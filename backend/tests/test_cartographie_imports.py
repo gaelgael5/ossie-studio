@@ -567,8 +567,69 @@ async def test_erreurs_regroupees_par_cause_et_par_valeur(space: ApiSpace) -> No
         "La cible … n'existe ni dans l'espace ni dans la liste envoyée "
         "(désigner un objet par type/CLÉ, ex. application/APP-01)."
     )
+    # Ticket 94ad0499 : la cible manque sur presque toutes les lignes, diagnostic.
+    diagnosis = report["diagnosis"]
+    assert (diagnosis["field"], diagnosis["lines"]) == ("cible", 250)
+    assert diagnosis["produced"][0] == "CIBLE-1"
+    assert {e["type"] for e in diagnosis["existing"]} >= {"application", "processus"}
     assert (second["field"], second["lines"], second["values"]) == (
         "$.source",
         1,
         [{"value": "PRC-ABSENT", "count": 1, "where": "ligne 252"}],
     )
+
+
+async def test_compte_rendu_des_erreurs_en_csv(space: ApiSpace) -> None:
+    """Ticket 941de5c4 : n° de la ligne source, message, puis la ligne source
+    complète ; toutes les erreurs ; essai (template donné) ou fichier déposé."""
+    import csv
+    import io
+
+    await _declare(space, "acces", REL_TEMPLATE)
+    example = (
+        "cle;nom;source;cible\n"
+        'REL-1;"Lit; vite";PRC-ABSENT;DOC-ABSENT\n'
+        "REL-2;Ok;PRC-X;DOC-Y\n"
+        "REL-3;Écrit;PRC-X;CIBLE-ABSENTE\n"
+    ).encode()
+    put = await space.client.put(
+        _url(space, "acces", "/fichier/exemple"), files={"file": ("e.csv", example, "text/csv")}
+    )
+    assert put.status_code == 200, put.text
+    answer = await space.client.post(
+        _url(space, "acces", "/fichier/erreurs.csv"), data={"template": REL_TEMPLATE}
+    )
+    assert answer.status_code == 200, answer.text
+    assert answer.headers["content-type"].startswith("text/csv")
+    assert 'filename="erreurs-fichier.csv"' in answer.headers["content-disposition"]
+    text = answer.content.decode("utf-8")
+    assert text.startswith("﻿")
+    rows = list(csv.reader(io.StringIO(text.removeprefix("﻿")), delimiter=";"))
+    assert rows[0] == ["ligne", "message", "cle", "nom", "source", "cible"]
+    assert [r[0] for r in rows[1:]] == ["2", "2", "4"]
+    assert rows[1][2:] == ["REL-1", "Lit; vite", "PRC-ABSENT", "DOC-ABSENT"]
+    assert "PRC-ABSENT n'existe ni dans l'espace" in rows[1][1] + rows[2][1]
+    assert rows[3][1].startswith("La cible CIBLE-ABSENTE")
+    # Un autre fichier (import refusé) avec le template enregistré.
+    other = b"cle;nom;source;cible\nREL-9;N;PRC-X;NULLE-PART\n"
+    again = await space.client.post(
+        _url(space, "acces", "/fichier/erreurs.csv"),
+        files={"file": ("f.csv", other, "text/csv")},
+    )
+    rows = list(
+        csv.reader(io.StringIO(again.content.decode("utf-8").removeprefix("﻿")), delimiter=";")
+    )
+    assert [r[0] for r in rows[1:]] == ["2"] and rows[1][2:] == [
+        "REL-9",
+        "N",
+        "PRC-X",
+        "NULLE-PART",
+    ]
+    # Template illisible : une ligne par problème.
+    broken = await space.client.post(
+        _url(space, "acces", "/fichier/erreurs.csv"), data={"template": '{"cle": '}
+    )
+    rows = list(
+        csv.reader(io.StringIO(broken.content.decode("utf-8").removeprefix("﻿")), delimiter=";")
+    )
+    assert rows[1][0].startswith("template")

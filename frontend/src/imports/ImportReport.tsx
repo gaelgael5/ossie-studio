@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import type { ImportErrorGroup, ImportTag, ImportTaggedLine, ImportTrial, ImportTrialDifference, ImportTrialError, ImportUsage } from '../apiClient'
+import type { ImportDiagnosis, ImportErrorGroup, ImportTag, ImportTaggedLine, ImportTrial, ImportTrialDifference, ImportTrialError, ImportUsage } from '../apiClient'
 import { explainProblem } from './templateHint'
 
 // Compte rendu d'un essai ou d'un import (tickets cda9c43a, a909dc66) : compteurs,
@@ -111,16 +111,21 @@ export function ImportReport({
   report,
   source,
   itemPath,
+  download,
 }: {
   report: ImportTrial
   source?: string
   /** La fiche d'un élément (cartographie), pour les liens des absents gardés. */
   itemPath?: (ref: string) => string
+  /** Le compte rendu des erreurs en CSV (ticket 941de5c4) : le fichier et son nom. */
+  download?: { fetch: () => Promise<Blob>; name: string }
 }) {
   const { t } = useTranslation()
+  const csv = download && (report.template_problems.length > 0 || (report.errors ?? 0) > 0) ? <DownloadErrors download={download} /> : null
   if (report.template_problems.length > 0) {
     return (
       <div className="stack" role="status">
+        {csv}
         {report.template_problems.map((p, i) => {
           // Le template essayé (`source`) donne l'extrait de la ligne fautive et
           // permet d'expliquer le message du moteur (ticket 79e85292).
@@ -168,7 +173,9 @@ export function ImportReport({
         {report.tagged ? <span className="badge badge-warn">{t('refImportTagged', { count: report.tagged })}</span> : null}
         {report.refused ? <span className="badge badge-danger">{t('refImportRefusedCount', { count: report.refused })}</span> : null}
       </div>
+      {csv}
       <TaggedLines lines={report.tagged_lines ?? []} />
+      {report.diagnosis ? <Diagnosis diagnosis={report.diagnosis} /> : null}
       {(report.error_groups ?? []).length > 0 ? (
         <ErrorGroups groups={report.error_groups ?? []} details={report.error_details ?? []} />
       ) : (report.error_details ?? []).length > 0 ? (
@@ -295,6 +302,99 @@ function ErrorGroups({ groups, details }: { groups: ImportErrorGroup[]; details:
           </section>
         )
       })}
+    </div>
+  )
+}
+
+/**
+ * Diagnostic d'ensemble (ticket 94ad0499) : quand la plupart des lignes échouent
+ * sur une extrémité introuvable, les clés produites face aux clés existantes, les
+ * rapprochements trouvés et l'écart commun — préfixe, casse, mauvais type… — pour
+ * voir la cause d'un coup d'œil.
+ */
+function Diagnosis({ diagnosis: d }: { diagnosis: ImportDiagnosis }) {
+  const { t } = useTranslation()
+  return (
+    <section className="ref-diagnosis" aria-label={t('refImportDiagnosis')}>
+      <div className="ref-diagnosis-title">{t('refImportDiagnosisTitle', { field: d.field, count: d.lines })}</div>
+      {d.common ? (
+        <p className="ref-diagnosis-common">
+          {t(`refImportCommon_${d.common.how}`, { part: d.common.part ?? '', type: d.common.type ?? '', count: d.common.count, of: d.common.of })}
+        </p>
+      ) : null}
+      <div className="ref-diagnosis-columns">
+        <div>
+          <div className="ref-diagnosis-label">{t('refImportProduced')}</div>
+          <ul className="plain-list mono small">
+            {d.produced.map((v) => (
+              <li key={v}>{v}</li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <div className="ref-diagnosis-label">{t('refImportExisting')}</div>
+          {d.existing.length === 0 ? <p className="muted small">{t('refImportExistingNone')}</p> : null}
+          {d.existing.map((e) => (
+            <div key={e.type} className="small">
+              <span>{t('refImportExistingType', { title: e.title, count: e.count })}</span>{' '}
+              <span className="mono muted">{e.keys.join(', ')}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      {d.near.length > 0 ? (
+        <div>
+          <div className="ref-diagnosis-label">{t('refImportNear')}</div>
+          <ul className="plain-list small" aria-label={t('refImportNear')}>
+            {d.near.map((n) => (
+              <li key={n.value}>
+                <span className="mono">{n.value}</span> → <span className="mono">{n.match}</span>{' '}
+                <span className="muted">({t(`refImportNear_${n.how}`, { part: n.part ?? '' })})</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="muted small">{t('refImportNearNone')}</p>
+      )}
+    </section>
+  )
+}
+
+/**
+ * « Télécharger les erreurs (CSV) » (ticket 941de5c4, Gael : « colonne 1 le numéro
+ * de la ligne qui plante, colonne 2 le message, ensuite la ligne complète du fichier
+ * source ») : le serveur relit tout le fichier, toutes les erreurs y sont.
+ */
+function DownloadErrors({ download }: { download: { fetch: () => Promise<Blob>; name: string } }) {
+  const { t } = useTranslation()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const save = async () => {
+    setBusy(true)
+    setFailed(false)
+    try {
+      const blob = await download.fetch()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = download.name
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="row ref-errors-download">
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void save()}>
+        {busy ? t('refImportErrorsCsvBusy') : t('refImportErrorsCsv')}
+      </button>
+      {failed ? <span className="text-danger small">{t('refImportErrorsCsvFailed')}</span> : null}
     </div>
   )
 }
