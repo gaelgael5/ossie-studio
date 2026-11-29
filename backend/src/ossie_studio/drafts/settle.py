@@ -41,6 +41,11 @@ from ossie_studio.drafts.publications import (
     db_snapshot,
     db_statuses,
 )
+from ossie_studio.drafts.review_store import (
+    db_delete_review,
+    db_get_review,
+    db_review_of,
+)
 from ossie_studio.drafts.shelf import (
     RecallPlan,
     Shelf,
@@ -127,6 +132,37 @@ async def _passes(conn: asyncpg.Connection, access: BranchAccess, user_id: uuid.
 # --- Régler une publication en attente ------------------------------------------------
 
 
+async def end_review(
+    state: Any, conn: asyncpg.Connection, access: BranchAccess, publication_id: uuid.UUID
+) -> None:
+    """Le traitement de la publication s'arrête (fusionnée, refusée, relâchée, reprise
+    par un autre) : le brouillon de traitement du relecteur est vidé, s'il est encore
+    celui qui a été chargé (ticket 64a91c1c)."""
+    review = await db_get_review(conn, publication_id)
+    if review is None:
+        return
+    workdir = _workdir(state, conn, review.reviewer_id, access.branch_id)
+
+    async def plan(
+        _ctx: ViewContext, before: DraftState, _tx: asyncpg.Connection
+    ) -> tuple[None, list[DraftObject] | None]:
+        if before.draft_id is None or before.draft_id != review.draft_id:
+            return None, None
+        return None, []
+
+    if review.draft_id is not None:
+        await workdir.replace_objects(
+            access.space_id,
+            access.slug,
+            access.repo_url,
+            access.read_username,
+            access.read_token,
+            plan,
+        )
+        await _passes(conn, access, review.reviewer_id)
+    await db_delete_review(conn, publication_id)
+
+
 async def settle_merged(
     state: Any, conn: asyncpg.Connection, access: BranchAccess, publication: Publication
 ) -> bool:
@@ -150,6 +186,7 @@ async def settle_merged(
     if settled:
         await _passes(conn, access, publication.user_id)
         await request_pass(conn, ViewKey(access.space_id, access.branch_id), PUBLISH)
+        await end_review(state, conn, access, publication.id)
         log.info("publication_settled", publication=str(publication.id), status=MERGED)
     return settled
 
@@ -179,6 +216,7 @@ async def settle_returned(
     )
     if settled:
         await _passes(conn, access, publication.user_id)
+        await end_review(state, conn, access, publication.id)
         log.info("publication_settled", publication=str(publication.id), status=status)
     return settled
 
@@ -291,7 +329,10 @@ async def shelf_state(
     pending = await db_pending_for_user(conn, branch_id, user.id)
     queue = await db_pending_queue(conn, branch_id)
     blocked_by_queue = "spaces:pr_merge" in capabilities and bool(queue)
-    shelve_allowed = pending is not None or blocked_by_queue
+    # Pendant un traitement, le brouillon est celui de la publication traitée : il ne
+    # se met pas de côté (ticket 64a91c1c).
+    reviewing = await db_review_of(conn, user.id, branch_id) is not None
+    shelve_allowed = (pending is not None or blocked_by_queue) and not reviewing
     shelvable = 0
     if shelve_allowed:
         draft = await db_get_draft(conn, user.id, branch_id)

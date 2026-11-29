@@ -12,6 +12,7 @@ import { ErrorList } from '../components/ErrorList'
 import { ImpactsSection } from '../components/ImpactsSection'
 import { MergeDialog } from '../components/MergeDialog'
 import { PageHeader } from '../components/PageHeader'
+import { PublicationQueue } from '../components/PublicationQueue'
 import {
   PublicationFiles,
   ValidationProgress,
@@ -31,6 +32,8 @@ import {
 // Ticket e1825225 : « Mettre de côté (N) » quand une publication en attente bloque
 // « Publier », « Rappeler mes modifications » une fois la voie libre (un objet changé
 // sur la base entre-temps ouvre la fenêtre de fusion), « Retirer ma publication ».
+// Ticket 64a91c1c : sous la mise de côté, la file des publications en attente ; la
+// première se traite dans ma vue (base + branche), avec la validation ci-dessous.
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
 
@@ -283,6 +286,7 @@ export function PublishPage() {
             busy={shelfAction.isPending}
           />
         ) : null}
+        <PublicationQueue spaceId={spaceId} branchId={branchId} onNotes={setNotes} />
         {state.data ? (
           <>
             <ValidationProgress state={state.data} />

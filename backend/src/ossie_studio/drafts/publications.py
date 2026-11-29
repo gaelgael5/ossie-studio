@@ -212,3 +212,25 @@ async def db_due_for_check(
         every_seconds,
     )
     return [Publication.from_row(r) for r in rows]
+
+
+async def db_set_pull_request(
+    conn: asyncpg.Connection, publication_id: uuid.UUID, pr_id: str, pr_url: str
+) -> None:
+    """Une branche « prête pour la fusion » devient une PR, ouverte par le relecteur."""
+    await conn.execute(
+        "UPDATE publications SET outcome = 'pr', pr_id = $2, pr_url = $3, updated_at = now() "
+        "WHERE id = $1",
+        publication_id,
+        pr_id,
+        pr_url,
+    )
+
+
+async def db_file_counts(conn: asyncpg.Connection, ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    rows = await conn.fetch(
+        "SELECT publication_id, count(*) AS n FROM publication_objects "
+        "WHERE publication_id = ANY($1::uuid[]) GROUP BY publication_id",
+        ids,
+    )
+    return {r["publication_id"]: r["n"] for r in rows}

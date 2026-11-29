@@ -4997,6 +4997,40 @@ body.split-dragging {
   margin: 0;
 }
 
+/* File des publications et traitement (ticket 64a91c1c) : la file à gauche, le
+   traitement à droite ; différence ligne à ligne d'un fichier. */
+.pub-review-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .pub-review-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.review-diff {
+  margin: 0;
+  max-height: 420px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 0;
+}
+.review-diff > div {
+  padding: 0 10px;
+  white-space: pre-wrap;
+}
+.review-diff-add {
+  background: var(--ok-bg);
+}
+.review-diff-del {
+  background: var(--danger-bg);
+}
+
 /* Fenêtre de fusion en trois colonnes (features d727680a, edaddc6d) : publiée |
    résultat | brouillon ; les colonnes défilent ensemble (une seule grille). */
 .merge-grid {

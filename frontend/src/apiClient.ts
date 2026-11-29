@@ -243,6 +243,40 @@ export interface PublishReadiness {
   recall_blocked?: string[]
 }
 
+/** Une publication de la file d'une base (ticket 64a91c1c). */
+export interface QueueItem extends PendingPublication {
+  position: number
+  author: string
+  files: number
+  /** Qui la traite en ce moment (bail en cours), sinon null. */
+  reviewer: string | null
+  processable: boolean
+}
+
+export interface ReviewFile {
+  path: string
+  state: 'created' | 'modified' | 'deleted'
+  document_type: string | null
+  identity: Record<string, unknown> | null
+  corrected: boolean
+}
+
+/** Le traitement que la personne tient : la publication chargée dans sa vue. */
+export interface ReviewState {
+  publication: QueueItem
+  started_at: string
+  files: ReviewFile[]
+  corrections: number
+  golden: { ok: boolean; reasons: string[]; conflicts: string[] }
+}
+
+export interface PublicationQueueState {
+  base: string
+  items: QueueItem[]
+  review_blocked: string[]
+  review: ReviewState | null
+}
+
 /** Ce que le rappel de la mise de côté a donné (ticket e1825225). */
 export interface RecallResult {
   recalled: string[]
@@ -3172,6 +3206,39 @@ export const api = {
     ),
   recallShelf: (spaceId: string, branchId: string) =>
     apiFetch<RecallResult>(`/api/spaces/${spaceId}/branches/${branchId}/draft/recall`, { method: 'POST' }),
+  publicationQueue: (spaceId: string, branchId: string) =>
+    apiFetch<PublicationQueueState>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publications`),
+  startReview: (spaceId: string, branchId: string, publicationId: string) =>
+    apiFetch<PublicationQueueState>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publications/${publicationId}/review`,
+      { method: 'POST' },
+    ),
+  reviewHeartbeat: (spaceId: string, branchId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/heartbeat`, {
+      method: 'POST',
+    }),
+  releaseReview: (spaceId: string, branchId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/release`, {
+      method: 'POST',
+    }),
+  reviewDiff: (spaceId: string, branchId: string, path: string) =>
+    apiFetch<{ path: string; base: string | null; mine: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/diff?path=${encodeURIComponent(path)}`,
+    ),
+  commitReview: (spaceId: string, branchId: string) =>
+    apiFetch<{ corrected: number }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/commit`, {
+      method: 'POST',
+    }),
+  acceptReview: (spaceId: string, branchId: string) =>
+    apiFetch<{ publication: PendingPublication }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/accept`,
+      { method: 'POST' },
+    ),
+  refuseReview: (spaceId: string, branchId: string, comment: string) =>
+    apiFetch<{ publication: PendingPublication }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/refuse`,
+      { method: 'POST', body: JSON.stringify({ comment }) },
+    ),
   withdrawPublication: (spaceId: string, branchId: string) =>
     apiFetch<{ publication: PendingPublication }>(
       `/api/spaces/${spaceId}/branches/${branchId}/draft/publication/withdraw`,

@@ -135,3 +135,34 @@ la publication soit réglée.
 
 Ces changements du brouillon passent par `DraftWorkdir.replace_objects` : l'index des
 documents suit, comme pour toute écriture du brouillon.
+
+## File des publications et traitement dans l'ordre (ticket 64a91c1c)
+
+- **La file** : sur la page de publication, « Publications en attente sur <base> », PR
+  ouvertes et branches « prêtes pour la fusion », dans l'ordre d'arrivée, visibles par
+  tous (titre, auteur, branche, date, nombre de fichiers, nature). L'état des PR est relu
+  sur la forge à l'affichage. Seule la première est traitable, par une personne qui a
+  « Relire et fusionner », n'a pas de publication à elle en attente, et a mis ses
+  modifications de côté (son brouillon est vide).
+- **Traiter** : la branche est descendue dans un espace de travail temporaire (fermé
+  aussitôt) et ses changements depuis son départ de la base sont chargés dans le
+  brouillon du relecteur. Sa vue est alors « base + branche » :
+  - la **règle d'or** est la validation ordinaire de cette vue, affichée sur la même page ;
+  - **Voir** montre la différence ligne à ligne avec la base ;
+  - **Éditer** ouvre l'éditeur du type de document sur cette vue ;
+  - un fichier que la base a changé entre-temps passe par la fenêtre de fusion.
+- **Enregistrer les corrections** : elles sont commitées sur la branche de la
+  publication, sous l'identité du relecteur et avec son jeton (sans forcer).
+- **Accepter et fusionner** : actif seulement si la règle d'or est satisfaite (le serveur
+  la revérifie, avec une passe à jour). Les corrections restantes sont enregistrées ; pour
+  une branche « prête », la PR est d'abord ouverte par le relecteur ; la fusion passe par
+  la forge et respecte ses protections (une fusion refusée affiche sa raison, le
+  traitement continue). Ensuite : ce qui a été publié tel quel sort du brouillon de
+  l'auteur, la branche personnelle est supprimée, le brouillon du relecteur se vide.
+- **Refuser** : la PR est fermée avec un commentaire facultatif (ou le « prête »
+  retiré), la branche supprimée, et le contenu revient au brouillon de l'auteur.
+- **Verrou** : une seule personne traite à la fois (`publication_reviews`, migration
+  `0062`). C'est un bail renouvelé par la page ; il se relâche par « Arrêter le
+  traitement », ou après 10 minutes sans activité (page fermée, backend tombé). Un autre
+  relecteur peut alors reprendre : le brouillon de traitement du premier est vidé (ses
+  corrections non enregistrées sur la branche sont perdues).
