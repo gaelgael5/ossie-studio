@@ -666,6 +666,7 @@ function ImportView({
   slug,
   readOnly,
   onDeleted,
+  bodyHost = null,
 }: {
   spaceId: string
   branchId: string
@@ -674,6 +675,8 @@ function ImportView({
   slug: string
   readOnly: boolean
   onDeleted: () => void
+  /** Où poser le contenu du sous-onglet (ticket f40f87f7, voir ImportsTab). */
+  bodyHost?: HTMLElement | null
 }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
@@ -801,67 +804,10 @@ function ImportView({
     return detail.isLoading ? <p className="muted">{t('loading')}</p> : <ErrorList messages={detail.error ? errorMessages(t, detail.error) : []} />
   }
   const errorLine = trial?.template_problems.find((p) => p.line)?.line ?? null
-  return (
-    <div className="stack">
-      <div className="row">
-        <h3>{data.label}</h3>
-        <span className="badge badge-muted">{data.format.toUpperCase()}</span>
-        <span className="muted mono small">{data.slug}</span>
-        <span className="muted small">
-          {data.last_import
-            ? t('refImportLastBy', { date: shownDate(data.last_import, i18n.language), by: data.last_import_by ?? '' })
-            : t('refImportNever')}
-        </span>
-        {!readOnly ? (
-          <>
-            <button type="button" className="btn btn-sm" onClick={() => setRenaming(data.label)}>
-              {t('refImportRename')}
-            </button>
-            <button type="button" className="btn btn-sm btn-danger" onClick={() => setConfirmDelete(true)}>
-              {t('refPanelDelete')}
-            </button>
-          </>
-        ) : null}
-      </div>
-      <ErrorList messages={[rename.error, remove.error, saveTemplate.error, run.error, resolve.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
-      {renaming !== null ? (
-        <div className="row">
-          <input className="input" aria-label={t('fieldLabel')} value={renaming} onChange={(e) => setRenaming(e.target.value)} />
-          <button type="button" className="btn btn-sm" onClick={() => setRenaming(null)}>
-            {t('cancelEdit')}
-          </button>
-          <button type="button" className="btn btn-sm btn-primary" disabled={!renaming.trim()} onClick={() => rename.mutate(renaming.trim())}>
-            {t('save')}
-          </button>
-        </div>
-      ) : null}
-      {confirmDelete ? (
-        <div role="alertdialog" aria-label={t('refImportDeleteConfirm', { label: data.label })} className="panel stack">
-          <p>{t('refImportDeleteConfirm', { label: data.label })}</p>
-          <div className="row">
-            <button type="button" className="btn" onClick={() => setConfirmDelete(false)}>
-              {t('cancelEdit')}
-            </button>
-            <button type="button" className="btn btn-danger" onClick={() => remove.mutate()}>
-              {t('refPanelDelete')}
-            </button>
-          </div>
-        </div>
-      ) : null}
-      <div className="tabs" role="tablist">
-        {(['example', 'preview', 'template'] as Sub[]).map((key, index) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={sub === key}
-            className={`tab${sub === key ? ' active' : ''}`}
-            onClick={() => setSub(key)}
-          >
-            {`${index + 1}. ${t(`refImportSub_${key}`)}`}
-          </button>
-        ))}
-      </div>
+  // Le contenu du sous-onglet ; posé sous la liste des imports quand il y en a une
+  // à gauche (type de cartographie), pour être collé au bord gauche.
+  const body = (
+    <>
       {sub === 'example' ? (
         <ExampleTab
           imports={imports}
@@ -890,7 +836,7 @@ function ImportView({
         // Disposition (ticket e2b9d7de) : l'éditeur à gauche, jusqu'au bas de la
         // fenêtre ; à droite, les boutons empilés, le panneau « Importer » puis le
         // résultat de l'essai.
-        <div className="ref-template-layout">
+        <div className={bodyHost ? 'ref-template-layout ref-template-layout-wide' : 'ref-template-layout'}>
           <div className="stack">
             {preview.isError ? (
               // Sans lecture du fichier, l'éditeur n'a aucune colonne à proposer après « $. » :
@@ -958,6 +904,70 @@ function ImportView({
           </div>
         </div>
       )}
+    </>
+  )
+  return (
+    <div className="stack">
+      <div className="row">
+        <h3>{data.label}</h3>
+        <span className="badge badge-muted">{data.format.toUpperCase()}</span>
+        <span className="muted mono small">{data.slug}</span>
+        <span className="muted small">
+          {data.last_import
+            ? t('refImportLastBy', { date: shownDate(data.last_import, i18n.language), by: data.last_import_by ?? '' })
+            : t('refImportNever')}
+        </span>
+        {!readOnly ? (
+          <>
+            <button type="button" className="btn btn-sm" onClick={() => setRenaming(data.label)}>
+              {t('refImportRename')}
+            </button>
+            <button type="button" className="btn btn-sm btn-danger" onClick={() => setConfirmDelete(true)}>
+              {t('refPanelDelete')}
+            </button>
+          </>
+        ) : null}
+      </div>
+      <ErrorList messages={[rename.error, remove.error, saveTemplate.error, run.error, resolve.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
+      {renaming !== null ? (
+        <div className="row">
+          <input className="input" aria-label={t('fieldLabel')} value={renaming} onChange={(e) => setRenaming(e.target.value)} />
+          <button type="button" className="btn btn-sm" onClick={() => setRenaming(null)}>
+            {t('cancelEdit')}
+          </button>
+          <button type="button" className="btn btn-sm btn-primary" disabled={!renaming.trim()} onClick={() => rename.mutate(renaming.trim())}>
+            {t('save')}
+          </button>
+        </div>
+      ) : null}
+      {confirmDelete ? (
+        <div role="alertdialog" aria-label={t('refImportDeleteConfirm', { label: data.label })} className="panel stack">
+          <p>{t('refImportDeleteConfirm', { label: data.label })}</p>
+          <div className="row">
+            <button type="button" className="btn" onClick={() => setConfirmDelete(false)}>
+              {t('cancelEdit')}
+            </button>
+            <button type="button" className="btn btn-danger" onClick={() => remove.mutate()}>
+              {t('refPanelDelete')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <div className="tabs" role="tablist">
+        {(['example', 'preview', 'template'] as Sub[]).map((key, index) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={sub === key}
+            className={`tab${sub === key ? ' active' : ''}`}
+            onClick={() => setSub(key)}
+          >
+            {`${index + 1}. ${t(`refImportSub_${key}`)}`}
+          </button>
+        ))}
+      </div>
+      {bodyHost ? createPortal(body, bodyHost) : body}
     </div>
   )
 }
@@ -982,6 +992,9 @@ export function ImportsTab({
 }) {
   const { t, i18n } = useTranslation()
   const [adding, setAdding] = useState(false)
+  // Type de cartographie (ticket f40f87f7) : le contenu de l'import ouvert se pose
+  // sous la liste et l'en-tête, sur toute la largeur, collé au bord gauche.
+  const [bodyHost, setBodyHost] = useState<HTMLDivElement | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const list = useQuery({
     queryKey: ['referentielImports', spaceId, branchId, name],
@@ -1023,33 +1036,37 @@ export function ImportsTab({
       </aside>
   )
   return (
-    <div className={listHost ? 'ref-imports-layout ref-imports-layout-full' : 'ref-imports-layout'}>
-      {listHost ? createPortal(listPanel, listHost) : listPanel}
-      <section className="stack">
-        {dialog}
-        {adding ? (
-          <AddImportDialog
-            imports={imports}
-            onClose={() => setAdding(false)}
-            onCreated={(slug) => {
-              setAdding(false)
-              setSelected(slug)
-            }}
-          />
-        ) : null}
-        {current ? (
-          <ImportView
-            key={current}
-            spaceId={spaceId}
-            branchId={branchId}
-            name={name}
-            imports={imports}
-            slug={current}
-            readOnly={readOnly}
-            onDeleted={() => setSelected(null)}
-          />
-        ) : null}
-      </section>
+    <div className="stack">
+      <div className={listHost ? 'ref-imports-layout ref-imports-layout-full' : 'ref-imports-layout'}>
+        {listHost ? createPortal(listPanel, listHost) : listPanel}
+        <section className="stack">
+          {dialog}
+          {adding ? (
+            <AddImportDialog
+              imports={imports}
+              onClose={() => setAdding(false)}
+              onCreated={(slug) => {
+                setAdding(false)
+                setSelected(slug)
+              }}
+            />
+          ) : null}
+          {current ? (
+            <ImportView
+              key={current}
+              spaceId={spaceId}
+              branchId={branchId}
+              name={name}
+              imports={imports}
+              slug={current}
+              readOnly={readOnly}
+              onDeleted={() => setSelected(null)}
+              bodyHost={listHost ? null : bodyHost}
+            />
+          ) : null}
+        </section>
+      </div>
+      {listHost ? null : <div ref={setBodyHost} className="ref-imports-body" />}
     </div>
   )
 }

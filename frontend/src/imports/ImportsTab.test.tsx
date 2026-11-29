@@ -649,3 +649,18 @@ describe('Imports — ouvrir un autre import avec des modifications en attente (
     expect(await screen.findByText('autre')).toBeInTheDocument()
   })
 })
+
+describe('Type de cartographie — contenu de l’import collé à gauche (ticket f40f87f7)', () => {
+  it('sans liste posée ailleurs : le contenu du sous-onglet est sous la liste, hors de la grille', async () => {
+    setup()
+    const select = await screen.findByLabelText('Stratégie de suppression')
+    const list = screen.getByRole('complementary', { name: 'Imports' })
+    const grid = list.parentElement!
+    expect(grid).toHaveClass('ref-imports-layout')
+    expect(grid).not.toContainElement(select)
+    expect(grid).toContainElement(screen.getByRole('tab', { name: '1. Fichier d’exemple' }))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: '3. Template JSLT' }))
+    expect(screen.getByLabelText('Template JSLT').closest('.ref-template-layout')).toHaveClass('ref-template-layout-wide')
+  })
+})

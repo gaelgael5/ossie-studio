@@ -3078,6 +3078,12 @@ td.cell-error {
 }
 /* Liste des imports posée sous celle des référentiels (ticket 645e7995) : l'import
    ouvert prend toute la largeur. */
+/* Type de cartographie (ticket f40f87f7) : le contenu du sous-onglet collé au bord
+   gauche ; l'éditeur de template réduit d'environ 20 % (≈ 60 % de la largeur), la
+   colonne des icônes et du résultat prend le reste. */
+.ref-template-layout-wide {
+  grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+}
 .ref-imports-layout-full {
   grid-template-columns: minmax(0, 1fr);
 }
