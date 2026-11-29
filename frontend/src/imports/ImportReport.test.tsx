@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { ImportReport } from './ImportReport'
 import type { ImportTrial } from '../apiClient'
@@ -65,5 +66,37 @@ describe('ImportReport', () => {
     expect(items[0]).toHaveTextContent('ligne 2 — criticite doit être une valeur parmi haute, basse ; reçu "moyenne".')
     expect(items[0]).not.toHaveTextContent('carto_object_invalid')
     expect(items[1]).toHaveTextContent('conversion impossible')
+  })
+})
+
+describe('erreurs regroupées par cause et par valeur (ticket 6a8b5e78)', () => {
+  const message = "La cible … n'existe ni dans l'espace ni dans la liste envoyée (désigner un objet par type/CLÉ, ex. application/APP-01)."
+  const report: ImportTrial = {
+    ok: false,
+    template_problems: [],
+    lines: 807,
+    errors: 802,
+    error_details: [
+      { where: 'ligne 3', code: 'carto_object_invalid', message: message.replace('…', 'PUDO-MESSENGER'), path: null, expected: null, field: '$.cible', value: 'PUDO-MESSENGER' },
+      { where: 'ligne 3', code: 'carto_object_invalid', message: 'La source AMS-PUDO…', path: null, expected: null, field: '$.source', value: 'AMS-PUDO' },
+    ],
+    error_groups: [
+      { code: 'carto_object_invalid', field: '$.cible', message, lines: 640, count: 640, distinct: 38, values: [{ value: 'PUDO-MESSENGER', count: 24, where: 'ligne 3' }, { value: 'AMS-PUDO', count: 19, where: 'ligne 4' }] },
+      { code: 'carto_object_invalid', field: '$.source', message: "La source … n'existe ni dans l'espace", lines: 12, count: 12, distinct: 1, values: [{ value: 'AMS-PUDO', count: 12, where: 'ligne 3' }] },
+    ],
+  }
+
+  it('un bloc par groupe, le plus grand d’abord : lignes, valeurs distinctes, valeurs fréquentes ; les lignes se déplient', async () => {
+    render(<ImportReport report={report} />)
+    const groups = screen.getByLabelText('Erreurs regroupées')
+    const [first, second] = within(groups).getAllByRole('region')
+    expect(first).toHaveTextContent(message)
+    expect(first).toHaveTextContent('cible · 640 lignes · 38 valeurs distinctes')
+    expect(first).toHaveTextContent('PUDO-MESSENGER ×24')
+    expect(first).toHaveTextContent('et 36 autre(s)')
+    expect(second).toHaveTextContent('source · 12 lignes · 1 valeur distincte')
+    expect(screen.queryByRole('list', { name: 'Erreurs du template' })).not.toBeInTheDocument()
+    await userEvent.setup().click(within(first).getByRole('button', { name: 'Voir les lignes (1)' }))
+    expect(within(first).getByRole('list', { name: 'Erreurs du template' })).toHaveTextContent('ligne 3')
   })
 })

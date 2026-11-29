@@ -2099,7 +2099,20 @@ export interface TemplateProblem {
   column: number | null
 }
 
+/** Un groupe d'erreurs : même cause, même champ ; les valeurs les plus fréquentes. */
+export interface ImportErrorGroup {
+  code: string
+  field: string
+  /** Le message type, la valeur propre à la ligne remplacée par « … ». */
+  message: string
+  lines: number
+  count: number
+  distinct: number
+  values: { value: string; count: number; where: string }[]
+}
+
 export interface ImportTrialError {
+  value?: string | null
   where: string
   code: string
   message: string
@@ -2149,6 +2162,8 @@ export interface ImportTrial {
   kept_in_use?: number
   errors?: number
   error_details?: ImportTrialError[]
+  /** Toutes les erreurs regroupées par cause et champ (ticket 6a8b5e78). */
+  error_groups?: ImportErrorGroup[]
   /** Lignes taguées par la cible (ticket 43478978), dont refusées par la personne. */
   tagged?: number
   refused?: number

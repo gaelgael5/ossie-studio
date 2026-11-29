@@ -541,3 +541,34 @@ async def test_cle_unique_dans_le_type_importe(space: ApiSpace) -> None:
     [error] = ambiguous.json()["error_args"]["report"]["error_details"]
     assert (error["where"], error["field"]) == ("ligne 2", "$.cible")
     assert "plusieurs types" in error["message"]
+
+
+async def test_erreurs_regroupees_par_cause_et_par_valeur(space: ApiSpace) -> None:
+    """Ticket 6a8b5e78 : sur toutes les erreurs (plus de 200), des groupes par cause
+    et champ, avec les valeurs les plus fréquentes et leur première ligne."""
+    await _declare(space, "acces", REL_TEMPLATE)
+    lines = ["cle;nom;source;cible"]
+    for i in range(1, 251):
+        lines.append(f"REL-{i};Lit;PRC-X;CIBLE-{i % 3}")
+    lines.append("REL-999;Lit;PRC-ABSENT;DOC-Y")
+    answer = await _import(space, "acces", ("\n".join(lines) + "\n").encode())
+    assert answer.status_code == 422, answer.text
+    report = answer.json()["error_args"]["report"]
+    assert len(report["error_details"]) == 200  # la liste ligne à ligne reste bornée
+    first, second = report["error_groups"]
+    assert (first["field"], first["lines"], first["count"], first["distinct"]) == (
+        "$.cible",
+        250,
+        250,
+        3,
+    )
+    assert first["values"][0] == {"value": "CIBLE-1", "count": 84, "where": "ligne 2"}
+    assert first["message"] == (
+        "La cible … n'existe ni dans l'espace ni dans la liste envoyée "
+        "(désigner un objet par type/CLÉ, ex. application/APP-01)."
+    )
+    assert (second["field"], second["lines"], second["values"]) == (
+        "$.source",
+        1,
+        [{"value": "PRC-ABSENT", "count": 1, "where": "ligne 252"}],
+    )
