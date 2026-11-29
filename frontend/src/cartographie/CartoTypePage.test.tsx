@@ -143,7 +143,7 @@ const OBJECT_A = {
 function setup(
   options: {
     capabilities?: string[]
-    detail?: ReturnType<typeof detailOf>
+    detail?: ReturnType<typeof detailOf> & { constraints?: { property: string; kind: string; target: string; editable?: boolean }[] }
     object?: Record<string, unknown>
     /** Refus du serveur à l'enregistrement du type. */
     putError?: Record<string, unknown>
