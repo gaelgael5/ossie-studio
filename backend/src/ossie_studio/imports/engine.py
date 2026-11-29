@@ -468,6 +468,7 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
         origins.append(record.where)
     value_problems: list[ItemProblem] = target.check(produced)
     for p in value_problems:
+        item = produced[p.index] if 0 <= p.index < len(produced) else None
         errors.append(
             {
                 "where": origins[p.index] if 0 <= p.index < len(origins) else "",
@@ -477,6 +478,9 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
                 "expected": None,
                 "field": p.field,
                 "key": p.key,
+                # La valeur refusée, relue dans l'élément produit (ticket 6a8b5e78) :
+                # elle sert à regrouper les erreurs par valeur.
+                "value": _shown_at(item, p.field),
             }
         )
     invalid = frozenset(p.index for p in value_problems)
@@ -491,6 +495,78 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
         invalid,
         {i: t for i, t in sorted(found.items()) if t and i not in invalid},
     )
+
+
+def _shown_at(item: Any, field: str) -> str | None:
+    """La valeur au champ d'un élément produit, en texte ; le champ est un nom
+    (« cible ») ou un JSONPath simple (« $.proprietes.pays »). None : introuvable
+    ou non simple (un objet ne sert pas de valeur de regroupement)."""
+    if not field:
+        return None
+    parts = [p for p in field.removeprefix("$").strip(".").split(".") if p]
+    value = item
+    for part in parts:
+        if not isinstance(value, dict) or part not in value:
+            return None
+        value = value[part]
+    if value is None or isinstance(value, (dict, list)):
+        return None
+    return str(value)
+
+
+# Valeurs les plus fréquentes gardées par groupe d'erreurs (ticket 6a8b5e78).
+GROUP_VALUES_MAX = 20
+
+
+def error_groups(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Les erreurs regroupées par (code, champ), sur toutes les erreurs et non
+    les seules rendues ligne à ligne (ticket 6a8b5e78, Gael : « quand c'est un
+    problème de relation… c'est compliqué de trouver le problème ») : lignes,
+    erreurs, valeurs distinctes et les plus fréquentes avec leur première ligne.
+    Triés par lignes décroissantes : la cause commune vient en tête."""
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for e in errors:
+        key = (e["code"], e.get("field") or e.get("path") or "")
+        value = e.get("value")
+        # Le message type du groupe : la valeur propre à la ligne remplacée par « … »
+        # (« La source … n'existe ni dans l'espace… »).
+        message = str(e.get("message") or "")
+        if value:
+            message = message.replace(str(value), "…")
+        g = groups.setdefault(
+            key,
+            {
+                "code": key[0],
+                "field": key[1],
+                "message": message,
+                "lines": set(),
+                "count": 0,
+                "values": {},
+            },
+        )
+        g["count"] += 1
+        g["lines"].add(e.get("where") or "")
+        if value is not None:
+            seen = g["values"].setdefault(value, [0, e.get("where") or ""])
+            seen[0] += 1
+    out = []
+    for g in groups.values():
+        values = sorted(g["values"].items(), key=lambda kv: (-kv[1][0], kv[0]))
+        out.append(
+            {
+                "code": g["code"],
+                "field": g["field"],
+                "message": g["message"],
+                "lines": len(g["lines"]),
+                "count": g["count"],
+                "distinct": len(values),
+                "values": [
+                    {"value": v, "count": n, "where": where}
+                    for v, (n, where) in values[:GROUP_VALUES_MAX]
+                ],
+            }
+        )
+    return sorted(out, key=lambda g: (-g["lines"], g["code"], g["field"]))
 
 
 @dataclass(frozen=True)
@@ -662,6 +738,7 @@ def report(
         "kept_in_use": len(plan.in_use),
         "errors": len({e["where"] for e in done.errors}),
         "error_details": done.errors[:DIFF_MAX],
+        "error_groups": error_groups(done.errors),
         "tagged": len(done.tags),
         "refused": len(refused),
         "tagged_lines": _tagged_payload(target, done, by_key, refused),

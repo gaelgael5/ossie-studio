@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import type { ImportTag, ImportTaggedLine, ImportTrial, ImportTrialDifference, ImportUsage } from '../apiClient'
+import type { ImportErrorGroup, ImportTag, ImportTaggedLine, ImportTrial, ImportTrialDifference, ImportTrialError, ImportUsage } from '../apiClient'
 import { explainProblem } from './templateHint'
 
 // Compte rendu d'un essai ou d'un import (tickets cda9c43a, a909dc66) : compteurs,
@@ -169,30 +169,10 @@ export function ImportReport({
         {report.refused ? <span className="badge badge-danger">{t('refImportRefusedCount', { count: report.refused })}</span> : null}
       </div>
       <TaggedLines lines={report.tagged_lines ?? []} />
-      {(report.error_details ?? []).length > 0 ? (
-        <ul className="plain-list" aria-label={t('refImportErrorList')}>
-          {(report.error_details ?? []).map((e, i) => {
-            // Une erreur du template a son libellé ; un refus du document porte le
-            // message de l'écriture commune, le même que par MCP (ticket 1612cce4).
-            const label = t(`refValueError_${e.code}`, { defaultValue: '' })
-            return (
-              <li key={i} className="text-danger small">
-                <strong>{e.where}</strong> —{' '}
-                {label ? (
-                  <>
-                    {label}
-                    {e.field ? ` (${e.field})` : ''}
-                    {e.path ? ` ${e.path}` : ''}
-                    {e.expected ? ` → ${e.expected}` : ''}
-                    {e.message && e.code !== 'key_duplicate' ? ` : ${e.message}` : ''}
-                  </>
-                ) : (
-                  e.message || e.code
-                )}
-              </li>
-            )
-          })}
-        </ul>
+      {(report.error_groups ?? []).length > 0 ? (
+        <ErrorGroups groups={report.error_groups ?? []} details={report.error_details ?? []} />
+      ) : (report.error_details ?? []).length > 0 ? (
+        <ErrorLines errors={report.error_details ?? []} />
       ) : null}
       {(report.differences ?? []).length > 0 ? (
         <ul className="plain-list small" aria-label={t('refImportDifferences')}>
@@ -213,6 +193,108 @@ export function ImportReport({
           ))}
         </ul>
       ) : null}
+    </div>
+  )
+}
+
+/** Les erreurs ligne à ligne (rendues par le serveur, 200 au plus). */
+function ErrorLines({ errors }: { errors: ImportTrialError[] }) {
+  const { t } = useTranslation()
+  return (
+    <ul className="plain-list" aria-label={t('refImportErrorList')}>
+      {errors.map((e, i) => {
+        // Une erreur du template a son libellé ; un refus du document porte le
+        // message de l'écriture commune, le même que par MCP (ticket 1612cce4).
+        const label = t(`refValueError_${e.code}`, { defaultValue: '' })
+        return (
+          <li key={i} className="text-danger small">
+            <strong>{e.where}</strong> —{' '}
+            {label ? (
+              <>
+                {label}
+                {e.field ? ` (${e.field})` : ''}
+                {e.path ? ` ${e.path}` : ''}
+                {e.expected ? ` → ${e.expected}` : ''}
+                {e.message && e.code !== 'key_duplicate' ? ` : ${e.message}` : ''}
+              </>
+            ) : (
+              e.message || e.code
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+/** Le champ d'un groupe, lisible : « $.cible » → « cible ». */
+function fieldLabel(field: string): string {
+  return field.replace(/^\$\.?/, '')
+}
+
+/**
+ * Les erreurs regroupées par cause et par valeur (ticket 6a8b5e78, Gael : « quand
+ * c'est un problème de relation… c'est compliqué de trouver le problème »). Un bloc
+ * par groupe, du plus grand au plus petit : le message type, le nombre de lignes et
+ * de valeurs distinctes, les valeurs les plus fréquentes ; « Voir les lignes » déplie
+ * les messages de ce groupe parmi ceux rendus ligne à ligne.
+ */
+function ErrorGroups({ groups, details }: { groups: ImportErrorGroup[]; details: ImportTrialError[] }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState<Set<number>>(new Set())
+  return (
+    <div className="stack ref-error-groups" aria-label={t('refImportErrorGroups')}>
+      {groups.map((g, i) => {
+        const label = t(`refValueError_${g.code}`, { defaultValue: '' })
+        const title = g.message || label || g.code
+        const mine = details.filter((e) => e.code === g.code && (e.field || e.path || '') === g.field)
+        const shown = open.has(i)
+        return (
+          <section key={i} className="ref-error-group" aria-label={title}>
+            <div className="ref-error-group-head">
+              <span className="text-danger">{title}</span>
+              <span className="muted small">
+                {[
+                  g.field ? fieldLabel(g.field) : '',
+                  t('refImportGroupLines', { count: g.lines }),
+                  g.distinct > 0 ? t('refImportGroupDistinct', { count: g.distinct }) : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </div>
+            {g.values.length > 0 ? (
+              <div className="ref-error-values" aria-label={t('refImportGroupValues')}>
+                {g.values.map((v) => (
+                  <span key={v.value} className="ref-error-value" title={t('refImportGroupFirst', { where: v.where })}>
+                    <span className="mono">{v.value}</span>
+                    {v.count > 1 ? <span className="muted"> ×{v.count}</span> : null}
+                  </span>
+                ))}
+                {g.distinct > g.values.length ? <span className="muted small">{t('refImportGroupMore', { count: g.distinct - g.values.length })}</span> : null}
+              </div>
+            ) : null}
+            {mine.length > 0 ? (
+              <button
+                type="button"
+                className="link-button small"
+                aria-expanded={shown}
+                onClick={() =>
+                  setOpen((prev) => {
+                    const next = new Set(prev)
+                    if (next.has(i)) next.delete(i)
+                    else next.add(i)
+                    return next
+                  })
+                }
+              >
+                {shown ? t('refImportGroupHide') : t('refImportGroupShow', { count: mine.length })}
+              </button>
+            ) : null}
+            {shown ? <ErrorLines errors={mine} /> : null}
+          </section>
+        )
+      })}
     </div>
   )
 }

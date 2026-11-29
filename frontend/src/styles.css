@@ -5654,3 +5654,36 @@ body.split-dragging {
   margin-left: auto;
   padding-bottom: 6px;
 }
+/* Erreurs d'import regroupées par cause et par valeur (ticket 6a8b5e78). */
+.ref-error-groups {
+  gap: 10px;
+}
+.ref-error-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--danger);
+  border-radius: 4px;
+  background: var(--panel);
+}
+.ref-error-group-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.88rem;
+}
+.ref-error-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.ref-error-value {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-muted);
+  font-size: 0.8rem;
+}
