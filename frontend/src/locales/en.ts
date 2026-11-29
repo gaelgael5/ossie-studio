@@ -557,6 +557,7 @@ export const en = {
     validation_asset_field_classification_invalid: 'field {{field}}: classification value {{value}} invalid for the scheme {{scheme}} (unknown scheme or level, or a single value allowed)',
     validation_asset_referentiel_link_broken: 'broken link to the reference list {{referentiel}} (property {{field}})',
     validation_asset_referentiel_link_partial: 'partial link to the reference list {{referentiel}} (property {{field}}): the key also needs {{missing}}',
+    validation_asset_referentiel_values_missing: 'property {{field}}: {{count}} declared value(s) missing from the reference list {{referentiel}} ({{values}})',
     validation_domain_assets_orphan: 'domain {{domain}}: {{count}} dataset(s) whose asset’s raw object is gone ({{datasets}}). Nothing is deleted; remove the asset in curation or collect the source again.',
     validation_domain_referentiel_links: 'domain {{domain}}: {{count}} broken or partial reference-list link(s) on manual datasets ({{fields}})',
     validation_reference_unknown: 'reference not found: {{ref}} ({{kind}})',
@@ -2505,6 +2506,13 @@ export const en = {
     domainFieldCount_one: '{{count}} field',
     domainFieldCount_other: '{{count}} fields',
     domainSeeAsset: 'See the asset',
+    // Declared values compared with the linked reference list (ticket 4cbb5f50).
+    refValuesOk_one: 'The declared value exists in the reference list.',
+    refValuesOk_other: 'The {{count}} declared values exist in the reference list.',
+    refValuesMissing_one: '{{count}} declared value missing from the reference list: {{values}}',
+    refValuesMissing_other: '{{count}} declared values missing from the reference list: {{values}}',
+    refValuesUnused_one: '{{count}} reference-list value never used: {{values}}',
+    refValuesUnused_other: '{{count}} reference-list values never used: {{values}}',
     // The derived dataset follows its asset (ticket f4cf2f77).
     domainAssetOrphan: 'Raw object gone',
     domainAssetOrphanHint: 'The raw object of this asset is gone from the source. The dataset is kept as is; remove the asset in Curation or collect the source again.',

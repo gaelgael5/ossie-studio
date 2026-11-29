@@ -558,6 +558,7 @@ export const fr = {
     validation_asset_field_classification_invalid: 'champ {{field}} : valeur de classification {{value}} invalide pour le schéma {{scheme}} (schéma ou niveau inconnu, ou une seule valeur permise)',
     validation_asset_referentiel_link_broken: 'lien cassé vers le référentiel {{referentiel}} (propriété {{field}})',
     validation_asset_referentiel_link_partial: 'lien partiel vers le référentiel {{referentiel}} (propriété {{field}}) : la clé demande aussi {{missing}}',
+    validation_asset_referentiel_values_missing: 'propriété {{field}} : {{count}} valeur(s) déclarée(s) absente(s) du référentiel {{referentiel}} ({{values}})',
     validation_domain_assets_orphan: 'domaine {{domain}} : {{count}} dataset(s) dont l’objet raw de l’asset a disparu ({{datasets}}). Rien n’est supprimé ; retirez l’asset dans la curation ou recollectez la source.',
     validation_domain_referentiel_links: 'domaine {{domain}} : {{count}} lien(s) de référentiel cassé(s) ou partiel(s) sur des datasets manuels ({{fields}})',
     validation_reference_unknown: 'référence introuvable : {{ref}} ({{kind}})',
@@ -2507,6 +2508,13 @@ export const fr = {
     domainFieldCount_one: '{{count}} champ',
     domainFieldCount_other: '{{count}} champs',
     domainSeeAsset: 'Voir l’asset',
+    // Valeurs déclarées comparées au référentiel lié (ticket 4cbb5f50).
+    refValuesOk_one: 'La valeur déclarée existe dans le référentiel.',
+    refValuesOk_other: 'Les {{count}} valeurs déclarées existent dans le référentiel.',
+    refValuesMissing_one: '{{count}} valeur déclarée absente du référentiel : {{values}}',
+    refValuesMissing_other: '{{count}} valeurs déclarées absentes du référentiel : {{values}}',
+    refValuesUnused_one: '{{count}} valeur du référentiel jamais utilisée : {{values}}',
+    refValuesUnused_other: '{{count}} valeurs du référentiel jamais utilisées : {{values}}',
     // Le dataset dérivé suit son asset (ticket f4cf2f77).
     domainAssetOrphan: 'Objet raw disparu',
     domainAssetOrphanHint: 'L’objet raw de cet asset a disparu de la source. Le dataset est gardé tel quel ; retirez l’asset dans la Curation ou recollectez la source.',

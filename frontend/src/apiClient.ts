@@ -1107,6 +1107,19 @@ export interface CurationAssetProperty {
   referentiel?: ReferentielLink | null
   /** Description venue de la source (f578d601), affichée si rien n'est rédigé. */
   source_description?: string
+  /** Valeurs déclarées dans raw comparées au référentiel lié (ticket 4cbb5f50). */
+  referentiel_values?: ReferentielValuesCheck | null
+}
+
+/** Écart entre les valeurs que raw déclare et celles du référentiel lié (ticket 4cbb5f50). */
+export interface ReferentielValuesCheck {
+  referentiel: string
+  property: string
+  declared: string[]
+  /** Déclarées dans raw, absentes du référentiel (avertissement). */
+  missing: string[]
+  /** Du référentiel, jamais déclarées par l'application (information). */
+  unused: string[]
 }
 
 /** Lien d'une propriété d'asset vers une propriété de référentiel (ticket 8269c642). */

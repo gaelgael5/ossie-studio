@@ -22,6 +22,7 @@ import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
 import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { LinkReferentielDialog, ReferentielLinkCell, useLinkTargets } from '../curation/ReferentielLink'
+import { ReferentielValuesNote } from '../curation/ReferentielValuesNote'
 import { IconButton } from '../components/IconButton'
 
 // Page « Curation » (ticket docflow aeb2e429) : les assets RETENUS de toutes les
@@ -559,15 +560,18 @@ function AssetPanel({
           onWrite={(p) => setWriting({ field: p.name, label: p.business_name || p.name })}
           onOpen={onOpen}
           linkCell={(p) => (
-            <ReferentielLinkCell
-              spaceId={spaceId}
-              branchId={branchId}
-              source={summary.source}
-              path={summary.path}
-              property={p}
-              canWrite={canLink}
-              onLink={(prop) => setLinking(prop.name)}
-            />
+            <div className="stack stack-tight">
+              <ReferentielLinkCell
+                spaceId={spaceId}
+                branchId={branchId}
+                source={summary.source}
+                path={summary.path}
+                property={p}
+                canWrite={canLink}
+                onLink={(prop) => setLinking(prop.name)}
+              />
+              {p.referentiel_values ? <ReferentielValuesNote check={p.referentiel_values} /> : null}
+            </div>
           )}
         />
       ) : null}
