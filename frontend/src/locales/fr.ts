@@ -1457,6 +1457,8 @@ export const fr = {
     cartoEnd_target: 'Cible',
     cartoPropertiesOf: 'Propriétés · {{type}}',
     cartoEditType: 'Modifier le type ↗',
+    cartoEditTypeHere: 'Modifier le type',
+    cartoEditTypeTitle: 'Modifier le type « {{type}} »',
     cartoChooseTypeFirst: 'Choisissez d’abord le type de l’objet.',
     cartoNoProperties: 'Ce type n’a pas de propriété ; ajoutez-en dans la fenêtre du type.',
     cartoMissingRequired: 'À renseigner avant d’enregistrer : {{properties}}.',
