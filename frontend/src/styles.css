@@ -5722,3 +5722,7 @@ body.split-dragging {
     grid-template-columns: 1fr;
   }
 }
+.ref-error-group > .link-button {
+  align-self: flex-start;
+  width: auto;
+}
