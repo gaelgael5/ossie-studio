@@ -335,3 +335,19 @@ describe('Référentiels — tags (ticket 43478978)', () => {
     expect(saved.model['x-key']).toEqual(['pays', 'mode'])
   })
 })
+
+describe('Référentiels — liste des imports sous celle des référentiels (ticket 645e7995)', () => {
+  it('onglet Imports : la liste est dans la colonne de gauche, sous les référentiels ; absente des autres onglets', async () => {
+    setup('/referentiels/delais/parametrage')
+    expect(await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Imports' })).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: /Imports/ }))
+    const list = await screen.findByRole('complementary', { name: 'Imports' })
+    const side = screen.getByRole('complementary', { name: 'Référentiels' }).parentElement!
+    expect(side).toContainElement(list)
+    expect(screen.getByRole('complementary', { name: 'Référentiels' }).compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await user.click(screen.getByRole('tab', { name: /Historique/ }))
+    expect(screen.queryByRole('complementary', { name: 'Imports' })).not.toBeInTheDocument()
+  })
+})

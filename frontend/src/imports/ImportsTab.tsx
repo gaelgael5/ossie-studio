@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import { useTranslation } from 'react-i18next'
@@ -967,12 +968,17 @@ export function ImportsTab({
   name,
   imports,
   readOnly,
+  listHost = null,
 }: {
   spaceId: string
   branchId: string
   name: string
   imports: ImportsApi
   readOnly: boolean
+  /** Ticket 645e7995 : la liste des imports se pose dans cet élément (colonne de
+   * gauche de l'écran des référentiels) ; l'import ouvert prend alors toute la
+   * largeur. Absent (type de cartographie) : la liste reste à gauche de l'import. */
+  listHost?: HTMLElement | null
 }) {
   const { t, i18n } = useTranslation()
   const [adding, setAdding] = useState(false)
@@ -988,8 +994,7 @@ export function ImportsTab({
   // (bug 9cf80cdb ; avant, ils étaient perdus sans un mot).
   const { guard, dialog } = useSwitchGuard()
   const leaving = current ? [`import:${current}`, `import-mapping:${current}`] : []
-  return (
-    <div className="ref-imports-layout">
+  const listPanel = (
       <aside className="panel stack" aria-label={t('refImports')}>
         <ErrorList messages={list.error ? errorMessages(t, list.error) : []} />
         {!readOnly ? (
@@ -1016,6 +1021,10 @@ export function ImportsTab({
           ))}
         </ul>
       </aside>
+  )
+  return (
+    <div className={listHost ? 'ref-imports-layout ref-imports-layout-full' : 'ref-imports-layout'}>
+      {listHost ? createPortal(listPanel, listHost) : listPanel}
       <section className="stack">
         {dialog}
         {adding ? (

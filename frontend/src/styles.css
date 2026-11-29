@@ -3076,6 +3076,14 @@ td.cell-error {
   gap: 16px;
   align-items: start;
 }
+/* Liste des imports posée sous celle des référentiels (ticket 645e7995) : l'import
+   ouvert prend toute la largeur. */
+.ref-imports-layout-full {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ref-side {
+  min-width: 0;
+}
 .ref-import-result {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
