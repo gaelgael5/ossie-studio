@@ -666,6 +666,7 @@ function ImportView({
   slug,
   readOnly,
   onDeleted,
+  bodyHost = null,
 }: {
   spaceId: string
   branchId: string
@@ -674,10 +675,13 @@ function ImportView({
   slug: string
   readOnly: boolean
   onDeleted: () => void
+  /** Où poser le contenu du sous-onglet (ticket f40f87f7, voir ImportsTab). */
+  bodyHost?: HTMLElement | null
 }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const [sub, setSub] = useState<Sub>('example')
+  const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const detail = useQuery({
@@ -801,6 +805,111 @@ function ImportView({
     return detail.isLoading ? <p className="muted">{t('loading')}</p> : <ErrorList messages={detail.error ? errorMessages(t, detail.error) : []} />
   }
   const errorLine = trial?.template_problems.find((p) => p.line)?.line ?? null
+  // Le contenu du sous-onglet ; posé sous la liste des imports quand il y en a une
+  // à gauche (type de cartographie), pour être collé au bord gauche.
+  const body = (
+    <>
+      {sub === 'example' ? (
+        <ExampleTab
+          imports={imports}
+          detail={data}
+          readOnly={readOnly}
+          preview={preview.data}
+          previewError={preview.error}
+          reading={effective}
+          onReading={setReading}
+          mapping={mapping}
+        />
+      ) : sub === 'preview' ? (
+        <>
+          <ErrorList messages={clearExample.error ? errorMessages(t, clearExample.error) : []} />
+          <PreviewTab
+            preview={preview.data}
+            unreadable={preview.isError}
+            onClear={!readOnly && data.example_size > 0 ? () => clearExample.mutate() : undefined}
+            filter={filter}
+            onFilter={setFilter}
+            filtered={filtering(settled) ? filtered.data : undefined}
+            filterError={filtering(settled) ? filtered.error : null}
+          />
+        </>
+      ) : (
+        // Disposition (ticket e2b9d7de) : l'éditeur à gauche, jusqu'au bas de la
+        // fenêtre ; à droite, les boutons empilés, le panneau « Importer » puis le
+        // résultat de l'essai.
+        // Même répartition pour les référentiels et les types (ticket 21e44635) :
+        // plus de place à droite pour les messages d'erreur.
+        <div className="ref-template-layout ref-template-layout-wide">
+          <div className="stack">
+            {preview.isError ? (
+              // Sans lecture du fichier, l'éditeur n'a aucune colonne à proposer après « $. » :
+              // le dire, sinon la complétion paraît simplement en panne (ticket 123631e5).
+              <p className="muted" role="note">
+                {t('refImportPathsUnreadable')}
+              </p>
+            ) : null}
+            <TemplateEditor
+              value={template ?? ''}
+              onChange={setTemplate}
+              onRun={() => run.mutate(template ?? '')}
+              onOpenSource={() => setSub('example')}
+              readOnly={readOnly}
+              ariaLabel={t('refImportTemplate')}
+              paths={preview.data?.paths}
+              errorLine={errorLine}
+              loading={t('loading')}
+            />
+          </div>
+          <div className="stack ref-template-side">
+            {/* Une ligne d'icônes (ticket 91ce0a65) : Tester, Résoudre, puis les deux
+                imports. Plus de bouton « Enregistrer le template » : le template
+                s'enregistre avec le bouton « Enregistrer » du haut de l'écran (et
+                Cmd/Ctrl+S), par le registre des modifications (`import:<slug>`). */}
+            <ImportRunPanel
+              imports={imports}
+              detail={data}
+              templateSaved={template === data.template}
+              readOnly={readOnly}
+              toolbarHost={toolbarHost}
+              leading={
+                <>
+                  <IconButton
+                    icon="play"
+                    label={t('refImportRun', { keys: t(isMac() ? 'refImportRunKeysMac' : 'refImportRunKeys') })}
+                    disabled={run.isPending}
+                    aria-busy={run.isPending}
+                    onClick={() => run.mutate(template ?? '')}
+                  />
+                  {!readOnly ? (
+                    <IconButton
+                      icon="wand"
+                      label={t('refImportResolve')}
+                      disabled={resolve.isPending}
+                      aria-busy={resolve.isPending}
+                      onClick={() => resolve.mutate()}
+                    />
+                  ) : null}
+                </>
+              }
+            />
+            {/* La documentation du langage, là où l'on écrit le template (ticket
+                35342e93) ; adresse en clair pour pouvoir la recopier. */}
+            <p className="small ref-template-doc">
+              {t('refImportJsltDoc')}{' '}
+              <a href={JSLT_DOC_URL} target="_blank" rel="noopener noreferrer" className="link-strong mono">
+                {JSLT_DOC_URL}
+              </a>
+            </p>
+            <div className="stack">
+              <h4>{t('refImportResult')}</h4>
+              {data.example_size === 0 ? <p className="empty-note">{t('refImportExampleNone')}</p> : null}
+              {trial ? <ImportReport report={trial} source={trialSource} itemPath={imports.itemPath} /> : <p className="muted">{t('refImportResultHint')}</p>}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
   return (
     <div className="stack">
       <div className="row">
@@ -848,6 +957,8 @@ function ImportView({
           </div>
         </div>
       ) : null}
+      {/* Les icônes du template se posent à droite de cette ligne (ticket 21e44635). */}
+      <div className="row ref-import-subtabs">
       <div className="tabs" role="tablist">
         {(['example', 'preview', 'template'] as Sub[]).map((key, index) => (
           <button
@@ -862,102 +973,9 @@ function ImportView({
           </button>
         ))}
       </div>
-      {sub === 'example' ? (
-        <ExampleTab
-          imports={imports}
-          detail={data}
-          readOnly={readOnly}
-          preview={preview.data}
-          previewError={preview.error}
-          reading={effective}
-          onReading={setReading}
-          mapping={mapping}
-        />
-      ) : sub === 'preview' ? (
-        <>
-          <ErrorList messages={clearExample.error ? errorMessages(t, clearExample.error) : []} />
-          <PreviewTab
-            preview={preview.data}
-            unreadable={preview.isError}
-            onClear={!readOnly && data.example_size > 0 ? () => clearExample.mutate() : undefined}
-            filter={filter}
-            onFilter={setFilter}
-            filtered={filtering(settled) ? filtered.data : undefined}
-            filterError={filtering(settled) ? filtered.error : null}
-          />
-        </>
-      ) : (
-        // Disposition (ticket e2b9d7de) : l'éditeur à gauche, jusqu'au bas de la
-        // fenêtre ; à droite, les boutons empilés, le panneau « Importer » puis le
-        // résultat de l'essai.
-        <div className="ref-template-layout">
-          <div className="stack">
-            {preview.isError ? (
-              // Sans lecture du fichier, l'éditeur n'a aucune colonne à proposer après « $. » :
-              // le dire, sinon la complétion paraît simplement en panne (ticket 123631e5).
-              <p className="muted" role="note">
-                {t('refImportPathsUnreadable')}
-              </p>
-            ) : null}
-            <TemplateEditor
-              value={template ?? ''}
-              onChange={setTemplate}
-              onRun={() => run.mutate(template ?? '')}
-              onOpenSource={() => setSub('example')}
-              readOnly={readOnly}
-              ariaLabel={t('refImportTemplate')}
-              paths={preview.data?.paths}
-              errorLine={errorLine}
-              loading={t('loading')}
-            />
-          </div>
-          <div className="stack ref-template-side">
-            {/* Une ligne d'icônes (ticket 91ce0a65) : Tester, Résoudre, puis les deux
-                imports. Plus de bouton « Enregistrer le template » : le template
-                s'enregistre avec le bouton « Enregistrer » du haut de l'écran (et
-                Cmd/Ctrl+S), par le registre des modifications (`import:<slug>`). */}
-            <ImportRunPanel
-              imports={imports}
-              detail={data}
-              templateSaved={template === data.template}
-              readOnly={readOnly}
-              leading={
-                <>
-                  <IconButton
-                    icon="play"
-                    label={t('refImportRun', { keys: t(isMac() ? 'refImportRunKeysMac' : 'refImportRunKeys') })}
-                    disabled={run.isPending}
-                    aria-busy={run.isPending}
-                    onClick={() => run.mutate(template ?? '')}
-                  />
-                  {!readOnly ? (
-                    <IconButton
-                      icon="wand"
-                      label={t('refImportResolve')}
-                      disabled={resolve.isPending}
-                      aria-busy={resolve.isPending}
-                      onClick={() => resolve.mutate()}
-                    />
-                  ) : null}
-                </>
-              }
-            />
-            {/* La documentation du langage, là où l'on écrit le template (ticket
-                35342e93) ; adresse en clair pour pouvoir la recopier. */}
-            <p className="small ref-template-doc">
-              {t('refImportJsltDoc')}{' '}
-              <a href={JSLT_DOC_URL} target="_blank" rel="noopener noreferrer" className="link-strong mono">
-                {JSLT_DOC_URL}
-              </a>
-            </p>
-            <div className="stack">
-              <h4>{t('refImportResult')}</h4>
-              {data.example_size === 0 ? <p className="empty-note">{t('refImportExampleNone')}</p> : null}
-              {trial ? <ImportReport report={trial} source={trialSource} itemPath={imports.itemPath} /> : <p className="muted">{t('refImportResultHint')}</p>}
-            </div>
-          </div>
-        </div>
-      )}
+      <div ref={setToolbarHost} className="ref-import-toolbar-slot" />
+      </div>
+      {bodyHost ? createPortal(body, bodyHost) : body}
     </div>
   )
 }
@@ -982,6 +1000,9 @@ export function ImportsTab({
 }) {
   const { t, i18n } = useTranslation()
   const [adding, setAdding] = useState(false)
+  // Type de cartographie (ticket f40f87f7) : le contenu de l'import ouvert se pose
+  // sous la liste et l'en-tête, sur toute la largeur, collé au bord gauche.
+  const [bodyHost, setBodyHost] = useState<HTMLDivElement | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const list = useQuery({
     queryKey: ['referentielImports', spaceId, branchId, name],
@@ -1023,33 +1044,37 @@ export function ImportsTab({
       </aside>
   )
   return (
-    <div className={listHost ? 'ref-imports-layout ref-imports-layout-full' : 'ref-imports-layout'}>
-      {listHost ? createPortal(listPanel, listHost) : listPanel}
-      <section className="stack">
-        {dialog}
-        {adding ? (
-          <AddImportDialog
-            imports={imports}
-            onClose={() => setAdding(false)}
-            onCreated={(slug) => {
-              setAdding(false)
-              setSelected(slug)
-            }}
-          />
-        ) : null}
-        {current ? (
-          <ImportView
-            key={current}
-            spaceId={spaceId}
-            branchId={branchId}
-            name={name}
-            imports={imports}
-            slug={current}
-            readOnly={readOnly}
-            onDeleted={() => setSelected(null)}
-          />
-        ) : null}
-      </section>
+    <div className="stack">
+      <div className={listHost ? 'ref-imports-layout ref-imports-layout-full' : 'ref-imports-layout'}>
+        {listHost ? createPortal(listPanel, listHost) : listPanel}
+        <section className="stack">
+          {dialog}
+          {adding ? (
+            <AddImportDialog
+              imports={imports}
+              onClose={() => setAdding(false)}
+              onCreated={(slug) => {
+                setAdding(false)
+                setSelected(slug)
+              }}
+            />
+          ) : null}
+          {current ? (
+            <ImportView
+              key={current}
+              spaceId={spaceId}
+              branchId={branchId}
+              name={name}
+              imports={imports}
+              slug={current}
+              readOnly={readOnly}
+              onDeleted={() => setSelected(null)}
+              bodyHost={listHost ? null : bodyHost}
+            />
+          ) : null}
+        </section>
+      </div>
+      {listHost ? null : <div ref={setBodyHost} className="ref-imports-body" />}
     </div>
   )
 }

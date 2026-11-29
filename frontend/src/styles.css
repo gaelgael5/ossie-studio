@@ -3078,6 +3078,14 @@ td.cell-error {
 }
 /* Liste des imports posée sous celle des référentiels (ticket 645e7995) : l'import
    ouvert prend toute la largeur. */
+/* Type de cartographie (ticket f40f87f7) : le contenu du sous-onglet collé au bord
+   gauche ; l'éditeur de template réduit d'environ 20 % (≈ 60 % de la largeur), la
+   colonne des icônes et du résultat prend le reste. */
+/* Deux classes : `.ref-template-layout`, plus bas dans la feuille, l'emporterait.
+   21fr / 19fr : à 2000 px, l'éditeur passe d'environ 1180 px à 940 px (−20 %). */
+.ref-template-layout.ref-template-layout-wide {
+  grid-template-columns: minmax(0, 21fr) minmax(280px, 19fr);
+}
 .ref-imports-layout-full {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -5339,6 +5347,28 @@ body.split-dragging {
 /* « Annuler » / « Enregistrer » de l'onglet Imports d'un référentiel, à droite du titre. */
 .ref-head-actions {
   margin-left: auto;
+}
+@media (max-width: 900px) {
+  .ref-template-layout.ref-template-layout-wide {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Ligne des sous-onglets d'un import, icônes du template à droite (ticket 21e44635). */
+.ref-import-subtabs {
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.ref-import-subtabs > .tabs {
+  border-bottom: 0;
+  margin-bottom: 0;
+}
+.ref-import-toolbar-slot {
+  margin-left: auto;
+  padding-bottom: 6px;
 }
 
 /* --- Property grid (epic « Property grid », ticket 83c2cf15) -------------------------

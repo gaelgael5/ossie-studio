@@ -79,7 +79,7 @@ export function FoldedProperties({
   const folded = all.filter((p) => !visible.includes(p))
   const visibleKey = visible.join('\u0000')
   const uischema = useMemo(
-    () => sheetUiSchema(sectionsOf(schema, categories, visibleKey.split('\u0000'), t('pgNoCategory'))),
+    () => sheetUiSchema(sectionsOf(schema, categories, visibleKey.split('\u0000'), t('pgNoCategory'), t('pgArchimate'))),
     [schema, categories, visibleKey, t],
   )
   // Les problèmes de l'écran (codes) deviennent les messages affichés sous les champs.

@@ -153,7 +153,8 @@ export function ImportReport({
     <div className="stack" role="status">
       <div className="ref-counters">
         <span>{t('refImportLines', { count: report.lines ?? 0 })}</span>
-        <span className="badge">{t('refImportNew', { count: report.new ?? 0 })}</span>
+        {/* Fond primaire : sans fond, le texte blanc du badge était illisible (ticket 21e44635). */}
+        <span className="badge badge-ok">{t('refImportNew', { count: report.new ?? 0 })}</span>
         <span className="badge badge-warn">{t('refImportModified', { count: report.modified ?? 0 })}</span>
         <span className="badge badge-muted">{t('refImportUnchanged', { count: report.unchanged ?? 0 })}</span>
         {report.deleted ? (

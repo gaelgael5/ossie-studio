@@ -28,6 +28,7 @@ from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
 from ossie_studio.cartographie.catalog import catalog
+from ossie_studio.cartographie.categories import TypeCategories, cleaned
 from ossie_studio.cartographie.diagram import delete_object, models_retaining
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates, file_dates
@@ -250,6 +251,11 @@ def _detail(
         "referentiel_links": object_links(
             obj, path, space.links.get(obj.type, []), space.referentiels, space.problems
         ),
+        # Les catégories des propriétés de son type (ticket fc3d76ee) : les sections
+        # de la fiche (ticket 83c2cf15). Entrées inconnues ignorées.
+        "categories": cleaned(
+            space.categories.get(obj.type, TypeCategories()), ctype.properties if ctype else {}
+        ).payload(),
     }
 
 

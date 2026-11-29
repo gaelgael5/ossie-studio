@@ -266,3 +266,25 @@ async def test_api_lit_et_enregistre_les_categories(space: ApiSpace) -> None:
     # Sans `categories` (agent, ancien écran) : celles du fichier restent.
     kept = await space.client.put(url, json={"schema": detail["document"]})
     assert kept.json()["categories"]["properties"] == {"criticite": "classification"}
+
+
+async def test_fiche_d_un_objet_porte_les_categories_de_son_type(space: ApiSpace) -> None:
+    """Ticket 83c2cf15 : la fiche range les propriétés en sections = catégories."""
+    forge_edit(
+        space,
+        {
+            EXTEND_FILE: (
+                "categories:\n- slug: classification\n  libelle: Classification\n"
+                "proprietes:\n  criticite:\n    categorie: classification\n"
+                "  fantome:\n    categorie: classification\n"
+            ),
+            "cartographie/objets/application/app-01.yaml": (
+                "cle: APP-01\ntype: application\nnom: Caisse\nproprietes:\n  criticite: haute\n"
+            ),
+        },
+    )
+    fiche = (await space.client.get(f"{space.base}/cartographie/objets/application/APP-01")).json()
+    assert fiche["categories"] == {
+        "categories": [{"slug": "classification", "label": "Classification"}],
+        "properties": {"criticite": "classification"},
+    }

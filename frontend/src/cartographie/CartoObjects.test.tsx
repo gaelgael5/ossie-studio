@@ -106,7 +106,10 @@ function setup(
 ) {
   const calls: Call[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
-  let app = appDetail(options.app ?? { criticite: 'haute', responsable: 'Équipe Ventes', version: 'v2', protocole: 'REST' }, options.schema)
+  let app = {
+    ...appDetail(options.app ?? { criticite: 'haute', responsable: 'Équipe Ventes', version: 'v2', protocole: 'REST' }, options.schema),
+    categories: options.categories ?? { categories: [], properties: {} },
+  }
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {

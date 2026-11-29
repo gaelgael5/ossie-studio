@@ -419,7 +419,7 @@ function Row({
   children: ReactNode
 }) {
   return (
-    <div className={`pg-row${modified ? ' modified' : ''}${messages.length > 0 ? ' invalid' : ''}`} data-path={path}>
+    <div className={`pg-row${modified ? ' modified' : ''}${messages.length > 0 ? ' invalid' : ''}`} data-testid={`pg-row-${path}`}>
       <span className="pg-name" title={hint || label}>
         {label}
         {required ? <span className="pg-required">{' *'}</span> : null}

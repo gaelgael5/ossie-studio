@@ -16,9 +16,12 @@ SurveyJS, Form.io.
   repliée ; `format: date` → date ; format couleur (`color`, `hex-color`) → pastille +
   code ; texte long (`format: textarea`/`markdown`, `x-multiline`, `maxLength` > 200)
   → zone de texte ; sinon champ texte. Les inspecteurs affichent ce contrôle en lecture.
-- `uischema.ts` — la mise en page (UI schema de JSON Forms) est **générée** : une section
-  par catégorie du type (fichier d'extension), « Sans catégorie » en dernier ; un type
-  sans catégorie n'a pas de section. Jamais écrite sur disque.
+- `uischema.ts` — la mise en page (UI schema de JSON Forms) est **générée** : les
+  attributs propres au type ArchiMate (`x-archimate`) ouvrent la fiche dans leur section
+  « Attributs ArchiMate » ; puis une section par catégorie du type (fichier d'extension),
+  « Sans catégorie » en dernier ; un type sans catégorie n'a pas de section. Jamais
+  écrite sur disque. Les catégories arrivent avec la fiche d'un objet (`categories` du
+  détail d'un objet, côté serveur).
 - `PropertySheet.tsx` — les rendus maison et la fiche :
   - **lecture d'abord** : nom de la propriété (chasse fixe atténuée, colonne fixe),
     valeur en texte normal, tiret atténué si vide ; aucune bordure au repos ;
@@ -41,3 +44,10 @@ SurveyJS, Form.io.
 ## Où il sert
 
 - Fiche d'un objet de cartographie et onglet « Résumé » d'un type (ticket 83c2cf15).
+
+## Historique
+
+Une autre version du ticket 83c2cf15, maison et sans JSON Forms, a été livrée en
+parallèle sur `dev`. Gael a gardé la version JSON Forms (conforme à sa décision) ; en
+ont été repris : les catégories renvoyées avec le détail d'un objet et la section
+« Attributs ArchiMate », ainsi que ses tests de l'onglet Résumé (adaptés).

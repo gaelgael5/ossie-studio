@@ -6,9 +6,9 @@ import { api, sessionCapabilities } from '../apiClient'
 import type {
   ArchimateTypeInfo,
   CartoCatalog,
+  CartoCategories,
   CartoObjectDetail,
   CartoObjectReferentielLink,
-  CartoCategories,
   CartoObjectSummary,
   CartoRelationSide,
   CartoTypeSummary,
@@ -184,12 +184,12 @@ function ObjectEditor({
   const [properties, setProperties] = useState<Props>(detail?.properties ?? {})
   const [opened, setOpened] = useState<string[]>([])
   const [writing, setWriting] = useState(false)
-  // Le type porte aussi les catégories de ses propriétés (sections de la fiche, epic
-  // « Property grid ») : lu pour un objet existant comme pour un nouveau.
+  // Un nouvel objet lit son type (schéma et catégories des propriétés) ; un objet
+  // existant les reçoit avec sa fiche.
   const typeDetail = useQuery({
     queryKey: ['carto-type', spaceId, branchId, type],
     queryFn: () => api.getCartoType(spaceId, branchId, type),
-    enabled: type !== '',
+    enabled: isNew && type !== '',
   })
   // Les propriétés en erreur selon le schéma du type (validation de la fiche).
   const [sheetErrors, setSheetErrors] = useState<Set<string>>(new Set())
@@ -479,8 +479,8 @@ function ObjectEditor({
             readOnly={readOnly}
             problems={fieldProblems}
             missing={missing}
-            categories={typeDetail.data?.categories ?? null}
-            categoriesPending={type !== '' && typeDetail.isPending}
+            categories={(isNew ? typeDetail.data?.categories : detail.categories) ?? null}
+            categoriesPending={isNew && type !== '' && typeDetail.isPending}
             onErrors={setSheetErrors}
             onChange={setProperties}
             onOpen={(p) => setOpened((list) => [...list, p])}

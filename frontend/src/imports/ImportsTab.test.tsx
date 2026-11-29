@@ -390,7 +390,7 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     expect(within(panel).queryByLabelText('Mode')).not.toBeInTheDocument()
     // Pas de « Web API » : les API des référentiels sont en lecture seule.
     expect(panel).not.toHaveTextContent('POST /api')
-    await user.click(within(panel).getByRole('button', { name: EXAMPLE }))
+    await user.click(screen.getByRole('button', { name: EXAMPLE }))
     expect(await within(panel).findByText(/Import de transporteur.exemple.csv enregistré/)).toBeInTheDocument()
     expect(within(panel).getByText('1 nouvelle(s)')).toBeInTheDocument()
     const form = importCall(calls)!.body as FormData
@@ -409,7 +409,7 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     const user = await openTemplate()
     const panel = screen.getByRole('region', { name: 'Importer' })
     expect(panel).toHaveTextContent('Seuls les éléments venus de cet import')
-    await user.click(within(panel).getByRole('button', { name: EXAMPLE }))
+    await user.click(screen.getByRole('button', { name: EXAMPLE }))
     expect(await within(panel).findByText('1 supprimée(s)')).toBeInTheDocument()
     expect(within(panel).getByText('2 absent(s) gardé(s)')).toBeInTheDocument()
     const diffs = within(panel).getByRole('list', { name: 'Différences avec les valeurs actuelles' })
@@ -441,11 +441,10 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
   it('un autre fichier déposé part avec l’import', async () => {
     const calls = setup()
     const user = await openTemplate()
-    const panel = screen.getByRole('region', { name: 'Importer' })
     // « Importer un fichier… » ouvre le choix ; l'import part dès le fichier choisi.
-    expect(within(panel).getByRole('button', { name: 'Importer un fichier…' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Importer un fichier…' })).toBeEnabled()
     const file = new File(['Pays;Mode;Delai\nFR;site;2\n'], 'novembre.csv', { type: 'text/csv' })
-    await user.upload(within(panel).getByLabelText('Fichier à importer'), file)
+    await user.upload(screen.getByLabelText('Fichier à importer'), file)
     await waitFor(() => expect(importCall(calls)).toBeDefined())
     expect(((importCall(calls)!.body as FormData).get('file') as File).name).toBe('novembre.csv')
   })
@@ -459,7 +458,7 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     })
     const user = await openTemplate()
     const panel = screen.getByRole('region', { name: 'Importer' })
-    await user.click(within(panel).getByRole('button', { name: EXAMPLE }))
+    await user.click(screen.getByRole('button', { name: EXAMPLE }))
     expect(await within(panel).findByText(/Import refusé : 1 ligne\(s\) en erreur/)).toBeInTheDocument()
     expect(within(panel).getByRole('list', { name: 'Erreurs du template' })).toHaveTextContent('ligne 4')
   })
@@ -647,5 +646,32 @@ describe('Imports — ouvrir un autre import avec des modifications en attente (
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     // La doublure rend le libellé de DETAIL : l'import ouvert se reconnaît à son slug.
     expect(await screen.findByText('autre')).toBeInTheDocument()
+  })
+})
+
+describe('Type de cartographie — contenu de l’import collé à gauche (ticket f40f87f7)', () => {
+  it('sans liste posée ailleurs : le contenu du sous-onglet est sous la liste, hors de la grille', async () => {
+    setup()
+    const select = await screen.findByLabelText('Stratégie de suppression')
+    const list = screen.getByRole('complementary', { name: 'Imports' })
+    const grid = list.parentElement!
+    expect(grid).toHaveClass('ref-imports-layout')
+    expect(grid).not.toContainElement(select)
+    expect(grid).toContainElement(screen.getByRole('tab', { name: '1. Fichier d’exemple' }))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: '3. Template JSLT' }))
+    expect(screen.getByLabelText('Template JSLT').closest('.ref-template-layout')).toHaveClass('ref-template-layout-wide')
+  })
+})
+
+describe('Import — icônes sur la ligne des sous-onglets (ticket 21e44635)', () => {
+  it('les icônes du template sont à droite des sous-onglets, seulement sur Template JSLT ; « nouvelles » lisible', async () => {
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: '3. Template JSLT' }))
+    const toolbar = screen.getByRole('toolbar', { name: 'Actions du template' })
+    expect(toolbar.closest('.ref-import-subtabs')).not.toBeNull()
+    await user.click(screen.getByRole('tab', { name: '2. Aperçu' }))
+    expect(screen.queryByRole('toolbar', { name: 'Actions du template' })).not.toBeInTheDocument()
   })
 })

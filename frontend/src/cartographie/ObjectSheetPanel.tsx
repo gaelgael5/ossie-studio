@@ -122,7 +122,7 @@ function ObjectSheet({
   useUnsaved(`object:${detail.ref}`, { label: detail.name, dirty: writable && changed > 0, saveable }, () => save.mutateAsync(), reset)
   const color = objectColor(schema, properties)
   return (
-    <div className="stack" aria-label={t('pgSheetOf', { name: detail.name })}>
+    <section className="stack" aria-label={t('pgSheet', { name: detail.name })}>
       <div className="pg-head">
         <h3 className="pg-head-title">
           {color ? <span className="pg-object-color" style={{ background: color }} /> : null}
@@ -139,10 +139,10 @@ function ObjectSheet({
           {t('pgOpenSheet')}
         </Link>
         {changed > 0 || errors > 0 ? (
-          <span className="pg-counter push-right">
-            {changed > 0 ? t('pgChanges', { count: changed }) : null}
-            {changed > 0 && errors > 0 ? ' · ' : null}
-            {errors > 0 ? <span className="pg-counter-errors">{t('pgErrors', { count: errors })}</span> : null}
+          <span className={`pg-counter push-right${errors > 0 ? ' pg-counter-errors' : ''}`}>
+            {[changed > 0 ? t('pgChanges', { count: changed }) : '', errors > 0 ? t('pgErrors', { count: errors }) : '']
+              .filter(Boolean)
+              .join(' · ')}
           </span>
         ) : null}
         {writable && changed > 0 ? (
@@ -176,7 +176,7 @@ function ObjectSheet({
           opened={opened}
           readOnly={!writable}
           problems={problems}
-          categories={categories}
+          categories={detail.categories ?? categories}
           locked={linked}
           marks={marks}
           label={t('pgSheetOf', { name: detail.name })}
@@ -187,6 +187,6 @@ function ObjectSheet({
       ) : (
         <p className="muted">{t('cartoNoProperties')}</p>
       )}
-    </div>
+    </section>
   )
 }

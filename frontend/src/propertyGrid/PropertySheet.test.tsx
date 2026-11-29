@@ -73,6 +73,15 @@ describe('contrôle déduit du schéma', () => {
     expect(sections.map((s) => s.label)).toEqual(['Métier', 'Technique', 'Sans catégorie'])
     expect(sections[1].names).toEqual(['type_d_application', 'technologie'])
     expect(sectionsOf(SCHEMA, null, ['criticite'], 'x')).toEqual([{ label: null, names: ['criticite'] }])
+    // Les attributs ArchiMate ouvrent la fiche dans leur propre section.
+    const withAttribute = { ...SCHEMA, properties: { acces: { type: 'string', 'x-archimate': true }, ...SCHEMA.properties } }
+    const archimate = sectionsOf(withAttribute, CATEGORIES, null, 'Sans catégorie', 'Attributs ArchiMate')
+    expect(archimate.map((s) => s.label)).toEqual(['Attributs ArchiMate', 'Métier', 'Technique', 'Sans catégorie'])
+    expect(archimate[0].names).toEqual(['acces'])
+    expect(sectionsOf(withAttribute, null, null, 'Sans catégorie', 'Attributs ArchiMate').map((s) => s.label)).toEqual([
+      'Attributs ArchiMate',
+      'Sans catégorie',
+    ])
   })
 
   it('lit les chemins de champ du serveur', () => {

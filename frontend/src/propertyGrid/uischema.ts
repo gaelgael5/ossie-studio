@@ -18,25 +18,35 @@ export interface Section {
 }
 
 /** Les sections d'une fiche : `visible` restreint les propriétés montrées (repli des
- *  facultatives vides), dans l'ordre du schéma ; une section vide n'est pas rendue. */
+ *  facultatives vides), dans l'ordre du schéma ; une section vide n'est pas rendue.
+ *  Avec `archimate`, les attributs propres au type ArchiMate (`x-archimate` : sens d'un
+ *  accès…) ouvrent la fiche dans leur propre section : ils ne se catégorisent pas. */
 export function sectionsOf(
   schema: Schema,
   categories: Categories | null | undefined,
   visible: string[] | null,
   uncategorized: string,
+  archimate?: string,
 ): Section[] {
-  const names = propertiesOf(schema)
+  const props = Object.fromEntries(propertiesOf(schema))
+  const all = propertiesOf(schema)
     .map(([name]) => name)
     .filter((name) => !visible || visible.includes(name))
-  if (names.length === 0) return []
-  if (!categories || categories.categories.length === 0) return [{ label: null, names }]
+  const attributes = archimate ? all.filter((name) => Boolean(props[name]?.['x-archimate'])) : []
+  const names = all.filter((name) => !attributes.includes(name))
+  const head: Section[] = attributes.length > 0 ? [{ label: archimate ?? null, names: attributes }] : []
+  if (names.length === 0) return head
+  if (!categories || categories.categories.length === 0) {
+    // Sans catégorie : une seule liste ; après les attributs ArchiMate, elle se nomme.
+    return [...head, { label: head.length > 0 ? uncategorized : null, names }]
+  }
   const known = new Set(categories.categories.map((c) => c.slug))
   const sections: Section[] = categories.categories.map((c) => ({
     label: c.label,
     names: names.filter((name) => categories.properties[name] === c.slug),
   }))
   sections.push({ label: uncategorized, names: names.filter((name) => !known.has(categories.properties[name])) })
-  return sections.filter((s) => s.names.length > 0)
+  return [...head, ...sections].filter((s) => s.names.length > 0)
 }
 
 /** Le pointeur JSON d'une propriété de premier niveau (`~` et `/` échappés). */
