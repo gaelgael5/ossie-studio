@@ -254,8 +254,14 @@ def _kind(value: Any) -> str:
     return "string"
 
 
+_BAREWORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
 def _plain(name: str) -> bool:
-    return bool(name) and all(c.isalnum() or c == "_" for c in name) and not name[0].isdigit()
+    # ASCII seulement, et non `str.isalnum()` qui accepte « é » : l'éditeur JSLT
+    # (`jslt-paths.js`) n'admet après le point que cette forme, et écartait sans le
+    # dire `$.Libellé` de l'auto-complétion (bug c4fe7e41). Sinon : `$["Libellé"]`.
+    return _BAREWORD.fullmatch(name) is not None
 
 
 def _walk(value: Any, path: str, found: dict[str, str], depth: int) -> None:
