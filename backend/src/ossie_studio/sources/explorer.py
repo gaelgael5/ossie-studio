@@ -21,9 +21,8 @@ taille et date de modification).
 from __future__ import annotations
 
 import hashlib
-import subprocess
 import threading
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -42,7 +41,12 @@ from ossie_studio.parsers.conventions import (
 )
 from ossie_studio.parsers.markdown import DOCS_INDEX, parse_docs_index
 from ossie_studio.parsers.openapi_full import CONTRACTS_INDEX, parse_contracts_index
-from ossie_studio.sources.collect_core import RAW_DIR, TECH_MANIFEST_NAME, parse_tech_manifest
+from ossie_studio.sources.collect_core import (
+    RAW_DIR,
+    TECH_MANIFEST_NAME,
+    TechManifest,
+    parse_tech_manifest,
+)
 from ossie_studio.sources.manifest import ManifestError, parse_manifest
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
@@ -136,6 +140,11 @@ def view_anchors(path: Path) -> tuple[tuple[str, str, str], ...]:
         text = path.read_text(encoding="utf-8") if path.is_file() else None
     except (OSError, UnicodeDecodeError):
         return ()
+    return anchors_of(text)
+
+
+def anchors_of(text: str | None) -> tuple[tuple[str, str, str], ...]:
+    """Les ancres choisies d'un `.view.yaml` donné par son texte (None : aucune)."""
     return tuple(
         (target, anchor_text(link.get("from")), anchor_text(link.get("to")))
         for target, link in custom_links(text).items()
@@ -316,17 +325,12 @@ class SourceIndex:
 # sert plusieurs espaces et branches, on ne garde pas tout indéfiniment.
 _SCHEMA_CACHE: dict[str, tuple[int, int, SchemaSummary]] = {}
 _SCHEMA_CACHE_MAX = 200_000
-# Blobs de `raw/` au point de reprise : immuables pour un commit donné, donc
-# jamais invalidés (seulement bornés).
-_REVIEW_CACHE: dict[tuple[str, str], dict[str, str] | None] = {}
-_REVIEW_CACHE_MAX = 256
 _LOCK = threading.Lock()
 
 
 def clear_caches() -> None:
     with _LOCK:
         _SCHEMA_CACHE.clear()
-        _REVIEW_CACHE.clear()
         _EXTEND_CACHE.clear()
 
 
@@ -511,11 +515,6 @@ def _view_name(schema_name: str) -> str:
     return f"{schema_name[: -len(SCHEMA_SUFFIX)]}.view.yaml"
 
 
-def _with_anchors(module: ModuleFacts | None, view: Path) -> ModuleFacts | None:
-    """Les faits d'un module complétés des ancres de son `.view.yaml`."""
-    return replace(module, anchors=view_anchors(view)) if module else None
-
-
 def extend_counts(path: Path) -> FunctionCounts:
     """Compteurs du `.extend.yaml` d'un objet (absent : zéro), relus seulement
     si le fichier a changé."""
@@ -604,75 +603,18 @@ def _full_schema(path: Path) -> dict[str, Any]:
 # --- Point de reprise de la revue ---------------------------------------------
 
 
-def head_commit(workdir: Path) -> str | None:
-    """Sha de HEAD d'une copie : la tête publiée (la vue de brouillon est un
-    worktree détaché posé sur elle). None hors dépôt git (tests sur dossier nu)."""
-    try:
-        out = subprocess.run(
-            ["git", "rev-parse", "--verify", "-q", "HEAD"],  # noqa: S607
-            cwd=workdir,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return (out.stdout.strip() or None) if out.returncode == 0 else None
-
-
-def published_raw_blobs(workdir: Path, slug: str, base_sha: str | None) -> dict[str, str] | None:
-    """Blobs des schémas de `raw/` à la tête publiée (nom → id de blob), ou None
-    si le commit est illisible. Base des badges « nouveau » / « modifié » (ticket
-    docflow aad1d3c6 : écart entre ma vue et la branche publiée, plus de point de
-    reprise). Lit l'arbre git (`ls-tree`) sans relire aucun contenu, une fois par
-    commit."""
-    if not base_sha:
-        return None
-    key = (base_sha, slug)
-    with _LOCK:
-        if key in _REVIEW_CACHE:
-            return _REVIEW_CACHE[key]
-    rel = f"{SOURCES_DIR}/{slug}/{RAW_DIR}/"
-    try:
-        # Appel local (aucun accès réseau) ; la vue de brouillon est un worktree
-        # qui partage les objets de la copie, le commit y est donc lisible.
-        out = subprocess.run(  # noqa: S603 — arguments fixes, sha issu de git rev-parse
-            ["git", "ls-tree", base_sha, "--", rel],  # noqa: S607
-            cwd=workdir,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    blobs: dict[str, str] | None
-    if out.returncode != 0:
-        blobs = None
-    else:
-        blobs = {}
-        for line in out.stdout.splitlines():
-            meta, _, path = line.partition("\t")
-            parts = meta.split()
-            if len(parts) == 3 and parts[1] == "blob" and path.endswith(SCHEMA_SUFFIX):
-                blobs[path.rsplit("/", 1)[-1]] = parts[2]
-    with _LOCK:
-        if len(_REVIEW_CACHE) >= _REVIEW_CACHE_MAX:
-            _REVIEW_CACHE.clear()
-        _REVIEW_CACHE[key] = blobs
-    return blobs
-
-
 # --- Construction de l'index --------------------------------------------------
 
 
 @dataclass(frozen=True)
-class _SourceMeta:
+class SourceMeta:
     label: str
     type: str
     database: str
     rules: list[dict[str, Any]]
+
+
+_SourceMeta = SourceMeta
 
 
 def _read_source_meta(source_dir: Path, slug: str) -> _SourceMeta:
@@ -681,6 +623,11 @@ def _read_source_meta(source_dir: Path, slug: str) -> _SourceMeta:
         text = manifest_file.read_text(encoding="utf-8")
     except OSError:
         return _SourceMeta(slug, "", "", [])
+    return source_meta(text, slug)
+
+
+def source_meta(text: str, slug: str) -> SourceMeta:
+    """Ce que l'explorateur lit du manifeste d'une source, donné par son texte."""
     try:
         manifest = parse_manifest(text)
     except ManifestError:
@@ -717,16 +664,41 @@ def _lenient_meta(text: str, slug: str) -> _SourceMeta:
 def _tech_origins(raw_dir: Path) -> dict[str, tuple[str, str, str, str]]:
     """Schéma → (fichier d'origine, parseur, checksum, branche), d'après les manifestes techniques
     de `raw/` (`manifest.yaml` et un `manifest-<parseur>.yaml` par plugin)."""
-    out: dict[str, tuple[str, str, str, str]] = {}
-    index_files = sorted(raw_dir.glob("manifest*.yaml"))
-    for index_file in index_files:
+    manifests = []
+    for index_file in sorted(raw_dir.glob("manifest*.yaml")):
         try:
-            tech = parse_tech_manifest(index_file.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError):
+            text = index_file.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        manifests.append((index_file.name, read_tech_manifest(text)))
+    return tech_origins(manifests)
+
+
+def is_tech_manifest_name(name: str) -> bool:
+    """Un manifeste technique de `raw/` (`manifest.yaml`, `manifest-<parseur>.yaml`)."""
+    return name.startswith("manifest") and name.endswith(".yaml") and "/" not in name
+
+
+def read_tech_manifest(text: str) -> TechManifest | None:
+    """Le manifeste technique d'un texte ; None s'il est illisible."""
+    try:
+        return parse_tech_manifest(text)
+    except (yaml.YAMLError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def tech_origins(
+    manifests: Iterable[tuple[str, TechManifest | None]],
+) -> dict[str, tuple[str, str, str, str]]:
+    """Schéma → (fichier d'origine, parseur, checksum, branche), d'après les manifestes
+    techniques donnés par (nom de fichier, manifeste lu), dans l'ordre des noms."""
+    out: dict[str, tuple[str, str, str, str]] = {}
+    for name, tech in manifests:
+        if tech is None:
             continue
         default_parser = ""
-        if index_file.name != TECH_MANIFEST_NAME:
-            default_parser = index_file.name.removeprefix("manifest-").removesuffix(".yaml")
+        if name != TECH_MANIFEST_NAME:
+            default_parser = name.removeprefix("manifest-").removesuffix(".yaml")
         for source, entry in sorted(tech.entries.items()):
             for dest in entry.destinations:
                 out.setdefault(
@@ -740,8 +712,17 @@ def _read_docs(raw_dir: Path) -> list[ExplorerDocument]:
     if not index_file.is_file():
         return []
     try:
-        entries = parse_docs_index(index_file.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+        text = index_file.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return docs_of(text)
+
+
+def docs_of(text: str) -> list[ExplorerDocument]:
+    """Les documents de `raw/docs/`, d'après l'index des documents (son texte)."""
+    try:
+        entries = parse_docs_index(text)
+    except yaml.YAMLError:
         return []
     return [
         ExplorerDocument(
@@ -759,9 +740,15 @@ def _read_contracts(raw_dir: Path) -> list[ExplorerContract]:
     if not index_file.is_file():
         return []
     try:
-        entries = parse_contracts_index(index_file.read_text(encoding="utf-8"))
+        text = index_file.read_text(encoding="utf-8")
     except OSError:
         return []
+    return contracts_of(text)
+
+
+def contracts_of(text: str) -> list[ExplorerContract]:
+    """Les copies de contrats de `raw/contracts/`, d'après leur index (son texte)."""
+    entries = parse_contracts_index(text)
     return [
         ExplorerContract(e.path, e.source, e.title, e.version, e.operations)
         for e in sorted(entries.values(), key=lambda c: c.path)
@@ -821,8 +808,7 @@ def _ensure_folder(folders: dict[str, _Folder], path: str) -> _Folder:
 @dataclass
 class SourceEntries:
     """Ce que la couche raw d'une source contient, indépendamment du mode
-    d'affichage : c'est ce qui est mis en index (base), les dossiers se calculant
-    ensuite à la volée pour le mode demandé."""
+    d'affichage : les dossiers se calculent à la volée pour le mode demandé."""
 
     slug: str
     label: str
@@ -833,191 +819,86 @@ class SourceEntries:
     documents: list[ExplorerDocument]
     contracts: list[ExplorerContract] = field(default_factory=list)
 
-    def to_json(self) -> dict[str, Any]:
-        return {
-            "objects": [
-                [
-                    o.file,
-                    o.title,
-                    o.kind,
-                    o.fields,
-                    o.origin,
-                    o.parser,
-                    list(o.badges),
-                    o.excluded_by,
-                    o.schema_id,
-                    o.checksum,
-                    o.branch,
-                    o.visibility,
-                    o.visibility_source,
-                    [
-                        [r.field, r.kind, r.target, r.cardinality, r.external]
-                        + ([r.virtual, r.column] if r.virtual else [])
-                        for r in o.refs
-                    ],
-                    o.description,
-                    list(o.top_fields),
-                    [
-                        [t.tag, t.rule, t.rule_name, t.reason, t.value, t.via, t.via_title]
-                        for t in o.tags
-                    ],
-                    [
-                        list(o.facts.annotations),
-                        list(o.facts.field_names),
-                        [list(t) for t in o.facts.field_types],
-                    ],
-                    [
-                        [t.tag, t.rule, t.rule_name, t.reason, t.value, t.via, t.via_title]
-                        for t in o.removed_tags
-                    ],
-                    o.namespace,
-                    [
-                        [c.field, c.scheme, list(c.values), c.rule, c.rule_name]
-                        for c in o.field_classes
-                    ],
-                    [
-                        o.module.project,
-                        o.module.nature,
-                        o.module.language,
-                        list(o.module.targets),
-                        [list(d) for d in o.module.dependencies],
-                        [list(a) for a in o.module.anchors],
-                    ]
-                    if o.module
-                    else None,
-                    [
-                        o.functions.methods,
-                        o.functions.entry_points,
-                        o.functions.http,
-                        o.functions.functions,
-                        o.functions.linked,
-                        [list(op) for op in o.functions.operations],
-                    ],
-                ]
-                for o in self.objects
-            ],
-            "documents": [[d.path, d.title, d.sections, list(d.mentions)] for d in self.documents],
-            "contracts": [
-                [c.path, c.source, c.title, c.version, c.operations] for c in self.contracts
-            ],
-            "database": self.database,
-        }
 
-    @classmethod
-    def from_json(
-        cls, slug: str, label: str, type_: str, collected: bool, data: dict[str, Any]
-    ) -> SourceEntries:
-        # Listes positionnelles plutôt qu'objets : l'index d'une grosse source
-        # pèse deux fois moins lourd en base et se relit plus vite.
-        return cls(
-            slug=slug,
-            label=label,
-            type=type_,
-            database=str(data.get("database") or ""),
-            collected=collected,
-            objects=[
-                ExplorerObject(
-                    file=o[0],
-                    title=o[1],
-                    kind=o[2],
-                    fields=int(o[3]),
-                    origin=o[4],
-                    parser=o[5],
-                    badges=tuple(o[6]),
-                    excluded_by=o[7],
-                    schema_id=o[8] if len(o) > 8 else "",
-                    checksum=o[9] if len(o) > 9 else "",
-                    branch=o[10] if len(o) > 10 else "",
-                    visibility=o[11] if len(o) > 11 else "",
-                    visibility_source=o[12] if len(o) > 12 else "",
-                    refs=tuple(SchemaRef(*r) for r in o[13]) if len(o) > 13 else (),
-                    description=o[14] if len(o) > 14 else "",
-                    top_fields=tuple(o[15]) if len(o) > 15 else (),
-                    tags=tuple(ObjectTag(*t) for t in o[16]) if len(o) > 16 else (),
-                    facts=ObjectFacts(
-                        tuple(o[17][0]),
-                        tuple(o[17][1]),
-                        tuple(tuple(t) for t in o[17][2]) if len(o[17]) > 2 else (),
-                    )
-                    if len(o) > 17
-                    else ObjectFacts(),
-                    removed_tags=tuple(ObjectTag(*t) for t in o[18]) if len(o) > 18 else (),
-                    namespace=o[19] if len(o) > 19 else "",
-                    field_classes=tuple(
-                        FieldClass(c[0], c[1], tuple(c[2]), c[3], c[4]) for c in o[20]
-                    )
-                    if len(o) > 20
-                    else (),
-                    module=ModuleFacts(
-                        o[21][0],
-                        o[21][1],
-                        o[21][2],
-                        tuple(o[21][3]),
-                        tuple((d[0], d[1]) for d in o[21][4]),
-                        tuple((a[0], a[1], a[2]) for a in o[21][5]) if len(o[21]) > 5 else (),
-                    )
-                    if len(o) > 21 and o[21]
-                    else None,
-                    functions=FunctionCounts.from_json(o[22]) if len(o) > 22 else FunctionCounts(),
-                )
-                for o in data.get("objects") or []
-            ],
-            documents=[
-                ExplorerDocument(
-                    path=d[0],
-                    title=d[1],
-                    sections=int(d[2]),
-                    mentions=tuple(d[3]) if len(d) > 3 else (),
-                )
-                for d in data.get("documents") or []
-            ],
-            contracts=[
-                ExplorerContract(c[0], c[1], c[2], c[3], int(c[4]))
-                for c in data.get("contracts") or []
-            ],
-        )
+@dataclass(frozen=True)
+class RawLayer:
+    """Ce que les entrées d'une source lisent de son `raw/` et de son `assets/`, d'où
+    que ça vienne : des fichiers (`collect_source_entries`) ou de l'index des documents
+    (`sources/raw_facts.py`, ticket 4618ee38). Les deux passent par
+    `build_source_entries` : mêmes règles, même résultat."""
+
+    # Les schémas de `raw/` (nom de fichier, résumé), dans l'ordre des noms.
+    schemas: list[tuple[str, SchemaSummary]]
+    origins: dict[str, tuple[str, str, str, str]]
+    # Les noms de fichiers de `assets/` (badge « retenu »).
+    retained: set[str]
+    # Le schéma complet (au moins ce que lisent les règles de tri), par nom.
+    full_schema: Callable[[str], dict[str, Any]]
+    # Les ancres du `.view.yaml` d'un schéma, et les compteurs de son `.extend.yaml`.
+    anchors: Callable[[str], tuple[tuple[str, str, str], ...]]
+    functions: Callable[[str], FunctionCounts]
+    documents: list[ExplorerDocument]
+    contracts: list[ExplorerContract]
 
 
-def collect_source_entries(
-    workdir: Path, slug: str, *, published_base: str | None = None
-) -> SourceEntries:
-    """Lit la couche raw d'une source dans une copie de travail. `published_base` :
-    tête publiée de la branche ; un objet absent d'elle est « nouveau », un objet
-    au contenu différent « modifié ». None : pas de badge (copie hors git)."""
+def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
+    """Lit la couche raw d'une source dans une copie de travail (sans badges « nouveau »
+    / « modifié » : l'Explorateur les calcule depuis l'index des documents, ticket
+    ae14a99b)."""
     source_dir = safe_source_path(workdir, slug)
     meta = _read_source_meta(source_dir, slug)
     raw_dir = source_dir / RAW_DIR
     if not raw_dir.is_dir():
-        return SourceEntries(slug, meta.label, meta.type, meta.database, False, [], [])
-
-    origins = _tech_origins(raw_dir)
+        return build_source_entries(slug, meta, None)
     assets_dir = source_dir / ASSETS_DIR
-    retained = (
-        {p.name for p in assets_dir.iterdir() if p.is_file()} if assets_dir.is_dir() else set()
+    layer = RawLayer(
+        schemas=[
+            (path.name, schema_summary(path))
+            for path in sorted(raw_dir.iterdir())
+            if path.is_file() and is_schema_name(path.name)
+        ],
+        origins=_tech_origins(raw_dir),
+        retained=(
+            {p.name for p in assets_dir.iterdir() if p.is_file()} if assets_dir.is_dir() else set()
+        ),
+        full_schema=lambda name: _full_schema(raw_dir / name),
+        anchors=lambda name: view_anchors(raw_dir / _view_name(name)),
+        functions=lambda name: extend_counts(raw_dir / _extend_name(name)),
+        documents=_read_docs(raw_dir),
+        contracts=_read_contracts(raw_dir),
     )
-    base_blobs = published_raw_blobs(workdir, slug, published_base)
-    rules: list[TriRule] = compile_rules(meta.rules) if meta.rules else []
+    return build_source_entries(slug, meta, layer)
 
+
+def build_source_entries(
+    slug: str,
+    meta: SourceMeta,
+    layer: RawLayer | None,
+    base_blobs: dict[str, str] | None = None,
+) -> SourceEntries:
+    """Les entrées d'une source, depuis ce qu'on a lu de sa couche raw (`layer` None :
+    pas de `raw/`, source jamais collectée). `base_blobs` : les schémas de la tête
+    publiée (nom → blob), base des badges « nouveau » / « modifié » ; None : aucun."""
+    if layer is None:
+        return SourceEntries(slug, meta.label, meta.type, meta.database, False, [], [])
+    rules: list[TriRule] = compile_rules(meta.rules) if meta.rules else []
     objects: list[ExplorerObject] = []
-    for path in sorted(raw_dir.iterdir()):
-        if not (path.is_file() and is_schema_name(path.name)):
-            continue
-        summary = schema_summary(path)
-        origin, parser, checksum, branch = origins.get(path.name, ("", "", "", ""))
+    for name, summary in layer.schemas:
+        origin, parser, checksum, branch = layer.origins.get(name, ("", "", "", ""))
         if not origin and summary.origins:
             origin = summary.origins[0]
         badges: list[str] = []
-        if path.name in retained:
+        if name in layer.retained:
             badges.append(BADGE_RETAINED)
         if base_blobs is not None:
-            known = base_blobs.get(path.name)
+            known = base_blobs.get(name)
             if known is None:
                 badges.append(BADGE_NEW)
             elif known != summary.blob:
                 badges.append(BADGE_MODIFIED)
         excluded_by = ""
         if rules and not summary.error:
-            rule = object_excluded(_full_schema(path), rules)
+            rule = object_excluded(layer.full_schema(name), rules)
             if rule is not None:
                 badges.append(BADGE_EXCLUDED)
                 excluded_by = rule_label(rule)
@@ -1025,8 +906,8 @@ def collect_source_entries(
             badges.append(BADGE_ERROR)
         objects.append(
             ExplorerObject(
-                file=path.name,
-                title=summary.title or path.stem,
+                file=name,
+                title=summary.title or Path(name).stem,
                 kind=summary.kind or "object",
                 fields=summary.fields,
                 origin=origin,
@@ -1043,8 +924,10 @@ def collect_source_entries(
                 top_fields=summary.top_fields,
                 namespace=summary.namespace,
                 facts=ObjectFacts(summary.annotations, summary.field_names, summary.field_types),
-                module=_with_anchors(summary.module, raw_dir / _view_name(path.name)),
-                functions=extend_counts(raw_dir / _extend_name(path.name)),
+                module=(
+                    replace(summary.module, anchors=layer.anchors(name)) if summary.module else None
+                ),
+                functions=layer.functions(name),
             )
         )
     return SourceEntries(
@@ -1054,8 +937,8 @@ def collect_source_entries(
         meta.database,
         True,
         objects,
-        _read_docs(raw_dir),
-        _read_contracts(raw_dir),
+        layer.documents,
+        layer.contracts,
     )
 
 
@@ -1100,14 +983,9 @@ def build_source_index(
     mode: str = DEFAULT_MODE,
     *,
     error_origins: Iterable[str] = (),
-    published_base: str | None = None,
 ) -> SourceIndex:
     """Index d'une source lu directement dans une copie de travail."""
-    return index_from_entries(
-        collect_source_entries(workdir, slug, published_base=published_base),
-        mode,
-        error_origins,
-    )
+    return index_from_entries(collect_source_entries(workdir, slug), mode, error_origins)
 
 
 def list_source_slugs(workdir: Path) -> list[str]:

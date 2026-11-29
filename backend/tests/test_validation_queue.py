@@ -274,9 +274,9 @@ async def test_passe_sans_changement_ne_relance_pas_les_regles(
     calls: list[Path] = []
     real = passes.run_rules
 
-    def counting(root: Path) -> list[Any]:
+    def counting(root: Path, rules: Any = None) -> list[Any]:
         calls.append(root)
-        return real(root)
+        return real(root, rules)
 
     monkeypatch.setattr(passes, "run_rules", counting)
     validation = _validation(app)

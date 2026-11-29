@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from typing import Annotated
+from typing import Annotated, Any
 
 import asyncpg
 import structlog
@@ -29,7 +29,8 @@ from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.drafts.preparation import (
     auto_merge,
     draft_impacts,
-    draft_validation,
+    draft_state,
+    ensure_validated,
     merge_context,
     pending_merges,
 )
@@ -40,7 +41,6 @@ from ossie_studio.drafts.store import (
     db_remove_published,
     git_blob_sha,
 )
-from ossie_studio.drafts.validation import blocking
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.forges.registry import get_strategy
@@ -66,10 +66,20 @@ class PublishBody(BaseModel):
 class Readiness:
     reasons: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
+    # Ce que la validation de la vue en dit (comptes, place dans la file).
+    validation: dict[str, Any] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
         return not self.reasons
+
+    def payload(self) -> dict[str, object]:
+        return {
+            "ok": self.ok,
+            "reasons": self.reasons,
+            "conflicts": self.conflicts,
+            "validation": self.validation,
+        }
 
 
 def _lock_key(branch_id: uuid.UUID) -> str:
@@ -116,9 +126,14 @@ async def publish_readiness(
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
 ) -> Readiness:
+    """Ce qui bloque la publication du brouillon de `user`, lu sans attendre de passe
+    de validation : la page de publication et l'agent (`get_publish_readiness`) disent
+    la même chose au même instant (ticket 48618517)."""
     ready = Readiness()
     if "spaces:publish" not in await load_capabilities(conn, user, space_id):
         ready.reasons.append("no_publish_right")
+    state = await draft_state(conn, workdir.user_id, space_id, branch_id)
+    ready.validation = state.summary()
     draft = await db_get_draft(conn, user.id, branch_id)
     if draft is None or draft.space_id != space_id:
         ready.reasons.append("empty_draft")
@@ -130,9 +145,10 @@ async def publish_readiness(
     _d2, _o, impacts = await draft_impacts(conn, crypto, workdir, space_id, branch_id)
     if any(not i.verified for i in impacts):
         ready.reasons.append("impacts_pending")
-    _d3, log_entries = await draft_validation(conn, crypto, workdir, space_id, branch_id)
-    if blocking(log_entries):
-        ready.reasons.append("validation_errors")
+    # Règle d'or (ticket d7139b17) : toute erreur de la vue bloque, et rien ne se
+    # publie tant que la vue a des fichiers à valider, n'a pas été comparée au disque
+    # ou a une passe dans la file (ticket 48618517).
+    ready.reasons += state.reasons()
     space = await conn.fetchrow("SELECT connection_id FROM git_spaces WHERE id = $1", space_id)
     reason = await _credential_reason(conn, user, space["connection_id"])
     if reason:
@@ -156,7 +172,7 @@ async def get_readiness(
     ready = await publish_readiness(
         request.app.state.pool, conn, crypto, workdir, user, space_id, branch_id
     )
-    return {"ok": ready.ok, "reasons": ready.reasons, "conflicts": ready.conflicts}
+    return ready.payload()
 
 
 async def _automerge(
@@ -180,15 +196,11 @@ def _decision_line(label: str, subject: str, agent: str | None) -> str:
     return f"{label} : {subject}" + (f" (via l'agent {agent})" if agent else "")
 
 
-def _message(
-    comment: str,
-    verified: list[tuple[str, str | None]],
-    accepted: list[tuple[str, str | None]],
-) -> str:
-    """Message du commit. `verified` / `accepted` : (objet, agent ou None)."""
+def _message(comment: str, verified: list[tuple[str, str | None]]) -> str:
+    """Message du commit. `verified` : (objet, agent ou None). Un avertissement ne
+    s'accepte plus (ticket d7139b17) : il n'y figure pas."""
     lines = [f"{_COMMIT_PREFIX}{comment.strip()}"]
     decisions = [_decision_line("Impact vérifié", p, a) for p, a in verified]
-    decisions += [_decision_line("Avertissement accepté", w, a) for w, a in accepted]
     if decisions:
         lines += ["", *decisions]
     return "\n".join(lines) + "\n"
@@ -249,6 +261,9 @@ async def _publish_locked(
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
     await _automerge(conn, crypto, workdir, space_id, branch_id, branch.git_ref)
+    # Le serveur revérifie : une passe à jour sur la vue, après la fusion automatique,
+    # avant de lire ce qui bloque (on ne se fie pas à l'écran, ticket 48618517).
+    await ensure_validated(request.app.state.validation, ViewKey(space_id, branch_id, user.id))
     ready = await publish_readiness(
         request.app.state.pool, conn, crypto, workdir, user, space_id, branch_id
     )
@@ -260,22 +275,14 @@ async def _publish_locked(
     assert draft is not None
     objects = await db_list_objects(conn, draft.id)
     _d, _o, impacts = await draft_impacts(conn, crypto, workdir, space_id, branch_id)
-    _d2, log_entries = await draft_validation(conn, crypto, workdir, space_id, branch_id)
     space, read_username, read_token = await space_credentials(conn, crypto, space_id)
     connection = await db_get_connection(conn, space.connection_id)
     token = await resolve_personal_token(conn, crypto, user.id, space.connection_id)
     if connection is None or token is None:
         raise ApiError("publish_not_ready", status_code=409, reasons=["credential_not_valid"])
     impact_agents = await db_decision_agents(conn, draft.id, "impact_verified")
-    warning_agents = await db_decision_agents(conn, draft.id, "warning_accepted")
     message = _message(
-        comment,
-        [(i.path, impact_agents.get(i.path)) for i in impacts if i.verified],
-        [
-            (f"{e.finding.rule} {e.finding.path}", warning_agents.get(e.finding.key))
-            for e in log_entries
-            if e.accepted
-        ],
+        comment, [(i.path, impact_agents.get(i.path)) for i in impacts if i.verified]
     )
     try:
         sha = await workdir.manager.push_objects(

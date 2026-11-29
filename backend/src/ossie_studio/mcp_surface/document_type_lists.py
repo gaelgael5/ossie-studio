@@ -14,40 +14,45 @@ recherche texte, la pagination et les versions sont communes (`document_reads`).
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ossie_studio.cartographie.catalog import ArchimateType, catalog
 from ossie_studio.cartographie.diagram import (
+    MapView,
     diagram_path,
+    diagram_slugs,
     graphic_path,
-    list_diagrams,
-    list_rules,
-    read_diagram,
+    read_diagram_from,
+    rule_slugs,
     rules_path,
 )
-from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.indexed import PROCESS_FACT, IndexedCartographie
+from ossie_studio.cartographie.indexed import TEXT_FACT as CARTO_TEXT_FACT
 from ossie_studio.cartographie.model import object_path, split_ref, type_path
-from ossie_studio.cartographie.process import list_processes, parse_process, process_path
+from ossie_studio.cartographie.process import process_keys, process_path, process_summary
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.governance import classification_rules as classification_rule_service
 from ossie_studio.governance import tag_rules as tag_rule_service
 from ossie_studio.governance.builtin_classification_rules import builtin_classification_rules
 from ossie_studio.governance.builtin_tag_rules import builtin_rules
-from ossie_studio.governance.classification_rules import read_classification_rules
-from ossie_studio.governance.relation_profiles import builtin_profiles, read_profile_files
+from ossie_studio.governance.classification_rules import classification_rules_from
+from ossie_studio.governance.files import index_files as governance_index_files
+from ossie_studio.governance.relation_profiles import builtin_profiles, profile_files_from
 from ossie_studio.governance.relation_profiles import profile_document as relation_profile_document
 from ossie_studio.governance.relation_profiles import profile_path as relation_profile_path
 from ossie_studio.governance.repo import (
     cert_path,
-    read_certs,
-    read_schemes,
-    read_tags,
+    certs_from,
     scheme_path,
+    schemes_from,
     tag_path,
+    tags_from,
 )
-from ossie_studio.governance.tag_rules import read_tag_rules
+from ossie_studio.governance.tag_rules import tag_rules_from
 from ossie_studio.mcp_surface.document_type_base import (
     Document,
     DocumentError,
@@ -67,14 +72,26 @@ from ossie_studio.parsers.application import key_of as raw_key_of
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels import published
 from ossie_studio.referentiels.errors import ReferentielError
+from ossie_studio.referentiels.indexed import IndexedReferentiels
 from ossie_studio.referentiels.model import model_key
-from ossie_studio.referentiels.repo import list_referentiels, model_path, values_path
+from ossie_studio.referentiels.repo import (
+    list_referentiels,
+    model_path,
+    read_referentiel,
+    values_path,
+)
 from ossie_studio.referentiels.values import key_of
+from ossie_studio.repo_files import DiskFiles, IndexTexts, RepoFiles
 from ossie_studio.sources.asset_files import extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
-from ossie_studio.sources.contracts import read_contracts_view
-from ossie_studio.sources.curation import list_curation, read_tri_rules, read_tri_rules_raw
-from ossie_studio.sources.explorer import collect_source_entries
+from ossie_studio.sources.contracts import ContractView, read_contracts_view
+from ossie_studio.sources.curation import (
+    CurationObject,
+    list_curation,
+    read_tri_rules,
+    read_tri_rules_raw,
+)
+from ossie_studio.sources.explorer import SourceEntries, collect_source_entries
 from ossie_studio.sources.explorer_application import (
     application_view,
     members_by_module,
@@ -88,7 +105,9 @@ from ossie_studio.sources.paths import (
     is_valid_source_slug,
     source_rel_dir,
 )
-from ossie_studio.sources.service import read_sources_tree
+from ossie_studio.sources.raw_facts import IndexedSource, IndexedSources
+from ossie_studio.sources.service import SourceEntry, read_sources_tree
+from ossie_studio.sources.tri import TriRule
 
 # --- Les filtres déclarés -----------------------------------------------------------------
 
@@ -228,19 +247,148 @@ def carto_objects(root: Path, query: ListQuery) -> list[Item]:
     return out
 
 
-def carto_models(root: Path, query: ListQuery) -> list[Item]:
-    space = read_cartographie(root)
+# --- Cartographie, tirée de l'index (ticket 06171fd3) ------------------------------------
+#
+# Mêmes éléments que `carto_types` et `carto_objects`, sans lire les fichiers
+# (`cartographie/indexed.py`).
+
+
+def carto_types_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    space = IndexedCartographie(snap)
+    cat = catalog()
+    counts: dict[str, int] = {}
+    for obj in space.objects.values():
+        counts[obj.type] = counts.get(obj.type, 0) + 1
+    out = []
+    ordered = sorted(
+        space.types.items(), key=lambda t: (str(t[1].get("title") or "").casefold(), t[0])
+    )
+    for slug, fields in ordered:
+        archimate = str(fields.get("archimate") or "")
+        base = cat.get(archimate)
+        nature = _nature(base)
+        if _given(query, "nature") not in (None, nature):
+            continue
+        if _given(query, "archimate") not in (None, archimate):
+            continue
+        out.append(
+            Item(
+                {"slug": slug},
+                str(fields.get("title") or ""),
+                type_path(slug),
+                {
+                    "archimate": archimate,
+                    "layer": base.layer if base and not base.is_relation else None,
+                    "nature": nature,
+                    "objects": counts.get(slug, 0),
+                },
+                version=space.type_versions.get(slug),
+            )
+        )
+    return out
+
+
+def carto_objects_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    space = IndexedCartographie(snap)
+    cat = catalog()
+    out = []
+    for obj in space.objects.values():
+        fields = space.types.get(obj.type)
+        archimate = str(fields.get("archimate") or "") if fields is not None else None
+        nature = _nature(cat.get(archimate or ""))
+        wanted = {"nature": nature, "archimate": archimate}
+        if any(_given(query, f) not in (None, value) for f, value in wanted.items()):
+            continue
+        ends = (space.resolve(obj.source), space.resolve(obj.target))
+        if any(
+            _given(query, f) is not None and (end is None or space.resolve(_given(query, f)) != end)
+            for f, end in (("source", ends[0]), ("cible", ends[1]))
+        ):
+            continue
+        summary: dict[str, Any] = {"archimate": archimate, "nature": nature}
+        if obj.is_relation:
+            summary["source"] = space.end(obj.source)
+            summary["target"] = space.end(obj.target)
+        out.append(
+            Item({"type": obj.type, "key": obj.key}, obj.name, obj.path, summary, version=obj.blob)
+        )
+    out.sort(key=lambda i: (i.name.casefold(), i.identity["key"]))
+    return out
+
+
+# --- Modèles, graphiques, règles, processus (ticket 3ad04bfc) ------------------------------
+
+
+class _FileCarto:
+    """Les modèles, règles et processus d'une copie de travail."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.files: RepoFiles = DiskFiles(root)
+        self._space: Cartographie | None = None
+
+    def space(self) -> MapView:
+        if self._space is None:
+            self._space = read_cartographie(self.root)
+        return self._space
+
+    def process(self, path: str) -> dict[str, Any]:
+        try:
+            text = (self.root / path).read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return {"readable": False}
+        return process_summary(text)
+
+    def version(self, path: str) -> str | None:
+        return None  # celle du fichier, calculée par la liste
+
+
+class _IndexCarto:
+    """Les modèles, règles et processus d'une vue, lus dans l'index des documents."""
+
+    def __init__(self, snap: Snapshot) -> None:
+        self._snap = snap
+        self.files: RepoFiles = IndexTexts(snap.files, CARTO_TEXT_FACT)
+        self._space: IndexedCartographie | None = None
+
+    def space(self) -> MapView:
+        if self._space is None:
+            self._space = IndexedCartographie(self._snap)
+        return self._space
+
+    def process(self, path: str) -> dict[str, Any]:
+        found = self._snap.files.get(path)
+        if found is None:
+            raise FileNotFoundError(path)
+        summary = (found[1] or {}).get(PROCESS_FACT)
+        if not isinstance(summary, dict):
+            raise LookupError(f"{path} : processus non gardé par l'index")
+        return summary
+
+    def version(self, path: str) -> str | None:
+        found = self._snap.files.get(path)
+        return found[0] if found is not None else None
+
+
+_Carto = _FileCarto | _IndexCarto
+
+
+def _carto_models(provider: _Carto, query: ListQuery) -> list[Item]:
+    cat = catalog()
     wanted = _given(query, "contains")
     out = []
-    for slug in list_diagrams(root):
-        read = read_diagram(root, slug, space)
+    for slug in diagram_slugs(provider.files):
+        read = read_diagram_from(provider.files, slug, provider.space, cat)
         diagram = read.diagram
         problems = [{"code": p.code, "detail": p.detail, "field": p.field} for p in read.errors]
         related = (graphic_path(slug),)
+        version = provider.version(read.path)
         if diagram is None:  # illisible : nommé, sans contenu
             if not wanted:
                 summary = {"readable": False, "problems": problems}
-                out.append(Item({"slug": slug}, slug, read.path, summary, related=related))
+                out.append(
+                    Item({"slug": slug}, slug, read.path, summary, related=related, version=version)
+                )
             continue
         retained = diagram.elements + diagram.relationships
         if wanted and not _keeps(retained, diagram.documents, wanted):
@@ -259,7 +407,7 @@ def carto_models(root: Path, query: ListQuery) -> list[Item]:
             "problems": problems,
         }
         name = diagram.name or diagram.id
-        out.append(Item({"slug": slug}, name, read.path, summary, related=related))
+        out.append(Item({"slug": slug}, name, read.path, summary, related=related, version=version))
     return out
 
 
@@ -271,50 +419,132 @@ def _keeps(retained: list[str], documents: list[str], wanted: str) -> bool:
     return type_slug is None or object_path(type_slug, key) in documents
 
 
-def carto_graphics(root: Path, query: ListQuery) -> list[Item]:
+def _carto_graphics(provider: _Carto, query: ListQuery) -> list[Item]:
+    out = []
+    for slug in diagram_slugs(provider.files):
+        path = graphic_path(slug)
+        if provider.files.is_file(path):
+            summary = {"model": diagram_path(slug)}
+            out.append(Item({"slug": slug}, slug, path, summary, version=provider.version(path)))
+    return out
+
+
+def _carto_rules(provider: _Carto, query: ListQuery) -> list[Item]:
     return [
-        Item({"slug": slug}, slug, graphic_path(slug), {"model": diagram_path(slug)})
-        for slug in list_diagrams(root)
-        if (root / graphic_path(slug)).is_file()
+        Item({"slug": slug}, slug, rules_path(slug), version=provider.version(rules_path(slug)))
+        for slug in rule_slugs(provider.files)
     ]
 
 
-def carto_rules(root: Path, query: ListQuery) -> list[Item]:
-    return [Item({"slug": slug}, slug, rules_path(slug)) for slug in list_rules(root)]
-
-
-def processes(root: Path, query: ListQuery) -> list[Item]:
+def _processes(provider: _Carto, query: ListQuery) -> list[Item]:
     wanted = _given(query, "detail_of")
     out = []
-    for key in list_processes(root):
+    for key in process_keys(provider.files):
         path = process_path(key)
-        try:
-            process = parse_process((root / path).read_text(encoding="utf-8"))
-        except (CartographieError, UnicodeDecodeError):
+        found = provider.process(path)
+        version = provider.version(path)
+        if not found.get("readable"):
             if not wanted:
-                out.append(Item({"key": key}, key, path, {"readable": False}))
+                out.append(Item({"key": key}, key, path, {"readable": False}, version=version))
             continue
-        if wanted and process.detail_of != wanted:
+        if wanted and found.get("detail_of") != wanted:
             continue
         summary = {
             "readable": True,
-            "detail_of": process.detail_of,
-            "has_diagram": process.has_diagram,
-            "elements": process.elements,
+            "detail_of": found.get("detail_of"),
+            "has_diagram": found.get("has_diagram"),
+            "elements": found.get("elements"),
         }
-        out.append(Item({"key": key}, process.name or key, path, summary))
+        out.append(Item({"key": key}, found.get("name") or key, path, summary, version=version))
     return out
+
+
+def _carto_on_files(
+    build: Callable[[_Carto, ListQuery], list[Item]],
+) -> Callable[[Path, ListQuery], list[Item]]:
+    def lister(root: Path, query: ListQuery) -> list[Item]:
+        return build(_FileCarto(root), query)
+
+    return lister
+
+
+def _carto_on_index(
+    build: Callable[[_Carto, ListQuery], list[Item]],
+) -> Callable[[Snapshot, ListQuery], list[Item]]:
+    def lister(snap: Snapshot, query: ListQuery) -> list[Item]:
+        return build(_IndexCarto(snap), query)
+
+    return lister
+
+
+carto_models = _carto_on_files(_carto_models)
+carto_models_indexed = _carto_on_index(_carto_models)
+carto_graphics = _carto_on_files(_carto_graphics)
+carto_graphics_indexed = _carto_on_index(_carto_graphics)
+carto_rules = _carto_on_files(_carto_rules)
+carto_rules_indexed = _carto_on_index(_carto_rules)
+processes = _carto_on_files(_processes)
+processes_indexed = _carto_on_index(_processes)
 
 
 # --- Référentiels -------------------------------------------------------------------------
 
 
+class _FileReferentiels:
+    """Les référentiels d'une vue, lus dans les fichiers."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def names(self) -> list[str]:
+        return list_referentiels(self.root)
+
+    def read(self, name: str) -> Any:
+        return published.readable(name, lambda n: read_referentiel(self.root, n))
+
+    def version(self, path: str) -> str | None:
+        return None  # celle du fichier, calculée par la liste
+
+
+class _IndexReferentiels:
+    """Les référentiels d'une vue, lus dans l'index des documents (ticket c854ad1e)."""
+
+    def __init__(self, snap: Snapshot) -> None:
+        self.files = snap.files
+        self.referentiels = IndexedReferentiels(snap.files)
+
+    def names(self) -> list[str]:
+        return self.referentiels.names()
+
+    def read(self, name: str) -> Any:
+        return published.readable(name, self.referentiels.read)
+
+    def version(self, path: str) -> str | None:
+        found = self.files.get(path)
+        return found[0] if found is not None else None
+
+
+_Referentiels = _FileReferentiels | _IndexReferentiels
+
+
 def referentiel_models(root: Path, query: ListQuery) -> list[Item]:
+    return _referentiel_models(_FileReferentiels(root))
+
+
+def referentiel_models_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    """`referentiel_models`, tirée de l'index des documents (ticket c854ad1e)."""
+    return _referentiel_models(_IndexReferentiels(snap))
+
+
+def _referentiel_models(provider: _Referentiels) -> list[Item]:
     out = []
-    for summary in published.summaries(root):
+    for summary in published.summaries_of(provider.names(), provider.read):
         name = summary.pop("name")
         title = summary.get("title") or name
-        out.append(Item({"referentiel": name}, title, model_path(name), summary))
+        path = model_path(name)
+        out.append(
+            Item({"referentiel": name}, title, path, summary, version=provider.version(path))
+        )
     return out
 
 
@@ -325,6 +555,15 @@ def _scalars(value: dict[str, Any]) -> str:
 def referentiel_values(root: Path, query: ListQuery) -> list[Item]:
     """Les valeurs, triées par clé comme `search_referentiel_values` ; `equals` filtre
     par égalité exactement comme elle (même fonction du service)."""
+    return _referentiel_values(_FileReferentiels(root), query)
+
+
+def referentiel_values_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    """`referentiel_values`, tirée de l'index des documents (ticket c854ad1e)."""
+    return _referentiel_values(_IndexReferentiels(snap), query)
+
+
+def _referentiel_values(provider: _Referentiels, query: ListQuery) -> list[Item]:
     name = query.identity.get("referentiel")
     equals = _given(query, "equals") or {}
     if equals and not name:
@@ -333,11 +572,12 @@ def referentiel_values(root: Path, query: ListQuery) -> list[Item]:
             "$.filters.equals",
             "« equals » filtre les valeurs d'un référentiel : donner aussi identity.referentiel.",
         )
-    names = [str(name)] if name else list_referentiels(root)
+    names = [str(name)] if name else provider.names()
     out = []
     for ref_name in names:
         try:
-            found = published.search_values(root, ref_name, equals, sys.maxsize, 0)
+            ref = provider.read(ref_name)
+            found = published.search_in(ref, equals, sys.maxsize, 0)
         except ReferentielError as exc:
             if exc.code == "referentiel_filter_unknown":
                 prop = exc.detail.get("property")
@@ -351,7 +591,7 @@ def referentiel_values(root: Path, query: ListQuery) -> list[Item]:
             if name:
                 raise
             continue  # un référentiel illisible ne casse pas la liste de tous
-        fields = model_key(published.model_of(root, ref_name))
+        fields = model_key(ref.model)
         for value in found["values"]:
             parts = key_of(value, fields) or ()
             single = len(fields) == 1 and parts
@@ -375,9 +615,18 @@ def referentiel_values(root: Path, query: ListQuery) -> list[Item]:
 def sources(root: Path, query: ListQuery) -> list[Item]:
     """Ce que rendait `list_sources` : chaque source et son manifeste ; un manifeste
     illisible est listé avec son erreur (`ok: false`), jamais ignoré en silence."""
+    return _sources_list(_FileSources(root), query)
+
+
+def sources_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    """`sources`, tirée de l'index des documents (ticket 3492625e)."""
+    return _sources_list(_IndexSources(snap), query)
+
+
+def _sources_list(provider: _Provider, query: ListQuery) -> list[Item]:
     wanted = _given(query, "type")
     out = []
-    for entry in read_sources_tree(root):
+    for entry in provider.tree():
         manifest = entry.manifest
         if wanted is not None and (manifest is None or manifest.type != wanted):
             continue
@@ -395,13 +644,15 @@ def sources(root: Path, query: ListQuery) -> list[Item]:
                 "parameters": manifest.parameters,
             }
             name, text = manifest.label or entry.slug, f"{manifest.type} {manifest.connection}"
+        path = f"{directory}/{MANIFEST_FILENAME}"
         out.append(
             Item(
                 {"source": entry.slug},
                 name,
-                f"{directory}/{MANIFEST_FILENAME}",
+                path,
                 summary,
                 text=text,
+                version=provider.version(path),
                 changes_under=directory,
             )
         )
@@ -411,10 +662,19 @@ def sources(root: Path, query: ListQuery) -> list[Item]:
 def contracts(root: Path, query: ListQuery) -> list[Item]:
     """Ce que rendait `list_contracts` : chaque version déposée d'un contrat OpenAPI,
     ses faits de dépôt (index `contrats.yaml`) et si la collecte l'a pris."""
+    return _contracts(_FileSources(root), query)
+
+
+def contracts_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    """`contracts`, tirée de l'index des documents (ticket 3492625e)."""
+    return _contracts(_IndexSources(snap), query)
+
+
+def _contracts(provider: _Provider, query: ListQuery) -> list[Item]:
     out = []
-    for source in _sources(root, query):
+    for source in _sources(provider, query):
         base = f"{source_rel_dir(source)}/{CONTRATS_DIR}"
-        for view in read_contracts_view(root, source):
+        for view in provider.contracts_view(source):
             entry = view.entry
             out.append(
                 Item(
@@ -428,6 +688,7 @@ def contracts(root: Path, query: ListQuery) -> list[Item]:
                         "collected": view.collected,
                     },
                     text=f"{entry.original_file} {entry.declared_version}",
+                    version=provider.version(f"{base}/{entry.file}"),
                 )
             )
     return out
@@ -436,10 +697,89 @@ def contracts(root: Path, query: ListQuery) -> list[Item]:
 # --- Schémas raw et d'assets, en lecture seule (ticket 56f3784a) --------------------------
 
 
-def _sources(root: Path, query: ListQuery) -> list[str]:
+class _FileSources:
+    """Les sources d'une vue, lues dans les fichiers."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def slugs(self) -> list[str]:
+        return [entry.slug for entry in read_sources_tree(self.root)]
+
+    def tree(self) -> list[SourceEntry]:
+        return read_sources_tree(self.root)
+
+    def contracts_view(self, source: str) -> list[ContractView]:
+        return read_contracts_view(self.root, source)
+
+    def tri_rules_raw(self, source: str) -> list[dict[str, Any]]:
+        return read_tri_rules_raw(self.root, source)
+
+    def curation(self, source: str, rules: Any, show_excluded: bool) -> list[CurationObject]:
+        return list_curation(self.root, source, rules, show_excluded)
+
+    def tri_rules(self, source: str) -> list[TriRule]:
+        return read_tri_rules(self.root, source)
+
+    def application(self, source: str) -> _Application:
+        return _Application.read(self.root, source)
+
+    def extension(self, path: str) -> dict[str, Any] | None:
+        file = self.root / path
+        return _functions_summary(file) if file.is_file() else None
+
+    def version(self, path: str) -> str | None:
+        return None  # celle du fichier, calculée par la liste
+
+
+class _IndexSources:
+    """Les sources d'une vue, lues dans l'index des documents (ticket 4618ee38) : les
+    mêmes règles, nourries par les faits que l'index garde de chaque fichier."""
+
+    def __init__(self, snap: Snapshot) -> None:
+        self.files = snap.files
+        self.sources = IndexedSources(snap.files)
+
+    def slugs(self) -> list[str]:
+        return self.sources.slugs()
+
+    def tree(self) -> list[SourceEntry]:
+        return self.sources.tree()
+
+    def contracts_view(self, source: str) -> list[ContractView]:
+        return self.sources.source(source).contracts_view()
+
+    def tri_rules_raw(self, source: str) -> list[dict[str, Any]]:
+        return self.sources.source(source).tri_rules_raw()
+
+    def curation(self, source: str, rules: Any, show_excluded: bool) -> list[CurationObject]:
+        return self.sources.source(source).curation(list(rules), show_excluded)
+
+    def tri_rules(self, source: str) -> list[TriRule]:
+        return self.sources.source(source).tri_rules()
+
+    def application(self, source: str) -> _Application:
+        return _Application.indexed(self.sources.source(source))
+
+    def extension(self, path: str) -> dict[str, Any] | None:
+        found = self.files.get(path)
+        if found is None:
+            return None
+        facts = (found[1] or {}).get("raw_extend") or {}
+        return dict(facts.get("summary") or {"readable": False})
+
+    def version(self, path: str) -> str | None:
+        found = self.files.get(path)
+        return found[0] if found is not None else None
+
+
+_Provider = _FileSources | _IndexSources
+
+
+def _sources(provider: _Provider, query: ListQuery) -> list[str]:
     """La source demandée (refus nommé si elle n'existe pas), ou toutes."""
     wanted = query.identity.get("source")
-    known = [entry.slug for entry in read_sources_tree(root)]
+    known = provider.slugs()
     if wanted is None:
         return known
     if wanted not in known:
@@ -458,10 +798,19 @@ class _Application:
     de l'Explorateur (même lecture de raw, mêmes règles) : ce que rendait
     `list_modules` pour chaque module, et les objets qui appartiennent à chacun."""
 
-    def __init__(self, root: Path, source: str) -> None:
-        view = application_view(entries := collect_source_entries(root, source))
+    def __init__(
+        self,
+        source: str,
+        entries: SourceEntries,
+        read: Callable[[str], str | None] | None = None,
+        load: Callable[[str], dict[str, Any]] | None = None,
+    ) -> None:
+        view = application_view(entries)
         modules: list[dict[str, Any]] = view["modules"]
-        self.root, self.source, self.entries, self.modules = root, source, entries, modules
+        self.source, self.entries, self.modules = source, entries, modules
+        # Les `.extend.yaml` de `raw/` : leur texte (fichiers) ou déjà lus (index).
+        self._read = read or (lambda _name: None)
+        self._load = load
         by_id = {m["id"]: m for m in modules}
         members = members_by_module(entries)
 
@@ -492,6 +841,22 @@ class _Application:
         self.members = {m["file"]: {o.file for o in members[m["id"]]} for m in modules}
         self.titles = {m["title"].casefold(): m["file"] for m in modules}
 
+    @classmethod
+    def read(cls, root: Path, source: str) -> _Application:
+        """La cartographie applicative d'une source, lue dans les fichiers."""
+        raw = root / source_rel_dir(source) / RAW_DIR
+
+        def text(name: str) -> str | None:
+            file = raw / name
+            return file.read_text(encoding="utf-8") if file.is_file() else None
+
+        return cls(source, collect_source_entries(root, source), read=text)
+
+    @classmethod
+    def indexed(cls, source: IndexedSource) -> _Application:
+        """La cartographie applicative d'une source, lue dans l'index des documents."""
+        return cls(source.slug, source.entries(), load=source.extension_document)
+
     def members_of(self, source: str, wanted: str) -> set[str]:
         """Les objets d'un module, désigné par son nom de schéma ou son titre."""
         return self.members[self.module_name(source, wanted)]
@@ -513,15 +878,9 @@ class _Application:
     def entry_points(self) -> list[tuple[dict[str, str], dict[str, Any]]]:
         """Les points d'entrée de chaque module, comme l'aperçu d'un module de la vue
         « Application » (`module_detail`) : (identité, contenu)."""
-        raw = self.root / source_rel_dir(self.source) / RAW_DIR
-
-        def read(name: str) -> str | None:
-            file = raw / name
-            return file.read_text(encoding="utf-8") if file.is_file() else None
-
         out = []
         for module in self.modules:
-            detail = module_detail(self.entries, module["file"], read) or {}
+            detail = module_detail(self.entries, module["file"], self._read, self._load) or {}
             out += [_entry_point(p, module) for p in detail.get("entry_points", [])]
         return out
 
@@ -561,12 +920,21 @@ def _extension_path(source: str, owner: str) -> str:
 def entry_points(root: Path, query: ListQuery) -> list[Item]:
     """Ce que rendait `list_entry_points` (ticket 15c43ed1) : les points d'entrée d'une
     source, filtrables par module, par état au contrat et par nature."""
+    return _entry_points(_FileSources(root), query)
+
+
+def entry_points_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    """`entry_points`, tirée de l'index des documents (ticket 4618ee38)."""
+    return _entry_points(_IndexSources(snap), query)
+
+
+def _entry_points(provider: _Provider, query: ListQuery) -> list[Item]:
     wanted_module = _module_filter(query)
     status = _given(query, "contract_status")
     nature = _given(query, "kind")
     out = []
-    for source in _sources(root, query):
-        app = _Application(root, source)
+    for source in _sources(provider, query):
+        app = provider.application(source)
         module = app.module_name(source, wanted_module) if wanted_module else None
         for identity, content in app.entry_points():
             if module is not None and content["module_name"] != module:
@@ -598,7 +966,7 @@ class EntryPointStore(ReadOnlyStore):
 
     def read(self, root: Path, location: Location) -> Document | None:
         source = str(location.identity["source"])
-        for identity, content in _Application(root, source).entry_points():
+        for identity, content in _Application.read(root, source).entry_points():
             if {"source": source, **identity} == dict(location.identity):
                 return Document(content, value_version(content), location.path or "")
         return None
@@ -619,14 +987,23 @@ def raw_schemas(root: Path, query: ListQuery) -> list[Item]:
     """Ce que rendait `list_raw_schemas` : chaque schéma collecté, son nombre de champs
     et s'il est retenu en asset. Un module porte en plus ce que rendait `list_modules`
     (ticket dcc52af7) ; filtres `kind` (nature de l'objet) et `module` (ses objets)."""
+    return _raw_schemas(_FileSources(root), query)
+
+
+def raw_schemas_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    """`raw_schemas`, tirée de l'index des documents (ticket 4618ee38)."""
+    return _raw_schemas(_IndexSources(snap), query)
+
+
+def _raw_schemas(provider: _Provider, query: ListQuery) -> list[Item]:
     wanted_kind = _given(query, "kind")
     wanted_module = _module_filter(query)
     out = []
-    for source in _sources(root, query):
+    for source in _sources(provider, query):
         directory = source_rel_dir(source)
-        objects = [o for o in list_curation(root, source, (), True) if not o.orphan]
+        objects = [o for o in provider.curation(source, (), True) if not o.orphan]
         needed = wanted_module is not None or any(o.kind == MODULE_KIND for o in objects)
-        app = _Application(root, source) if needed else None
+        app = provider.application(source) if needed else None
         members = app.members_of(source, wanted_module) if app and wanted_module else None
         for obj in objects:
             if wanted_kind is not None and obj.kind != wanted_kind:
@@ -635,12 +1012,14 @@ def raw_schemas(root: Path, query: ListQuery) -> list[Item]:
                 continue
             summary = {"title": obj.title, "kind": obj.kind, "fields": obj.fields}
             module = app.summaries.get(obj.path, {}) if app else {}
+            path = f"{directory}/{RAW_DIR}/{obj.path}"
             out.append(
                 Item(
                     {"source": source, "name": obj.path},
                     obj.title or obj.path,
-                    f"{directory}/{RAW_DIR}/{obj.path}",
+                    path,
                     {**summary, "retained": obj.retained, **module},
+                    version=provider.version(path),
                 )
             )
     return out
@@ -664,13 +1043,22 @@ def raw_extensions(root: Path, query: ListQuery) -> list[Item]:
     """Les objets raw qui ont une extension (`<clé>.extend.yaml` : méthodes d'une classe,
     fonctions libres d'un module), ce que lisait `get_functions` (ticket 2c069134).
     Filtre `module` : les objets d'un module (la règle de l'Explorateur)."""
+    return _raw_extensions(_FileSources(root), query)
+
+
+def raw_extensions_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    """`raw_extensions`, tirée de l'index des documents (ticket 4618ee38)."""
+    return _raw_extensions(_IndexSources(snap), query)
+
+
+def _raw_extensions(provider: _Provider, query: ListQuery) -> list[Item]:
     wanted_module = _module_filter(query)
     out = []
-    for source in _sources(root, query):
+    for source in _sources(provider, query):
         directory = f"{source_rel_dir(source)}/{RAW_DIR}"
-        objects = [o for o in list_curation(root, source, (), True) if not o.orphan]
+        objects = [o for o in provider.curation(source, (), True) if not o.orphan]
         members = (
-            _Application(root, source).members_of(source, wanted_module)
+            provider.application(source).members_of(source, wanted_module)
             if (wanted_module is not None)
             else None
         )
@@ -678,15 +1066,16 @@ def raw_extensions(root: Path, query: ListQuery) -> list[Item]:
             if members is not None and obj.path not in members:
                 continue
             extension = f"{directory}/{extend_file(raw_key_of(obj.path))}"
-            file = root / extension
-            if not file.is_file():
+            summary = provider.extension(extension)
+            if summary is None:
                 continue
             out.append(
                 Item(
                     {"source": source, "name": obj.path},
                     obj.title or obj.path,
                     extension,
-                    {"title": obj.title, "kind": obj.kind, **_functions_summary(file)},
+                    {"title": obj.title, "kind": obj.kind, **summary},
+                    version=provider.version(extension),
                 )
             )
     return out
@@ -695,10 +1084,19 @@ def raw_extensions(root: Path, query: ListQuery) -> list[Item]:
 def asset_schemas(root: Path, query: ListQuery) -> list[Item]:
     """Ce que rendait `list_assets` : chaque asset retenu, orphelin ou non (son raw a
     disparu), et la règle de tri qui l'écarte."""
+    return _asset_schemas(_FileSources(root), query)
+
+
+def asset_schemas_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    """`asset_schemas`, tirée de l'index des documents (ticket 4618ee38)."""
+    return _asset_schemas(_IndexSources(snap), query)
+
+
+def _asset_schemas(provider: _Provider, query: ListQuery) -> list[Item]:
     out = []
-    for source in _sources(root, query):
+    for source in _sources(provider, query):
         directory = source_rel_dir(source)
-        for obj in list_curation(root, source, read_tri_rules(root, source), True):
+        for obj in provider.curation(source, provider.tri_rules(source), True):
             if obj.retained == "none":
                 continue
             base = f"{directory}/{ASSETS_DIR}"
@@ -716,6 +1114,7 @@ def asset_schemas(root: Path, query: ListQuery) -> list[Item]:
                     obj.title or obj.path,
                     f"{base}/{obj.path}",
                     summary,
+                    version=provider.version(f"{base}/{obj.path}"),
                     # Le travail humain sur l'asset (non publié s'il l'est).
                     related=(f"{base}/{extend_name(obj.path)}",),
                 )
@@ -726,14 +1125,58 @@ def asset_schemas(root: Path, query: ListQuery) -> list[Item]:
 # --- Règles (ticket 71347227) ------------------------------------------------------------
 
 
+class _FileGovernance:
+    """La gouvernance d'une copie de travail."""
+
+    def __init__(self, root: Path) -> None:
+        self.files: RepoFiles = DiskFiles(root)
+
+    def version(self, path: str) -> str | None:
+        return None  # celle du fichier, calculée par la liste
+
+
+class _IndexGovernance:
+    """La gouvernance d'une vue, lue dans l'index des documents (ticket bb279dd6)."""
+
+    def __init__(self, snap: Snapshot) -> None:
+        self.files: RepoFiles = governance_index_files(snap.files)
+        self._blobs = snap.files
+
+    def version(self, path: str) -> str | None:
+        found = self._blobs.get(path)
+        return found[0] if found is not None else None
+
+
+_Governance = _FileGovernance | _IndexGovernance
+
+
+def _on_files(
+    build: Callable[[_Governance, ListQuery], list[Item]],
+) -> Callable[[Path, ListQuery], list[Item]]:
+    def lister(root: Path, query: ListQuery) -> list[Item]:
+        return build(_FileGovernance(root), query)
+
+    return lister
+
+
+def _on_index(
+    build: Callable[[_Governance, ListQuery], list[Item]],
+) -> Callable[[Snapshot, ListQuery], list[Item]]:
+    def lister(snap: Snapshot, query: ListQuery) -> list[Item]:
+        return build(_IndexGovernance(snap), query)
+
+    return lister
+
+
 def _rule_items(
-    root: Path, store: Any, builtins: Any, files: Any, state_file: str, extra: Any
+    provider: _Governance, store: Any, builtins: Any, files: Any, state_file: str, extra: Any
 ) -> list[Item]:
     """Les règles natives (fournies par Ossie, leur état dans le dépôt) puis celles du
     dépôt, valides ou non (une règle invalide porte ses erreurs)."""
+    disabled = store.service.builtin_disabled_from(provider.files)
     out = []
     for rule in builtins:
-        doc = store.native_document(root, rule.id)
+        doc = store.native_with(rule.id, disabled)
         summary = {"native": True, "enabled": doc["enabled"], **extra(rule), "errors": []}
         out.append(
             Item({"id": rule.id}, rule.name, state_file, summary, version=value_version(doc))
@@ -747,23 +1190,31 @@ def _rule_items(
             **(extra(rule) if rule else {}),
             "errors": list(found.errors),
         }
-        out.append(Item({"id": rule_id}, rule.name if rule else rule_id, found.rel, summary))
+        out.append(
+            Item(
+                {"id": rule_id},
+                rule.name if rule else rule_id,
+                found.rel,
+                summary,
+                version=provider.version(found.rel),
+            )
+        )
     return out
 
 
-def tag_rule_items(root: Path, query: ListQuery) -> list[Item]:
+def _tag_rule_items(provider: _Governance, query: ListQuery) -> list[Item]:
     return _rule_items(
-        root,
+        provider,
         TagRuleStore(),
         builtin_rules(),
-        read_tag_rules(root),
+        tag_rules_from(provider.files),
         tag_rule_service.BUILTIN_STATE_FILE,
         lambda r: {"tags": list(r.tags)},
     )
 
 
-def classification_rule_items(root: Path, query: ListQuery) -> list[Item]:
-    schemes = read_schemes(root)
+def _classification_rule_items(provider: _Governance, query: ListQuery) -> list[Item]:
+    schemes = schemes_from(provider.files)
 
     def extra(rule: Any) -> dict[str, Any]:
         return {
@@ -773,20 +1224,35 @@ def classification_rule_items(root: Path, query: ListQuery) -> list[Item]:
         }
 
     return _rule_items(
-        root,
+        provider,
         ClassificationRuleStore(),
         builtin_classification_rules(),
-        read_classification_rules(root),
+        classification_rules_from(provider.files),
         classification_rule_service.BUILTIN_STATE_FILE,
         extra,
     )
 
 
+tag_rule_items = _on_files(_tag_rule_items)
+tag_rule_items_indexed = _on_index(_tag_rule_items)
+classification_rule_items = _on_files(_classification_rule_items)
+classification_rule_items_indexed = _on_index(_classification_rule_items)
+
+
 def tri_rules(root: Path, query: ListQuery) -> list[Item]:
     """Les règles de tri de chaque source (la section `triage` de son manifeste)."""
+    return _tri_rules(_FileSources(root), query)
+
+
+def tri_rules_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    """`tri_rules`, tirée de l'index des documents (ticket 3492625e)."""
+    return _tri_rules(_IndexSources(snap), query)
+
+
+def _tri_rules(provider: _Provider, query: ListQuery) -> list[Item]:
     out = []
-    for source in _sources(root, query):
-        rules = read_tri_rules_raw(root, source)
+    for source in _sources(provider, query):
+        rules = provider.tri_rules_raw(source)
         out.append(
             Item(
                 {"source": source},
@@ -802,10 +1268,13 @@ def tri_rules(root: Path, query: ListQuery) -> list[Item]:
 # --- Gouvernance --------------------------------------------------------------------------
 
 
-def relation_profile_items(root: Path, query: ListQuery) -> list[Item]:
+def _relation_profile_items(provider: _Governance, query: ListQuery) -> list[Item]:
     """Les profils de relations, comme l'écran les liste : le profil fourni n'apparaît
     qu'une fois (sa version de l'espace s'il en a une), puis ceux de l'espace."""
-    files = {f.rel.rsplit("/", 1)[-1].removesuffix(".yaml"): f for f in read_profile_files(root)}
+    files = {
+        f.rel.rsplit("/", 1)[-1].removesuffix(".yaml"): f
+        for f in profile_files_from(provider.files)
+    }
     builtins = {p.id: p for p in builtin_profiles()}
     out = []
     for profile_id in [*builtins, *sorted(set(files) - set(builtins))]:
@@ -820,50 +1289,81 @@ def relation_profile_items(root: Path, query: ListQuery) -> list[Item]:
         else:
             summary |= {"name": profile.name, "rules": len(profile.rules)}
         doc = relation_profile_document(profile) if profile else None
+        path = relation_profile_path(profile_id)
         out.append(
             Item(
                 {"id": profile_id},
                 profile.name if profile else profile_id,
-                relation_profile_path(profile_id),
+                path,
                 summary,
                 text=profile.description if profile else "",
                 # Le profil fourni non personnalisé n'a pas de fichier : la version de
                 # son contenu, comme à la lecture.
-                version=value_version(doc) if file is None and doc else None,
+                version=(value_version(doc) if file is None and doc else provider.version(path)),
             )
         )
     return out
 
 
-def tags(root: Path, query: ListQuery) -> list[Item]:
+def _tags(provider: _Governance, query: ListQuery) -> list[Item]:
     out = []
-    for tag in read_tags(root):
+    for tag in tags_from(provider.files):
         summary = {k: v for k, v in asdict(tag).items() if k != "id"}
-        out.append(Item({"id": tag.id}, tag.id, tag_path(tag.id), summary, text=tag.description))
+        path = tag_path(tag.id)
+        out.append(
+            Item(
+                {"id": tag.id},
+                tag.id,
+                path,
+                summary,
+                text=tag.description,
+                version=provider.version(path),
+            )
+        )
     return out
 
 
-def classifications(root: Path, query: ListQuery) -> list[Item]:
+def _classifications(provider: _Governance, query: ListQuery) -> list[Item]:
     out = []
-    for scheme in read_schemes(root):
+    for scheme in schemes_from(provider.files):
         summary = {k: v for k, v in asdict(scheme).items() if k not in ("id", "name")}
+        path = scheme_path(scheme.id)
         out.append(
             Item(
                 {"id": scheme.id},
                 scheme.name,
-                scheme_path(scheme.id),
+                path,
                 summary,
                 text=scheme.description,
+                version=provider.version(path),
             )
         )
     return out
 
 
-def certifications(root: Path, query: ListQuery) -> list[Item]:
+def _certifications(provider: _Governance, query: ListQuery) -> list[Item]:
     out = []
-    for cert in read_certs(root):
+    for cert in certs_from(provider.files):
         summary = {k: v for k, v in asdict(cert).items() if k not in ("slug", "name")}
+        path = cert_path(cert.id)
         out.append(
-            Item({"slug": cert.slug}, cert.name, cert_path(cert.id), summary, text=cert.description)
+            Item(
+                {"slug": cert.slug},
+                cert.name,
+                path,
+                summary,
+                text=cert.description,
+                version=provider.version(path),
+            )
         )
     return out
+
+
+relation_profile_items = _on_files(_relation_profile_items)
+relation_profile_items_indexed = _on_index(_relation_profile_items)
+tags = _on_files(_tags)
+tags_indexed = _on_index(_tags)
+classifications = _on_files(_classifications)
+classifications_indexed = _on_index(_classifications)
+certifications = _on_files(_certifications)
+certifications_indexed = _on_index(_certifications)

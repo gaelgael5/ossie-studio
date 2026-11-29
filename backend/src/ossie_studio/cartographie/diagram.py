@@ -43,11 +43,11 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import urban_archimate
 import yaml
@@ -66,6 +66,7 @@ from ossie_studio.cartographie.rules import viewpoints
 from ossie_studio.cartographie.space import Cartographie, read_cartographie, save_object
 from ossie_studio.cartographie.space import delete_object as delete_space_object
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
+from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_document
 from ossie_studio.slugs import is_valid_slug
 
@@ -523,9 +524,40 @@ def dump_rules(rules: Rules) -> str:
     return _dump(rules.document())
 
 
-def _is_relation(space: Cartographie, cat: Catalog, obj: CartoObject) -> bool:
-    ctype = space.types.get(obj.type)
-    base = cat.get(ctype.archimate) if ctype else None
+class MapObject(Protocol):
+    """Ce que les contrôles d'un modèle lisent d'un objet de la cartographie."""
+
+    @property
+    def key(self) -> str: ...
+    @property
+    def type(self) -> str: ...
+    @property
+    def source(self) -> str | None: ...
+    @property
+    def target(self) -> str | None: ...
+    @property
+    def is_relation(self) -> bool: ...
+
+
+class MapView(Protocol):
+    """Ce que les contrôles d'un modèle et de ses règles lisent de la cartographie : la
+    cartographie lue dans les fichiers (`Cartographie`) ou dans l'index des documents
+    (`IndexedCartographie`, ticket 3ad04bfc)."""
+
+    def archimate_of(self, type_slug: str) -> str | None:
+        """Le type ArchiMate d'un type de l'espace ; None s'il n'existe pas."""
+        ...
+
+    def by_path(self) -> Mapping[str, MapObject]:
+        """Les objets, par chemin de leur fichier."""
+        ...
+
+    def find(self, value: str | None) -> tuple[str, MapObject] | None: ...
+
+
+def _is_relation(space: MapView, cat: Catalog, obj: MapObject) -> bool:
+    archimate = space.archimate_of(obj.type)
+    base = cat.get(archimate) if archimate is not None else None
     return base.is_relation if base is not None else obj.is_relation
 
 
@@ -576,7 +608,7 @@ def rule_block(
     return rules.default
 
 
-def check_rules(rules: Rules, path: str, space: Cartographie, cat: Catalog) -> list[Problem]:
+def check_rules(rules: Rules, path: str, space: MapView, cat: Catalog) -> list[Problem]:
     """Les problèmes d'un fichier de règles : un type inconnu (ni de l'espace ni
     ArchiMate), rangé dans la mauvaise section ou réglé deux fois, un chemin de
     valeur mal écrit."""
@@ -588,8 +620,8 @@ def check_rules(rules: Rules, path: str, space: Cartographie, cat: Catalog) -> l
             if slug in seen:
                 problems.append(Problem(path, "rules_type_duplicate", slug, field=where))
             seen.add(slug)
-            ctype = space.types.get(slug)
-            base = cat.get(ctype.archimate if ctype else slug)
+            archimate = space.archimate_of(slug)
+            base = cat.get(archimate if archimate is not None else slug)
             if base is None:
                 problems.append(Problem(path, "rules_type_unknown", slug, field=where))
             elif base.is_relation != (section == "relationships"):
@@ -609,8 +641,19 @@ def check_rules(rules: Rules, path: str, space: Cartographie, cat: Catalog) -> l
 # --- Contrôles du modèle ------------------------------------------------------------------
 
 
+def is_valid_rules_path(path: str) -> bool:
+    """Un fichier de règles du dossier des règles, sans détour (`..`, `.`, segment vide) :
+    le seul qu'un modèle peut citer, et le seul que sa lecture ouvre."""
+    parts = path.split("/")
+    return (
+        path.startswith(f"{RULES_DIR}/")
+        and path.endswith(RULES_SUFFIX)
+        and all(part not in ("", ".", "..") for part in parts)
+    )
+
+
 def check_diagram(
-    diagram: Diagram, path: str, slug: str, space: Cartographie, cat: Catalog
+    diagram: Diagram, path: str, slug: str, space: MapView, cat: Catalog
 ) -> list[Problem]:
     """Les contrôles du modèle contre la cartographie de la branche (les quatre
     premiers contrôles du contrat, et ceux qui garantissent qu'il se lit)."""
@@ -619,12 +662,12 @@ def check_diagram(
     def add(code: str, detail: str, where: str) -> None:
         problems.append(Problem(path, code, detail, field=where))
 
-    if not (diagram.rules.startswith(f"{RULES_DIR}/") and diagram.rules.endswith(RULES_SUFFIX)):
+    if not is_valid_rules_path(diagram.rules):
         add("model_rules_path_invalid", diagram.rules, "regles")
     if diagram.graphic != graphic_path(slug):
         add("model_graphic_path_invalid", diagram.graphic, "graphique")
 
-    by_path = {p: o for p, o in space.objects.values()}
+    by_path = space.by_path()
     loaded: dict[str, str] = {}  # clé -> document
     for i, doc in enumerate(diagram.documents):
         obj = by_path.get(doc)
@@ -745,22 +788,38 @@ class DiagramRead:
 
 def list_diagrams(root: Path) -> list[str]:
     """Les slugs des modèles de la branche, par nom de fichier."""
-    folder = root / MODELS_DIR
-    if not folder.is_dir():
-        return []
-    return sorted(f.name[: -len(MODEL_SUFFIX)] for f in folder.glob(f"*{MODEL_SUFFIX}"))
+    return diagram_slugs(DiskFiles(root))
+
+
+def _slugs(files: RepoFiles, folder: str, suffix: str) -> list[str]:
+    return sorted(
+        rel.rsplit("/", 1)[-1][: -len(suffix)]
+        for rel in files.files_in(folder, suffix, recursive=False)
+    )
+
+
+def diagram_slugs(files: RepoFiles) -> list[str]:
+    """`list_diagrams`, lu par `files` (la copie de travail ou l'index des documents)."""
+    return _slugs(files, MODELS_DIR, MODEL_SUFFIX)
 
 
 def _read_file[T](
-    root: Path, path: str, parse: Callable[[str, str], T], problems: list[Problem], kind: str
+    files: RepoFiles,
+    path: str,
+    parse: Callable[[str, str], T],
+    problems: list[Problem],
+    kind: str,
+    allowed: bool = True,
 ) -> T | None:
-    """Lit un des trois fichiers ; un fichier absent ou illisible devient un problème."""
-    file = root / path
-    if not file.is_file():
+    """Lit un des trois fichiers ; un fichier absent ou illisible devient un problème.
+    Un chemin que le modèle ne peut pas citer (`allowed` faux, signalé par ses contrôles)
+    n'est jamais ouvert : il compte comme absent (il pourrait viser un fichier hors du
+    dépôt)."""
+    if not allowed or not files.is_file(path):
         problems.append(Problem(path, f"{kind}_missing"))
         return None
     try:
-        result = parse(file.read_text(encoding="utf-8"), path)
+        result = parse(files.read_text(path), path)
     except UnicodeDecodeError as exc:
         problems.append(Problem(path, f"{kind}_unreadable", str(exc)))
         return None
@@ -778,19 +837,40 @@ def read_diagram(
     """Lit un modèle, ses règles et son graphique, avec tous les contrôles.
     Refus nommé « model_not_found » si le modèle n'existe pas."""
     cat = cat or catalog()
+
+    def space_of() -> MapView:
+        return space if space is not None else read_cartographie(root, cat)
+
+    return read_diagram_from(DiskFiles(root), slug, space_of, cat)
+
+
+def read_diagram_from(
+    files: RepoFiles, slug: str, space_of: Callable[[], MapView], cat: Catalog
+) -> DiagramRead:
+    """`read_diagram`, lu par `files` (la copie de travail ou l'index des documents) ;
+    `space_of` donne la cartographie, lue seulement si le modèle se lit."""
     path = diagram_path(slug)
-    if not is_valid_slug(slug) or not (root / path).is_file():
+    if not is_valid_slug(slug) or not files.is_file(path):
         raise CartographieError("model_not_found", status=404, slug=slug)
     problems: list[Problem] = []
-    diagram = _read_file(root, path, parse_diagram, problems, "model")
+    diagram = _read_file(files, path, parse_diagram, problems, "model")
     if diagram is None:
         return DiagramRead(slug, path, None, None, Graphic(), sorted(set(problems)))
-    space = space if space is not None else read_cartographie(root, cat)
+    space = space_of()
     problems.extend(check_diagram(diagram, path, slug, space, cat))
-    rules = _read_file(root, diagram.rules, parse_rules, problems, "rules")
+    rules = _read_file(
+        files, diagram.rules, parse_rules, problems, "rules", is_valid_rules_path(diagram.rules)
+    )
     if rules is not None:
         problems.extend(check_rules(rules, diagram.rules, space, cat))
-    graphic = _read_file(root, diagram.graphic, parse_graphic, problems, "graphic")
+    graphic = _read_file(
+        files,
+        diagram.graphic,
+        parse_graphic,
+        problems,
+        "graphic",
+        diagram.graphic == graphic_path(slug),
+    )
     if graphic is not None:
         problems.extend(check_graphic(graphic, diagram.graphic, diagram))
     return DiagramRead(slug, path, diagram, rules, graphic or Graphic(), sorted(set(problems)))
@@ -907,10 +987,12 @@ def delete_diagram(root: Path, slug: str) -> None:
 
 def list_rules(root: Path) -> list[str]:
     """Les slugs des fichiers de règles de la branche."""
-    folder = root / RULES_DIR
-    if not folder.is_dir():
-        return []
-    return sorted(f.name[: -len(RULES_SUFFIX)] for f in folder.glob(f"*{RULES_SUFFIX}"))
+    return rule_slugs(DiskFiles(root))
+
+
+def rule_slugs(files: RepoFiles) -> list[str]:
+    """`list_rules`, lu par `files` (la copie de travail ou l'index des documents)."""
+    return _slugs(files, RULES_DIR, RULES_SUFFIX)
 
 
 def models_retaining(root: Path, ref: str) -> list[tuple[str, str]]:

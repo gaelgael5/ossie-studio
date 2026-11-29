@@ -146,6 +146,15 @@ class Cartographie:
         ref = self.resolve(value)
         return self.objects[ref] if ref is not None else None
 
+    def archimate_of(self, type_slug: str) -> str | None:
+        """Le type ArchiMate d'un type de l'espace ; None s'il n'existe pas."""
+        ctype = self.types.get(type_slug)
+        return ctype.archimate if ctype is not None else None
+
+    def by_path(self) -> dict[str, CartoObject]:
+        """Les objets, par chemin de leur fichier."""
+        return {path: obj for path, obj in self.objects.values()}
+
     def end_problem(self, value: str) -> str:
         """Le code d'une extrémité introuvable : une clé seule présente dans plusieurs
         types est ambiguë ; sinon l'objet n'existe pas."""

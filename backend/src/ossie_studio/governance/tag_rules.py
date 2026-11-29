@@ -42,13 +42,14 @@ import fnmatch
 import functools
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 
 from ossie_studio.governance.repo import GOVERNANCE_DIR, Tag, read_tags, write_tag
 from ossie_studio.governance.tags import is_valid_tag_id, normalize_tag_id
+from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_yaml
 
 TAG_RULES_DIR = f"{GOVERNANCE_DIR}/tag-rules"
@@ -220,18 +221,19 @@ class RuleFile:
 def read_tag_rules(root: Path) -> list[RuleFile]:
     """Toutes les règles du dépôt, valides ou non (les invalides portent leurs
     erreurs et ne posent rien)."""
-    base = root / TAG_RULES_DIR
-    if not base.is_dir():
-        return []
+    return tag_rules_from(DiskFiles(root))
+
+
+def tag_rules_from(files: RepoFiles) -> list[RuleFile]:
+    """`read_tag_rules`, lu par `files` (la copie de travail ou l'index des documents)."""
     out: list[RuleFile] = []
-    for file in sorted(base.glob("*.yaml")):
-        rel = file.relative_to(root).as_posix()
+    for rel in files.files_in(TAG_RULES_DIR, ".yaml", recursive=False):
         try:
-            data = yaml.safe_load(file.read_text(encoding="utf-8"))
+            data = yaml.safe_load(files.read_text(rel))
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
             out.append(RuleFile(rel, None, ("tag_rule_unreadable",)))
             continue
-        rule, errors = parse_rule(file.stem, data)
+        rule, errors = parse_rule(PurePosixPath(rel).stem, data)
         out.append(RuleFile(rel, rule, tuple(errors)))
     return out
 
@@ -239,10 +241,15 @@ def read_tag_rules(root: Path) -> list[RuleFile]:
 def active_rules(root: Path) -> list[TagRule]:
     """Règles qui posent des tags : celles fournies par Ossie (sauf celles que
     l'espace a désactivées) puis celles du dépôt, actives."""
+    return active_rules_from(DiskFiles(root))
+
+
+def active_rules_from(files: RepoFiles) -> list[TagRule]:
+    """`active_rules`, lu par `files` (la copie de travail ou l'index des documents)."""
     from ossie_studio.governance.builtin_tag_rules import builtin_rules
 
-    disabled = read_builtin_disabled(root)
-    own = [f.rule for f in read_tag_rules(root) if f.rule is not None and f.rule.enabled]
+    disabled = builtin_disabled_from(files)
+    own = [f.rule for f in tag_rules_from(files) if f.rule is not None and f.rule.enabled]
     return [r for r in builtin_rules() if r.id not in disabled] + own
 
 
@@ -257,11 +264,14 @@ BUILTIN_STATE_FILE = f"{GOVERNANCE_DIR}/tag-rules-builtin.yaml"
 
 
 def read_builtin_disabled(root: Path) -> set[str]:
-    file = root / BUILTIN_STATE_FILE
-    if not file.is_file():
+    return builtin_disabled_from(DiskFiles(root))
+
+
+def builtin_disabled_from(files: RepoFiles) -> set[str]:
+    if not files.is_file(BUILTIN_STATE_FILE):
         return set()
     try:
-        data = yaml.safe_load(file.read_text(encoding="utf-8"))
+        data = yaml.safe_load(files.read_text(BUILTIN_STATE_FILE))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return set()
     items = data.get("disabled") if isinstance(data, dict) else None
@@ -443,11 +453,15 @@ class TagRemoval:
 def read_tag_removals(root: Path) -> list[TagRemoval]:
     """Retraits du dépôt ; un fichier illisible ou une entrée mal formée sont
     ignorés (signalés par la validation) plutôt que de bloquer l'indexation."""
-    file = root / TAG_REMOVALS_FILE
-    if not file.is_file():
+    return tag_removals_from(DiskFiles(root))
+
+
+def tag_removals_from(files: RepoFiles) -> list[TagRemoval]:
+    """`read_tag_removals`, lu par `files` (la copie de travail ou l'index)."""
+    if not files.is_file(TAG_REMOVALS_FILE):
         return []
     try:
-        data = yaml.safe_load(file.read_text(encoding="utf-8"))
+        data = yaml.safe_load(files.read_text(TAG_REMOVALS_FILE))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return []
     items = data.get("removals") if isinstance(data, dict) else None

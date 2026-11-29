@@ -86,8 +86,10 @@ CATALOG: tuple[Primitive, ...] = (
         capability="spaces:read",
         description=(
             "Tell whether the user's draft on a branch can be published now, and if not why "
-            "(conflicts, impacts to check, validation errors, missing credential, no right). "
-            "Only when acting for a user."
+            "(conflicts, impacts to check, validation errors or validation still running, "
+            "missing credential, no right), with the validation counts and the place of the "
+            "user's validation pass in the queue: the same answer as the publication page, at "
+            "the same moment. Only when acting for a user."
         ),
         person_only=True,
     ),
@@ -160,23 +162,14 @@ CATALOG: tuple[Primitive, ...] = (
         access="read",
         capability="spaces:read",
         description=(
-            "Validation log of the branch as the user sees it (with the draft): warnings and "
-            "errors, whether they block publishing, accepted or pre-existing."
+            "Validation state of the branch as the user sees it (with the draft), the same as "
+            "the publication page: asks for a validation pass without waiting for it, then "
+            "returns each file's status (valid, error, warning, to_validate, deleted), its "
+            "problems (errors block wherever they are, even if already in the published "
+            "version; warnings inform), the counts, the progress and the place of the pass in "
+            "the queue. Call again while queue.state is set to follow the pass."
         ),
         person_only=True,
-    ),
-    Primitive(
-        id="accept_validation_warning",
-        domain="drafts",
-        access="write",
-        capability="spaces:read",
-        description=(
-            "Accept a validation warning so it no longer blocks; an error cannot be accepted "
-            "(fix the object). Valid while the object does not change; recorded in the "
-            "publication commit as made by you, the agent."
-        ),
-        person_only=True,
-        idempotent=True,
     ),
     # --- Lire un schéma, quel que soit son domaine (ticket 06ef8679)
     Primitive(

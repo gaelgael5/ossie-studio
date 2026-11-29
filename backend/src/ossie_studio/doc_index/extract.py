@@ -22,6 +22,23 @@ validation le dira, ticket des règles). Un fichier que rien ne reconnaît non p
 
 `INDEXER_VERSION` : à augmenter quand l'extraction change ; un contenu indexé par une
 version plus ancienne est réindexé.
+
+**Faits** (ticket 4618ee38) : pour un fichier de `sources/<source>/`, l'index garde
+aussi ce que l'Explorateur et la curation en lisent (`sources/raw_facts.py`) ; les
+listes de schémas raw, d'assets, d'extensions et de points d'entrée se calculent sans
+relire les fichiers. Pour un référentiel (ticket c854ad1e) : le modèle, les valeurs
+entières et la lisibilité de ses déclarations d'import (`referentiels/indexed.py`).
+Pour un domaine (ticket fc5bb3b4) : ses documents lus (`domains/indexed.py`). Pour la
+gouvernance (ticket bb279dd6) : le texte de ses fichiers (`governance/files.py`). Pour
+les modèles de la cartographie (ticket 3ad04bfc) : le texte des modèles, graphiques et
+règles, et ce que la liste des processus montre d'un BPMN (`cartographie/indexed.py`).
+
+**Cartographie** (ticket 06171fd3, la recherche passe par l'index) : un type et un objet
+sont aussi lus par le service de la cartographie (`parse_type`, `parse_object`), aux
+mêmes chemins que `read_cartographie` ; leurs champs gardent ce qu'il en lit
+(`readable`, et pour un objet `object` : clé, type, nom, extrémités, extrait de la
+documentation et premières propriétés). Les listes tirées de l'index rendent ainsi
+exactement ce que rendait la lecture des fichiers.
 """
 
 from __future__ import annotations
@@ -32,9 +49,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.model import parse_object, parse_type
+from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 1
+INDEXER_VERSION = 10
 
 ANY_TYPE = "*"
 
@@ -60,6 +80,9 @@ class IndexedFile:
     documents: list[IndexedDocument] = field(default_factory=list)
     keys: list[str] = field(default_factory=list)
     refs: list[str] = field(default_factory=list)
+    # Les faits d'un fichier de `sources/<source>/` que lisent l'Explorateur et la
+    # curation (`sources/raw_facts.py`, ticket 4618ee38) ; None pour les autres.
+    facts: dict[str, Any] | None = None
 
 
 def path_key(path: str) -> str:
@@ -119,11 +142,20 @@ def _carto_type(m: re.Match[str], data: bytes) -> IndexedFile:
         for targets in _mapping(side).values():
             if isinstance(targets, list):
                 refs += [doc_key("carto_type", t) for t in targets if isinstance(t, str)]
+    fields: dict[str, Any] = {"archimate": _text(doc.get("x-archimate")), "readable": False}
+    try:
+        ctype = parse_type(slug, data.decode("utf-8"))
+    except (CartographieError, UnicodeDecodeError):
+        pass
+    else:
+        fields.update(
+            readable=True,
+            title=ctype.title,
+            archimate=ctype.archimate,
+            properties=len(ctype.properties),
+        )
     document = IndexedDocument(
-        "carto_type",
-        {"slug": slug},
-        _text(doc.get("title")) or slug,
-        {"archimate": _text(doc.get("x-archimate"))},
+        "carto_type", {"slug": slug}, _text(doc.get("title")) or slug, fields
     )
     return IndexedFile([document], [doc_key("carto_type", slug)], refs)
 
@@ -153,6 +185,22 @@ def _carto_objet(m: re.Match[str], data: bytes) -> IndexedFile:
     fields: dict[str, Any] = {"nom": _text(doc.get("nom"))}
     if "source" in doc or "cible" in doc:
         fields.update(source=_text(doc.get("source")), cible=_text(doc.get("cible")))
+    try:
+        obj = parse_object(data.decode("utf-8"))
+    except (CartographieError, UnicodeDecodeError):
+        fields["readable"] = False
+    else:
+        fields["readable"] = True
+        fields["object"] = {
+            "key": obj.key,
+            "type": obj.type,
+            "name": obj.name,
+            "source": obj.source,
+            "cible": obj.target,
+            # Ce que la liste des objets en montre (écran de la cartographie).
+            "excerpt": excerpt(obj.documentation),
+            "properties": shown_properties(obj.properties),
+        }
     document = IndexedDocument(
         "carto_objet", {"type": type_slug, "key": key}, _text(doc.get("nom")) or key, fields
     )
@@ -343,12 +391,10 @@ _SCHEMA = r"(?:\.schema\.yaml|\.schema\.json|\.json)"
 
 # Dans l'ordre : la première reconnaissance qui correspond au chemin l'emporte.
 _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
-    (re.compile(rf"^cartographie/types/(?P<slug>{_SLUG})\.schema\.yaml$"), _carto_type),
-    (re.compile(rf"^cartographie/types/(?P<slug>{_SLUG})\.extend\.yaml$"), _carto_type_extend),
-    (
-        re.compile(rf"^cartographie/objets/(?P<type>{_SLUG})/(?P<stem>[a-z0-9-]+)\.yaml$"),
-        _carto_objet,
-    ),
+    # Types et objets : les chemins que lit `read_cartographie` (tout nom de fichier).
+    (re.compile(r"^cartographie/types/(?P<slug>[^/]+)\.extend\.yaml$"), _carto_type_extend),
+    (re.compile(r"^cartographie/types/(?P<slug>[^/]+)\.schema\.yaml$"), _carto_type),
+    (re.compile(r"^cartographie/objets/(?P<type>[^/]+)/(?P<stem>[^/]+)\.yaml$"), _carto_objet),
     (re.compile(rf"^cartographie/modeles/(?P<slug>{_SLUG})\.modele\.yaml$"), _carto_modele),
     (
         re.compile(rf"^cartographie/modeles/(?P<slug>{_SLUG})\.graphique\.yaml$"),
@@ -419,4 +465,19 @@ def index_file(path: str, data: bytes) -> IndexedFile:
             break
     keys = [path_key(path), *found.keys]
     refs = [r for r in dict.fromkeys(found.refs) if r not in keys]
-    return IndexedFile(found.documents, list(dict.fromkeys(keys)), refs)
+    # Import local : les faits viennent des services des sources, qui importent
+    # eux-mêmes des modules proches de l'index.
+    from ossie_studio.cartographie.indexed import file_facts as carto_facts
+    from ossie_studio.domains.indexed import file_facts as domain_facts
+    from ossie_studio.governance.files import file_facts as governance_facts
+    from ossie_studio.referentiels.indexed import file_facts as referentiel_facts
+    from ossie_studio.sources.raw_facts import file_facts as source_facts
+
+    facts = (
+        source_facts(path, data)
+        or referentiel_facts(path, data)
+        or domain_facts(path, data)
+        or governance_facts(path, data)
+        or carto_facts(path, data)
+    )
+    return IndexedFile(found.documents, list(dict.fromkeys(keys)), refs, facts)

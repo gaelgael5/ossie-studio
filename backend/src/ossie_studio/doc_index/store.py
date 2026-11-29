@@ -58,6 +58,8 @@ class IndexedRow:
     keys: list[str]
     refs: list[str]
     documents: list[dict[str, object]]
+    # La version de l'extraction qui a indexé ce contenu (`INDEXER_VERSION`).
+    indexer_version: int = INDEXER_VERSION
 
 
 def _view(row: asyncpg.Record, key: ViewKey) -> View:
@@ -90,9 +92,28 @@ async def db_ensure_view(conn: asyncpg.Connection, key: ViewKey) -> View:
     return _view(row, key)
 
 
-async def db_mark_compared(conn: asyncpg.Connection, view_id: int, head: str | None) -> None:
+async def db_mark_compared(
+    conn: asyncpg.Connection,
+    view_id: int,
+    head: str | None,
+    disk_files: int | None = None,
+    detected: Iterable[str] = (),
+) -> None:
+    """La vue est d'accord avec le disque sur `head`. `disk_files` : les fichiers sur
+    le disque (par défaut, ceux de la vue) ; `detected` : ceux que la comparaison a
+    trouvés nouveaux ou changés, c'est-à-dire modifiés hors de l'application
+    (ticket 48618517)."""
     await conn.execute(
-        "UPDATE doc_index_view SET head = $2, compared_at = now() WHERE id = $1", view_id, head
+        """
+        UPDATE doc_index_view SET head = $2, compared_at = now(),
+            disk_files = coalesce($3, (SELECT count(*) FROM doc_index_file WHERE view_id = $1)),
+            detected = $4::text[]
+        WHERE id = $1
+        """,
+        view_id,
+        head,
+        disk_files,
+        sorted(detected),
     )
 
 
@@ -139,13 +160,14 @@ async def db_put_content(
     content_id = await conn.fetchval(
         """
         INSERT INTO doc_index_content
-            (space_id, path, blob, indexer_version, documents, keys, refs)
-        VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
+            (space_id, path, blob, indexer_version, documents, keys, refs, facts)
+        VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8::jsonb)
         ON CONFLICT (space_id, path, blob) DO UPDATE SET
             indexer_version = EXCLUDED.indexer_version,
             documents = EXCLUDED.documents,
             keys = EXCLUDED.keys,
             refs = EXCLUDED.refs,
+            facts = EXCLUDED.facts,
             problems = NULL,
             rules_version = NULL,
             indexed_at = now()
@@ -155,9 +177,12 @@ async def db_put_content(
         path,
         blob,
         INDEXER_VERSION,
-        json.dumps([d.payload() for d in indexed.documents], ensure_ascii=False),
+        # La liste elle-même : le codec jsonb de la connexion l'encode (ticket 06171fd3 ;
+        # avant, un texte JSON encodé deux fois, illisible pour les requêtes jsonb).
+        [d.payload() for d in indexed.documents],
         indexed.keys,
         indexed.refs,
+        indexed.facts,
     )
     assert isinstance(content_id, int)
     return content_id
@@ -192,7 +217,8 @@ async def db_view_files(
     only = list(paths) if paths is not None else None
     rows = await conn.fetch(
         """
-        SELECT f.path, c.blob, f.content_id, f.status, c.keys, c.refs, c.documents
+        SELECT f.path, c.blob, f.content_id, f.status, c.keys, c.refs, c.documents,
+            c.indexer_version
         FROM doc_index_file f JOIN doc_index_content c ON c.id = f.content_id
         WHERE f.view_id = $1 AND ($2::text[] IS NULL OR f.path = ANY($2::text[]))
         """,
@@ -208,9 +234,24 @@ async def db_view_files(
             list(r["keys"]),
             list(r["refs"]),
             json.loads(r["documents"]) if isinstance(r["documents"], str) else r["documents"],
+            r["indexer_version"],
         )
         for r in rows
     }
+
+
+async def db_view_outdated(conn: asyncpg.Connection, view_id: int) -> bool:
+    """La vue a-t-elle des contenus indexés par une version plus ancienne de
+    l'extraction ?"""
+    return bool(
+        await conn.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM doc_index_file f "
+            "JOIN doc_index_content c ON c.id = f.content_id "
+            "WHERE f.view_id = $1 AND c.indexer_version <> $2)",
+            view_id,
+            INDEXER_VERSION,
+        )
+    )
 
 
 async def db_set_files(conn: asyncpg.Connection, view_id: int, rows: dict[str, int]) -> None:
@@ -305,7 +346,7 @@ async def db_set_document_result(
     await conn.execute(
         "UPDATE doc_index_content SET problems = $2::jsonb, rules_version = $3 WHERE id = $1",
         content_id,
-        json.dumps(problems, ensure_ascii=False),
+        problems,
         version,
     )
 
@@ -331,10 +372,15 @@ async def db_set_statuses(
     )
 
 
-async def db_mark_validated(conn: asyncpg.Connection, view_id: int) -> None:
+async def db_mark_validated(
+    conn: asyncpg.Connection, view_id: int, trigger: str | None = None
+) -> None:
+    """Une passe complète vient de valider la vue ; `trigger` : ce qui l'a demandée."""
     await conn.execute(
-        "UPDATE doc_index_view SET validated_at = now(), validation_error = NULL WHERE id = $1",
+        "UPDATE doc_index_view SET validated_at = now(), validation_error = NULL, "
+        "validated_trigger = $2 WHERE id = $1",
         view_id,
+        trigger,
     )
 
 
@@ -395,3 +441,27 @@ async def db_view_summary(conn: asyncpg.Connection, key: ViewKey) -> ViewSummary
         row["validated_at"],
         row["validation_error"],
     )
+
+
+async def db_view_problems(
+    conn: asyncpg.Connection, key: ViewKey
+) -> list[tuple[str, dict[str, object]]]:
+    """Les problèmes de chaque fichier de la vue (chemin, problème), par chemin."""
+    rows = await conn.fetch(
+        """
+        SELECT f.path, f.problems
+        FROM doc_index_file f JOIN doc_index_view v ON v.id = f.view_id
+        WHERE v.space_id = $1 AND v.branch_id = $2 AND v.user_id IS NOT DISTINCT FROM $3
+          AND jsonb_array_length(f.problems) > 0
+        ORDER BY f.path
+        """,
+        key.space_id,
+        key.branch_id,
+        key.user_id,
+    )
+    out: list[tuple[str, dict[str, object]]] = []
+    for r in rows:
+        raw = r["problems"]
+        for found in json.loads(raw) if isinstance(raw, str) else raw:
+            out.append((r["path"], found))
+    return out
