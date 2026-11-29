@@ -722,7 +722,7 @@ describe('Cartographie — fiche d’un objet, onglet Résumé (ticket 83c2cf15,
 
   it('obligatoire vide : message sous le champ, « 1 erreur », Enregistrer refusé (critère 5)', async () => {
     const { user, sheet } = await openSheet({ object: { ...OBJECT_A, properties: { ...OBJECT_A.properties, type_d_application: undefined } } })
-    await waitFor(() => expect(within(sheet).getByTestId('pg-row-type_d_application')).toHaveTextContent('Obligatoire.'))
+    await waitFor(() => expect(within(sheet).getByTestId('pg-row-type_d_application')).toHaveTextContent('requis'))
     expect(await within(sheet).findByText('1 erreur')).toBeInTheDocument()
     await user.click(within(sheet).getByRole('button', { name: 'Modifier editeur' }))
     await user.type(within(sheet).getByRole('textbox', { name: 'editeur' }), '!')

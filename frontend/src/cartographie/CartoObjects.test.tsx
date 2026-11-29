@@ -262,7 +262,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
     // Message sous la propriété (validation du schéma du type, epic « Property grid »).
     const row = screen.getByRole('button', { name: 'Modifier criticite' }).closest('.pg-row')
-    await waitFor(() => expect(row).toHaveTextContent('Obligatoire.'))
+    await waitFor(() => expect(row).toHaveTextContent('requis'))
     expect(screen.getByRole('alert')).toHaveTextContent('À renseigner avant d’enregistrer : criticite.')
     const user = userEvent.setup()
     await user.clear(screen.getByLabelText(/^Nom/))
@@ -543,7 +543,7 @@ describe('Cartographie — fiche en lecture d’abord (epic « Property grid »,
     open({ app: { ...SHEET_VALUES, type_d_application: undefined } })
     await screen.findByRole('group', { name: 'Propriétés · Application' })
     const row = screen.getByRole('button', { name: 'Modifier type_d_application' }).closest('.pg-row')
-    await waitFor(() => expect(row).toHaveTextContent('Obligatoire.'))
+    await waitFor(() => expect(row).toHaveTextContent('requis'))
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Modifier criticite' }))
     await user.click(screen.getByRole('radio', { name: '3' }))

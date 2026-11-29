@@ -304,6 +304,7 @@ export function ValuesTab({
               key={panel.uid ?? 'new'}
               model={model}
               draft={panel.draft}
+              saved={rows.find((r) => r.uid === panel.uid)?.value ?? {}}
               isNew={panel.uid === null || rows.find((r) => r.uid === panel.uid)?.origin === null}
               readOnly={readOnly}
               problems={problems.get(panel.uid ?? 'new') ?? new Map()}

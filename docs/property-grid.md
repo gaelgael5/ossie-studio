@@ -41,9 +41,21 @@ SurveyJS, Form.io.
 - Styles : classes `pg-*` de `styles.css`, uniquement des jetons du thème ; la couleur
   primaire ne sert qu'au focus, à la sélection et au trait « modifiée ».
 
+- Messages : ceux que le serveur emploie pour les mêmes refus (`refValueError_*` : requis,
+  mauvais type, valeur non permise, format invalide) ; une erreur vue par la fiche et par
+  le serveur ne s'affiche qu'une fois. Bornes, longueurs et motifs : `pgError_*`.
+- Chaque saisie remonte aussitôt (`useChange`) : JSON Forms ne remonte ses changements
+  qu'après 10 ms, un clic sur « Appliquer » doit voir la dernière saisie.
+- `starred` : propriétés marquées d'un astérisque sans être requises (clé d'une valeur).
+
 ## Où il sert
 
 - Fiche d'un objet de cartographie et onglet « Résumé » d'un type (ticket 83c2cf15).
+- Panneau de valeur des Référentiels (ticket 68a5bd56) : pas de sections (ordre du
+  modèle), propriétés de la clé (`x-key`) marquées d'un astérisque et figées une fois la
+  valeur créée, objets imbriqués et tableaux d'objets repliés avec leur nombre
+  d'éléments ; la saisie, la validation par le modèle, la clé unique et l'enregistrement
+  restent ceux de l'onglet Valeurs.
 
 ## Historique
 

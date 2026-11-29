@@ -56,9 +56,14 @@ type ErrorObject = Parameters<NonNullable<JsonFormsI18nState['translateError']>>
 export type SheetVariant = 'inline' | 'inspector'
 
 interface SheetContextValue {
+  /** Les données de la fiche et leur remontée immédiate (JSON Forms ne remonte ses
+   *  changements qu'après un court délai : un clic sur « Appliquer » doit voir la saisie). */
+  data: unknown
+  emit: (next: Record<string, unknown>) => void
   saved: unknown
   problems: Map<string, string[]>
   locked: Set<string>
+  starred: Set<string>
   marks: Map<string, string>
   readOnly: boolean
   editing: string | null
@@ -66,9 +71,12 @@ interface SheetContextValue {
 }
 
 const SheetContext = createContext<SheetContextValue>({
+  data: undefined,
+  emit: () => undefined,
   saved: undefined,
   problems: new Map(),
   locked: new Set(),
+  starred: new Set(),
   marks: new Map(),
   readOnly: true,
   editing: null,
@@ -88,6 +96,32 @@ export function sheetPath(field: string): string {
       return name ? [name, ...out] : out
     })
     .join('.')
+}
+
+/** Une copie de `data` où le champ `path` (chemin JSON Forms) vaut `value` ; `undefined`
+ *  retire la propriété. */
+function setIn(data: unknown, parts: string[], value: unknown): unknown {
+  if (parts.length === 0) return value
+  const [head, ...rest] = parts
+  if (Array.isArray(data)) {
+    const list = [...data]
+    list[Number(head)] = setIn(list[Number(head)], rest, value)
+    return list
+  }
+  const object: Record<string, unknown> = data && typeof data === 'object' ? { ...(data as Record<string, unknown>) } : {}
+  const child = setIn(object[head], rest, value)
+  if (child === undefined) delete object[head]
+  else object[head] = child
+  return object
+}
+
+/** Le changement d'un champ : JSON Forms le garde, la fiche le remonte aussitôt. */
+function useChange(handleChange: (path: string, value: unknown) => void) {
+  const ctx = useContext(SheetContext)
+  return (path: string, value: unknown) => {
+    handleChange(path, value)
+    ctx.emit(setIn(ctx.data, path ? path.split('.') : [], value) as Record<string, unknown>)
+  }
 }
 
 function valueAt(data: unknown, path: string): unknown {
@@ -111,12 +145,14 @@ export function errorPaths(errors: ErrorObject[]): Set<string> {
   return out
 }
 
+// Les messages que le serveur emploie déjà pour les mêmes refus (`refValueError_*`) :
+// une erreur vue par la fiche et par le serveur ne s'affiche qu'une fois.
 function errorText(t: TFunction, error: ErrorObject): string {
   const params = error.params as Record<string, unknown>
   const limit = params.limit
   switch (error.keyword) {
     case 'required':
-      return t('pgError_required')
+      return t('refValueError_value_required')
     case 'minimum':
     case 'exclusiveMinimum':
       return t('pgError_minimum', { limit })
@@ -128,15 +164,15 @@ function errorText(t: TFunction, error: ErrorObject): string {
     case 'maxLength':
       return t('pgError_maxLength', { limit })
     case 'enum':
-      return t('pgError_enum')
+      return t('refValueError_value_enum')
     case 'type':
-      return t('pgError_type')
+      return t('refValueError_value_type')
     case 'format':
-      return t('pgError_format')
+      return t('refValueError_value_format')
     case 'pattern':
       return t('pgError_pattern')
     default:
-      return t('pgError_other')
+      return t('refValueError_other')
   }
 }
 
@@ -439,13 +475,21 @@ function useRowState(path: string, data: unknown, enabled: boolean, errors: stri
   const extra = ctx.problems.get(path) ?? []
   const messages = [...(errors ? errors.split('\n').filter(Boolean) : []), ...extra]
   const editable = enabled && !ctx.readOnly && !ctx.locked.has(path)
-  return { ctx, modified, messages: [...new Set(messages)], editable, mark: ctx.marks.get(path) }
+  return {
+    ctx,
+    modified,
+    messages: [...new Set(messages)],
+    editable,
+    mark: ctx.marks.get(path),
+    starred: ctx.starred.has(path),
+  }
 }
 
 function SheetControl(props: ControlProps) {
   const { data, path, schema, label, required, errors, enabled, visible, handleChange } = props
   const { t } = useTranslation()
-  const { ctx, modified, messages, editable, mark } = useRowState(path, data, enabled, errors)
+  const { ctx, modified, messages, editable, mark, starred } = useRowState(path, data, enabled, errors)
+  const change = useChange(handleChange)
   const control = controlOf(schema as Schema)
   const open = editable && ctx.editing === path
   const initial = useRef<unknown>(undefined)
@@ -459,7 +503,7 @@ function SheetControl(props: ControlProps) {
   if (!visible) return null
   const name = label || path
   const hint = hintOf(schema as Schema, name)
-  const set = (next: unknown) => handleChange(path, next)
+  const set = (next: unknown) => change(path, next)
   const close = () => ctx.setEditing(null)
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -476,7 +520,7 @@ function SheetControl(props: ControlProps) {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) close()
   }
   return (
-    <Row path={path} label={name} required={Boolean(required)} modified={modified} messages={messages} mark={mark} hint={hint}>
+    <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hint}>
       {open ? (
         <div className="pg-edit" onKeyDown={onKeyDown} onBlur={onBlur}>
           <Editor
@@ -517,14 +561,14 @@ function SheetControl(props: ControlProps) {
 function SheetObject(props: ControlProps) {
   const { data, path, schema, label, required, errors, enabled, visible, renderers, cells } = props
   const { t } = useTranslation()
-  const { modified, messages, mark } = useRowState(path, data, enabled, errors)
+  const { modified, messages, mark, starred } = useRowState(path, data, enabled, errors)
   const [unfolded, setUnfolded] = useState(false)
   if (!visible) return null
   const name = label || path
   const count = propertiesOf(schema as Schema).filter(([key]) => !isEmpty((data as Record<string, unknown> | undefined)?.[key])).length
   return (
     <>
-      <Row path={path} label={name} required={Boolean(required)} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)}>
+      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)}>
         <button type="button" className="pg-value pg-fold" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
           <span className="pg-fold-mark" aria-hidden="true">
             {unfolded ? '▾' : '▸'}
@@ -553,13 +597,14 @@ function SheetObject(props: ControlProps) {
 function SheetObjectList(props: ControlProps) {
   const { data, path, schema, label, required, errors, enabled, visible, renderers, cells, handleChange } = props
   const { t } = useTranslation()
-  const { modified, messages, editable, mark } = useRowState(path, data, enabled, errors)
+  const { modified, messages, editable, mark, starred } = useRowState(path, data, enabled, errors)
+  const change = useChange(handleChange)
   const [unfolded, setUnfolded] = useState(false)
   if (!visible) return null
   const name = label || path
   const list = Array.isArray(data) ? (data as unknown[]) : []
   const items = itemsOf(schema as Schema)
-  const set = (next: unknown[]) => handleChange(path, next.length > 0 ? next : undefined)
+  const set = (next: unknown[]) => change(path, next.length > 0 ? next : undefined)
   const move = (from: number, to: number) => {
     const next = [...list]
     const [item] = next.splice(from, 1)
@@ -568,7 +613,7 @@ function SheetObjectList(props: ControlProps) {
   }
   return (
     <>
-      <Row path={path} label={name} required={Boolean(required)} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)}>
+      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)}>
         <button type="button" className="pg-value pg-fold" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
           <span className="pg-fold-mark" aria-hidden="true">
             {unfolded ? '▾' : '▸'}
@@ -664,6 +709,8 @@ export interface PropertySheetProps {
   problems?: Map<string, string[]>
   /** Propriétés en lecture seule (chemins de champ du serveur) : clé d'une valeur, propriété mappée. */
   locked?: string[]
+  /** Propriétés marquées d'un astérisque atténué sans être requises : la clé d'une valeur. */
+  starred?: string[]
   /** Un repère discret après le nom de certaines propriétés (« mappée »). */
   marks?: Map<string, string>
   variant?: SheetVariant
@@ -681,6 +728,7 @@ export function PropertySheet({
   readOnly,
   problems,
   locked,
+  starred,
   marks,
   variant = 'inline',
   label,
@@ -696,17 +744,25 @@ export function PropertySheet({
     [t, i18n.language],
   )
   const lastErrors = useRef('')
+  // La dernière donnée remontée : JSON Forms rendra la même un instant plus tard.
+  const emitted = useRef<string>('')
   const value = useMemo<SheetContextValue>(
     () => ({
+      data,
+      emit: (next) => {
+        emitted.current = JSON.stringify(next)
+        onChange(next)
+      },
       saved,
       problems: new Map([...(problems ?? new Map<string, string[]>())].map(([k, v]) => [sheetPath(k), v])),
       locked: new Set((locked ?? []).map(sheetPath)),
+      starred: new Set((starred ?? []).map(sheetPath)),
       marks: new Map([...(marks ?? new Map<string, string>())].map(([k, v]) => [sheetPath(k), v])),
       readOnly,
       editing,
       setEditing,
     }),
-    [saved, problems, locked, marks, readOnly, editing],
+    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing],
   )
   return (
     <SheetContext.Provider value={value}>
@@ -728,8 +784,10 @@ export function PropertySheet({
               lastErrors.current = key
               onErrors?.(paths)
             }
-            // JSON Forms rend aussi ses données au premier rendu : seul un vrai changement remonte.
-            if (JSON.stringify(next ?? {}) !== JSON.stringify(data)) onChange((next ?? {}) as Record<string, unknown>)
+            // JSON Forms rend aussi ses données au premier rendu, et rend après un délai ce
+            // que la fiche a déjà remonté : seul un vrai changement remonte.
+            const text = JSON.stringify(next ?? {})
+            if (text !== JSON.stringify(data) && text !== emitted.current) onChange((next ?? {}) as Record<string, unknown>)
           }}
         />
       </div>
