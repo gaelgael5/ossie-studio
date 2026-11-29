@@ -571,10 +571,24 @@ describe('Imports — colonnes et modèle (ticket 221d832b)', () => {
     const user = userEvent.setup()
     await user.selectOptions(within(table).getByLabelText('Propriété de la colonne Delai'), 'duree')
     expect(calls.some((c) => c.path.endsWith('/correspondances'))).toBe(false)
-    await user.click(screen.getByRole('button', { name: 'Enregistrer les correspondances' }))
+    // Ticket 2c181a9d : plus de bouton sous le tableau, l'en-tête enregistre.
+    expect(screen.queryByRole('button', { name: 'Enregistrer les correspondances' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/transporteur/correspondances`)).toBe(true))
     const put = calls.find((c) => c.path === `${BASE}/transporteur/correspondances`)!
     expect(JSON.parse(String(put.body))).toEqual({ mapping: { Delai: 'duree' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled())
+  })
+
+  it('correspondance et stratégie de suppression : un seul « Enregistrer », écritures l’une après l’autre (ticket 2c181a9d)', async () => {
+    const calls = setup()
+    const user = userEvent.setup()
+    const table = await screen.findByRole('table', { name: 'Colonnes du fichier et propriétés du modèle' })
+    await user.selectOptions(within(table).getByLabelText('Propriété de la colonne Delai'), 'duree')
+    await user.selectOptions(screen.getByLabelText('Stratégie de suppression'), 'all')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/correspondances'))).toBe(true))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/suppression'))).toBe(true))
   })
 })
 

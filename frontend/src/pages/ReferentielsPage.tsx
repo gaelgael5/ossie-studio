@@ -279,7 +279,8 @@ function ReferentielView({
   const importsSave = useSaveDirty(['import'])
   const dirtyTab = {
     model: useDirty('model').length > 0,
-    imports: useDirty('import:').length > 0,
+    // `import` et non `import:` : les correspondances (`import-mapping:`) comptent aussi.
+    imports: useDirty('import').length > 0,
     history: false,
   }
   // Imports lit le modèle enregistré : y aller avec un modèle modifié le demande

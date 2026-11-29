@@ -165,7 +165,12 @@ export function useSaveDirty(prefixes: string[]): {
       if (!registry) return
       setBusy(true)
       try {
-        await Promise.all(pick(registry.live.current).map(([id]) => registry.saves.current[id]?.().catch(() => undefined)))
+        // L'un après l'autre, pas en parallèle (ticket 2c181a9d) : l'import et ses
+        // correspondances écrivent la même déclaration, deux écritures concurrentes
+        // du brouillon risquaient de s'écraser.
+        for (const [id] of pick(registry.live.current)) {
+          await registry.saves.current[id]?.().catch(() => undefined)
+        }
       } finally {
         setBusy(false)
       }
