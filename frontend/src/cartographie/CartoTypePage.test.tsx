@@ -777,10 +777,10 @@ describe('Cartographie — fiche d’un objet, onglet Résumé (ticket 83c2cf15,
   })
 })
 
-describe('Cartographie — Inspecteur de l’onglet Propriétés (ticket 053d7451)', () => {
+describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d7451, cfb09a1b)', () => {
   const PROPS = {
     date_de_debut: { type: 'string', format: 'date', description: 'Début du processus' },
-    niveau: { type: 'integer' },
+    niveau: { type: 'integer', minimum: 1 },
     canal: { type: 'string', enum: ['site', 'magasin', 'telephone'] },
   }
   const CATS: Cats = {
@@ -792,7 +792,10 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (ticket 053d745
   }
   const inspector = () => screen.getByTestId('inspecteur')
   const row = (key: string) => within(inspector()).getByTestId(`pg-row-${key}`)
-  const section = (label: string) => within(inspector()).getByRole('region', { name: label })
+  const rows = () =>
+    within(inspector())
+      .queryAllByTestId(/^pg-row-/)
+      .map((el) => el.getAttribute('data-testid')!.replace('pg-row-', ''))
 
   async function open(options: Parameters<typeof setup>[0] = {}) {
     const calls = setup({ detail: detailOf({ properties: PROPS, categories: CATS }), ...options })
@@ -806,106 +809,130 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (ticket 053d745
     expect(within(inspector()).getByText('Choisissez une propriété dans la liste pour voir ses réglages.')).toBeInTheDocument()
   })
 
-  it('date_de_debut : Définition (string), Contraintes (format date), Affichage (catégorie, « Date (auto) ») (critère 2)', async () => {
+  it('un texte : seulement catégorie, libellé, valeur par défaut, plusieurs lignes et contrôle (critère 1)', async () => {
     await open()
     await userEvent.setup().click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
-    expect(within(inspector()).getByRole('heading', { name: /date_de_debut/ })).toHaveTextContent('string')
-    expect(within(section('Définition')).getByTestId('pg-row-type')).toHaveTextContent('string')
-    expect(within(section('Contraintes')).getByTestId('pg-row-format')).toHaveTextContent('date')
-    expect(within(section('Affichage')).getByTestId('pg-row-category')).toHaveTextContent('Planning')
-    expect(within(section('Affichage')).getByTestId('pg-row-control')).toHaveTextContent('Date (auto)')
-    expect(within(section('Documentation')).getByTestId('pg-row-description')).toHaveTextContent('Début du processus')
-    // Sections repliables avec le nombre de réglages ; le contrôle déduit ne s'ouvre pas.
-    const toggle = within(section('Affichage')).getByRole('button', { name: /Affichage/ })
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(within(section('Affichage')).queryByRole('button', { name: 'Modifier control' })).not.toBeInTheDocument()
-    await userEvent.setup().click(toggle)
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(within(section('Affichage')).queryByTestId('pg-row-category')).not.toBeInTheDocument()
+    expect(within(inspector()).getByRole('heading', { name: /date_de_debut/ })).toHaveTextContent('Texte')
+    expect(rows()).toEqual(['category', 'title', 'default', 'x-multiline', 'control'])
+    expect(within(inspector()).getByRole('combobox', { name: 'Catégorie' })).toHaveValue('planning')
+    expect(row('control')).toHaveTextContent('Date (auto)')
+    // Libellés en français, aide sous le libellé ; ni recherche, ni sections repliables.
+    expect(row('title')).toHaveTextContent('Libellé affiché de la propriété.')
+    expect(within(inspector()).queryByRole('searchbox')).not.toBeInTheDocument()
+    expect(within(inspector()).queryByRole('button', { name: /Définition|Contraintes/ })).not.toBeInTheDocument()
+    expect(within(inspector()).queryByRole('button', { name: 'Modifier Contrôle de la fiche' })).not.toBeInTheDocument()
   })
 
-  it('la recherche filtre les réglages', async () => {
-    await open()
+  it('un nombre : pas de « Plusieurs lignes » ; une liste : pas de valeur par défaut (critère 2)', async () => {
+    const props = { ...PROPS, mots: { type: 'array', items: { type: 'string' } } }
+    await open({ detail: detailOf({ properties: props, categories: CATS }) })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
-    await user.type(within(inspector()).getByRole('searchbox', { name: 'Rechercher un réglage' }), 'maxi')
-    expect(row('maximum')).toBeInTheDocument()
-    expect(row('exclusiveMaximum')).toBeInTheDocument()
-    expect(within(inspector()).queryByTestId('pg-row-minimum')).not.toBeInTheDocument()
-    expect(within(inspector()).queryByRole('region', { name: 'Documentation' })).not.toBeInTheDocument()
+    expect(within(inspector()).getByRole('heading', { name: /niveau/ })).toHaveTextContent('Nombre entier')
+    expect(rows()).toEqual(['category', 'title', 'default', 'control'])
+    await user.click(screen.getByRole('button', { name: 'choisir mots' }))
+    expect(rows()).toEqual(['category', 'title', 'control'])
   })
 
-  it('minimum 1 et maximum 5 sur un entier : le YAML les montre aussitôt, Enregistrer les envoie (critère 3)', async () => {
-    const calls = await open()
-    const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier minimum' }))
-    await user.type(within(inspector()).getByRole('spinbutton', { name: 'minimum' }), '1{Enter}')
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier maximum' }))
-    await user.type(within(inspector()).getByRole('spinbutton', { name: 'maximum' }), '5{Enter}')
-    const yaml = (screen.getByLabelText('YAML') as HTMLTextAreaElement).value
-    expect(yaml).toContain('minimum: 1')
-    expect(yaml).toContain('maximum: 5')
-    expect(row('minimum').className).toContain('modified')
-    expect(row('control')).toHaveTextContent('Échelle (auto)')
-    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
-    expect((lastPut(calls)!.properties as Record<string, unknown>).niveau).toEqual({ type: 'integer', minimum: 1, maximum: 5 })
-  })
-
-  it('minimum au-dessus du maximum : message sous le champ, rien n’est écrit, Enregistrer refusé', async () => {
-    await open({ detail: detailOf({ properties: { niveau: { type: 'integer', maximum: 5 } }, categories: CATS }) })
-    const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier minimum' }))
-    await user.type(within(inspector()).getByRole('spinbutton', { name: 'minimum' }), '9{Enter}')
-    expect(row('maximum')).toHaveTextContent('minimum dépasse maximum.')
-    expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).not.toContain('minimum')
-    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
-  })
-
-  it('changer la catégorie : seul le fichier d’extension change, pas le schéma (critère 4)', async () => {
+  it('choisir une catégorie, puis « Sans catégorie » : seul le fichier d’extension change (critère 3)', async () => {
     const calls = await open()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir canal' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier category' }))
-    await user.click(within(inspector()).getByRole('radio', { name: 'Vente' }))
-    expect(row('category')).toHaveTextContent('Vente')
+    await user.selectOptions(within(inspector()).getByRole('combobox', { name: 'Catégorie' }), 'Vente')
+    expect(row('category').className).toContain('modified')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(lastPut(calls)).not.toBeNull())
     expect(lastPut(calls)).toEqual(documentOf(PROPS))
     expect(lastCategories(calls)?.properties).toEqual({ date_de_debut: 'planning', canal: 'vente' })
+    await user.click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
+    await user.selectOptions(within(inspector()).getByRole('combobox', { name: 'Catégorie' }), 'Sans catégorie')
+    expect(within(inspector()).getByRole('combobox', { name: 'Catégorie' })).toHaveValue('')
   })
 
-  it('modifier le YAML à la main : l’Inspecteur suit (critère 5)', async () => {
+  it('« Nouvelle catégorie… » : créée, la propriété y est rangée ; un identifiant pris est refusé (critère 4)', async () => {
+    const calls = await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.selectOptions(within(inspector()).getByRole('combobox', { name: 'Catégorie' }), '+ Nouvelle catégorie…')
+    const form = within(inspector()).getByRole('group', { name: 'Nouvelle catégorie' })
+    await user.type(within(form).getByLabelText('Libellé'), 'Planning')
+    expect(form).toHaveTextContent('Une catégorie porte déjà le slug « planning ».')
+    expect(within(form).getByRole('button', { name: 'Créer' })).toBeDisabled()
+    await user.clear(within(form).getByLabelText('Libellé'))
+    await user.type(within(form).getByLabelText('Libellé'), 'Canaux')
+    await user.click(within(form).getByRole('button', { name: 'Créer' }))
+    expect(within(inspector()).getByRole('combobox', { name: 'Catégorie' })).toHaveValue('canaux')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastCategories(calls)).not.toBeNull())
+    expect(lastCategories(calls)?.categories).toEqual([...CATS.categories, { slug: 'canaux', label: 'Canaux' }])
+    expect(lastCategories(calls)?.properties).toEqual({ date_de_debut: 'planning', canal: 'canaux' })
+  })
+
+  it('libellé et valeur par défaut : le YAML les montre aussitôt, trait « modifié », Enregistrer les envoie (critère 5)', async () => {
+    const calls = await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier Libellé' }))
+    await user.type(within(inspector()).getByRole('textbox', { name: 'Libellé' }), 'Niveau de priorité{Enter}')
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier Valeur par défaut' }))
+    await user.type(within(inspector()).getByRole('spinbutton', { name: 'Valeur par défaut' }), '3{Enter}')
+    const yaml = (screen.getByLabelText('YAML') as HTMLTextAreaElement).value
+    expect(yaml).toContain('title: Niveau de priorité')
+    expect(yaml).toContain('default: 3')
+    expect(row('title').className).toContain('modified')
+    expect(within(inspector()).getByText('Niveau de priorité', { selector: '.pg-head-doc' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect((lastPut(calls)!.properties as Record<string, unknown>).niveau).toEqual({
+      type: 'integer',
+      minimum: 1,
+      title: 'Niveau de priorité',
+      default: 3,
+    })
+  })
+
+  it('une valeur par défaut hors des règles : refusée sous le champ, rien n’est écrit, Enregistrer refusé (critère 5)', async () => {
+    await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier Valeur par défaut' }))
+    await user.type(within(inspector()).getByRole('spinbutton', { name: 'Valeur par défaut' }), '0{Enter}')
+    expect(row('default')).toHaveTextContent('Valeur par défaut hors des règles de la propriété.')
+    expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).not.toContain('default')
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+  })
+
+  it('un mot-clé écrit à la main : « Autres réglages », en lecture seule, gardé à l’enregistrement (critère 6)', async () => {
+    const props = { ...PROPS, canal: { ...PROPS.canal, examples: ['site'] } }
+    const calls = await open({ detail: detailOf({ properties: props, categories: CATS }) })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    const other = within(inspector()).getByRole('region', { name: 'Autres réglages, à modifier dans le YAML' })
+    expect(within(other).getByTestId('pg-row-extra:examples')).toHaveTextContent('examples')
+    expect(within(other).queryByRole('button', { name: /^Modifier / })).not.toBeInTheDocument()
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier Libellé' }))
+    await user.type(within(inspector()).getByRole('textbox', { name: 'Libellé' }), 'Canal{Enter}')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect((lastPut(calls)!.properties as Record<string, unknown>).canal).toEqual({
+      ...props.canal,
+      title: 'Canal',
+    })
+  })
+
+  it('modifier le YAML à la main : l’Inspecteur suit', async () => {
     await open()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir canal' }))
-    const edited = documentOf({ ...PROPS, canal: { ...PROPS.canal, maxLength: 12 } })
+    const edited = documentOf({ ...PROPS, canal: { ...PROPS.canal, title: 'Canal de vente' } })
     const textarea = screen.getByLabelText('YAML')
     await user.clear(textarea)
     await user.click(textarea)
     await user.paste(stringify(edited))
-    expect(row('maxLength')).toHaveTextContent('12')
+    expect(row('title')).toHaveTextContent('Canal de vente')
   })
 
-  it('renommer dans l’Inspecteur : la place, la catégorie et le caractère requis suivent', async () => {
-    const calls = await open()
-    const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier required' }))
-    await user.click(within(inspector()).getByRole('switch', { name: 'required' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier name' }))
-    await user.type(within(inspector()).getByRole('textbox', { name: 'name' }), '_x{Enter}')
-    expect(within(inspector()).getByRole('heading', { name: /date_de_debut_x/ })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
-    expect(Object.keys(lastPut(calls)!.properties as Record<string, unknown>)).toEqual(['date_de_debut_x', 'niveau', 'canal'])
-    expect(lastPut(calls)!.required).toEqual(['date_de_debut_x'])
-    expect(lastCategories(calls)?.properties).toEqual({ date_de_debut_x: 'planning' })
-  })
-
-  it('retirer une valeur d’énumération utilisée : refus du serveur affiché dans l’Inspecteur (critère 6)', async () => {
+  it('une valeur d’énumération retirée à gauche et utilisée : refus du serveur affiché dans l’Inspecteur', async () => {
     await open({
       putError: {
         error: 'carto_type_objects_invalid',
@@ -917,9 +944,11 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (ticket 053d745
     })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir canal' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier enum' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Retirer telephone' }))
-    await user.keyboard('{Escape}')
+    visualChange.current = (m) => {
+      const props = m.properties as Record<string, unknown>
+      return { ...m, properties: { ...props, canal: { type: 'string', enum: ['site', 'magasin'] } } }
+    }
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     const alert = await within(inspector()).findByRole('alert')
     expect(alert).toHaveTextContent('PRC-A')
@@ -941,7 +970,8 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (ticket 053d745
   it('sans le droit « Cartographie : modifier » : Inspecteur en lecture (critère 7)', async () => {
     await open({ capabilities: ['cartographie:read'] })
     await userEvent.setup().click(screen.getByRole('button', { name: 'choisir niveau' }))
-    expect(row('type')).toHaveTextContent('integer')
+    expect(within(inspector()).getByRole('combobox', { name: 'Catégorie' })).toBeDisabled()
     expect(within(inspector()).queryByRole('button', { name: /^Modifier / })).not.toBeInTheDocument()
+    expect(within(inspector()).queryByRole('option', { name: '+ Nouvelle catégorie…' })).not.toBeInTheDocument()
   })
 })

@@ -5697,6 +5697,102 @@ body.split-dragging {
   min-height: 22px;
   padding: 2px 6px;
 }
+/* Formulaire aéré (Inspecteur d'un type, ticket cfb09a1b) : libellé au-dessus du
+   champ, aide courte dessous, valeur dans un cadre de champ ; le trait d'une valeur
+   modifiée reste à gauche. */
+.pg-form {
+  gap: 4px;
+}
+.pg-form-card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.pg-form .pg-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: 0;
+}
+.pg-form-card > .pg-form:first-child .pg-row:first-child {
+  border-top: 0;
+}
+.pg-form .pg-row:hover {
+  background: none;
+}
+.pg-form .pg-name {
+  padding: 0;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: normal;
+}
+.pg-help {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.pg-form .pg-cell .select {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.pg-form .pg-cell {
+  width: 100%;
+}
+.pg-form .pg-value {
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+}
+.pg-form .pg-empty {
+  font-style: italic;
+}
+.pg-form .pg-value:hover {
+  border-color: var(--border-strong);
+}
+.pg-form .pg-value-static {
+  border-style: dashed;
+  background: var(--surface-muted);
+}
+.pg-form .pg-section {
+  margin-top: 14px;
+}
+.pg-form .pg-section-title {
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.pg-new-category {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+/* Badge du type d'une propriété, avec les mots de l'éditeur de gauche. */
+.pg-type-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--chip-fg);
+}
 /* En-tête d'une fiche : pastille de couleur de l'objet, nom, clé, documentation. */
 .pg-head {
   display: flex;

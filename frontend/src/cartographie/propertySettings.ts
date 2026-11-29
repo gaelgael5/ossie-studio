@@ -32,41 +32,17 @@ const MANAGED: Record<string, string[]> = {
 }
 const COMMON = ['type', 'title', 'description']
 
-/** Les sections de l'Inspecteur et les réglages qu'elles rangent, dans l'ordre affiché. */
-export const SECTION_KEYS: Record<string, string[]> = {
-  definition: ['name', 'title', 'type', 'required'],
-  constraints: [
-    'minLength',
-    'maxLength',
-    'pattern',
-    'format',
-    'minimum',
-    'maximum',
-    'exclusiveMinimum',
-    'exclusiveMaximum',
-    'multipleOf',
-    'itemType',
-    'itemEnum',
-    'minItems',
-    'maxItems',
-    'uniqueItems',
-    'properties',
-    'enum',
-    'default',
-  ],
-  display: ['category', 'control', 'x-multiline'],
-  documentation: ['description'],
-}
+/** Les réglages que l'Inspecteur montre, dans l'ordre (ticket cfb09a1b) : ceux que
+ *  l'éditeur de gauche ne gère pas. La catégorie, montrée en tête, a son propre champ.
+ *  Nom, type, caractère requis, description et contraintes se règlent à gauche. */
+export const INSPECTOR_KEYS = ['title', 'default', 'x-multiline', 'control']
 
 /** Le préfixe d'un réglage non géré (lecture seule) : `extra:<mot-clé>`. */
 export const EXTRA = 'extra:'
 
-/** Le libellé affiché d'un réglage : le mot-clé du schéma qu'il porte. */
-export function settingLabel(key: string): string {
-  if (key.startsWith(EXTRA)) return key.slice(EXTRA.length)
-  if (key === 'itemType') return 'items.type'
-  if (key === 'itemEnum') return 'items.enum'
-  return key
+/** Le mot-clé du schéma d'un réglage non géré. */
+export function extraKeyword(key: string): string {
+  return key.startsWith(EXTRA) ? key.slice(EXTRA.length) : key
 }
 
 function typeOf(schema: Schema | undefined): string {
