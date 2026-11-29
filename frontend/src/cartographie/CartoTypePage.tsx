@@ -22,6 +22,8 @@ import { followProperties, PropertyCategories, sameCategories } from './Property
 import { RELATIONS, TypeRelations, readDeviations, writeDeviations } from './TypeRelations'
 import type { Deviations } from './TypeRelations'
 import { IconButton } from '../components/IconButton'
+import { TypeInspector } from './TypeInspector'
+import type { SaveProblem } from './TypeInspector'
 
 // Fenêtre d'édition d'un type de cartographie (ticket 5c39d4df), sur le modèle de
 // l'onglet Modèle des Référentiels : propriétés de base ArchiMate en lecture
@@ -150,6 +152,13 @@ function TypeEditor({
     setCats(detail.categories)
   }
   const [tab, setTab] = useState<Tab>('summary')
+  // La propriété choisie dans la liste de gauche, que l'Inspecteur montre (ticket
+  // 053d7451). `resetId` remonte l'Inspecteur après « Annuler ».
+  const [picked, setPicked] = useState<string | null>(null)
+  const [resetId, setResetId] = useState(0)
+  const pick = setPicked
+  // Un réglage refusé reste dans l'Inspecteur : l'enregistrement attend sa correction.
+  const [inspectorInvalid, setInspectorInvalid] = useState(false)
   const parsed = useMemo(() => parseModel(text), [text])
   const saved = detail.document as RefModel
   const catsDirty = !sameCategories(cats, detail.categories)
@@ -177,7 +186,7 @@ function TypeEditor({
       navigate('/cartographie/types')
     },
   })
-  const saveable = parsed.ok && guard === null
+  const saveable = parsed.ok && guard === null && !inspectorInvalid
   useUnsaved(
     EDITOR_ID,
     { label: detail.title, dirty: !readOnly && dirty, saveable },
@@ -185,6 +194,8 @@ function TypeEditor({
     () => {
       setText(detail.yaml)
       setCats(detail.categories)
+      // Un réglage refusé en attente dans l'Inspecteur est abandonné aussi.
+      setResetId((n) => n + 1)
     },
   )
   // Le bouton « Enregistrer » du haut enregistre aussi le template et les réglages
@@ -213,7 +224,13 @@ function TypeEditor({
     const next = fromVisual(parsed.model, schema)
     next[ARCHIMATE] = parsed.model[ARCHIMATE]
     // Une propriété renommée garde sa catégorie, une propriété retirée la perd.
-    setCats(followProperties(cats, added, Object.keys(next.properties ?? {})))
+    const after = Object.keys(next.properties ?? {})
+    setCats(followProperties(cats, added, after))
+    // Même règle pour la propriété montrée dans l'Inspecteur.
+    if (picked !== null && !after.includes(picked)) {
+      const moved = Object.keys(followProperties({ categories: [], properties: { [picked]: '_' } }, added, after).properties)
+      pick(moved[0] ?? null)
+    }
     // Les écarts de relations (onglet « Relations ») ne passent pas par l'éditeur
     // visuel : on les garde tels quels.
     if (parsed.model[RELATIONS] !== undefined) next[RELATIONS] = parsed.model[RELATIONS]
@@ -244,7 +261,7 @@ function TypeEditor({
   }
   const saveProblems =
     save.error instanceof ApiRequestError && Array.isArray(save.error.body.error_args?.problems)
-      ? (save.error.body.error_args.problems as { path: string; code: string; field: string; detail?: string }[])
+      ? (save.error.body.error_args.problems as SaveProblem[])
       : []
   return (
     <>
@@ -419,6 +436,31 @@ function TypeEditor({
         onYaml={setText}
         visualTitle={t('cartoProperties')}
         splitId="carto-type-properties"
+        picked={picked}
+        onPick={pick}
+        // Partie droite : onglets « Inspecteur » et « YAML » (ticket 053d7451).
+        inspector={
+          parsed.ok ? (
+            <TypeInspector
+              key={resetId}
+              model={parsed.model}
+              saved={saved}
+              cats={cats}
+              savedCats={detail.categories}
+              name={picked}
+              readOnly={readOnly}
+              refused={saveProblems}
+              onApply={(next) => {
+                setText(modelText(next.model))
+                setCats(next.cats)
+                setPicked(next.name)
+              }}
+              onInvalid={setInspectorInvalid}
+            />
+          ) : (
+            <p className="empty-note text-danger">{t('pgInspUnreadable')}</p>
+          )
+        }
         // Les propriétés ajoutées d'abord, celles d'ArchiMate (lecture seule) en
         // dessous (ticket e2b9d7de).
         before={<div className="carto-detail-title">{t('cartoAddedTitle')}</div>}

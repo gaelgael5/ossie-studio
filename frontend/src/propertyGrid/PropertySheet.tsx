@@ -68,6 +68,10 @@ interface SheetContextValue {
   readOnly: boolean
   editing: string | null
   setEditing: (path: string | null) => void
+  /** Sections repliables (Inspecteur) : les titres repliés. */
+  foldable: boolean
+  folded: Set<string>
+  toggleFold: (label: string) => void
 }
 
 const SheetContext = createContext<SheetContextValue>({
@@ -81,6 +85,9 @@ const SheetContext = createContext<SheetContextValue>({
   readOnly: true,
   editing: null,
   setEditing: () => undefined,
+  foldable: false,
+  folded: new Set(),
+  toggleFold: () => undefined,
 })
 
 /** Un chemin de champ du serveur (« paliers[2] › delai ») en chemin JSON Forms (« paliers.2.delai »). */
@@ -669,14 +676,32 @@ function SheetVertical({ uischema, schema, path, enabled, visible, renderers, ce
 }
 
 function SheetGroup({ uischema, schema, path, enabled, visible, renderers, cells }: LayoutProps) {
+  const ctx = useContext(SheetContext)
   if (!visible) return null
   const group = uischema as GroupLayout
+  const label = group.label ?? ''
+  const folded = ctx.foldable && ctx.folded.has(label)
   return (
-    <section className="pg-section" aria-label={group.label}>
-      <h4 className="pg-section-title">{group.label}</h4>
-      {group.elements.map((element, i) => (
-        <JsonFormsDispatch key={i} uischema={element} schema={schema} path={path} enabled={enabled} renderers={renderers} cells={cells} />
-      ))}
+    <section className="pg-section" aria-label={label}>
+      <h4 className="pg-section-title">
+        {ctx.foldable ? (
+          // Repliable (Inspecteur) : le titre est un bouton, avec le nombre de réglages.
+          <button type="button" className="pg-section-toggle" aria-expanded={!folded} onClick={() => ctx.toggleFold(label)}>
+            <span className="pg-fold-mark" aria-hidden="true">
+              {folded ? '▸' : '▾'}
+            </span>
+            {label}
+            <span className="pg-section-count">{group.elements.length}</span>
+          </button>
+        ) : (
+          label
+        )}
+      </h4>
+      {folded
+        ? null
+        : group.elements.map((element, i) => (
+            <JsonFormsDispatch key={i} uischema={element} schema={schema} path={path} enabled={enabled} renderers={renderers} cells={cells} />
+          ))}
     </section>
   )
 }
@@ -714,6 +739,8 @@ export interface PropertySheetProps {
   /** Un repère discret après le nom de certaines propriétés (« mappée »). */
   marks?: Map<string, string>
   variant?: SheetVariant
+  /** Sections repliables, titre suivi du nombre de réglages (Inspecteur, ticket 053d7451). */
+  foldable?: boolean
   label: string
   onChange: (next: Record<string, unknown>) => void
   /** Les champs en erreur selon le schéma (chemins JSON Forms). */
@@ -731,12 +758,14 @@ export function PropertySheet({
   starred,
   marks,
   variant = 'inline',
+  foldable = false,
   label,
   onChange,
   onErrors,
 }: PropertySheetProps) {
   const { t, i18n } = useTranslation()
   const [editing, setEditing] = useState<string | null>(null)
+  const [folded, setFolded] = useState<Set<string>>(() => new Set())
   const ajv = useMemo(sheetAjv, [])
   const sheetSchema = useMemo(() => relaxed(schema) as JsonSchema, [schema])
   const translations = useMemo(
@@ -761,8 +790,17 @@ export function PropertySheet({
       readOnly,
       editing,
       setEditing,
+      foldable,
+      folded,
+      toggleFold: (name: string) =>
+        setFolded((current) => {
+          const next = new Set(current)
+          if (next.has(name)) next.delete(name)
+          else next.add(name)
+          return next
+        }),
     }),
-    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing],
+    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, foldable, folded],
   )
   return (
     <SheetContext.Provider value={value}>

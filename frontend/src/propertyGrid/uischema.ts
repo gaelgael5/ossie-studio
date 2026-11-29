@@ -54,14 +54,17 @@ export function scopeOf(name: string): string {
   return `#/properties/${name.replace(/~/g, '~0').replace(/\//g, '~1')}`
 }
 
-function control(name: string): ControlElement {
-  return { type: 'Control', scope: scopeOf(name), label: name }
+function control(name: string, label?: string): ControlElement {
+  return { type: 'Control', scope: scopeOf(name), label: label ?? name }
 }
 
-export function sheetUiSchema(sections: Section[]): VerticalLayout {
+/** La mise en page d'une fiche ; `labels` : le nom affiché d'une propriété quand il
+ *  diffère de sa clé (réglages de l'Inspecteur d'un type, ticket 053d7451). */
+export function sheetUiSchema(sections: Section[], labels?: (name: string) => string): VerticalLayout {
+  const controls = (names: string[]) => names.map((name) => control(name, labels?.(name)))
   const elements = sections.flatMap<UISchemaElement>((s) => {
-    if (s.label === null) return s.names.map(control)
-    const group: GroupLayout = { type: 'Group', label: s.label, elements: s.names.map(control) }
+    if (s.label === null) return controls(s.names)
+    const group: GroupLayout = { type: 'Group', label: s.label, elements: controls(s.names) }
     return [group]
   })
   return { type: 'VerticalLayout', elements }

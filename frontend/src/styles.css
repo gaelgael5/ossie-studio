@@ -5717,6 +5717,53 @@ body.split-dragging {
   display: block;
   padding: 2px 0 0;
 }
+/* Inspecteur de l'onglet Propriétés d'un type (ticket 053d7451) : sections repliables
+ * avec le nombre de réglages, recherche en haut, onglets « Inspecteur » / « YAML » sur
+ * la partie droite, trait de sélection sur la propriété choisie dans la liste. */
+.pg-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.pg-section-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.pg-section-count {
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 10px;
+  letter-spacing: 0;
+}
+.pg-inspector-panel {
+  gap: 8px;
+}
+.pg-search {
+  width: 100%;
+}
+.pg-refused ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.schema-side {
+  gap: 8px;
+}
+.schema-side-tabs {
+  margin-bottom: 0;
+}
+.schema-picker [data-pg-picked] {
+  border-color: var(--primary);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
 
 /* Erreurs d'import regroupées par cause et par valeur (ticket 6a8b5e78). */
 .ref-error-groups {

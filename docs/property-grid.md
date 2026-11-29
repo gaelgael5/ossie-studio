@@ -47,6 +47,9 @@ SurveyJS, Form.io.
 - Chaque saisie remonte aussitôt (`useChange`) : JSON Forms ne remonte ses changements
   qu'après 10 ms, un clic sur « Appliquer » doit voir la dernière saisie.
 - `starred` : propriétés marquées d'un astérisque sans être requises (clé d'une valeur).
+- `foldable` : sections repliables, titre suivi du nombre de lignes (Inspecteur).
+- `sheetUiSchema(sections, labels)` : `labels` donne le nom affiché d'une ligne quand il
+  diffère de sa clé (`items.type` pour la clé `itemType`).
 
 ## Où il sert
 
@@ -56,6 +59,22 @@ SurveyJS, Form.io.
   valeur créée, objets imbriqués et tableaux d'objets repliés avec leur nombre
   d'éléments ; la saisie, la validation par le modèle, la clé unique et l'enregistrement
   restent ceux de l'onglet Valeurs.
+- Inspecteur de l'onglet Propriétés d'un type (ticket 053d7451) : la partie droite porte
+  deux onglets, « Inspecteur » et « YAML » (onglet retenu dans le navigateur). L'Inspecteur
+  montre les réglages de la propriété choisie dans la liste (jsonjoy-builder), variante
+  « inspector », sections Définition / Contraintes / Affichage / Documentation, recherche
+  en haut. Les réglages sont une donnée plate (`cartographie/propertySettings.ts`) lue
+  dans le schéma du type et réécrite dedans ; la catégorie part dans le fichier
+  d'extension ; le contrôle déduit est en lecture seule (« Échelle (auto) »). Un réglage
+  refusé (mauvais type, minimum au-dessus du maximum, motif invalide, défaut hors règles,
+  nom déjà pris) reste dans l'Inspecteur et bloque « Enregistrer ». Les mots-clés que
+  l'Inspecteur ne gère pas (écrits dans le YAML) s'affichent en lecture seule, marqués
+  « YAML », et restent tels quels.
+- Sélection dans la liste : jsonjoy-builder ne signale pas de sélection ; un clic ou un
+  focus dans la carte d'une propriété la choisit (`referentiels/fieldPicker.ts`, d'après
+  les repères `data-jsonjoy-slot="field-header"` et `.json-field-label` de son rendu). À
+  revérifier à chaque montée de version de jsonjoy-builder (test
+  `referentiels/SchemaEditor.test.tsx`, sur la vraie bibliothèque).
 
 ## Historique
 
