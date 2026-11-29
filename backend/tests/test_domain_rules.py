@@ -22,6 +22,15 @@ def _dataset(name: str) -> Dataset:
     )
 
 
+def _present(root: Path, name: str) -> Path:
+    """Un asset retenu avec son objet raw (sans raw, il serait orphelin : ticket
+    108a4a81)."""
+    for folder in ("assets", "raw"):
+        (root / f"sources/colis/{folder}").mkdir(parents=True, exist_ok=True)
+        (root / f"sources/colis/{folder}/{name}.schema.yaml").write_text(f"title: {name}\n")
+    return root / f"sources/colis/assets/{name}.schema.yaml"
+
+
 def _domain(root: Path) -> None:
     write_domain(
         root,
@@ -31,8 +40,7 @@ def _domain(root: Path) -> None:
 
 def test_assets_absents_un_avertissement_qui_les_nomme(tmp_path: Path) -> None:
     _domain(tmp_path)
-    (tmp_path / "sources/colis/assets").mkdir(parents=True)
-    (tmp_path / "sources/colis/assets/site.schema.yaml").write_text("title: Site\n")
+    _present(tmp_path, "site")
     [finding] = DomainRule().check(tmp_path)
     assert (finding.level, finding.path, finding.message_code) == (
         "warning",
@@ -50,9 +58,7 @@ def test_assets_absents_un_avertissement_qui_les_nomme(tmp_path: Path) -> None:
 
 def test_acceptation_retombe_si_un_autre_asset_disparait(tmp_path: Path) -> None:
     _domain(tmp_path)
-    (tmp_path / "sources/colis/assets").mkdir(parents=True)
-    site = tmp_path / "sources/colis/assets/site.schema.yaml"
-    site.write_text("title: Site\n")
+    site = _present(tmp_path, "site")
     [before] = DomainRule().check(tmp_path)
     site.unlink()
     [after] = DomainRule().check(tmp_path)
@@ -62,10 +68,8 @@ def test_acceptation_retombe_si_un_autre_asset_disparait(tmp_path: Path) -> None
 
 def test_tous_les_assets_presents_rien(tmp_path: Path) -> None:
     _domain(tmp_path)
-    assets = tmp_path / "sources/colis/assets"
-    assets.mkdir(parents=True)
     for name in ("boxes", "site"):
-        (assets / f"{name}.schema.yaml").write_text(f"title: {name}\n")
+        _present(tmp_path, name)
     assert DomainRule().check(tmp_path) == []
 
 
