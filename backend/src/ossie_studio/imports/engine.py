@@ -720,6 +720,8 @@ def report(
                     }
                 )
     plan = plan or DeletionPlan()
+    groups = error_groups(done.errors)
+    diagnoser = getattr(target, "diagnose", None)
     # Les gardés car utilisés d'abord : ce sont eux qui demandent une action.
     absents = [*plan.deleted, *plan.in_use, *(a for a in plan.kept if a.reason != KEPT_IN_USE)]
     for absent in absents:
@@ -738,7 +740,11 @@ def report(
         "kept_in_use": len(plan.in_use),
         "errors": len({e["where"] for e in done.errors}),
         "error_details": done.errors[:DIFF_MAX],
-        "error_groups": error_groups(done.errors),
+        "error_groups": groups,
+        # Diagnostic d'ensemble quand la cible sait en faire un (ticket 94ad0499).
+        "diagnosis": diagnoser(groups, done.lines or 0)
+        if diagnoser is not None and groups
+        else None,
         "tagged": len(done.tags),
         "refused": len(refused),
         "tagged_lines": _tagged_payload(target, done, by_key, refused),

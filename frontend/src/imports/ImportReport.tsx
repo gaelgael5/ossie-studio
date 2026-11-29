@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import type { ImportErrorGroup, ImportTag, ImportTaggedLine, ImportTrial, ImportTrialDifference, ImportTrialError, ImportUsage } from '../apiClient'
+import type { ImportDiagnosis, ImportErrorGroup, ImportTag, ImportTaggedLine, ImportTrial, ImportTrialDifference, ImportTrialError, ImportUsage } from '../apiClient'
 import { explainProblem } from './templateHint'
 
 // Compte rendu d'un essai ou d'un import (tickets cda9c43a, a909dc66) : compteurs,
@@ -169,6 +169,7 @@ export function ImportReport({
         {report.refused ? <span className="badge badge-danger">{t('refImportRefusedCount', { count: report.refused })}</span> : null}
       </div>
       <TaggedLines lines={report.tagged_lines ?? []} />
+      {report.diagnosis ? <Diagnosis diagnosis={report.diagnosis} /> : null}
       {(report.error_groups ?? []).length > 0 ? (
         <ErrorGroups groups={report.error_groups ?? []} details={report.error_details ?? []} />
       ) : (report.error_details ?? []).length > 0 ? (
@@ -296,5 +297,60 @@ function ErrorGroups({ groups, details }: { groups: ImportErrorGroup[]; details:
         )
       })}
     </div>
+  )
+}
+
+/**
+ * Diagnostic d'ensemble (ticket 94ad0499) : quand la plupart des lignes échouent
+ * sur une extrémité introuvable, les clés produites face aux clés existantes, les
+ * rapprochements trouvés et l'écart commun — préfixe, casse, mauvais type… — pour
+ * voir la cause d'un coup d'œil.
+ */
+function Diagnosis({ diagnosis: d }: { diagnosis: ImportDiagnosis }) {
+  const { t } = useTranslation()
+  return (
+    <section className="ref-diagnosis" aria-label={t('refImportDiagnosis')}>
+      <div className="ref-diagnosis-title">{t('refImportDiagnosisTitle', { field: d.field, count: d.lines })}</div>
+      {d.common ? (
+        <p className="ref-diagnosis-common">
+          {t(`refImportCommon_${d.common.how}`, { part: d.common.part ?? '', type: d.common.type ?? '', count: d.common.count, of: d.common.of })}
+        </p>
+      ) : null}
+      <div className="ref-diagnosis-columns">
+        <div>
+          <div className="ref-diagnosis-label">{t('refImportProduced')}</div>
+          <ul className="plain-list mono small">
+            {d.produced.map((v) => (
+              <li key={v}>{v}</li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <div className="ref-diagnosis-label">{t('refImportExisting')}</div>
+          {d.existing.length === 0 ? <p className="muted small">{t('refImportExistingNone')}</p> : null}
+          {d.existing.map((e) => (
+            <div key={e.type} className="small">
+              <span>{t('refImportExistingType', { title: e.title, count: e.count })}</span>{' '}
+              <span className="mono muted">{e.keys.join(', ')}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      {d.near.length > 0 ? (
+        <div>
+          <div className="ref-diagnosis-label">{t('refImportNear')}</div>
+          <ul className="plain-list small" aria-label={t('refImportNear')}>
+            {d.near.map((n) => (
+              <li key={n.value}>
+                <span className="mono">{n.value}</span> → <span className="mono">{n.match}</span>{' '}
+                <span className="muted">({t(`refImportNear_${n.how}`, { part: n.part ?? '' })})</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="muted small">{t('refImportNearNone')}</p>
+      )}
+    </section>
   )
 }

@@ -567,6 +567,11 @@ async def test_erreurs_regroupees_par_cause_et_par_valeur(space: ApiSpace) -> No
         "La cible … n'existe ni dans l'espace ni dans la liste envoyée "
         "(désigner un objet par type/CLÉ, ex. application/APP-01)."
     )
+    # Ticket 94ad0499 : la cible manque sur presque toutes les lignes, diagnostic.
+    diagnosis = report["diagnosis"]
+    assert (diagnosis["field"], diagnosis["lines"]) == ("cible", 250)
+    assert diagnosis["produced"][0] == "CIBLE-1"
+    assert {e["type"] for e in diagnosis["existing"]} >= {"application", "processus"}
     assert (second["field"], second["lines"], second["values"]) == (
         "$.source",
         1,

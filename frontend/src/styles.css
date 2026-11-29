@@ -5687,3 +5687,38 @@ body.split-dragging {
   background: var(--surface-muted);
   font-size: 0.8rem;
 }
+/* Diagnostic d'ensemble d'un import de relations (ticket 94ad0499). */
+.ref-diagnosis {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-border);
+  border-radius: 4px;
+  background: var(--warn-bg);
+}
+.ref-diagnosis-title {
+  font-weight: 600;
+}
+.ref-diagnosis-common {
+  margin: 0;
+  font-weight: 600;
+  color: var(--warn-fg);
+}
+.ref-diagnosis-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 12px;
+}
+.ref-diagnosis-label {
+  margin-bottom: 2px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+@media (max-width: 700px) {
+  .ref-diagnosis-columns {
+    grid-template-columns: 1fr;
+  }
+}

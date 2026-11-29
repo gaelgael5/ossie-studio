@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
+from ossie_studio.cartographie.import_diagnosis import diagnose_endpoints
 from ossie_studio.cartographie.model import CartoObject, is_empty, object_path, object_ref
 from ossie_studio.cartographie.referentiel_links import KeyIndex, absent_values, shown
 from ossie_studio.cartographie.space import Cartographie, delete_objects
@@ -117,6 +118,10 @@ class CartoImportTarget:
             ItemProblem(r.index, r.code, r.message, r.path, self.label(produced[r.index], r.index))
             for r in check_import(DOCUMENT_TYPE, self.space, entries, space=self.space)
         ]
+
+    def diagnose(self, groups: list[dict[str, Any]], lines: int) -> dict[str, Any] | None:
+        """Diagnostic d'ensemble des extrémités introuvables (ticket 94ad0499)."""
+        return diagnose_endpoints(self.space, groups, lines)
 
     def tags(self, produced: list[Any]) -> dict[int, list[dict[str, Any]]]:
         """Les lignes dont une valeur manque au référentiel lié (rang → tags) : la

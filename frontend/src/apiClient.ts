@@ -2099,6 +2099,18 @@ export interface TemplateProblem {
   column: number | null
 }
 
+export type ImportNearHow = 'prefix' | 'suffix' | 'extra_prefix' | 'case' | 'other_type' | 'ambiguous' | 'name'
+
+/** Clés produites / clés existantes, rapprochements et écart commun. */
+export interface ImportDiagnosis {
+  field: string
+  lines: number
+  produced: string[]
+  existing: { type: string; title: string; count: number; keys: string[] }[]
+  near: { value: string; match: string; how: ImportNearHow; part?: string }[]
+  common: { how: ImportNearHow; count: number; of: number; part?: string; type?: string } | null
+}
+
 /** Un groupe d'erreurs : même cause, même champ ; les valeurs les plus fréquentes. */
 export interface ImportErrorGroup {
   code: string
@@ -2164,6 +2176,8 @@ export interface ImportTrial {
   error_details?: ImportTrialError[]
   /** Toutes les erreurs regroupées par cause et champ (ticket 6a8b5e78). */
   error_groups?: ImportErrorGroup[]
+  /** Diagnostic d'ensemble des extrémités introuvables (ticket 94ad0499). */
+  diagnosis?: ImportDiagnosis | null
   /** Lignes taguées par la cible (ticket 43478978), dont refusées par la personne. */
   tagged?: number
   refused?: number
