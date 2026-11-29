@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
 from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
+from ossie_studio.cartographie.constraints import TYPE
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.referentiel_links import (
     KeyIndex,
@@ -29,7 +30,12 @@ from ossie_studio.cartographie.referentiel_links import (
     read_infos,
     shown,
 )
-from ossie_studio.cartographie.space import Cartographie, read_cartographie, save_links
+from ossie_studio.cartographie.space import (
+    Cartographie,
+    constraint_index,
+    read_cartographie,
+    save_links,
+)
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.referentiels.values import key_of
@@ -206,7 +212,105 @@ def _choices(root: Path, slug: str) -> list[dict[str, Any]]:
                 "truncated": len(values) > MAX_CHOICES,
             }
         )
+    out.extend(_constraint_choices(root, space, slug))
     return out
+
+
+def _constraint_choices(root: Path, space: Cartographie, slug: str) -> list[dict[str, Any]]:
+    """Les contraintes vers un type ou un domaine (ticket 1a0b1abb), dans la forme d'un
+    lien à clé simple : la fiche les présente de la même façon (liste de valeurs).
+    Type : les objets du type (clé, nom en indice) ; domaine : les noms de ses datasets.
+    La valeur prend le type de la propriété (un nombre pour une propriété numérique)."""
+    constraints = space.constraints.get(slug, [])
+    if not constraints:
+        return []
+    props = space.type_properties(slug)
+    cindex = constraint_index(root, space)
+    out: list[dict[str, Any]] = []
+    for c in constraints:
+        if c.kind == TYPE:
+            items = sorted((o.key, o.name) for _p, o in space.objects_of(c.target))
+            title = space.types[c.target].title if c.target in space.types else c.target
+        else:
+            items = sorted((name, "") for name in (cindex.allowed(c.kind, c.target) or set()))
+            title = c.target
+        kind = property_kind(props.get(c.property))
+        out.append(
+            {
+                "referentiel": c.target,
+                "proprietes": {c.property: "cle"},
+                "kind": c.kind,
+                "title": title,
+                "properties": [c.property],
+                "readable": cindex.allowed(c.kind, c.target) is not None,
+                "choices": [
+                    {"value": {c.property: _typed(key, kind)}, "label": key, "hint": hint}
+                    for key, hint in items[:MAX_CHOICES]
+                ],
+                "truncated": len(items) > MAX_CHOICES,
+            }
+        )
+    return out
+
+
+def _typed(key: str, kind: str | None) -> Any:
+    """La clé « 99 » pour une propriété numérique : 99 (le schéma du type la refuserait
+    en texte). Une clé qui n'est pas un nombre reste du texte (signalée par le schéma)."""
+    if kind == "integer" and key.lstrip("-").isdigit():
+        return int(key)
+    if kind == "number":
+        try:
+            number = float(key)
+        except ValueError:
+            return key
+        return int(number) if number.is_integer() else number
+    return key
+
+
+def _targets(root: Path, slug: str) -> dict[str, Any]:
+    space = read_cartographie(root)
+    _type_or_404(space, slug)
+    # Import tardif : le module des domaines dépend de modules qui lisent la cartographie.
+    from ossie_studio.domains.documents import list_domains
+
+    infos = read_infos(root)
+    return {
+        "referentiels": [
+            i.payload() for i in sorted(infos.values(), key=lambda i: (i.title.casefold(), i.name))
+        ],
+        "types": [
+            {"slug": t.slug, "title": t.title or t.slug}
+            for t in sorted(
+                space.types.values(), key=lambda t: ((t.title or t.slug).casefold(), t.slug)
+            )
+        ],
+        "domains": [
+            {"name": d.name, "label": d.label or d.name}
+            for d in sorted(
+                list_domains(root), key=lambda d: ((d.label or d.name).casefold(), d.name)
+            )
+        ],
+    }
+
+
+@router.get("/types/{slug}/contraintes/cibles")
+async def get_constraint_targets(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+) -> dict[str, object]:
+    """Ce que le champ « Contrainte » de l'Inspecteur propose (ticket 1a0b1abb) : les
+    référentiels (avec leur clé, pour la deuxième liste), les types de la cartographie
+    et les domaines de la vue."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        return await target.read(lambda root: _targets(root, slug))
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
 
 
 @router.get("/types/{slug}/referentiels/valeurs")

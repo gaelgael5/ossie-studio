@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, cartoImports, sessionCapabilities } from '../apiClient'
-import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoTypeDetail } from '../apiClient'
+import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoConstraint, CartoTypeDetail } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -18,7 +18,7 @@ import { UnsavedProvider, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsa
 import { ImportsTab } from '../imports/ImportsTab'
 import { ArchimateIcon } from './ArchimateIcon'
 import { TypeObjects } from './TypeObjects'
-import { TypeReferentielLinks } from './TypeReferentielLinks'
+import { followConstraints, sameConstraints } from './ConstraintField'
 import { followProperties, PropertyCategories, sameCategories } from './PropertyCategories'
 import { RELATIONS, TypeRelations, readDeviations, writeDeviations } from './TypeRelations'
 import type { Deviations } from './TypeRelations'
@@ -209,11 +209,17 @@ function TypeEditor({
   // elles remplacent celles en mémoire.
   const [cats, setCats] = useState<CartoCategories>(detail.categories)
   const [shownCats, setShownCats] = useState(detail.categories)
-  if (shown !== detail.yaml || !sameCategories(shownCats, detail.categories)) {
+  // Contraintes des propriétés (ticket 1a0b1abb) : même règle, enregistrées avec le type.
+  const savedConstraints = useMemo(() => detail.constraints ?? [], [detail.constraints])
+  const [constraints, setConstraints] = useState<CartoConstraint[]>(savedConstraints)
+  const [shownConstraints, setShownConstraints] = useState(savedConstraints)
+  if (shown !== detail.yaml || !sameCategories(shownCats, detail.categories) || !sameConstraints(shownConstraints, savedConstraints)) {
     setShown(detail.yaml)
     setText(detail.yaml)
     setShownCats(detail.categories)
     setCats(detail.categories)
+    setShownConstraints(savedConstraints)
+    setConstraints(savedConstraints)
   }
   const [tab, setTab] = useState<Tab>(embedded ? 'properties' : 'summary')
   // La propriété choisie dans la liste de gauche, que l'Inspecteur montre (ticket
@@ -226,7 +232,9 @@ function TypeEditor({
   const parsed = useMemo(() => parseModel(text), [text])
   const saved = detail.document as RefModel
   const catsDirty = !sameCategories(cats, detail.categories)
-  const dirty = (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty
+  const constraintsDirty = !sameConstraints(constraints, savedConstraints)
+  const dirty =
+    (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty || constraintsDirty
   const added = parsed.ok && parsed.model.properties ? Object.keys(parsed.model.properties) : []
   const guard = parsed.ok ? guardOf(parsed.model, detail) : null
   const title = parsed.ok && typeof parsed.model.title === 'string' ? parsed.model.title : detail.title
@@ -235,13 +243,16 @@ function TypeEditor({
       // Les imports aussi : une propriété renommée l'est dans leurs correspondances
       // et leur template (ticket 859579bb).
       // La fiche d'un objet aussi : elle lit le schéma de son type (ticket dc564209).
-      ['carto-types', 'carto-type', 'carto-object', 'draft', 'draftChanges', 'referentielImport', 'referentielImportPreview'].map((k) =>
+      // Les valeurs proposées sur la fiche d'un objet suivent les contraintes (ticket 1a0b1abb).
+      ['carto-types', 'carto-type', 'carto-object', 'carto-link-choices', 'draft', 'draftChanges', 'referentielImport', 'referentielImportPreview'].map((k) =>
         queryClient.invalidateQueries({ queryKey: [k] }),
       ),
     )
   const save = useMutation({
     // Les catégories partent avec le type : un seul « Enregistrer », un seul commit.
-    mutationFn: (model: RefModel) => api.saveCartoType(spaceId, branchId, detail.slug, model, cats),
+    // Les contraintes ne partent que modifiées : un agent qui n'en envoie pas garde celles du fichier.
+    mutationFn: (model: RefModel) =>
+      api.saveCartoType(spaceId, branchId, detail.slug, model, cats, constraintsDirty ? constraints : undefined),
     onSuccess: invalidate,
   })
   const remove = useMutation({
@@ -251,6 +262,12 @@ function TypeEditor({
       navigate('/cartographie/types')
     },
   })
+  // Ce que propose le champ « Contrainte » de l'Inspecteur, lu à l'ouverture de l'onglet.
+  const targets = useQuery({
+    queryKey: ['carto-constraint-targets', spaceId, branchId, detail.slug],
+    queryFn: () => api.getCartoConstraintTargets(spaceId, branchId, detail.slug),
+    enabled: tab === 'properties' && !readOnly,
+  })
   const saveable = parsed.ok && guard === null && !inspectorInvalid
   useUnsaved(
     EDITOR_ID,
@@ -259,6 +276,7 @@ function TypeEditor({
     () => {
       setText(detail.yaml)
       setCats(detail.categories)
+      setConstraints(savedConstraints)
       // Un réglage refusé en attente dans l'Inspecteur est abandonné aussi.
       setResetId((n) => n + 1)
     },
@@ -295,6 +313,7 @@ function TypeEditor({
     // Une propriété renommée garde sa catégorie, une propriété retirée la perd.
     const after = Object.keys(next.properties ?? {})
     setCats(followProperties(cats, added, after))
+    setConstraints(followConstraints(constraints, added, after))
     // Même règle pour la propriété montrée dans l'Inspecteur.
     if (picked !== null && !after.includes(picked)) {
       const moved = Object.keys(followProperties({ categories: [], properties: { [picked]: '_' } }, added, after).properties)
@@ -553,6 +572,12 @@ function TypeEditor({
                 setPicked(next.name)
               }}
               onInvalid={setInspectorInvalid}
+              constraints={constraints}
+              savedConstraints={savedConstraints}
+              targets={targets.data}
+              onConstraint={(property, next) =>
+                setConstraints([...constraints.filter((c) => c.property !== property), ...(next ? [next] : [])])
+              }
             />
           ) : (
             <p className="empty-note text-danger">{t('pgInspUnreadable')}</p>
@@ -582,11 +607,8 @@ function TypeEditor({
         }
       />
       ) : null}
-      {tab === 'properties' ? (
-        // Les liens vers les référentiels (ticket 43478978) : fichier d'extension du
-        // type, enregistré à chaque ajout ou retrait, sur le type enregistré.
-        <TypeReferentielLinks spaceId={spaceId} branchId={branchId} slug={detail.slug} readOnly={readOnly} />
-      ) : null}
+      {/* Plus de bloc « Liens vers les référentiels » (ticket 1a0b1abb) : la contrainte
+          d'une propriété se règle dans l'Inspecteur, avec le type. */}
     </>
   )
 }

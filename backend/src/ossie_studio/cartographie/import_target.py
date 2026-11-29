@@ -35,15 +35,16 @@ L'index des clés des référentiels liés est lu une fois par import (`target_o
 from __future__ import annotations
 
 from collections.abc import Hashable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
+from ossie_studio.cartographie.constraints import TYPE, Constraint, text_of
 from ossie_studio.cartographie.import_diagnosis import diagnose_endpoints
 from ossie_studio.cartographie.model import CartoObject, is_empty, object_path, object_ref
 from ossie_studio.cartographie.referentiel_links import KeyIndex, absent_values, shown
-from ossie_studio.cartographie.space import Cartographie, delete_objects
+from ossie_studio.cartographie.space import Cartographie, constraint_index, delete_objects
 from ossie_studio.imports.target import ItemProblem
 from ossie_studio.mcp_surface.document_type_imports import check_import, checking_store
 from ossie_studio.mcp_surface.document_type_stores import CartoObjectStore
@@ -79,6 +80,9 @@ class CartoImportTarget:
     cat: Catalog
     # Les clés des référentiels liés au type, lues une fois (None : aucun lien).
     index: KeyIndex | None = None
+    # Valeurs admises par les contraintes du type (ticket 1a0b1abb), lues tout de
+    # suite dans la vue : (genre, cible) → valeurs, None si la cible ne se lit pas.
+    allowed: dict[tuple[str, str], set[str] | None] = field(default_factory=dict)
 
     def current(self) -> list[dict[str, Any]]:
         return [_document(o, self.space) for _p, o in self.space.objects_of(self.slug)]
@@ -126,20 +130,43 @@ class CartoImportTarget:
     def tags(self, produced: list[Any]) -> dict[int, list[dict[str, Any]]]:
         """Les lignes dont une valeur manque au référentiel lié (rang → tags) : la
         propriété, le référentiel et la valeur, pour que la personne décide."""
-        links = self.space.links.get(self.slug, [])
-        if not links or self.index is None:
+        links = self.space.links.get(self.slug, []) if self.index is not None else []
+        constraints = self.space.constraints.get(self.slug, [])
+        if not links and not constraints:
             return {}
+        # Une contrainte vers le type importé lui-même admet aussi les clés du fichier.
+        own = {str(i.get("cle")) for i in produced if isinstance(i, dict) and i.get("cle")}
         found: dict[int, list[dict[str, Any]]] = {}
         for index, item in enumerate(produced):
             obj = self._object(item) if isinstance(item, dict) else None
             if obj is None:
                 continue
-            absent = absent_values(obj.properties, links, self.index)
-            if absent:
-                found[index] = [
-                    self._tag(a.link.referentiel, a.properties, a.value) for a in absent
-                ]
+            tags = [
+                self._tag(a.link.referentiel, a.properties, a.value)
+                for a in (absent_values(obj.properties, links, self.index) if self.index else [])
+            ]
+            for c in constraints:
+                value = text_of(obj.properties.get(c.property))
+                allowed = self.allowed.get((c.kind, c.target))
+                if value is None or allowed is None or value in allowed:
+                    continue
+                if c.kind == TYPE and c.target == self.slug and value in own:
+                    continue
+                tags.append(self._constraint_tag(c, value))
+            if tags:
+                found[index] = tags
         return found
+
+    def _constraint_tag(self, c: Constraint, value: str) -> dict[str, Any]:
+        ctype = self.space.types.get(c.target) if c.kind == TYPE else None
+        return {
+            "code": "property_constraint_unknown",
+            "property": c.property,
+            "properties": [c.property],
+            "referentiel": c.target,
+            "title": ctype.title if ctype is not None and ctype.title else c.target,
+            "value": value,
+        }
 
     def _tag(self, name: str, properties: list[str], value: tuple[Any, ...]) -> dict[str, Any]:
         info = self.space.referentiels.get(name)
@@ -255,4 +282,10 @@ def target_of(space: Cartographie, slug: str, root: Path | None = None) -> Carto
         index = KeyIndex(root)
         for link in links:
             index.keys(link.referentiel)
-    return CartoImportTarget(space, slug, catalog(), index)
+    allowed: dict[tuple[str, str], set[str] | None] = {}
+    if root is not None and space.constraints.get(slug):
+        cindex = constraint_index(root, space)
+        allowed = {
+            (c.kind, c.target): cindex.allowed(c.kind, c.target) for c in space.constraints[slug]
+        }
+    return CartoImportTarget(space, slug, catalog(), index, allowed)

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { createAjv } from '@jsonforms/core'
-import type { CartoCategories } from '../apiClient'
+import type { CartoCategories, CartoConstraint, CartoConstraintTargets } from '../apiClient'
+import { ConstraintField } from './ConstraintField'
 import type { RefModel } from '../referentiels/modelRules'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { PropertySheet } from '../propertyGrid/PropertySheet'
@@ -161,6 +162,10 @@ export function TypeInspector({
   refused,
   onApply,
   onInvalid,
+  constraints = [],
+  savedConstraints = [],
+  targets,
+  onConstraint,
 }: {
   model: RefModel
   /** Le type enregistré : un réglage qui en diffère porte le trait « modifié ». */
@@ -175,6 +180,13 @@ export function TypeInspector({
   onApply: (next: { model: RefModel; cats: CartoCategories; name: string }) => void
   /** Un réglage refusé reste dans l'Inspecteur : l'enregistrement attend. */
   onInvalid: (invalid: boolean) => void
+  /** Contraintes du type (ticket 1a0b1abb), en mémoire et enregistrées. */
+  constraints?: CartoConstraint[]
+  savedConstraints?: CartoConstraint[]
+  /** Ce que le champ « Contrainte » propose ; absent : en cours de lecture. */
+  targets?: CartoConstraintTargets
+  /** Absent : pas de champ « Contrainte » (écran qui ne les gère pas). */
+  onConstraint?: (property: string, next: CartoConstraint | null) => void
 }) {
   const { t } = useTranslation()
   // Une autre propriété choisie remonte le panneau (saisie refusée abandonnée, état
@@ -204,6 +216,10 @@ export function TypeInspector({
         onApply(next)
       }}
       onInvalid={onInvalid}
+      constraint={constraints.find((c) => c.property === name)}
+      savedConstraint={savedConstraints.find((c) => c.property === name)}
+      targets={targets}
+      onConstraint={onConstraint}
     />
   )
 }
@@ -308,6 +324,10 @@ function PropertyInspector({
   refused,
   onApply,
   onInvalid,
+  constraint,
+  savedConstraint,
+  targets,
+  onConstraint,
 }: {
   model: RefModel
   saved: RefModel
@@ -319,6 +339,10 @@ function PropertyInspector({
   refused: SaveProblem[]
   onApply: (next: { model: RefModel; cats: CartoCategories; name: string }) => void
   onInvalid: (invalid: boolean) => void
+  constraint: CartoConstraint | undefined
+  savedConstraint: CartoConstraint | undefined
+  targets: CartoConstraintTargets | undefined
+  onConstraint?: (property: string, next: CartoConstraint | null) => void
 }) {
   const { t } = useTranslation()
   const current = useMemo(
@@ -402,6 +426,18 @@ function PropertyInspector({
           onPick={(slug) => apply({ ...shown({ ...settings, control }, t), category: slug })}
           onCreate={createCategory}
         />
+          {onConstraint ? (
+            <ConstraintField
+              key={name}
+              property={name}
+              propertyType={type}
+              value={constraint}
+              saved={savedConstraint}
+              targets={targets}
+              readOnly={readOnly}
+              onChange={(next) => onConstraint(name, next)}
+            />
+          ) : null}
         </div>
         <PropertySheet
         schema={meta}

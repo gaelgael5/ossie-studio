@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { CartoLinkChoices, CartoObjectReferentielLink } from '../apiClient'
 import type { Props } from './FoldedProperties'
+import { cartoObjectPath } from './ObjectsTab'
 
 // Les propriétés liées à un référentiel sur la fiche d'un objet (ticket 43478978) :
 // une liste des valeurs du référentiel (une clé composée se choisit d'un coup),
@@ -75,6 +76,7 @@ export function ReferentielFields({
           <div key={id} className="field">
             <label className="field-label" htmlFor={id}>
               {link.properties.join(' + ')}
+              {link.kind ? <span className="muted small"> · {link.title ?? link.referentiel}</span> : null}
             </label>
             <select
               id={id}
@@ -104,16 +106,23 @@ export function ReferentielFields({
             </select>
             {link.truncated ? <span className="field-hint">{t('cartoRefTruncated', { count: link.choices.length })}</span> : null}
             {choice === 'absent' ? (
-              <span className="field-error">{t('cartoRefValueStatus_absent')}</span>
+              <span className="field-error">{t(link.kind ? 'cartoConstraintValueAbsent' : 'cartoRefValueStatus_absent')}</span>
             ) : status && status !== 'empty' ? (
               <span className={status === 'found' ? 'field-hint' : 'field-error'}>{t(`cartoRefValueStatus_${status}`)}</span>
             ) : null}
-            {!blank(first) && choice !== 'absent' ? (
+            {/* Le lien suit la cible : la valeur dans son référentiel, l'objet visé (ticket
+                1a0b1abb) ; un dataset de domaine n'a pas de page à lui. */}
+            {!blank(first) && choice !== 'absent' && link.kind === undefined ? (
               <Link
                 className="small"
                 to={`/referentiels/${encodeURIComponent(link.referentiel)}?valeur=${encodeURIComponent(String(first))}`}
               >
                 {t('cartoRefValueSee')}
+              </Link>
+            ) : null}
+            {!blank(first) && choice !== 'absent' && link.kind === 'type' ? (
+              <Link className="small" to={cartoObjectPath(`${link.referentiel}/${String(first)}`)}>
+                {t('cartoConstraintObjectSee')}
               </Link>
             ) : null}
           </div>

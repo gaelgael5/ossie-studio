@@ -714,3 +714,106 @@ async def test_suppression_en_masse_des_objets(space: ApiSpace) -> None:
     second = (await space.client.post(url, json={"refs": ["acces/REL-1", "document/DOC-Y"]})).json()
     assert sorted(second["deleted"]) == ["acces/REL-1", "document/DOC-Y"]
     assert second["kept"] == []
+
+
+# --- Contraintes d'une propriété (ticket 1a0b1abb) -------------------------------------------
+
+APP_WITH_REF = {
+    "title": "Application",
+    "x-archimate": "ApplicationComponent",
+    "type": "object",
+    "properties": {
+        "criticite": {"type": "string", "enum": ["haute", "basse"]},
+        "processus_ref": {"type": "string"},
+    },
+}
+
+
+async def _constrain(space: ApiSpace, constraints: list[dict[str, str]]) -> Any:
+    return await space.client.put(
+        f"{space.base}/cartographie/types/application",
+        json={"schema": APP_WITH_REF, "constraints": constraints},
+    )
+
+
+async def test_contrainte_vers_un_type_de_la_cartographie(space: ApiSpace) -> None:
+    """Réglée avec le type ; la fiche propose les objets du type ; une clé inconnue est
+    refusée à l'écriture et taguée à l'import ; un nombre se compare en texte."""
+    saved = await _constrain(
+        space, [{"property": "processus_ref", "kind": "type", "target": "processus"}]
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["constraints"] == [
+        {"property": "processus_ref", "kind": "type", "target": "processus", "editable": True}
+    ]
+    choices = (
+        await space.client.get(f"{space.base}/cartographie/types/application/referentiels/valeurs")
+    ).json()["links"]
+    [entry] = [c for c in choices if c.get("kind") == "type"]
+    assert (entry["properties"], entry["title"]) == (["processus_ref"], "Processus")
+    assert [c["label"] for c in entry["choices"]] == ["PRC-X"]
+    url = f"{space.base}/cartographie/objets"
+    bad = await space.client.post(
+        url,
+        json={
+            "key": "APP-1",
+            "type": "application",
+            "name": "A",
+            "properties": {"processus_ref": "PRC-NON"},
+        },
+    )
+    assert bad.status_code == 400, bad.text
+    [problem] = bad.json()["error_args"]["problems"]
+    assert (problem["code"], problem["field"]) == ("property_constraint_unknown", "processus_ref")
+    good = await space.client.post(
+        url,
+        json={
+            "key": "APP-1",
+            "type": "application",
+            "name": "A",
+            "properties": {"processus_ref": "PRC-X"},
+        },
+    )
+    assert good.status_code == 201, good.text
+    await _declare(
+        space, "application", '{"cle": $.cle, "nom": $.nom, "proprietes": {"processus_ref": $.p}}'
+    )
+    tagged = await _import(space, "application", b"cle;nom;p\nAPP-2;B;PRC-X\nAPP-3;C;INCONNU\n")
+    assert tagged.status_code == 409, tagged.text
+    [line] = tagged.json()["error_args"]["report"]["tagged_lines"]
+    assert line["key"] == "APP-3"
+    assert line["tags"][0]["code"] == "property_constraint_unknown"
+
+
+async def test_contrainte_invalide_refusee_et_lien_compose_garde(space: ApiSpace) -> None:
+    """Un type inconnu ou une propriété absente : refus nommé ; enlever la contrainte
+    retire la section du fichier d'extension."""
+    unknown = await _constrain(
+        space, [{"property": "processus_ref", "kind": "type", "target": "inexistant"}]
+    )
+    assert unknown.status_code == 400, unknown.text
+    codes = {p["code"] for p in unknown.json()["error_args"]["problems"]}
+    assert "constraint_type_unknown" in codes
+    missing = await _constrain(
+        space, [{"property": "absente", "kind": "type", "target": "processus"}]
+    )
+    assert missing.status_code == 400
+    await _constrain(space, [{"property": "processus_ref", "kind": "type", "target": "processus"}])
+    cleared = await _constrain(space, [])
+    assert cleared.json()["constraints"] == []
+
+
+def test_contrainte_vers_un_domaine_compare_les_noms_de_datasets(tmp_path: Path) -> None:
+    """Domaine : la valeur doit être le nom d'un dataset ; un nombre se compare en texte."""
+    from ossie_studio.cartographie.constraints import (
+        Constraint,
+        ConstraintIndex,
+        absent_constraint_values,
+    )
+
+    index = ConstraintIndex(tmp_path, lambda slug: {"99"} if slug == "processus" else set())
+    index._cache[("domaine", "ventes")] = {"commandes", "clients"}
+    constraints = [Constraint("ds", "domaine", "ventes"), Constraint("p", "type", "processus")]
+    absent = absent_constraint_values({"ds": "factures", "p": 99.0}, constraints, index)
+    assert absent == [(constraints[0], "factures")]
+    assert absent_constraint_values({"ds": "clients", "p": 99}, constraints, index) == []

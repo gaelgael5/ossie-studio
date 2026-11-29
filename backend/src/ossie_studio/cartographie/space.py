@@ -44,6 +44,7 @@ est taguée avant, et la personne décide).
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -55,6 +56,17 @@ from ossie_studio.cartographie.categories import (
     cleaned,
     parse_categories,
     refuse_invalid,
+)
+from ossie_studio.cartographie.constraints import (
+    CONSTRAINTS_KEY,
+    DOMAIN,
+    Constraint,
+    ConstraintIndex,
+    absent_constraint_problems,
+    check_constraints,
+    constraints_section,
+    parse_constraints,
+    renamed_constraints,
 )
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import (
@@ -113,6 +125,9 @@ class Cartographie:
     referentiels: dict[str, ReferentielInfo] = field(default_factory=dict)
     # Catégories des propriétés, par slug de type (même fichier, ticket fc3d76ee).
     categories: dict[str, TypeCategories] = field(default_factory=dict)
+    # Contraintes vers un type de la cartographie ou un domaine (même fichier,
+    # ticket 1a0b1abb), par slug de type.
+    constraints: dict[str, list[Constraint]] = field(default_factory=dict)
     # Clé seule -> identifiants `type/CLÉ` qui la portent (pour lire une clé seule).
     _keys: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
     # Identifiant -> relations qui le désignent (calculé à la demande).
@@ -357,11 +372,15 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
         try:
             text = file.read_text(encoding="utf-8")
             space.links[slug] = parse_extend(text)
-            cats = parse_categories(read_extend_data(root, slug))
+            data = read_extend_data(root, slug)
+            cats = parse_categories(data)
+            constraints = parse_constraints(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
             space.problems.append(Problem(rel, "type_extend_unreadable", str(exc)))
             continue
+        if constraints:
+            space.constraints[slug] = constraints
         if cats:
             space.categories[slug] = cats
             # Une propriété ou une catégorie inconnue est signalée ici, ignorée à
@@ -375,6 +394,20 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
     for slug, links in space.links.items():
         props = space.type_properties(slug, cat)
         space.problems.extend(check_links(slug, props, links, space.referentiels))
+    if space.constraints:
+        domains = _domain_names(root) if _uses_domains(space.constraints.values()) else None
+        for slug, constraints in space.constraints.items():
+            taken = [p for link in space.links.get(slug, []) for p in link.properties]
+            space.problems.extend(
+                check_constraints(
+                    extend_path(slug),
+                    space.type_properties(slug, cat),
+                    constraints,
+                    space.types,
+                    domains,
+                    taken,
+                )
+            )
 
     seen: dict[str, list[str]] = {}
     objects_dir = root / OBJECTS_DIR
@@ -422,8 +455,34 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             linked = space.links.get(obj.type)
             if linked:
                 space.problems.extend(absent_problems(obj, rel, linked, index))
+    if space.constraints:
+        cindex = constraint_index(root, space)
+        for _ref, (rel, obj) in space.objects.items():
+            constrained = space.constraints.get(obj.type)
+            if constrained:
+                space.problems.extend(absent_constraint_problems(obj, rel, constrained, cindex))
     space.problems = sorted(set(space.problems))
     return space
+
+
+def _uses_domains(groups: Iterable[list[Constraint]]) -> bool:
+    return any(c.kind == DOMAIN for group in groups for c in group)
+
+
+def _domain_names(root: Path) -> list[str]:
+    # Import tardif : le module des domaines dépend de modules qui lisent la cartographie.
+    from ossie_studio.domains.documents import list_domain_names
+
+    return list_domain_names(root)
+
+
+def constraint_index(root: Path, space: Cartographie) -> ConstraintIndex:
+    """Les valeurs admises par les contraintes (ticket 1a0b1abb) : clés des objets
+    d'un type, lues dans la cartographie déjà lue ; datasets d'un domaine, à la demande."""
+    keys: dict[str, set[str]] = {}
+    for _p, obj in space.objects.values():
+        keys.setdefault(obj.type, set()).add(obj.key)
+    return ConstraintIndex(root, lambda slug: keys.get(slug, set()))
 
 
 def _refuse_duplicates(space: Cartographie) -> None:
@@ -439,6 +498,7 @@ def save_type(
     create: bool,
     cat: Catalog | None = None,
     categories: TypeCategories | None = None,
+    constraints: list[tuple[str, str, str]] | None = None,
 ) -> CartoType:
     """Crée ou modifie un type de l'espace. Le slug et `x-archimate` d'un type
     existant sont figés ; seuls le libellé et les propriétés ajoutées changent.
@@ -485,6 +545,19 @@ def save_type(
     if problems:
         raise CartographieError("type_invalid", problems=problems)
     after_links = renamed(links, renames)
+    before_constraints = space.constraints.get(ctype.slug, [])
+    # Les contraintes réglées dans l'Inspecteur (ticket 1a0b1abb) remplacent celles du
+    # fichier : liens à clé simple vers un référentiel et contraintes type/domaine ;
+    # un lien à clé composée n'y est pas éditable, il est gardé. Sans elles (autres
+    # écrivains), une contrainte suit le renommage et disparaît avec sa propriété.
+    if constraints is not None:
+        after_links, after_constraints = _from_inspector(root, constraints, after_links)
+    else:
+        after_constraints = [
+            c
+            for c in renamed_constraints(before_constraints, renames)
+            if c.property in ctype.properties
+        ]
     if categories is not None:
         refuse_invalid(extend_path(ctype.slug), ctype.properties, categories)
     after_cats = cleaned(
@@ -493,7 +566,12 @@ def save_type(
     if current is not None:
         _refuse_breaking_objects(space, current, ctype, cat)
         _refuse_breaking_relations(space, changed, ctype.slug, cat)
-        _refuse_breaking_links(root, space, ctype, links, renames, cat)
+        if constraints is None:
+            _refuse_breaking_links(root, space, ctype, links, renames, cat)
+    if constraints is not None:
+        _refuse_invalid_constraints(
+            root, space, ctype, links, renames, after_links, after_constraints, cat
+        )
     # Aller-retour (14bb8eb8) : sur un fichier existant, seules les lignes
     # changées bougent ; commentaires et mise en forme restent.
     write_document(root / type_path(ctype.slug), ctype.document(), dump_model)
@@ -503,7 +581,61 @@ def save_type(
         write_links(root, ctype.slug, after_links)
     if after_cats != before_cats:
         write_extend_sections(root, ctype.slug, categories_sections(after_cats))
+    if after_constraints != before_constraints:
+        write_extend_sections(
+            root, ctype.slug, {CONSTRAINTS_KEY: constraints_section(after_constraints)}
+        )
     return ctype
+
+
+def _from_inspector(
+    root: Path, payload: list[tuple[str, str, str]], links: list[ReferentielLink]
+) -> tuple[list[ReferentielLink], list[Constraint]]:
+    """(propriété, genre, cible) → liens vers les référentiels et contraintes. Un lien
+    à clé simple vise la clé du référentiel ; un référentiel à clé composée ou illisible
+    donne un lien que `check_links` refusera, nommé."""
+    composite = [link for link in links if len(link.properties) > 1]
+    singles: list[ReferentielLink] = []
+    others: list[Constraint] = []
+    for prop, kind, target in payload:
+        if kind == "referentiel":
+            key = read_info(root, target).key
+            singles.append(
+                ReferentielLink(target, {prop: key[0] if len(key) == 1 else "+".join(key)})
+            )
+        else:
+            others.append(Constraint(prop, kind, target))
+    return composite + singles, sorted(others)
+
+
+def _refuse_invalid_constraints(
+    root: Path,
+    space: Cartographie,
+    ctype: CartoType,
+    links: list[ReferentielLink],
+    renames: dict[str, str],
+    after_links: list[ReferentielLink],
+    after_constraints: list[Constraint],
+    cat: Catalog,
+) -> None:
+    """Refus nommé (« type_invalid », problèmes sous le fichier d'extension) d'une
+    contrainte de l'Inspecteur qui ne tient pas. Un problème qu'un lien à clé composée
+    avait déjà (référentiel disparu…) ne bloque pas : il reste signalé."""
+    new_props = properties_schema(ctype, cat.get(ctype.archimate))["properties"]
+    infos = {link.referentiel: read_info(root, link.referentiel) for link in [*links, *after_links]}
+    old = check_links(ctype.slug, space.type_properties(ctype.slug, cat), links, infos)
+    seen = {(p.code, renames.get(p.field, p.field)) for p in old}
+    linked = [p for link in after_links for p in link.properties]
+    domains = _domain_names(root) if _uses_domains([after_constraints]) else None
+    problems = [
+        p
+        for p in check_links(ctype.slug, new_props, after_links, infos)
+        if (p.code, p.field) not in seen
+    ] + check_constraints(
+        extend_path(ctype.slug), new_props, after_constraints, space.types, domains, linked
+    )
+    if problems:
+        raise CartographieError("type_invalid", problems=problems)
 
 
 def _refuse_breaking_links(
@@ -668,6 +800,12 @@ def save_object(
     if links:
         before = existing[1] if existing is not None else None
         problems += absent_problems(obj, path, links, KeyIndex(root), before)
+    constrained = space.constraints.get(obj.type)
+    if constrained:
+        before = existing[1] if existing is not None else None
+        problems += absent_constraint_problems(
+            obj, path, constrained, constraint_index(root, space), before
+        )
     if problems:
         raise CartographieError("object_invalid", problems=problems)
     target = root / path

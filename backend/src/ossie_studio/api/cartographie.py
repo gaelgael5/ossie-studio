@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
@@ -61,6 +61,7 @@ BPMN_EDITOR_PATH = "/api/bpmn"
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie")
 
+
 class TypeBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = ""
@@ -88,11 +89,24 @@ class CategoriesBody(BaseModel):
         )
 
 
+class ConstraintBody(BaseModel):
+    """Une contrainte réglée dans l'Inspecteur (ticket 1a0b1abb) : la propriété, le
+    genre de cible (`referentiel`, `type` de la cartographie, `domaine`) et la cible."""
+
+    model_config = ConfigDict(extra="forbid")
+    property: str = Field(min_length=1, max_length=200)
+    kind: Literal["referentiel", "type", "domaine"]
+    target: str = Field(min_length=1, max_length=200)
+
+
 class SchemaBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_: dict[str, Any] = Field(alias="schema")
     # Absent : les catégories du fichier d'extension sont gardées (agents, anciens écrans).
     categories: CategoriesBody | None = None
+    # Absent : contraintes et liens vers les référentiels gardés (suivent les renommages).
+    # Présent : ils remplacent ceux du fichier, sauf un lien à clé composée, gardé.
+    constraints: list[ConstraintBody] | None = Field(default=None, max_length=500)
 
 
 def api_error(exc: CartographieError) -> ApiError:
@@ -325,6 +339,23 @@ def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
     )
 
 
+def _constraints_payload(space: Cartographie, slug: str) -> list[dict[str, object]]:
+    out: list[dict[str, object]] = []
+    for link in space.links.get(slug, []):
+        editable = len(link.properties) == 1
+        for prop in link.properties:
+            out.append(
+                {
+                    "property": prop,
+                    "kind": "referentiel",
+                    "target": link.referentiel,
+                    "editable": editable,
+                }
+            )
+    out.extend({**c.payload(), "editable": True} for c in space.constraints.get(slug, []))
+    return sorted(out, key=lambda c: str(c["property"]))
+
+
 def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str, object]:
     ctype = space.types.get(slug)
     if ctype is None:
@@ -356,6 +387,14 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         # `problems`, retirée au prochain enregistrement).
         "categories": cleaned(cats, ctype.properties).payload(),
         "extend_path": extend,
+        # Contraintes des propriétés (ticket 1a0b1abb), telles que l'Inspecteur les
+        # règle ; `editable` faux : lien à clé composée, réglé par l'API des liens.
+        "constraints": _constraints_payload(space, slug),
+        "constraint_problems": [
+            problem_payload(p)
+            for p in space.problems
+            if p.path == extend and p.code.startswith(("constraint_", "referentiel_link_"))
+        ],
         # Onglet « Relations » (ticket 2643fd8f) : pour chaque type de relation de
         # l'espace, les cibles qu'ArchiMate permet depuis ce type ; les écarts sont
         # dans `document` (`x-relations`). La règle effective reste calculée par le
@@ -398,12 +437,15 @@ async def get_type(
 
 
 def _save_type_following(
-    root: Path, ctype: CartoType, categories: TypeCategories | None = None
+    root: Path,
+    ctype: CartoType,
+    categories: TypeCategories | None = None,
+    constraints: list[tuple[str, str, str]] | None = None,
 ) -> CartoType:
     """Enregistre le type ; une propriété renommée l'est aussi dans ses objets
     (save_type) et ses imports, dans le même commit du brouillon (ticket 859579bb)."""
     before = read_cartographie(root).types.get(ctype.slug)
-    saved = save_type(root, ctype, create=False, categories=categories)
+    saved = save_type(root, ctype, create=False, categories=categories, constraints=constraints)
     if before is not None:
         follow_type_renames(root, before, saved)
     return saved
@@ -425,11 +467,16 @@ async def save_type_route(
     objets, ou rendre des objets invalides, est refusé."""
     ctype = _from_schema(slug, body.schema_)
     categories = body.categories.value() if body.categories is not None else None
+    constraints: list[tuple[str, str, str]] | None = (
+        [(c.property, str(c.kind), c.target) for c in body.constraints]
+        if body.constraints is not None
+        else None
+    )
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         _saved, revision = await target.write(
             f"modifie le type {slug}",
-            lambda root: _save_type_following(root, ctype, categories),
+            lambda root: _save_type_following(root, ctype, categories, constraints),
         )
         space = await target.cartographie()
     except CartographieError as exc:

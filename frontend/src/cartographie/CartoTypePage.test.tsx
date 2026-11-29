@@ -168,6 +168,18 @@ function setup(
         const schema = sent.schema
         body = { ...detail, document: schema, yaml: stringify(schema), categories: sent.categories ?? detail.categories, revision: 'draft:2' }
       } else if (path === `${BASE}/types/processus-de-vente` && method === 'DELETE') body = { deleted: 'processus-de-vente', revision: 'draft:3' }
+      else if (path === `${BASE}/types/processus-de-vente/contraintes/cibles`)
+        body = {
+          referentiels: [
+            { name: 'pays', title: 'Pays', key: [{ name: 'code', type: 'string', title: 'Code' }], error: null },
+            { name: 'niveaux', title: 'Niveaux', key: [{ name: 'n', type: 'integer', title: 'N' }], error: null },
+          ],
+          types: [
+            { slug: 'application', title: 'Application' },
+            { slug: 'processus-de-vente', title: 'Processus de vente' },
+          ],
+          domains: [{ name: 'ventes', label: 'Ventes' }],
+        }
       else if (path === `${BASE}/types`) body = { readonly: false, types: [] }
       else if (path === `${BASE}/types/processus-de-vente/imports`) body = { imports: [] }
       else if (path === `${BASE}/objets`)
@@ -854,6 +866,32 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     return calls
   }
 
+  it('« Contrainte » : un type de la cartographie, puis un référentiel en deux listes ; envoyée avec le type (ticket 1a0b1abb)', async () => {
+    const calls = await open({
+      detail: { ...detailOf({ properties: PROPS, categories: CATS }), constraints: [{ property: 'niveau', kind: 'referentiel', target: 'a+b', editable: false }] },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    const first = await within(inspector()).findByRole('combobox', { name: 'Contrainte' })
+    await waitFor(() => expect(first).toBeEnabled())
+    await user.selectOptions(first, 'Application')
+    expect(row('constraint')).toHaveClass('modified')
+    expect(within(inspector()).getByText('La valeur est la clé d’un objet de ce type.')).toBeInTheDocument()
+    // Référentiel : la deuxième liste, une clé d'un autre type désactivée.
+    await user.selectOptions(first, 'Référentiel…')
+    const second = within(inspector()).getByRole('combobox', { name: 'Référentiel de la contrainte' })
+    expect(within(second).getByRole('option', { name: /Niveaux/ })).toBeDisabled()
+    await user.selectOptions(second, 'Pays')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!)
+    // Le lien à clé composée n'est pas envoyé : le serveur le garde.
+    expect(put.constraints).toEqual([{ property: 'canal', kind: 'referentiel', target: 'pays' }])
+    // Lien à clé composée : montré en lecture.
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    expect(within(inspector()).getByText(/Lien à clé composée vers « a\+b »/)).toBeInTheDocument()
+  })
+
   it('sans propriété choisie : un message invite à en choisir une', async () => {
     await open()
     expect(within(inspector()).getByText('Choisissez une propriété dans la liste pour voir ses réglages.')).toBeInTheDocument()
@@ -863,7 +901,7 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     await open()
     await userEvent.setup().click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
     expect(within(inspector()).getByRole('heading', { name: /date_de_debut/ })).toHaveTextContent('Texte')
-    expect(rows()).toEqual(['category', 'title', 'default', 'x-multiline', 'control'])
+    expect(rows()).toEqual(['category', 'constraint', 'title', 'default', 'x-multiline', 'control'])
     expect(within(inspector()).getByRole('combobox', { name: 'Catégorie' })).toHaveValue('planning')
     expect(row('control')).toHaveTextContent('Date (auto)')
     // Libellés en français, aide sous le libellé ; ni recherche, ni sections repliables.
@@ -879,9 +917,9 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
     expect(within(inspector()).getByRole('heading', { name: /niveau/ })).toHaveTextContent('Nombre entier')
-    expect(rows()).toEqual(['category', 'title', 'default', 'control'])
+    expect(rows()).toEqual(['category', 'constraint', 'title', 'default', 'control'])
     await user.click(screen.getByRole('button', { name: 'choisir mots' }))
-    expect(rows()).toEqual(['category', 'title', 'control'])
+    expect(rows()).toEqual(['category', 'constraint', 'title', 'control'])
   })
 
   it('choisir une catégorie, puis « Sans catégorie » : seul le fichier d’extension change (critère 3)', async () => {

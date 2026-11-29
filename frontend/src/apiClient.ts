@@ -1782,6 +1782,25 @@ export interface CartoTypeDetail {
   categories: CartoCategories
   /** `cartographie/types/<slug>.extend.yaml`. */
   extend_path: string
+  /** Contraintes des propriétés (ticket 1a0b1abb) ; `editable` faux : lien à clé composée. */
+  constraints?: CartoConstraint[]
+  /** Problèmes des contraintes (cible disparue, propriété inconnue…). */
+  constraint_problems?: { path: string; code: string; detail: string; field: string }[]
+}
+
+/** Une contrainte d'une propriété : référentiel, type de la cartographie ou domaine. */
+export interface CartoConstraint {
+  property: string
+  kind: 'referentiel' | 'type' | 'domaine'
+  target: string
+  editable?: boolean
+}
+
+/** Ce que le champ « Contrainte » de l'Inspecteur propose (ticket 1a0b1abb). */
+export interface CartoConstraintTargets {
+  referentiels: { name: string; title: string; key: { name: string; type: string; title: string }[]; error: string | null }[]
+  types: { slug: string; title: string }[]
+  domains: { name: string; label: string }[]
 }
 
 /** Les catégories d'un type, dans l'ordre, et la catégorie de chaque propriété rangée. */
@@ -1946,6 +1965,10 @@ export interface CartoLinkChoices {
     /** Les propriétés du type, dans l'ordre de la clé du référentiel. */
     properties: string[]
     readable: boolean
+    /** Ticket 1a0b1abb : contrainte vers un type de la cartographie ou un domaine
+     * (`referentiel` porte alors la cible) ; absent : un référentiel. */
+    kind?: 'type' | 'domaine'
+    title?: string
     choices: CartoLinkChoice[]
     truncated: boolean
   }[]
@@ -2885,10 +2908,26 @@ export const api = {
     slug: string,
     schema: Record<string, unknown>,
     categories?: CartoCategories,
+    // Ticket 1a0b1abb : absentes, celles du fichier restent ; présentes, elles le
+    // remplacent (un lien à clé composée, non éditable, est gardé par le serveur).
+    constraints?: CartoConstraint[],
   ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
-      { method: 'PUT', body: JSON.stringify(categories ? { schema, categories } : { schema }) },
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          schema,
+          ...(categories ? { categories } : {}),
+          ...(constraints
+            ? { constraints: constraints.filter((c) => c.editable !== false).map(({ property, kind, target }) => ({ property, kind, target })) }
+            : {}),
+        }),
+      },
+    ),
+  getCartoConstraintTargets: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<CartoConstraintTargets>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/contraintes/cibles`,
     ),
   deleteCartoType: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<{ deleted: string; revision: string | null }>(
