@@ -172,7 +172,9 @@ export function RelateDialog({
       else navigate(cartoObjectPath(saved.ref), { state: { from: { ref: source.ref, name: source.name } } })
     },
   })
-  const problems: FieldProblems = new Map(missing.map((p) => [p, ['value_required']]))
+  // Une obligatoire vide est signalée par la fiche (validation du schéma) ; seuls les
+  // refus du serveur s'ajoutent sous les champs.
+  const problems: FieldProblems = new Map()
   const serverProblems =
     create.error instanceof ApiRequestError && Array.isArray(create.error.body.error_args?.problems)
       ? (create.error.body.error_args.problems as { code: string; field: string }[])

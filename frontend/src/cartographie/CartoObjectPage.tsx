@@ -8,6 +8,7 @@ import type {
   CartoCatalog,
   CartoObjectDetail,
   CartoObjectReferentielLink,
+  CartoCategories,
   CartoObjectSummary,
   CartoRelationSide,
   CartoTypeSummary,
@@ -35,6 +36,7 @@ import { cartoObjectPath } from './ObjectsTab'
 import { RelateDialog } from './RelateDialog'
 import type { RelateSource } from './RelateDialog'
 import { IconButton } from '../components/IconButton'
+import { objectColor } from '../propertyGrid/controls'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
 // (/cartographie/objets/<clé>) ou à créer (/cartographie/objets/nouveau) :
@@ -182,11 +184,15 @@ function ObjectEditor({
   const [properties, setProperties] = useState<Props>(detail?.properties ?? {})
   const [opened, setOpened] = useState<string[]>([])
   const [writing, setWriting] = useState(false)
+  // Le type porte aussi les catégories de ses propriétés (sections de la fiche, epic
+  // « Property grid ») : lu pour un objet existant comme pour un nouveau.
   const typeDetail = useQuery({
     queryKey: ['carto-type', spaceId, branchId, type],
     queryFn: () => api.getCartoType(spaceId, branchId, type),
-    enabled: isNew && type !== '',
+    enabled: type !== '',
   })
+  // Les propriétés en erreur selon le schéma du type (validation de la fiche).
+  const [sheetErrors, setSheetErrors] = useState<Set<string>>(new Set())
   const schema = (isNew ? typeDetail.data?.object_schema : detail.schema) ?? null
   const summary = types.find((ty) => ty.slug === type)
   const archimate = isNew ? summary?.archimate ?? '' : detail.archimate
@@ -212,7 +218,11 @@ function ObjectEditor({
         (p) => !same(properties[p], detail.properties[p]),
       ).length
   const dirty = isNew ? Boolean(key || name || documentation || Object.keys(properties).length) : changed > 0
-  const saveable = Boolean(name.trim()) && missing.length === 0 && (!isNew || (key !== '' && keyError === null && type !== ''))
+  const saveable =
+    Boolean(name.trim()) &&
+    missing.length === 0 &&
+    sheetErrors.size === 0 &&
+    (!isNew || (key !== '' && keyError === null && type !== ''))
 
   const invalidate = () =>
     Promise.all(
@@ -258,12 +268,15 @@ function ObjectEditor({
     save.error instanceof ApiRequestError && Array.isArray(save.error.body.error_args?.problems)
       ? (save.error.body.error_args.problems as { code: string; field: string }[])
       : []
+  // Une obligatoire vide est signalée par la fiche elle-même (validation du schéma) :
+  // seuls les refus du serveur s'ajoutent sous les champs.
   const fieldProblems: FieldProblems = new Map()
-  for (const p of missing) fieldProblems.set(p, ['value_required'])
   for (const p of serverProblems) {
     if (p.field && FIELD_CODES[p.code]) fieldProblems.set(p.field, [FIELD_CODES[p.code]])
   }
   const used = detail ? [...detail.relations.outgoing, ...detail.relations.incoming] : []
+  const errorCount = new Set([...sheetErrors, ...fieldProblems.keys()]).size
+  const color = objectColor(schema, properties)
 
   return (
     <>
@@ -293,7 +306,10 @@ function ObjectEditor({
               {info ? <ArchimateIcon svg={info.icon} className="archimate-icon-lg" /> : null}
             </span>
             <div>
-              <h1 className="page-title">{isNew ? name || t('cartoNewObjectTitle') : name || detail.name}</h1>
+              <h1 className="page-title">
+                {color ? <span className="pg-object-color" style={{ background: color }} /> : null}{' '}
+                {isNew ? name || t('cartoNewObjectTitle') : name || detail.name}
+              </h1>
               <div className="carto-type-head">
                 {key ? <span className="pill carto-key">{key}</span> : null}
                 {typeTitle ? <span className="carto-layer-chip">{typeTitle}</span> : null}
@@ -305,7 +321,16 @@ function ObjectEditor({
           </div>
           {!readOnly ? (
             <div className="page-actions">
-              {changed > 0 ? <span className="carto-changed">{t('cartoChangedFields', { count: changed })}</span> : null}
+              {changed > 0 || errorCount > 0 ? (
+                <span className="carto-changed">
+                  {[
+                    changed > 0 ? t('pgChanges', { count: changed }) : '',
+                    errorCount > 0 ? t('pgErrors', { count: errorCount }) : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              ) : null}
               {!isNew ? (
                 <DeleteObject
                   used={used.length + (detail.models?.length ?? 0)}
@@ -454,6 +479,9 @@ function ObjectEditor({
             readOnly={readOnly}
             problems={fieldProblems}
             missing={missing}
+            categories={typeDetail.data?.categories ?? null}
+            categoriesPending={type !== '' && typeDetail.isPending}
+            onErrors={setSheetErrors}
             onChange={setProperties}
             onOpen={(p) => setOpened((list) => [...list, p])}
           />
@@ -607,11 +635,18 @@ function PropertiesSection({
   readOnly,
   problems,
   missing,
+  categories,
+  categoriesPending,
+  onErrors,
   onChange,
   onOpen,
 }: {
   spaceId: string
   branchId: string
+  categories: CartoCategories | null
+  /** Les catégories du type ne sont pas encore lues : la fiche attend ses sections. */
+  categoriesPending: boolean
+  onErrors: (paths: Set<string>) => void
   detailLinks: CartoObjectReferentielLink[]
   schema: Props | null
   typeSlug: string
@@ -654,7 +689,8 @@ function PropertiesSection({
           onChange={onChange}
         />
       ) : null}
-      {shown ? (
+      {shown && categoriesPending ? <p className="muted">{t('loading')}</p> : null}
+      {shown && !categoriesPending ? (
         <FoldedProperties
           schema={shown}
           values={properties}
@@ -662,6 +698,9 @@ function PropertiesSection({
           opened={opened}
           readOnly={readOnly}
           problems={problems}
+          categories={categories}
+          label={t('cartoPropertiesOf', { type: typeTitle || '—' })}
+          onErrors={onErrors}
           onChange={onChange}
           onOpen={onOpen}
         />

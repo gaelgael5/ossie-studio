@@ -1,0 +1,734 @@
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import type { FocusEvent, KeyboardEvent, ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
+import {
+  and,
+  composePaths,
+  createAjv,
+  isControl,
+  rankWith,
+  schemaMatches,
+  uiTypeIs,
+} from '@jsonforms/core'
+import type {
+  ControlProps,
+  GroupLayout,
+  JsonFormsI18nState,
+  JsonFormsRendererRegistryEntry,
+  JsonSchema,
+  LayoutProps,
+  UISchemaElement,
+} from '@jsonforms/core'
+import { JsonForms, JsonFormsDispatch, withJsonFormsControlProps, withJsonFormsLayoutProps } from '@jsonforms/react'
+import { IconButton } from '../components/IconButton'
+import {
+  type Control,
+  type Schema,
+  controlOf,
+  enumLabel,
+  enumOf,
+  enumValue,
+  isEmpty,
+  itemsOf,
+  parseText,
+  propertiesOf,
+  sameValue,
+  scaleOf,
+} from './controls'
+import { objectUiSchema } from './uischema'
+
+// La fiche d'un objet typé par un schéma (epic « Property grid », ticket 83c2cf15) :
+// JSON Forms porte les données, la validation (celle du schéma) et la mise en page ;
+// les rendus sont écrits pour Ossie Studio, dans son thème (aucun jeu de rendus prêt à
+// l'emploi). Lecture d'abord : chaque ligne montre le nom de la propriété et sa valeur ;
+// un clic sur la valeur ouvre le champ sur cette ligne seulement. Une valeur modifiée
+// porte un trait de la couleur primaire ; une erreur s'affiche sous le champ.
+//
+// Deux variantes partagent ces rendus : « inline » (édition en place, lignes de 28 px)
+// et « inspector » (grille compacte, lignes de 24 px).
+
+const EMPTY = '—'
+
+/** Une erreur de validation telle que JSON Forms la rend (AJV, version de JSON Forms). */
+type ErrorObject = Parameters<NonNullable<JsonFormsI18nState['translateError']>>[0]
+
+export type SheetVariant = 'inline' | 'inspector'
+
+interface SheetContextValue {
+  saved: unknown
+  problems: Map<string, string[]>
+  locked: Set<string>
+  marks: Map<string, string>
+  readOnly: boolean
+  editing: string | null
+  setEditing: (path: string | null) => void
+}
+
+const SheetContext = createContext<SheetContextValue>({
+  saved: undefined,
+  problems: new Map(),
+  locked: new Set(),
+  marks: new Map(),
+  readOnly: true,
+  editing: null,
+  setEditing: () => undefined,
+})
+
+/** Un chemin de champ du serveur (« paliers[2] › delai ») en chemin JSON Forms (« paliers.2.delai »). */
+export function sheetPath(field: string): string {
+  return field
+    .split(' › ')
+    .flatMap((part) => {
+      const out: string[] = []
+      const name = part.replace(/\[(\d+)\]/g, (_m, n: string) => {
+        out.push(n)
+        return ''
+      })
+      return name ? [name, ...out] : out
+    })
+    .join('.')
+}
+
+function valueAt(data: unknown, path: string): unknown {
+  let current = data
+  for (const part of path ? path.split('.') : []) {
+    if (current === null || typeof current !== 'object') return undefined
+    current = (current as Record<string, unknown>)[part]
+  }
+  return current
+}
+
+/** Les chemins JSON Forms des champs en erreur (une propriété requise manquante est
+ *  attribuée à la propriété elle-même, comme JSON Forms l'affiche). */
+export function errorPaths(errors: ErrorObject[]): Set<string> {
+  const out = new Set<string>()
+  for (const e of errors) {
+    const base = e.instancePath.split('/').filter(Boolean).join('.')
+    const missing = e.keyword === 'required' ? String((e.params as { missingProperty?: string }).missingProperty ?? '') : ''
+    out.add(missing ? (base ? `${base}.${missing}` : missing) : base)
+  }
+  return out
+}
+
+function errorText(t: TFunction, error: ErrorObject): string {
+  const params = error.params as Record<string, unknown>
+  const limit = params.limit
+  switch (error.keyword) {
+    case 'required':
+      return t('pgError_required')
+    case 'minimum':
+    case 'exclusiveMinimum':
+      return t('pgError_minimum', { limit })
+    case 'maximum':
+    case 'exclusiveMaximum':
+      return t('pgError_maximum', { limit })
+    case 'minLength':
+      return t('pgError_minLength', { limit })
+    case 'maxLength':
+      return t('pgError_maxLength', { limit })
+    case 'enum':
+      return t('pgError_enum')
+    case 'type':
+      return t('pgError_type')
+    case 'format':
+      return t('pgError_format')
+    case 'pattern':
+      return t('pgError_pattern')
+    default:
+      return t('pgError_other')
+  }
+}
+
+/** Le schéma tel que la fiche le valide : `additionalProperties` retiré (une propriété
+ *  montrée ailleurs, liée à un référentiel par exemple, ne doit pas compter en erreur ;
+ *  le serveur garde la règle). */
+function relaxed(schema: Schema): Schema {
+  const rest = { ...schema }
+  delete rest.additionalProperties
+  return rest
+}
+
+function sheetAjv() {
+  const ajv = createAjv({ allErrors: true })
+  // Formats propres aux schémas d'Ossie Studio : acceptés tels quels.
+  for (const name of ['color', 'hex-color', 'textarea', 'markdown', 'multiline']) ajv.addFormat(name, true)
+  return ajv
+}
+
+function shortDate(value: string, lang: string): string {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`) : null
+  if (!date || Number.isNaN(date.getTime())) return value
+  return date.toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+/** La valeur en lecture : texte normal, tiret atténué si vide. */
+function ValueView({ schema, value, control }: { schema: Schema; value: unknown; control: Control }) {
+  const { t, i18n } = useTranslation()
+  if (isEmpty(value)) return <span className="pg-empty">{EMPTY}</span>
+  if (control === 'switch') {
+    return value ? <span>{t('pgYes')}</span> : <span className="pg-empty">{t('pgNo')}</span>
+  }
+  if (control === 'segmented' || control === 'select') return <span>{enumLabel(schema, value)}</span>
+  if (control === 'scale') {
+    const range = scaleOf(schema)
+    const n = Number(value)
+    return (
+      <span className="pg-scale-view">
+        <span className="pg-scale" aria-hidden="true">
+          {range
+            ? Array.from({ length: range.max - range.min + 1 }, (_, i) => (
+                <span key={i} className={`pg-scale-step${range.min + i <= n ? ' filled' : ''}`} />
+              ))
+            : null}
+        </span>
+        <span>{`${n} / ${range?.max ?? n}`}</span>
+      </span>
+    )
+  }
+  if (control === 'chips') {
+    const list = Array.isArray(value) ? value : []
+    const items = itemsOf(schema)
+    return (
+      <span className="pg-chips">
+        {list.map((item, i) => (
+          <span key={i} className="pg-tag">
+            {enumOf(items) ? enumLabel(items, item) : String(item)}
+          </span>
+        ))}
+      </span>
+    )
+  }
+  if (control === 'color') {
+    return (
+      <span className="pg-color-view">
+        <span className="pg-swatch" style={{ background: String(value) }} />
+        <span className="mono">{String(value)}</span>
+      </span>
+    )
+  }
+  if (control === 'date') return <span>{shortDate(String(value), i18n.language)}</span>
+  if (control === 'textarea') return <span className="pg-long">{String(value)}</span>
+  if (typeof value === 'object') return <span className="mono">{JSON.stringify(value)}</span>
+  return <span>{String(value)}</span>
+}
+
+/** Les contrôles qui valident leur choix d'un geste (la ligne se referme aussitôt). */
+const DISCRETE = new Set<Control>(['segmented', 'select', 'switch', 'scale'])
+
+function Editor({
+  control,
+  schema,
+  value,
+  label,
+  required,
+  onChange,
+  onDone,
+}: {
+  control: Control
+  schema: Schema
+  value: unknown
+  label: string
+  required: boolean
+  onChange: (next: unknown) => void
+  onDone: () => void
+}) {
+  const { t } = useTranslation()
+  const choose = (next: unknown) => {
+    onChange(next)
+    onDone()
+  }
+  if (control === 'segmented') {
+    const options = enumOf(schema) ?? []
+    const unset = typeof schema['x-unset'] === 'string' ? (schema['x-unset'] as string) : EMPTY
+    return (
+      <div role="radiogroup" aria-label={label} className="pg-segmented">
+        {!required ? (
+          <button type="button" role="radio" aria-checked={isEmpty(value)} className={`pg-seg${isEmpty(value) ? ' active' : ''}`} onClick={() => choose(undefined)}>
+            {unset}
+          </button>
+        ) : null}
+        {options.map((option, i) => (
+          <button
+            key={String(option)}
+            type="button"
+            role="radio"
+            aria-checked={value === option}
+            autoFocus={value === option || (i === 0 && isEmpty(value))}
+            className={`pg-seg${value === option ? ' active' : ''}`}
+            onClick={() => choose(option)}
+          >
+            {enumLabel(schema, option)}
+          </button>
+        ))}
+      </div>
+    )
+  }
+  if (control === 'select') {
+    const unset = typeof schema['x-unset'] === 'string' ? (schema['x-unset'] as string) : t('refPanelEmptyOption')
+    return (
+      <select autoFocus aria-label={label} className="select pg-input" value={isEmpty(value) ? '' : String(value)} onChange={(e) => choose(enumValue(schema, e.target.value))}>
+        <option value="">{unset}</option>
+        {(enumOf(schema) ?? []).map((option) => (
+          <option key={String(option)} value={String(option)}>
+            {enumLabel(schema, option)}
+          </option>
+        ))}
+      </select>
+    )
+  }
+  if (control === 'switch') {
+    const on = value === true
+    return (
+      <button type="button" role="switch" autoFocus aria-checked={on} aria-label={label} className={`pg-switch${on ? ' on' : ''}`} onClick={() => choose(!on)}>
+        <span className="pg-switch-knob" />
+      </button>
+    )
+  }
+  if (control === 'scale') {
+    const range = scaleOf(schema) ?? { min: 0, max: 0 }
+    const n = typeof value === 'number' ? value : null
+    return (
+      <div role="radiogroup" aria-label={label} className="pg-scale-edit">
+        {Array.from({ length: range.max - range.min + 1 }, (_, i) => range.min + i).map((step) => (
+          <button
+            key={step}
+            type="button"
+            role="radio"
+            aria-checked={n === step}
+            aria-label={String(step)}
+            autoFocus={n === step || (n === null && step === range.min)}
+            className={`pg-scale-step pg-scale-button${n !== null && step <= n ? ' filled' : ''}`}
+            onClick={() => choose(step)}
+          />
+        ))}
+        <span className="pg-scale-label">{n === null ? EMPTY : `${n} / ${range.max}`}</span>
+        {!required && n !== null ? <IconButton icon="remove" label={t('pgClear', { name: label })} onClick={() => choose(undefined)} /> : null}
+      </div>
+    )
+  }
+  if (control === 'chips') {
+    return <ChipsEditor schema={schema} value={value} label={label} onChange={onChange} />
+  }
+  if (control === 'color') {
+    const text = isEmpty(value) ? '' : String(value)
+    return (
+      <span className="pg-color-edit">
+        <input type="color" aria-label={t('pgColorPick', { name: label })} value={/^#[0-9a-f]{6}$/i.test(text) ? text : '#000000'} onChange={(e) => onChange(e.target.value)} />
+        <input autoFocus aria-label={label} className="input pg-input mono" value={text} onChange={(e) => onChange(parseText(schema, e.target.value))} />
+      </span>
+    )
+  }
+  if (control === 'textarea') {
+    return (
+      <textarea autoFocus aria-label={label} className="textarea pg-input" rows={3} value={isEmpty(value) ? '' : String(value)} onChange={(e) => onChange(parseText(schema, e.target.value))} />
+    )
+  }
+  const type = control === 'number' ? 'number' : control === 'date' ? 'date' : 'text'
+  return (
+    <input
+      autoFocus
+      aria-label={label}
+      className="input pg-input"
+      type={type}
+      step={schema.type === 'number' ? 'any' : undefined}
+      placeholder={control === 'datetime' ? '2026-11-24T10:00:00Z' : undefined}
+      value={isEmpty(value) ? '' : String(value)}
+      onChange={(e) => onChange(parseText(schema, e.target.value))}
+    />
+  )
+}
+
+function ChipsEditor({ schema, value, label, onChange }: { schema: Schema; value: unknown; label: string; onChange: (next: unknown) => void }) {
+  const { t } = useTranslation()
+  const [draft, setDraft] = useState('')
+  const list = Array.isArray(value) ? value : []
+  const items = itemsOf(schema)
+  const options = enumOf(items)
+  const set = (next: unknown[]) => onChange(next.length > 0 ? next : undefined)
+  const add = (raw: string) => {
+    const item = options ? enumValue(items, raw) : parseText(items, raw.trim())
+    if (item === undefined) return
+    set([...list, item])
+    setDraft('')
+  }
+  return (
+    <span className="pg-chips pg-chips-edit">
+      {list.map((item, i) => (
+        <span key={i} className="pg-tag pg-chip">
+          {options ? enumLabel(items, item) : String(item)}
+          <IconButton icon="remove" plain label={t('pgChipRemove', { value: String(item) })} onClick={() => set(list.filter((_, j) => j !== i))} />
+        </span>
+      ))}
+      {options ? (
+        <select autoFocus aria-label={t('pgChipAdd', { name: label })} className="select pg-input pg-chip-input" value="" onChange={(e) => add(e.target.value)}>
+          <option value="">{t('pgChipAddOption')}</option>
+          {options.filter((o) => !list.includes(o)).map((o) => (
+            <option key={String(o)} value={String(o)}>
+              {enumLabel(items, o)}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          autoFocus
+          aria-label={t('pgChipAdd', { name: label })}
+          className="input pg-input pg-chip-input"
+          placeholder={t('pgChipAddOption')}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && draft.trim()) {
+              e.preventDefault()
+              e.stopPropagation()
+              add(draft)
+            }
+          }}
+        />
+      )}
+    </span>
+  )
+}
+
+/** La description d'une propriété : `description`, sinon son titre s'il dit autre chose que son nom. */
+function hintOf(schema: Schema | undefined, name: string): string {
+  const description = typeof schema?.description === 'string' ? schema.description : ''
+  const title = typeof schema?.title === 'string' ? schema.title : ''
+  return description || (title && title !== name ? title : '')
+}
+
+/** Une ligne de la fiche : nom de la propriété, valeur, trait si modifiée, erreur dessous. */
+function Row({
+  path,
+  label,
+  required,
+  modified,
+  messages,
+  mark,
+  hint,
+  children,
+}: {
+  path: string
+  label: string
+  required: boolean
+  modified: boolean
+  messages: string[]
+  mark?: string
+  /** La description de la propriété : au survol du nom, et sous le champ ouvert. */
+  hint?: string
+  children: ReactNode
+}) {
+  return (
+    <div className={`pg-row${modified ? ' modified' : ''}${messages.length > 0 ? ' invalid' : ''}`} data-path={path}>
+      <span className="pg-name" title={hint || label}>
+        {label}
+        {required ? <span className="pg-required">{' *'}</span> : null}
+        {mark ? <span className="pg-mark">{mark}</span> : null}
+      </span>
+      <div className="pg-cell">
+        {children}
+        {messages.length > 0 ? <span className="pg-error">{messages.join(' · ')}</span> : null}
+      </div>
+    </div>
+  )
+}
+
+function useRowState(path: string, data: unknown, enabled: boolean, errors: string) {
+  const ctx = useContext(SheetContext)
+  const modified = !sameValue(data, valueAt(ctx.saved, path))
+  const extra = ctx.problems.get(path) ?? []
+  const messages = [...(errors ? errors.split('\n').filter(Boolean) : []), ...extra]
+  const editable = enabled && !ctx.readOnly && !ctx.locked.has(path)
+  return { ctx, modified, messages: [...new Set(messages)], editable, mark: ctx.marks.get(path) }
+}
+
+function SheetControl(props: ControlProps) {
+  const { data, path, schema, label, required, errors, enabled, visible, handleChange } = props
+  const { t } = useTranslation()
+  const { ctx, modified, messages, editable, mark } = useRowState(path, data, enabled, errors)
+  const control = controlOf(schema as Schema)
+  const open = editable && ctx.editing === path
+  const initial = useRef<unknown>(undefined)
+  const valueButton = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    // Ligne refermée : le focus revient sur sa valeur (Tab reprend de là).
+    if (wasOpen.current && !open) valueButton.current?.focus()
+    wasOpen.current = open
+  }, [open])
+  if (!visible) return null
+  const name = label || path
+  const hint = hintOf(schema as Schema, name)
+  const set = (next: unknown) => handleChange(path, next)
+  const close = () => ctx.setEditing(null)
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      set(initial.current)
+      close()
+    } else if (e.key === 'Enter' && control !== 'textarea' && !(e.target instanceof HTMLButtonElement)) {
+      e.preventDefault()
+      close()
+    }
+  }
+  const onBlur = (e: FocusEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) close()
+  }
+  return (
+    <Row path={path} label={name} required={Boolean(required)} modified={modified} messages={messages} mark={mark} hint={hint}>
+      {open ? (
+        <div className="pg-edit" onKeyDown={onKeyDown} onBlur={onBlur}>
+          <Editor
+            control={control}
+            schema={schema as Schema}
+            value={data}
+            label={name}
+            required={Boolean(required)}
+            onChange={set}
+            onDone={DISCRETE.has(control) ? close : () => undefined}
+          />
+          {hint ? <span className="field-hint pg-hint">{hint}</span> : null}
+        </div>
+      ) : editable ? (
+        <button
+          ref={valueButton}
+          type="button"
+          className="pg-value"
+          aria-label={t('pgEditValue', { name })}
+          onClick={() => {
+            initial.current = data
+            ctx.setEditing(path)
+          }}
+        >
+          <ValueView schema={schema as Schema} value={data} control={control} />
+        </button>
+      ) : (
+        <span className="pg-value pg-value-static">
+          <ValueView schema={schema as Schema} value={data} control={control} />
+        </span>
+      )}
+    </Row>
+  )
+}
+
+/** Un objet imbriqué : replié avec son nombre de propriétés ; déplié, ses propriétés
+ *  en retrait, avec les mêmes règles. */
+function SheetObject(props: ControlProps) {
+  const { data, path, schema, label, required, errors, enabled, visible, renderers, cells } = props
+  const { t } = useTranslation()
+  const { modified, messages, mark } = useRowState(path, data, enabled, errors)
+  const [unfolded, setUnfolded] = useState(false)
+  if (!visible) return null
+  const name = label || path
+  const count = propertiesOf(schema as Schema).filter(([key]) => !isEmpty((data as Record<string, unknown> | undefined)?.[key])).length
+  return (
+    <>
+      <Row path={path} label={name} required={Boolean(required)} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)}>
+        <button type="button" className="pg-value pg-fold" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
+          <span className="pg-fold-mark" aria-hidden="true">
+            {unfolded ? '▾' : '▸'}
+          </span>
+          {t('pgObjectCount', { count })}
+        </button>
+      </Row>
+      {unfolded ? (
+        <div className="pg-nested">
+          <JsonFormsDispatch
+            schema={schema}
+            uischema={objectUiSchema(schema as Schema)}
+            path={path}
+            enabled={enabled}
+            renderers={renderers}
+            cells={cells}
+          />
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+/** Un tableau d'objets : replié avec son nombre d'éléments ; déplié, chaque élément en
+ *  retrait (ajout, retrait, déplacement quand la fiche s'édite). */
+function SheetObjectList(props: ControlProps) {
+  const { data, path, schema, label, required, errors, enabled, visible, renderers, cells, handleChange } = props
+  const { t } = useTranslation()
+  const { modified, messages, editable, mark } = useRowState(path, data, enabled, errors)
+  const [unfolded, setUnfolded] = useState(false)
+  if (!visible) return null
+  const name = label || path
+  const list = Array.isArray(data) ? (data as unknown[]) : []
+  const items = itemsOf(schema as Schema)
+  const set = (next: unknown[]) => handleChange(path, next.length > 0 ? next : undefined)
+  const move = (from: number, to: number) => {
+    const next = [...list]
+    const [item] = next.splice(from, 1)
+    next.splice(to, 0, item)
+    set(next)
+  }
+  return (
+    <>
+      <Row path={path} label={name} required={Boolean(required)} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)}>
+        <button type="button" className="pg-value pg-fold" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
+          <span className="pg-fold-mark" aria-hidden="true">
+            {unfolded ? '▾' : '▸'}
+          </span>
+          {t('pgItemCount', { count: list.length })}
+        </button>
+      </Row>
+      {unfolded ? (
+        <div className="pg-nested">
+          {list.map((_item, index) => (
+            <div key={index} className="pg-item">
+              <div className="pg-item-head">
+                <span className="pg-item-index">{`#${index + 1}`}</span>
+                {editable ? (
+                  <span className="pg-item-actions">
+                    <IconButton icon="up" plain label={t('refPanelItemUp', { index })} disabled={index === 0} onClick={() => move(index, index - 1)} />
+                    <IconButton icon="down" plain label={t('refPanelItemDown', { index })} disabled={index === list.length - 1} onClick={() => move(index, index + 1)} />
+                    <IconButton icon="remove" plain label={t('refPanelItemRemove', { index })} onClick={() => set(list.filter((_, i) => i !== index))} />
+                  </span>
+                ) : null}
+              </div>
+              <JsonFormsDispatch
+                schema={items as JsonSchema}
+                uischema={objectUiSchema(items)}
+                path={composePaths(path, String(index))}
+                enabled={enabled}
+                renderers={renderers}
+                cells={cells}
+              />
+            </div>
+          ))}
+          {editable ? (
+            <button type="button" className="btn btn-sm pg-add" onClick={() => set([...list, {}])}>
+              {t('refPanelAddItem')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+function SheetVertical({ uischema, schema, path, enabled, visible, renderers, cells }: LayoutProps) {
+  if (!visible) return null
+  const elements = (uischema as unknown as { elements: UISchemaElement[] }).elements ?? []
+  return (
+    <>
+      {elements.map((element, i) => (
+        <JsonFormsDispatch key={i} uischema={element} schema={schema} path={path} enabled={enabled} renderers={renderers} cells={cells} />
+      ))}
+    </>
+  )
+}
+
+function SheetGroup({ uischema, schema, path, enabled, visible, renderers, cells }: LayoutProps) {
+  if (!visible) return null
+  const group = uischema as GroupLayout
+  return (
+    <section className="pg-section" aria-label={group.label}>
+      <h4 className="pg-section-title">{group.label}</h4>
+      {group.elements.map((element, i) => (
+        <JsonFormsDispatch key={i} uischema={element} schema={schema} path={path} enabled={enabled} renderers={renderers} cells={cells} />
+      ))}
+    </section>
+  )
+}
+
+const isObjectList = schemaMatches((s) => s.type === 'array' && (s.items as JsonSchema | undefined)?.type === 'object')
+const isNestedObject = schemaMatches((s) => s.type === 'object')
+
+export const SHEET_RENDERERS: JsonFormsRendererRegistryEntry[] = [
+  { tester: rankWith(1, uiTypeIs('VerticalLayout')), renderer: withJsonFormsLayoutProps(SheetVertical) },
+  { tester: rankWith(1, uiTypeIs('Group')), renderer: withJsonFormsLayoutProps(SheetGroup) },
+  { tester: rankWith(2, isControl), renderer: withJsonFormsControlProps(SheetControl) },
+  { tester: rankWith(3, and(isControl, isNestedObject)), renderer: withJsonFormsControlProps(SheetObject) },
+  { tester: rankWith(3, and(isControl, isObjectList)), renderer: withJsonFormsControlProps(SheetObjectList) },
+]
+
+export interface PropertySheetProps {
+  schema: Schema
+  uischema: UISchemaElement
+  data: Record<string, unknown>
+  /** Les valeurs enregistrées : une ligne qui en diffère porte le trait « modifiée ». */
+  saved: Record<string, unknown>
+  readOnly: boolean
+  /** Problèmes venus d'ailleurs (serveur, règles de l'écran), par chemin de champ du
+   *  serveur (« paliers[2] › delai »), messages déjà rédigés. */
+  problems?: Map<string, string[]>
+  /** Propriétés en lecture seule (chemins de champ du serveur) : clé d'une valeur, propriété mappée. */
+  locked?: string[]
+  /** Un repère discret après le nom de certaines propriétés (« mappée »). */
+  marks?: Map<string, string>
+  variant?: SheetVariant
+  label: string
+  onChange: (next: Record<string, unknown>) => void
+  /** Les champs en erreur selon le schéma (chemins JSON Forms). */
+  onErrors?: (paths: Set<string>) => void
+}
+
+export function PropertySheet({
+  schema,
+  uischema,
+  data,
+  saved,
+  readOnly,
+  problems,
+  locked,
+  marks,
+  variant = 'inline',
+  label,
+  onChange,
+  onErrors,
+}: PropertySheetProps) {
+  const { t, i18n } = useTranslation()
+  const [editing, setEditing] = useState<string | null>(null)
+  const ajv = useMemo(sheetAjv, [])
+  const sheetSchema = useMemo(() => relaxed(schema) as JsonSchema, [schema])
+  const translations = useMemo(
+    () => ({ locale: i18n.language, translateError: (error: ErrorObject) => errorText(t, error) }),
+    [t, i18n.language],
+  )
+  const lastErrors = useRef('')
+  const value = useMemo<SheetContextValue>(
+    () => ({
+      saved,
+      problems: new Map([...(problems ?? new Map<string, string[]>())].map(([k, v]) => [sheetPath(k), v])),
+      locked: new Set((locked ?? []).map(sheetPath)),
+      marks: new Map([...(marks ?? new Map<string, string>())].map(([k, v]) => [sheetPath(k), v])),
+      readOnly,
+      editing,
+      setEditing,
+    }),
+    [saved, problems, locked, marks, readOnly, editing],
+  )
+  return (
+    <SheetContext.Provider value={value}>
+      <div className={`pg-sheet pg-${variant}`} role="group" aria-label={label}>
+        <JsonForms
+          schema={sheetSchema}
+          uischema={uischema}
+          data={data}
+          renderers={SHEET_RENDERERS}
+          cells={[]}
+          readonly={readOnly}
+          validationMode="ValidateAndShow"
+          ajv={ajv}
+          i18n={translations}
+          onChange={({ data: next, errors }) => {
+            const paths = errorPaths((errors ?? []) as unknown as ErrorObject[])
+            const key = [...paths].sort().join('|')
+            if (key !== lastErrors.current) {
+              lastErrors.current = key
+              onErrors?.(paths)
+            }
+            // JSON Forms rend aussi ses données au premier rendu : seul un vrai changement remonte.
+            if (JSON.stringify(next ?? {}) !== JSON.stringify(data)) onChange((next ?? {}) as Record<string, unknown>)
+          }}
+        />
+      </div>
+    </SheetContext.Provider>
+  )
+}
+

@@ -200,8 +200,10 @@ function TypeEditor({
   const { guard: guardSwitch, dialog: switchDialog } = useSwitchGuard()
   const openTab = (key: Tab) => {
     if (key === tab) return
-    if (key === 'imports') guardSwitch([EDITOR_ID], () => setTab(key))
+    if (key === 'imports') guardSwitch([EDITOR_ID, 'object:'], () => setTab(key))
     else if (tab === 'imports') guardSwitch(['import:', 'import-mapping:'], () => setTab(key))
+    // La fiche d'un objet modifiée dans le Résumé (epic « Property grid ») se démonte.
+    else if (tab === 'summary') guardSwitch(['object:'], () => setTab(key))
     else setTab(key)
   }
   const onVisual = (schema: Record<string, unknown>) => {
@@ -371,7 +373,7 @@ function TypeEditor({
       {tab === 'summary' ? (
         <>
           <ArchimateBand info={info} archimate={detail.archimate} title={title} />
-          <TypeObjects spaceId={spaceId} branchId={branchId} slug={detail.slug} readOnly={readOnly} />
+          <TypeObjects spaceId={spaceId} branchId={branchId} slug={detail.slug} readOnly={readOnly} categories={cats} />
         </>
       ) : null}
       {tab === 'relations' ? (

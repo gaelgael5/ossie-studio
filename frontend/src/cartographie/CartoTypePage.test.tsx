@@ -132,7 +132,17 @@ function setup(options: { capabilities?: string[]; detail?: ReturnType<typeof de
           status: 409,
           text: () => Promise.resolve(JSON.stringify({ detail: { code: 'object_in_use', key: 'PRC-B' } })),
         })
-      else if (path === `${BASE}/objets/processus-de-vente/PRC-A`) body = { key: 'PRC-A', yaml: 'cle: PRC-A\nnom: Vente A\n' }
+      else if (path === `${BASE}/objets/processus-de-vente/PRC-A`)
+        body = {
+          key: 'PRC-A',
+          type: 'processus-de-vente',
+          ref: 'processus-de-vente/PRC-A',
+          name: 'Vente A',
+          documentation: '',
+          properties: {},
+          schema: { type: 'object', properties: { canal: { type: 'string' } } },
+          yaml: 'cle: PRC-A\nnom: Vente A\n',
+        }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -457,7 +467,10 @@ describe('Cartographie — imports d’un type (ticket 49952be0)', () => {
       'PRC-B Vente B',
     ])
     expect(screen.getByText('Cliquez sur une ligne pour afficher l’objet.')).toBeInTheDocument()
-    await userEvent.setup().click(rows[0])
+    const user = userEvent.setup()
+    await user.click(rows[0])
+    // La fiche de l'objet (epic « Property grid ») ; son YAML reste à un clic.
+    await user.click(await screen.findByRole('button', { name: 'YAML' }))
     expect(await screen.findByLabelText('Fichier YAML de PRC-A')).toHaveTextContent('cle: PRC-A nom: Vente A')
     expect(rows[0]).toHaveClass('selected')
   })
@@ -493,7 +506,7 @@ describe('Cartographie — imports d’un type (ticket 49952be0)', () => {
     const user = userEvent.setup()
     const table = await screen.findByRole('table', { name: 'Objets de ce type' })
     await user.click(within(table).getAllByRole('row')[1])
-    await screen.findByLabelText('Fichier YAML de PRC-A')
+    await screen.findByRole('button', { name: 'YAML' })
     await user.click(screen.getByRole('button', { name: 'Supprimer PRC-A' }))
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
     await user.click(screen.getByRole('button', { name: 'Confirmer la suppression' }))

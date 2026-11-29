@@ -95,7 +95,15 @@ const PRISE = {
 
 type Call = { method: string; path: string; body?: string }
 
-function setup(url: string, options: { capabilities?: string[]; app?: Record<string, unknown>; schema?: Record<string, unknown> } = {}) {
+function setup(
+  url: string,
+  options: {
+    capabilities?: string[]
+    app?: Record<string, unknown>
+    schema?: Record<string, unknown>
+    categories?: { categories: { slug: string; label: string }[]; properties: Record<string, string> }
+  } = {},
+) {
   const calls: Call[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
   let app = appDetail(options.app ?? { criticite: 'haute', responsable: 'Équipe Ventes', version: 'v2', protocole: 'REST' }, options.schema)
@@ -108,7 +116,7 @@ function setup(url: string, options: { capabilities?: string[]; app?: Record<str
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/catalogue`) body = CATALOG
       else if (path === `${BASE}/types`) body = { readonly: false, types: TYPES }
-      else if (path === `${BASE}/types/application`) body = { object_schema: APP_SCHEMA }
+      else if (path === `${BASE}/types/application`) body = { object_schema: options.schema ?? APP_SCHEMA, categories: options.categories ?? { categories: [], properties: {} } }
       else if (path === `${BASE}/objets` && method === 'GET') body = { readonly: false, objects: OBJECTS }
       else if (path === `${BASE}/modeles`) body = { readonly: false, models: [], rules: [] }
       else if (path === `${BASE}/processus`) body = { readonly: false, processes: [] }
@@ -191,7 +199,9 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     await user.selectOptions(await screen.findByLabelText(/Type d’objet/), 'application')
     await user.type(screen.getByLabelText(/^Clé/), 'APP-NOUVELLE')
     await user.type(screen.getByLabelText(/^Nom/), 'Nouvelle application')
-    await user.selectOptions(await screen.findByRole('combobox', { name: 'criticite' }), 'haute')
+    // Fiche en lecture d'abord (epic « Property grid ») : un clic ouvre le champ.
+    await user.click(await screen.findByRole('button', { name: 'Modifier criticite' }))
+    await user.click(screen.getByRole('radio', { name: 'haute' }))
     await user.click(screen.getByRole('button', { name: 'Créer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     // La fiche de l'objet créé s'ouvre.
@@ -247,33 +257,40 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('propriété obligatoire vide : affichée, enregistrement refusé avec la propriété (critère 5)', async () => {
     setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { responsable: 'Équipe' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
-    expect(screen.getByRole('combobox', { name: 'criticite' })).toBeInTheDocument()
+    // Message sous la propriété (validation du schéma du type, epic « Property grid »).
+    const row = screen.getByRole('button', { name: 'Modifier criticite' }).closest('.pg-row')
+    await waitFor(() => expect(row).toHaveTextContent('Obligatoire.'))
     expect(screen.getByRole('alert')).toHaveTextContent('À renseigner avant d’enregistrer : criticite.')
     const user = userEvent.setup()
     await user.clear(screen.getByLabelText(/^Nom/))
     await user.type(screen.getByLabelText(/^Nom/), 'Boutique')
+    expect(screen.getByText('1 modification · 1 erreur')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
   })
 
   it('7 propriétés, 3 renseignées : 3 champs, 4 repliées ; « + Renseigner » (critère 6)', async () => {
     const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute', version: 'v2', protocole: 'REST' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
-    for (const shown of ['criticite', 'version', 'protocole']) expect(screen.getByLabelText(shown)).toBeInTheDocument()
-    expect(screen.queryByLabelText('responsable')).not.toBeInTheDocument()
+    for (const shown of ['criticite', 'version', 'protocole']) {
+      expect(screen.getByRole('button', { name: `Modifier ${shown}` })).toBeInTheDocument()
+    }
+    expect(screen.queryByRole('button', { name: 'Modifier responsable' })).not.toBeInTheDocument()
     expect(screen.getByText('4 propriétés non renseignées')).toBeInTheDocument()
     const user = userEvent.setup()
     await user.selectOptions(screen.getByRole('combobox', { name: '+ Renseigner une propriété' }), 'responsable')
-    const field = screen.getByLabelText('responsable')
+    await user.click(screen.getByRole('button', { name: 'Modifier responsable' }))
+    const field = screen.getByRole('textbox', { name: 'responsable' })
     expect(screen.getByText('3 propriétés non renseignées')).toBeInTheDocument()
     // Enregistrée vide, elle repasse dans la zone repliée.
     await user.type(field, 'x')
     await user.clear(field)
+    await user.keyboard('{Enter}')
     await user.clear(screen.getByLabelText(/^Nom/))
     await user.type(screen.getByLabelText(/^Nom/), 'Boutique')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     await screen.findByRole('heading', { name: 'Boutique' })
-    expect(screen.queryByLabelText('responsable')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Modifier responsable' })).not.toBeInTheDocument()
     expect(screen.getByText('4 propriétés non renseignées')).toBeInTheDocument()
   })
 
@@ -337,10 +354,13 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const schema = { ...APP_SCHEMA, properties: { ...APP_SCHEMA.properties, criticite: { type: 'string', enum: ['haute', 'basse'], description: 'Impact d’une panne sur les ventes' } } }
     setup('/cartographie/objets/application/APP-BOUTIQUE', { schema })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    // En lecture, au survol du nom ; champ ouvert, sous lui.
+    expect(screen.getByTitle('Impact d’une panne sur les ventes')).toHaveTextContent('criticite')
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Modifier criticite' }))
     expect(screen.getByText('Impact d’une panne sur les ventes')).toBeInTheDocument()
   })
 
-  it('« Ouvrir » sur un élément d’un tableau d’objets l’ouvre sur place', async () => {
+  it('un tableau d’objets se déplie sur place, ses éléments en retrait', async () => {
     const schema = {
       type: 'object',
       additionalProperties: false,
@@ -357,13 +377,13 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     setup('/cartographie/objets/application/APP-BOUTIQUE', { schema, app: { serveurs: [{ nom: 'web', ports: [80, 443] }] } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'ouvrir ›' }))
-    const crumbs = screen.getByRole('navigation', { name: 'Chemin dans la valeur' })
-    expect(crumbs).toHaveTextContent('Propriétés › serveurs[0]')
-    expect(screen.getByText('Ports ouverts')).toBeInTheDocument()
-    expect(screen.getByLabelText('ports[1]')).toHaveValue(443)
-    await user.click(within(crumbs).getByRole('button', { name: 'Propriétés' }))
-    expect(screen.getByRole('button', { name: 'ouvrir ›' })).toBeInTheDocument()
+    // Replié avec son nombre d'éléments (epic « Property grid ») ; déplié en retrait.
+    await user.click(screen.getByRole('button', { name: /1 élément/ }))
+    expect(screen.getByRole('button', { name: 'Modifier nom' })).toHaveTextContent('web')
+    const ports = screen.getByRole('button', { name: 'Modifier ports' })
+    expect(ports).toHaveTextContent('80')
+    expect(ports).toHaveTextContent('443')
+    expect(screen.getByTitle('Ports ouverts')).toHaveTextContent('ports')
   })
 
   it('processus métier : « Ouvrir le détail BPMN » s’il existe, sinon « Créer le détail BPMN » (ticket 7e061c3e)', async () => {
@@ -406,5 +426,149 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
     expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
+  })
+})
+
+// --- Epic « Property grid » (ticket 83c2cf15) : fiche en lecture d'abord, JSON Forms -------
+
+const SHEET_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['type_d_application'],
+  properties: {
+    type_d_application: { type: 'string', enum: ['web', 'mobile', 'batch'] },
+    technologie: {
+      type: 'string',
+      enum: ['java', 'dotnet', 'python', 'go', 'node', 'php', 'ruby', 'rust', 'cobol', 'scala', 'kotlin', 'swift'],
+    },
+    criticite: { type: 'integer', minimum: 1, maximum: 5 },
+    perimetres: { type: 'array', items: { type: 'string' } },
+    statut_archive: { type: 'boolean' },
+    couleur: { type: 'string', format: 'color' },
+  },
+}
+const SHEET_VALUES = {
+  type_d_application: 'web',
+  technologie: 'java',
+  criticite: 4,
+  perimetres: ['France'],
+  statut_archive: false,
+  couleur: '#2f7d4f',
+}
+const SHEET_CATEGORIES = {
+  categories: [
+    { slug: 'metier', label: 'Métier' },
+    { slug: 'technique', label: 'Technique' },
+  ],
+  properties: { criticite: 'metier', perimetres: 'metier', technologie: 'technique', type_d_application: 'technique' },
+}
+
+describe('Cartographie — fiche en lecture d’abord (epic « Property grid », ticket 83c2cf15)', () => {
+  const open = (options: Parameters<typeof setup>[1] = {}) =>
+    setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      schema: SHEET_SCHEMA,
+      app: SHEET_VALUES,
+      categories: SHEET_CATEGORIES,
+      ...options,
+    })
+
+  it('sections dans l’ordre des catégories, « Sans catégorie » en dernier, pastille de couleur (critères 1 et 2)', async () => {
+    open()
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
+    await waitFor(() =>
+      expect(within(sheet).getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual([
+        'Métier',
+        'Technique',
+        'Sans catégorie',
+      ]),
+    )
+    expect(within(within(sheet).getByRole('region', { name: 'Sans catégorie' })).getByRole('button', { name: 'Modifier statut_archive' })).toHaveTextContent('Non')
+    expect(document.querySelector('.page-title .pg-object-color')).toHaveStyle({ background: '#2f7d4f' })
+    expect(within(sheet).queryByRole('textbox')).toBeNull()
+  })
+
+  it('un type sans catégorie : une seule liste, sans erreur (critère 2)', async () => {
+    open({ categories: { categories: [], properties: {} } })
+    const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
+    expect(within(sheet).queryAllByRole('region')).toEqual([])
+    expect(within(sheet).getByRole('button', { name: 'Modifier criticite' })).toHaveTextContent('4 / 5')
+  })
+
+  it('contrôle déduit du schéma pour chaque propriété (critère 3)', async () => {
+    open()
+    await screen.findByRole('group', { name: 'Propriétés · Application' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Modifier type_d_application' }))
+    expect(screen.getByRole('radiogroup', { name: 'type_d_application' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Modifier technologie' }))
+    expect(screen.getByRole('combobox', { name: 'technologie' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Modifier criticite' }))
+    expect(screen.getByRole('radiogroup', { name: 'criticite' })).toHaveTextContent('4 / 5')
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Modifier perimetres' }))
+    expect(screen.getByRole('textbox', { name: 'Ajouter à perimetres' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Modifier statut_archive' }))
+    expect(screen.getByRole('switch', { name: 'statut_archive' })).toBeInTheDocument()
+  })
+
+  it('deux modifications : deux traits, compteur ; Annuler les retire ; Enregistrer écrit comme avant (critères 4 et 6)', async () => {
+    const calls = open()
+    await screen.findByRole('group', { name: 'Propriétés · Application' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Modifier type_d_application' }))
+    await user.click(screen.getByRole('radio', { name: 'mobile' }))
+    await user.click(screen.getByRole('button', { name: 'Modifier criticite' }))
+    await user.click(screen.getByRole('radio', { name: '2' }))
+    await waitFor(() => expect(screen.getByText('2 modifications')).toBeInTheDocument())
+    expect(document.querySelectorAll('.pg-row.modified')).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: 'Annuler' }))
+    await waitFor(() => expect(document.querySelectorAll('.pg-row.modified')).toHaveLength(0))
+    expect(screen.queryByText(/modifications?$/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Modifier criticite' }))
+    await user.click(screen.getByRole('radio', { name: '5' }))
+    await waitFor(() => expect(screen.getByText('1 modification')).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!).properties).toEqual({ ...SHEET_VALUES, criticite: 5 })
+  })
+
+  it('obligatoire vidée : message sous le champ, compteur d’erreur, Enregistrer refusé (critère 5)', async () => {
+    open({ app: { ...SHEET_VALUES, type_d_application: undefined } })
+    await screen.findByRole('group', { name: 'Propriétés · Application' })
+    const row = screen.getByRole('button', { name: 'Modifier type_d_application' }).closest('.pg-row')
+    await waitFor(() => expect(row).toHaveTextContent('Obligatoire.'))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Modifier criticite' }))
+    await user.click(screen.getByRole('radio', { name: '3' }))
+    await waitFor(() => expect(screen.getByText('1 modification · 1 erreur')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('type_d_application')
+  })
+
+  it('sans le droit de modifier : fiche en lecture, aucun champ ne s’ouvre (critère 8)', async () => {
+    open({ capabilities: ['cartographie:read'] })
+    const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
+    expect(within(sheet).queryByRole('button', { name: /^Modifier / })).toBeNull()
+    expect(within(sheet).getByText('4 / 5')).toBeInTheDocument()
+  })
+
+  it('clavier : Tab parcourt les valeurs, Entrée ouvre, Échap referme sans modifier (critère 9)', async () => {
+    open()
+    await screen.findByRole('group', { name: 'Propriétés · Application' })
+    const user = userEvent.setup()
+    const first = screen.getByRole('button', { name: 'Modifier criticite' })
+    first.focus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Modifier perimetres' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await user.type(screen.getByRole('textbox', { name: 'Ajouter à perimetres' }), 'Belgique')
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: 'Modifier perimetres' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Modifier perimetres' })).toHaveTextContent('France')
+    expect(screen.getByRole('button', { name: 'Modifier perimetres' })).not.toHaveTextContent('Belgique')
   })
 })

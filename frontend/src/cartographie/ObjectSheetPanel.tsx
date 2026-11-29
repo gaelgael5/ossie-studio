@@ -1,0 +1,192 @@
+import { useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
+import { api } from '../apiClient'
+import type { CartoCategories, CartoObjectDetail } from '../apiClient'
+import { ApiRequestError, errorMessages } from '../errors'
+import { BusyButton } from '../components/BusyButton'
+import { ErrorList } from '../components/ErrorList'
+import type { FieldProblems } from '../referentiels/ValuePanel'
+import { useUnsaved } from '../referentiels/unsaved'
+import { objectColor, sameValue } from '../propertyGrid/controls'
+import { FoldedProperties, missingRequired } from './FoldedProperties'
+import type { Props } from './FoldedProperties'
+import { cartoObjectPath } from './ObjectsTab'
+import { linkedProperties, useLinkChoices } from './ReferentielFields'
+
+// Onglet « Résumé » d'un type (epic « Property grid », ticket 83c2cf15) : le panneau de
+// droite est la fiche de l'objet sélectionné, en lecture d'abord, groupée par catégories ;
+// un clic sur une valeur l'édite sur place (même présentation que la fiche de l'objet).
+// Le fichier YAML de l'objet reste à un clic (« YAML »). Les propriétés liées à un
+// référentiel se choisissent sur la fiche de l'objet : ici, en lecture seule.
+
+const FIELD_CODES: Record<string, string> = {
+  property_required: 'value_required',
+  property_unknown: 'value_unknown_property',
+  property_invalid: 'other',
+}
+
+export function ObjectSheetPanel({
+  spaceId,
+  branchId,
+  objectRef,
+  typeSlug,
+  categories,
+  writable,
+}: {
+  spaceId: string
+  branchId: string
+  objectRef: string
+  typeSlug: string
+  categories: CartoCategories | null
+  writable: boolean
+}) {
+  const { t } = useTranslation()
+  const detail = useQuery({
+    queryKey: ['carto-object', spaceId, branchId, objectRef],
+    queryFn: () => api.getCartoObject(spaceId, branchId, objectRef),
+  })
+  if (detail.isPending) return <p className="muted">{t('loading')}</p>
+  if (detail.error) return <ErrorList messages={errorMessages(t, detail.error)} />
+  return (
+    <ObjectSheet
+      key={JSON.stringify(detail.data.properties ?? {})}
+      spaceId={spaceId}
+      branchId={branchId}
+      detail={detail.data}
+      typeSlug={typeSlug}
+      categories={categories}
+      writable={writable}
+    />
+  )
+}
+
+function ObjectSheet({
+  spaceId,
+  branchId,
+  detail,
+  typeSlug,
+  categories,
+  writable,
+}: {
+  spaceId: string
+  branchId: string
+  detail: CartoObjectDetail
+  typeSlug: string
+  categories: CartoCategories | null
+  writable: boolean
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const saved = detail.properties ?? {}
+  const [properties, setProperties] = useState<Props>(saved)
+  const [opened, setOpened] = useState<string[]>([])
+  const [yaml, setYaml] = useState(false)
+  const [sheetErrors, setSheetErrors] = useState<Set<string>>(new Set())
+  const choices = useLinkChoices(spaceId, branchId, typeSlug).data
+  const linked = useMemo(() => [...linkedProperties(choices)], [choices])
+  const marks = useMemo(() => new Map(linked.map((p) => [p, t('pgMarkReferentiel')])), [linked, t])
+  const schema = detail.schema
+  const changed = [...new Set([...Object.keys(properties), ...Object.keys(saved)])].filter(
+    (p) => !sameValue(properties[p], saved[p]),
+  ).length
+  const missing = missingRequired(schema, properties)
+  const save = useMutation({
+    mutationFn: () =>
+      api.saveCartoObject(spaceId, branchId, detail.ref, { name: detail.name, documentation: detail.documentation, properties }),
+    onSuccess: async (saved) => {
+      queryClient.setQueryData(['carto-object', spaceId, branchId, saved.ref], saved)
+      await Promise.all(
+        ['carto-objects', 'carto-object', 'carto-types', 'carto-type', 'draft', 'draftChanges'].map((k) =>
+          queryClient.invalidateQueries({ queryKey: [k] }),
+        ),
+      )
+    },
+  })
+  const serverProblems =
+    save.error instanceof ApiRequestError && Array.isArray(save.error.body.error_args?.problems)
+      ? (save.error.body.error_args.problems as { code: string; field: string }[])
+      : []
+  const problems: FieldProblems = new Map()
+  for (const p of serverProblems) {
+    if (p.field && FIELD_CODES[p.code]) problems.set(p.field, [FIELD_CODES[p.code]])
+  }
+  const errors = new Set([...sheetErrors, ...problems.keys()]).size
+  const saveable = missing.length === 0 && sheetErrors.size === 0
+  const reset = () => {
+    setProperties(saved)
+    setOpened([])
+    save.reset()
+  }
+  useUnsaved(`object:${detail.ref}`, { label: detail.name, dirty: writable && changed > 0, saveable }, () => save.mutateAsync(), reset)
+  const color = objectColor(schema, properties)
+  return (
+    <div className="stack" aria-label={t('pgSheetOf', { name: detail.name })}>
+      <div className="pg-head">
+        <h3 className="pg-head-title">
+          {color ? <span className="pg-object-color" style={{ background: color }} /> : null}
+          {detail.name}
+          <span className="pg-head-key">{detail.key}</span>
+        </h3>
+        {detail.documentation ? <p className="pg-head-doc pg-long">{detail.documentation}</p> : null}
+      </div>
+      <div className="pg-toolbar">
+        <button type="button" className="btn btn-sm" aria-pressed={yaml} onClick={() => setYaml(!yaml)}>
+          {yaml ? t('pgShowSheet') : t('pgShowYaml')}
+        </button>
+        <Link to={cartoObjectPath(detail.ref)} className="link-strong small">
+          {t('pgOpenSheet')}
+        </Link>
+        {changed > 0 || errors > 0 ? (
+          <span className="pg-counter push-right">
+            {changed > 0 ? t('pgChanges', { count: changed }) : null}
+            {changed > 0 && errors > 0 ? ' · ' : null}
+            {errors > 0 ? <span className="pg-counter-errors">{t('pgErrors', { count: errors })}</span> : null}
+          </span>
+        ) : null}
+        {writable && changed > 0 ? (
+          <>
+            <button type="button" className="btn btn-sm" onClick={reset}>
+              {t('refCancel')}
+            </button>
+            <BusyButton
+              type="button"
+              className="btn btn-sm btn-primary"
+              busy={save.isPending}
+              busyText={t('refSaveBusy')}
+              disabled={!saveable}
+              onClick={() => save.mutate()}
+            >
+              {t('refSave')}
+            </BusyButton>
+          </>
+        ) : null}
+      </div>
+      <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
+      {yaml ? (
+        <pre className="code-block carto-type-object-yaml" aria-label={t('cartoTypeObjectYaml', { key: detail.key })}>
+          {detail.yaml ?? ''}
+        </pre>
+      ) : schema ? (
+        <FoldedProperties
+          schema={schema}
+          values={properties}
+          saved={saved}
+          opened={opened}
+          readOnly={!writable}
+          problems={problems}
+          categories={categories}
+          locked={linked}
+          marks={marks}
+          label={t('pgSheetOf', { name: detail.name })}
+          onErrors={setSheetErrors}
+          onChange={setProperties}
+          onOpen={(p) => setOpened((list) => [...list, p])}
+        />
+      ) : (
+        <p className="muted">{t('cartoNoProperties')}</p>
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,63 @@
+import type { ControlElement, GroupLayout, UISchemaElement, VerticalLayout } from '@jsonforms/core'
+import { propertiesOf, type Schema } from './controls'
+
+// La mise en page d'une fiche (l'« UI schema » de JSON Forms) est **générée** : une
+// section par catégorie du type (fichier d'extension `cartographie/types/<slug>.extend.yaml`,
+// ticket fc3d76ee), « Sans catégorie » en dernier. Elle n'est jamais écrite sur disque :
+// le schéma du type reste le seul document qui décrit les propriétés (ticket 83c2cf15).
+
+export interface Categories {
+  categories: { slug: string; label: string }[]
+  properties: Record<string, string>
+}
+
+export interface Section {
+  /** Le titre de la section ; null : pas de section (le type n'a pas de catégorie). */
+  label: string | null
+  names: string[]
+}
+
+/** Les sections d'une fiche : `visible` restreint les propriétés montrées (repli des
+ *  facultatives vides), dans l'ordre du schéma ; une section vide n'est pas rendue. */
+export function sectionsOf(
+  schema: Schema,
+  categories: Categories | null | undefined,
+  visible: string[] | null,
+  uncategorized: string,
+): Section[] {
+  const names = propertiesOf(schema)
+    .map(([name]) => name)
+    .filter((name) => !visible || visible.includes(name))
+  if (names.length === 0) return []
+  if (!categories || categories.categories.length === 0) return [{ label: null, names }]
+  const known = new Set(categories.categories.map((c) => c.slug))
+  const sections: Section[] = categories.categories.map((c) => ({
+    label: c.label,
+    names: names.filter((name) => categories.properties[name] === c.slug),
+  }))
+  sections.push({ label: uncategorized, names: names.filter((name) => !known.has(categories.properties[name])) })
+  return sections.filter((s) => s.names.length > 0)
+}
+
+/** Le pointeur JSON d'une propriété de premier niveau (`~` et `/` échappés). */
+export function scopeOf(name: string): string {
+  return `#/properties/${name.replace(/~/g, '~0').replace(/\//g, '~1')}`
+}
+
+function control(name: string): ControlElement {
+  return { type: 'Control', scope: scopeOf(name), label: name }
+}
+
+export function sheetUiSchema(sections: Section[]): VerticalLayout {
+  const elements = sections.flatMap<UISchemaElement>((s) => {
+    if (s.label === null) return s.names.map(control)
+    const group: GroupLayout = { type: 'Group', label: s.label, elements: s.names.map(control) }
+    return [group]
+  })
+  return { type: 'VerticalLayout', elements }
+}
+
+/** Les propriétés d'un objet imbriqué, sans section, dans l'ordre de son schéma. */
+export function objectUiSchema(schema: Schema | undefined): VerticalLayout {
+  return { type: 'VerticalLayout', elements: propertiesOf(schema).map(([name]) => control(name)) }
+}
