@@ -40,3 +40,27 @@ Service : `spaces/worktrees.py` (`TempWorkspaces`, sur `app.state.worktrees`).
 
 La publication actuelle (`push_objects`, commit direct sur la branche de l'espace) reste
 en place jusqu'au ticket « Publier sur sa branche personnelle ».
+
+## Pull requests dans le contrat des forges (enabler 9200614c)
+
+Le contrat `ForgeStrategy` (`forges/base.py`) porte les pull requests ; GitHub (et
+GitHub Enterprise), GitLab (merge requests) et Azure DevOps l'implémentent. Aucun écran
+ni service n'appelle l'API d'une forge en direct (un test le vérifie).
+
+- `open_pull_request(…, repo, source=, target=, title=, description=)`,
+  `get_pull_request(…, repo, pr_id)`, `list_pull_requests(…, repo, target=)` (les PR
+  ouvertes vers la branche, dans l'ordre d'ouverture), `close_pull_request(…, pr_id,
+  comment=)` (sans fusion, commentaire facultatif), `merge_pull_request(…, pr_id,
+  message=)`, `delete_branch(…, repo, branch)`. Toujours avec le jeton de la personne.
+- `PullRequest` : `id` (à repasser au contrat : numéro GitHub, iid GitLab, identifiant
+  Azure), `number`, `url` (la page sur la forge), `state` (`open`, `merged`, `closed`),
+  `source`, `target`, `author`, `title`.
+- La fusion passe par l'API de la forge : ses protections de branche s'appliquent. Chez
+  Azure DevOps, elle se termine en tâche de fond : le contrat suit l'état de la PR
+  jusqu'à la fin ou au refus (`mergeStatus`).
+- Erreurs (`ForgeError`, avec `reason`, la raison courte de la forge, sans jeton) :
+  `connection_token_invalid` (jeton refusé), `forge_permission_denied` (droit manquant),
+  `forge_pr_not_found`, `forge_branch_not_found`, `forge_refused` (ouverture refusée :
+  PR existante, aucune différence…), `forge_merge_refused` (protection, conflit,
+  vérifications en échec, politique Azure), `connection_url_unreachable`.
+
