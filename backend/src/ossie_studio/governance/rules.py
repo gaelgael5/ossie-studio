@@ -5,22 +5,34 @@
   bloquent la publication quand le brouillon les introduit.
 - **Impact** : un asset dépend des tags gouvernés qu'il porte (`x-tags`, à tout
   niveau du schéma) ; une certification se rattache à un tag. Modifier ou
-  supprimer l'objet de gouvernance impacte ces assets."""
+  supprimer l'objet de gouvernance impacte ces assets.
+
+Compléments de la publication (ticket 108a4a81), au niveau **erreur** : une règle de
+classification mal formée, ou dont l'effet vise un schéma ou un niveau supprimé ; un
+profil de relations mal formé ; un profil cité par le manifeste d'une source mais
+inexistant."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 from ossie_studio.drafts.impacts import DEPENDENCY_RULES
 from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, _digest
 from ossie_studio.governance.certifications import validate_certification
+from ossie_studio.governance.classification_rules import effect_errors, read_classification_rules
 from ossie_studio.governance.classifications import validate_level, validate_scheme
+from ossie_studio.governance.relation_profiles import (
+    all_profiles,
+    read_profile_files,
+    source_relation_profiles,
+)
 from ossie_studio.governance.repo import (
     CERTIFICATIONS_DIR,
     CLASSIFICATIONS_DIR,
     TAGS_DIR,
+    Scheme,
     cert_path,
     read_certs,
     read_schemes,
@@ -32,6 +44,7 @@ from ossie_studio.governance.tag_rules import TAG_REMOVALS_FILE, read_tag_rules,
 from ossie_studio.governance.tags import validate_tag_fields
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX
 from ossie_studio.sources.asset_files import load_asset
+from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR
 
 
 class GovernanceRule:
@@ -69,11 +82,12 @@ class GovernanceRule:
                 add(rule_file.rel, code)
         for code in removal_errors(view):
             add(TAG_REMOVALS_FILE, code)
-        primaries = [s for s in read_schemes(view) if s.is_primary]
+        schemes = read_schemes(view)
+        primaries = [s for s in schemes if s.is_primary]
         if len(primaries) > 1:
             for scheme in primaries:
                 add(scheme_path(scheme.id), "classification_primary_duplicate")
-        for scheme in read_schemes(view):
+        for scheme in schemes:
             rel = scheme_path(scheme.id)
             for code in validate_scheme(scheme.name, scheme.multi_value, scheme.is_primary):
                 add(rel, code)
@@ -88,7 +102,29 @@ class GovernanceRule:
                     add(rel, "level_short_name_duplicate", level=level.short_name)
                 names.add(level.name)
                 shorts.add(level.short_name)
+        self._rules_and_profiles(view, schemes, add)
         return out
+
+    @staticmethod
+    def _rules_and_profiles(view: Path, schemes: list[Scheme], add: Callable[..., None]) -> None:
+        """Règles de classification et profils de relations (ticket 108a4a81)."""
+        for rule_file in read_classification_rules(view):
+            for code in rule_file.errors:
+                add(rule_file.rel, code)
+            if rule_file.rule is not None:
+                for code in effect_errors(rule_file.rule, schemes):
+                    add(rule_file.rel, code, scheme=rule_file.rule.scheme)
+        for profile_file in read_profile_files(view):
+            for code in profile_file.errors:
+                add(profile_file.rel, code)
+        known = set(all_profiles(view))
+        base = view / SOURCES_DIR
+        for manifest in sorted(base.glob(f"*/{MANIFEST_FILENAME}")) if base.is_dir() else []:
+            slug = manifest.parent.name
+            for profile in source_relation_profiles(view, slug):
+                if profile not in known:
+                    rel = manifest.relative_to(view).as_posix()
+                    add(rel, "relation_profile_unknown", profile=profile)
 
 
 def _tag_file_of(view: Path, tag_id: str) -> str:

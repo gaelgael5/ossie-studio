@@ -13,8 +13,10 @@ portée, niveau). Ce module les applique :
   de l'index) existe dans la vue ;
 - **entre fichiers** : les règles de la publication d'avant, lancées sur la vue
   (`drafts.validation.run_rules` : manifestes, `$ref` des schémas, assets orphelins,
-  gouvernance, domaines), plus la cartographie (`CartoRule`) et les référentiels
-  (`ReferentielRule`), rangées par type de document.
+  gouvernance, domaines), plus la cartographie (`CartoRule`), les référentiels
+  (`ReferentielRule`), les imports (`imports.rules.ImportRule`) et les
+  avertissements sur les assets (`sources.asset_rules.AssetChecksRule`, ticket
+  108a4a81), rangées par type de document.
 
 **Niveau** (`level_for`) : le niveau déclaré pour le type du fichier est le plus haut
 que la règle peut donner. Un fichier raw (`sources/<source>/raw/…`) n'a jamais de
@@ -49,6 +51,7 @@ from ossie_studio.drafts.validation import (
     ParseableRule,
     _digest,
 )
+from ossie_studio.imports.rules import ImportRule
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import check_model
@@ -59,6 +62,7 @@ from ossie_studio.referentiels.repo import (
     values_path,
 )
 from ossie_studio.referentiels.values import check_values
+from ossie_studio.sources.asset_rules import AssetChecksRule
 
 # Version des règles du document seul : la changer revalide tous les contenus.
 RULES_VERSION = 2
@@ -277,9 +281,9 @@ class ReferentielRule:
 
 
 def register() -> None:
-    """Ajoute les règles de la cartographie et des référentiels aux règles lancées
-    sur la vue (idempotent)."""
-    for rule in (CartoRule(), ReferentielRule()):
+    """Ajoute les règles de la cartographie, des référentiels, des imports et des
+    assets aux règles lancées sur la vue (idempotent)."""
+    for rule in (CartoRule(), ReferentielRule(), ImportRule(), AssetChecksRule()):
         if not any(r.name == rule.name for r in VALIDATION_RULES):
             VALIDATION_RULES.append(rule)
 

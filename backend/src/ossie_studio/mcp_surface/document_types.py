@@ -1147,6 +1147,8 @@ DOCUMENT_TYPES = (
             _READABLE,
             RuleDeclaration("broken_ref", "cross_file"),
             RuleDeclaration("orphan_asset", "cross_file", "warning"),
+            # Classifications invalides, liens de référentiel cassés (ticket 108a4a81).
+            RuleDeclaration("asset_checks", "cross_file", "warning"),
         ),
         description=(
             "The schema of an asset retained from a raw object for the semantic layer. "
