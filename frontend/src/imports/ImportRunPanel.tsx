@@ -180,7 +180,15 @@ export function ImportRunPanel({
           <ImportReport report={done} itemPath={imports.itemPath} />
         </div>
       ) : null}
-      {refused ? <ImportReport report={refused} source={detail.template} itemPath={imports.itemPath} /> : null}
+      {refused ? (
+        <ImportReport
+          report={refused}
+          source={detail.template}
+          itemPath={imports.itemPath}
+          // Le fichier importé (ou l'exemple) avec le template enregistré (ticket 941de5c4).
+          download={{ fetch: () => imports.errorsCsv(detail.slug, { file }), name: `erreurs-${detail.slug}.csv` }}
+        />
+      ) : null}
     </section>
   )
 }

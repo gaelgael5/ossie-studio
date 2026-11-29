@@ -55,6 +55,16 @@ async function apiUpload<T>(path: string, form: FormData, method = 'PUT'): Promi
   return body as T
 }
 
+/** Un fichier rendu par le serveur (compte rendu CSV…) ; une erreur reste du JSON. */
+async function apiDownload(path: string, form: FormData): Promise<Blob> {
+  const response = await fetch(withDraftView(governancePath(path), 'POST'), { method: 'POST', body: form })
+  if (!response.ok) {
+    const text = await response.text()
+    throw new ApiRequestError((text ? JSON.parse(text) : {}) as ApiErrorBody, response.status)
+  }
+  return response.blob()
+}
+
 export interface SessionUser {
   email: string
   role: string
@@ -3507,6 +3517,9 @@ export interface ImportsApi {
   setDeletion: (slug: string, deletion: ImportDeletion) => Promise<ReferentielImportDetail>
   getRun: (slug: string, runId: number) => Promise<ImportRun>
   saveTemplate: (slug: string, template: string) => Promise<ReferentielImportDetail>
+  /** Le compte rendu des erreurs en CSV (ticket 941de5c4) : le template donné (sinon
+   * l'enregistré), le fichier donné (sinon l'exemple). */
+  errorsCsv: (slug: string, options?: { template?: string; file?: File }) => Promise<Blob>
 }
 
 export function importsApi(
@@ -3539,6 +3552,12 @@ export function importsApi(
     trial: (slug, template, deletion) =>
       apiFetch(one(slug, '/essai'), { method: 'POST', body: JSON.stringify({ template, deletion }) }),
     /** Importer : le fichier donné, ou sans fichier le fichier d'exemple (ticket a909dc66). */
+    errorsCsv: (slug, options = {}) => {
+      const form = new FormData()
+      if (options.template !== undefined) form.append('template', options.template)
+      if (options.file) form.append('file', options.file)
+      return apiDownload(one(slug, '/erreurs.csv'), form)
+    },
     run: (slug, file, review) => {
       const form = new FormData()
       if (file) form.append('file', file)

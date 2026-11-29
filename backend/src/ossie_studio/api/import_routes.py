@@ -28,7 +28,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any, Literal, Protocol
 
-from fastapi import APIRouter, Depends, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
@@ -68,6 +68,7 @@ from ossie_studio.imports.engine import (
     sheet_names,
     transform,
 )
+from ossie_studio.imports.error_report import errors_csv
 from ossie_studio.imports.journal import (
     IMPORTED,
     REFUSED,
@@ -712,6 +713,45 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         deletion = body.deletion or imp.declaration.deletion
         example = _example_of(imp, None)
         return run_template(target, current, body.template, example, deletion, created)
+
+    @router.post("/{slug}/erreurs.csv")
+    async def errors_report(
+        request: Request,
+        conn: ConnDep,
+        crypto: CryptoDep,
+        user: Reader,
+        workdir: DraftWorkdirDep,
+        space_id: uuid.UUID,
+        branch_id: uuid.UUID,
+        slug: str,
+        template: Annotated[str | None, Form()] = None,
+        file: UploadFile | None = None,
+    ) -> Response:
+        """Le compte rendu des erreurs en CSV (ticket 941de5c4) : une ligne par
+        erreur — numéro de la ligne source, message, puis la ligne source complète.
+        Le template donné (essai) ou celui enregistré ; le fichier déposé (import
+        refusé) ou le fichier d'exemple. Toutes les erreurs ; rien n'est écrit."""
+        owner = owner_of(request)
+        raw: bytes | None = None
+        if file is not None:
+            raw = await file.read(MAX_IMPORT_BYTES + 1)
+            if len(raw) > MAX_IMPORT_BYTES:
+                raise ApiError("import_file_too_large", status_code=413, limit=MAX_IMPORT_BYTES)
+        handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
+
+        def read(root: Path) -> tuple[ImportTarget, Import]:
+            target, _current = adapter.current(root, owner)
+            return target, read_one(owner, slug)(root)
+
+        target, imp = await handle.read(read)
+        example = _example_of(imp, None, raw)
+        source = imp.template if template is None else template
+        done = await asyncio.to_thread(transform, target, source, example)
+        return Response(
+            content=errors_csv(done, example).encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="erreurs-{slug}.csv"'},
+        )
 
     @router.post("/{slug}/import")
     async def run_import(

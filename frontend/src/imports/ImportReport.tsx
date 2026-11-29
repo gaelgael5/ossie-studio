@@ -111,16 +111,21 @@ export function ImportReport({
   report,
   source,
   itemPath,
+  download,
 }: {
   report: ImportTrial
   source?: string
   /** La fiche d'un élément (cartographie), pour les liens des absents gardés. */
   itemPath?: (ref: string) => string
+  /** Le compte rendu des erreurs en CSV (ticket 941de5c4) : le fichier et son nom. */
+  download?: { fetch: () => Promise<Blob>; name: string }
 }) {
   const { t } = useTranslation()
+  const csv = download && (report.template_problems.length > 0 || (report.errors ?? 0) > 0) ? <DownloadErrors download={download} /> : null
   if (report.template_problems.length > 0) {
     return (
       <div className="stack" role="status">
+        {csv}
         {report.template_problems.map((p, i) => {
           // Le template essayé (`source`) donne l'extrait de la ligne fautive et
           // permet d'expliquer le message du moteur (ticket 79e85292).
@@ -168,6 +173,7 @@ export function ImportReport({
         {report.tagged ? <span className="badge badge-warn">{t('refImportTagged', { count: report.tagged })}</span> : null}
         {report.refused ? <span className="badge badge-danger">{t('refImportRefusedCount', { count: report.refused })}</span> : null}
       </div>
+      {csv}
       <TaggedLines lines={report.tagged_lines ?? []} />
       {report.diagnosis ? <Diagnosis diagnosis={report.diagnosis} /> : null}
       {(report.error_groups ?? []).length > 0 ? (
@@ -352,5 +358,43 @@ function Diagnosis({ diagnosis: d }: { diagnosis: ImportDiagnosis }) {
         <p className="muted small">{t('refImportNearNone')}</p>
       )}
     </section>
+  )
+}
+
+/**
+ * « Télécharger les erreurs (CSV) » (ticket 941de5c4, Gael : « colonne 1 le numéro
+ * de la ligne qui plante, colonne 2 le message, ensuite la ligne complète du fichier
+ * source ») : le serveur relit tout le fichier, toutes les erreurs y sont.
+ */
+function DownloadErrors({ download }: { download: { fetch: () => Promise<Blob>; name: string } }) {
+  const { t } = useTranslation()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const save = async () => {
+    setBusy(true)
+    setFailed(false)
+    try {
+      const blob = await download.fetch()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = download.name
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="row ref-errors-download">
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void save()}>
+        {busy ? t('refImportErrorsCsvBusy') : t('refImportErrorsCsv')}
+      </button>
+      {failed ? <span className="text-danger small">{t('refImportErrorsCsvFailed')}</span> : null}
+    </div>
   )
 }

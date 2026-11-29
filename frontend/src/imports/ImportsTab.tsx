@@ -903,7 +903,17 @@ function ImportView({
             <div className="stack">
               <h4>{t('refImportResult')}</h4>
               {data.example_size === 0 ? <p className="empty-note">{t('refImportExampleNone')}</p> : null}
-              {trial ? <ImportReport report={trial} source={trialSource} itemPath={imports.itemPath} /> : <p className="muted">{t('refImportResultHint')}</p>}
+              {trial ? (
+                <ImportReport
+                  report={trial}
+                  source={trialSource}
+                  itemPath={imports.itemPath}
+                  // Le CSV refait l'essai avec le template essayé (ticket 941de5c4).
+                  download={{ fetch: () => imports.errorsCsv(slug, { template: trialSource }), name: `erreurs-${slug}.csv` }}
+                />
+              ) : (
+                <p className="muted">{t('refImportResultHint')}</p>
+              )}
             </div>
           </div>
         </div>

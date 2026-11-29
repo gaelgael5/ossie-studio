@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ImportReport } from './ImportReport'
 import type { ImportTrial } from '../apiClient'
 
@@ -129,5 +129,26 @@ describe('diagnostic d’ensemble des extrémités introuvables (ticket 94ad0499
     expect(box).toHaveTextContent('Les clés existantes ont le préfixe « APP- » en plus (2 rapprochements sur 2).')
     expect(box).toHaveTextContent('Application (120) : APP-AMS-PUDO, APP-PUDO-MESSENGER')
     expect(within(box).getByRole('list', { name: 'Rapprochements' })).toHaveTextContent('PUDO-MESSENGER → application/APP-PUDO-MESSENGER (préfixe « APP- » en plus)')
+  })
+})
+
+describe('compte rendu des erreurs en CSV (ticket 941de5c4)', () => {
+  it('« Télécharger les erreurs (CSV) » récupère le fichier et le propose sous son nom', async () => {
+    const fetchCsv = vi.fn(() => Promise.resolve(new Blob(['ligne;message\n'], { type: 'text/csv' })))
+    const created = vi.fn(() => 'blob:x')
+    URL.createObjectURL = created
+    URL.revokeObjectURL = vi.fn()
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    render(<ImportReport report={{ ok: false, template_problems: [], lines: 3, errors: 2 }} download={{ fetch: fetchCsv, name: 'erreurs-fichier.csv' }} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Télécharger les erreurs (CSV)' }))
+    expect(fetchCsv).toHaveBeenCalled()
+    expect(created).toHaveBeenCalled()
+    expect(click).toHaveBeenCalled()
+    click.mockRestore()
+  })
+
+  it('aucune erreur : pas de bouton', () => {
+    render(<ImportReport report={{ ok: true, template_problems: [], lines: 3, errors: 0 }} download={{ fetch: vi.fn(), name: 'x.csv' }} />)
+    expect(screen.queryByRole('button', { name: 'Télécharger les erreurs (CSV)' })).not.toBeInTheDocument()
   })
 })
