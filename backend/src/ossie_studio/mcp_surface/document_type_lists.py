@@ -67,7 +67,7 @@ from ossie_studio.mcp_surface.document_type_stores import (
     TagRuleStore,
     value_version,
 )
-from ossie_studio.parsers.application import MODULE_KIND, extend_file
+from ossie_studio.parsers.application import MODULE_KIND, VIEW_SUFFIX, custom_links, extend_file
 from ossie_studio.parsers.application import key_of as raw_key_of
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels import published
@@ -1037,6 +1037,48 @@ def _functions_summary(file: Path) -> dict[str, Any]:
         "functions": len(data.get("functions") or []),
         "entry_point": isinstance(data.get("entryPoint"), dict),
     }
+
+
+def module_views(root: Path, query: ListQuery) -> list[Item]:
+    """Les modules d'une source dont la vue a des ancres choisies (au moins un lien qui
+    n'est pas tout en `auto`) : le type de document `vue_module` (ticket 34bfd05b). Une
+    vue illisible n'est pas listée (sa lecture dit ce qui ne va pas)."""
+    provider = _FileSources(root)
+    wanted = query.identity.get("module")
+    wanted_key = raw_key_of(wanted) if isinstance(wanted, str) else None
+    out = []
+    for source in _sources(provider, query):
+        directory = f"{source_rel_dir(source)}/{RAW_DIR}"
+        folder = root / directory
+        if not folder.is_dir():
+            continue
+        for file in sorted(folder.glob(f"*{VIEW_SUFFIX}")):
+            key = raw_key_of(file.name)
+            if wanted_key is not None and key != wanted_key:
+                continue
+            try:
+                chosen = custom_links(file.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                continue
+            if not chosen:
+                continue
+            title = ""
+            schema = folder / f"{key}.schema.yaml"
+            if schema.is_file():
+                try:
+                    data = load_schema(schema.read_bytes())
+                    title = str(data.get("title") or "") if isinstance(data, dict) else ""
+                except SchemaReadError:
+                    title = ""
+            out.append(
+                Item(
+                    {"source": source, "module": key},
+                    title or key,
+                    f"{directory}/{file.name}",
+                    {"title": title, "anchors": len(chosen), "links": sorted(chosen)},
+                )
+            )
+    return out
 
 
 def raw_extensions(root: Path, query: ListQuery) -> list[Item]:

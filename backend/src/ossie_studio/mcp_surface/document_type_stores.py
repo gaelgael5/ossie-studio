@@ -50,7 +50,8 @@ from ossie_studio.governance import repo as governance_repo
 from ossie_studio.governance.builtin_classification_rules import builtin_classification_rules
 from ossie_studio.governance.builtin_tag_rules import builtin_rules
 from ossie_studio.mcp_surface.document_type_base import Document, DocumentError, Location
-from ossie_studio.parsers.conventions import SchemaReadError, load_schema
+from ossie_studio.parsers import application
+from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, SchemaReadError, load_schema
 from ossie_studio.problems import Problem
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import model_key
@@ -715,15 +716,74 @@ class ReadOnlyStore:
         raise self._refused()
 
 
-def read_only(label: str, actions: tuple[str, ...]) -> DocumentError:
-    """Le refus d'écrire un type de document en lecture seule : il nomme l'action à utiliser."""
+def read_only(label: str, actions: tuple[str, ...], reason: str = "") -> DocumentError:
+    """Le refus d'écrire un type de document en lecture seule : il nomme l'action à utiliser
+    (`reason` : le message propre au type de document, quand une action ne suffit pas à le
+    dire)."""
     return DocumentError(
         "document_type_read_only",
         "document_type",
-        f"Un document « {label} » ne s'écrit pas directement : il est produit par "
-        f"{' / '.join(actions)}. Utiliser cette action à la place.",
+        reason
+        or (
+            f"Un document « {label} » ne s'écrit pas directement : il est produit par "
+            f"{' / '.join(actions)}. Utiliser cette action à la place."
+        ),
         actions=list(actions),
     )
+
+
+# --- Vue d'un module (epic « lectures communes », ticket 34bfd05b) ------------------------
+
+MODULE_VIEW_READ_ONLY = (
+    "Un document « vue de module » ne s'écrit pas par un agent : les ancres se choisissent "
+    "dans l'Explorateur (vue Application) ; les liens viennent de la collecte (collect_source)."
+)
+
+
+class ModuleViewStore:
+    """La vue d'un module (`<clé du module>.view.yaml`) lue telle que l'Explorateur
+    l'affiche : les entrées enregistrées, et l'ancre par défaut (`auto`) pour un lien
+    sans entrée ou un fichier absent. Les liens sont ceux du module (ses dépendances vers
+    un module de la même source), comme à la collecte. Jamais écrite par un agent : les
+    ancres se choisissent à l'écran, les liens viennent de la collecte."""
+
+    label = "vue de module"
+    actions = ("collect_source",)
+
+    def read(self, root: Path, location: Location) -> Document | None:
+        assert location.path is not None
+        folder, _sep, name = location.path.rpartition("/")
+        schema_file = root / folder / f"{application.key_of(name)}{SCHEMA_SUFFIX}"
+        if not schema_file.is_file():
+            return None
+        try:
+            schema = load_schema(schema_file.read_bytes())
+        except SchemaReadError:
+            schema = {}
+        if not application.is_module(schema):
+            return None
+        links = [t for t in application.module_links(schema) if (root / folder / t).is_file()]
+        file = root / location.path
+        data = file.read_bytes() if file.is_file() else None
+        text = data.decode("utf-8", errors="replace") if data is not None else None
+        stored = application.view_document(text)
+        if stored is None:
+            raise DocumentError(
+                "view_invalid",
+                "$",
+                f"Le fichier {location.path} est illisible ou mal formé : le corriger à la main "
+                "(describe_standard « vue-module » décrit le format). L'Explorateur l'affiche "
+                "avec les ancres par défaut en attendant.",
+                path=location.path,
+            )
+        content = {**stored, "links": application.view_links(text, links)}
+        return Document(content, git_blob_sha(data) if data is not None else "", location.path)
+
+    def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        raise read_only(self.label, self.actions, MODULE_VIEW_READ_ONLY)
+
+    def delete(self, root: Path, location: Location) -> None:
+        raise read_only(self.label, self.actions, MODULE_VIEW_READ_ONLY)
 
 
 # --- Profils de relations (epic « lectures communes », ticket 970c90ae) --------------------

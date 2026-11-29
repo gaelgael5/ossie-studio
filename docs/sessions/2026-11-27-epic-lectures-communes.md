@@ -81,3 +81,26 @@ qu'il était employé au moment de l'écrire.
 - Gardent leur nom (autre sens) : le filtre `kind` de `schema_raw` et de `point_entree`
   (nature de l'objet), la catégorie `kind` rendue par `read_schema` (`raw`, `asset`,
   `referentiel`, `carto_type`, `document`).
+
+## 29 novembre — type de document `vue_module`, en lecture seule (ticket 34bfd05b)
+
+Gael (28 novembre) : la vue d'un module se lit, un agent ne l'écrit pas.
+
+- Identité `{source, module}` : la clé du module (`module-…`), ou le nom de son schéma raw ;
+  le système calcule `sources/<source>/raw/<clé>.view.yaml`.
+- `read_document` rend le contenu **effectif**, celui que dessine l'Explorateur : les liens
+  du module (ses dépendances vers un module de la même source, la règle de la collecte),
+  avec les ancres enregistrées et `auto` pour un lien sans entrée. Un module sans
+  `.view.yaml` n'est pas une erreur (tout en `auto`, version vide) ; un module inconnu :
+  `document_not_found` ; un fichier illisible ou mal formé : `view_invalid`, avec `aide`
+  vers `describe_standard` (`vue-module`).
+- `list_documents` : les modules dont la vue a au moins une ancre choisie (`anchors`,
+  `links`). Pas de liste par l'index : elle lit les fichiers de la source.
+- Écriture refusée (`document_type_read_only`) avec un message propre au type de document
+  (`read_only_reason`) : les ancres se choisissent dans l'Explorateur (vue Application),
+  les liens viennent de la collecte (`collect_source`).
+- Code : `ModuleViewStore` (`document_type_stores.py`), `module_views`
+  (`document_type_lists.py`), `view_document` (`parsers/application.py`), standard
+  `standards/vue-module.md`, reconnaissance dans l'index (`doc_index/extract.py`).
+  Tests : `tests/test_mcp_vue_module.py`.
+

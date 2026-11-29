@@ -70,6 +70,7 @@ def test_le_registre_declare_les_genres_du_tableau() -> None:
         "schema_raw",
         "extension_raw",
         "point_entree",
+        "vue_module",
         "schema_asset",
     ]
     for kind in DOCUMENT_TYPES:
