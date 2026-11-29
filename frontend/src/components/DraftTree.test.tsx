@@ -80,7 +80,7 @@ describe('Blocs de l’écran de publication (ticket 9774a263)', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Déplier Cartographie' }))
     const tree = screen.getByRole('list', { name: 'Cartographie' })
-    expect(within(tree).getByRole('button', { name: 'Replier communique' })).toBeInTheDocument()
+    expect(within(tree).getByRole('button', { name: 'Replier imports/communique' })).toBeInTheDocument()
     expect(within(tree).queryByText('cartographie/')).not.toBeInTheDocument()
     await user.click(within(tree).getByText('flux.jslt'))
     expect(onOpen).toHaveBeenCalledWith('cartographie/imports/communique/flux.jslt')
