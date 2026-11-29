@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import { useTranslation } from 'react-i18next'
@@ -911,34 +912,36 @@ function ImportView({
             />
           </div>
           <div className="stack ref-template-side">
-            <div className="stack ref-template-actions">
-              <BusyButton type="button" className="btn" busy={run.isPending} busyText={t('refImportRunBusy')} onClick={() => run.mutate(template ?? '')}>
-                {t('refImportRun', { keys: t(isMac() ? 'refImportRunKeysMac' : 'refImportRunKeys') })}
-              </BusyButton>
-              {!readOnly ? (
-                <BusyButton
-                  type="button"
-                  className="btn"
-                  busy={resolve.isPending}
-                  busyText={t('refImportResolveBusy')}
-                  onClick={() => resolve.mutate()}
-                >
-                  {t('refImportResolve')}
-                </BusyButton>
-              ) : null}
-              {!readOnly ? (
-                <BusyButton
-                  type="button"
-                  className="btn btn-primary"
-                  busy={saveTemplate.isPending}
-                  busyText={t('refSaveBusy')}
-                  disabled={template === data.template}
-                  onClick={() => saveTemplate.mutate()}
-                >
-                  {t('refImportTemplateSave')}
-                </BusyButton>
-              ) : null}
-            </div>
+            {/* Une ligne d'icônes (ticket 91ce0a65) : Tester, Résoudre, puis les deux
+                imports. Plus de bouton « Enregistrer le template » : le template
+                s'enregistre avec le bouton « Enregistrer » du haut de l'écran (et
+                Cmd/Ctrl+S), par le registre des modifications (`import:<slug>`). */}
+            <ImportRunPanel
+              imports={imports}
+              detail={data}
+              templateSaved={template === data.template}
+              readOnly={readOnly}
+              leading={
+                <>
+                  <IconButton
+                    icon="play"
+                    label={t('refImportRun', { keys: t(isMac() ? 'refImportRunKeysMac' : 'refImportRunKeys') })}
+                    disabled={run.isPending}
+                    aria-busy={run.isPending}
+                    onClick={() => run.mutate(template ?? '')}
+                  />
+                  {!readOnly ? (
+                    <IconButton
+                      icon="wand"
+                      label={t('refImportResolve')}
+                      disabled={resolve.isPending}
+                      aria-busy={resolve.isPending}
+                      onClick={() => resolve.mutate()}
+                    />
+                  ) : null}
+                </>
+              }
+            />
             {/* La documentation du langage, là où l'on écrit le template (ticket
                 35342e93) ; adresse en clair pour pouvoir la recopier. */}
             <p className="small ref-template-doc">
@@ -947,9 +950,6 @@ function ImportView({
                 {JSLT_DOC_URL}
               </a>
             </p>
-            {!readOnly ? (
-              <ImportRunPanel imports={imports} detail={data} templateSaved={template === data.template} />
-            ) : null}
             <div className="stack">
               <h4>{t('refImportResult')}</h4>
               {data.example_size === 0 ? <p className="empty-note">{t('refImportExampleNone')}</p> : null}
@@ -968,12 +968,17 @@ export function ImportsTab({
   name,
   imports,
   readOnly,
+  listHost = null,
 }: {
   spaceId: string
   branchId: string
   name: string
   imports: ImportsApi
   readOnly: boolean
+  /** Ticket 645e7995 : la liste des imports se pose dans cet élément (colonne de
+   * gauche de l'écran des référentiels) ; l'import ouvert prend alors toute la
+   * largeur. Absent (type de cartographie) : la liste reste à gauche de l'import. */
+  listHost?: HTMLElement | null
 }) {
   const { t, i18n } = useTranslation()
   const [adding, setAdding] = useState(false)
@@ -989,8 +994,7 @@ export function ImportsTab({
   // (bug 9cf80cdb ; avant, ils étaient perdus sans un mot).
   const { guard, dialog } = useSwitchGuard()
   const leaving = current ? [`import:${current}`, `import-mapping:${current}`] : []
-  return (
-    <div className="ref-imports-layout">
+  const listPanel = (
       <aside className="panel stack" aria-label={t('refImports')}>
         <ErrorList messages={list.error ? errorMessages(t, list.error) : []} />
         {!readOnly ? (
@@ -1017,6 +1021,10 @@ export function ImportsTab({
           ))}
         </ul>
       </aside>
+  )
+  return (
+    <div className={listHost ? 'ref-imports-layout ref-imports-layout-full' : 'ref-imports-layout'}>
+      {listHost ? createPortal(listPanel, listHost) : listPanel}
       <section className="stack">
         {dialog}
         {adding ? (

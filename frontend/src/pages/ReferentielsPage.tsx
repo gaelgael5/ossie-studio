@@ -12,7 +12,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { asciiLower } from '../slug'
-import { UnsavedProvider, useDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
+import { UnsavedProvider, useDirty, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import SchemaEditor from '../referentiels/SchemaEditor'
 import { ValuesTab } from '../referentiels/ValuesTab'
 import { ImportsTab } from '../imports/ImportsTab'
@@ -79,6 +79,8 @@ function ReferentielsScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   const session = useSession()
   const canWrite = sessionCapabilities(session.data).includes('referentiels:write')
   const [creating, setCreating] = useState(false)
+  // Emplacement de la liste des imports, sous la liste des référentiels (ticket 645e7995).
+  const [importsHost, setImportsHost] = useState<HTMLDivElement | null>(null)
   const list = useQuery({
     queryKey: ['referentiels', spaceId, branchId],
     queryFn: () => api.listReferentiels(spaceId, branchId),
@@ -98,68 +100,73 @@ function ReferentielsScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   return (
     <UnsavedProvider>
     <main className="ref-layout">
-      <aside className="panel ref-list" aria-label={t('refTitle')}>
-        <div className="row ref-list-head">
-          <h1 className="page-title">{t('refTitle')}</h1>
-        </div>
-        {editable ? (
-          <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-            {t('refNew')}
-          </button>
-        ) : null}
-        <ErrorList messages={list.error ? errorMessages(t, list.error) : []} />
-        {list.isLoading ? <p className="muted">{t('loading')}</p> : null}
-        {all.length > 0 ? (
-          <input
-            type="search"
-            className="input ref-filter"
-            aria-label={t('refFilter')}
-            placeholder={t('refFilter')}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
-        ) : null}
-        {tags.length > 0 ? (
-          <select className="input ref-filter" aria-label={t('refTagFilter')} value={tag} onChange={(e) => setTag(e.target.value)}>
-            <option value="">{t('refTagFilterAll')}</option>
-            {tags.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        {list.data && all.length === 0 ? <p className="empty-note">{t('refEmpty')}</p> : null}
-        {all.length > 0 && items.length === 0 ? <p className="empty-note">{t('refFilterNone')}</p> : null}
-        <ul className="plain-list">
-          {items.map((r) => (
-            <li key={r.name} className={r.name === name ? 'ref-item active' : 'ref-item'}>
-              <div className="ref-item-head">
-                <Link to={refPath(r.name)} className="link-strong">
-                  {r.title || r.name}
-                </Link>
-                {editable ? (
-                  <IconLink icon="edit" label={t('refEdit', { name: r.title || r.name })} className={`ref-edit${r.name === name && settings ? ' active' : ''}`} to={refPath(r.name, true)} />
-                ) : null}
-              </div>
-              <div className="muted mono small">{r.name}</div>
-              {(r.tags ?? []).length > 0 ? (
-                <div className="row ref-tags" aria-label={t('refTags')}>
-                  {(r.tags ?? []).map((name) => (
-                    <span key={name} className="badge badge-muted">
-                      {name}
-                    </span>
-                  ))}
+      <div className="stack ref-side">
+        <aside className="panel ref-list" aria-label={t('refTitle')}>
+          <div className="row ref-list-head">
+            <h1 className="page-title">{t('refTitle')}</h1>
+          </div>
+          {editable ? (
+            <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+              {t('refNew')}
+            </button>
+          ) : null}
+          <ErrorList messages={list.error ? errorMessages(t, list.error) : []} />
+          {list.isLoading ? <p className="muted">{t('loading')}</p> : null}
+          {all.length > 0 ? (
+            <input
+              type="search"
+              className="input ref-filter"
+              aria-label={t('refFilter')}
+              placeholder={t('refFilter')}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          ) : null}
+          {tags.length > 0 ? (
+            <select className="input ref-filter" aria-label={t('refTagFilter')} value={tag} onChange={(e) => setTag(e.target.value)}>
+              <option value="">{t('refTagFilterAll')}</option>
+              {tags.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          {list.data && all.length === 0 ? <p className="empty-note">{t('refEmpty')}</p> : null}
+          {all.length > 0 && items.length === 0 ? <p className="empty-note">{t('refFilterNone')}</p> : null}
+          <ul className="plain-list">
+            {items.map((r) => (
+              <li key={r.name} className={r.name === name ? 'ref-item active' : 'ref-item'}>
+                <div className="ref-item-head">
+                  <Link to={refPath(r.name)} className="link-strong">
+                    {r.title || r.name}
+                  </Link>
+                  {editable ? (
+                    <IconLink icon="edit" label={t('refEdit', { name: r.title || r.name })} className={`ref-edit${r.name === name && settings ? ' active' : ''}`} to={refPath(r.name, true)} />
+                  ) : null}
                 </div>
-              ) : null}
-              <div className="muted small">
-                {r.error ? t(`errors.${r.error}`, { defaultValue: r.error }) : t('refValuesCount', { count: r.count ?? 0 })}
-                {r.unpublished ? <span className="badge badge-warn">{t('refUnpublished')}</span> : null}
-              </div>
-            </li>
-          ))}
-        </ul>
-      </aside>
+                <div className="muted mono small">{r.name}</div>
+                {(r.tags ?? []).length > 0 ? (
+                  <div className="row ref-tags" aria-label={t('refTags')}>
+                    {(r.tags ?? []).map((name) => (
+                      <span key={name} className="badge badge-muted">
+                        {name}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                <div className="muted small">
+                  {r.error ? t(`errors.${r.error}`, { defaultValue: r.error }) : t('refValuesCount', { count: r.count ?? 0 })}
+                  {r.unpublished ? <span className="badge badge-warn">{t('refUnpublished')}</span> : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </aside>
+        {/* La liste des imports de l'onglet Imports vient se placer ici, sous celle des
+            référentiels (ticket 645e7995) : l'import ouvert garde toute la largeur. */}
+        <div ref={setImportsHost} />
+      </div>
       <section className="ref-main">
         {creating ? (
           <CreateDialog spaceId={spaceId} branchId={branchId} onClose={() => setCreating(false)} />
@@ -172,6 +179,7 @@ function ReferentielsScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             name={name}
             canWrite={canWrite}
             settings={settings}
+            importsHost={importsHost}
           />
         ) : (
           <div className="empty-note">{t('refSelect')}</div>
@@ -242,12 +250,15 @@ function ReferentielView({
   name,
   canWrite,
   settings,
+  importsHost = null,
 }: {
   spaceId: string
   branchId: string
   name: string
   canWrite: boolean
   settings: boolean
+  /** Où poser la liste des imports (colonne de gauche de l'écran). */
+  importsHost?: HTMLElement | null
 }) {
   const { t } = useTranslation()
   // « Voir dans le référentiel » depuis une fiche de cartographie : `?valeur=FR`.
@@ -262,6 +273,10 @@ function ReferentielView({
   const current = useRef('')
   current.current = settings ? prefixOf[tab] : 'values'
   useSaveShortcut(() => current.current)
+  // Onglet Imports : « Annuler » / « Enregistrer » dans l'en-tête pour le template
+  // et les réglages de l'import ouvert (ticket 91ce0a65, plus de bouton
+  // « Enregistrer le template » dans le sous-onglet).
+  const importsSave = useSaveDirty(['import'])
   const dirtyTab = {
     model: useDirty('model').length > 0,
     imports: useDirty('import:').length > 0,
@@ -294,6 +309,23 @@ function ReferentielView({
             <Link to={refPath(name, true)} className="btn btn-sm">
               {t('refSettingsOpen')}
             </Link>
+          ) : null}
+          {settings && tab === 'imports' && !readOnly ? (
+            <div className="page-actions ref-head-actions">
+              <button type="button" className="btn" disabled={!importsSave.dirty} onClick={importsSave.discard}>
+                {t('refCancel')}
+              </button>
+              <BusyButton
+                type="button"
+                className="btn btn-primary"
+                busy={importsSave.busy}
+                busyText={t('refSaveBusy')}
+                disabled={!importsSave.dirty || !importsSave.saveable}
+                onClick={() => void importsSave.save()}
+              >
+                {t('refSave')}
+              </BusyButton>
+            </div>
           ) : null}
           {!settings && valueErrors > 0 ? (
             <span className="badge badge-danger">{t('refValuesErrors', { count: valueErrors })}</span>
@@ -362,7 +394,14 @@ function ReferentielView({
       ) : null}
       {data && settings && opened.has('imports') ? (
         <div hidden={tab !== 'imports'}>
-          <ImportsTab spaceId={spaceId} branchId={branchId} name={name} imports={referentielImports(spaceId, branchId, name)} readOnly={readOnly} />
+          <ImportsTab
+            spaceId={spaceId}
+            branchId={branchId}
+            name={name}
+            imports={referentielImports(spaceId, branchId, name)}
+            readOnly={readOnly}
+            listHost={tab === 'imports' ? importsHost : null}
+          />
         </div>
       ) : null}
       {settings && tab === 'history' ? <HistoryTab spaceId={spaceId} branchId={branchId} name={name} /> : null}

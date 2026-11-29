@@ -5,7 +5,18 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ImportsTab } from './ImportsTab'
 import { referentielImports } from '../apiClient'
-import { UnsavedProvider } from '../referentiels/unsaved'
+import { UnsavedProvider, useSaveDirty } from '../referentiels/unsaved'
+
+// Le bouton « Enregistrer » du haut de l'écran (ticket 91ce0a65), tel que la page
+// du référentiel ou du type le pose au-dessus de l'onglet.
+function TopSave() {
+  const all = useSaveDirty(['import'])
+  return (
+    <button type="button" disabled={!all.dirty} onClick={() => void all.save()}>
+      Enregistrer en haut
+    </button>
+  )
+}
 
 // L'éditeur de Miles (Web Component servi par le serveur) est doublé par un champ,
 // comme dans Miles : la gouttière et le composant ont leurs propres tests.
@@ -172,6 +183,7 @@ function setup(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
         <UnsavedProvider>
+          <TopSave />
           <ImportsTab spaceId="s1" branchId="b1" name="delais" imports={referentielImports('s1', 'b1', 'delais')} readOnly={options.readOnly ?? false} />
         </UnsavedProvider>
       </MemoryRouter>
@@ -288,8 +300,9 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     expect(JSON.parse(String(calls.find((c) => c.path.endsWith('/essai'))!.body))).toEqual({
       template: '{"pays": $.Pays}',
     })
-    // Enregistrer le template.
-    await user.click(screen.getByRole('button', { name: 'Enregistrer le template' }))
+    // Plus de bouton « Enregistrer le template » : celui du haut (ticket 91ce0a65).
+    expect(screen.queryByRole('button', { name: 'Enregistrer le template' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/template'))).toBe(true))
   })
 
@@ -346,7 +359,9 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('tab', { name: '3. Template JSLT' }))
     expect(screen.queryByRole('button', { name: 'Enregistrer le template' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Importer' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Importer/ })).not.toBeInTheDocument()
+    // Lecture seule : seule l'icône d'essai reste (ticket 91ce0a65).
+    expect(screen.getByRole('toolbar', { name: 'Actions du template' }).querySelectorAll('button')).toHaveLength(1)
     // La documentation du langage reste accessible en lecture seule (ticket 35342e93).
     const doc = screen.getByRole('link', { name: 'https://github.com/gaelgael5/Jslt' })
     expect(doc).toHaveAttribute('target', '_blank')
@@ -354,6 +369,8 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     expect(doc.closest('p')).toHaveTextContent('Documentation du langage JSLT :')
   })
 })
+
+const EXAMPLE = 'Importer le fichier d’exemple (transporteur.exemple.csv)'
 
 describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
   const importCall = (calls: { method: string; path: string; body?: BodyInit | null }[]) =>
@@ -373,7 +390,7 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     expect(within(panel).queryByLabelText('Mode')).not.toBeInTheDocument()
     // Pas de « Web API » : les API des référentiels sont en lecture seule.
     expect(panel).not.toHaveTextContent('POST /api')
-    await user.click(within(panel).getByRole('button', { name: 'Importer' }))
+    await user.click(within(panel).getByRole('button', { name: EXAMPLE }))
     expect(await within(panel).findByText(/Import de transporteur.exemple.csv enregistré/)).toBeInTheDocument()
     expect(within(panel).getByText('1 nouvelle(s)')).toBeInTheDocument()
     const form = importCall(calls)!.body as FormData
@@ -392,7 +409,7 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     const user = await openTemplate()
     const panel = screen.getByRole('region', { name: 'Importer' })
     expect(panel).toHaveTextContent('Seuls les éléments venus de cet import')
-    await user.click(within(panel).getByRole('button', { name: 'Importer' }))
+    await user.click(within(panel).getByRole('button', { name: EXAMPLE }))
     expect(await within(panel).findByText('1 supprimée(s)')).toBeInTheDocument()
     expect(within(panel).getByText('2 absent(s) gardé(s)')).toBeInTheDocument()
     const diffs = within(panel).getByRole('list', { name: 'Différences avec les valeurs actuelles' })
@@ -425,11 +442,10 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     const calls = setup()
     const user = await openTemplate()
     const panel = screen.getByRole('region', { name: 'Importer' })
-    await user.click(within(panel).getByLabelText('Autre fichier'))
-    expect(within(panel).getByRole('button', { name: 'Importer' })).toBeDisabled()
+    // « Importer un fichier… » ouvre le choix ; l'import part dès le fichier choisi.
+    expect(within(panel).getByRole('button', { name: 'Importer un fichier…' })).toBeEnabled()
     const file = new File(['Pays;Mode;Delai\nFR;site;2\n'], 'novembre.csv', { type: 'text/csv' })
     await user.upload(within(panel).getByLabelText('Fichier à importer'), file)
-    await user.click(within(panel).getByRole('button', { name: 'Importer' }))
     await waitFor(() => expect(importCall(calls)).toBeDefined())
     expect(((importCall(calls)!.body as FormData).get('file') as File).name).toBe('novembre.csv')
   })
@@ -443,7 +459,7 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     })
     const user = await openTemplate()
     const panel = screen.getByRole('region', { name: 'Importer' })
-    await user.click(within(panel).getByRole('button', { name: 'Importer' }))
+    await user.click(within(panel).getByRole('button', { name: EXAMPLE }))
     expect(await within(panel).findByText(/Import refusé : 1 ligne\(s\) en erreur/)).toBeInTheDocument()
     expect(within(panel).getByRole('list', { name: 'Erreurs du template' })).toHaveTextContent('ligne 4')
   })
@@ -451,7 +467,7 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
   it('aucun changement : rien n’est écrit', async () => {
     setup({ run: { status: 200, body: { ...DONE, revision: null, new: 0, modified: 0, unchanged: 4 } } })
     const user = await openTemplate()
-    await user.click(screen.getByRole('button', { name: 'Importer' }))
+    await user.click(screen.getByRole('button', { name: EXAMPLE }))
     expect(await screen.findByText(/Aucun changement/)).toBeInTheDocument()
   })
 
@@ -459,8 +475,9 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     setup()
     const user = await openTemplate()
     await user.type(screen.getByLabelText('Template JSLT'), 'x')
-    expect(screen.getByRole('button', { name: 'Importer' })).toBeDisabled()
-    expect(screen.getByText(/Enregistrez le template avant d’importer/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: (n) => n.startsWith(EXAMPLE) })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^Importer un fichier…/ })).toBeDisabled()
+    expect(screen.getAllByText(/Enregistrez le template avant d’importer/).length).toBeGreaterThan(0)
   })
 
   it('date et auteur du dernier import', async () => {

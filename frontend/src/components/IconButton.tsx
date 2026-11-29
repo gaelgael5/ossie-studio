@@ -8,7 +8,19 @@ import { Link } from 'react-router-dom'
 // Dans une ligne de tableau ou un élément de liste, le style les efface
 // légèrement et les rend nettes au survol de la ligne (Gael, 28/11).
 
-export type IconName = 'edit' | 'delete' | 'up' | 'down' | 'remove' | 'close' | 'right' | 'left'
+export type IconName =
+  | 'edit'
+  | 'delete'
+  | 'up'
+  | 'down'
+  | 'remove'
+  | 'close'
+  | 'right'
+  | 'left'
+  | 'play'
+  | 'wand'
+  | 'import'
+  | 'upload'
 
 const PATHS: Record<IconName, ReactNode> = {
   edit: (
@@ -32,6 +44,28 @@ const PATHS: Record<IconName, ReactNode> = {
   right: <path d="M4 9.5h11M10.5 5l4.5 4.5-4.5 4.5" />,
   left: <path d="M15 9.5H4M8.5 5L4 9.5 8.5 14" />,
   close: <path d="M5 5l9 9M14 5l-9 9" />,
+  // Actions du sous-onglet Template JSLT d'un import (ticket 91ce0a65).
+  play: <path d="M6 4l9 5.5L6 15z" />,
+  wand: (
+    <>
+      <path d="M3.5 15.5l8.5-8.5" />
+      <path d="M10.5 5.5l3 3" />
+      <path d="M14.5 2.5v2M13.5 3.5h2M16 7v1.5M15.25 7.75h1.5M6 3v1.5M5.25 3.75h1.5" />
+    </>
+  ),
+  import: (
+    <>
+      <path d="M9.5 3v8.5M6 8l3.5 3.5L13 8" />
+      <path d="M3.5 12.5v3h12v-3" />
+    </>
+  ),
+  upload: (
+    <>
+      <path d="M11 2.5H5v14h9V5.5z" />
+      <path d="M11 2.5v3h3" />
+      <path d="M9.5 14V9M7.5 11l2-2 2 2" />
+    </>
+  ),
 }
 
 export function Icon({ name }: { name: IconName }) {

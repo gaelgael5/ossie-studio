@@ -13,7 +13,7 @@ import { useWorkspace } from '../workspace'
 import SchemaEditor from '../referentiels/SchemaEditor'
 import { fromVisual, modelText, parseModel } from '../referentiels/modelRules'
 import type { RefModel } from '../referentiels/modelRules'
-import { UnsavedProvider, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
+import { UnsavedProvider, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import { ImportsTab } from '../imports/ImportsTab'
 import { ArchimateIcon } from './ArchimateIcon'
 import { TypeObjects } from './TypeObjects'
@@ -187,7 +187,12 @@ function TypeEditor({
       setCats(detail.categories)
     },
   )
-  useSaveShortcut(() => EDITOR_ID)
+  // Le bouton « Enregistrer » du haut enregistre aussi le template et les réglages
+  // de l'import ouvert (ticket 91ce0a65 : plus de bouton « Enregistrer le template »).
+  const all = useSaveDirty([EDITOR_ID, 'import'])
+  const tabRef = useRef<Tab>('summary')
+  tabRef.current = tab
+  useSaveShortcut(() => (tabRef.current === 'imports' ? 'import' : EDITOR_ID))
   // Changer d'onglet (bug 9cf80cdb) : Résumé, Propriétés et Relations partagent le
   // texte en mémoire, rien à demander entre eux. Imports lit le type enregistré :
   // y aller avec un type modifié le demande. En sortir démonte l'import ouvert :
@@ -286,10 +291,9 @@ function TypeEditor({
               <button
                 type="button"
                 className="btn"
-                disabled={!dirty}
+                disabled={!all.dirty}
                 onClick={() => {
-                  setText(detail.yaml)
-                  setCats(detail.categories)
+                  all.discard()
                   save.reset()
                 }}
               >
@@ -298,10 +302,10 @@ function TypeEditor({
               <BusyButton
                 type="button"
                 className="btn btn-primary"
-                busy={save.isPending}
+                busy={save.isPending || all.busy}
                 busyText={t('refSaveBusy')}
-                disabled={!dirty || !saveable}
-                onClick={() => parsed.ok && save.mutate(parsed.model)}
+                disabled={!all.dirty || !all.saveable}
+                onClick={() => void all.save()}
               >
                 {t('refSave')}
               </BusyButton>

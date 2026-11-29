@@ -3076,6 +3076,14 @@ td.cell-error {
   gap: 16px;
   align-items: start;
 }
+/* Liste des imports posée sous celle des référentiels (ticket 645e7995) : l'import
+   ouvert prend toute la largeur. */
+.ref-imports-layout-full {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ref-side {
+  min-width: 0;
+}
 .ref-import-result {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -5311,4 +5319,24 @@ body.split-dragging {
 }
 .carto-category-item {
   flex-wrap: wrap;
+}
+/* Sous-onglet Template JSLT (ticket 91ce0a65) : Tester, Résoudre et les deux
+   imports sur une seule ligne d'icônes, au-dessus du reste de la colonne. */
+.ref-template-toolbar {
+  gap: 6px;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+.ref-template-toolbar .btn-icon {
+  width: 36px;
+  height: 32px;
+  justify-content: center;
+}
+.ref-template-toolbar .btn-icon .icon {
+  width: 18px;
+  height: 18px;
+}
+/* « Annuler » / « Enregistrer » de l'onglet Imports d'un référentiel, à droite du titre. */
+.ref-head-actions {
+  margin-left: auto;
 }
