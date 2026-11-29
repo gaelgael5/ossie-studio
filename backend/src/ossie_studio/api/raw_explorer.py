@@ -3,8 +3,8 @@
 Découpage de l'API (latitude du ticket) : un résumé des sources, l'arbre des
 dossiers d'une source, le contenu d'un dossier, une recherche. Un dossier se
 charge seul : l'écran ne reçoit jamais toute une source d'un coup. Tout est
-servi depuis l'index en base (`raw_explorer_index`), reconstruit seulement quand
-la tête publiée de la branche ou le brouillon de l'utilisateur a changé.
+servi depuis l'index des documents (ticket ae14a99b, `sources/explorer_service.py`),
+recalculé seulement quand les fichiers des sources ou de la gouvernance ont changé.
 
 Accès : capacité `sources:read` — l'explorateur est un onglet de la page
 « Sources » et ne fait que lire ce que cette page déclare et collecte ; une
@@ -76,17 +76,10 @@ from ossie_studio.sources.explorer import (
 )
 from ossie_studio.sources.explorer_application import application_view, module_detail, module_files
 from ossie_studio.sources.explorer_classes import classified_fields, field_counts, rule_usage
-from ossie_studio.sources.explorer_detail import SpaceObjects, document_detail, object_detail
-from ossie_studio.sources.explorer_graph import ReferenceGraph
+from ossie_studio.sources.explorer_detail import document_detail, object_detail
 from ossie_studio.sources.explorer_history import schema_changes
 from ossie_studio.sources.explorer_relations import resolve_source
-from ossie_studio.sources.explorer_service import ensure_index, reference_graph
-from ossie_studio.sources.explorer_store import (
-    IndexKey,
-    db_all_source_entries,
-    db_get_source_entries,
-    db_list_indexed_sources,
-)
+from ossie_studio.sources.explorer_service import ExplorerIndex, ensure_index, reference_graph
 from ossie_studio.sources.explorer_tags import apply_tag_rules, dependents_losing, index_removals
 from ossie_studio.sources.manifest import ManifestError, parse_manifest
 from ossie_studio.sources.paths import is_valid_source_slug
@@ -194,18 +187,16 @@ async def _ensure_index(
     workdir: WorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
-) -> tuple[IndexKey, str]:
-    """Clé d'un index à jour (reconstruit si sa signature a changé) et la
-    référence git de la branche (service partagé avec la surface MCP)."""
+) -> tuple[ExplorerIndex, str]:
+    """Les sources de l'Explorateur, à jour de l'index des documents, et la référence
+    git de la branche (service partagé avec la surface MCP)."""
     branch_ref = await _branch_ref(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
-        key, _signature = await ensure_index(
-            conn, workdir, space, branch_id, branch_ref, username, token
-        )
+        explorer = await ensure_index(conn, workdir, space, branch_ref, username, token)
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
-    return key, branch_ref
+    return explorer, branch_ref
 
 
 async def _read_index(
@@ -216,16 +207,16 @@ async def _read_index(
     branch_id: uuid.UUID,
     slug: str,
     mode: str,
-) -> tuple[SourceIndex, list[ScanFile], IndexKey]:
+) -> tuple[SourceIndex, list[ScanFile], ExplorerIndex]:
     if not is_valid_source_slug(slug):
         raise ApiError("source_not_found", status_code=404, slug=slug)
-    key, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    entries = await db_get_source_entries(conn, key, slug)
+    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = explorer.source(slug)
     if entries is None:
         raise ApiError("source_not_found", status_code=404, slug=slug)
     scan = await _scan(conn, space_id, branch_ref, slug)
     error_origins = {f.path for f in scan if f.statut == STATUT_ERREUR}
-    return index_from_entries(entries, mode, error_origins), scan, key
+    return index_from_entries(entries, mode, error_origins), scan, explorer
 
 
 @router.get("")
@@ -239,9 +230,9 @@ async def list_explorer_sources(
 ) -> dict[str, object]:
     """Les sources de la branche, avec ce que la couche raw en contient et l'état
     de leur dernière collecte."""
-    key, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
     out: list[dict[str, object]] = []
-    for source in await db_list_indexed_sources(conn, key):
+    for source in explorer.summaries():
         scan = await _scan(conn, space_id, branch_ref, source.slug)
         out.append(
             {
@@ -269,8 +260,8 @@ async def list_draft_changes(
     """Vue « Modifications » (ticket docflow aad1d3c6) : mon brouillon rangé par
     source — objets raw, assets, autres fichiers — avec les titres et dossiers
     de l'explorateur, plus les assets orphelins de ma vue."""
-    key, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    graph = await _reference_graph(conn, key, DEFAULT_MODE)
+    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    graph = reference_graph(explorer, DEFAULT_MODE)
     draft = await db_get_draft(conn, workdir.user_id, branch_id)
     objects = await db_list_object_states(conn, draft.id) if draft is not None else []
     space, username, token = await space_credentials(conn, crypto, space_id)
@@ -280,7 +271,7 @@ async def list_draft_changes(
         )
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
-    labels = {s.slug: s.label for s in await db_list_indexed_sources(conn, key)}
+    labels = {s.slug: s.label for s in explorer.summaries()}
     sources, outside = group_changes(objects, graph, labels, assets)
     return {
         "count": len(objects),
@@ -345,7 +336,7 @@ async def get_explorer_folder(
     path: str = "",
 ) -> dict[str, object]:
     """Contenu d'un dossier : sous-dossiers, objets et documents."""
-    index, _scan_files, key = await _read_index(
+    index, _scan_files, explorer = await _read_index(
         conn, crypto, workdir, space_id, branch_id, slug, _check_mode(mode)
     )
     folder = index.folders.get(path)
@@ -354,7 +345,7 @@ async def get_explorer_folder(
     counts = subtree_file_counts(index)
     # Compteur « référencé par » des vignettes : pris dans l'index inverse (en
     # cache par état de l'index), jamais calculé vignette par vignette.
-    graph = await _reference_graph(conn, key, mode)
+    graph = reference_graph(explorer, mode)
     return {
         "path": path,
         "folders": [
@@ -401,8 +392,8 @@ async def search_explorer(
     source cherchée, objets correspondants par dossier (sous-dossiers compris,
     toute la source), pour l'arbre filtré ; vide sans critère."""
     mode = _check_mode(mode)
-    key, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    indexed = [s.slug for s in await db_list_indexed_sources(conn, key)]
+    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    indexed = [s.slug for s in explorer.summaries()]
     wanted = [s for s in dict.fromkeys(source or []) if s in indexed] if source else indexed
     scope_path = path if len(wanted) == 1 else ""
     criteria = SearchCriteria(
@@ -415,14 +406,14 @@ async def search_explorer(
         changed=changed,
         family=family if family in FAMILIES else "",
     )
-    graph = await _reference_graph(conn, key, mode)
+    graph = reference_graph(explorer, mode)
     facets = SearchFacets()
     results: list[dict[str, object]] = []
     # Arbre filtré : objets correspondants par dossier de chaque source cherchée.
     tree_counts: dict[str, dict[str, int]] = {}
     truncated = False
     for slug in wanted:
-        entries = await db_get_source_entries(conn, key, slug)
+        entries = explorer.source(slug)
         if entries is None:
             continue
         scan = await _scan(conn, space_id, branch_ref, slug)
@@ -472,8 +463,8 @@ async def get_explorer_descendants(
     référencés par ses propriétés, récursivement, avec leur état (déjà retenu ?)."""
     if not is_valid_source_slug(slug):
         raise ApiError("source_not_found", status_code=404, slug=slug)
-    key, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    graph = await _reference_graph(conn, key, DEFAULT_MODE)
+    explorer, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    graph = reference_graph(explorer, DEFAULT_MODE)
     return {"descendants": graph.descendants((slug, file))}
 
 
@@ -493,8 +484,8 @@ async def get_explorer_incoming(
     dans l'index inverse, sans relire le schéma de l'objet."""
     if not is_valid_source_slug(slug):
         raise ApiError("source_not_found", status_code=404, slug=slug)
-    key, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    graph = await _reference_graph(conn, key, _check_mode(mode))
+    explorer, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    graph = reference_graph(explorer, _check_mode(mode))
     return {"incoming": graph.incoming((slug, file))}
 
 
@@ -545,8 +536,8 @@ async def tag_rules_usage(
     branch_id: uuid.UUID,
 ) -> dict[str, object]:
     """Pour chaque règle de tags, les objets qu'elle tague actuellement."""
-    key, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    sources = await db_all_source_entries(conn, key)
+    explorer, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    sources = list(explorer.sources)
     rule_ids = sorted({t.rule for e in sources for o in e.objects for t in o.tags})
     out: dict[str, object] = {}
     for rule_id in rule_ids:
@@ -571,8 +562,8 @@ async def tag_rule_preview(
     rule, errors = parse_rule(preview_id, {**body.model_dump(), "enabled": True})
     if rule is None:
         raise ApiError("tag_rule_invalid", status_code=400, fields=errors)
-    key, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    entries = await db_all_source_entries(conn, key)
+    explorer, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = list(explorer.sources)
     # Les retraits déjà faits valent aussi pour l'aperçu (ils sont dans l'index).
     tagged = apply_tag_rules(entries, [rule], index_removals(entries))
     count, inherited, examples = _rule_objects(tagged, preview_id)
@@ -593,8 +584,8 @@ async def relation_profile_preview(
     """Relations qu'un profil trouverait sur une source, avant de l'enregistrer
     (ticket b5f333b4) : trouvées, et colonnes reconnues dont la cible manque."""
     profile = parse_profile_body("preview", body)
-    key, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    entries = next((e for e in await db_all_source_entries(conn, key) if e.slug == source), None)
+    explorer, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = next((e for e in list(explorer.sources) if e.slug == source), None)
     if entries is None:
         raise ApiError("source_not_found", status_code=404, slug=source)
     hits, unresolved = resolve_source(entries, [profile])
@@ -616,8 +607,8 @@ async def classification_rules_usage(
     branch_id: uuid.UUID,
 ) -> dict[str, object]:
     """Nombre de champs classés par chaque règle de classification (ticket cfc33d51)."""
-    key, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    return {"rules": field_counts(await db_all_source_entries(conn, key))}
+    explorer, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    return {"rules": field_counts(list(explorer.sources))}
 
 
 @router.get("/classification-rules/{rule_id}/fields")
@@ -631,8 +622,8 @@ async def classification_rule_fields(
     rule_id: str,
 ) -> dict[str, object]:
     """Champs classés actuellement par une règle (après arbitrage entre règles)."""
-    key, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    entries = await db_all_source_entries(conn, key)
+    explorer, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = list(explorer.sources)
 
     def folder(source: SourceEntries, obj: ExplorerObject) -> str:
         return object_folder(DEFAULT_MODE, source, obj)
@@ -653,10 +644,10 @@ async def classification_rule_preview(
     """Ce qu'une règle classerait, avant de l'enregistrer : appliquée seule (et
     active) aux objets de l'index, sans rien écrire ni regarder les autres règles."""
     rule = parse_classification_body("preview", body.model_copy(update={"enabled": True}))
-    key, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    explorer, _ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
     objects: list[dict[str, object]] = []
     total = 0
-    for entries in await db_all_source_entries(conn, key):
+    for entries in list(explorer.sources):
         for obj in entries.objects:
             fields = classified_fields(rule, obj)
             if fields:
@@ -676,14 +667,6 @@ async def classification_rule_preview(
 
 # Nombre d'objets montrés dans l'aperçu d'une règle (le total est donné à part).
 PREVIEW_EXAMPLES = 50
-
-
-async def _reference_graph(conn: ConnDep, key: IndexKey, mode: str) -> ReferenceGraph:
-    return await reference_graph(conn, key, mode)
-
-
-async def _space_objects(conn: ConnDep, key: IndexKey, mode: str) -> SpaceObjects:
-    return (await _reference_graph(conn, key, mode)).space
 
 
 def _json_object(text: str) -> dict[str, object]:
@@ -738,8 +721,8 @@ async def get_explorer_object(
     if not is_valid_source_slug(slug) or not is_schema_file(file):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
     _check_mode(mode)
-    key, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    entries = await db_get_source_entries(conn, key, slug)
+    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = explorer.source(slug)
     obj = next((o for o in entries.objects if o.file == file), None) if entries else None
     if entries is None or obj is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
@@ -760,7 +743,7 @@ async def get_explorer_object(
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
     schema = _json_object(text)
     asset = _json_object(asset_text) if asset_text is not None else None
-    graph = await _reference_graph(conn, key, mode)
+    graph = reference_graph(explorer, mode)
     detail = object_detail(schema, text, obj, entries, graph.space, asset)
     detail["incoming"] = graph.incoming((slug, file))
     # Un tag hérité ouvre la classe dont il vient (son dossier dépend du mode).
@@ -812,8 +795,8 @@ async def get_explorer_application(
     contrats OpenAPI. Calculée sur l'index, sans relire la branche."""
     if not is_valid_source_slug(slug):
         raise ApiError("source_not_found", status_code=404, slug=slug)
-    key, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    entries = await db_get_source_entries(conn, key, slug)
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = explorer.source(slug)
     if entries is None:
         raise ApiError("source_not_found", status_code=404, slug=slug)
     return application_view(entries)
@@ -857,8 +840,8 @@ async def put_module_link(
     l'entrée de ce lien change. `auto` aux deux bouts = ancre calculée."""
     if not is_valid_source_slug(slug) or not is_schema_file(body.module):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=body.module)
-    key, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    entries = await db_get_source_entries(conn, key, slug)
+    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = explorer.source(slug)
     module = next(
         (o for o in (entries.objects if entries else []) if o.file == body.module and o.module),
         None,
@@ -916,8 +899,8 @@ async def get_explorer_module(
     classe, lus dans les `.extend.yaml` du module et de ses objets."""
     if not is_valid_source_slug(slug) or not is_schema_file(file):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
-    key, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    entries = await db_get_source_entries(conn, key, slug)
+    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = explorer.source(slug)
     if entries is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
     names = module_files(entries, file)
@@ -1000,12 +983,12 @@ async def get_explorer_document(
     if not is_valid_source_slug(slug):
         raise ApiError("source_not_found", status_code=404, slug=slug)
     _check_mode(mode)
-    key, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    entries = await db_get_source_entries(conn, key, slug)
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = explorer.source(slug)
     doc = next((d for d in entries.documents if d.path == path), None) if entries else None
     if doc is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
-    return document_detail(doc, await _space_objects(conn, key, mode))
+    return document_detail(doc, reference_graph(explorer, mode).space)
 
 
 @router.get("/{slug}/contract")
@@ -1024,8 +1007,8 @@ async def get_explorer_contract(
     reçoit), chaque objet relié à son schéma découpé quand il existe."""
     if not is_valid_source_slug(slug) or ".." in path.split("/") or path.startswith("/"):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
-    key, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    entries = await db_get_source_entries(conn, key, slug)
+    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = explorer.source(slug)
     contract = next((c for c in entries.contracts if c.path == path), None) if entries else None
     if entries is None or contract is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
@@ -1079,8 +1062,8 @@ async def get_explorer_graph(
     if not is_valid_source_slug(slug) or not is_schema_file(file):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
     _check_mode(mode)
-    key, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    graph = (await _reference_graph(conn, key, mode)).build((slug, file), depth)
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    graph = (reference_graph(explorer, mode)).build((slug, file), depth)
     if graph is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
     return graph
@@ -1101,8 +1084,8 @@ async def get_explorer_document_content(
     ressources non copiées (signalées par l'index)."""
     if not is_valid_source_slug(slug) or ".." in path.split("/") or path.startswith("/"):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
-    key, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
-    entries = await db_get_source_entries(conn, key, slug)
+    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = explorer.source(slug)
     doc = next((d for d in entries.documents if d.path == path), None) if entries else None
     if doc is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)

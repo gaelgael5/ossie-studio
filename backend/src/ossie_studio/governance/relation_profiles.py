@@ -37,13 +37,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 
 from ossie_studio.governance.repo import GOVERNANCE_DIR
 from ossie_studio.governance.tag_rules import BUILTIN_PREFIX, _compiled, is_valid_rule_id
+from ossie_studio.repo_files import DiskFiles, RepoFiles
+from ossie_studio.roundtrip import write_yaml
 
 RELATION_PROFILES_DIR = f"{GOVERNANCE_DIR}/relation-profiles"
 # À incrémenter quand le profil fourni change : les index se reconstruisent.
@@ -172,18 +174,19 @@ class ProfileFile:
 
 
 def read_profile_files(root: Path) -> list[ProfileFile]:
-    base = root / RELATION_PROFILES_DIR
-    if not base.is_dir():
-        return []
+    return profile_files_from(DiskFiles(root))
+
+
+def profile_files_from(files: RepoFiles) -> list[ProfileFile]:
+    """Les profils de l'espace, lus par `files` (la copie de travail ou l'index)."""
     out: list[ProfileFile] = []
-    for file in sorted(base.glob("*.yaml")):
-        rel = file.relative_to(root).as_posix()
+    for rel in files.files_in(RELATION_PROFILES_DIR, ".yaml", recursive=False):
         try:
-            data = yaml.safe_load(file.read_text(encoding="utf-8"))
+            data = yaml.safe_load(files.read_text(rel))
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
             out.append(ProfileFile(rel, None, ("relation_profile_unreadable",)))
             continue
-        profile, errors = parse_profile(file.stem, data)
+        profile, errors = parse_profile(PurePosixPath(rel).stem, data)
         out.append(ProfileFile(rel, profile, tuple(errors)))
     return out
 
@@ -216,10 +219,15 @@ def is_builtin_id(profile_id: str) -> bool:
 
 
 def all_profiles(root: Path) -> dict[str, RelationProfile]:
+    return all_profiles_from(DiskFiles(root))
+
+
+def all_profiles_from(files: RepoFiles) -> dict[str, RelationProfile]:
+    """`all_profiles`, lu par `files` (la copie de travail ou l'index des documents)."""
     # Un fichier de l'espace au nom d'un profil fourni le remplace (ticket
     # 1bce7eb9) : les sources qui l'ont coché suivent sans rien re-cocher.
     profiles = {p.id: p for p in builtin_profiles()}
-    for f in read_profile_files(root):
+    for f in profile_files_from(files):
         if f.profile is not None:
             profiles[f.profile.id] = f.profile
     return profiles
@@ -228,10 +236,7 @@ def all_profiles(root: Path) -> dict[str, RelationProfile]:
 def write_profile(root: Path, profile: RelationProfile) -> None:
     target = root / profile_path(profile.id)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
-        yaml.safe_dump(profile_document(profile), sort_keys=False, allow_unicode=True),
-        encoding="utf-8",
-    )
+    write_yaml(target, profile_document(profile))
 
 
 def delete_profile(root: Path, profile_id: str) -> bool:

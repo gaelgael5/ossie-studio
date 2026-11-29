@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     # sans eux, le backend refuse de démarrer.
     work_volume_path: Path
     sources_volume_path: Path
+    # Espaces de travail temporaires (enabler 7111d6f7) : un `git worktree` par opération
+    # (publier, traiter une pull request), dans un volume dédié. Absent : un dossier
+    # `.worktrees` du volume de travail. Quota : espaces ouverts en même temps, taille.
+    worktrees_volume_path: Path | None = None
+    worktrees_max_open: int = 4
+    worktrees_max_bytes: int = 2 * 1024 * 1024 * 1024
 
     session_secret: SecretStr
     session_cookie_secure: bool = False
@@ -56,6 +62,11 @@ class Settings(BaseSettings):
     # pour ne pas refuser les processus). Variable DOCUMENT_MAX_BYTES. C'est la valeur
     # par défaut : une valeur posée sur la page « Paramètres » prime (app_settings).
     document_max_bytes: int = 200 * 1024
+    # File de validation (enabler 6b171b74) : une passe toutes les N minutes pour les
+    # vues qui ont des fichiers à valider (modifiable sur la page « Paramètres »), et le
+    # travailleur qui vide la file (coupé dans les tests, qui lancent les passes).
+    validation_interval_minutes: int = 10
+    validation_worker: bool = True
 
     @field_validator("session_secret")
     @classmethod

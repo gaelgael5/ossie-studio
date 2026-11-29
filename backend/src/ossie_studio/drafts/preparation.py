@@ -12,9 +12,10 @@ Fusion : pour chaque objet du brouillon dont la version publiée a bougé, fusio
 (choix par propriété, ou sort d'un objet supprimé d'un côté). Une fusion
 s'écrit sous le verrou du brouillon.
 
-Décisions (impact vérifié, avertissement accepté) : elles valent tant que les
-objets concernés ne changent plus et partent dans le message du commit ; `via`
-nomme l'agent qui les a prises pour la personne (None : la personne elle-même).
+Décisions (impact vérifié) : elles valent tant que les objets concernés ne changent
+plus et partent dans le message du commit ; `via` nomme l'agent qui les a prises
+pour la personne (None : la personne elle-même). Un avertissement de validation ne
+s'accepte plus (ticket d7139b17) : il informe, une erreur bloque.
 """
 
 from __future__ import annotations
@@ -29,8 +30,12 @@ import yaml
 
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.crypto import CryptoService
+from ossie_studio.doc_index.passes import Validation, ValidationBusy, ValidationFailed
+from ossie_studio.doc_index.state import ValidationState, view_state
+from ossie_studio.doc_index.store import ViewKey, db_view_problems
 from ossie_studio.drafts.impacts import Impact, compute_impacts, fingerprint
 from ossie_studio.drafts.merge import (
+    CONFLICT_MARKER,
     MISSING,
     Conflict,
     ObjectMerge,
@@ -49,9 +54,10 @@ from ossie_studio.drafts.store import (
     db_rebase_object,
     db_set_decision,
 )
-from ossie_studio.drafts.validation import LoggedFinding, run_rules, validation_log
+from ossie_studio.drafts.validation import Finding, LoggedFinding
 from ossie_studio.drafts.workdir import DraftWorkdir, ObjectVersions
 from ossie_studio.errors import ApiError
+from ossie_studio.sources.draft_changes import is_collected_raw
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -129,6 +135,7 @@ def merge_detail(obj: DraftObject, v: ObjectVersions) -> dict[str, Any]:
     """Les trois versions d'un objet du brouillon et la fusion proposée. Sans
     changement côté publié : lecture seule (correspondance des modifications)."""
     upstream = changed_upstream(obj, v.current_blob)
+    collected = is_collected_raw(obj.path)
     mine = obj.content
     merged = merge_object(obj.path, v.base, v.theirs, mine) if upstream else None
     shown = merged or merge_object(obj.path, v.base, v.base, mine)
@@ -139,7 +146,9 @@ def merge_detail(obj: DraftObject, v: ObjectVersions) -> dict[str, Any]:
         "path": obj.path,
         "state": obj.state,
         "changed_upstream": upstream,
-        "readonly": not upstream,
+        "readonly": not upstream or collected,
+        # Objet raw : lecture seule même en conflit (ticket 173c6ed6).
+        "collected": collected,
         "kind": merged.kind if merged else "none",
         "structured": shown.structured,
         "base": _json(shown.base),
@@ -149,7 +158,45 @@ def merge_detail(obj: DraftObject, v: ObjectVersions) -> dict[str, Any]:
         "mine_absent": mine is None,
         "proposed": _json(proposed),
         "conflicts": conflicts_payload(merged) if merged else [],
+        # Fenêtre graphique (feature fcf32f4a) : les fichiers entiers, et au milieu
+        # la fusion proposée, chaque conflit marqué.
+        "marker": CONFLICT_MARKER,
+        "auto": len(merged.auto) if merged else 0,
+        "texts": {
+            "base": _text(v.base),
+            "theirs": _text(v.theirs if upstream else v.base),
+            "mine": _text(mine),
+            "proposed": proposed_text(obj.path, merged) if merged else None,
+        },
     }
+
+
+def _text(data: bytes | None) -> str | None:
+    return data.decode("utf-8", errors="replace") if data is not None else None
+
+
+def proposed_text(path: str, merged: ObjectMerge) -> str | None:
+    """Le texte du milieu de la fenêtre : la fusion proposée, écrite sur le
+    brouillon, chaque conflit remplacé par la marque `CONFLICT_MARKER` — jamais un
+    choix fait à la place de l'utilisateur. Repli texte : les marques de
+    `git merge-file`."""
+    if merged.kind == "text_conflict":
+        return _text(merged.marked)
+    if merged.kind in DELETION_KINDS or merged.result is None:
+        return _text(merged.result)
+    if not (merged.structured and merged.conflicts):
+        return _text(merged.result)
+    document = parse(path, merged.result)
+    for conflict in merged.conflicts:
+        document = set_pointer(document, conflict.pointer, CONFLICT_MARKER)
+    return serialize(path, document, like=merged.result).decode("utf-8")
+
+
+def unresolved_text(text: str) -> bool:
+    """Un conflit reste-t-il dans un texte validé depuis la fenêtre ?"""
+    if CONFLICT_MARKER in text or CONFLICT_MARKER.encode("unicode_escape").decode() in text:
+        return True
+    return any(line.startswith(("<<<<<<< ", ">>>>>>> ")) for line in text.splitlines())
 
 
 @dataclass(frozen=True)
@@ -192,34 +239,77 @@ def resolved_content(
     resolutions: Mapping[str, Any],
     delete: bool | None,
     theirs: bytes | None,
+    content: str | None = None,
 ) -> bytes | None:
     """Contenu final de l'objet après les choix (None = supprimé). Lève
-    merge_unresolved si un conflit reste sans choix."""
+    merge_unresolved si un conflit reste sans choix. `content` : le texte du
+    milieu de la fenêtre graphique (feature fcf32f4a), enregistré tel quel."""
+    if content is not None and merged.kind not in DELETION_KINDS:
+        if unresolved_text(content):
+            raise ApiError("merge_unresolved", status_code=400, pointers=[""])
+        _refuse_unreadable(path, content)
+        # Tel quel : l'utilisateur a vu et validé ce texte ; le réécrire changerait
+        # ce qu'il a validé.
+        return content.encode("utf-8")
     if merged.kind in DELETION_KINDS:
         if delete is None:
             raise ApiError("merge_unresolved", status_code=400, pointers=[""])
         if delete:
             return None
         return merged.result if merged.kind == "deleted_upstream" else theirs
-    if merged.kind == "text_conflict":
+    if merged.kind in ("text", "text_conflict"):
         choice = resolutions.get("")
         if choice == "theirs":
             return theirs
         if choice == "mine":
-            return merged.result
+            mine = merged.mine if isinstance(merged.mine, str) else None
+            if merged.kind == "text_conflict" or mine is None:
+                return merged.result
+            return mine.encode()
         if isinstance(choice, dict) and isinstance(choice.get("value"), str):
-            return str(choice["value"]).encode("utf-8")
+            text = str(choice["value"])
+            _refuse_unreadable(path, text)
+            return text.encode("utf-8")
+        if merged.kind == "text":
+            return merged.result  # fusion automatique gardée telle quelle
         raise ApiError("merge_unresolved", status_code=400, pointers=[""])
-    if merged.kind == "conflict":
+    if merged.kind in ("conflict", "auto") and merged.structured:
         missing = [c.pointer for c in merged.conflicts if c.pointer not in resolutions]
         if missing:
             raise ApiError("merge_unresolved", status_code=400, pointers=missing)
+        if not resolutions:
+            return merged.result
         document = parse(path, merged.result)
-        for conflict in merged.conflicts:
-            value = _choice(resolutions[conflict.pointer], conflict)
-            document = set_pointer(document, conflict.pointer, value)
-        return serialize(path, document)
+        conflicts = {c.pointer: c for c in merged.conflicts}
+        # Fenêtre en trois colonnes (feature d727680a) : une flèche ou une retouche
+        # peut porter sur n'importe quel bloc, pas seulement un conflit — reprendre
+        # un bloc fusionné automatiquement, retirer un bloc ajouté d'un seul côté
+        # (`{"remove": true}`). Le calcul de la fusion, lui, ne change pas.
+        for pointer, choice in sorted(resolutions.items()):
+            if isinstance(choice, dict) and choice.get("remove") is True:
+                value: Any = MISSING
+            elif pointer in conflicts:
+                value = _choice(choice, conflicts[pointer])
+            elif isinstance(choice, dict) and "value" in choice:
+                value = choice["value"]
+            else:
+                raise ApiError("merge_choice_invalid", status_code=400, pointer=pointer)
+            document = set_pointer(document, pointer, value)
+        # Les choix s'écrivent sur le résultat proposé (lui-même écrit sur le
+        # brouillon) : seules les lignes tranchées changent (14bb8eb8).
+        return serialize(path, document, like=merged.result)
     return merged.result
+
+
+def _refuse_unreadable(path: str, text: str) -> None:
+    """Un résultat retouché à la main doit rester lisible (feature edaddc6d) :
+    jamais de YAML ou de JSON cassé dans le brouillon."""
+    if not is_structured(path):
+        return
+    try:
+        parse(path, text.encode("utf-8"))
+    except (ValueError, yaml.YAMLError) as exc:
+        raise ApiError("merge_value_invalid", status_code=400, path=path) from exc
 
 
 def _decision_pointers(merged: ObjectMerge) -> set[str]:
@@ -274,6 +364,7 @@ async def resolve_merge(
     delete: bool | None,
     *,
     strict: bool = False,
+    content: str | None = None,
 ) -> tuple[Draft, ObjectMerge]:
     """Enregistre la version réconciliée d'un objet, sous le verrou du
     brouillon : une écriture concurrente ne peut pas écraser la fusion.
@@ -287,13 +378,16 @@ async def resolve_merge(
         v = versions[path]
         if strict and not changed_upstream(obj, v.current_blob):
             raise ApiError("merge_not_needed", status_code=409, path=path)
+        if is_collected_raw(path):
+            # La fenêtre est en lecture seule ; le serveur ne s'y fie pas.
+            raise ApiError("merge_collected_readonly", status_code=409, path=path)
         merged = merge_object(path, v.base, v.theirs, obj.content)
         if strict:
             unknown = sorted(set(resolutions) - _decision_pointers(merged))
             if unknown:
                 raise ApiError("merge_pointer_not_found", status_code=400, pointers=unknown)
-        content = resolved_content(path, merged, resolutions, delete, v.theirs)
-        await rebase(conn, draft, path, v.current_blob, v.theirs, content)
+        result = resolved_content(path, merged, resolutions, delete, v.theirs, content)
+        await rebase(conn, draft, path, v.current_blob, v.theirs, result)
     return draft, merged
 
 
@@ -391,52 +485,60 @@ async def verify_impact(
 # --- Journal de validation ----------------------------------------------------------------
 
 
+async def ensure_validated(validation: Validation, key: ViewKey) -> None:
+    """Une passe à jour sur la vue `key` ; ses refus deviennent des refus nommés."""
+    try:
+        await validation.ensure(key)
+    except ValidationBusy as exc:
+        raise ApiError("validation_busy", status_code=503, position=exc.position) from None
+    except ValidationFailed:
+        raise ApiError("validation_failed", status_code=502) from None
+
+
+async def draft_state(
+    conn: asyncpg.Connection, user_id: uuid.UUID, space_id: uuid.UUID, branch_id: uuid.UUID
+) -> ValidationState:
+    """L'état de validation de la vue de la personne, sans attendre de passe (page de
+    publication, conditions de publication, agent : ticket 48618517)."""
+    draft = await db_get_draft(conn, user_id, branch_id)
+    objects: dict[str, str] = {}
+    if draft is not None and draft.space_id == space_id:
+        objects = {o.path: o.state for o in await db_list_objects(conn, draft.id)}
+    return await view_state(conn, ViewKey(space_id, branch_id, user_id), objects)
+
+
 async def draft_validation(
     conn: asyncpg.Connection,
     crypto: CryptoService,
     workdir: DraftWorkdir,
+    validation: Validation,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
 ) -> tuple[Draft | None, list[LoggedFinding]]:
-    """Journal de la branche vue par la personne. Sans brouillon : celui de la
-    branche publiée (rien n'y est « lié au brouillon »)."""
+    """Journal de la branche vue par la personne (branche publiée + son brouillon ; sans
+    brouillon, la branche publiée). Il se lit dans l'index des documents, après une
+    passe à jour sur sa vue (ticket d7139b17) : chaque problème au niveau que lui donne
+    le type de son document. Règle d'or : toute erreur de la vue bloque, qu'elle soit
+    dans le brouillon ou non."""
     branch = await db_get_branch(conn, branch_id)
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
     draft = await db_get_draft(conn, workdir.user_id, branch_id)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    args = (space_id, branch.git_ref, space.repo_url, username, token, run_rules)
-    try:
-        published = await workdir.read_branch(*args, published=True)
-        merged = await workdir.read_branch(*args) if draft is not None else published
-    except WorkdirError as exc:
-        raise ApiError(exc.code, status_code=502) from None
-    accepted = await db_decisions(conn, draft.id, "warning_accepted") if draft else {}
-    return draft, validation_log(merged, published, accepted)
-
-
-async def accept_warning(
-    conn: asyncpg.Connection,
-    crypto: CryptoService,
-    workdir: DraftWorkdir,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    rule: str,
-    path: str,
-    message_code: str,
-    *,
-    via: str | None = None,
-) -> None:
-    """Accepter un avertissement, jamais une erreur
-    (`validation_error_not_acceptable`) : vaut tant que l'objet ne change plus ;
-    part dans le message du commit."""
-    draft, log_entries = await draft_validation(conn, crypto, workdir, space_id, branch_id)
-    key = f"{rule}:{path}:{message_code}"
-    entry = next((e for e in log_entries if e.finding.key == key), None)
-    if draft is None or entry is None:
-        raise ApiError("warning_not_found", status_code=404, path=path)
-    if entry.finding.level != "warning":
-        raise ApiError("validation_error_not_acceptable", status_code=409, path=path)
-    await db_set_decision(
-        conn, draft.id, "warning_accepted", key, entry.finding.fingerprint, via=via
-    )
+    key = ViewKey(space_id, branch_id, workdir.user_id)
+    await ensure_validated(validation, key)
+    entries = [
+        LoggedFinding(
+            Finding(
+                "error" if found.get("level") == "error" else "warning",
+                path,
+                str(found.get("rule") or ""),
+                str(found.get("code") or ""),
+                {str(k): str(v) for k, v in dict(found.get("args") or {}).items()},  # type: ignore[call-overload]
+            ),
+            found.get("document_type"),  # type: ignore[arg-type]
+            found.get("identity"),  # type: ignore[arg-type]
+        )
+        for path, found in await db_view_problems(conn, key)
+    ]
+    entries.sort(key=lambda e: (not e.blocking, e.finding.path, e.finding.rule))
+    return draft, entries

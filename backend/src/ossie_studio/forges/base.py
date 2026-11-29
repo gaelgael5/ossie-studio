@@ -60,14 +60,90 @@ class ForgeFormSpec:
 class ForgeError(Exception):
     """Échec de dialogue avec une forge, porté par un code stable.
 
-    Le code est l'un de : connection_token_invalid, connection_url_unreachable,
-    connection_azure_org_not_found. Jamais de jeton ni de corps de réponse de
-    la forge dans le message (anti-fuite).
+    Codes : connection_token_invalid, connection_token_scope_insufficient,
+    connection_url_unreachable, connection_azure_org_not_found ; pour les pull requests
+    (enabler 9200614c) forge_permission_denied, forge_pr_not_found, forge_refused,
+    forge_merge_refused, forge_branch_not_found. Jamais de jeton ni de corps de réponse
+    de la forge dans le message (anti-fuite) ; `reason` : la raison courte que donne la
+    forge pour un refus (protection de branche, conflit…), nettoyée et bornée.
     """
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, reason: str = "") -> None:
         super().__init__(code)
         self.code = code
+        self.reason = reason
+
+
+# --- Pull requests (epic « Publication par branche personnelle », enabler 9200614c) -------
+
+PR_OPEN = "open"
+PR_MERGED = "merged"
+PR_CLOSED = "closed"
+_REASON_MAX = 300
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    """Une pull request (merge request chez GitLab) telle que le contrat la rend.
+    `id` : l'identifiant à repasser au contrat (numéro GitHub, iid GitLab, identifiant
+    Azure) ; `state` : open, merged ou closed ; `url` : la page de la PR sur la forge."""
+
+    id: str
+    number: int
+    url: str
+    state: str
+    source: str
+    target: str
+    author: str
+    title: str
+
+
+def forge_reason(response: httpx.Response, token: str) -> str:
+    """La raison courte donnée par la forge dans un refus (`message`, ou la première
+    erreur), sans jamais le jeton, bornée."""
+    try:
+        data = response.json()
+    except ValueError:
+        return ""
+    message: object = ""
+    if isinstance(data, dict):
+        message = data.get("message") or data.get("error") or ""
+        errors = data.get("errors")
+        if not message and isinstance(errors, list) and errors:
+            first = errors[0]
+            message = first.get("message", "") if isinstance(first, dict) else first
+    if isinstance(message, list):
+        message = "; ".join(str(m) for m in message)
+    elif isinstance(message, dict):
+        message = "; ".join(f"{k}: {v}" for k, v in message.items())
+    text = " ".join(str(message).split())
+    if token:
+        text = text.replace(token, "***")
+    return text[:_REASON_MAX]
+
+
+def pr_error(
+    response: httpx.Response,
+    token: str,
+    *,
+    refused: str = "forge_refused",
+    refused_statuses: tuple[int, ...] = (400, 405, 406, 409, 422),
+    not_found: str = "forge_pr_not_found",
+) -> ForgeError:
+    """Le refus d'une forge sur une opération de pull request, en code du contrat : jeton
+    refusé, droit manquant, objet introuvable, opération refusée (avec la raison de la
+    forge), forge injoignable."""
+    status = response.status_code
+    reason = forge_reason(response, token)
+    if status == 401 or status == 203 or 300 <= status < 400:
+        return ForgeError("connection_token_invalid")
+    if status == 403:
+        return ForgeError("forge_permission_denied", reason)
+    if status == 404:
+        return ForgeError(not_found, reason)
+    if status in refused_statuses:
+        return ForgeError(refused, reason)
+    return ForgeError("connection_url_unreachable")
 
 
 class ForgeStrategy(Protocol):
@@ -116,4 +192,64 @@ class ForgeStrategy(Protocol):
 
     def form_spec(self) -> ForgeFormSpec:
         """Décrit le formulaire d'ajout de cette forge (URL par défaut, etc.)."""
+        ...
+
+    # --- Pull requests (enabler 9200614c), toujours avec le jeton de la personne -------
+
+    async def open_pull_request(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        token: str,
+        repo: str,
+        *,
+        source: str,
+        target: str,
+        title: str,
+        description: str,
+    ) -> PullRequest:
+        """Ouvre une PR de la branche `source` vers `target`."""
+        ...
+
+    async def get_pull_request(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, pr_id: str
+    ) -> PullRequest:
+        """Lit une PR : état, branches, auteur, lien."""
+        ...
+
+    async def list_pull_requests(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, *, target: str
+    ) -> list[PullRequest]:
+        """Les PR ouvertes vers la branche `target`, de la plus ancienne à la plus récente."""
+        ...
+
+    async def close_pull_request(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        token: str,
+        repo: str,
+        pr_id: str,
+        comment: str | None = None,
+    ) -> PullRequest:
+        """Ferme une PR sans la fusionner, avec un commentaire facultatif."""
+        ...
+
+    async def merge_pull_request(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        token: str,
+        repo: str,
+        pr_id: str,
+        message: str | None = None,
+    ) -> PullRequest:
+        """Fusionne une PR par l'API de la forge (les protections de branche de la forge
+        s'appliquent) ; un refus lève `forge_merge_refused` avec la raison de la forge."""
+        ...
+
+    async def delete_branch(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, branch: str
+    ) -> None:
+        """Supprime une branche du dépôt."""
         ...

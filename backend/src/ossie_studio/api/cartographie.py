@@ -22,9 +22,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
-from ossie_studio.api.list_index import ListIndex
 from ossie_studio.cartographie.catalog import ArchimateType, catalog
+from ossie_studio.cartographie.categories import Category, TypeCategories, cleaned
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
+from ossie_studio.cartographie.indexed import IndexedCartographie
+from ossie_studio.cartographie.indexed import load as indexed_load
 from ossie_studio.cartographie.model import (
     ARCHIMATE_KEY,
     BASE_PROPERTIES,
@@ -37,6 +39,7 @@ from ossie_studio.cartographie.model import (
     properties_schema,
     type_path,
 )
+from ossie_studio.cartographie.referentiel_links import extend_path
 from ossie_studio.cartographie.renames import follow_type_renames
 from ossie_studio.cartographie.rules import involved_relations
 from ossie_studio.cartographie.service import CartographieTarget
@@ -58,10 +61,6 @@ BPMN_EDITOR_PATH = "/api/bpmn"
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie")
 
-# Liste des types : lue une fois par empreinte de `cartographie/` (ticket 0373780f).
-_TYPES_INDEX: ListIndex[list[dict[str, Any]]] = ListIndex()
-
-
 class TypeBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = ""
@@ -69,9 +68,31 @@ class TypeBody(BaseModel):
     archimate: str = ""
 
 
+class CategoryBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    slug: str
+    label: str
+
+
+class CategoriesBody(BaseModel):
+    """Les catégories d'un type (ticket fc3d76ee) : dans l'ordre, et la catégorie
+    de chaque propriété rangée."""
+
+    model_config = ConfigDict(extra="forbid")
+    categories: list[CategoryBody] = Field(default_factory=list)
+    properties: dict[str, str] = Field(default_factory=dict)
+
+    def value(self) -> TypeCategories:
+        return TypeCategories(
+            [Category(c.slug, c.label.strip()) for c in self.categories], dict(self.properties)
+        )
+
+
 class SchemaBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_: dict[str, Any] = Field(alias="schema")
+    # Absent : les catégories du fichier d'extension sont gardées (agents, anciens écrans).
+    categories: CategoriesBody | None = None
 
 
 def api_error(exc: CartographieError) -> ApiError:
@@ -148,23 +169,26 @@ def _catalog_payload() -> dict[str, object]:
     }
 
 
-def _summaries(space: Cartographie) -> list[dict[str, Any]]:
+def _summaries(space: IndexedCartographie) -> list[dict[str, Any]]:
     """Les types de l'espace, par libellé, avec le nombre de propriétés ajoutées et
-    d'objets ; et le nombre de problèmes trouvés à la lecture."""
+    d'objets, lus dans l'index des documents (ticket 06171fd3) : sans parcourir la
+    cartographie."""
     counts: dict[str, int] = {}
-    for _path, obj in space.objects.values():
+    for obj in space.objects.values():
         counts[obj.type] = counts.get(obj.type, 0) + 1
-    types = sorted(space.types.values(), key=lambda t: (t.title.casefold(), t.slug))
+    types = sorted(
+        space.types.items(), key=lambda t: (str(t[1].get("title") or "").casefold(), t[0])
+    )
     return [
         {
-            "slug": t.slug,
-            "title": t.title,
-            "archimate": t.archimate,
-            "path": type_path(t.slug),
-            "properties": len(t.properties),
-            "objects": counts.get(t.slug, 0),
+            "slug": slug,
+            "title": str(fields.get("title") or ""),
+            "archimate": str(fields.get("archimate") or ""),
+            "path": type_path(slug),
+            "properties": int(fields.get("properties") or 0),
+            "objects": counts.get(slug, 0),
         }
-        for t in types
+        for slug, fields in types
     ]
 
 
@@ -194,14 +218,7 @@ async def list_types(
     son brouillon, pas encore publié) ou « modified »."""
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
-        # Les objets comptent aussi (nombre par type) : tout `cartographie/`.
-        signature, _paths = await target.signature(f"{CARTO_DIR}/")
-        key = (space_id, branch_id, workdir.user_id, workdir.published_only)
-        items = _TYPES_INDEX.get(key, signature)
-        if items is None:
-            space = await target.cartographie()
-            items = _summaries(space)
-            _TYPES_INDEX.put(key, signature, items)
+        items = _summaries(await indexed_load(conn, await target.indexed_view()))
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     states = await draft_states(conn, workdir, branch_id)
@@ -315,6 +332,8 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
     path = type_path(slug)
     state = states.get(path)
     cat = catalog()
+    extend = extend_path(slug)
+    cats = space.categories.get(slug, TypeCategories())
     return {
         "slug": slug,
         "title": ctype.title,
@@ -327,7 +346,16 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         # Le schéma des `proprietes` d'un objet de ce type (fiche d'un objet).
         "object_schema": properties_schema(ctype, cat.get(ctype.archimate)),
         "state": state if state in ("created", "modified") else None,
-        "problems": [problem_payload(p) for p in space.problems if p.path == path],
+        "problems": [
+            problem_payload(p)
+            for p in space.problems
+            if p.path == path or (p.path == extend and p.code.startswith("category_"))
+        ],
+        # Catégories des propriétés ajoutées (ticket fc3d76ee) : une entrée qui cite
+        # une propriété ou une catégorie inexistante est ignorée ici (signalée dans
+        # `problems`, retirée au prochain enregistrement).
+        "categories": cleaned(cats, ctype.properties).payload(),
+        "extend_path": extend,
         # Onglet « Relations » (ticket 2643fd8f) : pour chaque type de relation de
         # l'espace, les cibles qu'ArchiMate permet depuis ce type ; les écarts sont
         # dans `document` (`x-relations`). La règle effective reste calculée par le
@@ -369,11 +397,13 @@ async def get_type(
     return _detail(space, slug, await draft_states(conn, workdir, branch_id))
 
 
-def _save_type_following(root: Path, ctype: CartoType) -> CartoType:
+def _save_type_following(
+    root: Path, ctype: CartoType, categories: TypeCategories | None = None
+) -> CartoType:
     """Enregistre le type ; une propriété renommée l'est aussi dans ses objets
     (save_type) et ses imports, dans le même commit du brouillon (ticket 859579bb)."""
     before = read_cartographie(root).types.get(ctype.slug)
-    saved = save_type(root, ctype, create=False)
+    saved = save_type(root, ctype, create=False, categories=categories)
     if before is not None:
         follow_type_renames(root, before, saved)
     return saved
@@ -394,10 +424,12 @@ async def save_type_route(
     slug et le type ArchiMate sont figés ; retirer une propriété utilisée par des
     objets, ou rendre des objets invalides, est refusé."""
     ctype = _from_schema(slug, body.schema_)
+    categories = body.categories.value() if body.categories is not None else None
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         _saved, revision = await target.write(
-            f"modifie le type {slug}", lambda root: _save_type_following(root, ctype)
+            f"modifie le type {slug}",
+            lambda root: _save_type_following(root, ctype, categories),
         )
         space = await target.cartographie()
     except CartographieError as exc:

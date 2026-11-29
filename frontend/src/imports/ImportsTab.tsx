@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import { useTranslation } from 'react-i18next'
-import type { ImportsApi, ImportMode, ImportPreview, ImportReading, ImportTrial, ReferentielImportDetail } from '../apiClient'
+import { IMPORT_DELETIONS } from '../apiClient'
+import type { ImportDeletion, ImportsApi, ImportPreview, ImportPreviewFilter, ImportReading, ImportTrial, ReferentielImportDetail } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -130,6 +132,17 @@ function useMapping(imports: ImportsApi, slug: string, label: string, preview: I
   return { pending, setPending, dirty, save }
 }
 
+/** Le contenu d'un fichier en base64, pour l'envoyer en JSON (aperçu, essai). */
+function toBase64(file: File): Promise<string> {
+  // FileReader plutôt que file.arrayBuffer() : le même partout (navigateurs, jsdom).
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''))
+    reader.onerror = () => reject(reader.error ?? new Error('read'))
+    reader.readAsDataURL(file)
+  })
+}
+
 function ExampleTab({
   imports,
   detail,
@@ -139,6 +152,12 @@ function ExampleTab({
   reading,
   onReading,
   mapping,
+  pendingFile,
+  onPickFile,
+  picking,
+  pickError,
+  deletion,
+  onDeletion,
 }: {
   imports: ImportsApi
   detail: ReferentielImportDetail
@@ -150,6 +169,14 @@ function ExampleTab({
   onReading: (next: ImportReading) => void
   /** Les choix de propriété en attente, tenus par l'import (survivent au changement d'onglet). */
   mapping: MappingState
+  /** Ticket c7610715 : fichier choisi et stratégie choisie restent en attente jusqu'à
+   * « Enregistrer » (en haut de l'écran), comme le template et la lecture. */
+  pendingFile: File | null
+  onPickFile: (file: File) => void
+  picking: boolean
+  pickError: unknown
+  deletion: ImportDeletion
+  onDeletion: (deletion: ImportDeletion) => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -159,14 +186,11 @@ function ExampleTab({
         queryClient.invalidateQueries({ queryKey: [k] }),
       ),
     )
-  const upload = useMutation({
-    mutationFn: (file: File) => imports.uploadExample(detail.slug, file),
-    onSuccess: refresh,
-  })
   const saveReading = useMutation({
     mutationFn: () => imports.setReading(detail.slug, reading),
     onSuccess: refresh,
   })
+  // Avec un fichier en attente, la lecture s'enregistre avec lui (« Enregistrer » du haut).
   const readingChanged =
     reading.separator !== detail.separator ||
     reading.encoding !== detail.encoding ||
@@ -213,11 +237,37 @@ function ExampleTab({
   const { pending, setPending, dirty: mappingDirty, save: setMapping } = mapping
   return (
     <div className="stack">
-      <ErrorList messages={[upload.error, saveReading.error, previewError].flatMap((e) => (e ? errorMessages(t, e) : []))} />
+      <ErrorList
+        messages={[pickError, saveReading.error, previewError].flatMap((e) =>
+          e ? errorMessages(t, e) : [],
+        )}
+      />
+      <div className="row ref-import-deletion">
+        <label className="field">
+          <span className="field-label">{t('refImportDeletion')}</span>
+          <select
+            className="input"
+            value={deletion}
+            disabled={readOnly}
+            onChange={(e) => onDeletion(e.target.value as ImportDeletion)}
+          >
+            {IMPORT_DELETIONS.map((d) => (
+              <option key={d} value={d}>
+                {t(`refImportDeletion_${d}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="field-hint ref-import-deletion-help" aria-live="polite">
+          {t(`refImportDeletionHelp_${deletion}`)}
+        </p>
+      </div>
       <p className="muted">
-        {detail.example_size > 0
-          ? t('refImportExampleCurrent', { name: detail.example_name, size: detail.example_size })
-          : t('refImportExampleNone')}
+        {pendingFile
+          ? t('refImportExamplePending', { name: pendingFile.name, size: pendingFile.size })
+          : detail.example_size > 0
+            ? t('refImportExampleCurrent', { name: detail.example_name, size: detail.example_size })
+            : t('refImportExampleNone')}
       </p>
       {!readOnly ? (
         <div className="field">
@@ -235,9 +285,11 @@ function ExampleTab({
                   ? '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
                   : '.json,application/json'
             }
+            disabled={picking}
             onChange={(e) => {
               const file = e.target.files?.[0]
-              if (file) upload.mutate(file)
+              e.target.value = ''
+              if (file) onPickFile(file)
             }}
           />
         </div>
@@ -284,7 +336,7 @@ function ExampleTab({
             />
             {t('refImportHeader')}
           </label>
-          {!readOnly && readingChanged ? (
+          {!readOnly && readingChanged && !pendingFile ? (
             <BusyButton
               type="button"
               className="btn btn-sm"
@@ -330,7 +382,7 @@ function ExampleTab({
             />
             {t('refImportHeader')}
           </label>
-          {!readOnly && readingChanged ? (
+          {!readOnly && readingChanged && !pendingFile ? (
             <BusyButton
               type="button"
               className="btn btn-sm"
@@ -432,15 +484,41 @@ function ExampleTab({
 // L'aperçu des premières lignes et les chemins détectés, dans leur propre onglet
 // (ticket c2e5078c) : l'onglet « Fichier d'exemple » garde le dépôt, la lecture et
 // les colonnes du modèle.
+const NO_FILTER: ImportPreviewFilter = { q: '', colonne: '', lignes: '' }
+
+export function filtering(filter: ImportPreviewFilter): boolean {
+  return Boolean(filter.q.trim() || filter.colonne || filter.lignes.trim())
+}
+
+/** Valeur stabilisée après une courte pause de saisie : un appel au serveur par
+ * intention, pas un par touche. */
+function useSettled<T>(value: T, delay = 300): T {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delay)
+    return () => clearTimeout(timer)
+  }, [value, delay])
+  return settled
+}
+
 function PreviewTab({
   preview,
   unreadable,
   onClear,
+  filter,
+  onFilter,
+  filtered,
+  filterError,
 }: {
   preview: ImportPreview | undefined
   unreadable: boolean
   /** Absent : rien à nettoyer (pas de fichier d'exemple) ou lecture seule. */
   onClear?: () => void
+  /** Filtres (ticket 32e41ab7) : appliqués par le serveur sur tout le fichier. */
+  filter: ImportPreviewFilter
+  onFilter: (next: ImportPreviewFilter) => void
+  filtered: ImportPreview | undefined
+  filterError: unknown
 }) {
   const { t } = useTranslation()
   // Cases dépliées, « ligne:colonne » (ticket 49f41fa2).
@@ -490,6 +568,10 @@ function PreviewTab({
         <p className="empty-note">{t('refImportPreviewEmpty')}</p>
       </div>
     )
+  const active = filtering(filter)
+  // Pendant le filtrage, les dernières lignes reçues restent affichées.
+  const shown = active ? (filtered ?? preview) : preview
+  const numbers = shown.numbers ?? shown.rows.map((_, i) => i + 1)
   const toggle = (key: string) =>
     setOpen((prev) => {
       const next = new Set(prev)
@@ -500,7 +582,48 @@ function PreviewTab({
   return (
     <div className="stack">
       {clear}
-      <h4>{t('refImportPreview', { count: preview.count })}</h4>
+      <div className="panel import-preview-filters">
+        <input
+          type="search"
+          className="input"
+          aria-label={t('refImportFilterText')}
+          placeholder={t('refImportFilterText')}
+          value={filter.q}
+          onChange={(e) => onFilter({ ...filter, q: e.target.value })}
+        />
+        <select
+          className="select"
+          aria-label={t('refImportFilterColumn')}
+          value={filter.colonne}
+          onChange={(e) => onFilter({ ...filter, colonne: e.target.value })}
+        >
+          <option value="">{t('refImportFilterAllColumns')}</option>
+          {preview.columns.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+        <input
+          className="input mono import-preview-lines"
+          aria-label={t('refImportFilterLines')}
+          placeholder={t('refImportFilterLinesHint')}
+          value={filter.lignes}
+          onChange={(e) => onFilter({ ...filter, lignes: e.target.value })}
+        />
+        {active ? (
+          <button type="button" className="btn btn-sm" onClick={() => onFilter(NO_FILTER)}>
+            {t('refImportFilterClear')}
+          </button>
+        ) : null}
+      </div>
+      <ErrorList messages={filterError ? errorMessages(t, filterError) : []} />
+      <h4>
+        {active && shown.matched !== undefined
+          ? t('refImportPreviewMatched', { count: shown.matched, total: shown.count, shown: shown.rows.length })
+          : t('refImportPreview', { count: preview.count })}
+      </h4>
+      {active && shown.rows.length === 0 ? <p className="empty-note">{t('refImportFilterNone')}</p> : null}
       <div className="panel table-wrap">
         {/* Traits discrets entre colonnes et numéro de ligne (ticket 49f41fa2). */}
         <table className="table import-preview" aria-label={t('refImportPreviewTable')}>
@@ -513,12 +636,13 @@ function PreviewTab({
             </tr>
           </thead>
           <tbody>
-            {preview.rows.map((row, i) => (
-              <tr key={i}>
-                <td className="import-preview-num">{i + 1}</td>
+            {shown.rows.map((row, i) => (
+              <tr key={numbers[i] ?? i}>
+                {/* Le vrai numéro de la ligne dans le fichier, filtre ou non. */}
+                <td className="import-preview-num">{numbers[i] ?? i + 1}</td>
                 {preview.columns.map((c) => {
                   const text = shownCell(row[c])
-                  const key = `${i}:${c}`
+                  const key = `${numbers[i] ?? i}:${c}`
                   if (text.length <= PREVIEW_CUT) return <td key={c}>{text}</td>
                   // Au-delà de 50 caractères : le début et « … » ; un clic sur la
                   // case montre tout, un autre replie.
@@ -562,6 +686,7 @@ function ImportView({
   slug,
   readOnly,
   onDeleted,
+  bodyHost = null,
 }: {
   spaceId: string
   branchId: string
@@ -570,10 +695,13 @@ function ImportView({
   slug: string
   readOnly: boolean
   onDeleted: () => void
+  /** Où poser le contenu du sous-onglet (ticket f40f87f7, voir ImportsTab). */
+  bodyHost?: HTMLElement | null
 }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const [sub, setSub] = useState<Sub>('example')
+  const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const detail = useQuery({
@@ -584,8 +712,12 @@ function ImportView({
   const [reading, setReading] = useState<ImportReading | null>(null)
   const [template, setTemplate] = useState<string | null>(null)
   const [trial, setTrial] = useState<ImportTrial | null>(null)
-  // Le mode de l'import : l'essai le suit (en remplacement, il compte les suppressions).
-  const [mode, setMode] = useState<ImportMode>('merge')
+  // Ticket c7610715 (Gael : « la page ne détecte pas le changement et n'active pas le
+  // bouton Enregistrer ») : le fichier d'exemple choisi et la stratégie choisie restent
+  // en attente, comme le template et la lecture, jusqu'à « Enregistrer » du haut. En
+  // attente, le fichier sert déjà à l'aperçu, à « Résoudre » et à « Tester ».
+  const [pendingFile, setPendingFile] = useState<{ file: File; base64: string } | null>(null)
+  const [pendingDeletion, setPendingDeletion] = useState<ImportDeletion | null>(null)
   useEffect(() => {
     if (data) {
       setReading({ separator: data.separator, encoding: data.encoding, header: data.header, sheet: data.sheet ?? '' })
@@ -595,13 +727,27 @@ function ImportView({
   const effective =
     reading ?? (data ? { separator: data.separator, encoding: data.encoding, header: data.header, sheet: data.sheet ?? '' } : null)
   // L'aperçu suit les réglages affichés, avant même de les enregistrer.
+  const pendingBase64 = pendingFile?.base64
+  const tabular = data?.format === 'csv' || data?.format === 'xlsx'
+  const hasExample = data !== undefined && (data.example_size > 0 || pendingFile !== null)
   const preview = useQuery({
-    queryKey: ['referentielImportPreview', spaceId, branchId, name, slug, effective, data?.example_size],
-    queryFn: () =>
-      imports.preview(slug, data?.format === 'csv' || data?.format === 'xlsx' ? effective ?? undefined : undefined),
-    enabled: data !== undefined && data.example_size > 0,
+    queryKey: ['referentielImportPreview', spaceId, branchId, name, slug, effective, data?.example_size, pendingBase64],
+    queryFn: () => imports.preview(slug, tabular ? effective ?? undefined : undefined, undefined, pendingBase64),
+    enabled: hasExample,
   })
   const mapping = useMapping(imports, slug, data?.label ?? slug, preview.data, readOnly)
+  // Filtres de l'aperçu (ticket 32e41ab7) : une requête à part, pour que la
+  // comparaison colonnes / propriétés reste celle du fichier entier.
+  const [filter, setFilter] = useState<ImportPreviewFilter>(NO_FILTER)
+  const settled = useSettled(filter)
+  const filtered = useQuery({
+    queryKey: ['referentielImportPreview', spaceId, branchId, name, slug, effective, data?.example_size, pendingBase64, settled],
+    queryFn: () => imports.preview(slug, tabular ? effective ?? undefined : undefined, settled, pendingBase64),
+    enabled: hasExample && filtering(settled),
+    placeholderData: (previous) => previous,
+    // Un refus (numéros mal écrits) ne change pas en réessayant : le dire aussitôt.
+    retry: false,
+  })
   const refresh = () =>
     Promise.all(
       ['referentielImport', 'referentielImports', 'draft', 'draftChanges'].map((k) =>
@@ -621,7 +767,15 @@ function ImportView({
   // doit montrer ce que le moteur a lu, même si l'éditeur a changé depuis.
   const [trialSource, setTrialSource] = useState('')
   const run = useMutation({
-    mutationFn: (source: string) => imports.trial(slug, source, mode),
+    // L'essai suit la stratégie de suppression affichée (ticket 6d36073b), et le
+    // fichier d'exemple en attente avec ses réglages (ticket c7610715).
+    mutationFn: (source: string) =>
+      imports.trial(
+        slug,
+        source,
+        pendingDeletion ?? undefined,
+        pendingFile && effective ? { example: pendingFile.base64, reading: effective } : undefined,
+      ),
     onSuccess: (result, source) => {
       setTrial(result)
       setTrialSource(source)
@@ -630,7 +784,7 @@ function ImportView({
   // « Résoudre le template » (ticket 0598c41b) : écrit d'après le modèle et les
   // colonnes du fichier d'exemple ; le texte va dans l'éditeur, non enregistré.
   const resolve = useMutation({
-    mutationFn: () => imports.resolve(slug, data?.format === 'csv' || data?.format === 'xlsx' ? effective ?? undefined : undefined),
+    mutationFn: () => imports.resolve(slug, tabular ? effective ?? undefined : undefined, pendingBase64),
     onSuccess: (result) => setTemplate(result.template),
   })
   const saveTemplate = useMutation({
@@ -659,32 +813,184 @@ function ImportView({
       reading.header !== data.header ||
       (reading.sheet ?? '') !== (data.sheet ?? ''))
   const templateDirty = !!data && template !== null && template !== data.template
+  const deletionDirty = !!data && pendingDeletion !== null && pendingDeletion !== data.deletion
+  const dirty = !readOnly && (readingDirty || templateDirty || deletionDirty || pendingFile !== null)
+  // Choisir un fichier : ses réglages de lecture devinés tout de suite (comme le
+  // dépôt les aurait devinés), le contenu gardé pour l'aperçu ; rien n'est écrit.
+  const pick = useMutation({
+    mutationFn: async (file: File) => ({ file, base64: await toBase64(file), detected: await imports.detectExample(slug, file) }),
+    onSuccess: ({ file, base64, detected }) => {
+      setPendingFile({ file, base64 })
+      setReading({ ...detected, sheet: detected.sheet ?? '' })
+    },
+  })
   useUnsaved(
     `import:${slug}`,
     {
       label: `${t('refTab_imports')} · ${data?.label ?? slug}`,
-      dirty: !readOnly && (readingDirty || templateDirty),
+      dirty,
       saveable: true,
     },
     async () => {
-      // Réglages de lecture : enregistrés par l'onglet « Exemple » d'ordinaire ;
-      // ici, l'appel direct (l'onglet peut ne pas être affiché).
-      if (readingDirty && reading) {
+      // Le fichier d'abord : son dépôt redevine la lecture, que la personne a pu
+      // corriger ensuite ; on réécrit donc la lecture affichée après lui.
+      if (pendingFile) {
+        await imports.uploadExample(slug, pendingFile.file)
+        if (reading) await imports.setReading(slug, reading)
+      } else if (readingDirty && reading) {
+        // Réglages de lecture : enregistrés par l'onglet « Exemple » d'ordinaire ;
+        // ici, l'appel direct (l'onglet peut ne pas être affiché).
         await imports.setReading(slug, reading)
-        await refresh()
       }
-      if (templateDirty) await saveTemplate.mutateAsync()
+      if (deletionDirty && pendingDeletion) await imports.setDeletion(slug, pendingDeletion)
+      if (templateDirty) await imports.saveTemplate(slug, template ?? '')
+      setPendingFile(null)
+      setPendingDeletion(null)
+      await Promise.all(
+        ['referentielImport', 'referentielImports', 'referentielImportPreview', 'draft', 'draftChanges'].map((k) =>
+          queryClient.invalidateQueries({ queryKey: [k] }),
+        ),
+      )
     },
     () => {
       if (!data) return
       setReading({ separator: data.separator, encoding: data.encoding, header: data.header, sheet: data.sheet ?? '' })
       setTemplate(data.template)
+      setPendingFile(null)
+      setPendingDeletion(null)
     },
   )
   if (!data || !effective) {
     return detail.isLoading ? <p className="muted">{t('loading')}</p> : <ErrorList messages={detail.error ? errorMessages(t, detail.error) : []} />
   }
   const errorLine = trial?.template_problems.find((p) => p.line)?.line ?? null
+  // Le contenu du sous-onglet ; posé sous la liste des imports quand il y en a une
+  // à gauche (type de cartographie), pour être collé au bord gauche.
+  const body = (
+    <>
+      {sub === 'example' ? (
+        <ExampleTab
+          imports={imports}
+          detail={data}
+          readOnly={readOnly}
+          preview={preview.data}
+          previewError={preview.error}
+          reading={effective}
+          onReading={setReading}
+          mapping={mapping}
+          pendingFile={pendingFile?.file ?? null}
+          onPickFile={(file) => pick.mutate(file)}
+          picking={pick.isPending}
+          pickError={pick.error}
+          deletion={pendingDeletion ?? data.deletion}
+          onDeletion={setPendingDeletion}
+        />
+      ) : sub === 'preview' ? (
+        <>
+          <ErrorList messages={clearExample.error ? errorMessages(t, clearExample.error) : []} />
+          <PreviewTab
+            preview={preview.data}
+            unreadable={preview.isError}
+            onClear={
+              readOnly ? undefined : pendingFile ? () => setPendingFile(null) : data.example_size > 0 ? () => clearExample.mutate() : undefined
+            }
+            filter={filter}
+            onFilter={setFilter}
+            filtered={filtering(settled) ? filtered.data : undefined}
+            filterError={filtering(settled) ? filtered.error : null}
+          />
+        </>
+      ) : (
+        // Disposition (ticket e2b9d7de) : l'éditeur à gauche, jusqu'au bas de la
+        // fenêtre ; à droite, les boutons empilés, le panneau « Importer » puis le
+        // résultat de l'essai.
+        // Même répartition pour les référentiels et les types (ticket 21e44635) :
+        // plus de place à droite pour les messages d'erreur.
+        <div className="ref-template-layout ref-template-layout-wide">
+          <div className="stack">
+            {preview.isError ? (
+              // Sans lecture du fichier, l'éditeur n'a aucune colonne à proposer après « $. » :
+              // le dire, sinon la complétion paraît simplement en panne (ticket 123631e5).
+              <p className="muted" role="note">
+                {t('refImportPathsUnreadable')}
+              </p>
+            ) : null}
+            <TemplateEditor
+              value={template ?? ''}
+              onChange={setTemplate}
+              onRun={() => run.mutate(template ?? '')}
+              onOpenSource={() => setSub('example')}
+              readOnly={readOnly}
+              ariaLabel={t('refImportTemplate')}
+              paths={preview.data?.paths}
+              errorLine={errorLine}
+              loading={t('loading')}
+            />
+          </div>
+          <div className="stack ref-template-side">
+            {/* Une ligne d'icônes (ticket 91ce0a65) : Tester, Résoudre, puis les deux
+                imports. Plus de bouton « Enregistrer le template » : le template
+                s'enregistre avec le bouton « Enregistrer » du haut de l'écran (et
+                Cmd/Ctrl+S), par le registre des modifications (`import:<slug>`). */}
+            <ImportRunPanel
+              imports={imports}
+              detail={data}
+              // L'import lit ce qui est enregistré : tout doit l'être (ticket c7610715).
+              templateSaved={!dirty}
+              readOnly={readOnly}
+              toolbarHost={toolbarHost}
+              leading={
+                <>
+                  <IconButton
+                    icon="play"
+                    label={t('refImportRun', { keys: t(isMac() ? 'refImportRunKeysMac' : 'refImportRunKeys') })}
+                    disabled={run.isPending}
+                    aria-busy={run.isPending}
+                    onClick={() => run.mutate(template ?? '')}
+                  />
+                  {!readOnly ? (
+                    <IconButton
+                      icon="wand"
+                      label={t('refImportResolve')}
+                      disabled={resolve.isPending}
+                      aria-busy={resolve.isPending}
+                      onClick={() => resolve.mutate()}
+                    />
+                  ) : null}
+                </>
+              }
+            />
+            {/* La documentation du langage, là où l'on écrit le template (ticket
+                35342e93) ; adresse en clair pour pouvoir la recopier. */}
+            <p className="small ref-template-doc">
+              {t('refImportJsltDoc')}{' '}
+              <a href={JSLT_DOC_URL} target="_blank" rel="noopener noreferrer" className="link-strong mono">
+                {JSLT_DOC_URL}
+              </a>
+            </p>
+            <div className="stack">
+              <h4>{t('refImportResult')}</h4>
+              {!hasExample ? <p className="empty-note">{t('refImportExampleNone')}</p> : null}
+              {trial ? (
+                <ImportReport
+                  report={trial}
+                  source={trialSource}
+                  itemPath={imports.itemPath}
+                  // Le CSV refait l'essai avec le template essayé (ticket 941de5c4).
+                  download={{
+                    fetch: () => imports.errorsCsv(slug, { template: trialSource, file: pendingFile?.file }),
+                    name: `erreurs-${slug}.csv`,
+                  }}
+                />
+              ) : (
+                <p className="muted">{t('refImportResultHint')}</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
   return (
     <div className="stack">
       <div className="row">
@@ -732,6 +1038,8 @@ function ImportView({
           </div>
         </div>
       ) : null}
+      {/* Les icônes du template se posent à droite de cette ligne (ticket 21e44635). */}
+      <div className="row ref-import-subtabs">
       <div className="tabs" role="tablist">
         {(['example', 'preview', 'template'] as Sub[]).map((key, index) => (
           <button
@@ -746,106 +1054,9 @@ function ImportView({
           </button>
         ))}
       </div>
-      {sub === 'example' ? (
-        <ExampleTab
-          imports={imports}
-          detail={data}
-          readOnly={readOnly}
-          preview={preview.data}
-          previewError={preview.error}
-          reading={effective}
-          onReading={setReading}
-          mapping={mapping}
-        />
-      ) : sub === 'preview' ? (
-        <>
-          <ErrorList messages={clearExample.error ? errorMessages(t, clearExample.error) : []} />
-          <PreviewTab
-            preview={preview.data}
-            unreadable={preview.isError}
-            onClear={!readOnly && data.example_size > 0 ? () => clearExample.mutate() : undefined}
-          />
-        </>
-      ) : (
-        // Disposition (ticket e2b9d7de) : l'éditeur à gauche, jusqu'au bas de la
-        // fenêtre ; à droite, les boutons empilés, le panneau « Importer » puis le
-        // résultat de l'essai.
-        <div className="ref-template-layout">
-          <div className="stack">
-            {preview.isError ? (
-              // Sans lecture du fichier, l'éditeur n'a aucune colonne à proposer après « $. » :
-              // le dire, sinon la complétion paraît simplement en panne (ticket 123631e5).
-              <p className="muted" role="note">
-                {t('refImportPathsUnreadable')}
-              </p>
-            ) : null}
-            <TemplateEditor
-              value={template ?? ''}
-              onChange={setTemplate}
-              onRun={() => run.mutate(template ?? '')}
-              onOpenSource={() => setSub('example')}
-              readOnly={readOnly}
-              ariaLabel={t('refImportTemplate')}
-              paths={preview.data?.paths}
-              errorLine={errorLine}
-              loading={t('loading')}
-            />
-          </div>
-          <div className="stack ref-template-side">
-            <div className="stack ref-template-actions">
-              <BusyButton type="button" className="btn" busy={run.isPending} busyText={t('refImportRunBusy')} onClick={() => run.mutate(template ?? '')}>
-                {t('refImportRun', { keys: t(isMac() ? 'refImportRunKeysMac' : 'refImportRunKeys') })}
-              </BusyButton>
-              {!readOnly ? (
-                <BusyButton
-                  type="button"
-                  className="btn"
-                  busy={resolve.isPending}
-                  busyText={t('refImportResolveBusy')}
-                  onClick={() => resolve.mutate()}
-                >
-                  {t('refImportResolve')}
-                </BusyButton>
-              ) : null}
-              {!readOnly ? (
-                <BusyButton
-                  type="button"
-                  className="btn btn-primary"
-                  busy={saveTemplate.isPending}
-                  busyText={t('refSaveBusy')}
-                  disabled={template === data.template}
-                  onClick={() => saveTemplate.mutate()}
-                >
-                  {t('refImportTemplateSave')}
-                </BusyButton>
-              ) : null}
-            </div>
-            {/* La documentation du langage, là où l'on écrit le template (ticket
-                35342e93) ; adresse en clair pour pouvoir la recopier. */}
-            <p className="small ref-template-doc">
-              {t('refImportJsltDoc')}{' '}
-              <a href={JSLT_DOC_URL} target="_blank" rel="noopener noreferrer" className="link-strong mono">
-                {JSLT_DOC_URL}
-              </a>
-            </p>
-            {!readOnly ? (
-              <ImportRunPanel
-                name={name}
-                imports={imports}
-                detail={data}
-                mode={mode}
-                onMode={setMode}
-                templateSaved={template === data.template}
-              />
-            ) : null}
-            <div className="stack">
-              <h4>{t('refImportResult')}</h4>
-              {data.example_size === 0 ? <p className="empty-note">{t('refImportExampleNone')}</p> : null}
-              {trial ? <ImportReport report={trial} source={trialSource} /> : <p className="muted">{t('refImportResultHint')}</p>}
-            </div>
-          </div>
-        </div>
-      )}
+      <div ref={setToolbarHost} className="ref-import-toolbar-slot" />
+      </div>
+      {bodyHost ? createPortal(body, bodyHost) : body}
     </div>
   )
 }
@@ -856,15 +1067,23 @@ export function ImportsTab({
   name,
   imports,
   readOnly,
+  listHost = null,
 }: {
   spaceId: string
   branchId: string
   name: string
   imports: ImportsApi
   readOnly: boolean
+  /** Ticket 645e7995 : la liste des imports se pose dans cet élément (colonne de
+   * gauche de l'écran des référentiels) ; l'import ouvert prend alors toute la
+   * largeur. Absent (type de cartographie) : la liste reste à gauche de l'import. */
+  listHost?: HTMLElement | null
 }) {
   const { t, i18n } = useTranslation()
   const [adding, setAdding] = useState(false)
+  // Type de cartographie (ticket f40f87f7) : le contenu de l'import ouvert se pose
+  // sous la liste et l'en-tête, sur toute la largeur, collé au bord gauche.
+  const [bodyHost, setBodyHost] = useState<HTMLDivElement | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const list = useQuery({
     queryKey: ['referentielImports', spaceId, branchId, name],
@@ -877,8 +1096,7 @@ export function ImportsTab({
   // (bug 9cf80cdb ; avant, ils étaient perdus sans un mot).
   const { guard, dialog } = useSwitchGuard()
   const leaving = current ? [`import:${current}`, `import-mapping:${current}`] : []
-  return (
-    <div className="ref-imports-layout">
+  const listPanel = (
       <aside className="panel stack" aria-label={t('refImports')}>
         <ErrorList messages={list.error ? errorMessages(t, list.error) : []} />
         {!readOnly ? (
@@ -905,31 +1123,39 @@ export function ImportsTab({
           ))}
         </ul>
       </aside>
-      <section className="stack">
-        {dialog}
-        {adding ? (
-          <AddImportDialog
-            imports={imports}
-            onClose={() => setAdding(false)}
-            onCreated={(slug) => {
-              setAdding(false)
-              setSelected(slug)
-            }}
-          />
-        ) : null}
-        {current ? (
-          <ImportView
-            key={current}
-            spaceId={spaceId}
-            branchId={branchId}
-            name={name}
-            imports={imports}
-            slug={current}
-            readOnly={readOnly}
-            onDeleted={() => setSelected(null)}
-          />
-        ) : null}
-      </section>
+  )
+  return (
+    <div className="stack">
+      <div className={listHost ? 'ref-imports-layout ref-imports-layout-full' : 'ref-imports-layout'}>
+        {listHost ? createPortal(listPanel, listHost) : listPanel}
+        <section className="stack">
+          {dialog}
+          {adding ? (
+            <AddImportDialog
+              imports={imports}
+              onClose={() => setAdding(false)}
+              onCreated={(slug) => {
+                setAdding(false)
+                setSelected(slug)
+              }}
+            />
+          ) : null}
+          {current ? (
+            <ImportView
+              key={current}
+              spaceId={spaceId}
+              branchId={branchId}
+              name={name}
+              imports={imports}
+              slug={current}
+              readOnly={readOnly}
+              onDeleted={() => setSelected(null)}
+              bodyHost={listHost ? null : bodyHost}
+            />
+          ) : null}
+        </section>
+      </div>
+      {listHost ? null : <div ref={setBodyHost} className="ref-imports-body" />}
     </div>
   )
 }

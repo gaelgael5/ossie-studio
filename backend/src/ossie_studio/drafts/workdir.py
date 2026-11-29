@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,13 +19,22 @@ from typing import TypeVar
 import asyncpg
 import structlog
 
+from ossie_studio.doc_index.service import (
+    Comparison,
+    compare_draft,
+    compare_published,
+    record_draft_write,
+)
+from ossie_studio.doc_index.store import View, ViewKey, db_get_view, db_view_outdated
 from ossie_studio.drafts.store import (
+    DraftChange,
     DraftObject,
     DraftObjectTooLargeError,
     DraftPathError,
     db_get_draft,
     db_list_objects,
     db_replace_draft,
+    db_set_objects,
 )
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX
 from ossie_studio.spaces.gitcli import run_git, show_files
@@ -73,6 +82,14 @@ async def _blob_bytes(copy: Path, env: dict[str, str], blob: str | None) -> byte
     )
     out, _ = await proc.communicate()
     return out if proc.returncode == 0 else None
+
+
+async def _stale(conn: asyncpg.Connection, view: View | None, head: str) -> bool:
+    """La vue de l'index est-elle à comparer de nouveau à Git (ticket 06171fd3) : jamais
+    comparée, tirée d'une autre tête, ou indexée par une extraction plus ancienne ?"""
+    if view is None or not view.compared or view.head != head:
+        return True
+    return await db_view_outdated(conn, view.id)
 
 
 class DraftWorkdir:
@@ -242,6 +259,7 @@ class DraftWorkdir:
                     head_commit=ctx.head,
                     changes=changes,
                 )
+                await self._index(conn, space_id, ctx, before, changes)
                 if draft is None:
                     return True, DraftState(draft_id=None, revision=0, objects=[])
                 objects = await db_list_objects(conn, draft.id)
@@ -251,7 +269,132 @@ class DraftWorkdir:
             raise WorkdirError("draft_object_too_large") from None
         return True, DraftState(draft_id=draft.id, revision=draft.revision, objects=objects)
 
+    async def _index(
+        self,
+        conn: asyncpg.Connection,
+        space_id: uuid.UUID,
+        ctx: ViewContext,
+        before: DraftState,
+        changes: list[DraftChange],
+    ) -> None:
+        """L'index des documents (enabler 15863091) suit chaque enregistrement, par
+        n'importe quel écrivain (écran, agent, import, collecte) : c'est le seul point
+        où les services écrivent dans le brouillon. Les fichiers dont le contenu a
+        changé prennent leur nouvelle empreinte et passent `a_valider`, comme ceux qui
+        les citent. Un cache : son échec est journalisé, jamais celui de l'écriture."""
+        previous = {o.path: o for o in before.objects}
+        current = {c.path: c for c in changes}
+        writes: dict[str, bytes | None] = {}
+        for path in previous.keys() | current.keys():
+            old, new = previous.get(path), current.get(path)
+            if new is not None:
+                if old is None or old.content != new.content:
+                    writes[path] = new.content
+            elif old is not None:
+                # Retour à la version publiée : son contenu est celui de la tête.
+                writes[path] = await _blob_bytes(ctx.path, ctx.env, f"{ctx.head}:{path}")
+        if not writes:
+            return
+        key = ViewKey(space_id, self.branch_id, self.user_id)
+        overrides = {c.path: c.content for c in changes}
+        try:
+            async with conn.transaction():
+                await record_draft_write(conn, key, ctx.head, writes, overrides)
+        except Exception:  # un cache ne fait jamais échouer une écriture
+            log.exception("doc_index_write_failed", space_id=str(space_id))
+
     # --- Lectures ------------------------------------------------------------
+
+    async def compare_index(
+        self,
+        space_id: uuid.UUID,
+        slug: str,
+        repo_url: str,
+        username: str,
+        token: str | None,
+    ) -> tuple[Comparison, Comparison]:
+        """Compare à Git, dans l'index des documents (enabler 15863091), la vue publiée
+        de la branche puis celle du brouillon de la personne : un fichier nouveau ou
+        changé est indexé et passe `a_valider`, un fichier disparu est retiré ; ceux
+        qui les citent passent `a_valider`. Rend (publiée, brouillon)."""
+
+        async def fn(ctx: ViewContext, state: DraftState) -> tuple[Comparison, Comparison]:
+            overrides = {o.path: o.content for o in state.objects}
+            key = ViewKey(space_id, self.branch_id, self.user_id)
+            async with self._db() as conn, conn.transaction():
+                published = await compare_published(conn, key, ctx.path, ctx.env, ctx.head)
+                draft = await compare_draft(conn, key, ctx.path, ctx.env, ctx.head, overrides)
+            return published, draft
+
+        return await self.run_in_view(space_id, slug, repo_url, username, token, fn)
+
+    async def indexed_view(
+        self,
+        space_id: uuid.UUID,
+        slug: str,
+        repo_url: str,
+        username: str,
+        token: str | None,
+    ) -> ViewKey:
+        """La vue que lit la personne, dans l'index des documents, d'accord avec Git
+        (ticket 06171fd3) : comparée de nouveau seulement si la tête de la branche a
+        bougé depuis (ou jamais comparée). Les écritures du brouillon la tiennent à
+        jour d'elles-mêmes. Sans brouillon, ou en lecture publiée : la vue publiée
+        (comme `read_branch`)."""
+        published = ViewKey(space_id, self.branch_id)
+        if self.published_only or not await self.has_draft():
+            async with self._manager.read_copy(space_id, slug, repo_url, username, token) as (
+                root,
+                env,
+                head,
+            ):
+                async with self._db() as conn:
+                    if await _stale(conn, await db_get_view(conn, published), head):
+                        async with conn.transaction():
+                            await compare_published(conn, published, root, env, head)
+            return published
+        key = ViewKey(space_id, self.branch_id, self.user_id)
+
+        async def fn(ctx: ViewContext, state: DraftState) -> ViewKey:
+            overrides = {o.path: o.content for o in state.objects}
+            async with self._db() as conn:
+                base_stale = await _stale(conn, await db_get_view(conn, published), ctx.head)
+                mine_stale = await _stale(conn, await db_get_view(conn, key), ctx.head)
+                async with conn.transaction():
+                    if base_stale:
+                        await compare_published(conn, key, ctx.path, ctx.env, ctx.head)
+                    if mine_stale:
+                        await compare_draft(conn, key, ctx.path, ctx.env, ctx.head, overrides)
+            return key
+
+        return await self.run_in_view(space_id, slug, repo_url, username, token, fn)
+
+    async def run_in_view(
+        self,
+        space_id: uuid.UUID,
+        slug: str,
+        repo_url: str,
+        username: str,
+        token: str | None,
+        fn: Callable[[ViewContext, DraftState], Awaitable[_T]],
+    ) -> _T:
+        """Exécute `fn` dans la vue de la personne (branche publiée + son brouillon),
+        sous le verrou de la vue, avec l'état de son brouillon. Rien n'est écrit dans
+        le brouillon (une passe de validation, enabler 6b171b74)."""
+
+        async def run(ctx: ViewContext) -> tuple[_T, None]:
+            return await fn(ctx, await self._state()), None
+
+        return await self._views.run(
+            space_id=space_id,
+            slug=slug,
+            repo_url=repo_url,
+            username=username,
+            token=token,
+            user_id=self.user_id,
+            load=self._state,
+            fn=run,
+        )
 
     async def read_branch(
         self,
@@ -469,6 +612,64 @@ class DraftWorkdir:
                 intent=message[:80],
             )
             return (f"draft:{state.revision}" if changed else None), state
+
+        return await self._views.run(
+            space_id=space_id,
+            slug=slug,
+            repo_url=repo_url,
+            username=username,
+            token=token,
+            user_id=self.user_id,
+            load=self._state,
+            fn=fn,
+        )
+
+    async def replace_objects(
+        self,
+        space_id: uuid.UUID,
+        slug: str,
+        repo_url: str,
+        username: str,
+        token: str | None,
+        plan: Callable[
+            [ViewContext, DraftState, asyncpg.Connection],
+            Awaitable[tuple[_T, list[DraftObject] | None]],
+        ],
+    ) -> _T:
+        """Remplace d'un bloc les objets du brouillon, **empreintes de base comprises**,
+        par ce que rend `plan` (None : rien ne change) : mise de côté, rappel,
+        publication fusionnée ou refusée (ticket e1825225). Sous le verrou de la vue et
+        dans une transaction que `plan` partage pour ses propres écritures ; l'index des
+        documents suit, comme pour toute écriture du brouillon."""
+
+        async def fn(ctx: ViewContext) -> tuple[_T, DraftState | None]:
+            before = await self._state()
+            async with self._db() as conn, conn.transaction():
+                result, objects = await plan(ctx, before, conn)
+                if objects is None:
+                    return result, None
+                try:
+                    await db_set_objects(
+                        conn,
+                        user_id=self.user_id,
+                        space_id=space_id,
+                        branch_id=self.branch_id,
+                        head_commit=ctx.head,
+                        objects=objects,
+                    )
+                except DraftPathError:
+                    raise WorkdirError("draft_path_invalid") from None
+                except DraftObjectTooLargeError:
+                    raise WorkdirError("draft_object_too_large") from None
+                changes = [
+                    DraftChange(o.path, None, o.content)
+                    for o in objects
+                    if o.content is not None or o.base_blob is not None
+                ]
+                await self._index(conn, space_id, ctx, before, changes)
+            # La vue sur le disque ne reflète pas encore le brouillon : sans nouveau
+            # témoin, elle est reconstruite au prochain usage.
+            return result, None
 
         return await self._views.run(
             space_id=space_id,

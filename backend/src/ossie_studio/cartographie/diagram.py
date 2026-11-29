@@ -10,7 +10,12 @@ deux dépôts ; le modèle stocké est le modèle hydraté sans les `data`.
 description, chemin du fichier de règles et du fichier graphique, `documents`
 (chemins des objets chargés), ce qu'on en **retient** (`elements`,
 `relationships` : des clés) et les `vues`, dont les nœuds et connexions désignent
-les objets par leur clé (notes et cadres n'existent que dans la vue). Ni
+les objets par leur clé (notes et cadres n'existent que dans la vue). Deux types
+pouvant porter la même clé (ticket 421832ee), une clé d'un modèle se lit par ses
+`documents` (le chemin d'un objet porte son type) : un modèle ne retient pas deux
+objets de même clé (`model_key_ambiguous`). Le format du standard ne change pas :
+dans le modèle et pour le composant, une relation désigne ses extrémités par leur
+clé seule ; dans la cartographie, par `type/CLÉ`. Ni
 coordonnée ni contenu d'objet (décisions de Gael : « pas de graphique dans ce
 document », les objets ne sont jamais recopiés).
 
@@ -38,11 +43,11 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import urban_archimate
 import yaml
@@ -50,11 +55,19 @@ from jsonschema import Draft202012Validator
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
-from ossie_studio.cartographie.model import CARTO_DIR, CartoObject, object_path, type_path
+from ossie_studio.cartographie.model import (
+    CARTO_DIR,
+    CartoObject,
+    object_path,
+    split_ref,
+    type_path,
+)
 from ossie_studio.cartographie.rules import viewpoints
 from ossie_studio.cartographie.space import Cartographie, read_cartographie, save_object
 from ossie_studio.cartographie.space import delete_object as delete_space_object
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
+from ossie_studio.repo_files import DiskFiles, RepoFiles
+from ossie_studio.roundtrip import write_document
 from ossie_studio.slugs import is_valid_slug
 
 MODELS_DIR = f"{CARTO_DIR}/modeles"
@@ -511,9 +524,40 @@ def dump_rules(rules: Rules) -> str:
     return _dump(rules.document())
 
 
-def _is_relation(space: Cartographie, cat: Catalog, obj: CartoObject) -> bool:
-    ctype = space.types.get(obj.type)
-    base = cat.get(ctype.archimate) if ctype else None
+class MapObject(Protocol):
+    """Ce que les contrôles d'un modèle lisent d'un objet de la cartographie."""
+
+    @property
+    def key(self) -> str: ...
+    @property
+    def type(self) -> str: ...
+    @property
+    def source(self) -> str | None: ...
+    @property
+    def target(self) -> str | None: ...
+    @property
+    def is_relation(self) -> bool: ...
+
+
+class MapView(Protocol):
+    """Ce que les contrôles d'un modèle et de ses règles lisent de la cartographie : la
+    cartographie lue dans les fichiers (`Cartographie`) ou dans l'index des documents
+    (`IndexedCartographie`, ticket 3ad04bfc)."""
+
+    def archimate_of(self, type_slug: str) -> str | None:
+        """Le type ArchiMate d'un type de l'espace ; None s'il n'existe pas."""
+        ...
+
+    def by_path(self) -> Mapping[str, MapObject]:
+        """Les objets, par chemin de leur fichier."""
+        ...
+
+    def find(self, value: str | None) -> tuple[str, MapObject] | None: ...
+
+
+def _is_relation(space: MapView, cat: Catalog, obj: MapObject) -> bool:
+    archimate = space.archimate_of(obj.type)
+    base = cat.get(archimate) if archimate is not None else None
     return base.is_relation if base is not None else obj.is_relation
 
 
@@ -564,7 +608,7 @@ def rule_block(
     return rules.default
 
 
-def check_rules(rules: Rules, path: str, space: Cartographie, cat: Catalog) -> list[Problem]:
+def check_rules(rules: Rules, path: str, space: MapView, cat: Catalog) -> list[Problem]:
     """Les problèmes d'un fichier de règles : un type inconnu (ni de l'espace ni
     ArchiMate), rangé dans la mauvaise section ou réglé deux fois, un chemin de
     valeur mal écrit."""
@@ -576,8 +620,8 @@ def check_rules(rules: Rules, path: str, space: Cartographie, cat: Catalog) -> l
             if slug in seen:
                 problems.append(Problem(path, "rules_type_duplicate", slug, field=where))
             seen.add(slug)
-            ctype = space.types.get(slug)
-            base = cat.get(ctype.archimate if ctype else slug)
+            archimate = space.archimate_of(slug)
+            base = cat.get(archimate if archimate is not None else slug)
             if base is None:
                 problems.append(Problem(path, "rules_type_unknown", slug, field=where))
             elif base.is_relation != (section == "relationships"):
@@ -597,8 +641,19 @@ def check_rules(rules: Rules, path: str, space: Cartographie, cat: Catalog) -> l
 # --- Contrôles du modèle ------------------------------------------------------------------
 
 
+def is_valid_rules_path(path: str) -> bool:
+    """Un fichier de règles du dossier des règles, sans détour (`..`, `.`, segment vide) :
+    le seul qu'un modèle peut citer, et le seul que sa lecture ouvre."""
+    parts = path.split("/")
+    return (
+        path.startswith(f"{RULES_DIR}/")
+        and path.endswith(RULES_SUFFIX)
+        and all(part not in ("", ".", "..") for part in parts)
+    )
+
+
 def check_diagram(
-    diagram: Diagram, path: str, slug: str, space: Cartographie, cat: Catalog
+    diagram: Diagram, path: str, slug: str, space: MapView, cat: Catalog
 ) -> list[Problem]:
     """Les contrôles du modèle contre la cartographie de la branche (les quatre
     premiers contrôles du contrat, et ceux qui garantissent qu'il se lit)."""
@@ -607,12 +662,12 @@ def check_diagram(
     def add(code: str, detail: str, where: str) -> None:
         problems.append(Problem(path, code, detail, field=where))
 
-    if not (diagram.rules.startswith(f"{RULES_DIR}/") and diagram.rules.endswith(RULES_SUFFIX)):
+    if not is_valid_rules_path(diagram.rules):
         add("model_rules_path_invalid", diagram.rules, "regles")
     if diagram.graphic != graphic_path(slug):
         add("model_graphic_path_invalid", diagram.graphic, "graphique")
 
-    by_path = {p: o for p, o in space.objects.values()}
+    by_path = space.by_path()
     loaded: dict[str, str] = {}  # clé -> document
     for i, doc in enumerate(diagram.documents):
         obj = by_path.get(doc)
@@ -620,6 +675,8 @@ def check_diagram(
             add("model_document_duplicate", doc, f"documents[{i}]")
         elif obj is None:
             add("model_document_missing", doc, f"documents[{i}]")
+        elif obj.key in loaded:  # deux types, même clé : la clé du modèle serait ambiguë
+            add("model_key_ambiguous", obj.key, f"documents[{i}]")
         else:
             loaded[obj.key] = doc
 
@@ -641,8 +698,12 @@ def check_diagram(
                     add("model_element_is_relation", key, where)
             elif relation:  # contrôle 2
                 obj = by_path[loaded[key]]
-                for end in (obj.source, obj.target):
-                    if end not in retained:
+                for found in (space.find(obj.source), space.find(obj.target)):
+                    if (
+                        found is None
+                        or found[1].key not in retained
+                        or loaded.get(found[1].key) != found[0]
+                    ):
                         add("model_relation_end_not_retained", key, where)
 
     known_viewpoints = viewpoints()
@@ -727,22 +788,38 @@ class DiagramRead:
 
 def list_diagrams(root: Path) -> list[str]:
     """Les slugs des modèles de la branche, par nom de fichier."""
-    folder = root / MODELS_DIR
-    if not folder.is_dir():
-        return []
-    return sorted(f.name[: -len(MODEL_SUFFIX)] for f in folder.glob(f"*{MODEL_SUFFIX}"))
+    return diagram_slugs(DiskFiles(root))
+
+
+def _slugs(files: RepoFiles, folder: str, suffix: str) -> list[str]:
+    return sorted(
+        rel.rsplit("/", 1)[-1][: -len(suffix)]
+        for rel in files.files_in(folder, suffix, recursive=False)
+    )
+
+
+def diagram_slugs(files: RepoFiles) -> list[str]:
+    """`list_diagrams`, lu par `files` (la copie de travail ou l'index des documents)."""
+    return _slugs(files, MODELS_DIR, MODEL_SUFFIX)
 
 
 def _read_file[T](
-    root: Path, path: str, parse: Callable[[str, str], T], problems: list[Problem], kind: str
+    files: RepoFiles,
+    path: str,
+    parse: Callable[[str, str], T],
+    problems: list[Problem],
+    kind: str,
+    allowed: bool = True,
 ) -> T | None:
-    """Lit un des trois fichiers ; un fichier absent ou illisible devient un problème."""
-    file = root / path
-    if not file.is_file():
+    """Lit un des trois fichiers ; un fichier absent ou illisible devient un problème.
+    Un chemin que le modèle ne peut pas citer (`allowed` faux, signalé par ses contrôles)
+    n'est jamais ouvert : il compte comme absent (il pourrait viser un fichier hors du
+    dépôt)."""
+    if not allowed or not files.is_file(path):
         problems.append(Problem(path, f"{kind}_missing"))
         return None
     try:
-        result = parse(file.read_text(encoding="utf-8"), path)
+        result = parse(files.read_text(path), path)
     except UnicodeDecodeError as exc:
         problems.append(Problem(path, f"{kind}_unreadable", str(exc)))
         return None
@@ -760,19 +837,40 @@ def read_diagram(
     """Lit un modèle, ses règles et son graphique, avec tous les contrôles.
     Refus nommé « model_not_found » si le modèle n'existe pas."""
     cat = cat or catalog()
+
+    def space_of() -> MapView:
+        return space if space is not None else read_cartographie(root, cat)
+
+    return read_diagram_from(DiskFiles(root), slug, space_of, cat)
+
+
+def read_diagram_from(
+    files: RepoFiles, slug: str, space_of: Callable[[], MapView], cat: Catalog
+) -> DiagramRead:
+    """`read_diagram`, lu par `files` (la copie de travail ou l'index des documents) ;
+    `space_of` donne la cartographie, lue seulement si le modèle se lit."""
     path = diagram_path(slug)
-    if not is_valid_slug(slug) or not (root / path).is_file():
+    if not is_valid_slug(slug) or not files.is_file(path):
         raise CartographieError("model_not_found", status=404, slug=slug)
     problems: list[Problem] = []
-    diagram = _read_file(root, path, parse_diagram, problems, "model")
+    diagram = _read_file(files, path, parse_diagram, problems, "model")
     if diagram is None:
         return DiagramRead(slug, path, None, None, Graphic(), sorted(set(problems)))
-    space = space if space is not None else read_cartographie(root, cat)
+    space = space_of()
     problems.extend(check_diagram(diagram, path, slug, space, cat))
-    rules = _read_file(root, diagram.rules, parse_rules, problems, "rules")
+    rules = _read_file(
+        files, diagram.rules, parse_rules, problems, "rules", is_valid_rules_path(diagram.rules)
+    )
     if rules is not None:
         problems.extend(check_rules(rules, diagram.rules, space, cat))
-    graphic = _read_file(root, diagram.graphic, parse_graphic, problems, "graphic")
+    graphic = _read_file(
+        files,
+        diagram.graphic,
+        parse_graphic,
+        problems,
+        "graphic",
+        diagram.graphic == graphic_path(slug),
+    )
     if graphic is not None:
         problems.extend(check_graphic(graphic, diagram.graphic, diagram))
     return DiagramRead(slug, path, diagram, rules, graphic or Graphic(), sorted(set(problems)))
@@ -821,13 +919,23 @@ def save_diagram(
         (root / RULES_DIR).mkdir(parents=True, exist_ok=True)
         (root / diagram.rules).write_text(dump_rules(Rules(lang=DEFAULT_LANG)), encoding="utf-8")
     (root / MODELS_DIR).mkdir(parents=True, exist_ok=True)
-    _write_if_changed(root / path, diagram, parse_diagram, dump_diagram)
-    _write_if_changed(root / diagram.graphic, graphic.pruned(diagram), parse_graphic, dump_graphic)
+    _write_if_changed(root / path, diagram, parse_diagram, dump_diagram, Diagram.document)
+    _write_if_changed(
+        root / diagram.graphic,
+        graphic.pruned(diagram),
+        parse_graphic,
+        dump_graphic,
+        Graphic.document,
+    )
     return sorted(set(warnings))
 
 
 def _write_if_changed[T](
-    file: Path, value: T, parse: Callable[[str, str], T], dump: Callable[[T], str]
+    file: Path,
+    value: T,
+    parse: Callable[[str, str], T],
+    dump: Callable[[T], str],
+    document: Callable[[T], Any],
 ) -> None:
     """Écrit `value` sauf si le fichier dit déjà la même chose : un fichier écrit à la
     main garde sa mise en forme (et ses commentaires) tant que son contenu ne change
@@ -838,7 +946,8 @@ def _write_if_changed[T](
                 return
         except (CartographieError, UnicodeDecodeError):
             pass  # illisible : réécrit
-    file.write_text(dump(value), encoding="utf-8")
+    # Contenu changé : aller-retour (14bb8eb8), seules les lignes changées bougent.
+    write_document(file, document(value), lambda _d: dump(value))
 
 
 def _diagram_id(root: Path, slug: str) -> str | None:
@@ -860,8 +969,7 @@ def save_rules(root: Path, slug: str, rules: Rules, cat: Catalog | None = None) 
         problems = check_rules(rules, path, read_cartographie(root, cat), cat)
     if problems:
         raise CartographieError("rules_invalid", problems=problems)
-    (root / RULES_DIR).mkdir(parents=True, exist_ok=True)
-    (root / path).write_text(dump_rules(rules), encoding="utf-8")
+    write_document(root / path, rules.document(), lambda _d: dump_rules(rules))
     return rules
 
 
@@ -879,38 +987,62 @@ def delete_diagram(root: Path, slug: str) -> None:
 
 def list_rules(root: Path) -> list[str]:
     """Les slugs des fichiers de règles de la branche."""
-    folder = root / RULES_DIR
-    if not folder.is_dir():
-        return []
-    return sorted(f.name[: -len(RULES_SUFFIX)] for f in folder.glob(f"*{RULES_SUFFIX}"))
+    return rule_slugs(DiskFiles(root))
 
 
-def models_retaining(root: Path, key: str) -> list[tuple[str, str]]:
-    """Les modèles (slug, nom) qui retiennent un objet ou une relation."""
+def rule_slugs(files: RepoFiles) -> list[str]:
+    """`list_rules`, lu par `files` (la copie de travail ou l'index des documents)."""
+    return _slugs(files, RULES_DIR, RULES_SUFFIX)
+
+
+def models_retaining(root: Path, ref: str) -> list[tuple[str, str]]:
+    """Les modèles (slug, nom) qui retiennent un objet ou une relation (`type/CLÉ`) :
+    son document est chargé et sa clé retenue."""
+    type_slug, key = split_ref(ref)
+    document = object_path(type_slug or "", key)
     out: list[tuple[str, str]] = []
     for slug in list_diagrams(root):
         try:
             diagram = parse_diagram((root / diagram_path(slug)).read_text(encoding="utf-8"))
         except (CartographieError, UnicodeDecodeError):
             continue
-        if key in diagram.elements or key in diagram.relationships:
+        retained = key in diagram.elements or key in diagram.relationships
+        if retained and document in diagram.documents:
             out.append((slug, diagram.name or diagram.id))
     return out
 
 
-def delete_object(root: Path, key: str, cat: Catalog | None = None) -> None:
-    """Supprime un objet : refusé tant qu'un modèle le retient (« object_in_model »,
-    avec les modèles), puis comme `space.delete_object` (relations qui l'utilisent)."""
-    models = models_retaining(root, key)
+def delete_object(root: Path, ref: str, cat: Catalog | None = None) -> None:
+    """Supprime un objet (`type/CLÉ`) : refusé tant qu'un modèle le retient
+    (« object_in_model », avec les modèles), puis comme `space.delete_object`
+    (relations qui l'utilisent)."""
+    models = models_retaining(root, ref)
     if models:
         raise CartographieError(
             "object_in_model",
             status=409,
-            key=key,
+            key=ref,
             models=", ".join(name for _slug, name in models),
             slugs=[slug for slug, _name in models],
         )
-    delete_space_object(root, key, cat)
+    delete_space_object(root, ref, cat)
+
+
+def _by_key(diagram: Diagram, space: Cartographie) -> dict[str, CartoObject]:
+    """Les objets d'un modèle par leur clé, lus par ses documents."""
+    by_path = {p: o for p, o in space.objects.values()}
+    return {by_path[d].key: by_path[d] for d in diagram.documents if d in by_path}
+
+
+def model_document(space: Cartographie, obj: CartoObject) -> dict[str, Any]:
+    """Le contenu d'un objet tel que le reçoit le composant : une relation y désigne
+    ses extrémités par leur clé seule (celle des nœuds du modèle)."""
+    doc = obj.document()
+    for field_name, value in (("source", obj.source), ("cible", obj.target)):
+        end = space.find(value)
+        if field_name in doc and end is not None:
+            doc[field_name] = end[1].key
+    return doc
 
 
 # --- L'aperçu d'une vignette ----------------------------------------------------------------
@@ -960,12 +1092,13 @@ def preview(diagram: Diagram, graphic: Graphic, space: Cartographie) -> dict[str
         return {"boxes": [], "links": []}
     view = diagram.views[0]
     geometry = resolve_geometry(view, graphic.views.get(view.id))
+    objects = _by_key(diagram, space)
     boxes: list[dict[str, Any]] = []
     for _w, node in view.walk():
         x, y, width, height = geometry[node.id]
         if node.element is not None:
-            found = space.objects.get(node.element)
-            label, kind = (found[1].name if found else node.element), "element"
+            found = objects.get(node.element)
+            label, kind = (found.name if found else node.element), "element"
         elif node.note is not None:
             label, kind = node.note, "note"
         else:
@@ -990,10 +1123,11 @@ RELATIONS_GROUP = "relations"
 def toolbox(
     space: Cartographie, viewpoint: str = "", cat: Catalog | None = None
 ) -> list[dict[str, Any]]:
-    """La boîte à outils d'une vue : un outil (libellé, pictogramme, clé) par objet
-    existant de l'espace, rangé par type, puis les relations existantes. Le point de
-    vue de la vue (s'il en a un) filtre les types. Aucun outil de création d'objet
-    (Gael : « juste ceux qui existent déjà ») ; notes et cadres viennent du composant."""
+    """La boîte à outils d'une vue : un outil (libellé, pictogramme, identifiant
+    `type/CLÉ`, que le composant rend tel quel au délégué de pose) par objet existant
+    de l'espace, rangé par type, puis les relations existantes. Le point de vue de la
+    vue (s'il en a un) filtre les types. Aucun outil de création d'objet (Gael :
+    « juste ceux qui existent déjà ») ; notes et cadres viennent du composant."""
     cat = cat or catalog()
     vp = viewpoints().get(viewpoint) if viewpoint else None
     groups: list[dict[str, Any]] = []
@@ -1009,7 +1143,7 @@ def toolbox(
             relations += [_relation_tool(space, obj, base.icon()) for _path, obj in objects]
         elif objects:
             tools = [
-                {"cle": o.key, "libelle": o.name or o.key, "icone": base.icon()}
+                {"cle": o.ref, "libelle": o.name or o.key, "icone": base.icon()}
                 for _p, o in objects
             ]
             groups.append({"id": ctype.slug, "libelle": ctype.title, "outils": tools})
@@ -1023,24 +1157,25 @@ def _relation_tool(space: Cartographie, obj: CartoObject, icon: str) -> dict[str
     """Une relation existante : son nom, puis ses deux extrémités par leur nom."""
 
     def name(key: str | None) -> str:
-        found = space.objects.get(key or "")
+        found = space.find(key)
         return found[1].name if found else str(key)
 
     label = f"{obj.name or obj.key} ({name(obj.source)} → {name(obj.target)})"
-    return {"cle": obj.key, "libelle": label, "icone": icon}
+    return {"cle": obj.ref, "libelle": label, "icone": icon}
 
 
 def drop(
     read: DiagramRead, space: Cartographie, key: str, cat: Catalog | None = None
 ) -> dict[str, Any]:
-    """Ce que rend le délégué de pose pour une clé : l'objet (chemin et contenu), le
-    schéma de son type, et son bloc de règles (règle propre au type, sinon celle de
-    son type ArchiMate, sinon la règle par défaut). Refus nommé si l'objet n'existe pas."""
-    found = space.objects.get(key)
+    """Ce que rend le délégué de pose pour un outil (`type/CLÉ`) : l'objet (chemin
+    et contenu), le schéma de son type, et son bloc de règles (règle propre au type,
+    sinon celle de son type ArchiMate, sinon la règle par défaut). Refus nommé si
+    l'objet n'existe pas."""
+    found = space.find(key)
     if found is None:
         raise CartographieError("object_not_found", status=404, key=key)
     path, obj = found
-    out: dict[str, Any] = {"objet": {"chemin": path, "data": obj.document()}}
+    out: dict[str, Any] = {"objet": {"chemin": path, "data": model_document(space, obj)}}
     ctype = space.types.get(obj.type)
     if ctype is not None:
         out["schemaType"] = {"chemin": type_path(ctype.slug), "data": ctype.document()}
@@ -1053,6 +1188,48 @@ def drop(
 # --- Enregistrer depuis le composant (ticket c3dd045c) ------------------------------------
 
 
+@dataclass(frozen=True)
+class ObjectChange:
+    """Un objet modifié dans l'inspecteur du diagramme (ticket 5468fbed) : son nom, sa
+    documentation et ses propriétés ; la clé, le type et les extrémités ne changent pas."""
+
+    ref: str
+    name: str
+    documentation: str
+    properties: dict[str, Any]
+
+
+def save_changed_objects(root: Path, changes: list[ObjectChange], cat: Catalog) -> None:
+    """Écrit les objets modifiés dans l'inspecteur, avec les contrôles de leur fiche
+    (`save_object`) : un refus nomme l'objet (« model_object_refused »)."""
+    if not changes:
+        return
+    space = read_cartographie(root, cat)
+    for change in changes:
+        current = space.objects.get(change.ref)
+        if current is None:
+            raise CartographieError(
+                "model_object_refused", status=404, key=change.ref, reason="object_not_found"
+            )
+        existing = current[1]
+        obj = replace(
+            existing,
+            name=change.name.strip(),
+            documentation=change.documentation,
+            properties=change.properties,
+        )
+        try:
+            save_object(root, obj, create=False, cat=cat)
+        except CartographieError as exc:
+            raise CartographieError(
+                "model_object_refused",
+                status=exc.status,
+                problems=exc.problems,
+                key=change.ref,
+                reason=exc.code,
+            ) from None
+
+
 def save_drawing(
     root: Path,
     slug: str,
@@ -1060,15 +1237,20 @@ def save_drawing(
     graphique: Any,
     new_relations: list[Any],
     cat: Catalog | None = None,
+    changes: list[ObjectChange] | None = None,
 ) -> tuple[list[str], list[Problem]]:
     """Enregistre ce que rend le composant : les nouvelles relations tracées (chacune
     créée comme tout objet : clé unique, schéma du type, relation permise), puis le
     modèle tel quel, les documents des nouvelles relations ajoutés, et son graphique,
     après les contrôles du format. Rend les clés créées et les avertissements.
 
-    Une nouvelle relation refusée l'est avec sa clé (« model_relation_refused ») ;
-    l'appelant écrit tout dans une seule opération du brouillon, si bien qu'un refus,
-    à quelque étape que ce soit, n'écrit rien."""
+    `changes` : les objets modifiés dans l'inspecteur du diagramme (ticket 5468fbed),
+    écrits d'abord, avec les contrôles de leur fiche.
+
+    Une nouvelle relation refusée l'est avec sa clé (« model_relation_refused »), un
+    objet modifié refusé aussi (« model_object_refused ») ; l'appelant écrit tout dans
+    une seule opération du brouillon, si bien qu'un refus, à quelque étape que ce
+    soit, n'écrit rien."""
     cat = cat or catalog()
     path = diagram_path(slug)
     if not is_valid_slug(slug) or not (root / path).is_file():
@@ -1077,11 +1259,22 @@ def save_drawing(
     problems += _shape("graphic", graphic_path(slug), graphique)
     if problems:
         raise CartographieError("model_invalid", problems=problems)
+    save_changed_objects(root, changes or [], cat)
+    # Le composant désigne les extrémités d'une nouvelle relation par la clé de leur
+    # nœud : on la lit par les documents du modèle rendu (ticket 421832ee).
+    space = read_cartographie(root, cat)
+    by_path = {p: o for p, o in space.objects.values()}
+    refs = {by_path[d].key: by_path[d].ref for d in diagram_from(modele).documents if d in by_path}
     created: list[CartoObject] = []
     for index, data in enumerate(new_relations):
         relation = _new_relation(data, index)
+        relation = replace(
+            relation,
+            source=refs.get(relation.source or "", relation.source),
+            target=refs.get(relation.target or "", relation.target),
+        )
         try:
-            save_object(root, relation, create=True, cat=cat)
+            relation = save_object(root, relation, create=True, cat=cat)
         except CartographieError as exc:
             raise CartographieError(
                 "model_relation_refused",
@@ -1151,7 +1344,7 @@ def hydrate(read: DiagramRead, space: Cartographie) -> dict[str, Any]:
         for slug in used
         if slug in space.types
     ]
-    out["documents"] = [{"chemin": doc, "data": obj.document()} for doc, obj in objects]
+    out["documents"] = [{"chemin": doc, "data": model_document(space, obj)} for doc, obj in objects]
     stored = diagram.document()
     for key in ("elements", "relationships", "vues"):
         if key in stored:

@@ -56,12 +56,12 @@ async def get_reference_graph(ctx: PrimitiveContext, args: ReferenceGraphArgs) -
         raise PrimitiveError("schema_not_found", path=args.path)
     bv = await open_branch(ctx, args)
     try:
-        key, signature = await ensure_index(
-            ctx.conn, bv.workdir, bv.space, bv.branch.id, bv.branch.git_ref, bv.username, bv.token
+        explorer = await ensure_index(
+            ctx.conn, bv.workdir, bv.space, bv.branch.git_ref, bv.username, bv.token
         )
     except WorkdirError as exc:
         raise PrimitiveError(exc.code) from None
-    graph = await reference_graph(ctx.conn, key, DEFAULT_MODE, signature)
+    graph = reference_graph(explorer, DEFAULT_MODE)
     built = graph.build((args.source, args.path), args.depth, args.direction)
     if built is None:
         raise PrimitiveError("schema_not_found", source=args.source, path=args.path)

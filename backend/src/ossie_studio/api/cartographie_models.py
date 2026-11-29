@@ -32,6 +32,7 @@ from ossie_studio.cartographie.diagram import (
     Diagram,
     DiagramRead,
     Graphic,
+    ObjectChange,
     View,
     delete_diagram,
     drop,
@@ -73,14 +74,27 @@ class ModelBody(BaseModel):
     viewpoint: str = ""  # son point de vue ArchiMate (vide : aucun)
 
 
+class ObjectChangeBody(BaseModel):
+    """Un objet modifié dans l'inspecteur du diagramme (ticket 5468fbed), désigné par
+    `type/CLÉ` : son nom, sa documentation et ses propriétés."""
+
+    model_config = ConfigDict(extra="forbid")
+    ref: str
+    name: str = ""
+    documentation: str = ""
+    properties: dict[str, Any] = {}
+
+
 class DrawingBody(BaseModel):
     """Ce que rend `save()` du composant : le modèle sans les `data`, le graphique, les
-    nouvelles relations (contrat d'urban-archimate)."""
+    nouvelles relations (contrat d'urban-archimate) ; et les objets modifiés dans
+    l'inspecteur, enregistrés avec le modèle (ticket 5468fbed)."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     modele: dict[str, Any]
     graphique: dict[str, Any]
     nouvelles_relations: list[Any] = Field(default=[], alias="nouvellesRelations")
+    objets: list[ObjectChangeBody] = []
 
 
 def _rules_name(path: str) -> str:
@@ -287,13 +301,16 @@ async def save_model(
 ) -> dict[str, object]:
     """Enregistre un modèle depuis le composant, dans un seul commit local du
     brouillon : les nouvelles relations (fichiers créés et validés comme tout objet),
-    le modèle et son graphique. Une relation refusée (clé prise, propriété invalide,
+    le modèle et son graphique, et les objets modifiés dans l'inspecteur (mêmes
+    contrôles que leur fiche). Une relation refusée (clé prise, propriété invalide,
     relation non permise) : rien n'est écrit, l'erreur nomme sa clé
-    (« carto_model_relation_refused »)."""
+    (« carto_model_relation_refused ») ; un objet modifié refusé de même
+    (« carto_model_object_refused »)."""
+    changes = [ObjectChange(o.ref, o.name, o.documentation, o.properties) for o in body.objets]
 
     def write(root: Path) -> dict[str, Any]:
         created, warnings = save_drawing(
-            root, slug, body.modele, body.graphique, body.nouvelles_relations
+            root, slug, body.modele, body.graphique, body.nouvelles_relations, changes=changes
         )
         space = read_cartographie(root)
         return {
@@ -381,7 +398,7 @@ async def model_toolbox(
     return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
 
 
-@router.get("/{slug}/pose/{key}")
+@router.get("/{slug}/pose/{key:path}")
 async def model_drop(
     conn: ConnDep,
     crypto: CryptoDep,
@@ -392,7 +409,8 @@ async def model_drop(
     slug: str,
     key: str,
 ) -> dict[str, Any]:
-    """Le délégué de pose : l'objet posé, le schéma de son type et son bloc de règles."""
+    """Le délégué de pose (`key` : ce que porte l'outil, `type/CLÉ`) : l'objet posé, le
+    schéma de son type et son bloc de règles."""
 
     def read(root: Path) -> dict[str, Any]:
         space = read_cartographie(root)

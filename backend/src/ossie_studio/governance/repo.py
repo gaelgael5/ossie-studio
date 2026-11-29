@@ -18,12 +18,14 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 
 from ossie_studio.governance.tags import is_valid_tag_id
+from ossie_studio.repo_files import DiskFiles, RepoFiles
+from ossie_studio.roundtrip import write_document
 
 GOVERNANCE_DIR = "governance"
 TAGS_DIR = f"{GOVERNANCE_DIR}/tags"
@@ -88,20 +90,14 @@ def _dump(data: Any) -> str:
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
 
 
-def _load(file: Path) -> dict[str, Any]:
-    data = yaml.safe_load(file.read_text(encoding="utf-8"))
+def _load(files: RepoFiles, rel: str) -> dict[str, Any]:
+    data = yaml.safe_load(files.read_text(rel))
     return data if isinstance(data, dict) else {}
 
 
-def _files(root: Path, folder: str) -> list[Path]:
-    base = root / folder
-    return sorted(base.rglob("*.yaml")) if base.is_dir() else []
-
-
 def _write(root: Path, rel: str, data: Any) -> None:
-    target = root / rel
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(_dump(data), encoding="utf-8")
+    # Aller-retour (14bb8eb8) : sur un fichier existant, seules les lignes changées.
+    write_document(root / rel, data, _dump)
 
 
 def _remove(root: Path, rel: str) -> bool:
@@ -128,17 +124,22 @@ def tag_path(tag_id: str) -> str:
 
 
 def read_tags(root: Path) -> list[Tag]:
+    return tags_from(DiskFiles(root))
+
+
+def tags_from(files: RepoFiles) -> list[Tag]:
+    """Les tags, lus par `files` (la copie de travail ou l'index des documents)."""
     tags: list[Tag] = []
-    for file in _files(root, TAGS_DIR):
+    for rel in files.files_in(TAGS_DIR, ".yaml", recursive=True):
         try:
-            data = _load(file)
+            data = _load(files, rel)
         except (OSError, yaml.YAMLError):
             continue  # signalé par la validation (fichier illisible)
         info = data.get("info") if isinstance(data.get("info"), dict) else {}
         assert isinstance(info, dict)
         tags.append(
             Tag(
-                id=str(data.get("id") or file.relative_to(root / TAGS_DIR).as_posix()[:-5]),
+                id=str(data.get("id") or rel[len(TAGS_DIR) + 1 : -5]),
                 owner=str(info.get("owner", "") or ""),
                 description=str(info.get("description", "") or ""),
                 links=dict(data.get("links") or {}),
@@ -178,16 +179,20 @@ def cert_path(cert_id: str) -> str:
 
 
 def read_certs(root: Path) -> list[Cert]:
+    return certs_from(DiskFiles(root))
+
+
+def certs_from(files: RepoFiles) -> list[Cert]:
     certs: list[Cert] = []
-    for file in _files(root, CERTIFICATIONS_DIR):
+    for rel in files.files_in(CERTIFICATIONS_DIR, ".yaml", recursive=True):
         try:
-            data = _load(file)
+            data = _load(files, rel)
         except (OSError, yaml.YAMLError):
             continue
         rank = data.get("rank", 1)
         certs.append(
             Cert(
-                id=str(data.get("id") or file.stem),
+                id=str(data.get("id") or PurePosixPath(rel).stem),
                 name=str(data.get("name", "") or ""),
                 rank=rank if isinstance(rank, int) and not isinstance(rank, bool) else 1,
                 description=str(data.get("description", "") or ""),
@@ -234,13 +239,17 @@ def _level(scheme_id: str, item: dict[str, Any], position: int) -> Level:
 
 
 def read_schemes(root: Path) -> list[Scheme]:
+    return schemes_from(DiskFiles(root))
+
+
+def schemes_from(files: RepoFiles) -> list[Scheme]:
     schemes: list[Scheme] = []
-    for file in _files(root, CLASSIFICATIONS_DIR):
+    for rel in files.files_in(CLASSIFICATIONS_DIR, ".yaml", recursive=True):
         try:
-            data = _load(file)
+            data = _load(files, rel)
         except (OSError, yaml.YAMLError):
             continue
-        scheme_id = str(data.get("id") or file.stem)
+        scheme_id = str(data.get("id") or PurePosixPath(rel).stem)
         order = data.get("display_order", 0)
         schemes.append(
             Scheme(

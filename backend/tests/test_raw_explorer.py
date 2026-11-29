@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from ossie_studio.doc_index.extract import index_file
+from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.parsers.conventions import dump_schema, load_schema
+from ossie_studio.sources import explorer_service
 from ossie_studio.sources.collect_core import TechEntry, TechManifest, dump_tech_manifest
 from ossie_studio.sources.explorer import (
     BADGE_ERROR,
@@ -22,20 +25,18 @@ from ossie_studio.sources.explorer import (
     ObjectTag,
     SearchCriteria,
     SearchFacets,
-    SourceEntries,
     SourceIndex,
     build_source_index,
     clear_caches,
-    collect_source_entries,
     git_blob_id,
-    head_commit,
     match_counts,
     search_objects,
     subtree_file_counts,
 )
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
+from ossie_studio.sources.raw_facts import IndexedSources
 from tests.conftest import create_plain_user, login
-from tests.space_fixture import ApiSpace, forge_edit, git, make_api_space
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 
 @pytest.fixture(autouse=True)
@@ -207,28 +208,32 @@ def test_badges_retenu_ecarte_erreur_et_absents_sans_information(tmp_path: Path)
     assert badges["customer.schema.yaml"].badges == (BADGE_ERROR,)
 
 
+def _indexed(root: Path) -> dict[str, tuple[str, dict[str, Any] | None]]:
+    """Les fichiers de `sources/` tels que l'index des documents les garde."""
+    return {
+        rel: (git_blob_sha(file.read_bytes()), index_file(rel, file.read_bytes()).facts)
+        for file in (root / "sources").rglob("*")
+        if file.is_file() and (rel := file.relative_to(root).as_posix())
+    }
+
+
 def test_badges_nouveau_et_modifie_par_rapport_a_la_tete_publiee(tmp_path: Path) -> None:
-    files = _git_files()
-    _write(tmp_path, files)
-    git(tmp_path, "init", "-q", "-b", "main")
-    git(tmp_path, "add", "-A")
-    git(tmp_path, "commit", "-q", "-m", "collecte")
-    base = git(tmp_path, "rev-parse", "HEAD")
+    """Un seul index (ticket ae14a99b) : l'écart se mesure entre la vue et la vue publiée
+    de l'index des documents."""
+    _write(tmp_path, _git_files())
+    published = IndexedSources(_indexed(tmp_path))
     # Copie publiée telle quelle : aucun badge.
-    assert head_commit(tmp_path) == base
-    published = build_source_index(tmp_path, "app", "kind", published_base=base)
-    assert all(not o.badges for f in published.folders.values() for o in f.objects)
-    # Ma vue = publié + brouillon (fichiers modifiés par-dessus, sans commit).
+    base = published.source("app").raw_blobs()
+    entries = published.source("app").entries(base)
+    assert all(not o.badges for o in entries.objects)
+    # Ma vue = publié + brouillon (fichiers modifiés par-dessus).
     (tmp_path / "sources/app/raw/order.schema.yaml").write_text(_schema("Order", fields=4))
     (tmp_path / "sources/app/raw/invoice.schema.yaml").write_text(_schema("Invoice"))
-    index = build_source_index(tmp_path, "app", "kind", published_base=base)
-    badges = {o.file: o.badges for f in index.folders.values() for o in f.objects}
+    mine = IndexedSources(_indexed(tmp_path)).source("app").entries(base)
+    badges = {o.file: o.badges for o in mine.objects}
     assert badges["order.schema.yaml"] == (BADGE_MODIFIED,)
     assert badges["invoice.schema.yaml"] == (BADGE_NEW,)
     assert badges["status.schema.yaml"] == ()
-    # Commit inconnu : pas de badge, pas d'erreur.
-    index = build_source_index(tmp_path, "app", "kind", published_base="0" * 40)
-    assert all(not o.badges for f in index.folders.values() for o in f.objects)
 
 
 def test_git_blob_id_identique_a_git(tmp_path: Path) -> None:
@@ -482,30 +487,27 @@ def test_comptes_de_fichiers_incluent_les_documents(tmp_path: Path) -> None:
     assert counts["src"] == 3 and counts[""] == 4
 
 
-def test_entrees_aller_retour_json(tmp_path: Path) -> None:
-    _write(tmp_path, _git_files())
-    entries = collect_source_entries(tmp_path, "app")
-    back = SourceEntries.from_json(
-        "app",
-        entries.label,
-        entries.type,
-        entries.collected,
-        json.loads(json.dumps(entries.to_json())),
-    )
-    assert back == entries
-
-
-async def test_api_index_reutilise_puis_reconstruit(sp: ApiSpace, app: FastAPI) -> None:
+async def test_api_index_reutilise_puis_reconstruit(
+    sp: ApiSpace, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
     forge_edit(sp, _git_files())
     base = f"{sp.base}/raw-explorer"
+    # Un seul index (ticket ae14a99b) : les sources se reconstruisent depuis l'index des
+    # documents ; on compte les reconstructions.
+    builds: list[object] = []
+    real_build = explorer_service._build
+
+    async def counting(conn: object, view: object) -> object:
+        builds.append(view)
+        return await real_build(conn, view)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(explorer_service, "_build", counting)
     assert (await sp.client.get(base)).status_code == 200
-    async with app.state.pool.acquire() as conn:
-        first = await conn.fetchval("SELECT max(built_at) FROM raw_explorer_index")
+    assert len(builds) == 1
     # Rien n'a changé : l'index est relu, pas reconstruit.
     r = await sp.client.get(f"{base}/app/folder", params={"path": "src/Domain"})
     assert r.status_code == 200
-    async with app.state.pool.acquire() as conn:
-        assert await conn.fetchval("SELECT max(built_at) FROM raw_explorer_index") == first
+    assert len(builds) == 1
     # Un commit sur la forge : la signature change, l'index suit.
     forge_edit(sp, {"sources/app/raw/invoice.schema.yaml": _schema("Invoice")})
     app.state.workdir_manager._head_cache.clear()  # pas d'attente du délai de fetch
@@ -517,8 +519,13 @@ def test_namespace_garde_dans_l_index(tmp_path: Path) -> None:
     files = _git_files()
     files["sources/app/raw/order.schema.yaml"] = _schema("Order", **{"x-namespace": "App.Domain"})
     _write(tmp_path, files)
-    entries = collect_source_entries(tmp_path, "app")
-    reread = SourceEntries.from_json("app", "APP", "git", True, entries.to_json())
+    # Un seul index (ticket ae14a99b) : relu depuis ce que l'index des documents garde.
+    indexed = {
+        rel: ("blob", index_file(rel, file.read_bytes()).facts)
+        for file in (tmp_path / "sources").rglob("*")
+        if file.is_file() and (rel := file.relative_to(tmp_path).as_posix())
+    }
+    reread = IndexedSources(indexed).source("app").entries()
     order = next(o for o in reread.objects if o.title == "Order")
     assert order.namespace == "App.Domain"
     assert next(o for o in reread.objects if o.title == "Status").namespace == ""

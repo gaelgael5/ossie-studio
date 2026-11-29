@@ -252,6 +252,13 @@ def _read_view(text: str | None) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def view_document(text: str | None) -> dict[str, Any] | None:
+    """Le contenu d'un `.view.yaml` tel qu'enregistré (`{"links": {}}` s'il est
+    absent), None s'il est illisible ou invalide (type de document `vue_module`,
+    ticket 34bfd05b)."""
+    return _read_view(text)
+
+
 def view_links(text: str | None, links: Iterable[str]) -> dict[str, dict[str, Any]]:
     """Les ancres de chaque lien d'un module pour l'affichage : celles du
     `.view.yaml`, la valeur par défaut pour un lien sans entrée ou un fichier

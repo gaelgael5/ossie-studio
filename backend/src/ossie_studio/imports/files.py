@@ -12,11 +12,14 @@ from ossie_studio.imports.declaration import (
     Import,
     ImportDeclaration,
     check_declaration,
+    declaration_document,
     dump_declaration,
     example_name,
     parse_declaration,
 )
 from ossie_studio.imports.errors import ImportsError
+from ossie_studio.imports.provenance import SUFFIX as PROVENANCE_SUFFIX
+from ossie_studio.roundtrip import write_document
 from ossie_studio.slugs import is_valid_slug
 
 
@@ -86,7 +89,8 @@ def write_import(
     if not create and not declaration.is_file():
         raise ImportsError("import_not_found", 404, slug=decl.slug)
     yaml_rel, jslt_rel, example_rel = import_paths(folder, decl)
-    _write_text(root, yaml_rel, dump_declaration(decl))
+    # Aller-retour (14bb8eb8) : la déclaration garde commentaires et forme.
+    write_document(root / yaml_rel, declaration_document(decl), lambda _d: dump_declaration(decl))
     _write_text(root, jslt_rel, template)
     target = root / example_rel
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -100,11 +104,13 @@ def write_import(
 
 
 def delete_import(root: Path, folder: str, slug: str) -> None:
-    """Supprime les trois fichiers d'un import (« import_not_found » s'il n'existe pas)."""
+    """Supprime les trois fichiers d'un import, et sa provenance (« import_not_found »
+    s'il n'existe pas)."""
     directory = root / folder
     if not is_valid_slug(slug) or not (directory / f"{slug}.yaml").is_file():
         raise ImportsError("import_not_found", 404, slug=slug)
-    for file in [f"{slug}.yaml", f"{slug}.jslt", *(example_name(slug, f) for f in FORMATS)]:
+    files = [f"{slug}.yaml", f"{slug}.jslt", *(example_name(slug, f) for f in FORMATS)]
+    for file in [*files, f"{slug}{PROVENANCE_SUFFIX}"]:
         target = directory / file
         if target.is_file():
             target.unlink()

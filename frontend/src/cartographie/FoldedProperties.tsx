@@ -1,12 +1,19 @@
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { SchemaFields } from '../referentiels/ValuePanel'
 import type { FieldProblems } from '../referentiels/ValuePanel'
+import { PropertySheet } from '../propertyGrid/PropertySheet'
+import type { SheetVariant } from '../propertyGrid/PropertySheet'
+import { type Categories, sectionsOf, sheetUiSchema } from '../propertyGrid/uischema'
 
 // Les propriétés d'un objet de cartographie tirées du schéma de son type (ticket
 // 6f71bcba) : les obligatoires, les attributs ArchiMate et les renseignées sont
 // affichés, les facultatives
 // vides repliées dans une zone « n propriétés non renseignées », d'où « + Renseigner
 // une propriété » en ouvre une. Repris par la fenêtre « Nouvelle relation » (b58a0a13).
+//
+// Epic « Property grid » (ticket 83c2cf15) : les propriétés affichées forment une fiche
+// en lecture d'abord (`PropertySheet`, JSON Forms), rangée en sections par catégorie
+// du type ; un clic sur une valeur ouvre son champ.
 
 export type Props = Record<string, unknown>
 
@@ -36,6 +43,12 @@ export function FoldedProperties({
   problems,
   onChange,
   onOpen,
+  categories,
+  locked,
+  marks,
+  variant,
+  label,
+  onErrors,
 }: {
   schema: Props
   values: Props
@@ -46,6 +59,14 @@ export function FoldedProperties({
   problems: FieldProblems
   onChange: (next: Props) => void
   onOpen: (property: string) => void
+  /** Les catégories du type : une section par catégorie (aucune : pas de section). */
+  categories?: Categories | null
+  locked?: string[]
+  marks?: Map<string, string>
+  variant?: SheetVariant
+  label?: string
+  /** Les propriétés en erreur selon le schéma du type. */
+  onErrors?: (paths: Set<string>) => void
 }) {
   const { t } = useTranslation()
   const all = propertyNames(schema)
@@ -56,17 +77,38 @@ export function FoldedProperties({
     (p) => required.includes(p) || archimate(p) || !isEmpty(saved[p]) || !isEmpty(values[p]) || opened.includes(p),
   )
   const folded = all.filter((p) => !visible.includes(p))
+  const visibleKey = visible.join('\u0000')
+  const uischema = useMemo(
+    () => sheetUiSchema(sectionsOf(schema, categories, visibleKey.split('\u0000'), t('pgNoCategory'), t('pgArchimate'))),
+    [schema, categories, visibleKey, t],
+  )
+  // Les problèmes de l'écran (codes) deviennent les messages affichés sous les champs.
+  const messages = useMemo(
+    () =>
+      new Map(
+        [...problems].map(([field, codes]) => [
+          field,
+          codes.map((code) => t(`refValueError_${code}`, { defaultValue: t('refValueError_other') })),
+        ]),
+      ),
+    [problems, t],
+  )
   return (
     <>
       {visible.length > 0 ? (
-        <SchemaFields
+        <PropertySheet
           schema={schema}
-          draft={values}
+          uischema={uischema}
+          data={values}
+          saved={saved}
           readOnly={readOnly}
-          problems={problems}
+          problems={messages}
+          locked={locked}
+          marks={marks}
+          variant={variant}
+          label={label ?? t('cartoProperties')}
           onChange={onChange}
-          names={visible}
-          rootLabel={t('cartoProperties')}
+          onErrors={onErrors}
         />
       ) : null}
       {folded.length > 0 ? (

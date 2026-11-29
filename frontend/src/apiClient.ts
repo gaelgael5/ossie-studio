@@ -55,6 +55,16 @@ async function apiUpload<T>(path: string, form: FormData, method = 'PUT'): Promi
   return body as T
 }
 
+/** Un fichier rendu par le serveur (compte rendu CSV…) ; une erreur reste du JSON. */
+async function apiDownload(path: string, form: FormData): Promise<Blob> {
+  const response = await fetch(withDraftView(governancePath(path), 'POST'), { method: 'POST', body: form })
+  if (!response.ok) {
+    const text = await response.text()
+    throw new ApiRequestError((text ? JSON.parse(text) : {}) as ApiErrorBody, response.status)
+  }
+  return response.blob()
+}
+
 export interface SessionUser {
   email: string
   role: string
@@ -139,6 +149,8 @@ export interface MergeView {
   state: 'created' | 'modified' | 'deleted'
   changed_upstream: boolean
   readonly: boolean
+  /** Objet raw d'une source : lecture seule même en conflit (ticket 173c6ed6). */
+  collected?: boolean
   kind: 'none' | 'auto' | 'conflict' | 'text' | 'text_conflict' | 'deleted_upstream' | 'deleted_in_draft'
   structured: boolean
   base: unknown
@@ -148,6 +160,12 @@ export interface MergeView {
   mine_absent: boolean
   proposed: unknown
   conflicts: MergeConflict[]
+  /** Fenêtre graphique (feature fcf32f4a) : marque d'un conflit non tranché. */
+  marker: string
+  /** Blocs pris d'un seul côté sans décision. */
+  auto: number
+  /** Fichiers entiers ; `proposed` : le milieu, chaque conflit marqué. */
+  texts: { base: string | null; theirs: string | null; mine: string | null; proposed: string | null }
 }
 
 export type MergeChoice = 'theirs' | 'mine' | { value: unknown }
@@ -159,15 +177,136 @@ export interface ImpactItem {
   verified: boolean
 }
 
-export interface ValidationEntry {
+/** Un problème d'un fichier de la vue (page de publication, ticket 48618517). Règle
+ * d'or : `blocking` dès que `level` vaut `error`, même s'il existait déjà dans la
+ * version publiée (`published`). */
+export interface PublicationProblem {
   level: 'error' | 'warning'
-  path: string
   rule: string
   message_code: string
   args: Record<string, string>
-  preexisting: boolean
-  accepted: boolean
   blocking: boolean
+  published: boolean
+}
+
+export type PublicationFilter = 'all' | 'problems' | 'errors' | 'warnings' | 'to_validate' | 'mine'
+
+/** Un fichier de la vue : son document, son état dans le brouillon, son statut de
+ * validation et ses problèmes. */
+export interface PublicationFile {
+  path: string
+  document_type: string | null
+  identity: Record<string, unknown> | null
+  name: string | null
+  draft: 'created' | 'modified' | 'deleted' | null
+  status: 'valid' | 'error' | 'warning' | 'to_validate' | 'deleted'
+  detected: boolean
+  problems: PublicationProblem[]
+}
+
+/** La passe de validation de la vue dans la file. */
+export interface PublicationQueue {
+  state: 'running' | 'pending' | null
+  position: number | null
+  ahead: number
+  done: number
+  total: number
+}
+
+/** L'état de validation de la vue de la personne, tel que la page de publication et
+ * les agents le lisent (`get_validation_log`). */
+export interface PublicationState {
+  view: 'draft'
+  counts: Record<PublicationFilter | 'valid', number>
+  errors_outside_draft: number
+  comparison: { compared: boolean; disk_files: number | null; index_files: number; detected: number }
+  last_pass: { at: string | null; trigger: string | null; error: string | null }
+  queue: PublicationQueue
+  files: PublicationFile[]
+  total: number
+  limit: number
+}
+
+export interface PublishReadiness {
+  ok: boolean
+  reasons: string[]
+  conflicts: string[]
+  validation: { errors: number; errors_outside_draft: number; to_validate: number; queue: PublicationQueue }
+  /** La publication en attente de la personne (ticket ee6b9813) et la taille de la file. */
+  pending_publication?: PendingPublication | null
+  queue?: number
+  /** La mise de côté (ticket e1825225) : « Mettre de côté » possible et combien
+   *  d'objets il prendrait ; ce qui empêche de rappeler (vide : possible). */
+  shelf?: { count: number; updated_at: string } | null
+  shelve_allowed?: boolean
+  shelvable?: number
+  recall_blocked?: string[]
+}
+
+/** Une publication de la file d'une base (ticket 64a91c1c). */
+export interface QueueItem extends PendingPublication {
+  position: number
+  author: string
+  files: number
+  /** Qui la traite en ce moment (bail en cours), sinon null. */
+  reviewer: string | null
+  processable: boolean
+}
+
+export interface ReviewFile {
+  path: string
+  state: 'created' | 'modified' | 'deleted'
+  document_type: string | null
+  identity: Record<string, unknown> | null
+  corrected: boolean
+}
+
+/** Le traitement que la personne tient : la publication chargée dans sa vue. */
+export interface ReviewState {
+  publication: QueueItem
+  started_at: string
+  files: ReviewFile[]
+  corrections: number
+  golden: { ok: boolean; reasons: string[]; conflicts: string[] }
+}
+
+export interface PublicationQueueState {
+  base: string
+  items: QueueItem[]
+  review_blocked: string[]
+  review: ReviewState | null
+}
+
+/** Ce que le rappel de la mise de côté a donné (ticket e1825225). */
+export interface RecallResult {
+  recalled: string[]
+  identical: string[]
+  kept_newer: string[]
+  changed_upstream: string[]
+}
+
+/** Une publication par branche personnelle (ticket ee6b9813). */
+export interface PendingPublication {
+  id: string
+  branch: string
+  target: string
+  outcome: 'merged' | 'pr' | 'ready'
+  status: 'pending' | 'merged' | 'closed' | 'withdrawn'
+  pr_id: string | null
+  pr_url: string | null
+  comment: string
+  commit: string
+  created_at: string
+}
+
+export interface PublishResult {
+  commit: string
+  published: number
+  outcome: 'merged' | 'pr' | 'ready'
+  branch: string
+  pull_request: { id: string; number: number; url: string; state: string } | null
+  publication: PendingPublication
+  merge_refused: string | null
 }
 
 export interface DraftSummary {
@@ -418,6 +557,8 @@ export interface AppSetting {
   source: 'page' | 'config'
   updated_at: string | null
   updated_by: string | null
+  /** L'unité de la valeur rangée : octets (saisie en Ko) ou minutes. */
+  unit?: 'bytes' | 'minutes'
 }
 
 export interface ParsingPlugin {
@@ -1046,6 +1187,8 @@ export interface DraftChangedObject {
   state: 'created' | 'modified' | 'deleted' | 'orphan'
   /** Dossier dans l'explorateur (mode `mode` de la réponse) ; null : plus d'objet à ouvrir. */
   folder: string | null
+  /** Fichier du brouillon que la fusion ouvre (ticket 173c6ed6) ; null : hors du brouillon. */
+  path: string | null
 }
 
 export interface DraftChangedFile {
@@ -1615,6 +1758,16 @@ export interface CartoTypeDetail {
    * cibles qu'ArchiMate permet depuis ce type (les écarts sont dans `document`). */
   relations: { relation: string; title: string; archimate: string; archimate_targets: string[] }[]
   space_types: { slug: string; title: string; archimate: string }[]
+  /** Catégories des propriétés ajoutées (ticket fc3d76ee), lues du fichier d'extension. */
+  categories: CartoCategories
+  /** `cartographie/types/<slug>.extend.yaml`. */
+  extend_path: string
+}
+
+/** Les catégories d'un type, dans l'ordre, et la catégorie de chaque propriété rangée. */
+export interface CartoCategories {
+  categories: { slug: string; label: string }[]
+  properties: Record<string, string>
 }
 
 export interface CartoDates {
@@ -1624,9 +1777,19 @@ export interface CartoDates {
   updated_by: string
 }
 
+/** L'identifiant d'un objet de cartographie : `<type>/<CLÉ>` (ticket 421832ee, une clé
+ *  n'est unique que dans son type). */
+export type CartoRef = string
+
+/** L'adresse d'un objet dans l'API et l'écran : `<type>/<CLÉ>`, chaque partie encodée. */
+export function cartoRefPath(ref: CartoRef): string {
+  return ref.split('/').map(encodeURIComponent).join('/')
+}
+
 export interface CartoObjectSummary {
   key: string
   type: string
+  ref: CartoRef
   type_title: string
   archimate: string
   name: string
@@ -1635,8 +1798,9 @@ export interface CartoObjectSummary {
   properties: { name: string; value: string }[]
   relations: number
   is_relation: boolean
-  source: string | null
-  target: string | null
+  /** Relation : ses extrémités, `type/CLÉ`. */
+  source: CartoRef | null
+  target: CartoRef | null
   path: string
   /** Dates et auteurs d'après les commits publiés ; null : seulement dans le brouillon. */
   dates: CartoDates | null
@@ -1645,16 +1809,18 @@ export interface CartoObjectSummary {
 
 export interface CartoRelationSide {
   key: string
+  ref: CartoRef
   name: string
   type: string
   type_title: string
   archimate: string
   properties: Record<string, unknown>
-  other: { key: string | null; name: string | null; type_title: string | null; exists: boolean }
+  other: { key: string | null; ref: CartoRef | null; name: string | null; type_title: string | null; exists: boolean }
 }
 
 export interface CartoEnd {
   key: string | null
+  ref: CartoRef | null
   name: string | null
   type_title: string | null
   archimate: string | null
@@ -1677,13 +1843,14 @@ export interface CartoObjectDetail {
   rule?: string[]
   key: string
   type: string
+  ref: CartoRef
   type_title: string
   archimate: string
   name: string
   documentation: string
   properties: Record<string, unknown>
-  source: string | null
-  target: string | null
+  source: CartoRef | null
+  target: CartoRef | null
   path: string
   /** Le fichier de l'objet tel qu'il est stocké (ticket 7dc220a4). */
   yaml?: string | null
@@ -1696,6 +1863,72 @@ export interface CartoObjectDetail {
   models: { slug: string; name: string }[]
   /** Les processus BPMN qui le détaillent (epic « Cartographie — processus BPMN »). */
   processes?: string[]
+  /** Ses valeurs dans les référentiels liés à son type (ticket 43478978). */
+  referentiel_links?: CartoObjectReferentielLink[]
+  /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */
+  categories?: CartoCategories
+}
+
+/** Une valeur de l'objet dans un référentiel lié : `empty` (rien à vérifier),
+ * `found`, `absent` (manque au référentiel, signalé), `broken` (lien cassé). */
+export interface CartoObjectReferentielLink {
+  referentiel: string
+  title: string
+  properties: string[]
+  value: string | null
+  parts: unknown[]
+  status: 'empty' | 'found' | 'absent' | 'broken'
+}
+
+// --- Liens d'un type vers des référentiels (ticket 43478978) ------------------------------
+
+export interface CartoReferentielInfo {
+  name: string
+  title: string
+  tags: string[]
+  key: { name: string; type: string; title: string }[]
+  error: string | null
+}
+
+export interface CartoReferentielLink {
+  referentiel: string
+  /** Propriété du type → propriété de la clé du référentiel. */
+  proprietes: Record<string, string>
+  target: CartoReferentielInfo
+  problems: CartoProblem[]
+  /** Objets du type dont la valeur manque au référentiel. */
+  absent: number
+}
+
+export interface CartoTypeLinks {
+  slug: string
+  path: string
+  state: 'created' | 'modified' | null
+  links: CartoReferentielLink[]
+  problems: CartoProblem[]
+  referentiels: CartoReferentielInfo[]
+  properties: { name: string; title: string; type: string }[]
+  revision?: string | null
+}
+
+export interface CartoLinkChoice {
+  /** La clé, rangée sous les propriétés du type. */
+  value: Record<string, unknown>
+  label: string
+  hint: string
+}
+
+export interface CartoLinkChoices {
+  slug: string
+  links: {
+    referentiel: string
+    proprietes: Record<string, string>
+    /** Les propriétés du type, dans l'ordre de la clé du référentiel. */
+    properties: string[]
+    readable: boolean
+    choices: CartoLinkChoice[]
+    truncated: boolean
+  }[]
 }
 
 export interface CartoObjectBody {
@@ -1818,7 +2051,7 @@ export interface CartoProcessSummary {
   errors: number
   readable: boolean
   /** Le processus métier dont il est le détail ; null : non rattaché. */
-  detail_of: { key: string; name: string | null; exists: boolean } | null
+  detail_of: { key: string; ref: CartoRef; name: string | null; exists: boolean } | null
   participants: number
   lanes: number
   /** Éléments rattachés à un objet (participants, couloirs, données). */
@@ -1857,6 +2090,8 @@ export interface ReferentielSummary {
   title?: string
   description?: string
   key?: string[]
+  /** Tags libres du référentiel (`x-tags`, ticket 43478978). */
+  tags?: string[]
   count?: number
   unpublished: boolean
   error?: string
@@ -1903,6 +2138,8 @@ export interface ReferentielImportSummary {
   header: boolean
   /** Feuille d'un classeur xlsx (ticket 6f6066e9) ; vide : la seule, ou à choisir. */
   sheet: string
+  /** Stratégie de suppression des éléments absents du fichier (ticket 6d36073b). */
+  deletion: ImportDeletion
   last_import: string | null
   last_import_by?: string | null
 }
@@ -1926,6 +2163,10 @@ export interface ImportPreview {
   columns: string[]
   rows: Record<string, unknown>[]
   count: number
+  /** Filtres de l'aperçu (ticket 32e41ab7) : numéro de chaque ligne montrée dans le
+   * fichier, et nombre de lignes retenues sur tout le fichier. */
+  numbers?: number[]
+  matched?: number
   paths: { path: string; kind: string; description: string }[]
   /** Classeur xlsx : ses feuilles ; `sheet_required` tant qu'aucune n'est choisie. */
   sheets?: string[]
@@ -1943,7 +2184,32 @@ export interface TemplateProblem {
   column: number | null
 }
 
+export type ImportNearHow = 'prefix' | 'suffix' | 'extra_prefix' | 'case' | 'other_type' | 'ambiguous' | 'name'
+
+/** Clés produites / clés existantes, rapprochements et écart commun. */
+export interface ImportDiagnosis {
+  field: string
+  lines: number
+  produced: string[]
+  existing: { type: string; title: string; count: number; keys: string[] }[]
+  near: { value: string; match: string; how: ImportNearHow; part?: string }[]
+  common: { how: ImportNearHow; count: number; of: number; part?: string; type?: string } | null
+}
+
+/** Un groupe d'erreurs : même cause, même champ ; les valeurs les plus fréquentes. */
+export interface ImportErrorGroup {
+  code: string
+  field: string
+  /** Le message type, la valeur propre à la ligne remplacée par « … ». */
+  message: string
+  lines: number
+  count: number
+  distinct: number
+  values: { value: string; count: number; where: string }[]
+}
+
 export interface ImportTrialError {
+  value?: string | null
   where: string
   code: string
   message: string
@@ -1953,36 +2219,112 @@ export interface ImportTrialError {
   key?: string
 }
 
+/** Une utilisation qui retient un élément à supprimer (pour la cartographie : une
+ * relation qui vise l'objet, et l'objet à son autre bout). */
+export interface ImportUsage {
+  ref: string
+  key: string
+  name: string
+  type: string
+  type_title: string
+  role: 'source' | 'target'
+  other: { ref: string | null; key: string | null; name: string | null; type_title: string | null }
+}
+
+/** Pourquoi un élément absent du fichier est gardé (ticket 6d36073b). */
+export type ImportKeptReason = 'strategy_keep' | 'not_created' | 'in_use' | 'line_in_error'
+
 export interface ImportTrialDifference {
   key: string
-  kind: 'new' | 'modified' | 'deleted'
+  kind: 'new' | 'modified' | 'deleted' | 'kept'
   where: string
   value?: Record<string, unknown>
   changes?: { property: string; before: unknown; after: unknown }[]
+  /** La fiche de l'élément (`type/CLÉ` d'un objet de cartographie). */
+  ref?: string
+  reason?: ImportKeptReason
+  usages?: ImportUsage[]
 }
 
 export interface ImportTrial {
   ok: boolean
+  /** Des lignes en erreur, les autres écrites (ticket e55c6b19). */
+  partial?: boolean
   template_problems: TemplateProblem[]
   lines?: number
   new?: number
   modified?: number
   unchanged?: number
   deleted?: number
+  /** Absents du fichier gardés (toutes raisons), dont gardés car encore utilisés. */
+  kept?: number
+  kept_in_use?: number
   errors?: number
   error_details?: ImportTrialError[]
+  /** Toutes les erreurs regroupées par cause et champ (ticket 6a8b5e78). */
+  error_groups?: ImportErrorGroup[]
+  /** Diagnostic d'ensemble des extrémités introuvables (ticket 94ad0499). */
+  diagnosis?: ImportDiagnosis | null
+  /** Lignes taguées par la cible (ticket 43478978), dont refusées par la personne. */
+  tagged?: number
+  refused?: number
+  tagged_lines?: ImportTaggedLine[]
   differences?: ImportTrialDifference[]
 }
 
-export type ImportMode = 'merge' | 'replace'
+/** Un tag d'une ligne : une valeur absente du référentiel lié. */
+export interface ImportTag {
+  code: string
+  property: string
+  properties: string[]
+  referentiel: string
+  title: string
+  value: string
+}
+
+export interface ImportTaggedLine {
+  where: string
+  key: string
+  kind: 'new' | 'modified' | 'unchanged'
+  tags: ImportTag[]
+  refused: boolean
+}
+
+/** La décision de la personne sur les lignes taguées : vues, et celles refusées. */
+export interface ImportReview {
+  refuse: string[]
+}
+
+/** Stratégie de suppression d'un import (ticket 6d36073b) : garder les absents,
+ * supprimer ceux que cet import a créés, ou les supprimer tous. */
+export type ImportDeletion = 'keep' | 'created' | 'all'
+export const IMPORT_DELETIONS: ImportDeletion[] = ['keep', 'created', 'all']
 
 /** Compte rendu d'un import abouti (refusé : erreur `import_refused`, compte rendu
- * dans `error_args.report`). `revision` nulle : aucun changement. */
+ * dans `error_args.report`). `revision` nulle : aucun changement. `run_id` : son
+ * exécution dans le journal (page des éléments gardés car utilisés). */
 export interface ImportRunResult extends ImportTrial {
-  mode: ImportMode
+  deletion: ImportDeletion
   file: string
   revision: string | null
+  run_id: number
   last_import: string | null
+}
+
+/** Une exécution d'import et ses éléments gardés car encore utilisés. */
+export interface ImportRun {
+  id: number
+  owner: string
+  slug: string
+  label: string
+  at: string
+  by: string
+  file: string
+  deletion: ImportDeletion
+  deletion_label: string
+  outcome: string
+  counts: { new: number; modified: number; deleted: number; kept: number; tagged?: number; refused?: number }
+  kept_in_use: { key: string; ref: string | null; usages: ImportUsage[] }[]
 }
 
 export interface ReferentielCommit {
@@ -2499,29 +2841,56 @@ export const api = {
   getCartoType: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<CartoTypeDetail>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`),
   // Libellé et propriétés ajoutées ; le slug et le type ArchiMate sont figés.
-  saveCartoType: (spaceId: string, branchId: string, slug: string, schema: Record<string, unknown>) =>
+  // `categories` absent : celles du fichier d'extension restent (ticket fc3d76ee).
+  saveCartoType: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    schema: Record<string, unknown>,
+    categories?: CartoCategories,
+  ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
-      { method: 'PUT', body: JSON.stringify({ schema }) },
+      { method: 'PUT', body: JSON.stringify(categories ? { schema, categories } : { schema }) },
     ),
   deleteCartoType: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<{ deleted: string; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
       { method: 'DELETE' },
     ),
+  // Liens du type vers des référentiels (ticket 43478978), dans son fichier d'extension.
+  getCartoTypeLinks: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<CartoTypeLinks>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/referentiels`,
+    ),
+  saveCartoTypeLinks: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    links: { referentiel: string; proprietes: Record<string, string> }[],
+  ) =>
+    apiFetch<CartoTypeLinks>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/referentiels`,
+      { method: 'PUT', body: JSON.stringify({ links }) },
+    ),
+  // Les valeurs proposées sur la fiche d'un objet, par lien.
+  getCartoLinkChoices: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<CartoLinkChoices>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/referentiels/valeurs`,
+    ),
   listCartoObjects: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; objects: CartoObjectSummary[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets`,
     ),
-  getCartoObject: (spaceId: string, branchId: string, key: string) =>
-    apiFetch<CartoObjectDetail>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${encodeURIComponent(key)}`),
-  // « + Relier… » : types ArchiMate permis de `source` vers `target`, et types de
+  getCartoObject: (spaceId: string, branchId: string, ref: CartoRef) =>
+    apiFetch<CartoObjectDetail>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`),
+  // « + Relier… » : types ArchiMate permis de `source` vers `target` (`type/CLÉ`), et types de
   // relation de l'espace qui reposent sur eux (ticket b58a0a13).
-  listRelationTypes: (spaceId: string, branchId: string, source: string, target: string) =>
+  listRelationTypes: (spaceId: string, branchId: string, source: CartoRef, target: CartoRef) =>
     apiFetch<{ archimate: string[]; types: CartoRelationTypeChoice[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${encodeURIComponent(source)}/relations-permises?cible=${encodeURIComponent(target)}`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(source)}/relations-permises?cible=${encodeURIComponent(target)}`,
     ),
-  // Clé (unique dans l'espace) et type de l'espace : saisis à la création, figés ensuite.
+  // Clé (unique dans son type) et type de l'espace : saisis à la création, figés ensuite.
   createCartoObject: (
     spaceId: string,
     branchId: string,
@@ -2531,14 +2900,14 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
-  saveCartoObject: (spaceId: string, branchId: string, key: string, body: CartoObjectBody) =>
+  saveCartoObject: (spaceId: string, branchId: string, ref: CartoRef, body: CartoObjectBody) =>
     apiFetch<CartoObjectDetail & { revision: string | null }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${encodeURIComponent(key)}`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`,
       { method: 'PUT', body: JSON.stringify(body) },
     ),
-  deleteCartoObject: (spaceId: string, branchId: string, key: string) =>
+  deleteCartoObject: (spaceId: string, branchId: string, ref: CartoRef) =>
     apiFetch<{ deleted: string; revision: string | null }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${encodeURIComponent(key)}`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`,
       { method: 'DELETE' },
     ),
   listCartoModels: (spaceId: string, branchId: string) =>
@@ -2560,7 +2929,7 @@ export const api = {
     ),
   dropCartoModelObject: (spaceId: string, branchId: string, slug: string, key: string) =>
     apiFetch<CartoDropResult>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/pose/${encodeURIComponent(key)}`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/pose/${cartoRefPath(key)}`,
     ),
   createCartoModel: (spaceId: string, branchId: string, body: CartoModelBody) =>
     apiFetch<CartoModelSummary & { revision: string | null }>(
@@ -2572,7 +2941,13 @@ export const api = {
     spaceId: string,
     branchId: string,
     slug: string,
-    body: { modele: Record<string, unknown>; graphique: Record<string, unknown>; nouvellesRelations: Record<string, unknown>[] },
+    body: {
+      modele: Record<string, unknown>
+      graphique: Record<string, unknown>
+      nouvellesRelations: Record<string, unknown>[]
+      /** Les objets modifiés dans l'inspecteur du diagramme (ticket 5468fbed). */
+      objets?: { ref: string; name: string; documentation: string; properties: Record<string, unknown> }[]
+    },
   ) =>
     apiFetch<CartoModelSummary & { revision: string | null; created_relations: string[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}`,
@@ -2620,7 +2995,7 @@ export const api = {
     ),
   dropCartoProcessObject: (spaceId: string, branchId: string, key: string, objectKey: string, collaboration: string) =>
     apiFetch<CartoBpmnDrop>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/pose/${encodeURIComponent(objectKey)}?collaboration=${encodeURIComponent(collaboration)}`,
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/pose/${cartoRefPath(objectKey)}?collaboration=${encodeURIComponent(collaboration)}`,
     ),
   listCartoProcessAttachable: (spaceId: string, branchId: string, key: string, element: string) =>
     apiFetch<{ element: string; objets: CartoBpmnObject[] }>(
@@ -2783,7 +3158,7 @@ export const api = {
   resolveMerge: (
     spaceId: string,
     branchId: string,
-    body: { path: string; resolutions?: Record<string, MergeChoice>; delete?: boolean },
+    body: { path: string; resolutions?: Record<string, MergeChoice>; delete?: boolean; content?: string },
   ) =>
     apiFetch<{ path: string; merged: boolean }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/merge`, {
       method: 'POST',
@@ -2803,24 +3178,74 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/draft/impacts/verify`,
       { method: 'POST', body: JSON.stringify({ path }) },
     ),
-  draftValidation: (spaceId: string, branchId: string) =>
-    apiFetch<{ entries: ValidationEntry[]; blocking: number }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/draft/validation`,
-    ),
-  acceptWarning: (spaceId: string, branchId: string, entry: ValidationEntry) =>
-    apiFetch<{ accepted: boolean }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/validation/accept`, {
+  publicationState: (
+    spaceId: string,
+    branchId: string,
+    params: { filter: PublicationFilter; q?: string; limit?: number },
+  ) => {
+    const query = new URLSearchParams({ filter: params.filter })
+    if (params.q) query.set('q', params.q)
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    return apiFetch<PublicationState>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/validation/state?${query.toString()}`,
+    )
+  },
+  requestValidationPass: (spaceId: string, branchId: string) =>
+    apiFetch<{ queued: boolean }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/validation/passes`, {
       method: 'POST',
-      body: JSON.stringify({ rule: entry.rule, path: entry.path, message_code: entry.message_code }),
     }),
   publishReadiness: (spaceId: string, branchId: string) =>
-    apiFetch<{ ok: boolean; reasons: string[]; conflicts: string[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/draft/readiness`,
-    ),
+    apiFetch<PublishReadiness>(`/api/spaces/${spaceId}/branches/${branchId}/draft/readiness`),
   publishDraft: (spaceId: string, branchId: string, comment: string) =>
-    apiFetch<{ commit: string; published: number }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publish`, {
+    apiFetch<PublishResult>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publish`, {
       method: 'POST',
       body: JSON.stringify({ comment }),
     }),
+  shelveDraft: (spaceId: string, branchId: string) =>
+    apiFetch<{ shelved: number; shelf: { count: number; updated_at: string } | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/shelve`,
+      { method: 'POST' },
+    ),
+  recallShelf: (spaceId: string, branchId: string) =>
+    apiFetch<RecallResult>(`/api/spaces/${spaceId}/branches/${branchId}/draft/recall`, { method: 'POST' }),
+  publicationQueue: (spaceId: string, branchId: string) =>
+    apiFetch<PublicationQueueState>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publications`),
+  startReview: (spaceId: string, branchId: string, publicationId: string) =>
+    apiFetch<PublicationQueueState>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publications/${publicationId}/review`,
+      { method: 'POST' },
+    ),
+  reviewHeartbeat: (spaceId: string, branchId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/heartbeat`, {
+      method: 'POST',
+    }),
+  releaseReview: (spaceId: string, branchId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/release`, {
+      method: 'POST',
+    }),
+  reviewDiff: (spaceId: string, branchId: string, path: string) =>
+    apiFetch<{ path: string; base: string | null; mine: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/diff?path=${encodeURIComponent(path)}`,
+    ),
+  commitReview: (spaceId: string, branchId: string) =>
+    apiFetch<{ corrected: number }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/commit`, {
+      method: 'POST',
+    }),
+  acceptReview: (spaceId: string, branchId: string) =>
+    apiFetch<{ publication: PendingPublication }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/accept`,
+      { method: 'POST' },
+    ),
+  refuseReview: (spaceId: string, branchId: string, comment: string) =>
+    apiFetch<{ publication: PendingPublication }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/refuse`,
+      { method: 'POST', body: JSON.stringify({ comment }) },
+    ),
+  withdrawPublication: (spaceId: string, branchId: string) =>
+    apiFetch<{ publication: PendingPublication }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publication/withdraw`,
+      { method: 'POST' },
+    ),
   branchHead: (spaceId: string, branchId: string) =>
     apiFetch<{ sha: string }>(`/api/spaces/${spaceId}/branches/${branchId}/head`),
   listDraftChanges: (spaceId: string, branchId: string) =>
@@ -3170,18 +3595,40 @@ export const api = {
 // imports d'un référentiel ou d'un type de cartographie. Mêmes routes partout
 // sous cette adresse.
 
+/** Filtres de l'aperçu d'un import (ticket 32e41ab7) : texte cherché, dans toutes
+ * les colonnes ou une seule, et numéros de ligne (« 120 », « 100-150 », « 3, 7 »). */
+export interface ImportPreviewFilter {
+  q: string
+  colonne: string
+  lignes: string
+}
+
+function previewQuery(filter?: ImportPreviewFilter): string {
+  if (!filter) return ''
+  const params = new URLSearchParams()
+  if (filter.q.trim()) params.set('q', filter.q.trim())
+  if (filter.colonne) params.set('colonne', filter.colonne)
+  if (filter.lignes.trim()) params.set('lignes', filter.lignes.trim())
+  const text = params.toString()
+  return text ? `?${text}` : ''
+}
+
 export interface ImportsApi {
   /** Adresse des imports de la cible (sert aussi de clé de cache). */
   base: string
-  /** Modes que la cible accepte (la cartographie : fusion seulement). */
-  modes: ImportMode[]
+  /** La page d'une exécution (éléments gardés car utilisés), dans l'écran de la cible. */
+  runPath: (slug: string, runId: number) => string
+  /** La fiche d'un élément ou d'une utilisation (`ref`), si la cible en a (la cartographie). */
+  itemPath?: (ref: string) => string
   /** Clés de cache que rend périmées un import abouti (ce que la cible affiche). */
   invalidates: string[]
   list: () => Promise<{ imports: ReferentielImportSummary[] }>
   get: (slug: string) => Promise<ReferentielImportDetail>
   create: (body: { label: string; slug: string; format: 'csv' | 'json' | 'xlsx' }) => Promise<ReferentielImportDetail>
   /** « Résoudre le template » d'après le modèle et les colonnes (ticket 0598c41b). */
-  resolve: (slug: string, reading?: ImportReading) => Promise<{ template: string }>
+  resolve: (slug: string, reading?: ImportReading, example?: string) => Promise<{ template: string }>
+  /** Réglages devinés sur un fichier d'exemple pas encore enregistré (ticket c7610715). */
+  detectExample: (slug: string, file: File) => Promise<ImportReading>
   /** « Ajouter au modèle » une colonne sans propriété (ticket 221d832b). */
   addProperty: (slug: string, column: string) => Promise<{ property: string; type: string; revision: string | null }>
   /** La propriété choisie pour une colonne, "" pour l'ignorer (ticket 47716786). */
@@ -3192,20 +3639,29 @@ export interface ImportsApi {
   /** « Nettoyer » : retire le fichier d'exemple (ticket 34fa9248). */
   clearExample: (slug: string) => Promise<ReferentielImportDetail>
   setReading: (slug: string, reading: ImportReading) => Promise<ReferentielImportDetail>
-  preview: (slug: string, reading?: ImportReading) => Promise<ImportPreview>
-  trial: (slug: string, template: string, mode?: ImportMode) => Promise<ImportTrial>
-  run: (slug: string, mode: ImportMode, file?: File) => Promise<ImportRunResult>
+  /** `example` : le fichier d'exemple en attente, en base64 (ticket c7610715). */
+  preview: (slug: string, reading?: ImportReading, filter?: ImportPreviewFilter, example?: string) => Promise<ImportPreview>
+  /** L'essai, avec la stratégie de suppression donnée (sinon celle enregistrée). */
+  trial: (slug: string, template: string, deletion?: ImportDeletion, pending?: { example: string; reading: ImportReading }) => Promise<ImportTrial>
+  /** `review` : les lignes taguées ont été vues, celles de `refuse` ne sont pas écrites. */
+  run: (slug: string, file?: File, review?: ImportReview) => Promise<ImportRunResult>
+  setDeletion: (slug: string, deletion: ImportDeletion) => Promise<ReferentielImportDetail>
+  getRun: (slug: string, runId: number) => Promise<ImportRun>
   saveTemplate: (slug: string, template: string) => Promise<ReferentielImportDetail>
+  /** Le compte rendu des erreurs en CSV (ticket 941de5c4) : le template donné (sinon
+   * l'enregistré), le fichier donné (sinon l'exemple). */
+  errorsCsv: (slug: string, options?: { template?: string; file?: File }) => Promise<Blob>
 }
 
 export function importsApi(
   base: string,
-  options: { modes?: ImportMode[]; invalidates?: string[] } = {},
+  options: { invalidates?: string[]; screen?: string; itemPath?: (ref: string) => string } = {},
 ): ImportsApi {
   const one = (slug: string, rest = '') => `${base}/${encodeURIComponent(slug)}${rest}`
   return {
     base,
-    modes: options.modes ?? ['merge', 'replace'],
+    itemPath: options.itemPath,
+    runPath: (slug, runId) => `${options.screen ?? ''}/imports/${encodeURIComponent(slug)}/executions/${runId}`,
     invalidates: options.invalidates ?? [],
     list: () => apiFetch(base),
     get: (slug) => apiFetch(one(slug)),
@@ -3219,20 +3675,44 @@ export function importsApi(
     },
     clearExample: (slug) => apiFetch(one(slug, '/exemple'), { method: 'DELETE' }),
     setReading: (slug, reading) => apiFetch(one(slug, '/lecture'), { method: 'PUT', body: JSON.stringify(reading) }),
-    preview: (slug, reading) =>
-      apiFetch(one(slug, '/apercu'), { method: 'POST', body: reading ? JSON.stringify(reading) : undefined }),
-    trial: (slug, template, mode = 'merge') =>
-      apiFetch(one(slug, '/essai'), { method: 'POST', body: JSON.stringify({ template, mode }) }),
-    /** Importer : le fichier donné, ou sans fichier le fichier d'exemple (ticket a909dc66). */
-    run: (slug, mode, file) => {
+    preview: (slug, reading, filter, example) =>
+      apiFetch(one(slug, '/apercu') + previewQuery(filter), {
+        method: 'POST',
+        body: reading || example ? JSON.stringify({ ...reading, ...(example ? { example } : {}) }) : undefined,
+      }),
+    detectExample: (slug, file) => {
       const form = new FormData()
-      form.append('mode', mode)
+      form.append('file', file)
+      // Une lecture : pas de fusion du brouillon avant écriture (comme le CSV).
+      return apiDownload(one(slug, '/exemple/detection'), form).then(async (blob) => JSON.parse(await blob.text()) as ImportReading)
+    },
+    trial: (slug, template, deletion, pending) =>
+      apiFetch(one(slug, '/essai'), { method: 'POST', body: JSON.stringify({ template, deletion, ...pending }) }),
+    /** Importer : le fichier donné, ou sans fichier le fichier d'exemple (ticket a909dc66). */
+    errorsCsv: (slug, options = {}) => {
+      const form = new FormData()
+      if (options.template !== undefined) form.append('template', options.template)
+      if (options.file) form.append('file', options.file)
+      return apiDownload(one(slug, '/erreurs.csv'), form)
+    },
+    run: (slug, file, review) => {
+      const form = new FormData()
       if (file) form.append('file', file)
+      if (review) {
+        form.append('reviewed', 'true')
+        for (const where of review.refuse) form.append('refuse', where)
+      }
       return apiUpload(one(slug, '/import'), form, 'POST')
     },
+    setDeletion: (slug, deletion) =>
+      apiFetch(one(slug, '/suppression'), { method: 'PUT', body: JSON.stringify({ deletion }) }),
+    getRun: (slug, runId) => apiFetch(one(slug, `/executions/${runId}`)),
     saveTemplate: (slug, template) => apiFetch(one(slug, '/template'), { method: 'PUT', body: JSON.stringify({ template }) }),
-    resolve: (slug, reading) =>
-      apiFetch(one(slug, '/resoudre'), { method: 'POST', body: reading ? JSON.stringify(reading) : undefined }),
+    resolve: (slug, reading, example) =>
+      apiFetch(one(slug, '/resoudre'), {
+        method: 'POST',
+        body: reading || example ? JSON.stringify({ ...reading, ...(example ? { example } : {}) }) : undefined,
+      }),
     addProperty: (slug, column) => apiFetch(one(slug, '/proprietes'), { method: 'POST', body: JSON.stringify({ column }) }),
     setMapping: (slug, mapping) =>
       apiFetch(one(slug, '/correspondances'), { method: 'PUT', body: JSON.stringify({ mapping }) }),
@@ -3243,13 +3723,15 @@ export function importsApi(
 export function referentielImports(spaceId: string, branchId: string, name: string): ImportsApi {
   return importsApi(`/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/imports`, {
     invalidates: ['referentielValues', 'referentiel', 'referentiels'],
+    screen: `/referentiels/${encodeURIComponent(name)}`,
   })
 }
 
-/** Les imports d'un type de cartographie (ticket 49952be0) : fusion seulement. */
+/** Les imports d'un type de cartographie (ticket 49952be0). */
 export function cartoImports(spaceId: string, branchId: string, typeSlug: string): ImportsApi {
   return importsApi(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(typeSlug)}/imports`, {
-    modes: ['merge'],
     invalidates: ['carto-objects', 'carto-types', 'carto-type', 'carto-object'],
+    screen: `/cartographie/types/${encodeURIComponent(typeSlug)}`,
+    itemPath: (ref) => `/cartographie/objets/${cartoRefPath(ref)}`,
   })
 }

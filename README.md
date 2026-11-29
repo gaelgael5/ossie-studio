@@ -27,6 +27,7 @@ Le backlog du projet vit dans docflow, workspace `ossie-studio`.
 |---|---|---|
 | **travail** (`WORK_VOLUME_PATH`) | copies de travail des espaces Git, versionnées | seuls les commits non publiés sont perdus |
 | **sources** (`SOURCES_VOLUME_PATH`) | code descendu des sources, jamais versionné | rien de définitif : tout se re-descend |
+| **espaces temporaires** (`WORKTREES_VOLUME_PATH`) | `git worktree` d'une publication ou d'une pull request, le temps de l'opération | rien : vidé au démarrage |
 
 Les deux chemins sont obligatoires : sans eux, le backend refuse de démarrer.
 Ils vivent hors de l'image et de la couche conteneur.
@@ -58,6 +59,23 @@ migration et les volumes inscriptibles — et relais `/api` du frontend. Purge
 disque (cache de build, images détaggées) au plus une fois par semaine.
 Journal de chaque passage : `logs/dev-deploy-*.log` ; le déploiement va au
 bout même si la session SSH tombe.
+
+## Images publiées (CI)
+
+Le workflow `.github/workflows/images.yml` construit les deux images (`backend`,
+`frontend`) :
+
+| Événement | Registre | Tags |
+|---|---|---|
+| push sur `main` | GHCR `ghcr.io/<propriétaire>/ossie-studio-<image>` | `latest`, `main`, `sha-<commit>` |
+| release publiée, tag `v1.2.3` | Docker Hub `<namespace>/ossie-studio-<image>` | `1.2.3`, `1.2`, `latest` |
+| release publiée, tag `v1.2.3` | GHCR | `1.2.3`, `1.2` |
+| pull request vers `main` | aucun (construction seule) | — |
+
+GHCR utilise le jeton du dépôt. Docker Hub demande les secrets `DOCKERHUB_USERNAME`
+et `DOCKERHUB_TOKEN` (jeton d'accès Docker Hub en lecture/écriture), et en option la
+variable `DOCKERHUB_NAMESPACE` (organisation ; par défaut l'utilisateur). Le tag de
+release doit suivre la forme `vMAJEUR.MINEUR.CORRECTIF`.
 
 ## Développement local (sans Docker)
 

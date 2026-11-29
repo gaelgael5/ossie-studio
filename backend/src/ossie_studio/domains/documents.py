@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -32,6 +33,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from ossie_studio.parsers.conventions import SchemaReadError, dump_schema, load_schema
+from ossie_studio.roundtrip import write_document
 
 DOMAINS_DIR = "domaines"
 OSSIE_VERSION = "0.1.1"
@@ -385,33 +387,43 @@ def check_domain(domain: Domain) -> None:
             raise DomainError("reference_dataset_missing", ref.name)
 
 
-def render_domain(domain: Domain) -> dict[str, str | None]:
-    """Texte de chaque fichier du domaine (None : fichier à supprimer), validé.
-    Clés : noms de fichiers relatifs à `domaines/`."""
+def domain_documents(domain: Domain) -> dict[str, dict[str, Any] | None]:
+    """Document de chaque fichier du domaine (None : fichier à supprimer), validé.
+    Clés : noms de fichiers relatifs à `domaines/`. Le document Ossie et le
+    `.extend.yaml` restent deux fichiers distincts : jamais fusionnés sur disque."""
     check_domain(domain)
-    out: dict[str, str | None] = {}
+    out: dict[str, dict[str, Any] | None] = {}
     for suffix, consultable in ((OSSIE_SUFFIX, True), (VIRTUAL_SUFFIX, False)):
         doc = _ossie_document(domain, consultable)
         if doc is not None:
             _check(_ossie_validator(), doc, "ossie_invalid")
-        out[f"{domain.name}{suffix}"] = dump_schema(doc) if doc is not None else None
+        out[f"{domain.name}{suffix}"] = doc
     extend = _extend_document(domain)
     _check(_extend_validator(), extend, "extend_invalid")
-    out[f"{domain.name}{EXTEND_SUFFIX}"] = dump_schema(extend)
+    out[f"{domain.name}{EXTEND_SUFFIX}"] = extend
     return out
+
+
+def render_domain(domain: Domain) -> dict[str, str | None]:
+    """Texte neuf de chaque fichier du domaine (None : fichier à supprimer)."""
+    return {
+        name: dump_schema(doc) if doc is not None else None
+        for name, doc in domain_documents(domain).items()
+    }
 
 
 def write_domain(root: Path, domain: Domain) -> None:
     """Écrit les fichiers du domaine dans la copie `root` (le brouillon)."""
-    texts = render_domain(domain)
+    documents = domain_documents(domain)
     base = root / DOMAINS_DIR
     base.mkdir(parents=True, exist_ok=True)
-    for name, text in texts.items():
+    for name, doc in documents.items():
         target = base / name
-        if text is None:
+        if doc is None:
             target.unlink(missing_ok=True)
         else:
-            target.write_text(text, encoding="utf-8")
+            # Aller-retour (14bb8eb8) : seules les lignes changées bougent.
+            write_document(target, doc, dump_schema)
 
 
 def delete_domain(root: Path, name: str) -> bool:
@@ -463,10 +475,25 @@ def read_domain(root: Path, name: str) -> Domain | None:
     if not is_valid_domain_name(name):
         return None
     base = root / DOMAINS_DIR
-    extend_file = base / f"{name}{EXTEND_SUFFIX}"
-    if not extend_file.is_file():
+
+    def load(suffix: str) -> Any:
+        file = base / f"{name}{suffix}"
+        return _load(file) if file.is_file() else MISSING
+
+    return domain_from(name, load)
+
+
+# Un fichier du domaine absent (distinct d'un document vide).
+MISSING: Any = object()
+
+
+def domain_from(name: str, load: Callable[[str], Any]) -> Domain | None:
+    """Le domaine `name`, depuis ses fichiers lus par `load(suffixe)` (le document, ou
+    `MISSING` si le fichier manque ; lève DomainError « document_unreadable » s'il est
+    illisible). Les fichiers ou l'index des documents (ticket fc5bb3b4) : même règle."""
+    extend = load(EXTEND_SUFFIX)
+    if extend is MISSING:
         return None
-    extend = _load(extend_file)
     _check(_extend_validator(), extend, "extend_invalid")
     domain = Domain(
         name=name,
@@ -476,10 +503,9 @@ def read_domain(root: Path, name: str) -> Domain | None:
     ext_datasets: dict[str, Any] = extend.get("datasets") or {}
     seen: set[str] = set()
     for suffix, consultable in ((OSSIE_SUFFIX, True), (VIRTUAL_SUFFIX, False)):
-        file = base / f"{name}{suffix}"
-        if not file.is_file():
+        doc = load(suffix)
+        if doc is MISSING:
             continue
-        doc = _load(file)
         _check(_ossie_validator(), doc, "ossie_invalid")
         for model in doc.get("semantic_model") or []:
             if not domain.description and model.get("description"):
@@ -545,10 +571,15 @@ def read_domain(root: Path, name: str) -> Domain | None:
 def list_domains(root: Path) -> list[Domain]:
     """Tous les domaines lisibles de la copie ; un domaine illisible est rendu
     vide avec son motif dans `warnings` (l'écran le signale, rien ne casse)."""
+    return domains_of(list_domain_names(root), lambda name: read_domain(root, name))
+
+
+def domains_of(names: list[str], read: Callable[[str], Domain | None]) -> list[Domain]:
+    """`list_domains`, pour ces domaines lus par `read` (les fichiers ou l'index)."""
     out: list[Domain] = []
-    for name in list_domain_names(root):
+    for name in names:
         try:
-            domain = read_domain(root, name)
+            domain = read(name)
         except DomainError as exc:
             domain = Domain(name=name, warnings=[f"{exc.code}:{exc.detail}"])
         if domain is not None:

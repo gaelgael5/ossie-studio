@@ -109,7 +109,8 @@ class PublishObject:
     content: bytes | None
 
 
-def _write_objects(root: Path, objects: list[PublishObject]) -> None:
+def write_objects(root: Path, objects: list[PublishObject]) -> None:
+    """Écrit (ou supprime, contenu None) des objets dans un arbre de travail."""
     for obj in objects:
         target = root / obj.path
         if obj.content is None:
@@ -117,6 +118,11 @@ def _write_objects(root: Path, objects: list[PublishObject]) -> None:
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(obj.content)
+
+
+def access_code(cause: str) -> str:
+    """Le code d'erreur d'une cause git (`classify`)."""
+    return _access_code(cause)
 
 
 def _access_code(cause: str) -> str:
@@ -359,6 +365,28 @@ class WorkdirManager:
     def env_for(self, username: str, token: str | None) -> dict[str, str]:
         return self._env(username, token)
 
+    def forget_alignment(self, space_id: uuid.UUID, slug: str) -> None:
+        """La branche a bougé sur la forge hors de cette copie (fusion d'une pull
+        request par la forge) : la lecture suivante la réaligne."""
+        copy = self._dir(space_id, slug)
+        self._forget_aligned(copy)
+        self._head_cache.pop(str(copy), None)
+
+    def copy_lock(self, space_id: uuid.UUID, slug: str) -> asyncio.Lock:
+        """Le verrou de la copie locale d'une branche (deux gestes git ne s'y croisent pas)."""
+        return self._lock(str(self._dir(space_id, slug)))
+
+    async def refresh_copy(
+        self, space_id: uuid.UUID, slug: str, repo_url: str, username: str, token: str | None
+    ) -> Path:
+        """La copie locale de la branche, clonée ou mise à jour (`fetch`), sous son verrou
+        tenu par l'appelant : l'état réel de la forge (espaces de travail temporaires,
+        enabler 7111d6f7). La lecture suivante la réaligne."""
+        copy = self._dir(space_id, slug)
+        self._forget_aligned(copy)
+        await self._clone_or_refresh(copy, repo_url, self._env(username, token))
+        return copy
+
     async def push_objects(
         self,
         space_id: uuid.UUID,
@@ -452,7 +480,7 @@ class WorkdirManager:
         if code != 0:
             raise WorkdirError("git_failed")
         try:
-            _write_objects(tmp, objects)
+            write_objects(tmp, objects)
             await run_git(["add", "-A"], tmp, env)
             code, _, err = await run_git(["commit", "-q", "-m", message], tmp, env)
             if code != 0:

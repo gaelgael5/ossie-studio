@@ -30,7 +30,17 @@ CATALOG: tuple[Domain, ...] = (
     Domain("oidc", ("oidc:read", "oidc:write")),
     Domain(
         "spaces",
-        ("spaces:read", "spaces:create", "spaces:branch", "spaces:publish", "spaces:version"),
+        (
+            "spaces:read",
+            "spaces:create",
+            "spaces:branch",
+            "spaces:publish",
+            # Publication par branche personnelle (ticket ee6b9813) : ouvrir une pull
+            # request vers la base, relire et fusionner sur la base.
+            "spaces:pr_open",
+            "spaces:pr_merge",
+            "spaces:version",
+        ),
     ),
     # Référentiels : données de référence tenues dans l'espace (epic « Référentiels »).
     Domain("referentiels", ("referentiels:read", "referentiels:write")),
@@ -66,7 +76,14 @@ ALL_CAPABILITIES: frozenset[str] = frozenset(
 # création d'un espace, qui ne se fait pas depuis l'intérieur d'un espace.
 # Une capacité ajoutée au catalogue déclare ici sa portée.
 SPACE_SCOPED: frozenset[str] = frozenset(
-    {"spaces:read", "spaces:branch", "spaces:publish", "spaces:version"}
+    {
+        "spaces:read",
+        "spaces:branch",
+        "spaces:publish",
+        "spaces:pr_open",
+        "spaces:pr_merge",
+        "spaces:version",
+    }
     | {
         cap
         for domain in CATALOG

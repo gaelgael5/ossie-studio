@@ -14,7 +14,6 @@ import { ForgesPage } from './pages/ForgesPage'
 import { SpacesPage } from './pages/SpacesPage'
 import { SpaceDetailPage } from './pages/SpaceDetailPage'
 import { PublishPage } from './pages/PublishPage'
-import { DraftChangesPage } from './pages/DraftChangesPage'
 import { GovernanceTagsPage } from './pages/GovernanceTagsPage'
 import { GovernanceTagRulesPage } from './pages/GovernanceTagRulesPage'
 import { GovernanceRelationProfilesPage } from './pages/GovernanceRelationProfilesPage'
@@ -32,6 +31,7 @@ import { CartoTypePage } from './cartographie/CartoTypePage'
 import { CartoObjectPage } from './cartographie/CartoObjectPage'
 import { CartoModelPage } from './cartographie/CartoModelPage'
 import { CartoProcessPage } from './cartographie/CartoProcessPage'
+import { CartoImportRunPage, ReferentielImportRunPage } from './imports/ImportRunPage'
 import { ReferentielsPage } from './pages/ReferentielsPage'
 import { SourceDetailPage } from './pages/SourceDetailPage'
 import { ParsingPluginsPage } from './pages/ParsingPluginsPage'
@@ -47,6 +47,12 @@ import { loginWithNext, safeNext } from './safeNext'
 import { StatusPage } from './StatusPage'
 
 /** Déjà connecté sur /login : on va là où la connexion devait ramener. */
+/** Ancienne adresse de l'écran « Modifications » : la publication l'a absorbé. */
+function ChangesToPublish() {
+  const { pathname } = useLocation()
+  return <Navigate to={pathname.replace(/\/changes$/, '/publish')} replace />
+}
+
 function AfterLogin() {
   const [params] = useSearchParams()
   return <Navigate to={safeNext(params.get('next')) ?? '/'} replace />
@@ -140,12 +146,20 @@ function AppRoutes() {
         <Route path="/referentiels" element={gate('referentiels:read', <ReferentielsPage />)} />
         <Route path="/referentiels/:name" element={gate('referentiels:read', <ReferentielsPage />)} />
         <Route path="/referentiels/:name/parametrage" element={gate('referentiels:read', <ReferentielsPage />)} />
+        <Route
+          path="/referentiels/:name/imports/:importSlug/executions/:runId"
+          element={gate('referentiels:read', <ReferentielImportRunPage />)}
+        />
         <Route path="/cartographie" element={<Navigate to="/cartographie/objets" replace />} />
         <Route path="/cartographie/types" element={gate('cartographie:read', <CartographiePage />)} />
         <Route path="/cartographie/types/:slug" element={gate('cartographie:read', <CartoTypePage />)} />
+        <Route
+          path="/cartographie/types/:slug/imports/:importSlug/executions/:runId"
+          element={gate('cartographie:read', <CartoImportRunPage />)}
+        />
         <Route path="/cartographie/objets" element={gate('cartographie:read', <CartographiePage />)} />
         <Route path="/cartographie/objets/nouveau" element={gate('cartographie:read', <CartoObjectPage />)} />
-        <Route path="/cartographie/objets/:key" element={gate('cartographie:read', <CartoObjectPage />)} />
+        <Route path="/cartographie/objets/:type/:key" element={gate('cartographie:read', <CartoObjectPage />)} />
         <Route path="/cartographie/modeles" element={gate('cartographie:read', <CartographiePage />)} />
         <Route path="/cartographie/modeles/:slug" element={gate('cartographie:read', <CartoModelPage />)} />
         <Route path="/cartographie/processus" element={gate('cartographie:read', <CartographiePage />)} />
@@ -164,7 +178,8 @@ function AppRoutes() {
         />
         <Route
           path="/spaces/:spaceId/branches/:branchId/changes"
-          element={gate('sources:read', <DraftChangesPage />)}
+          // L'écran « Modifications » est entré dans la publication (ticket 173c6ed6).
+          element={<ChangesToPublish />}
         />
         <Route path="/governance/tags" element={gate('governance:read', <GovernanceTagsPage />)} />
         <Route

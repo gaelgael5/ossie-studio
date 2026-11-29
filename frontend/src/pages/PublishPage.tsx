@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../apiClient'
+import type { PendingPublication, PublicationFilter, PublishReadiness, PublishResult, RecallResult } from '../apiClient'
 import { errorMessages } from '../errors'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { DraftBlocks } from '../components/DraftTree'
@@ -10,12 +11,155 @@ import { ErrorList } from '../components/ErrorList'
 import { ImpactsSection } from '../components/ImpactsSection'
 import { MergeDialog } from '../components/MergeDialog'
 import { PageHeader } from '../components/PageHeader'
-import { ValidationLog } from '../components/ValidationLog'
+import { PublicationQueue } from '../components/PublicationQueue'
+import {
+  PublicationFiles,
+  ValidationProgress,
+  stateStamp,
+  usePublicationState,
+} from '../components/PublicationValidation'
 
-// Écran de publication : la liste des objets de mon brouillon (un clic ouvre la
-// fenêtre de fusion), les impacts, le journal, mon jeton, un commentaire, et
-// « Publier » — actif seulement si rien ne bloque ; chaque raison est dite. Le
-// serveur revérifie tout : le bouton n'est jamais la protection.
+// Écran de publication : la validation de ma vue en direct (progression, filtre,
+// fichiers et leurs problèmes, ticket 48618517), les objets de mon brouillon (un clic
+// ouvre la fenêtre de fusion), les impacts, mon jeton, un commentaire, et « Publier »
+// — actif seulement si rien ne bloque ; chaque raison est dite. L'ouverture de la page
+// demande une passe de validation sans l'attendre. Le serveur revérifie tout : le
+// bouton n'est jamais la protection.
+// Ticket ee6b9813 : publier pousse le brouillon sur la branche personnelle, puis selon
+// les droits fusion immédiate, PR ouverte ou « prête pour la fusion » ; une publication
+// en attente est montrée, et désactive « Publier ».
+// Ticket e1825225 : « Mettre de côté (N) » quand une publication en attente bloque
+// « Publier », « Rappeler mes modifications » une fois la voie libre (un objet changé
+// sur la base entre-temps ouvre la fenêtre de fusion), « Retirer ma publication ».
+// Ticket 64a91c1c : sous la mise de côté, la file des publications en attente ; la
+// première se traite dans ma vue (base + branche), avec la validation ci-dessous.
+
+type Translate = (key: string, options?: Record<string, unknown>) => string
+
+function reasonText(t: Translate, reason: string, readiness: PublishReadiness | undefined): string {
+  const v = readiness?.validation
+  if (reason === 'validation_errors' && v)
+    return t('publishReason_validation_errors', { count: v.errors, outside: v.errors_outside_draft })
+  if (reason === 'validation_pending' && v)
+    return v.queue.state
+      ? t('publishReason_validation_running', { count: v.to_validate })
+      : t('publishReason_validation_pending', { count: v.to_validate })
+  if (reason === 'publication_queue') return t('publishReason_publication_queue', { count: readiness?.queue ?? 0 })
+  return t(`publishReason_${reason}`)
+}
+
+/** Ce que la publication a donné : fusionnée, PR ouverte (avec son lien), prête pour la fusion. */
+function PublishOutcome({ result }: { result: PublishResult }) {
+  const { t } = useTranslation()
+  return (
+    <div className="banner stack stack-tight" role="status">
+      <span>{t(`publishDone_${result.outcome}`, { count: result.published, branch: result.branch })}</span>
+      {result.merge_refused ? <span>{t('publishMergeRefused', { reason: result.merge_refused })}</span> : null}
+      {result.pull_request ? (
+        <a href={result.pull_request.url} target="_blank" rel="noreferrer" className="link-strong">
+          {t('publishOpenPr', { number: result.pull_request.number })}
+        </a>
+      ) : null}
+    </div>
+  )
+}
+
+/** Ma publication en attente : ce qui a été publié reste figé dans mon brouillon. */
+function PendingPublicationPanel({
+  publication,
+  onWithdraw,
+  busy,
+}: {
+  publication: PendingPublication
+  onWithdraw: () => void
+  busy: boolean
+}) {
+  const { t, i18n } = useTranslation()
+  const date = new Date(publication.created_at).toLocaleString(i18n.language)
+  return (
+    <section className="panel stack stack-tight" aria-label={t('publishPendingTitle')}>
+      <h2 className="section-title">{t('publishPendingTitle')}</h2>
+      <p>{t(`publishPending_${publication.outcome}`, { branch: publication.branch, target: publication.target, date })}</p>
+      {publication.comment ? <p className="muted">{publication.comment}</p> : null}
+      {publication.pr_url ? (
+        <a href={publication.pr_url} target="_blank" rel="noreferrer" className="link-strong">
+          {t('publishOpenPr', { number: publication.pr_id ?? '' })}
+        </a>
+      ) : null}
+      <p className="muted small">{t('publishPendingFrozen')}</p>
+      <div>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={() => {
+            if (window.confirm(t('withdrawConfirm'))) onWithdraw()
+          }}
+        >
+          {t('withdrawButton')}
+        </button>
+      </div>
+    </section>
+  )
+}
+
+/** Ma mise de côté (ticket e1825225) : la mettre de côté, la rappeler, et pourquoi pas encore. */
+function ShelfPanel({
+  readiness,
+  onShelve,
+  onRecall,
+  busy,
+}: {
+  readiness: PublishReadiness
+  onShelve: () => void
+  onRecall: () => void
+  busy: boolean
+}) {
+  const { t, i18n } = useTranslation()
+  const shelf = readiness.shelf
+  const allowed = readiness.shelve_allowed ?? false
+  if (!allowed && !shelf) return null
+  const blocked = (readiness.recall_blocked ?? []).filter((r) => r !== 'shelf_empty')
+  return (
+    <section className="panel stack stack-tight" aria-label={t('shelfTitle')}>
+      <h2 className="section-title">{t('shelfTitle')}</h2>
+      {allowed ? <p className="muted small">{t('shelfIntro')}</p> : null}
+      {shelf ? (
+        <p>
+          {t('shelfBanner', {
+            count: shelf.count,
+            date: new Date(shelf.updated_at).toLocaleString(i18n.language),
+          })}
+        </p>
+      ) : null}
+      <div className="row">
+        {allowed ? (
+          <button type="button" className="btn" disabled={busy || !readiness.shelvable} onClick={onShelve}>
+            {t('shelveButton', { count: readiness.shelvable ?? 0 })}
+          </button>
+        ) : null}
+        {shelf ? (
+          <button type="button" className="btn btn-primary" disabled={busy || blocked.length > 0} onClick={onRecall}>
+            {t('recallButton')}
+          </button>
+        ) : null}
+      </div>
+      {shelf && blocked.length > 0 ? (
+        <p className="muted small">{blocked.map((r) => t(`recallBlocked_${r}`)).join(' ')}</p>
+      ) : null}
+    </section>
+  )
+}
+
+/** Ce que le rappel a donné, en phrases. */
+function recallNotes(t: Translate, res: RecallResult): string[] {
+  const notes = [t('recallDone', { count: res.recalled.length })]
+  if (res.identical.length) notes.push(t('recallIdentical', { count: res.identical.length }))
+  if (res.kept_newer.length) notes.push(t('recallKeptNewer', { count: res.kept_newer.length }))
+  if (res.changed_upstream.length) notes.push(t('recallChanged', { count: res.changed_upstream.length }))
+  return notes
+}
+
 export function PublishPage() {
   const { t } = useTranslation()
   const { spaceId = '', branchId = '' } = useParams()
@@ -23,22 +167,71 @@ export function PublishPage() {
   const [comment, setComment] = useState('')
   const [opened, setOpened] = useState<string | null>(null)
   const [messages, setMessages] = useState<string[]>([])
-  const [notice, setNotice] = useState('')
+  const [result, setResult] = useState<PublishResult | null>(null)
+  const [notes, setNotes] = useState<string[]>([])
+  const [filter, setFilter] = useState<PublicationFilter>('problems')
+  const [query, setQuery] = useState('')
   const draft = useQuery({ queryKey: ['draft', spaceId, branchId], queryFn: () => api.myDraft(spaceId, branchId) })
+  const state = usePublicationState(spaceId, branchId, filter, query)
+  const stamp = stateStamp(state.data)
   const readiness = useQuery({
-    queryKey: ['readiness', spaceId, branchId],
+    // Relue quand l'état de validation change (fin de passe, fichiers validés…).
+    queryKey: ['readiness', spaceId, branchId, stamp],
     queryFn: () => api.publishReadiness(spaceId, branchId),
+    placeholderData: (previous) => previous,
   })
+  // Ouvrir (ou réafficher) la page demande une passe de validation, sans l'attendre.
+  useEffect(() => {
+    let live = true
+    api
+      .requestValidationPass(spaceId, branchId)
+      .then(() => {
+        if (live) void queryClient.invalidateQueries({ queryKey: ['publication-state', spaceId, branchId] })
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [spaceId, branchId, queryClient])
   const publish = useMutation({
     mutationFn: () => api.publishDraft(spaceId, branchId, comment.trim()),
     onSuccess: async (res) => {
       setMessages([])
       setComment('')
-      setNotice(t('publishDone', { count: res.published }))
+      setResult(res)
       await queryClient.invalidateQueries()
     },
     onError: async (err) => {
-      setNotice('')
+      setResult(null)
+      setMessages(errorMessages(t, err))
+      await queryClient.invalidateQueries({ queryKey: ['readiness', spaceId, branchId] })
+    },
+  })
+
+  // Mettre de côté, rappeler, retirer (ticket e1825225) : tout se relit ensuite.
+  const shelfAction = useMutation({
+    mutationFn: async (action: 'shelve' | 'recall' | 'withdraw') => {
+      if (action === 'shelve') {
+        const res = await api.shelveDraft(spaceId, branchId)
+        return [t('shelfDone', { count: res.shelved })]
+      }
+      if (action === 'withdraw') {
+        await api.withdrawPublication(spaceId, branchId)
+        return [t('withdrawDone')]
+      }
+      const res = await api.recallShelf(spaceId, branchId)
+      // Un objet changé sur la base entre-temps se règle dans la fenêtre de fusion.
+      if (res.changed_upstream.length) setOpened(res.changed_upstream[0])
+      return recallNotes(t, res)
+    },
+    onSuccess: async (lines) => {
+      setMessages([])
+      setResult(null)
+      setNotes(lines)
+      await queryClient.invalidateQueries()
+    },
+    onError: async (err) => {
+      setNotes([])
       setMessages(errorMessages(t, err))
       await queryClient.invalidateQueries({ queryKey: ['readiness', spaceId, branchId] })
     },
@@ -60,14 +253,54 @@ export function PublishPage() {
         title={t('publishTitle')}
         subtitle={t('publishIntro')}
         actions={
-          <Link to={`/spaces/${spaceId}/branches/${branchId}/changes`} className="btn">
-            {t('changesLink')}
-          </Link>
+          objects.length > 0 ? (
+            <a className="btn" href="#mes-modifications">
+              {t('publishSeeChanges', { count: objects.length })}
+            </a>
+          ) : null
         }
       />
       <ErrorList messages={messages} />
-      {notice ? <div className="banner">{notice}</div> : null}
+      {result ? <PublishOutcome result={result} /> : null}
+      {notes.length > 0 ? (
+        <div className="banner stack stack-tight" role="status">
+          {notes.map((n) => (
+            <span key={n}>{n}</span>
+          ))}
+        </div>
+      ) : null}
       <div className="page-body stack">
+        {readiness.data?.pending_publication ? (
+          <PendingPublicationPanel
+            publication={readiness.data.pending_publication}
+            onWithdraw={() => shelfAction.mutate('withdraw')}
+            busy={shelfAction.isPending}
+          />
+        ) : null}
+        {readiness.data ? (
+          <ShelfPanel
+            readiness={readiness.data}
+            onShelve={() => shelfAction.mutate('shelve')}
+            onRecall={() => shelfAction.mutate('recall')}
+            busy={shelfAction.isPending}
+          />
+        ) : null}
+        <PublicationQueue spaceId={spaceId} branchId={branchId} onNotes={setNotes} />
+        {state.data ? (
+          <>
+            <ValidationProgress state={state.data} />
+            <PublicationFiles
+              state={state.data}
+              filter={filter}
+              onFilter={setFilter}
+              query={query}
+              onQuery={setQuery}
+            />
+          </>
+        ) : null}
+        <h2 id="mes-modifications" className="section-title">
+          {t('publishMyChanges')}
+        </h2>
         {objects.length === 0 ? (
           <div className="empty-note">{t('draftEmpty')}</div>
         ) : (
@@ -75,13 +308,13 @@ export function PublishPage() {
         )}
         {opened ? <MergeDialog spaceId={spaceId} branchId={branchId} path={opened} onClose={() => setOpened(null)} /> : null}
         <ImpactsSection spaceId={spaceId} branchId={branchId} />
-        <ValidationLog spaceId={spaceId} branchId={branchId} />
         {credentialIssue ? (
           <div className="stack stack-tight">
             <p className="text-warn">{t('publishCredentialHint')}</p>
             <CredentialBlock spaceId={spaceId} />
           </div>
         ) : null}
+        <div className="pub-bottom">
         <form
           className="panel panel-form stack"
           onSubmit={(e) => {
@@ -102,13 +335,14 @@ export function PublishPage() {
             />
           </div>
           {reasons.length > 0 ? (
-            <ul className="list-plain stack stack-tight" aria-label={t('publishBlocked')}>
-              {reasons.map((r) => (
-                <li key={r} className="text-warn">
-                  {t(`publishReason_${r}`)}
-                </li>
-              ))}
-            </ul>
+            <div className="pub-blocked">
+              <p className="pub-blocked-title">{t('publishBlocked')}</p>
+              <ul className="list-plain stack stack-tight" aria-label={t('publishBlocked')}>
+                {reasons.map((r) => (
+                  <li key={r}>{reasonText(t, r, readiness.data)}</li>
+                ))}
+              </ul>
+            </div>
           ) : null}
           <div>
             <button
@@ -120,6 +354,12 @@ export function PublishPage() {
             </button>
           </div>
         </form>
+        <aside className="panel stack stack-tight pub-golden-rule">
+          <h2 className="section-title">{t('publishGoldenRuleTitle')}</h2>
+          <p>{t('publishGoldenRule')}</p>
+          <p className="muted">{t('publishGoldenRuleTypes')}</p>
+        </aside>
+        </div>
       </div>
     </main>
   )

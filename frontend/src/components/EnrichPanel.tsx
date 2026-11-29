@@ -82,7 +82,11 @@ export function EnrichPanel({
 
   const editor = (scope: EnrichScope, label: string) => {
     const f = current[scope.name]
-    const readonlyKeys = Object.keys(scope.readonly)
+    // Bug f578d601 : la description lue dans la source (commentaire Snowflake…) est
+    // montrée avec sa valeur et marquée « de la source », comme dans la Curation ; elle
+    // n'est jamais recopiée dans le champ (une description rédigée la remplace).
+    const fromSource = typeof scope.readonly.description === 'string' ? scope.readonly.description.trim() : ''
+    const readonlyKeys = Object.keys(scope.readonly).filter((k) => !(k === 'description' && fromSource))
     return (
       <div key={scope.name || '(object)'} className="panel stack stack-tight">
         <p className="panel-label">{label}</p>
@@ -98,9 +102,14 @@ export function EnrichPanel({
             className="input"
             value={f.description}
             onChange={(e) => update(scope.name, 'description', e.target.value)}
-            placeholder={t('enrichDescription')}
+            placeholder={fromSource || t('enrichDescription')}
             aria-label={t('enrichDescription')}
           />
+          {fromSource ? (
+            <p className="muted small" title={t('curationFromSourceHint')}>
+              <span className="badge">{t('curationFromSource')}</span> {t('curationFromSourceLabel')} {fromSource}
+            </p>
+          ) : null}
           <input
             className="input"
             value={f.concept}

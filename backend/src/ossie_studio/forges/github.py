@@ -1,13 +1,21 @@
 from __future__ import annotations
 
+from typing import Any
+from urllib.parse import quote
+
 import httpx
 
 from ossie_studio.forges.base import (
+    PR_CLOSED,
+    PR_MERGED,
+    PR_OPEN,
     ForgeError,
     ForgeFormSpec,
     ForgeIdentity,
     ForgeRepo,
+    PullRequest,
     WriteCheck,
+    pr_error,
 )
 
 _PER_PAGE = 100
@@ -24,6 +32,32 @@ def _api_base(url: str) -> str:
 
 def _headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+
+
+def _pull_request(data: dict[str, Any]) -> PullRequest:
+    if data.get("merged") or data.get("merged_at"):
+        state = PR_MERGED
+    else:
+        state = PR_OPEN if data.get("state") == "open" else PR_CLOSED
+    return PullRequest(
+        id=str(data["number"]),
+        number=int(data["number"]),
+        url=str(data.get("html_url") or ""),
+        state=state,
+        source=str((data.get("head") or {}).get("ref") or ""),
+        target=str((data.get("base") or {}).get("ref") or ""),
+        author=str((data.get("user") or {}).get("login") or ""),
+        title=str(data.get("title") or ""),
+    )
+
+
+async def _send(
+    client: httpx.AsyncClient, method: str, url: str, token: str, **kwargs: Any
+) -> httpx.Response:
+    try:
+        return await client.request(method, url, headers=_headers(token), **kwargs)
+    except httpx.HTTPError as exc:
+        raise ForgeError("connection_url_unreachable") from exc
 
 
 class GitHubStrategy:
@@ -117,3 +151,133 @@ class GitHubStrategy:
 
     def form_spec(self) -> ForgeFormSpec:
         return ForgeFormSpec(forge="github", default_url=_GITHUB_COM, url_required=False)
+
+    # --- Pull requests (enabler 9200614c) ---------------------------------------------
+
+    async def open_pull_request(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        token: str,
+        repo: str,
+        *,
+        source: str,
+        target: str,
+        title: str,
+        description: str,
+    ) -> PullRequest:
+        response = await _send(
+            client,
+            "POST",
+            f"{_api_base(url)}/repos/{repo}/pulls",
+            token,
+            json={"title": title, "head": source, "base": target, "body": description},
+        )
+        if response.status_code >= 400:
+            raise pr_error(response, token, not_found="forge_branch_not_found")
+        return _pull_request(response.json())
+
+    async def get_pull_request(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, pr_id: str
+    ) -> PullRequest:
+        response = await _send(client, "GET", f"{_api_base(url)}/repos/{repo}/pulls/{pr_id}", token)
+        if response.status_code >= 400:
+            raise pr_error(response, token)
+        return _pull_request(response.json())
+
+    async def list_pull_requests(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, *, target: str
+    ) -> list[PullRequest]:
+        found: list[PullRequest] = []
+        page = 1
+        while True:
+            response = await _send(
+                client,
+                "GET",
+                f"{_api_base(url)}/repos/{repo}/pulls",
+                token,
+                params={
+                    "state": "open",
+                    "base": target,
+                    "sort": "created",
+                    "direction": "asc",
+                    "per_page": _PER_PAGE,
+                    "page": page,
+                },
+            )
+            if response.status_code >= 400:
+                raise pr_error(response, token)
+            batch = response.json()
+            found.extend(_pull_request(item) for item in batch)
+            if len(batch) < _PER_PAGE:
+                return found
+            page += 1
+
+    async def close_pull_request(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        token: str,
+        repo: str,
+        pr_id: str,
+        comment: str | None = None,
+    ) -> PullRequest:
+        if comment:
+            # Le commentaire d'une PR GitHub est celui de son ticket (issue).
+            posted = await _send(
+                client,
+                "POST",
+                f"{_api_base(url)}/repos/{repo}/issues/{pr_id}/comments",
+                token,
+                json={"body": comment},
+            )
+            if posted.status_code >= 400:
+                raise pr_error(posted, token)
+        response = await _send(
+            client,
+            "PATCH",
+            f"{_api_base(url)}/repos/{repo}/pulls/{pr_id}",
+            token,
+            json={"state": "closed"},
+        )
+        if response.status_code >= 400:
+            raise pr_error(response, token)
+        return _pull_request(response.json())
+
+    async def merge_pull_request(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        token: str,
+        repo: str,
+        pr_id: str,
+        message: str | None = None,
+    ) -> PullRequest:
+        body: dict[str, str] = {"merge_method": "merge"}
+        if message:
+            body["commit_title"] = message
+        response = await _send(
+            client, "PUT", f"{_api_base(url)}/repos/{repo}/pulls/{pr_id}/merge", token, json=body
+        )
+        if response.status_code >= 400:
+            raise pr_error(response, token, refused="forge_merge_refused")
+        return await self.get_pull_request(client, url, token, repo, pr_id)
+
+    async def delete_branch(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, branch: str
+    ) -> None:
+        response = await _send(
+            client,
+            "DELETE",
+            f"{_api_base(url)}/repos/{repo}/git/refs/heads/{quote(branch, safe='/')}",
+            token,
+        )
+        if response.status_code >= 400:
+            # GitHub répond 422 « Reference does not exist » pour une branche absente.
+            raise pr_error(
+                response,
+                token,
+                refused="forge_branch_not_found",
+                refused_statuses=(422,),
+                not_found="forge_branch_not_found",
+            )

@@ -70,15 +70,13 @@ async def _load(
         raise ApiError("branch_not_found", status_code=404)
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
-        key, signature = await ensure_index(
-            conn, workdir, space, branch_id, branch.git_ref, username, token
-        )
+        explorer = await ensure_index(conn, workdir, space, branch.git_ref, username, token)
         assets, schemes, targets = await workdir.read_branch(
             space.id, branch.git_ref, space.repo_url, username, token, read_curation_view
         )
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
-    graph = await reference_graph(conn, key, DEFAULT_MODE, signature)
+    graph = reference_graph(explorer, DEFAULT_MODE)
     return assets, graph, schemes, targets
 
 

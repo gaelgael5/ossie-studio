@@ -6,11 +6,14 @@ brouillon de la personne (comme les types). Ses dates et auteurs viennent de
 l'historique Git de la branche ; un objet du seul brouillon n'en a pas encore.
 Une relation est un objet comme les autres : elle a sa fiche ; elle se crée avec
 le ticket « Relations » (b58a0a13), elle se lit ici sur la fiche de ses extrémités.
+
+Un objet est désigné par son type et sa clé (ticket 421832ee) : sa fiche est
+`/objets/<type>/<CLÉ>`, et la réponse porte son identifiant `ref` (`type/CLÉ`), celui
+qu'utilisent les extrémités d'une relation.
 """
 
 from __future__ import annotations
 
-import re
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -25,17 +28,22 @@ from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
 from ossie_studio.cartographie.catalog import catalog
+from ossie_studio.cartographie.categories import TypeCategories, cleaned
 from ossie_studio.cartographie.diagram import delete_object, models_retaining
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates, file_dates
+from ossie_studio.cartographie.indexed import IndexedCartographie, IndexedObject, users_from_index
+from ossie_studio.cartographie.indexed import load as indexed_load
 from ossie_studio.cartographie.model import (
     CARTO_DIR,
     OBJECTS_DIR,
     CartoObject,
-    is_empty,
+    object_ref,
     properties_schema,
+    split_ref,
 )
 from ossie_studio.cartographie.process import processes_detailing
+from ossie_studio.cartographie.referentiel_links import object_links
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import Cartographie, read_cartographie, save_object
 from ossie_studio.deps import ConnDep
@@ -48,8 +56,6 @@ router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartograp
 # Assez pour dater tous les objets d'un espace ordinaire ; au-delà, la date de
 # création d'un très vieil objet peut être celle du plus ancien commit lu.
 HISTORY_LIMIT = 2000
-EXCERPT_LENGTH = 180
-SHOWN_PROPERTIES = 3
 
 _OBJECTS_INDEX: ListIndex[list[dict[str, Any]]] = ListIndex()
 
@@ -70,21 +76,6 @@ class ObjectChange(BaseModel):
     name: str = ""
     documentation: str = ""
     properties: dict[str, Any] = {}
-
-
-def _excerpt(markdown: str) -> str:
-    """Le début de la documentation, sans la syntaxe Markdown la plus courante."""
-    text = re.sub(r"[`*_>#\[\]()-]+", " ", markdown)
-    text = " ".join(text.split())
-    return text if len(text) <= EXCERPT_LENGTH else text[: EXCERPT_LENGTH - 1].rstrip() + "…"
-
-
-def _shown(value: Any) -> str:
-    if isinstance(value, bool):
-        return "oui" if value else "non"
-    if isinstance(value, (list, dict)):
-        return f"{len(value)} élément(s)"
-    return str(value)
 
 
 def dates_payload(found: FileDates | None) -> dict[str, str] | None:
@@ -124,28 +115,26 @@ async def carto_history(
 
 
 def _summary(
-    space: Cartographie, path: str, obj: CartoObject, dates: dict[str, FileDates]
+    space: IndexedCartographie, obj: IndexedObject, dates: dict[str, FileDates]
 ) -> dict[str, Any]:
+    """Un objet dans la liste, lu dans l'index des documents (ticket 06171fd3) : sans
+    relire la cartographie."""
     ctype = space.types.get(obj.type)
-    shown = [
-        {"name": name, "value": _shown(value)}
-        for name, value in obj.properties.items()
-        if not is_empty(value)
-    ][:SHOWN_PROPERTIES]
     return {
         "key": obj.key,
         "type": obj.type,
-        "type_title": ctype.title if ctype else obj.type,
-        "archimate": ctype.archimate if ctype else "",
+        "ref": obj.ref,
+        "type_title": str(ctype.get("title") or "") if ctype is not None else obj.type,
+        "archimate": str(ctype.get("archimate") or "") if ctype is not None else "",
         "name": obj.name,
-        "excerpt": _excerpt(obj.documentation),
-        "properties": shown,
-        "relations": len(space.users(obj.key)),
+        "excerpt": obj.excerpt,
+        "properties": list(obj.properties),
+        "relations": len(space.users(obj.ref)),
         "is_relation": obj.is_relation,
-        "source": obj.source,
-        "target": obj.target,
-        "path": path,
-        "dates": dates_payload(dates.get(path)),
+        "source": space.resolve(obj.source) or obj.source,
+        "target": space.resolve(obj.target) or obj.target,
+        "path": obj.path,
+        "dates": dates_payload(dates.get(obj.path)),
     }
 
 
@@ -154,21 +143,34 @@ def _with_state(item: dict[str, Any], states: dict[str, str]) -> dict[str, Any]:
     return {**item, "state": state if state in ("created", "modified") else None}
 
 
-def _side(space: Cartographie, relation_key: str, other_key: str | None) -> dict[str, Any]:
+def _canonical(space: Cartographie, value: str | None) -> str | None:
+    """Une extrémité telle qu'elle désigne l'objet : `type/CLÉ` si on le trouve, sinon
+    telle qu'écrite."""
+    return space.resolve(value) or value
+
+
+def _key_of(space: Cartographie, value: str | None) -> str | None:
+    found = space.find(value)
+    return found[1].key if found else (split_ref(value)[1] if value else value)
+
+
+def _side(space: Cartographie, relation_ref: str, other_value: str | None) -> dict[str, Any]:
     """Une ligne du panneau Relations : la relation et l'objet à l'autre bout."""
-    _path, relation = space.objects[relation_key]
+    _path, relation = space.objects[relation_ref]
     rtype = space.types.get(relation.type)
-    other = space.objects.get(other_key or "")
+    other = space.find(other_value)
     other_type = space.types.get(other[1].type) if other else None
     return {
         "key": relation.key,
+        "ref": relation.ref,
         "name": relation.name,
         "type": relation.type,
         "type_title": rtype.title if rtype else relation.type,
         "archimate": rtype.archimate if rtype else "",
         "properties": relation.properties,
         "other": {
-            "key": other_key,
+            "key": _key_of(space, other_value),
+            "ref": _canonical(space, other_value),
             "name": other[1].name if other else None,
             "type_title": other_type.title if other_type else None,
             "exists": other is not None,
@@ -176,12 +178,13 @@ def _side(space: Cartographie, relation_key: str, other_key: str | None) -> dict
     }
 
 
-def _end(space: Cartographie, key: str | None) -> dict[str, Any]:
+def _end(space: Cartographie, value: str | None) -> dict[str, Any]:
     """Une extrémité d'une relation : l'objet (ou la relation) et son type."""
-    found = space.objects.get(key or "")
+    found = space.find(value)
     ctype = space.types.get(found[1].type) if found else None
     return {
-        "key": key,
+        "key": _key_of(space, value),
+        "ref": _canonical(space, value),
         "name": found[1].name if found else None,
         "type_title": ctype.title if ctype else None,
         "archimate": ctype.archimate if ctype else None,
@@ -203,33 +206,34 @@ def _relation_parts(space: Cartographie, obj: CartoObject) -> dict[str, Any]:
 
 def _detail(
     space: Cartographie,
-    key: str,
+    ref: str,
     dates: dict[str, FileDates],
     states: dict[str, str],
     models: list[tuple[str, str]],
     processes: list[str] | None = None,
 ) -> dict[str, Any]:
-    found = space.objects.get(key)
+    found = space.objects.get(ref)
     if found is None:
-        raise ApiError("carto_object_not_found", status_code=404, key=key)
+        raise ApiError("carto_object_not_found", status_code=404, key=ref)
     path, obj = found
     ctype = space.types.get(obj.type)
     base = catalog().get(ctype.archimate) if ctype else None
-    users = space.users(key)
-    outgoing = [k for k in users if space.objects[k][1].source == key]
-    incoming = [k for k in users if space.objects[k][1].target == key]
+    users = space.users(ref)
+    outgoing = [k for k in users if space.ends(space.objects[k][1])[0] == ref]
+    incoming = [k for k in users if space.ends(space.objects[k][1])[1] == ref]
     state = states.get(path)
     return {
         **(_relation_parts(space, obj) if obj.is_relation else {}),
         "key": obj.key,
         "type": obj.type,
+        "ref": obj.ref,
         "type_title": ctype.title if ctype else obj.type,
         "archimate": ctype.archimate if ctype else "",
         "name": obj.name,
         "documentation": obj.documentation,
         "properties": obj.properties,
-        "source": obj.source,
-        "target": obj.target,
+        "source": _canonical(space, obj.source),
+        "target": _canonical(space, obj.target),
         "path": path,
         "schema": properties_schema(ctype, base) if ctype else None,
         "relations": {
@@ -243,6 +247,15 @@ def _detail(
         "models": [{"slug": slug, "name": name} for slug, name in models],
         # Les processus BPMN qui le détaillent (epic « Cartographie — processus BPMN »).
         "processes": processes or [],
+        # Ses valeurs dans les référentiels liés à son type (ticket 43478978).
+        "referentiel_links": object_links(
+            obj, path, space.links.get(obj.type, []), space.referentiels, space.problems
+        ),
+        # Les catégories des propriétés de son type (ticket fc3d76ee) : les sections
+        # de la fiche (ticket 83c2cf15). Entrées inconnues ignorées.
+        "categories": cleaned(
+            space.categories.get(obj.type, TypeCategories()), ctype.properties if ctype else {}
+        ).payload(),
     }
 
 
@@ -260,14 +273,16 @@ async def list_objects(
     personne, avec leurs dates de publication et leur état dans le brouillon."""
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
+        # Les objets se lisent dans l'index (ticket 06171fd3) ; le cache par empreinte
+        # garde surtout les dates de publication (historique Git, coûteux à relire).
         signature, _paths = await target.signature(f"{CARTO_DIR}/")
         key = (space_id, branch_id, workdir.user_id, workdir.published_only)
         items = _OBJECTS_INDEX.get(key, signature)
         if items is None:
-            space = await target.cartographie()
+            space = await indexed_load(conn, await target.indexed_view())
             dates = await carto_history(conn, crypto, manager, space_id, branch_id)
             items = sorted(
-                (_summary(space, p, o, dates) for p, o in space.objects.values()),
+                (_summary(space, o, dates) for o in space.objects.values()),
                 key=lambda i: (str(i["name"]).casefold(), str(i["key"])),
             )
             _OBJECTS_INDEX.put(key, signature, items)
@@ -277,7 +292,7 @@ async def list_objects(
     return {"readonly": False, "objects": [_with_state(i, states) for i in items]}
 
 
-@router.get("/{key}")
+@router.get("/{type_slug}/{key}")
 async def get_object(
     conn: ConnDep,
     crypto: CryptoDep,
@@ -286,17 +301,19 @@ async def get_object(
     manager: WorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
+    type_slug: str,
     key: str,
 ) -> dict[str, object]:
-    """La fiche d'un objet : ses champs, le schéma de ses propriétés (attributs du
-    type ArchiMate et propriétés ajoutées), ses relations sortantes et entrantes,
-    ses dates."""
+    """La fiche d'un objet (désigné par son type et sa clé) : ses champs, le schéma
+    de ses propriétés (attributs du type ArchiMate et propriétés ajoutées), ses
+    relations sortantes et entrantes, ses dates."""
+    ref = object_ref(type_slug, key)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         space = await target.cartographie()
-        models = await target.read(lambda root: models_retaining(root, key))
-        processes = await target.read(lambda root: processes_detailing(root, key))
-        found = space.objects.get(key)
+        models = await target.read(lambda root: models_retaining(root, ref))
+        processes = await target.read(lambda root: processes_detailing(root, ref))
+        found = space.objects.get(ref)
         # Le fichier tel qu'il est stocké (ticket 7dc220a4 : l'onglet Résumé d'un type
         # affiche « pour le moment l'objet yaml »), pas une resérialisation.
         text = (
@@ -308,7 +325,7 @@ async def get_object(
         raise ApiError(exc.code, status_code=502) from None
     dates = await carto_history(conn, crypto, manager, space_id, branch_id)
     states = await draft_states(conn, workdir, branch_id)
-    return {**_detail(space, key, dates, states, models, processes), "yaml": text}
+    return {**_detail(space, ref, dates, states, models, processes), "yaml": text}
 
 
 def _stored_text(root: Path, path: str) -> str | None:
@@ -324,21 +341,21 @@ async def _write_and_read(
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     intent: str,
-    key: str,
+    ref: str,
     fn: Callable[[Path], CartoObject],
 ) -> dict[str, Any]:
     """Écrit dans le brouillon, puis rend la fiche relue (dates, état, relations)."""
     try:
         _result, revision = await target.write(intent, fn)
         space = await target.cartographie()
-        models = await target.read(lambda root: models_retaining(root, key))
+        models = await target.read(lambda root: models_retaining(root, ref))
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     dates = await carto_history(conn, crypto, manager, space_id, branch_id)
     states = await draft_states(conn, target.workdir, branch_id)
-    return {**_detail(space, key, dates, states, models), "revision": revision}
+    return {**_detail(space, ref, dates, states, models), "revision": revision}
 
 
 @router.post("", status_code=201)
@@ -352,8 +369,9 @@ async def create_object(
     branch_id: uuid.UUID,
     body: ObjectBody,
 ) -> dict[str, object]:
-    """Crée un objet dans le brouillon : clé unique dans l'espace et figée, type de
-    l'espace figé, nom obligatoire, propriétés valides pour le schéma du type."""
+    """Crée un objet dans le brouillon : clé unique dans son type et figée, type de
+    l'espace figé, nom obligatoire, propriétés valides pour le schéma du type. Les
+    extrémités d'une relation : `type/CLÉ` (ou une clé seule non ambiguë)."""
     obj = CartoObject(
         key=body.key.strip(),
         type=body.type.strip(),
@@ -364,7 +382,7 @@ async def create_object(
         target=body.target,
     )
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
-    intent = f"crée l'objet {obj.key}"
+    intent = f"crée l'objet {obj.ref}"
     return await _write_and_read(
         conn,
         crypto,
@@ -373,12 +391,12 @@ async def create_object(
         space_id,
         branch_id,
         intent,
-        obj.key,
+        obj.ref,
         lambda root: save_object(root, obj, create=True),
     )
 
 
-@router.put("/{key}")
+@router.put("/{type_slug}/{key}")
 async def save_object_route(
     conn: ConnDep,
     crypto: CryptoDep,
@@ -387,16 +405,19 @@ async def save_object_route(
     manager: WorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
+    type_slug: str,
     key: str,
     body: ObjectChange,
 ) -> dict[str, object]:
     """Modifie le nom, la documentation et les propriétés d'un objet ; la clé, le
-    type et, pour une relation, sa source et sa cible ne changent pas."""
+    type et, pour une relation, sa source et sa cible ne changent pas (une extrémité
+    écrite en clé seule est réécrite en `type/CLÉ`)."""
+    ref = object_ref(type_slug, key)
 
     def write(root: Path) -> CartoObject:
-        current = read_cartographie(root).objects.get(key)
+        current = read_cartographie(root).objects.get(ref)
         if current is None:
-            raise CartographieError("object_not_found", status=404, key=key)
+            raise CartographieError("object_not_found", status=404, key=ref)
         existing = current[1]
         obj = CartoObject(
             key=key,
@@ -411,11 +432,11 @@ async def save_object_route(
 
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     return await _write_and_read(
-        conn, crypto, target, manager, space_id, branch_id, f"modifie l'objet {key}", key, write
+        conn, crypto, target, manager, space_id, branch_id, f"modifie l'objet {ref}", ref, write
     )
 
 
-@router.delete("/{key}")
+@router.delete("/{type_slug}/{key}")
 async def delete_object_route(
     conn: ConnDep,
     crypto: CryptoDep,
@@ -423,24 +444,31 @@ async def delete_object_route(
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
+    type_slug: str,
     key: str,
 ) -> dict[str, object]:
     """Supprime le fichier d'un objet dans le brouillon ; refusé tant qu'un modèle le
     retient (« carto_object_in_model », avec les modèles) ou qu'une relation l'utilise
     (« carto_object_in_use », avec les relations)."""
+    ref = object_ref(type_slug, key)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
+        # Qui l'utilise : recherche inverse dans l'index (ticket 06171fd3), sans lire
+        # toute la cartographie. La suppression revérifie sur les fichiers.
+        users = await users_from_index(conn, await target.indexed_view(), ref)
+        if users:
+            raise CartographieError("object_in_use", status=409, key=ref, relations=users)
         _none, revision = await target.write(
-            f"supprime l'objet {key}", lambda root: delete_object(root, key)
+            f"supprime l'objet {ref}", lambda root: delete_object(root, ref)
         )
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
-    return {"deleted": key, "revision": revision}
+    return {"deleted": ref, "revision": revision}
 
 
-@router.get("/{key}/relations-permises")
+@router.get("/{type_slug}/{key}/relations-permises")
 async def allowed_relation_types(
     conn: ConnDep,
     crypto: CryptoDep,
@@ -448,18 +476,20 @@ async def allowed_relation_types(
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
+    type_slug: str,
     key: str,
     cible: str,
 ) -> dict[str, object]:
-    """Ce que « + Relier… » propose de l'objet `key` vers `cible` (objet ou
-    relation) : les types de relation ArchiMate permis, et les types de relation
-    de l'espace qui reposent sur eux, avec le schéma des propriétés d'une relation
-    de ce type."""
+    """Ce que « + Relier… » propose de l'objet `type_slug/key` vers `cible` (objet
+    ou relation, `type/CLÉ`) : les types de relation ArchiMate permis, et les types
+    de relation de l'espace qui reposent sur eux, avec le schéma des propriétés d'une
+    relation de ce type."""
+    source = object_ref(type_slug, key)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         space = await target.cartographie()
-        archimate = space.allowed(key, cible)
-        types = space.relation_types(key, cible)
+        archimate = space.allowed(source, cible)
+        types = space.relation_types(source, cible)
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:

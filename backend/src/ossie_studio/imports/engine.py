@@ -10,6 +10,25 @@ donne, à la ligne du template).
 L'essai ne modifie rien : il compte les valeurs nouvelles, modifiées,
 inchangées et en erreur par rapport aux valeurs actuelles (comparées par la
 clé), et liste les différences.
+
+**Fusion seulement, et stratégie de suppression** (ticket 6d36073b) : un import
+corrige les éléments existants qui diffèrent et ajoute ceux qui manquent ; les
+éléments absents du fichier sont supprimés ou gardés selon la stratégie de
+l'import (`declaration.KEEP`, `CREATED`, `ALL`, voir `deletion_plan`). Un élément à
+supprimer mais **encore utilisé** dans l'état final (la cible le dit, `in_use`)
+est gardé, et le reste de l'import s'applique.
+
+**Lignes taguées** (ticket 43478978) : la cible peut taguer un élément valide sans le
+refuser (`tags`, par exemple une valeur absente du référentiel lié). Gael : « taguer
+la ligne et laisser l'utilisateur la refuser ». Une ligne refusée par la personne
+(`refused`, désignée par sa place dans le fichier) n'est pas écrite ; elle n'est pas
+non plus absente du fichier : la stratégie de suppression ne la touche pas.
+
+**Import partiel** (ticket e55c6b19, Gael 29/11 : « ça refuse d'importer les lignes
+qui sont correctes, fais en sorte que ça les accepte ») : l'import n'est plus en tout
+ou rien. Les lignes valides sont écrites, celles en erreur écartées et listées. Seuls
+un template illisible ou un fichier sans aucune ligne valide refusent l'import. Une
+ligne en erreur ne fait jamais supprimer l'élément qu'elle visait (`KEPT_IN_ERROR`).
 """
 
 from __future__ import annotations
@@ -17,13 +36,16 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
+import unicodedata
+from collections.abc import Callable, Hashable, Set
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
-from typing import Any, Final
+from typing import Any
 
 import openpyxl
 
-from ossie_studio.imports.declaration import ImportDeclaration
+from ossie_studio.imports.declaration import ALL, CREATED, KEEP, ImportDeclaration
 from ossie_studio.imports.jslt_engine import (
     EvaluationError,
     TemplateSyntaxError,
@@ -44,10 +66,13 @@ DIFF_MAX = 200
 BUDGET = 100_000
 ROOT = "$"
 
-# Modes d'import (fusion par défaut).
-MERGE: Final = "merge"
-REPLACE: Final = "replace"
-MODES = (MERGE, REPLACE)
+# Pourquoi un élément absent du fichier est gardé (ticket 6d36073b).
+KEPT_STRATEGY = "strategy_keep"
+KEPT_NOT_CREATED = "not_created"
+KEPT_IN_USE = "in_use"
+# Gardé parce qu'une ligne en erreur le visait, ou pourrait le viser (ticket e55c6b19) :
+# la ligne écartée n'est pas une absence voulue.
+KEPT_IN_ERROR = "line_in_error"
 
 
 class ExampleError(Exception):
@@ -256,15 +281,87 @@ def detect_paths(example: Example) -> list[dict[str, str]]:
     return [{"path": p, "kind": k, "description": ""} for p, k in list(found.items())[:MAX_PATHS]]
 
 
-def preview(example: Example) -> dict[str, Any]:
-    rows = [r.data for r in example.records[:PREVIEW_ROWS]]
-    columns = example.columns or sorted({k for r in rows if isinstance(r, dict) for k in r})
+def preview(example: Example, text: str = "", column: str = "", lines: str = "") -> dict[str, Any]:
+    """Les premières lignes du fichier, ou les premières **retenues** par les filtres
+    (ticket 32e41ab7) : texte cherché (toutes colonnes, ou `column`) et numéros de
+    ligne. Le filtre court sur tout le fichier : l'écran n'a que `PREVIEW_ROWS`
+    lignes, il ne pourrait pas atteindre les autres. `numbers` : le numéro de chaque
+    ligne montrée dans le fichier (1 = première donnée). ValueError : `lines` mal
+    écrit."""
+    keep = line_filter(lines)
+    needle = _fold(text.strip())
+    picked: list[tuple[int, Any]] = []
+    matched = 0
+    for number, record in enumerate(example.records, start=1):
+        if keep is not None and not keep(number):
+            continue
+        if needle and needle not in _fold(_record_text(record.data, column)):
+            continue
+        matched += 1
+        if len(picked) < PREVIEW_ROWS:
+            picked.append((number, record.data))
+    rows = [data for _, data in picked]
+    shown = rows or [r.data for r in example.records[:PREVIEW_ROWS]]
+    columns = example.columns or sorted({k for r in shown if isinstance(r, dict) for k in r})
     return {
         "columns": columns,
         "rows": rows,
+        "numbers": [n for n, _ in picked],
         "count": len(example.records),
+        "matched": matched,
         "paths": detect_paths(example),
     }
+
+
+_LINE_PART = re.compile(r"^(\d+)(?:\s*-\s*(\d*))?$")
+
+
+def line_filter(spec: str) -> Callable[[int], bool] | None:
+    """`120` : à partir de la ligne 120 ; `100-150` : cette plage ; `3, 7, 10-12` :
+    ces lignes-là ; `` : pas de filtre. ValueError si la forme n'est pas comprise
+    (`abc`, `5-2`)."""
+    parts = [p.strip() for p in spec.split(",") if p.strip()]
+    if not parts:
+        return None
+    spans: list[tuple[int, int | None]] = []
+    for part in parts:
+        found = _LINE_PART.match(part)
+        if found is None:
+            raise ValueError(part)
+        start = int(found.group(1))
+        end_text = found.group(2)
+        if found.group(2) is None:
+            # Un numéro seul : « à partir de » ; dans une liste, cette ligne seule.
+            end: int | None = None if len(parts) == 1 else start
+        else:
+            end = int(end_text) if end_text else None
+        if start < 1 or (end is not None and end < start):
+            raise ValueError(part)
+        spans.append((start, end))
+    return lambda n: any(n >= a and (b is None or n <= b) for a, b in spans)
+
+
+def _fold(value: str) -> str:
+    """Casse et accents ignorés (« École » trouve « ecole »)."""
+    decomposed = unicodedata.normalize("NFKD", value)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+def _cell_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, default=str)
+    return str(value)
+
+
+def _record_text(data: Any, column: str) -> str:
+    """Le texte où chercher : la cellule de `column`, ou toute la ligne."""
+    if isinstance(data, dict):
+        if column:
+            return _cell_text(data.get(column))
+        return "\n".join(_cell_text(v) for v in data.values())
+    return "" if column else _cell_text(data)
 
 
 # --- Essai du template -----------------------------------------------------------------------
@@ -329,13 +426,34 @@ class Transformed:
     origins: list[str] = field(default_factory=list)
     errors: list[dict[str, Any]] = field(default_factory=list)
     invalid: frozenset[int] = frozenset()
+    # Éléments valides tagués par la cible (rang → tags), que la personne peut refuser.
+    tags: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
+    # Clés (au sens de la cible) des éléments produits mais écartés ; `unkeyed` : une
+    # ligne en erreur dont on ne connaît pas la clé (template en échec, clé absente).
+    error_keys: frozenset[Hashable] = frozenset()
+    unkeyed: bool = False
 
     @property
     def ok(self) -> bool:
+        """Aucune erreur : tout le fichier s'écrit."""
         return not self.template_problems and not self.errors
+
+    @property
+    def writable(self) -> bool:
+        """Quelque chose à écrire (ticket e55c6b19) : template lisible et au moins
+        une ligne valide ; les lignes en erreur sont écartées, pas bloquantes. Sans
+        erreur, un fichier vide reste « écrivable » (l'essai calcule ses suppressions)."""
+        if self.template_problems:
+            return False
+        return not self.errors or len(self.invalid) < len(self.produced)
 
     def valid(self) -> list[tuple[int, Any]]:
         return [(i, v) for i, v in enumerate(self.produced) if i not in self.invalid]
+
+    def refused_indices(self, refused: Set[str]) -> frozenset[int]:
+        """Les rangs des lignes taguées que la personne refuse (désignées par leur
+        place dans le fichier, « ligne 3 ») ; une ligne non taguée ne se refuse pas."""
+        return frozenset(i for i in self.tags if self.origins[i] in refused)
 
 
 def transform(target: ImportTarget, source: str, example: Example) -> Transformed:
@@ -371,44 +489,273 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
             continue
         produced.append(value)
         origins.append(record.where)
-    value_problems: list[ItemProblem] = target.check(produced)
-    for p in value_problems:
+    unkeyed = bool(errors)  # une évaluation en échec ne dit pas quelle clé elle visait
+    invalid: set[int] = set()
+    error_keys: set[Hashable] = set()
+
+    def reject(index: int, p: ItemProblem) -> None:
+        nonlocal unkeyed
+        item = produced[index] if 0 <= index < len(produced) else None
         errors.append(
             {
-                "where": origins[p.index] if 0 <= p.index < len(origins) else "",
+                "where": origins[index] if 0 <= index < len(origins) else "",
                 "code": p.code,
                 "message": p.detail,
                 "path": None,
                 "expected": None,
                 "field": p.field,
                 "key": p.key,
+                # La valeur refusée, relue dans l'élément produit (ticket 6a8b5e78) :
+                # elle sert à regrouper les erreurs par valeur.
+                "value": _shown_at(item, p.field),
             }
         )
+        invalid.add(index)
+        try:
+            key = target.key(item)
+        except TypeError:  # clé non hachable : inconnue, comme absente
+            key = None
+        if key is None:
+            unkeyed = True
+        else:
+            error_keys.add(key)
+
+    for p in target.check(produced):
+        reject(p.index, p)
+    # Cascade (ticket e55c6b19) : écarter des lignes peut en invalider d'autres (une
+    # relation vers un objet de la même liste resté en erreur). On revalide les
+    # restantes jusqu'à stabilité ; chaque tour en écarte au moins une, donc il finit.
+    while invalid:
+        kept = [i for i in range(len(produced)) if i not in invalid]
+        if not kept:
+            break
+        more = [p for p in target.check([produced[i] for i in kept]) if 0 <= p.index < len(kept)]
+        if not more:
+            break
+        for p in more:
+            if kept[p.index] not in invalid:
+                reject(kept[p.index], p)
+    tagger = getattr(target, "tags", None)
+    found: dict[int, list[dict[str, Any]]] = tagger(produced) if tagger is not None else {}
     return Transformed(
         [],
         len(example.records),
         produced,
         origins,
         errors,
-        frozenset(p.index for p in value_problems),
+        frozenset(invalid),
+        {i: t for i, t in sorted(found.items()) if t and i not in invalid},
+        frozenset(error_keys),
+        unkeyed,
     )
+
+
+def _shown_at(item: Any, field: str) -> str | None:
+    """La valeur au champ d'un élément produit, en texte ; le champ est un nom
+    (« cible ») ou un JSONPath simple (« $.proprietes.pays »). None : introuvable
+    ou non simple (un objet ne sert pas de valeur de regroupement)."""
+    if not field:
+        return None
+    parts = [p for p in field.removeprefix("$").strip(".").split(".") if p]
+    value = item
+    for part in parts:
+        if not isinstance(value, dict) or part not in value:
+            return None
+        value = value[part]
+    if value is None or isinstance(value, (dict, list)):
+        return None
+    return str(value)
+
+
+# Valeurs les plus fréquentes gardées par groupe d'erreurs (ticket 6a8b5e78).
+GROUP_VALUES_MAX = 20
+
+
+def error_groups(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Les erreurs regroupées par (code, champ), sur toutes les erreurs et non
+    les seules rendues ligne à ligne (ticket 6a8b5e78, Gael : « quand c'est un
+    problème de relation… c'est compliqué de trouver le problème ») : lignes,
+    erreurs, valeurs distinctes et les plus fréquentes avec leur première ligne.
+    Triés par lignes décroissantes : la cause commune vient en tête."""
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for e in errors:
+        key = (e["code"], e.get("field") or e.get("path") or "")
+        value = e.get("value")
+        # Le message type du groupe : la valeur propre à la ligne remplacée par « … »
+        # (« La source … n'existe ni dans l'espace… »).
+        message = str(e.get("message") or "")
+        if value:
+            message = message.replace(str(value), "…")
+        g = groups.setdefault(
+            key,
+            {
+                "code": key[0],
+                "field": key[1],
+                "message": message,
+                "lines": set(),
+                "count": 0,
+                "values": {},
+            },
+        )
+        g["count"] += 1
+        g["lines"].add(e.get("where") or "")
+        if value is not None:
+            seen = g["values"].setdefault(value, [0, e.get("where") or ""])
+            seen[0] += 1
+    out = []
+    for g in groups.values():
+        values = sorted(g["values"].items(), key=lambda kv: (-kv[1][0], kv[0]))
+        out.append(
+            {
+                "code": g["code"],
+                "field": g["field"],
+                "message": g["message"],
+                "lines": len(g["lines"]),
+                "count": g["count"],
+                "distinct": len(values),
+                "values": [
+                    {"value": v, "count": n, "where": where}
+                    for v, (n, where) in values[:GROUP_VALUES_MAX]
+                ],
+            }
+        )
+    return sorted(out, key=lambda g: (-g["lines"], g["code"], g["field"]))
+
+
+@dataclass(frozen=True)
+class Absent:
+    """Un élément actuel absent du fichier : supprimé, ou gardé avec sa raison et,
+    s'il est encore utilisé, ses utilisations (forme donnée par la cible)."""
+
+    key: Hashable
+    label: str
+    item: Any
+    reason: str = ""  # vide : supprimé
+    usages: tuple[dict[str, Any], ...] = ()
+    ref: str | None = None  # l'identifiant de sa fiche, si la cible en a une
+
+
+@dataclass(frozen=True)
+class DeletionPlan:
+    deleted: list[Absent] = field(default_factory=list)
+    kept: list[Absent] = field(default_factory=list)
+
+    @property
+    def deleted_keys(self) -> set[Hashable]:
+        return {a.key for a in self.deleted}
+
+    @property
+    def in_use(self) -> list[Absent]:
+        return [a for a in self.kept if a.reason == KEPT_IN_USE]
+
+
+def deletion_plan(
+    target: ImportTarget,
+    current: list[Any],
+    done: Transformed,
+    deletion: str = KEEP,
+    created: Set[Hashable] = frozenset(),
+) -> DeletionPlan:
+    """Ce que devient chaque élément actuel absent du fichier, selon la stratégie :
+    `keep` les garde ; `created` supprime ceux que cet import a créés (`created`) ;
+    `all` les supprime tous. Un élément qu'une ligne en erreur visait est gardé
+    (`KEPT_IN_ERROR`) ; tous le sont si une ligne en erreur n'a pas de clé connue
+    (ticket e55c6b19 : on ne sait pas ce qu'elle aurait gardé). Un élément à supprimer
+    encore utilisé dans l'état final (par un élément qui reste, `target.in_use`) est
+    gardé ; on recommence jusqu'à ce que plus rien ne change (un élément gardé peut en
+    retenir un autre)."""
+    produced = [v for _i, v in done.valid()]
+    keys = {target.key(v) for v in produced}
+    labels: dict[Hashable, tuple[str, Any]] = {}
+    for index, before in enumerate(current):
+        key = target.key(before)
+        if key is not None and key not in keys:
+            labels[key] = (target.label(before, index), before)
+    reasons: dict[Hashable, str] = {}
+    for key in labels:
+        if deletion == KEEP:
+            reasons[key] = KEPT_STRATEGY
+        elif deletion == CREATED and key not in created:
+            reasons[key] = KEPT_NOT_CREATED
+        elif done.unkeyed or key in done.error_keys:
+            reasons[key] = KEPT_IN_ERROR
+    deleting = {k for k in labels if k not in reasons}
+    usages: dict[Hashable, tuple[dict[str, Any], ...]] = {}
+    in_use = getattr(target, "in_use", None)
+    while deleting and in_use is not None:
+        used: dict[Hashable, list[dict[str, Any]]] = in_use(produced, deleting)
+        if not used:
+            break
+        for key, found in used.items():
+            deleting.discard(key)
+            reasons[key] = KEPT_IN_USE
+            usages[key] = tuple(found)
+    ref_of = getattr(target, "ref", None)
+
+    def absent(key: Hashable, reason: str = "") -> Absent:
+        label, item = labels[key]
+        ref = ref_of(item) if ref_of is not None else None
+        return Absent(key, label, item, reason, usages.get(key, ()), ref)
+
+    return DeletionPlan(
+        deleted=[absent(k) for k in labels if k in deleting],
+        kept=[absent(k, reasons[k]) for k in labels if k not in deleting],
+    )
+
+
+def _absent_payload(a: Absent) -> dict[str, Any]:
+    out: dict[str, Any] = {"key": a.label, "where": "", "value": a.item}
+    if a.ref is not None:
+        out["ref"] = a.ref
+    if a.reason:
+        out.update({"kind": "kept", "reason": a.reason})
+        if a.usages:
+            out["usages"] = list(a.usages)
+    else:
+        out["kind"] = "deleted"
+    return out
+
+
+def _tagged_payload(
+    target: ImportTarget, done: Transformed, by_key: dict[Any, Any], refused: frozenset[int]
+) -> list[dict[str, Any]]:
+    out = []
+    for index, tags in list(done.tags.items())[:DIFF_MAX]:
+        value = done.produced[index]
+        before = by_key.get(target.key(value))
+        kind = "new" if before is None else "unchanged" if before == value else "modified"
+        out.append(
+            {
+                "where": done.origins[index],
+                "key": target.label(value, index),
+                "kind": kind,
+                "tags": tags,
+                "refused": index in refused,
+            }
+        )
+    return out
 
 
 def report(
     target: ImportTarget,
     current: list[Any],
     done: Transformed,
-    mode: str = MERGE,
+    plan: DeletionPlan | None = None,
+    refused: frozenset[int] = frozenset(),
 ) -> dict[str, Any]:
     """Compte rendu par rapport aux valeurs actuelles (comparées par la clé) :
-    nouvelles, modifiées, inchangées, supprimées (remplacement seulement), en
-    erreur, et les différences."""
+    nouvelles, modifiées, inchangées, en erreur, et — selon le plan de suppression —
+    supprimées et absentes gardées (avec la raison) ; les lignes taguées et celles
+    que la personne a refusées (`refused`, des rangs : comptées à part, ni écrites
+    ni absentes) ; et les différences."""
     if done.template_problems:
         return {"ok": False, "template_problems": [p.payload() for p in done.template_problems]}
     by_key = {target.key(v): v for v in current if target.key(v) is not None}
     new = modified = unchanged = 0
     differences: list[dict[str, Any]] = []
     for index, value in done.valid():
+        if index in refused:
+            continue
         label = target.label(value, index)
         before = by_key.get(target.key(value))
         if before is None:
@@ -430,32 +777,37 @@ def report(
                         "changes": _changes(before, value),
                     }
                 )
-    deleted = 0
-    if mode == REPLACE:
-        kept = {target.key(v) for _i, v in done.valid()}
-        for index, before in enumerate(current):
-            if target.key(before) in kept:
-                continue
-            deleted += 1
-            if len(differences) < DIFF_MAX:
-                differences.append(
-                    {
-                        "key": target.label(before, index),
-                        "kind": "deleted",
-                        "where": "",
-                        "value": before,
-                    }
-                )
+    plan = plan or DeletionPlan()
+    groups = error_groups(done.errors)
+    diagnoser = getattr(target, "diagnose", None)
+    # Les gardés car utilisés d'abord : ce sont eux qui demandent une action.
+    absents = [*plan.deleted, *plan.in_use, *(a for a in plan.kept if a.reason != KEPT_IN_USE)]
+    for absent in absents:
+        if len(differences) >= DIFF_MAX:
+            break
+        differences.append(_absent_payload(absent))
     return {
         "ok": done.ok,
+        # Des lignes en erreur, mais d'autres à écrire (ticket e55c6b19).
+        "partial": done.writable and not done.ok,
         "template_problems": [],
         "lines": done.lines,
         "new": new,
         "modified": modified,
         "unchanged": unchanged,
-        "deleted": deleted,
+        "deleted": len(plan.deleted),
+        "kept": len(plan.kept),
+        "kept_in_use": len(plan.in_use),
         "errors": len({e["where"] for e in done.errors}),
         "error_details": done.errors[:DIFF_MAX],
+        "error_groups": groups,
+        # Diagnostic d'ensemble quand la cible sait en faire un (ticket 94ad0499).
+        "diagnosis": diagnoser(groups, done.lines or 0)
+        if diagnoser is not None and groups
+        else None,
+        "tagged": len(done.tags),
+        "refused": len(refused),
+        "tagged_lines": _tagged_payload(target, done, by_key, refused),
         "differences": differences,
     }
 
@@ -465,29 +817,35 @@ def run_template(
     current: list[Any],
     source: str,
     example: Example,
-    mode: str = MERGE,
+    deletion: str = KEEP,
+    created: Set[Hashable] = frozenset(),
 ) -> dict[str, Any]:
     """L'essai : applique le template au fichier et compare aux valeurs
-    actuelles. Rien n'est écrit."""
-    return report(target, current, transform(target, source, example), mode)
+    actuelles, suppressions prévues comprises. Rien n'est écrit."""
+    done = transform(target, source, example)
+    plan = deletion_plan(target, current, done, deletion, created) if done.writable else None
+    return report(target, current, done, plan)
 
 
 def imported_items(
-    target: ImportTarget, current: list[Any], done: Transformed, mode: str
+    target: ImportTarget,
+    current: list[Any],
+    done: Transformed,
+    plan: DeletionPlan,
+    refused: frozenset[int] = frozenset(),
 ) -> list[Any] | None:
-    """Les valeurs du référentiel après l'import, ou None s'il est refusé
-    (**tout ou rien** : la moindre erreur bloque).
-
-    - fusion (`merge`) : les valeurs du fichier remplacent celles de même clé,
-      les nouvelles s'ajoutent, les autres restent ;
-    - remplacement (`replace`) : exactement les valeurs du fichier."""
-    if not done.ok:
+    """Les éléments après l'import, ou None s'il est refusé (template illisible ou
+    aucune ligne valide ; les lignes en erreur sont écartées, ticket e55c6b19) : les
+    éléments du fichier remplacent ceux de même clé, les nouveaux s'ajoutent, les
+    absents restent sauf ceux que le plan supprime. Une ligne refusée par la personne
+    (`refused`) n'est pas écrite : l'élément actuel de même clé, s'il y en a un, reste
+    tel quel."""
+    if not done.writable:
         return None
-    produced = [v for _i, v in done.valid()]
-    if mode == REPLACE:
-        return produced
-    merged = list(current)
-    position = {target.key(v): i for i, v in enumerate(current) if target.key(v) is not None}
+    produced = [v for i, v in done.valid() if i not in refused]
+    deleted = plan.deleted_keys
+    merged = [v for v in current if target.key(v) not in deleted]
+    position = {target.key(v): i for i, v in enumerate(merged) if target.key(v) is not None}
     for value in produced:
         index = position.get(target.key(value))
         if index is None:
@@ -495,3 +853,24 @@ def imported_items(
         else:
             merged[index] = value
     return merged
+
+
+def created_after(
+    target: ImportTarget,
+    current: list[Any],
+    items: list[Any],
+    created: Set[Hashable],
+) -> set[Hashable]:
+    """La provenance après un import réussi : les clés qu'il avait créées et qui
+    existent toujours, plus celles qu'il vient de créer (absentes avant)."""
+    before = {target.key(v) for v in current}
+    after = {target.key(v) for v in items} - {None}
+    return {k for k in after if k in created or k not in before}
+
+
+# Libellés des stratégies, pour la page des éléments gardés et le journal.
+DELETION_LABELS = {
+    KEEP: "On garde les éléments existants qui ne sont pas dans la liste",
+    CREATED: "On supprime les éléments absents que cet import a créés",
+    ALL: "On supprime tous les éléments absents",
+}

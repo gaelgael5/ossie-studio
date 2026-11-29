@@ -17,6 +17,7 @@ from typing import Any
 
 from ossie_studio.api.publish import publish_readiness
 from ossie_studio.drafts.preparation import changed_upstream
+from ossie_studio.drafts.settle import reconcile
 from ossie_studio.drafts.store import db_get_draft, db_list_objects
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
@@ -142,6 +143,8 @@ async def get_publish_readiness(ctx: PrimitiveContext, args: BranchArgs) -> dict
     user = person_of(ctx)
     space, branch, _username, _token = await branch_of(ctx, args.space_id, args.branch_id)
     try:
+        # Une PR fusionnée ou fermée sur la forge est réglée d'abord (ticket e1825225).
+        await reconcile(ctx.state, ctx.conn, ctx.state.crypto, space.id, branch.id, user)
         ready = await publish_readiness(
             ctx.state.pool,
             ctx.conn,
@@ -153,7 +156,7 @@ async def get_publish_readiness(ctx: PrimitiveContext, args: BranchArgs) -> dict
         )
     except ApiError as exc:
         raise PrimitiveError(exc.code) from None
-    return {"ok": ready.ok, "reasons": ready.reasons, "conflicts": ready.conflicts}
+    return ready.payload()
 
 
 # --- Sources et schémas bruts ---------------------------------------------------------

@@ -1,10 +1,22 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ImportsTab } from './ImportsTab'
 import { referentielImports } from '../apiClient'
-import { UnsavedProvider } from '../referentiels/unsaved'
+import { UnsavedProvider, useSaveDirty } from '../referentiels/unsaved'
+
+// Le bouton « Enregistrer » du haut de l'écran (ticket 91ce0a65), tel que la page
+// du référentiel ou du type le pose au-dessus de l'onglet.
+function TopSave() {
+  const all = useSaveDirty(['import'])
+  return (
+    <button type="button" disabled={!all.dirty} onClick={() => void all.save()}>
+      Enregistrer en haut
+    </button>
+  )
+}
 
 // L'éditeur de Miles (Web Component servi par le serveur) est doublé par un champ,
 // comme dans Miles : la gouttière et le composant ont leurs propres tests.
@@ -43,6 +55,7 @@ const DETAIL = {
   separator: ';',
   encoding: 'utf-8',
   header: true,
+  deletion: 'keep',
   last_import: null,
   template: '{\n}\n',
   example_name: 'transporteur.exemple.csv',
@@ -72,9 +85,12 @@ const DONE = {
   errors: 0,
   error_details: [],
   deleted: 0,
-  mode: 'merge',
+  kept: 0,
+  kept_in_use: 0,
+  deletion: 'keep',
   file: 'transporteur.exemple.csv',
   revision: 'draft:7',
+  run_id: 41,
   last_import: '2026-11-24T10:00:00+00:00',
 }
 
@@ -91,7 +107,7 @@ function setup(
     previewFails?: boolean
   } = {},
 ) {
-  const detail = { ...DETAIL, ...options.detail }
+  let detail: Record<string, unknown> = { ...DETAIL, ...options.detail }
   const calls: { method: string; path: string; body?: BodyInit | null }[] = []
   const imports = options.imports ?? [DETAIL]
   vi.stubGlobal(
@@ -103,7 +119,22 @@ function setup(
       let status = 200
       if (path === BASE && method === 'GET') body = { imports }
       else if (path === BASE) body = { ...DETAIL, ...JSON.parse(String(init?.body)), example_size: 0 }
-      else if (path === `${BASE}/transporteur/apercu` && options.previewFails) {
+      else if (path.startsWith(`${BASE}/transporteur/apercu?`)) {
+        // Aperçu filtré (ticket 32e41ab7) : le serveur filtre tout le fichier.
+        const params = new URLSearchParams(path.split('?')[1])
+        if (params.get('lignes') === '5-2') {
+          status = 400
+          body = { error: 'import_lines_invalid' }
+        } else
+          body = {
+            columns: ['Pays', 'Mode', 'Delai'],
+            rows: [{ Pays: 'DE', Mode: 'domicile', Delai: 'x' }],
+            numbers: [3],
+            matched: 1,
+            count: 4,
+            paths: [],
+          }
+      } else if (path === `${BASE}/transporteur/apercu` && options.previewFails) {
         status = 400
         body = { error: 'example_encoding', detail: "'utf-8' codec can't decode byte 0xa0" }
       } else if (path === `${BASE}/transporteur/apercu`) {
@@ -129,6 +160,11 @@ function setup(
       } else if (path === `${BASE}/transporteur/resoudre`) body = { template: '{"pays": $.Pays}\n' }
       else if (path === `${BASE}/transporteur/proprietes`) body = { property: 'delai', type: 'integer', revision: 'draft:9' }
       else if (path === `${BASE}/transporteur/essai`) body = options.trial ?? TRIAL
+      else if (path === `${BASE}/transporteur/exemple/detection`) body = { separator: ';', encoding: 'utf-8', header: true, sheet: '' }
+      else if (path === `${BASE}/transporteur/suppression`) {
+        detail = { ...detail, ...JSON.parse(String(init?.body)) }
+        body = detail
+      }
       else if (path === `${BASE}/transporteur/import`) {
         status = options.run?.status ?? 200
         body = options.run?.body ?? DONE
@@ -141,14 +177,18 @@ function setup(
         ok: status < 400,
         status,
         text: () => Promise.resolve(status === 204 ? '' : JSON.stringify(body)),
+        blob: () => Promise.resolve(new Blob([JSON.stringify(body)])),
       })
     }),
   )
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <UnsavedProvider>
-        <ImportsTab spaceId="s1" branchId="b1" name="delais" imports={referentielImports('s1', 'b1', 'delais')} readOnly={options.readOnly ?? false} />
-      </UnsavedProvider>
+      <MemoryRouter>
+        <UnsavedProvider>
+          <TopSave />
+          <ImportsTab spaceId="s1" branchId="b1" name="delais" imports={referentielImports('s1', 'b1', 'delais')} readOnly={options.readOnly ?? false} />
+        </UnsavedProvider>
+      </MemoryRouter>
     </QueryClientProvider>,
   )
   return calls
@@ -172,6 +212,28 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
       slug: 'api-transporteur',
       format: 'json',
     })
+  })
+
+  it('aperçu : filtre texte, colonne et numéros de ligne, appliqué par le serveur ; vrais numéros affichés (ticket 32e41ab7)', async () => {
+    const calls = setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: '2. Aperçu' }))
+    await screen.findByText('Aperçu (4 ligne(s))')
+    await user.type(screen.getByRole('searchbox', { name: 'Filtrer les lignes (texte)…' }), 'domicile')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Colonne filtrée' }), 'Mode')
+    expect(await screen.findByText('1 ligne retenue sur 4 (affichée : 1)')).toBeInTheDocument()
+    const table = screen.getByRole('table', { name: 'Aperçu du fichier d’exemple' })
+    const rows = within(table).getAllByRole('row')
+    expect(rows).toHaveLength(2)
+    expect(rows[1].firstChild).toHaveTextContent('3')
+    const asked = calls.filter((c) => c.path.includes('/apercu?')).map((c) => c.path).pop() ?? ''
+    expect(new URLSearchParams(asked.split('?')[1]).get('q')).toBe('domicile')
+    expect(new URLSearchParams(asked.split('?')[1]).get('colonne')).toBe('Mode')
+    await user.type(screen.getByRole('textbox', { name: 'Numéros de ligne' }), '5-2')
+    expect(await screen.findByText(/Numéros de ligne non compris/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Effacer les filtres' }))
+    expect(await screen.findByText('Aperçu (4 ligne(s))')).toBeInTheDocument()
+    expect(within(screen.getByRole('table', { name: 'Aperçu du fichier d’exemple' })).getAllByRole('row')).toHaveLength(3)
   })
 
   it('fichier d’exemple : aperçu, chemins, et le séparateur met l’aperçu à jour', async () => {
@@ -199,7 +261,7 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     await user.click(screen.getByRole('tab', { name: '1. Fichier d’exemple' }))
     await user.selectOptions(screen.getByLabelText('Séparateur'), ',')
     await user.click(screen.getByRole('tab', { name: '2. Aperçu' }))
-    expect(await screen.findByText('Pays;Mode;Delai')).toBeInTheDocument()
+    expect(await screen.findByRole('columnheader', { name: 'Pays;Mode;Delai' })).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: '1. Fichier d’exemple' }))
     expect(calls.some((c) => c.path.endsWith('/apercu') && String(c.body).includes('","'))).toBe(true)
     // Les réglages changés s'enregistrent sur demande.
@@ -207,14 +269,25 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/lecture'))).toBe(true))
   })
 
-  it('déposer un fichier d’exemple (envoi multipart)', async () => {
+  it('fichier d’exemple choisi : en attente, aperçu sur le nouveau fichier, enregistré par « Enregistrer » (ticket c7610715)', async () => {
     const calls = setup()
     await screen.findByRole('table', { name: /Colonnes du fichier/ })
     const user = userEvent.setup()
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
     const file = new File(['Pays;Mode\nFR;site\n'], 'transporteur.csv', { type: 'text/csv' })
     await user.upload(screen.getByLabelText('Remplacer le fichier d’exemple'), file)
+    expect(await screen.findByText(/Nouveau fichier d’exemple : transporteur\.csv/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeEnabled())
+    // Rien d'écrit ; l'aperçu lit le fichier en attente (base64).
+    expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/exemple'))).toBe(false)
+    await waitFor(() =>
+      expect(calls.some((c) => c.path === `${BASE}/transporteur/apercu` && String(c.body).includes(`"example":"${btoa('Pays;Mode\nFR;site\n')}"`))).toBe(true),
+    )
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/exemple'))).toBe(true))
     expect(calls.find((c) => c.path.endsWith('/exemple'))!.body).toBeInstanceOf(FormData)
+    // La lecture affichée est réécrite après le dépôt (qui la redevine).
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/lecture'))).toBe(true))
   })
 
   it('exécuter le template : compteurs, erreurs rattachées à la ligne, différences', async () => {
@@ -236,12 +309,13 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     const diffs = screen.getByRole('list', { name: 'Différences avec les valeurs actuelles' })
     expect(diffs).toHaveTextContent('delai : 1 → 2')
     expect(diffs).toHaveTextContent('nouvelle valeur')
+    // L'essai suit la stratégie de suppression enregistrée (ticket 6d36073b).
     expect(JSON.parse(String(calls.find((c) => c.path.endsWith('/essai'))!.body))).toEqual({
       template: '{"pays": $.Pays}',
-      mode: 'merge',
     })
-    // Enregistrer le template.
-    await user.click(screen.getByRole('button', { name: 'Enregistrer le template' }))
+    // Plus de bouton « Enregistrer le template » : celui du haut (ticket 91ce0a65).
+    expect(screen.queryByRole('button', { name: 'Enregistrer le template' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/template'))).toBe(true))
   })
 
@@ -298,7 +372,9 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('tab', { name: '3. Template JSLT' }))
     expect(screen.queryByRole('button', { name: 'Enregistrer le template' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Importer' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Importer/ })).not.toBeInTheDocument()
+    // Lecture seule : seule l'icône d'essai reste (ticket 91ce0a65).
+    expect(screen.getByRole('toolbar', { name: 'Actions du template' }).querySelectorAll('button')).toHaveLength(1)
     // La documentation du langage reste accessible en lecture seule (ticket 35342e93).
     const doc = screen.getByRole('link', { name: 'https://github.com/gaelgael5/Jslt' })
     expect(doc).toHaveAttribute('target', '_blank')
@@ -306,6 +382,8 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     expect(doc.closest('p')).toHaveTextContent('Documentation du langage JSLT :')
   })
 })
+
+const EXAMPLE = 'Importer le fichier d’exemple (transporteur.exemple.csv)'
 
 describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
   const importCall = (calls: { method: string; path: string; body?: BodyInit | null }[]) =>
@@ -321,51 +399,70 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     const calls = setup()
     const user = await openTemplate()
     const panel = screen.getByRole('region', { name: 'Importer' })
-    expect(within(panel).getByLabelText('Mode')).toHaveValue('merge')
+    // Fusion seulement : plus de choix de mode (ticket 6d36073b).
+    expect(within(panel).queryByLabelText('Mode')).not.toBeInTheDocument()
     // Pas de « Web API » : les API des référentiels sont en lecture seule.
     expect(panel).not.toHaveTextContent('POST /api')
-    await user.click(within(panel).getByRole('button', { name: 'Importer' }))
+    await user.click(screen.getByRole('button', { name: EXAMPLE }))
     expect(await within(panel).findByText(/Import de transporteur.exemple.csv enregistré/)).toBeInTheDocument()
     expect(within(panel).getByText('1 nouvelle(s)')).toBeInTheDocument()
     const form = importCall(calls)!.body as FormData
-    expect(form.get('mode')).toBe('merge')
+    expect(form.get('mode')).toBeNull()
     expect(form.get('file')).toBeNull()
-    // Pas de confirmation en fusion.
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
-  it('remplacement : confirmation d’abord, puis suppressions dans le compte rendu', async () => {
-    const calls = setup({ run: { status: 200, body: { ...DONE, mode: 'replace', deleted: 3 } } })
+  it('suppressions et absents gardés dans le compte rendu ; lien vers les éléments gardés car utilisés', async () => {
+    const differences = [
+      { key: 'NL+site', kind: 'deleted', where: '', value: {} },
+      { key: 'DE+site', kind: 'kept', where: '', value: {}, reason: 'not_created' },
+    ]
+    const body = { ...DONE, deletion: 'created', deleted: 1, kept: 2, kept_in_use: 1, differences }
+    setup({ run: { status: 200, body }, detail: { deletion: 'created' } })
     const user = await openTemplate()
     const panel = screen.getByRole('region', { name: 'Importer' })
-    await user.selectOptions(within(panel).getByLabelText('Mode'), 'replace')
-    await user.click(within(panel).getByRole('button', { name: 'Importer' }))
-    expect(importCall(calls)).toBeUndefined()
-    const confirm = screen.getByRole('alertdialog')
-    expect(confirm).toHaveTextContent('Remplacer toutes les valeurs de « delais »')
-    await user.click(within(confirm).getByRole('button', { name: 'Remplacer' }))
-    expect(await within(panel).findByText('3 supprimée(s)')).toBeInTheDocument()
-    expect((importCall(calls)!.body as FormData).get('mode')).toBe('replace')
+    expect(panel).toHaveTextContent('Seuls les éléments venus de cet import')
+    await user.click(screen.getByRole('button', { name: EXAMPLE }))
+    expect(await within(panel).findByText('1 supprimée(s)')).toBeInTheDocument()
+    expect(within(panel).getByText('2 absent(s) gardé(s)')).toBeInTheDocument()
+    const diffs = within(panel).getByRole('list', { name: 'Différences avec les valeurs actuelles' })
+    expect(diffs).toHaveTextContent('NL+site — supprimée')
+    expect(diffs).toHaveTextContent('DE+site — absent, gardé (non créé par cet import)')
+    expect(within(panel).getByRole('link', { name: 'voir le détail' })).toHaveAttribute(
+      'href',
+      '/referentiels/delais/imports/transporteur/executions/41',
+    )
   })
 
-  it('l’essai suit le mode choisi', async () => {
+  it('stratégie de suppression : en haut du fichier d’exemple, aide à droite, en attente jusqu’à « Enregistrer » (ticket c7610715)', async () => {
     const calls = setup()
-    const user = await openTemplate()
-    await user.selectOptions(screen.getByLabelText('Mode'), 'replace')
-    await user.click(screen.getByRole('button', { name: 'Ctrl+F5' }))
-    await waitFor(() => expect(calls.some((c) => c.path.endsWith('/essai'))).toBe(true))
-    expect(JSON.parse(String(calls.find((c) => c.path.endsWith('/essai'))!.body)).mode).toBe('replace')
+    const user = userEvent.setup()
+    const select = await screen.findByLabelText('Stratégie de suppression')
+    expect(select).toHaveValue('keep')
+    expect(screen.getByText(/Le fichier ajoute et corrige, il ne supprime jamais/)).toBeInTheDocument()
+    expect([...(select as HTMLSelectElement).options].map((o) => o.text)).toEqual([
+      'On garde les éléments existants qui ne sont pas dans la liste',
+      'On supprime les éléments absents que cet import a créés',
+      'On supprime tous les éléments absents',
+    ])
+    await user.selectOptions(select, 'all')
+    expect(await screen.findByText(/Le fichier fait foi pour tout le référentiel/)).toBeInTheDocument()
+    expect(calls.some((c) => c.path.endsWith('/suppression'))).toBe(false)
+    const save = screen.getByRole('button', { name: 'Enregistrer en haut' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/suppression'))).toBe(true))
+    expect(JSON.parse(String(calls.find((c) => c.path.endsWith('/suppression'))!.body))).toEqual({ deletion: 'all' })
+    await waitFor(() => expect(save).toBeDisabled())
   })
 
   it('un autre fichier déposé part avec l’import', async () => {
     const calls = setup()
     const user = await openTemplate()
-    const panel = screen.getByRole('region', { name: 'Importer' })
-    await user.click(within(panel).getByLabelText('Autre fichier'))
-    expect(within(panel).getByRole('button', { name: 'Importer' })).toBeDisabled()
+    // « Importer un fichier… » ouvre le choix ; l'import part dès le fichier choisi.
+    expect(screen.getByRole('button', { name: 'Importer un fichier…' })).toBeEnabled()
     const file = new File(['Pays;Mode;Delai\nFR;site;2\n'], 'novembre.csv', { type: 'text/csv' })
-    await user.upload(within(panel).getByLabelText('Fichier à importer'), file)
-    await user.click(within(panel).getByRole('button', { name: 'Importer' }))
+    await user.upload(screen.getByLabelText('Fichier à importer'), file)
     await waitFor(() => expect(importCall(calls)).toBeDefined())
     expect(((importCall(calls)!.body as FormData).get('file') as File).name).toBe('novembre.csv')
   })
@@ -379,7 +476,7 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     })
     const user = await openTemplate()
     const panel = screen.getByRole('region', { name: 'Importer' })
-    await user.click(within(panel).getByRole('button', { name: 'Importer' }))
+    await user.click(screen.getByRole('button', { name: EXAMPLE }))
     expect(await within(panel).findByText(/Import refusé : 1 ligne\(s\) en erreur/)).toBeInTheDocument()
     expect(within(panel).getByRole('list', { name: 'Erreurs du template' })).toHaveTextContent('ligne 4')
   })
@@ -387,7 +484,7 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
   it('aucun changement : rien n’est écrit', async () => {
     setup({ run: { status: 200, body: { ...DONE, revision: null, new: 0, modified: 0, unchanged: 4 } } })
     const user = await openTemplate()
-    await user.click(screen.getByRole('button', { name: 'Importer' }))
+    await user.click(screen.getByRole('button', { name: EXAMPLE }))
     expect(await screen.findByText(/Aucun changement/)).toBeInTheDocument()
   })
 
@@ -395,8 +492,9 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     setup()
     const user = await openTemplate()
     await user.type(screen.getByLabelText('Template JSLT'), 'x')
-    expect(screen.getByRole('button', { name: 'Importer' })).toBeDisabled()
-    expect(screen.getByText(/Enregistrez le template avant d’importer/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: (n) => n.startsWith(EXAMPLE) })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^Importer un fichier…/ })).toBeDisabled()
+    expect(screen.getAllByText(/Enregistrez le template avant d’importer/).length).toBeGreaterThan(0)
   })
 
   it('date et auteur du dernier import', async () => {
@@ -566,5 +664,32 @@ describe('Imports — ouvrir un autre import avec des modifications en attente (
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     // La doublure rend le libellé de DETAIL : l'import ouvert se reconnaît à son slug.
     expect(await screen.findByText('autre')).toBeInTheDocument()
+  })
+})
+
+describe('Type de cartographie — contenu de l’import collé à gauche (ticket f40f87f7)', () => {
+  it('sans liste posée ailleurs : le contenu du sous-onglet est sous la liste, hors de la grille', async () => {
+    setup()
+    const select = await screen.findByLabelText('Stratégie de suppression')
+    const list = screen.getByRole('complementary', { name: 'Imports' })
+    const grid = list.parentElement!
+    expect(grid).toHaveClass('ref-imports-layout')
+    expect(grid).not.toContainElement(select)
+    expect(grid).toContainElement(screen.getByRole('tab', { name: '1. Fichier d’exemple' }))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: '3. Template JSLT' }))
+    expect(screen.getByLabelText('Template JSLT').closest('.ref-template-layout')).toHaveClass('ref-template-layout-wide')
+  })
+})
+
+describe('Import — icônes sur la ligne des sous-onglets (ticket 21e44635)', () => {
+  it('les icônes du template sont à droite des sous-onglets, seulement sur Template JSLT ; « nouvelles » lisible', async () => {
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: '3. Template JSLT' }))
+    const toolbar = screen.getByRole('toolbar', { name: 'Actions du template' })
+    expect(toolbar.closest('.ref-import-subtabs')).not.toBeNull()
+    await user.click(screen.getByRole('tab', { name: '2. Aperçu' }))
+    expect(screen.queryByRole('toolbar', { name: 'Actions du template' })).not.toBeInTheDocument()
   })
 })

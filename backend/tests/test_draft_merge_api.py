@@ -13,7 +13,7 @@ from httpx import AsyncClient
 from ossie_studio.drafts.workdir import DraftWorkdir
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
-OBJ = "sources/s/raw/O.schema.yaml"
+OBJ = "sources/s/assets/O.schema.yaml"
 
 
 @pytest.fixture
@@ -183,45 +183,145 @@ async def test_verifier_un_impact_inconnu_404(app: FastAPI, sp: ApiSpace) -> Non
 # --- Journal de validation ----------------------------------------------------
 
 
-async def test_journal_erreur_liee_au_brouillon_et_avertissement(
-    app: FastAPI, sp: ApiSpace
-) -> None:
+async def test_journal_par_type_de_document(app: FastAPI, sp: ApiSpace) -> None:
+    """Ticket d7139b17 : le niveau dépend du type de document. Un `$ref` cassé bloque
+    sur un asset, informe sur un raw ; un asset sans son raw informe."""
     forge_edit(sp, {RAW: json.dumps({"title": "User"})})
-    # Le brouillon supprime la cible d'un $ref et laisse un asset sans son raw.
     await _draft_write(
         app,
         sp,
         "sources/s/raw/Order.schema.yaml",
         {"properties": {"u": {"$ref": "Absent.schema.yaml"}}},
     )
-    await _draft_write(app, sp, "sources/s/assets/Seul.schema.yaml", {"title": "Seul"})
-    log = (await sp.client.get(f"{sp.base}/draft/validation")).json()
-    rules = {(e["rule"], e["level"], e["blocking"]) for e in log["entries"]}
-    assert ("broken_ref", "error", True) in rules
-    assert ("orphan_asset", "warning", False) in rules
-    assert log["blocking"] == 1
-    warning = next(e for e in log["entries"] if e["rule"] == "orphan_asset")
-    ok = await sp.client.post(
-        f"{sp.base}/draft/validation/accept",
-        json={"rule": "orphan_asset", "path": warning["path"], "message_code": "asset_orphan"},
-    )
-    assert ok.status_code == 200, ok.text
-    log = (await sp.client.get(f"{sp.base}/draft/validation")).json()
-    assert next(e for e in log["entries"] if e["rule"] == "orphan_asset")["accepted"] is True
-
-
-async def test_accepter_une_erreur_refuse(app: FastAPI, sp: ApiSpace) -> None:
     await _draft_write(
-        app, sp, "sources/s/raw/Order.schema.yaml", {"properties": {"u": {"$ref": "A.schema.yaml"}}}
+        app,
+        sp,
+        "sources/s/assets/Seul.schema.yaml",
+        {"title": "Seul", "properties": {"u": {"$ref": "Absent.schema.yaml"}}},
     )
+    log = (await sp.client.get(f"{sp.base}/draft/validation")).json()
+    rules = {(e["rule"], e["document_type"], e["level"], e["blocking"]) for e in log["entries"]}
+    assert ("broken_ref", "schema_raw", "warning", False) in rules
+    assert ("broken_ref", "schema_asset", "error", True) in rules
+    assert ("orphan_asset", "schema_asset", "warning", False) in rules
+    assert log["blocking"] == 1
+
+
+async def test_plus_d_acceptation(app: FastAPI, sp: ApiSpace) -> None:
+    """Un avertissement ne s'accepte plus (ticket d7139b17) : la route a disparu."""
     response = await sp.client.post(
         f"{sp.base}/draft/validation/accept",
-        json={
-            "rule": "broken_ref",
-            "path": "sources/s/raw/Order.schema.yaml",
-            "message_code": "ref_broken",
-        },
+        json={"rule": "orphan_asset", "path": "x.schema.yaml", "message_code": "asset_orphan"},
     )
-    # Refus dédié : une erreur se corrige, elle ne s'accepte pas.
-    assert response.status_code == 409
-    assert response.json()["error"] == "validation_error_not_acceptable"
+    assert response.status_code in (404, 405)
+
+
+COLLECTED = "sources/s/raw/R.schema.yaml"
+
+
+async def test_objet_raw_fusion_en_lecture_seule_meme_en_conflit(
+    app: FastAPI, sp: ApiSpace
+) -> None:
+    """Ticket 173c6ed6 (Gael : « sur la partie source il faut ouvrir la fusion mais
+    elle est en read only ») : l'objet raw se consulte, le serveur refuse de le
+    réconcilier. Les assets se résolvent : voir les tests ci-dessus (OBJ)."""
+    forge_edit(sp, {COLLECTED: json.dumps({"a": 1, "b": 1})})
+    await _draft_write(app, sp, COLLECTED, {"a": 2, "b": 1})
+    forge_edit(sp, {COLLECTED: json.dumps({"a": 3, "b": 1})})
+    view = (await sp.client.get(f"{sp.base}/draft/merge", params={"path": COLLECTED})).json()
+    assert (view["kind"], view["readonly"], view["collected"]) == ("conflict", True, True)
+    refused = await sp.client.post(
+        f"{sp.base}/draft/merge", json={"path": COLLECTED, "resolutions": {"/a": "theirs"}}
+    )
+    assert refused.status_code == 409
+    assert refused.json()["error"] == "merge_collected_readonly"
+    assert (await _draft_content(sp))["changed_upstream_count"] == 1
+
+
+async def test_fleche_sur_un_bloc_fusionne_automatiquement(app: FastAPI, sp: ApiSpace) -> None:
+    """Feature d727680a : la flèche peut reprendre un bloc fusionné automatiquement
+    (ici `b`, changé côté publié) et retirer un bloc ajouté d'un seul côté (`c`)."""
+    forge_edit(sp, {OBJ: json.dumps({"a": 1, "b": 1})})
+    await _draft_write(app, sp, OBJ, {"a": 2, "b": 1, "c": 9})
+    forge_edit(sp, {OBJ: json.dumps({"a": 1, "b": 5})})
+    view = (await sp.client.get(f"{sp.base}/draft/merge", params={"path": OBJ})).json()
+    assert view["kind"] == "auto" and view["proposed"] == {"a": 2, "b": 5, "c": 9}
+    done = await sp.client.post(
+        f"{sp.base}/draft/merge",
+        json={"path": OBJ, "resolutions": {"/b": {"value": 1}, "/c": {"remove": True}}},
+    )
+    assert done.status_code == 200, done.text
+    after = (await sp.client.get(f"{sp.base}/draft/merge", params={"path": OBJ})).json()
+    assert after["mine"] == {"a": 2, "b": 1}
+
+
+async def test_choix_incompris_refuse(app: FastAPI, sp: ApiSpace) -> None:
+    forge_edit(sp, {OBJ: json.dumps({"a": 1, "b": 1})})
+    await _draft_write(app, sp, OBJ, {"a": 2, "b": 1})
+    forge_edit(sp, {OBJ: json.dumps({"a": 1, "b": 5})})
+    refused = await sp.client.post(
+        f"{sp.base}/draft/merge", json={"path": OBJ, "resolutions": {"/b": "peut-etre"}}
+    )
+    assert refused.status_code == 400
+    assert refused.json()["error"] == "merge_choice_invalid"
+
+
+async def test_texte_retouche_illisible_refuse(app: FastAPI, sp: ApiSpace) -> None:
+    """Feature edaddc6d : un résultat retouché qui n'est plus du YAML n'entre jamais
+    dans le brouillon ; un texte valide, si."""
+    path = "notes/plan.yaml"
+    # Base illisible en YAML : la fusion se fait en mode texte, en conflit.
+    forge_edit(sp, {path: "a: [1\nligne: base\n"})
+    workdir = await _admin_workdir(app, sp)
+
+    def write(root: Path) -> None:
+        (root / path).write_text("a: [1\nligne: brouillon\n")
+
+    await workdir.commit_to_branch(
+        uuid.UUID(sp.space_id), "work/principale", sp.url, "x", None, "a", "a", "écrit", write
+    )
+    forge_edit(sp, {path: "a: [1\nligne: publiee\n"})
+    view = (await sp.client.get(f"{sp.base}/draft/merge", params={"path": path})).json()
+    assert view["kind"] == "text_conflict"
+    broken = await sp.client.post(
+        f"{sp.base}/draft/merge", json={"path": path, "resolutions": {"": {"value": "a: [1\n"}}}
+    )
+    assert broken.status_code == 400
+    assert broken.json()["error"] == "merge_value_invalid"
+    fixed = await sp.client.post(
+        f"{sp.base}/draft/merge",
+        json={"path": path, "resolutions": {"": {"value": "a: 1\nligne: les deux\n"}}},
+    )
+    assert fixed.status_code == 200, fixed.text
+
+
+async def test_fenetre_graphique_textes_et_marque_de_conflit(app: FastAPI, sp: ApiSpace) -> None:
+    """Feature fcf32f4a : la vue porte les fichiers entiers et, au milieu, la
+    fusion proposée avec une marque par conflit ; le texte validé est enregistré
+    tel quel, refusé tant qu'une marque y reste."""
+    forge_edit(sp, {OBJ: json.dumps({"a": 1, "b": 1, "c": 1})})
+    await _draft_write(app, sp, OBJ, {"a": 2, "b": 1, "c": 1})
+    forge_edit(sp, {OBJ: json.dumps({"a": 3, "b": 1, "c": 5})})
+    view = (await sp.client.get(f"{sp.base}/draft/merge", params={"path": OBJ})).json()
+    assert view["auto"] == 1
+    texts = view["texts"]
+    assert texts["base"] is not None and texts["theirs"] is not None and texts["mine"] is not None
+    marker = view["marker"]
+    assert marker in texts["proposed"]
+    # Écrit sur le brouillon (ici du YAML en ligne) : seule la valeur fusionnée change.
+    assert '"c": 5' in texts["proposed"]
+    refused = await sp.client.post(
+        f"{sp.base}/draft/merge", json={"path": OBJ, "content": texts["proposed"]}
+    )
+    assert refused.status_code == 400
+    assert refused.json()["error"] == "merge_unresolved"
+    broken = await sp.client.post(
+        f"{sp.base}/draft/merge", json={"path": OBJ, "content": "a: [1\n"}
+    )
+    assert broken.json()["error"] == "merge_value_invalid"
+    final = texts["proposed"].replace(marker, "42").rstrip("\n") + "\n# relu\n"
+    done = await sp.client.post(f"{sp.base}/draft/merge", json={"path": OBJ, "content": final})
+    assert done.status_code == 200, done.text
+    after = (await sp.client.get(f"{sp.base}/draft/merge", params={"path": OBJ})).json()
+    assert after["texts"]["mine"] == final
+    assert after["mine"] == {"a": 42, "b": 1, "c": 5}

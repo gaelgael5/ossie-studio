@@ -32,6 +32,9 @@ export interface ArchimateSaveResult {
 export interface ArchimateElement extends HTMLElement {
   delegates: ArchimateDelegates
   readOnly: boolean
+  /** Panneau de propriétés du composant masqué : Ossie branche son inspecteur sur
+   *  l'événement `selection` (ticket 5468fbed). */
+  noProperties: boolean
   loadModel: (model: Record<string, unknown>) => Promise<{ warnings: unknown[] }>
   save: () => ArchimateSaveResult
 }

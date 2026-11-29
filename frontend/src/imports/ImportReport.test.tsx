@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
 import { ImportReport } from './ImportReport'
 import type { ImportTrial } from '../apiClient'
 
@@ -65,5 +66,89 @@ describe('ImportReport', () => {
     expect(items[0]).toHaveTextContent('ligne 2 — criticite doit être une valeur parmi haute, basse ; reçu "moyenne".')
     expect(items[0]).not.toHaveTextContent('carto_object_invalid')
     expect(items[1]).toHaveTextContent('conversion impossible')
+  })
+})
+
+describe('erreurs regroupées par cause et par valeur (ticket 6a8b5e78)', () => {
+  const message = "La cible … n'existe ni dans l'espace ni dans la liste envoyée (désigner un objet par type/CLÉ, ex. application/APP-01)."
+  const report: ImportTrial = {
+    ok: false,
+    template_problems: [],
+    lines: 807,
+    errors: 802,
+    error_details: [
+      { where: 'ligne 3', code: 'carto_object_invalid', message: message.replace('…', 'PUDO-MESSENGER'), path: null, expected: null, field: '$.cible', value: 'PUDO-MESSENGER' },
+      { where: 'ligne 3', code: 'carto_object_invalid', message: 'La source AMS-PUDO…', path: null, expected: null, field: '$.source', value: 'AMS-PUDO' },
+    ],
+    error_groups: [
+      { code: 'carto_object_invalid', field: '$.cible', message, lines: 640, count: 640, distinct: 38, values: [{ value: 'PUDO-MESSENGER', count: 24, where: 'ligne 3' }, { value: 'AMS-PUDO', count: 19, where: 'ligne 4' }] },
+      { code: 'carto_object_invalid', field: '$.source', message: "La source … n'existe ni dans l'espace", lines: 12, count: 12, distinct: 1, values: [{ value: 'AMS-PUDO', count: 12, where: 'ligne 3' }] },
+    ],
+  }
+
+  it('un bloc par groupe, le plus grand d’abord : lignes, valeurs distinctes, valeurs fréquentes ; les lignes se déplient', async () => {
+    render(<ImportReport report={report} />)
+    const groups = screen.getByLabelText('Erreurs regroupées')
+    const [first, second] = within(groups).getAllByRole('region')
+    expect(first).toHaveTextContent(message)
+    expect(first).toHaveTextContent('cible · 640 lignes · 38 valeurs distinctes')
+    expect(first).toHaveTextContent('PUDO-MESSENGER ×24')
+    expect(first).toHaveTextContent('et 36 autre(s)')
+    expect(second).toHaveTextContent('source · 12 lignes · 1 valeur distincte')
+    expect(screen.queryByRole('list', { name: 'Erreurs du template' })).not.toBeInTheDocument()
+    await userEvent.setup().click(within(first).getByRole('button', { name: 'Voir les lignes (1)' }))
+    expect(within(first).getByRole('list', { name: 'Erreurs du template' })).toHaveTextContent('ligne 3')
+  })
+})
+
+describe('diagnostic d’ensemble des extrémités introuvables (ticket 94ad0499)', () => {
+  it('constat commun, clés produites face aux clés existantes, rapprochements', () => {
+    render(
+      <ImportReport
+        report={{
+          ok: false,
+          template_problems: [],
+          lines: 807,
+          errors: 802,
+          diagnosis: {
+            field: 'cible',
+            lines: 640,
+            produced: ['PUDO-MESSENGER', 'AMS-PUDO'],
+            existing: [{ type: 'application', title: 'Application', count: 120, keys: ['APP-AMS-PUDO', 'APP-PUDO-MESSENGER'] }],
+            near: [
+              { value: 'PUDO-MESSENGER', match: 'application/APP-PUDO-MESSENGER', how: 'prefix', part: 'APP-' },
+              { value: 'AMS-PUDO', match: 'application/APP-AMS-PUDO', how: 'prefix', part: 'APP-' },
+            ],
+            common: { how: 'prefix', count: 2, of: 2, part: 'APP-' },
+          },
+        }}
+      />,
+    )
+    const box = screen.getByRole('region', { name: 'Diagnostic' })
+    expect(box).toHaveTextContent('Diagnostic — cible introuvable sur 640 lignes')
+    expect(box).toHaveTextContent('Les clés existantes ont le préfixe « APP- » en plus (2 rapprochements sur 2).')
+    expect(box).toHaveTextContent('Application (120) : APP-AMS-PUDO, APP-PUDO-MESSENGER')
+    expect(within(box).getByRole('list', { name: 'Rapprochements' })).toHaveTextContent('PUDO-MESSENGER → application/APP-PUDO-MESSENGER (préfixe « APP- » en plus)')
+  })
+})
+
+describe('compte rendu des erreurs en CSV (ticket 941de5c4)', () => {
+  it('« Télécharger les erreurs (CSV) » récupère le fichier et le propose sous son nom', async () => {
+    const fetchCsv = vi.fn(() => Promise.resolve(new Blob(['ligne;message\n'], { type: 'text/csv' })))
+    const created = vi.fn(() => 'blob:x')
+    URL.createObjectURL = created
+    URL.revokeObjectURL = vi.fn()
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    render(<ImportReport report={{ ok: false, template_problems: [], lines: 3, errors: 2 }} download={{ fetch: fetchCsv, name: 'erreurs-fichier.csv' }} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Télécharger les erreurs (CSV)' }))
+    expect(fetchCsv).toHaveBeenCalled()
+    expect(created).toHaveBeenCalled()
+    expect(click).toHaveBeenCalled()
+    click.mockRestore()
+  })
+
+  it('aucune erreur : pas de bouton', () => {
+    render(<ImportReport report={{ ok: true, template_problems: [], lines: 3, errors: 0 }} download={{ fetch: vi.fn(), name: 'x.csv' }} />)
+    expect(screen.queryByRole('button', { name: 'Télécharger les erreurs (CSV)' })).not.toBeInTheDocument()
   })
 })

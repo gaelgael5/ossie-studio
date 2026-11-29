@@ -1,0 +1,76 @@
+import type { ControlElement, GroupLayout, UISchemaElement, VerticalLayout } from '@jsonforms/core'
+import { propertiesOf, type Schema } from './controls'
+
+// La mise en page d'une fiche (l'« UI schema » de JSON Forms) est **générée** : une
+// section par catégorie du type (fichier d'extension `cartographie/types/<slug>.extend.yaml`,
+// ticket fc3d76ee), « Sans catégorie » en dernier. Elle n'est jamais écrite sur disque :
+// le schéma du type reste le seul document qui décrit les propriétés (ticket 83c2cf15).
+
+export interface Categories {
+  categories: { slug: string; label: string }[]
+  properties: Record<string, string>
+}
+
+export interface Section {
+  /** Le titre de la section ; null : pas de section (le type n'a pas de catégorie). */
+  label: string | null
+  names: string[]
+}
+
+/** Les sections d'une fiche : `visible` restreint les propriétés montrées (repli des
+ *  facultatives vides), dans l'ordre du schéma ; une section vide n'est pas rendue.
+ *  Avec `archimate`, les attributs propres au type ArchiMate (`x-archimate` : sens d'un
+ *  accès…) ouvrent la fiche dans leur propre section : ils ne se catégorisent pas. */
+export function sectionsOf(
+  schema: Schema,
+  categories: Categories | null | undefined,
+  visible: string[] | null,
+  uncategorized: string,
+  archimate?: string,
+): Section[] {
+  const props = Object.fromEntries(propertiesOf(schema))
+  const all = propertiesOf(schema)
+    .map(([name]) => name)
+    .filter((name) => !visible || visible.includes(name))
+  const attributes = archimate ? all.filter((name) => Boolean(props[name]?.['x-archimate'])) : []
+  const names = all.filter((name) => !attributes.includes(name))
+  const head: Section[] = attributes.length > 0 ? [{ label: archimate ?? null, names: attributes }] : []
+  if (names.length === 0) return head
+  if (!categories || categories.categories.length === 0) {
+    // Sans catégorie : une seule liste ; après les attributs ArchiMate, elle se nomme.
+    return [...head, { label: head.length > 0 ? uncategorized : null, names }]
+  }
+  const known = new Set(categories.categories.map((c) => c.slug))
+  const sections: Section[] = categories.categories.map((c) => ({
+    label: c.label,
+    names: names.filter((name) => categories.properties[name] === c.slug),
+  }))
+  sections.push({ label: uncategorized, names: names.filter((name) => !known.has(categories.properties[name])) })
+  return [...head, ...sections].filter((s) => s.names.length > 0)
+}
+
+/** Le pointeur JSON d'une propriété de premier niveau (`~` et `/` échappés). */
+export function scopeOf(name: string): string {
+  return `#/properties/${name.replace(/~/g, '~0').replace(/\//g, '~1')}`
+}
+
+function control(name: string, label?: string): ControlElement {
+  return { type: 'Control', scope: scopeOf(name), label: label ?? name }
+}
+
+/** La mise en page d'une fiche ; `labels` : le nom affiché d'une propriété quand il
+ *  diffère de sa clé (réglages de l'Inspecteur d'un type, ticket 053d7451). */
+export function sheetUiSchema(sections: Section[], labels?: (name: string) => string): VerticalLayout {
+  const controls = (names: string[]) => names.map((name) => control(name, labels?.(name)))
+  const elements = sections.flatMap<UISchemaElement>((s) => {
+    if (s.label === null) return controls(s.names)
+    const group: GroupLayout = { type: 'Group', label: s.label, elements: controls(s.names) }
+    return [group]
+  })
+  return { type: 'VerticalLayout', elements }
+}
+
+/** Les propriétés d'un objet imbriqué, sans section, dans l'ordre de son schéma. */
+export function objectUiSchema(schema: Schema | undefined): VerticalLayout {
+  return { type: 'VerticalLayout', elements: propertiesOf(schema).map(([name]) => control(name)) }
+}

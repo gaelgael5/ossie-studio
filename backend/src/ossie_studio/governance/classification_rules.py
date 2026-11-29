@@ -39,12 +39,14 @@ from __future__ import annotations
 import fnmatch
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 
 from ossie_studio.governance.repo import GOVERNANCE_DIR, Scheme
+from ossie_studio.repo_files import DiskFiles, RepoFiles
+from ossie_studio.roundtrip import write_yaml
 
 CLASSIFICATION_RULES_DIR = f"{GOVERNANCE_DIR}/classification-rules"
 
@@ -195,18 +197,19 @@ class RuleFile:
 def read_classification_rules(root: Path) -> list[RuleFile]:
     """Toutes les règles du dépôt, valides ou non (les invalides portent leurs
     erreurs et ne classent rien)."""
-    base = root / CLASSIFICATION_RULES_DIR
-    if not base.is_dir():
-        return []
+    return classification_rules_from(DiskFiles(root))
+
+
+def classification_rules_from(files: RepoFiles) -> list[RuleFile]:
+    """`read_classification_rules`, lu par `files` (la copie ou l'index des documents)."""
     out: list[RuleFile] = []
-    for file in sorted(base.glob("*.yaml")):
-        rel = file.relative_to(root).as_posix()
+    for rel in files.files_in(CLASSIFICATION_RULES_DIR, ".yaml", recursive=False):
         try:
-            data = yaml.safe_load(file.read_text(encoding="utf-8"))
+            data = yaml.safe_load(files.read_text(rel))
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
             out.append(RuleFile(rel, None, ("classification_rule_unreadable",)))
             continue
-        rule, errors = parse_rule(file.stem, data)
+        rule, errors = parse_rule(PurePosixPath(rel).stem, data)
         out.append(RuleFile(rel, rule, tuple(errors)))
     return out
 
@@ -228,12 +231,7 @@ def rule_document(rule: ClassificationRule) -> dict[str, Any]:
 def write_classification_rule(root: Path, rule: ClassificationRule) -> None:
     target = root / rule_path(rule.id)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
-        yaml.safe_dump(
-            rule_document(rule), sort_keys=False, allow_unicode=True, default_flow_style=False
-        ),
-        encoding="utf-8",
-    )
+    write_yaml(target, rule_document(rule))
 
 
 def delete_classification_rule(root: Path, rule_id: str) -> bool:
@@ -254,11 +252,14 @@ BUILTIN_STATE_FILE = f"{GOVERNANCE_DIR}/classification-rules-builtin.yaml"
 
 
 def read_builtin_disabled(root: Path) -> set[str]:
-    file = root / BUILTIN_STATE_FILE
-    if not file.is_file():
+    return builtin_disabled_from(DiskFiles(root))
+
+
+def builtin_disabled_from(files: RepoFiles) -> set[str]:
+    if not files.is_file(BUILTIN_STATE_FILE):
         return set()
     try:
-        data = yaml.safe_load(file.read_text(encoding="utf-8"))
+        data = yaml.safe_load(files.read_text(BUILTIN_STATE_FILE))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return set()
     items = data.get("disabled") if isinstance(data, dict) else None
@@ -272,23 +273,25 @@ def write_builtin_disabled(root: Path, disabled: set[str]) -> None:
             file.unlink()
         return
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(
-        yaml.safe_dump({"disabled": sorted(disabled)}, sort_keys=False, allow_unicode=True),
-        encoding="utf-8",
-    )
+    write_yaml(file, {"disabled": sorted(disabled)})
 
 
 def active_classification_rules(root: Path) -> list[ClassificationRule]:
     """Règles qui classent : celles fournies par Ossie (sauf celles que l'espace
     a désactivées), puis celles du dépôt (valides ; l'état « active » est
     regardé par le moteur)."""
+    return active_classification_rules_from(DiskFiles(root))
+
+
+def active_classification_rules_from(files: RepoFiles) -> list[ClassificationRule]:
+    """`active_classification_rules`, lu par `files` (la copie ou l'index)."""
     from ossie_studio.governance.builtin_classification_rules import (
         builtin_classification_rules,
     )
 
-    disabled = read_builtin_disabled(root)
+    disabled = builtin_disabled_from(files)
     provided = [r for r in builtin_classification_rules() if r.id not in disabled]
-    own = [f.rule for f in read_classification_rules(root) if f.rule is not None]
+    own = [f.rule for f in classification_rules_from(files) if f.rule is not None]
     return provided + own
 
 
@@ -346,9 +349,14 @@ class ClassificationRemoval:
 def read_classification_removals(root: Path) -> list[ClassificationRemoval]:
     """Retraits du dépôt ; une entrée mal formée est ignorée plutôt que de
     bloquer l'indexation."""
-    file = root / CLASSIFICATION_REMOVALS_FILE
+    return classification_removals_from(DiskFiles(root))
+
+
+def classification_removals_from(files: RepoFiles) -> list[ClassificationRemoval]:
+    """`read_classification_removals`, lu par `files` (la copie ou l'index)."""
     try:
-        text = file.read_text(encoding="utf-8") if file.is_file() else None
+        exists = files.is_file(CLASSIFICATION_REMOVALS_FILE)
+        text = files.read_text(CLASSIFICATION_REMOVALS_FILE) if exists else None
     except (OSError, UnicodeDecodeError):
         return []
     return parse_classification_removals(text)
@@ -398,10 +406,7 @@ def write_classification_removals(root: Path, removals: list[ClassificationRemov
             for r in sorted(unique.values(), key=lambda r: r.key)
         ]
     }
-    target.write_text(
-        yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, default_flow_style=False),
-        encoding="utf-8",
-    )
+    write_yaml(target, doc)
 
 
 def removal_counts(removals: list[ClassificationRemoval]) -> dict[str, int]:

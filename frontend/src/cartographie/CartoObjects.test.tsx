@@ -50,14 +50,14 @@ const TYPES = [
 ]
 const DATES = { created_at: '2026-11-18T10:00:00+00:00', created_by: 'camille.d', updated_at: '2026-11-24T10:00:00+00:00', updated_by: 'alex.r' }
 function summary(key: string, type: string, type_title: string, archimate: string, name: string, extra: Record<string, unknown> = {}) {
-  return { key, type, type_title, archimate, name, excerpt: '', properties: [], relations: 0, is_relation: false, source: null, target: null, path: `cartographie/objets/${type}/${key.toLowerCase()}.yaml`, dates: DATES, state: null, ...extra }
+  return { key, type, ref: `${type}/${key}`, type_title, archimate, name, excerpt: '', properties: [], relations: 0, is_relation: false, source: null, target: null, path: `cartographie/objets/${type}/${key.toLowerCase()}.yaml`, dates: DATES, state: null, ...extra }
 }
 const OBJECTS = [
   summary('PRC-PRISE-COMMANDE', 'processus-de-vente', 'Processus de vente', 'BusinessProcess', 'Prise de commande', { relations: 1 }),
   summary('PRC-PAIEMENT', 'processus-de-vente', 'Processus de vente', 'BusinessProcess', 'Paiement en ligne'),
   summary('OBJ-COMMANDE', 'document-metier', 'Document métier', 'BusinessObject', 'Commande', { relations: 1 }),
   summary('APP-BOUTIQUE', 'application', 'Application', 'ApplicationComponent', 'Boutique en ligne'),
-  summary('REL-ECRIT-COMMANDE', 'acces', 'Accès', 'Access', 'Écrit la commande', { is_relation: true, source: 'PRC-PRISE-COMMANDE', target: 'OBJ-COMMANDE' }),
+  summary('REL-ECRIT-COMMANDE', 'acces', 'Accès', 'Access', 'Écrit la commande', { is_relation: true, source: 'processus-de-vente/PRC-PRISE-COMMANDE', target: 'document-metier/OBJ-COMMANDE' }),
 ]
 const APP_SCHEMA = {
   type: 'object',
@@ -75,19 +75,19 @@ const APP_SCHEMA = {
 }
 function appDetail(properties: Record<string, unknown>, schema: Record<string, unknown> = APP_SCHEMA) {
   return {
-    key: 'APP-BOUTIQUE', type: 'application', type_title: 'Application', archimate: 'ApplicationComponent',
+    key: 'APP-BOUTIQUE', type: 'application', ref: 'application/APP-BOUTIQUE', type_title: 'Application', archimate: 'ApplicationComponent',
     name: 'Boutique en ligne', documentation: 'Site de vente.\n', properties, source: null, target: null,
     path: 'cartographie/objets/application/app-boutique.yaml', schema,
     relations: { outgoing: [], incoming: [] }, dates: DATES, state: null, problems: [],
   }
 }
 const PRISE = {
-  key: 'PRC-PRISE-COMMANDE', type: 'processus-de-vente', type_title: 'Processus de vente', archimate: 'BusinessProcess',
+  key: 'PRC-PRISE-COMMANDE', type: 'processus-de-vente', ref: 'processus-de-vente/PRC-PRISE-COMMANDE', type_title: 'Processus de vente', archimate: 'BusinessProcess',
   name: 'Prise de commande', documentation: '', properties: {}, source: null, target: null,
   path: 'cartographie/objets/processus-de-vente/prc-prise-commande.yaml',
   schema: { type: 'object', properties: {}, additionalProperties: false },
   relations: {
-    outgoing: [{ key: 'REL-ECRIT-COMMANDE', name: 'Écrit la commande', type: 'acces', type_title: 'Accès', archimate: 'Access', properties: { acces: 'Write' }, other: { key: 'OBJ-COMMANDE', name: 'Commande', type_title: 'Document métier', exists: true } }],
+    outgoing: [{ key: 'REL-ECRIT-COMMANDE', ref: 'acces/REL-ECRIT-COMMANDE', name: 'Écrit la commande', type: 'acces', type_title: 'Accès', archimate: 'Access', properties: { acces: 'Write' }, other: { key: 'OBJ-COMMANDE', ref: 'document-metier/OBJ-COMMANDE', name: 'Commande', type_title: 'Document métier', exists: true } }],
     incoming: [],
   },
   dates: DATES, state: null, problems: [], processes: ['PRC-PRISE-COMMANDE-DETAIL'],
@@ -95,10 +95,21 @@ const PRISE = {
 
 type Call = { method: string; path: string; body?: string }
 
-function setup(url: string, options: { capabilities?: string[]; app?: Record<string, unknown>; schema?: Record<string, unknown> } = {}) {
+function setup(
+  url: string,
+  options: {
+    capabilities?: string[]
+    app?: Record<string, unknown>
+    schema?: Record<string, unknown>
+    categories?: { categories: { slug: string; label: string }[]; properties: Record<string, string> }
+  } = {},
+) {
   const calls: Call[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
-  let app = appDetail(options.app ?? { criticite: 'haute', responsable: 'Équipe Ventes', version: 'v2', protocole: 'REST' }, options.schema)
+  let app = {
+    ...appDetail(options.app ?? { criticite: 'haute', responsable: 'Équipe Ventes', version: 'v2', protocole: 'REST' }, options.schema),
+    categories: options.categories ?? { categories: [], properties: {} },
+  }
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -108,27 +119,27 @@ function setup(url: string, options: { capabilities?: string[]; app?: Record<str
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/catalogue`) body = CATALOG
       else if (path === `${BASE}/types`) body = { readonly: false, types: TYPES }
-      else if (path === `${BASE}/types/application`) body = { object_schema: APP_SCHEMA }
+      else if (path === `${BASE}/types/application`) body = { object_schema: options.schema ?? APP_SCHEMA, categories: options.categories ?? { categories: [], properties: {} } }
       else if (path === `${BASE}/objets` && method === 'GET') body = { readonly: false, objects: OBJECTS }
       else if (path === `${BASE}/modeles`) body = { readonly: false, models: [], rules: [] }
       else if (path === `${BASE}/processus`) body = { readonly: false, processes: [] }
       else if (path === `${BASE}/objets` && method === 'POST') {
         const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
-        body = { ...appDetail(sent.properties as Record<string, unknown>), key: sent.key, name: sent.name, state: 'created', dates: null, revision: 'draft:1' }
-      } else if (path === `${BASE}/objets/APP-BOUTIQUE` && method === 'PUT') {
+        body = { ...appDetail(sent.properties as Record<string, unknown>), key: sent.key, ref: `${String(sent.type)}/${String(sent.key)}`, name: sent.name, state: 'created', dates: null, revision: 'draft:1' }
+      } else if (path === `${BASE}/objets/application/APP-BOUTIQUE` && method === 'PUT') {
         const sent = JSON.parse(String(init?.body)) as { name: string; documentation: string; properties: Record<string, unknown> }
         const kept = Object.fromEntries(Object.entries(sent.properties).filter(([, v]) => v !== '' && v !== undefined && v !== null))
         app = { ...app, name: sent.name, documentation: sent.documentation, properties: kept }
         body = { ...app, revision: 'draft:2' }
-      } else if (path === `${BASE}/objets/APP-BOUTIQUE`) body = app
-      else if (path === `${BASE}/objets/PRC-PRISE-COMMANDE`) body = PRISE
-      else if (path === `${BASE}/objets/PRC-PAIEMENT` && method === 'DELETE') body = { deleted: 'PRC-PAIEMENT' }
-      else if (path === `${BASE}/objets/PRC-PAIEMENT`) body = { ...PRISE, key: 'PRC-PAIEMENT', name: 'Paiement en ligne', relations: { outgoing: [], incoming: [] }, processes: [] }
-      else if (path === `${BASE}/objets/OBJ-RETENU`) body = { ...PRISE, key: 'OBJ-RETENU', name: 'Objet retenu', relations: { outgoing: [], incoming: [] }, models: [{ slug: 'boutique', name: 'Boutique — vue applicative' }] }
+      } else if (path === `${BASE}/objets/application/APP-BOUTIQUE`) body = app
+      else if (path === `${BASE}/objets/processus-de-vente/PRC-PRISE-COMMANDE`) body = PRISE
+      else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT` && method === 'DELETE') body = { deleted: 'PRC-PAIEMENT' }
+      else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT`) body = { ...PRISE, key: 'PRC-PAIEMENT', ref: 'processus-de-vente/PRC-PAIEMENT', name: 'Paiement en ligne', relations: { outgoing: [], incoming: [] }, processes: [] }
+      else if (path === `${BASE}/objets/processus-de-vente/OBJ-RETENU`) body = { ...PRISE, key: 'OBJ-RETENU', ref: 'processus-de-vente/OBJ-RETENU', name: 'Objet retenu', relations: { outgoing: [], incoming: [] }, models: [{ slug: 'boutique', name: 'Boutique — vue applicative' }] }
       else if (path.startsWith(`${BASE}/objets/`)) {
         // Toute autre fiche (relation ouverte, objet créé) : une fiche sans relation.
-        const key = decodeURIComponent(path.split('/').at(-1)!)
-        body = { ...PRISE, key, name: `Fiche ${key}`, relations: { outgoing: [], incoming: [] } }
+        const [type, key] = path.split('/').slice(-2).map(decodeURIComponent)
+        body = { ...PRISE, key, type, ref: `${type}/${key}`, name: `Fiche ${key}`, relations: { outgoing: [], incoming: [] } }
       }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -143,7 +154,7 @@ function setup(url: string, options: { capabilities?: string[]; app?: Record<str
         <Routes>
           <Route path="/cartographie/objets" element={<CartographiePage />} />
           <Route path="/cartographie/objets/nouveau" element={<CartoObjectPage />} />
-          <Route path="/cartographie/objets/:key" element={<CartoObjectPage />} />
+          <Route path="/cartographie/objets/:type/:key" element={<CartoObjectPage />} />
           <Route path="/autre/:key" element={<Shown />} />
         </Routes>
       </MemoryRouter>
@@ -191,7 +202,9 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     await user.selectOptions(await screen.findByLabelText(/Type d’objet/), 'application')
     await user.type(screen.getByLabelText(/^Clé/), 'APP-NOUVELLE')
     await user.type(screen.getByLabelText(/^Nom/), 'Nouvelle application')
-    await user.selectOptions(await screen.findByRole('combobox', { name: 'criticite' }), 'haute')
+    // Fiche en lecture d'abord (epic « Property grid ») : un clic ouvre le champ.
+    await user.click(await screen.findByRole('button', { name: 'Modifier criticite' }))
+    await user.click(screen.getByRole('radio', { name: 'haute' }))
     await user.click(screen.getByRole('button', { name: 'Créer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     // La fiche de l'objet créé s'ouvre.
@@ -213,7 +226,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const key = screen.getByLabelText(/^Clé/)
     await user.clear(key)
     await user.type(key, 'APP-BOUTIQUE')
-    expect(screen.getByText('Cette clé est déjà prise dans l’espace.')).toBeInTheDocument()
+    expect(screen.getByText('Cette clé est déjà prise dans ce type.')).toBeInTheDocument()
     await user.clear(key)
     await user.type(key, 'APP--X')
     expect(screen.getByText(/Majuscules, chiffres et tirets simples seulement/)).toBeInTheDocument()
@@ -227,9 +240,11 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const key = screen.getByLabelText(/^Clé/)
     await user.type(name, 'Été / Hiver')
     expect(key).toHaveValue('ETE-HIVER')
-    // Déjà prise : suffixe.
+    // Déjà prise dans le type choisi : suffixe ; libre dans un autre type (ticket 421832ee).
     await user.clear(name)
     await user.type(name, 'App boutique')
+    expect(key).toHaveValue('APP-BOUTIQUE')
+    await user.selectOptions(screen.getByLabelText(/Type d’objet/), 'application')
     expect(key).toHaveValue('APP-BOUTIQUE-2')
     // Ni lettre ni chiffre : clé vide, à saisir.
     await user.clear(name)
@@ -243,40 +258,47 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   })
 
   it('propriété obligatoire vide : affichée, enregistrement refusé avec la propriété (critère 5)', async () => {
-    setup('/cartographie/objets/APP-BOUTIQUE', { app: { responsable: 'Équipe' } })
+    setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { responsable: 'Équipe' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
-    expect(screen.getByRole('combobox', { name: 'criticite' })).toBeInTheDocument()
+    // Message sous la propriété (validation du schéma du type, epic « Property grid »).
+    const row = screen.getByRole('button', { name: 'Modifier criticite' }).closest('.pg-row')
+    await waitFor(() => expect(row).toHaveTextContent('requis'))
     expect(screen.getByRole('alert')).toHaveTextContent('À renseigner avant d’enregistrer : criticite.')
     const user = userEvent.setup()
     await user.clear(screen.getByLabelText(/^Nom/))
     await user.type(screen.getByLabelText(/^Nom/), 'Boutique')
+    expect(screen.getByText('1 modification · 1 erreur')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
   })
 
   it('7 propriétés, 3 renseignées : 3 champs, 4 repliées ; « + Renseigner » (critère 6)', async () => {
-    const calls = setup('/cartographie/objets/APP-BOUTIQUE', { app: { criticite: 'haute', version: 'v2', protocole: 'REST' } })
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute', version: 'v2', protocole: 'REST' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
-    for (const shown of ['criticite', 'version', 'protocole']) expect(screen.getByLabelText(shown)).toBeInTheDocument()
-    expect(screen.queryByLabelText('responsable')).not.toBeInTheDocument()
+    for (const shown of ['criticite', 'version', 'protocole']) {
+      expect(screen.getByRole('button', { name: `Modifier ${shown}` })).toBeInTheDocument()
+    }
+    expect(screen.queryByRole('button', { name: 'Modifier responsable' })).not.toBeInTheDocument()
     expect(screen.getByText('4 propriétés non renseignées')).toBeInTheDocument()
     const user = userEvent.setup()
     await user.selectOptions(screen.getByRole('combobox', { name: '+ Renseigner une propriété' }), 'responsable')
-    const field = screen.getByLabelText('responsable')
+    await user.click(screen.getByRole('button', { name: 'Modifier responsable' }))
+    const field = screen.getByRole('textbox', { name: 'responsable' })
     expect(screen.getByText('3 propriétés non renseignées')).toBeInTheDocument()
     // Enregistrée vide, elle repasse dans la zone repliée.
     await user.type(field, 'x')
     await user.clear(field)
+    await user.keyboard('{Enter}')
     await user.clear(screen.getByLabelText(/^Nom/))
     await user.type(screen.getByLabelText(/^Nom/), 'Boutique')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     await screen.findByRole('heading', { name: 'Boutique' })
-    expect(screen.queryByLabelText('responsable')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Modifier responsable' })).not.toBeInTheDocument()
     expect(screen.getByText('4 propriétés non renseignées')).toBeInTheDocument()
   })
 
   it('documentation avec une liste à puces relue identique (critère 7)', async () => {
-    const calls = setup('/cartographie/objets/APP-BOUTIQUE')
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE')
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: '✎ Rédiger' }))
@@ -295,10 +317,10 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   })
 
   it('relations en lecture seule : la ligne ouvre la relation, le nom ouvre l’objet lié (critère 8)', async () => {
-    setup('/cartographie/objets/PRC-PRISE-COMMANDE')
+    setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     const row = await screen.findByRole('link', { name: 'Accès Commande' })
     expect(within(row).getByText('écriture')).toBeInTheDocument()
-    expect(within(row).getByRole('link', { name: 'Commande' })).toHaveAttribute('href', '/cartographie/objets/OBJ-COMMANDE')
+    expect(within(row).getByRole('link', { name: 'Commande' })).toHaveAttribute('href', '/cartographie/objets/document-metier/OBJ-COMMANDE')
     expect(within(row).queryByRole('textbox')).not.toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(row)
@@ -306,14 +328,14 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   })
 
   it('supprimer : refusé si utilisé (relation nommée), sinon le fichier disparaît (critère 9)', async () => {
-    setup('/cartographie/objets/PRC-PRISE-COMMANDE')
+    setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     await screen.findByRole('heading', { name: 'Prise de commande' })
     expect(screen.getByRole('button', { name: 'Supprimer' })).toBeDisabled()
     expect(screen.getByRole('note')).toHaveTextContent('REL-ECRIT-COMMANDE')
   })
 
   it('retenu par un modèle : le modèle est nommé, la suppression est refusée (ticket 5a05c7bb, critère 4)', async () => {
-    setup('/cartographie/objets/OBJ-RETENU')
+    setup('/cartographie/objets/processus-de-vente/OBJ-RETENU')
     await screen.findByRole('heading', { name: 'Objet retenu' })
     expect(screen.getByRole('button', { name: 'Supprimer' })).toBeDisabled()
     const section = screen.getByRole('region', { name: 'Modèles' })
@@ -322,7 +344,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   })
 
   it('supprimer un objet non utilisé', async () => {
-    const calls = setup('/cartographie/objets/PRC-PAIEMENT')
+    const calls = setup('/cartographie/objets/processus-de-vente/PRC-PAIEMENT')
     await screen.findByRole('heading', { name: 'Paiement en ligne' })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Supprimer' }))
@@ -333,12 +355,15 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
 
   it('la description d’une propriété s’affiche sous son champ', async () => {
     const schema = { ...APP_SCHEMA, properties: { ...APP_SCHEMA.properties, criticite: { type: 'string', enum: ['haute', 'basse'], description: 'Impact d’une panne sur les ventes' } } }
-    setup('/cartographie/objets/APP-BOUTIQUE', { schema })
+    setup('/cartographie/objets/application/APP-BOUTIQUE', { schema })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    // En lecture, au survol du nom ; champ ouvert, sous lui.
+    expect(screen.getByTitle('Impact d’une panne sur les ventes')).toHaveTextContent('criticite')
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Modifier criticite' }))
     expect(screen.getByText('Impact d’une panne sur les ventes')).toBeInTheDocument()
   })
 
-  it('« Ouvrir » sur un élément d’un tableau d’objets l’ouvre sur place', async () => {
+  it('un tableau d’objets se déplie sur place, ses éléments en retrait', async () => {
     const schema = {
       type: 'object',
       additionalProperties: false,
@@ -352,20 +377,20 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
         },
       },
     }
-    setup('/cartographie/objets/APP-BOUTIQUE', { schema, app: { serveurs: [{ nom: 'web', ports: [80, 443] }] } })
+    setup('/cartographie/objets/application/APP-BOUTIQUE', { schema, app: { serveurs: [{ nom: 'web', ports: [80, 443] }] } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'ouvrir ›' }))
-    const crumbs = screen.getByRole('navigation', { name: 'Chemin dans la valeur' })
-    expect(crumbs).toHaveTextContent('Propriétés › serveurs[0]')
-    expect(screen.getByText('Ports ouverts')).toBeInTheDocument()
-    expect(screen.getByLabelText('ports[1]')).toHaveValue(443)
-    await user.click(within(crumbs).getByRole('button', { name: 'Propriétés' }))
-    expect(screen.getByRole('button', { name: 'ouvrir ›' })).toBeInTheDocument()
+    // Replié avec son nombre d'éléments (epic « Property grid ») ; déplié en retrait.
+    await user.click(screen.getByRole('button', { name: /1 élément/ }))
+    expect(screen.getByRole('button', { name: 'Modifier nom' })).toHaveTextContent('web')
+    const ports = screen.getByRole('button', { name: 'Modifier ports' })
+    expect(ports).toHaveTextContent('80')
+    expect(ports).toHaveTextContent('443')
+    expect(screen.getByTitle('Ports ouverts')).toHaveTextContent('ports')
   })
 
   it('processus métier : « Ouvrir le détail BPMN » s’il existe, sinon « Créer le détail BPMN » (ticket 7e061c3e)', async () => {
-    setup('/cartographie/objets/PRC-PRISE-COMMANDE')
+    setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     await screen.findByRole('heading', { name: 'Prise de commande' })
     const section = screen.getByRole('region', { name: 'Détail BPMN' })
     expect(within(section).getByRole('link', { name: 'Ouvrir le détail BPMN' })).toHaveAttribute(
@@ -375,16 +400,16 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   })
 
   it('« Créer le détail BPMN » propose le processus métier déjà choisi', async () => {
-    setup('/cartographie/objets/PRC-PAIEMENT')
+    setup('/cartographie/objets/processus-de-vente/PRC-PAIEMENT')
     await screen.findByRole('heading', { name: 'Paiement en ligne' })
     const user = userEvent.setup()
     await user.click(within(screen.getByRole('region', { name: 'Détail BPMN' })).getByRole('button', { name: 'Créer le détail BPMN' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouveau processus' })
-    expect(within(dialog).getByLabelText('Détail du processus métier')).toHaveValue('PRC-PAIEMENT')
+    expect(within(dialog).getByLabelText('Détail du processus métier')).toHaveValue('processus-de-vente/PRC-PAIEMENT')
   })
 
   it('en lecture : « Aucun détail BPMN. », pas de création', async () => {
-    setup('/cartographie/objets/PRC-PAIEMENT', { capabilities: ['cartographie:read'] })
+    setup('/cartographie/objets/processus-de-vente/PRC-PAIEMENT', { capabilities: ['cartographie:read'] })
     await screen.findByRole('heading', { name: 'Paiement en ligne' })
     const section = screen.getByRole('region', { name: 'Détail BPMN' })
     expect(within(section).getByText('Aucun détail BPMN.')).toBeInTheDocument()
@@ -392,17 +417,161 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   })
 
   it('une application n’a pas de section « Détail BPMN »', async () => {
-    setup('/cartographie/objets/APP-BOUTIQUE')
+    setup('/cartographie/objets/application/APP-BOUTIQUE')
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
     expect(screen.queryByRole('region', { name: 'Détail BPMN' })).not.toBeInTheDocument()
   })
 
   it('sans le droit de modifier : fiche visible, rien de modifiable (critère 10)', async () => {
-    setup('/cartographie/objets/APP-BOUTIQUE', { capabilities: ['cartographie:read'] })
+    setup('/cartographie/objets/application/APP-BOUTIQUE', { capabilities: ['cartographie:read'] })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
     for (const name of ['Enregistrer', 'Supprimer', '✎ Rédiger']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
     expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
+  })
+})
+
+// --- Epic « Property grid » (ticket 83c2cf15) : fiche en lecture d'abord, JSON Forms -------
+
+const SHEET_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['type_d_application'],
+  properties: {
+    type_d_application: { type: 'string', enum: ['web', 'mobile', 'batch'] },
+    technologie: {
+      type: 'string',
+      enum: ['java', 'dotnet', 'python', 'go', 'node', 'php', 'ruby', 'rust', 'cobol', 'scala', 'kotlin', 'swift'],
+    },
+    criticite: { type: 'integer', minimum: 1, maximum: 5 },
+    perimetres: { type: 'array', items: { type: 'string' } },
+    statut_archive: { type: 'boolean' },
+    couleur: { type: 'string', format: 'color' },
+  },
+}
+const SHEET_VALUES = {
+  type_d_application: 'web',
+  technologie: 'java',
+  criticite: 4,
+  perimetres: ['France'],
+  statut_archive: false,
+  couleur: '#2f7d4f',
+}
+const SHEET_CATEGORIES = {
+  categories: [
+    { slug: 'metier', label: 'Métier' },
+    { slug: 'technique', label: 'Technique' },
+  ],
+  properties: { criticite: 'metier', perimetres: 'metier', technologie: 'technique', type_d_application: 'technique' },
+}
+
+describe('Cartographie — fiche en lecture d’abord (epic « Property grid », ticket 83c2cf15)', () => {
+  const open = (options: Parameters<typeof setup>[1] = {}) =>
+    setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      schema: SHEET_SCHEMA,
+      app: SHEET_VALUES,
+      categories: SHEET_CATEGORIES,
+      ...options,
+    })
+
+  it('sections dans l’ordre des catégories, « Sans catégorie » en dernier, pastille de couleur (critères 1 et 2)', async () => {
+    open()
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
+    await waitFor(() =>
+      expect(within(sheet).getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual([
+        'Métier',
+        'Technique',
+        'Sans catégorie',
+      ]),
+    )
+    expect(within(within(sheet).getByRole('region', { name: 'Sans catégorie' })).getByRole('button', { name: 'Modifier statut_archive' })).toHaveTextContent('Non')
+    expect(document.querySelector('.page-title .pg-object-color')).toHaveStyle({ background: '#2f7d4f' })
+    expect(within(sheet).queryByRole('textbox')).toBeNull()
+  })
+
+  it('un type sans catégorie : une seule liste, sans erreur (critère 2)', async () => {
+    open({ categories: { categories: [], properties: {} } })
+    const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
+    expect(within(sheet).queryAllByRole('region')).toEqual([])
+    expect(within(sheet).getByRole('button', { name: 'Modifier criticite' })).toHaveTextContent('4 / 5')
+  })
+
+  it('contrôle déduit du schéma pour chaque propriété (critère 3)', async () => {
+    open()
+    await screen.findByRole('group', { name: 'Propriétés · Application' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Modifier type_d_application' }))
+    expect(screen.getByRole('radiogroup', { name: 'type_d_application' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Modifier technologie' }))
+    expect(screen.getByRole('combobox', { name: 'technologie' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Modifier criticite' }))
+    expect(screen.getByRole('radiogroup', { name: 'criticite' })).toHaveTextContent('4 / 5')
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Modifier perimetres' }))
+    expect(screen.getByRole('textbox', { name: 'Ajouter à perimetres' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Modifier statut_archive' }))
+    expect(screen.getByRole('switch', { name: 'statut_archive' })).toBeInTheDocument()
+  })
+
+  it('deux modifications : deux traits, compteur ; Annuler les retire ; Enregistrer écrit comme avant (critères 4 et 6)', async () => {
+    const calls = open()
+    await screen.findByRole('group', { name: 'Propriétés · Application' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Modifier type_d_application' }))
+    await user.click(screen.getByRole('radio', { name: 'mobile' }))
+    await user.click(screen.getByRole('button', { name: 'Modifier criticite' }))
+    await user.click(screen.getByRole('radio', { name: '2' }))
+    await waitFor(() => expect(screen.getByText('2 modifications')).toBeInTheDocument())
+    expect(document.querySelectorAll('.pg-row.modified')).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: 'Annuler' }))
+    await waitFor(() => expect(document.querySelectorAll('.pg-row.modified')).toHaveLength(0))
+    expect(screen.queryByText(/modifications?$/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Modifier criticite' }))
+    await user.click(screen.getByRole('radio', { name: '5' }))
+    await waitFor(() => expect(screen.getByText('1 modification')).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!).properties).toEqual({ ...SHEET_VALUES, criticite: 5 })
+  })
+
+  it('obligatoire vidée : message sous le champ, compteur d’erreur, Enregistrer refusé (critère 5)', async () => {
+    open({ app: { ...SHEET_VALUES, type_d_application: undefined } })
+    await screen.findByRole('group', { name: 'Propriétés · Application' })
+    const row = screen.getByRole('button', { name: 'Modifier type_d_application' }).closest('.pg-row')
+    await waitFor(() => expect(row).toHaveTextContent('requis'))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Modifier criticite' }))
+    await user.click(screen.getByRole('radio', { name: '3' }))
+    await waitFor(() => expect(screen.getByText('1 modification · 1 erreur')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('type_d_application')
+  })
+
+  it('sans le droit de modifier : fiche en lecture, aucun champ ne s’ouvre (critère 8)', async () => {
+    open({ capabilities: ['cartographie:read'] })
+    const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
+    expect(within(sheet).queryByRole('button', { name: /^Modifier / })).toBeNull()
+    expect(within(sheet).getByText('4 / 5')).toBeInTheDocument()
+  })
+
+  it('clavier : Tab parcourt les valeurs, Entrée ouvre, Échap referme sans modifier (critère 9)', async () => {
+    open()
+    await screen.findByRole('group', { name: 'Propriétés · Application' })
+    const user = userEvent.setup()
+    const first = screen.getByRole('button', { name: 'Modifier criticite' })
+    first.focus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Modifier perimetres' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await user.type(screen.getByRole('textbox', { name: 'Ajouter à perimetres' }), 'Belgique')
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: 'Modifier perimetres' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Modifier perimetres' })).toHaveTextContent('France')
+    expect(screen.getByRole('button', { name: 'Modifier perimetres' })).not.toHaveTextContent('Belgique')
   })
 })

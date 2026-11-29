@@ -1,0 +1,167 @@
+import { useState } from 'react'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it } from 'vitest'
+import { PropertySheet, sheetPath } from './PropertySheet'
+import { controlOf } from './controls'
+import { sectionsOf, sheetUiSchema } from './uischema'
+
+const SCHEMA = {
+  type: 'object',
+  required: ['type_d_application'],
+  additionalProperties: false,
+  properties: {
+    type_d_application: { type: 'string', enum: ['web', 'mobile', 'batch'] },
+    technologie: { type: 'string', enum: ['java', 'dotnet', 'python', 'go', 'node', 'php'] },
+    criticite: { type: 'integer', minimum: 1, maximum: 5 },
+    perimetres: { type: 'array', items: { type: 'string' } },
+    statut_archive: { type: 'boolean' },
+    date_de_debut: { type: 'string', format: 'date' },
+    responsable: { type: 'string' },
+    code: { type: 'string', maxLength: 3 },
+  },
+}
+const CATEGORIES = {
+  categories: [
+    { slug: 'metier', label: 'Métier' },
+    { slug: 'technique', label: 'Technique' },
+  ],
+  properties: { criticite: 'metier', technologie: 'technique', type_d_application: 'technique' },
+}
+const SAVED = { type_d_application: 'web', technologie: 'java', criticite: 4, statut_archive: false }
+
+function Sheet({ readOnly = false, onValues }: { readOnly?: boolean; onValues?: (v: Record<string, unknown>) => void }) {
+  const [data, setData] = useState<Record<string, unknown>>(SAVED)
+  const [errors, setErrors] = useState<string[]>([])
+  const uischema = sheetUiSchema(sectionsOf(SCHEMA, CATEGORIES, null, 'Sans catégorie'))
+  return (
+    <>
+      <PropertySheet
+        schema={SCHEMA}
+        uischema={uischema}
+        data={data}
+        saved={SAVED}
+        readOnly={readOnly}
+        label="Fiche"
+        onChange={(next) => {
+          setData(next)
+          onValues?.(next)
+        }}
+        onErrors={(paths) => setErrors([...paths])}
+      />
+      <output aria-label="erreurs">{errors.join(',')}</output>
+    </>
+  )
+}
+
+describe('contrôle déduit du schéma', () => {
+  it('suit les règles de l’epic', () => {
+    expect(controlOf(SCHEMA.properties.type_d_application)).toBe('segmented')
+    expect(controlOf(SCHEMA.properties.technologie)).toBe('select')
+    expect(controlOf(SCHEMA.properties.criticite)).toBe('scale')
+    expect(controlOf({ type: 'integer', minimum: 1, maximum: 50 })).toBe('number')
+    expect(controlOf(SCHEMA.properties.perimetres)).toBe('chips')
+    expect(controlOf(SCHEMA.properties.statut_archive)).toBe('switch')
+    expect(controlOf(SCHEMA.properties.date_de_debut)).toBe('date')
+    expect(controlOf({ type: 'string', format: 'color' })).toBe('color')
+    expect(controlOf({ type: 'string', maxLength: 2000 })).toBe('textarea')
+    expect(controlOf({ type: 'array', items: { type: 'object' } })).toBe('objectList')
+  })
+
+  it('range les propriétés par catégorie, « Sans catégorie » en dernier', () => {
+    const sections = sectionsOf(SCHEMA, CATEGORIES, null, 'Sans catégorie')
+    expect(sections.map((s) => s.label)).toEqual(['Métier', 'Technique', 'Sans catégorie'])
+    expect(sections[1].names).toEqual(['type_d_application', 'technologie'])
+    expect(sectionsOf(SCHEMA, null, ['criticite'], 'x')).toEqual([{ label: null, names: ['criticite'] }])
+    // Les attributs ArchiMate ouvrent la fiche dans leur propre section.
+    const withAttribute = { ...SCHEMA, properties: { acces: { type: 'string', 'x-archimate': true }, ...SCHEMA.properties } }
+    const archimate = sectionsOf(withAttribute, CATEGORIES, null, 'Sans catégorie', 'Attributs ArchiMate')
+    expect(archimate.map((s) => s.label)).toEqual(['Attributs ArchiMate', 'Métier', 'Technique', 'Sans catégorie'])
+    expect(archimate[0].names).toEqual(['acces'])
+    expect(sectionsOf(withAttribute, null, null, 'Sans catégorie', 'Attributs ArchiMate').map((s) => s.label)).toEqual([
+      'Attributs ArchiMate',
+      'Sans catégorie',
+    ])
+  })
+
+  it('lit les chemins de champ du serveur', () => {
+    expect(sheetPath('paliers[2] › delai_jours')).toBe('paliers.2.delai_jours')
+    expect(sheetPath('criticite')).toBe('criticite')
+  })
+})
+
+describe('fiche en lecture d’abord', () => {
+  it('montre les valeurs en lecture, rangées en sections', () => {
+    render(<Sheet />)
+    const sections = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))
+    expect(sections).toEqual(['Métier', 'Technique', 'Sans catégorie'])
+    expect(screen.getByRole('button', { name: 'Modifier criticite' })).toHaveTextContent('4 / 5')
+    expect(screen.getByRole('button', { name: 'Modifier statut_archive' })).toHaveTextContent('Non')
+    expect(screen.getByRole('button', { name: 'Modifier responsable' })).toHaveTextContent('—')
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('ouvre le bon contrôle sur la seule ligne cliquée', async () => {
+    const user = userEvent.setup()
+    render(<Sheet />)
+    await user.click(screen.getByRole('button', { name: 'Modifier type_d_application' }))
+    const group = screen.getByRole('radiogroup', { name: 'type_d_application' })
+    expect(within(group).getAllByRole('radio').map((r) => r.textContent)).toEqual(['web', 'mobile', 'batch'])
+    await user.click(within(group).getByRole('radio', { name: 'mobile' }))
+    // Un choix valide la ligne, qui se referme et porte le trait « modifiée ».
+    const value = screen.getByRole('button', { name: 'Modifier type_d_application' })
+    expect(value).toHaveTextContent('mobile')
+    expect(value.closest('.pg-row')).toHaveClass('modified')
+    await user.click(screen.getByRole('button', { name: 'Modifier technologie' }))
+    expect(screen.getByRole('combobox', { name: 'technologie' })).toBeInTheDocument()
+  })
+
+  it('échelle, interrupteur et pastilles', async () => {
+    const user = userEvent.setup()
+    let last: Record<string, unknown> = {}
+    render(<Sheet onValues={(v) => (last = v)} />)
+    await user.click(screen.getByRole('button', { name: 'Modifier criticite' }))
+    await user.click(screen.getByRole('radio', { name: '2' }))
+    await waitFor(() => expect(last.criticite).toBe(2))
+    await user.click(screen.getByRole('button', { name: 'Modifier statut_archive' }))
+    await user.click(screen.getByRole('switch', { name: 'statut_archive' }))
+    await waitFor(() => expect(last.statut_archive).toBe(true))
+    await user.click(screen.getByRole('button', { name: 'Modifier perimetres' }))
+    await user.type(screen.getByRole('textbox', { name: 'Ajouter à perimetres' }), 'France{Enter}')
+    await waitFor(() => expect(last.perimetres).toEqual(['France']))
+  })
+
+  it('Échap referme le champ sans modifier ; Entrée l’ouvre au clavier', async () => {
+    const user = userEvent.setup()
+    render(<Sheet />)
+    screen.getByRole('button', { name: 'Modifier responsable' }).focus()
+    await user.keyboard('{Enter}')
+    const field = screen.getByRole('textbox', { name: 'responsable' })
+    await user.type(field, 'Alice')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('textbox', { name: 'responsable' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Modifier responsable' })).toHaveTextContent('—')
+    expect(screen.getByRole('button', { name: 'Modifier responsable' })).toHaveFocus()
+  })
+
+  it('une valeur hors des bornes : message sous le champ, erreur comptée', async () => {
+    const user = userEvent.setup()
+    render(<Sheet />)
+    // Pas de segment vide pour une propriété obligatoire.
+    await user.click(screen.getByRole('button', { name: 'Modifier type_d_application' }))
+    expect(within(screen.getByRole('radiogroup')).queryByRole('radio', { name: '—' })).toBeNull()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Modifier code' }))
+    await user.type(screen.getByRole('textbox', { name: 'code' }), 'ABCDE')
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.getByLabelText('erreurs')).toHaveTextContent('code'))
+    const row = screen.getByRole('button', { name: 'Modifier code' }).closest('.pg-row')
+    expect(row).toHaveClass('invalid')
+    expect(row).toHaveTextContent('Au plus 3 caractères.')
+  })
+
+  it('en lecture seule, aucun champ ne s’ouvre', () => {
+    render(<Sheet readOnly />)
+    expect(screen.queryByRole('button', { name: /^Modifier / })).toBeNull()
+  })
+})

@@ -25,6 +25,9 @@ from ossie_studio.api.cartographie_imports import router as api_cartographie_imp
 from ossie_studio.api.cartographie_models import router as api_cartographie_models_router
 from ossie_studio.api.cartographie_objects import router as api_cartographie_objects_router
 from ossie_studio.api.cartographie_processes import router as api_cartographie_processes_router
+from ossie_studio.api.cartographie_referentiels import (
+    router as api_cartographie_referentiels_router,
+)
 from ossie_studio.api.classification_rules import (
     removals_router as api_classification_removals_router,
 )
@@ -52,8 +55,10 @@ from ossie_studio.api.referentiel_imports import router as api_referentiel_impor
 from ossie_studio.api.referentiels import router as api_referentiels_router
 from ossie_studio.api.referentiels_read import router as api_referentiels_read_router
 from ossie_studio.api.relation_profiles import router as api_relation_profiles_router
+from ossie_studio.api.reviews import router as api_reviews_router
 from ossie_studio.api.secrets import router as api_secrets_router
 from ossie_studio.api.session import router as api_session_router
+from ossie_studio.api.shelf import router as api_shelf_router
 from ossie_studio.api.sources import router as api_sources_router
 from ossie_studio.api.sources import source_error_handler
 from ossie_studio.api.space_plugins import router as api_space_plugins_router
@@ -68,6 +73,8 @@ from ossie_studio.config import Settings
 from ossie_studio.crypto import CryptoService
 from ossie_studio.db import create_pool
 from ossie_studio.db.migrate import run_migrations
+from ossie_studio.doc_index.passes import Validation
+from ossie_studio.domains import rules as _domain_rules  # noqa: F401 — règle de publication des domaines
 from ossie_studio.errors import ApiError, api_error_handler
 from ossie_studio.governance import rules as _governance_rules  # noqa: F401 — enregistre les règles
 from ossie_studio.health import resolve_health
@@ -85,6 +92,7 @@ from ossie_studio.sources.source_error import SourceError
 from ossie_studio.spaces.git_probe import prove_five_rights
 from ossie_studio.spaces.views import DraftViewManager
 from ossie_studio.spaces.workdir import WorkdirManager
+from ossie_studio.spaces.worktrees import TempWorkspaces, pg_base_lock
 
 log = structlog.get_logger(__name__)
 
@@ -139,10 +147,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Serveur d'autorisation de la surface MCP (a besoin du pool).
         app.state.oauth_endpoints = OAuthEndpoints(pool, app.state.crypto)
         await run_migrations(pool)
+        # Espaces de travail temporaires (enabler 7111d6f7) : verrou PostgreSQL par branche
+        # de base ; ce qu'un arrêt brutal a laissé est supprimé au démarrage.
+        app.state.worktrees = TempWorkspaces(
+            app.state.workdir_manager,
+            settings.worktrees_volume_path or settings.work_volume_path / ".worktrees",
+            pg_base_lock(pool),
+            max_open=settings.worktrees_max_open,
+            max_bytes=settings.worktrees_max_bytes,
+        )
+        app.state.worktrees.clean()
         purge = asyncio.create_task(_purge_forever(app))
+        # File de validation (enabler 6b171b74) : une passe à la fois, en fond.
+        app.state.validation = Validation(
+            pool, app.state.crypto, app.state.workdir_manager, app.state.draft_views, settings
+        )
+        worker = (
+            asyncio.create_task(app.state.validation.forever())
+            if settings.validation_worker
+            else None
+        )
         async with app.state.mcp_session_manager.run():
             yield
         purge.cancel()
+        if worker is not None:
+            worker.cancel()
         await pool.close()
 
     app = FastAPI(title="Ossie Studio", lifespan=lifespan)
@@ -195,6 +224,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_referentiels_router)
     app.include_router(api_cartographie_router)
     app.include_router(api_cartographie_objects_router)
+    app.include_router(api_cartographie_referentiels_router)
     app.include_router(api_cartographie_models_router)
     app.include_router(api_cartographie_processes_router)
     app.include_router(api_referentiel_imports_router)
@@ -232,6 +262,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_credentials_router)
     app.include_router(api_drafts_router)
     app.include_router(api_publish_router)
+    app.include_router(api_shelf_router)
+    app.include_router(api_reviews_router)
     app.include_router(api_agent_profiles_router)
     app.include_router(api_api_keys_router)
     app.include_router(api_oauth_router)

@@ -1,9 +1,101 @@
+import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { ImportTrial } from '../apiClient'
+import { Link } from 'react-router-dom'
+import type { ImportDiagnosis, ImportErrorGroup, ImportTag, ImportTaggedLine, ImportTrial, ImportTrialDifference, ImportTrialError, ImportUsage } from '../apiClient'
 import { explainProblem } from './templateHint'
 
 // Compte rendu d'un essai ou d'un import (tickets cda9c43a, a909dc66) : compteurs,
-// erreurs rattachées à leur ligne du fichier, différences avec les valeurs actuelles.
+// erreurs rattachées à leur ligne du fichier, différences avec les valeurs actuelles,
+// et — selon la stratégie de suppression (ticket 6d36073b) — les éléments supprimés
+// et les absents gardés, avec la raison (et les utilisations qui retiennent un élément).
+
+/** Un nom qui mène à sa fiche quand la cible en a une. */
+export function ItemLink({ to, children }: { to: string | null | undefined; children: ReactNode }) {
+  return to ? <Link to={to}>{children}</Link> : <>{children}</>
+}
+
+/** Une utilisation : la relation (son type), et l'objet à son autre bout. */
+export function UsageLine({ usage, itemPath }: { usage: ImportUsage; itemPath?: (ref: string) => string }) {
+  const { t } = useTranslation()
+  const other = usage.other
+  return (
+    <>
+      {usage.type_title} <ItemLink to={itemPath?.(usage.ref)}>{usage.name || usage.key}</ItemLink>{' '}
+      {t(usage.role === 'target' ? 'refImportUsageFrom' : 'refImportUsageTo')}{' '}
+      <ItemLink to={other.ref ? itemPath?.(other.ref) : null}>{other.name ?? other.key ?? other.ref}</ItemLink>
+      {other.type_title ? ` (${other.type_title})` : ''}
+    </>
+  )
+}
+
+function Absent({ d, itemPath }: { d: ImportTrialDifference; itemPath?: (ref: string) => string }) {
+  const { t } = useTranslation()
+  if (d.kind === 'deleted') return <>{t('refImportDiffDeleted')}</>
+  return (
+    <>
+      {t('refImportDiffKept', { reason: t(`refImportKeptReason_${d.reason ?? 'strategy_keep'}`) })}
+      {(d.usages ?? []).length > 0 ? (
+        <ul className="plain-list">
+          {(d.usages ?? []).map((u) => (
+            <li key={u.ref}>
+              <UsageLine usage={u} itemPath={itemPath} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  )
+}
+
+/** Un tag d'une ligne (ticket 43478978) : « pays : XX absente du référentiel Pays ». */
+export function TagText({ tag }: { tag: ImportTag }) {
+  const { t } = useTranslation()
+  return <>{t('refImportTag', { property: tag.properties.join(' + '), value: tag.value, referentiel: tag.title })}</>
+}
+
+/** Les lignes taguées d'un compte rendu ; `refuse` : les cases « Refuser » (revue
+ * avant l'import), sinon la liste dit lesquelles ont été refusées. */
+export function TaggedLines({
+  lines,
+  refuse,
+}: {
+  lines: ImportTaggedLine[]
+  refuse?: { refused: Set<string>; onToggle: (where: string) => void }
+}) {
+  const { t } = useTranslation()
+  if (lines.length === 0) return null
+  return (
+    <ul className="plain-list small ref-import-tagged" aria-label={t('refImportTaggedList')}>
+      {lines.map((line) => (
+        <li key={line.where} className="row">
+          {refuse ? (
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={refuse.refused.has(line.where)}
+                onChange={() => refuse.onToggle(line.where)}
+                aria-label={t('refImportRefuseLine', { where: line.where, key: line.key })}
+              />
+              {t('refImportRefuse')}
+            </label>
+          ) : line.refused ? (
+            <span className="badge badge-danger">{t('refImportRefusedBadge')}</span>
+          ) : null}
+          <span>
+            <strong>{line.key}</strong> {t('refImportDiffWhere', { where: line.where })}{' '}
+            <span className="muted">({t(`refImportTaggedKind_${line.kind}`)})</span> —{' '}
+            {line.tags.map((tag, i) => (
+              <span key={i}>
+                {i > 0 ? ' · ' : ''}
+                <TagText tag={tag} />
+              </span>
+            ))}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 export function shownCell(value: unknown): string {
   if (value === undefined || value === null) return ''
@@ -15,11 +107,25 @@ export function shownDate(iso: string, locale: string): string {
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })
 }
 
-export function ImportReport({ report, source }: { report: ImportTrial; source?: string }) {
+export function ImportReport({
+  report,
+  source,
+  itemPath,
+  download,
+}: {
+  report: ImportTrial
+  source?: string
+  /** La fiche d'un élément (cartographie), pour les liens des absents gardés. */
+  itemPath?: (ref: string) => string
+  /** Le compte rendu des erreurs en CSV (ticket 941de5c4) : le fichier et son nom. */
+  download?: { fetch: () => Promise<Blob>; name: string }
+}) {
   const { t } = useTranslation()
+  const csv = download && (report.template_problems.length > 0 || (report.errors ?? 0) > 0) ? <DownloadErrors download={download} /> : null
   if (report.template_problems.length > 0) {
     return (
       <div className="stack" role="status">
+        {csv}
         {report.template_problems.map((p, i) => {
           // Le template essayé (`source`) donne l'extrait de la ligne fautive et
           // permet d'expliquer le message du moteur (ticket 79e85292).
@@ -52,55 +158,243 @@ export function ImportReport({ report, source }: { report: ImportTrial; source?:
     <div className="stack" role="status">
       <div className="ref-counters">
         <span>{t('refImportLines', { count: report.lines ?? 0 })}</span>
-        <span className="badge">{t('refImportNew', { count: report.new ?? 0 })}</span>
+        {/* Fond primaire : sans fond, le texte blanc du badge était illisible (ticket 21e44635). */}
+        <span className="badge badge-ok">{t('refImportNew', { count: report.new ?? 0 })}</span>
         <span className="badge badge-warn">{t('refImportModified', { count: report.modified ?? 0 })}</span>
         <span className="badge badge-muted">{t('refImportUnchanged', { count: report.unchanged ?? 0 })}</span>
         {report.deleted ? (
           <span className="badge badge-danger">{t('refImportDeleted', { count: report.deleted })}</span>
         ) : null}
+        {report.kept ? <span className="badge badge-muted">{t('refImportKept', { count: report.kept })}</span> : null}
+        {report.kept_in_use ? (
+          <span className="badge badge-warn">{t('refImportKeptInUseBadge', { count: report.kept_in_use })}</span>
+        ) : null}
         <span className="badge badge-danger">{t('refImportErrors', { count: report.errors ?? 0 })}</span>
+        {report.tagged ? <span className="badge badge-warn">{t('refImportTagged', { count: report.tagged })}</span> : null}
+        {report.refused ? <span className="badge badge-danger">{t('refImportRefusedCount', { count: report.refused })}</span> : null}
       </div>
-      {(report.error_details ?? []).length > 0 ? (
-        <ul className="plain-list" aria-label={t('refImportErrorList')}>
-          {(report.error_details ?? []).map((e, i) => {
-            // Une erreur du template a son libellé ; un refus du document porte le
-            // message de l'écriture commune, le même que par MCP (ticket 1612cce4).
-            const label = t(`refValueError_${e.code}`, { defaultValue: '' })
-            return (
-              <li key={i} className="text-danger small">
-                <strong>{e.where}</strong> —{' '}
-                {label ? (
-                  <>
-                    {label}
-                    {e.field ? ` (${e.field})` : ''}
-                    {e.path ? ` ${e.path}` : ''}
-                    {e.expected ? ` → ${e.expected}` : ''}
-                    {e.message && e.code !== 'key_duplicate' ? ` : ${e.message}` : ''}
-                  </>
-                ) : (
-                  e.message || e.code
-                )}
-              </li>
-            )
-          })}
-        </ul>
+      {csv}
+      <TaggedLines lines={report.tagged_lines ?? []} />
+      {report.diagnosis ? <Diagnosis diagnosis={report.diagnosis} /> : null}
+      {(report.error_groups ?? []).length > 0 ? (
+        <ErrorGroups groups={report.error_groups ?? []} details={report.error_details ?? []} />
+      ) : (report.error_details ?? []).length > 0 ? (
+        <ErrorLines errors={report.error_details ?? []} />
       ) : null}
       {(report.differences ?? []).length > 0 ? (
         <ul className="plain-list small" aria-label={t('refImportDifferences')}>
           {(report.differences ?? []).map((d, i) => (
             <li key={i}>
-              <strong>{d.key}</strong> {d.where ? `${t('refImportDiffWhere', { where: d.where })} ` : '— '}
-              {d.kind === 'new'
-                ? t('refImportDiffNew')
-                : d.kind === 'deleted'
-                  ? t('refImportDiffDeleted')
-                  : (d.changes ?? [])
-                      .map((c) => `${c.property} : ${shownCell(c.before)} → ${shownCell(c.after)}`)
-                      .join(' · ')}
+              <strong>
+                <ItemLink to={d.ref ? itemPath?.(d.ref) : null}>{d.key}</ItemLink>
+              </strong>{' '}
+              {d.where ? `${t('refImportDiffWhere', { where: d.where })} ` : '— '}
+              {d.kind === 'new' ? (
+                t('refImportDiffNew')
+              ) : d.kind === 'deleted' || d.kind === 'kept' ? (
+                <Absent d={d} itemPath={itemPath} />
+              ) : (
+                (d.changes ?? []).map((c) => `${c.property} : ${shownCell(c.before)} → ${shownCell(c.after)}`).join(' · ')
+              )}
             </li>
           ))}
         </ul>
       ) : null}
+    </div>
+  )
+}
+
+/** Les erreurs ligne à ligne (rendues par le serveur, 200 au plus). */
+function ErrorLines({ errors }: { errors: ImportTrialError[] }) {
+  const { t } = useTranslation()
+  return (
+    <ul className="plain-list" aria-label={t('refImportErrorList')}>
+      {errors.map((e, i) => {
+        // Une erreur du template a son libellé ; un refus du document porte le
+        // message de l'écriture commune, le même que par MCP (ticket 1612cce4).
+        const label = t(`refValueError_${e.code}`, { defaultValue: '' })
+        return (
+          <li key={i} className="text-danger small">
+            <strong>{e.where}</strong> —{' '}
+            {label ? (
+              <>
+                {label}
+                {e.field ? ` (${e.field})` : ''}
+                {e.path ? ` ${e.path}` : ''}
+                {e.expected ? ` → ${e.expected}` : ''}
+                {e.message && e.code !== 'key_duplicate' ? ` : ${e.message}` : ''}
+              </>
+            ) : (
+              e.message || e.code
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+/** Le champ d'un groupe, lisible : « $.cible » → « cible ». */
+function fieldLabel(field: string): string {
+  return field.replace(/^\$\.?/, '')
+}
+
+/**
+ * Les erreurs regroupées par cause et par valeur (ticket 6a8b5e78, Gael : « quand
+ * c'est un problème de relation… c'est compliqué de trouver le problème »). Un bloc
+ * par groupe, du plus grand au plus petit : le message type, le nombre de lignes et
+ * de valeurs distinctes, les valeurs les plus fréquentes ; « Voir les lignes » déplie
+ * les messages de ce groupe parmi ceux rendus ligne à ligne.
+ */
+function ErrorGroups({ groups, details }: { groups: ImportErrorGroup[]; details: ImportTrialError[] }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState<Set<number>>(new Set())
+  return (
+    <div className="stack ref-error-groups" aria-label={t('refImportErrorGroups')}>
+      {groups.map((g, i) => {
+        const label = t(`refValueError_${g.code}`, { defaultValue: '' })
+        const title = g.message || label || g.code
+        const mine = details.filter((e) => e.code === g.code && (e.field || e.path || '') === g.field)
+        const shown = open.has(i)
+        return (
+          <section key={i} className="ref-error-group" aria-label={title}>
+            <div className="ref-error-group-head">
+              <span className="text-danger">{title}</span>
+              <span className="muted small">
+                {[
+                  g.field ? fieldLabel(g.field) : '',
+                  t('refImportGroupLines', { count: g.lines }),
+                  g.distinct > 0 ? t('refImportGroupDistinct', { count: g.distinct }) : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </div>
+            {g.values.length > 0 ? (
+              <div className="ref-error-values" aria-label={t('refImportGroupValues')}>
+                {g.values.map((v) => (
+                  <span key={v.value} className="ref-error-value" title={t('refImportGroupFirst', { where: v.where })}>
+                    <span className="mono">{v.value}</span>
+                    {v.count > 1 ? <span className="muted"> ×{v.count}</span> : null}
+                  </span>
+                ))}
+                {g.distinct > g.values.length ? <span className="muted small">{t('refImportGroupMore', { count: g.distinct - g.values.length })}</span> : null}
+              </div>
+            ) : null}
+            {mine.length > 0 ? (
+              <button
+                type="button"
+                className="link-button small"
+                aria-expanded={shown}
+                onClick={() =>
+                  setOpen((prev) => {
+                    const next = new Set(prev)
+                    if (next.has(i)) next.delete(i)
+                    else next.add(i)
+                    return next
+                  })
+                }
+              >
+                {shown ? t('refImportGroupHide') : t('refImportGroupShow', { count: mine.length })}
+              </button>
+            ) : null}
+            {shown ? <ErrorLines errors={mine} /> : null}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * Diagnostic d'ensemble (ticket 94ad0499) : quand la plupart des lignes échouent
+ * sur une extrémité introuvable, les clés produites face aux clés existantes, les
+ * rapprochements trouvés et l'écart commun — préfixe, casse, mauvais type… — pour
+ * voir la cause d'un coup d'œil.
+ */
+function Diagnosis({ diagnosis: d }: { diagnosis: ImportDiagnosis }) {
+  const { t } = useTranslation()
+  return (
+    <section className="ref-diagnosis" aria-label={t('refImportDiagnosis')}>
+      <div className="ref-diagnosis-title">{t('refImportDiagnosisTitle', { field: d.field, count: d.lines })}</div>
+      {d.common ? (
+        <p className="ref-diagnosis-common">
+          {t(`refImportCommon_${d.common.how}`, { part: d.common.part ?? '', type: d.common.type ?? '', count: d.common.count, of: d.common.of })}
+        </p>
+      ) : null}
+      <div className="ref-diagnosis-columns">
+        <div>
+          <div className="ref-diagnosis-label">{t('refImportProduced')}</div>
+          <ul className="plain-list mono small">
+            {d.produced.map((v) => (
+              <li key={v}>{v}</li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <div className="ref-diagnosis-label">{t('refImportExisting')}</div>
+          {d.existing.length === 0 ? <p className="muted small">{t('refImportExistingNone')}</p> : null}
+          {d.existing.map((e) => (
+            <div key={e.type} className="small">
+              <span>{t('refImportExistingType', { title: e.title, count: e.count })}</span>{' '}
+              <span className="mono muted">{e.keys.join(', ')}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      {d.near.length > 0 ? (
+        <div>
+          <div className="ref-diagnosis-label">{t('refImportNear')}</div>
+          <ul className="plain-list small" aria-label={t('refImportNear')}>
+            {d.near.map((n) => (
+              <li key={n.value}>
+                <span className="mono">{n.value}</span> → <span className="mono">{n.match}</span>{' '}
+                <span className="muted">({t(`refImportNear_${n.how}`, { part: n.part ?? '' })})</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="muted small">{t('refImportNearNone')}</p>
+      )}
+    </section>
+  )
+}
+
+/**
+ * « Télécharger les erreurs (CSV) » (ticket 941de5c4, Gael : « colonne 1 le numéro
+ * de la ligne qui plante, colonne 2 le message, ensuite la ligne complète du fichier
+ * source ») : le serveur relit tout le fichier, toutes les erreurs y sont.
+ */
+function DownloadErrors({ download }: { download: { fetch: () => Promise<Blob>; name: string } }) {
+  const { t } = useTranslation()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const save = async () => {
+    setBusy(true)
+    setFailed(false)
+    try {
+      const blob = await download.fetch()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = download.name
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="row ref-errors-download">
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void save()}>
+        {busy ? t('refImportErrorsCsvBusy') : t('refImportErrorsCsv')}
+      </button>
+      {failed ? <span className="text-danger small">{t('refImportErrorsCsvFailed')}</span> : null}
     </div>
   )
 }

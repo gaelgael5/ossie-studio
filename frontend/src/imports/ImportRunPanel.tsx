@@ -1,146 +1,208 @@
-import { useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import type { ImportsApi, ImportMode, ImportRunResult, ImportTrial, ReferentielImportDetail } from '../apiClient'
+import { Link } from 'react-router-dom'
+import type { ImportReview, ImportsApi, ImportRunResult, ImportTrial, ReferentielImportDetail } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
+import { IconButton } from '../components/IconButton'
 import { ErrorList } from '../components/ErrorList'
-import { ImportReport } from './ImportReport'
+import { ImportReport, TaggedLines } from './ImportReport'
 
-// « Importer » (ticket a909dc66), au pied du sous-onglet Template JSLT : choisir le
-// mode, le fichier (l'exemple ou un autre), puis écrire les valeurs dans les
-// modifications de la personne. Tout ou rien ; le remplacement demande confirmation.
+// « Importer » (ticket a909dc66), dans le sous-onglet Template JSLT : écrire les
+// valeurs du fichier (l'exemple ou un autre) dans les modifications de la personne.
+// Depuis le ticket 91ce0a65 (Gael : « je voudrais qu'ils tiennent sur une ligne ;
+// remplace par des icônes »), deux icônes sur la ligne des actions du template,
+// après « Tester » et « Résoudre » (`leading`) : « Importer le fichier d'exemple »
+// et « Importer un fichier… », qui part dès le fichier choisi. Plus de choix par
+// boutons radio. Tout ou rien. Fusion seulement : les absents suivent la stratégie
+// de suppression de l'import (ticket 6d36073b, réglée dans « Fichier d'exemple ») ;
+// les éléments gardés car encore utilisés ont leur page.
 // À l'écran seulement : les API des référentiels sont en lecture seule (Gael).
 // L'import applique le template **enregistré** : tant que celui affiché ne l'est pas,
 // le bouton attend.
+// Lignes taguées (ticket 43478978, Gael : « taguer la ligne et laisser l'utilisateur
+// la refuser ») : si le fichier en a, le serveur s'arrête avant d'écrire et les rend ;
+// on coche « Refuser » sur celles qu'on ne veut pas, puis on confirme l'import du
+// même fichier.
 
-type Source = 'example' | 'file'
 // Ce qu'un import abouti rend périmé : ses propres écrans, le brouillon, et ce que
 // la cible déclare (valeurs d'un référentiel, objets de la cartographie).
 const QUERIES = ['referentielImport', 'referentielImports', 'draft', 'draftChanges']
 
 export function ImportRunPanel({
-  name,
   imports,
   detail,
-  mode,
-  onMode,
   templateSaved,
+  leading,
+  readOnly = false,
+  toolbarHost = null,
 }: {
-  name: string
   imports: ImportsApi
   detail: ReferentielImportDetail
-  mode: ImportMode
-  onMode: (mode: ImportMode) => void
   templateSaved: boolean
+  /** Les icônes qui précèdent celles de l'import sur la même ligne. */
+  leading?: ReactNode
+  /** Sans le droit de modifier : pas d'import, seules les icônes de `leading`. */
+  readOnly?: boolean
+  /** Ticket 21e44635 : la ligne d'icônes se pose là (ligne des sous-onglets). */
+  toolbarHost?: HTMLElement | null
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [source, setSource] = useState<Source>(detail.example_size > 0 ? 'example' : 'file')
-  const [file, setFile] = useState<File | null>(null)
-  const [confirming, setConfirming] = useState(false)
+  // Le fichier du dernier import lancé (undefined : l'exemple), repris pour
+  // confirmer l'import après la revue des lignes taguées.
+  const [file, setFile] = useState<File | undefined>(undefined)
+  const picker = useRef<HTMLInputElement>(null)
   const [done, setDone] = useState<ImportRunResult | null>(null)
   const [refused, setRefused] = useState<ImportTrial | null>(null)
+  // Les lignes taguées à revoir, et celles que la personne refuse.
+  const [review, setReview] = useState<ImportTrial | null>(null)
+  const [refuse, setRefuse] = useState<Set<string>>(new Set())
   const run = useMutation({
-    mutationFn: () =>
-      imports.run(detail.slug, mode, source === 'file' ? (file ?? undefined) : undefined),
+    mutationFn: ({ source, decision }: { source?: File; decision?: ImportReview }) => imports.run(detail.slug, source, decision),
     onMutate: () => {
       setDone(null)
       setRefused(null)
     },
     onSuccess: async (result) => {
       setDone(result)
+      setReview(null)
+      setRefuse(new Set())
       await Promise.all([...QUERIES, ...imports.invalidates].map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
     },
     onError: (error) => {
       if (error instanceof ApiRequestError && error.body.error === 'import_refused') {
         setRefused((error.body.error_args?.report as ImportTrial | undefined) ?? null)
+        setReview(null)
+      }
+      if (error instanceof ApiRequestError && error.body.error === 'import_review_required') {
+        setReview((error.body.error_args?.report as ImportTrial | undefined) ?? null)
+        setRefuse(new Set())
       }
     },
-    onSettled: () => setConfirming(false),
   })
-  const ready = templateSaved && (source === 'example' ? detail.example_size > 0 : file !== null)
-  const start = () => (mode === 'replace' ? setConfirming(true) : run.mutate())
+  const reviewing = run.error instanceof ApiRequestError && run.error.body.error === 'import_review_required'
+  const reset = () => {
+    setReview(null)
+    setRefuse(new Set())
+    run.reset()
+  }
+  const start = (source?: File) => {
+    reset()
+    setFile(source)
+    run.mutate({ source })
+  }
+  const blocked = !templateSaved || review !== null || run.isPending
+  // L'infobulle dit pourquoi l'icône attend (template non enregistré).
+  const why = (label: string) => (templateSaved ? label : `${label} — ${t('refImportSaveFirst')}`)
+  const toolbar = (
+    <div className="row ref-template-toolbar" role="toolbar" aria-label={t('refImportActions')}>
+      {leading}
+      {!readOnly ? (
+        <>
+          <IconButton
+            icon="import"
+            label={why(t('refImportDoExample', { name: detail.example_name }))}
+            disabled={blocked || detail.example_size === 0}
+            aria-busy={run.isPending && file === undefined}
+            onClick={() => start(undefined)}
+          />
+          <IconButton icon="upload" label={why(t('refImportDoFile'))} disabled={blocked} onClick={() => picker.current?.click()} />
+          <input
+            ref={picker}
+            type="file"
+            hidden
+            aria-label={t('refImportFile')}
+            accept={detail.format === 'csv' ? '.csv,text/csv' : detail.format === 'xlsx' ? '.xlsx' : '.json,application/json'}
+            onChange={(e) => {
+              const chosen = e.target.files?.[0]
+              e.target.value = ''
+              if (chosen) start(chosen)
+            }}
+          />
+        </>
+      ) : null}
+      {run.isPending ? <span className="muted small">{t('refImportDoBusy')}</span> : null}
+    </div>
+  )
   return (
-    <section className="panel stack ref-import-run" aria-label={t('refImportRunTitle')}>
-      <h4>{t('refImportRunTitle')}</h4>
-      <div className="row ref-import-run-controls">
-        <label className="field">
-          <span className="field-label">{t('refImportMode')}</span>
-          <select className="input" value={mode} onChange={(e) => onMode(e.target.value as ImportMode)}>
-            {imports.modes.map((m) => (
-              <option key={m} value={m}>
-                {t(`refImportMode_${m}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <fieldset className="ref-fieldset row">
-          <legend>{t('refImportSource')}</legend>
-          <label className="row small">
-            <input
-              type="radio"
-              name={`import-source-${detail.slug}`}
-              checked={source === 'example'}
-              disabled={detail.example_size === 0}
-              onChange={() => setSource('example')}
-            />
-            {t('refImportSource_example', { name: detail.example_name })}
-          </label>
-          <label className="row small">
-            <input
-              type="radio"
-              name={`import-source-${detail.slug}`}
-              checked={source === 'file'}
-              onChange={() => setSource('file')}
-            />
-            {t('refImportSource_file')}
-          </label>
-          {source === 'file' ? (
-            <input
-              className="input"
-              type="file"
-              aria-label={t('refImportFile')}
-              accept={detail.format === 'csv' ? '.csv,text/csv' : '.json,application/json'}
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            />
-          ) : null}
-        </fieldset>
-        <BusyButton
-          type="button"
-          className="btn btn-primary"
-          busy={run.isPending}
-          busyText={t('refImportDoBusy')}
-          disabled={!ready}
-          onClick={start}
-        >
-          {t('refImportDo')}
-        </BusyButton>
-      </div>
-      {!templateSaved ? <p className="muted small">{t('refImportSaveFirst')}</p> : null}
-      {confirming ? (
-        <div role="alertdialog" aria-label={t('refImportReplaceConfirm', { name })} className="panel stack">
-          <p>{t('refImportReplaceConfirm', { name })}</p>
+    <section className="stack ref-import-run" aria-label={t('refImportRunTitle')}>
+      {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
+      {readOnly ? null : <p className="muted small">{t(`refImportDeletionHelp_${detail.deletion}`)}</p>}
+      {!readOnly && !templateSaved ? <p className="muted small">{t('refImportSaveFirst')}</p> : null}
+      <ErrorList messages={run.error && !reviewing ? errorMessages(t, run.error) : []} />
+      {review ? (
+        <section className="panel stack ref-import-review" aria-label={t('refImportReviewTitle')}>
+          <h5>{t('refImportReviewTitle')}</h5>
+          <p className="small">{t('refImportReviewHelp', { count: review.tagged ?? 0 })}</p>
+          <TaggedLines
+            lines={review.tagged_lines ?? []}
+            refuse={{
+              refused: refuse,
+              onToggle: (where) =>
+                setRefuse((prev) => {
+                  const next = new Set(prev)
+                  if (next.has(where)) next.delete(where)
+                  else next.add(where)
+                  return next
+                }),
+            }}
+          />
           <div className="row">
-            <button type="button" className="btn" onClick={() => setConfirming(false)}>
+            <button type="button" className="btn" onClick={reset}>
               {t('cancelEdit')}
             </button>
-            <button type="button" className="btn btn-danger" onClick={() => run.mutate()}>
-              {t('refImportReplaceDo')}
-            </button>
+            <BusyButton
+              type="button"
+              className="btn btn-primary"
+              busy={run.isPending}
+              busyText={t('refImportDoBusy')}
+              onClick={() => run.mutate({ source: file, decision: { refuse: [...refuse] } })}
+            >
+              {refuse.size === 0 ? t('refImportReviewDoAll') : t('refImportReviewDo', { count: refuse.size })}
+            </BusyButton>
           </div>
-        </div>
+        </section>
       ) : null}
-      <ErrorList messages={run.error ? errorMessages(t, run.error) : []} />
       {done ? (
         <div className="stack">
           <p className={done.revision ? 'text-ok' : 'muted'}>
             {done.revision ? t('refImportDone', { file: done.file }) : t('refImportNoChange', { file: done.file })}
           </p>
-          <ImportReport report={done} />
+          {done.kept_in_use ? (
+            <p className="text-warn">
+              {t('refImportKeptInUse', { count: done.kept_in_use })}{' '}
+              <Link to={imports.runPath(detail.slug, done.run_id)}>{t('refImportKeptInUseSee')}</Link>
+            </p>
+          ) : null}
+          {done.errors ? (
+            // Import partiel (ticket e55c6b19) : les lignes en erreur n'ont pas été écrites.
+            <p className="text-warn" role="status">
+              {t('refImportPartial', { count: done.errors })}
+            </p>
+          ) : null}
+          <ImportReport
+            report={done}
+            itemPath={imports.itemPath}
+            download={
+              done.errors
+                ? { fetch: () => imports.errorsCsv(detail.slug, { file }), name: `erreurs-${detail.slug}.csv` }
+                : undefined
+            }
+          />
         </div>
       ) : null}
-      {refused ? <ImportReport report={refused} source={detail.template} /> : null}
+      {refused ? (
+        <ImportReport
+          report={refused}
+          source={detail.template}
+          itemPath={imports.itemPath}
+          // Le fichier importé (ou l'exemple) avec le template enregistré (ticket 941de5c4).
+          download={{ fetch: () => imports.errorsCsv(detail.slug, { file }), name: `erreurs-${detail.slug}.csv` }}
+        />
+      ) : null}
     </section>
   )
 }

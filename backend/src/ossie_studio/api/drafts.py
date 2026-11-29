@@ -9,13 +9,16 @@ import uuid
 from typing import Annotated, Any
 
 import structlog
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.api.common import SpacesRead
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
+from ossie_studio.doc_index.queue import PUBLICATION_PAGE, queue_state, request_pass
+from ossie_studio.doc_index.state import DEFAULT_LIMIT, FILTERS, MAX_LIMIT
+from ossie_studio.doc_index.store import ViewKey, db_view_summary
 from ossie_studio.drafts import preparation
 from ossie_studio.drafts.preparation import changed_upstream
 from ossie_studio.drafts.store import db_get_draft, db_list_objects
@@ -86,6 +89,9 @@ class MergeBody(BaseModel):
     # Objet supprimé d'un côté : True = accepter la suppression, False = garder
     # l'objet (version du brouillon, ou version publiée).
     delete: bool | None = None
+    # Fenêtre graphique (feature fcf32f4a) : le texte final du milieu, enregistré
+    # tel quel une fois vérifié (lisible, sans conflit restant).
+    content: str | None = None
 
 
 @router.get("/merge")
@@ -118,7 +124,15 @@ async def post_merge(
     """Enregistre la version réconciliée dans le brouillon ; sa base devient la
     version publiée actuelle (l'objet n'est plus en conflit)."""
     draft, merged = await preparation.resolve_merge(
-        conn, crypto, workdir, space_id, branch_id, body.path, body.resolutions, body.delete
+        conn,
+        crypto,
+        workdir,
+        space_id,
+        branch_id,
+        body.path,
+        body.resolutions,
+        body.delete,
+        content=body.content,
     )
     log.info("draft_object_merged", draft_id=str(draft.id), kind=merged.kind)
     return {"path": body.path, "merged": True}
@@ -183,15 +197,9 @@ async def verify_impact(
 # --- Journal de validation -----------------------------------------------------
 
 
-class AcceptBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    rule: str
-    path: str
-    message_code: str
-
-
 @router.get("/validation")
 async def get_validation(
+    request: Request,
     conn: ConnDep,
     crypto: CryptoDep,
     _: SpacesRead,
@@ -199,8 +207,11 @@ async def get_validation(
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
 ) -> dict[str, object]:
+    """Le journal de validation de la branche vue par la personne, lu dans l'index
+    après une passe à jour sur sa vue (la page de publication la demande, enabler
+    6b171b74). Règle d'or (ticket d7139b17) : toute erreur bloque."""
     _draft, log_entries = await preparation.draft_validation(
-        conn, crypto, workdir, space_id, branch_id
+        conn, crypto, workdir, request.app.state.validation, space_id, branch_id
     )
     return {
         "entries": [e.payload() for e in log_entries],
@@ -208,19 +219,71 @@ async def get_validation(
     }
 
 
-@router.post("/validation/accept")
-async def accept_warning(
+@router.get("/validation/state")
+async def get_validation_state(
     conn: ConnDep,
-    crypto: CryptoDep,
     _: SpacesRead,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
-    body: AcceptBody,
+    filter_name: Annotated[str, Query(alias="filter")] = "problems",
+    q: str = "",
+    limit: Annotated[int, Query(ge=0, le=MAX_LIMIT)] = DEFAULT_LIMIT,
+) -> dict[str, Any]:
+    """L'état de validation de la vue de la personne, lu dans l'index sans attendre de
+    passe (page de publication, ticket 48618517) : comptes par filtre, comparaison
+    disque / index, dernière passe, place dans la file, et les fichiers du filtre
+    choisi (au plus `limit`) avec leurs problèmes."""
+    if filter_name not in FILTERS:
+        raise ApiError("invalid_request", status_code=400, fields=["filter"])
+    branch = await db_get_branch(conn, branch_id)
+    if branch is None or branch.space_id != space_id:
+        raise ApiError("branch_not_found", status_code=404)
+    state = await preparation.draft_state(conn, workdir.user_id, space_id, branch_id)
+    return state.payload(filter_name, q.strip(), limit)
+
+
+@router.post("/validation/passes")
+async def request_validation_pass(
+    conn: ConnDep,
+    _: SpacesRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
 ) -> dict[str, object]:
-    """Accepter un avertissement (jamais une erreur) : vaut tant que l'objet ne
-    change plus ; part dans le message du commit."""
-    await preparation.accept_warning(
-        conn, crypto, workdir, space_id, branch_id, body.rule, body.path, body.message_code
+    """Demande une passe de validation de la vue de la personne, sans l'attendre :
+    l'ouverture de la page de publication (ticket 48618517). Une demande déjà en
+    attente pour la vue n'est pas doublée."""
+    branch = await db_get_branch(conn, branch_id)
+    if branch is None or branch.space_id != space_id:
+        raise ApiError("branch_not_found", status_code=404)
+    queued = await request_pass(
+        conn, ViewKey(space_id, branch_id, workdir.user_id), PUBLICATION_PAGE
     )
-    return {"accepted": True}
+    return {"queued": queued}
+
+
+@router.get("/validation/file")
+async def get_validation_queue(
+    conn: ConnDep,
+    _: SpacesRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """L'état de la file de validation (enabler 6b171b74) : la passe en cours (quelle
+    vue, combien de fichiers faits sur combien), le nombre de demandes en attente, la
+    position du brouillon de la personne et de la branche publiée, et l'état de
+    validation de ces deux vues dans l'index."""
+    draft = ViewKey(space_id, branch_id, workdir.user_id)
+    published = draft.published
+    state = await queue_state(conn)
+    out = state.payload({"draft": draft, "published": published})
+    for name, key in (("draft", draft), ("published", published)):
+        summary = await db_view_summary(conn, key)
+        view = out[name]
+        assert isinstance(view, dict)
+        view["index"] = summary.payload() if summary else None
+    return out
+
+

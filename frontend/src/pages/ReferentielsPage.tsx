@@ -12,7 +12,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { asciiLower } from '../slug'
-import { UnsavedProvider, useDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
+import { UnsavedProvider, useDirty, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import SchemaEditor from '../referentiels/SchemaEditor'
 import { ValuesTab } from '../referentiels/ValuesTab'
 import { ImportsTab } from '../imports/ImportsTab'
@@ -22,10 +22,13 @@ import {
   fromVisual,
   keyViolation,
   modelKey,
+  modelTags,
   modelText,
   parseModel,
   simpleProperties,
+  tagProblem,
   withKey,
+  withTags,
 } from '../referentiels/modelRules'
 import { IconButton, IconLink } from '../components/IconButton'
 
@@ -71,9 +74,13 @@ function ReferentielsScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   const { name = '' } = useParams()
   const settings = useLocation().pathname.endsWith(SETTINGS_SUFFIX)
   const [filter, setFilter] = useState('')
+  // Filtre par tag (ticket 43478978) : « entreprise », « contrainte »…
+  const [tag, setTag] = useState('')
   const session = useSession()
   const canWrite = sessionCapabilities(session.data).includes('referentiels:write')
   const [creating, setCreating] = useState(false)
+  // Emplacement de la liste des imports, sous la liste des référentiels (ticket 645e7995).
+  const [importsHost, setImportsHost] = useState<HTMLDivElement | null>(null)
   const list = useQuery({
     queryKey: ['referentiels', spaceId, branchId],
     queryFn: () => api.listReferentiels(spaceId, branchId),
@@ -83,56 +90,83 @@ function ReferentielsScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   // Filtre sur le libellé et le nom technique, sans casse ni accents :
   // « pays » trouve « Pays de livraison ».
   const needle = asciiLower(filter.trim())
-  const items = needle
-    ? all.filter((r) => asciiLower(`${r.title ?? ''} ${r.name}`).includes(needle))
-    : all
+  const tags = [...new Set(all.flatMap((r) => r.tags ?? []))].sort((a, b) => a.localeCompare(b))
+  const items = all.filter(
+    (r) =>
+      (!needle || asciiLower(`${r.title ?? ''} ${r.name}`).includes(needle)) &&
+      (!tag || (r.tags ?? []).includes(tag)),
+  )
   const editable = canWrite && !readonly
   return (
     <UnsavedProvider>
     <main className="ref-layout">
-      <aside className="panel ref-list" aria-label={t('refTitle')}>
-        <div className="row ref-list-head">
-          <h1 className="page-title">{t('refTitle')}</h1>
-        </div>
-        {editable ? (
-          <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-            {t('refNew')}
-          </button>
-        ) : null}
-        <ErrorList messages={list.error ? errorMessages(t, list.error) : []} />
-        {list.isLoading ? <p className="muted">{t('loading')}</p> : null}
-        {all.length > 0 ? (
-          <input
-            type="search"
-            className="input ref-filter"
-            aria-label={t('refFilter')}
-            placeholder={t('refFilter')}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
-        ) : null}
-        {list.data && all.length === 0 ? <p className="empty-note">{t('refEmpty')}</p> : null}
-        {all.length > 0 && items.length === 0 ? <p className="empty-note">{t('refFilterNone')}</p> : null}
-        <ul className="plain-list">
-          {items.map((r) => (
-            <li key={r.name} className={r.name === name ? 'ref-item active' : 'ref-item'}>
-              <div className="ref-item-head">
-                <Link to={refPath(r.name)} className="link-strong">
-                  {r.title || r.name}
-                </Link>
-                {editable ? (
-                  <IconLink icon="edit" label={t('refEdit', { name: r.title || r.name })} className={`ref-edit${r.name === name && settings ? ' active' : ''}`} to={refPath(r.name, true)} />
+      <div className="stack ref-side">
+        <aside className="panel ref-list" aria-label={t('refTitle')}>
+          <div className="row ref-list-head">
+            <h1 className="page-title">{t('refTitle')}</h1>
+          </div>
+          {editable ? (
+            <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+              {t('refNew')}
+            </button>
+          ) : null}
+          <ErrorList messages={list.error ? errorMessages(t, list.error) : []} />
+          {list.isLoading ? <p className="muted">{t('loading')}</p> : null}
+          {all.length > 0 ? (
+            <input
+              type="search"
+              className="input ref-filter"
+              aria-label={t('refFilter')}
+              placeholder={t('refFilter')}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          ) : null}
+          {tags.length > 0 ? (
+            <select className="input ref-filter" aria-label={t('refTagFilter')} value={tag} onChange={(e) => setTag(e.target.value)}>
+              <option value="">{t('refTagFilterAll')}</option>
+              {tags.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          {list.data && all.length === 0 ? <p className="empty-note">{t('refEmpty')}</p> : null}
+          {all.length > 0 && items.length === 0 ? <p className="empty-note">{t('refFilterNone')}</p> : null}
+          <ul className="plain-list">
+            {items.map((r) => (
+              <li key={r.name} className={r.name === name ? 'ref-item active' : 'ref-item'}>
+                <div className="ref-item-head">
+                  <Link to={refPath(r.name)} className="link-strong">
+                    {r.title || r.name}
+                  </Link>
+                  {editable ? (
+                    <IconLink icon="edit" label={t('refEdit', { name: r.title || r.name })} className={`ref-edit${r.name === name && settings ? ' active' : ''}`} to={refPath(r.name, true)} />
+                  ) : null}
+                </div>
+                <div className="muted mono small">{r.name}</div>
+                {(r.tags ?? []).length > 0 ? (
+                  <div className="row ref-tags" aria-label={t('refTags')}>
+                    {(r.tags ?? []).map((name) => (
+                      <span key={name} className="badge badge-muted">
+                        {name}
+                      </span>
+                    ))}
+                  </div>
                 ) : null}
-              </div>
-              <div className="muted mono small">{r.name}</div>
-              <div className="muted small">
-                {r.error ? t(`errors.${r.error}`, { defaultValue: r.error }) : t('refValuesCount', { count: r.count ?? 0 })}
-                {r.unpublished ? <span className="badge badge-warn">{t('refUnpublished')}</span> : null}
-              </div>
-            </li>
-          ))}
-        </ul>
-      </aside>
+                <div className="muted small">
+                  {r.error ? t(`errors.${r.error}`, { defaultValue: r.error }) : t('refValuesCount', { count: r.count ?? 0 })}
+                  {r.unpublished ? <span className="badge badge-warn">{t('refUnpublished')}</span> : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </aside>
+        {/* La liste des imports de l'onglet Imports vient se placer ici, sous celle des
+            référentiels (ticket 645e7995) : l'import ouvert garde toute la largeur. */}
+        <div ref={setImportsHost} />
+      </div>
       <section className="ref-main">
         {creating ? (
           <CreateDialog spaceId={spaceId} branchId={branchId} onClose={() => setCreating(false)} />
@@ -145,6 +179,7 @@ function ReferentielsScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             name={name}
             canWrite={canWrite}
             settings={settings}
+            importsHost={importsHost}
           />
         ) : (
           <div className="empty-note">{t('refSelect')}</div>
@@ -215,14 +250,19 @@ function ReferentielView({
   name,
   canWrite,
   settings,
+  importsHost = null,
 }: {
   spaceId: string
   branchId: string
   name: string
   canWrite: boolean
   settings: boolean
+  /** Où poser la liste des imports (colonne de gauche de l'écran). */
+  importsHost?: HTMLElement | null
 }) {
   const { t } = useTranslation()
+  // « Voir dans le référentiel » depuis une fiche de cartographie : `?valeur=FR`.
+  const valueQuery = new URLSearchParams(useLocation().search).get('valeur') ?? ''
   const [tab, setTab] = useState<Tab>('model')
   // Les onglets modifiables restent montés une fois ouverts : leurs
   // modifications non enregistrées survivent à un changement d'onglet (bug
@@ -233,6 +273,10 @@ function ReferentielView({
   const current = useRef('')
   current.current = settings ? prefixOf[tab] : 'values'
   useSaveShortcut(() => current.current)
+  // Onglet Imports : « Annuler » / « Enregistrer » dans l'en-tête pour le template
+  // et les réglages de l'import ouvert (ticket 91ce0a65, plus de bouton
+  // « Enregistrer le template » dans le sous-onglet).
+  const importsSave = useSaveDirty(['import'])
   const dirtyTab = {
     model: useDirty('model').length > 0,
     imports: useDirty('import:').length > 0,
@@ -265,6 +309,23 @@ function ReferentielView({
             <Link to={refPath(name, true)} className="btn btn-sm">
               {t('refSettingsOpen')}
             </Link>
+          ) : null}
+          {settings && tab === 'imports' && !readOnly ? (
+            <div className="page-actions ref-head-actions">
+              <button type="button" className="btn" disabled={!importsSave.dirty} onClick={importsSave.discard}>
+                {t('refCancel')}
+              </button>
+              <BusyButton
+                type="button"
+                className="btn btn-primary"
+                busy={importsSave.busy}
+                busyText={t('refSaveBusy')}
+                disabled={!importsSave.dirty || !importsSave.saveable}
+                onClick={() => void importsSave.save()}
+              >
+                {t('refSave')}
+              </BusyButton>
+            </div>
           ) : null}
           {!settings && valueErrors > 0 ? (
             <span className="badge badge-danger">{t('refValuesErrors', { count: valueErrors })}</span>
@@ -317,6 +378,7 @@ function ReferentielView({
           model={data.model as RefModel}
           readOnly={readOnly}
           onErrorCount={setValueErrors}
+          initialQuery={valueQuery}
         />
       ) : null}
       {data && settings && opened.has('model') ? (
@@ -332,7 +394,14 @@ function ReferentielView({
       ) : null}
       {data && settings && opened.has('imports') ? (
         <div hidden={tab !== 'imports'}>
-          <ImportsTab spaceId={spaceId} branchId={branchId} name={name} imports={referentielImports(spaceId, branchId, name)} readOnly={readOnly} />
+          <ImportsTab
+            spaceId={spaceId}
+            branchId={branchId}
+            name={name}
+            imports={referentielImports(spaceId, branchId, name)}
+            readOnly={readOnly}
+            listHost={tab === 'imports' ? importsHost : null}
+          />
         </div>
       ) : null}
       {settings && tab === 'history' ? <HistoryTab spaceId={spaceId} branchId={branchId} name={name} /> : null}
@@ -424,6 +493,59 @@ function KeyBar({
           </div>
         </div>
       ) : null}
+    </section>
+  )
+}
+
+// Les tags du référentiel (ticket 43478978) : libres, réglés ici comme la clé, et
+// enregistrés avec le modèle (`x-tags`).
+function TagsBar({ model, readOnly, onTags }: { model: RefModel; readOnly: boolean; onTags: (tags: string[]) => void }) {
+  const { t } = useTranslation()
+  const tags = modelTags(model)
+  const [draft, setDraft] = useState('')
+  const value = draft.trim()
+  const problem = value ? tagProblem(tags, value) : null
+  const add = () => {
+    if (!value || problem) return
+    onTags([...tags, value])
+    setDraft('')
+  }
+  return (
+    <section className="panel ref-key-bar" aria-label={t('refTags')}>
+      <div className="row">
+        <strong>{t('refTags')}</strong>
+        {tags.length === 0 ? <span className="muted">{t('refTagsNone')}</span> : null}
+        {tags.map((name) => (
+          <span key={name} className="ref-key-chip">
+            <span className="badge badge-muted">{name}</span>
+            {!readOnly ? (
+              <IconButton icon="close" label={t('refTagRemove', { tag: name })} onClick={() => onTags(tags.filter((x) => x !== name))} />
+            ) : null}
+          </span>
+        ))}
+        {!readOnly ? (
+          <>
+            <input
+              className="input ref-tag-input"
+              aria-label={t('refTagNew')}
+              placeholder={t('refTagNew')}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  add()
+                }
+              }}
+            />
+            <button type="button" className="btn btn-sm" disabled={!value || problem !== null} onClick={add}>
+              {t('refTagAdd')}
+            </button>
+          </>
+        ) : null}
+      </div>
+      {problem ? <p className="field-hint text-danger">{t(`refTagProblem_${problem}`)}</p> : null}
+      <p className="field-hint">{t('refTagsHelp')}</p>
     </section>
   )
 }
@@ -533,6 +655,7 @@ function ModelTab({
   return (
     <div className="stack">
       <KeyBar model={model} readOnly={readOnly || !parsed.ok} onKey={(key) => apply(withKey(model, key), key)} />
+      <TagsBar model={model} readOnly={readOnly || !parsed.ok} onTags={(tags) => apply(withTags(model, tags), modelKey(model))} />
       {violation ? (
         <p className="empty-note text-danger" role="alert">
           {t(`refGuard_${violation.kind}`, { property: violation.property })}

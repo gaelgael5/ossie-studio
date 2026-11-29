@@ -26,8 +26,14 @@ import yaml
 
 from ossie_studio.cartographie import diagram as carto_diagram
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.model import CartoObject, parse_type
-from ossie_studio.cartographie.process import delete_process, parse_process, save_process
+from ossie_studio.cartographie.model import CartoObject, object_ref, parse_type
+from ossie_studio.cartographie.process import (
+    Process,
+    delete_process,
+    parse_process,
+    resolve_reference,
+    save_process,
+)
 from ossie_studio.cartographie.process_tools import is_linked
 from ossie_studio.cartographie.space import (
     Cartographie,
@@ -44,7 +50,8 @@ from ossie_studio.governance import repo as governance_repo
 from ossie_studio.governance.builtin_classification_rules import builtin_classification_rules
 from ossie_studio.governance.builtin_tag_rules import builtin_rules
 from ossie_studio.mcp_surface.document_type_base import Document, DocumentError, Location
-from ossie_studio.parsers.conventions import SchemaReadError, load_schema
+from ossie_studio.parsers import application
+from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, SchemaReadError, load_schema
 from ossie_studio.problems import Problem
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import model_key
@@ -246,7 +253,8 @@ class CartoObjectStore:
         )
 
     def delete(self, root: Path, location: Location) -> None:
-        carto_diagram.delete_object(root, location.identity["key"])
+        identity = location.identity
+        carto_diagram.delete_object(root, object_ref(identity["type"], identity["key"]))
 
 
 class CartoModelStore:
@@ -334,22 +342,25 @@ class ProcessStore:
                 "bpmn:process (voir describe_standard bpmn).",
             )
         save_process(root, location.identity["key"], content, create=create)
-        return _soft_warnings(root, process.detail_of, process.attached())
+        return _soft_warnings(root, process, process.attached())
 
     def delete(self, root: Path, location: Location) -> None:
         delete_process(root, location.identity["key"])
 
 
-def _soft_warnings(root: Path, detail_of: str, attached: list[Any]) -> list[str]:
+def _soft_warnings(root: Path, process: Process, attached: list[Any]) -> list[str]:
     """Les éléments rattachés à un objet que le processus métier ne relie pas
     (règle « souple » de l'epic Processus BPMN)."""
     space = read_cartographie(root)
-    detail = space.objects.get(detail_of)
-    detail_name = detail[1].name if detail else detail_of
+    detail_of = process.detail_in(space)
+    detail = space.find(detail_of)
+    detail_name = detail[1].name if detail else process.detail_of
     out = []
     for ref in attached:
-        found = space.objects.get(ref.key)
-        if found is not None and not is_linked(space, detail_of, ref.key):
+        found = space.find(resolve_reference(space, ref))
+        if found is None or detail_of is None:
+            continue
+        if not is_linked(space, detail_of, found[1].ref):
             out.append(
                 f"{found[1].name or ref.key} ({ref.key}) n'est pas relié à {detail_name} dans la "
                 "cartographie."
@@ -521,10 +532,14 @@ class _RuleStore:
         raise NotImplementedError
 
     def native_document(self, root: Path, rule_id: str) -> dict[str, Any] | None:
+        return self.native_with(rule_id, self.service.read_builtin_disabled(root))
+
+    def native_with(self, rule_id: str, disabled: set[str]) -> dict[str, Any] | None:
+        """La règle native `rule_id`, selon la liste des règles natives désactivées."""
         rule = self._builtins().get(rule_id)
         if rule is None:
             return None
-        enabled = rule_id not in self.service.read_builtin_disabled(root)
+        enabled = rule_id not in disabled
         doc: dict[str, Any] = self.service.rule_document(dataclass_replace(rule, enabled=enabled))
         return doc
 
@@ -701,15 +716,74 @@ class ReadOnlyStore:
         raise self._refused()
 
 
-def read_only(label: str, actions: tuple[str, ...]) -> DocumentError:
-    """Le refus d'écrire un type de document en lecture seule : il nomme l'action à utiliser."""
+def read_only(label: str, actions: tuple[str, ...], reason: str = "") -> DocumentError:
+    """Le refus d'écrire un type de document en lecture seule : il nomme l'action à utiliser
+    (`reason` : le message propre au type de document, quand une action ne suffit pas à le
+    dire)."""
     return DocumentError(
         "document_type_read_only",
         "document_type",
-        f"Un document « {label} » ne s'écrit pas directement : il est produit par "
-        f"{' / '.join(actions)}. Utiliser cette action à la place.",
+        reason
+        or (
+            f"Un document « {label} » ne s'écrit pas directement : il est produit par "
+            f"{' / '.join(actions)}. Utiliser cette action à la place."
+        ),
         actions=list(actions),
     )
+
+
+# --- Vue d'un module (epic « lectures communes », ticket 34bfd05b) ------------------------
+
+MODULE_VIEW_READ_ONLY = (
+    "Un document « vue de module » ne s'écrit pas par un agent : les ancres se choisissent "
+    "dans l'Explorateur (vue Application) ; les liens viennent de la collecte (collect_source)."
+)
+
+
+class ModuleViewStore:
+    """La vue d'un module (`<clé du module>.view.yaml`) lue telle que l'Explorateur
+    l'affiche : les entrées enregistrées, et l'ancre par défaut (`auto`) pour un lien
+    sans entrée ou un fichier absent. Les liens sont ceux du module (ses dépendances vers
+    un module de la même source), comme à la collecte. Jamais écrite par un agent : les
+    ancres se choisissent à l'écran, les liens viennent de la collecte."""
+
+    label = "vue de module"
+    actions = ("collect_source",)
+
+    def read(self, root: Path, location: Location) -> Document | None:
+        assert location.path is not None
+        folder, _sep, name = location.path.rpartition("/")
+        schema_file = root / folder / f"{application.key_of(name)}{SCHEMA_SUFFIX}"
+        if not schema_file.is_file():
+            return None
+        try:
+            schema = load_schema(schema_file.read_bytes())
+        except SchemaReadError:
+            schema = {}
+        if not application.is_module(schema):
+            return None
+        links = [t for t in application.module_links(schema) if (root / folder / t).is_file()]
+        file = root / location.path
+        data = file.read_bytes() if file.is_file() else None
+        text = data.decode("utf-8", errors="replace") if data is not None else None
+        stored = application.view_document(text)
+        if stored is None:
+            raise DocumentError(
+                "view_invalid",
+                "$",
+                f"Le fichier {location.path} est illisible ou mal formé : le corriger à la main "
+                "(describe_standard « vue-module » décrit le format). L'Explorateur l'affiche "
+                "avec les ancres par défaut en attendant.",
+                path=location.path,
+            )
+        content = {**stored, "links": application.view_links(text, links)}
+        return Document(content, git_blob_sha(data) if data is not None else "", location.path)
+
+    def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        raise read_only(self.label, self.actions, MODULE_VIEW_READ_ONLY)
+
+    def delete(self, root: Path, location: Location) -> None:
+        raise read_only(self.label, self.actions, MODULE_VIEW_READ_ONLY)
 
 
 # --- Profils de relations (epic « lectures communes », ticket 970c90ae) --------------------

@@ -2944,6 +2944,15 @@ td .raw-ref-menu {
   align-items: center;
   gap: 4px;
 }
+/* Tags d'un référentiel (ticket 43478978). */
+.ref-tags {
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.ref-tag-input {
+  width: 12rem;
+}
 .model-editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -2963,12 +2972,6 @@ td .raw-ref-menu {
 .ref-values-tools {
   flex-wrap: wrap;
   gap: 8px;
-}
-.ref-values-layout.with-panel {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 46%);
-  gap: 16px;
-  align-items: start;
 }
 .ref-panel .ref-panel-crumbs .link-button {
   background: none;
@@ -3004,11 +3007,6 @@ td.cell-error {
 .badge-danger {
   background: var(--danger-bg);
   color: var(--danger-fg);
-}
-@media (max-width: 1100px) {
-  .ref-values-layout.with-panel {
-    grid-template-columns: 1fr;
-  }
 }
 /* Éditeur de template JSLT, repris de Miles : gouttière et ligne fautive. */
 .template-editor {
@@ -3078,6 +3076,22 @@ td.cell-error {
   gap: 16px;
   align-items: start;
 }
+/* Liste des imports posée sous celle des référentiels (ticket 645e7995) : l'import
+   ouvert prend toute la largeur. */
+/* Type de cartographie (ticket f40f87f7) : le contenu du sous-onglet collé au bord
+   gauche ; l'éditeur de template réduit d'environ 20 % (≈ 60 % de la largeur), la
+   colonne des icônes et du résultat prend le reste. */
+/* Deux classes : `.ref-template-layout`, plus bas dans la feuille, l'emporterait.
+   21fr / 19fr : à 2000 px, l'éditeur passe d'environ 1180 px à 940 px (−20 %). */
+.ref-template-layout.ref-template-layout-wide {
+  grid-template-columns: minmax(0, 21fr) minmax(280px, 19fr);
+}
+.ref-imports-layout-full {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ref-side {
+  min-width: 0;
+}
 .ref-import-result {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -3107,6 +3121,27 @@ td.cell-error {
 }
 /* Aperçu d'un import (ticket 49f41fa2) : trait très discret entre colonnes,
    numéro de ligne, valeurs longues repliées. */
+.import-preview-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+}
+.import-preview-filters > .input,
+.import-preview-filters > .select {
+  width: auto;
+  min-width: 0;
+}
+.import-preview-filters > .input[type='search'] {
+  flex: 1 1 240px;
+}
+.import-preview-filters > .select {
+  flex: 0 1 220px;
+}
+.import-preview-filters > .import-preview-lines {
+  flex: 0 1 240px;
+}
 .import-preview th + th,
 .import-preview td + td {
   border-left: 1px solid var(--surface-muted);
@@ -3149,6 +3184,31 @@ td.cell-error {
   display: flex;
   gap: 12px;
   flex-wrap: wrap;
+}
+/* Stratégie de suppression d'un import (ticket 6d36073b) : la liste, et son aide à droite. */
+.ref-import-deletion {
+  align-items: flex-start;
+  gap: 16px;
+}
+.ref-import-deletion .field {
+  min-width: 20rem;
+}
+.ref-import-deletion-help {
+  flex: 1;
+  margin: 1.6rem 0 0;
+}
+/* Page des éléments gardés car utilisés : l'en-tête de l'exécution. */
+.ref-import-run-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+}
+.ref-import-run-facts dt {
+  color: var(--muted);
+}
+.ref-import-run-facts dd {
+  margin: 0;
 }
 .ref-import-run-controls {
   flex-wrap: wrap;
@@ -4579,15 +4639,69 @@ urban-bpmn {
   margin: 0;
 }
 
+/* Barre de séparation entre une liste et son détail (ticket f74c8e74) : discrète au
+   repos (trois points), un trait fin de la couleur primaire au survol, au focus et
+   pendant le glissement. */
+.split-pane {
+  display: grid;
+  align-items: start;
+}
+.split-pane-side {
+  min-width: 0;
+}
+.split-pane-stacked {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.split-pane-bar {
+  align-self: stretch;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  cursor: col-resize;
+  touch-action: none;
+  border-radius: var(--radius-sm);
+}
+.split-pane-bar::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: transparent;
+}
+.split-pane-bar:hover::before,
+.split-pane-bar:focus-visible::before,
+.split-pane-bar-active::before {
+  background: var(--primary);
+}
+.split-pane-bar:focus-visible {
+  outline: none;
+}
+.split-pane-grip {
+  position: sticky;
+  top: 50%;
+  width: 4px;
+  height: 18px;
+  background-image: radial-gradient(circle, var(--border-strong) 1.5px, transparent 1.6px);
+  background-size: 4px 6px;
+  background-repeat: repeat-y;
+}
+body.split-dragging {
+  cursor: col-resize;
+  user-select: none;
+}
+
 /* Onglet « Résumé » d'un type : ses objets et le YAML de l'objet choisi (ticket 7dc220a4). */
 .carto-type-objects {
   margin-top: 16px;
 }
-.carto-type-objects-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
+.carto-type-objects-search {
+  max-width: 420px;
 }
 .carto-type-objects-list {
   max-height: 70vh;
@@ -4609,11 +4723,6 @@ urban-bpmn {
 }
 .carto-type-object-actions .btn + .btn {
   margin-left: 4px;
-}
-@media (max-width: 900px) {
-  .carto-type-objects-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 /* « Publier mon brouillon » : fichiers en arbre de répertoires (ticket 8810604c). */

@@ -27,21 +27,30 @@ service qui le nomme à la création, comme à l'écran (`Location.path` vaut al
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
-from ossie_studio.cartographie.diagram import diagram_path, graphic_path, rules_path
+from ossie_studio.cartographie.diagram import (
+    MODELS_DIR,
+    RULES_DIR,
+    diagram_path,
+    graphic_path,
+    rules_path,
+)
 from ossie_studio.cartographie.model import is_valid_key, object_path, type_path
-from ossie_studio.cartographie.process import process_path
+from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
 from ossie_studio.cartographie.space import read_cartographie
+from ossie_studio.domains.documents import DOMAINS_DIR
 from ossie_studio.governance import classification_rules as classification_rule_service
 from ossie_studio.governance import tag_rules as tag_rule_service
 from ossie_studio.governance.builtin_classification_rules import builtin_classification_rules
 from ossie_studio.governance.builtin_tag_rules import builtin_rules
 from ossie_studio.governance.relation_profiles import profile_path as relation_profile_path
 from ossie_studio.governance.repo import (
+    GOVERNANCE_DIR,
     InvalidGovernanceId,
     cert_path,
     read_certs,
@@ -54,16 +63,18 @@ from ossie_studio.mcp_surface import document_type_stores as stores
 from ossie_studio.mcp_surface.document_type_base import (
     DocumentError,
     IdentityField,
+    IndexLister,
     Lister,
     ListFilter,
     Location,
+    RuleDeclaration,
     Store,
 )
-from ossie_studio.parsers.application import extend_file, key_of
+from ossie_studio.parsers.application import extend_file, key_of, view_file
 from ossie_studio.parsers.openapi import is_valid_version_name
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import load_model, model_key
-from ossie_studio.referentiels.repo import model_path, values_path
+from ossie_studio.referentiels.repo import REFERENTIELS_DIR, model_path, values_path
 from ossie_studio.slugs import is_valid_slug
 from ossie_studio.sources.asset_files import is_extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
@@ -73,6 +84,7 @@ from ossie_studio.sources.paths import (
     ASSETS_DIR,
     CONTRATS_DIR,
     MANIFEST_FILENAME,
+    SOURCES_DIR,
     is_valid_source_slug,
     source_rel_dir,
 )
@@ -111,6 +123,9 @@ class DocumentType:
     # produit par une action, que nomme le refus (`produced_by`).
     writable: bool = True
     produced_by: tuple[str, ...] = ()
+    # Le message du refus d'écrire, quand nommer l'action ne suffit pas (une vue de module :
+    # l'écran choisit les ancres, la collecte les liens — ticket 34bfd05b).
+    read_only_reason: str = ""
     # Le document est lui-même un schéma : read_schema le lit par son identité.
     is_schema: bool = False
     # Le schéma du contenu, défini par le code (ticket b4aeae83) : read_schema(document_type) le
@@ -121,6 +136,18 @@ class DocumentType:
     # valeur de ce champ (le type d'un objet → le document carto_type de ce slug).
     typed_by: str | None = None
     schema_document_type: str | None = None
+    # Les règles de validation du type de document (ticket d7139b17) : ajouter une règle
+    # revient à la déclarer ici, sans toucher à la publication (`doc_index/rules.py`).
+    validation: tuple[RuleDeclaration, ...] = ()
+    # La liste tirée de l'index des documents (ticket 06171fd3) : list_documents la
+    # préfère au `lister`, qui parcourt le dépôt ; `index_types` : les types de document
+    # qu'elle lit dans l'index.
+    index_lister: IndexLister | None = None
+    index_types: tuple[str, ...] = ()
+    # Le préfixe des fichiers dont la liste lit les faits dans l'index (ticket
+    # 4618ee38) : `sources/` pour les schémas raw, assets, extensions, points d'entrée ;
+    # ou plusieurs préfixes (ticket 3ad04bfc : un modèle lit ses règles ailleurs).
+    index_facts: str | tuple[str, ...] | None = None
 
     def locate(
         self, root: Path | None, identity: Mapping[str, Any], path: str | None = None
@@ -409,6 +436,34 @@ def _relation_profile(root: Path | None, identity: Mapping[str, Any]) -> Locatio
     return Location("profil_relation", _ids(identity, "id"), path)
 
 
+_MODULE_KEY = re.compile(r"^module-[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+def _module_view(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    """La vue d'un module : `<source>/raw/<clé du module>.view.yaml` (ticket 34bfd05b).
+    Le module se donne par sa clé (`module-…`) ou par le nom de son schéma raw."""
+    source = identity["source"]
+    if not isinstance(source, str) or not is_valid_source_slug(source):
+        raise _bad(
+            "vue_module",
+            "source",
+            source,
+            "le slug d'une source (list_documents, type de document « source »)",
+        )
+    module = identity["module"]
+    key = key_of(module) if isinstance(module, str) else ""
+    if not _MODULE_KEY.fullmatch(key):
+        raise _bad(
+            "vue_module",
+            "module",
+            module,
+            "la clé d'un module (« module-… », list_documents de schema_raw avec "
+            "filters {kind: 'module'})",
+        )
+    path = f"{source_rel_dir(source)}/{RAW_DIR}/{view_file(key)}"
+    return Location("vue_module", {"source": source, "module": key}, path)
+
+
 def _schema_file(doc_type: str, folder: str) -> Locator:
     """Un schéma d'une source : `<source>/<folder>/<nom>` (raw/ ou assets/). Le nom est
     celui que rend la liste (un fichier de schéma, jamais « .. »)."""
@@ -443,9 +498,26 @@ _SLUG = "lowercase letters, digits and dashes"
 _SOURCE_SLUG = "Slug of the source (list_documents, document type 'source')."
 _KEY = "uppercase letters, digits and dashes"
 
+
+# --- Règles de validation par type de document (ticket d7139b17) -------------------------------
+# Gael : « La validation dépend en premier du type de document. On valide le document,
+# les références et les règles entre fichiers. » Le moteur est `doc_index/rules.py`.
+_READABLE = RuleDeclaration("parseable", "document")
+_REFERENCES = RuleDeclaration("references", "references")
+# Le raw : « pas de contrainte, puisque c'est juste de la récupération » (au plus une
+# information).
+_RAW_READABLE = RuleDeclaration("parseable", "document", "warning")
+_RAW_REFERENCES = RuleDeclaration("references", "references", "warning")
+_CARTO = RuleDeclaration("carto", "cross_file")
+_GOVERNANCE = RuleDeclaration("governance", "cross_file")
+_DOMAIN = RuleDeclaration("domain", "cross_file")
+_MANIFEST = RuleDeclaration("source_manifest", "cross_file")
+_REFERENTIEL = RuleDeclaration("referentiel", "cross_file")
+
 DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     DocumentType(
         name="carto_type",
+        validation=(_READABLE, _CARTO, _REFERENCES),
         description="A type of the map: its ArchiMate type and its added properties.",
         label="type de cartographie",
         identity=(IdentityField("slug", "Slug of the type.", f"{_SLUG}, e.g. 'application'"),),
@@ -456,10 +528,13 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_carto_type,
         store=stores.CartoTypeStore(),
         lister=lists.carto_types,
+        index_lister=lists.carto_types_indexed,
+        index_types=("carto_type", "carto_objet"),
         list_filters=(lists.NATURE, lists.ARCHIMATE),
     ),
     DocumentType(
         name="carto_objet",
+        validation=(_READABLE, _CARTO, _REFERENCES),
         description=(
             "An object of the map, or a relationship (an object of a relationship type, "
             "with source and cible)."
@@ -476,6 +551,8 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_carto_objet,
         store=stores.CartoObjectStore(),
         lister=lists.carto_objects,
+        index_lister=lists.carto_objects_indexed,
+        index_types=("carto_type", "carto_objet"),
         list_filters=(lists.NATURE, lists.ARCHIMATE, lists.SOURCE, lists.CIBLE),
         identity_paths=("$.cle", "$.type"),
         frozen=("$.source", "$.cible"),
@@ -484,6 +561,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     ),
     DocumentType(
         name="carto_modele",
+        validation=(_READABLE, _REFERENCES),
         description="A model of the map: the objects it keeps and its views.",
         label="modèle de cartographie",
         identity=(IdentityField("slug", "Slug of the model.", _SLUG),),
@@ -494,11 +572,15 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_diagram_file("carto_modele", diagram_path),
         store=stores.CartoModelStore(),
         lister=lists.carto_models,
+        index_lister=lists.carto_models_indexed,
+        index_types=("carto_type", "carto_objet"),
+        index_facts=(f"{MODELS_DIR}/", f"{RULES_DIR}/"),
         list_filters=(lists.CONTAINS,),
         identity_paths=("$.id",),
     ),
     DocumentType(
         name="carto_graphique",
+        validation=(_READABLE,),
         description="The drawing of a model: positions and sizes per view.",
         label="graphique d'un modèle",
         identity=(IdentityField("slug", "Slug of the model.", _SLUG),),
@@ -509,9 +591,12 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_diagram_file("carto_graphique", graphic_path),
         store=stores.CartoGraphicStore(),
         lister=lists.carto_graphics,
+        index_lister=lists.carto_graphics_indexed,
+        index_facts=f"{MODELS_DIR}/",
     ),
     DocumentType(
         name="carto_regles",
+        validation=(_READABLE,),
         description="A rules file: how the types of the space translate to ArchiMate.",
         label="règles de cartographie",
         identity=(IdentityField("slug", "Slug of the rules file.", f"{_SLUG}, e.g. 'standard'"),),
@@ -522,9 +607,12 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_diagram_file("carto_regles", rules_path),
         store=stores.CartoRulesStore(),
         lister=lists.carto_rules,
+        index_lister=lists.carto_rules_indexed,
+        index_facts=f"{RULES_DIR}/",
     ),
     DocumentType(
         name="processus",
+        validation=(_REFERENCES,),
         description=(
             "A BPMN 2.0 process (XML, diagram included) detailing a business process of the map."
         ),
@@ -541,10 +629,13 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_processus,
         store=stores.ProcessStore(),
         lister=lists.processes,
+        index_lister=lists.processes_indexed,
+        index_facts=f"{PROCESSES_DIR}/",
         list_filters=(lists.DETAIL_OF,),
     ),
     DocumentType(
         name="referentiel_modele",
+        validation=(_READABLE, _REFERENTIEL),
         description="The model (JSON Schema) of a reference list.",
         label="modèle de référentiel",
         identity=(IdentityField("referentiel", "Slug of the reference list.", _SLUG),),
@@ -555,9 +646,12 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_referentiel_modele,
         store=stores.ReferentielModelStore(),
         lister=lists.referentiel_models,
+        index_lister=lists.referentiel_models_indexed,
+        index_facts=f"{REFERENTIELS_DIR}/",
     ),
     DocumentType(
         name="referentiel_valeur",
+        validation=(_READABLE, _REFERENTIEL),
         description=(
             "One value of a reference list, designated by its key (never the whole values file)."
         ),
@@ -577,12 +671,15 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_referentiel_valeur,
         store=stores.ReferentielValueStore(),
         lister=lists.referentiel_values,
+        index_lister=lists.referentiel_values_indexed,
+        index_facts=f"{REFERENTIELS_DIR}/",
         list_filters=(lists.EQUALS,),
         typed_by="referentiel",
         schema_document_type="referentiel_modele",
     ),
     DocumentType(
         name="tag",
+        validation=(_READABLE, _GOVERNANCE),
         description="A governance tag (hierarchy by '/').",
         label="tag",
         identity=(IdentityField("id", "Id of the tag.", "segments [a-z0-9_-] joined by '/'"),),
@@ -593,10 +690,13 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_governance("tag", tag_path, "pii/email"),
         store=stores.TagStore(),
         lister=lists.tags,
+        index_lister=lists.tags_indexed,
+        index_facts=f"{GOVERNANCE_DIR}/",
         identity_paths=("$.id",),
     ),
     DocumentType(
         name="classification",
+        validation=(_READABLE, _GOVERNANCE),
         description="A classification scheme with its ordered levels.",
         label="classification",
         identity=(IdentityField("id", "Id of the classification.", "a safe name"),),
@@ -607,10 +707,13 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_governance("classification", scheme_path, "confidentialite"),
         store=stores.ClassificationStore(),
         lister=lists.classifications,
+        index_lister=lists.classifications_indexed,
+        index_facts=f"{GOVERNANCE_DIR}/",
         identity_paths=("$.id",),
     ),
     DocumentType(
         name="certification",
+        validation=(_READABLE, _GOVERNANCE),
         description="A certification that can be granted to assets.",
         label="certification",
         identity=(IdentityField("slug", "Slug of the certification.", f"{_SLUG}, e.g. 'or'"),),
@@ -621,6 +724,8 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_certification,
         store=stores.CertificationStore(),
         lister=lists.certifications,
+        index_lister=lists.certifications_indexed,
+        index_facts=f"{GOVERNANCE_DIR}/",
         identity_paths=("$.slug", "$.id"),
     ),
 )
@@ -672,6 +777,7 @@ DOCUMENT_TYPES = (
     *DOCUMENT_TYPES,
     DocumentType(
         name="regle_tag",
+        validation=(_READABLE, _GOVERNANCE),
         description=(
             "A tag rule: puts governed tags on raw objects from what the code says of them. "
             "Native rules (provided by Ossie) are listed too: only 'enabled' changes."
@@ -685,10 +791,13 @@ DOCUMENT_TYPES = (
         locator=_rule("regle_tag", tag_rule_service, _tag_rule_ids),
         store=stores.TagRuleStore(),
         lister=lists.tag_rule_items,
+        index_lister=lists.tag_rule_items_indexed,
+        index_facts=f"{GOVERNANCE_DIR}/",
         identity_paths=("$.id",),
     ),
     DocumentType(
         name="regle_classification",
+        validation=(_READABLE, _GOVERNANCE),
         description=(
             "A classification rule: gives a classification level to fields or objects. "
             "Native rules (provided by Ossie) are listed too: only 'enabled' changes."
@@ -704,10 +813,13 @@ DOCUMENT_TYPES = (
         ),
         store=stores.ClassificationRuleStore(),
         lister=lists.classification_rule_items,
+        index_lister=lists.classification_rule_items_indexed,
+        index_facts=f"{GOVERNANCE_DIR}/",
         identity_paths=("$.id",),
     ),
     DocumentType(
         name="regles_tri",
+        validation=(_READABLE, _MANIFEST),
         description=(
             "The sorting rules of a source (they set noise aside in the curation): the "
             "whole list, in the source's manifest. Nothing else of the manifest is touched."
@@ -721,9 +833,12 @@ DOCUMENT_TYPES = (
         locator=_tri_rules,
         store=stores.TriRulesStore(),
         lister=lists.tri_rules,
+        index_lister=lists.tri_rules_indexed,
+        index_facts=f"{SOURCES_DIR}/",
     ),
     DocumentType(
         name="profil_relation",
+        validation=(_READABLE,),
         description=(
             "A relation profile: naming conventions that give the virtual relations of SQL "
             "sources without declared foreign keys (e.g. ACCOUNT_HK points to "
@@ -743,6 +858,8 @@ DOCUMENT_TYPES = (
         locator=_relation_profile,
         store=stores.RelationProfileStore(),
         lister=lists.relation_profile_items,
+        index_lister=lists.relation_profile_items_indexed,
+        index_facts=f"{GOVERNANCE_DIR}/",
         identity_paths=("$.id",),
     ),
 )
@@ -757,6 +874,7 @@ DOCUMENT_TYPES = (
     *DOCUMENT_TYPES,
     DocumentType(
         name="domaine",
+        validation=(_READABLE, _DOMAIN),
         description=(
             "A domain: an Ossie semantic model (its datasets, relationships and references "
             "are document types of their own). Its label and description."
@@ -770,11 +888,19 @@ DOCUMENT_TYPES = (
         locator=domains.locate_domain,
         store=domains.DomainStore(),
         lister=domains.domain_items,
+        index_lister=domains.domain_items_indexed,
+        index_facts=f"{DOMAINS_DIR}/",
         identity_paths=("$.name",),
         content_schema=domains.domain_schema,
     ),
     DocumentType(
         name="dataset",
+        validation=(
+            _READABLE,
+            _DOMAIN,
+            RuleDeclaration("dataset_description", "document"),
+            _REFERENCES,
+        ),
         description=(
             "A dataset of a domain: its Ossie 0.1.1 part (as the Ossie document writes it) "
             "and its extension part. Ossie stores it in the right file."
@@ -788,10 +914,13 @@ DOCUMENT_TYPES = (
         locator=domains.locate_dataset,
         store=domains.DatasetStore(),
         lister=domains.dataset_items,
+        index_lister=domains.dataset_items_indexed,
+        index_facts=f"{DOMAINS_DIR}/",
         content_schema=domains.dataset_schema,
     ),
     DocumentType(
         name="relation_dataset",
+        validation=(_READABLE, _DOMAIN, _REFERENCES),
         description=(
             "An Ossie relationship (foreign key) between two datasets of a domain, "
             "consultable both or virtual both."
@@ -805,11 +934,14 @@ DOCUMENT_TYPES = (
         locator=domains.locate_relation,
         store=domains.RelationStore(),
         lister=domains.relation_items,
+        index_lister=domains.relation_items_indexed,
+        index_facts=f"{DOMAINS_DIR}/",
         identity_paths=("$.name",),
         content_schema=domains.relation_schema,
     ),
     DocumentType(
         name="reference_dataset",
+        validation=(_READABLE, _DOMAIN, _REFERENCES),
         description=(
             "An object link between two datasets without key columns (a property pointing "
             "to another object): an extension, Ossie 0.1.1 cannot express it."
@@ -823,6 +955,8 @@ DOCUMENT_TYPES = (
         locator=domains.locate_reference,
         store=domains.ReferenceStore(),
         lister=domains.reference_items,
+        index_lister=domains.reference_items_indexed,
+        index_facts=f"{DOMAINS_DIR}/",
         identity_paths=("$.name",),
         content_schema=domains.reference_schema,
     ),
@@ -839,6 +973,7 @@ DOCUMENT_TYPES = (
     *DOCUMENT_TYPES,
     DocumentType(
         name="source",
+        validation=(_READABLE, _MANIFEST),
         description=(
             "A data source declared in the space: its manifest (label, type, connection name, "
             "parameters, relation profiles, sorting rules). Read-only: produced by "
@@ -854,12 +989,15 @@ DOCUMENT_TYPES = (
         locator=_source,
         store=stores.ReadOnlyStore("source", _SOURCE_ACTIONS),
         lister=lists.sources,
+        index_lister=lists.sources_indexed,
+        index_facts=f"{SOURCES_DIR}/",
         list_filters=(lists.SOURCE_TYPE,),
         writable=False,
         produced_by=_SOURCE_ACTIONS,
     ),
     DocumentType(
         name="contrat",
+        validation=(_READABLE,),
         description=(
             "An OpenAPI contract deposited on an OpenAPI source, one per version: its content "
             "as deposited. Read-only: produced by deposit_contract and remove_contract."
@@ -876,11 +1014,14 @@ DOCUMENT_TYPES = (
         locator=_contract,
         store=stores.ReadOnlyStore("contrat", _CONTRACT_ACTIONS),
         lister=lists.contracts,
+        index_lister=lists.contracts_indexed,
+        index_facts=f"{SOURCES_DIR}/",
         writable=False,
         produced_by=_CONTRACT_ACTIONS,
     ),
     DocumentType(
         name="schema_raw",
+        validation=(_RAW_READABLE, RuleDeclaration("broken_ref", "cross_file", "warning")),
         description=(
             "A raw schema collected from a source (one per object: table, entity, API "
             "schema). Read-only: produced by collect_source."
@@ -894,6 +1035,8 @@ DOCUMENT_TYPES = (
         locator=_schema_file("schema_raw", RAW_DIR),
         store=stores.ReadOnlyStore("schéma raw", ("collect_source",)),
         lister=lists.raw_schemas,
+        index_lister=lists.raw_schemas_indexed,
+        index_facts=f"{SOURCES_DIR}/",
         list_filters=(lists.RAW_KIND, lists.RAW_MODULE),
         writable=False,
         produced_by=("collect_source",),
@@ -901,6 +1044,7 @@ DOCUMENT_TYPES = (
     ),
     DocumentType(
         name="extension_raw",
+        validation=(_RAW_READABLE, _RAW_REFERENCES),
         description=(
             "The extension of a raw object, written by the parser next to its schema: the "
             "methods of a class, the free functions of a module, their entry points (HTTP "
@@ -916,12 +1060,15 @@ DOCUMENT_TYPES = (
         locator=_raw_extension,
         store=stores.ReadOnlyStore("extension raw", ("collect_source",)),
         lister=lists.raw_extensions,
+        index_lister=lists.raw_extensions_indexed,
+        index_facts=f"{SOURCES_DIR}/",
         list_filters=(lists.RAW_MODULE,),
         writable=False,
         produced_by=("collect_source",),
     ),
     DocumentType(
         name="point_entree",
+        validation=(_RAW_READABLE,),
         description=(
             "An entry point of the code: an HTTP route (verb and route), a background task or "
             "a message consumer, with the method and the class or module that carries it, its "
@@ -954,12 +1101,52 @@ DOCUMENT_TYPES = (
         locator=_entry_point,
         store=lists.EntryPointStore("point d'entrée", ("collect_source",)),
         lister=lists.entry_points,
+        index_lister=lists.entry_points_indexed,
+        index_facts=f"{SOURCES_DIR}/",
         list_filters=(lists.ENTRY_MODULE, lists.ENTRY_CONTRACT, lists.ENTRY_KIND),
         writable=False,
         produced_by=("collect_source",),
     ),
     DocumentType(
+        name="vue_module",
+        validation=(_RAW_READABLE,),
+        description=(
+            "The display settings of a module in the Explorer 'Application' view "
+            "(its view file, next to the module schema in raw/): for each link from the module "
+            "to another module of "
+            "the source, the anchors of the connector ('auto' or a side of the box with a "
+            "position). read_document gives the effective content: the stored anchors, and "
+            "'auto' for a link without an entry or when the file is absent. Read-only: the "
+            "anchors are chosen in the Explorer, the links come from collect_source."
+        ),
+        label="vue de module",
+        identity=(
+            _SOURCE_FIELD,
+            IdentityField(
+                "module",
+                "Key of the module ('module-…'), or the name of its raw schema "
+                "(list_documents(document_type='schema_raw', filters={kind: 'module'})).",
+                "the module key",
+            ),
+        ),
+        standard="vue-module",
+        syntax="jsonpath",
+        capability="sources:collect",
+        read_capability="sources:read",
+        locator=_module_view,
+        store=stores.ModuleViewStore(),
+        lister=lists.module_views,
+        writable=False,
+        produced_by=("collect_source",),
+        read_only_reason=stores.MODULE_VIEW_READ_ONLY,
+    ),
+    DocumentType(
         name="schema_asset",
+        validation=(
+            _READABLE,
+            RuleDeclaration("broken_ref", "cross_file"),
+            RuleDeclaration("orphan_asset", "cross_file", "warning"),
+        ),
         description=(
             "The schema of an asset retained from a raw object for the semantic layer. "
             "Read-only: produced by retain_asset, enrich_asset and refresh_assets."
@@ -975,6 +1162,8 @@ DOCUMENT_TYPES = (
             "schéma d'asset", ("retain_asset", "enrich_asset", "refresh_assets")
         ),
         lister=lists.asset_schemas,
+        index_lister=lists.asset_schemas_indexed,
+        index_facts=f"{SOURCES_DIR}/",
         writable=False,
         produced_by=("retain_asset", "enrich_asset", "refresh_assets"),
         is_schema=True,
