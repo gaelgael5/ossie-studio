@@ -1633,7 +1633,8 @@ export interface ManualDatasetBody {
   confirm?: boolean
 }
 export interface DomainImpact {
-  kind: 'relationship' | 'reference'
+  /** `metric` : une métrique de modèle suit le renommage du dataset (ticket 68acadff). */
+  kind: 'relationship' | 'reference' | 'metric'
   name: string
   effect: 'follows' | 'removed'
 }
@@ -1663,10 +1664,20 @@ export interface DomainReference {
   kind: string
   cardinality: string
 }
+/** Métrique de modèle (ticket 68acadff) : écrite dans le document Ossie de ses datasets. */
+export interface DomainMetric {
+  name: string
+  expression: string
+  datasets: string[]
+  datatype: string
+  description: string
+  consultable?: boolean
+}
 export interface DomainDetail extends DomainSummary {
   datasets: DomainDataset[]
   relationships: DomainRelationship[]
   references: DomainReference[]
+  metrics?: DomainMetric[]
   /** Types de champ proposés (liste d'Ossie 0.3), servis par le serveur. */
   datatypes: string[]
 }
@@ -3167,6 +3178,22 @@ export const api = {
   deleteDomainReference: (spaceId: string, branchId: string, name: string, reference: string) =>
     apiFetch<DomainDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/references/${encodeURIComponent(reference)}`,
+      { method: 'DELETE' },
+    ),
+  // Métriques de modèle (ticket 68acadff).
+  createDomainMetric: (spaceId: string, branchId: string, name: string, body: DomainMetric) =>
+    apiFetch<DomainDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/metrics`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  saveDomainMetric: (spaceId: string, branchId: string, name: string, metric: string, body: DomainMetric) =>
+    apiFetch<DomainDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/metrics/${encodeURIComponent(metric)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  deleteDomainMetric: (spaceId: string, branchId: string, name: string, metric: string) =>
+    apiFetch<DomainDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/metrics/${encodeURIComponent(metric)}`,
       { method: 'DELETE' },
     ),
   // Reprendre des champs disponibles de l'asset dans un dataset dérivé (ticket f4cf2f77).

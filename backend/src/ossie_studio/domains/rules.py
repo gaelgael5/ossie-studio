@@ -46,7 +46,7 @@ from ossie_studio.sources.referentiel_links import OK, read_targets
 
 # Préfixes des avertissements de lecture (`Domain.warnings`) qui sont des
 # entrées orphelines du `.extend.yaml`, et non une invalidité du document.
-_ORPHANS = ("extend_orphan_dataset", "extend_orphan_reference")
+_ORPHANS = ("extend_orphan_dataset", "extend_orphan_reference", "extend_orphan_metric")
 
 
 class DomainRule:

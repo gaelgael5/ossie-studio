@@ -167,6 +167,15 @@ ERROR_CODES: tuple[str, ...] = (
     # Champs disponibles d'un dataset dérivé (ticket f4cf2f77).
     "dataset_not_derived",
     "field_not_available",
+    # Métriques de modèle (ticket 68acadff).
+    "metric_name_required",
+    "metric_name_taken",
+    "metric_expression_required",
+    "metric_datatype_invalid",
+    "metric_datasets_required",
+    "metric_dataset_missing",
+    "metric_cross_document",
+    "metric_not_found",
     "review_branch_behind",
     "review_stale",
     "draft_path_invalid",

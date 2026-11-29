@@ -12,6 +12,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { DomainLinks } from './DomainLinks'
+import { DomainMetrics } from './DomainMetrics'
 import { ManualDatasetDialog } from './ManualDatasetDialog'
 import { LinkReferentielDialog, ReferentielLinkCell } from '../curation/ReferentielLink'
 import type { LinkableProperty } from '../curation/ReferentielLink'
@@ -672,7 +673,7 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
   const linksOf = (dataset: string) =>
     [...(domain?.relationships ?? []), ...(domain?.references ?? [])].filter(
       (l) => l.from_dataset === dataset || l.to_dataset === dataset,
-    ).length
+    ).length + (domain?.metrics ?? []).filter((m) => m.datasets.includes(dataset)).length
   // Le dataset dérivé suit son asset (ticket f4cf2f77) : un asset orphelin ou absent
   // ne change rien au dataset, l'écran le signale.
   const orphans = domain?.datasets.filter((d) => d.asset_state === 'orphan').map((d) => d.name) ?? []
@@ -767,6 +768,7 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
               </section>
             ) : null}
             <DomainLinks spaceId={spaceId} branchId={branchId} domain={domain} canWrite={canWrite} />
+            <DomainMetrics spaceId={spaceId} branchId={branchId} domain={domain} canWrite={canWrite} />
           </div>
           <section className="panel stack stack-tight">
             <h3>{t('domainGraph')}</h3>
