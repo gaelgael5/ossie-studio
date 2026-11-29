@@ -67,7 +67,10 @@ function documentOf(properties: Record<string, unknown> = {}, title = 'Processus
   if (Object.keys(properties).length > 0) doc.properties = properties
   return doc
 }
-function detailOf(options: { properties?: Record<string, unknown>; usage?: Record<string, number>; objects?: number } = {}) {
+type Cats = { categories: { slug: string; label: string }[]; properties: Record<string, string> }
+function detailOf(
+  options: { properties?: Record<string, unknown>; usage?: Record<string, number>; objects?: number; categories?: Cats } = {},
+) {
   const document = documentOf(options.properties)
   return {
     slug: 'processus-de-vente',
@@ -88,6 +91,8 @@ function detailOf(options: { properties?: Record<string, unknown>; usage?: Recor
       { slug: 'application', title: 'Application', archimate: 'ApplicationComponent' },
       { slug: 'processus-de-vente', title: 'Processus de vente', archimate: 'BusinessProcess' },
     ],
+    categories: options.categories ?? { categories: [], properties: {} },
+    extend_path: 'cartographie/types/processus-de-vente.extend.yaml',
   }
 }
 
@@ -105,8 +110,9 @@ function setup(options: { capabilities?: string[]; detail?: ReturnType<typeof de
       else if (path === `${BASE}/catalogue`) body = CATALOG
       else if (path === `${BASE}/types/processus-de-vente` && method === 'GET') body = detail
       else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT') {
-        const schema = JSON.parse(String(init?.body)).schema as Record<string, unknown>
-        body = { ...detail, document: schema, yaml: stringify(schema), revision: 'draft:2' }
+        const sent = JSON.parse(String(init?.body)) as { schema: Record<string, unknown>; categories?: Cats }
+        const schema = sent.schema
+        body = { ...detail, document: schema, yaml: stringify(schema), categories: sent.categories ?? detail.categories, revision: 'draft:2' }
       } else if (path === `${BASE}/types/processus-de-vente` && method === 'DELETE') body = { deleted: 'processus-de-vente', revision: 'draft:3' }
       else if (path === `${BASE}/types`) body = { readonly: false, types: [] }
       else if (path === `${BASE}/types/processus-de-vente/imports`) body = { imports: [] }
@@ -142,6 +148,11 @@ function setup(options: { capabilities?: string[]; detail?: ReturnType<typeof de
     </QueryClientProvider>,
   )
   return calls
+}
+
+function lastCategories(calls: { method: string; path: string; body?: string }[]) {
+  const put = calls.filter((c) => c.method === 'PUT').at(-1)
+  return put ? (JSON.parse(put.body!).categories as Cats) : null
 }
 
 function lastPut(calls: { method: string; path: string; body?: string }[]) {
@@ -510,4 +521,102 @@ describe('Cartographie — imports d’un type (ticket 49952be0)', () => {
     expect(screen.queryByRole('button', { name: 'Supprimer PRC-A' })).not.toBeInTheDocument()
   })
 
+})
+
+describe('Cartographie — catégories des propriétés d’un type (ticket fc3d76ee)', () => {
+  const PROPS = { criticite: { type: 'string' }, referent: { type: 'string' }, cout: { type: 'integer' } }
+  const TWO: Cats = {
+    categories: [
+      { slug: 'classification', label: 'Classification' },
+      { slug: 'responsables', label: 'Responsables' },
+    ],
+    properties: { criticite: 'classification', cout: 'classification', referent: 'responsables' },
+  }
+
+  it('« Nouvelle catégorie… » depuis une propriété : créée, la propriété y est rangée, envoyée avec le type (critère 1)', async () => {
+    const calls = setup({ detail: detailOf({ properties: PROPS }) })
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    await openProperties()
+    const user = userEvent.setup()
+    const panel = screen.getByRole('region', { name: 'Catégories' })
+    expect(within(panel).getByText('Aucune catégorie.')).toBeInTheDocument()
+    await user.selectOptions(within(panel).getByLabelText('Catégorie de criticite'), '+ Nouvelle catégorie…')
+    await user.type(within(panel).getByLabelText('Libellé'), 'Classification')
+    expect(within(panel).getByLabelText('Slug')).toHaveValue('classification')
+    await user.click(within(panel).getByRole('button', { name: 'Créer' }))
+    expect(within(panel).getByLabelText('Catégorie de criticite')).toHaveValue('classification')
+    expect(within(panel).getByLabelText('Catégorie de referent')).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastCategories(calls)).not.toBeNull())
+    expect(lastCategories(calls)).toEqual({
+      categories: [{ slug: 'classification', label: 'Classification' }],
+      properties: { criticite: 'classification' },
+    })
+    // Le schéma envoyé est celui du type, sans annotation de catégorie.
+    expect(JSON.stringify(lastPut(calls))).not.toContain('classification')
+  })
+
+  it('renommer garde le slug, réordonner, supprimer une catégorie utilisée annonce le nombre (critères 2 à 4)', async () => {
+    const calls = setup({ detail: detailOf({ properties: PROPS, categories: TWO }) })
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    await openProperties()
+    const user = userEvent.setup()
+    const panel = screen.getByRole('region', { name: 'Catégories' })
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await user.click(within(panel).getByRole('button', { name: 'Renommer « Classification »' }))
+    const input = within(panel).getByLabelText('Libellé de la catégorie classification')
+    await user.clear(input)
+    await user.type(input, 'Classement{Enter}')
+    await user.click(within(panel).getByRole('button', { name: 'Descendre « Classement »' }))
+    await user.click(within(panel).getByRole('button', { name: 'Supprimer « Responsables »' }))
+    expect(within(panel).getByText('Supprimer « Responsables » ? Sa propriété passera « Sans catégorie ».')).toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: 'Supprimer' }))
+    expect(within(panel).getByLabelText('Catégorie de referent')).toHaveValue('')
+    await user.click(within(panel).getByRole('button', { name: 'Supprimer « Classement »' }))
+    expect(within(panel).getByText('Supprimer « Classement » ? Ses 2 propriétés passeront « Sans catégorie ».')).toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: 'Annuler' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastCategories(calls)).not.toBeNull())
+    expect(lastCategories(calls)).toEqual({
+      categories: [{ slug: 'classification', label: 'Classement' }],
+      properties: { criticite: 'classification', cout: 'classification' },
+    })
+  })
+
+  it('une propriété renommée garde sa catégorie, une propriété retirée la perd ; Annuler rétablit (critère 5)', async () => {
+    const calls = setup({ detail: detailOf({ properties: PROPS, categories: TWO, usage: {} }) })
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    await openProperties()
+    const user = userEvent.setup()
+    visualChange.current = (m) => ({ ...m, properties: { niveau: { type: 'string' }, referent: { type: 'string' }, cout: { type: 'integer' } } })
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
+    expect(screen.getByLabelText('Catégorie de niveau')).toHaveValue('classification')
+    visualChange.current = (m) => ({ ...m, properties: { niveau: { type: 'string' }, referent: { type: 'string' } } })
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastCategories(calls)).not.toBeNull())
+    expect(lastCategories(calls)!.properties).toEqual({ niveau: 'classification', referent: 'responsables' })
+  })
+
+  it('Annuler rétablit les catégories enregistrées', async () => {
+    setup({ detail: detailOf({ properties: PROPS, categories: TWO }) })
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    await openProperties()
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByLabelText('Catégorie de referent'), 'Sans catégorie')
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled()
+    await user.click(screen.getAllByRole('button', { name: 'Annuler' })[0])
+    expect(screen.getByLabelText('Catégorie de referent')).toHaveValue('responsables')
+  })
+
+  it('sans le droit de modifier : catégories visibles, non modifiables (critère 9)', async () => {
+    setup({ capabilities: ['cartographie:read'], detail: detailOf({ properties: PROPS, categories: TWO }) })
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    await openProperties()
+    const panel = screen.getByRole('region', { name: 'Catégories' })
+    expect(within(panel).getByTestId('carto-category-classification')).toHaveTextContent('Classification')
+    expect(within(panel).queryByRole('combobox')).not.toBeInTheDocument()
+    expect(within(panel).queryByRole('button')).not.toBeInTheDocument()
+    expect(within(panel).getAllByText('Responsables').length).toBeGreaterThan(0)
+  })
 })

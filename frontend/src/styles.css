@@ -5251,3 +5251,64 @@ body.split-dragging {
     border: none;
   }
 }
+/* Catégories des propriétés d'un type (ticket fc3d76ee) : sous les propriétés
+   ajoutées, au-dessus des propriétés de base. */
+.carto-categories {
+  margin-top: 16px;
+  padding: 8px 12px;
+}
+.carto-categories-head {
+  justify-content: space-between;
+  align-items: center;
+}
+.carto-categories-sub {
+  margin-top: 12px;
+}
+.carto-category-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.carto-category-item {
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.carto-category-label {
+  font-weight: 600;
+}
+.carto-category-actions,
+.carto-category-confirm {
+  margin-left: auto;
+  gap: 4px;
+  align-items: center;
+}
+.carto-category-new {
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.carto-category-new .field {
+  flex: 1 1 160px;
+  margin: 0;
+}
+/* La colonne de l'éditeur visuel peut descendre à 260 px (barre de séparation) :
+   le choix de catégorie tient dans sa cellule au lieu de déborder du panneau. */
+.carto-category-table {
+  width: 100%;
+  table-layout: fixed;
+}
+.carto-category-table td:first-child {
+  width: 45%;
+  overflow-wrap: anywhere;
+}
+.carto-category-table select {
+  width: 100%;
+  min-width: 0;
+  max-width: 260px;
+}
+.carto-category-item {
+  flex-wrap: wrap;
+}
