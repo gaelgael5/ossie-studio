@@ -7,6 +7,7 @@ import type { PendingPublication, PublicationFilter, PublishReadiness, PublishRe
 import { errorMessages } from '../errors'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { DraftBlocks } from '../components/DraftTree'
+import { SourceChanges } from '../components/SourceChanges'
 import { ErrorList } from '../components/ErrorList'
 import { ImpactsSection } from '../components/ImpactsSection'
 import { MergeDialog } from '../components/MergeDialog'
@@ -304,7 +305,16 @@ export function PublishPage() {
         {objects.length === 0 ? (
           <div className="empty-note">{t('draftEmpty')}</div>
         ) : (
-          <DraftBlocks files={objects} conflicts={conflicts} onOpen={setOpened} />
+          <DraftBlocks
+            files={objects}
+            conflicts={conflicts}
+            onOpen={setOpened}
+            content={{
+              sources: (tree) => (
+                <SourceChanges spaceId={spaceId} branchId={branchId} onOpen={setOpened} fallback={tree} conflicts={conflicts} />
+              ),
+            }}
+          />
         )}
         {opened ? <MergeDialog spaceId={spaceId} branchId={branchId} path={opened} onClose={() => setOpened(null)} /> : null}
         <ImpactsSection spaceId={spaceId} branchId={branchId} />
