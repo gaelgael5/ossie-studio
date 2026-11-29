@@ -441,7 +441,6 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
   it('un autre fichier déposé part avec l’import', async () => {
     const calls = setup()
     const user = await openTemplate()
-    const panel = screen.getByRole('region', { name: 'Importer' })
     // « Importer un fichier… » ouvre le choix ; l'import part dès le fichier choisi.
     expect(screen.getByRole('button', { name: 'Importer un fichier…' })).toBeEnabled()
     const file = new File(['Pays;Mode;Delai\nFR;site;2\n'], 'novembre.csv', { type: 'text/csv' })
