@@ -5348,3 +5348,8 @@ body.split-dragging {
 .ref-head-actions {
   margin-left: auto;
 }
+@media (max-width: 900px) {
+  .ref-template-layout.ref-template-layout-wide {
+    grid-template-columns: 1fr;
+  }
+}
