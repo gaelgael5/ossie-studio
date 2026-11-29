@@ -22,6 +22,8 @@ dépendances de droits de l'adaptateur) au moment de la définition.
 """
 
 import asyncio
+import base64
+import binascii
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
@@ -108,6 +110,13 @@ class ReadingBody(BaseModel):
     sheet: str = ""
 
 
+class ExampleBody(ReadingBody):
+    """Réglages de lecture et, en attente d'enregistrement, un autre fichier d'exemple
+    (ticket c7610715) : en base64, l'écran le montre avant « Enregistrer »."""
+
+    example: str | None = Field(default=None, max_length=MAX_EXAMPLE_BYTES * 4 // 3 + 8)
+
+
 class ColumnBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     column: str = Field(min_length=1, max_length=200)
@@ -131,6 +140,10 @@ class TemplateBody(BaseModel):
 class TrialBody(TemplateBody):
     # La stratégie de suppression à essayer ; absente : celle enregistrée avec l'import.
     deletion: Deletion | None = None
+    # Le fichier d'exemple en attente (base64) et ses réglages de lecture (ticket
+    # c7610715) ; absents : ceux enregistrés.
+    example: str | None = Field(default=None, max_length=MAX_EXAMPLE_BYTES * 4 // 3 + 8)
+    reading: ReadingBody | None = None
 
 
 class DeletionBody(BaseModel):
@@ -221,6 +234,19 @@ def _detected(decl: ImportDeclaration, raw: bytes) -> ImportDeclaration:
         return decl
     encoding, separator = detect_reading(raw)
     return replace(decl, encoding=encoding, separator=separator or decl.separator)
+
+
+def _pending(example: str | None) -> bytes | None:
+    """Le fichier d'exemple en attente d'enregistrement (base64), ou None."""
+    if example is None:
+        return None
+    try:
+        raw = base64.b64decode(example, validate=True)
+    except (binascii.Error, ValueError):
+        raise ApiError("import_example_invalid", status_code=400) from None
+    if len(raw) > MAX_EXAMPLE_BYTES:
+        raise ApiError("import_example_too_large", status_code=413, limit=MAX_EXAMPLE_BYTES)
+    return raw
 
 
 def _example_of(imp: Import, reading: ReadingBody | None, raw: bytes | None = None) -> Example:
@@ -495,7 +521,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         space_id: uuid.UUID,
         branch_id: uuid.UUID,
         slug: str,
-        body: ReadingBody | None = None,
+        body: ExampleBody | None = None,
         q: str = "",
         colonne: str = "",
         lignes: str = "",
@@ -511,6 +537,9 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             return read_one(owner, slug)(root), adapter.properties(root, owner)
 
         imp, properties = await handle.read(read)
+        pending = _pending(body.example if body is not None else None)
+        if pending is not None:
+            imp = replace(imp, example=pending)
         decl = imp.declaration
         out: dict[str, object] = {}
         if decl.format == "xlsx" and imp.example:
@@ -534,6 +563,35 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         )
         return {**result, **out, "comparison": comparison, "properties": properties}
 
+    @router.post("/{slug}/exemple/detection")
+    async def detect_example(
+        request: Request,
+        conn: ConnDep,
+        crypto: CryptoDep,
+        user: Reader,
+        workdir: DraftWorkdirDep,
+        space_id: uuid.UUID,
+        branch_id: uuid.UUID,
+        slug: str,
+        file: UploadFile,
+    ) -> dict[str, object]:
+        """Les réglages de lecture devinés sur un fichier d'exemple choisi mais pas
+        encore enregistré (ticket c7610715) ; rien n'est écrit. Les mêmes que ceux
+        que le dépôt (`PUT …/exemple`) enregistrerait."""
+        raw = await file.read(MAX_EXAMPLE_BYTES + 1)
+        if len(raw) > MAX_EXAMPLE_BYTES:
+            raise ApiError("import_example_too_large", status_code=413, limit=MAX_EXAMPLE_BYTES)
+        owner = owner_of(request)
+        handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
+        imp = await handle.read(read_one(owner, slug))
+        decl = _detected(imp.declaration, raw)
+        return {
+            "separator": decl.separator,
+            "encoding": decl.encoding,
+            "header": decl.header,
+            "sheet": decl.sheet,
+        }
+
     @router.post("/{slug}/resoudre")
     async def resolve(
         request: Request,
@@ -544,7 +602,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         space_id: uuid.UUID,
         branch_id: uuid.UUID,
         slug: str,
-        body: ReadingBody | None = None,
+        body: ExampleBody | None = None,
     ) -> dict[str, object]:
         """« Résoudre le template » (ticket 0598c41b) : un template écrit d'après le
         modèle (toutes ses propriétés) et les colonnes du fichier d'exemple lues avec
@@ -556,6 +614,9 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             return read_one(owner, slug)(root), adapter.skeleton(root, owner)
 
         imp, (fields, group) = await handle.read(read)
+        pending = _pending(body.example if body is not None else None)
+        if pending is not None:
+            imp = replace(imp, example=pending)
         try:
             example = _example_of(imp, body)
         except ApiError:
@@ -711,7 +772,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
 
         target, current, imp, created = await handle.read(read)
         deletion = body.deletion or imp.declaration.deletion
-        example = _example_of(imp, None)
+        example = _example_of(imp, body.reading, _pending(body.example))
         return run_template(target, current, body.template, example, deletion, created)
 
     @router.post("/{slug}/erreurs.csv")
@@ -781,7 +842,10 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         - **fusion** : corrige les éléments qui diffèrent, ajoute ceux qui manquent ;
           les absents suivent la stratégie de suppression ; un élément à supprimer
           encore utilisé est gardé, et le reste de l'import s'applique ;
-        - **tout ou rien** : la moindre erreur refuse l'import (422
+        - **import partiel** (ticket e55c6b19) : les lignes valides sont écrites, celles
+          en erreur écartées et listées dans le compte rendu (`errors`) ; un élément
+          qu'une ligne en erreur visait n'est pas supprimé. Seuls un template illisible
+          ou un fichier sans aucune ligne valide refusent l'import (422
           `import_refused`, compte rendu joint) et rien n'est écrit ;
         - un fichier sans changement n'écrit rien (`revision` nulle) ;
         - chaque import, refusé compris, est journalisé (auteur, fichier, stratégie,
@@ -810,7 +874,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         # Le calcul (une évaluation du template par ligne) ne bloque pas le serveur.
         done = await asyncio.to_thread(transform, target, imp.template, example)
         journal: dict[str, Any] = {"file": file_name, "deletion": deletion}
-        if not done.ok:
+        if not done.writable:
             refused = report(target, current, done)
             await record_import(
                 conn, adapter.journal_type, user, branch_id, owner, slug,
@@ -835,7 +899,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             created = read_created(root, folder(owner), slug)
             plan = deletion_plan(now_target, now, done, deletion, created)
             items = imported_items(now_target, now, done, plan, rejected)
-            assert items is not None  # done.ok
+            assert items is not None  # done.writable
             adapter.write_items(root, owner, now_target, now, items)
             after = created_after(now_target, now, items, created)
             if after != created:

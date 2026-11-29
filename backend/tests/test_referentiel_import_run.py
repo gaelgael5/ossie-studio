@@ -6,6 +6,7 @@ référentiels sont en lecture seule (Gael, 24 novembre)."""
 
 from __future__ import annotations
 
+import base64
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -213,16 +214,17 @@ async def test_supprimer_ce_que_cet_import_a_cree(space: ApiSpace) -> None:
     assert again["deleted"] == 0
 
 
-# --- Critère 3 : tout ou rien ----------------------------------------------------------------
+# --- Critère 3 : import partiel (ticket e55c6b19, était « tout ou rien ») -----------------------
 
 
-async def test_une_erreur_bloque_tout_et_la_ligne_est_donnee(app: FastAPI, space: ApiSpace) -> None:
+async def test_les_lignes_correctes_s_importent_et_les_erreurs_sont_donnees(
+    app: FastAPI, space: ApiSpace
+) -> None:
     bad = _csv([("LU", "site", "2"), ("FR", "site", "x"), ("LU", "site", "3")])
-    refused = await _import(space, bad)
-    assert refused.status_code == 422
-    body = refused.json()
-    assert body["error"] == "import_refused"
-    report = body["error_args"]["report"]
+    answer = await _import(space, bad)
+    assert answer.status_code == 200, answer.text
+    report = answer.json()
+    assert (report["partial"], report["errors"], report["new"]) == (True, 2, 1)
     wheres = {(e["where"], e["code"]) for e in report["error_details"]}
     assert ("ligne 3", "template_conversion") in wheres
     # La clé LU+site deux fois dans le fichier (même code et message que par MCP).
@@ -230,6 +232,18 @@ async def test_une_erreur_bloque_tout_et_la_ligne_est_donnee(app: FastAPI, space
         e["code"] == "values_invalid" and "est déjà présente" in e["message"]
         for e in report["error_details"]
     )
+    # LU (ligne 2) écrit ; FR inchangé (sa ligne est en erreur) ; le doublon écarté.
+    values = await _values(space)
+    assert len(values) == len(VALUES) + 1
+    assert {v["pays"]: v["delai"] for v in values}["LU"] == 2
+    [row] = await _journal(app)
+    assert row["detail"]["outcome"] == "imported"
+
+
+async def test_aucune_ligne_valide_refuse(app: FastAPI, space: ApiSpace) -> None:
+    refused = await _import(space, _csv([("FR", "site", "x"), ("BE", "site", "y")]))
+    assert refused.status_code == 422
+    assert refused.json()["error"] == "import_refused"
     assert len(await _values(space)) == len(VALUES)
     [row] = await _journal(app)
     assert row["detail"]["outcome"] == "refused"
@@ -380,3 +394,40 @@ async def test_journal_et_date_du_dernier_import(app: FastAPI, space: ApiSpace) 
     assert detail["last_import"] == listing["last_import"]
     history = (await space.client.get("/api/audit", params={"type": "referentiel_import"})).json()
     assert len(history["events"]) == 2
+
+
+# --- Fichier d'exemple en attente d'enregistrement (ticket c7610715) ---------------------------
+
+
+async def test_exemple_en_attente_lu_sans_etre_enregistre(space: ApiSpace) -> None:
+    """Un fichier choisi mais pas enregistré : réglages devinés, aperçu, essai (avec
+    la stratégie en attente) le lisent ; l'import enregistré n'a pas changé."""
+    pending = b"Pays,Mode,Delai\nLU,site,2\nMC,site,4\n"
+    before = (await space.client.get(_url(space, "/transporteur"))).json()
+    detected = await space.client.post(
+        _url(space, "/transporteur/exemple/detection"),
+        files={"file": ("n.csv", pending, "text/csv")},
+    )
+    assert detected.status_code == 200, detected.text
+    reading = detected.json()
+    assert (reading["separator"], reading["encoding"]) == (",", "utf-8")
+    encoded = base64.b64encode(pending).decode()
+    preview = await space.client.post(
+        _url(space, "/transporteur/apercu"), json={**reading, "example": encoded}
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["count"] == 2
+    trial = await space.client.post(
+        _url(space, "/transporteur/essai"),
+        json={"template": TEMPLATE, "deletion": "all", "example": encoded, "reading": reading},
+    )
+    assert trial.status_code == 200, trial.text
+    assert (trial.json()["new"], trial.json()["deleted"]) == (2, len(VALUES))
+    after = (await space.client.get(_url(space, "/transporteur"))).json()
+    assert (after["example_size"], after["deletion"], after["separator"]) == (
+        before["example_size"],
+        before["deletion"],
+        before["separator"],
+    )
+    bad = await space.client.post(_url(space, "/transporteur/apercu"), json={"example": "!!"})
+    assert (bad.status_code, bad.json()["error"]) == (400, "import_example_invalid")

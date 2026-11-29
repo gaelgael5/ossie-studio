@@ -23,6 +23,12 @@ refuser (`tags`, par exemple une valeur absente du référentiel lié). Gael : �
 la ligne et laisser l'utilisateur la refuser ». Une ligne refusée par la personne
 (`refused`, désignée par sa place dans le fichier) n'est pas écrite ; elle n'est pas
 non plus absente du fichier : la stratégie de suppression ne la touche pas.
+
+**Import partiel** (ticket e55c6b19, Gael 29/11 : « ça refuse d'importer les lignes
+qui sont correctes, fais en sorte que ça les accepte ») : l'import n'est plus en tout
+ou rien. Les lignes valides sont écrites, celles en erreur écartées et listées. Seuls
+un template illisible ou un fichier sans aucune ligne valide refusent l'import. Une
+ligne en erreur ne fait jamais supprimer l'élément qu'elle visait (`KEPT_IN_ERROR`).
 """
 
 from __future__ import annotations
@@ -64,6 +70,9 @@ ROOT = "$"
 KEPT_STRATEGY = "strategy_keep"
 KEPT_NOT_CREATED = "not_created"
 KEPT_IN_USE = "in_use"
+# Gardé parce qu'une ligne en erreur le visait, ou pourrait le viser (ticket e55c6b19) :
+# la ligne écartée n'est pas une absence voulue.
+KEPT_IN_ERROR = "line_in_error"
 
 
 class ExampleError(Exception):
@@ -419,10 +428,24 @@ class Transformed:
     invalid: frozenset[int] = frozenset()
     # Éléments valides tagués par la cible (rang → tags), que la personne peut refuser.
     tags: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
+    # Clés (au sens de la cible) des éléments produits mais écartés ; `unkeyed` : une
+    # ligne en erreur dont on ne connaît pas la clé (template en échec, clé absente).
+    error_keys: frozenset[Hashable] = frozenset()
+    unkeyed: bool = False
 
     @property
     def ok(self) -> bool:
+        """Aucune erreur : tout le fichier s'écrit."""
         return not self.template_problems and not self.errors
+
+    @property
+    def writable(self) -> bool:
+        """Quelque chose à écrire (ticket e55c6b19) : template lisible et au moins
+        une ligne valide ; les lignes en erreur sont écartées, pas bloquantes. Sans
+        erreur, un fichier vide reste « écrivable » (l'essai calcule ses suppressions)."""
+        if self.template_problems:
+            return False
+        return not self.errors or len(self.invalid) < len(self.produced)
 
     def valid(self) -> list[tuple[int, Any]]:
         return [(i, v) for i, v in enumerate(self.produced) if i not in self.invalid]
@@ -466,12 +489,16 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
             continue
         produced.append(value)
         origins.append(record.where)
-    value_problems: list[ItemProblem] = target.check(produced)
-    for p in value_problems:
-        item = produced[p.index] if 0 <= p.index < len(produced) else None
+    unkeyed = bool(errors)  # une évaluation en échec ne dit pas quelle clé elle visait
+    invalid: set[int] = set()
+    error_keys: set[Hashable] = set()
+
+    def reject(index: int, p: ItemProblem) -> None:
+        nonlocal unkeyed
+        item = produced[index] if 0 <= index < len(produced) else None
         errors.append(
             {
-                "where": origins[p.index] if 0 <= p.index < len(origins) else "",
+                "where": origins[index] if 0 <= index < len(origins) else "",
                 "code": p.code,
                 "message": p.detail,
                 "path": None,
@@ -483,7 +510,31 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
                 "value": _shown_at(item, p.field),
             }
         )
-    invalid = frozenset(p.index for p in value_problems)
+        invalid.add(index)
+        try:
+            key = target.key(item)
+        except TypeError:  # clé non hachable : inconnue, comme absente
+            key = None
+        if key is None:
+            unkeyed = True
+        else:
+            error_keys.add(key)
+
+    for p in target.check(produced):
+        reject(p.index, p)
+    # Cascade (ticket e55c6b19) : écarter des lignes peut en invalider d'autres (une
+    # relation vers un objet de la même liste resté en erreur). On revalide les
+    # restantes jusqu'à stabilité ; chaque tour en écarte au moins une, donc il finit.
+    while invalid:
+        kept = [i for i in range(len(produced)) if i not in invalid]
+        if not kept:
+            break
+        more = [p for p in target.check([produced[i] for i in kept]) if 0 <= p.index < len(kept)]
+        if not more:
+            break
+        for p in more:
+            if kept[p.index] not in invalid:
+                reject(kept[p.index], p)
     tagger = getattr(target, "tags", None)
     found: dict[int, list[dict[str, Any]]] = tagger(produced) if tagger is not None else {}
     return Transformed(
@@ -492,8 +543,10 @@ def transform(target: ImportTarget, source: str, example: Example) -> Transforme
         produced,
         origins,
         errors,
-        invalid,
+        frozenset(invalid),
         {i: t for i, t in sorted(found.items()) if t and i not in invalid},
+        frozenset(error_keys),
+        unkeyed,
     )
 
 
@@ -605,9 +658,12 @@ def deletion_plan(
 ) -> DeletionPlan:
     """Ce que devient chaque élément actuel absent du fichier, selon la stratégie :
     `keep` les garde ; `created` supprime ceux que cet import a créés (`created`) ;
-    `all` les supprime tous. Un élément à supprimer encore utilisé dans l'état final
-    (par un élément qui reste, `target.in_use`) est gardé ; on recommence jusqu'à ce
-    que plus rien ne change (un élément gardé peut en retenir un autre)."""
+    `all` les supprime tous. Un élément qu'une ligne en erreur visait est gardé
+    (`KEPT_IN_ERROR`) ; tous le sont si une ligne en erreur n'a pas de clé connue
+    (ticket e55c6b19 : on ne sait pas ce qu'elle aurait gardé). Un élément à supprimer
+    encore utilisé dans l'état final (par un élément qui reste, `target.in_use`) est
+    gardé ; on recommence jusqu'à ce que plus rien ne change (un élément gardé peut en
+    retenir un autre)."""
     produced = [v for _i, v in done.valid()]
     keys = {target.key(v) for v in produced}
     labels: dict[Hashable, tuple[str, Any]] = {}
@@ -621,6 +677,8 @@ def deletion_plan(
             reasons[key] = KEPT_STRATEGY
         elif deletion == CREATED and key not in created:
             reasons[key] = KEPT_NOT_CREATED
+        elif done.unkeyed or key in done.error_keys:
+            reasons[key] = KEPT_IN_ERROR
     deleting = {k for k in labels if k not in reasons}
     usages: dict[Hashable, tuple[dict[str, Any], ...]] = {}
     in_use = getattr(target, "in_use", None)
@@ -730,6 +788,8 @@ def report(
         differences.append(_absent_payload(absent))
     return {
         "ok": done.ok,
+        # Des lignes en erreur, mais d'autres à écrire (ticket e55c6b19).
+        "partial": done.writable and not done.ok,
         "template_problems": [],
         "lines": done.lines,
         "new": new,
@@ -763,7 +823,7 @@ def run_template(
     """L'essai : applique le template au fichier et compare aux valeurs
     actuelles, suppressions prévues comprises. Rien n'est écrit."""
     done = transform(target, source, example)
-    plan = deletion_plan(target, current, done, deletion, created) if done.ok else None
+    plan = deletion_plan(target, current, done, deletion, created) if done.writable else None
     return report(target, current, done, plan)
 
 
@@ -774,12 +834,13 @@ def imported_items(
     plan: DeletionPlan,
     refused: frozenset[int] = frozenset(),
 ) -> list[Any] | None:
-    """Les éléments après l'import, ou None s'il est refusé (**tout ou rien** : la
-    moindre erreur bloque) : les éléments du fichier remplacent ceux de même clé,
-    les nouveaux s'ajoutent, les absents restent sauf ceux que le plan supprime. Une
-    ligne refusée par la personne (`refused`) n'est pas écrite : l'élément actuel de
-    même clé, s'il y en a un, reste tel quel."""
-    if not done.ok:
+    """Les éléments après l'import, ou None s'il est refusé (template illisible ou
+    aucune ligne valide ; les lignes en erreur sont écartées, ticket e55c6b19) : les
+    éléments du fichier remplacent ceux de même clé, les nouveaux s'ajoutent, les
+    absents restent sauf ceux que le plan supprime. Une ligne refusée par la personne
+    (`refused`) n'est pas écrite : l'élément actuel de même clé, s'il y en a un, reste
+    tel quel."""
+    if not done.writable:
         return None
     produced = [v for i, v in done.valid() if i not in refused]
     deleted = plan.deleted_keys

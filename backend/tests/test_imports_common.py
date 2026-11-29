@@ -20,6 +20,7 @@ from ossie_studio.imports.declaration import (
     parse_declaration,
 )
 from ossie_studio.imports.engine import (
+    KEPT_IN_ERROR,
     KEPT_IN_USE,
     KEPT_NOT_CREATED,
     KEPT_STRATEGY,
@@ -87,7 +88,8 @@ GOOD = CSV.replace(b"B;Beta;-2", b"B;Beta;2")
 def test_fusion_et_strategies_de_suppression() -> None:
     """Ticket 6d36073b : fusion seulement ; l'absent (Z) suit la stratégie."""
     target = FakeTarget()
-    refused = transform(target, TEMPLATE, read_example(DECL, CSV))
+    # Aucune ligne valide : rien à écrire (ticket e55c6b19).
+    refused = transform(target, TEMPLATE, read_example(DECL, b"code;nom;poids\nB;Beta;-2\n"))
     assert imported_items(target, CURRENT, refused, deletion_plan(target, [], refused)) is None
     done = transform(target, TEMPLATE, read_example(DECL, GOOD))
     keep = deletion_plan(target, CURRENT, done, KEEP)
@@ -326,3 +328,71 @@ def test_correspondances_choisies_a_la_main() -> None:
         {"Durée": "delai", "Mode": ""},
     )
     assert resolved == '{\n  "pays": $.Pays,\n  "mode": null,\n  "delai": $["Durée"]#integer\n}\n'
+
+
+# --- Import partiel (ticket e55c6b19) ---------------------------------------------------------
+
+
+def test_les_lignes_correctes_sont_ecrites_malgre_les_erreurs() -> None:
+    """Critère 1 : B est en erreur, A et C s'écrivent ; le compte rendu le dit."""
+    target = FakeTarget()
+    done = transform(target, TEMPLATE, read_example(DECL, CSV))
+    assert done.writable and not done.ok
+    plan = deletion_plan(target, CURRENT, done, KEEP)
+    assert [i["code"] for i in imported_items(target, CURRENT, done, plan) or []] == [
+        "A",
+        "Z",
+        "C",
+    ]
+    summary = report(target, CURRENT, done, plan)
+    assert (summary["ok"], summary["partial"], summary["errors"]) == (False, True, 1)
+    assert (summary["new"], summary["unchanged"]) == (1, 1)
+
+
+def test_une_ligne_en_erreur_ne_fait_pas_supprimer_ce_qu_elle_visait() -> None:
+    """Critère 4 : Z, existant, est en erreur dans le fichier ; « tout supprimer »
+    le garde (raison `line_in_error`) ; Y, absent du fichier, part."""
+    target = FakeTarget()
+    current = [*CURRENT, {"code": "Y", "nom": "Ypsilon", "poids": 1}]
+    done = transform(target, TEMPLATE, read_example(DECL, b"code;nom;poids\nA;Alpha;1\nZ;Z;0\n"))
+    plan = deletion_plan(target, current, done, ALL)
+    assert [a.key for a in plan.deleted] == ["Y"]
+    assert [(a.key, a.reason) for a in plan.kept] == [("Z", KEPT_IN_ERROR)]
+    items = imported_items(target, current, done, plan) or []
+    assert [i["code"] for i in items] == ["A", "Z"] and items[1]["poids"] == 9
+
+
+def test_ligne_sans_cle_connue_aucune_suppression() -> None:
+    """Une ligne dont le template échoue ne dit pas quelle clé elle visait : rien
+    n'est supprimé, mais les lignes valides s'écrivent."""
+    target = FakeTarget()
+    done = transform(target, TEMPLATE, read_example(DECL, b"code;nom;poids\nA;Alpha;1\nQ;Q;x\n"))
+    assert done.writable and done.unkeyed
+    plan = deletion_plan(target, CURRENT, done, ALL)
+    assert not plan.deleted and [(a.key, a.reason) for a in plan.kept] == [("Z", KEPT_IN_ERROR)]
+
+
+class LinkedTarget(FakeTarget):
+    """Un élément peut viser un autre élément de la même liste (`vers`)."""
+
+    def check(self, produced: list[Any]) -> list[ItemProblem]:
+        problems = super().check(produced)
+        codes = {i["code"] for i in produced}
+        for i, item in enumerate(produced):
+            if item.get("vers") and item["vers"] not in codes:
+                problems.append(ItemProblem(i, "cible_absente", "cible absente", "vers"))
+        return problems
+
+
+def test_cascade_une_ligne_qui_visait_une_ligne_ecartee_l_est_aussi() -> None:
+    """Critère 3 : B est en erreur ; C vise B, il est écarté au tour suivant, avec
+    son message ; D vise A et s'écrit."""
+    template = '{"code": $.code, "nom": $.code, "poids": $.poids#integer, "vers": $.vers}'
+    file = b"code;poids;vers\nA;1;\nB;-1;\nC;1;B\nD;1;A\n"
+    target = LinkedTarget()
+    done = transform(target, template, read_example(DECL, file))
+    assert [(e["where"], e["code"]) for e in done.errors] == [
+        ("ligne 3", "poids_invalide"),
+        ("ligne 4", "cible_absente"),
+    ]
+    assert [v["code"] for _i, v in done.valid()] == ["A", "D"]

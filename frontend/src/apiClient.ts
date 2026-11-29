@@ -2232,7 +2232,7 @@ export interface ImportUsage {
 }
 
 /** Pourquoi un élément absent du fichier est gardé (ticket 6d36073b). */
-export type ImportKeptReason = 'strategy_keep' | 'not_created' | 'in_use'
+export type ImportKeptReason = 'strategy_keep' | 'not_created' | 'in_use' | 'line_in_error'
 
 export interface ImportTrialDifference {
   key: string
@@ -2248,6 +2248,8 @@ export interface ImportTrialDifference {
 
 export interface ImportTrial {
   ok: boolean
+  /** Des lignes en erreur, les autres écrites (ticket e55c6b19). */
+  partial?: boolean
   template_problems: TemplateProblem[]
   lines?: number
   new?: number
@@ -3624,7 +3626,9 @@ export interface ImportsApi {
   get: (slug: string) => Promise<ReferentielImportDetail>
   create: (body: { label: string; slug: string; format: 'csv' | 'json' | 'xlsx' }) => Promise<ReferentielImportDetail>
   /** « Résoudre le template » d'après le modèle et les colonnes (ticket 0598c41b). */
-  resolve: (slug: string, reading?: ImportReading) => Promise<{ template: string }>
+  resolve: (slug: string, reading?: ImportReading, example?: string) => Promise<{ template: string }>
+  /** Réglages devinés sur un fichier d'exemple pas encore enregistré (ticket c7610715). */
+  detectExample: (slug: string, file: File) => Promise<ImportReading>
   /** « Ajouter au modèle » une colonne sans propriété (ticket 221d832b). */
   addProperty: (slug: string, column: string) => Promise<{ property: string; type: string; revision: string | null }>
   /** La propriété choisie pour une colonne, "" pour l'ignorer (ticket 47716786). */
@@ -3635,9 +3639,10 @@ export interface ImportsApi {
   /** « Nettoyer » : retire le fichier d'exemple (ticket 34fa9248). */
   clearExample: (slug: string) => Promise<ReferentielImportDetail>
   setReading: (slug: string, reading: ImportReading) => Promise<ReferentielImportDetail>
-  preview: (slug: string, reading?: ImportReading, filter?: ImportPreviewFilter) => Promise<ImportPreview>
+  /** `example` : le fichier d'exemple en attente, en base64 (ticket c7610715). */
+  preview: (slug: string, reading?: ImportReading, filter?: ImportPreviewFilter, example?: string) => Promise<ImportPreview>
   /** L'essai, avec la stratégie de suppression donnée (sinon celle enregistrée). */
-  trial: (slug: string, template: string, deletion?: ImportDeletion) => Promise<ImportTrial>
+  trial: (slug: string, template: string, deletion?: ImportDeletion, pending?: { example: string; reading: ImportReading }) => Promise<ImportTrial>
   /** `review` : les lignes taguées ont été vues, celles de `refuse` ne sont pas écrites. */
   run: (slug: string, file?: File, review?: ImportReview) => Promise<ImportRunResult>
   setDeletion: (slug: string, deletion: ImportDeletion) => Promise<ReferentielImportDetail>
@@ -3670,13 +3675,19 @@ export function importsApi(
     },
     clearExample: (slug) => apiFetch(one(slug, '/exemple'), { method: 'DELETE' }),
     setReading: (slug, reading) => apiFetch(one(slug, '/lecture'), { method: 'PUT', body: JSON.stringify(reading) }),
-    preview: (slug, reading, filter) =>
+    preview: (slug, reading, filter, example) =>
       apiFetch(one(slug, '/apercu') + previewQuery(filter), {
         method: 'POST',
-        body: reading ? JSON.stringify(reading) : undefined,
+        body: reading || example ? JSON.stringify({ ...reading, ...(example ? { example } : {}) }) : undefined,
       }),
-    trial: (slug, template, deletion) =>
-      apiFetch(one(slug, '/essai'), { method: 'POST', body: JSON.stringify({ template, deletion }) }),
+    detectExample: (slug, file) => {
+      const form = new FormData()
+      form.append('file', file)
+      // Une lecture : pas de fusion du brouillon avant écriture (comme le CSV).
+      return apiDownload(one(slug, '/exemple/detection'), form).then(async (blob) => JSON.parse(await blob.text()) as ImportReading)
+    },
+    trial: (slug, template, deletion, pending) =>
+      apiFetch(one(slug, '/essai'), { method: 'POST', body: JSON.stringify({ template, deletion, ...pending }) }),
     /** Importer : le fichier donné, ou sans fichier le fichier d'exemple (ticket a909dc66). */
     errorsCsv: (slug, options = {}) => {
       const form = new FormData()
@@ -3697,8 +3708,11 @@ export function importsApi(
       apiFetch(one(slug, '/suppression'), { method: 'PUT', body: JSON.stringify({ deletion }) }),
     getRun: (slug, runId) => apiFetch(one(slug, `/executions/${runId}`)),
     saveTemplate: (slug, template) => apiFetch(one(slug, '/template'), { method: 'PUT', body: JSON.stringify({ template }) }),
-    resolve: (slug, reading) =>
-      apiFetch(one(slug, '/resoudre'), { method: 'POST', body: reading ? JSON.stringify(reading) : undefined }),
+    resolve: (slug, reading, example) =>
+      apiFetch(one(slug, '/resoudre'), {
+        method: 'POST',
+        body: reading || example ? JSON.stringify({ ...reading, ...(example ? { example } : {}) }) : undefined,
+      }),
     addProperty: (slug, column) => apiFetch(one(slug, '/proprietes'), { method: 'POST', body: JSON.stringify({ column }) }),
     setMapping: (slug, mapping) =>
       apiFetch(one(slug, '/correspondances'), { method: 'PUT', body: JSON.stringify({ mapping }) }),

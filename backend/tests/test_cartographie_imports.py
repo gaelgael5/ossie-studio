@@ -1,6 +1,6 @@
 """Imports d'un type de cartographie (ticket 49952be0) : une ligne = un objet du
 type, comparaison par la clé, fusion seulement, validation par le service de la
-cartographie, tout ou rien, journal ; même module que les référentiels."""
+cartographie, import partiel, journal ; même module que les référentiels."""
 
 from __future__ import annotations
 
@@ -108,19 +108,22 @@ async def test_importer_dix_applications_puis_reimporter(space: ApiSpace) -> Non
     assert await _object(space, "application/APP-OLD") is not None  # absent du fichier : inchangé
 
 
-async def test_une_propriete_invalide_refuse_tout(space: ApiSpace) -> None:
-    """Critère 4 : refus entier, la ligne et la propriété nommées."""
+async def test_une_propriete_invalide_ecarte_sa_ligne(space: ApiSpace) -> None:
+    """Critère 4 : la ligne et la propriété nommées ; les autres lignes s'écrivent
+    (import partiel, ticket e55c6b19)."""
     await _declare(space, "application", APP_TEMPLATE)
     content = _apps(3).replace(b"APP-02;Application 2;haute", b"APP-02;Application 2;moyenne")
-    refused = await _import(space, "application", content)
-    assert refused.status_code == 422, refused.text
-    report = refused.json()["error_args"]["report"]
+    answer = await _import(space, "application", content)
+    assert answer.status_code == 200, answer.text
+    report = answer.json()
+    assert (report["partial"], report["new"], report["errors"]) == (True, 2, 1)
     [error] = report["error_details"]
     assert (error["where"], error["key"]) == ("ligne 3", "APP-02")
     # Même code, même champ et même message que par write_documents (ticket 1612cce4).
     assert (error["code"], error["field"]) == ("carto_object_invalid", "$.proprietes.criticite")
     assert error["message"].startswith("criticite doit être")
-    assert await _object(space, "application/APP-01") is None
+    assert await _object(space, "application/APP-01") is not None
+    assert await _object(space, "application/APP-02") is None
 
 
 async def test_importer_des_relations(space: ApiSpace) -> None:

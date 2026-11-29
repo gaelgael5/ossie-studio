@@ -160,6 +160,7 @@ function setup(
       } else if (path === `${BASE}/transporteur/resoudre`) body = { template: '{"pays": $.Pays}\n' }
       else if (path === `${BASE}/transporteur/proprietes`) body = { property: 'delai', type: 'integer', revision: 'draft:9' }
       else if (path === `${BASE}/transporteur/essai`) body = options.trial ?? TRIAL
+      else if (path === `${BASE}/transporteur/exemple/detection`) body = { separator: ';', encoding: 'utf-8', header: true, sheet: '' }
       else if (path === `${BASE}/transporteur/suppression`) {
         detail = { ...detail, ...JSON.parse(String(init?.body)) }
         body = detail
@@ -176,6 +177,7 @@ function setup(
         ok: status < 400,
         status,
         text: () => Promise.resolve(status === 204 ? '' : JSON.stringify(body)),
+        blob: () => Promise.resolve(new Blob([JSON.stringify(body)])),
       })
     }),
   )
@@ -267,14 +269,25 @@ describe('Référentiels — onglet Imports (ticket cda9c43a)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/lecture'))).toBe(true))
   })
 
-  it('déposer un fichier d’exemple (envoi multipart)', async () => {
+  it('fichier d’exemple choisi : en attente, aperçu sur le nouveau fichier, enregistré par « Enregistrer » (ticket c7610715)', async () => {
     const calls = setup()
     await screen.findByRole('table', { name: /Colonnes du fichier/ })
     const user = userEvent.setup()
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
     const file = new File(['Pays;Mode\nFR;site\n'], 'transporteur.csv', { type: 'text/csv' })
     await user.upload(screen.getByLabelText('Remplacer le fichier d’exemple'), file)
+    expect(await screen.findByText(/Nouveau fichier d’exemple : transporteur\.csv/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeEnabled())
+    // Rien d'écrit ; l'aperçu lit le fichier en attente (base64).
+    expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/exemple'))).toBe(false)
+    await waitFor(() =>
+      expect(calls.some((c) => c.path === `${BASE}/transporteur/apercu` && String(c.body).includes(`"example":"${btoa('Pays;Mode\nFR;site\n')}"`))).toBe(true),
+    )
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/exemple'))).toBe(true))
     expect(calls.find((c) => c.path.endsWith('/exemple'))!.body).toBeInstanceOf(FormData)
+    // La lecture affichée est réécrite après le dépôt (qui la redevine).
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/lecture'))).toBe(true))
   })
 
   it('exécuter le template : compteurs, erreurs rattachées à la ligne, différences', async () => {
@@ -421,7 +434,7 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     )
   })
 
-  it('stratégie de suppression : en haut du fichier d’exemple, aide à droite, enregistrée au choix', async () => {
+  it('stratégie de suppression : en haut du fichier d’exemple, aide à droite, en attente jusqu’à « Enregistrer » (ticket c7610715)', async () => {
     const calls = setup()
     const user = userEvent.setup()
     const select = await screen.findByLabelText('Stratégie de suppression')
@@ -433,9 +446,14 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
       'On supprime tous les éléments absents',
     ])
     await user.selectOptions(select, 'all')
+    expect(await screen.findByText(/Le fichier fait foi pour tout le référentiel/)).toBeInTheDocument()
+    expect(calls.some((c) => c.path.endsWith('/suppression'))).toBe(false)
+    const save = screen.getByRole('button', { name: 'Enregistrer en haut' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/suppression'))).toBe(true))
     expect(JSON.parse(String(calls.find((c) => c.path.endsWith('/suppression'))!.body))).toEqual({ deletion: 'all' })
-    expect(await screen.findByText(/Le fichier fait foi pour tout le référentiel/)).toBeInTheDocument()
+    await waitFor(() => expect(save).toBeDisabled())
   })
 
   it('un autre fichier déposé part avec l’import', async () => {
