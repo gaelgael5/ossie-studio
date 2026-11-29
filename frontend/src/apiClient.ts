@@ -2864,7 +2864,13 @@ export const api = {
     spaceId: string,
     branchId: string,
     slug: string,
-    body: { modele: Record<string, unknown>; graphique: Record<string, unknown>; nouvellesRelations: Record<string, unknown>[] },
+    body: {
+      modele: Record<string, unknown>
+      graphique: Record<string, unknown>
+      nouvellesRelations: Record<string, unknown>[]
+      /** Les objets modifiés dans l'inspecteur du diagramme (ticket 5468fbed). */
+      objets?: { ref: string; name: string; documentation: string; properties: Record<string, unknown> }[]
+    },
   ) =>
     apiFetch<CartoModelSummary & { revision: string | null; created_relations: string[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}`,

@@ -25,8 +25,7 @@ import { useWorkspace } from '../workspace'
 import type { FieldProblems } from '../referentiels/ValuePanel'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { ArchimateIcon } from './ArchimateIcon'
-import { isEmpty, missingRequired, propertyNames } from './FoldedProperties'
-import { PropertyGrid, objectColor } from './PropertyGrid'
+import { FoldedProperties, isEmpty, missingRequired, propertyNames } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
 import { ReferentielFields, linkedProperties, useLinkChoices } from './ReferentielFields'
 import { longDate } from './dates'
@@ -37,6 +36,7 @@ import { cartoObjectPath } from './ObjectsTab'
 import { RelateDialog } from './RelateDialog'
 import type { RelateSource } from './RelateDialog'
 import { IconButton } from '../components/IconButton'
+import { objectColor } from '../propertyGrid/controls'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
 // (/cartographie/objets/<clé>) ou à créer (/cartographie/objets/nouveau) :
@@ -50,7 +50,7 @@ const MarkdownEditor = lazy(() => import('../components/MarkdownEditor'))
 const EDITOR_ID = 'carto-object'
 const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
 // Codes des problèmes du serveur → messages des champs du formulaire (Référentiels).
-export const FIELD_CODES: Record<string, string> = {
+const FIELD_CODES: Record<string, string> = {
   property_required: 'value_required',
   property_unknown: 'value_unknown_property',
   property_invalid: 'other',
@@ -184,11 +184,15 @@ function ObjectEditor({
   const [properties, setProperties] = useState<Props>(detail?.properties ?? {})
   const [opened, setOpened] = useState<string[]>([])
   const [writing, setWriting] = useState(false)
+  // Un nouvel objet lit son type (schéma et catégories des propriétés) ; un objet
+  // existant les reçoit avec sa fiche.
   const typeDetail = useQuery({
     queryKey: ['carto-type', spaceId, branchId, type],
     queryFn: () => api.getCartoType(spaceId, branchId, type),
     enabled: isNew && type !== '',
   })
+  // Les propriétés en erreur selon le schéma du type (validation de la fiche).
+  const [sheetErrors, setSheetErrors] = useState<Set<string>>(new Set())
   const schema = (isNew ? typeDetail.data?.object_schema : detail.schema) ?? null
   const summary = types.find((ty) => ty.slug === type)
   const archimate = isNew ? summary?.archimate ?? '' : detail.archimate
@@ -214,7 +218,11 @@ function ObjectEditor({
         (p) => !same(properties[p], detail.properties[p]),
       ).length
   const dirty = isNew ? Boolean(key || name || documentation || Object.keys(properties).length) : changed > 0
-  const saveable = Boolean(name.trim()) && missing.length === 0 && (!isNew || (key !== '' && keyError === null && type !== ''))
+  const saveable =
+    Boolean(name.trim()) &&
+    missing.length === 0 &&
+    sheetErrors.size === 0 &&
+    (!isNew || (key !== '' && keyError === null && type !== ''))
 
   const invalidate = () =>
     Promise.all(
@@ -260,13 +268,14 @@ function ObjectEditor({
     save.error instanceof ApiRequestError && Array.isArray(save.error.body.error_args?.problems)
       ? (save.error.body.error_args.problems as { code: string; field: string }[])
       : []
+  // Une obligatoire vide est signalée par la fiche elle-même (validation du schéma) :
+  // seuls les refus du serveur s'ajoutent sous les champs.
   const fieldProblems: FieldProblems = new Map()
-  for (const p of missing) fieldProblems.set(p, ['value_required'])
   for (const p of serverProblems) {
     if (p.field && FIELD_CODES[p.code]) fieldProblems.set(p.field, [FIELD_CODES[p.code]])
   }
   const used = detail ? [...detail.relations.outgoing, ...detail.relations.incoming] : []
-  // Pastille de la couleur de l'objet, quand son type a une propriété de couleur.
+  const errorCount = new Set([...sheetErrors, ...fieldProblems.keys()]).size
   const color = objectColor(schema, properties)
 
   return (
@@ -298,7 +307,7 @@ function ObjectEditor({
             </span>
             <div>
               <h1 className="page-title">
-                {color ? <span className="pg-swatch pg-swatch-title" style={{ background: color }} aria-hidden="true" /> : null}
+                {color ? <span className="pg-object-color" style={{ background: color }} /> : null}{' '}
                 {isNew ? name || t('cartoNewObjectTitle') : name || detail.name}
               </h1>
               <div className="carto-type-head">
@@ -312,12 +321,11 @@ function ObjectEditor({
           </div>
           {!readOnly ? (
             <div className="page-actions">
-              {changed > 0 || fieldProblems.size > 0 ? (
-                // « n modifications · n erreurs » (ticket 83c2cf15).
+              {changed > 0 || errorCount > 0 ? (
                 <span className="carto-changed">
                   {[
-                    changed > 0 ? t('cartoChangedFields', { count: changed }) : '',
-                    fieldProblems.size > 0 ? t('cartoErrorsCount', { count: fieldProblems.size }) : '',
+                    changed > 0 ? t('pgChanges', { count: changed }) : '',
+                    errorCount > 0 ? t('pgErrors', { count: errorCount }) : '',
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -463,7 +471,6 @@ function ObjectEditor({
             branchId={branchId}
             detailLinks={detail?.referentiel_links ?? []}
             schema={schema}
-            categories={isNew ? typeDetail.data?.categories : detail.categories}
             typeSlug={type}
             typeTitle={typeTitle}
             properties={properties}
@@ -472,6 +479,9 @@ function ObjectEditor({
             readOnly={readOnly}
             problems={fieldProblems}
             missing={missing}
+            categories={(isNew ? typeDetail.data?.categories : detail.categories) ?? null}
+            categoriesPending={isNew && type !== '' && typeDetail.isPending}
+            onErrors={setSheetErrors}
             onChange={setProperties}
             onOpen={(p) => setOpened((list) => [...list, p])}
           />
@@ -617,7 +627,6 @@ function PropertiesSection({
   branchId,
   detailLinks,
   schema,
-  categories,
   typeSlug,
   typeTitle,
   properties,
@@ -626,14 +635,20 @@ function PropertiesSection({
   readOnly,
   problems,
   missing,
+  categories,
+  categoriesPending,
+  onErrors,
   onChange,
   onOpen,
 }: {
   spaceId: string
   branchId: string
+  categories: CartoCategories | null
+  /** Les catégories du type ne sont pas encore lues : la fiche attend ses sections. */
+  categoriesPending: boolean
+  onErrors: (paths: Set<string>) => void
   detailLinks: CartoObjectReferentielLink[]
   schema: Props | null
-  categories?: CartoCategories
   typeSlug: string
   typeTitle: string
   properties: Props
@@ -674,16 +689,18 @@ function PropertiesSection({
           onChange={onChange}
         />
       ) : null}
-      {shown ? (
-        // Lecture d'abord, sections = catégories du type (ticket 83c2cf15).
-        <PropertyGrid
+      {shown && categoriesPending ? <p className="muted">{t('loading')}</p> : null}
+      {shown && !categoriesPending ? (
+        <FoldedProperties
           schema={shown}
           values={properties}
           saved={saved}
-          categories={categories}
           opened={opened}
           readOnly={readOnly}
           problems={problems}
+          categories={categories}
+          label={t('cartoPropertiesOf', { type: typeTitle || '—' })}
+          onErrors={onErrors}
           onChange={onChange}
           onOpen={onOpen}
         />

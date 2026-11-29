@@ -5353,291 +5353,7 @@ body.split-dragging {
     grid-template-columns: 1fr;
   }
 }
-/* Fiche d'un objet en « property grid » (ticket 83c2cf15) : lecture d'abord, dense
-   et sobre ; couleur primaire seulement pour le focus, la sélection et la valeur
-   modifiée. Aucune couleur écrite en dur : les jetons du thème. */
-.pg {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.pg-section-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 4px;
-  font-family: var(--mono);
-  font-size: 0.82rem;
-  font-weight: 500;
-  font-variant: small-caps;
-  letter-spacing: 0.06em;
-  text-transform: lowercase;
-  color: var(--muted);
-}
-.pg-section-title::after {
-  content: '';
-  flex: 1;
-  border-top: 1px solid var(--border);
-}
-.pg-rows {
-  display: flex;
-  flex-direction: column;
-}
-.pg-row {
-  display: grid;
-  grid-template-columns: minmax(120px, 34%) minmax(0, 1fr);
-  align-items: start;
-  gap: 12px;
-  min-height: 28px;
-  padding: 2px 8px 2px 10px;
-  border-left: 2px solid transparent;
-  border-radius: 4px;
-}
-.pg-row:hover {
-  background: var(--surface-muted);
-}
-.pg-row-modified {
-  border-left-color: var(--primary);
-}
-.pg-row-error .pg-input,
-.pg-row-error .pg-value {
-  box-shadow: inset 0 -1px 0 var(--danger);
-}
-.pg-name {
-  font-family: var(--mono);
-  font-size: 0.8rem;
-  color: var(--muted);
-  line-height: 24px;
-  overflow-wrap: anywhere;
-}
-.pg-required {
-  color: var(--danger-fg);
-}
-.pg-cell {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.pg-value {
-  display: block;
-  width: 100%;
-  min-height: 24px;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: text;
-}
-.pg-value-readonly {
-  cursor: default;
-}
-.pg-value:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-  border-radius: 3px;
-}
-.pg-empty,
-.pg-muted {
-  color: var(--muted);
-}
-.pg-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.pg-error {
-  color: var(--danger-fg);
-  font-size: 0.8rem;
-}
-.pg-editor .pg-input {
-  width: 100%;
-  min-height: 26px;
-  padding: 2px 6px;
-  border: 1px solid var(--primary);
-  border-radius: 4px;
-  background: var(--panel);
-  color: var(--text);
-  font: inherit;
-}
-.pg-editor .pg-input:focus {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 0;
-}
-.pg-textarea {
-  resize: vertical;
-}
-.pg-segmented {
-  display: inline-flex;
-  flex-wrap: wrap;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  overflow: hidden;
-}
-.pg-seg {
-  padding: 2px 10px;
-  border: 0;
-  border-right: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--text);
-  font: inherit;
-  font-size: 0.85rem;
-  cursor: pointer;
-}
-.pg-seg:last-child {
-  border-right: 0;
-}
-.pg-seg-on {
-  background: var(--primary);
-  color: var(--primary-fg);
-}
-.pg-scale,
-.pg-scale-read {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-.pg-bar {
-  display: inline-block;
-  width: 14px;
-  height: 10px;
-  border-radius: 2px;
-  background: var(--border);
-}
-.pg-bar-on {
-  background: var(--primary);
-}
-.pg-scale-read .pg-bar-on {
-  background: var(--muted);
-}
-.pg-bar-btn {
-  border: 0;
-  padding: 0;
-  height: 14px;
-  cursor: pointer;
-}
-.pg-scale .pg-muted,
-.pg-scale-read .pg-muted {
-  margin-left: 6px;
-}
-.pg-switch {
-  position: relative;
-  width: 34px;
-  height: 18px;
-  border: 0;
-  border-radius: 9px;
-  background: var(--border-strong);
-  cursor: pointer;
-}
-.pg-switch-on {
-  background: var(--primary);
-}
-.pg-switch-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--panel);
-  transition: left 0.12s;
-}
-.pg-switch-on .pg-switch-knob {
-  left: 18px;
-}
-.pg-chips {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-}
-.pg-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-muted);
-  font-size: 0.82rem;
-  line-height: 20px;
-}
-.pg-chips-edit .pg-chip-add {
-  width: auto;
-  min-width: 120px;
-  flex: 1 1 120px;
-}
-.pg-color {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.pg-swatch {
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-  border: 1px solid var(--border-strong);
-  border-radius: 3px;
-}
-.pg-swatch-title {
-  width: 18px;
-  height: 18px;
-  margin-right: 10px;
-  vertical-align: middle;
-}
-.pg-color-input {
-  width: 30px;
-  height: 26px;
-  padding: 0;
-  border: 1px solid var(--border);
-  background: transparent;
-}
-.pg-row-complex {
-  grid-template-columns: 1fr;
-}
-.pg-hint {
-  color: var(--muted);
-  font-size: 0.78rem;
-  line-height: 1.3;
-}
-/* Fiche dans le panneau de droite du Résumé d'un type (ticket 83c2cf15). */
-.pg-sheet {
-  gap: 10px;
-}
-.pg-sheet-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.pg-sheet-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.pg-sheet-title h3 {
-  margin: 0;
-}
-.pg-key {
-  padding: 0 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--muted);
-  font-size: 0.78rem;
-}
-.pg-doc {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.88rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.pg-sheet-foot {
-  justify-content: flex-end;
-  align-items: center;
-  gap: 8px;
-}
+
 /* Ligne des sous-onglets d'un import, icônes du template à droite (ticket 21e44635). */
 .ref-import-subtabs {
   align-items: flex-end;
@@ -5654,6 +5370,409 @@ body.split-dragging {
   margin-left: auto;
   padding-bottom: 6px;
 }
+
+/* --- Property grid (epic « Property grid », ticket 83c2cf15) -------------------------
+ * Fiche d'un objet typé par un schéma, rendue par JSON Forms avec des rendus maison.
+ * Sobre : tout est neutre ; la couleur primaire ne sert qu'au focus, à la sélection et
+ * au trait d'une valeur modifiée. Dense : 28 px par ligne en édition en place, 24 px
+ * dans l'inspecteur ; nom de la propriété en chasse fixe atténuée dans une colonne
+ * fixe ; aucune bordure de champ au repos. */
+.pg-sheet {
+  display: flex;
+  flex-direction: column;
+}
+.pg-section {
+  margin-top: 10px;
+}
+.pg-section:first-child {
+  margin-top: 0;
+}
+.pg-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 2px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.pg-section-title::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+.pg-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 36%) 1fr;
+  align-items: start;
+  min-height: 28px;
+  padding-left: 6px;
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-sm);
+}
+.pg-row:hover {
+  background: var(--surface-muted);
+}
+.pg-row.modified {
+  border-left-color: var(--primary);
+}
+.pg-name {
+  padding: 6px 8px 4px 0;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pg-required,
+.pg-empty {
+  color: var(--muted);
+}
+.pg-mark {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 10px;
+  color: var(--muted);
+}
+.pg-cell {
+  min-width: 0;
+}
+.pg-value {
+  display: block;
+  width: 100%;
+  min-height: 26px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.pg-value:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.pg-value-static {
+  cursor: default;
+}
+.pg-row.invalid .pg-value {
+  border-bottom: 1px solid var(--danger);
+}
+.pg-edit {
+  padding: 1px 0;
+}
+.pg-edit .input,
+.pg-edit .select,
+.pg-edit .textarea {
+  width: 100%;
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+.pg-row.invalid .pg-edit .input,
+.pg-row.invalid .pg-edit .select,
+.pg-row.invalid .pg-edit .textarea {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger);
+}
+.pg-error {
+  display: block;
+  padding: 0 6px 4px;
+  font-size: 12px;
+  color: var(--danger-fg);
+}
+.pg-segmented {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.pg-seg {
+  padding: 3px 10px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.pg-seg:last-child {
+  border-right: 0;
+}
+.pg-seg.active {
+  background: var(--primary);
+  color: var(--primary-fg);
+}
+.pg-seg:focus-visible,
+.pg-switch:focus-visible,
+.pg-scale-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.pg-switch {
+  position: relative;
+  width: 34px;
+  height: 18px;
+  margin: 4px 0;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface-muted);
+  cursor: pointer;
+}
+.pg-switch.on {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+.pg-switch-knob {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--panel);
+  transition: left 0.12s;
+}
+.pg-switch.on .pg-switch-knob {
+  left: 17px;
+}
+.pg-scale,
+.pg-scale-edit,
+.pg-scale-view,
+.pg-color-view,
+.pg-color-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pg-scale-view {
+  gap: 8px;
+}
+.pg-scale-step {
+  width: 14px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.pg-scale-view .pg-scale-step.filled {
+  background: var(--muted);
+}
+.pg-scale-button {
+  height: 12px;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+.pg-scale-edit .pg-scale-step.filled {
+  background: var(--primary);
+}
+.pg-scale-label {
+  margin-left: 6px;
+  font-size: 13px;
+}
+.pg-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.pg-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  font-size: 12px;
+  color: var(--text);
+}
+.pg-chip-input {
+  width: auto;
+  min-width: 120px;
+}
+.pg-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+}
+.pg-long {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: pre-wrap;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.pg-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.pg-fold-mark {
+  font-size: 10px;
+}
+.pg-nested {
+  margin-left: 16px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+.pg-item {
+  padding: 2px 0 6px;
+}
+.pg-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.pg-item-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+.pg-add {
+  margin: 2px 0 4px;
+}
+/* Inspecteur : grille compacte à deux colonnes séparées d'un trait fin. */
+.pg-inspector .pg-row {
+  grid-template-columns: 46% 1fr;
+  min-height: 24px;
+  padding-left: 4px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+.pg-inspector .pg-name {
+  padding: 4px 6px 3px 0;
+  border-right: 1px solid var(--border);
+}
+.pg-inspector .pg-value {
+  min-height: 22px;
+  padding: 2px 6px;
+}
+/* En-tête d'une fiche : pastille de couleur de l'objet, nom, clé, documentation. */
+.pg-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.pg-head-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.pg-head-key {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.pg-head-doc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.pg-object-color {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+}
+.pg-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pg-counter {
+  font-size: 12px;
+  color: var(--muted);
+}
+.pg-counter-errors {
+  color: var(--danger-fg);
+}
+.pg-hint {
+  display: block;
+  padding: 2px 0 0;
+}
+/* Inspecteur de l'onglet Propriétés d'un type (ticket 053d7451) : sections repliables
+ * avec le nombre de réglages, recherche en haut, onglets « Inspecteur » / « YAML » sur
+ * la partie droite, trait de sélection sur la propriété choisie dans la liste. */
+.pg-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.pg-section-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.pg-section-count {
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 10px;
+  letter-spacing: 0;
+}
+.pg-inspector-panel {
+  gap: 8px;
+}
+.pg-search {
+  width: 100%;
+}
+.pg-refused ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.schema-side {
+  gap: 8px;
+}
+.schema-side-tabs {
+  margin-bottom: 0;
+}
+.schema-picker [data-pg-picked] {
+  border-color: var(--primary);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+/* Inspecteur du diagramme d'un modèle (ticket 5468fbed) : à la hauteur du diagramme,
+ * défilant seul. */
+.carto-model-inspector {
+  max-height: calc(100vh - 290px);
+  min-height: 480px;
+  overflow: auto;
+  padding: 2px 4px 8px 0;
+}
+
 /* Erreurs d'import regroupées par cause et par valeur (ticket 6a8b5e78). */
 .ref-error-groups {
   gap: 10px;

@@ -1,10 +1,11 @@
 import { type JsonSchema, SchemaFieldsEditor, en, fr } from 'jsonjoy-builder'
 import 'jsonjoy-builder/styles.css'
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { SplitPane } from '../components/SplitPane'
 import { useTranslation } from 'react-i18next'
 
 import type { Parsed } from './modelRules'
+import { markPicked, pickedField } from './fieldPicker'
 
 // Monaco ne se charge qu'à l'ouverture de l'onglet Modèle (comme dans Miles).
 const YamlEditor = lazy(async () => {
@@ -20,6 +21,10 @@ const YamlEditor = lazy(async () => {
  * Repris tel quel par la fenêtre d'édition d'un type de cartographie (ticket
  * 5c39d4df) : `before` s'affiche au-dessus de l'éditeur visuel (propriétés de base
  * en lecture seule), `yamlActions` à côté du titre du YAML.
+ *
+ * Avec `inspector` (ticket 053d7451), la partie droite porte deux onglets,
+ * « Inspecteur » et « YAML » ; l'onglet choisi est retenu d'une visite à l'autre.
+ * `onPick` reçoit la propriété de premier niveau désignée dans l'éditeur visuel.
  */
 export default function SchemaEditor({
   path,
@@ -33,6 +38,9 @@ export default function SchemaEditor({
   after,
   yamlActions,
   splitId,
+  inspector,
+  picked = null,
+  onPick,
 }: {
   path: string
   text: string
@@ -48,6 +56,11 @@ export default function SchemaEditor({
   /** Barre de séparation entre l'éditeur visuel et le YAML (ticket f74c8e74) :
    * l'identifiant de l'écran, sous lequel la largeur est retenue. */
   splitId?: string
+  /** L'onglet « Inspecteur » de la partie droite, à côté du YAML. */
+  inspector?: ReactNode
+  /** La propriété sélectionnée dans l'éditeur visuel (trait de sélection). */
+  picked?: string | null
+  onPick?: (name: string) => void
 }) {
   const { t, i18n } = useTranslation()
   const visual = (
@@ -55,12 +68,14 @@ export default function SchemaEditor({
         <h2>{visualTitle ?? t('refModelVisual')}</h2>
         {before}
         {parsed.ok ? (
-          <SchemaFieldsEditor
-            value={parsed.model as JsonSchema}
-            onChange={(schema) => onVisual(schema as Record<string, unknown>)}
-            readOnly={readOnly}
-            locale={i18n.language.startsWith('fr') ? fr : en}
-          />
+          <FieldPicker picked={picked} onPick={onPick}>
+            <SchemaFieldsEditor
+              value={parsed.model as JsonSchema}
+              onChange={(schema) => onVisual(schema as Record<string, unknown>)}
+              readOnly={readOnly}
+              locale={i18n.language.startsWith('fr') ? fr : en}
+            />
+          </FieldPicker>
         ) : (
           <p className="notice" role="note">
             {t('refModelUnreadable', { message: parsed.message })}
@@ -80,11 +95,81 @@ export default function SchemaEditor({
         </Suspense>
       </section>
   )
-  if (splitId) return <SplitPane id={splitId} left={visual} right={yaml} />
+  const right = inspector ? <SideTabs id={splitId ?? 'schema'} inspector={inspector} yaml={yaml} /> : yaml
+  if (splitId) return <SplitPane id={splitId} left={visual} right={right} />
   return (
     <div className="model-editor">
       {visual}
-      {yaml}
+      {right}
+    </div>
+  )
+}
+
+/** L'éditeur visuel, où un clic ou un focus dans la carte d'une propriété la sélectionne. */
+function FieldPicker({ picked, onPick, children }: { picked: string | null; onPick?: (name: string) => void; children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null)
+  // Après chaque rendu : la liste se redessine avec le schéma, le repère suit.
+  useLayoutEffect(() => {
+    if (root.current && onPick) markPicked(root.current, picked)
+  })
+  if (!onPick) return <>{children}</>
+  const pick = (target: EventTarget | null) => {
+    const name = root.current ? pickedField(target, root.current) : null
+    if (name && name !== picked) onPick(name)
+  }
+  return (
+    <div ref={root} className="schema-picker" onClickCapture={(e) => pick(e.target)} onFocusCapture={(e) => pick(e.target)}>
+      {children}
+    </div>
+  )
+}
+
+type Side = 'inspector' | 'yaml'
+
+function readSide(key: string): Side {
+  try {
+    return localStorage.getItem(key) === 'yaml' ? 'yaml' : 'inspector'
+  } catch {
+    return 'inspector'
+  }
+}
+
+function writeSide(key: string, side: Side): void {
+  try {
+    localStorage.setItem(key, side)
+  } catch {
+    // Stockage indisponible (navigation privée…) : l'onglet vaut pour la visite.
+  }
+}
+
+/** Les onglets « Inspecteur » et « YAML » de la partie droite. */
+export function SideTabs({ id, inspector, yaml }: { id: string; inspector: ReactNode; yaml: ReactNode }) {
+  const { t } = useTranslation()
+  const key = `ossie.side.${id}`
+  const [side, setSide] = useState<Side>(() => readSide(key))
+  const choose = (next: Side) => {
+    setSide(next)
+    writeSide(key, next)
+  }
+  return (
+    <div className="stack schema-side">
+      <div className="tabs schema-side-tabs" role="tablist" aria-label={t('schemaSideTabs')}>
+        {(['inspector', 'yaml'] as Side[]).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            aria-selected={side === tab}
+            className={`tab${side === tab ? ' active' : ''}`}
+            onClick={() => choose(tab)}
+          >
+            {t(tab === 'inspector' ? 'schemaSideInspector' : 'refModelYaml')}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" aria-label={t(side === 'inspector' ? 'schemaSideInspector' : 'refModelYaml')}>
+        {side === 'inspector' ? inspector : yaml}
+      </div>
     </div>
   )
 }

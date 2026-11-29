@@ -540,3 +540,61 @@ async def test_meme_cle_dans_deux_types_et_modele(space: ApiSpace) -> None:
     assert refused.status_code >= 400, refused.text
     codes = {p["code"] for p in refused.json()["error_args"]["problems"]}
     assert "model_key_ambiguous" in codes
+
+
+async def test_objet_modifie_dans_l_inspecteur_enregistre_avec_le_modele(space: ApiSpace) -> None:
+    # Ticket 5468fbed (critère 2) : un objet modifié dans l'inspecteur du diagramme part
+    # avec le modèle, dans le même enregistrement, comme depuis sa fiche.
+    modele, graphique = await _saved_form(space)
+    change = {
+        "ref": "acces/REL-ECRIT-COMMANDE",
+        "name": "Lit la commande",
+        "documentation": "Lecture seule.",
+        "properties": {"acces": "Read"},
+    }
+    answer = await space.client.put(
+        _url(space, "/boutique-applicatif"),
+        json={
+            "modele": modele,
+            "graphique": graphique,
+            "nouvellesRelations": [],
+            "objets": [change],
+        },
+    )
+    assert answer.status_code == 200, answer.text
+    assert await _draft_paths(space) == {"cartographie/objets/acces/rel-ecrit-commande.yaml"}
+    detail = (
+        await space.client.get(f"{space.base}/cartographie/objets/acces/REL-ECRIT-COMMANDE")
+    ).json()
+    assert (detail["name"], detail["documentation"]) == ("Lit la commande", "Lecture seule.")
+    assert detail["properties"] == {"acces": "Read"}
+    # La clé, le type et les extrémités ne changent pas.
+    assert detail["source"] == "application/APP-BOUTIQUE"
+    assert detail["target"] == "document-metier/OBJ-COMMANDE"
+
+
+async def test_objet_modifie_invalide_rien_n_est_ecrit(space: ApiSpace) -> None:
+    # Ticket 5468fbed (critère 6) : refus avec l'objet et la propriété en cause.
+    modele, graphique = await _saved_form(space)
+    graphique["vues"]["VUE-COOPERATION"]["noeuds"]["N1"]["x"] = 80
+    change = {
+        "ref": "acces/REL-ECRIT-COMMANDE",
+        "name": "Écrit",
+        "properties": {"acces": "Peut-être"},
+    }
+    answer = await space.client.put(
+        _url(space, "/boutique-applicatif"),
+        json={"modele": modele, "graphique": graphique, "objets": [change]},
+    )
+    assert (answer.status_code, answer.json()["error"]) == (400, "carto_model_object_refused")
+    assert answer.json()["error_args"]["key"] == "acces/REL-ECRIT-COMMANDE"
+    assert {p["field"] for p in answer.json()["error_args"]["problems"]} == {"acces"}
+    assert await _draft_paths(space) == set()
+    # Un objet absent de l'espace est refusé de même.
+    missing = {"ref": "acces/REL-INCONNUE", "name": "?"}
+    answer = await space.client.put(
+        _url(space, "/boutique-applicatif"),
+        json={"modele": modele, "graphique": graphique, "objets": [missing]},
+    )
+    assert (answer.status_code, answer.json()["error_args"]["reason"]) == (404, "object_not_found")
+    assert await _draft_paths(space) == set()

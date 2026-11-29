@@ -22,6 +22,8 @@ vi.mock('../referentiels/SchemaEditor', () => ({
     before,
     after,
     visualTitle,
+    inspector,
+    onPick,
   }: {
     text: string
     parsed: { ok: boolean; model?: Record<string, unknown> }
@@ -31,6 +33,8 @@ vi.mock('../referentiels/SchemaEditor', () => ({
     before?: React.ReactNode
     after?: React.ReactNode
     visualTitle?: string
+    inspector?: React.ReactNode
+    onPick?: (name: string) => void
   }) => (
     <div>
       <h2>{visualTitle}</h2>
@@ -41,7 +45,16 @@ vi.mock('../referentiels/SchemaEditor', () => ({
           visuel
         </button>
       ) : null}
+      {/* La sélection dans la liste (jsonjoy-builder) : un bouton par propriété ajoutée. */}
+      {parsed.ok && onPick
+        ? Object.keys((parsed.model!.properties ?? {}) as Record<string, unknown>).map((name) => (
+            <button key={name} type="button" onClick={() => onPick(name)}>
+              {`choisir ${name}`}
+            </button>
+          ))
+        : null}
       {after}
+      <div data-testid="inspecteur">{inspector}</div>
     </div>
   ),
 }))
@@ -127,7 +140,15 @@ const OBJECT_A = {
   yaml: 'cle: PRC-A\nnom: Vente A\n',
 }
 
-function setup(options: { capabilities?: string[]; detail?: ReturnType<typeof detailOf>; object?: Record<string, unknown> } = {}) {
+function setup(
+  options: {
+    capabilities?: string[]
+    detail?: ReturnType<typeof detailOf>
+    object?: Record<string, unknown>
+    /** Refus du serveur à l'enregistrement du type. */
+    putError?: Record<string, unknown>
+  } = {},
+) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
   const detail = options.detail ?? detailOf()
@@ -140,6 +161,8 @@ function setup(options: { capabilities?: string[]; detail?: ReturnType<typeof de
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/catalogue`) body = CATALOG
       else if (path === `${BASE}/types/processus-de-vente` && method === 'GET') body = detail
+      else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT' && options.putError)
+        return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify(options.putError)) })
       else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT') {
         const sent = JSON.parse(String(init?.body)) as { schema: Record<string, unknown>; categories?: Cats }
         const schema = sent.schema
@@ -163,10 +186,7 @@ function setup(options: { capabilities?: string[]; detail?: ReturnType<typeof de
           status: 409,
           text: () => Promise.resolve(JSON.stringify({ detail: { code: 'object_in_use', key: 'PRC-B' } })),
         })
-      else if (path === `${BASE}/objets/processus-de-vente/PRC-A` && method === 'PUT') {
-        const sent = JSON.parse(String(init?.body)) as { properties: Record<string, unknown> }
-        body = { ...(options.object ?? OBJECT_A), properties: sent.properties, revision: 'draft:5' }
-      } else if (path === `${BASE}/objets/processus-de-vente/PRC-A`) body = options.object ?? OBJECT_A
+      else if (path === `${BASE}/objets/processus-de-vente/PRC-A`) body = options.object ?? OBJECT_A
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -493,11 +513,9 @@ describe('Cartographie — imports d’un type (ticket 49952be0)', () => {
     expect(screen.getByText('Cliquez sur une ligne pour afficher l’objet.')).toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(rows[0])
-    // Ticket 83c2cf15 : la fiche en grille, le YAML derrière son bouton.
-    expect(await screen.findByRole('region', { name: 'Fiche de Vente A' })).toBeInTheDocument()
-    expect(screen.queryByLabelText('Fichier YAML de PRC-A')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'YAML' }))
-    expect(screen.getByLabelText('Fichier YAML de PRC-A')).toHaveTextContent('cle: PRC-A nom: Vente A')
+    // La fiche de l'objet (epic « Property grid ») ; son YAML reste à un clic.
+    await user.click(await screen.findByRole('button', { name: 'YAML' }))
+    expect(await screen.findByLabelText('Fichier YAML de PRC-A')).toHaveTextContent('cle: PRC-A nom: Vente A')
     expect(rows[0]).toHaveClass('selected')
   })
 
@@ -532,7 +550,7 @@ describe('Cartographie — imports d’un type (ticket 49952be0)', () => {
     const user = userEvent.setup()
     const table = await screen.findByRole('table', { name: 'Objets de ce type' })
     await user.click(within(table).getAllByRole('row')[1])
-    await screen.findByRole('region', { name: 'Fiche de Vente A' })
+    await screen.findByRole('button', { name: 'YAML' })
     await user.click(screen.getByRole('button', { name: 'Supprimer PRC-A' }))
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
     await user.click(screen.getByRole('button', { name: 'Confirmer la suppression' }))
@@ -660,7 +678,7 @@ describe('Cartographie — catégories des propriétés d’un type (ticket fc3d
   })
 })
 
-describe('Cartographie — fiche d’un objet en grille, onglet Résumé (ticket 83c2cf15)', () => {
+describe('Cartographie — fiche d’un objet, onglet Résumé (ticket 83c2cf15, JSON Forms)', () => {
   async function openSheet(options: Parameters<typeof setup>[0] = {}) {
     const calls = setup(options)
     const table = await screen.findByRole('table', { name: 'Objets de ce type' })
@@ -683,9 +701,10 @@ describe('Cartographie — fiche d’un objet en grille, onglet Résumé (ticket
     expect(within(sheet).getByText('La vente en ligne.')).toBeInTheDocument()
   })
 
-  it('sans catégories : une seule section « Sans catégorie », sans erreur (critère 2)', async () => {
+  it('sans catégories : une seule liste, sans section ni erreur (critère 2)', async () => {
     const { sheet } = await openSheet({ object: { ...OBJECT_A, categories: { categories: [], properties: {} } } })
-    expect(within(sheet).getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(['Sans catégorie'])
+    expect(within(sheet).queryAllByRole('region')).toEqual([])
+    expect(within(sheet).getByTestId('pg-row-editeur')).toHaveTextContent('Acme')
   })
 
   it('contrôle déduit du schéma : segmenté, liste, échelle, pastilles, interrupteur (critère 3)', async () => {
@@ -696,14 +715,14 @@ describe('Cartographie — fiche d’un objet en grille, onglet Résumé (ticket
     await user.click(within(sheet).getByRole('button', { name: 'Modifier technologie' }))
     await user.selectOptions(within(sheet).getByRole('combobox', { name: 'technologie' }), 'go')
     await user.click(within(sheet).getByRole('button', { name: 'Modifier criticite' }))
-    await user.click(within(sheet).getByRole('radio', { name: '2 / 5' }))
+    await user.click(within(sheet).getByRole('radio', { name: '2' }))
     await user.click(within(sheet).getByRole('button', { name: 'Modifier perimetres' }))
     await user.click(within(sheet).getByRole('button', { name: 'Retirer BE' }))
     await user.type(within(sheet).getByRole('textbox', { name: 'Ajouter à perimetres' }), 'LU{Enter}')
     await user.click(within(sheet).getByRole('button', { name: 'Modifier statut_archive' }))
     await user.click(within(sheet).getByRole('switch', { name: 'statut_archive' }))
-    expect(within(sheet).getByText('5 champs modifiés')).toBeInTheDocument()
-    expect(sheet.querySelectorAll('.pg-row-modified')).toHaveLength(5)
+    expect(await within(sheet).findByText('5 modifications')).toBeInTheDocument()
+    expect(sheet.querySelectorAll('.pg-row.modified')).toHaveLength(5)
   })
 
   it('deux modifications : deux traits, compteur ; Annuler les retire ; Enregistrer écrit les propriétés (critères 4, 6)', async () => {
@@ -711,14 +730,14 @@ describe('Cartographie — fiche d’un objet en grille, onglet Résumé (ticket
     await user.click(within(sheet).getByRole('button', { name: 'Modifier editeur' }))
     await user.type(within(sheet).getByRole('textbox', { name: 'editeur' }), ' SA')
     await user.click(within(sheet).getByRole('button', { name: 'Modifier criticite' }))
-    await user.click(within(sheet).getByRole('radio', { name: '5 / 5' }))
-    expect(within(sheet).getByText('2 champs modifiés')).toBeInTheDocument()
-    expect(sheet.querySelectorAll('.pg-row-modified')).toHaveLength(2)
+    await user.click(within(sheet).getByRole('radio', { name: '5' }))
+    expect(await within(sheet).findByText('2 modifications')).toBeInTheDocument()
+    expect(sheet.querySelectorAll('.pg-row.modified')).toHaveLength(2)
     await user.click(within(sheet).getByRole('button', { name: 'Annuler' }))
-    expect(sheet.querySelectorAll('.pg-row-modified')).toHaveLength(0)
+    await waitFor(() => expect(sheet.querySelectorAll('.pg-row.modified')).toHaveLength(0))
     await user.click(within(sheet).getByRole('button', { name: 'Modifier criticite' }))
-    await user.click(within(sheet).getByRole('radio', { name: '5 / 5' }))
-    await user.click(within(sheet).getByRole('button', { name: 'Enregistrer' }))
+    await user.click(within(sheet).getByRole('radio', { name: '5' }))
+    await user.click(await within(sheet).findByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/PRC-A'))).toBe(true))
     const sent = JSON.parse(calls.find((c) => c.method === 'PUT' && c.path.endsWith('/PRC-A'))!.body!)
     expect(sent).toEqual({ name: 'Vente A', documentation: 'La vente en ligne.', properties: { ...OBJECT_A.properties, criticite: 5 } })
@@ -726,15 +745,15 @@ describe('Cartographie — fiche d’un objet en grille, onglet Résumé (ticket
 
   it('obligatoire vide : message sous le champ, « 1 erreur », Enregistrer refusé (critère 5)', async () => {
     const { user, sheet } = await openSheet({ object: { ...OBJECT_A, properties: { ...OBJECT_A.properties, type_d_application: undefined } } })
-    expect(within(sheet).getByTestId('pg-row-type_d_application')).toHaveTextContent('requis')
-    expect(within(sheet).getByText('1 erreur')).toBeInTheDocument()
+    await waitFor(() => expect(within(sheet).getByTestId('pg-row-type_d_application')).toHaveTextContent('requis'))
+    expect(await within(sheet).findByText('1 erreur')).toBeInTheDocument()
     await user.click(within(sheet).getByRole('button', { name: 'Modifier editeur' }))
     await user.type(within(sheet).getByRole('textbox', { name: 'editeur' }), '!')
-    expect(within(sheet).getByText('1 champ modifié · 1 erreur')).toBeInTheDocument()
+    expect(await within(sheet).findByText('1 modification · 1 erreur')).toBeInTheDocument()
     expect(within(sheet).getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
     await user.click(within(sheet).getByRole('button', { name: 'Modifier type_d_application' }))
     await user.click(within(sheet).getByRole('radio', { name: 'batch' }))
-    expect(within(sheet).getByRole('button', { name: 'Enregistrer' })).toBeEnabled()
+    await waitFor(() => expect(within(sheet).getByRole('button', { name: 'Enregistrer' })).toBeEnabled())
   })
 
   it('Échap referme le champ sans modifier ; Tab et Entrée ouvrent (critère 9)', async () => {
@@ -748,12 +767,181 @@ describe('Cartographie — fiche d’un objet en grille, onglet Résumé (ticket
     await user.keyboard('{Escape}')
     expect(within(sheet).queryByRole('textbox', { name: 'editeur' })).not.toBeInTheDocument()
     expect(within(sheet).getByTestId('pg-row-editeur')).toHaveTextContent('Acme')
-    expect(sheet.querySelectorAll('.pg-row-modified')).toHaveLength(0)
+    expect(sheet.querySelectorAll('.pg-row.modified')).toHaveLength(0)
   })
 
   it('sans le droit de modifier : fiche en lecture, aucun champ ne s’ouvre (critère 8)', async () => {
     const { sheet } = await openSheet({ capabilities: ['cartographie:read'] })
     expect(within(sheet).queryByRole('button', { name: /^Modifier / })).not.toBeInTheDocument()
     expect(within(sheet).getByTestId('pg-row-editeur')).toHaveTextContent('Acme')
+  })
+})
+
+describe('Cartographie — Inspecteur de l’onglet Propriétés (ticket 053d7451)', () => {
+  const PROPS = {
+    date_de_debut: { type: 'string', format: 'date', description: 'Début du processus' },
+    niveau: { type: 'integer' },
+    canal: { type: 'string', enum: ['site', 'magasin', 'telephone'] },
+  }
+  const CATS: Cats = {
+    categories: [
+      { slug: 'planning', label: 'Planning' },
+      { slug: 'vente', label: 'Vente' },
+    ],
+    properties: { date_de_debut: 'planning' },
+  }
+  const inspector = () => screen.getByTestId('inspecteur')
+  const row = (key: string) => within(inspector()).getByTestId(`pg-row-${key}`)
+  const section = (label: string) => within(inspector()).getByRole('region', { name: label })
+
+  async function open(options: Parameters<typeof setup>[0] = {}) {
+    const calls = setup({ detail: detailOf({ properties: PROPS, categories: CATS }), ...options })
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    await openProperties()
+    return calls
+  }
+
+  it('sans propriété choisie : un message invite à en choisir une', async () => {
+    await open()
+    expect(within(inspector()).getByText('Choisissez une propriété dans la liste pour voir ses réglages.')).toBeInTheDocument()
+  })
+
+  it('date_de_debut : Définition (string), Contraintes (format date), Affichage (catégorie, « Date (auto) ») (critère 2)', async () => {
+    await open()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
+    expect(within(inspector()).getByRole('heading', { name: /date_de_debut/ })).toHaveTextContent('string')
+    expect(within(section('Définition')).getByTestId('pg-row-type')).toHaveTextContent('string')
+    expect(within(section('Contraintes')).getByTestId('pg-row-format')).toHaveTextContent('date')
+    expect(within(section('Affichage')).getByTestId('pg-row-category')).toHaveTextContent('Planning')
+    expect(within(section('Affichage')).getByTestId('pg-row-control')).toHaveTextContent('Date (auto)')
+    expect(within(section('Documentation')).getByTestId('pg-row-description')).toHaveTextContent('Début du processus')
+    // Sections repliables avec le nombre de réglages ; le contrôle déduit ne s'ouvre pas.
+    const toggle = within(section('Affichage')).getByRole('button', { name: /Affichage/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(within(section('Affichage')).queryByRole('button', { name: 'Modifier control' })).not.toBeInTheDocument()
+    await userEvent.setup().click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(within(section('Affichage')).queryByTestId('pg-row-category')).not.toBeInTheDocument()
+  })
+
+  it('la recherche filtre les réglages', async () => {
+    await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    await user.type(within(inspector()).getByRole('searchbox', { name: 'Rechercher un réglage' }), 'maxi')
+    expect(row('maximum')).toBeInTheDocument()
+    expect(row('exclusiveMaximum')).toBeInTheDocument()
+    expect(within(inspector()).queryByTestId('pg-row-minimum')).not.toBeInTheDocument()
+    expect(within(inspector()).queryByRole('region', { name: 'Documentation' })).not.toBeInTheDocument()
+  })
+
+  it('minimum 1 et maximum 5 sur un entier : le YAML les montre aussitôt, Enregistrer les envoie (critère 3)', async () => {
+    const calls = await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier minimum' }))
+    await user.type(within(inspector()).getByRole('spinbutton', { name: 'minimum' }), '1{Enter}')
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier maximum' }))
+    await user.type(within(inspector()).getByRole('spinbutton', { name: 'maximum' }), '5{Enter}')
+    const yaml = (screen.getByLabelText('YAML') as HTMLTextAreaElement).value
+    expect(yaml).toContain('minimum: 1')
+    expect(yaml).toContain('maximum: 5')
+    expect(row('minimum').className).toContain('modified')
+    expect(row('control')).toHaveTextContent('Échelle (auto)')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect((lastPut(calls)!.properties as Record<string, unknown>).niveau).toEqual({ type: 'integer', minimum: 1, maximum: 5 })
+  })
+
+  it('minimum au-dessus du maximum : message sous le champ, rien n’est écrit, Enregistrer refusé', async () => {
+    await open({ detail: detailOf({ properties: { niveau: { type: 'integer', maximum: 5 } }, categories: CATS }) })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier minimum' }))
+    await user.type(within(inspector()).getByRole('spinbutton', { name: 'minimum' }), '9{Enter}')
+    expect(row('maximum')).toHaveTextContent('minimum dépasse maximum.')
+    expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).not.toContain('minimum')
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+  })
+
+  it('changer la catégorie : seul le fichier d’extension change, pas le schéma (critère 4)', async () => {
+    const calls = await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier category' }))
+    await user.click(within(inspector()).getByRole('radio', { name: 'Vente' }))
+    expect(row('category')).toHaveTextContent('Vente')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)).toEqual(documentOf(PROPS))
+    expect(lastCategories(calls)?.properties).toEqual({ date_de_debut: 'planning', canal: 'vente' })
+  })
+
+  it('modifier le YAML à la main : l’Inspecteur suit (critère 5)', async () => {
+    await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    const edited = documentOf({ ...PROPS, canal: { ...PROPS.canal, maxLength: 12 } })
+    const textarea = screen.getByLabelText('YAML')
+    await user.clear(textarea)
+    await user.click(textarea)
+    await user.paste(stringify(edited))
+    expect(row('maxLength')).toHaveTextContent('12')
+  })
+
+  it('renommer dans l’Inspecteur : la place, la catégorie et le caractère requis suivent', async () => {
+    const calls = await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier required' }))
+    await user.click(within(inspector()).getByRole('switch', { name: 'required' }))
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier name' }))
+    await user.type(within(inspector()).getByRole('textbox', { name: 'name' }), '_x{Enter}')
+    expect(within(inspector()).getByRole('heading', { name: /date_de_debut_x/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(Object.keys(lastPut(calls)!.properties as Record<string, unknown>)).toEqual(['date_de_debut_x', 'niveau', 'canal'])
+    expect(lastPut(calls)!.required).toEqual(['date_de_debut_x'])
+    expect(lastCategories(calls)?.properties).toEqual({ date_de_debut_x: 'planning' })
+  })
+
+  it('retirer une valeur d’énumération utilisée : refus du serveur affiché dans l’Inspecteur (critère 6)', async () => {
+    await open({
+      putError: {
+        error: 'carto_type_objects_invalid',
+        error_args: {
+          objects: 1,
+          problems: [{ path: 'cartographie/objets/processus-de-vente/PRC-A.yaml', code: 'property_invalid', field: 'canal', detail: "'telephone' is not one of" }],
+        },
+      },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier enum' }))
+    await user.click(within(inspector()).getByRole('button', { name: 'Retirer telephone' }))
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    const alert = await within(inspector()).findByRole('alert')
+    expect(alert).toHaveTextContent('PRC-A')
+    expect(alert).toHaveTextContent('valeur invalide pour le nouveau schéma')
+  })
+
+  it('une propriété renommée dans la liste reste montrée dans l’Inspecteur', async () => {
+    await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    visualChange.current = (m) => {
+      const props = m.properties as Record<string, unknown>
+      return { ...m, properties: { date_de_debut: props.date_de_debut, priorite: props.niveau, canal: props.canal } }
+    }
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
+    expect(within(inspector()).getByRole('heading', { name: /priorite/ })).toBeInTheDocument()
+  })
+
+  it('sans le droit « Cartographie : modifier » : Inspecteur en lecture (critère 7)', async () => {
+    await open({ capabilities: ['cartographie:read'] })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'choisir niveau' }))
+    expect(row('type')).toHaveTextContent('integer')
+    expect(within(inspector()).queryByRole('button', { name: /^Modifier / })).not.toBeInTheDocument()
   })
 })

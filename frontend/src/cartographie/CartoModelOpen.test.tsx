@@ -196,7 +196,7 @@ describe('Cartographie — ouvrir un modèle (ticket f5421cc7)', () => {
     const before = hydrations()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.puts).toHaveLength(1))
-    expect(JSON.parse(calls.puts[0])).toEqual(SAVED)
+    expect(JSON.parse(calls.puts[0])).toEqual({ ...SAVED, objets: [] })
     await waitFor(() => expect(hydrations()).toBeGreaterThan(before))
     await waitFor(() => expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument())
   })
