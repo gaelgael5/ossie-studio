@@ -20,13 +20,14 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import WorkdirDep, space_credentials
 from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
 from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
+from ossie_studio.cartographie.bulk import delete_where_possible
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.categories import TypeCategories, cleaned
 from ossie_studio.cartographie.diagram import delete_object, models_retaining
@@ -58,6 +59,10 @@ router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartograp
 HISTORY_LIMIT = 2000
 
 _OBJECTS_INDEX: ListIndex[list[dict[str, Any]]] = ListIndex()
+
+
+# Un lot de l'onglet Résumé : tous les objets d'un type (quelques centaines au plus).
+MAX_BULK_DELETE = 5000
 
 
 class ObjectBody(BaseModel):
@@ -466,6 +471,45 @@ async def delete_object_route(
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     return {"deleted": ref, "revision": revision}
+
+
+class BulkDeleteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    refs: list[str] = Field(min_length=1, max_length=MAX_BULK_DELETE)
+
+
+@router.post("/suppression")
+async def delete_objects_route(
+    body: BulkDeleteBody,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """Suppression en masse (ticket b37d0fbe, onglet Résumé d'un type) : en un seul
+    enregistrement, les objets `type/CLÉ` qui peuvent partir ; ceux retenus par un
+    modèle (`in_model`), utilisés par une relation qui reste (`in_use`) ou
+    introuvables (`not_found`) restent et sont rendus avec ce qui les retient (`by`).
+    Une relation supprimée dans le même lot ne retient rien."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        result, revision = await target.write(
+            f"supprime {len(body.refs)} objet(s)",
+            lambda root: delete_where_possible(root, body.refs),
+        )
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {
+        "deleted": result.deleted,
+        "kept": [
+            {"ref": ref, "reason": reason, "by": by} for ref, (reason, by) in result.kept.items()
+        ],
+        "revision": revision,
+    }
 
 
 @router.get("/{type_slug}/{key}/relations-permises")

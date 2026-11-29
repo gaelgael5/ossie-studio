@@ -4722,6 +4722,19 @@ body.split-dragging {
 .carto-type-objects-search {
   max-width: 420px;
 }
+/* Le filtre et, au bout, « Supprimer (n) » pour les objets cochés (ticket b37d0fbe). */
+.carto-type-objects-bar {
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.carto-type-objects-bar .carto-type-objects-search {
+  flex: 1 1 260px;
+}
+.carto-check {
+  width: 32px;
+  text-align: center;
+}
 .carto-type-objects-list {
   max-height: 70vh;
   overflow-y: auto;

@@ -2314,6 +2314,13 @@ export interface ImportTaggedLine {
 /** Ce que la page montre sans l'avoir enregistré (ticket c8cdafe4) : chaque champ
  * absent laisse l'import lire la valeur enregistrée. `example` : le fichier d'exemple
  * choisi mais pas encore déposé. */
+/** Réponse de la suppression en masse d'objets (ticket b37d0fbe). */
+export interface CartoBulkDelete {
+  deleted: string[]
+  kept: { ref: string; reason: 'not_found' | 'in_model' | 'in_use'; by: string[] }[]
+  revision: string | null
+}
+
 export interface ImportShown {
   template?: string
   deletion?: ImportDeletion
@@ -2940,6 +2947,13 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`,
       { method: 'DELETE' },
     ),
+  /** Suppression en masse (ticket b37d0fbe) : ce qui peut partir part, en un seul
+   * enregistrement ; le reste est rendu avec sa raison et ce qui le retient. */
+  deleteCartoObjects: (spaceId: string, branchId: string, refs: CartoRef[]) =>
+    apiFetch<CartoBulkDelete>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/suppression`, {
+      method: 'POST',
+      body: JSON.stringify({ refs }),
+    }),
   listCartoModels: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; models: CartoModelSummary[]; rules: string[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles`,
@@ -3680,6 +3694,8 @@ export interface ImportsApi {
   uploadExample: (slug: string, file: File) => Promise<ReferentielImportDetail>
   /** « Nettoyer » : retire le fichier d'exemple (ticket 34fa9248). */
   clearExample: (slug: string) => Promise<ReferentielImportDetail>
+  /** Supprime les éléments créés par cet import (ticket e962319e) ; compte rendu d'import. */
+  deleteCreated: (slug: string) => Promise<ImportRunResult>
   setReading: (slug: string, reading: ImportReading) => Promise<ReferentielImportDetail>
   /** `example` : le fichier d'exemple en attente, en base64 (ticket c7610715). */
   preview: (slug: string, reading?: ImportReading, filter?: ImportPreviewFilter, example?: string) => Promise<ImportPreview>
@@ -3718,6 +3734,7 @@ export function importsApi(
       return apiUpload(one(slug, '/exemple'), form)
     },
     clearExample: (slug) => apiFetch(one(slug, '/exemple'), { method: 'DELETE' }),
+    deleteCreated: (slug) => apiFetch(one(slug, '/elements-crees'), { method: 'DELETE' }),
     setReading: (slug, reading) => apiFetch(one(slug, '/lecture'), { method: 'PUT', body: JSON.stringify(reading) }),
     preview: (slug, reading, filter, example) =>
       apiFetch(one(slug, '/apercu') + previewQuery(filter), {
