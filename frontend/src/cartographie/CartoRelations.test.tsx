@@ -187,7 +187,9 @@ describe('Cartographie — relations (ticket b58a0a13)', () => {
     expect(within(band).getByRole('link', { name: 'Prise de commande' })).toBeInTheDocument()
     expect(within(band).getByText('écriture')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Règle ArchiMate' })).toHaveTextContent('Entre Processus métier et Objet métier')
-    await user.selectOptions(screen.getByRole('combobox', { name: 'acces' }), 'lecture')
+    // Fiche en grille (ticket 83c2cf15) : 3 valeurs, sélecteur segmenté.
+    await user.click(screen.getByRole('button', { name: 'Modifier acces' }))
+    await user.click(screen.getByRole('radio', { name: 'lecture' }))
     expect(within(band).getByText('écriture → lecture')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))

@@ -9,12 +9,17 @@ import { cartoObjectPath } from './ObjectsTab'
 import { asciiLower } from '../slug'
 import { IconButton, IconLink } from '../components/IconButton'
 import { SplitPane } from '../components/SplitPane'
+import { useSwitchGuard } from '../referentiels/unsaved'
+import { ObjectSheet, SHEET_ID } from './ObjectSheet'
 
 // Onglet « Résumé » d'un type (ticket 7dc220a4) : ses objets, clé et nom ; la ligne
 // cliquée montre à droite le fichier YAML de l'objet tel qu'il est stocké. Gael :
 // « pour le moment l'objet yaml » — lecture seule, l'édition reste sur la fiche.
 // Ticket 61a24b85 : chaque ligne porte un crayon (vers la fiche) et une corbeille.
 // Ticket b531abe2 : un filtre sur la clé et le nom (casse et accents ignorés).
+// Ticket 83c2cf15 : le panneau de droite est la fiche de l'objet en grille
+// (ObjectSheet), éditable en place ; le YAML reste derrière le bouton « YAML ».
+// Changer d'objet avec des modifications en attente le demande.
 export function TypeObjects({
   spaceId,
   branchId,
@@ -29,6 +34,10 @@ export function TypeObjects({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [selected, setSelected] = useState<string | null>(null)
+  const { guard, dialog } = useSwitchGuard()
+  const select = (ref: string) => {
+    if (ref !== selected) guard([SHEET_ID], () => setSelected(ref))
+  }
   // Confirmation sur la ligne plutôt qu'en fenêtre : le geste reste là où l'on a cliqué.
   const [confirming, setConfirming] = useState<string | null>(null)
   // Même requête (et même cache) que la liste de la cartographie : tous les objets
@@ -70,6 +79,7 @@ export function TypeObjects({
   const writable = !readOnly && objects.data?.readonly === false
   return (
     <section className="stack carto-type-objects" aria-label={t('cartoTypeObjects')}>
+      {dialog}
       <h3>
         {needle
           ? t('cartoTypeObjectsFiltered', { count: shown.length, total: mine.length })
@@ -124,9 +134,9 @@ export function TypeObjects({
                         className={`row-clickable${selected === o.ref ? ' selected' : ''}`}
                         tabIndex={0}
                         aria-selected={selected === o.ref}
-                        onClick={() => setSelected(o.ref)}
+                        onClick={() => select(o.ref)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && e.target === e.currentTarget) setSelected(o.ref)
+                          if (e.key === 'Enter' && e.target === e.currentTarget) select(o.ref)
                         }}
                       >
                         <td className="mono">{o.key}</td>
@@ -178,11 +188,9 @@ export function TypeObjects({
                   <p className="muted">{t('loading')}</p>
                 ) : detail.error ? (
                   <ErrorList messages={errorMessages(t, detail.error)} />
-                ) : (
-                  <pre className="code-block carto-type-object-yaml" aria-label={t('cartoTypeObjectYaml', { key: selected.split('/').pop() })}>
-                    {detail.data?.yaml ?? ''}
-                  </pre>
-                )}
+                ) : detail.data ? (
+                  <ObjectSheet key={detail.data.ref} spaceId={spaceId} branchId={branchId} detail={detail.data} readOnly={!writable} />
+                ) : null}
               </div>
             }
           />

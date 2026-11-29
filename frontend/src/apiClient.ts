@@ -1780,6 +1780,8 @@ export interface CartoObjectDetail {
   processes?: string[]
   /** Ses valeurs dans les référentiels liés à son type (ticket 43478978). */
   referentiel_links?: CartoObjectReferentielLink[]
+  /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */
+  categories?: CartoCategories
 }
 
 /** Une valeur de l'objet dans un référentiel lié : `empty` (rien à vérifier),

@@ -6,6 +6,7 @@ import { api, sessionCapabilities } from '../apiClient'
 import type {
   ArchimateTypeInfo,
   CartoCatalog,
+  CartoCategories,
   CartoObjectDetail,
   CartoObjectReferentielLink,
   CartoObjectSummary,
@@ -24,7 +25,8 @@ import { useWorkspace } from '../workspace'
 import type { FieldProblems } from '../referentiels/ValuePanel'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { ArchimateIcon } from './ArchimateIcon'
-import { FoldedProperties, isEmpty, missingRequired, propertyNames } from './FoldedProperties'
+import { isEmpty, missingRequired, propertyNames } from './FoldedProperties'
+import { PropertyGrid, objectColor } from './PropertyGrid'
 import type { Props } from './FoldedProperties'
 import { ReferentielFields, linkedProperties, useLinkChoices } from './ReferentielFields'
 import { longDate } from './dates'
@@ -48,7 +50,7 @@ const MarkdownEditor = lazy(() => import('../components/MarkdownEditor'))
 const EDITOR_ID = 'carto-object'
 const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
 // Codes des problèmes du serveur → messages des champs du formulaire (Référentiels).
-const FIELD_CODES: Record<string, string> = {
+export const FIELD_CODES: Record<string, string> = {
   property_required: 'value_required',
   property_unknown: 'value_unknown_property',
   property_invalid: 'other',
@@ -264,6 +266,8 @@ function ObjectEditor({
     if (p.field && FIELD_CODES[p.code]) fieldProblems.set(p.field, [FIELD_CODES[p.code]])
   }
   const used = detail ? [...detail.relations.outgoing, ...detail.relations.incoming] : []
+  // Pastille de la couleur de l'objet, quand son type a une propriété de couleur.
+  const color = objectColor(schema, properties)
 
   return (
     <>
@@ -293,7 +297,10 @@ function ObjectEditor({
               {info ? <ArchimateIcon svg={info.icon} className="archimate-icon-lg" /> : null}
             </span>
             <div>
-              <h1 className="page-title">{isNew ? name || t('cartoNewObjectTitle') : name || detail.name}</h1>
+              <h1 className="page-title">
+                {color ? <span className="pg-swatch pg-swatch-title" style={{ background: color }} aria-hidden="true" /> : null}
+                {isNew ? name || t('cartoNewObjectTitle') : name || detail.name}
+              </h1>
               <div className="carto-type-head">
                 {key ? <span className="pill carto-key">{key}</span> : null}
                 {typeTitle ? <span className="carto-layer-chip">{typeTitle}</span> : null}
@@ -305,7 +312,17 @@ function ObjectEditor({
           </div>
           {!readOnly ? (
             <div className="page-actions">
-              {changed > 0 ? <span className="carto-changed">{t('cartoChangedFields', { count: changed })}</span> : null}
+              {changed > 0 || fieldProblems.size > 0 ? (
+                // « n modifications · n erreurs » (ticket 83c2cf15).
+                <span className="carto-changed">
+                  {[
+                    changed > 0 ? t('cartoChangedFields', { count: changed }) : '',
+                    fieldProblems.size > 0 ? t('cartoErrorsCount', { count: fieldProblems.size }) : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              ) : null}
               {!isNew ? (
                 <DeleteObject
                   used={used.length + (detail.models?.length ?? 0)}
@@ -446,6 +463,7 @@ function ObjectEditor({
             branchId={branchId}
             detailLinks={detail?.referentiel_links ?? []}
             schema={schema}
+            categories={isNew ? typeDetail.data?.categories : detail.categories}
             typeSlug={type}
             typeTitle={typeTitle}
             properties={properties}
@@ -599,6 +617,7 @@ function PropertiesSection({
   branchId,
   detailLinks,
   schema,
+  categories,
   typeSlug,
   typeTitle,
   properties,
@@ -614,6 +633,7 @@ function PropertiesSection({
   branchId: string
   detailLinks: CartoObjectReferentielLink[]
   schema: Props | null
+  categories?: CartoCategories
   typeSlug: string
   typeTitle: string
   properties: Props
@@ -655,10 +675,12 @@ function PropertiesSection({
         />
       ) : null}
       {shown ? (
-        <FoldedProperties
+        // Lecture d'abord, sections = catégories du type (ticket 83c2cf15).
+        <PropertyGrid
           schema={shown}
           values={properties}
           saved={saved}
+          categories={categories}
           opened={opened}
           readOnly={readOnly}
           problems={problems}

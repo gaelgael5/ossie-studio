@@ -191,7 +191,9 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     await user.selectOptions(await screen.findByLabelText(/Type d’objet/), 'application')
     await user.type(screen.getByLabelText(/^Clé/), 'APP-NOUVELLE')
     await user.type(screen.getByLabelText(/^Nom/), 'Nouvelle application')
-    await user.selectOptions(await screen.findByRole('combobox', { name: 'criticite' }), 'haute')
+    // Fiche en lecture d'abord (ticket 83c2cf15) : un clic ouvre le champ.
+    await user.click(await screen.findByRole('button', { name: 'Modifier criticite' }))
+    await user.click(screen.getByRole('radio', { name: 'haute' }))
     await user.click(screen.getByRole('button', { name: 'Créer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     // La fiche de l'objet créé s'ouvre.
@@ -247,7 +249,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('propriété obligatoire vide : affichée, enregistrement refusé avec la propriété (critère 5)', async () => {
     setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { responsable: 'Équipe' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
-    expect(screen.getByRole('combobox', { name: 'criticite' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Modifier criticite' })).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('À renseigner avant d’enregistrer : criticite.')
     const user = userEvent.setup()
     await user.clear(screen.getByLabelText(/^Nom/))
@@ -258,12 +260,13 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('7 propriétés, 3 renseignées : 3 champs, 4 repliées ; « + Renseigner » (critère 6)', async () => {
     const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute', version: 'v2', protocole: 'REST' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
-    for (const shown of ['criticite', 'version', 'protocole']) expect(screen.getByLabelText(shown)).toBeInTheDocument()
-    expect(screen.queryByLabelText('responsable')).not.toBeInTheDocument()
+    for (const shown of ['criticite', 'version', 'protocole']) expect(screen.getByRole('button', { name: `Modifier ${shown}` })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Modifier responsable' })).not.toBeInTheDocument()
     expect(screen.getByText('4 propriétés non renseignées')).toBeInTheDocument()
     const user = userEvent.setup()
     await user.selectOptions(screen.getByRole('combobox', { name: '+ Renseigner une propriété' }), 'responsable')
-    const field = screen.getByLabelText('responsable')
+    await user.click(screen.getByRole('button', { name: 'Modifier responsable' }))
+    const field = screen.getByRole('textbox', { name: 'responsable' })
     expect(screen.getByText('3 propriétés non renseignées')).toBeInTheDocument()
     // Enregistrée vide, elle repasse dans la zone repliée.
     await user.type(field, 'x')
@@ -273,7 +276,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     await screen.findByRole('heading', { name: 'Boutique' })
-    expect(screen.queryByLabelText('responsable')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Modifier responsable' })).not.toBeInTheDocument()
     expect(screen.getByText('4 propriétés non renseignées')).toBeInTheDocument()
   })
 
