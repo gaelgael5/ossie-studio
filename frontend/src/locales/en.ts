@@ -1806,7 +1806,7 @@ export const en = {
     refImportDoExample: 'Import the example file ({{name}})',
     refImportDoFile: 'Import a file…',
     refImportDoBusy: 'Importing…',
-    refImportSaveFirst: 'Save the template before importing: the import applies the saved template.',
+    refImportUsesShown: 'The import applies what is shown (template, settings, file) without saving it.',
     refImportPartial_one: '{{count}} line in error was not imported; the others were. Fix it, then run the import again.',
     refImportPartial_other: '{{count}} lines in error were not imported; the others were. Fix them, then run the import again.',
     refImportDone: 'Import of {{file}} saved in your changes: they still need to be published.',

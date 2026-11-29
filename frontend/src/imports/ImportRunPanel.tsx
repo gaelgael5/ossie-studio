@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import type { ImportReview, ImportsApi, ImportRunResult, ImportTrial, ReferentielImportDetail } from '../apiClient'
+import type { ImportReview, ImportShown, ImportsApi, ImportRunResult, ImportTrial, ReferentielImportDetail } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { IconButton } from '../components/IconButton'
@@ -34,14 +34,16 @@ const QUERIES = ['referentielImport', 'referentielImports', 'draft', 'draftChang
 export function ImportRunPanel({
   imports,
   detail,
-  templateSaved,
+  shown,
   leading,
   readOnly = false,
   toolbarHost = null,
 }: {
   imports: ImportsApi
   detail: ReferentielImportDetail
-  templateSaved: boolean
+  /** Le contenu affiché non enregistré (ticket c8cdafe4) : l'import l'applique, sans
+   * rien enregistrer. Remplace l'ancien blocage « enregistrez d'abord » (c7610715). */
+  shown?: ImportShown
   /** Les icônes qui précèdent celles de l'import sur la même ligne. */
   leading?: ReactNode
   /** Sans le droit de modifier : pas d'import, seules les icônes de `leading`. */
@@ -61,7 +63,10 @@ export function ImportRunPanel({
   const [review, setReview] = useState<ImportTrial | null>(null)
   const [refuse, setRefuse] = useState<Set<string>>(new Set())
   const run = useMutation({
-    mutationFn: ({ source, decision }: { source?: File; decision?: ImportReview }) => imports.run(detail.slug, source, decision),
+    // Le fichier d'exemple en attente part comme fichier importé : le serveur n'a
+    // que l'exemple enregistré.
+    mutationFn: ({ source, decision }: { source?: File; decision?: ImportReview }) =>
+      imports.run(detail.slug, source ?? shown?.example, decision, shown),
     onMutate: () => {
       setDone(null)
       setRefused(null)
@@ -94,9 +99,9 @@ export function ImportRunPanel({
     setFile(source)
     run.mutate({ source })
   }
-  const blocked = !templateSaved || review !== null || run.isPending
-  // L'infobulle dit pourquoi l'icône attend (template non enregistré).
-  const why = (label: string) => (templateSaved ? label : `${label} — ${t('refImportSaveFirst')}`)
+  const blocked = review !== null || run.isPending
+  const unsaved = shown !== undefined && Object.values(shown).some((v) => v !== undefined)
+  const exampleName = shown?.example?.name ?? detail.example_name
   const toolbar = (
     <div className="row ref-template-toolbar" role="toolbar" aria-label={t('refImportActions')}>
       {leading}
@@ -104,12 +109,12 @@ export function ImportRunPanel({
         <>
           <IconButton
             icon="import"
-            label={why(t('refImportDoExample', { name: detail.example_name }))}
-            disabled={blocked || detail.example_size === 0}
+            label={t('refImportDoExample', { name: exampleName })}
+            disabled={blocked || (detail.example_size === 0 && !shown?.example)}
             aria-busy={run.isPending && file === undefined}
             onClick={() => start(undefined)}
           />
-          <IconButton icon="upload" label={why(t('refImportDoFile'))} disabled={blocked} onClick={() => picker.current?.click()} />
+          <IconButton icon="upload" label={t('refImportDoFile')} disabled={blocked} onClick={() => picker.current?.click()} />
           <input
             ref={picker}
             type="file"
@@ -131,7 +136,7 @@ export function ImportRunPanel({
     <section className="stack ref-import-run" aria-label={t('refImportRunTitle')}>
       {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
       {readOnly ? null : <p className="muted small">{t(`refImportDeletionHelp_${detail.deletion}`)}</p>}
-      {!readOnly && !templateSaved ? <p className="muted small">{t('refImportSaveFirst')}</p> : null}
+      {!readOnly && unsaved ? <p className="muted small">{t('refImportUsesShown')}</p> : null}
       <ErrorList messages={run.error && !reviewing ? errorMessages(t, run.error) : []} />
       {review ? (
         <section className="panel stack ref-import-review" aria-label={t('refImportReviewTitle')}>

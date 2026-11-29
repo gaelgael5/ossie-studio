@@ -636,3 +636,33 @@ async def test_compte_rendu_des_erreurs_en_csv(space: ApiSpace) -> None:
         csv.reader(io.StringIO(broken.content.decode("utf-8").removeprefix("﻿")), delimiter=";")
     )
     assert rows[1][0].startswith("template")
+
+
+async def test_importer_avec_le_contenu_affiche_non_enregistre(space: ApiSpace) -> None:
+    """Ticket c8cdafe4 : template, stratégie et lecture de la page, sans les
+    enregistrer ; ce qui est enregistré ne change pas."""
+    await _declare(space, "application", APP_TEMPLATE)
+    shown = '{"cle": $.cle, "nom": "Affiché " + $.nom}'
+    answer = await space.client.post(
+        _url(space, "application", "/fichier/import"),
+        data={
+            "template": shown,
+            "deletion": "all",
+            "reading": '{"separator": ",", "encoding": "utf-8", "header": true}',
+        },
+        files={"file": ("f.csv", b"cle,nom\nAPP-01,Un\n", "text/csv")},
+    )
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert (body["new"], body["deletion"]) == (1, "all")
+    app_01 = await _object(space, "application/APP-01") or {}
+    assert app_01["name"] == "Affiché Un"
+    assert await _object(space, "application/APP-OLD") is None  # stratégie « all » appliquée
+    saved = (await space.client.get(_url(space, "application", "/fichier"))).json()
+    assert (saved["template"], saved["deletion"], saved["separator"]) == (APP_TEMPLATE, "keep", ";")
+    bad = await space.client.post(
+        _url(space, "application", "/fichier/import"),
+        data={"reading": "{pas du json"},
+        files={"file": ("f.csv", b"cle;nom\nAPP-02;Deux\n", "text/csv")},
+    )
+    assert bad.status_code == 422

@@ -2291,6 +2291,16 @@ export interface ImportTaggedLine {
 }
 
 /** La décision de la personne sur les lignes taguées : vues, et celles refusées. */
+/** Ce que la page montre sans l'avoir enregistré (ticket c8cdafe4) : chaque champ
+ * absent laisse l'import lire la valeur enregistrée. `example` : le fichier d'exemple
+ * choisi mais pas encore déposé. */
+export interface ImportShown {
+  template?: string
+  deletion?: ImportDeletion
+  reading?: ImportReading
+  example?: File
+}
+
 export interface ImportReview {
   refuse: string[]
 }
@@ -3644,7 +3654,9 @@ export interface ImportsApi {
   /** L'essai, avec la stratégie de suppression donnée (sinon celle enregistrée). */
   trial: (slug: string, template: string, deletion?: ImportDeletion, pending?: { example: string; reading: ImportReading }) => Promise<ImportTrial>
   /** `review` : les lignes taguées ont été vues, celles de `refuse` ne sont pas écrites. */
-  run: (slug: string, file?: File, review?: ImportReview) => Promise<ImportRunResult>
+  /** `shown` : le contenu affiché, non enregistré, à appliquer à cet import seulement
+   * (ticket c8cdafe4) ; absent : ce qui est enregistré. */
+  run: (slug: string, file?: File, review?: ImportReview, shown?: ImportShown) => Promise<ImportRunResult>
   setDeletion: (slug: string, deletion: ImportDeletion) => Promise<ReferentielImportDetail>
   getRun: (slug: string, runId: number) => Promise<ImportRun>
   saveTemplate: (slug: string, template: string) => Promise<ReferentielImportDetail>
@@ -3695,13 +3707,16 @@ export function importsApi(
       if (options.file) form.append('file', options.file)
       return apiDownload(one(slug, '/erreurs.csv'), form)
     },
-    run: (slug, file, review) => {
+    run: (slug, file, review, shown) => {
       const form = new FormData()
       if (file) form.append('file', file)
       if (review) {
         form.append('reviewed', 'true')
         for (const where of review.refuse) form.append('refuse', where)
       }
+      if (shown?.template !== undefined) form.append('template', shown.template)
+      if (shown?.deletion) form.append('deletion', shown.deletion)
+      if (shown?.reading) form.append('reading', JSON.stringify(shown.reading))
       return apiUpload(one(slug, '/import'), form, 'POST')
     },
     setDeletion: (slug, deletion) =>

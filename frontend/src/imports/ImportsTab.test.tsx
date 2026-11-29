@@ -488,13 +488,19 @@ describe('Référentiels — importer des valeurs (ticket a909dc66)', () => {
     expect(await screen.findByText(/Aucun changement/)).toBeInTheDocument()
   })
 
-  it('template affiché non enregistré : l’import attend', async () => {
-    setup()
+  it('template affiché non enregistré : l’import l’applique sans l’enregistrer (ticket c8cdafe4)', async () => {
+    const calls = setup()
     const user = await openTemplate()
-    await user.type(screen.getByLabelText('Template JSLT'), 'x')
-    expect(screen.getByRole('button', { name: (n) => n.startsWith(EXAMPLE) })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /^Importer un fichier…/ })).toBeDisabled()
-    expect(screen.getAllByText(/Enregistrez le template avant d’importer/).length).toBeGreaterThan(0)
+    await user.type(screen.getByLabelText('Template JSLT'), ' ')
+    expect(screen.getByRole('button', { name: /^Importer un fichier…/ })).toBeEnabled()
+    expect(screen.getAllByText(/L’import applique le contenu affiché/).length).toBeGreaterThan(0)
+    await user.click(screen.getByRole('button', { name: (n) => n.startsWith(EXAMPLE) }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/transporteur/import`)).toBe(true))
+    const form = calls.find((c) => c.path === `${BASE}/transporteur/import`)!.body as FormData
+    expect(String(form.get('template'))).toMatch(/ $/)
+    expect(form.get('deletion')).toBeNull()
+    expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/template'))).toBe(false)
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeEnabled()
   })
 
   it('date et auteur du dernier import', async () => {

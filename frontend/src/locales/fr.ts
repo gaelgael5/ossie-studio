@@ -1808,7 +1808,7 @@ export const fr = {
     refImportDoExample: 'Importer le fichier d’exemple ({{name}})',
     refImportDoFile: 'Importer un fichier…',
     refImportDoBusy: 'Import…',
-    refImportSaveFirst: 'Enregistrez le template avant d’importer : l’import applique le template enregistré.',
+    refImportUsesShown: 'L’import applique le contenu affiché (template, réglages, fichier), sans l’enregistrer.',
     refImportPartial_one: '{{count}} ligne en erreur n\'a pas été importée ; les autres l\'ont été. Corrigez-la puis relancez l\'import.',
     refImportPartial_other: '{{count}} lignes en erreur n\'ont pas été importées ; les autres l\'ont été. Corrigez-les puis relancez l\'import.',
     refImportDone: 'Import de {{file}} enregistré dans vos modifications : il reste à les publier.',
