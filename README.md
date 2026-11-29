@@ -60,6 +60,23 @@ disque (cache de build, images détaggées) au plus une fois par semaine.
 Journal de chaque passage : `logs/dev-deploy-*.log` ; le déploiement va au
 bout même si la session SSH tombe.
 
+## Images publiées (CI)
+
+Le workflow `.github/workflows/images.yml` construit les deux images (`backend`,
+`frontend`) :
+
+| Événement | Registre | Tags |
+|---|---|---|
+| push sur `main` | GHCR `ghcr.io/<propriétaire>/ossie-studio-<image>` | `latest`, `main`, `sha-<commit>` |
+| release publiée, tag `v1.2.3` | Docker Hub `<namespace>/ossie-studio-<image>` | `1.2.3`, `1.2`, `latest` |
+| release publiée, tag `v1.2.3` | GHCR | `1.2.3`, `1.2` |
+| pull request vers `main` | aucun (construction seule) | — |
+
+GHCR utilise le jeton du dépôt. Docker Hub demande les secrets `DOCKERHUB_USERNAME`
+et `DOCKERHUB_TOKEN` (jeton d'accès Docker Hub en lecture/écriture), et en option la
+variable `DOCKERHUB_NAMESPACE` (organisation ; par défaut l'utilisateur). Le tag de
+release doit suivre la forme `vMAJEUR.MINEUR.CORRECTIF`.
+
 ## Développement local (sans Docker)
 
 Prérequis : [uv](https://docs.astral.sh/uv/), Node 22, un PostgreSQL joignable.

@@ -1,0 +1,119 @@
+# Images Docker d'Ossie-studio (ticket 22853d86).
+#
+# Gael (29/11) : « que l'image soit sur la registry GitHub ; quand je crée la
+# release avec un tag, ça pousse sur la registry Docker ».
+# - push sur main : les deux images (backend, frontend) sont publiées sur le
+#   registre GitHub (GHCR), taguées `latest`, `main` et `sha-<commit court>` ;
+# - release publiée (tag `v1.2.3`) : publiées sur Docker Hub en `1.2.3`, `1.2` et
+#   `latest`, et sur GHCR en `1.2.3` et `1.2` (GHCR `latest` reste la tête de main) ;
+# - pull request vers main : construites sans être publiées (une image cassée se
+#   voit avant la fusion ; une PR ne publie jamais) ;
+# - lancement manuel possible (onglet Actions) : se comporte comme un push.
+#
+# GHCR : GITHUB_TOKEN du dépôt, rien à créer.
+# Docker Hub : secrets DOCKERHUB_USERNAME et DOCKERHUB_TOKEN (jeton d'accès Docker
+# Hub, droit lecture/écriture), et en option la variable DOCKERHUB_NAMESPACE
+# (organisation ; par défaut l'utilisateur). Sans eux, une release échoue en le disant.
+# Les machines de test construisent toujours depuis `dev` par dev-deploy.sh.
+name: Images Docker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+# Une nouvelle livraison sur la même référence annule la construction en cours.
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    name: Image ${{ matrix.component }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [backend, frontend]
+    env:
+      RELEASE: ${{ github.event_name == 'release' }}
+      PUBLISH: ${{ github.event_name != 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Les registres exigent des noms en minuscules ; le propriétaire peut en avoir.
+      - name: Noms des images
+        id: name
+        env:
+          HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          HUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
+        run: |
+          echo "ghcr=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ossie-studio-${{ matrix.component }}" >> "$GITHUB_OUTPUT"
+          namespace="${HUB_NAMESPACE:-$HUB_USER}"
+          echo "hub=docker.io/${namespace,,}/ossie-studio-${{ matrix.component }}" >> "$GITHUB_OUTPUT"
+          if [ "$RELEASE" = "true" ] && [ -z "$HUB_USER" ]; then
+            echo "::error::Release : secrets DOCKERHUB_USERNAME et DOCKERHUB_TOKEN absents (Settings › Secrets and variables › Actions)."
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Connexion au registre GitHub
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Connexion à Docker Hub
+        if: env.RELEASE == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Tags GHCR
+        id: ghcr
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.name.outputs.ghcr }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.event_name != 'release' && github.ref == 'refs/heads/main' }}
+            type=ref,event=branch
+            type=ref,event=pr
+            type=sha,prefix=sha-,enable=${{ github.event_name != 'release' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - name: Tags Docker Hub
+        id: hub
+        if: env.RELEASE == 'true'
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.name.outputs.hub }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+
+      - name: Construire${{ github.event_name != 'pull_request' && ' et publier' || '' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.component }}
+          push: ${{ env.PUBLISH == 'true' }}
+          tags: |
+            ${{ steps.ghcr.outputs.tags }}
+            ${{ steps.hub.outputs.tags }}
+          labels: ${{ steps.ghcr.outputs.labels }}
+          # Cache des couches par image : sans lui, chaque livraison refait npm ci / uv sync.
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
