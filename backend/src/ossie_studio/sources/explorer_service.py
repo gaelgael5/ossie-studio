@@ -8,13 +8,16 @@ la fois, comme avant, avec la gouvernance lue dans le même index (ticket bb279d
 
 Fraîcheur : celle de l'index des documents (`DraftWorkdir.indexed_view`). Le résultat
 est gardé en mémoire tant que les fichiers de `sources/` et `governance/` de la vue (et,
-pour un brouillon, les schémas raw publiés, base des badges) gardent la même empreinte :
-un clic ne recalcule rien. Une clé d'API (sans personne) lit la vue publiée.
+pour un brouillon, les schémas raw publiés, base des badges) gardent la même empreinte.
+Un clic ne relit même pas l'index : tant que la tête publiée et la révision du brouillon
+(`DraftWorkdir.view_signature`, bon marché) n'ont pas bougé, le résultat déjà calculé
+sert tel quel. Une clé d'API (sans personne) lit la vue publiée.
 """
 
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -141,6 +144,10 @@ def explorer_sources(
 _LOCKS: dict[ViewKey, asyncio.Lock] = {}
 _CACHE: dict[tuple[ViewKey, str], ExplorerIndex] = {}
 _CACHE_MAX = 16
+# Le dernier résultat par état bon marché de la vue (espace, branche, personne, vue lue,
+# tête publiée et révision du brouillon) : un clic qui ne change rien ne relit rien.
+_RECENT: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID, str, str], ExplorerIndex] = {}
+_RECENT_MAX = 32
 # Graphe des références (avec l'index inverse) par (vue, signature, mode).
 _GRAPH_CACHE: dict[tuple[ViewKey, str, str], ReferenceGraph] = {}
 _GRAPH_CACHE_MAX = 32
@@ -174,19 +181,29 @@ async def ensure_index(
     """Les sources de l'Explorateur dans la vue que lit la personne, à jour de l'index
     des documents. Le cas courant — rien n'a bougé — ne recalcule rien. Lève
     WorkdirError (à traduire par l'appelant)."""
+    seen, state = await workdir.view_signature(
+        space.id, branch_ref, space.repo_url, username, token
+    )
+    recent_key = (space.id, workdir.branch_id, workdir.user_id, seen, state)
+    found = _RECENT.get(recent_key)
+    if found is not None:
+        return found
     view = await workdir.indexed_view(space.id, branch_ref, space.repo_url, username, token)
     signature = await _signature(conn, view)
     found = _CACHE.get((view, signature))
     if found is not None:
+        _remember(recent_key, found)
         return found
     async with _LOCKS.setdefault(view, asyncio.Lock()):
         found = _CACHE.get((view, signature))
         if found is not None:
+            _remember(recent_key, found)
             return found
         index = ExplorerIndex(view, signature, tuple(await _build(conn, view)))
         if len(_CACHE) >= _CACHE_MAX:
             _CACHE.clear()
         _CACHE[(view, signature)] = index
+        _remember(recent_key, index)
         log.info(
             "raw_explorer_sources_built",
             space_id=str(space.id),
@@ -196,6 +213,12 @@ async def ensure_index(
             objects=sum(len(s.objects) for s in index.sources),
         )
     return index
+
+
+def _remember(key: tuple[uuid.UUID, uuid.UUID, uuid.UUID, str, str], index: ExplorerIndex) -> None:
+    if len(_RECENT) >= _RECENT_MAX:
+        _RECENT.clear()
+    _RECENT[key] = index
 
 
 def reference_graph(index: ExplorerIndex, mode: str) -> ReferenceGraph:
