@@ -144,8 +144,8 @@ async def list_branch_sources(
         # Niveau de classification de chaque source, dérivé de ses assets
         # (ticket 5e8680d7, critère 9), valeurs posées par règle comprises
         # (ticket 568a0547) : lues dans l'index de l'explorateur, à jour.
-        key, signature = await ensure_index(conn, workdir, space, branch_id, slug, username, token)
-        graph = await reference_graph(conn, key, DEFAULT_MODE, signature)
+        explorer = await ensure_index(conn, workdir, space, slug, username, token)
+        graph = reference_graph(explorer, DEFAULT_MODE)
         levels = await workdir.read_branch(
             space.id,
             slug,

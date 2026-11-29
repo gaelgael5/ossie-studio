@@ -412,10 +412,25 @@ class IndexedSource:
             ],
         )
 
-    def entries(self) -> SourceEntries:
-        """Comme `collect_source_entries(workdir, slug)` (sans badges de point de
-        reprise)."""
-        return build_source_entries(self.slug, self.meta(), self.layer())
+    def entries(self, base_blobs: dict[str, str] | None = None) -> SourceEntries:
+        """Comme `collect_source_entries(workdir, slug)` ; `base_blobs` : les schémas de
+        la tête publiée (`raw_blobs`), base des badges « nouveau » / « modifié »."""
+        return build_source_entries(self.slug, self.meta(), self.layer(), base_blobs)
+
+    def raw_blobs(self) -> dict[str, str]:
+        """Les schémas posés directement dans `raw/` (nom → empreinte) : pris dans la
+        vue publiée, la base des badges « nouveau » / « modifié » (ticket ae14a99b)."""
+        return {
+            name: self.files[f"{RAW_DIR}/{name}"][0]
+            for name in self._top(RAW_DIR)
+            if name.endswith(SCHEMA_SUFFIX)
+        }
+
+    def relation_profiles(self) -> list[str]:
+        """Comme `source_relation_profiles` : les profils choisis par son manifeste."""
+        manifest = self.manifest()
+        value = manifest.parameters.get("relation_profiles") if manifest else None
+        return [str(v) for v in value] if isinstance(value, list) else []
 
     def manifest(self) -> SourceManifest | None:
         """Le manifeste lu strictement ; None s'il manque ou s'il est refusé."""
@@ -532,6 +547,10 @@ class IndexedSources:
 
     def source(self, slug: str) -> IndexedSource:
         return IndexedSource(slug, self._sources.get(slug, {}))
+
+    def declared(self) -> list[str]:
+        """Comme `list_source_slugs` : les sources qui ont un manifeste."""
+        return sorted(slug for slug, files in self._sources.items() if MANIFEST_FILENAME in files)
 
     def tree(self) -> list[SourceEntry]:
         """Comme `read_sources_tree`."""

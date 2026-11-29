@@ -241,10 +241,15 @@ def tag_rules_from(files: RepoFiles) -> list[RuleFile]:
 def active_rules(root: Path) -> list[TagRule]:
     """Règles qui posent des tags : celles fournies par Ossie (sauf celles que
     l'espace a désactivées) puis celles du dépôt, actives."""
+    return active_rules_from(DiskFiles(root))
+
+
+def active_rules_from(files: RepoFiles) -> list[TagRule]:
+    """`active_rules`, lu par `files` (la copie de travail ou l'index des documents)."""
     from ossie_studio.governance.builtin_tag_rules import builtin_rules
 
-    disabled = read_builtin_disabled(root)
-    own = [f.rule for f in read_tag_rules(root) if f.rule is not None and f.rule.enabled]
+    disabled = builtin_disabled_from(files)
+    own = [f.rule for f in tag_rules_from(files) if f.rule is not None and f.rule.enabled]
     return [r for r in builtin_rules() if r.id not in disabled] + own
 
 
@@ -448,11 +453,15 @@ class TagRemoval:
 def read_tag_removals(root: Path) -> list[TagRemoval]:
     """Retraits du dépôt ; un fichier illisible ou une entrée mal formée sont
     ignorés (signalés par la validation) plutôt que de bloquer l'indexation."""
-    file = root / TAG_REMOVALS_FILE
-    if not file.is_file():
+    return tag_removals_from(DiskFiles(root))
+
+
+def tag_removals_from(files: RepoFiles) -> list[TagRemoval]:
+    """`read_tag_removals`, lu par `files` (la copie de travail ou l'index)."""
+    if not files.is_file(TAG_REMOVALS_FILE):
         return []
     try:
-        data = yaml.safe_load(file.read_text(encoding="utf-8"))
+        data = yaml.safe_load(files.read_text(TAG_REMOVALS_FILE))
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return []
     items = data.get("removals") if isinstance(data, dict) else None

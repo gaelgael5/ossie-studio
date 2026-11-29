@@ -280,13 +280,18 @@ def active_classification_rules(root: Path) -> list[ClassificationRule]:
     """Règles qui classent : celles fournies par Ossie (sauf celles que l'espace
     a désactivées), puis celles du dépôt (valides ; l'état « active » est
     regardé par le moteur)."""
+    return active_classification_rules_from(DiskFiles(root))
+
+
+def active_classification_rules_from(files: RepoFiles) -> list[ClassificationRule]:
+    """`active_classification_rules`, lu par `files` (la copie ou l'index)."""
     from ossie_studio.governance.builtin_classification_rules import (
         builtin_classification_rules,
     )
 
-    disabled = read_builtin_disabled(root)
+    disabled = builtin_disabled_from(files)
     provided = [r for r in builtin_classification_rules() if r.id not in disabled]
-    own = [f.rule for f in read_classification_rules(root) if f.rule is not None]
+    own = [f.rule for f in classification_rules_from(files) if f.rule is not None]
     return provided + own
 
 
@@ -344,9 +349,14 @@ class ClassificationRemoval:
 def read_classification_removals(root: Path) -> list[ClassificationRemoval]:
     """Retraits du dépôt ; une entrée mal formée est ignorée plutôt que de
     bloquer l'indexation."""
-    file = root / CLASSIFICATION_REMOVALS_FILE
+    return classification_removals_from(DiskFiles(root))
+
+
+def classification_removals_from(files: RepoFiles) -> list[ClassificationRemoval]:
+    """`read_classification_removals`, lu par `files` (la copie ou l'index)."""
     try:
-        text = file.read_text(encoding="utf-8") if file.is_file() else None
+        exists = files.is_file(CLASSIFICATION_REMOVALS_FILE)
+        text = files.read_text(CLASSIFICATION_REMOVALS_FILE) if exists else None
     except (OSError, UnicodeDecodeError):
         return []
     return parse_classification_removals(text)

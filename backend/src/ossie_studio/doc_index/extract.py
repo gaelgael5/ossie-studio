@@ -54,7 +54,7 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 9
+INDEXER_VERSION = 10
 
 ANY_TYPE = "*"
 

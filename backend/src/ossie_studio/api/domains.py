@@ -281,12 +281,12 @@ async def _ctx(
 
 async def _graph(conn: ConnDep, ctx: _Ctx, branch_id: uuid.UUID) -> ReferenceGraph:
     try:
-        key, signature = await ensure_index(
-            conn, ctx.workdir, ctx.space, branch_id, ctx.ref, ctx.username, ctx.token
+        explorer = await ensure_index(
+            conn, ctx.workdir, ctx.space, ctx.ref, ctx.username, ctx.token
         )
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
-    return await reference_graph(conn, key, DEFAULT_MODE, signature)
+    return reference_graph(explorer, DEFAULT_MODE)
 
 
 def _dataset_payload(

@@ -230,8 +230,7 @@ Gael : l'index est « un outil de validation **et un outil de recherche** ».
 ## Recherche par l'index (1/6) : schémas raw, assets, extensions, points d'entrée (ticket 4618ee38)
 
 Gael : « tout mettre dans l'index des documents », pour qu'il n'y ait qu'un seul index à
-terme (l'Explorateur raw y passera dans un ticket à part, et la table
-`raw_explorer_index` disparaîtra).
+terme (fait : l'Explorateur raw lit l'index des documents, ticket ae14a99b, plus bas).
 
 - **Faits d'un fichier** (`sources/raw_facts.py`, `file_facts`, colonne
   `doc_index_content.facts`, migration `0058`) : pour un fichier de
@@ -335,3 +334,26 @@ chaque valeur en entier ; sans elles, il faudrait relire `valeurs.json`).
 - `index_facts` accepte plusieurs préfixes (un modèle lit ses règles dans un autre
   dossier). Listes `carto_modele`, `carto_graphique`, `carto_regles`, `processus` par
   l'index. `INDEXER_VERSION` 9.
+
+## Un seul index : l'Explorateur raw lit l'index des documents (ticket ae14a99b)
+
+- **Plus d'index propre à l'Explorateur** : la table `raw_explorer_index`, son code
+  (`sources/explorer_store.py`) et la sérialisation des entrées qui allait avec sont
+  retirés (migration `0059`).
+- **Reconstruction** (`sources/explorer_service.py`, `explorer_sources`) : les sources
+  qui ont un manifeste (`IndexedSources.declared`), leurs entrées par les mêmes règles
+  que les listes du 1/6 (`IndexedSource.entries`), puis, sur toutes les sources à la
+  fois et comme avant, relations virtuelles, tags et classifications, avec la
+  gouvernance lue dans le même index (`*_from`, 5/6). L'index garde aussi le texte des
+  retraits de tags et de classifications (`tag-removals.yaml`,
+  `classification-removals.yaml`), que l'Explorateur applique (`INDEXER_VERSION` 10).
+- **Badges « nouveau » / « modifié »** : écart entre les schémas de `raw/` de la vue et
+  ceux de la vue publiée de l'index (`IndexedSource.raw_blobs`, comme
+  `published_raw_blobs` lisait l'arbre Git). Dans la vue publiée, aucun écart.
+- **Fraîcheur** : celle de l'index des documents (`DraftWorkdir.indexed_view`). Le
+  résultat (`ExplorerIndex`) est gardé en mémoire par vue, tant que l'empreinte des
+  fichiers de `sources/` et `governance/` de la vue (`search.view_digest`), celle des
+  `sources/` publiées pour un brouillon, et les versions du produit (format, règles et
+  profils fournis, extraction) ne changent pas. Plus de signature propre à
+  l'Explorateur. Une clé d'API lit la vue publiée.
+- Le graphe des références (`reference_graph(index, mode)`) est gardé par état.

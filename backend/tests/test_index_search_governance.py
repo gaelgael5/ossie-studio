@@ -249,7 +249,7 @@ def test_l_index_garde_ce_que_les_listes_lisent(tmp_path: Path) -> None:
         listed = disk.files_in(folder, ".yaml", recursive=recursive)
         assert index.files_in(folder, ".yaml", recursive=recursive) == listed
         assert all(index.read_text(rel) == disk.read_text(rel) for rel in listed)
-    assert file_facts("governance/classification-removals.yaml", b"removals: []\n") is None
+    assert file_facts("governance/notes.txt", b"rien\n") is None
     assert file_facts("governance/tags/x.yaml", b"\xff") == {"governance_text": None}
     assert file_facts("sources/a/manifest.yaml", b"slug: a\n") is None
     with pytest.raises(UnicodeDecodeError):

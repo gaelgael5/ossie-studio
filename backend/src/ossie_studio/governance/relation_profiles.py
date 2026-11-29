@@ -219,10 +219,15 @@ def is_builtin_id(profile_id: str) -> bool:
 
 
 def all_profiles(root: Path) -> dict[str, RelationProfile]:
+    return all_profiles_from(DiskFiles(root))
+
+
+def all_profiles_from(files: RepoFiles) -> dict[str, RelationProfile]:
+    """`all_profiles`, lu par `files` (la copie de travail ou l'index des documents)."""
     # Un fichier de l'espace au nom d'un profil fourni le remplace (ticket
     # 1bce7eb9) : les sources qui l'ont coché suivent sans rien re-cocher.
     profiles = {p.id: p for p in builtin_profiles()}
-    for f in read_profile_files(root):
+    for f in profile_files_from(files):
         if f.profile is not None:
             profiles[f.profile.id] = f.profile
     return profiles

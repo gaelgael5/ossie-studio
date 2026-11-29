@@ -95,6 +95,50 @@ async def facts_under(
     return {r["path"]: (r["blob"], _json(r["facts"])) for r in rows}
 
 
+_UNDER = """
+    EXISTS (SELECT 1 FROM unnest($2::text[]) AS p(prefix) WHERE starts_with(f.path, p.prefix))
+"""
+
+
+async def view_digest(
+    conn: asyncpg.Connection, key: ViewKey, prefixes: tuple[str, ...]
+) -> str | None:
+    """Une empreinte des fichiers de la vue sous ces préfixes (chemins et empreintes de
+    contenu) : elle change dès qu'un de ces fichiers change. None si la vue n'existe pas.
+    Sert aux calculs gardés en mémoire sur une vue (Explorateur raw, ticket ae14a99b)."""
+    view_id = await _view_id(conn, key)
+    if view_id is None:
+        return None
+    digest: str = await conn.fetchval(
+        f"""
+        SELECT md5(coalesce(
+            string_agg(f.path || ' ' || c.blob, E'\\n' ORDER BY f.path COLLATE "C"), ''))
+        FROM doc_index_file f JOIN doc_index_content c ON c.id = f.content_id
+        WHERE f.view_id = $1 AND {_UNDER}
+        """,  # noqa: S608 — `_UNDER` est une constante
+        view_id,
+        list(prefixes),
+    )
+    return digest
+
+
+async def blobs_under(conn: asyncpg.Connection, key: ViewKey, prefix: str) -> dict[str, str]:
+    """Les fichiers de la vue sous `prefix` et leurs empreintes, sans leurs faits."""
+    view_id = await _view_id(conn, key)
+    if view_id is None:
+        return {}
+    rows = await conn.fetch(
+        """
+        SELECT f.path, c.blob
+        FROM doc_index_file f JOIN doc_index_content c ON c.id = f.content_id
+        WHERE f.view_id = $1 AND starts_with(f.path, $2)
+        """,
+        view_id,
+        prefix,
+    )
+    return {r["path"]: r["blob"] for r in rows}
+
+
 async def snapshot(
     conn: asyncpg.Connection,
     key: ViewKey,

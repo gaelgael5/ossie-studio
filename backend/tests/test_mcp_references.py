@@ -1,6 +1,6 @@
 """Primitive MCP `get_reference_graph` : voisinage d'un objet raw, références
 sortantes et entrantes (toutes sources), par clé d'API (vue publiée, index en
-mémoire) et par agent connecté (vue brouillon, index de l'explorateur en base)."""
+mémoire) et par agent connecté (vue brouillon) ; l'Explorateur lit l'index des documents."""
 
 from __future__ import annotations
 

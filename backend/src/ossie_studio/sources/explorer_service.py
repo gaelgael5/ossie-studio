@@ -1,216 +1,211 @@
-"""Index de l'explorateur raw, partagé par l'API de l'écran et la surface MCP.
+"""L'Explorateur raw, lu dans l'index des documents (ticket ae14a99b, « Un seul index »).
 
-L'index (objets, documents, tags de chaque source) est un cache dérivé de Git,
-rangé en base par (espace, branche, personne, vue) et reconstruit seulement
-quand sa signature change (tête publiée de la branche + révision du brouillon +
-format de l'index + version des règles fournies). Le graphe des références et
-son index inverse se bâtissent une fois par état de l'index.
+Partagé par l'API de l'écran et la surface MCP. Il n'y a plus d'index propre à
+l'Explorateur : ses sources se reconstruisent depuis l'index des documents, avec les
+mêmes règles que les listes de l'agent (`sources/raw_facts.py`, ticket 4618ee38), puis
+les tags, classifications et relations virtuelles se calculent sur toutes les sources à
+la fois, comme avant, avec la gouvernance lue dans le même index (ticket bb279dd6).
 
-Une clé d'API n'a personne derrière : sa vue publiée ne dépend de personne, mais
-la table de l'index est rattachée à un utilisateur (clé étrangère). Pour elle,
-l'index est gardé en mémoire, par état de la branche — pas de migration.
+Fraîcheur : celle de l'index des documents (`DraftWorkdir.indexed_view`). Le résultat
+est gardé en mémoire tant que les fichiers de `sources/` et `governance/` de la vue (et,
+pour un brouillon, les schémas raw publiés, base des badges) gardent la même empreinte :
+un clic ne recalcule rien. Une clé d'API (sans personne) lit la vue publiée.
 """
 
 from __future__ import annotations
 
 import asyncio
-import uuid
-from pathlib import Path
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 import asyncpg
 import structlog
 
+from ossie_studio.doc_index import search
+from ossie_studio.doc_index.extract import INDEXER_VERSION
+from ossie_studio.doc_index.search import Snapshot
+from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.governance.builtin_classification_rules import (
     BUILTIN_CLASSIFICATION_RULES_VERSION,
 )
 from ossie_studio.governance.builtin_tag_rules import BUILTIN_RULES_VERSION
 from ossie_studio.governance.classification_rules import (
-    active_classification_rules,
-    read_classification_removals,
+    active_classification_rules_from,
+    classification_removals_from,
 )
-from ossie_studio.governance.relation_profiles import (
-    BUILTIN_PROFILES_VERSION,
-    all_profiles,
-    source_relation_profiles,
-)
-from ossie_studio.governance.repo import read_schemes
-from ossie_studio.governance.tag_rules import active_rules, read_tag_removals
+from ossie_studio.governance.files import GOVERNANCE_PREFIX, index_files
+from ossie_studio.governance.relation_profiles import BUILTIN_PROFILES_VERSION, all_profiles_from
+from ossie_studio.governance.repo import schemes_from
+from ossie_studio.governance.tag_rules import active_rules_from, tag_removals_from
 from ossie_studio.models import GitSpace
-from ossie_studio.sources.explorer import (
-    INDEX_FORMAT,
-    SourceEntries,
-    collect_source_entries,
-    head_commit,
-    list_source_slugs,
-)
+from ossie_studio.sources.explorer import INDEX_FORMAT, SourceEntries
 from ossie_studio.sources.explorer_classes import apply_classification_rules
 from ossie_studio.sources.explorer_graph import ReferenceGraph
 from ossie_studio.sources.explorer_relations import apply_relation_profiles
-from ossie_studio.sources.explorer_store import (
-    IndexKey,
-    db_all_source_entries,
-    db_index_signature,
-    db_replace_index,
-)
 from ossie_studio.sources.explorer_tags import apply_tag_rules
+from ossie_studio.sources.paths import SOURCES_DIR
+from ossie_studio.sources.raw_facts import IndexedSources
 
 log = structlog.get_logger(__name__)
 
-# Identifiant « personne » d'une clé d'API (cf. mcp_surface/branch.py).
-NO_PERSON = uuid.UUID(int=0)
-
-# Une reconstruction à la fois par index : dix clics pendant qu'un index se
-# reconstruit attendent celle en cours au lieu d'en lancer dix.
-_BUILD_LOCKS: dict[IndexKey, asyncio.Lock] = {}
-
-# Graphe (avec l'index inverse) par (index, signature, mode).
-_GRAPH_CACHE: dict[tuple[IndexKey, str, str], ReferenceGraph] = {}
-_GRAPH_CACHE_MAX = 32
-
-# Clé d'API : sources de la vue publiée, par (espace, branche, signature).
-_MEMORY_INDEX: dict[tuple[uuid.UUID, uuid.UUID, str], list[SourceEntries]] = {}
-_MEMORY_INDEX_MAX = 8
+_SOURCES_PREFIX = f"{SOURCES_DIR}/"
+_PREFIXES = (_SOURCES_PREFIX, GOVERNANCE_PREFIX)
+# Le calcul dépend aussi du produit : format des entrées, règles et profils fournis,
+# extraction de l'index. Une nouvelle livraison recalcule.
+_PRODUCT = (
+    f"v{INDEX_FORMAT}.{BUILTIN_RULES_VERSION}.{BUILTIN_CLASSIFICATION_RULES_VERSION}"
+    f".{BUILTIN_PROFILES_VERSION}.{INDEXER_VERSION}"
+)
 
 
-def _read_sources(wc: Path) -> list[SourceEntries]:
-    # Les tags se calculent ici, sur toutes les sources à la fois (une chaîne
-    # d'héritage peut en traverser deux) ; les règles sont dans le dépôt, donc
-    # dans la signature : les modifier reconstruit l'index.
-    # Badges « nouveau » / « modifié » : écart avec la tête publiée, HEAD de la
-    # copie (ticket docflow aad1d3c6). Dans la vue publiée, aucun écart.
-    published = head_commit(wc)
-    slugs = list_source_slugs(wc)
-    # Relations virtuelles des sources SQL (ticket b5f333b4) : avant les tags,
-    # pour que les références soient complètes partout ; profils et manifestes
-    # sont dans le dépôt, donc dans la signature.
-    profiles = all_profiles(wc)
+@dataclass(frozen=True)
+class SourceSummary:
+    """Une source, comme la liste de l'Explorateur la montre."""
+
+    slug: str
+    label: str
+    type: str
+    collected: bool
+    objects: int
+    documents: int
+
+
+@dataclass(frozen=True)
+class ExplorerIndex:
+    """Les sources de l'Explorateur dans une vue, à un état de l'index des documents."""
+
+    view: ViewKey
+    signature: str
+    sources: tuple[SourceEntries, ...]
+    _by_slug: dict[str, SourceEntries] = field(default_factory=dict, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._by_slug.update({s.slug: s for s in self.sources})
+
+    def source(self, slug: str) -> SourceEntries | None:
+        return self._by_slug.get(slug)
+
+    def summaries(self) -> list[SourceSummary]:
+        return [
+            SourceSummary(
+                slug=s.slug,
+                label=s.label,
+                type=s.type,
+                collected=s.collected,
+                objects=len(s.objects),
+                # Fichiers hors objets : documents et contrats complets (ticket e79d008f).
+                documents=len(s.documents) + len(s.contracts),
+            )
+            for s in self.sources
+        ]
+
+
+def explorer_sources(
+    files: Mapping[str, tuple[str, dict[str, object] | None]],
+    base: Mapping[str, tuple[str, dict[str, object] | None]] | None,
+) -> list[SourceEntries]:
+    """Les sources de l'Explorateur, depuis les fichiers d'une vue de l'index (`files` :
+    sous `sources/` et `governance/`, avec leurs faits) ; `base` : les fichiers de la vue
+    publiée sous `sources/`, base des badges « nouveau » / « modifié » (None : la vue
+    est la vue publiée, aucun écart)."""
+    sources = IndexedSources(files)
+    published = IndexedSources(base) if base is not None else sources
+    governance = index_files(files)
+    slugs = sources.declared()
+    # Relations virtuelles des sources SQL (ticket b5f333b4) : avant les tags, pour que
+    # les références soient complètes partout.
+    profiles = all_profiles_from(governance)
     chosen = {
-        slug: [profiles[p] for p in source_relation_profiles(wc, slug) if p in profiles]
+        slug: [profiles[p] for p in sources.source(slug).relation_profiles() if p in profiles]
         for slug in slugs
     }
+    entries = [sources.source(slug).entries(published.source(slug).raw_blobs()) for slug in slugs]
+    # Les tags se calculent sur toutes les sources à la fois (une chaîne d'héritage
+    # peut en traverser deux) ; puis la classification des champs (ticket cfc33d51),
+    # que la condition « tag » regarde ; retraits mémorisés (ticket 77ce0d79).
     tagged = apply_tag_rules(
-        apply_relation_profiles(
-            [collect_source_entries(wc, slug, published_base=published) for slug in slugs],
-            chosen,
-        ),
-        active_rules(wc),
-        {(r.object, r.tag) for r in read_tag_removals(wc)},
+        apply_relation_profiles(entries, chosen),
+        active_rules_from(governance),
+        {(r.object, r.tag) for r in tag_removals_from(governance)},
     )
-    # Classification des champs (ticket cfc33d51) : après les tags, que la
-    # condition « tag » regarde ; règles et schémas sont dans le dépôt, donc
-    # dans la signature de l'index.
-    # Retraits mémorisés (ticket 77ce0d79) : dans le dépôt, donc dans la signature.
     return apply_classification_rules(
         tagged,
-        active_classification_rules(wc),
-        read_schemes(wc),
-        {r.key for r in read_classification_removals(wc)},
+        active_classification_rules_from(governance),
+        schemes_from(governance),
+        {r.key for r in classification_removals_from(governance)},
     )
+
+
+# Un calcul à la fois par vue : dix clics pendant un calcul attendent celui en cours.
+_LOCKS: dict[ViewKey, asyncio.Lock] = {}
+_CACHE: dict[tuple[ViewKey, str], ExplorerIndex] = {}
+_CACHE_MAX = 16
+# Graphe des références (avec l'index inverse) par (vue, signature, mode).
+_GRAPH_CACHE: dict[tuple[ViewKey, str, str], ReferenceGraph] = {}
+_GRAPH_CACHE_MAX = 32
+
+
+async def _signature(conn: asyncpg.Connection, view: ViewKey) -> str:
+    mine = await search.view_digest(conn, view, _PREFIXES) or ""
+    base = ""
+    if view.user_id is not None:
+        base = await search.view_digest(conn, view.published, (_SOURCES_PREFIX,)) or ""
+    return f"{_PRODUCT}:{mine}:{base}"
+
+
+async def _build(conn: asyncpg.Connection, view: ViewKey) -> list[SourceEntries]:
+    snap: Snapshot = await search.snapshot(conn, view, (), facts_prefix=_PREFIXES)
+    base = None
+    if view.user_id is not None:
+        blobs = await search.blobs_under(conn, view.published, _SOURCES_PREFIX)
+        base = {path: (blob, None) for path, blob in blobs.items()}
+    return explorer_sources(snap.files, base)
 
 
 async def ensure_index(
     conn: asyncpg.Connection,
     workdir: DraftWorkdir,
     space: GitSpace,
-    branch_id: uuid.UUID,
     branch_ref: str,
     username: str,
     token: str | None,
-) -> tuple[IndexKey, str]:
-    """Clé d'un index à jour et sa signature. Le cas courant — rien n'a bougé —
-    ne lit que la base. Lève WorkdirError (à traduire par l'appelant)."""
-    view, raw_signature = await workdir.view_signature(
-        space.id, branch_ref, space.repo_url, username, token
-    )
-    # Les règles fournies par Ossie font partie du produit : leur version entre
-    # dans la signature (une nouvelle livraison de règles reconstruit l'index).
-    signature = (
-        f"v{INDEX_FORMAT}.{BUILTIN_RULES_VERSION}.{BUILTIN_CLASSIFICATION_RULES_VERSION}"
-        f".{BUILTIN_PROFILES_VERSION}"
-        f":{raw_signature}"
-    )
-    key = IndexKey(space_id=space.id, branch_id=branch_id, user_id=workdir.user_id, view=view)
-    if workdir.user_id == NO_PERSON:
-        await _ensure_memory_index(
-            workdir, space, branch_id, branch_ref, username, token, signature
-        )
-        return key, signature
-    if await db_index_signature(conn, key) == signature:
-        return key, signature
-    lock = _BUILD_LOCKS.setdefault(key, asyncio.Lock())
-    async with lock:
-        if await db_index_signature(conn, key) == signature:
-            return key, signature
-        sources = await workdir.read_branch(
-            space.id, branch_ref, space.repo_url, username, token, _read_sources
-        )
-        await db_replace_index(conn, key, signature, sources)
+) -> ExplorerIndex:
+    """Les sources de l'Explorateur dans la vue que lit la personne, à jour de l'index
+    des documents. Le cas courant — rien n'a bougé — ne recalcule rien. Lève
+    WorkdirError (à traduire par l'appelant)."""
+    view = await workdir.indexed_view(space.id, branch_ref, space.repo_url, username, token)
+    signature = await _signature(conn, view)
+    found = _CACHE.get((view, signature))
+    if found is not None:
+        return found
+    async with _LOCKS.setdefault(view, asyncio.Lock()):
+        found = _CACHE.get((view, signature))
+        if found is not None:
+            return found
+        index = ExplorerIndex(view, signature, tuple(await _build(conn, view)))
+        if len(_CACHE) >= _CACHE_MAX:
+            _CACHE.clear()
+        _CACHE[(view, signature)] = index
         log.info(
-            "raw_explorer_index_rebuilt",
+            "raw_explorer_sources_built",
             space_id=str(space.id),
             branch=branch_ref,
-            view=view,
-            sources=len(sources),
-            objects=sum(len(s.objects) for s in sources),
+            draft=view.user_id is not None,
+            sources=len(index.sources),
+            objects=sum(len(s.objects) for s in index.sources),
         )
-    return key, signature
+    return index
 
 
-async def _ensure_memory_index(
-    workdir: DraftWorkdir,
-    space: GitSpace,
-    branch_id: uuid.UUID,
-    branch_ref: str,
-    username: str,
-    token: str | None,
-    signature: str,
-) -> None:
-    mem_key = (space.id, branch_id, signature)
-    if mem_key in _MEMORY_INDEX:
-        return
-    lock = _BUILD_LOCKS.setdefault(
-        IndexKey(space_id=space.id, branch_id=branch_id, user_id=NO_PERSON, view="published"),
-        asyncio.Lock(),
-    )
-    async with lock:
-        if mem_key in _MEMORY_INDEX:
-            return
-        sources = await workdir.read_branch(
-            space.id, branch_ref, space.repo_url, username, token, _read_sources
-        )
-        if len(_MEMORY_INDEX) >= _MEMORY_INDEX_MAX:
-            _MEMORY_INDEX.clear()
-        _MEMORY_INDEX[mem_key] = sources
-        log.info(
-            "raw_explorer_memory_index_built",
-            space_id=str(space.id),
-            branch=branch_ref,
-            sources=len(sources),
-        )
-
-
-async def space_entries(
-    conn: asyncpg.Connection, key: IndexKey, signature: str
-) -> list[SourceEntries]:
-    """Toutes les sources de l'index (en base, ou en mémoire pour une clé d'API)."""
-    if key.user_id == NO_PERSON:
-        return _MEMORY_INDEX.get((key.space_id, key.branch_id, signature), [])
-    return await db_all_source_entries(conn, key)
-
-
-async def reference_graph(
-    conn: asyncpg.Connection, key: IndexKey, mode: str, signature: str | None = None
-) -> ReferenceGraph:
+def reference_graph(index: ExplorerIndex, mode: str) -> ReferenceGraph:
     """Graphe des références de l'espace (avec l'index inverse), gardé tant que
     l'index ne change pas : un clic ne relit pas toutes les sources."""
-    if signature is None:
-        signature = await db_index_signature(conn, key) or ""
-    cache_key = (key, signature, mode)
+    cache_key = (index.view, index.signature, mode)
     cached = _GRAPH_CACHE.get(cache_key)
     if cached is not None:
         return cached
-    graph = ReferenceGraph(await space_entries(conn, key, signature), mode)
+    graph = ReferenceGraph(list(index.sources), mode)
     if len(_GRAPH_CACHE) >= _GRAPH_CACHE_MAX:
         _GRAPH_CACHE.clear()
     _GRAPH_CACHE[cache_key] = graph
