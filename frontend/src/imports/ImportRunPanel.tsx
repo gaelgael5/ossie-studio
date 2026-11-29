@@ -177,7 +177,21 @@ export function ImportRunPanel({
               <Link to={imports.runPath(detail.slug, done.run_id)}>{t('refImportKeptInUseSee')}</Link>
             </p>
           ) : null}
-          <ImportReport report={done} itemPath={imports.itemPath} />
+          {done.errors ? (
+            // Import partiel (ticket e55c6b19) : les lignes en erreur n'ont pas été écrites.
+            <p className="text-warn" role="status">
+              {t('refImportPartial', { count: done.errors })}
+            </p>
+          ) : null}
+          <ImportReport
+            report={done}
+            itemPath={imports.itemPath}
+            download={
+              done.errors
+                ? { fetch: () => imports.errorsCsv(detail.slug, { file }), name: `erreurs-${detail.slug}.csv` }
+                : undefined
+            }
+          />
         </div>
       ) : null}
       {refused ? (

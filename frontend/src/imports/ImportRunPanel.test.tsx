@@ -70,3 +70,40 @@ describe('Importer — lignes taguées (ticket 43478978)', () => {
     expect(screen.queryByRole('region', { name: 'Lignes taguées à vérifier' })).not.toBeInTheDocument()
   })
 })
+
+describe('Importer — import partiel (ticket e55c6b19)', () => {
+  it('les lignes correctes sont écrites : l’écran dit combien sont en erreur et propose le CSV', async () => {
+    const run = vi.fn().mockResolvedValueOnce({
+      ok: false,
+      partial: true,
+      template_problems: [],
+      lines: 3,
+      new: 2,
+      modified: 0,
+      unchanged: 0,
+      errors: 1,
+      error_details: [{ where: 'ligne 3', code: 'carto_object_invalid', message: 'criticite invalide', field: '$.proprietes.criticite' }],
+      differences: [],
+      deletion: 'keep',
+      file: 'f.csv',
+      revision: 'draft:3',
+      run_id: 8,
+      last_import: null,
+    })
+    const errorsCsv = vi.fn().mockResolvedValue(new Blob(['ligne;message\r\n']))
+    const imports = { base: '/x', invalidates: [], runPath: () => '/run', run, errorsCsv } as unknown as ImportsApi
+    const detail = { slug: 'fichier', example_size: 10, example_name: 'exemple.csv', deletion: 'keep', format: 'csv', template: '' } as unknown as ReferentielImportDetail
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ImportRunPanel imports={imports} detail={detail} templateSaved />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Importer le fichier d’exemple (exemple.csv)' }))
+    expect(await screen.findByText(/1 ligne en erreur n’a pas été importée|1 ligne en erreur n'a pas été importée/)).toBeInTheDocument()
+    expect(screen.getByText(/Import de f\.csv enregistré/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Télécharger les erreurs/ })).toBeInTheDocument()
+  })
+})

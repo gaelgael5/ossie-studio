@@ -132,6 +132,17 @@ function useMapping(imports: ImportsApi, slug: string, label: string, preview: I
   return { pending, setPending, dirty, save }
 }
 
+/** Le contenu d'un fichier en base64, pour l'envoyer en JSON (aperçu, essai). */
+function toBase64(file: File): Promise<string> {
+  // FileReader plutôt que file.arrayBuffer() : le même partout (navigateurs, jsdom).
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''))
+    reader.onerror = () => reject(reader.error ?? new Error('read'))
+    reader.readAsDataURL(file)
+  })
+}
+
 function ExampleTab({
   imports,
   detail,
@@ -141,6 +152,12 @@ function ExampleTab({
   reading,
   onReading,
   mapping,
+  pendingFile,
+  onPickFile,
+  picking,
+  pickError,
+  deletion,
+  onDeletion,
 }: {
   imports: ImportsApi
   detail: ReferentielImportDetail
@@ -152,6 +169,14 @@ function ExampleTab({
   onReading: (next: ImportReading) => void
   /** Les choix de propriété en attente, tenus par l'import (survivent au changement d'onglet). */
   mapping: MappingState
+  /** Ticket c7610715 : fichier choisi et stratégie choisie restent en attente jusqu'à
+   * « Enregistrer » (en haut de l'écran), comme le template et la lecture. */
+  pendingFile: File | null
+  onPickFile: (file: File) => void
+  picking: boolean
+  pickError: unknown
+  deletion: ImportDeletion
+  onDeletion: (deletion: ImportDeletion) => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -161,20 +186,11 @@ function ExampleTab({
         queryClient.invalidateQueries({ queryKey: [k] }),
       ),
     )
-  const upload = useMutation({
-    mutationFn: (file: File) => imports.uploadExample(detail.slug, file),
-    onSuccess: refresh,
-  })
   const saveReading = useMutation({
     mutationFn: () => imports.setReading(detail.slug, reading),
     onSuccess: refresh,
   })
-  // La stratégie de suppression (ticket 6d36073b) : enregistrée dès qu'on la choisit.
-  const saveDeletion = useMutation({
-    mutationFn: (deletion: ImportDeletion) => imports.setDeletion(detail.slug, deletion),
-    onSuccess: refresh,
-  })
-  const deletion = saveDeletion.isPending && saveDeletion.variables ? saveDeletion.variables : detail.deletion
+  // Avec un fichier en attente, la lecture s'enregistre avec lui (« Enregistrer » du haut).
   const readingChanged =
     reading.separator !== detail.separator ||
     reading.encoding !== detail.encoding ||
@@ -222,7 +238,7 @@ function ExampleTab({
   return (
     <div className="stack">
       <ErrorList
-        messages={[upload.error, saveReading.error, saveDeletion.error, previewError].flatMap((e) =>
+        messages={[pickError, saveReading.error, previewError].flatMap((e) =>
           e ? errorMessages(t, e) : [],
         )}
       />
@@ -232,8 +248,8 @@ function ExampleTab({
           <select
             className="input"
             value={deletion}
-            disabled={readOnly || saveDeletion.isPending}
-            onChange={(e) => saveDeletion.mutate(e.target.value as ImportDeletion)}
+            disabled={readOnly}
+            onChange={(e) => onDeletion(e.target.value as ImportDeletion)}
           >
             {IMPORT_DELETIONS.map((d) => (
               <option key={d} value={d}>
@@ -247,9 +263,11 @@ function ExampleTab({
         </p>
       </div>
       <p className="muted">
-        {detail.example_size > 0
-          ? t('refImportExampleCurrent', { name: detail.example_name, size: detail.example_size })
-          : t('refImportExampleNone')}
+        {pendingFile
+          ? t('refImportExamplePending', { name: pendingFile.name, size: pendingFile.size })
+          : detail.example_size > 0
+            ? t('refImportExampleCurrent', { name: detail.example_name, size: detail.example_size })
+            : t('refImportExampleNone')}
       </p>
       {!readOnly ? (
         <div className="field">
@@ -267,9 +285,11 @@ function ExampleTab({
                   ? '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
                   : '.json,application/json'
             }
+            disabled={picking}
             onChange={(e) => {
               const file = e.target.files?.[0]
-              if (file) upload.mutate(file)
+              e.target.value = ''
+              if (file) onPickFile(file)
             }}
           />
         </div>
@@ -316,7 +336,7 @@ function ExampleTab({
             />
             {t('refImportHeader')}
           </label>
-          {!readOnly && readingChanged ? (
+          {!readOnly && readingChanged && !pendingFile ? (
             <BusyButton
               type="button"
               className="btn btn-sm"
@@ -362,7 +382,7 @@ function ExampleTab({
             />
             {t('refImportHeader')}
           </label>
-          {!readOnly && readingChanged ? (
+          {!readOnly && readingChanged && !pendingFile ? (
             <BusyButton
               type="button"
               className="btn btn-sm"
@@ -692,6 +712,12 @@ function ImportView({
   const [reading, setReading] = useState<ImportReading | null>(null)
   const [template, setTemplate] = useState<string | null>(null)
   const [trial, setTrial] = useState<ImportTrial | null>(null)
+  // Ticket c7610715 (Gael : « la page ne détecte pas le changement et n'active pas le
+  // bouton Enregistrer ») : le fichier d'exemple choisi et la stratégie choisie restent
+  // en attente, comme le template et la lecture, jusqu'à « Enregistrer » du haut. En
+  // attente, le fichier sert déjà à l'aperçu, à « Résoudre » et à « Tester ».
+  const [pendingFile, setPendingFile] = useState<{ file: File; base64: string } | null>(null)
+  const [pendingDeletion, setPendingDeletion] = useState<ImportDeletion | null>(null)
   useEffect(() => {
     if (data) {
       setReading({ separator: data.separator, encoding: data.encoding, header: data.header, sheet: data.sheet ?? '' })
@@ -701,11 +727,13 @@ function ImportView({
   const effective =
     reading ?? (data ? { separator: data.separator, encoding: data.encoding, header: data.header, sheet: data.sheet ?? '' } : null)
   // L'aperçu suit les réglages affichés, avant même de les enregistrer.
+  const pendingBase64 = pendingFile?.base64
+  const tabular = data?.format === 'csv' || data?.format === 'xlsx'
+  const hasExample = data !== undefined && (data.example_size > 0 || pendingFile !== null)
   const preview = useQuery({
-    queryKey: ['referentielImportPreview', spaceId, branchId, name, slug, effective, data?.example_size],
-    queryFn: () =>
-      imports.preview(slug, data?.format === 'csv' || data?.format === 'xlsx' ? effective ?? undefined : undefined),
-    enabled: data !== undefined && data.example_size > 0,
+    queryKey: ['referentielImportPreview', spaceId, branchId, name, slug, effective, data?.example_size, pendingBase64],
+    queryFn: () => imports.preview(slug, tabular ? effective ?? undefined : undefined, undefined, pendingBase64),
+    enabled: hasExample,
   })
   const mapping = useMapping(imports, slug, data?.label ?? slug, preview.data, readOnly)
   // Filtres de l'aperçu (ticket 32e41ab7) : une requête à part, pour que la
@@ -713,10 +741,9 @@ function ImportView({
   const [filter, setFilter] = useState<ImportPreviewFilter>(NO_FILTER)
   const settled = useSettled(filter)
   const filtered = useQuery({
-    queryKey: ['referentielImportPreview', spaceId, branchId, name, slug, effective, data?.example_size, settled],
-    queryFn: () =>
-      imports.preview(slug, data?.format === 'csv' || data?.format === 'xlsx' ? effective ?? undefined : undefined, settled),
-    enabled: data !== undefined && data.example_size > 0 && filtering(settled),
+    queryKey: ['referentielImportPreview', spaceId, branchId, name, slug, effective, data?.example_size, pendingBase64, settled],
+    queryFn: () => imports.preview(slug, tabular ? effective ?? undefined : undefined, settled, pendingBase64),
+    enabled: hasExample && filtering(settled),
     placeholderData: (previous) => previous,
     // Un refus (numéros mal écrits) ne change pas en réessayant : le dire aussitôt.
     retry: false,
@@ -740,8 +767,15 @@ function ImportView({
   // doit montrer ce que le moteur a lu, même si l'éditeur a changé depuis.
   const [trialSource, setTrialSource] = useState('')
   const run = useMutation({
-    // L'essai suit la stratégie de suppression enregistrée (ticket 6d36073b).
-    mutationFn: (source: string) => imports.trial(slug, source),
+    // L'essai suit la stratégie de suppression affichée (ticket 6d36073b), et le
+    // fichier d'exemple en attente avec ses réglages (ticket c7610715).
+    mutationFn: (source: string) =>
+      imports.trial(
+        slug,
+        source,
+        pendingDeletion ?? undefined,
+        pendingFile && effective ? { example: pendingFile.base64, reading: effective } : undefined,
+      ),
     onSuccess: (result, source) => {
       setTrial(result)
       setTrialSource(source)
@@ -750,7 +784,7 @@ function ImportView({
   // « Résoudre le template » (ticket 0598c41b) : écrit d'après le modèle et les
   // colonnes du fichier d'exemple ; le texte va dans l'éditeur, non enregistré.
   const resolve = useMutation({
-    mutationFn: () => imports.resolve(slug, data?.format === 'csv' || data?.format === 'xlsx' ? effective ?? undefined : undefined),
+    mutationFn: () => imports.resolve(slug, tabular ? effective ?? undefined : undefined, pendingBase64),
     onSuccess: (result) => setTemplate(result.template),
   })
   const saveTemplate = useMutation({
@@ -779,26 +813,51 @@ function ImportView({
       reading.header !== data.header ||
       (reading.sheet ?? '') !== (data.sheet ?? ''))
   const templateDirty = !!data && template !== null && template !== data.template
+  const deletionDirty = !!data && pendingDeletion !== null && pendingDeletion !== data.deletion
+  const dirty = !readOnly && (readingDirty || templateDirty || deletionDirty || pendingFile !== null)
+  // Choisir un fichier : ses réglages de lecture devinés tout de suite (comme le
+  // dépôt les aurait devinés), le contenu gardé pour l'aperçu ; rien n'est écrit.
+  const pick = useMutation({
+    mutationFn: async (file: File) => ({ file, base64: await toBase64(file), detected: await imports.detectExample(slug, file) }),
+    onSuccess: ({ file, base64, detected }) => {
+      setPendingFile({ file, base64 })
+      setReading({ ...detected, sheet: detected.sheet ?? '' })
+    },
+  })
   useUnsaved(
     `import:${slug}`,
     {
       label: `${t('refTab_imports')} · ${data?.label ?? slug}`,
-      dirty: !readOnly && (readingDirty || templateDirty),
+      dirty,
       saveable: true,
     },
     async () => {
-      // Réglages de lecture : enregistrés par l'onglet « Exemple » d'ordinaire ;
-      // ici, l'appel direct (l'onglet peut ne pas être affiché).
-      if (readingDirty && reading) {
+      // Le fichier d'abord : son dépôt redevine la lecture, que la personne a pu
+      // corriger ensuite ; on réécrit donc la lecture affichée après lui.
+      if (pendingFile) {
+        await imports.uploadExample(slug, pendingFile.file)
+        if (reading) await imports.setReading(slug, reading)
+      } else if (readingDirty && reading) {
+        // Réglages de lecture : enregistrés par l'onglet « Exemple » d'ordinaire ;
+        // ici, l'appel direct (l'onglet peut ne pas être affiché).
         await imports.setReading(slug, reading)
-        await refresh()
       }
-      if (templateDirty) await saveTemplate.mutateAsync()
+      if (deletionDirty && pendingDeletion) await imports.setDeletion(slug, pendingDeletion)
+      if (templateDirty) await imports.saveTemplate(slug, template ?? '')
+      setPendingFile(null)
+      setPendingDeletion(null)
+      await Promise.all(
+        ['referentielImport', 'referentielImports', 'referentielImportPreview', 'draft', 'draftChanges'].map((k) =>
+          queryClient.invalidateQueries({ queryKey: [k] }),
+        ),
+      )
     },
     () => {
       if (!data) return
       setReading({ separator: data.separator, encoding: data.encoding, header: data.header, sheet: data.sheet ?? '' })
       setTemplate(data.template)
+      setPendingFile(null)
+      setPendingDeletion(null)
     },
   )
   if (!data || !effective) {
@@ -819,6 +878,12 @@ function ImportView({
           reading={effective}
           onReading={setReading}
           mapping={mapping}
+          pendingFile={pendingFile?.file ?? null}
+          onPickFile={(file) => pick.mutate(file)}
+          picking={pick.isPending}
+          pickError={pick.error}
+          deletion={pendingDeletion ?? data.deletion}
+          onDeletion={setPendingDeletion}
         />
       ) : sub === 'preview' ? (
         <>
@@ -826,7 +891,9 @@ function ImportView({
           <PreviewTab
             preview={preview.data}
             unreadable={preview.isError}
-            onClear={!readOnly && data.example_size > 0 ? () => clearExample.mutate() : undefined}
+            onClear={
+              readOnly ? undefined : pendingFile ? () => setPendingFile(null) : data.example_size > 0 ? () => clearExample.mutate() : undefined
+            }
             filter={filter}
             onFilter={setFilter}
             filtered={filtering(settled) ? filtered.data : undefined}
@@ -868,7 +935,8 @@ function ImportView({
             <ImportRunPanel
               imports={imports}
               detail={data}
-              templateSaved={template === data.template}
+              // L'import lit ce qui est enregistré : tout doit l'être (ticket c7610715).
+              templateSaved={!dirty}
               readOnly={readOnly}
               toolbarHost={toolbarHost}
               leading={
@@ -902,14 +970,17 @@ function ImportView({
             </p>
             <div className="stack">
               <h4>{t('refImportResult')}</h4>
-              {data.example_size === 0 ? <p className="empty-note">{t('refImportExampleNone')}</p> : null}
+              {!hasExample ? <p className="empty-note">{t('refImportExampleNone')}</p> : null}
               {trial ? (
                 <ImportReport
                   report={trial}
                   source={trialSource}
                   itemPath={imports.itemPath}
                   // Le CSV refait l'essai avec le template essayé (ticket 941de5c4).
-                  download={{ fetch: () => imports.errorsCsv(slug, { template: trialSource }), name: `erreurs-${slug}.csv` }}
+                  download={{
+                    fetch: () => imports.errorsCsv(slug, { template: trialSource, file: pendingFile?.file }),
+                    name: `erreurs-${slug}.csv`,
+                  }}
                 />
               ) : (
                 <p className="muted">{t('refImportResultHint')}</p>
