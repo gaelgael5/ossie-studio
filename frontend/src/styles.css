@@ -3814,6 +3814,16 @@ td.cell-error {
   margin: 0;
   padding-left: 20px;
 }
+/* La liste complète des objets d'un groupe de refus, repliée (bug af5b30cf). */
+.carto-problem-more summary {
+  cursor: pointer;
+  color: var(--muted, #5b6b73);
+}
+.carto-problem-more > span {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
 /* « Supprimer le type » dans les actions du haut, à droite d'« Enregistrer »
    (ticket e2b9d7de). */
 .carto-delete {
@@ -5311,9 +5321,6 @@ body.split-dragging {
   justify-content: space-between;
   align-items: center;
 }
-.carto-categories-sub {
-  margin-top: 12px;
-}
 .carto-category-list {
   list-style: none;
   margin: 0 0 8px;
@@ -5346,19 +5353,6 @@ body.split-dragging {
 }
 /* La colonne de l'éditeur visuel peut descendre à 260 px (barre de séparation) :
    le choix de catégorie tient dans sa cellule au lieu de déborder du panneau. */
-.carto-category-table {
-  width: 100%;
-  table-layout: fixed;
-}
-.carto-category-table td:first-child {
-  width: 45%;
-  overflow-wrap: anywhere;
-}
-.carto-category-table select {
-  width: 100%;
-  min-width: 0;
-  max-width: 260px;
-}
 .carto-category-item {
   flex-wrap: wrap;
 }

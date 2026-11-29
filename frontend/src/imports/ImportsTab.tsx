@@ -911,8 +911,19 @@ function ImportView({
             <ImportRunPanel
               imports={imports}
               detail={data}
-              // L'import lit ce qui est enregistré : tout doit l'être (ticket c7610715).
-              templateSaved={!dirty}
+              // L'import applique le contenu affiché, sans l'enregistrer (ticket
+              // c8cdafe4, Gael : « il faut le faire par rapport au contenu de la page
+              // pas encore enregistré ») ; plus de blocage « enregistrez d'abord ».
+              shown={
+                readOnly
+                  ? undefined
+                  : {
+                      template: templateDirty ? template ?? '' : undefined,
+                      deletion: deletionDirty ? pendingDeletion ?? undefined : undefined,
+                      reading: (readingDirty || pendingFile) && reading ? reading : undefined,
+                      example: pendingFile?.file,
+                    }
+              }
               readOnly={readOnly}
               toolbarHost={toolbarHost}
               leading={

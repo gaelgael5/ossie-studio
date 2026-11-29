@@ -33,6 +33,8 @@ import {
 // (valeur par défaut hors des règles de la propriété…) reste dans l'Inspecteur,
 // signalé sous son champ, et bloque l'enregistrement tant qu'il n'est pas corrigé.
 
+import { ProblemSummary } from './ProblemSummary'
+
 const NEW_CATEGORY = '__new__'
 
 /** Un refus du serveur à l'enregistrement (objets que le changement rendrait invalides). */
@@ -387,15 +389,7 @@ function PropertyInspector({
       {refusals.length > 0 ? (
         <div className="notice pg-refused" role="alert">
           <span>{t('pgInspRefused')}</span>
-          <ul>
-            {refusals.map((p, i) => (
-              <li key={i} className="small">
-                <span className="mono">{p.path.split('/').pop()?.replace(/\.ya?ml$/, '')}</span>
-                {' · '}
-                {t(`cartoProblem_${p.code}`, { defaultValue: p.code })}
-              </li>
-            ))}
-          </ul>
+          <ProblemSummary problems={refusals} showField={false} />
         </div>
       ) : null}
       <div className="pg-form-card">

@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, Protocol
 
 from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.deps import ConnDep
@@ -833,6 +833,9 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         file: UploadFile | None = None,
         reviewed: Annotated[bool, Form()] = False,
         refuse: Annotated[list[str] | None, Form()] = None,
+        template: Annotated[str | None, Form(max_length=MAX_TEMPLATE_LENGTH)] = None,
+        deletion: Annotated[Deletion | None, Form()] = None,
+        reading: Annotated[str | None, Form()] = None,
     ) -> dict[str, object]:
         """Importer : applique l'import (template enregistré, réglages de lecture,
         stratégie de suppression) à un fichier déposé — ou, sans fichier, au fichier
@@ -855,8 +858,18 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
           `import_refused`, compte rendu joint) et rien n'est écrit ;
         - un fichier sans changement n'écrit rien (`revision` nulle) ;
         - chaque import, refusé compris, est journalisé (auteur, fichier, stratégie,
-          compte rendu, éléments gardés car utilisés : `run_id`)."""
+          compte rendu, éléments gardés car utilisés : `run_id`) ;
+        - **contenu affiché** (ticket c8cdafe4) : `template`, `deletion` et `reading`
+          (JSON des réglages de lecture), en option, remplacent ceux enregistrés pour
+          cet import seulement — l'écran importe ce qu'il montre sans enregistrer ;
+          rien de la déclaration n'est écrit. Le journal le signale (`unsaved`)."""
         owner = owner_of(request)
+        shown_reading: ReadingBody | None = None
+        if reading is not None:
+            try:
+                shown_reading = ReadingBody.model_validate_json(reading)
+            except ValidationError:
+                raise ApiError("validation_failed", status_code=422, field="reading") from None
         raw: bytes | None = None
         file_name = ""
         if file is not None:
@@ -871,15 +884,23 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             return target, current, read_one(owner, slug)(root)
 
         target, current, imp = await handle.read(read)
-        deletion = imp.declaration.deletion
+        unsaved = (
+            (template is not None and template != imp.template)
+            or (deletion is not None and deletion != imp.declaration.deletion)
+            or shown_reading is not None
+        )
+        applied = template if template is not None else imp.template
+        strategy: str = deletion or imp.declaration.deletion
         if raw is None:
             raw, file_name = imp.example, shown_example_name(imp.declaration)
-        example = _example_of(imp, None, raw)
+        example = _example_of(imp, shown_reading, raw)
         if not example.records:
             raise ApiError("import_file_empty", status_code=400)
         # Le calcul (une évaluation du template par ligne) ne bloque pas le serveur.
-        done = await asyncio.to_thread(transform, target, imp.template, example)
-        journal: dict[str, Any] = {"file": file_name, "deletion": deletion}
+        done = await asyncio.to_thread(transform, target, applied, example)
+        journal: dict[str, Any] = {"file": file_name, "deletion": strategy}
+        if unsaved:
+            journal["unsaved"] = True
         if not done.writable:
             refused = report(target, current, done)
             await record_import(
@@ -903,7 +924,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             # les éléments du moment, et sur ce que l'import a créé jusqu'ici.
             now_target, now = adapter.current(root, owner)
             created = read_created(root, folder(owner), slug)
-            plan = deletion_plan(now_target, now, done, deletion, created)
+            plan = deletion_plan(now_target, now, done, strategy, created)
             items = imported_items(now_target, now, done, plan, rejected)
             assert items is not None  # done.writable
             adapter.write_items(root, owner, now_target, now, items)
@@ -926,7 +947,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         last = (await last_of(conn, branch_id, owner)).get(slug)
         return {
             **result,
-            "deletion": deletion,
+            "deletion": strategy,
             "file": file_name,
             "revision": revision,
             "run_id": run_id,

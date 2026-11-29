@@ -45,7 +45,7 @@ function setup() {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
-        <ImportRunPanel imports={imports} detail={detail} templateSaved />
+        <ImportRunPanel imports={imports} detail={detail} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -65,7 +65,7 @@ describe('Importer — lignes taguées (ticket 43478978)', () => {
     await user.click(within(review).getByRole('checkbox', { name: 'Refuser la ligne 3 (APP-02)' }))
     await user.click(within(review).getByRole('button', { name: 'Importer (1 ligne refusée)' }))
     await waitFor(() => expect(run).toHaveBeenCalledTimes(2))
-    expect(run).toHaveBeenLastCalledWith('fichier', undefined, { refuse: ['ligne 3'] })
+    expect(run).toHaveBeenLastCalledWith('fichier', undefined, { refuse: ['ligne 3'] }, undefined)
     expect(await screen.findByText('1 refusée(s)')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Lignes taguées à vérifier' })).not.toBeInTheDocument()
   })
@@ -96,7 +96,7 @@ describe('Importer — import partiel (ticket e55c6b19)', () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <MemoryRouter>
-          <ImportRunPanel imports={imports} detail={detail} templateSaved />
+          <ImportRunPanel imports={imports} detail={detail} />
         </MemoryRouter>
       </QueryClientProvider>,
     )

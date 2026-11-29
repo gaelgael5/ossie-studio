@@ -590,19 +590,24 @@ describe('Cartographie — catégories des propriétés d’un type (ticket fc3d
     properties: { criticite: 'classification', cout: 'classification', referent: 'responsables' },
   }
 
-  it('« Nouvelle catégorie… » depuis une propriété : créée, la propriété y est rangée, envoyée avec le type (critère 1)', async () => {
+  it('catégorie créée dans l’encart, rangée depuis l’Inspecteur, envoyée avec le type (critère 1 ; ticket 539b65b0)', async () => {
     const calls = setup({ detail: detailOf({ properties: PROPS }) })
     await screen.findByRole('heading', { name: 'Processus de vente' })
     await openProperties()
     const user = userEvent.setup()
     const panel = screen.getByRole('region', { name: 'Catégories' })
     expect(within(panel).getByText('Aucune catégorie.')).toBeInTheDocument()
-    await user.selectOptions(within(panel).getByLabelText('Catégorie de criticite'), '+ Nouvelle catégorie…')
+    // Ticket 539b65b0 : plus de liste par propriété dans l'encart, l'Inspecteur range.
+    expect(within(panel).queryByLabelText('Catégorie de criticite')).not.toBeInTheDocument()
+    expect(within(panel).queryByRole('combobox')).not.toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: '+ Nouvelle catégorie' }))
     await user.type(within(panel).getByLabelText('Libellé'), 'Classification')
     expect(within(panel).getByLabelText('Slug')).toHaveValue('classification')
     await user.click(within(panel).getByRole('button', { name: 'Créer' }))
-    expect(within(panel).getByLabelText('Catégorie de criticite')).toHaveValue('classification')
-    expect(within(panel).getByLabelText('Catégorie de referent')).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: 'choisir criticite' }))
+    const inspector = screen.getByTestId('inspecteur')
+    await user.selectOptions(within(inspector).getByRole('combobox', { name: 'Catégorie' }), 'Classification')
+    expect(within(panel).getByTestId('carto-category-classification')).toHaveTextContent('1 propriété')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(lastCategories(calls)).not.toBeNull())
     expect(lastCategories(calls)).toEqual({
@@ -628,7 +633,7 @@ describe('Cartographie — catégories des propriétés d’un type (ticket fc3d
     await user.click(within(panel).getByRole('button', { name: 'Supprimer « Responsables »' }))
     expect(within(panel).getByText('Supprimer « Responsables » ? Sa propriété passera « Sans catégorie ».')).toBeInTheDocument()
     await user.click(within(panel).getByRole('button', { name: 'Supprimer' }))
-    expect(within(panel).getByLabelText('Catégorie de referent')).toHaveValue('')
+    expect(within(panel).queryByTestId('carto-category-responsables')).not.toBeInTheDocument()
     await user.click(within(panel).getByRole('button', { name: 'Supprimer « Classement »' }))
     expect(within(panel).getByText('Supprimer « Classement » ? Ses 2 propriétés passeront « Sans catégorie ».')).toBeInTheDocument()
     await user.click(within(panel).getByRole('button', { name: 'Annuler' }))
@@ -647,7 +652,8 @@ describe('Cartographie — catégories des propriétés d’un type (ticket fc3d
     const user = userEvent.setup()
     visualChange.current = (m) => ({ ...m, properties: { niveau: { type: 'string' }, referent: { type: 'string' }, cout: { type: 'integer' } } })
     await user.click(screen.getByRole('button', { name: 'visuel' }))
-    expect(screen.getByLabelText('Catégorie de niveau')).toHaveValue('classification')
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    expect(within(screen.getByTestId('inspecteur')).getByRole('combobox', { name: 'Catégorie' })).toHaveValue('classification')
     visualChange.current = (m) => ({ ...m, properties: { niveau: { type: 'string' }, referent: { type: 'string' } } })
     await user.click(screen.getByRole('button', { name: 'visuel' }))
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
@@ -660,10 +666,14 @@ describe('Cartographie — catégories des propriétés d’un type (ticket fc3d
     await screen.findByRole('heading', { name: 'Processus de vente' })
     await openProperties()
     const user = userEvent.setup()
-    await user.selectOptions(screen.getByLabelText('Catégorie de referent'), 'Sans catégorie')
+    await user.click(screen.getByRole('button', { name: 'choisir referent' }))
+    const category = () => within(screen.getByTestId('inspecteur')).getByRole('combobox', { name: 'Catégorie' })
+    await user.selectOptions(category(), 'Sans catégorie')
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled()
     await user.click(screen.getAllByRole('button', { name: 'Annuler' })[0])
-    expect(screen.getByLabelText('Catégorie de referent')).toHaveValue('responsables')
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'choisir referent' }))
+    expect(category()).toHaveValue('responsables')
   })
 
   it('sans le droit de modifier : catégories visibles, non modifiables (critère 9)', async () => {

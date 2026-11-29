@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CartoCategories } from '../apiClient'
 import { IconButton } from '../components/IconButton'
@@ -10,15 +10,13 @@ import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 // « Property grid »).
 //
 // Placement : un panneau sous les propriétés ajoutées, dans la colonne de l'éditeur
-// visuel, plutôt qu'un champ dans la fiche d'une propriété de jsonjoy-builder. La
-// bibliothèque n'offre aucun point d'extension pour un champ de plus : l'y ajouter
-// voudrait la modifier en profondeur, ce que le ticket écarte. Le choix se fait
-// donc ligne à ligne, une ligne par propriété ajoutée.
+// visuel. Il GÈRE les catégories (créer, renommer, ordonner, supprimer) ; le choix de
+// la catégorie d'une propriété se fait dans l'Inspecteur de droite, sur la propriété
+// sélectionnée (ticket 539b65b0, Gael : « la gestion de la sélection doit se faire
+// sur le composant de droite ») — l'ancienne liste par propriété est retirée d'ici.
 //
 // Les catégories vivent dans le texte en mémoire de l'écran, comme les propriétés :
 // elles s'enregistrent avec le type (« Enregistrer »), et « Annuler » les rétablit.
-
-const NEW = '__new__'
 
 export const NO_CATEGORIES: CartoCategories = { categories: [], properties: {} }
 
@@ -65,27 +63,16 @@ export function PropertyCategories({ value, properties, readOnly, onChange }: Pr
   const [renaming, setRenaming] = useState<{ slug: string; label: string } | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
-  // Propriété dont on a choisi « Nouvelle catégorie… » : elle y est rangée à la création.
-  const pending = useRef<string | null>(null)
   const known = new Set(value.categories.map((c) => c.slug))
   const usage = (slug: string) => properties.filter((p) => value.properties[p] === slug).length
   const taken = known.has(pair.finalSlug)
   const canAdd = pair.label.trim() !== '' && pair.finalSlug !== '' && !taken
 
   const setCategories = (categories: CartoCategories['categories']) => onChange({ ...value, categories })
-  const assign = (property: string, slug: string) => {
-    const next = { ...value.properties }
-    if (slug) next[property] = slug
-    else delete next[property]
-    onChange({ ...value, properties: next })
-  }
   const add = () => {
     if (!canAdd) return
     const category = { slug: pair.finalSlug, label: pair.label.trim() }
-    const next = { ...value.properties }
-    if (pending.current) next[pending.current] = category.slug
-    onChange({ categories: [...value.categories, category], properties: next })
-    pending.current = null
+    onChange({ ...value, categories: [...value.categories, category] })
     pair.reset()
     setAdding(false)
   }
@@ -180,7 +167,6 @@ export function PropertyCategories({ value, properties, readOnly, onChange }: Pr
           onKeyDown={(e) => {
             if (e.key === 'Enter') add()
             if (e.key === 'Escape') {
-              pending.current = null
               pair.reset()
               setAdding(false)
             }
@@ -194,7 +180,6 @@ export function PropertyCategories({ value, properties, readOnly, onChange }: Pr
             type="button"
             className="btn btn-sm"
             onClick={() => {
-              pending.current = null
               pair.reset()
               setAdding(false)
             }}
@@ -204,51 +189,6 @@ export function PropertyCategories({ value, properties, readOnly, onChange }: Pr
           {taken ? <span className="text-danger small">{t('cartoCategoryTaken', { slug: pair.finalSlug })}</span> : null}
         </div>
       ) : null}
-      <div className="carto-detail-title carto-categories-sub">{t('cartoCategoryOfProperty')}</div>
-      {properties.length === 0 ? (
-        <p className="empty-note">{t('cartoCategoryNoProperty')}</p>
-      ) : (
-        <table className="table carto-category-table">
-          <tbody>
-            {properties.map((p) => {
-              const current = known.has(value.properties[p] ?? '') ? value.properties[p] : ''
-              const label = value.categories.find((c) => c.slug === current)?.label ?? t('cartoCategoryNone')
-              return (
-                <tr key={p}>
-                  <td className="mono">{p}</td>
-                  <td>
-                    {readOnly ? (
-                      <span className={current ? 'pill' : 'muted'}>{label}</span>
-                    ) : (
-                      <select
-                        className="input"
-                        aria-label={t('cartoCategoryOf', { property: p })}
-                        value={current}
-                        onChange={(e) => {
-                          if (e.target.value === NEW) {
-                            pending.current = p
-                            setAdding(true)
-                            return
-                          }
-                          assign(p, e.target.value)
-                        }}
-                      >
-                        <option value="">{t('cartoCategoryNone')}</option>
-                        {value.categories.map((c) => (
-                          <option key={c.slug} value={c.slug}>
-                            {c.label}
-                          </option>
-                        ))}
-                        <option value={NEW}>{t('cartoCategoryNew')}</option>
-                      </select>
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      )}
     </section>
   )
 }

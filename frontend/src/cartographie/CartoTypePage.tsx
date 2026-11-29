@@ -11,6 +11,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import SchemaEditor from '../referentiels/SchemaEditor'
+import { technicalNames } from './propertySettings'
 import { fromVisual, modelText, parseModel } from '../referentiels/modelRules'
 import type { RefModel } from '../referentiels/modelRules'
 import { UnsavedProvider, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
@@ -24,6 +25,7 @@ import type { Deviations } from './TypeRelations'
 import { IconButton } from '../components/IconButton'
 import { TypeInspector } from './TypeInspector'
 import type { SaveProblem } from './TypeInspector'
+import { ProblemSummary } from './ProblemSummary'
 
 // Fenêtre d'édition d'un type de cartographie (ticket 5c39d4df), sur le modèle de
 // l'onglet Modèle des Référentiels : propriétés de base ArchiMate en lecture
@@ -221,7 +223,9 @@ function TypeEditor({
     if (!parsed.ok) return
     // L'éditeur visuel ne connaît que les propriétés : le libellé et le type
     // ArchiMate du document courant sont gardés.
-    const next = fromVisual(parsed.model, schema)
+    // Un nom saisi hors règle (« Process ») prend sa forme technique, le nom saisi
+    // devient le libellé (bug 95ff4e41).
+    const next = technicalNames(fromVisual(parsed.model, schema))
     next[ARCHIMATE] = parsed.model[ARCHIMATE]
     // Une propriété renommée garde sa catégorie, une propriété retirée la perd.
     const after = Object.keys(next.properties ?? {})
@@ -357,18 +361,9 @@ function TypeEditor({
           ))}
         </ul>
       ) : null}
-      {saveProblems.length > 0 ? (
-        <ul className="carto-problems">
-          {saveProblems.map((p, i) => (
-            <li key={i} className="mono small">
-              {p.field ? `${p.field} · ` : ''}
-              {t(`cartoProblem_${p.code}`, { defaultValue: p.code })}
-              {p.detail && p.code.startsWith('relations_') ? ` : ${p.detail}` : ''}
-              {p.path !== detail.path ? ` (${p.path})` : ''}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {/* Regroupés par propriété et par cause (bug af5b30cf) : une ligne par objet
+          rendait la page illisible sur un type de quelques dizaines d'objets. */}
+      {saveProblems.length > 0 ? <ProblemSummary problems={saveProblems} typePath={detail.path} /> : null}
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
       <div className="tabs" role="tablist">
         {(['summary', 'properties', 'relations', 'imports'] as Tab[]).map((key) => (

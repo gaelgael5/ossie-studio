@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applySettings, propertySchemaOf, settingsOf } from './propertySettings'
+import { applySettings, propertySchemaOf, settingsOf, technicalNames } from './propertySettings'
 
 // Réglages d'une propriété dans l'Inspecteur d'un type (ticket 053d7451).
 const CATS = { categories: [{ slug: 'planning', label: 'Planning' }], properties: { debut: 'planning' } }
@@ -60,5 +60,31 @@ describe('réglages d’une propriété', () => {
   it('ne plus être requise retire la liste vide', () => {
     const model = { type: 'object', required: ['debut'], properties: { debut: { type: 'string' } } }
     expect(applySettings(model, CATS, 'debut', { name: 'debut', type: 'string', required: false }).model.required).toBeUndefined()
+  })
+})
+
+describe('technicalNames (bug 95ff4e41)', () => {
+  it('« Process » devient `process`, le nom saisi passe en libellé, `required` suit', () => {
+    const model = {
+      type: 'object',
+      properties: { nom: { type: 'string' }, Process: { type: 'string' }, 'Date de début': { type: 'string', title: 'Début' } },
+      required: ['Process'],
+    }
+    const next = technicalNames(model)
+    expect(Object.keys(next.properties as object)).toEqual(['nom', 'process', 'date_de_debut'])
+    expect((next.properties as Record<string, Record<string, unknown>>).process).toEqual({ type: 'string', title: 'Process' })
+    expect((next.properties as Record<string, Record<string, unknown>>).date_de_debut.title).toBe('Début')
+    expect((next.properties as Record<string, Record<string, unknown>>).nom).toEqual({ type: 'string' })
+    expect(next.required).toEqual(['process'])
+  })
+
+  it('laisse le nom tel quel si la forme technique est vide ou déjà prise', () => {
+    const model = { properties: { process: { type: 'string' }, Process: { type: 'string' }, '9 9': { type: 'string' } } }
+    expect(Object.keys(technicalNames(model).properties as object)).toEqual(['process', 'Process', '9 9'])
+  })
+
+  it('un modèle déjà conforme est rendu tel quel', () => {
+    const model = { properties: { nom: { type: 'string' } } }
+    expect(technicalNames(model)).toBe(model)
   })
 })
