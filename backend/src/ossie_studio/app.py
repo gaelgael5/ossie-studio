@@ -90,6 +90,7 @@ from ossie_studio.sources.source_error import SourceError
 from ossie_studio.spaces.git_probe import prove_five_rights
 from ossie_studio.spaces.views import DraftViewManager
 from ossie_studio.spaces.workdir import WorkdirManager
+from ossie_studio.spaces.worktrees import TempWorkspaces, pg_base_lock
 
 log = structlog.get_logger(__name__)
 
@@ -144,6 +145,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Serveur d'autorisation de la surface MCP (a besoin du pool).
         app.state.oauth_endpoints = OAuthEndpoints(pool, app.state.crypto)
         await run_migrations(pool)
+        # Espaces de travail temporaires (enabler 7111d6f7) : verrou PostgreSQL par branche
+        # de base ; ce qu'un arrêt brutal a laissé est supprimé au démarrage.
+        app.state.worktrees = TempWorkspaces(
+            app.state.workdir_manager,
+            settings.worktrees_volume_path or settings.work_volume_path / ".worktrees",
+            pg_base_lock(pool),
+            max_open=settings.worktrees_max_open,
+            max_bytes=settings.worktrees_max_bytes,
+        )
+        app.state.worktrees.clean()
         purge = asyncio.create_task(_purge_forever(app))
         # File de validation (enabler 6b171b74) : une passe à la fois, en fond.
         app.state.validation = Validation(
