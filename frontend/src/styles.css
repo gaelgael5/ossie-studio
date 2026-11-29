@@ -5764,6 +5764,14 @@ body.split-dragging {
   border-color: var(--primary);
   box-shadow: inset 3px 0 0 var(--primary);
 }
+/* Inspecteur du diagramme d'un modèle (ticket 5468fbed) : à la hauteur du diagramme,
+ * défilant seul. */
+.carto-model-inspector {
+  max-height: calc(100vh - 290px);
+  min-height: 480px;
+  overflow: auto;
+  padding: 2px 4px 8px 0;
+}
 
 /* Erreurs d'import regroupées par cause et par valeur (ticket 6a8b5e78). */
 .ref-error-groups {

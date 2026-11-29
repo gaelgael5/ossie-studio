@@ -3,11 +3,14 @@ import { useTranslation } from 'react-i18next'
 import { ErrorList } from '../components/ErrorList'
 import { ARCHIMATE_TAG, loadUrbanArchimate } from './urbanArchimate'
 import type { ArchimateDelegates, ArchimateElement } from './urbanArchimate'
+import type { DiagramSelection } from './ModelInspector'
 
 // Le diagramme d'un modèle (ticket f5421cc7) : l'élément `<urban-archimate>`, qui reçoit
 // le modèle hydraté par Ossie et ses délégués (boîte à outils, pose, relations
 // permises). Son thème suit celui d'Ossie par le raccord `urban-archimate { --ua-* }`
 // de styles.css. En lecture seule, ni boîte à outils ni modification.
+// Ticket 5468fbed : le panneau de propriétés du composant est masqué (`no-properties`) ;
+// la sélection remonte à l'inspecteur d'Ossie.
 
 interface Props {
   hydrated: Record<string, unknown>
@@ -17,15 +20,17 @@ interface Props {
   onChanged?: () => void
   /** Une fois le modèle chargé : l'élément, pour l'enregistrement (ticket c3dd045c). */
   onReady?: (element: ArchimateElement) => void
+  /** L'élément ou la relation sélectionné (vide : rien de sélectionné). */
+  onSelection?: (selection: DiagramSelection) => void
 }
 
-export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady }: Props) {
+export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady, onSelection }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ delegates, onChanged, onReady })
-  latest.current = { delegates, onChanged, onReady }
+  const latest = useRef({ delegates, onChanged, onReady, onSelection })
+  latest.current = { delegates, onChanged, onReady, onSelection }
 
   useEffect(() => {
     let cancelled = false
@@ -37,6 +42,7 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
         const element = document.createElement(ARCHIMATE_TAG) as ArchimateElement
         // Avant l'ajout au document : le mode est lu à la création de l'éditeur.
         element.readOnly = readOnly
+        element.noProperties = true
         element.delegates = {
           toolbox: (context) => latest.current.delegates.toolbox?.(context) ?? Promise.resolve([]),
           drop: (cle) => latest.current.delegates.drop!(cle),
@@ -44,6 +50,9 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
             latest.current.delegates.allowedRelations?.(source, target) ?? Promise.resolve([]),
         }
         element.addEventListener('changed', () => latest.current.onChanged?.())
+        element.addEventListener('selection', (event) =>
+          latest.current.onSelection?.(((event as CustomEvent).detail ?? {}) as DiagramSelection),
+        )
         container.replaceChildren(element)
         await element.loadModel(hydrated)
         if (!cancelled) latest.current.onReady?.(element)

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
@@ -11,6 +11,9 @@ import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { ModelDiagram } from './ModelDiagram'
+import { ModelInspector } from './ModelInspector'
+import type { DiagramSelection, ObjectEdit, ObjectRefusal } from './ModelInspector'
+import { SplitPane } from '../components/SplitPane'
 import { MODELS_TAB_PATH } from './ModelsTab'
 import type { ArchimateDelegates, ArchimateElement } from './urbanArchimate'
 
@@ -21,6 +24,8 @@ import type { ArchimateDelegates, ArchimateElement } from './urbanArchimate'
 // qui reste la seule source. Sans le droit « Cartographie : modifier » : lecture seule.
 // « Enregistrer » (ticket c3dd045c) écrit ce que rend le composant (modèle, graphique,
 // nouvelles relations) en un seul enregistrement du brouillon, puis recharge le modèle.
+// Ticket 5468fbed : à droite du diagramme, l'inspecteur de l'élément sélectionné ; les
+// objets qu'on y modifie partent avec le modèle, dans le même enregistrement.
 
 /** Le groupe des relations existantes de la boîte à outils (son libellé est traduit ici). */
 const RELATIONS_GROUP = 'relations'
@@ -51,6 +56,30 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   const queryClient = useQueryClient()
   const element = useRef<ArchimateElement | null>(null)
   const [dirty, setDirty] = useState(false)
+  const [selection, setSelection] = useState<DiagramSelection | null>(null)
+  // Les objets modifiés dans l'inspecteur (par `type/CLÉ`) et ceux dont la saisie est
+  // invalide : ils attendent « Enregistrer ».
+  const [edits, setEdits] = useState<Map<string, ObjectEdit>>(() => new Map())
+  const [invalid, setInvalid] = useState<Set<string>>(() => new Set())
+  // Le nombre d'éléments et de relations montré quand rien n'est sélectionné.
+  const [counts, setCounts] = useState<{ elements: number; relationships: number } | null>(null)
+  const onEdit = useCallback((ref: string, edit: ObjectEdit | null) => {
+    setEdits((current) => {
+      const next = new Map(current)
+      if (edit) next.set(ref, edit)
+      else next.delete(ref)
+      return next
+    })
+  }, [])
+  const onInvalid = useCallback((ref: string, bad: boolean) => {
+    setInvalid((current) => {
+      if (current.has(ref) === bad) return current
+      const next = new Set(current)
+      if (bad) next.add(ref)
+      else next.delete(ref)
+      return next
+    })
+  }, [])
   const model = useQuery({
     queryKey: ['carto-model', spaceId, branchId, slug],
     queryFn: () => api.getCartoModel(spaceId, branchId, slug),
@@ -93,10 +122,13 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     mutationFn: () => {
       if (!element.current) throw new Error('diagramme absent')
       const { modele, graphique, nouvellesRelations } = element.current.save()
-      return api.saveCartoModel(spaceId, branchId, slug, { modele, graphique, nouvellesRelations })
+      const objets = [...edits].map(([ref, edit]) => ({ ref, ...edit }))
+      return api.saveCartoModel(spaceId, branchId, slug, { modele, graphique, nouvellesRelations, objets })
     },
     onSuccess: async () => {
       setDirty(false)
+      setEdits(new Map())
+      setInvalid(new Set())
       // Les nouvelles relations sont désormais des objets : le modèle est réhydraté.
       await Promise.all(
         ['carto-model', 'carto-model-hydrated', 'carto-models', 'carto-objects', 'carto-object', 'draft', 'draftChanges'].map(
@@ -105,7 +137,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       )
     },
   })
-  useUnsaved(EDITOR_ID, { label: model.data?.name ?? slug, dirty: canWrite && dirty, saveable: true }, () =>
+  const changed = dirty || edits.size > 0
+  const saveable = invalid.size === 0
+  useUnsaved(EDITOR_ID, { label: model.data?.name ?? slug, dirty: canWrite && changed, saveable }, () =>
     save.mutateAsync(),
   )
   useSaveShortcut(() => EDITOR_ID)
@@ -113,6 +147,16 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // Un modèle incohérent ne s'ouvre pas : ses problèmes sont nommés.
   const refused = problemsOf(hydrated.error)
   const saveProblems = problemsOf(save.error)
+  const refusal: ObjectRefusal | null =
+    save.error instanceof ApiRequestError && save.error.body.error === 'carto_model_object_refused'
+      ? { key: String(save.error.body.error_args?.key ?? ''), problems: saveProblems }
+      : null
+  const hydratedKeys = hydrated.data as { elements?: unknown[]; relationships?: unknown[] } | undefined
+  const summary = {
+    name: data?.name ?? slug,
+    elements: counts?.elements ?? hydratedKeys?.elements?.length ?? 0,
+    relationships: counts?.relationships ?? hydratedKeys?.relationships?.length ?? 0,
+  }
   return (
     <main className="carto-model-page">
       <div className="breadcrumb">
@@ -133,7 +177,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           {data?.description ? <p className="page-sub">{data.description}</p> : null}
         </div>
         <div className="page-actions">
-          {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
+          {changed ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <Link to={MODELS_TAB_PATH} className="btn">
             {t('cartoBackToModels')}
           </Link>
@@ -143,7 +187,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               className="btn btn-primary"
               busy={save.isPending}
               busyText={t('cartoModelSaveBusy')}
-              disabled={!dirty}
+              disabled={!changed || !saveable}
               onClick={() => save.mutate()}
             >
               {t('cartoModelSave')}
@@ -173,15 +217,47 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       />
       {hydrated.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {hydrated.data ? (
-        <ModelDiagram
-          hydrated={hydrated.data}
-          delegates={delegates}
-          readOnly={!canWrite}
-          onChanged={() => setDirty(true)}
-          onReady={(ready) => {
-            element.current = ready
-            setDirty(false)
-          }}
+        <SplitPane
+          id="carto-model-inspector"
+          defaultRatio={0.7}
+          left={
+            <ModelDiagram
+              hydrated={hydrated.data}
+              delegates={delegates}
+              readOnly={!canWrite}
+              onChanged={() => setDirty(true)}
+              onReady={(ready) => {
+                element.current = ready
+                setDirty(false)
+                setSelection(null)
+                setCounts(null)
+              }}
+              onSelection={(next) => {
+                setSelection(next)
+                // Rien de sélectionné : le modèle, compté tel qu'il est dessiné.
+                if (!next.kind && element.current) {
+                  const drawn = element.current.save().modele as { elements?: unknown[]; relationships?: unknown[] }
+                  setCounts({ elements: drawn.elements?.length ?? 0, relationships: drawn.relationships?.length ?? 0 })
+                }
+              }}
+            />
+          }
+          right={
+            <aside className="carto-model-inspector" aria-label={t('pgInspDiagram')}>
+              <ModelInspector
+                spaceId={spaceId}
+                branchId={branchId}
+                selection={selection}
+                objectRef={selection?.cle ? refs.current.get(selection.cle) : undefined}
+                model={summary}
+                edits={edits}
+                readOnly={!canWrite}
+                refusal={refusal}
+                onEdit={onEdit}
+                onInvalid={onInvalid}
+              />
+            </aside>
+          }
         />
       ) : null}
     </main>

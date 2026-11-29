@@ -335,6 +335,18 @@ que si son contenu change : un fichier écrit à la main garde sa forme, et un
 déplacement ne touche que le graphique. Après l'enregistrement, le modèle est
 réhydraté (les nouvelles relations deviennent des objets existants).
 
+**Inspecteur du diagramme** (ticket 5468fbed) : le panneau de propriétés du composant est
+masqué (`no-properties`) ; à droite du diagramme, l'inspecteur d'Ossie montre l'objet de
+l'élément ou de la relation sélectionné (événement `selection`). Les objets qu'on y
+modifie (nom, documentation, propriétés) restent dans la page et partent avec le modèle
+dans `objets` (`[{ref: "type/CLÉ", name, documentation, properties}]`) : la même
+écriture du brouillon, écrits d'abord avec les contrôles de leur fiche (`save_object`) ;
+un refus nomme l'objet (`model_object_refused`, avec la raison et les problèmes) et
+n'écrit rien. Limites du composant (urban-archimate 0.1.3) : la sélection ne porte que
+le premier élément sélectionné (le nombre d'une sélection multiple n'est pas signalé),
+et le libellé d'un objet renommé dans l'inspecteur ne se met à jour sur le dessin
+qu'après l'enregistrement (rechargement du modèle).
+
 **Lecture des modèles par l'agent** (primitives communes, ticket 2113e7bc, qui
 remplacent `list_carto_models` et `get_carto_model` du ticket be89037a) :
 `list_documents(kind: carto_modele)` (nom, description, nombre d'objets et de relations

@@ -1188,6 +1188,48 @@ def drop(
 # --- Enregistrer depuis le composant (ticket c3dd045c) ------------------------------------
 
 
+@dataclass(frozen=True)
+class ObjectChange:
+    """Un objet modifié dans l'inspecteur du diagramme (ticket 5468fbed) : son nom, sa
+    documentation et ses propriétés ; la clé, le type et les extrémités ne changent pas."""
+
+    ref: str
+    name: str
+    documentation: str
+    properties: dict[str, Any]
+
+
+def save_changed_objects(root: Path, changes: list[ObjectChange], cat: Catalog) -> None:
+    """Écrit les objets modifiés dans l'inspecteur, avec les contrôles de leur fiche
+    (`save_object`) : un refus nomme l'objet (« model_object_refused »)."""
+    if not changes:
+        return
+    space = read_cartographie(root, cat)
+    for change in changes:
+        current = space.objects.get(change.ref)
+        if current is None:
+            raise CartographieError(
+                "model_object_refused", status=404, key=change.ref, reason="object_not_found"
+            )
+        existing = current[1]
+        obj = replace(
+            existing,
+            name=change.name.strip(),
+            documentation=change.documentation,
+            properties=change.properties,
+        )
+        try:
+            save_object(root, obj, create=False, cat=cat)
+        except CartographieError as exc:
+            raise CartographieError(
+                "model_object_refused",
+                status=exc.status,
+                problems=exc.problems,
+                key=change.ref,
+                reason=exc.code,
+            ) from None
+
+
 def save_drawing(
     root: Path,
     slug: str,
@@ -1195,15 +1237,20 @@ def save_drawing(
     graphique: Any,
     new_relations: list[Any],
     cat: Catalog | None = None,
+    changes: list[ObjectChange] | None = None,
 ) -> tuple[list[str], list[Problem]]:
     """Enregistre ce que rend le composant : les nouvelles relations tracées (chacune
     créée comme tout objet : clé unique, schéma du type, relation permise), puis le
     modèle tel quel, les documents des nouvelles relations ajoutés, et son graphique,
     après les contrôles du format. Rend les clés créées et les avertissements.
 
-    Une nouvelle relation refusée l'est avec sa clé (« model_relation_refused ») ;
-    l'appelant écrit tout dans une seule opération du brouillon, si bien qu'un refus,
-    à quelque étape que ce soit, n'écrit rien."""
+    `changes` : les objets modifiés dans l'inspecteur du diagramme (ticket 5468fbed),
+    écrits d'abord, avec les contrôles de leur fiche.
+
+    Une nouvelle relation refusée l'est avec sa clé (« model_relation_refused »), un
+    objet modifié refusé aussi (« model_object_refused ») ; l'appelant écrit tout dans
+    une seule opération du brouillon, si bien qu'un refus, à quelque étape que ce
+    soit, n'écrit rien."""
     cat = cat or catalog()
     path = diagram_path(slug)
     if not is_valid_slug(slug) or not (root / path).is_file():
@@ -1212,6 +1259,7 @@ def save_drawing(
     problems += _shape("graphic", graphic_path(slug), graphique)
     if problems:
         raise CartographieError("model_invalid", problems=problems)
+    save_changed_objects(root, changes or [], cat)
     # Le composant désigne les extrémités d'une nouvelle relation par la clé de leur
     # nœud : on la lit par les documents du modèle rendu (ticket 421832ee).
     space = read_cartographie(root, cat)

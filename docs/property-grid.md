@@ -70,6 +70,13 @@ SurveyJS, Form.io.
   nom déjà pris) reste dans l'Inspecteur et bloque « Enregistrer ». Les mots-clés que
   l'Inspecteur ne gère pas (écrits dans le YAML) s'affichent en lecture seule, marqués
   « YAML », et restent tels quels.
+- Inspecteur du diagramme d'un modèle (ticket 5468fbed) : à droite du diagramme (barre
+  de séparation), variante « inspector » ; « Identité » (clé et type figés, nom,
+  documentation ; source et cible d'une relation en lecture), puis une section par
+  catégorie du type, « Sans catégorie » en dernier ; propriétés liées à un référentiel
+  en lecture, repère « référentiel ». Rien de sélectionné : le modèle (nom, nombre
+  d'éléments et de relations). Pas d'édition sur le dessin lui-même. Les objets
+  modifiés partent avec « Enregistrer » du modèle (`docs/conventions-cartographie.md`).
 - Sélection dans la liste : jsonjoy-builder ne signale pas de sélection ; un clic ou un
   focus dans la carte d'une propriété la choisit (`referentiels/fieldPicker.ts`, d'après
   les repères `data-jsonjoy-slot="field-header"` et `.json-field-label` de son rendu). À
