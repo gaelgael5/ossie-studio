@@ -217,6 +217,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_object_in_model",
     "carto_type_relations_in_use",
     "carto_type_links_invalid",
+    "carto_type_categories_invalid",
     "carto_property_linked",
     "carto_model_not_found",
     "carto_model_exists",

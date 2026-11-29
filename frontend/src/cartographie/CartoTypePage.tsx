@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, cartoImports, sessionCapabilities } from '../apiClient'
-import type { ArchimateTypeInfo, CartoCatalog, CartoTypeDetail } from '../apiClient'
+import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoTypeDetail } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -18,6 +18,7 @@ import { ImportsTab } from '../imports/ImportsTab'
 import { ArchimateIcon } from './ArchimateIcon'
 import { TypeObjects } from './TypeObjects'
 import { TypeReferentielLinks } from './TypeReferentielLinks'
+import { followProperties, PropertyCategories, sameCategories } from './PropertyCategories'
 import { RELATIONS, TypeRelations, readDeviations, writeDeviations } from './TypeRelations'
 import type { Deviations } from './TypeRelations'
 import { IconButton } from '../components/IconButton'
@@ -138,14 +139,22 @@ function TypeEditor({
   // affichés (Gael : « il faut rester sur l'écran »). Avant, une clé sur le YAML
   // remontait tout et ramenait à l'onglet « Propriétés ».
   const [shown, setShown] = useState(detail.yaml)
-  if (shown !== detail.yaml) {
+  // Les catégories (ticket fc3d76ee) suivent la même règle que le texte : relues,
+  // elles remplacent celles en mémoire.
+  const [cats, setCats] = useState<CartoCategories>(detail.categories)
+  const [shownCats, setShownCats] = useState(detail.categories)
+  if (shown !== detail.yaml || !sameCategories(shownCats, detail.categories)) {
     setShown(detail.yaml)
     setText(detail.yaml)
+    setShownCats(detail.categories)
+    setCats(detail.categories)
   }
   const [tab, setTab] = useState<Tab>('summary')
   const parsed = useMemo(() => parseModel(text), [text])
   const saved = detail.document as RefModel
-  const dirty = parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml
+  const catsDirty = !sameCategories(cats, detail.categories)
+  const dirty = (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty
+  const added = parsed.ok && parsed.model.properties ? Object.keys(parsed.model.properties) : []
   const guard = parsed.ok ? guardOf(parsed.model, detail) : null
   const title = parsed.ok && typeof parsed.model.title === 'string' ? parsed.model.title : detail.title
   const invalidate = () =>
@@ -157,7 +166,8 @@ function TypeEditor({
       ),
     )
   const save = useMutation({
-    mutationFn: (model: RefModel) => api.saveCartoType(spaceId, branchId, detail.slug, model),
+    // Les catégories partent avec le type : un seul « Enregistrer », un seul commit.
+    mutationFn: (model: RefModel) => api.saveCartoType(spaceId, branchId, detail.slug, model, cats),
     onSuccess: invalidate,
   })
   const remove = useMutation({
@@ -172,7 +182,10 @@ function TypeEditor({
     EDITOR_ID,
     { label: detail.title, dirty: !readOnly && dirty, saveable },
     () => (parsed.ok ? save.mutateAsync(parsed.model) : Promise.reject(new Error('unreadable'))),
-    () => setText(detail.yaml),
+    () => {
+      setText(detail.yaml)
+      setCats(detail.categories)
+    },
   )
   useSaveShortcut(() => EDITOR_ID)
   // Changer d'onglet (bug 9cf80cdb) : Résumé, Propriétés et Relations partagent le
@@ -192,6 +205,8 @@ function TypeEditor({
     // ArchiMate du document courant sont gardés.
     const next = fromVisual(parsed.model, schema)
     next[ARCHIMATE] = parsed.model[ARCHIMATE]
+    // Une propriété renommée garde sa catégorie, une propriété retirée la perd.
+    setCats(followProperties(cats, added, Object.keys(next.properties ?? {})))
     // Les écarts de relations (onglet « Relations ») ne passent pas par l'éditeur
     // visuel : on les garde tels quels.
     if (parsed.model[RELATIONS] !== undefined) next[RELATIONS] = parsed.model[RELATIONS]
@@ -274,6 +289,7 @@ function TypeEditor({
                 disabled={!dirty}
                 onClick={() => {
                   setText(detail.yaml)
+                  setCats(detail.categories)
                   save.reset()
                 }}
               >
@@ -400,7 +416,14 @@ function TypeEditor({
         // Les propriétés ajoutées d'abord, celles d'ArchiMate (lecture seule) en
         // dessous (ticket e2b9d7de).
         before={<div className="carto-detail-title">{t('cartoAddedTitle')}</div>}
-        after={<BaseProperties catalog={catalog} info={info} />}
+        after={
+          <>
+            {/* Sous les propriétés ajoutées, seules rangeables ; les propriétés
+                de base ArchiMate, en dessous, n'ont pas de catégorie. */}
+            <PropertyCategories value={cats} properties={added} readOnly={readOnly} onChange={setCats} />
+            <BaseProperties catalog={catalog} info={info} />
+          </>
+        }
         yamlActions={
           <button
             type="button"

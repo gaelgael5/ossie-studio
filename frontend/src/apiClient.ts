@@ -1627,6 +1627,16 @@ export interface CartoTypeDetail {
    * cibles qu'ArchiMate permet depuis ce type (les écarts sont dans `document`). */
   relations: { relation: string; title: string; archimate: string; archimate_targets: string[] }[]
   space_types: { slug: string; title: string; archimate: string }[]
+  /** Catégories des propriétés ajoutées (ticket fc3d76ee), lues du fichier d'extension. */
+  categories: CartoCategories
+  /** `cartographie/types/<slug>.extend.yaml`. */
+  extend_path: string
+}
+
+/** Les catégories d'un type, dans l'ordre, et la catégorie de chaque propriété rangée. */
+export interface CartoCategories {
+  categories: { slug: string; label: string }[]
+  properties: Record<string, string>
 }
 
 export interface CartoDates {
@@ -2667,10 +2677,17 @@ export const api = {
   getCartoType: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<CartoTypeDetail>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`),
   // Libellé et propriétés ajoutées ; le slug et le type ArchiMate sont figés.
-  saveCartoType: (spaceId: string, branchId: string, slug: string, schema: Record<string, unknown>) =>
+  // `categories` absent : celles du fichier d'extension restent (ticket fc3d76ee).
+  saveCartoType: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    schema: Record<string, unknown>,
+    categories?: CartoCategories,
+  ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
-      { method: 'PUT', body: JSON.stringify({ schema }) },
+      { method: 'PUT', body: JSON.stringify(categories ? { schema, categories } : { schema }) },
     ),
   deleteCartoType: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<{ deleted: string; revision: string | null }>(

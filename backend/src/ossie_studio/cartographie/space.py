@@ -48,6 +48,14 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
+from ossie_studio.cartographie.categories import (
+    TypeCategories,
+    categories_sections,
+    check_categories,
+    cleaned,
+    parse_categories,
+    refuse_invalid,
+)
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import (
     ADDED,
@@ -79,8 +87,10 @@ from ossie_studio.cartographie.referentiel_links import (
     check_links,
     extend_path,
     parse_extend,
+    read_extend_data,
     read_info,
     renamed,
+    write_extend_sections,
     write_links,
 )
 from ossie_studio.cartographie.rules import allowed_relations
@@ -101,6 +111,8 @@ class Cartographie:
     links: dict[str, list[ReferentielLink]] = field(default_factory=dict)
     # Les référentiels que ces liens visent, lus une fois (titre, clé, tags).
     referentiels: dict[str, ReferentielInfo] = field(default_factory=dict)
+    # Catégories des propriétés, par slug de type (même fichier, ticket fc3d76ee).
+    categories: dict[str, TypeCategories] = field(default_factory=dict)
     # Clé seule -> identifiants `type/CLÉ` qui la portent (pour lire une clé seule).
     _keys: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
     # Identifiant -> relations qui le désignent (calculé à la demande).
@@ -334,9 +346,18 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             space.problems.append(Problem(rel, "type_extend_orphan", slug))
             continue
         try:
-            space.links[slug] = parse_extend(file.read_text(encoding="utf-8"))
+            text = file.read_text(encoding="utf-8")
+            space.links[slug] = parse_extend(text)
+            cats = parse_categories(read_extend_data(root, slug))
         except (CartographieError, UnicodeDecodeError) as exc:
+            space.links.pop(slug, None)
             space.problems.append(Problem(rel, "type_extend_unreadable", str(exc)))
+            continue
+        if cats:
+            space.categories[slug] = cats
+            # Une propriété ou une catégorie inconnue est signalée ici, ignorée à
+            # l'affichage, retirée au prochain enregistrement du type (critère 6).
+            space.problems.extend(check_categories(rel, space.types[slug].properties, cats))
     space.referentiels = {
         link.referentiel: read_info(root, link.referentiel)
         for links in space.links.values()
@@ -403,7 +424,12 @@ def _refuse_duplicates(space: Cartographie) -> None:
 
 
 def save_type(
-    root: Path, ctype: CartoType, *, create: bool, cat: Catalog | None = None
+    root: Path,
+    ctype: CartoType,
+    *,
+    create: bool,
+    cat: Catalog | None = None,
+    categories: TypeCategories | None = None,
 ) -> CartoType:
     """Crée ou modifie un type de l'espace. Le slug et `x-archimate` d'un type
     existant sont figés ; seuls le libellé et les propriétés ajoutées changent.
@@ -411,7 +437,12 @@ def save_type(
     Les objets du type doivent rester valides : retirer une propriété qu'ils
     utilisent est refusé (« property_in_use », avec le nombre d'objets par
     propriété), et toute autre modification qui rendrait des objets invalides
-    aussi (« type_objects_invalid », avec les problèmes)."""
+    aussi (« type_objects_invalid », avec les problèmes).
+
+    `categories` (ticket fc3d76ee) : les catégories envoyées par l'écran, qui
+    remplacent celles du fichier d'extension ; None les garde. Dans les deux cas,
+    une propriété renommée garde sa catégorie et l'entrée d'une propriété retirée
+    (ou d'une catégorie inconnue) disparaît."""
     cat = cat or catalog()
     space = read_cartographie(root, cat)
     current = space.types.get(ctype.slug)
@@ -422,6 +453,7 @@ def save_type(
     if current is not None and current.archimate != ctype.archimate:
         raise CartographieError("type_archimate_frozen", status=409, slug=ctype.slug)
     links = space.links.get(ctype.slug, [])
+    before_cats = space.categories.get(ctype.slug, TypeCategories())
     # Une propriété renommée l'est aussi dans les objets du type (ticket
     # 859579bb) : sa valeur passe sous le nouveau nom, au lieu du refus
     # « property_in_use » d'une propriété retirée.
@@ -444,6 +476,11 @@ def save_type(
     if problems:
         raise CartographieError("type_invalid", problems=problems)
     after_links = renamed(links, renames)
+    if categories is not None:
+        refuse_invalid(extend_path(ctype.slug), ctype.properties, categories)
+    after_cats = cleaned(
+        before_cats if categories is None else categories, ctype.properties, renames
+    )
     if current is not None:
         _refuse_breaking_objects(space, current, ctype, cat)
         _refuse_breaking_relations(space, changed, ctype.slug, cat)
@@ -455,6 +492,8 @@ def save_type(
         write_document(root / path, obj.document(), dump_model)
     if after_links != links:
         write_links(root, ctype.slug, after_links)
+    if after_cats != before_cats:
+        write_extend_sections(root, ctype.slug, categories_sections(after_cats))
     return ctype
 
 
