@@ -142,7 +142,7 @@ dans le registre (`mcp_surface/document_types.py`, champ `validation`).
 | `source`, `regles_tri` | `source_manifest` |
 | `referentiel_modele`, `referentiel_valeur` | `referentiel` |
 | `schema_asset` | `broken_ref` (bloquant), `orphan_asset` (informatif) |
-| `schema_raw`, `extension_raw`, `point_entree` | informatif seulement |
+| `schema_raw`, `extension_raw`, `point_entree`, `vue_module` | informatif seulement |
 
 **Règle d'or** (Gael) : « tu ne peux pousser que des choses valides et conformes ».
 - Le journal de validation (page de publication, `get_validation_log`, conditions de
@@ -357,3 +357,10 @@ chaque valeur en entier ; sans elles, il faudrait relire `valeurs.json`).
   profils fournis, extraction) ne changent pas. Plus de signature propre à
   l'Explorateur. Une clé d'API lit la vue publiée.
 - Le graphe des références (`reference_graph(index, mode)`) est gardé par état.
+
+## Vue d'un module : type de document `vue_module` (ticket 34bfd05b)
+
+- Le `<clé du module>.view.yaml` d'une source est reconnu par l'index : document
+  `vue_module` d'identité `{source, module}`, qui cite le schéma raw de son module
+  (`INDEXER_VERSION` 11). Règle : `parseable`, informatif (fichier raw).
+

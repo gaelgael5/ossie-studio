@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     # sans eux, le backend refuse de démarrer.
     work_volume_path: Path
     sources_volume_path: Path
+    # Espaces de travail temporaires (enabler 7111d6f7) : un `git worktree` par opération
+    # (publier, traiter une pull request), dans un volume dédié. Absent : un dossier
+    # `.worktrees` du volume de travail. Quota : espaces ouverts en même temps, taille.
+    worktrees_volume_path: Path | None = None
+    worktrees_max_open: int = 4
+    worktrees_max_bytes: int = 2 * 1024 * 1024 * 1024
 
     session_secret: SecretStr
     session_cookie_secure: bool = False

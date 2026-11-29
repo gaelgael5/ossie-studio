@@ -46,6 +46,7 @@ DOMAIN_ERRORS = (
 _FORMAT_CODES = frozenset(
     {
         "write_content_invalid",
+        "view_invalid",
         "write_identity_mismatch",
         "write_process_unattached",
         "carto_object_invalid",

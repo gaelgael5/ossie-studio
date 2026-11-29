@@ -54,7 +54,7 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 10
+INDEXER_VERSION = 11
 
 ANY_TYPE = "*"
 
@@ -310,6 +310,15 @@ def _raw_extend(m: re.Match[str], data: bytes) -> IndexedFile:
     return IndexedFile([document], keys, refs)
 
 
+def _module_view(m: re.Match[str], data: bytes) -> IndexedFile:
+    """La vue d'un module (ticket 34bfd05b) : elle cite le schéma raw de son module."""
+    source, key = m["source"], m["key"]
+    document = IndexedDocument("vue_module", {"source": source, "module": key}, key)
+    keys = [doc_key("vue_module", source, key)]
+    refs = [doc_key("schema_raw", source, f"{key}.schema.yaml")]
+    return IndexedFile([document], keys, refs)
+
+
 def _governance(document_type: str, name_of: str) -> Extractor:
     def extract(m: re.Match[str], data: bytes) -> IndexedFile:
         doc = _mapping(_yaml(data))
@@ -416,6 +425,10 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
             rf"^sources/(?P<source>{_SLUG})/raw/(?P<folder>(?:[^/]+/)*)(?P<stem>[^/]+)\.extend\.yaml$"
         ),
         _raw_extend,
+    ),
+    (
+        re.compile(rf"^sources/(?P<source>{_SLUG})/raw/(?P<key>module-{_SLUG})\.view\.yaml$"),
+        _module_view,
     ),
     (
         re.compile(

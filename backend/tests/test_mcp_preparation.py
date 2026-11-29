@@ -379,6 +379,8 @@ async def test_annotations(app: FastAPI, space: ApiSpace) -> None:
 
 
 def _last_message(space: ApiSpace) -> str:
+    """Le message du commit publié : second parent du commit de fusion de la base (la PR
+    de la branche personnelle, fusionnée par la forge, ticket ee6b9813)."""
     return subprocess.run(
         [
             "git",
@@ -387,7 +389,7 @@ def _last_message(space: ApiSpace) -> str:
             "log",
             "-1",
             "--format=%B",
-            "work/principale",
+            "work/principale^2",
         ],
         capture_output=True,
         text=True,

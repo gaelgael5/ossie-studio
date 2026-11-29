@@ -165,7 +165,7 @@ async def _capability_refusals(
             # Type de document en lecture seule (ticket 56f3784a) : le refus nomme l'action qui le
             # produit.
             [refusal] = translate(
-                read_only(doc_type.label, doc_type.produced_by),
+                read_only(doc_type.label, doc_type.produced_by, doc_type.read_only_reason),
                 base=base,
                 content_path=base,
                 content=None,

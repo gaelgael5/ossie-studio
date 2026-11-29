@@ -27,6 +27,7 @@ service qui le nomme à la création, comme à l'écran (`Location.path` vaut al
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -69,7 +70,7 @@ from ossie_studio.mcp_surface.document_type_base import (
     RuleDeclaration,
     Store,
 )
-from ossie_studio.parsers.application import extend_file, key_of
+from ossie_studio.parsers.application import extend_file, key_of, view_file
 from ossie_studio.parsers.openapi import is_valid_version_name
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import load_model, model_key
@@ -122,6 +123,9 @@ class DocumentType:
     # produit par une action, que nomme le refus (`produced_by`).
     writable: bool = True
     produced_by: tuple[str, ...] = ()
+    # Le message du refus d'écrire, quand nommer l'action ne suffit pas (une vue de module :
+    # l'écran choisit les ancres, la collecte les liens — ticket 34bfd05b).
+    read_only_reason: str = ""
     # Le document est lui-même un schéma : read_schema le lit par son identité.
     is_schema: bool = False
     # Le schéma du contenu, défini par le code (ticket b4aeae83) : read_schema(document_type) le
@@ -430,6 +434,34 @@ def _relation_profile(root: Path | None, identity: Mapping[str, Any]) -> Locatio
     except ValueError:
         raise _bad("profil_relation", "id", value, "un identifiant sûr (ex. « etoile »)") from None
     return Location("profil_relation", _ids(identity, "id"), path)
+
+
+_MODULE_KEY = re.compile(r"^module-[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+def _module_view(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    """La vue d'un module : `<source>/raw/<clé du module>.view.yaml` (ticket 34bfd05b).
+    Le module se donne par sa clé (`module-…`) ou par le nom de son schéma raw."""
+    source = identity["source"]
+    if not isinstance(source, str) or not is_valid_source_slug(source):
+        raise _bad(
+            "vue_module",
+            "source",
+            source,
+            "le slug d'une source (list_documents, type de document « source »)",
+        )
+    module = identity["module"]
+    key = key_of(module) if isinstance(module, str) else ""
+    if not _MODULE_KEY.fullmatch(key):
+        raise _bad(
+            "vue_module",
+            "module",
+            module,
+            "la clé d'un module (« module-… », list_documents de schema_raw avec "
+            "filters {kind: 'module'})",
+        )
+    path = f"{source_rel_dir(source)}/{RAW_DIR}/{view_file(key)}"
+    return Location("vue_module", {"source": source, "module": key}, path)
 
 
 def _schema_file(doc_type: str, folder: str) -> Locator:
@@ -1074,6 +1106,39 @@ DOCUMENT_TYPES = (
         list_filters=(lists.ENTRY_MODULE, lists.ENTRY_CONTRACT, lists.ENTRY_KIND),
         writable=False,
         produced_by=("collect_source",),
+    ),
+    DocumentType(
+        name="vue_module",
+        validation=(_RAW_READABLE,),
+        description=(
+            "The display settings of a module in the Explorer 'Application' view "
+            "(its view file, next to the module schema in raw/): for each link from the module "
+            "to another module of "
+            "the source, the anchors of the connector ('auto' or a side of the box with a "
+            "position). read_document gives the effective content: the stored anchors, and "
+            "'auto' for a link without an entry or when the file is absent. Read-only: the "
+            "anchors are chosen in the Explorer, the links come from collect_source."
+        ),
+        label="vue de module",
+        identity=(
+            _SOURCE_FIELD,
+            IdentityField(
+                "module",
+                "Key of the module ('module-…'), or the name of its raw schema "
+                "(list_documents(document_type='schema_raw', filters={kind: 'module'})).",
+                "the module key",
+            ),
+        ),
+        standard="vue-module",
+        syntax="jsonpath",
+        capability="sources:collect",
+        read_capability="sources:read",
+        locator=_module_view,
+        store=stores.ModuleViewStore(),
+        lister=lists.module_views,
+        writable=False,
+        produced_by=("collect_source",),
+        read_only_reason=stores.MODULE_VIEW_READ_ONLY,
     ),
     DocumentType(
         name="schema_asset",

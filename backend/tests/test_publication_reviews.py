@@ -1,0 +1,379 @@
+"""La file des publications en attente et le traitement de la première (epic
+« Publication par branche personnelle et pull requests », ticket 64a91c1c) : file dans
+l'ordre d'arrivée, seule la première se traite ; le relecteur la charge dans sa vue
+(base + branche), corrige sur la branche, accepte (fusion par la forge) ou refuse ; un
+seul relecteur à la fois."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+
+from ossie_studio.drafts import settle
+from ossie_studio.drafts.workdir import DraftWorkdir
+from ossie_studio.parsers.conventions import load_schema
+from tests import fake_forge
+from tests.conftest import create_plain_user, db_fetch, login, wire_fake_idp
+from tests.space_fixture import (
+    ApiSpace,
+    draft_write,
+    forge_edit,
+    forge_read,
+    make_api_space,
+    run_passes,
+    set_credential,
+)
+
+OBJ = "sources/s/raw/O.schema.yaml"
+OTHER = "sources/s/raw/P.schema.yaml"
+BASE = "work/principale"
+AUTHOR = "auteur@x.org"
+PASSWORD = "motdepasse-solide"
+
+
+@dataclass
+class Person:
+    client: AsyncClient
+    user_id: uuid.UUID
+    email: str
+
+
+@pytest.fixture
+async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
+    return await make_api_space(client, app, tmp_path)
+
+
+@pytest.fixture
+def forge(app: FastAPI, sp: ApiSpace, monkeypatch: pytest.MonkeyPatch) -> Any:
+    monkeypatch.setattr(settle, "RECONCILE_EVERY_SECONDS", 0)
+    fake = fake_forge.fake_github_app()
+    wire_fake_idp(app, fake)
+    return fake
+
+
+async def _profile(app: FastAPI, email: str, *caps: str) -> None:
+    async with app.state.pool.acquire() as conn:
+        profile = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ($1, $2) RETURNING id",
+            f"p-{uuid.uuid4().hex[:6]}",
+            ["spaces:read", "spaces:publish", *caps],
+        )
+        await conn.execute("UPDATE users SET profile_id = $1 WHERE email = $2", profile, email)
+
+
+async def _reviewer_caps(app: FastAPI, *caps: str) -> None:
+    """Les droits de l'administrateur des tests, qui relit."""
+    async with app.state.pool.acquire() as conn:
+        profile = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ($1, $2) RETURNING id",
+            f"p-{uuid.uuid4().hex[:6]}",
+            ["spaces:read", "spaces:publish", *caps],
+        )
+        await conn.execute("UPDATE users SET profile_id = $1 WHERE is_bootstrap", profile)
+
+
+async def _person(app: FastAPI, sp: ApiSpace, email: str, *caps: str) -> AsyncIterator[Person]:
+    await create_plain_user(app, email, PASSWORD)
+    await _profile(app, email, *caps)
+    await set_credential(app, sp, email=email)
+    user_id = (await db_fetch(app, "SELECT id FROM users WHERE email = $1", email))[0]["id"]
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        await login(c, email, PASSWORD)
+        yield Person(c, user_id, email)
+
+
+@pytest.fixture
+async def author(app: FastAPI, sp: ApiSpace) -> AsyncIterator[Person]:
+    async for person in _person(app, sp, AUTHOR):
+        yield person
+
+
+async def _write(app: FastAPI, sp: ApiSpace, user_id: uuid.UUID, rel: str, value: object) -> None:
+    workdir = DraftWorkdir(
+        app.state.workdir_manager,
+        app.state.draft_views,
+        app.state.pool,
+        user_id,
+        uuid.UUID(sp.branch_id),
+    )
+
+    def write(root: Path) -> None:
+        target = root / rel
+        if value is None:
+            target.unlink()
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(value))
+
+    await workdir.commit_to_branch(
+        uuid.UUID(sp.space_id), BASE, sp.url, "x", None, "a", "a", "écrit", write
+    )
+
+
+async def _publish(app: FastAPI, sp: ApiSpace, person: Person, comment: str) -> dict[str, Any]:
+    await person.client.post(f"{sp.base}/draft/validation/passes")
+    await run_passes(app)
+    response = await person.client.post(f"{sp.base}/draft/publish", json={"comment": comment})
+    assert response.status_code == 200, response.text
+    data: dict[str, Any] = response.json()
+    return data
+
+
+async def _queue(app: FastAPI, sp: ApiSpace, client: AsyncClient) -> dict[str, Any]:
+    await run_passes(app)
+    response = await client.get(f"{sp.base}/draft/publications")
+    assert response.status_code == 200, response.text
+    data: dict[str, Any] = response.json()
+    return data
+
+
+async def _draft(app: FastAPI, user_id: uuid.UUID) -> dict[str, Any]:
+    rows = await db_fetch(
+        app,
+        "SELECT o.path, o.content FROM draft_objects o JOIN drafts d ON d.id = o.draft_id "
+        "WHERE d.user_id = $1",
+        user_id,
+    )
+    return {
+        r["path"]: load_schema(bytes(r["content"]).decode()) if r["content"] else None for r in rows
+    }
+
+
+async def _admin_id(app: FastAPI) -> uuid.UUID:
+    rows = await db_fetch(app, "SELECT id FROM users WHERE is_bootstrap")
+    user_id: uuid.UUID = rows[0]["id"]
+    return user_id
+
+
+def _git(sp: ApiSpace, *args: str) -> str:
+    return subprocess.run(
+        ["git", "--git-dir", sp.url.removeprefix("file://"), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+
+
+def _personal(sp: ApiSpace) -> list[str]:
+    out = _git(sp, "for-each-ref", "--format=%(refname:short)", "refs/heads/ossie/")
+    return [line for line in out.splitlines() if line]
+
+
+async def _pending_rows(app: FastAPI, sp: ApiSpace, *emails: str) -> None:
+    """Des publications « prêtes » d'autres personnes, arrivées après."""
+    for email in emails:
+        await create_plain_user(app, email, PASSWORD)
+        async with app.state.pool.acquire() as conn:
+            user_id = await conn.fetchval("SELECT id FROM users WHERE email = $1", email)
+            await conn.execute(
+                "INSERT INTO publications (space_id, branch_id, user_id, personal_branch, "
+                "target_ref, outcome, status, comment, created_at) VALUES ($1, $2, $3, $4, $5, "
+                "'ready', 'pending', $6, now() + interval '1 minute')",
+                uuid.UUID(sp.space_id),
+                uuid.UUID(sp.branch_id),
+                user_id,
+                f"ossie/{email}/x",
+                BASE,
+                f"Publication de {email}",
+            )
+
+
+# --- Critères d'acceptation ---------------------------------------------------------------
+
+
+async def test_la_file_dans_l_ordre_seule_la_premiere_se_traite(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person, forge: Any
+) -> None:
+    """Critère 1 : trois publications dans l'ordre d'arrivée, seule la première est
+    traitable. Critère 2 : sans le droit de fusion, ou sans avoir mis ses modifications
+    de côté, on voit la file sans pouvoir traiter."""
+    await _write(app, sp, author.user_id, OBJ, {"a": 1})
+    await _publish(app, sp, author, "Première")
+    await _pending_rows(app, sp, "b@x.org", "c@x.org")
+    await _reviewer_caps(app)
+    queue = await _queue(app, sp, client)
+    assert queue["base"] == BASE
+    assert [i["comment"] for i in queue["items"]] == [
+        "Première",
+        "Publication de b@x.org",
+        "Publication de c@x.org",
+    ]
+    assert [i["position"] for i in queue["items"]] == [1, 2, 3]
+    first = queue["items"][0]
+    assert first["author"] == AUTHOR and first["files"] == 1 and first["outcome"] == "ready"
+    assert not any(i["processable"] for i in queue["items"])
+    assert queue["review_blocked"] == ["no_merge_right"]
+    refused = await client.post(f"{sp.base}/draft/publications/{first['id']}/review")
+    assert refused.status_code == 409
+    assert refused.json()["error_args"]["reasons"] == ["no_merge_right"]
+    # Avec le droit, mais un brouillon à mettre de côté d'abord.
+    await _reviewer_caps(app, "spaces:pr_merge")
+    await draft_write(app, sp, OTHER, {"b": 1})
+    queue = await _queue(app, sp, client)
+    assert queue["review_blocked"] == ["draft_not_empty"]
+    assert (await client.post(f"{sp.base}/draft/shelve")).status_code == 200
+    queue = await _queue(app, sp, client)
+    assert queue["review_blocked"] == []
+    assert [i["processable"] for i in queue["items"]] == [True, False, False]
+    second = await client.post(f"{sp.base}/draft/publications/{queue['items'][1]['id']}/review")
+    assert second.status_code == 409 and second.json()["error"] == "review_not_first"
+
+
+async def test_traiter_corriger_puis_accepter(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person, forge: Any
+) -> None:
+    """Critère 3 : traiter charge la branche, montre les fichiers, leurs différences et
+    la règle d'or. Critère 4 : une correction est commitée sur la branche sous
+    l'identité du relecteur. Critère 5 : accepter fusionne par la forge, la publication
+    sort de la file. Critère 9 : aucun espace de travail ne reste ouvert."""
+    await _profile(app, AUTHOR, "spaces:pr_open")
+    await _write(app, sp, author.user_id, OBJ, {"a": 1})
+    await _write(app, sp, author.user_id, OTHER, {"b": 1})
+    published = await _publish(app, sp, author, "Ajoute O et P")
+    assert published["outcome"] == "pr"
+    await _reviewer_caps(app, "spaces:pr_merge")
+    await set_credential(app, sp)
+    admin = await _admin_id(app)
+    pub_id = published["publication"]["id"]
+    started = await client.post(f"{sp.base}/draft/publications/{pub_id}/review")
+    assert started.status_code == 200, started.text
+    assert app.state.worktrees.open_paths() == []
+    # La vue du relecteur est « base + branche ».
+    assert await _draft(app, admin) == {OBJ: {"a": 1}, OTHER: {"b": 1}}
+    review = (await _queue(app, sp, client))["review"]
+    assert review["publication"]["id"] == pub_id
+    assert [(f["path"], f["state"]) for f in review["files"]] == [
+        (OBJ, "created"),
+        (OTHER, "created"),
+    ]
+    assert review["files"][0]["document_type"] == "schema_raw"
+    assert review["corrections"] == 0 and review["golden"]["ok"] is True
+    diff = await client.get(f"{sp.base}/draft/publications/review/diff", params={"path": OBJ})
+    assert diff.json() == {"path": OBJ, "base": None, "mine": json.dumps({"a": 1})}
+    # Le relecteur corrige dans son éditeur (sa vue), puis enregistre sur la branche.
+    await draft_write(app, sp, OBJ, {"a": 2})
+    review = (await _queue(app, sp, client))["review"]
+    assert review["corrections"] == 1
+    assert [f["path"] for f in review["files"] if f["corrected"]] == [OBJ]
+    committed = await client.post(f"{sp.base}/draft/publications/review/commit")
+    assert committed.status_code == 200, committed.text
+    assert committed.json() == {"corrected": 1}
+    branch = published["branch"]
+    assert load_schema(forge_read(sp, OBJ, ref=branch) or "{}") == {"a": 2}
+    assert _git(sp, "log", "-1", "--format=%ae", branch) == "gael@example.org"
+    assert (await _queue(app, sp, client))["review"]["corrections"] == 0
+    accepted = await client.post(f"{sp.base}/draft/publications/review/accept")
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["publication"]["status"] == "merged"
+    assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 2}
+    assert load_schema(forge_read(sp, OTHER) or "{}") == {"b": 1}
+    assert _personal(sp) == []
+    queue = await _queue(app, sp, client)
+    assert queue["items"] == [] and queue["review"] is None
+    # Le relecteur retrouve un brouillon vide ; ce que l'auteur avait publié est dans la
+    # base (corrigé) et sort de son brouillon.
+    assert await _draft(app, admin) == {}
+    assert await _draft(app, author.user_id) == {}
+    assert app.state.worktrees.open_paths() == []
+
+
+async def test_refuser_rend_le_contenu_a_l_auteur(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person, forge: Any
+) -> None:
+    """Critère 6 : refuser ferme la PR et rend le contenu au brouillon de l'auteur."""
+    await _profile(app, AUTHOR, "spaces:pr_open")
+    await _write(app, sp, author.user_id, OBJ, {"a": 1})
+    published = await _publish(app, sp, author, "À refuser")
+    await _write(app, sp, author.user_id, OBJ, None)  # retiré de son brouillon depuis
+    await _reviewer_caps(app, "spaces:pr_merge")
+    await set_credential(app, sp)
+    pub_id = published["publication"]["id"]
+    assert (await client.post(f"{sp.base}/draft/publications/{pub_id}/review")).status_code == 200
+    refused = await client.post(
+        f"{sp.base}/draft/publications/review/refuse", json={"comment": "Pas maintenant"}
+    )
+    assert refused.status_code == 200, refused.text
+    assert refused.json()["publication"]["status"] == "closed"
+    [pulls] = forge.state.pulls.values()
+    assert [p["state"] for p in pulls] == ["closed"]
+    assert _personal(sp) == []
+    assert await _draft(app, author.user_id) == {OBJ: {"a": 1}}
+    assert await _draft(app, await _admin_id(app)) == {}
+    assert forge_read(sp, OBJ) is None
+
+
+async def test_une_branche_prete_s_ouvre_en_pr_puis_se_fusionne(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person, forge: Any
+) -> None:
+    """Critère 7 : une branche « prête pour la fusion » se traite comme une PR : le
+    relecteur l'ouvre en PR puis la fusionne. La règle d'or est vérifiée avant."""
+    await _write(app, sp, author.user_id, OBJ, {"a": 1})
+    published = await _publish(app, sp, author, "Prête")
+    assert published["outcome"] == "ready"
+    await _reviewer_caps(app, "spaces:pr_merge")
+    await set_credential(app, sp)
+    pub_id = published["publication"]["id"]
+    assert (await client.post(f"{sp.base}/draft/publications/{pub_id}/review")).status_code == 200
+    # Une erreur arrive sur la base : la vue « base + branche » ne passe plus.
+    forge_edit(sp, {"sources/vieux/manifest.yaml": "slug: [cassé"})
+    await client.post(f"{sp.base}/draft/validation/passes")
+    await run_passes(app)
+    blocked = await client.post(f"{sp.base}/draft/publications/review/accept")
+    assert blocked.status_code == 409 and blocked.json()["error"] == "review_not_ready"
+    assert "validation_errors" in blocked.json()["error_args"]["reasons"]
+    forge_edit(sp, {"sources/vieux/manifest.yaml": None})
+    await client.post(f"{sp.base}/draft/validation/passes")
+    await run_passes(app)
+    accepted = await client.post(f"{sp.base}/draft/publications/review/accept")
+    assert accepted.status_code == 200, accepted.text
+    publication = accepted.json()["publication"]
+    assert publication["outcome"] == "pr" and publication["status"] == "merged"
+    [pulls] = forge.state.pulls.values()
+    assert pulls[0]["merged"] is True and pulls[0]["head"] == published["branch"]
+    assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 1}
+
+
+async def test_deux_relecteurs_jamais_en_meme_temps(
+    app: FastAPI, sp: ApiSpace, client: AsyncClient, author: Person, forge: Any
+) -> None:
+    """Critère 8 : un second relecteur voit « en cours de traitement par … » et ne peut
+    pas traiter ; le bail expiré, il reprend, et le brouillon du premier est vidé."""
+    await _write(app, sp, author.user_id, OBJ, {"a": 1})
+    published = await _publish(app, sp, author, "Une")
+    await _reviewer_caps(app, "spaces:pr_merge")
+    pub_id = published["publication"]["id"]
+    assert (await client.post(f"{sp.base}/draft/publications/{pub_id}/review")).status_code == 200
+    admin = await _admin_id(app)
+    async for other in _person(app, sp, "relecteur@x.org", "spaces:pr_merge"):
+        queue = await _queue(app, sp, other.client)
+        assert queue["items"][0]["reviewer"] == "gael@example.org"
+        assert queue["items"][0]["processable"] is False
+        assert queue["review_blocked"] == ["review_in_progress"]
+        refused = await other.client.post(f"{sp.base}/draft/publications/{pub_id}/review")
+        assert refused.status_code == 409 and refused.json()["error"] == "review_in_progress"
+        assert refused.json()["error_args"]["reviewer"] == "gael@example.org"
+        # Le premier relecteur est parti : son bail expire.
+        async with app.state.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE publication_reviews SET heartbeat_at = now() - interval '1 hour'"
+            )
+        taken = await other.client.post(f"{sp.base}/draft/publications/{pub_id}/review")
+        assert taken.status_code == 200, taken.text
+        assert await _draft(app, admin) == {}
+        assert await _draft(app, other.user_id) == {OBJ: {"a": 1}}
+        lost = await client.post(f"{sp.base}/draft/publications/review/heartbeat")
+        assert lost.status_code == 404 and lost.json()["error"] == "review_not_found"
+        # « Arrêter le traitement » : le verrou se relâche, le brouillon se vide.
+        released = await other.client.post(f"{sp.base}/draft/publications/review/release")
+        assert released.status_code == 200
+        assert await _draft(app, other.user_id) == {}
+        assert (await _queue(app, sp, other.client))["items"][0]["reviewer"] is None

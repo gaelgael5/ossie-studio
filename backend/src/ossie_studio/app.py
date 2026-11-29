@@ -55,8 +55,10 @@ from ossie_studio.api.referentiel_imports import router as api_referentiel_impor
 from ossie_studio.api.referentiels import router as api_referentiels_router
 from ossie_studio.api.referentiels_read import router as api_referentiels_read_router
 from ossie_studio.api.relation_profiles import router as api_relation_profiles_router
+from ossie_studio.api.reviews import router as api_reviews_router
 from ossie_studio.api.secrets import router as api_secrets_router
 from ossie_studio.api.session import router as api_session_router
+from ossie_studio.api.shelf import router as api_shelf_router
 from ossie_studio.api.sources import router as api_sources_router
 from ossie_studio.api.sources import source_error_handler
 from ossie_studio.api.space_plugins import router as api_space_plugins_router
@@ -90,6 +92,7 @@ from ossie_studio.sources.source_error import SourceError
 from ossie_studio.spaces.git_probe import prove_five_rights
 from ossie_studio.spaces.views import DraftViewManager
 from ossie_studio.spaces.workdir import WorkdirManager
+from ossie_studio.spaces.worktrees import TempWorkspaces, pg_base_lock
 
 log = structlog.get_logger(__name__)
 
@@ -144,6 +147,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Serveur d'autorisation de la surface MCP (a besoin du pool).
         app.state.oauth_endpoints = OAuthEndpoints(pool, app.state.crypto)
         await run_migrations(pool)
+        # Espaces de travail temporaires (enabler 7111d6f7) : verrou PostgreSQL par branche
+        # de base ; ce qu'un arrêt brutal a laissé est supprimé au démarrage.
+        app.state.worktrees = TempWorkspaces(
+            app.state.workdir_manager,
+            settings.worktrees_volume_path or settings.work_volume_path / ".worktrees",
+            pg_base_lock(pool),
+            max_open=settings.worktrees_max_open,
+            max_bytes=settings.worktrees_max_bytes,
+        )
+        app.state.worktrees.clean()
         purge = asyncio.create_task(_purge_forever(app))
         # File de validation (enabler 6b171b74) : une passe à la fois, en fond.
         app.state.validation = Validation(
@@ -249,6 +262,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_credentials_router)
     app.include_router(api_drafts_router)
     app.include_router(api_publish_router)
+    app.include_router(api_shelf_router)
+    app.include_router(api_reviews_router)
     app.include_router(api_agent_profiles_router)
     app.include_router(api_api_keys_router)
     app.include_router(api_oauth_router)

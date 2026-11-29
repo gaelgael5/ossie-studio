@@ -232,6 +232,81 @@ export interface PublishReadiness {
   reasons: string[]
   conflicts: string[]
   validation: { errors: number; errors_outside_draft: number; to_validate: number; queue: PublicationQueue }
+  /** La publication en attente de la personne (ticket ee6b9813) et la taille de la file. */
+  pending_publication?: PendingPublication | null
+  queue?: number
+  /** La mise de côté (ticket e1825225) : « Mettre de côté » possible et combien
+   *  d'objets il prendrait ; ce qui empêche de rappeler (vide : possible). */
+  shelf?: { count: number; updated_at: string } | null
+  shelve_allowed?: boolean
+  shelvable?: number
+  recall_blocked?: string[]
+}
+
+/** Une publication de la file d'une base (ticket 64a91c1c). */
+export interface QueueItem extends PendingPublication {
+  position: number
+  author: string
+  files: number
+  /** Qui la traite en ce moment (bail en cours), sinon null. */
+  reviewer: string | null
+  processable: boolean
+}
+
+export interface ReviewFile {
+  path: string
+  state: 'created' | 'modified' | 'deleted'
+  document_type: string | null
+  identity: Record<string, unknown> | null
+  corrected: boolean
+}
+
+/** Le traitement que la personne tient : la publication chargée dans sa vue. */
+export interface ReviewState {
+  publication: QueueItem
+  started_at: string
+  files: ReviewFile[]
+  corrections: number
+  golden: { ok: boolean; reasons: string[]; conflicts: string[] }
+}
+
+export interface PublicationQueueState {
+  base: string
+  items: QueueItem[]
+  review_blocked: string[]
+  review: ReviewState | null
+}
+
+/** Ce que le rappel de la mise de côté a donné (ticket e1825225). */
+export interface RecallResult {
+  recalled: string[]
+  identical: string[]
+  kept_newer: string[]
+  changed_upstream: string[]
+}
+
+/** Une publication par branche personnelle (ticket ee6b9813). */
+export interface PendingPublication {
+  id: string
+  branch: string
+  target: string
+  outcome: 'merged' | 'pr' | 'ready'
+  status: 'pending' | 'merged' | 'closed' | 'withdrawn'
+  pr_id: string | null
+  pr_url: string | null
+  comment: string
+  commit: string
+  created_at: string
+}
+
+export interface PublishResult {
+  commit: string
+  published: number
+  outcome: 'merged' | 'pr' | 'ready'
+  branch: string
+  pull_request: { id: string; number: number; url: string; state: string } | null
+  publication: PendingPublication
+  merge_refused: string | null
 }
 
 export interface DraftSummary {
@@ -3122,10 +3197,55 @@ export const api = {
   publishReadiness: (spaceId: string, branchId: string) =>
     apiFetch<PublishReadiness>(`/api/spaces/${spaceId}/branches/${branchId}/draft/readiness`),
   publishDraft: (spaceId: string, branchId: string, comment: string) =>
-    apiFetch<{ commit: string; published: number }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publish`, {
+    apiFetch<PublishResult>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publish`, {
       method: 'POST',
       body: JSON.stringify({ comment }),
     }),
+  shelveDraft: (spaceId: string, branchId: string) =>
+    apiFetch<{ shelved: number; shelf: { count: number; updated_at: string } | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/shelve`,
+      { method: 'POST' },
+    ),
+  recallShelf: (spaceId: string, branchId: string) =>
+    apiFetch<RecallResult>(`/api/spaces/${spaceId}/branches/${branchId}/draft/recall`, { method: 'POST' }),
+  publicationQueue: (spaceId: string, branchId: string) =>
+    apiFetch<PublicationQueueState>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publications`),
+  startReview: (spaceId: string, branchId: string, publicationId: string) =>
+    apiFetch<PublicationQueueState>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publications/${publicationId}/review`,
+      { method: 'POST' },
+    ),
+  reviewHeartbeat: (spaceId: string, branchId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/heartbeat`, {
+      method: 'POST',
+    }),
+  releaseReview: (spaceId: string, branchId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/release`, {
+      method: 'POST',
+    }),
+  reviewDiff: (spaceId: string, branchId: string, path: string) =>
+    apiFetch<{ path: string; base: string | null; mine: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/diff?path=${encodeURIComponent(path)}`,
+    ),
+  commitReview: (spaceId: string, branchId: string) =>
+    apiFetch<{ corrected: number }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/commit`, {
+      method: 'POST',
+    }),
+  acceptReview: (spaceId: string, branchId: string) =>
+    apiFetch<{ publication: PendingPublication }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/accept`,
+      { method: 'POST' },
+    ),
+  refuseReview: (spaceId: string, branchId: string, comment: string) =>
+    apiFetch<{ publication: PendingPublication }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/refuse`,
+      { method: 'POST', body: JSON.stringify({ comment }) },
+    ),
+  withdrawPublication: (spaceId: string, branchId: string) =>
+    apiFetch<{ publication: PendingPublication }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publication/withdraw`,
+      { method: 'POST' },
+    ),
   branchHead: (spaceId: string, branchId: string) =>
     apiFetch<{ sha: string }>(`/api/spaces/${spaceId}/branches/${branchId}/head`),
   listDraftChanges: (spaceId: string, branchId: string) =>

@@ -34,6 +34,7 @@ from ossie_studio.drafts.store import (
     db_get_draft,
     db_list_objects,
     db_replace_draft,
+    db_set_objects,
 )
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX
 from ossie_studio.spaces.gitcli import run_git, show_files
@@ -291,7 +292,7 @@ class DraftWorkdir:
                     writes[path] = new.content
             elif old is not None:
                 # Retour à la version publiée : son contenu est celui de la tête.
-                writes[path] = await _blob_bytes(ctx.path, ctx.env, old.base_blob)
+                writes[path] = await _blob_bytes(ctx.path, ctx.env, f"{ctx.head}:{path}")
         if not writes:
             return
         key = ViewKey(space_id, self.branch_id, self.user_id)
@@ -611,6 +612,64 @@ class DraftWorkdir:
                 intent=message[:80],
             )
             return (f"draft:{state.revision}" if changed else None), state
+
+        return await self._views.run(
+            space_id=space_id,
+            slug=slug,
+            repo_url=repo_url,
+            username=username,
+            token=token,
+            user_id=self.user_id,
+            load=self._state,
+            fn=fn,
+        )
+
+    async def replace_objects(
+        self,
+        space_id: uuid.UUID,
+        slug: str,
+        repo_url: str,
+        username: str,
+        token: str | None,
+        plan: Callable[
+            [ViewContext, DraftState, asyncpg.Connection],
+            Awaitable[tuple[_T, list[DraftObject] | None]],
+        ],
+    ) -> _T:
+        """Remplace d'un bloc les objets du brouillon, **empreintes de base comprises**,
+        par ce que rend `plan` (None : rien ne change) : mise de côté, rappel,
+        publication fusionnée ou refusée (ticket e1825225). Sous le verrou de la vue et
+        dans une transaction que `plan` partage pour ses propres écritures ; l'index des
+        documents suit, comme pour toute écriture du brouillon."""
+
+        async def fn(ctx: ViewContext) -> tuple[_T, DraftState | None]:
+            before = await self._state()
+            async with self._db() as conn, conn.transaction():
+                result, objects = await plan(ctx, before, conn)
+                if objects is None:
+                    return result, None
+                try:
+                    await db_set_objects(
+                        conn,
+                        user_id=self.user_id,
+                        space_id=space_id,
+                        branch_id=self.branch_id,
+                        head_commit=ctx.head,
+                        objects=objects,
+                    )
+                except DraftPathError:
+                    raise WorkdirError("draft_path_invalid") from None
+                except DraftObjectTooLargeError:
+                    raise WorkdirError("draft_object_too_large") from None
+                changes = [
+                    DraftChange(o.path, None, o.content)
+                    for o in objects
+                    if o.content is not None or o.base_blob is not None
+                ]
+                await self._index(conn, space_id, ctx, before, changes)
+            # La vue sur le disque ne reflète pas encore le brouillon : sans nouveau
+            # témoin, elle est reconstruite au prochain usage.
+            return result, None
 
         return await self._views.run(
             space_id=space_id,

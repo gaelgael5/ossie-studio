@@ -1,10 +1,24 @@
 from __future__ import annotations
 
+import asyncio
 import base64
+from typing import Any
+from urllib.parse import quote
 
 import httpx
 
-from ossie_studio.forges.base import ForgeError, ForgeFormSpec, ForgeIdentity, ForgeRepo, WriteCheck
+from ossie_studio.forges.base import (
+    PR_CLOSED,
+    PR_MERGED,
+    PR_OPEN,
+    ForgeError,
+    ForgeFormSpec,
+    ForgeIdentity,
+    ForgeRepo,
+    PullRequest,
+    WriteCheck,
+    pr_error,
+)
 
 _API_VERSION = "7.0"
 # connectionData (identité du jeton) n'existe qu'en préversion : sans le
@@ -31,7 +45,60 @@ def _classify(status: int) -> None:
         raise ForgeError("connection_url_unreachable")
 
 
+_HEADS = "refs/heads/"
+_STATUS = {"active": PR_OPEN, "completed": PR_MERGED, "abandoned": PR_CLOSED}
+# Une fusion Azure se termine en tâche de fond : états de refus définitifs.
+_MERGE_FAILED = {"conflicts", "rejectedByPolicy", "failure"}
+_ZERO_SHA = "0" * 40
+
+
+def _repo_api(url: str, repo: str) -> str:
+    project, _, name = repo.partition("/")
+    if not project or not name:
+        raise ForgeError("connection_url_unreachable")
+    return f"{url.rstrip('/')}/{quote(project)}/_apis/git/repositories/{quote(name)}"
+
+
+def _azure_pr(data: dict[str, Any], url: str, repo: str) -> PullRequest:
+    number = int(data["pullRequestId"])
+    project, _, name = repo.partition("/")
+    web = (data.get("repository") or {}).get("webUrl") or (
+        f"{url.rstrip('/')}/{project}/_git/{name}"
+    )
+    author = data.get("createdBy") or {}
+    return PullRequest(
+        id=str(number),
+        number=number,
+        url=f"{web}/pullrequest/{number}",
+        state=_STATUS.get(str(data.get("status")), PR_CLOSED),
+        source=str(data.get("sourceRefName") or "").removeprefix(_HEADS),
+        target=str(data.get("targetRefName") or "").removeprefix(_HEADS),
+        author=str(author.get("uniqueName") or author.get("displayName") or ""),
+        title=str(data.get("title") or ""),
+    )
+
+
+def _failed(response: httpx.Response) -> bool:
+    """Un refus : erreur HTTP, ou renvoi vers la page de connexion (jeton refusé)."""
+    status = response.status_code
+    return status >= 400 or status == 203 or 300 <= status < 400
+
+
+async def _send(
+    client: httpx.AsyncClient, method: str, url: str, token: str, **kwargs: Any
+) -> httpx.Response:
+    params = {"api-version": _API_VERSION, **kwargs.pop("params", {})}
+    try:
+        return await client.request(method, url, headers=_headers(token), params=params, **kwargs)
+    except httpx.HTTPError as exc:
+        raise ForgeError("connection_url_unreachable") from exc
+
+
 class AzureDevOpsStrategy:
+    # Suivi d'une fusion lancée (Azure la termine en tâche de fond).
+    merge_poll_attempts = 10
+    merge_poll_delay = 0.5
+
     async def verify(self, client: httpx.AsyncClient, url: str, token: str) -> ForgeIdentity:
         org = url.rstrip("/")
         try:
@@ -145,3 +212,168 @@ class AzureDevOpsStrategy:
         # Pas de défaut : l'URL de l'organisation (https://dev.azure.com/<org>)
         # est propre à chaque client, donc obligatoire.
         return ForgeFormSpec(forge="azure_devops", default_url="", url_required=True)
+
+    # --- Pull requests (enabler 9200614c) ---------------------------------------------
+
+    async def _raw_pr(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, pr_id: str
+    ) -> dict[str, Any]:
+        response = await _send(client, "GET", f"{_repo_api(url, repo)}/pullrequests/{pr_id}", token)
+        if _failed(response):
+            raise pr_error(response, token)
+        data: dict[str, Any] = response.json()
+        return data
+
+    async def open_pull_request(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        token: str,
+        repo: str,
+        *,
+        source: str,
+        target: str,
+        title: str,
+        description: str,
+    ) -> PullRequest:
+        response = await _send(
+            client,
+            "POST",
+            f"{_repo_api(url, repo)}/pullrequests",
+            token,
+            json={
+                "sourceRefName": f"{_HEADS}{source}",
+                "targetRefName": f"{_HEADS}{target}",
+                "title": title,
+                "description": description,
+            },
+        )
+        if _failed(response):
+            raise pr_error(response, token, not_found="forge_branch_not_found")
+        return _azure_pr(response.json(), url, repo)
+
+    async def get_pull_request(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, pr_id: str
+    ) -> PullRequest:
+        return _azure_pr(await self._raw_pr(client, url, token, repo, pr_id), url, repo)
+
+    async def list_pull_requests(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, *, target: str
+    ) -> list[PullRequest]:
+        found: list[PullRequest] = []
+        skip = 0
+        while True:
+            response = await _send(
+                client,
+                "GET",
+                f"{_repo_api(url, repo)}/pullrequests",
+                token,
+                params={
+                    "searchCriteria.status": "active",
+                    "searchCriteria.targetRefName": f"{_HEADS}{target}",
+                    "$top": _TOP,
+                    "$skip": skip,
+                },
+            )
+            if _failed(response):
+                raise pr_error(response, token)
+            batch = response.json().get("value", [])
+            found.extend(_azure_pr(item, url, repo) for item in batch)
+            if len(batch) < _TOP:
+                # Azure rend les plus récentes d'abord : la file se lit dans l'ordre.
+                return sorted(found, key=lambda pr: pr.number)
+            skip += _TOP
+
+    async def close_pull_request(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        token: str,
+        repo: str,
+        pr_id: str,
+        comment: str | None = None,
+    ) -> PullRequest:
+        base = f"{_repo_api(url, repo)}/pullrequests/{pr_id}"
+        if comment:
+            posted = await _send(
+                client,
+                "POST",
+                f"{base}/threads",
+                token,
+                json={
+                    "comments": [{"parentCommentId": 0, "content": comment, "commentType": 1}],
+                    "status": 4,
+                },
+            )
+            if _failed(posted):
+                raise pr_error(posted, token)
+        response = await _send(client, "PATCH", base, token, json={"status": "abandoned"})
+        if _failed(response):
+            raise pr_error(response, token)
+        return _azure_pr(response.json(), url, repo)
+
+    async def merge_pull_request(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        token: str,
+        repo: str,
+        pr_id: str,
+        message: str | None = None,
+    ) -> PullRequest:
+        current = await self._raw_pr(client, url, token, repo, pr_id)
+        commit = (current.get("lastMergeSourceCommit") or {}).get("commitId")
+        options: dict[str, Any] = {"mergeStrategy": "noFastForward", "deleteSourceBranch": False}
+        if message:
+            options["mergeCommitMessage"] = message
+        response = await _send(
+            client,
+            "PATCH",
+            f"{_repo_api(url, repo)}/pullrequests/{pr_id}",
+            token,
+            json={
+                "status": "completed",
+                "lastMergeSourceCommit": {"commitId": commit},
+                "completionOptions": options,
+            },
+        )
+        if _failed(response):
+            raise pr_error(response, token, refused="forge_merge_refused")
+        data: dict[str, Any] = response.json()
+        for attempt in range(self.merge_poll_attempts):
+            if data.get("status") == "completed":
+                return _azure_pr(data, url, repo)
+            status = str(data.get("mergeStatus") or "")
+            if status in _MERGE_FAILED:
+                reason = str(data.get("mergeFailureMessage") or status)
+                raise ForgeError("forge_merge_refused", reason[:300])
+            if attempt < self.merge_poll_attempts - 1:
+                await asyncio.sleep(self.merge_poll_delay)
+                data = await self._raw_pr(client, url, token, repo, pr_id)
+        raise ForgeError(
+            "forge_merge_refused", "la fusion attend sur la forge (politiques de branche)"
+        )
+
+    async def delete_branch(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, branch: str
+    ) -> None:
+        refs = f"{_repo_api(url, repo)}/refs"
+        response = await _send(client, "GET", refs, token, params={"filter": f"heads/{branch}"})
+        if _failed(response):
+            raise pr_error(response, token, not_found="forge_branch_not_found")
+        name = f"{_HEADS}{branch}"
+        found = [r for r in response.json().get("value", []) if r.get("name") == name]
+        if not found:
+            raise ForgeError("forge_branch_not_found")
+        update = await _send(
+            client,
+            "POST",
+            refs,
+            token,
+            json=[{"name": name, "oldObjectId": found[0]["objectId"], "newObjectId": _ZERO_SHA}],
+        )
+        if _failed(update):
+            raise pr_error(update, token, not_found="forge_branch_not_found")
+        results = update.json().get("value", [])
+        if results and not results[0].get("success", True):
+            raise ForgeError("forge_refused", str(results[0].get("customMessage") or "")[:300])

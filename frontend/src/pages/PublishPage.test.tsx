@@ -71,9 +71,42 @@ export const STATE = {
   limit: 200,
 }
 
-type Readiness = { ok: boolean; reasons: string[]; conflicts: string[] }
+const PUBLICATION = {
+  id: 'p1',
+  branch: 'ossie/gael-1a2b3c4d/work/principale',
+  target: 'work/principale',
+  outcome: 'pr',
+  status: 'pending',
+  pr_id: '7',
+  pr_url: 'https://github.com/o/r/pull/7',
+  comment: 'Ma modif',
+  commit: 'abc',
+  created_at: '2026-11-29T10:00:00Z',
+}
+const PUBLISHED_MERGED = {
+  commit: 'abc',
+  published: 1,
+  outcome: 'merged',
+  branch: PUBLICATION.branch,
+  pull_request: { id: '7', number: 7, url: PUBLICATION.pr_url, state: 'merged' },
+  publication: { ...PUBLICATION, outcome: 'merged', status: 'merged' },
+  merge_refused: null,
+}
 
-function mockApi(readiness: Readiness, options: { changesFail?: boolean; state?: unknown } = {}) {
+type Readiness = { ok: boolean; reasons: string[]; conflicts: string[]; pending_publication?: unknown; queue?: number } & Record<string, unknown>
+
+function mockApi(
+  readiness: Readiness,
+  options: {
+    changesFail?: boolean
+    state?: unknown
+    publish?: Record<string, unknown>
+    shelve?: unknown
+    recall?: unknown
+    withdraw?: unknown
+    queue?: unknown
+  } = {},
+) {
   const calls: { method: string; path: string; body?: string }[] = []
   vi.stubGlobal(
     'fetch',
@@ -96,8 +129,18 @@ function mockApi(readiness: Readiness, options: { changesFail?: boolean; state?:
         body = { ...readiness, validation: { errors: 1, errors_outside_draft: 1, to_validate: 0, queue: QUEUE_IDLE } }
       else if (path.includes('/draft/validation/state')) body = options.state ?? STATE
       else if (path.endsWith('/draft/validation/passes')) body = { queued: true }
-      else if (path.endsWith('/publish')) body = { commit: 'abc', published: 1 }
+      else if (path.endsWith('/publish')) body = options.publish ?? PUBLISHED_MERGED
       else if (path.endsWith('/impacts')) body = { impacts: [], pending: 0 }
+      else if (path.endsWith('/draft/shelve')) body = options.shelve
+      else if (path.endsWith('/draft/publications'))
+        body = options.queue ?? { base: 'work/principale', items: [], review_blocked: [], review: null }
+      else if (path.includes('/review/diff')) body = { path: 'x', base: 'a: 1\n', mine: 'a: 2\n' }
+      else if (path.endsWith('/review/commit')) body = { corrected: 1 }
+      else if (path.endsWith('/review/accept') || path.endsWith('/review/refuse'))
+        body = { publication: { ...PUBLICATION, status: 'merged' } }
+      else if (path.endsWith('/review')) body = options.queue
+      else if (path.endsWith('/draft/recall')) body = options.recall
+      else if (path.endsWith('/draft/publication/withdraw')) body = options.withdraw
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -140,9 +183,244 @@ describe('PublishPage', () => {
     expect(button).toBeDisabled() // commentaire vide
     await user.type(screen.getByLabelText('Commentaire du commit'), 'Ma modif')
     await user.click(button)
-    await waitFor(() => expect(screen.getByText('Publié : 1 objet(s) en un commit.')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Publié et fusionné sur la base : 1 objet.')).toBeInTheDocument())
     const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/publish'))
     expect(JSON.parse(post?.body ?? '{}')).toEqual({ comment: 'Ma modif' })
+  })
+
+  it('PR ouverte : le résultat donne le lien de la PR (ticket ee6b9813)', async () => {
+    mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      {
+        publish: {
+          ...PUBLISHED_MERGED,
+          outcome: 'pr',
+          pull_request: { id: '7', number: 7, url: PUBLICATION.pr_url, state: 'open' },
+          publication: PUBLICATION,
+          merge_refused: 'At least 1 approving review is required.',
+        },
+      },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('button', { name: 'Déplier Sources' })
+    await user.type(screen.getByLabelText('Commentaire du commit'), 'Ma modif')
+    await user.click(screen.getByRole('button', { name: 'Publier' }))
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent(`Publié sur votre branche ${PUBLICATION.branch} : 1 objet, en attente de relecture`)
+    expect(status).toHaveTextContent('La forge n’a pas fusionné tout de suite : At least 1 approving review is required.')
+    expect(screen.getByRole('link', { name: 'Voir la pull request #7 sur la forge' })).toHaveAttribute('href', PUBLICATION.pr_url)
+  })
+
+  it('publication en attente : montrée, « Publier » désactivé avec la raison (ticket ee6b9813)', async () => {
+    mockApi({ ok: false, reasons: ['publication_pending'], conflicts: [], pending_publication: PUBLICATION, queue: 1 })
+    renderPage()
+    const panel = await screen.findByRole('region', { name: 'Publication en attente' })
+    expect(panel).toHaveTextContent(`Pull request ouverte depuis ${PUBLICATION.branch} vers work/principale`)
+    expect(within(panel).getByRole('link', { name: 'Voir la pull request #7 sur la forge' })).toBeInTheDocument()
+    expect(screen.getByText(/Vous avez déjà une publication en attente/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Publier' })).toBeDisabled()
+  })
+
+  it('droit de fusion et file non vide : la raison donne le nombre (ticket ee6b9813)', async () => {
+    mockApi({ ok: false, reasons: ['publication_queue'], conflicts: [], queue: 2 })
+    renderPage()
+    expect(await screen.findByText('2 publications attendent d’être traitées sur cette branche : traitez-les d’abord, dans l’ordre.')).toBeInTheDocument()
+  })
+
+  it('mettre de côté : actif avec une publication en attente, le rappel attend (ticket e1825225)', async () => {
+    const calls = mockApi(
+      {
+        ok: false,
+        reasons: ['publication_pending'],
+        conflicts: [],
+        pending_publication: PUBLICATION,
+        queue: 1,
+        shelf: { count: 2, updated_at: '2026-11-29T11:00:00Z' },
+        shelve_allowed: true,
+        shelvable: 3,
+        recall_blocked: ['publication_pending'],
+      },
+      { shelve: { shelved: 3, shelf: { count: 3, updated_at: '2026-11-29T12:00:00Z' } } },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    const panel = await screen.findByRole('region', { name: 'Mise de côté' })
+    expect(panel).toHaveTextContent('Mise de côté : 2 fichiers, depuis le')
+    expect(within(panel).getByRole('button', { name: 'Rappeler mes modifications' })).toBeDisabled()
+    expect(panel).toHaveTextContent('Le rappel sera possible une fois votre publication fusionnée, refusée ou retirée.')
+    await user.click(within(panel).getByRole('button', { name: 'Mettre de côté (3)' }))
+    expect(await screen.findByText('3 modifications mises de côté.')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/draft/shelve'))).toBe(true)
+  })
+
+  it('rappeler : le résultat est dit, un objet changé sur la base ouvre la fusion (ticket e1825225)', async () => {
+    const O = 'sources/s/raw/O.schema.yaml'
+    mockApi(
+      {
+        ok: true,
+        reasons: [],
+        conflicts: [],
+        shelf: { count: 3, updated_at: '2026-11-29T11:00:00Z' },
+        shelve_allowed: false,
+        shelvable: 0,
+        recall_blocked: [],
+      },
+      { recall: { recalled: [O, 'b'], identical: ['c'], kept_newer: [], changed_upstream: [O] } },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    const panel = await screen.findByRole('region', { name: 'Mise de côté' })
+    expect(within(panel).queryByRole('button', { name: /Mettre de côté/ })).not.toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: 'Rappeler mes modifications' }))
+    expect(await screen.findByText('2 modifications rappelées dans votre brouillon.')).toBeInTheDocument()
+    expect(screen.getByText('1 était déjà identique à la base : elle n’est pas revenue.')).toBeInTheDocument()
+    expect(screen.getByText('1 a changé sur la base entre-temps : à fusionner.')).toBeInTheDocument()
+    expect(await screen.findByText(/Objet collecté : sa fusion se consulte sans se modifier/)).toBeInTheDocument()
+  })
+
+  it('retirer ma publication : confirmé, puis dit (ticket e1825225)', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const calls = mockApi(
+      {
+        ok: false,
+        reasons: ['publication_pending'],
+        conflicts: [],
+        pending_publication: PUBLICATION,
+        queue: 1,
+        shelf: null,
+        shelve_allowed: true,
+        shelvable: 0,
+        recall_blocked: ['shelf_empty', 'publication_pending'],
+      },
+      { withdraw: { publication: { ...PUBLICATION, status: 'withdrawn' } } },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Mettre de côté (0)' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Retirer ma publication' }))
+    expect(confirm).toHaveBeenCalled()
+    expect(await screen.findByText('Publication retirée : son contenu est revenu dans votre brouillon.')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/draft/publication/withdraw'))).toBe(true)
+    confirm.mockRestore()
+  })
+
+  it('file des publications : dans l’ordre, seule la première se traite (ticket 64a91c1c)', async () => {
+    const item = (position: number, extra: Record<string, unknown> = {}) => ({
+      ...PUBLICATION,
+      id: `p${position}`,
+      comment: `Publication ${position}`,
+      position,
+      author: `auteur${position}@x.org`,
+      files: position,
+      reviewer: null,
+      processable: false,
+      ...extra,
+    })
+    const queue = {
+      base: 'work/principale',
+      items: [item(1, { processable: true }), item(2, { outcome: 'ready', pr_url: null }), item(3)],
+      review_blocked: [],
+      review: null,
+    }
+    const calls = mockApi({ ok: true, reasons: [], conflicts: [] }, { queue })
+    const user = userEvent.setup()
+    renderPage()
+    const section = await screen.findByRole('region', { name: 'Publications en attente sur work/principale' })
+    const rows = within(section).getAllByRole('listitem')
+    expect(rows.map((r) => within(r).getByText(/^\d\. /).textContent)).toEqual([
+      '1. Publication 1',
+      '2. Publication 2',
+      '3. Publication 3',
+    ])
+    expect(within(section).getAllByRole('button', { name: 'Traiter' })).toHaveLength(1)
+    expect(rows[1]).toHaveTextContent('après la n° 1')
+    expect(rows[1]).toHaveTextContent('prête pour la fusion')
+    expect(rows[0]).toHaveTextContent('auteur1@x.org')
+    expect(within(rows[0]).getByRole('link', { name: 'PR #7' })).toHaveAttribute('href', PUBLICATION.pr_url)
+    await user.click(within(section).getByRole('button', { name: 'Traiter' }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/draft/publications/p1/review'))).toBe(true),
+    )
+  })
+
+  it('file : sans le droit, on voit sans pouvoir traiter, avec la raison (ticket 64a91c1c)', async () => {
+    const queue = {
+      base: 'work/principale',
+      items: [{ ...PUBLICATION, position: 1, author: 'a@x.org', files: 1, reviewer: 'b@x.org', processable: false }],
+      review_blocked: ['no_merge_right', 'review_in_progress'],
+      review: null,
+    }
+    mockApi({ ok: true, reasons: [], conflicts: [] }, { queue })
+    renderPage()
+    const section = await screen.findByRole('region', { name: 'Publications en attente sur work/principale' })
+    expect(within(section).getByRole('button', { name: 'Traiter' })).toBeDisabled()
+    expect(section).toHaveTextContent('en cours de traitement par b@x.org')
+    expect(section).toHaveTextContent('Traiter une publication demande le droit « Relire et fusionner ».')
+  })
+
+  it('traitement : fichiers, différence, éditer, enregistrer, accepter, refuser (ticket 64a91c1c)', async () => {
+    const first = { ...PUBLICATION, position: 1, author: 'a@x.org', files: 1, reviewer: 'moi', processable: false }
+    const review = {
+      publication: first,
+      started_at: '2026-11-29T12:00:00Z',
+      files: [
+        {
+          path: 'referentiels/pays/valeurs.json',
+          state: 'modified',
+          document_type: 'referentiel_valeur',
+          identity: { referentiel: 'pays' },
+          corrected: true,
+        },
+      ],
+      corrections: 1,
+      golden: { ok: false, reasons: ['validation_errors'], conflicts: [] },
+    }
+    const queue = { base: 'work/principale', items: [first], review_blocked: [], review }
+    const calls = mockApi({ ok: false, reasons: ['publication_queue'], conflicts: [], queue: 1 }, { queue })
+    const user = userEvent.setup()
+    renderPage()
+    const panel = await screen.findByRole('region', { name: 'Traitement de la publication' })
+    expect(panel).toHaveTextContent('a@x.org · ossie/gael-1a2b3c4d/work/principale → work/principale')
+    expect(panel).toHaveTextContent('La vue « base + branche » a des erreurs')
+    expect(within(panel).getByRole('button', { name: 'Accepter et fusionner sur work/principale' })).toBeDisabled()
+    expect(within(panel).getByRole('link', { name: 'Éditer' })).toHaveAttribute('href', '/referentiels/pays')
+    await user.click(within(panel).getByRole('button', { name: 'Voir' }))
+    const diff = await within(panel).findByLabelText('Différence avec la base : referentiels/pays/valeurs.json')
+    expect(diff).toHaveTextContent('- a: 1')
+    expect(diff).toHaveTextContent('+ a: 2')
+    await user.click(within(panel).getByRole('button', { name: 'Enregistrer mes corrections sur la branche (1)' }))
+    expect(await screen.findByText('1 correction enregistrée sur la branche.')).toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: 'Refuser' }))
+    await user.type(within(panel).getByLabelText('Commentaire pour l’auteur (facultatif)'), 'Pas encore')
+    await user.click(within(panel).getByRole('button', { name: 'Refuser la publication' }))
+    await waitFor(() => {
+      const refuse = calls.find((c) => c.path.endsWith('/review/refuse'))
+      expect(refuse?.body).toBe(JSON.stringify({ comment: 'Pas encore' }))
+    })
+  })
+
+  it('traitement : la règle d’or satisfaite, accepter fusionne (ticket 64a91c1c)', async () => {
+    const first = { ...PUBLICATION, position: 1, author: 'a@x.org', files: 1, reviewer: 'moi', processable: false }
+    const review = {
+      publication: first,
+      started_at: '2026-11-29T12:00:00Z',
+      files: [],
+      corrections: 0,
+      golden: { ok: true, reasons: [], conflicts: [] },
+    }
+    const calls = mockApi(
+      { ok: false, reasons: ['publication_queue'], conflicts: [], queue: 1 },
+      { queue: { base: 'work/principale', items: [first], review_blocked: [], review } },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    const panel = await screen.findByRole('region', { name: 'Traitement de la publication' })
+    expect(panel).toHaveTextContent('Règle d’or satisfaite sur la vue « base + branche ».')
+    expect(within(panel).getByRole('button', { name: 'Enregistrer mes corrections sur la branche (0)' })).toBeDisabled()
+    await user.click(within(panel).getByRole('button', { name: 'Accepter et fusionner sur work/principale' }))
+    expect(await screen.findByText('Publication fusionnée sur work/principale.')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/review/accept'))).toBe(true)
   })
 
   it('bloc Sources : la vue par source, chargée à l’ouverture ; le titre ouvre la fusion, en lecture seule pour un raw (ticket 173c6ed6)', async () => {
