@@ -180,6 +180,15 @@ function setup(
           ],
         }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-A` && method === 'DELETE') body = { deleted: 'PRC-A', revision: 'draft:4' }
+      else if (path === `${BASE}/objets/suppression` && method === 'POST') {
+        // Ticket b37d0fbe : PRC-B est relié, il reste.
+        const refs = (JSON.parse(String(init?.body)) as { refs: string[] }).refs
+        body = {
+          deleted: refs.filter((r) => r !== 'processus-de-vente/PRC-B'),
+          kept: refs.includes('processus-de-vente/PRC-B') ? [{ ref: 'processus-de-vente/PRC-B', reason: 'in_use', by: ['flux/F-1'] }] : [],
+          revision: 'draft:5',
+        }
+      }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-B` && method === 'DELETE')
         return Promise.resolve({
           ok: false,
@@ -506,7 +515,7 @@ describe('Cartographie — imports d’un type (ticket 49952be0)', () => {
     setup()
     const table = await screen.findByRole('table', { name: 'Objets de ce type' })
     const rows = within(table).getAllByRole('row').slice(1)
-    expect(rows.map((r) => [...r.querySelectorAll('td')].slice(0, 2).map((c) => c.textContent).join(' '))).toEqual([
+    expect(rows.map((r) => [...r.querySelectorAll('td:not(.carto-check)')].slice(0, 2).map((c) => c.textContent).join(' '))).toEqual([
       'PRC-A Vente A',
       'PRC-B Vente B',
     ])
@@ -524,7 +533,7 @@ describe('Cartographie — imports d’un type (ticket 49952be0)', () => {
     const table = await screen.findByRole('table', { name: 'Objets de ce type' })
     const user = userEvent.setup()
     const search = screen.getByRole('searchbox', { name: 'Rechercher par nom ou par clé…' })
-    const keys = () => within(table).queryAllByRole('row').slice(1).map((r) => r.querySelector('td')?.textContent)
+    const keys = () => within(table).queryAllByRole('row').slice(1).map((r) => r.querySelector('td:not(.carto-check)')?.textContent)
     await user.type(search, 'prc-b')
     expect(keys()).toEqual(['PRC-B'])
     expect(screen.getByRole('heading', { name: '1 objet sur 2' })).toBeInTheDocument()
@@ -571,11 +580,42 @@ describe('Cartographie — imports d’un type (ticket 49952be0)', () => {
     expect(screen.getByRole('table', { name: 'Objets de ce type' })).toBeInTheDocument()
   })
 
+  it('« Résumé » : cases, « Tout sélectionner » sur les lignes affichées, suppression en masse (ticket b37d0fbe)', async () => {
+    const calls = setup()
+    const user = userEvent.setup()
+    const table = await screen.findByRole('table', { name: 'Objets de ce type' })
+    const bulk = () => screen.getByRole('button', { name: /^Supprimer \(\d+\)$/ })
+    expect(bulk()).toBeDisabled()
+    // Le filtre ne garde que PRC-A : « Tout sélectionner » ne coche que lui.
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher par nom ou par clé…' }), 'prc-a')
+    await user.click(within(table).getByRole('checkbox', { name: 'Tout sélectionner' }))
+    expect(bulk()).toHaveTextContent('Supprimer (1)')
+    await user.clear(screen.getByRole('searchbox', { name: 'Rechercher par nom ou par clé…' }))
+    const all = within(table).getByRole('checkbox', { name: 'Tout sélectionner' }) as HTMLInputElement
+    expect(all.indeterminate).toBe(true)
+    await user.click(within(table).getByRole('checkbox', { name: 'Sélectionner PRC-B' }))
+    expect(all).toBeChecked()
+    // Cocher ne choisit pas la fiche de droite.
+    expect(screen.getByText('Cliquez sur une ligne pour afficher l’objet.')).toBeInTheDocument()
+    await user.click(bulk())
+    expect(calls.some((c) => c.path === `${BASE}/objets/suppression`)).toBe(false)
+    await user.click(within(screen.getByRole('group', { name: 'Supprimer (2)' })).getByRole('button', { name: 'Confirmer la suppression' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/objets/suppression`)).toBe(true))
+    const sent = JSON.parse(String(calls.find((c) => c.path === `${BASE}/objets/suppression`)!.body))
+    expect(sent.refs.sort()).toEqual(['processus-de-vente/PRC-A', 'processus-de-vente/PRC-B'])
+    expect(await screen.findByText(/1 objet supprimé/)).toBeInTheDocument()
+    expect(screen.getByText(/1 objet gardé/)).toBeInTheDocument()
+    expect(screen.getByText(/utilisé par une relation : flux\/F-1/)).toBeInTheDocument()
+  })
+
   it('en lecture seule : le crayon, pas de corbeille (ticket 61a24b85)', async () => {
     setup({ capabilities: ['cartographie:read'] })
     await screen.findByRole('table', { name: 'Objets de ce type' })
     expect(screen.getByRole('link', { name: 'Ouvrir la fiche de PRC-A' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Supprimer PRC-A' })).not.toBeInTheDocument()
+    // Ticket b37d0fbe : ni cases ni suppression en masse.
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Supprimer \(/ })).not.toBeInTheDocument()
   })
 
 })

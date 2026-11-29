@@ -88,6 +88,23 @@ export function ImportRunPanel({
       }
     },
   })
+  // « Supprimer les éléments créés par cet import » (ticket e962319e) : confirmée sur
+  // place ; son compte rendu prend la place de celui d'un import.
+  const [purging, setPurging] = useState(false)
+  const [purged, setPurged] = useState(false)
+  const purge = useMutation({
+    mutationFn: () => imports.deleteCreated(detail.slug),
+    onMutate: () => {
+      setDone(null)
+      setRefused(null)
+    },
+    onSuccess: async (result) => {
+      setDone(result)
+      setPurged(true)
+      setPurging(false)
+      await Promise.all([...QUERIES, ...imports.invalidates].map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
+    },
+  })
   const reviewing = run.error instanceof ApiRequestError && run.error.body.error === 'import_review_required'
   const reset = () => {
     setReview(null)
@@ -96,6 +113,8 @@ export function ImportRunPanel({
   }
   const start = (source?: File) => {
     reset()
+    setPurged(false)
+    setPurging(false)
     setFile(source)
     run.mutate({ source })
   }
@@ -115,6 +134,16 @@ export function ImportRunPanel({
             onClick={() => start(undefined)}
           />
           <IconButton icon="upload" label={t('refImportDoFile')} disabled={blocked} onClick={() => picker.current?.click()} />
+          <IconButton
+            icon="delete"
+            label={t('refImportDeleteCreated')}
+            disabled={blocked || purge.isPending}
+            aria-busy={purge.isPending}
+            onClick={() => {
+              purge.reset()
+              setPurging(true)
+            }}
+          />
           <input
             ref={picker}
             type="file"
@@ -138,6 +167,24 @@ export function ImportRunPanel({
       {readOnly ? null : <p className="muted small">{t(`refImportDeletionHelp_${detail.deletion}`)}</p>}
       {!readOnly && unsaved ? <p className="muted small">{t('refImportUsesShown')}</p> : null}
       <ErrorList messages={run.error && !reviewing ? errorMessages(t, run.error) : []} />
+      <ErrorList messages={purge.error ? errorMessages(t, purge.error) : []} />
+      {purging ? (
+        <div className="row notice" role="group" aria-label={t('refImportDeleteCreated')}>
+          <span>{t('refImportDeleteCreatedConfirm')}</span>
+          <BusyButton
+            type="button"
+            className="btn btn-danger btn-sm"
+            busy={purge.isPending}
+            busyText={t('cartoDeleteBusy')}
+            onClick={() => purge.mutate()}
+          >
+            {t('refImportDeleteCreatedYes')}
+          </BusyButton>
+          <button type="button" className="btn btn-sm" disabled={purge.isPending} onClick={() => setPurging(false)}>
+            {t('cancelEdit')}
+          </button>
+        </div>
+      ) : null}
       {review ? (
         <section className="panel stack ref-import-review" aria-label={t('refImportReviewTitle')}>
           <h5>{t('refImportReviewTitle')}</h5>
@@ -174,7 +221,13 @@ export function ImportRunPanel({
       {done ? (
         <div className="stack">
           <p className={done.revision ? 'text-ok' : 'muted'}>
-            {done.revision ? t('refImportDone', { file: done.file }) : t('refImportNoChange', { file: done.file })}
+            {purged
+              ? done.deleted
+                ? t('refImportDeletedCreated', { count: done.deleted })
+                : t('refImportDeletedNothing')
+              : done.revision
+                ? t('refImportDone', { file: done.file })
+                : t('refImportNoChange', { file: done.file })}
           </p>
           {done.kept_in_use ? (
             <p className="text-warn">

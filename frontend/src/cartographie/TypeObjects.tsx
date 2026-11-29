@@ -18,6 +18,9 @@ import { SplitPane } from '../components/SplitPane'
 // en lecture d'abord et éditable sur place ; son fichier YAML reste à un clic.
 // Ticket 61a24b85 : chaque ligne porte un crayon (vers la fiche) et une corbeille.
 // Ticket b531abe2 : un filtre sur la clé et le nom (casse et accents ignorés).
+// Ticket b37d0fbe : cases à cocher (« tout sélectionner » sur les lignes affichées) et
+// « Supprimer (n) » au bout du filtre, pour une suppression en masse en un seul
+// enregistrement ; ce qui est retenu (relation, modèle) reste et est listé.
 export function TypeObjects({
   spaceId,
   branchId,
@@ -50,6 +53,9 @@ export function TypeObjects({
         .sort((a, b) => a.key.localeCompare(b.key)),
     [objects.data, slug],
   )
+  // Les objets cochés (refs). Cocher ne choisit pas la fiche de droite.
+  const [checked, setChecked] = useState<Set<string>>(new Set())
+  const [bulkConfirm, setBulkConfirm] = useState(false)
   const [search, setSearch] = useState('')
   const needle = asciiLower(search.trim())
   const shown = needle ? mine.filter((o) => asciiLower(`${o.key} ${o.name}`).includes(needle)) : mine
@@ -72,8 +78,43 @@ export function TypeObjects({
       )
     },
   })
+  // Suppression en masse (ticket b37d0fbe) : les gardés restent cochés, avec leur raison.
+  const bulk = useMutation({
+    mutationFn: (refs: string[]) => api.deleteCartoObjects(spaceId, branchId, refs),
+    onSuccess: async (result) => {
+      setBulkConfirm(false)
+      setChecked(new Set(result.kept.filter((k) => k.reason !== 'not_found').map((k) => k.ref)))
+      if (selected !== null && result.deleted.includes(selected)) setSelected(null)
+      await Promise.all(
+        ['carto-objects', 'carto-object', 'carto-types', 'carto-type', 'draft', 'draftChanges'].map((k) =>
+          queryClient.invalidateQueries({ queryKey: [k] }),
+        ),
+      )
+    },
+  })
   // Version publiée : la liste est en lecture seule même pour qui peut écrire.
   const writable = !readOnly && objects.data?.readonly === false
+  const shownChecked = shown.filter((o) => checked.has(o.ref)).length
+  const allShown = shown.length > 0 && shownChecked === shown.length
+  const toggle = (ref: string) =>
+    setChecked((prev) => {
+      const next = new Set(prev)
+      if (next.has(ref)) next.delete(ref)
+      else next.add(ref)
+      return next
+    })
+  // « Tout sélectionner » porte sur les lignes affichées par le filtre, pas sur les autres.
+  const toggleAll = () =>
+    setChecked((prev) => {
+      const next = new Set(prev)
+      for (const o of shown) {
+        if (allShown) next.delete(o.ref)
+        else next.add(o.ref)
+      }
+      return next
+    })
+  const keyOf = (ref: string) => mine.find((o) => o.ref === ref)?.key ?? ref.split('/').pop() ?? ref
+  const cols = writable ? 4 : 3
   return (
     <section className="stack carto-type-objects" aria-label={t('cartoTypeObjects')}>
       {dialog}
@@ -86,22 +127,73 @@ export function TypeObjects({
         messages={[
           ...(objects.error ? errorMessages(t, objects.error) : []),
           ...(remove.error ? errorMessages(t, remove.error) : []),
+          ...(bulk.error ? errorMessages(t, bulk.error) : []),
         ]}
       />
+      {bulk.data && bulk.data.deleted.length > 0 ? (
+        <p className="text-ok" role="status">
+          {t('cartoBulkDeleted', { count: bulk.data.deleted.length })}
+        </p>
+      ) : null}
+      {bulk.data && bulk.data.kept.length > 0 ? (
+        <div className="notice" role="status">
+          <span>{t('cartoBulkKept', { count: bulk.data.kept.length })}</span>
+          <ul className="carto-problems">
+            {bulk.data.kept.map((k) => (
+              <li key={k.ref} className="small">
+                <span className="mono">{keyOf(k.ref)}</span> · {t(`cartoBulkKept_${k.reason}`)}
+                {k.by.length > 0 ? ` : ${k.by.join(', ')}` : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {objects.isPending ? (
         <p className="muted">{t('loading')}</p>
       ) : mine.length === 0 ? (
         <p className="empty-note">{t('cartoTypeObjectsEmpty')}</p>
       ) : (
         <>
-          <input
-            type="search"
-            className="input carto-type-objects-search"
-            aria-label={t('cartoObjectSearch')}
-            placeholder={t('cartoObjectSearch')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+          <div className="row carto-type-objects-bar">
+            <input
+              type="search"
+              className="input carto-type-objects-search"
+              aria-label={t('cartoObjectSearch')}
+              placeholder={t('cartoObjectSearch')}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {writable && !bulkConfirm ? (
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={checked.size === 0}
+                onClick={() => {
+                  bulk.reset()
+                  setBulkConfirm(true)
+                }}
+              >
+                {t('cartoBulkDelete', { count: checked.size })}
+              </button>
+            ) : null}
+            {writable && bulkConfirm ? (
+              <span className="row" role="group" aria-label={t('cartoBulkDelete', { count: checked.size })}>
+                <span>{t('cartoBulkConfirm', { count: checked.size })}</span>
+                <BusyButton
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  busy={bulk.isPending}
+                  busyText={t('cartoDeleteBusy')}
+                  onClick={() => bulk.mutate([...checked])}
+                >
+                  {t('cartoDeleteObjectYes')}
+                </BusyButton>
+                <button type="button" className="btn btn-sm" disabled={bulk.isPending} onClick={() => setBulkConfirm(false)}>
+                  {t('cancelEdit')}
+                </button>
+              </span>
+            ) : null}
+          </div>
           {/* Barre de séparation entre la liste et l'objet (ticket f74c8e74). */}
           <SplitPane
             id="carto-type-summary"
@@ -110,6 +202,20 @@ export function TypeObjects({
                 <table className="table" aria-label={t('cartoTypeObjects')}>
                   <thead>
                     <tr>
+                      {writable ? (
+                        <th className="carto-check">
+                          <input
+                            type="checkbox"
+                            aria-label={t('cartoSelectAll')}
+                            checked={allShown}
+                            // État intermédiaire : une partie des lignes affichées est cochée.
+                            ref={(el) => {
+                              if (el) el.indeterminate = shownChecked > 0 && !allShown
+                            }}
+                            onChange={toggleAll}
+                          />
+                        </th>
+                      ) : null}
                       <th>{t('cartoTypeObjectKey')}</th>
                       <th>{t('cartoTypeObjectName')}</th>
                       <th>
@@ -120,7 +226,7 @@ export function TypeObjects({
                   <tbody>
                     {shown.length === 0 ? (
                       <tr>
-                        <td colSpan={3} className="muted">
+                        <td colSpan={cols} className="muted">
                           {t('cartoTypeObjectsNoMatch')}
                         </td>
                       </tr>
@@ -136,6 +242,16 @@ export function TypeObjects({
                           if (e.key === 'Enter' && e.target === e.currentTarget) select(o.ref)
                         }}
                       >
+                        {writable ? (
+                          <td className="carto-check" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              aria-label={t('cartoSelectObject', { key: o.key })}
+                              checked={checked.has(o.ref)}
+                              onChange={() => toggle(o.ref)}
+                            />
+                          </td>
+                        ) : null}
                         <td className="mono">{o.key}</td>
                         <td>{o.name}</td>
                         {/* Les boutons arrêtent le clic : ouvrir ou supprimer ne sélectionne pas la ligne. */}

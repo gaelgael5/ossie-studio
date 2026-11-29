@@ -666,3 +666,51 @@ async def test_importer_avec_le_contenu_affiche_non_enregistre(space: ApiSpace) 
         files={"file": ("f.csv", b"cle;nom\nAPP-02;Deux\n", "text/csv")},
     )
     assert bad.status_code == 422
+
+
+async def _relation(space: ApiSpace, key: str, source: str, target: str) -> None:
+    created = await space.client.post(
+        f"{space.base}/cartographie/objets",
+        json={"key": key, "type": "acces", "name": key, "source": source, "target": target},
+    )
+    assert created.status_code == 201, created.text
+
+
+async def test_supprimer_les_elements_crees_par_l_import(space: ApiSpace) -> None:
+    """Ticket e962319e : seuls les éléments créés par cet import partent ; un élément
+    encore utilisé est gardé ; rejouer ne change rien."""
+    await _declare(space, "processus", '{"cle": $.cle, "nom": $.nom}')
+    done = await _import(space, "processus", b"cle;nom\nPRC-A;A\nPRC-B;B\nPRC-C;C\n")
+    assert done.json()["new"] == 3
+    await _relation(space, "REL-1", "processus/PRC-A", "document/DOC-Y")
+    purge = await space.client.delete(_url(space, "processus", "/fichier/elements-crees"))
+    assert purge.status_code == 200, purge.text
+    body = purge.json()
+    assert (body["deleted"], body["kept_in_use"]) == (2, 1)
+    assert body["revision"]
+    assert await _object(space, "processus/PRC-B") is None
+    assert await _object(space, "processus/PRC-A") is not None  # relié : gardé
+    assert await _object(space, "processus/PRC-X") is not None  # pas créé par l'import
+    again = (await space.client.delete(_url(space, "processus", "/fichier/elements-crees"))).json()
+    assert (again["deleted"], again["revision"]) == (0, None)
+
+
+async def test_suppression_en_masse_des_objets(space: ApiSpace) -> None:
+    """Ticket b37d0fbe : un seul enregistrement ; un objet relié ou introuvable est
+    gardé avec sa raison ; une relation supprimée dans le même lot ne retient rien."""
+    await _relation(space, "REL-1", "processus/PRC-X", "document/DOC-Y")
+    url = f"{space.base}/cartographie/objets/suppression"
+    first = await space.client.post(
+        url, json={"refs": ["document/DOC-Y", "application/APP-OLD", "application/ABSENT"]}
+    )
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["deleted"] == ["application/APP-OLD"]
+    kept = {k["ref"]: k for k in body["kept"]}
+    assert kept["document/DOC-Y"]["reason"] == "in_use"
+    assert kept["document/DOC-Y"]["by"] == ["acces/REL-1"]
+    assert kept["application/ABSENT"]["reason"] == "not_found"
+    assert await _object(space, "application/APP-OLD") is None
+    second = (await space.client.post(url, json={"refs": ["acces/REL-1", "document/DOC-Y"]})).json()
+    assert sorted(second["deleted"]) == ["acces/REL-1", "document/DOC-Y"]
+    assert second["kept"] == []

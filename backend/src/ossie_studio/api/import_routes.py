@@ -48,6 +48,7 @@ from ossie_studio.imports.columns import (
     resolve_template,
 )
 from ossie_studio.imports.declaration import (
+    CREATED,
     TABULAR,
     Import,
     ImportDeclaration,
@@ -59,6 +60,7 @@ from ossie_studio.imports.engine import (
     Absent,
     Example,
     ExampleError,
+    Transformed,
     check_template,
     created_after,
     deletion_plan,
@@ -953,6 +955,54 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             "run_id": run_id,
             "last_import": last.at if last else None,
         }
+
+    @router.delete("/{slug}/elements-crees")
+    async def delete_created(
+        request: Request,
+        conn: ConnDep,
+        crypto: CryptoDep,
+        user: Writer,
+        workdir: DraftWorkdirDep,
+        space_id: uuid.UUID,
+        branch_id: uuid.UUID,
+        slug: str,
+    ) -> dict[str, object]:
+        """Supprime les éléments que cet import a créés (ticket e962319e, Gael :
+        « supprimer les objets qui ont été importés par le processus »). Même calcul
+        qu'un import d'un fichier vide avec la stratégie « On supprime les éléments
+        absents que cet import a créés » : rien d'autre n'est touché (un élément créé
+        à la main ou par un autre import reste), un élément encore utilisé est gardé
+        (`kept_in_use`, page des gardés par `run_id`), la provenance suit. Journalisé
+        comme une exécution ; rejouer sans rien à supprimer n'écrit rien."""
+        owner = owner_of(request)
+        handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
+        await handle.read(read_one(owner, slug))  # import inconnu : 404 nommé
+        nothing = Transformed(template_problems=[])
+
+        def write(root: Path) -> tuple[dict[str, Any], list[Absent]]:
+            now_target, now = adapter.current(root, owner)
+            created = read_created(root, folder(owner), slug)
+            plan = deletion_plan(now_target, now, nothing, CREATED, created)
+            items = imported_items(now_target, now, nothing, plan)
+            assert items is not None  # un fichier vide sans erreur reste écrivable
+            if plan.deleted_keys:
+                adapter.write_items(root, owner, now_target, now, items)
+            after = created_after(now_target, now, items, created)
+            if after != created:
+                write_created(root, folder(owner), slug, after)
+            return report(now_target, now, nothing, plan), plan.in_use
+
+        (result, kept), revision = await handle.write(
+            f"supprime les éléments créés par l'import {slug} {adapter.into(owner)}", write
+        )
+        run_id = await record_import(
+            conn, adapter.journal_type, user, branch_id, owner, slug,
+            outcome=IMPORTED if revision else UNCHANGED, result=result, revision=revision,
+            kept_in_use=[_kept_payload(a) for a in kept], file="", deletion=CREATED,
+        )  # fmt: skip
+        if revision:
+            await request_pass(conn, ViewKey(space_id, branch_id, workdir.user_id), IMPORT)
+        return {**result, "deletion": CREATED, "file": "", "revision": revision, "run_id": run_id}
 
     @router.get("/{slug}/executions/{run_id}")
     async def get_run(
