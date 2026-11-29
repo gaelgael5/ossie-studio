@@ -41,7 +41,7 @@ from ossie_studio.sources.curation import (
     read_tri_rules,
     read_tri_rules_raw,
 )
-from ossie_studio.sources.curation_actions import CurationTarget
+from ossie_studio.sources.curation_actions import CurationTarget, domain_changes
 from ossie_studio.sources.manifest import ManifestError
 from ossie_studio.sources.paths import is_valid_source_slug, source_rel_dir
 from ossie_studio.sources.tri import TRI_KINDS, TRI_TARGETS
@@ -336,7 +336,7 @@ async def enrich_source_asset(
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
     log.info("curation_enrich", author=user.email, slug=slug, path=body.path)
-    return {"ok": True, "commit": result.revision}
+    return {"ok": True, "commit": result.revision, **domain_changes(result)}
 
 
 @router.put("/classify")
@@ -373,7 +373,7 @@ async def classify_source_asset(
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
     log.info("curation_classify", author=user.email, slug=slug, path=body.path)
-    return {"ok": True, "commit": result.revision}
+    return {"ok": True, "commit": result.revision, **domain_changes(result)}
 
 
 @router.post("/retain")
@@ -408,7 +408,7 @@ async def retain_source_asset(
         path=body.path,
         fields=("all" if body.fields is None else len(body.fields)),
     )
-    return {"ok": True, "commit": result.revision}
+    return {"ok": True, "commit": result.revision, **domain_changes(result)}
 
 
 @router.post("/retain-many")
@@ -439,7 +439,12 @@ async def retain_source_assets(
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
     log.info("curation_retain_many", author=user.email, slug=slug, paths=len(body.paths))
-    return {"ok": True, "commit": result.revision, "retained": result.paths}
+    return {
+        "ok": True,
+        "commit": result.revision,
+        "retained": result.paths,
+        **domain_changes(result),
+    }
 
 
 @router.post("/remove")
@@ -463,7 +468,7 @@ async def remove_source_asset(
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
     log.info("curation_remove", author=user.email, slug=slug, path=body.path)
-    return {"ok": True, "commit": result.revision}
+    return {"ok": True, "commit": result.revision, **domain_changes(result)}
 
 
 @router.post("/refresh")
@@ -492,7 +497,7 @@ async def refresh_source_assets(
     refreshed = [p.rsplit("/", 1)[-1] for p in result.paths]
     if refreshed:
         log.info("curation_refresh", author=user.email, slug=slug, count=len(refreshed))
-    return {"ok": True, "commit": result.revision, "refreshed": refreshed}
+    return {"ok": True, "commit": result.revision, "refreshed": refreshed, **domain_changes(result)}
 
 
 # --- Règles de tri (écarter le bruit), réservées à l'administrateur -----------
@@ -674,7 +679,7 @@ async def apply_source_review(
         remove_objects=len(body.remove_objects),
         retain=len(body.retain_objects),
     )
-    return {"ok": True, "commit": commit}
+    return {"ok": True, "commit": commit, **domain_changes(result)}
 
 
 @router.get("/review/history")

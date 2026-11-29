@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api, sessionCapabilities } from '../apiClient'
-import type { ReviewObjectItem, ReviewResult } from '../apiClient'
+import type { DomainChange, ReviewObjectItem, ReviewResult } from '../apiClient'
 import { errorMessages } from '../errors'
+import { DomainChangesNotice } from '../components/DomainChangesNotice'
 import { ErrorList } from '../components/ErrorList'
 import { useSession } from '../hooks'
 
@@ -73,16 +74,19 @@ export function ChangesTab({
   const [checked, setChecked] = useState<Record<string, boolean>>({})
   const [messages, setMessages] = useState<string[]>([])
   const [notice, setNotice] = useState('')
+  // Ce que la revue appliquée a fait suivre aux datasets dérivés (ticket f4cf2f77).
+  const [domainChanges, setDomainChanges] = useState<DomainChange[]>([])
 
   const apply = useMutation({
     mutationFn: () =>
       api.applyReview(spaceId, branchId, slug, bodyFor(review.data!, item!, checked)),
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       setChecked({})
       setMessages([])
       setNotice(t('rawChangesApplied'))
+      setDomainChanges(result.domain_changes ?? [])
       await Promise.all(
-        ['review', 'rawObject', 'rawFolder', 'rawSearch', 'curation'].map((key) =>
+        ['review', 'rawObject', 'rawFolder', 'rawSearch', 'curation', 'domain', 'domains'].map((key) =>
           queryClient.invalidateQueries({ queryKey: [key] }),
         ),
       )
@@ -102,6 +106,7 @@ export function ChangesTab({
     return (
       <>
         {notice ? <p role="status">{notice}</p> : null}
+        <DomainChangesNotice changes={domainChanges} />
         <p className="muted">{t('reviewNothing')}</p>
       </>
     )
@@ -120,6 +125,7 @@ export function ChangesTab({
       <p className="muted small">{t('rawChangesIntro')}</p>
       <ErrorList messages={messages} />
       {notice ? <p role="status">{notice}</p> : null}
+      <DomainChangesNotice changes={domainChanges} />
       {item.status === 'new' || item.status === 'object-disappeared' ? (
         <label className="check">
           <input

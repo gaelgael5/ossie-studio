@@ -384,6 +384,21 @@ function DatasetRows({
           </button>
           <span className="pill">{d.derived ? t('domainDerived') : t('domainManual')}</span>
           <span className="muted small">{t('domainFieldCount', { count: d.fields.length })}</span>
+          {d.asset_state === 'orphan' ? (
+            <span className="badge badge-warn" title={t('domainAssetOrphanHint')}>
+              {t('domainAssetOrphan')}
+            </span>
+          ) : null}
+          {d.asset_state === 'missing' ? (
+            <span className="badge badge-danger" title={t('domainAssetMissingHint')}>
+              {t('domainAssetMissing')}
+            </span>
+          ) : null}
+          {(d.available_fields?.length ?? 0) > 0 ? (
+            <span className="badge">
+              {t('domainAvailableCount', { count: d.available_fields?.length ?? 0 })}
+            </span>
+          ) : null}
           {d.asset ? (
             <Link
               className="small"
@@ -486,9 +501,19 @@ function DatasetFields({ dataset, canWrite, where }: { dataset: DomainDataset; c
     business_name: '',
     referentiel: f.referentiel ?? null,
   }))
-  if (dataset.fields.length === 0) return <p className="muted small">{t('domainNoFields')}</p>
+  const available = (dataset.available_fields?.length ?? 0) > 0 ? (
+    <AvailableFields dataset={dataset} canWrite={canWrite} where={where} />
+  ) : null
+  if (dataset.fields.length === 0) {
+    return (
+      <div className="stack stack-tight">
+        <p className="muted small">{t('domainNoFields')}</p>
+        {available}
+      </div>
+    )
+  }
   return (
-    <div className="table-wrap">
+    <div className="table-wrap stack stack-tight">
       <table className="table" aria-label={t('domainFieldsOf', { name: dataset.name })}>
         <thead>
           <tr>
@@ -538,7 +563,71 @@ function DatasetFields({ dataset, canWrite, where }: { dataset: DomainDataset; c
           refreshKeys={DOMAIN_REFRESH}
         />
       ) : null}
+      {available}
     </div>
+  )
+}
+
+/**
+ * Propriétés que l'asset a gagnées et que le dataset dérivé ne reprend pas (ticket
+ * f4cf2f77) : proposées ici, jamais ajoutées seules. On coche, puis « Ajouter au dataset ».
+ */
+function AvailableFields({ dataset, canWrite, where }: { dataset: DomainDataset; canWrite: boolean; where: FieldsWhere }) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const { spaceId, branchId, domain } = where
+  const [checked, setChecked] = useState<Set<string>>(new Set())
+  const [messages, setMessages] = useState<string[]>([])
+  const fields = dataset.available_fields ?? []
+  const add = useMutation({
+    mutationFn: () => api.addDomainDatasetFields(spaceId, branchId, domain, dataset.name, [...checked]),
+    onMutate: () => setMessages([]),
+    onSuccess: async () => {
+      setChecked(new Set())
+      await Promise.all(DOMAIN_REFRESH.map((key) => queryClient.invalidateQueries({ queryKey: [key] })))
+    },
+    onError: (err) => setMessages(errorMessages(t, err)),
+  })
+  const toggle = (name: string) =>
+    setChecked((prev) => {
+      const next = new Set(prev)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      return next
+    })
+  return (
+    <section className="stack stack-tight" aria-label={t('domainAvailableOf', { name: dataset.name })}>
+      <h4>{t('domainAvailableTitle')}</h4>
+      <p className="muted small">{t('domainAvailableHint')}</p>
+      <ErrorList messages={messages} />
+      <ul className="list-plain stack stack-tight">
+        {fields.map((f) => (
+          <li key={f.name}>
+            <label className="check">
+              <input
+                type="checkbox"
+                disabled={!canWrite}
+                checked={checked.has(f.name)}
+                onChange={() => toggle(f.name)}
+              />
+              <span className="mono">{f.name}</span> <span className="muted small">{f.datatype}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      {canWrite ? (
+        <div className="row">
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={checked.size === 0 || add.isPending}
+            onClick={() => add.mutate()}
+          >
+            {t('domainAvailableAdd')}
+          </button>
+        </div>
+      ) : null}
+    </section>
   )
 }
 
@@ -584,6 +673,10 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
     [...(domain?.relationships ?? []), ...(domain?.references ?? [])].filter(
       (l) => l.from_dataset === dataset || l.to_dataset === dataset,
     ).length
+  // Le dataset dérivé suit son asset (ticket f4cf2f77) : un asset orphelin ou absent
+  // ne change rien au dataset, l'écran le signale.
+  const orphans = domain?.datasets.filter((d) => d.asset_state === 'orphan').map((d) => d.name) ?? []
+  const missing = domain?.datasets.filter((d) => d.asset_state === 'missing').map((d) => d.name) ?? []
   return (
     <main className="stack">
       <div className="breadcrumb">
@@ -617,6 +710,16 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
         </div>
       </div>
       <ErrorList messages={detail.error ? errorMessages(t, detail.error) : messages} />
+      {orphans.length > 0 ? (
+        <p className="banner" role="status">
+          {t('domainAssetOrphanBanner', { count: orphans.length, names: orphans.join(', ') })}
+        </p>
+      ) : null}
+      {missing.length > 0 ? (
+        <p className="banner" role="status">
+          {t('domainAssetMissingBanner', { count: missing.length, names: missing.join(', ') })}
+        </p>
+      ) : null}
       {editing && domain ? (
         <EditDomainDialog spaceId={spaceId} branchId={branchId} domain={domain} onClose={() => setEditing(false)} />
       ) : null}

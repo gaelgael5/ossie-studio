@@ -33,7 +33,12 @@ from ossie_studio.sources.curation import (
     ReviewDecisions,
     is_schema_file,
 )
-from ossie_studio.sources.curation_actions import CurationTarget, UnknownFieldsError, WriteResult
+from ossie_studio.sources.curation_actions import (
+    CurationTarget,
+    UnknownFieldsError,
+    WriteResult,
+    domain_changes,
+)
 from ossie_studio.spaces.workdir import WorkdirError
 
 # --- Arguments --------------------------------------------------------------------------
@@ -158,7 +163,10 @@ def written_payload(result: WriteResult) -> dict[str, Any]:
         "view": "draft",
         "changed": result.revision is not None,
         "revision": result.revision,
-        "changed_paths": result.paths,
+        # Les fichiers de domaine que le suivi des assets a touchés en font partie
+        # (ticket f4cf2f77) : la liste reste exacte.
+        "changed_paths": [*result.paths, *result.domain_paths],
+        **domain_changes(result),
     }
 
 
