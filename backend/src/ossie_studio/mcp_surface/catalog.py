@@ -90,8 +90,10 @@ CATALOG: tuple[Primitive, ...] = (
             "missing credential, no right, a publication of the user still pending, or "
             "publications waiting on the branch for a user who can merge), with the validation "
             "counts, the place of the user's validation pass in the queue, the user's pending "
-            "publication (pull request link) and the number of pending publications: the same "
-            "answer as the publication page, at the same moment. Only when acting for a user."
+            "publication (pull request link), the number of pending publications, and the "
+            "user's set-aside changes (whether setting aside is possible and how many objects it "
+            "would take, the set-aside count, what prevents recalling them): the same answer as "
+            "the publication page, at the same moment. Only when acting for a user."
         ),
         person_only=True,
     ),

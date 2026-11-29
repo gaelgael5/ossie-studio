@@ -12,10 +12,13 @@ from datetime import datetime
 
 import asyncpg
 
+from ossie_studio.drafts.store import DraftObject
 from ossie_studio.models import User
 
 PENDING = "pending"
 MERGED = "merged"
+CLOSED = "closed"
+WITHDRAWN = "withdrawn"
 OUTCOME_MERGED = "merged"
 OUTCOME_PR = "pr"
 OUTCOME_READY = "ready"
@@ -135,5 +138,77 @@ async def db_pending_queue(conn: asyncpg.Connection, branch_id: uuid.UUID) -> li
         "SELECT * FROM publications WHERE branch_id = $1 AND status = $2 ORDER BY created_at, id",
         branch_id,
         PENDING,
+    )
+    return [Publication.from_row(r) for r in rows]
+
+
+async def db_get_publication(
+    conn: asyncpg.Connection, publication_id: uuid.UUID
+) -> Publication | None:
+    row = await conn.fetchrow("SELECT * FROM publications WHERE id = $1", publication_id)
+    return Publication.from_row(row) if row else None
+
+
+async def db_statuses(conn: asyncpg.Connection, ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    rows = await conn.fetch("SELECT id, status FROM publications WHERE id = ANY($1::uuid[])", ids)
+    return {r["id"]: r["status"] for r in rows}
+
+
+async def db_save_snapshot(
+    conn: asyncpg.Connection, publication_id: uuid.UUID, objects: list[DraftObject]
+) -> None:
+    """Ce que la publication a publié (ticket e1825225) : base de départ et contenu."""
+    await conn.executemany(
+        "INSERT INTO publication_objects (publication_id, path, base_blob, content) "
+        "VALUES ($1, $2, $3, $4)",
+        [(publication_id, o.path, o.base_blob, o.content) for o in objects],
+    )
+
+
+async def db_snapshot(conn: asyncpg.Connection, publication_id: uuid.UUID) -> list[DraftObject]:
+    rows = await conn.fetch(
+        "SELECT path, base_blob, content FROM publication_objects WHERE publication_id = $1 "
+        "ORDER BY path",
+        publication_id,
+    )
+    return [
+        DraftObject(
+            path=r["path"],
+            base_blob=r["base_blob"],
+            content=bytes(r["content"]) if r["content"] is not None else None,
+        )
+        for r in rows
+    ]
+
+
+async def db_settle(conn: asyncpg.Connection, publication_id: uuid.UUID, status: str) -> bool:
+    """Règle une publication en attente (fusionnée, refusée, retirée) et oublie ce
+    qu'elle avait publié. Rend False si elle n'était plus en attente (déjà réglée par
+    une autre requête)."""
+    done = await conn.execute(
+        "UPDATE publications SET status = $2, updated_at = now() WHERE id = $1 AND status = $3",
+        publication_id,
+        status,
+        PENDING,
+    )
+    if done == "UPDATE 0":
+        return False
+    await conn.execute("DELETE FROM publication_objects WHERE publication_id = $1", publication_id)
+    return True
+
+
+async def db_due_for_check(
+    conn: asyncpg.Connection, branch_id: uuid.UUID, every_seconds: int
+) -> list[Publication]:
+    """Les PR en attente d'une branche dont l'état n'a pas été relu sur la forge depuis
+    `every_seconds` ; marquées relues."""
+    rows = await conn.fetch(
+        "UPDATE publications SET checked_at = now() "
+        "WHERE branch_id = $1 AND status = $2 AND outcome = 'pr' AND pr_id IS NOT NULL "
+        "AND (checked_at IS NULL OR checked_at < now() - make_interval(secs => $3)) "
+        "RETURNING *",
+        branch_id,
+        PENDING,
+        every_seconds,
     )
     return [Publication.from_row(r) for r in rows]

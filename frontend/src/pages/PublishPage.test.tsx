@@ -93,11 +93,18 @@ const PUBLISHED_MERGED = {
   merge_refused: null,
 }
 
-type Readiness = { ok: boolean; reasons: string[]; conflicts: string[]; pending_publication?: unknown; queue?: number }
+type Readiness = { ok: boolean; reasons: string[]; conflicts: string[]; pending_publication?: unknown; queue?: number } & Record<string, unknown>
 
 function mockApi(
   readiness: Readiness,
-  options: { changesFail?: boolean; state?: unknown; publish?: Record<string, unknown> } = {},
+  options: {
+    changesFail?: boolean
+    state?: unknown
+    publish?: Record<string, unknown>
+    shelve?: unknown
+    recall?: unknown
+    withdraw?: unknown
+  } = {},
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
   vi.stubGlobal(
@@ -123,6 +130,9 @@ function mockApi(
       else if (path.endsWith('/draft/validation/passes')) body = { queued: true }
       else if (path.endsWith('/publish')) body = options.publish ?? PUBLISHED_MERGED
       else if (path.endsWith('/impacts')) body = { impacts: [], pending: 0 }
+      else if (path.endsWith('/draft/shelve')) body = options.shelve
+      else if (path.endsWith('/draft/recall')) body = options.recall
+      else if (path.endsWith('/draft/publication/withdraw')) body = options.withdraw
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -208,6 +218,83 @@ describe('PublishPage', () => {
     mockApi({ ok: false, reasons: ['publication_queue'], conflicts: [], queue: 2 })
     renderPage()
     expect(await screen.findByText('2 publications attendent d’être traitées sur cette branche : traitez-les d’abord, dans l’ordre.')).toBeInTheDocument()
+  })
+
+  it('mettre de côté : actif avec une publication en attente, le rappel attend (ticket e1825225)', async () => {
+    const calls = mockApi(
+      {
+        ok: false,
+        reasons: ['publication_pending'],
+        conflicts: [],
+        pending_publication: PUBLICATION,
+        queue: 1,
+        shelf: { count: 2, updated_at: '2026-11-29T11:00:00Z' },
+        shelve_allowed: true,
+        shelvable: 3,
+        recall_blocked: ['publication_pending'],
+      },
+      { shelve: { shelved: 3, shelf: { count: 3, updated_at: '2026-11-29T12:00:00Z' } } },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    const panel = await screen.findByRole('region', { name: 'Mise de côté' })
+    expect(panel).toHaveTextContent('Mise de côté : 2 fichiers, depuis le')
+    expect(within(panel).getByRole('button', { name: 'Rappeler mes modifications' })).toBeDisabled()
+    expect(panel).toHaveTextContent('Le rappel sera possible une fois votre publication fusionnée, refusée ou retirée.')
+    await user.click(within(panel).getByRole('button', { name: 'Mettre de côté (3)' }))
+    expect(await screen.findByText('3 modifications mises de côté.')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/draft/shelve'))).toBe(true)
+  })
+
+  it('rappeler : le résultat est dit, un objet changé sur la base ouvre la fusion (ticket e1825225)', async () => {
+    const O = 'sources/s/raw/O.schema.yaml'
+    mockApi(
+      {
+        ok: true,
+        reasons: [],
+        conflicts: [],
+        shelf: { count: 3, updated_at: '2026-11-29T11:00:00Z' },
+        shelve_allowed: false,
+        shelvable: 0,
+        recall_blocked: [],
+      },
+      { recall: { recalled: [O, 'b'], identical: ['c'], kept_newer: [], changed_upstream: [O] } },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    const panel = await screen.findByRole('region', { name: 'Mise de côté' })
+    expect(within(panel).queryByRole('button', { name: /Mettre de côté/ })).not.toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: 'Rappeler mes modifications' }))
+    expect(await screen.findByText('2 modifications rappelées dans votre brouillon.')).toBeInTheDocument()
+    expect(screen.getByText('1 était déjà identique à la base : elle n’est pas revenue.')).toBeInTheDocument()
+    expect(screen.getByText('1 a changé sur la base entre-temps : à fusionner.')).toBeInTheDocument()
+    expect(await screen.findByText(/Objet collecté : sa fusion se consulte sans se modifier/)).toBeInTheDocument()
+  })
+
+  it('retirer ma publication : confirmé, puis dit (ticket e1825225)', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const calls = mockApi(
+      {
+        ok: false,
+        reasons: ['publication_pending'],
+        conflicts: [],
+        pending_publication: PUBLICATION,
+        queue: 1,
+        shelf: null,
+        shelve_allowed: true,
+        shelvable: 0,
+        recall_blocked: ['shelf_empty', 'publication_pending'],
+      },
+      { withdraw: { publication: { ...PUBLICATION, status: 'withdrawn' } } },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Mettre de côté (0)' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Retirer ma publication' }))
+    expect(confirm).toHaveBeenCalled()
+    expect(await screen.findByText('Publication retirée : son contenu est revenu dans votre brouillon.')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/draft/publication/withdraw'))).toBe(true)
+    confirm.mockRestore()
   })
 
   it('bloc Sources : la vue par source, chargée à l’ouverture ; le titre ouvre la fusion, en lecture seule pour un raw (ticket 173c6ed6)', async () => {

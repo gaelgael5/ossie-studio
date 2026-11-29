@@ -33,7 +33,6 @@ from ossie_studio.connections.service import db_get_connection
 from ossie_studio.credentials.service import STATUS_VALID, resolve_personal_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
-from ossie_studio.doc_index.queue import PUBLISH, request_pass
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.drafts.preparation import (
     auto_merge,
@@ -51,14 +50,20 @@ from ossie_studio.drafts.publications import (
     db_create_publication,
     db_pending_for_user,
     db_pending_queue,
+    db_save_snapshot,
     personal_branch,
+)
+from ossie_studio.drafts.settle import (
+    ShelfState,
+    branch_access,
+    clear_published,
+    reconcile,
+    shelf_state,
 )
 from ossie_studio.drafts.store import (
     db_decision_agents,
     db_get_draft,
     db_list_objects,
-    db_remove_published,
-    git_blob_sha,
 )
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
@@ -93,6 +98,9 @@ class Readiness:
     # publications en attente sur la branche.
     pending: Publication | None = None
     queue: int = 0
+    # La mise de côté (ticket e1825225) : « Mettre de côté » possible, combien
+    # d'objets, et ce qui empêche de rappeler.
+    shelf: ShelfState | None = None
 
     @property
     def ok(self) -> bool:
@@ -106,6 +114,7 @@ class Readiness:
             "validation": self.validation,
             "pending_publication": self.pending.payload() if self.pending else None,
             "queue": self.queue,
+            **(self.shelf.payload() if self.shelf else {}),
         }
 
 
@@ -169,6 +178,7 @@ async def publish_readiness(
         ready.reasons.append("publication_pending")
     elif "spaces:pr_merge" in capabilities and queue:
         ready.reasons.append("publication_queue")
+    ready.shelf = await shelf_state(conn, user, space_id, branch_id)
     state = await draft_state(conn, workdir.user_id, space_id, branch_id)
     ready.validation = state.summary()
     draft = await db_get_draft(conn, user.id, branch_id)
@@ -206,6 +216,8 @@ async def get_readiness(
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
 ) -> dict[str, object]:
+    # Une PR fusionnée ou fermée sur la forge est réglée avant d'afficher (e1825225).
+    await reconcile(request.app.state, conn, crypto, space_id, branch_id, user)
     ready = await publish_readiness(
         request.app.state.pool, conn, crypto, workdir, user, space_id, branch_id
     )
@@ -409,19 +421,23 @@ async def _publish_locked(
                         log.info("personal_branch_kept", branch=personal, code=exc.code)
     except ForgeError as exc:
         raise _forge_error(exc) from None
-    publication = await db_create_publication(
-        conn,
-        space_id=space_id,
-        branch_id=branch_id,
-        user_id=user.id,
-        personal_branch=personal,
-        target_ref=branch.git_ref,
-        outcome=outcome,
-        pr_id=pr.id if pr else None,
-        pr_url=pr.url if pr else None,
-        comment=comment,
-        commit_sha=sha,
-    )
+    async with conn.transaction():
+        publication = await db_create_publication(
+            conn,
+            space_id=space_id,
+            branch_id=branch_id,
+            user_id=user.id,
+            personal_branch=personal,
+            target_ref=branch.git_ref,
+            outcome=outcome,
+            pr_id=pr.id if pr else None,
+            pr_url=pr.url if pr else None,
+            comment=comment,
+            commit_sha=sha,
+        )
+        if outcome != OUTCOME_MERGED:
+            # Ce qui a été publié, pour la mise de côté et le retour au brouillon.
+            await db_save_snapshot(conn, publication.id, objects)
     result: dict[str, object] = {
         "commit": sha,
         "published": len(objects),
@@ -435,23 +451,9 @@ async def _publish_locked(
         # Publication en attente : le brouillon est figé tel quel (ticket ee6b9813).
         log.info("draft_publication_pending", space_id=str(space_id), outcome=outcome)
         return result
-    # Fusionnée par la forge : la copie de la base se réaligne à la lecture suivante.
-    workdir.manager.forget_alignment(space_id, branch.git_ref)
-    # Ne retirer du brouillon que ce qui vient d'être publié tel quel : une
-    # écriture faite pendant le push (collecte, autre onglet) reste au brouillon.
-    async with workdir.draft_lock(space_id, branch.git_ref):
-        emptied = await db_remove_published(
-            conn,
-            draft.id,
-            [
-                (o.path, o.content, git_blob_sha(o.content) if o.content is not None else None)
-                for o in objects
-            ],
-        )
-    if emptied:
-        await workdir.discard_view(space_id, branch.git_ref)
+    # Fusionnée par la forge : ce qui vient d'être publié tel quel sort du brouillon,
+    # par la même règle qu'une fusion faite plus tard (ticket e1825225).
+    access = await branch_access(conn, crypto, space_id, branch_id)
+    await clear_published(request.app.state, conn, access, user.id, objects)
     log.info("draft_publication_done", space_id=str(space_id), objects=len(objects))
-    # La branche publiée a changé : une passe de validation est demandée pour elle
-    # (enabler 6b171b74).
-    await request_pass(conn, ViewKey(space_id, branch_id), PUBLISH)
     return result

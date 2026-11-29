@@ -101,3 +101,37 @@ Réponse : `commit`, `published`, `outcome` (`merged`, `pr`, `ready`), `branch`,
 
 La page de publication montre la publication en attente (et son lien vers la PR), dit
 pourquoi « Publier » est désactivé, et donne le résultat d'une publication.
+
+## Mettre de côté et rappeler (ticket e1825225)
+
+Tant qu'une publication est en attente, le brouillon de la personne est figé : il contient
+ce qui a été publié (avec la base de départ de chaque objet), plus ce qu'elle a modifié
+depuis. Ce qui a été publié est aussi gardé à part (`publication_objects`) jusqu'à ce que
+la publication soit réglée.
+
+- **Mettre de côté (N)** : actif quand « Publier » est bloqué par une publication en
+  attente (la sienne, ou la file pour qui a le droit de fusion). Ce qui diffère de
+  « base + publication en attente » part dans la mise de côté (`shelves`,
+  `shelf_objects`) : un objet publié modifié depuis y part et le contenu publié revient au
+  brouillon ; un objet hors publication y part et sort du brouillon. La vue repart ainsi
+  de la base, ou de la base + la branche publiée. Deux mises de côté s'ajoutent : pour un
+  même chemin, le plus récent l'emporte.
+- **Rappeler mes modifications** : actif sans publication en attente et sans file à
+  traiter. Chaque objet est recomparé à la base du moment : identique, il sort ; sinon il
+  revient au brouillon. Sa base est le contenu publié si la publication a été fusionnée,
+  sa base Git de départ sinon : un objet dont la base a changé entre-temps est signalé
+  « changé côté publié » et se règle dans la fenêtre de fusion, qui s'ouvre. Un objet
+  modifié après la mise de côté est plus récent : il l'emporte, et le rappel le dit.
+- **Publication fusionnée** : ce qui a été publié tel quel sort du brouillon de l'auteur
+  (même règle pour une fusion immédiate) ; un objet modifié depuis reste, avec pour base
+  le contenu publié.
+- **Refusée, fermée ou retirée** : le contenu publié revient au brouillon là où il n'y est
+  plus ; la branche personnelle est supprimée sur la forge.
+- **Retirer ma publication** : ferme la PR (ou retire le « prête »), avec le jeton de la
+  personne. Une PR déjà fusionnée ne se retire plus (`publication_already_merged`).
+- **État de la forge** : une PR fusionnée ou fermée hors d'Ossie est relue (au plus toutes
+  les 30 s) avant d'afficher la page ou `get_publish_readiness`, et avant d'agir ; la
+  publication est alors réglée comme dans Ossie.
+
+Ces changements du brouillon passent par `DraftWorkdir.replace_objects` : l'index des
+documents suit, comme pour toute écriture du brouillon.

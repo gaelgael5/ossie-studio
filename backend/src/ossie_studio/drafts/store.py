@@ -208,6 +208,59 @@ async def db_replace_draft(
     return Draft.from_row(row)
 
 
+async def db_set_objects(
+    conn: asyncpg.Connection,
+    *,
+    user_id: uuid.UUID,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    head_commit: str,
+    objects: list[DraftObject],
+) -> Draft | None:
+    """Remplace d'un bloc tous les objets du brouillon, **empreintes de base
+    comprises** (mise de côté, rappel, publication fusionnée ou refusée, ticket
+    e1825225). Rend le brouillon, ou None s'il est désormais vide (et supprimé)."""
+    for obj in objects:
+        validate_draft_path(obj.path)
+        if obj.content is not None and len(obj.content) > DRAFT_OBJECT_MAX_BYTES:
+            raise DraftObjectTooLargeError(obj.path)
+    async with conn.transaction():
+        draft = await db_get_draft(conn, user_id, branch_id)
+        kept = [o for o in objects if not (o.content is None and o.base_blob is None)]
+        if not kept:
+            if draft is not None:
+                await conn.execute("DELETE FROM drafts WHERE id = $1", draft.id)
+            return None
+        if draft is None:
+            row = await conn.fetchrow(
+                "INSERT INTO drafts (user_id, space_id, branch_id, base_commit) "
+                "VALUES ($1, $2, $3, $4) RETURNING *",
+                user_id,
+                space_id,
+                branch_id,
+                head_commit,
+            )
+            draft = Draft.from_row(row)
+        await conn.execute(
+            "DELETE FROM draft_objects WHERE draft_id = $1 AND NOT (path = ANY($2::text[]))",
+            draft.id,
+            [o.path for o in kept],
+        )
+        await conn.executemany(
+            "INSERT INTO draft_objects (draft_id, path, base_blob, content) "
+            "VALUES ($1, $2, $3, $4) ON CONFLICT (draft_id, path) "
+            "DO UPDATE SET base_blob = EXCLUDED.base_blob, content = EXCLUDED.content",
+            [(draft.id, o.path, o.base_blob, o.content) for o in kept],
+        )
+        row = await conn.fetchrow(
+            "UPDATE drafts SET revision = revision + 1, updated_at = now() WHERE id = $1 "
+            "RETURNING *",
+            draft.id,
+        )
+    log.info("draft_objects_set", draft_id=str(draft.id), objects=len(kept))
+    return Draft.from_row(row)
+
+
 async def db_rebase_object(
     conn: asyncpg.Connection,
     draft_id: uuid.UUID,
@@ -288,41 +341,6 @@ async def db_set_decision(
         fingerprint,
         via,
     )
-
-
-async def db_remove_published(
-    conn: asyncpg.Connection,
-    draft_id: uuid.UUID,
-    published: list[tuple[str, bytes | None, str | None]],
-) -> bool:
-    """Après publication, retire du brouillon les objets publiés **tels quels** ;
-    un objet modifié entre-temps reste, avec pour base la version qui vient
-    d'être publiée. `published` : (chemin, contenu publié, blob publié ou None
-    si supprimé). Rend True si le brouillon est désormais vide (et supprimé)."""
-    async with conn.transaction():
-        for path, content, blob in published:
-            removed = await conn.execute(
-                "DELETE FROM draft_objects WHERE draft_id = $1 AND path = $2 "
-                "AND content IS NOT DISTINCT FROM $3",
-                draft_id,
-                path,
-                content,
-            )
-            if removed == "DELETE 0":
-                await conn.execute(
-                    "UPDATE draft_objects SET base_blob = $3 WHERE draft_id = $1 AND path = $2",
-                    draft_id,
-                    path,
-                    blob,
-                )
-        if await conn.fetchval("SELECT 1 FROM draft_objects WHERE draft_id = $1", draft_id):
-            await conn.execute(
-                "UPDATE drafts SET revision = revision + 1, updated_at = now() WHERE id = $1",
-                draft_id,
-            )
-            return False
-        await conn.execute("DELETE FROM drafts WHERE id = $1", draft_id)
-        return True
 
 
 def git_blob_sha(content: bytes) -> str:

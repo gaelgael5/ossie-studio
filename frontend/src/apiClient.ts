@@ -235,6 +235,20 @@ export interface PublishReadiness {
   /** La publication en attente de la personne (ticket ee6b9813) et la taille de la file. */
   pending_publication?: PendingPublication | null
   queue?: number
+  /** La mise de côté (ticket e1825225) : « Mettre de côté » possible et combien
+   *  d'objets il prendrait ; ce qui empêche de rappeler (vide : possible). */
+  shelf?: { count: number; updated_at: string } | null
+  shelve_allowed?: boolean
+  shelvable?: number
+  recall_blocked?: string[]
+}
+
+/** Ce que le rappel de la mise de côté a donné (ticket e1825225). */
+export interface RecallResult {
+  recalled: string[]
+  identical: string[]
+  kept_newer: string[]
+  changed_upstream: string[]
 }
 
 /** Une publication par branche personnelle (ticket ee6b9813). */
@@ -3151,6 +3165,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ comment }),
     }),
+  shelveDraft: (spaceId: string, branchId: string) =>
+    apiFetch<{ shelved: number; shelf: { count: number; updated_at: string } | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/shelve`,
+      { method: 'POST' },
+    ),
+  recallShelf: (spaceId: string, branchId: string) =>
+    apiFetch<RecallResult>(`/api/spaces/${spaceId}/branches/${branchId}/draft/recall`, { method: 'POST' }),
+  withdrawPublication: (spaceId: string, branchId: string) =>
+    apiFetch<{ publication: PendingPublication }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/publication/withdraw`,
+      { method: 'POST' },
+    ),
   branchHead: (spaceId: string, branchId: string) =>
     apiFetch<{ sha: string }>(`/api/spaces/${spaceId}/branches/${branchId}/head`),
   listDraftChanges: (spaceId: string, branchId: string) =>

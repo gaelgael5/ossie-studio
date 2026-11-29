@@ -1,0 +1,449 @@
+"""Le parcours d'une publication en attente côté brouillon (epic « Publication par
+branche personnelle et pull requests », ticket e1825225) : mettre de côté, rappeler,
+retirer sa publication, et régler une publication fusionnée ou refusée.
+
+Les règles de calcul vivent dans `drafts/shelf.py` ; ici, l'orchestration : droits,
+forge, écriture du brouillon par `DraftWorkdir.replace_objects` (l'index des
+documents suit), passe de validation demandée ensuite.
+
+L'état d'une PR vient de la forge : une PR fusionnée ou fermée hors d'Ossie est relue
+(au plus toutes les `RECONCILE_EVERY_SECONDS`) avant d'afficher ou d'agir, et la
+publication est réglée comme si elle l'avait été dans Ossie. Le ticket « File des
+publications » s'appuie sur `settle_merged` et `settle_returned` pour la relecture."""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+import asyncpg
+import structlog
+
+from ossie_studio.api.branches import space_credentials
+from ossie_studio.connections.service import db_get_connection
+from ossie_studio.credentials.service import resolve_personal_token
+from ossie_studio.crypto import CryptoService
+from ossie_studio.doc_index.queue import PUBLISH, WRITE_BATCH, request_pass
+from ossie_studio.doc_index.service import tree_listing
+from ossie_studio.doc_index.store import ViewKey
+from ossie_studio.drafts.publications import (
+    CLOSED,
+    MERGED,
+    OUTCOME_PR,
+    WITHDRAWN,
+    Publication,
+    db_due_for_check,
+    db_get_publication,
+    db_pending_for_user,
+    db_pending_queue,
+    db_settle,
+    db_snapshot,
+    db_statuses,
+)
+from ossie_studio.drafts.shelf import (
+    RecallPlan,
+    Shelf,
+    db_add_to_shelf,
+    db_delete_shelf,
+    db_get_shelf,
+    db_shelf_objects,
+    plan_merged,
+    plan_recall,
+    plan_returned,
+    plan_shelve,
+)
+from ossie_studio.drafts.store import DraftObject, db_get_draft, db_list_objects
+from ossie_studio.drafts.workdir import DraftWorkdir
+from ossie_studio.errors import ApiError
+from ossie_studio.forges.base import PR_CLOSED, PR_MERGED, ForgeError, repo_path
+from ossie_studio.forges.registry import get_strategy
+from ossie_studio.models import User
+from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.spaces.branch_service import db_get_branch
+from ossie_studio.spaces.views import DraftState, ViewContext
+
+log = structlog.get_logger(__name__)
+
+# Une PR en attente n'est pas relue sur la forge plus souvent que cela.
+RECONCILE_EVERY_SECONDS = 30
+
+
+@dataclass(frozen=True)
+class BranchAccess:
+    """Ce qu'il faut pour lire la branche de base et parler à sa forge."""
+
+    space_id: uuid.UUID
+    branch_id: uuid.UUID
+    slug: str
+    repo_url: str
+    read_username: str
+    read_token: str | None
+    connection_id: uuid.UUID
+    forge: str
+    forge_url: str
+
+    @property
+    def repo(self) -> str:
+        return repo_path(self.forge_url, self.repo_url)
+
+
+async def branch_access(
+    conn: asyncpg.Connection, crypto: CryptoService, space_id: uuid.UUID, branch_id: uuid.UUID
+) -> BranchAccess:
+    branch = await db_get_branch(conn, branch_id)
+    if branch is None or branch.space_id != space_id:
+        raise ApiError("branch_not_found", status_code=404)
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    connection = await db_get_connection(conn, space.connection_id)
+    if connection is None:
+        raise ApiError("space_not_found", status_code=404)
+    return BranchAccess(
+        space_id,
+        branch_id,
+        branch.git_ref,
+        space.repo_url,
+        username,
+        token,
+        space.connection_id,
+        connection.forge,
+        connection.url,
+    )
+
+
+def _workdir(
+    state: Any, conn: asyncpg.Connection, user_id: uuid.UUID, branch_id: uuid.UUID
+) -> DraftWorkdir:
+    """La vue d'une personne (l'auteur d'une publication, pas forcément qui agit)."""
+    return DraftWorkdir(
+        state.workdir_manager, state.draft_views, state.pool, user_id, branch_id, conn=conn
+    )
+
+
+async def _passes(conn: asyncpg.Connection, access: BranchAccess, user_id: uuid.UUID) -> None:
+    await request_pass(conn, ViewKey(access.space_id, access.branch_id, user_id), WRITE_BATCH)
+
+
+# --- Régler une publication en attente ------------------------------------------------
+
+
+async def settle_merged(
+    state: Any, conn: asyncpg.Connection, access: BranchAccess, publication: Publication
+) -> bool:
+    """La publication a été fusionnée sur la base : ce qui a été publié tel quel sort
+    du brouillon de son auteur. Rend False si elle était déjà réglée."""
+    workdir = _workdir(state, conn, publication.user_id, access.branch_id)
+    # La base a bougé : sa copie se réaligne avant de lire.
+    workdir.manager.forget_alignment(access.space_id, access.slug)
+
+    async def plan(
+        _ctx: ViewContext, before: DraftState, tx: asyncpg.Connection
+    ) -> tuple[bool, list[DraftObject] | None]:
+        snapshot = await db_snapshot(tx, publication.id)
+        if not await db_settle(tx, publication.id, MERGED):
+            return False, None
+        return True, plan_merged(before.objects, snapshot)
+
+    settled = await workdir.replace_objects(
+        access.space_id, access.slug, access.repo_url, access.read_username, access.read_token, plan
+    )
+    if settled:
+        await _passes(conn, access, publication.user_id)
+        await request_pass(conn, ViewKey(access.space_id, access.branch_id), PUBLISH)
+        log.info("publication_settled", publication=str(publication.id), status=MERGED)
+    return settled
+
+
+async def settle_returned(
+    state: Any,
+    conn: asyncpg.Connection,
+    access: BranchAccess,
+    publication: Publication,
+    status: str,
+) -> bool:
+    """La publication a été refusée, fermée (`closed`) ou retirée (`withdrawn`) : le
+    contenu publié revient au brouillon de son auteur. Rend False si elle était déjà
+    réglée."""
+    workdir = _workdir(state, conn, publication.user_id, access.branch_id)
+
+    async def plan(
+        _ctx: ViewContext, before: DraftState, tx: asyncpg.Connection
+    ) -> tuple[bool, list[DraftObject] | None]:
+        snapshot = await db_snapshot(tx, publication.id)
+        if not await db_settle(tx, publication.id, status):
+            return False, None
+        return True, plan_returned(before.objects, snapshot)
+
+    settled = await workdir.replace_objects(
+        access.space_id, access.slug, access.repo_url, access.read_username, access.read_token, plan
+    )
+    if settled:
+        await _passes(conn, access, publication.user_id)
+        log.info("publication_settled", publication=str(publication.id), status=status)
+    return settled
+
+
+async def clear_published(
+    state: Any,
+    conn: asyncpg.Connection,
+    access: BranchAccess,
+    user_id: uuid.UUID,
+    published: list[DraftObject],
+) -> None:
+    """Fusion immédiate à la publication : ce qui vient d'être publié tel quel sort du
+    brouillon ; une écriture faite pendant la poussée (collecte, autre onglet) reste."""
+    workdir = _workdir(state, conn, user_id, access.branch_id)
+    # La base vient de bouger : sa copie se réaligne avant de lire.
+    workdir.manager.forget_alignment(access.space_id, access.slug)
+
+    async def plan(
+        _ctx: ViewContext, before: DraftState, _tx: asyncpg.Connection
+    ) -> tuple[None, list[DraftObject] | None]:
+        return None, plan_merged(before.objects, published)
+
+    await workdir.replace_objects(
+        access.space_id, access.slug, access.repo_url, access.read_username, access.read_token, plan
+    )
+    await _passes(conn, access, user_id)
+    await request_pass(conn, ViewKey(access.space_id, access.branch_id), PUBLISH)
+
+
+async def _delete_personal_branch(
+    state: Any, access: BranchAccess, token: str, publication: Publication
+) -> None:
+    """La branche personnelle abandonnée est supprimée sur la forge ; un échec est
+    journalisé (la branche sera de toute façon recréée à la prochaine publication)."""
+    strategy = get_strategy(access.forge)
+    try:
+        async with state.http_client_factory() as client:
+            await strategy.delete_branch(
+                client, access.forge_url, token, access.repo, publication.personal_branch
+            )
+    except ForgeError as exc:
+        log.info("personal_branch_kept", branch=publication.personal_branch, code=exc.code)
+
+
+async def reconcile(
+    state: Any,
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    viewer: User,
+) -> None:
+    """Relit sur la forge l'état des PR en attente de la branche (fusionnées ou fermées
+    hors d'Ossie) et règle les publications concernées. Une forge injoignable ne
+    bloque rien : la publication reste en attente."""
+    due = await db_due_for_check(conn, branch_id, RECONCILE_EVERY_SECONDS)
+    if not due:
+        return
+    access = await branch_access(conn, crypto, space_id, branch_id)
+    strategy = get_strategy(access.forge)
+    async with state.http_client_factory() as client:
+        states: list[tuple[Publication, str]] = []
+        for publication in due:
+            try:
+                pr = await strategy.get_pull_request(
+                    client,
+                    access.forge_url,
+                    access.read_token or "",
+                    access.repo,
+                    publication.pr_id or "",
+                )
+            except ForgeError as exc:
+                log.info("publication_check_failed", publication=str(publication.id), code=exc.code)
+                continue
+            states.append((publication, pr.state))
+    for publication, pr_state in states:
+        if pr_state == PR_MERGED:
+            await settle_merged(state, conn, access, publication)
+        elif pr_state == PR_CLOSED:
+            settled = await settle_returned(state, conn, access, publication, CLOSED)
+            if settled and publication.user_id == viewer.id:
+                token = await resolve_personal_token(conn, crypto, viewer.id, access.connection_id)
+                if token is not None:
+                    await _delete_personal_branch(state, access, token.reveal(), publication)
+
+
+# --- Ce que la personne peut faire ----------------------------------------------------
+
+
+@dataclass
+class ShelfState:
+    shelf: Shelf | None
+    shelve_allowed: bool  # une publication en attente (la sienne, ou la file) bloque
+    shelvable: int  # ce que « Mettre de côté » prendrait
+    recall_blocked: list[str]
+
+    def payload(self) -> dict[str, object]:
+        return {
+            "shelf": self.shelf.payload() if self.shelf else None,
+            "shelve_allowed": self.shelve_allowed,
+            "shelvable": self.shelvable,
+            "recall_blocked": self.recall_blocked,
+        }
+
+
+async def shelf_state(
+    conn: asyncpg.Connection, user: User, space_id: uuid.UUID, branch_id: uuid.UUID
+) -> ShelfState:
+    capabilities = await load_capabilities(conn, user, space_id)
+    pending = await db_pending_for_user(conn, branch_id, user.id)
+    queue = await db_pending_queue(conn, branch_id)
+    blocked_by_queue = "spaces:pr_merge" in capabilities and bool(queue)
+    shelve_allowed = pending is not None or blocked_by_queue
+    shelvable = 0
+    if shelve_allowed:
+        draft = await db_get_draft(conn, user.id, branch_id)
+        if draft is not None:
+            snapshot = await db_snapshot(conn, pending.id) if pending else []
+            objects = await db_list_objects(conn, draft.id)
+            shelvable = len(plan_shelve(objects, snapshot, None).shelved)
+    shelf = await db_get_shelf(conn, user.id, branch_id)
+    blocked: list[str] = []
+    if shelf is None:
+        blocked.append("shelf_empty")
+    if pending is not None:
+        blocked.append("publication_pending")
+    elif blocked_by_queue:
+        blocked.append("publication_queue")
+    return ShelfState(shelf, shelve_allowed, shelvable, blocked)
+
+
+# --- Actions -----------------------------------------------------------------------------
+
+
+async def shelve(
+    state: Any,
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    user: User,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> int:
+    """« Mettre de côté » : ce qui diffère de « base + publication en attente » part
+    dans la mise de côté ; rend le nombre d'objets mis de côté."""
+    await reconcile(state, conn, crypto, space_id, branch_id, user)
+    current = await shelf_state(conn, user, space_id, branch_id)
+    if not current.shelve_allowed:
+        raise ApiError("shelve_not_allowed", status_code=409)
+    access = await branch_access(conn, crypto, space_id, branch_id)
+    pending = await db_pending_for_user(conn, branch_id, user.id)
+
+    async def plan(
+        _ctx: ViewContext, before: DraftState, tx: asyncpg.Connection
+    ) -> tuple[int, list[DraftObject] | None]:
+        snapshot = await db_snapshot(tx, pending.id) if pending else []
+        result = plan_shelve(before.objects, snapshot, pending.id if pending else None)
+        if not result.shelved:
+            return 0, None
+        await db_add_to_shelf(
+            tx, user_id=user.id, space_id=space_id, branch_id=branch_id, objects=result.shelved
+        )
+        return len(result.shelved), result.draft
+
+    count = await _workdir(state, conn, user.id, branch_id).replace_objects(
+        space_id, access.slug, access.repo_url, access.read_username, access.read_token, plan
+    )
+    if not count:
+        raise ApiError("shelve_nothing", status_code=409)
+    await _passes(conn, access, user.id)
+    return count
+
+
+async def recall(
+    state: Any,
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    user: User,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> RecallPlan:
+    """« Rappeler mes modifications » : la mise de côté, recomparée à la base du
+    moment, revient au brouillon."""
+    await reconcile(state, conn, crypto, space_id, branch_id, user)
+    current = await shelf_state(conn, user, space_id, branch_id)
+    if current.recall_blocked:
+        raise ApiError("recall_not_allowed", status_code=409, reasons=current.recall_blocked)
+    assert current.shelf is not None
+    shelf_id = current.shelf.id
+    access = await branch_access(conn, crypto, space_id, branch_id)
+
+    async def plan(
+        ctx: ViewContext, before: DraftState, tx: asyncpg.Connection
+    ) -> tuple[RecallPlan, list[DraftObject] | None]:
+        objects = await db_shelf_objects(tx, shelf_id)
+        statuses = await db_statuses(
+            tx, [o.publication_id for o in objects if o.publication_id is not None]
+        )
+        heads = await tree_listing(ctx.path, ctx.env, ctx.head)
+        result = plan_recall(objects, before.objects, statuses, heads)
+        await db_delete_shelf(tx, shelf_id)
+        return result, result.draft
+
+    result = await _workdir(state, conn, user.id, branch_id).replace_objects(
+        space_id, access.slug, access.repo_url, access.read_username, access.read_token, plan
+    )
+    await _passes(conn, access, user.id)
+    log.info(
+        "shelf_recalled",
+        recalled=len(result.recalled),
+        identical=len(result.identical),
+        kept_newer=len(result.kept_newer),
+    )
+    return result
+
+
+async def withdraw(
+    state: Any,
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    user: User,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> Publication:
+    """« Retirer ma publication » : la PR est fermée (ou le « prête » retiré), la
+    branche personnelle supprimée, et le contenu publié revient au brouillon."""
+    publication = await db_pending_for_user(conn, branch_id, user.id)
+    if publication is None:
+        raise ApiError("publication_not_pending", status_code=409)
+    access = await branch_access(conn, crypto, space_id, branch_id)
+    token = await resolve_personal_token(conn, crypto, user.id, access.connection_id)
+    if token is None:
+        raise ApiError("publication_credential_missing", status_code=409)
+    secret = token.reveal()
+    strategy = get_strategy(access.forge)
+    status = WITHDRAWN
+    if publication.outcome == OUTCOME_PR and publication.pr_id:
+        try:
+            async with state.http_client_factory() as client:
+                pr = await strategy.get_pull_request(
+                    client, access.forge_url, secret, access.repo, publication.pr_id
+                )
+                if pr.state == PR_MERGED:
+                    await settle_merged(state, conn, access, publication)
+                    raise ApiError("publication_already_merged", status_code=409)
+                if pr.state == PR_CLOSED:
+                    status = CLOSED  # fermée entre-temps sur la forge
+                else:
+                    await strategy.close_pull_request(
+                        client, access.forge_url, secret, access.repo, publication.pr_id
+                    )
+        except ForgeError as exc:
+            if exc.code != "forge_pr_not_found":
+                raise _forge_error(exc) from None
+    await _delete_personal_branch(state, access, secret, publication)
+    await settle_returned(state, conn, access, publication, status)
+    log.info("publication_withdrawn", publication=str(publication.id), status=status)
+    settled = await db_get_publication(conn, publication.id)
+    assert settled is not None
+    return settled
+
+
+def _forge_error(exc: ForgeError) -> ApiError:
+    status = {
+        "connection_token_invalid": 403,
+        "forge_permission_denied": 403,
+        "forge_refused": 409,
+    }.get(exc.code, 502)
+    return ApiError(exc.code, status_code=status, reason=exc.reason)
