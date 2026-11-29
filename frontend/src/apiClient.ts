@@ -232,6 +232,33 @@ export interface PublishReadiness {
   reasons: string[]
   conflicts: string[]
   validation: { errors: number; errors_outside_draft: number; to_validate: number; queue: PublicationQueue }
+  /** La publication en attente de la personne (ticket ee6b9813) et la taille de la file. */
+  pending_publication?: PendingPublication | null
+  queue?: number
+}
+
+/** Une publication par branche personnelle (ticket ee6b9813). */
+export interface PendingPublication {
+  id: string
+  branch: string
+  target: string
+  outcome: 'merged' | 'pr' | 'ready'
+  status: 'pending' | 'merged' | 'closed' | 'withdrawn'
+  pr_id: string | null
+  pr_url: string | null
+  comment: string
+  commit: string
+  created_at: string
+}
+
+export interface PublishResult {
+  commit: string
+  published: number
+  outcome: 'merged' | 'pr' | 'ready'
+  branch: string
+  pull_request: { id: string; number: number; url: string; state: string } | null
+  publication: PendingPublication
+  merge_refused: string | null
 }
 
 export interface DraftSummary {
@@ -3120,7 +3147,7 @@ export const api = {
   publishReadiness: (spaceId: string, branchId: string) =>
     apiFetch<PublishReadiness>(`/api/spaces/${spaceId}/branches/${branchId}/draft/readiness`),
   publishDraft: (spaceId: string, branchId: string, comment: string) =>
-    apiFetch<{ commit: string; published: number }>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publish`, {
+    apiFetch<PublishResult>(`/api/spaces/${spaceId}/branches/${branchId}/draft/publish`, {
       method: 'POST',
       body: JSON.stringify({ comment }),
     }),

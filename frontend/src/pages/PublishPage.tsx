@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { PublicationFilter, PublishReadiness } from '../apiClient'
+import type { PendingPublication, PublicationFilter, PublishReadiness, PublishResult } from '../apiClient'
 import { errorMessages } from '../errors'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { DraftBlocks } from '../components/DraftTree'
@@ -25,6 +25,9 @@ import {
 // — actif seulement si rien ne bloque ; chaque raison est dite. L'ouverture de la page
 // demande une passe de validation sans l'attendre. Le serveur revérifie tout : le
 // bouton n'est jamais la protection.
+// Ticket ee6b9813 : publier pousse le brouillon sur la branche personnelle, puis selon
+// les droits fusion immédiate, PR ouverte ou « prête pour la fusion » ; une publication
+// en attente est montrée, et désactive « Publier ».
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
 
@@ -36,7 +39,43 @@ function reasonText(t: Translate, reason: string, readiness: PublishReadiness | 
     return v.queue.state
       ? t('publishReason_validation_running', { count: v.to_validate })
       : t('publishReason_validation_pending', { count: v.to_validate })
+  if (reason === 'publication_queue') return t('publishReason_publication_queue', { count: readiness?.queue ?? 0 })
   return t(`publishReason_${reason}`)
+}
+
+/** Ce que la publication a donné : fusionnée, PR ouverte (avec son lien), prête pour la fusion. */
+function PublishOutcome({ result }: { result: PublishResult }) {
+  const { t } = useTranslation()
+  return (
+    <div className="banner stack stack-tight" role="status">
+      <span>{t(`publishDone_${result.outcome}`, { count: result.published, branch: result.branch })}</span>
+      {result.merge_refused ? <span>{t('publishMergeRefused', { reason: result.merge_refused })}</span> : null}
+      {result.pull_request ? (
+        <a href={result.pull_request.url} target="_blank" rel="noreferrer" className="link-strong">
+          {t('publishOpenPr', { number: result.pull_request.number })}
+        </a>
+      ) : null}
+    </div>
+  )
+}
+
+/** Ma publication en attente : ce qui a été publié reste figé dans mon brouillon. */
+function PendingPublicationPanel({ publication }: { publication: PendingPublication }) {
+  const { t, i18n } = useTranslation()
+  const date = new Date(publication.created_at).toLocaleString(i18n.language)
+  return (
+    <section className="panel stack stack-tight" aria-label={t('publishPendingTitle')}>
+      <h2 className="section-title">{t('publishPendingTitle')}</h2>
+      <p>{t(`publishPending_${publication.outcome}`, { branch: publication.branch, target: publication.target, date })}</p>
+      {publication.comment ? <p className="muted">{publication.comment}</p> : null}
+      {publication.pr_url ? (
+        <a href={publication.pr_url} target="_blank" rel="noreferrer" className="link-strong">
+          {t('publishOpenPr', { number: publication.pr_id ?? '' })}
+        </a>
+      ) : null}
+      <p className="muted small">{t('publishPendingFrozen')}</p>
+    </section>
+  )
 }
 
 export function PublishPage() {
@@ -46,7 +85,7 @@ export function PublishPage() {
   const [comment, setComment] = useState('')
   const [opened, setOpened] = useState<string | null>(null)
   const [messages, setMessages] = useState<string[]>([])
-  const [notice, setNotice] = useState('')
+  const [result, setResult] = useState<PublishResult | null>(null)
   const [filter, setFilter] = useState<PublicationFilter>('problems')
   const [query, setQuery] = useState('')
   const draft = useQuery({ queryKey: ['draft', spaceId, branchId], queryFn: () => api.myDraft(spaceId, branchId) })
@@ -76,11 +115,11 @@ export function PublishPage() {
     onSuccess: async (res) => {
       setMessages([])
       setComment('')
-      setNotice(t('publishDone', { count: res.published }))
+      setResult(res)
       await queryClient.invalidateQueries()
     },
     onError: async (err) => {
-      setNotice('')
+      setResult(null)
       setMessages(errorMessages(t, err))
       await queryClient.invalidateQueries({ queryKey: ['readiness', spaceId, branchId] })
     },
@@ -110,8 +149,11 @@ export function PublishPage() {
         }
       />
       <ErrorList messages={messages} />
-      {notice ? <div className="banner">{notice}</div> : null}
+      {result ? <PublishOutcome result={result} /> : null}
       <div className="page-body stack">
+        {readiness.data?.pending_publication ? (
+          <PendingPublicationPanel publication={readiness.data.pending_publication} />
+        ) : null}
         {state.data ? (
           <>
             <ValidationProgress state={state.data} />

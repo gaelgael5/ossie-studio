@@ -1,6 +1,15 @@
 """Publication du brouillon : un brouillon = un commit, sous l'identité de la
 personne, avec SON jeton, sous un verrou par branche.
 
+Ticket ee6b9813 (epic « Publication par branche personnelle et pull requests ») : le
+commit va sur la branche personnelle `ossie/<identifiant>/<branche>`, recréée depuis la
+base dans un espace de travail temporaire, poussée en remplaçant la précédente ; puis,
+selon les droits : « relire et fusionner » → PR ouverte et fusionnée tout de suite par
+la forge (le brouillon se vide) ; « ouvrir une PR » → PR ouverte vers la base, en file ;
+ni l'un ni l'autre → branche « prête pour la fusion », en file. Une publication en
+attente fige le brouillon (il reste tel quel) et désactive « Publier » ; avec le droit
+de fusion, une file non vide aussi.
+
 Décisions (feature « Écran et procédure de publication sous verrou ») : le
 bouton n'est actif que si rien ne bloque (droit sur l'espace, conflits,
 impacts, erreurs liées au brouillon, identifiant valide, aucune publication en
@@ -34,6 +43,16 @@ from ossie_studio.drafts.preparation import (
     merge_context,
     pending_merges,
 )
+from ossie_studio.drafts.publications import (
+    OUTCOME_MERGED,
+    OUTCOME_PR,
+    OUTCOME_READY,
+    Publication,
+    db_create_publication,
+    db_pending_for_user,
+    db_pending_queue,
+    personal_branch,
+)
 from ossie_studio.drafts.store import (
     db_decision_agents,
     db_get_draft,
@@ -43,11 +62,13 @@ from ossie_studio.drafts.store import (
 )
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
+from ossie_studio.forges.base import ForgeError, PullRequest, repo_path
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import _COMMIT_PREFIX, PublishObject, WorkdirError
+from ossie_studio.spaces.worktrees import TempWorkspaces
 
 log = structlog.get_logger(__name__)
 
@@ -68,6 +89,10 @@ class Readiness:
     conflicts: list[str] = field(default_factory=list)
     # Ce que la validation de la vue en dit (comptes, place dans la file).
     validation: dict[str, Any] = field(default_factory=dict)
+    # La publication en attente de la personne (ticket ee6b9813), et le nombre de
+    # publications en attente sur la branche.
+    pending: Publication | None = None
+    queue: int = 0
 
     @property
     def ok(self) -> bool:
@@ -79,6 +104,8 @@ class Readiness:
             "reasons": self.reasons,
             "conflicts": self.conflicts,
             "validation": self.validation,
+            "pending_publication": self.pending.payload() if self.pending else None,
+            "queue": self.queue,
         }
 
 
@@ -130,8 +157,18 @@ async def publish_readiness(
     de validation : la page de publication et l'agent (`get_publish_readiness`) disent
     la même chose au même instant (ticket 48618517)."""
     ready = Readiness()
-    if "spaces:publish" not in await load_capabilities(conn, user, space_id):
+    capabilities = await load_capabilities(conn, user, space_id)
+    if "spaces:publish" not in capabilities:
         ready.reasons.append("no_publish_right")
+    # Une publication en attente fige le brouillon ; avec le droit de fusion, la file de
+    # la branche se traite d'abord, dans l'ordre (ticket ee6b9813).
+    ready.pending = await db_pending_for_user(conn, branch_id, user.id)
+    queue = await db_pending_queue(conn, branch_id)
+    ready.queue = len(queue)
+    if ready.pending is not None:
+        ready.reasons.append("publication_pending")
+    elif "spaces:pr_merge" in capabilities and queue:
+        ready.reasons.append("publication_queue")
     state = await draft_state(conn, workdir.user_id, space_id, branch_id)
     ready.validation = state.summary()
     draft = await db_get_draft(conn, user.id, branch_id)
@@ -212,8 +249,35 @@ def _publish_error(exc: WorkdirError) -> ApiError:
         "publish_credential_rejected": 403,
         "branch_not_found": 404,
         "repo_access_lost": 503,
+        "worktree_busy": 409,
+        "worktree_quota_open": 503,
+        "worktree_quota_disk": 507,
+        "worktree_push_refused": 409,
     }.get(exc.code, 502)
     return ApiError(exc.code, status_code=status)
+
+
+def _forge_error(exc: ForgeError) -> ApiError:
+    status = {
+        "connection_token_invalid": 403,
+        "forge_permission_denied": 403,
+        "forge_pr_not_found": 404,
+        "forge_branch_not_found": 404,
+        "forge_refused": 409,
+        "forge_merge_refused": 409,
+    }.get(exc.code, 502)
+    return ApiError(exc.code, status_code=status, reason=exc.reason)
+
+
+def _pr_title(comment: str) -> str:
+    first = comment.strip().splitlines()[0] if comment.strip() else ""
+    return first[:120]
+
+
+def _pr_payload(pr: PullRequest | None) -> dict[str, object] | None:
+    if pr is None:
+        return None
+    return {"id": pr.id, "number": pr.number, "url": pr.url, "state": pr.state}
 
 
 @router.post("/publish")
@@ -284,22 +348,95 @@ async def _publish_locked(
     message = _message(
         comment, [(i.path, impact_agents.get(i.path)) for i in impacts if i.verified]
     )
+    strategy = get_strategy(connection.forge)
+    secret = token.reveal()
+    personal = personal_branch(user, branch.git_ref)
+    publish_objects = [PublishObject(o.path, o.base_blob, o.content) for o in objects]
+    worktrees: TempWorkspaces = request.app.state.worktrees
     try:
-        sha = await workdir.manager.push_objects(
+        # La branche personnelle repart toujours de la base du moment.
+        async with worktrees.open(
             space_id,
             branch.git_ref,
             space.repo_url,
             read_username,
             read_token,
-            get_strategy(connection.forge).git_username(),
-            token.reveal(),
-            [PublishObject(o.path, o.base_blob, o.content) for o in objects],
-            user.display_name or user.email,
-            user.email,
-            message,
-        )
+            branch=personal,
+            from_base=True,
+        ) as ws:
+            if await ws.moved(publish_objects):
+                raise WorkdirError("branch_changed_conflict")
+            ws.write(publish_objects)
+            sha = await ws.commit(message, user.display_name or user.email, user.email)
+            if sha is None:
+                raise ApiError("publish_not_ready", status_code=409, reasons=["empty_draft"])
+            await ws.push(workdir.manager.env_for(strategy.git_username(), secret), force=True)
     except WorkdirError as exc:
         raise _publish_error(exc) from None
+    capabilities = await load_capabilities(conn, user, space_id)
+    repo = repo_path(connection.url, space.repo_url)
+    outcome, pr, merge_refused = OUTCOME_READY, None, ""
+    try:
+        if {"spaces:pr_merge", "spaces:pr_open"} & capabilities:
+            async with request.app.state.http_client_factory() as client:
+                pr = await strategy.open_pull_request(
+                    client,
+                    connection.url,
+                    secret,
+                    repo,
+                    source=personal,
+                    target=branch.git_ref,
+                    title=_pr_title(comment),
+                    description=message,
+                )
+                outcome = OUTCOME_PR
+                if "spaces:pr_merge" in capabilities:
+                    try:
+                        pr = await strategy.merge_pull_request(
+                            client, connection.url, secret, repo, pr.id, _pr_title(comment)
+                        )
+                        outcome = OUTCOME_MERGED
+                    except ForgeError as exc:
+                        if exc.code != "forge_merge_refused":
+                            raise
+                        # La forge refuse (protection de branche) : la PR reste ouverte,
+                        # la publication entre dans la file.
+                        merge_refused = exc.reason or exc.code
+                if outcome == OUTCOME_MERGED:
+                    try:
+                        await strategy.delete_branch(client, connection.url, secret, repo, personal)
+                    except ForgeError as exc:
+                        log.info("personal_branch_kept", branch=personal, code=exc.code)
+    except ForgeError as exc:
+        raise _forge_error(exc) from None
+    publication = await db_create_publication(
+        conn,
+        space_id=space_id,
+        branch_id=branch_id,
+        user_id=user.id,
+        personal_branch=personal,
+        target_ref=branch.git_ref,
+        outcome=outcome,
+        pr_id=pr.id if pr else None,
+        pr_url=pr.url if pr else None,
+        comment=comment,
+        commit_sha=sha,
+    )
+    result: dict[str, object] = {
+        "commit": sha,
+        "published": len(objects),
+        "outcome": outcome,
+        "branch": personal,
+        "pull_request": _pr_payload(pr),
+        "publication": publication.payload(),
+        "merge_refused": merge_refused or None,
+    }
+    if outcome != OUTCOME_MERGED:
+        # Publication en attente : le brouillon est figé tel quel (ticket ee6b9813).
+        log.info("draft_publication_pending", space_id=str(space_id), outcome=outcome)
+        return result
+    # Fusionnée par la forge : la copie de la base se réaligne à la lecture suivante.
+    workdir.manager.forget_alignment(space_id, branch.git_ref)
     # Ne retirer du brouillon que ce qui vient d'être publié tel quel : une
     # écriture faite pendant le push (collecte, autre onglet) reste au brouillon.
     async with workdir.draft_lock(space_id, branch.git_ref):
@@ -317,4 +454,4 @@ async def _publish_locked(
     # La branche publiée a changé : une passe de validation est demandée pour elle
     # (enabler 6b171b74).
     await request_pass(conn, ViewKey(space_id, branch_id), PUBLISH)
-    return {"commit": sha, "published": len(objects)}
+    return result

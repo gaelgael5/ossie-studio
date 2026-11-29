@@ -111,6 +111,21 @@ class TempWorkspace:
     def write(self, objects: list[PublishObject]) -> None:
         write_objects(self.path, objects)
 
+    async def moved(self, objects: list[PublishObject]) -> bool:
+        """Un objet a-t-il changé dans l'espace (sa tête de départ) depuis la base que le
+        brouillon a vue (`base_blob`, None : absent) ? Alors le publier écraserait le
+        travail d'un autre."""
+        paths = [o.path for o in objects]
+        code, out, _ = await run_git(
+            ["ls-tree", "-r", "-z", "HEAD", "--", *paths], self.path, self.env
+        )
+        current: dict[str, str] = {}
+        for line in out.split("\0") if code == 0 else []:
+            if line:
+                meta, path = line.split("\t", 1)
+                current[path] = meta.split()[2]
+        return any(current.get(o.path) != o.base_blob for o in objects)
+
     async def commit(self, message: str, author_name: str, author_email: str) -> str | None:
         """Un commit de tout ce qui a changé, sous l'identité de la personne ; None si
         rien n'a changé (jamais de commit vide)."""

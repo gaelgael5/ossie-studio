@@ -71,9 +71,34 @@ export const STATE = {
   limit: 200,
 }
 
-type Readiness = { ok: boolean; reasons: string[]; conflicts: string[] }
+const PUBLICATION = {
+  id: 'p1',
+  branch: 'ossie/gael-1a2b3c4d/work/principale',
+  target: 'work/principale',
+  outcome: 'pr',
+  status: 'pending',
+  pr_id: '7',
+  pr_url: 'https://github.com/o/r/pull/7',
+  comment: 'Ma modif',
+  commit: 'abc',
+  created_at: '2026-11-29T10:00:00Z',
+}
+const PUBLISHED_MERGED = {
+  commit: 'abc',
+  published: 1,
+  outcome: 'merged',
+  branch: PUBLICATION.branch,
+  pull_request: { id: '7', number: 7, url: PUBLICATION.pr_url, state: 'merged' },
+  publication: { ...PUBLICATION, outcome: 'merged', status: 'merged' },
+  merge_refused: null,
+}
 
-function mockApi(readiness: Readiness, options: { changesFail?: boolean; state?: unknown } = {}) {
+type Readiness = { ok: boolean; reasons: string[]; conflicts: string[]; pending_publication?: unknown; queue?: number }
+
+function mockApi(
+  readiness: Readiness,
+  options: { changesFail?: boolean; state?: unknown; publish?: Record<string, unknown> } = {},
+) {
   const calls: { method: string; path: string; body?: string }[] = []
   vi.stubGlobal(
     'fetch',
@@ -96,7 +121,7 @@ function mockApi(readiness: Readiness, options: { changesFail?: boolean; state?:
         body = { ...readiness, validation: { errors: 1, errors_outside_draft: 1, to_validate: 0, queue: QUEUE_IDLE } }
       else if (path.includes('/draft/validation/state')) body = options.state ?? STATE
       else if (path.endsWith('/draft/validation/passes')) body = { queued: true }
-      else if (path.endsWith('/publish')) body = { commit: 'abc', published: 1 }
+      else if (path.endsWith('/publish')) body = options.publish ?? PUBLISHED_MERGED
       else if (path.endsWith('/impacts')) body = { impacts: [], pending: 0 }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -140,9 +165,49 @@ describe('PublishPage', () => {
     expect(button).toBeDisabled() // commentaire vide
     await user.type(screen.getByLabelText('Commentaire du commit'), 'Ma modif')
     await user.click(button)
-    await waitFor(() => expect(screen.getByText('Publié : 1 objet(s) en un commit.')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Publié et fusionné sur la base : 1 objet.')).toBeInTheDocument())
     const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/publish'))
     expect(JSON.parse(post?.body ?? '{}')).toEqual({ comment: 'Ma modif' })
+  })
+
+  it('PR ouverte : le résultat donne le lien de la PR (ticket ee6b9813)', async () => {
+    mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      {
+        publish: {
+          ...PUBLISHED_MERGED,
+          outcome: 'pr',
+          pull_request: { id: '7', number: 7, url: PUBLICATION.pr_url, state: 'open' },
+          publication: PUBLICATION,
+          merge_refused: 'At least 1 approving review is required.',
+        },
+      },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('button', { name: 'Déplier Sources' })
+    await user.type(screen.getByLabelText('Commentaire du commit'), 'Ma modif')
+    await user.click(screen.getByRole('button', { name: 'Publier' }))
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent(`Publié sur votre branche ${PUBLICATION.branch} : 1 objet, en attente de relecture`)
+    expect(status).toHaveTextContent('La forge n’a pas fusionné tout de suite : At least 1 approving review is required.')
+    expect(screen.getByRole('link', { name: 'Voir la pull request #7 sur la forge' })).toHaveAttribute('href', PUBLICATION.pr_url)
+  })
+
+  it('publication en attente : montrée, « Publier » désactivé avec la raison (ticket ee6b9813)', async () => {
+    mockApi({ ok: false, reasons: ['publication_pending'], conflicts: [], pending_publication: PUBLICATION, queue: 1 })
+    renderPage()
+    const panel = await screen.findByRole('region', { name: 'Publication en attente' })
+    expect(panel).toHaveTextContent(`Pull request ouverte depuis ${PUBLICATION.branch} vers work/principale`)
+    expect(within(panel).getByRole('link', { name: 'Voir la pull request #7 sur la forge' })).toBeInTheDocument()
+    expect(screen.getByText(/Vous avez déjà une publication en attente/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Publier' })).toBeDisabled()
+  })
+
+  it('droit de fusion et file non vide : la raison donne le nombre (ticket ee6b9813)', async () => {
+    mockApi({ ok: false, reasons: ['publication_queue'], conflicts: [], queue: 2 })
+    renderPage()
+    expect(await screen.findByText('2 publications attendent d’être traitées sur cette branche : traitez-les d’abord, dans l’ordre.')).toBeInTheDocument()
   })
 
   it('bloc Sources : la vue par source, chargée à l’ouverture ; le titre ouvre la fusion, en lecture seule pour un raw (ticket 173c6ed6)', async () => {

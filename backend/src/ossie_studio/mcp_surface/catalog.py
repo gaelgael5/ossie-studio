@@ -87,9 +87,11 @@ CATALOG: tuple[Primitive, ...] = (
         description=(
             "Tell whether the user's draft on a branch can be published now, and if not why "
             "(conflicts, impacts to check, validation errors or validation still running, "
-            "missing credential, no right), with the validation counts and the place of the "
-            "user's validation pass in the queue: the same answer as the publication page, at "
-            "the same moment. Only when acting for a user."
+            "missing credential, no right, a publication of the user still pending, or "
+            "publications waiting on the branch for a user who can merge), with the validation "
+            "counts, the place of the user's validation pass in the queue, the user's pending "
+            "publication (pull request link) and the number of pending publications: the same "
+            "answer as the publication page, at the same moment. Only when acting for a user."
         ),
         person_only=True,
     ),

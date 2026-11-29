@@ -38,8 +38,7 @@ Service : `spaces/worktrees.py` (`TempWorkspaces`, sur `app.state.worktrees`).
 - **Refus de la forge** : jeton refusé → `publish_credential_rejected` ; branche protégée
   (poussée forcée comprise) → `worktree_push_refused`.
 
-La publication actuelle (`push_objects`, commit direct sur la branche de l'espace) reste
-en place jusqu'au ticket « Publier sur sa branche personnelle ».
+Depuis le ticket ee6b9813, la publication passe par ce service (voir plus bas).
 
 ## Pull requests dans le contrat des forges (enabler 9200614c)
 
@@ -64,3 +63,41 @@ ni service n'appelle l'API d'une forge en direct (un test le vérifie).
   PR existante, aucune différence…), `forge_merge_refused` (protection, conflit,
   vérifications en échec, politique Azure), `connection_url_unreachable`.
 
+
+
+## Publier sur sa branche personnelle (ticket ee6b9813)
+
+`POST …/draft/publish` (`api/publish.py`) :
+
+1. Mêmes vérifications qu'avant (droit de publier, conflits, impacts, règle d'or, jeton,
+   publication en cours), plus : **publication en attente** de la personne
+   (`publication_pending`) et, pour qui a le droit de fusion, **file non vide** sur la
+   branche (`publication_queue`). Le serveur revérifie tout au clic.
+2. Espace de travail temporaire sur la branche personnelle
+   **`ossie/<identifiant>/<branche>`** (`drafts/publications.personal_branch` : début du
+   courriel et début de l'identifiant du compte, puis la branche de l'espace visée),
+   **recréée depuis la base du moment** (`from_base`). Un objet qui a changé sur la base
+   depuis celle qu'a vue le brouillon → `branch_changed_conflict`, rien n'est poussé.
+3. Tout le brouillon est appliqué, commité avec le commentaire sous l'identité de la
+   personne, poussé avec son jeton en **remplaçant** la version précédente de la branche
+   (poussée forcée sur cette seule branche).
+4. Selon les droits (capacités `spaces:pr_open`, `spaces:pr_merge`, déclinables par
+   espace) :
+   - **relire et fusionner** : PR ouverte puis fusionnée tout de suite par la forge, branche
+     personnelle supprimée ; le brouillon se vide (objets publiés tels quels) ;
+     si la forge refuse la fusion (protection, conflit), la PR reste ouverte et la
+     publication entre dans la file (`merge_refused` dit pourquoi) ;
+   - **ouvrir une PR** : PR ouverte vers la base, en file ;
+   - **ni l'un ni l'autre** : branche « prête pour la fusion », en file.
+5. La publication est enregistrée (table `publications` : branche, issue, état, PR, lien,
+   commentaire, commit). En attente, **le brouillon est figé tel quel** : la vue de la
+   personne reste « base + brouillon », c'est-à-dire sa branche publiée et ce qu'elle
+   modifie ensuite.
+
+Réponse : `commit`, `published`, `outcome` (`merged`, `pr`, `ready`), `branch`,
+`pull_request` (`id`, `number`, `url`, `state`), `publication`, `merge_refused`.
+`…/draft/readiness` et `get_publish_readiness` rendent aussi `pending_publication` et
+`queue` (nombre de publications en attente sur la branche).
+
+La page de publication montre la publication en attente (et son lien vers la PR), dit
+pourquoi « Publier » est désactivé, et donne le résultat d'une publication.

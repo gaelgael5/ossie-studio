@@ -365,6 +365,13 @@ class WorkdirManager:
     def env_for(self, username: str, token: str | None) -> dict[str, str]:
         return self._env(username, token)
 
+    def forget_alignment(self, space_id: uuid.UUID, slug: str) -> None:
+        """La branche a bougé sur la forge hors de cette copie (fusion d'une pull
+        request par la forge) : la lecture suivante la réaligne."""
+        copy = self._dir(space_id, slug)
+        self._forget_aligned(copy)
+        self._head_cache.pop(str(copy), None)
+
     def copy_lock(self, space_id: uuid.UUID, slug: str) -> asyncio.Lock:
         """Le verrou de la copie locale d'une branche (deux gestes git ne s'y croisent pas)."""
         return self._lock(str(self._dir(space_id, slug)))
