@@ -636,15 +636,20 @@ function SheetGroup({ uischema, schema, path, enabled, visible, renderers, cells
   )
 }
 
-const isObjectList = schemaMatches((s) => s.type === 'array' && (s.items as JsonSchema | undefined)?.type === 'object')
-const isNestedObject = schemaMatches((s) => s.type === 'object')
+/** Un testeur par règle de choix de contrôle (`controlOf`) : le registre dit, règle par
+ *  règle, quel rendu sert ; les contrôles simples partagent la ligne de fiche. */
+const controlIs = (control: Control) => and(isControl, schemaMatches((s) => controlOf(s as Schema) === control))
+const SIMPLE_CONTROLS: Control[] = ['segmented', 'select', 'scale', 'number', 'switch', 'chips', 'date', 'datetime', 'color', 'textarea', 'text']
+const sheetControl = withJsonFormsControlProps(SheetControl)
 
 export const SHEET_RENDERERS: JsonFormsRendererRegistryEntry[] = [
   { tester: rankWith(1, uiTypeIs('VerticalLayout')), renderer: withJsonFormsLayoutProps(SheetVertical) },
   { tester: rankWith(1, uiTypeIs('Group')), renderer: withJsonFormsLayoutProps(SheetGroup) },
-  { tester: rankWith(2, isControl), renderer: withJsonFormsControlProps(SheetControl) },
-  { tester: rankWith(3, and(isControl, isNestedObject)), renderer: withJsonFormsControlProps(SheetObject) },
-  { tester: rankWith(3, and(isControl, isObjectList)), renderer: withJsonFormsControlProps(SheetObjectList) },
+  // Repli : un schéma sans type connu s'affiche en lecture, comme un texte.
+  { tester: rankWith(1, isControl), renderer: sheetControl },
+  ...SIMPLE_CONTROLS.map((control) => ({ tester: rankWith(3, controlIs(control)), renderer: sheetControl })),
+  { tester: rankWith(3, controlIs('object')), renderer: withJsonFormsControlProps(SheetObject) },
+  { tester: rankWith(3, controlIs('objectList')), renderer: withJsonFormsControlProps(SheetObjectList) },
 ]
 
 export interface PropertySheetProps {
