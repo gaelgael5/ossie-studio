@@ -71,7 +71,7 @@ from ossie_studio.sources.paths import (
     MANIFEST_FILENAME,
     SOURCES_DIR,
 )
-from ossie_studio.sources.service import SourceEntry
+from ossie_studio.sources.service import SourceEntry, entry_of
 from ossie_studio.sources.tri import TriRule, compile_rules
 
 EXTEND_SUFFIX = ".extend.yaml"
@@ -447,17 +447,12 @@ class IndexedSource:
         )
 
     def entry(self) -> SourceEntry:
-        """Comme une entrée de `read_sources_tree`."""
+        """Comme une entrée de `read_sources_tree`, par la même règle (`entry_of`)."""
         if MANIFEST_FILENAME not in self.files:
-            return SourceEntry(self.slug, None, "manifest_missing")
+            return entry_of(self.slug, None, "manifest_missing")
         facts = self._facts(MANIFEST_FILENAME, "manifest") or {}
-        if not facts.get("ok"):
-            return SourceEntry(self.slug, None, str(facts.get("reason") or "manifest_invalid"))
-        manifest = self.manifest()
-        assert manifest is not None
-        if manifest.slug != self.slug:
-            return SourceEntry(self.slug, None, "slug_mismatch")
-        return SourceEntry(self.slug, manifest, None)
+        reason = None if facts.get("ok") else str(facts.get("reason") or "manifest_invalid")
+        return entry_of(self.slug, self.manifest(), reason)
 
     def tri_rules_raw(self) -> list[dict[str, Any]]:
         """Comme `read_tri_rules_raw` : la section `triage` d'un manifeste conforme."""

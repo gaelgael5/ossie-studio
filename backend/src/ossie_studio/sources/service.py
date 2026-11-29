@@ -55,6 +55,18 @@ class SourceEntry:
     error: str | None
 
 
+def entry_of(slug: str, manifest: SourceManifest | None, reason: str | None) -> SourceEntry:
+    """La règle unique d'une entrée de la liste des sources (ticket 29e685a2), que le
+    manifeste soit lu dans les fichiers ou dans l'index des documents : sans manifeste
+    conforme, l'entrée est en erreur avec son motif ; un manifeste qui nomme une autre
+    source que son répertoire est refusé (`slug_mismatch`)."""
+    if manifest is None:
+        return SourceEntry(slug, None, reason or "manifest_invalid")
+    if manifest.slug != slug:
+        return SourceEntry(slug, None, "slug_mismatch")
+    return SourceEntry(slug, manifest, None)
+
+
 def read_sources_tree(workdir: Path) -> list[SourceEntry]:
     """Scanne `sources/*/` de la copie de travail. Chaque sous-répertoire est une
     source ; sans manifeste valide, il est listé en erreur."""
@@ -70,18 +82,14 @@ def read_sources_tree(workdir: Path) -> list[SourceEntry]:
         if is_assets_only(child):
             continue  # source supprimée : seuls ses assets orphelins restent (Curation)
         if not manifest_file.is_file():
-            entries.append(SourceEntry(slug, None, "manifest_missing"))
+            entries.append(entry_of(slug, None, "manifest_missing"))
             continue
         try:
             manifest = parse_manifest(manifest_file.read_text(encoding="utf-8"))
         except ManifestError as exc:
-            reason = exc.fields[0] if exc.fields else "manifest_invalid"
-            entries.append(SourceEntry(slug, None, reason))
+            entries.append(entry_of(slug, None, exc.fields[0] if exc.fields else None))
             continue
-        if manifest.slug != slug:
-            entries.append(SourceEntry(slug, None, "slug_mismatch"))
-            continue
-        entries.append(SourceEntry(slug, manifest, None))
+        entries.append(entry_of(slug, manifest, None))
     return entries
 
 

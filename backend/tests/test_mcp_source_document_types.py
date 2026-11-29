@@ -342,3 +342,58 @@ async def test_list_contracts_retiree(app: FastAPI, space: ApiSpace) -> None:
             "SELECT primitives FROM agent_profiles WHERE id = $1", profile
         )
     assert sorted(primitives) == ["list_documents", "read_document"]
+
+
+# --- Une seule façon de lire une source (ticket 29e685a2) ----------------------------------
+
+
+def test_la_couche_mcp_ne_lit_pas_les_routes_des_sources() -> None:
+    """Critère 1 : aucun module de la couche MCP n'importe `api/sources.py` ; elle lit
+    les sources par le service commun."""
+    root = Path(__file__).resolve().parents[1] / "src/ossie_studio/mcp_surface"
+    offenders = [
+        f.name
+        for f in root.glob("*.py")
+        if "ossie_studio.api.sources" in f.read_text(encoding="utf-8")
+        or "ossie_studio.api import sources" in f.read_text(encoding="utf-8")
+    ]
+    assert offenders == []
+
+
+async def test_ecran_et_agent_meme_liste_par_le_service(
+    app: FastAPI, client: AsyncClient, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Critère 2 : l'écran et `list_documents(document_type: source)` rendent la même
+    liste ; l'écran et la lecture de l'agent dans les fichiers passent par la même
+    fonction du service (la lecture par l'index applique la même règle d'entrée)."""
+    from ossie_studio.mcp_surface import document_type_lists as lists
+    from ossie_studio.mcp_surface.document_type_base import ListQuery
+    from ossie_studio.sources import source_actions
+
+    calls: list[str] = []
+    original = source_actions.read_entries
+
+    def spy(root: Path) -> Any:
+        calls.append("read_entries")
+        return original(root)
+
+    monkeypatch.setattr(source_actions, "read_entries", spy)
+    screen = await client.get(f"/api/spaces/{space.space_id}/branches/{space.branch_id}/sources")
+    assert screen.status_code == 200, screen.text
+    assert calls == ["read_entries"]
+    shown = {s["slug"]: s["ok"] for s in screen.json()["sources"]}
+    error, listed = await _call(app, KEY, "list_documents", space, document_type="source")
+    assert not error, listed
+    assert {d["identity"]["source"]: d["ok"] for d in listed["documents"]} == shown
+    # La lecture de l'agent dans les fichiers (sans index) : la même fonction.
+    workdir = await admin_workdir(app, space)
+    files = await workdir.read_branch(
+        uuid.UUID(space.space_id),
+        "work/principale",
+        space.url,
+        "x",
+        None,
+        lambda root: lists.sources(root, ListQuery({}, {})),
+    )
+    assert calls == ["read_entries", "read_entries"]
+    assert {i.identity["source"]: i.summary["ok"] for i in files} == shown

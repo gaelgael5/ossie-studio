@@ -82,9 +82,10 @@ from ossie_studio.referentiels.repo import (
 )
 from ossie_studio.referentiels.values import key_of
 from ossie_studio.repo_files import DiskFiles, IndexTexts, RepoFiles
+from ossie_studio.sources import source_actions
 from ossie_studio.sources.asset_files import extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
-from ossie_studio.sources.contracts import ContractView, read_contracts_view
+from ossie_studio.sources.contracts import ContractView
 from ossie_studio.sources.curation import (
     CurationObject,
     list_curation,
@@ -106,7 +107,7 @@ from ossie_studio.sources.paths import (
     source_rel_dir,
 )
 from ossie_studio.sources.raw_facts import IndexedSource, IndexedSources
-from ossie_studio.sources.service import SourceEntry, read_sources_tree
+from ossie_studio.sources.service import SourceEntry
 from ossie_studio.sources.tri import TriRule
 
 # --- Les filtres déclarés -----------------------------------------------------------------
@@ -703,14 +704,15 @@ class _FileSources:
     def __init__(self, root: Path) -> None:
         self.root = root
 
+    # Les lectures du service commun des sources, comme l'écran (ticket 29e685a2).
     def slugs(self) -> list[str]:
-        return [entry.slug for entry in read_sources_tree(self.root)]
+        return [entry.slug for entry in source_actions.read_entries(self.root)]
 
     def tree(self) -> list[SourceEntry]:
-        return read_sources_tree(self.root)
+        return source_actions.read_entries(self.root)
 
     def contracts_view(self, source: str) -> list[ContractView]:
-        return read_contracts_view(self.root, source)
+        return source_actions.read_contracts(self.root, source)
 
     def tri_rules_raw(self, source: str) -> list[dict[str, Any]]:
         return read_tri_rules_raw(self.root, source)

@@ -21,6 +21,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import asyncpg
@@ -47,7 +48,7 @@ from ossie_studio.parsers.params_service import db_get_plugin_params
 from ossie_studio.parsers.registry import conflicting_glob, unknown_code_parseur
 from ossie_studio.secretstore.service import resolve_secret_value
 from ossie_studio.sources.collect import CollectionError, CollectReport, SourceCollector
-from ossie_studio.sources.contracts import ContractEntry, ContractView
+from ossie_studio.sources.contracts import ContractEntry, ContractView, read_contracts_view
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.jobs import CollectJob, CollectJobs, JobKey
 from ossie_studio.sources.manifest import (
@@ -62,7 +63,7 @@ from ossie_studio.sources.manifest import (
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.progress import CollectProgress
 from ossie_studio.sources.scan_service import db_delete_scan_files, db_replace_scan_files
-from ossie_studio.sources.service import SourceEntry, list_sources
+from ossie_studio.sources.service import SourceEntry, list_sources, read_sources_tree
 from ossie_studio.sources.source_error import SourceError
 
 
@@ -205,6 +206,25 @@ async def prepare_manifest(
             str(manifest.parameters["branch"]),
         )
     return manifest, connection_info
+
+
+# --- Lectures (ticket 29e685a2) ----------------------------------------------------------
+# « Il faut que le validateur appelle la même méthode » : l'écran des sources et les
+# types de document `source` et `contrat` de l'agent lisent par ces fonctions. La
+# lecture par l'index des documents (agent) applique la même règle d'entrée
+# (`sources.service.entry_of`).
+
+
+def read_entries(root: Path) -> list[SourceEntry]:
+    """Les sources d'une vue : chaque répertoire `sources/<slug>/`, avec son manifeste
+    ou le motif de son refus."""
+    return read_sources_tree(root)
+
+
+def read_contracts(root: Path, slug: str) -> list[ContractView]:
+    """Les versions déposées du contrat OpenAPI d'une source, et si la collecte les a
+    prises."""
+    return read_contracts_view(root, slug)
 
 
 def entry_payload(entry: SourceEntry, connection: dict[str, object] | None) -> dict[str, object]:

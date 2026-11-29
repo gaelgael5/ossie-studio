@@ -15,6 +15,7 @@ from httpx import AsyncClient
 
 from ossie_studio.mcp_surface import document_reads, document_type_lists
 from ossie_studio.mcp_surface.caller import McpCaller
+from ossie_studio.sources import source_actions
 from ossie_studio.sources.collect_core import (
     TechEntry,
     TechManifest,
@@ -132,8 +133,10 @@ def _no_source_file_read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(Path, "read_text", read_text)
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
-    for name in ("read_sources_tree", "read_contracts_view", "read_tri_rules_raw"):
-        monkeypatch.setattr(document_type_lists, name, forbidden)
+    monkeypatch.setattr(document_type_lists, "read_tri_rules_raw", forbidden)
+    # Les sources et leurs contrats se lisent par le service commun (ticket 29e685a2).
+    for name in ("read_entries", "read_contracts"):
+        monkeypatch.setattr(source_actions, name, forbidden)
     return seen
 
 
