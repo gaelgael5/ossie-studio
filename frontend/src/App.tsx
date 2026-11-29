@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { type ReactElement, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
 import { Layout } from './components/Layout'
@@ -59,7 +59,7 @@ function AfterLogin() {
 }
 
 /** Page réservée aux personnes connectées, qui y revient après la connexion. */
-function RequireLogin({ authenticated, children }: { authenticated: boolean; children: JSX.Element }) {
+function RequireLogin({ authenticated, children }: { authenticated: boolean; children: ReactElement }) {
   const location = useLocation()
   return authenticated ? children : <Navigate to={loginWithNext(location.pathname + location.search)} replace />
 }
@@ -103,7 +103,7 @@ function AppRoutes() {
   const caps = sessionCapabilities(session.data)
   // Un utilisateur authentifié mais sans la capacité est renvoyé à l'accueil ;
   // la vraie protection est côté serveur (403). Le routage ne fait que masquer.
-  const gate = (capability: string, element: JSX.Element) =>
+  const gate = (capability: string, element: ReactElement) =>
     !authenticated ? <Navigate to="/login" replace /> : caps.includes(capability) ? element : <Navigate to="/" replace />
 
   return (
