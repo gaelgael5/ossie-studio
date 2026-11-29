@@ -7,6 +7,21 @@ import { CartographiePage } from '../pages/CartographiePage'
 import { CartoObjectPage } from './CartoObjectPage'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+// L'éditeur des propriétés d'un type (jsonjoy-builder, Monaco), dans la fenêtre
+// « Modifier le type » (ticket dc564209) : un bouton qui ajoute une propriété.
+vi.mock('../referentiels/SchemaEditor', () => ({
+  default: ({ parsed, onVisual }: { parsed: { ok: boolean; model?: Record<string, unknown> }; onVisual: (s: Record<string, unknown>) => void }) =>
+    parsed.ok ? (
+      <button
+        type="button"
+        onClick={() =>
+          onVisual({ ...parsed.model, properties: { ...((parsed.model!.properties ?? {}) as object), Process: { type: 'string' } } })
+        }
+      >
+        ajouter Process
+      </button>
+    ) : null,
+}))
 // BlockNote est remplacé par un champ texte, comme dans les tests de la Curation.
 vi.mock('../components/MarkdownEditor', async () => {
   const { useEffect, useRef } = await import('react')
@@ -119,7 +134,27 @@ function setup(
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/catalogue`) body = CATALOG
       else if (path === `${BASE}/types`) body = { readonly: false, types: TYPES }
-      else if (path === `${BASE}/types/application`) body = { object_schema: options.schema ?? APP_SCHEMA, categories: options.categories ?? { categories: [], properties: {} } }
+      else if (path === `${BASE}/types/application` && method === 'PUT') body = { saved: true }
+      else if (path === `${BASE}/types/application`) {
+        const document = { title: 'Application', 'x-archimate': 'ApplicationComponent', type: 'object', properties: { criticite: { type: 'string' } } }
+        body = {
+          object_schema: options.schema ?? APP_SCHEMA,
+          categories: options.categories ?? { categories: [], properties: {} },
+          slug: 'application',
+          title: 'Application',
+          archimate: 'ApplicationComponent',
+          path: 'cartographie/types/application.schema.yaml',
+          document,
+          yaml: 'title: Application\nx-archimate: ApplicationComponent\ntype: object\nproperties:\n  criticite:\n    type: string\n',
+          objects: 1,
+          usage: {},
+          state: null,
+          problems: [],
+          relations: [],
+          space_types: [],
+          extend_path: 'cartographie/types/application.extend.yaml',
+        }
+      }
       else if (path === `${BASE}/objets` && method === 'GET') body = { readonly: false, objects: OBJECTS }
       else if (path === `${BASE}/modeles`) body = { readonly: false, models: [], rules: [] }
       else if (path === `${BASE}/processus`) body = { readonly: false, processes: [] }
@@ -167,6 +202,35 @@ const names = () => screen.getAllByRole('link').filter((a) => a.classList.contai
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+describe('Cartographie — « Modifier le type » depuis la fiche (ticket dc564209)', () => {
+  it('l’édition du type s’ouvre dans une fenêtre ; Enregistrer écrit le type, ferme et relit la fiche', async () => {
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE')
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Modifier le type' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Modifier le type « Application »' })
+    await user.click(await within(dialog).findByRole('button', { name: 'ajouter Process' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Modifier le type/ })).not.toBeInTheDocument())
+    const put = calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/types/application`)!
+    expect(String(put.body)).toContain('"process"')
+    // La fiche est relue (son schéma), sans quitter l'écran.
+    expect(calls.filter((c) => c.method === 'GET' && c.path === `${BASE}/objets/application/APP-BOUTIQUE`).length).toBeGreaterThan(1)
+    expect(screen.getByRole('heading', { name: 'Boutique en ligne' })).toBeInTheDocument()
+  })
+
+  it('Fermer une fenêtre modifiée le demande', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE')
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Modifier le type' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Modifier le type « Application »' })
+    await user.click(await within(dialog).findByRole('button', { name: 'ajouter Process' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Fermer' }))
+    expect(await screen.findByRole('button', { name: 'Continuer sans enregistrer' })).toBeInTheDocument()
+  })
 })
 
 describe('Cartographie — onglet Objets (ticket 6f71bcba)', () => {
@@ -429,6 +493,8 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
     expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
+    // Ticket dc564209 : sans le droit de modifier, le lien vers la page du type reste.
+    expect(screen.getByRole('link', { name: 'Modifier le type ↗' })).toBeInTheDocument()
   })
 })
 

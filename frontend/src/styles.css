@@ -2537,6 +2537,15 @@ td .raw-ref-menu {
 .modal-head h2 {
   margin: 0;
 }
+/* « Modifier le type » depuis la fiche d'un objet (ticket dc564209) : l'onglet
+   Propriétés entier (éditeur, Inspecteur, YAML) demande toute la largeur. */
+.carto-type-dialog {
+  width: min(1600px, 100%);
+}
+.carto-type-dialog-head {
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .modal-foot {
   justify-content: flex-end;
   gap: 8px;

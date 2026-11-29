@@ -24,6 +24,7 @@ import { asciiLower } from '../slug'
 import { useWorkspace } from '../workspace'
 import type { FieldProblems } from '../referentiels/ValuePanel'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
+import { TypeEditDialog } from './CartoTypePage'
 import { ArchimateIcon } from './ArchimateIcon'
 import { FoldedProperties, isEmpty, missingRequired, propertyNames } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
@@ -661,6 +662,7 @@ function PropertiesSection({
   onOpen: (property: string) => void
 }) {
   const { t } = useTranslation()
+  const [editingType, setEditingType] = useState(false)
   const all = propertyNames(schema)
   // Les propriétés liées à un référentiel (ticket 43478978) se choisissent dans ses
   // valeurs, au-dessus des autres : elles sortent de la liste.
@@ -671,12 +673,23 @@ function PropertiesSection({
     <section className="panel carto-section" aria-label={t('cartoPropertiesOf', { type: typeTitle })}>
       <div className="row carto-section-head">
         <h2 className="carto-detail-title">{t('cartoPropertiesOf', { type: typeTitle || '—' })}</h2>
-        {typeSlug ? (
+        {/* Ticket dc564209 : avec le droit de modifier, l'édition du type s'ouvre
+            par-dessus la fiche (rien n'est perdu de l'objet en cours) ; sans lui, le
+            lien vers la page du type, en lecture. */}
+        {typeSlug && !readOnly ? (
+          <button type="button" className="btn btn-sm" onClick={() => setEditingType(true)}>
+            {t('cartoEditTypeHere')}
+          </button>
+        ) : null}
+        {typeSlug && readOnly ? (
           <Link to={`/cartographie/types/${encodeURIComponent(typeSlug)}`} className="link-strong small">
             {t('cartoEditType')}
           </Link>
         ) : null}
       </div>
+      {editingType ? (
+        <TypeEditDialog spaceId={spaceId} branchId={branchId} slug={typeSlug} onClose={() => setEditingType(false)} />
+      ) : null}
       {!schema ? <p className="muted">{t('cartoChooseTypeFirst')}</p> : null}
       {schema && all.length === 0 ? <p className="muted">{t('cartoNoProperties')}</p> : null}
       {schema ? (

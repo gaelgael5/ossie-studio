@@ -100,6 +100,64 @@ function CartoTypeScreen({ spaceId, branchId, slug }: { spaceId: string; branchI
   )
 }
 
+/**
+ * La fenêtre « Modifier le type » de la fiche d'un objet (ticket dc564209, Gael :
+ * « ça fait l'édition directement dans la fenêtre sans rebondir dans la gestion des
+ * types ») : l'onglet Propriétés du type, tel quel, par-dessus la fiche. Elle
+ * s'inscrit au registre des modifications de la fiche (pas de second fournisseur :
+ * la garde de navigation n'en supporte qu'un).
+ */
+export function TypeEditDialog({
+  spaceId,
+  branchId,
+  slug,
+  onClose,
+}: {
+  spaceId: string
+  branchId: string
+  slug: string
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const catalog = useQuery({
+    queryKey: ['carto-catalog'],
+    queryFn: () => api.getCartoCatalog(spaceId, branchId),
+    staleTime: Infinity,
+  })
+  const detail = useQuery({
+    queryKey: ['carto-type', spaceId, branchId, slug],
+    queryFn: () => api.getCartoType(spaceId, branchId, slug),
+  })
+  const errors = [
+    ...(catalog.error ? errorMessages(t, catalog.error) : []),
+    ...(detail.error ? errorMessages(t, detail.error) : []),
+  ]
+  return (
+    <div className="modal-backdrop">
+      <div role="dialog" aria-modal="true" aria-label={t('cartoEditTypeTitle', { type: detail.data?.title ?? slug })} className="panel modal-panel carto-type-dialog stack">
+        <ErrorList messages={errors} />
+        {detail.isLoading || catalog.isLoading ? <p className="muted">{t('loading')}</p> : null}
+        {errors.length > 0 ? (
+          <button type="button" className="btn btn-sm" onClick={onClose}>
+            {t('close')}
+          </button>
+        ) : null}
+        {detail.data && catalog.data ? (
+          <TypeEditor
+            key={detail.data.slug}
+            spaceId={spaceId}
+            branchId={branchId}
+            detail={detail.data}
+            catalog={catalog.data}
+            readOnly={false}
+            embedded={{ onClose }}
+          />
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
 /** Ce qui empêche d'enregistrer le document tel qu'il est, avant l'envoi. */
 type Guard =
   | { kind: 'keys'; keys: string }
@@ -125,12 +183,16 @@ function TypeEditor({
   detail,
   catalog,
   readOnly,
+  embedded,
 }: {
   spaceId: string
   branchId: string
   detail: CartoTypeDetail
   catalog: CartoCatalog
   readOnly: boolean
+  /** Dans la fenêtre « Modifier le type » de la fiche d'un objet (ticket dc564209) :
+   * l'onglet Propriétés seul, ses propres Annuler / Enregistrer / Fermer. */
+  embedded?: { onClose: () => void }
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -153,7 +215,7 @@ function TypeEditor({
     setShownCats(detail.categories)
     setCats(detail.categories)
   }
-  const [tab, setTab] = useState<Tab>('summary')
+  const [tab, setTab] = useState<Tab>(embedded ? 'properties' : 'summary')
   // La propriété choisie dans la liste de gauche, que l'Inspecteur montre (ticket
   // 053d7451). `resetId` remonte l'Inspecteur après « Annuler ».
   const [picked, setPicked] = useState<string | null>(null)
@@ -172,7 +234,8 @@ function TypeEditor({
     Promise.all(
       // Les imports aussi : une propriété renommée l'est dans leurs correspondances
       // et leur template (ticket 859579bb).
-      ['carto-types', 'carto-type', 'draft', 'draftChanges', 'referentielImport', 'referentielImportPreview'].map((k) =>
+      // La fiche d'un objet aussi : elle lit le schéma de son type (ticket dc564209).
+      ['carto-types', 'carto-type', 'carto-object', 'draft', 'draftChanges', 'referentielImport', 'referentielImportPreview'].map((k) =>
         queryClient.invalidateQueries({ queryKey: [k] }),
       ),
     )
@@ -202,10 +265,12 @@ function TypeEditor({
   )
   // Le bouton « Enregistrer » du haut enregistre aussi le template et les réglages
   // de l'import ouvert (ticket 91ce0a65 : plus de bouton « Enregistrer le template »).
-  const all = useSaveDirty([EDITOR_ID, 'import'])
+  const all = useSaveDirty(embedded ? [EDITOR_ID] : [EDITOR_ID, 'import'])
   const tabRef = useRef<Tab>('summary')
   tabRef.current = tab
-  useSaveShortcut(() => (tabRef.current === 'imports' ? 'import' : EDITOR_ID))
+  // Dans la fenêtre, Ctrl+S reste celui de la fiche de l'objet : le préfixe ne
+  // désigne rien ici, le type s'enregistre par le bouton de la fenêtre.
+  useSaveShortcut(() => (embedded ? '\u0000' : tabRef.current === 'imports' ? 'import' : EDITOR_ID))
   // Changer d'onglet (bug 9cf80cdb) : Résumé, Propriétés et Relations partagent le
   // texte en mémoire, rien à demander entre eux. Imports lit le type enregistré :
   // y aller avec un type modifié le demande. En sortir démonte l'import ouvert :
@@ -269,6 +334,40 @@ function TypeEditor({
       : []
   return (
     <>
+      {embedded ? (
+        <div className="row modal-head carto-type-dialog-head">
+          <h2>{t('cartoEditTypeTitle', { type: title || detail.slug })}</h2>
+          <div className="page-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={!all.dirty}
+              onClick={() => {
+                all.discard()
+                save.reset()
+              }}
+            >
+              {t('refCancel')}
+            </button>
+            <BusyButton
+              type="button"
+              className="btn btn-primary"
+              busy={save.isPending || all.busy}
+              busyText={t('refSaveBusy')}
+              disabled={!all.dirty || !all.saveable}
+              onClick={() => {
+                // Enregistré sans refus : la fenêtre se ferme sur la fiche relue.
+                if (parsed.ok) save.mutate(parsed.model, { onSuccess: () => embedded.onClose() })
+              }}
+            >
+              {t('refSave')}
+            </BusyButton>
+            <button type="button" className="btn" onClick={() => guardSwitch([EDITOR_ID], embedded.onClose)}>
+              {t('close')}
+            </button>
+          </div>
+        </div>
+      ) : (
       <div>
         <div className="breadcrumb">
           {t('cartoTitle')} › <Link to="/cartographie/types">{t('cartoTabTypes')}</Link> › {detail.slug}
@@ -348,6 +447,7 @@ function TypeEditor({
           {t('cartoBackToTypes')}
         </Link>
       </div>
+      )}
       <ErrorList messages={detail.problems.map((p) => t('cartoFileProblem', { code: p.code, field: p.field || p.detail }))} />
       {/* Sous l'en-tête et non sous les éditeurs : un enregistrement refusé (nom de
           propriété invalide…) passait inaperçu en bas de page (ticket 859579bb). */}
@@ -365,6 +465,7 @@ function TypeEditor({
           rendait la page illisible sur un type de quelques dizaines d'objets. */}
       {saveProblems.length > 0 ? <ProblemSummary problems={saveProblems} typePath={detail.path} /> : null}
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+      {embedded ? null : (
       <div className="tabs" role="tablist">
         {(['summary', 'properties', 'relations', 'imports'] as Tab[]).map((key) => (
           <button
@@ -379,6 +480,7 @@ function TypeEditor({
           </button>
         ))}
       </div>
+      )}
       {switchDialog}
       {/* Le bandeau ArchiMate vit dans l'onglet « Résumé », ouvert en premier
           (ticket e2b9d7de). */}
