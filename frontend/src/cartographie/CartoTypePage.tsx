@@ -25,6 +25,7 @@ import type { Deviations } from './TypeRelations'
 import { IconButton } from '../components/IconButton'
 import { TypeInspector } from './TypeInspector'
 import type { SaveProblem } from './TypeInspector'
+import { ProblemSummary } from './ProblemSummary'
 
 // Fenêtre d'édition d'un type de cartographie (ticket 5c39d4df), sur le modèle de
 // l'onglet Modèle des Référentiels : propriétés de base ArchiMate en lecture
@@ -360,18 +361,9 @@ function TypeEditor({
           ))}
         </ul>
       ) : null}
-      {saveProblems.length > 0 ? (
-        <ul className="carto-problems">
-          {saveProblems.map((p, i) => (
-            <li key={i} className="mono small">
-              {p.field ? `${p.field} · ` : ''}
-              {t(`cartoProblem_${p.code}`, { defaultValue: p.code })}
-              {p.detail && p.code.startsWith('relations_') ? ` : ${p.detail}` : ''}
-              {p.path !== detail.path ? ` (${p.path})` : ''}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {/* Regroupés par propriété et par cause (bug af5b30cf) : une ligne par objet
+          rendait la page illisible sur un type de quelques dizaines d'objets. */}
+      {saveProblems.length > 0 ? <ProblemSummary problems={saveProblems} typePath={detail.path} /> : null}
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
       <div className="tabs" role="tablist">
         {(['summary', 'properties', 'relations', 'imports'] as Tab[]).map((key) => (
