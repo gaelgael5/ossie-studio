@@ -11,6 +11,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import SchemaEditor from '../referentiels/SchemaEditor'
+import { technicalNames } from './propertySettings'
 import { fromVisual, modelText, parseModel } from '../referentiels/modelRules'
 import type { RefModel } from '../referentiels/modelRules'
 import { UnsavedProvider, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
@@ -221,7 +222,9 @@ function TypeEditor({
     if (!parsed.ok) return
     // L'éditeur visuel ne connaît que les propriétés : le libellé et le type
     // ArchiMate du document courant sont gardés.
-    const next = fromVisual(parsed.model, schema)
+    // Un nom saisi hors règle (« Process ») prend sa forme technique, le nom saisi
+    // devient le libellé (bug 95ff4e41).
+    const next = technicalNames(fromVisual(parsed.model, schema))
     next[ARCHIMATE] = parsed.model[ARCHIMATE]
     // Une propriété renommée garde sa catégorie, une propriété retirée la perd.
     const after = Object.keys(next.properties ?? {})

@@ -1,5 +1,6 @@
 import type { CartoCategories } from '../apiClient'
 import type { RefModel } from '../referentiels/modelRules'
+import { asciiLower } from '../slug'
 import { type Schema, controlOf, isEmpty, itemsOf } from '../propertyGrid/controls'
 
 // Les réglages d'une propriété ajoutée d'un type de cartographie, tels que l'Inspecteur
@@ -19,6 +20,51 @@ export const ITEM_TYPES = ['string', 'integer', 'number', 'boolean', 'object']
 export const STRING_FORMATS = ['date', 'date-time']
 /** Nom d'une propriété (`_PROPERTY_NAME` côté serveur). */
 export const PROPERTY_NAME = '^[a-z][a-z0-9_]*$'
+
+/** La forme technique d'un nom saisi : « Date de début » → `date_de_debut` ; vide si
+ *  rien n'en reste qui commence par une lettre (« 123 »). */
+export function technicalName(label: string): string {
+  return asciiLower(label)
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^[^a-z]+/, '')
+    .replace(/_+$/, '')
+}
+
+/**
+ * Les propriétés dont le nom sort de la règle du serveur (`PROPERTY_NAME`) reçoivent
+ * leur forme technique, et le nom saisi devient leur libellé s'il n'en ont pas (bug
+ * 95ff4e41, Gael : « tu copies le nom dans le libellé puis tu le slugify »). Fait ici,
+ * au retour de l'éditeur visuel, parce que son formulaire d'ajout (jsonjoy-builder)
+ * n'est pas à nous. Forme vide ou déjà prise : le nom reste, le serveur le refusera
+ * avec son message plutôt que d'écraser une autre propriété. `required` suit ; l'ordre
+ * des propriétés est gardé. Rend le modèle lui-même quand rien ne change.
+ */
+export function technicalNames(model: RefModel): RefModel {
+  const props = model.properties as Record<string, Schema> | undefined
+  if (!props) return model
+  const valid = new RegExp(PROPERTY_NAME)
+  const renamed: Record<string, string> = {}
+  const taken = new Set(Object.keys(props))
+  for (const name of Object.keys(props)) {
+    if (valid.test(name)) continue
+    const target = technicalName(name)
+    if (!target || taken.has(target)) continue
+    renamed[name] = target
+    taken.add(target)
+  }
+  if (Object.keys(renamed).length === 0) return model
+  const properties = Object.fromEntries(
+    Object.entries(props).map(([name, schema]) => {
+      const to = renamed[name]
+      if (!to) return [name, schema]
+      const keep = typeof schema === 'object' && schema !== null && typeof schema.title === 'string' && schema.title.trim()
+      return [to, keep ? schema : { ...schema, title: name }]
+    }),
+  )
+  const next: RefModel = { ...model, properties }
+  if (Array.isArray(model.required)) next.required = model.required.map((n) => renamed[n] ?? n)
+  return next
+}
 
 const NUMERIC = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'enum', 'default']
 /** Les mots-clés du schéma qu'un type de propriété gère, hors `type`, `title`, `description`. */
