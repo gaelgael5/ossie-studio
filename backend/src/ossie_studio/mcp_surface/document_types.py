@@ -561,7 +561,8 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     ),
     DocumentType(
         name="carto_modele",
-        validation=(_READABLE, _REFERENCES),
+        # `carto` : les contrôles du modèle dans la publication (ticket 8b97e443).
+        validation=(_READABLE, _CARTO, _REFERENCES),
         description="A model of the map: the objects it keeps and its views.",
         label="modèle de cartographie",
         identity=(IdentityField("slug", "Slug of the model.", _SLUG),),
@@ -580,7 +581,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     ),
     DocumentType(
         name="carto_graphique",
-        validation=(_READABLE,),
+        validation=(_READABLE, _CARTO),
         description="The drawing of a model: positions and sizes per view.",
         label="graphique d'un modèle",
         identity=(IdentityField("slug", "Slug of the model.", _SLUG),),
@@ -596,7 +597,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     ),
     DocumentType(
         name="carto_regles",
-        validation=(_READABLE,),
+        validation=(_READABLE, _CARTO),
         description="A rules file: how the types of the space translate to ArchiMate.",
         label="règles de cartographie",
         identity=(IdentityField("slug", "Slug of the rules file.", f"{_SLUG}, e.g. 'standard'"),),
@@ -612,7 +613,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     ),
     DocumentType(
         name="processus",
-        validation=(_REFERENCES,),
+        validation=(_CARTO, _REFERENCES),
         description=(
             "A BPMN 2.0 process (XML, diagram included) detailing a business process of the map."
         ),
@@ -1146,6 +1147,8 @@ DOCUMENT_TYPES = (
             _READABLE,
             RuleDeclaration("broken_ref", "cross_file"),
             RuleDeclaration("orphan_asset", "cross_file", "warning"),
+            # Classifications invalides, liens de référentiel cassés (ticket 108a4a81).
+            RuleDeclaration("asset_checks", "cross_file", "warning"),
         ),
         description=(
             "The schema of an asset retained from a raw object for the semantic layer. "

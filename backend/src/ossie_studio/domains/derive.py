@@ -102,22 +102,30 @@ def dataset_name(asset: dict[str, Any], key: AssetKey, taken: set[str]) -> str:
     return candidate
 
 
+def asset_properties(asset: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Propriétés de l'asset qui peuvent devenir des champs (les nœuds objets)."""
+    return _properties(asset)
+
+
+def field_from_property(prop_name: str, prop: dict[str, Any]) -> DomainField:
+    """Champ d'un dataset dérivé tiré d'une propriété de son asset : à la
+    dérivation comme à l'ajout d'un champ disponible (ticket f4cf2f77)."""
+    return DomainField(
+        name=prop_name,
+        expression=prop_name,
+        description=str(prop.get("x-description") or prop.get("description") or ""),
+        label=str(prop.get("x-businessName") or ""),
+        datatype=datatype_of(prop),
+        property=prop_name,
+        # Hérité de l'asset (ticket 65235f64), tenu à jour par `domains.follow`.
+        referentiel=link_of(prop),
+    )
+
+
 def dataset_from_asset(key: AssetKey, asset: dict[str, Any], name: str) -> Dataset:
     consultable = is_consultable(asset)
     props = _properties(asset)
-    fields = [
-        DomainField(
-            name=prop_name,
-            expression=prop_name,
-            description=str(prop.get("x-description") or prop.get("description") or ""),
-            label=str(prop.get("x-businessName") or ""),
-            datatype=datatype_of(prop),
-            property=prop_name,
-            # Hérité de l'asset (ticket 65235f64), tenu à jour par `domains.links`.
-            referentiel=link_of(prop),
-        )
-        for prop_name, prop in props.items()
-    ]
+    fields = [field_from_property(prop_name, prop) for prop_name, prop in props.items()]
     names = set(props)
 
     def keep(columns: Iterable[Any]) -> list[str]:

@@ -164,6 +164,9 @@ ERROR_CODES: tuple[str, ...] = (
     "dataset_derived_readonly",
     "dataset_not_found",
     "dataset_change_impacts",
+    # Champs disponibles d'un dataset dérivé (ticket f4cf2f77).
+    "dataset_not_derived",
+    "field_not_available",
     "review_branch_behind",
     "review_stale",
     "draft_path_invalid",

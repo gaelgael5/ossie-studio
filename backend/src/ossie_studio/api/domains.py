@@ -39,6 +39,7 @@ from ossie_studio.domains.documents import (
     read_domain,
     write_domain,
 )
+from ossie_studio.domains.follow import AssetState, add_fields, asset_states, read_asset
 from ossie_studio.domains.links import field_link_views, link_manual_field, unlink_manual_field
 from ossie_studio.domains.manual import DatasetInput, FieldInput, Impact, save_manual_dataset
 from ossie_studio.drafts.workdir import DraftWorkdir
@@ -164,6 +165,14 @@ class ManualDatasetBody(BaseModel):
         )
 
 
+class FieldsBody(BaseModel):
+    """Champs disponibles de l'asset à reprendre dans un dataset dérivé (ticket
+    f4cf2f77)."""
+
+    model_config = ConfigDict(extra="forbid")
+    fields: list[str] = []
+
+
 class FieldLinkBody(BaseModel):
     """Lier des champs d'un dataset manuel (ticket 80bb56af) : même forme que pour
     un asset (`{champ : propriété du référentiel}`, tout le groupe d'une clé
@@ -240,6 +249,9 @@ def _domain_error(exc: DomainError) -> ApiError:
         "key_field_missing": 400,
         "dataset_derived_readonly": 409,
         "dataset_not_found": 404,
+        # Champs disponibles d'un dataset dérivé (ticket f4cf2f77).
+        "dataset_not_derived": 409,
+        "field_not_available": 409,
     }
     code = exc.code if exc.code in known else "domain_invalid"
     return ApiError(code, status_code=known.get(exc.code, 400), detail=exc.detail)
@@ -290,10 +302,14 @@ async def _graph(conn: ConnDep, ctx: _Ctx, branch_id: uuid.UUID) -> ReferenceGra
 
 
 def _dataset_payload(
-    ds: Dataset, targets: Mapping[str, LinkTarget] | None = None
+    ds: Dataset,
+    targets: Mapping[str, LinkTarget] | None = None,
+    state: AssetState | None = None,
 ) -> dict[str, object]:
     """`targets` (référentiels de la vue) : donné, chaque champ lié porte l'état de
-    son lien (tickets 65235f64, 80bb56af) ; sinon le lien brut seulement."""
+    son lien (tickets 65235f64, 80bb56af) ; sinon le lien brut seulement.
+    `state` (dataset dérivé) : l'état de son asset et ses champs disponibles
+    (ticket f4cf2f77) ; sinon `asset_state` vaut None."""
     views = field_link_views(ds, targets) if targets is not None else {}
 
     def field_payload(f: DomainField) -> dict[str, object]:
@@ -312,6 +328,8 @@ def _dataset_payload(
         "fields": [field_payload(f) for f in ds.fields],
         "primary_key": ds.primary_key,
         "unique_keys": ds.unique_keys,
+        "asset_state": state.state if state else None,
+        "available_fields": [asdict(a) for a in state.available] if state else [],
     }
 
 
@@ -328,10 +346,15 @@ def _summary(domain: Domain) -> dict[str, object]:
     }
 
 
-def _detail(domain: Domain, targets: Mapping[str, LinkTarget] | None = None) -> dict[str, object]:
+def _detail(
+    domain: Domain,
+    targets: Mapping[str, LinkTarget] | None = None,
+    states: Mapping[str, AssetState] | None = None,
+) -> dict[str, object]:
+    found = states or {}
     return {
         **_summary(domain),
-        "datasets": [_dataset_payload(d, targets) for d in domain.datasets],
+        "datasets": [_dataset_payload(d, targets, found.get(d.name)) for d in domain.datasets],
         "relationships": [asdict(r) for r in domain.relationships],
         "references": [asdict(r) for r in domain.references],
         # Types proposés par le formulaire du dataset manuel : servis d'ici pour que
@@ -413,15 +436,18 @@ async def get_branch_domain(
     name: str,
 ) -> dict[str, object]:
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+
+    def read(root: Path) -> tuple[Domain, dict[str, LinkTarget], dict[str, AssetState]]:
+        domain = _read_or_raise(root, name)
+        return domain, read_targets(root), asset_states(root, domain)
+
     try:
-        domain, targets = await ctx.read(
-            lambda root: (_read_or_raise(root, name), read_targets(root))
-        )
+        domain, targets, states = await ctx.read(read)
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except DomainError as exc:
         raise _domain_error(exc) from None
-    return _detail(domain, targets)
+    return _detail(domain, targets, states)
 
 
 @router.patch("/{name}")
@@ -571,6 +597,49 @@ async def edit_manual_dataset(
     """Modifie un dataset manuel ; un dataset dérivé est refusé (lecture seule)."""
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     return await _save_manual(ctx, user.email, name, body, dataset)
+
+
+@router.post("/{name}/datasets/{dataset}/fields")
+async def add_derived_dataset_fields(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: CurationWrite,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    dataset: str,
+    body: FieldsBody,
+) -> dict[str, object]:
+    """Reprend dans un dataset dérivé des champs que son asset a gagnés (ticket
+    f4cf2f77) : l'écran du domaine les propose, ils ne sont jamais ajoutés seuls."""
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+    added: list[str] = []
+
+    def write(root: Path) -> None:
+        domain = _read_or_raise(root, name)
+        ds = domain.dataset(dataset)
+        if ds is None:
+            raise DomainError("dataset_not_found", dataset)
+        if not ds.derived or ds.asset is None:
+            raise DomainError("dataset_not_derived", dataset)
+        asset = read_asset(root, ds.asset)
+        if asset is None:
+            raise _NotRetained(ds.asset.path)
+        added[:] = add_fields(domain, dataset, asset, body.fields)
+        write_domain(root, domain)
+
+    intent = f"domaine {name} : reprendre {', '.join(body.fields)} dans {dataset}"
+    try:
+        await ctx.write(user.email, intent, write)
+    except _NotFound:
+        raise ApiError("domain_not_found", status_code=404, name=name) from None
+    except _NotRetained as exc:
+        raise ApiError("asset_not_retained", status_code=404, path=exc.path) from None
+    except DomainError as exc:
+        raise _domain_error(exc) from None
+    log.info("domain_fields_added", name=name, dataset=dataset, fields=added, author=user.email)
+    return {"ok": True, "fields": added}
 
 
 def _keys(body: AddBody) -> list[tuple[str, str]]:

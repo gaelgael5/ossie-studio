@@ -1591,6 +1591,26 @@ export interface DomainDataset {
   fields: DomainField[]
   primary_key: string[]
   unique_keys: string[][]
+  /** Dataset dérivé (ticket f4cf2f77) : `orphan` l'objet raw de l'asset a disparu,
+   * `missing` l'asset n'est plus retenu ; null pour un dataset manuel. */
+  asset_state?: 'ok' | 'orphan' | 'missing' | null
+  /** Propriétés de l'asset que le dataset ne reprend pas : proposées, jamais ajoutées seules. */
+  available_fields?: { name: string; datatype: string }[]
+}
+/** Effet d'une écriture d'asset sur un dataset dérivé d'un domaine (ticket f4cf2f77). */
+export interface DomainChange {
+  domain: string
+  dataset: string
+  kind:
+    | 'datatype'
+    | 'field_removed'
+    | 'relationship_removed'
+    | 'reference_removed'
+    | 'primary_key_removed'
+    | 'unique_key_removed'
+  name: string
+  before: string
+  after: string
 }
 // Dataset manuel (ticket 1c68a20a).
 export interface ManualFieldBody {
@@ -2772,12 +2792,12 @@ export const api = {
     path: string,
     fields: string[] | null,
   ) =>
-    apiFetch<{ ok: boolean; commit: string | null }>(
+    apiFetch<{ ok: boolean; commit: string | null; domain_changes?: DomainChange[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/retain`,
       { method: 'POST', body: JSON.stringify({ path, fields }) },
     ),
   retainAssets: (spaceId: string, branchId: string, slug: string, paths: string[]) =>
-    apiFetch<{ ok: boolean; commit: string | null; retained: string[] }>(
+    apiFetch<{ ok: boolean; commit: string | null; retained: string[]; domain_changes?: DomainChange[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/retain-many`,
       { method: 'POST', body: JSON.stringify({ paths }) },
     ),
@@ -2798,7 +2818,7 @@ export const api = {
     slug: string,
     paths: string[] | null,
   ) =>
-    apiFetch<{ ok: boolean; commit: string | null; refreshed: string[] }>(
+    apiFetch<{ ok: boolean; commit: string | null; refreshed: string[]; domain_changes?: DomainChange[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/refresh`,
       { method: 'POST', body: JSON.stringify({ paths }) },
     ),
@@ -2807,7 +2827,7 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/review`,
     ),
   applyReview: (spaceId: string, branchId: string, slug: string, body: ReviewApplyBody) =>
-    apiFetch<{ ok: boolean; commit: string | null }>(
+    apiFetch<{ ok: boolean; commit: string | null; domain_changes?: DomainChange[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/review/apply`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
@@ -3095,6 +3115,18 @@ export const api = {
     apiFetch<DomainDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/references/${encodeURIComponent(reference)}`,
       { method: 'DELETE' },
+    ),
+  // Reprendre des champs disponibles de l'asset dans un dataset dérivé (ticket f4cf2f77).
+  addDomainDatasetFields: (
+    spaceId: string,
+    branchId: string,
+    name: string,
+    dataset: string,
+    fields: string[],
+  ) =>
+    apiFetch<{ ok: boolean; fields: string[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/datasets/${encodeURIComponent(dataset)}/fields`,
+      { method: 'POST', body: JSON.stringify({ fields }) },
     ),
   removeDomainDataset: (spaceId: string, branchId: string, name: string, dataset: string) =>
     apiFetch<void>(
