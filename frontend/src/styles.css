@@ -3081,8 +3081,10 @@ td.cell-error {
 /* Type de cartographie (ticket f40f87f7) : le contenu du sous-onglet collé au bord
    gauche ; l'éditeur de template réduit d'environ 20 % (≈ 60 % de la largeur), la
    colonne des icônes et du résultat prend le reste. */
-.ref-template-layout-wide {
-  grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+/* Deux classes : `.ref-template-layout`, plus bas dans la feuille, l'emporterait.
+   21fr / 19fr : à 2000 px, l'éditeur passe d'environ 1180 px à 940 px (−20 %). */
+.ref-template-layout.ref-template-layout-wide {
+  grid-template-columns: minmax(0, 21fr) minmax(280px, 19fr);
 }
 .ref-imports-layout-full {
   grid-template-columns: minmax(0, 1fr);
