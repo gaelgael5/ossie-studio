@@ -37,7 +37,6 @@ from ossie_studio.sources.contracts import (
     ContractNotFoundError,
     deposit_contract_fn,
     read_contract_bytes,
-    read_contracts_view,
     remove_contract_fn,
 )
 from ossie_studio.sources.curation_assets import source_classifications
@@ -59,7 +58,6 @@ from ossie_studio.sources.service import (
     SourceNotFoundError,
     declare_source,
     delete_source,
-    list_sources,
     update_source,
 )
 from ossie_studio.sources.source_error import SourceError
@@ -140,7 +138,10 @@ async def list_branch_sources(
     slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
-        entries = await list_sources(workdir, space, slug, username, token)
+        # La même lecture que le type de document « source » de l'agent (29e685a2).
+        entries = await workdir.read_branch(
+            space.id, slug, space.repo_url, username, token, actions.read_entries
+        )
         # Niveau de classification de chaque source, dérivé de ses assets
         # (ticket 5e8680d7, critère 9), valeurs posées par règle comprises
         # (ticket 568a0547) : lues dans l'index de l'explorateur, à jour.
@@ -474,7 +475,7 @@ async def list_branch_contracts(
             space.repo_url,
             username,
             token,
-            lambda wc: read_contracts_view(wc, slug),
+            lambda wc: actions.read_contracts(wc, slug),
         )
     except WorkdirError as exc:
         raise _workdir_http_error(exc) from None
@@ -568,7 +569,8 @@ async def download_branch_contract(
         content = read_contract_bytes(wc, slug, version)
         if content is None:
             return None
-        view = next((v for v in read_contracts_view(wc, slug) if v.entry.version == version), None)
+        views = actions.read_contracts(wc, slug)
+        view = next((v for v in views if v.entry.version == version), None)
         name = view.entry.original_file if view is not None else f"{version}.yaml"
         return content, name
 

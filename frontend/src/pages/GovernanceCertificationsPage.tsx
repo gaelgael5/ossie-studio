@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactElement, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
@@ -30,7 +30,7 @@ function rankColor(rank: number): string {
 // Rendu Markdown minimal des critères (titres, listes à puces, paragraphes).
 function Criteria({ text }: { text: string }) {
   const lines = text.split('\n')
-  const out: JSX.Element[] = []
+  const out: ReactElement[] = []
   let bullets: string[] = []
   const flush = (key: string) => {
     if (bullets.length) {

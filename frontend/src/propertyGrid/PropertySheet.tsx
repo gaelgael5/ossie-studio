@@ -45,15 +45,16 @@ import { objectUiSchema } from './uischema'
 // un clic sur la valeur ouvre le champ sur cette ligne seulement. Une valeur modifiée
 // porte un trait de la couleur primaire ; une erreur s'affiche sous le champ.
 //
-// Deux variantes partagent ces rendus : « inline » (édition en place, lignes de 28 px)
-// et « inspector » (grille compacte, lignes de 24 px).
+// Trois variantes partagent ces rendus : « inline » (édition en place, lignes de 28 px),
+// « inspector » (grille compacte, lignes de 24 px) et « form » (libellé au-dessus du
+// champ, aide dessous, valeur dans un cadre : Inspecteur d'un type, ticket cfb09a1b).
 
 const EMPTY = '—'
 
 /** Une erreur de validation telle que JSON Forms la rend (AJV, version de JSON Forms). */
 type ErrorObject = Parameters<NonNullable<JsonFormsI18nState['translateError']>>[0]
 
-export type SheetVariant = 'inline' | 'inspector'
+export type SheetVariant = 'inline' | 'inspector' | 'form'
 
 interface SheetContextValue {
   /** Les données de la fiche et leur remontée immédiate (JSON Forms ne remonte ses
@@ -68,6 +69,7 @@ interface SheetContextValue {
   readOnly: boolean
   editing: string | null
   setEditing: (path: string | null) => void
+  variant: SheetVariant
   /** Sections repliables (Inspecteur) : les titres repliés. */
   foldable: boolean
   folded: Set<string>
@@ -85,6 +87,7 @@ const SheetContext = createContext<SheetContextValue>({
   readOnly: true,
   editing: null,
   setEditing: () => undefined,
+  variant: 'inline',
   foldable: false,
   folded: new Set(),
   toggleFold: () => undefined,
@@ -205,10 +208,15 @@ function shortDate(value: string, lang: string): string {
   return date.toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-/** La valeur en lecture : texte normal, tiret atténué si vide. */
+/** La valeur en lecture : texte normal, tiret atténué si vide (en formulaire : « Non
+ *  renseigné », ou « Non » pour un interrupteur). */
 function ValueView({ schema, value, control }: { schema: Schema; value: unknown; control: Control }) {
   const { t, i18n } = useTranslation()
-  if (isEmpty(value)) return <span className="pg-empty">{EMPTY}</span>
+  const form = useContext(SheetContext).variant === 'form'
+  if (isEmpty(value)) {
+    if (!form) return <span className="pg-empty">{EMPTY}</span>
+    return <span className="pg-empty">{control === 'switch' ? t('pgNo') : t('pgFormEmpty')}</span>
+  }
   if (control === 'switch') {
     return value ? <span>{t('pgYes')}</span> : <span className="pg-empty">{t('pgNo')}</span>
   }
@@ -461,6 +469,8 @@ function Row({
   hint?: string
   children: ReactNode
 }) {
+  // En formulaire, l'aide se lit sous le libellé plutôt qu'au survol.
+  const form = useContext(SheetContext).variant === 'form'
   return (
     <div className={`pg-row${modified ? ' modified' : ''}${messages.length > 0 ? ' invalid' : ''}`} data-testid={`pg-row-${path}`}>
       <span className="pg-name" title={hint || label}>
@@ -468,6 +478,7 @@ function Row({
         {required ? <span className="pg-required">{' *'}</span> : null}
         {mark ? <span className="pg-mark">{mark}</span> : null}
       </span>
+      {form && hint ? <span className="pg-help">{hint}</span> : null}
       <div className="pg-cell">
         {children}
         {messages.length > 0 ? <span className="pg-error">{messages.join(' · ')}</span> : null}
@@ -790,6 +801,7 @@ export function PropertySheet({
       readOnly,
       editing,
       setEditing,
+      variant,
       foldable,
       folded,
       toggleFold: (name: string) =>
@@ -800,7 +812,7 @@ export function PropertySheet({
           return next
         }),
     }),
-    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, foldable, folded],
+    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded],
   )
   return (
     <SheetContext.Provider value={value}>

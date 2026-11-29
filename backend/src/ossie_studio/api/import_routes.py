@@ -51,7 +51,8 @@ from ossie_studio.imports.declaration import (
     TABULAR,
     Import,
     ImportDeclaration,
-    example_name,
+    original_name,
+    shown_example_name,
 )
 from ossie_studio.imports.engine import (
     DELETION_LABELS,
@@ -285,7 +286,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         return {
             **_summary(imp, last),
             "template": imp.template,
-            "example_name": example_name(imp.slug, imp.declaration.format),
+            "example_name": shown_example_name(imp.declaration),
             "example_size": len(imp.example),
             "paths": files.import_paths(folder(owner), imp.declaration),
         }
@@ -440,10 +441,15 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         raw = await file.read(MAX_EXAMPLE_BYTES + 1)
         if len(raw) > MAX_EXAMPLE_BYTES:
             raise ApiError("import_example_too_large", status_code=413, limit=MAX_EXAMPLE_BYTES)
+        name = original_name(file.filename)
+
+        def deposit(imp: Import) -> tuple[ImportDeclaration, str, bytes]:
+            # Le nom d'origine reste dans la déclaration (bug 41550d7b).
+            return replace(_detected(imp.declaration, raw), example_file=name), imp.template, raw
+
         return await update(
             request, conn, crypto, workdir, space_id, branch_id, user, slug,
-            "exemple de l'import",
-            lambda imp: (_detected(imp.declaration, raw), imp.template, raw),
+            "exemple de l'import", deposit,
         )  # fmt: skip
 
     @router.delete("/{slug}/exemple")
@@ -463,7 +469,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         return await update(
             request, conn, crypto, workdir, space_id, branch_id, user, slug,
             "retire l'exemple de l'import",
-            lambda imp: (imp.declaration, imp.template, b""),
+            lambda imp: (replace(imp.declaration, example_file=""), imp.template, b""),
         )  # fmt: skip
 
     @router.put("/{slug}/lecture")
@@ -867,7 +873,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         target, current, imp = await handle.read(read)
         deletion = imp.declaration.deletion
         if raw is None:
-            raw, file_name = imp.example, example_name(slug, imp.declaration.format)
+            raw, file_name = imp.example, shown_example_name(imp.declaration)
         example = _example_of(imp, None, raw)
         if not example.records:
             raise ApiError("import_file_empty", status_code=400)

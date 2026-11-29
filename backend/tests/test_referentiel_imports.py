@@ -19,7 +19,7 @@ from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.repo import model_path, values_path
 from ossie_studio.referentiels.values import dump_values
 from ossie_studio.spaces.branch_service import KIND_CHILD, db_create_branch
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.space_fixture import ApiSpace, admin_workdir, forge_edit, make_api_space
 
 MODEL: dict[str, Any] = {
     "title": "Délais",
@@ -124,6 +124,50 @@ async def test_exemple_csv_apercu_et_chemins(space: ApiSpace) -> None:
         )
     ).json()
     assert comma["columns"] == ["Pays;Mode;Delai"]
+
+
+async def test_le_nom_d_origine_du_fichier_d_exemple(app: FastAPI, space: ApiSpace) -> None:
+    """Bug 41550d7b : la page montre le nom du fichier déposé, pas son nom de rangement ;
+    un nouveau dépôt le remplace, sans chemin ; « Nettoyer » l'oublie."""
+    created = await space.client.post(
+        _url(space), json={"label": "Transporteur", "slug": "transporteur", "format": "csv"}
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["example_name"] == "transporteur.exemple.csv"
+
+    async def deposit(name: str) -> dict[str, Any]:
+        response = await space.client.put(
+            _url(space, "/transporteur/exemple"), files={"file": (name, CSV.encode(), "text/csv")}
+        )
+        assert response.status_code == 200, response.text
+        detail: dict[str, Any] = (await space.client.get(_url(space, "/transporteur"))).json()
+        return detail
+
+    async def declaration() -> str:
+        workdir = await admin_workdir(app, space)
+        text: str = await workdir.read_branch(
+            uuid.UUID(space.space_id),
+            "work/principale",
+            space.url,
+            "x",
+            None,
+            lambda root: (root / "referentiels/delais/imports/transporteur.yaml").read_text(),
+        )
+        return text
+
+    assert (await deposit("clients-2026.csv"))["example_name"] == "clients-2026.csv"
+    assert "example_file: clients-2026.csv" in await declaration()
+    assert (await deposit("C:\\dossier\\autre.csv"))["example_name"] == "autre.csv"
+    # Le fichier reste rangé sous son nom fixe.
+    paths = (await space.client.get(_url(space, "/transporteur"))).json()["paths"]
+    assert "referentiels/delais/imports/transporteur.exemple.csv" in paths
+    renamed = await space.client.patch(_url(space, "/transporteur"), json={"label": "Colissimo"})
+    assert renamed.json()["example_name"] == "autre.csv"
+    cleared = await space.client.delete(_url(space, "/transporteur/exemple"))
+    assert cleared.status_code == 200, cleared.text
+    detail = (await space.client.get(_url(space, "/transporteur"))).json()
+    assert (detail["example_name"], detail["example_size"]) == ("transporteur.exemple.csv", 0)
+    assert "example_file" not in await declaration()
 
 
 async def test_apercu_filtre_texte_colonne_et_numeros(space: ApiSpace) -> None:

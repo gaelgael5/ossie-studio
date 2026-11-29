@@ -5,6 +5,7 @@ d'écrire ; un refus lève ImportsError."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from ossie_studio.imports.declaration import (
@@ -79,6 +80,9 @@ def write_import(
     (« import_slug_taken ») ; sinon l'import doit exister."""
     if not is_valid_slug(decl.slug):
         raise ImportsError("import_slug_invalid", slug=decl.slug)
+    if not example and decl.example_file:
+        # Plus de fichier d'exemple (retiré, ou format changé) : plus de nom d'origine.
+        decl = replace(decl, example_file="")
     problems = check_declaration(decl)
     if problems:
         raise ImportsError("import_invalid", problems=problems)

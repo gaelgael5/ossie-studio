@@ -147,7 +147,8 @@ async def test_sans_fichier_l_import_porte_sur_le_fichier_d_exemple(space: ApiSp
         _url(space, "/transporteur/exemple"), files={"file": ("e.csv", TEN, "text/csv")}
     )
     body = (await _import(space, None)).json()
-    assert body["file"] == "transporteur.exemple.csv"
+    # Le nom d'origine du fichier d'exemple, pas son nom de rangement (bug 41550d7b).
+    assert body["file"] == "e.csv"
     assert body["new"] == 3
 
 

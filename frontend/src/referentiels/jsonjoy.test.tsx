@@ -2,10 +2,10 @@ import { render, screen } from '@testing-library/react'
 import { type JsonSchema, SchemaFieldsEditor, fr } from 'jsonjoy-builder'
 import { describe, expect, it, vi } from 'vitest'
 
-// L'éditeur visuel de Miles déclare « react >= 19 » ; il n'utilise que des API de
-// React 18 (useState, useId, forwardRef…). Ce test le rend avec la version de React
-// de l'application, sur un modèle à tableau d'objets et clé composée.
-describe('éditeur visuel JSONJoy avec React 18 (ticket 829a86a7)', () => {
+// L'éditeur visuel de Miles (fichier vendu tel quel, ticket c3e24590) exige React 19.
+// Ce test le rend avec la version de React de l'application, sur un modèle à tableau
+// d'objets et clé composée.
+describe('éditeur visuel JSONJoy de Miles avec React 19 (tickets 829a86a7, c3e24590)', () => {
   it('affiche les propriétés, y compris imbriquées', () => {
     const schema = {
       type: 'object',
