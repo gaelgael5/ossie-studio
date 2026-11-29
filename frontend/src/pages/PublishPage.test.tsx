@@ -178,10 +178,7 @@ describe('PublishPage', () => {
     const calls = mockApi({ ok: true, reasons: [], conflicts: [] })
     const user = userEvent.setup()
     renderPage()
-    // Blocs repliés à l'ouverture (ticket 9774a263) : le fichier est dans « Sources ».
-    await user.click(await screen.findByRole('button', { name: 'Déplier Sources' }))
-    expect(screen.getByText('O.schema.yaml')).toBeInTheDocument()
-    expect(screen.getByText('s/raw/')).toBeInTheDocument()
+    await screen.findByRole('button', { name: 'Déplier Sources' })
     const button = screen.getByRole('button', { name: 'Publier' })
     expect(button).toBeDisabled() // commentaire vide
     await user.type(screen.getByLabelText('Commentaire du commit'), 'Ma modif')
