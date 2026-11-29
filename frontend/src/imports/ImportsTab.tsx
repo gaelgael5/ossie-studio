@@ -911,34 +911,36 @@ function ImportView({
             />
           </div>
           <div className="stack ref-template-side">
-            <div className="stack ref-template-actions">
-              <BusyButton type="button" className="btn" busy={run.isPending} busyText={t('refImportRunBusy')} onClick={() => run.mutate(template ?? '')}>
-                {t('refImportRun', { keys: t(isMac() ? 'refImportRunKeysMac' : 'refImportRunKeys') })}
-              </BusyButton>
-              {!readOnly ? (
-                <BusyButton
-                  type="button"
-                  className="btn"
-                  busy={resolve.isPending}
-                  busyText={t('refImportResolveBusy')}
-                  onClick={() => resolve.mutate()}
-                >
-                  {t('refImportResolve')}
-                </BusyButton>
-              ) : null}
-              {!readOnly ? (
-                <BusyButton
-                  type="button"
-                  className="btn btn-primary"
-                  busy={saveTemplate.isPending}
-                  busyText={t('refSaveBusy')}
-                  disabled={template === data.template}
-                  onClick={() => saveTemplate.mutate()}
-                >
-                  {t('refImportTemplateSave')}
-                </BusyButton>
-              ) : null}
-            </div>
+            {/* Une ligne d'icônes (ticket 91ce0a65) : Tester, Résoudre, puis les deux
+                imports. Plus de bouton « Enregistrer le template » : le template
+                s'enregistre avec le bouton « Enregistrer » du haut de l'écran (et
+                Cmd/Ctrl+S), par le registre des modifications (`import:<slug>`). */}
+            <ImportRunPanel
+              imports={imports}
+              detail={data}
+              templateSaved={template === data.template}
+              readOnly={readOnly}
+              leading={
+                <>
+                  <IconButton
+                    icon="play"
+                    label={t('refImportRun', { keys: t(isMac() ? 'refImportRunKeysMac' : 'refImportRunKeys') })}
+                    disabled={run.isPending}
+                    aria-busy={run.isPending}
+                    onClick={() => run.mutate(template ?? '')}
+                  />
+                  {!readOnly ? (
+                    <IconButton
+                      icon="wand"
+                      label={t('refImportResolve')}
+                      disabled={resolve.isPending}
+                      aria-busy={resolve.isPending}
+                      onClick={() => resolve.mutate()}
+                    />
+                  ) : null}
+                </>
+              }
+            />
             {/* La documentation du langage, là où l'on écrit le template (ticket
                 35342e93) ; adresse en clair pour pouvoir la recopier. */}
             <p className="small ref-template-doc">
@@ -947,9 +949,6 @@ function ImportView({
                 {JSLT_DOC_URL}
               </a>
             </p>
-            {!readOnly ? (
-              <ImportRunPanel imports={imports} detail={data} templateSaved={template === data.template} />
-            ) : null}
             <div className="stack">
               <h4>{t('refImportResult')}</h4>
               {data.example_size === 0 ? <p className="empty-note">{t('refImportExampleNone')}</p> : null}

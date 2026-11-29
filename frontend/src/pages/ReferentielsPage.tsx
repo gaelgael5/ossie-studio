@@ -12,7 +12,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { asciiLower } from '../slug'
-import { UnsavedProvider, useDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
+import { UnsavedProvider, useDirty, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import SchemaEditor from '../referentiels/SchemaEditor'
 import { ValuesTab } from '../referentiels/ValuesTab'
 import { ImportsTab } from '../imports/ImportsTab'
@@ -262,6 +262,10 @@ function ReferentielView({
   const current = useRef('')
   current.current = settings ? prefixOf[tab] : 'values'
   useSaveShortcut(() => current.current)
+  // Onglet Imports : « Annuler » / « Enregistrer » dans l'en-tête pour le template
+  // et les réglages de l'import ouvert (ticket 91ce0a65, plus de bouton
+  // « Enregistrer le template » dans le sous-onglet).
+  const importsSave = useSaveDirty(['import'])
   const dirtyTab = {
     model: useDirty('model').length > 0,
     imports: useDirty('import:').length > 0,
@@ -294,6 +298,23 @@ function ReferentielView({
             <Link to={refPath(name, true)} className="btn btn-sm">
               {t('refSettingsOpen')}
             </Link>
+          ) : null}
+          {settings && tab === 'imports' && !readOnly ? (
+            <div className="page-actions ref-head-actions">
+              <button type="button" className="btn" disabled={!importsSave.dirty} onClick={importsSave.discard}>
+                {t('refCancel')}
+              </button>
+              <BusyButton
+                type="button"
+                className="btn btn-primary"
+                busy={importsSave.busy}
+                busyText={t('refSaveBusy')}
+                disabled={!importsSave.dirty || !importsSave.saveable}
+                onClick={() => void importsSave.save()}
+              >
+                {t('refSave')}
+              </BusyButton>
+            </div>
           ) : null}
           {!settings && valueErrors > 0 ? (
             <span className="badge badge-danger">{t('refValuesErrors', { count: valueErrors })}</span>

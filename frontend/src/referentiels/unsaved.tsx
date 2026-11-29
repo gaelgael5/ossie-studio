@@ -138,6 +138,45 @@ export function useSaveShortcut(prefix: () => string) {
   }, [])
 }
 
+/**
+ * Le bouton « Enregistrer » du haut d'un écran (ticket 91ce0a65, Gael : « on a déjà
+ * un bouton Enregistrer en haut ») : enregistre, ou rétablit, toutes les
+ * modifications des onglets dont l'identifiant commence par l'un des préfixes
+ * (type, template et réglages de l'import ouvert…). Chaque onglet montre lui-même
+ * l'erreur de son enregistrement.
+ */
+export function useSaveDirty(prefixes: string[]): {
+  dirty: boolean
+  saveable: boolean
+  busy: boolean
+  save: () => Promise<void>
+  discard: () => void
+} {
+  const registry = useContext(UnsavedContext)
+  const [busy, setBusy] = useState(false)
+  const pick = (entries: Record<string, UnsavedState>) =>
+    Object.entries(entries).filter(([id, s]) => s.dirty && prefixes.some((p) => id.startsWith(p)))
+  const shown = pick(registry?.entries ?? {})
+  return {
+    dirty: shown.length > 0,
+    saveable: shown.every(([, s]) => s.saveable),
+    busy,
+    save: async () => {
+      if (!registry) return
+      setBusy(true)
+      try {
+        await Promise.all(pick(registry.live.current).map(([id]) => registry.saves.current[id]?.().catch(() => undefined)))
+      } finally {
+        setBusy(false)
+      }
+    },
+    discard: () => {
+      if (!registry) return
+      for (const [id] of pick(registry.live.current)) registry.discards.current[id]?.()
+    },
+  }
+}
+
 /** Onglets modifiés (identifiants commençant par `prefix`, ou tous). */
 export function useDirty(prefix = ''): UnsavedState[] {
   const registry = useContext(UnsavedContext)

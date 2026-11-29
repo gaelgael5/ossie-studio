@@ -56,7 +56,7 @@ describe('Importer — lignes taguées (ticket 43478978)', () => {
   it('l’import s’arrête sur les lignes taguées ; la personne en refuse une, puis importe', async () => {
     const run = setup()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Importer' }))
+    await user.click(screen.getByRole('button', { name: 'Importer le fichier d’exemple (exemple.csv)' }))
     const review = await screen.findByRole('region', { name: 'Lignes taguées à vérifier' })
     expect(review).toHaveTextContent('pays : XX absente du référentiel Pays')
     expect(review).toHaveTextContent('APP-02')
