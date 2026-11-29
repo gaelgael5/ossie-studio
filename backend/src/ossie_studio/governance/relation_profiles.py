@@ -42,9 +42,9 @@ from typing import Any
 
 import yaml
 
-from ossie_studio.governance.files import DiskFiles, GovernanceFiles
 from ossie_studio.governance.repo import GOVERNANCE_DIR
 from ossie_studio.governance.tag_rules import BUILTIN_PREFIX, _compiled, is_valid_rule_id
+from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_yaml
 
 RELATION_PROFILES_DIR = f"{GOVERNANCE_DIR}/relation-profiles"
@@ -177,10 +177,10 @@ def read_profile_files(root: Path) -> list[ProfileFile]:
     return profile_files_from(DiskFiles(root))
 
 
-def profile_files_from(files: GovernanceFiles) -> list[ProfileFile]:
+def profile_files_from(files: RepoFiles) -> list[ProfileFile]:
     """Les profils de l'espace, lus par `files` (la copie de travail ou l'index)."""
     out: list[ProfileFile] = []
-    for rel in files.yaml_files(RELATION_PROFILES_DIR, recursive=False):
+    for rel in files.files_in(RELATION_PROFILES_DIR, ".yaml", recursive=False):
         try:
             data = yaml.safe_load(files.read_text(rel))
         except (OSError, UnicodeDecodeError, yaml.YAMLError):

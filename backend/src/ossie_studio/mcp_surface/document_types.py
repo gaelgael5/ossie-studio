@@ -32,9 +32,15 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
-from ossie_studio.cartographie.diagram import diagram_path, graphic_path, rules_path
+from ossie_studio.cartographie.diagram import (
+    MODELS_DIR,
+    RULES_DIR,
+    diagram_path,
+    graphic_path,
+    rules_path,
+)
 from ossie_studio.cartographie.model import is_valid_key, object_path, type_path
-from ossie_studio.cartographie.process import process_path
+from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.domains.documents import DOMAINS_DIR
 from ossie_studio.governance import classification_rules as classification_rule_service
@@ -135,8 +141,9 @@ class DocumentType:
     index_lister: IndexLister | None = None
     index_types: tuple[str, ...] = ()
     # Le préfixe des fichiers dont la liste lit les faits dans l'index (ticket
-    # 4618ee38) : `sources/` pour les schémas raw, assets, extensions, points d'entrée.
-    index_facts: str | None = None
+    # 4618ee38) : `sources/` pour les schémas raw, assets, extensions, points d'entrée ;
+    # ou plusieurs préfixes (ticket 3ad04bfc : un modèle lit ses règles ailleurs).
+    index_facts: str | tuple[str, ...] | None = None
 
     def locate(
         self, root: Path | None, identity: Mapping[str, Any], path: str | None = None
@@ -533,6 +540,9 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_diagram_file("carto_modele", diagram_path),
         store=stores.CartoModelStore(),
         lister=lists.carto_models,
+        index_lister=lists.carto_models_indexed,
+        index_types=("carto_type", "carto_objet"),
+        index_facts=(f"{MODELS_DIR}/", f"{RULES_DIR}/"),
         list_filters=(lists.CONTAINS,),
         identity_paths=("$.id",),
     ),
@@ -549,6 +559,8 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_diagram_file("carto_graphique", graphic_path),
         store=stores.CartoGraphicStore(),
         lister=lists.carto_graphics,
+        index_lister=lists.carto_graphics_indexed,
+        index_facts=f"{MODELS_DIR}/",
     ),
     DocumentType(
         name="carto_regles",
@@ -563,6 +575,8 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_diagram_file("carto_regles", rules_path),
         store=stores.CartoRulesStore(),
         lister=lists.carto_rules,
+        index_lister=lists.carto_rules_indexed,
+        index_facts=f"{RULES_DIR}/",
     ),
     DocumentType(
         name="processus",
@@ -583,6 +597,8 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_processus,
         store=stores.ProcessStore(),
         lister=lists.processes,
+        index_lister=lists.processes_indexed,
+        index_facts=f"{PROCESSES_DIR}/",
         list_filters=(lists.DETAIL_OF,),
     ),
     DocumentType(

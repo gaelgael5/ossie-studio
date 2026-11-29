@@ -76,17 +76,21 @@ async def _view_id(conn: asyncpg.Connection, key: ViewKey) -> int | None:
 
 
 async def facts_under(
-    conn: asyncpg.Connection, view_id: int, prefix: str
+    conn: asyncpg.Connection, view_id: int, prefix: str | tuple[str, ...]
 ) -> dict[str, tuple[str, dict[str, Any] | None]]:
-    """Les fichiers de la vue sous `prefix`, avec leur empreinte et leurs faits."""
+    """Les fichiers de la vue sous `prefix` (ou sous l'un des préfixes), avec leur
+    empreinte et leurs faits."""
+    prefixes = [prefix] if isinstance(prefix, str) else list(prefix)
     rows = await conn.fetch(
         """
         SELECT f.path, c.blob, c.facts
         FROM doc_index_file f JOIN doc_index_content c ON c.id = f.content_id
-        WHERE f.view_id = $1 AND starts_with(f.path, $2)
+        WHERE f.view_id = $1
+          AND EXISTS (SELECT 1 FROM unnest($2::text[]) AS p(prefix)
+                      WHERE starts_with(f.path, p.prefix))
         """,
         view_id,
-        prefix,
+        prefixes,
     )
     return {r["path"]: (r["blob"], _json(r["facts"])) for r in rows}
 
@@ -95,10 +99,10 @@ async def snapshot(
     conn: asyncpg.Connection,
     key: ViewKey,
     document_types: Iterable[str],
-    facts_prefix: str | None = None,
+    facts_prefix: str | tuple[str, ...] | None = None,
 ) -> Snapshot:
     """Les documents des types demandés dans la vue `key` ; avec `facts_prefix`, les
-    fichiers sous ce préfixe et leurs faits."""
+    fichiers sous ce préfixe (ou ces préfixes) et leurs faits."""
     view_id = await _view_id(conn, key)
     if view_id is None:
         return Snapshot()

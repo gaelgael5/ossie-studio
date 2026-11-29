@@ -47,9 +47,9 @@ from typing import Any
 
 import yaml
 
-from ossie_studio.governance.files import DiskFiles, GovernanceFiles
 from ossie_studio.governance.repo import GOVERNANCE_DIR, Tag, read_tags, write_tag
 from ossie_studio.governance.tags import is_valid_tag_id, normalize_tag_id
+from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_yaml
 
 TAG_RULES_DIR = f"{GOVERNANCE_DIR}/tag-rules"
@@ -224,10 +224,10 @@ def read_tag_rules(root: Path) -> list[RuleFile]:
     return tag_rules_from(DiskFiles(root))
 
 
-def tag_rules_from(files: GovernanceFiles) -> list[RuleFile]:
+def tag_rules_from(files: RepoFiles) -> list[RuleFile]:
     """`read_tag_rules`, lu par `files` (la copie de travail ou l'index des documents)."""
     out: list[RuleFile] = []
-    for rel in files.yaml_files(TAG_RULES_DIR, recursive=False):
+    for rel in files.files_in(TAG_RULES_DIR, ".yaml", recursive=False):
         try:
             data = yaml.safe_load(files.read_text(rel))
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
@@ -262,7 +262,7 @@ def read_builtin_disabled(root: Path) -> set[str]:
     return builtin_disabled_from(DiskFiles(root))
 
 
-def builtin_disabled_from(files: GovernanceFiles) -> set[str]:
+def builtin_disabled_from(files: RepoFiles) -> set[str]:
     if not files.is_file(BUILTIN_STATE_FILE):
         return set()
     try:

@@ -44,8 +44,8 @@ from typing import Any
 
 import yaml
 
-from ossie_studio.governance.files import DiskFiles, GovernanceFiles
 from ossie_studio.governance.repo import GOVERNANCE_DIR, Scheme
+from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_yaml
 
 CLASSIFICATION_RULES_DIR = f"{GOVERNANCE_DIR}/classification-rules"
@@ -200,10 +200,10 @@ def read_classification_rules(root: Path) -> list[RuleFile]:
     return classification_rules_from(DiskFiles(root))
 
 
-def classification_rules_from(files: GovernanceFiles) -> list[RuleFile]:
+def classification_rules_from(files: RepoFiles) -> list[RuleFile]:
     """`read_classification_rules`, lu par `files` (la copie ou l'index des documents)."""
     out: list[RuleFile] = []
-    for rel in files.yaml_files(CLASSIFICATION_RULES_DIR, recursive=False):
+    for rel in files.files_in(CLASSIFICATION_RULES_DIR, ".yaml", recursive=False):
         try:
             data = yaml.safe_load(files.read_text(rel))
         except (OSError, UnicodeDecodeError, yaml.YAMLError):
@@ -255,7 +255,7 @@ def read_builtin_disabled(root: Path) -> set[str]:
     return builtin_disabled_from(DiskFiles(root))
 
 
-def builtin_disabled_from(files: GovernanceFiles) -> set[str]:
+def builtin_disabled_from(files: RepoFiles) -> set[str]:
     if not files.is_file(BUILTIN_STATE_FILE):
         return set()
     try:

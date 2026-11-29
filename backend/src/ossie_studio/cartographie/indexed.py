@@ -25,8 +25,41 @@ from ossie_studio.doc_index import search
 from ossie_studio.doc_index.extract import ANY_TYPE, doc_key
 from ossie_studio.doc_index.search import IndexedDoc, Snapshot
 from ossie_studio.doc_index.store import ViewKey
+from ossie_studio.repo_files import decoded_text, text_facts
 
 CARTO_TYPES = ("carto_type", "carto_objet")
+TEXT_FACT = "carto_text"
+PROCESS_FACT = "process"
+
+
+def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
+    """Ce que l'index garde des fichiers que lisent les listes des modèles, graphiques,
+    règles et processus (ticket 3ad04bfc) ; None pour les autres fichiers.
+
+    - un modèle, son graphique, un fichier de règles : leur texte (`carto_text`). Leurs
+      problèmes dépendent de toute la cartographie : ils se calculent à la lecture ;
+    - un processus BPMN : ce que sa liste en montre (`process`, `process_summary`)."""
+    from ossie_studio.cartographie.diagram import (
+        GRAPHIC_SUFFIX,
+        MODEL_SUFFIX,
+        MODELS_DIR,
+        RULES_DIR,
+        RULES_SUFFIX,
+    )
+    from ossie_studio.cartographie.process import PROCESS_SUFFIX, PROCESSES_DIR, process_summary
+
+    folder, _, name = path.rpartition("/")
+    if folder == MODELS_DIR and name.endswith((MODEL_SUFFIX, GRAPHIC_SUFFIX)):
+        return text_facts(TEXT_FACT, data)
+    if path.startswith(f"{RULES_DIR}/") and path.endswith(RULES_SUFFIX):
+        return text_facts(TEXT_FACT, data)
+    if folder == PROCESSES_DIR and name.endswith(PROCESS_SUFFIX):
+        try:
+            text = decoded_text(data)
+        except UnicodeDecodeError:
+            return {PROCESS_FACT: {"readable": False}}
+        return {PROCESS_FACT: process_summary(text)}
+    return None
 
 
 @dataclass(frozen=True)
@@ -101,6 +134,23 @@ class IndexedCartographie:
             return value if value in self.objects else None
         refs = self._keys.get(key, [])
         return refs[0] if len(refs) == 1 else None
+
+    def find(self, value: str | None) -> tuple[str, IndexedObject] | None:
+        """Comme `Cartographie.find` : (chemin, objet) que désigne `value`."""
+        ref = self.resolve(value)
+        if ref is None:
+            return None
+        found = self.objects[ref]
+        return found.path, found
+
+    def archimate_of(self, type_slug: str) -> str | None:
+        """Comme `Cartographie.archimate_of`."""
+        fields = self.types.get(type_slug)
+        return str(fields.get("archimate") or "") if fields is not None else None
+
+    def by_path(self) -> dict[str, IndexedObject]:
+        """Comme `Cartographie.by_path`."""
+        return {obj.path: obj for obj in self.objects.values()}
 
     def users(self, ref: str) -> list[str]:
         """Comme `Cartographie.users` : les relations qui désignent cet objet."""

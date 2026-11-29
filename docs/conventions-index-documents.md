@@ -303,11 +303,35 @@ chaque valeur en entier ; sans elles, il faudrait relire `valeurs.json`).
   qui grossissent avec l'usage) ne sont pas gardés : aucune liste ne les lit.
 - **Une seule façon de lire** : chaque lecteur (`tags_from`, `certs_from`, `schemes_from`,
   `tag_rules_from`, `classification_rules_from`, `profile_files_from`,
-  `builtin_disabled_from`) lit par un accès `GovernanceFiles` : `DiskFiles` (la copie)
-  ou `IndexFiles` (l'index : mêmes fichiers, même ordre, mêmes erreurs). Les
+  `builtin_disabled_from`) lit par un accès `RepoFiles` (`repo_files.py`) : `DiskFiles`
+  (la copie) ou `IndexTexts` (l'index : mêmes fichiers, même ordre, mêmes erreurs). Les
   `read_*(root)` restent, en passant par `DiskFiles`.
 - Les règles et le profil fournis par Ossie sont ajoutés par le même code, au même rang
   (`_rule_items`, `_relation_profile_items`) ; l'état d'une règle native se calcule
   depuis la liste des désactivées (`_RuleStore.native_with`).
 - Listes `tag`, `classification`, `certification`, `regle_tag`, `regle_classification`,
   `profil_relation` par l'index (`index_facts` : `governance/`). `INDEXER_VERSION` 8.
+
+## Recherche par l'index (6/6) : modèles, graphiques, règles, processus (ticket 3ad04bfc)
+
+- **Faits** (`cartographie/indexed.py`, `file_facts`) : le texte des modèles, de leurs
+  graphiques et des fichiers de règles (`carto_text`) ; pour un processus BPMN, ce que sa
+  liste en montre (`process` : lisible, nom, processus détaillé, dessin, éléments ;
+  `process_summary`). Le texte gardé est celui que rend `Path.read_text` (fins de ligne
+  lues `\n`, `repo_files.decoded_text`).
+- **Une seule règle** : `read_diagram` passe par `read_diagram_from(files, slug, space_of,
+  cat)` ; `list_diagrams`, `list_rules`, `list_processes` par `diagram_slugs`,
+  `rule_slugs`, `process_keys`. Les contrôles d'un modèle (`check_diagram`,
+  `check_rules`) lisent la cartographie par le protocole `MapView` (`archimate_of`,
+  `by_path`, `find`) : `Cartographie` (les fichiers) et `IndexedCartographie` (l'index)
+  le remplissent. Les problèmes d'un modèle se calculent donc à la lecture, contre toute
+  la cartographie de l'index (écueil du ticket).
+- **Chemins** : un modèle ne fait ouvrir que des règles du dossier des règles, sans
+  détour (`is_valid_rules_path` : ni `..`, ni `.`, ni segment vide), et que son
+  graphique (`graphic_path(slug)`). Un autre chemin est signalé
+  (`model_rules_path_invalid`, `model_graphic_path_invalid`) et compte comme absent
+  (`rules_missing`, `graphic_missing`) : avant, `cartographie/regles/../../x.rules.yaml`
+  faisait ouvrir un fichier hors du dépôt.
+- `index_facts` accepte plusieurs préfixes (un modèle lit ses règles dans un autre
+  dossier). Listes `carto_modele`, `carto_graphique`, `carto_regles`, `processus` par
+  l'index. `INDEXER_VERSION` 9.

@@ -21,17 +21,18 @@ from typing import Any
 
 from ossie_studio.cartographie.catalog import ArchimateType, catalog
 from ossie_studio.cartographie.diagram import (
+    MapView,
     diagram_path,
+    diagram_slugs,
     graphic_path,
-    list_diagrams,
-    list_rules,
-    read_diagram,
+    read_diagram_from,
+    rule_slugs,
     rules_path,
 )
-from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.indexed import IndexedCartographie
+from ossie_studio.cartographie.indexed import PROCESS_FACT, IndexedCartographie
+from ossie_studio.cartographie.indexed import TEXT_FACT as CARTO_TEXT_FACT
 from ossie_studio.cartographie.model import object_path, split_ref, type_path
-from ossie_studio.cartographie.process import list_processes, parse_process, process_path
+from ossie_studio.cartographie.process import process_keys, process_path, process_summary
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.governance import classification_rules as classification_rule_service
@@ -39,7 +40,7 @@ from ossie_studio.governance import tag_rules as tag_rule_service
 from ossie_studio.governance.builtin_classification_rules import builtin_classification_rules
 from ossie_studio.governance.builtin_tag_rules import builtin_rules
 from ossie_studio.governance.classification_rules import classification_rules_from
-from ossie_studio.governance.files import DiskFiles, GovernanceFiles, IndexFiles
+from ossie_studio.governance.files import index_files as governance_index_files
 from ossie_studio.governance.relation_profiles import builtin_profiles, profile_files_from
 from ossie_studio.governance.relation_profiles import profile_document as relation_profile_document
 from ossie_studio.governance.relation_profiles import profile_path as relation_profile_path
@@ -80,6 +81,7 @@ from ossie_studio.referentiels.repo import (
     values_path,
 )
 from ossie_studio.referentiels.values import key_of
+from ossie_studio.repo_files import DiskFiles, IndexTexts, RepoFiles
 from ossie_studio.sources.asset_files import extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.contracts import ContractView, read_contracts_view
@@ -314,19 +316,79 @@ def carto_objects_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
     return out
 
 
-def carto_models(root: Path, query: ListQuery) -> list[Item]:
-    space = read_cartographie(root)
+# --- Modèles, graphiques, règles, processus (ticket 3ad04bfc) ------------------------------
+
+
+class _FileCarto:
+    """Les modèles, règles et processus d'une copie de travail."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.files: RepoFiles = DiskFiles(root)
+        self._space: Cartographie | None = None
+
+    def space(self) -> MapView:
+        if self._space is None:
+            self._space = read_cartographie(self.root)
+        return self._space
+
+    def process(self, path: str) -> dict[str, Any]:
+        try:
+            text = (self.root / path).read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return {"readable": False}
+        return process_summary(text)
+
+    def version(self, path: str) -> str | None:
+        return None  # celle du fichier, calculée par la liste
+
+
+class _IndexCarto:
+    """Les modèles, règles et processus d'une vue, lus dans l'index des documents."""
+
+    def __init__(self, snap: Snapshot) -> None:
+        self._snap = snap
+        self.files: RepoFiles = IndexTexts(snap.files, CARTO_TEXT_FACT)
+        self._space: IndexedCartographie | None = None
+
+    def space(self) -> MapView:
+        if self._space is None:
+            self._space = IndexedCartographie(self._snap)
+        return self._space
+
+    def process(self, path: str) -> dict[str, Any]:
+        found = self._snap.files.get(path)
+        if found is None:
+            raise FileNotFoundError(path)
+        summary = (found[1] or {}).get(PROCESS_FACT)
+        if not isinstance(summary, dict):
+            raise LookupError(f"{path} : processus non gardé par l'index")
+        return summary
+
+    def version(self, path: str) -> str | None:
+        found = self._snap.files.get(path)
+        return found[0] if found is not None else None
+
+
+_Carto = _FileCarto | _IndexCarto
+
+
+def _carto_models(provider: _Carto, query: ListQuery) -> list[Item]:
+    cat = catalog()
     wanted = _given(query, "contains")
     out = []
-    for slug in list_diagrams(root):
-        read = read_diagram(root, slug, space)
+    for slug in diagram_slugs(provider.files):
+        read = read_diagram_from(provider.files, slug, provider.space, cat)
         diagram = read.diagram
         problems = [{"code": p.code, "detail": p.detail, "field": p.field} for p in read.errors]
         related = (graphic_path(slug),)
+        version = provider.version(read.path)
         if diagram is None:  # illisible : nommé, sans contenu
             if not wanted:
                 summary = {"readable": False, "problems": problems}
-                out.append(Item({"slug": slug}, slug, read.path, summary, related=related))
+                out.append(
+                    Item({"slug": slug}, slug, read.path, summary, related=related, version=version)
+                )
             continue
         retained = diagram.elements + diagram.relationships
         if wanted and not _keeps(retained, diagram.documents, wanted):
@@ -345,7 +407,7 @@ def carto_models(root: Path, query: ListQuery) -> list[Item]:
             "problems": problems,
         }
         name = diagram.name or diagram.id
-        out.append(Item({"slug": slug}, name, read.path, summary, related=related))
+        out.append(Item({"slug": slug}, name, read.path, summary, related=related, version=version))
     return out
 
 
@@ -357,39 +419,72 @@ def _keeps(retained: list[str], documents: list[str], wanted: str) -> bool:
     return type_slug is None or object_path(type_slug, key) in documents
 
 
-def carto_graphics(root: Path, query: ListQuery) -> list[Item]:
+def _carto_graphics(provider: _Carto, query: ListQuery) -> list[Item]:
+    out = []
+    for slug in diagram_slugs(provider.files):
+        path = graphic_path(slug)
+        if provider.files.is_file(path):
+            summary = {"model": diagram_path(slug)}
+            out.append(Item({"slug": slug}, slug, path, summary, version=provider.version(path)))
+    return out
+
+
+def _carto_rules(provider: _Carto, query: ListQuery) -> list[Item]:
     return [
-        Item({"slug": slug}, slug, graphic_path(slug), {"model": diagram_path(slug)})
-        for slug in list_diagrams(root)
-        if (root / graphic_path(slug)).is_file()
+        Item({"slug": slug}, slug, rules_path(slug), version=provider.version(rules_path(slug)))
+        for slug in rule_slugs(provider.files)
     ]
 
 
-def carto_rules(root: Path, query: ListQuery) -> list[Item]:
-    return [Item({"slug": slug}, slug, rules_path(slug)) for slug in list_rules(root)]
-
-
-def processes(root: Path, query: ListQuery) -> list[Item]:
+def _processes(provider: _Carto, query: ListQuery) -> list[Item]:
     wanted = _given(query, "detail_of")
     out = []
-    for key in list_processes(root):
+    for key in process_keys(provider.files):
         path = process_path(key)
-        try:
-            process = parse_process((root / path).read_text(encoding="utf-8"))
-        except (CartographieError, UnicodeDecodeError):
+        found = provider.process(path)
+        version = provider.version(path)
+        if not found.get("readable"):
             if not wanted:
-                out.append(Item({"key": key}, key, path, {"readable": False}))
+                out.append(Item({"key": key}, key, path, {"readable": False}, version=version))
             continue
-        if wanted and process.detail_of != wanted:
+        if wanted and found.get("detail_of") != wanted:
             continue
         summary = {
             "readable": True,
-            "detail_of": process.detail_of,
-            "has_diagram": process.has_diagram,
-            "elements": process.elements,
+            "detail_of": found.get("detail_of"),
+            "has_diagram": found.get("has_diagram"),
+            "elements": found.get("elements"),
         }
-        out.append(Item({"key": key}, process.name or key, path, summary))
+        out.append(Item({"key": key}, found.get("name") or key, path, summary, version=version))
     return out
+
+
+def _carto_on_files(
+    build: Callable[[_Carto, ListQuery], list[Item]],
+) -> Callable[[Path, ListQuery], list[Item]]:
+    def lister(root: Path, query: ListQuery) -> list[Item]:
+        return build(_FileCarto(root), query)
+
+    return lister
+
+
+def _carto_on_index(
+    build: Callable[[_Carto, ListQuery], list[Item]],
+) -> Callable[[Snapshot, ListQuery], list[Item]]:
+    def lister(snap: Snapshot, query: ListQuery) -> list[Item]:
+        return build(_IndexCarto(snap), query)
+
+    return lister
+
+
+carto_models = _carto_on_files(_carto_models)
+carto_models_indexed = _carto_on_index(_carto_models)
+carto_graphics = _carto_on_files(_carto_graphics)
+carto_graphics_indexed = _carto_on_index(_carto_graphics)
+carto_rules = _carto_on_files(_carto_rules)
+carto_rules_indexed = _carto_on_index(_carto_rules)
+processes = _carto_on_files(_processes)
+processes_indexed = _carto_on_index(_processes)
 
 
 # --- Référentiels -------------------------------------------------------------------------
@@ -1034,7 +1129,7 @@ class _FileGovernance:
     """La gouvernance d'une copie de travail."""
 
     def __init__(self, root: Path) -> None:
-        self.files: GovernanceFiles = DiskFiles(root)
+        self.files: RepoFiles = DiskFiles(root)
 
     def version(self, path: str) -> str | None:
         return None  # celle du fichier, calculée par la liste
@@ -1044,7 +1139,7 @@ class _IndexGovernance:
     """La gouvernance d'une vue, lue dans l'index des documents (ticket bb279dd6)."""
 
     def __init__(self, snap: Snapshot) -> None:
-        self.files = IndexFiles(snap.files)
+        self.files: RepoFiles = governance_index_files(snap.files)
         self._blobs = snap.files
 
     def version(self, path: str) -> str | None:

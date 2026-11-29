@@ -23,8 +23,8 @@ from typing import Any
 
 import yaml
 
-from ossie_studio.governance.files import DiskFiles, GovernanceFiles
 from ossie_studio.governance.tags import is_valid_tag_id
+from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_document
 
 GOVERNANCE_DIR = "governance"
@@ -90,7 +90,7 @@ def _dump(data: Any) -> str:
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
 
 
-def _load(files: GovernanceFiles, rel: str) -> dict[str, Any]:
+def _load(files: RepoFiles, rel: str) -> dict[str, Any]:
     data = yaml.safe_load(files.read_text(rel))
     return data if isinstance(data, dict) else {}
 
@@ -127,10 +127,10 @@ def read_tags(root: Path) -> list[Tag]:
     return tags_from(DiskFiles(root))
 
 
-def tags_from(files: GovernanceFiles) -> list[Tag]:
+def tags_from(files: RepoFiles) -> list[Tag]:
     """Les tags, lus par `files` (la copie de travail ou l'index des documents)."""
     tags: list[Tag] = []
-    for rel in files.yaml_files(TAGS_DIR, recursive=True):
+    for rel in files.files_in(TAGS_DIR, ".yaml", recursive=True):
         try:
             data = _load(files, rel)
         except (OSError, yaml.YAMLError):
@@ -182,9 +182,9 @@ def read_certs(root: Path) -> list[Cert]:
     return certs_from(DiskFiles(root))
 
 
-def certs_from(files: GovernanceFiles) -> list[Cert]:
+def certs_from(files: RepoFiles) -> list[Cert]:
     certs: list[Cert] = []
-    for rel in files.yaml_files(CERTIFICATIONS_DIR, recursive=True):
+    for rel in files.files_in(CERTIFICATIONS_DIR, ".yaml", recursive=True):
         try:
             data = _load(files, rel)
         except (OSError, yaml.YAMLError):
@@ -242,9 +242,9 @@ def read_schemes(root: Path) -> list[Scheme]:
     return schemes_from(DiskFiles(root))
 
 
-def schemes_from(files: GovernanceFiles) -> list[Scheme]:
+def schemes_from(files: RepoFiles) -> list[Scheme]:
     schemes: list[Scheme] = []
-    for rel in files.yaml_files(CLASSIFICATIONS_DIR, recursive=True):
+    for rel in files.files_in(CLASSIFICATIONS_DIR, ".yaml", recursive=True):
         try:
             data = _load(files, rel)
         except (OSError, yaml.YAMLError):

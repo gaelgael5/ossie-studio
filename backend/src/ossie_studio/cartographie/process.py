@@ -44,6 +44,7 @@ from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import CARTO_DIR, is_valid_key, object_ref, split_ref
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.repo_files import DiskFiles, RepoFiles
 
 PROCESSES_DIR = f"{CARTO_DIR}/processus"
 PROCESS_SUFFIX = ".bpmn"
@@ -307,10 +308,32 @@ class ProcessRead:
 
 def list_processes(root: Path) -> list[str]:
     """Les clés des processus de la branche (d'après le nom de leur fichier)."""
-    folder = root / PROCESSES_DIR
-    if not folder.is_dir():
-        return []
-    return sorted(f.name[: -len(PROCESS_SUFFIX)].upper() for f in folder.glob(f"*{PROCESS_SUFFIX}"))
+    return process_keys(DiskFiles(root))
+
+
+def process_keys(files: RepoFiles) -> list[str]:
+    """`list_processes`, lu par `files` (la copie de travail ou l'index des documents)."""
+    return sorted(
+        rel.rsplit("/", 1)[-1][: -len(PROCESS_SUFFIX)].upper()
+        for rel in files.files_in(PROCESSES_DIR, PROCESS_SUFFIX, recursive=False)
+    )
+
+
+def process_summary(text: str) -> dict[str, Any]:
+    """Ce que la liste des processus montre d'un fichier BPMN (ticket 3ad04bfc : calculé
+    une fois, gardé par l'index) : lisible ou non, et pour un processus lisible son nom,
+    le processus métier qu'il détaille, la présence du dessin, le nombre d'éléments."""
+    try:
+        process = parse_process(text)
+    except CartographieError:
+        return {"readable": False}
+    return {
+        "readable": True,
+        "name": process.name,
+        "detail_of": process.detail_of,
+        "has_diagram": process.has_diagram,
+        "elements": process.elements,
+    }
 
 
 def read_process(

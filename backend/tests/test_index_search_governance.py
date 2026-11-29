@@ -14,9 +14,10 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
-from ossie_studio.governance.files import DiskFiles, IndexFiles, file_facts
+from ossie_studio.governance.files import file_facts, index_files
 from ossie_studio.mcp_surface import document_reads, document_type_lists
 from ossie_studio.mcp_surface.caller import McpCaller
+from ossie_studio.repo_files import DiskFiles
 from tests.mcp_helpers import call_tool
 from tests.space_fixture import ApiSpace, draft_write, forge_edit, make_api_space
 
@@ -238,21 +239,21 @@ def test_l_index_garde_ce_que_les_listes_lisent(tmp_path: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
         files[rel] = ("blob", file_facts(rel, text.encode()))
-    disk, index = DiskFiles(tmp_path), IndexFiles(files)
+    disk, index = DiskFiles(tmp_path), index_files(files)
     for folder, recursive in [
         ("governance/tags", True),
         ("governance/tag-rules", False),
         ("governance/relation-profiles", False),
         ("governance/absent", True),
     ]:
-        listed = disk.yaml_files(folder, recursive=recursive)
-        assert index.yaml_files(folder, recursive=recursive) == listed
+        listed = disk.files_in(folder, ".yaml", recursive=recursive)
+        assert index.files_in(folder, ".yaml", recursive=recursive) == listed
         assert all(index.read_text(rel) == disk.read_text(rel) for rel in listed)
     assert file_facts("governance/classification-removals.yaml", b"removals: []\n") is None
     assert file_facts("governance/tags/x.yaml", b"\xff") == {"governance_text": None}
     assert file_facts("sources/a/manifest.yaml", b"slug: a\n") is None
     with pytest.raises(UnicodeDecodeError):
-        IndexFiles({"governance/tags/x.yaml": ("b", {"governance_text": None})}).read_text(
+        index_files({"governance/tags/x.yaml": ("b", {"governance_text": None})}).read_text(
             "governance/tags/x.yaml"
         )
     with pytest.raises(FileNotFoundError):

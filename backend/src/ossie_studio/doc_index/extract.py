@@ -29,7 +29,9 @@ listes de schémas raw, d'assets, d'extensions et de points d'entrée se calcule
 relire les fichiers. Pour un référentiel (ticket c854ad1e) : le modèle, les valeurs
 entières et la lisibilité de ses déclarations d'import (`referentiels/indexed.py`).
 Pour un domaine (ticket fc5bb3b4) : ses documents lus (`domains/indexed.py`). Pour la
-gouvernance (ticket bb279dd6) : le texte de ses fichiers (`governance/files.py`).
+gouvernance (ticket bb279dd6) : le texte de ses fichiers (`governance/files.py`). Pour
+les modèles de la cartographie (ticket 3ad04bfc) : le texte des modèles, graphiques et
+règles, et ce que la liste des processus montre d'un BPMN (`cartographie/indexed.py`).
 
 **Cartographie** (ticket 06171fd3, la recherche passe par l'index) : un type et un objet
 sont aussi lus par le service de la cartographie (`parse_type`, `parse_object`), aux
@@ -52,7 +54,7 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 8
+INDEXER_VERSION = 9
 
 ANY_TYPE = "*"
 
@@ -465,6 +467,7 @@ def index_file(path: str, data: bytes) -> IndexedFile:
     refs = [r for r in dict.fromkeys(found.refs) if r not in keys]
     # Import local : les faits viennent des services des sources, qui importent
     # eux-mêmes des modules proches de l'index.
+    from ossie_studio.cartographie.indexed import file_facts as carto_facts
     from ossie_studio.domains.indexed import file_facts as domain_facts
     from ossie_studio.governance.files import file_facts as governance_facts
     from ossie_studio.referentiels.indexed import file_facts as referentiel_facts
@@ -475,5 +478,6 @@ def index_file(path: str, data: bytes) -> IndexedFile:
         or referentiel_facts(path, data)
         or domain_facts(path, data)
         or governance_facts(path, data)
+        or carto_facts(path, data)
     )
     return IndexedFile(found.documents, list(dict.fromkeys(keys)), refs, facts)
