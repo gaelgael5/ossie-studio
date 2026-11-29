@@ -681,6 +681,7 @@ function ImportView({
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const [sub, setSub] = useState<Sub>('example')
+  const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const detail = useQuery({
@@ -836,7 +837,9 @@ function ImportView({
         // Disposition (ticket e2b9d7de) : l'éditeur à gauche, jusqu'au bas de la
         // fenêtre ; à droite, les boutons empilés, le panneau « Importer » puis le
         // résultat de l'essai.
-        <div className={bodyHost ? 'ref-template-layout ref-template-layout-wide' : 'ref-template-layout'}>
+        // Même répartition pour les référentiels et les types (ticket 21e44635) :
+        // plus de place à droite pour les messages d'erreur.
+        <div className="ref-template-layout ref-template-layout-wide">
           <div className="stack">
             {preview.isError ? (
               // Sans lecture du fichier, l'éditeur n'a aucune colonne à proposer après « $. » :
@@ -867,6 +870,7 @@ function ImportView({
               detail={data}
               templateSaved={template === data.template}
               readOnly={readOnly}
+              toolbarHost={toolbarHost}
               leading={
                 <>
                   <IconButton
@@ -953,6 +957,8 @@ function ImportView({
           </div>
         </div>
       ) : null}
+      {/* Les icônes du template se posent à droite de cette ligne (ticket 21e44635). */}
+      <div className="row ref-import-subtabs">
       <div className="tabs" role="tablist">
         {(['example', 'preview', 'template'] as Sub[]).map((key, index) => (
           <button
@@ -966,6 +972,8 @@ function ImportView({
             {`${index + 1}. ${t(`refImportSub_${key}`)}`}
           </button>
         ))}
+      </div>
+      <div ref={setToolbarHost} className="ref-import-toolbar-slot" />
       </div>
       {bodyHost ? createPortal(body, bodyHost) : body}
     </div>

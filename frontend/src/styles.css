@@ -5638,3 +5638,19 @@ body.split-dragging {
   align-items: center;
   gap: 8px;
 }
+/* Ligne des sous-onglets d'un import, icônes du template à droite (ticket 21e44635). */
+.ref-import-subtabs {
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.ref-import-subtabs > .tabs {
+  border-bottom: 0;
+  margin-bottom: 0;
+}
+.ref-import-toolbar-slot {
+  margin-left: auto;
+  padding-bottom: 6px;
+}

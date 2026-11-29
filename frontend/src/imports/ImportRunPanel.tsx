@@ -1,4 +1,5 @@
 import { type ReactNode, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
@@ -36,6 +37,7 @@ export function ImportRunPanel({
   templateSaved,
   leading,
   readOnly = false,
+  toolbarHost = null,
 }: {
   imports: ImportsApi
   detail: ReferentielImportDetail
@@ -44,6 +46,8 @@ export function ImportRunPanel({
   leading?: ReactNode
   /** Sans le droit de modifier : pas d'import, seules les icônes de `leading`. */
   readOnly?: boolean
+  /** Ticket 21e44635 : la ligne d'icônes se pose là (ligne des sous-onglets). */
+  toolbarHost?: HTMLElement | null
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -93,36 +97,39 @@ export function ImportRunPanel({
   const blocked = !templateSaved || review !== null || run.isPending
   // L'infobulle dit pourquoi l'icône attend (template non enregistré).
   const why = (label: string) => (templateSaved ? label : `${label} — ${t('refImportSaveFirst')}`)
+  const toolbar = (
+    <div className="row ref-template-toolbar" role="toolbar" aria-label={t('refImportActions')}>
+      {leading}
+      {!readOnly ? (
+        <>
+          <IconButton
+            icon="import"
+            label={why(t('refImportDoExample', { name: detail.example_name }))}
+            disabled={blocked || detail.example_size === 0}
+            aria-busy={run.isPending && file === undefined}
+            onClick={() => start(undefined)}
+          />
+          <IconButton icon="upload" label={why(t('refImportDoFile'))} disabled={blocked} onClick={() => picker.current?.click()} />
+          <input
+            ref={picker}
+            type="file"
+            hidden
+            aria-label={t('refImportFile')}
+            accept={detail.format === 'csv' ? '.csv,text/csv' : detail.format === 'xlsx' ? '.xlsx' : '.json,application/json'}
+            onChange={(e) => {
+              const chosen = e.target.files?.[0]
+              e.target.value = ''
+              if (chosen) start(chosen)
+            }}
+          />
+        </>
+      ) : null}
+      {run.isPending ? <span className="muted small">{t('refImportDoBusy')}</span> : null}
+    </div>
+  )
   return (
     <section className="stack ref-import-run" aria-label={t('refImportRunTitle')}>
-      <div className="row ref-template-toolbar" role="toolbar" aria-label={t('refImportActions')}>
-        {leading}
-        {!readOnly ? (
-          <>
-            <IconButton
-              icon="import"
-              label={why(t('refImportDoExample', { name: detail.example_name }))}
-              disabled={blocked || detail.example_size === 0}
-              aria-busy={run.isPending && file === undefined}
-              onClick={() => start(undefined)}
-            />
-            <IconButton icon="upload" label={why(t('refImportDoFile'))} disabled={blocked} onClick={() => picker.current?.click()} />
-            <input
-              ref={picker}
-              type="file"
-              hidden
-              aria-label={t('refImportFile')}
-              accept={detail.format === 'csv' ? '.csv,text/csv' : detail.format === 'xlsx' ? '.xlsx' : '.json,application/json'}
-              onChange={(e) => {
-                const chosen = e.target.files?.[0]
-                e.target.value = ''
-                if (chosen) start(chosen)
-              }}
-            />
-          </>
-        ) : null}
-        {run.isPending ? <span className="muted small">{t('refImportDoBusy')}</span> : null}
-      </div>
+      {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
       {readOnly ? null : <p className="muted small">{t(`refImportDeletionHelp_${detail.deletion}`)}</p>}
       {!readOnly && !templateSaved ? <p className="muted small">{t('refImportSaveFirst')}</p> : null}
       <ErrorList messages={run.error && !reviewing ? errorMessages(t, run.error) : []} />
