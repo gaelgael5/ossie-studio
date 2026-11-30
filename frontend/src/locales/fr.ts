@@ -271,6 +271,11 @@ export const fr = {
     verifyRunning: 'Vérification auprès du service…',
     testRunning: 'Test…',
     deleteLevelConfirm: 'Supprimer le niveau « {{name}} » ?',
+    deleteUsedLevelConfirm:
+      'Le niveau « {{name}} » est utilisé ({{usage}}). Le supprimer rend ces valeurs invalides. Supprimer quand même ?',
+    renameUsedLevelConfirm:
+      'Le niveau « {{from}} » est utilisé ({{usage}}). Le renommer en « {{to}} » réécrit ces assets. Continuer ?',
+    levelUsedBy: '{{assets}} assets · {{fields}} champs',
     deleteMappingConfirm: 'Supprimer la correspondance du rôle « {{role}} » ?',
     deleteSecretConfirm: 'Supprimer le secret « {{label}} » ({{slug}}) ? Sa valeur sera perdue définitivement.',
     cancel: 'Annuler',
@@ -879,6 +884,8 @@ export const fr = {
     createScheme: 'Créer un schéma',
     updateScheme: 'Enregistrer le schéma',
     deleteSchemeConfirm: 'Supprimer ce schéma et ses niveaux ?',
+    deleteUsedSchemeConfirm:
+      'Ce schéma est utilisé ({{usage}}). Le supprimer rend ces valeurs invalides. Supprimer quand même ?',
     noSchemes: 'Aucun schéma.',
     addFromPreset: 'Ajouter depuis un preset',
     importScheme: 'Importer un schéma (YAML)',
@@ -1169,7 +1176,6 @@ export const fr = {
     noDescription: 'Sans description',
     pendingDash: '—',
     assetsWord: 'assets',
-    assetsPendingTitle: 'Disponible avec la Curation (assets).',
     navSpaces: 'Espaces',
     navCollectGroup: 'Collecte',
     navSources: 'Sources',
@@ -2383,9 +2389,9 @@ export const fr = {
     rankSensitiveNote:
       'Plus le rang est élevé, plus le niveau est sensible : c’est lui qui l’emporte quand un asset est dérivé de ses champs.',
     renameWarnNote:
-      'Renommer un niveau utilisé réécrira la valeur dans les assets concernés, par un commit local par espace et par branche (effectif avec la Curation).',
+      'Renommer un niveau utilisé réécrit la valeur dans les assets qui le portent, dans le même enregistrement du brouillon.',
     deleteWarnNote:
-      'Supprimer un niveau utilisé rendra ses valeurs invalides : elles n’affichent plus de badge et apparaissent dans « Valeurs invalides » (effectif avec la Curation).',
+      'Supprimer un niveau utilisé rend ses valeurs invalides : elles n’affichent plus de badge et apparaissent dans « Valeurs invalides ».',
     otherSchemesTitle: 'Autres schémas, aperçu des badges',
     multiValueNote:
       'Multi-valeurs : un badge par valeur, trois au plus puis « +N ». Ne peut pas être le schéma principal.',

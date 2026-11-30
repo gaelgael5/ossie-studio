@@ -519,6 +519,8 @@ test('gouvernance tags : liste, filtre et création', async () => {
         ],
       },
     },
+    // Usages sur les assets (ticket db130ab5) : aucun ici.
+    '/api/spaces/s1/branches/b1/governance/tags/usages': { body: { usages: {} } },
     'POST /api/spaces/s1/branches/b1/governance/tags': {
       status: 201,
       body: { id: 'gouvernance/rgpd', owner: '', description: '', links: {}, properties: {}, created_at: '2026-01-02T00:00:00Z', updated_at: '2026-01-02T00:00:00Z' },

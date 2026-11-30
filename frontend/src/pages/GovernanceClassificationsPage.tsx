@@ -413,6 +413,10 @@ function SchemeDetail({
     ;[ids[index], ids[target]] = [ids[target], ids[index]]
     reorder.mutate(ids)
   }
+  type Usage = Pick<ClassificationLevel, 'used_assets' | 'used_fields'>
+  const isUsed = (u: Usage) => (u.used_assets ?? 0) + (u.used_fields ?? 0) > 0
+  const usedBy = (u: Usage) =>
+    isUsed(u) ? t('levelUsedBy', { assets: u.used_assets ?? 0, fields: u.used_fields ?? 0 }) : t('pendingDash')
   const startEditLevel = (lv: ClassificationLevel) => {
     setEditingLevelId(lv.id)
     setLevel({
@@ -452,7 +456,10 @@ function SchemeDetail({
               type="button"
               className="btn btn-sm btn-danger"
               onClick={() => {
-                if (window.confirm(t('deleteSchemeConfirm'))) removeScheme.mutate()
+                const confirm = isUsed(scheme)
+                  ? t('deleteUsedSchemeConfirm', { usage: usedBy(scheme) })
+                  : t('deleteSchemeConfirm')
+                if (window.confirm(confirm)) removeScheme.mutate()
               }}
             >
               {t('delete')}
@@ -548,9 +555,7 @@ function SchemeDetail({
                   <td>{lv.name}</td>
                   <td className="mono">{lv.short_name}</td>
                   <td className="muted">{lv.description}</td>
-                  <td className="muted" title={t('assetsPendingTitle')}>
-                    {t('pendingDash')}
-                  </td>
+                  <td className="muted">{usedBy(lv)}</td>
                   <td>
                     <div className="row">
                       <button type="button" className="btn btn-sm" aria-label={t('moveUp')} disabled={index === 0} onClick={() => move(index, -1)}>
@@ -569,7 +574,10 @@ function SchemeDetail({
                         {t('editTag')}
                       </button>
                       <button type="button" className="btn btn-sm btn-danger" onClick={() => {
-                          if (window.confirm(t('deleteLevelConfirm', { name: lv.name }))) removeLevel.mutate(lv.id)
+                          const confirm = isUsed(lv)
+                            ? t('deleteUsedLevelConfirm', { name: lv.name, usage: usedBy(lv) })
+                            : t('deleteLevelConfirm', { name: lv.name })
+                          if (window.confirm(confirm)) removeLevel.mutate(lv.id)
                         }}>
                         {t('delete')}
                       </button>
@@ -590,6 +598,16 @@ function SchemeDetail({
           onSubmit={(e) => {
             e.preventDefault()
             setMessages([])
+            // Renommer un niveau utilisé réécrit les assets qui le portent : on annonce les
+            // comptes avant (ticket 71b8151e).
+            const edited = levels.find((l) => l.id === editingLevelId)
+            if (
+              edited &&
+              isUsed(edited) &&
+              edited.name !== level.name.trim() &&
+              !window.confirm(t('renameUsedLevelConfirm', { from: edited.name, to: level.name.trim(), usage: usedBy(edited) }))
+            )
+              return
             saveLevel.mutate()
           }}
         >

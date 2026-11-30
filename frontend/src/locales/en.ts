@@ -270,6 +270,9 @@ export const en = {
     verifyRunning: 'Checking with the service…',
     testRunning: 'Testing…',
     deleteLevelConfirm: 'Delete level “{{name}}”?',
+    deleteUsedLevelConfirm: 'Level “{{name}}” is in use ({{usage}}). Deleting it makes these values invalid. Delete anyway?',
+    renameUsedLevelConfirm: 'Level “{{from}}” is in use ({{usage}}). Renaming it to “{{to}}” rewrites these assets. Continue?',
+    levelUsedBy: '{{assets}} assets · {{fields}} fields',
     deleteMappingConfirm: 'Delete the mapping for role “{{role}}”?',
     deleteSecretConfirm: 'Delete secret “{{label}}” ({{slug}})? Its value will be lost for good.',
     cancel: 'Cancel',
@@ -878,6 +881,7 @@ export const en = {
     createScheme: 'Create a scheme',
     updateScheme: 'Save the scheme',
     deleteSchemeConfirm: 'Delete this scheme and its levels?',
+    deleteUsedSchemeConfirm: 'This scheme is in use ({{usage}}). Deleting it makes these values invalid. Delete anyway?',
     noSchemes: 'No scheme.',
     addFromPreset: 'Add from a preset',
     importScheme: 'Import a scheme (YAML)',
@@ -1167,7 +1171,6 @@ export const en = {
     noDescription: 'No description',
     pendingDash: '—',
     assetsWord: 'assets',
-    assetsPendingTitle: 'Available with Curation (assets).',
     navSpaces: 'Spaces',
     navCollectGroup: 'Collection',
     navSources: 'Sources',
@@ -2381,9 +2384,9 @@ export const en = {
     rankSensitiveNote:
       'The higher the rank, the more sensitive the level: it prevails when an asset is derived from its fields.',
     renameWarnNote:
-      'Renaming a used level will rewrite the value in the affected assets, via a local commit per space and branch (effective with Curation).',
+      'Renaming a used level rewrites the value in the assets that carry it, in the same draft record.',
     deleteWarnNote:
-      'Deleting a used level makes its values invalid: they no longer show a badge and appear in "Invalid values" (effective with Curation).',
+      'Deleting a used level makes its values invalid: they no longer show a badge and appear in "Invalid values".',
     otherSchemesTitle: 'Other schemes, badge preview',
     multiValueNote:
       'Multi-value: one badge per value, three at most then "+N". Cannot be the primary scheme.',

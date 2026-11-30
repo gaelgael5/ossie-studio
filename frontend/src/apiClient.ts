@@ -1494,6 +1494,9 @@ export interface ClassificationLevel {
   color: string
   icon: string
   position: number
+  // Déclarations du niveau dans la vue (ticket 71b8151e) : sur l'objet d'un asset, sur un champ.
+  used_assets?: number
+  used_fields?: number
 }
 export interface ClassificationScheme {
   id: string
@@ -1504,6 +1507,9 @@ export interface ClassificationScheme {
   is_primary: boolean
   display_order: number
   levels: ClassificationLevel[]
+  // Assets et champs qui déclarent une valeur de ce schéma (ticket 71b8151e).
+  used_assets?: number
+  used_fields?: number
 }
 export interface SchemeInput {
   id?: string

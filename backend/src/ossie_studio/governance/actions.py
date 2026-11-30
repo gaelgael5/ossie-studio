@@ -31,7 +31,7 @@ from ossie_studio.governance.classifications import (
 )
 from ossie_studio.governance.repo import Cert, Level, Scheme, Tag
 from ossie_studio.governance.tags import normalize_tag_id, validate_tag_fields
-from ossie_studio.governance.usage import tag_usages
+from ossie_studio.governance.usage import rename_level, tag_usages
 from ossie_studio.slugs import is_valid_slug, slugify
 
 Values = Mapping[str, Any]
@@ -290,10 +290,14 @@ def add_level(root: Path, scheme_id: str, values: Values) -> Level:
 def update_level(root: Path, scheme_id: str, level_id: str, changes: Values) -> Level:
     scheme = find_scheme(root, scheme_id)
     index = _level_index(scheme, level_id)
+    previous = scheme.levels[index].name
     level = _level(scheme_id, _merged(scheme.levels[index], LEVEL_FIELDS, changes), level_id, index)
     _check_level_free(scheme, level)
     scheme.levels[index] = level
     repo.write_scheme(root, scheme)
+    # Les assets stockent le nom du niveau : un renommage les réécrit, dans le même
+    # enregistrement du brouillon (ticket 71b8151e, critère 7 de e9759db9).
+    rename_level(root, scheme_id, previous, level.name)
     return level
 
 
