@@ -69,6 +69,7 @@ from ossie_studio.api.tag_rules import router as api_tag_rules_router
 from ossie_studio.api.teams import router as api_teams_router
 from ossie_studio.api.users import router as api_users_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
+from ossie_studio.cartographie import format as _carto_format  # noqa: F401 — migration au brouillon
 from ossie_studio.config import Settings
 from ossie_studio.crypto import CryptoService
 from ossie_studio.db import create_pool

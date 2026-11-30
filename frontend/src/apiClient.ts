@@ -1814,10 +1814,15 @@ export interface CartoCatalog {
   viewpoints?: { id: string; label: string }[]
 }
 
+/** Standard du document qui détaille les objets d'un type (ticket 2b16e67b). */
+export type CartoDetails = 'bpmn' | 'dmn' | ''
+
 export interface CartoTypeSummary {
   slug: string
   title: string
   archimate: string
+  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  details?: CartoDetails
   path: string
   properties: number
   objects: number
@@ -1829,6 +1834,8 @@ export interface CartoTypeDetail {
   slug: string
   title: string
   archimate: string
+  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  details?: CartoDetails
   path: string
   /** Le document du type (title, x-archimate, type, properties, required). */
   document: Record<string, unknown>
@@ -1916,6 +1923,8 @@ export interface CartoObjectSummary {
   ref: CartoRef
   type_title: string
   archimate: string
+  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  details?: CartoDetails
   name: string
   excerpt: string
   /** Les premières propriétés renseignées, pour la vignette. */
@@ -1948,6 +1957,8 @@ export interface CartoEnd {
   name: string | null
   type_title: string | null
   archimate: string | null
+  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  details?: CartoDetails
   is_relation: boolean
   exists: boolean
 }
@@ -1970,6 +1981,8 @@ export interface CartoObjectDetail {
   ref: CartoRef
   type_title: string
   archimate: string
+  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  details?: CartoDetails
   name: string
   documentation: string
   properties: Record<string, unknown>
@@ -2987,7 +3000,7 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types`,
     ),
   // Le fichier que créerait l'ajout (chemin et contenu exacts) ; rien n'est écrit.
-  previewCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string }) =>
+  previewCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails }) =>
     apiFetch<CartoTypePreview>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/apercu`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -3195,7 +3208,7 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ content }),
     }),
-  createCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string }) =>
+  createCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails }) =>
     apiFetch<{ type: CartoTypeSummary; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types`,
       { method: 'POST', body: JSON.stringify(body) },

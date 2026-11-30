@@ -26,6 +26,7 @@ from ossie_studio.doc_index.service import (
     record_draft_write,
 )
 from ossie_studio.doc_index.store import View, ViewKey, db_get_view, db_view_outdated
+from ossie_studio.drafts.migrations import apply_write
 from ossie_studio.drafts.store import (
     DraftChange,
     DraftObject,
@@ -602,7 +603,8 @@ class DraftWorkdir:
             if expect_head is not None and ctx.head != expect_head:
                 raise WorkdirError("review_stale")
             before = await self._state()
-            write_fn(ctx.path)
+            # Encadrée par les migrations de format (`drafts/migrations.py`).
+            apply_write(ctx.path, write_fn)
             changed, state = await self._store(space_id, ctx, before)
             log.info(
                 "draft_write",

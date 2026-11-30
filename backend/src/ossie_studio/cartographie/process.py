@@ -23,8 +23,9 @@ est l'objet Ossie : la liste des objets référencés, noms à jour, est passée
 
 Contrôles à la lecture (avec l'identifiant en cause) : XML illisible ou qui n'est pas du
 BPMN 2.0 ; dessin absent ; `id` du document différent de la clé ; référence vers une clé
-inexistante ; processus métier désigné qui n'est pas un `BusinessProcess` ; collaboration
-désignée qui n'est pas une `BusinessCollaboration` ; plus d'une collaboration rattachée.
+inexistante ; objet détaillé dont le type ne se détaille pas en BPMN (`x-details: bpmn`) ;
+collaboration désignée qui n'est pas une `BusinessCollaboration` ; plus d'une collaboration
+rattachée.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ from lxml import etree
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
-from ossie_studio.cartographie.model import CARTO_DIR, is_valid_key, object_ref, split_ref
+from ossie_studio.cartographie.model import BPMN, CARTO_DIR, is_valid_key, object_ref, split_ref
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 
@@ -54,7 +55,6 @@ DC_NS = "http://www.omg.org/spec/DD/20100524/DC"
 DI_NS = "http://www.omg.org/spec/DD/20100524/DI"
 # L'extension du composant urban-bpmn (`src/moddle/urban.json`).
 URBAN_NS = "https://github.com/gaelgael5/urban-bpmn/schema/1.0"
-DETAIL_ARCHIMATE = "BusinessProcess"
 COLLABORATION_ARCHIMATE = "BusinessCollaboration"
 
 # Les éléments que l'on compte (BPMN 2.0, noms locaux).
@@ -287,8 +287,10 @@ def check_process(
             add("process_reference_unknown", ref.key, ref.element)
             continue
         archimate = space.archimate(target)
-        if ref.kind == "process" and archimate != DETAIL_ARCHIMATE:
-            add("process_detail_not_business_process", ref.key, ref.element)
+        # Le type de l'objet détaillé doit se détailler en BPMN (`x-details: bpmn`,
+        # ticket 2b16e67b) : une décision repose aussi sur BusinessProcess.
+        if ref.kind == "process" and space.details(target) != BPMN:
+            add("process_detail_not_bpmn", ref.key, ref.element)
         if ref.kind == "collaboration" and archimate != COLLABORATION_ARCHIMATE:
             add("process_collaboration_not_business_collaboration", ref.key, ref.element)
     collaborations = process.collaborations

@@ -166,7 +166,7 @@ async def test_creer_refus_nommes(space: ApiSpace) -> None:
     )
     assert wrong.json()["error"] == "carto_process_invalid"
     codes = {p["code"] for p in wrong.json()["error_args"]["problems"]}
-    assert codes == {"process_detail_not_business_process"}
+    assert codes == {"process_detail_not_bpmn"}
     await space.client.post(_url(space), json={"key": "PRC-A", "name": "A"})
     taken = await space.client.post(_url(space), json={"key": "PRC-A", "name": "A"})
     assert (taken.status_code, taken.json()["error"]) == (409, "carto_process_exists")

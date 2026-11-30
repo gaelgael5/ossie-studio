@@ -246,3 +246,20 @@ async def test_couple_retire_emporte_sa_regle(space: ApiSpace) -> None:
     assert answer.status_code == 200, answer.text
     after = (await space.client.get(_url(space, "/types/application"))).json()
     assert [r["target"] for r in after["relation_computed"]] == ["etape"]
+
+
+async def test_renommer_une_propriete_garde_son_calcul(space: ApiSpace) -> None:
+    """Un renommage de propriété (même position, même définition) fait suivre son champ
+    calculé ; avant la correction, le calcul restait sous l'ancien nom (signalé)."""
+    saved = await _set_computed(space, [{"property": "libelle", "template": '"x"'}])
+    assert saved.status_code == 200, saved.text
+    detail = (await space.client.get(_url(space, "/types/application"))).json()
+    document = dict(detail["document"])
+    document["properties"] = {
+        ("intitule" if k == "libelle" else k): v for k, v in document["properties"].items()
+    }
+    renamed = await space.client.put(_url(space, "/types/application"), json={"schema": document})
+    assert renamed.status_code == 200, renamed.text
+    after = (await space.client.get(_url(space, "/types/application"))).json()
+    assert [c["property"] for c in after["computed"]] == ["intitule"]
+    assert not [p for p in after["problems"] if p["code"] == "computed_field"]

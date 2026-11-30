@@ -26,12 +26,14 @@ from ossie_studio.cartographie.catalog import ArchimateType, catalog
 from ossie_studio.cartographie.categories import Category, TypeCategories, cleaned
 from ossie_studio.cartographie.computed import Computed, RelationComputed
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
+from ossie_studio.cartographie.format import effective_details
 from ossie_studio.cartographie.indexed import IndexedCartographie
 from ossie_studio.cartographie.indexed import load as indexed_load
 from ossie_studio.cartographie.model import (
     ARCHIMATE_KEY,
     BASE_PROPERTIES,
     CARTO_DIR,
+    DETAILS_KEY,
     RELATIONS_KEY,
     CartoType,
     check_type,
@@ -74,6 +76,8 @@ class TypeBody(BaseModel):
     label: str = ""
     slug: str = ""
     archimate: str = ""
+    # Document de détail (`x-details`, ticket 2b16e67b) : « », `bpmn` ou `dmn`.
+    details: str = ""
 
 
 class CategoryBody(BaseModel):
@@ -227,6 +231,7 @@ def _summaries(space: IndexedCartographie) -> list[dict[str, Any]]:
             "slug": slug,
             "title": str(fields.get("title") or ""),
             "archimate": str(fields.get("archimate") or ""),
+            "details": space.details_of(slug),
             "path": type_path(slug),
             "properties": int(fields.get("properties") or 0),
             "objects": counts.get(slug, 0),
@@ -281,7 +286,7 @@ def _candidate(body: TypeBody) -> CartoType:
     ]
     if fields:
         raise ApiError("invalid_request", status_code=400, fields=fields)
-    return CartoType(slug=slug, title=label, archimate=archimate)
+    return CartoType(slug=slug, title=label, archimate=archimate, details=body.details.strip())
 
 
 @router.post("/types/apercu")
@@ -325,6 +330,8 @@ async def create_type(
         "slug": created.slug,
         "title": created.title,
         "archimate": created.archimate,
+        # Un type créé suit toujours `x-details` (le repère est posé s'il le faut).
+        "details": effective_details(created.archimate, created.details, migrated=True),
         "path": type_path(created.slug),
         "properties": len(created.properties),
         "objects": 0,
@@ -337,7 +344,16 @@ async def create_type(
 
 # Clés de premier niveau d'un type que l'on accepte : le reste serait perdu à
 # l'écriture, il est refusé plutôt que d'être effacé en silence.
-_TYPE_KEYS = {"$schema", "title", ARCHIMATE_KEY, "type", "properties", "required", RELATIONS_KEY}
+_TYPE_KEYS = {
+    "$schema",
+    "title",
+    ARCHIMATE_KEY,
+    DETAILS_KEY,
+    "type",
+    "properties",
+    "required",
+    RELATIONS_KEY,
+}
 
 
 def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
@@ -365,6 +381,7 @@ def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
         required=[str(r) for r in required],
         disabled=disabled,
         added=added,
+        details="" if schema.get(DETAILS_KEY) is None else str(schema[DETAILS_KEY]),
     )
 
 
@@ -398,6 +415,8 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         "slug": slug,
         "title": ctype.title,
         "archimate": ctype.archimate,
+        # Le document de détail effectif (ticket 2b16e67b) : `bpmn`, `dmn` ou « ».
+        "details": space.details_of(slug),
         "path": path,
         "document": ctype.document(),
         "yaml": dump_type(ctype),

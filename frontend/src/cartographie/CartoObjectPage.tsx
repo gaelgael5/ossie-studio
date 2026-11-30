@@ -516,9 +516,11 @@ function ObjectEditor({
               })}
             </p>
           ) : null}
-          {detail && detail.archimate === 'BusinessProcess' ? (
+          {/* La section de détail suit `x-details` du type (ticket 2b16e67b). */}
+          {detail?.details === 'bpmn' ? (
             <BpmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
+          {detail?.details === 'dmn' ? <DmnDetailSection /> : null}
           {detail && (detail.models?.length ?? 0) > 0 ? <ModelsSection models={detail.models} /> : null}
           {isRelation && detail ? <RuleSection catalog={catalog} detail={detail} /> : null}
           <FileSection detail={detail} typeSlug={type} keyValue={key} />
@@ -874,6 +876,18 @@ function RelationRow({
 
 /** Le détail BPMN d'un processus métier (epic « Cartographie — processus BPMN », ticket
  * 7e061c3e) : l'ouvrir s'il existe, sinon le créer, rattaché à ce processus métier. */
+/** « Détail DMN » : la section des objets d'un type `x-details: dmn` (ticket 2b16e67b) ;
+ * les décisions rattachées viennent avec l'onglet Décisions. */
+function DmnDetailSection() {
+  const { t } = useTranslation()
+  return (
+    <section className="panel carto-section" aria-label={t('cartoDmnDetail')}>
+      <h2 className="carto-detail-title">{t('cartoDmnDetail')}</h2>
+      <p className="empty-note">{t('cartoDmnDetailNone')}</p>
+    </section>
+  )
+}
+
 function BpmnDetailSection({
   spaceId,
   branchId,
@@ -895,8 +909,9 @@ function BpmnDetailSection({
     queryFn: () => api.listCartoProcesses(spaceId, branchId),
     enabled: creating,
   })
+  // Un processus BPMN ne détaille qu'un objet dont le type se détaille en BPMN.
   const choices = objects
-    .filter((o) => o.archimate === 'BusinessProcess')
+    .filter((o) => o.details === 'bpmn')
     .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
   return (
     <section className="panel carto-section" aria-label={t('cartoBpmnDetail')}>

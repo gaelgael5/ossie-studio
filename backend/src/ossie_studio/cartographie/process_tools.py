@@ -21,7 +21,7 @@ from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.model import CartoObject
+from ossie_studio.cartographie.model import BPMN, DETAILED_ARCHIMATE, CartoObject
 from ossie_studio.cartographie.space import Cartographie
 
 ACTOR = "BusinessActor"
@@ -29,7 +29,7 @@ ROLE = "BusinessRole"
 COLLABORATION = "BusinessCollaboration"
 BUSINESS_OBJECT = "BusinessObject"
 APPLICATION = "ApplicationComponent"
-BUSINESS_PROCESS = "BusinessProcess"
+BUSINESS_PROCESS = DETAILED_ARCHIMATE
 
 # Le genre d'élément BPMN que crée la pose d'un objet, par type ArchiMate.
 GENRES: dict[str, str] = {
@@ -264,5 +264,8 @@ def attach_choices(space: Cartographie, bpmn_type: str) -> list[dict[str, Any]]:
         {"cle": obj.key, "nom": obj.name or obj.key, "type": obj.type}
         for ref, (_path, obj) in space.objects.items()
         if space.archimate(ref) in kinds
+        # Un processus BPMN ne détaille qu'un objet dont le type se détaille en BPMN
+        # (ticket 2b16e67b) : pas une décision, qui repose aussi sur BusinessProcess.
+        and (kinds != (BUSINESS_PROCESS,) or space.details(ref) == BPMN)
     ]
     return sorted(found, key=lambda o: (o["nom"].casefold(), o["cle"]))

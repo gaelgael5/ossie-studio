@@ -150,7 +150,7 @@ def test_controles_des_types_et_de_la_collaboration(root: Path) -> None:
     path.parent.mkdir(parents=True)
     path.write_text(wrong.replace(f'id="{KEY}"', 'id="AUTRE"'), encoding="utf-8")
     assert _codes(root) == {
-        ("process_detail_not_business_process", "ACT-CLIENT", "Process_1"),
+        ("process_detail_not_bpmn", "ACT-CLIENT", "Process_1"),
         ("process_collaboration_not_business_collaboration", "ROL-VENDEUR", "Collab_1"),
         ("process_collaboration_multiple", "COL-VENTE-EN-LIGNE", "Collab_2"),
         ("process_id_mismatch", "AUTRE", "definitions"),

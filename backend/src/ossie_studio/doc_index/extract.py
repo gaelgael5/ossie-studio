@@ -54,7 +54,7 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 12  # 12 : métriques de modèle des domaines (ticket 82701310)
+INDEXER_VERSION = 13  # 13 : x-details des types de la cartographie (ticket 2b16e67b)
 
 ANY_TYPE = "*"
 
@@ -153,6 +153,8 @@ def _carto_type(m: re.Match[str], data: bytes) -> IndexedFile:
             title=ctype.title,
             archimate=ctype.archimate,
             properties=len(ctype.properties),
+            # `x-details` tel qu'écrit (ticket 2b16e67b) ; l'effectif dépend du repère.
+            details=ctype.details,
         )
     document = IndexedDocument(
         "carto_type", {"slug": slug}, _text(doc.get("title")) or slug, fields

@@ -118,9 +118,10 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
     processes: 'cartoProcessesSubtitle',
   }[tab]
   const title = { types: 'cartoTabTypes', objects: 'cartoTabObjects', models: 'cartoTabModels', processes: 'cartoTabProcesses' }[tab]
-  // Les processus métier de l'espace : ce qu'un processus BPMN peut détailler.
+  // Ce qu'un processus BPMN peut détailler : les objets dont le type se détaille en BPMN
+  // (`x-details`, ticket 2b16e67b), pas une décision.
   const businessProcesses = (objects.data?.objects ?? [])
-    .filter((o) => o.archimate === 'BusinessProcess')
+    .filter((o) => o.details === 'bpmn')
     .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
     .sort((a, b) => a.name.localeCompare(b.name))
   const processKeys = new Set((processes.data?.processes ?? []).map((p) => p.key))

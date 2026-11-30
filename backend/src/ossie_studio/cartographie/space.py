@@ -85,6 +85,7 @@ from ossie_studio.cartographie.constraints import (
     renamed_constraints,
 )
 from ossie_studio.cartographie.errors import CartographieError, Problem
+from ossie_studio.cartographie.format import effective_details, is_migrated
 from ossie_studio.cartographie.model import (
     ADDED,
     DISABLED,
@@ -148,6 +149,9 @@ class Cartographie:
     computed: dict[str, list[Computed]] = field(default_factory=dict)
     # Champs calculés des relations par couple, par slug du type source (ticket 692dcd89).
     relation_computed: dict[str, list[RelationComputed]] = field(default_factory=dict)
+    # La vue porte le repère de format (ticket 2b16e67b) : seul `x-details` dit le
+    # standard de détail d'un type ; sans repère, `BusinessProcess` vaut `bpmn`.
+    migrated: bool = False
     # Clé seule -> identifiants `type/CLÉ` qui la portent (pour lire une clé seule).
     _keys: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
     # Identifiant -> relations qui le désignent (calculé à la demande).
@@ -185,6 +189,18 @@ class Cartographie:
         """Le type ArchiMate d'un type de l'espace ; None s'il n'existe pas."""
         ctype = self.types.get(type_slug)
         return ctype.archimate if ctype is not None else None
+
+    def details_of(self, type_slug: str) -> str:
+        """Le standard de détail effectif d'un type (`bpmn`, `dmn`, ou « »)."""
+        ctype = self.types.get(type_slug)
+        if ctype is None:
+            return ""
+        return effective_details(ctype.archimate, ctype.details, self.migrated)
+
+    def details(self, ref: str | None) -> str:
+        """Le standard de détail effectif du type de l'objet `ref` (« » : inconnu)."""
+        found = self.find(ref)
+        return self.details_of(found[1].type) if found is not None else ""
 
     def by_path(self) -> dict[str, CartoObject]:
         """Les objets, par chemin de leur fichier."""
@@ -409,7 +425,7 @@ def repair_relations(root: Path, slug: str, cat: Catalog | None = None) -> list[
 
 def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
     cat = cat or catalog()
-    space = Cartographie()
+    space = Cartographie(migrated=is_migrated(root))
     types_dir = root / TYPES_DIR
     for file in sorted(types_dir.glob(f"*{TYPE_SUFFIX}")) if types_dir.is_dir() else []:
         rel = file.relative_to(root).as_posix()
@@ -604,6 +620,13 @@ def save_type(
         raise CartographieError("type_not_found", status=404, slug=ctype.slug)
     if current is not None and current.archimate != ctype.archimate:
         raise CartographieError("type_archimate_frozen", status=409, slug=ctype.slug)
+    # `x-details` est figé comme `x-archimate` (ticket 2b16e67b) : le changer rendrait
+    # orphelins les fichiers de détail existants. L'omettre garde la valeur actuelle
+    # (un document lu avant la migration du brouillon n'a pas la clé).
+    if current is not None and not ctype.details:
+        ctype = replace(ctype, details=current.details)
+    if current is not None and current.details != ctype.details:
+        raise CartographieError("type_details_frozen", status=409, slug=ctype.slug)
     links = space.links.get(ctype.slug, [])
     before_cats = space.categories.get(ctype.slug, TypeCategories())
     # Une propriété renommée l'est aussi dans les objets du type (ticket
@@ -616,14 +639,17 @@ def save_type(
             if any(k in renames for k in obj.properties):
                 props = {renames.get(k, k): v for k, v in obj.properties.items()}
                 moved[path] = replace(obj, properties=props)
-        space = Cartographie(
-            types=space.types,
+        # `replace` garde le reste de la lecture (règles calculées, contraintes,
+        # repère de format) : une reconstruction les perdait, et un renommage laissait
+        # le calcul ou la contrainte sous l'ancien nom.
+        space = replace(
+            space,
             objects={
                 **space.objects,
                 **{k: (p, moved[p]) for k, (p, _o) in space.objects.items() if p in moved},
             },
         )
-    changed = Cartographie(types={**space.types, ctype.slug: ctype}, objects=space.objects)
+    changed = replace(space, types={**space.types, ctype.slug: ctype})
     problems = check_type(ctype, cat) + check_relations(changed, ctype, cat)
     if problems:
         raise CartographieError("type_invalid", problems=problems)
@@ -996,7 +1022,7 @@ def _check_batch(
 ) -> tuple[list[Problem], list[CartoObject]]:
     """`check_batch`, et les objets tels qu'ils s'écrivent (extrémités en `type/CLÉ`)."""
     cat = cat or catalog()
-    merged = Cartographie(types=space.types, objects=dict(space.objects))
+    merged = Cartographie(types=space.types, objects=dict(space.objects), migrated=space.migrated)
     problems: list[Problem] = []
     # Champs calculés (ticket 3846b80d) : un objet absent de l'espace est une création.
     if space.computed or space.relation_computed:
