@@ -1,0 +1,276 @@
+import { useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { api } from '../apiClient'
+import type { CartoConnectChoices, CartoRef, CartoRelationTypeChoice } from '../apiClient'
+import { errorMessages } from '../errors'
+import { ErrorList } from '../components/ErrorList'
+import { IconButton } from '../components/IconButton'
+import type { FieldProblems } from '../referentiels/ValuePanel'
+import { asciiLower } from '../slug'
+import { FoldedProperties, missingRequired } from './FoldedProperties'
+import type { Props } from './FoldedProperties'
+import { proposedKey } from './RelateDialog'
+import type { ConnectResult } from './urbanArchimate'
+
+// La fenêtre « Relier » du diagramme d'un modèle (ticket b7e31e48, Gael : « avant de partir
+// sur la création je voudrais qu'il propose de créer ou de reprendre une relation
+// existante, avec une fenêtre de recherche »). urban-archimate 0.2.0 confie le geste à
+// Ossie (délégué `connect`) et n'ouvre plus son panneau : une seule grille de propriétés,
+// celle d'Ossie. Deux parties :
+// - les relations existantes entre les deux objets, dans les deux sens : on coche celles à
+//   afficher ; celles déjà posées dans la vue sont cochées et grisées ;
+// - une nouvelle relation : type permis, clé proposée, nom, propriétés. Rien n'est écrit
+//   ici : le composant la range dans `nouvellesRelations`, écrites à l'enregistrement.
+
+const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
+
+interface DialogProps {
+  spaceId: string
+  branchId: string
+  slug: string
+  /** Les deux objets reliés (`type/CLÉ`), dans le sens du geste. */
+  source: CartoRef
+  target: CartoRef
+  /** Les clés des relations déjà posées dans la vue courante. */
+  placed: ReadonlySet<string>
+  /** Les clés des relations nouvelles pas encore enregistrées (une clé ne se reprend pas). */
+  pending: ReadonlySet<string>
+  onResolve: (result: ConnectResult | null) => void
+}
+
+function capitalize(text: string): string {
+  return text ? text[0].toUpperCase() + text.slice(1) : text
+}
+
+/** Les schémas et blocs de règles des types en jeu, pour le composant. */
+function typesFor(choices: CartoConnectChoices, slugs: string[], fallback?: CartoRelationTypeChoice) {
+  const paths = new Set(slugs.map((s) => `cartographie/types/${s}.schema.yaml`))
+  const schemasType = choices.schemasType.filter((s) => paths.has(s.chemin))
+  if (fallback && !schemasType.some((s) => s.chemin === `cartographie/types/${fallback.slug}.schema.yaml`)) {
+    schemasType.push({ chemin: `cartographie/types/${fallback.slug}.schema.yaml`, data: fallback.type_schema })
+  }
+  const regles = choices.regles.filter((r) => slugs.includes(String(r.type)))
+  return { schemasType, regles }
+}
+
+export function ConnectDialog({ spaceId, branchId, slug, source, target, placed, pending, onResolve }: DialogProps) {
+  const { t } = useTranslation()
+  const [search, setSearch] = useState('')
+  const [checked, setChecked] = useState<Set<string>>(() => new Set())
+  const [choice, setChoice] = useState<CartoRelationTypeChoice | null>(null)
+  const [key, setKey] = useState('')
+  const [keyTouched, setKeyTouched] = useState(false)
+  const [name, setName] = useState('')
+  const [nameTouched, setNameTouched] = useState(false)
+  const [properties, setProperties] = useState<Props>({})
+  const [opened, setOpened] = useState<string[]>([])
+  const choicesQuery = useQuery({
+    queryKey: ['carto-model-connect', spaceId, branchId, slug, source, target],
+    queryFn: () => api.getCartoModelConnect(spaceId, branchId, slug, source, target),
+  })
+  const allowed = useQuery({
+    queryKey: ['carto-relation-types', spaceId, branchId, source, target],
+    queryFn: () => api.listRelationTypes(spaceId, branchId, source, target),
+  })
+  const catalog = useQuery({
+    queryKey: ['carto-catalog'],
+    queryFn: () => api.getCartoCatalog(spaceId, branchId),
+    staleTime: Infinity,
+  })
+  const choices = choicesQuery.data
+  const byName = useMemo(() => new Map((catalog.data?.types ?? []).map((ty) => [ty.name, ty])), [catalog.data])
+  const taken = useMemo(() => {
+    const keys = new Set(pending)
+    for (const [type, list] of Object.entries(choices?.cles ?? {})) {
+      if (!choice || type === choice.slug) list.forEach((k) => keys.add(k))
+    }
+    return keys
+  }, [choices, choice, pending])
+  // Clé et nom proposés tant que la personne ne les a pas saisis.
+  const shownKey = keyTouched || !choices ? key : proposedKey(choices.source.cle, choices.cible.cle, taken)
+  const verb = choice ? (byName.get(choice.archimate)?.verbs?.out ?? choice.title) : ''
+  const shownName = nameTouched || !choices || !choice ? name : capitalize(`${verb} ${choices.cible.nom}`)
+
+  const needle = asciiLower(search.trim())
+  const existing = (choices?.existantes ?? []).filter(
+    (e) => !needle || asciiLower(`${e.nom} ${e.cle} ${e.type_title}`).includes(needle),
+  )
+  const toShow = (choices?.existantes ?? []).filter((e) => checked.has(e.cle) && !placed.has(e.cle))
+  const keyError = !shownKey
+    ? null
+    : !KEY_FORMAT.test(shownKey)
+      ? t('cartoKeyFormat')
+      : taken.has(shownKey)
+        ? t('cartoKeyTaken')
+        : null
+  const schema = choice?.object_schema ?? null
+  const missing = missingRequired(schema, properties)
+  const ready = Boolean(choices && choice && shownKey && !keyError && shownName.trim() && missing.length === 0)
+  const problems: FieldProblems = new Map()
+
+  const show = () => {
+    if (!choices || toShow.length === 0) return
+    onResolve({
+      relations: toShow.map((e) => e.objet),
+      ...typesFor(choices, [...new Set(toShow.map((e) => e.type))]),
+    })
+  }
+  const create = () => {
+    if (!choices || !choice || !ready) return
+    const data: Record<string, unknown> = {
+      cle: shownKey,
+      type: choice.slug,
+      nom: shownName.trim(),
+      source: choices.source.cle,
+      cible: choices.cible.cle,
+    }
+    if (Object.keys(properties).length > 0) data.proprietes = properties
+    onResolve({ relations: [{ data }], ...typesFor(choices, [choice.slug], choice) })
+  }
+  const toggle = (cle: string) =>
+    setChecked((current) => {
+      const next = new Set(current)
+      if (next.has(cle)) next.delete(cle)
+      else next.add(cle)
+      return next
+    })
+  const title = choices
+    ? t('cartoConnectTitle', { source: choices.source.nom, target: choices.cible.nom })
+    : t('cartoConnectTitleShort')
+  return (
+    <div className="dialog-backdrop">
+      <div role="dialog" aria-label={t('cartoConnectTitleShort')} className="panel dialog-panel dialog-wide stack">
+        <div className="row dialog-head">
+          <h2>{title}</h2>
+          <IconButton icon="close" label={t('close')} onClick={() => onResolve(null)} />
+        </div>
+        <ErrorList messages={choicesQuery.error ? errorMessages(t, choicesQuery.error) : []} />
+        {choicesQuery.isLoading ? <p className="muted">{t('loading')}</p> : null}
+        {choices ? (
+          <div className="carto-add">
+            <section className="stack" aria-label={t('cartoConnectExisting')}>
+              <h3 className="carto-detail-title">{t('cartoConnectExisting')}</h3>
+              <input
+                type="search"
+                className="input"
+                aria-label={t('cartoConnectSearch')}
+                placeholder={t('cartoConnectSearch')}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              {choices.existantes.length === 0 ? <p className="muted">{t('cartoConnectNone')}</p> : null}
+              <ul className="carto-connect-list">
+                {existing.map((e) => {
+                  const already = placed.has(e.cle)
+                  const [from, to] =
+                    e.sens === 'direct' ? [choices.source.nom, choices.cible.nom] : [choices.cible.nom, choices.source.nom]
+                  return (
+                    <li key={e.ref}>
+                      <label className={`carto-choice${already ? ' disabled' : ''}`}>
+                        <input
+                          type="checkbox"
+                          checked={already || checked.has(e.cle)}
+                          disabled={already}
+                          onChange={() => toggle(e.cle)}
+                        />
+                        <span>
+                          <strong>{e.nom}</strong>
+                          <span className="muted small carto-choice-def">
+                            {`${e.cle} · ${e.type_title} · ${from} → ${to}`}
+                            {already ? ` · ${t('cartoConnectPlaced')}` : ''}
+                          </span>
+                        </span>
+                      </label>
+                    </li>
+                  )
+                })}
+              </ul>
+              <div className="row">
+                <button type="button" className="btn btn-primary" disabled={toShow.length === 0} onClick={show}>
+                  {t('cartoConnectShow')}
+                </button>
+              </div>
+            </section>
+            <section className="stack" aria-label={t('cartoConnectNew')}>
+              <h3 className="carto-detail-title">{t('cartoConnectNew')}</h3>
+              <ErrorList messages={allowed.error ? errorMessages(t, allowed.error) : []} />
+              {allowed.data && allowed.data.types.length === 0 ? <p className="empty-note">{t('cartoRelateNone')}</p> : null}
+              <div className="stack" role="radiogroup" aria-label={t('cartoRelateStepType')}>
+                {(allowed.data?.types ?? []).map((ty) => (
+                  <label key={ty.slug} className={`carto-choice${choice?.slug === ty.slug ? ' active' : ''}`}>
+                    <input
+                      type="radio"
+                      name="carto-connect-type"
+                      checked={choice?.slug === ty.slug}
+                      onChange={() => {
+                        setChoice(ty)
+                        setProperties({})
+                        setOpened([])
+                      }}
+                    />
+                    <span>
+                      <strong>{ty.title}</strong>
+                      <span className="muted small carto-choice-def">{byName.get(ty.archimate)?.definition}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="carto-connect-key">
+                  {t('cartoKey')} <span className="text-danger">*</span>
+                </label>
+                <input
+                  id="carto-connect-key"
+                  className="input mono"
+                  value={shownKey}
+                  onChange={(e) => {
+                    setKey(e.target.value.toUpperCase())
+                    setKeyTouched(true)
+                  }}
+                />
+                {keyError ? <span className="field-error">{keyError}</span> : null}
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="carto-connect-name">
+                  {t('cartoName')} <span className="text-danger">*</span>
+                </label>
+                <input
+                  id="carto-connect-name"
+                  className="input"
+                  value={shownName}
+                  onChange={(e) => {
+                    setName(e.target.value)
+                    setNameTouched(true)
+                  }}
+                />
+              </div>
+              {schema ? (
+                <FoldedProperties
+                  schema={schema}
+                  values={properties}
+                  opened={opened}
+                  readOnly={false}
+                  problems={problems}
+                  onChange={setProperties}
+                  onOpen={(p) => setOpened((list) => [...list, p])}
+                />
+              ) : null}
+              <p className="info-note small">{t('cartoConnectNewHint')}</p>
+              <div className="row">
+                <button type="button" className="btn btn-primary" disabled={!ready} onClick={create}>
+                  {t('cartoConnectCreate')}
+                </button>
+              </div>
+            </section>
+          </div>
+        ) : null}
+        <div className="row modal-foot">
+          <button type="button" className="btn" onClick={() => onResolve(null)}>
+            {t('cancelEdit')}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

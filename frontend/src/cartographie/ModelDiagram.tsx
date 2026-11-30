@@ -48,6 +48,10 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
           drop: (cle) => latest.current.delegates.drop!(cle),
           allowedRelations: (source, target) =>
             latest.current.delegates.allowedRelations?.(source, target) ?? Promise.resolve([]),
+          // Le geste « relier » confié à Ossie (urban-archimate 0.2.0, ticket b7e31e48).
+          ...(latest.current.delegates.connect
+            ? { connect: (source: string, target: string) => latest.current.delegates.connect!(source, target) }
+            : {}),
         }
         element.addEventListener('changed', () => latest.current.onChanged?.())
         element.addEventListener('selection', (event) =>

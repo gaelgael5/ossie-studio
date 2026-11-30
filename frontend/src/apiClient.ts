@@ -1989,6 +1989,38 @@ export interface CartoEnd {
   exists: boolean
 }
 
+/** Une extrémité de la fenêtre « Relier ». */
+export interface CartoConnectEnd {
+  ref: CartoRef
+  cle: string
+  nom: string
+  type_title: string
+  archimate: string | null
+}
+
+/** Une relation existante entre les deux objets reliés (ticket b7e31e48). */
+export interface CartoConnectExisting {
+  ref: CartoRef
+  cle: string
+  nom: string
+  type: string
+  type_title: string
+  archimate: string | null
+  sens: 'direct' | 'inverse'
+  /** Le document tel que le reçoit le composant (extrémités en clé seule). */
+  objet: { chemin: string; data: Record<string, unknown> }
+}
+
+export interface CartoConnectChoices {
+  source: CartoConnectEnd
+  cible: CartoConnectEnd
+  existantes: CartoConnectExisting[]
+  schemasType: { chemin: string; data: Record<string, unknown> }[]
+  regles: Record<string, unknown>[]
+  /** Les clés déjà prises, par type de relation. */
+  cles: Record<string, string[]>
+}
+
 export interface CartoRelationTypeChoice {
   slug: string
   title: string
@@ -3370,9 +3402,28 @@ export const api = {
     apiFetch<Record<string, unknown>>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/hydrate`,
     ),
-  getCartoModelToolbox: (spaceId: string, branchId: string, slug: string, viewpoint: string) =>
-    apiFetch<{ groupes: CartoToolGroup[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/outils?point_de_vue=${encodeURIComponent(viewpoint)}`,
+  /** La boîte à outils d'une vue ; les relations proposées sont celles entre les éléments
+   * du modèle (`elements`), moins celles déjà posées dans la vue (`placed`), ticket da6d73de. */
+  getCartoModelToolbox: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    viewpoint: string,
+    elements: CartoRef[] = [],
+    placed: CartoRef[] = [],
+  ) => {
+    const query = new URLSearchParams({ point_de_vue: viewpoint })
+    for (const e of elements) query.append('elements', e)
+    for (const p of placed) query.append('posees', p)
+    return apiFetch<{ groupes: CartoToolGroup[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/outils?${query.toString()}`,
+    )
+  },
+  /** La fenêtre « Relier » (délégué `connect`, ticket b7e31e48) : relations existantes
+   * entre les deux objets, et ce qu'il faut pour en créer une. Rien n'est écrit. */
+  getCartoModelConnect: (spaceId: string, branchId: string, slug: string, source: CartoRef, target: CartoRef) =>
+    apiFetch<CartoConnectChoices>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/relier?source=${encodeURIComponent(source)}&cible=${encodeURIComponent(target)}`,
     ),
   dropCartoModelObject: (spaceId: string, branchId: string, slug: string, key: string) =>
     apiFetch<CartoDropResult>(

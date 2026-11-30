@@ -14,9 +14,9 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import WorkdirDep
@@ -34,6 +34,7 @@ from ossie_studio.cartographie.diagram import (
     Graphic,
     ObjectChange,
     View,
+    connect_choices,
     delete_diagram,
     drop,
     graphic_path,
@@ -387,13 +388,42 @@ async def model_toolbox(
     branch_id: uuid.UUID,
     slug: str,
     point_de_vue: str = "",
+    elements: Annotated[list[str] | None, Query()] = None,
+    posees: Annotated[list[str] | None, Query()] = None,
 ) -> dict[str, Any]:
-    """La boîte à outils de la vue courante (délégué `toolbox`) : les objets et les
-    relations existants de l'espace, filtrés par le point de vue de la vue."""
+    """La boîte à outils de la vue courante (délégué `toolbox`) : les objets existants de
+    l'espace, filtrés par le point de vue de la vue, puis les relations existantes entre
+    les éléments du modèle (`elements`), moins celles déjà posées dans la vue (`posees`)
+    — ticket da6d73de."""
 
     def read(root: Path) -> dict[str, Any]:
         read_diagram(root, slug)  # le modèle doit exister
-        return {"groupes": toolbox(read_cartographie(root), point_de_vue)}
+        space = read_cartographie(root)
+        groups = toolbox(space, point_de_vue, elements=elements or [], placed=posees or [])
+        return {"groupes": groups}
+
+    return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+
+
+@router.get("/{slug}/relier")
+async def model_connect(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    source: str = "",
+    cible: str = "",
+) -> dict[str, Any]:
+    """La fenêtre « Relier » (délégué `connect`, ticket b7e31e48) : les relations
+    existantes entre les deux objets, dans les deux sens, et ce qu'il faut pour en
+    créer une. Rien n'est écrit."""
+
+    def read(root: Path) -> dict[str, Any]:
+        space = read_cartographie(root)
+        return connect_choices(read_diagram(root, slug, space), space, source, cible)
 
     return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
 

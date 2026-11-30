@@ -4469,6 +4469,9 @@ td.cell-error {
   min-height: 0;
 }
 .carto-model-canvas {
+  /* Les calques du composant (menu contextuel d'un nœud…) restent sous les fenêtres
+     d'Ossie, comme l'éditeur BPMN : la fenêtre « Relier » passe devant (b7e31e48). */
+  isolation: isolate;
   height: calc(100vh - 230px);
   min-height: 480px;
   border: 1px solid var(--border-strong);
@@ -4817,6 +4820,20 @@ urban-dmn {
 .carto-dmn-tool-element {
   font-size: 11px;
   color: var(--primary);
+}
+/* La fenêtre « Relier » du diagramme d'un modèle (ticket b7e31e48). */
+.carto-connect-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow: auto;
+}
+.carto-choice.disabled {
+  opacity: 0.6;
 }
 .carto-attach-prompt {
   max-width: 640px;

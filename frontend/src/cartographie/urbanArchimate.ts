@@ -16,10 +16,36 @@ export interface AllowedRelationType {
   schema?: Record<string, unknown>
 }
 
+/** Le contexte de la boîte à outils (0.2.0) : les clés des éléments retenus du modèle et
+ * celles des éléments posés dans la vue courante, à jour à chaque changement. */
+export interface ToolboxContext {
+  pointDeVue?: string
+  vueId?: string
+  elements?: string[]
+  elementsVue?: string[]
+}
+
+/** Un document tel que le composant le reçoit : chemin (absent pour une relation nouvelle,
+ * pas encore écrite) et contenu. */
+export interface ArchimateDocument {
+  chemin?: string
+  data: Record<string, unknown>
+}
+
+/** Ce que rend l'hôte quand le geste « relier » lui est confié (délégué `connect`). */
+export interface ConnectResult {
+  relations: ArchimateDocument[]
+  schemasType?: { chemin: string; data: Record<string, unknown> }[]
+  regles?: Record<string, unknown>[]
+}
+
 export interface ArchimateDelegates {
-  toolbox?: (context: { pointDeVue?: string; vueId?: string }) => Promise<CartoToolGroup[]>
+  toolbox?: (context: ToolboxContext) => Promise<CartoToolGroup[]>
   drop?: (cle: string) => Promise<CartoDropResult>
   allowedRelations?: (cleSource: string, cleCible: string) => Promise<AllowedRelationType[]>
+  /** Fourni, le composant n'ouvre plus son panneau de nouvelle relation : Ossie ouvre sa
+   * fenêtre « Relier » (ticket b7e31e48). `null` annule le geste. */
+  connect?: (cleSource: string, cleCible: string) => Promise<ConnectResult | null>
 }
 
 /** Ce que rend l'enregistrement : ce que l'hôte écrit (ticket c3dd045c). */
@@ -37,6 +63,8 @@ export interface ArchimateElement extends HTMLElement {
   noProperties: boolean
   loadModel: (model: Record<string, unknown>) => Promise<{ warnings: unknown[] }>
   save: () => ArchimateSaveResult
+  /** Redemande la boîte à outils (0.2.0). */
+  refreshToolbox?: () => Promise<void>
 }
 
 /** Chargé une fois pour toute la page. */
