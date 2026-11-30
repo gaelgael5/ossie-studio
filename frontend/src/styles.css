@@ -4056,11 +4056,79 @@ td.cell-error {
   flex-wrap: wrap;
   gap: 6px;
 }
+/* Reprise du 30/11 : centrée, environ 80 % de l'écran ; le diagramme à gauche, la
+   description de l'objet choisi à droite. */
+.modal-backdrop:has(> .carto-rel-diagram) {
+  align-items: center;
+}
 .modal-panel.carto-rel-diagram {
-  width: min(1100px, calc(100vw - 32px));
+  width: 80vw;
+  height: 80vh;
   max-width: none;
-  max-height: calc(100vh - 48px);
+  margin-top: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carto-rel-diagram-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
+  gap: 12px;
+}
+.carto-rel-diagram-body .raw-graph-canvas {
+  min-height: 0;
+  display: flex;
+}
+/* Le dessin occupe la largeur de sa zone, centré en hauteur ; `margin: auto` (et non
+   align-items: center) pour qu'un diagramme plus haut que la zone défile sans être
+   coupé en haut. */
+.carto-rel-diagram-body .raw-graph-canvas svg {
+  width: 100%;
+  height: auto;
+  margin: auto;
+}
+.carto-rel-diagram-side {
+  min-height: 0;
   overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  align-content: start;
+}
+.carto-rel-diagram-side .btn {
+  align-self: flex-start;
+  justify-self: start;
+}
+.carto-rel-edge {
+  cursor: pointer;
+}
+.raw-graph-edge path.carto-rel-hit {
+  stroke: transparent;
+  stroke-width: 14;
+}
+.carto-rel-edge:hover path:not(.carto-rel-hit),
+.carto-rel-edge.selected path:not(.carto-rel-hit) {
+  stroke: var(--primary);
+}
+.carto-rel-edge.selected path:not(.carto-rel-hit) {
+  stroke-width: 2.5;
+}
+.carto-rel-edge.selected text {
+  fill: var(--primary);
+  font-weight: 600;
+}
+.raw-graph-node.selected rect {
+  stroke: var(--primary);
+  stroke-width: 2.5;
+}
+@media (max-width: 800px) {
+  .modal-panel.carto-rel-diagram {
+    width: calc(100vw - 32px);
+  }
+  .carto-rel-diagram-body {
+    grid-template-columns: 1fr;
+  }
 }
 .carto-in-use {
   margin: 0;

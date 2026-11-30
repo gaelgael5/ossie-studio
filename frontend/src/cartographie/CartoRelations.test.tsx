@@ -134,6 +134,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/** Ticket dc564209 (reprise du 30/11) : la fiche d'un objet s'ouvre en lecture ; « Modifier l'objet » la passe en édition. */
+async function startEditing() {
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Modifier l’objet' }))
+}
+
 describe('Cartographie — relations (ticket b58a0a13)', () => {
   it('d’un acteur vers un processus : affectation proposée, composition absente (critère 1)', async () => {
     setup('/cartographie/objets/acteur/ACT-CLIENT')
@@ -184,6 +189,7 @@ describe('Cartographie — relations (ticket b58a0a13)', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('link', { name: 'Accès Commande' }))
     expect(await screen.findByRole('heading', { name: 'Écrit la commande' })).toBeInTheDocument()
+    await startEditing()
     const band = screen.getByRole('region', { name: 'Source et cible' })
     expect(within(band).getByRole('link', { name: 'Prise de commande' })).toBeInTheDocument()
     expect(within(band).getByText('écriture')).toBeInTheDocument()

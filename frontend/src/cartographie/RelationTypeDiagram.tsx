@@ -1,8 +1,9 @@
-import { useEffect, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { CartoRelationSide } from '../apiClient'
 import { IconButton } from '../components/IconButton'
+import { MarkdownView } from '../components/MarkdownView'
 import { cartoObjectPath } from './ObjectsTab'
 
 // Le diagramme d'un type de relation autour d'un objet (ticket 7f35a574, Gael : « un
@@ -11,6 +12,12 @@ import { cartoObjectPath } from './ObjectsTab'
 // l'objet au centre, ceux qui le relient à gauche, ceux qu'il relie à droite. SVG maison
 // en colonnes, comme là-bas : quelques dizaines de boîtes, pas besoin d'une bibliothèque.
 // Les données sont celles de la fiche : aucun appel de plus.
+// Reprise du 30/11 (Gael : « centre le diagramme, environ 80 % de la page ; les composants
+// sont cliquables pour afficher la description sur la droite ») : un clic sur une boîte ne
+// quitte plus la page, il montre l'objet dans le panneau de droite, qui garde le lien vers
+// sa fiche.
+// Deuxième reprise du 30/11 : un clic sur une flèche montre la relation (sa description),
+// un double-clic ouvre la fiche de l'objet ou de la relation.
 
 const NODE_W = 200
 const NODE_H = 46
@@ -31,6 +38,7 @@ interface Node {
   ref: string | null
   typeTitle: string | null
   exists: boolean
+  documentation: string
 }
 
 interface Edge {
@@ -49,7 +57,7 @@ export function RelationTypeDiagram({
   labelOf,
   onClose,
 }: {
-  center: { name: string; key: string; typeTitle: string }
+  center: { name: string; key: string; ref: string; typeTitle: string; documentation: string }
   typeTitle: string
   /** Les relations de ce seul type, dans chaque sens. */
   outgoing: CartoRelationSide[]
@@ -60,6 +68,13 @@ export function RelationTypeDiagram({
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  // Une boîte (son id) ou une flèche (`rel:` + ref de la relation).
+  const [selected, setSelected] = useState('center')
+  const openSheet = (ref: string | null) => {
+    if (!ref) return
+    onClose()
+    navigate(cartoObjectPath(ref))
+  }
   const title = t('cartoRelDiagramTitle', { relation: typeTitle, name: center.name })
 
   useEffect(() => {
@@ -87,6 +102,7 @@ export function RelationTypeDiagram({
             ref: r.other.exists ? r.other.ref : null,
             typeTitle: r.other.type_title,
             exists: r.other.exists,
+            documentation: r.other.documentation ?? '',
           })
         }
         edges.push({ relation: r, node: id, direction })
@@ -118,11 +134,40 @@ export function RelationTypeDiagram({
     return { columns, edges: placed, pos, centerPos, width, height }
   }, [incoming, outgoing])
 
-  const open = (n: Node) => {
-    if (!n.ref) return
-    onClose()
-    navigate(cartoObjectPath(n.ref))
+  const centerNode: Node = {
+    id: 'center',
+    title: center.name,
+    key: center.key,
+    ref: center.ref,
+    typeTitle: center.typeTitle,
+    exists: true,
+    documentation: center.documentation,
   }
+  const nodes = [...layout.columns.in, ...layout.columns.out]
+  const pickedNode = selected === 'center' ? centerNode : nodes.find((n) => n.id === selected)
+  const pickedEdge = layout.edges.find((e) => `rel:${e.relation.ref}` === selected)
+  const nodeTitle = (id: string) => nodes.find((n) => n.id === id)?.title ?? ''
+  // Ce que montre le panneau de droite, pour une boîte comme pour une flèche.
+  const picked = pickedEdge
+    ? {
+        title: pickedEdge.relation.name || pickedEdge.relation.key,
+        sub: [pickedEdge.relation.type_title, pickedEdge.relation.key].join(' · '),
+        ends:
+          pickedEdge.direction === 'in'
+            ? `${nodeTitle(pickedEdge.node)} → ${center.name}`
+            : `${center.name} → ${nodeTitle(pickedEdge.node)}`,
+        ref: pickedEdge.relation.ref as string | null,
+        documentation: pickedEdge.relation.documentation ?? '',
+      }
+    : pickedNode
+      ? {
+          title: pickedNode.title,
+          sub: [pickedNode.typeTitle, pickedNode.key].filter(Boolean).join(' · '),
+          ends: null,
+          ref: pickedNode.ref,
+          documentation: pickedNode.documentation,
+        }
+      : null
   const short = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
   return (
@@ -135,80 +180,109 @@ export function RelationTypeDiagram({
         <p className="muted small">
           {t('cartoRelDiagramHint', { incoming: incoming.length, outgoing: outgoing.length })}
         </p>
-        <div className="raw-graph-canvas">
-          <svg
-            width={layout.width}
-            height={layout.height}
-            viewBox={`0 0 ${layout.width} ${layout.height}`}
-            role="img"
-            aria-label={title}
-          >
-            <defs>
-              <marker id="carto-rel-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                <path d="M0,0 L10,5 L0,10 z" className="raw-graph-arrow" />
-              </marker>
-            </defs>
-            {layout.edges.map((e) => {
-              const other = layout.pos.get(e.node)
-              if (!other) return null
-              const c = layout.centerPos
-              // Entrante : de l'objet de gauche vers le centre ; sortante : du centre vers la droite.
-              const [x1, y1, x2, y2] =
-                e.direction === 'in'
-                  ? [other.x + NODE_W, other.y + NODE_H / 2 + e.offset, c.x, c.y + NODE_H / 2 + e.offset]
-                  : [c.x + NODE_W, c.y + NODE_H / 2 + e.offset, other.x, other.y + NODE_H / 2 + e.offset]
-              const bend = Math.max(40, (x2 - x1) / 2)
-              const d = `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`
-              // Le libellé se pose près de l'objet lié, là où les flèches sont déjà écartées.
-              const lx = e.direction === 'in' ? x1 + 8 : x2 - 8
-              const ly = (e.direction === 'in' ? y1 : y2) - 4
-              return (
-                <g key={e.relation.ref} className="raw-graph-edge" data-testid={`carto-rel-edge-${e.relation.ref}`}>
-                  <title>{`${e.relation.name || e.relation.key} (${e.relation.key})`}</title>
-                  <path d={d} markerEnd="url(#carto-rel-arrow)" />
-                  <text x={lx} y={ly} textAnchor={e.direction === 'in' ? 'start' : 'end'}>
-                    {short(labelOf(e.relation, e.direction), 28)}
-                  </text>
-                </g>
-              )
-            })}
-            <g className="raw-graph-node center" transform={`translate(${layout.centerPos.x},${layout.centerPos.y})`} aria-label={center.name}>
-              <rect width={NODE_W} height={NODE_H} rx="4" />
-              <text x="10" y="19" className="raw-graph-node-title">
-                {short(center.name, 25)}
-              </text>
-              <text x="10" y="36" className="raw-graph-node-sub">
-                {short(`${center.typeTitle} · ${center.key}`, 30)}
-              </text>
-            </g>
-            {[...layout.columns.in, ...layout.columns.out].map((n) => {
-              const p = layout.pos.get(n.id)
-              if (!p) return null
-              return (
-                <g
-                  key={n.id}
-                  className={`raw-graph-node${n.ref ? '' : ' external'}`}
-                  transform={`translate(${p.x},${p.y})`}
-                  role={n.ref ? 'link' : undefined}
-                  tabIndex={n.ref ? 0 : undefined}
-                  aria-label={n.ref ? t('cartoRelDiagramOpen', { name: n.title }) : n.title}
-                  onClick={() => open(n)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') open(n)
-                  }}
-                >
-                  <title>{n.exists ? n.title : t('cartoRelDiagramMissing', { key: n.key ?? '' })}</title>
-                  <rect width={NODE_W} height={NODE_H} rx="4" />
-                  <text x="10" y="19" className="raw-graph-node-title">
-                    {short(n.title, 25)}
-                  </text>
-                  <text x="10" y="36" className="raw-graph-node-sub">
-                    {short([n.typeTitle, n.key].filter(Boolean).join(' · '), 30)}
-                  </text>
-                </g>
-              )
-            })}
-          </svg>
+        <div className="carto-rel-diagram-body">
+          <div className="raw-graph-canvas">
+            <svg
+              width={layout.width}
+              height={layout.height}
+              viewBox={`0 0 ${layout.width} ${layout.height}`}
+              role="img"
+              aria-label={title}
+            >
+              <defs>
+                <marker id="carto-rel-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0,0 L10,5 L0,10 z" className="raw-graph-arrow" />
+                </marker>
+              </defs>
+              {layout.edges.map((e) => {
+                const other = layout.pos.get(e.node)
+                if (!other) return null
+                const c = layout.centerPos
+                // Entrante : de l'objet de gauche vers le centre ; sortante : du centre vers la droite.
+                const [x1, y1, x2, y2] =
+                  e.direction === 'in'
+                    ? [other.x + NODE_W, other.y + NODE_H / 2 + e.offset, c.x, c.y + NODE_H / 2 + e.offset]
+                    : [c.x + NODE_W, c.y + NODE_H / 2 + e.offset, other.x, other.y + NODE_H / 2 + e.offset]
+                const bend = Math.max(40, (x2 - x1) / 2)
+                const d = `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`
+                // Le libellé se pose près de l'objet lié, là où les flèches sont déjà écartées.
+                const lx = e.direction === 'in' ? x1 + 8 : x2 - 8
+                const ly = (e.direction === 'in' ? y1 : y2) - 4
+                return (
+                  <g
+                    key={e.relation.ref}
+                    className={`raw-graph-edge carto-rel-edge${selected === `rel:${e.relation.ref}` ? ' selected' : ''}`}
+                    data-testid={`carto-rel-edge-${e.relation.ref}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={selected === `rel:${e.relation.ref}`}
+                    aria-label={t('cartoRelDiagramShowRelation', { name: e.relation.name || e.relation.key })}
+                    onClick={() => setSelected(`rel:${e.relation.ref}`)}
+                    onDoubleClick={() => openSheet(e.relation.ref)}
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'Enter' || ev.key === ' ') setSelected(`rel:${e.relation.ref}`)
+                    }}
+                  >
+                    <title>{`${e.relation.name || e.relation.key} (${e.relation.key})`}</title>
+                    <path d={d} markerEnd="url(#carto-rel-arrow)" />
+                    {/* Zone de clic plus large que le trait, invisible : une flèche se vise facilement. */}
+                    <path d={d} className="carto-rel-hit" />
+                    <text x={lx} y={ly} textAnchor={e.direction === 'in' ? 'start' : 'end'}>
+                      {short(labelOf(e.relation, e.direction), 28)}
+                    </text>
+                  </g>
+                )
+              })}
+              {[centerNode, ...nodes].map((n) => {
+                const p = n.id === 'center' ? layout.centerPos : layout.pos.get(n.id)
+                if (!p) return null
+                return (
+                  <g
+                    key={n.id}
+                    className={`raw-graph-node${n.id === 'center' ? ' center' : ''}${n.exists ? '' : ' external'}${n.id === selected ? ' selected' : ''}`}
+                    transform={`translate(${p.x},${p.y})`}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={n.id === selected}
+                    aria-label={t('cartoRelDiagramShow', { name: n.title })}
+                    onClick={() => setSelected(n.id)}
+                    onDoubleClick={() => openSheet(n.ref)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') setSelected(n.id)
+                    }}
+                  >
+                    <title>{n.exists ? n.title : t('cartoRelDiagramMissing', { key: n.key ?? '' })}</title>
+                    <rect width={NODE_W} height={NODE_H} rx="4" />
+                    <text x="10" y="19" className="raw-graph-node-title">
+                      {short(n.title, 25)}
+                    </text>
+                    <text x="10" y="36" className="raw-graph-node-sub">
+                      {short([n.typeTitle, n.key].filter(Boolean).join(' · '), 30)}
+                    </text>
+                  </g>
+                )
+              })}
+            </svg>
+          </div>
+          {picked ? (
+            <aside className="carto-rel-diagram-side stack" aria-label={t('cartoRelDocLabel', { name: picked.title })}>
+              <h3 className="carto-detail-title">{picked.title}</h3>
+              <div className="mono muted small">{picked.sub}</div>
+              {picked.ends ? <div className="small">{picked.ends}</div> : null}
+              {picked.ref ? (
+                <Link to={cartoObjectPath(picked.ref)} className="btn btn-sm" onClick={onClose}>
+                  {t('cartoRelDiagramOpenSheet')}
+                </Link>
+              ) : null}
+              <div className="carto-rel-diagram-doc">
+                {picked.documentation.trim() ? (
+                  <MarkdownView markdown={picked.documentation} label={t('cartoRelDocLabel', { name: picked.title })} />
+                ) : (
+                  <p className="muted small">{t('cartoRelDocNone')}</p>
+                )}
+              </div>
+            </aside>
+          ) : null}
         </div>
         <div className="row modal-foot">
           <button type="button" className="btn" onClick={onClose}>
