@@ -270,7 +270,14 @@ async def list_certifications(
     branch_id: uuid.UUID,
 ) -> dict[str, object]:
     ctx = await gov_ctx(conn, crypto, workdir, space_id, branch_id)
-    return {"certifications": [_cert_payload(c) for c in await ctx.read(read_certs)]}
+    certs, usages = await ctx.read(lambda root: (read_certs(root), tag_usages(root)))
+    # Nombre d'assets qui portent chaque niveau (ticket bee7bfb1).
+    return {
+        "certifications": [
+            {**_cert_payload(c), "assets": len(usages.get(normalize_tag_id(c.tag), []))}
+            for c in certs
+        ]
+    }
 
 
 @certifications_router.post("", status_code=201)
@@ -326,7 +333,14 @@ async def create_presets(
 
     ctx = await gov_ctx(conn, crypto, workdir, space_id, branch_id)
     await ctx.write(user.email, "certifications prédéfinies", write)
-    return {"certifications": [_cert_payload(c) for c in await ctx.read(read_certs)]}
+    certs, usages = await ctx.read(lambda root: (read_certs(root), tag_usages(root)))
+    # Nombre d'assets qui portent chaque niveau (ticket bee7bfb1).
+    return {
+        "certifications": [
+            {**_cert_payload(c), "assets": len(usages.get(normalize_tag_id(c.tag), []))}
+            for c in certs
+        ]
+    }
 
 
 @certifications_router.put("/{cert_id}")

@@ -16,6 +16,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from ossie_studio.governance.repo import read_certs
+from ossie_studio.governance.tags import normalize_tag_id
 from ossie_studio.parsers.conventions import (
     SchemaReadError,
     is_schema_name,
@@ -392,10 +394,15 @@ def read_enrichment(workdir: Path, slug: str, path: str) -> EnrichView | None:
         for name, prop in (asset.get("properties") or {}).items()
         if isinstance(prop, dict)
     ]
+    obj = _scope_view("", asset)
+    # Le tag de la certification ne se montre pas parmi les tags ordinaires (ticket
+    # bee7bfb1) ; l'enrichissement le préserve (`curation_actions.enrich`).
+    cert_tags = {normalize_tag_id(c.tag) for c in read_certs(workdir) if c.tag}
+    obj = replace(obj, tags=[t for t in obj.tags if normalize_tag_id(t) not in cert_tags])
     return EnrichView(
         path=path,
         title=str(asset.get("title") or asset.get("$id") or path),
-        object=_scope_view("", asset),
+        object=obj,
         fields=fields,
     )
 

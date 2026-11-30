@@ -1044,6 +1044,28 @@ export interface CurationAssetSummary {
   class_levels: string[]
   /** Liens de référentiel partiels ou cassés (ticket 8269c642). */
   referentiel_issues?: number
+  /** Niveau de certification (ticket bee7bfb1), null sans niveau. */
+  certification?: AssetCertification | null
+}
+
+/** Niveau de certification d'un asset : celui de plus bas rang ; `conflict` s'il en porte plusieurs. */
+export interface AssetCertification {
+  id: string
+  name: string
+  rank: number
+  icon: string
+  tag: string
+  conflict: boolean
+}
+/** Un niveau proposé à l'assignation (ticket bee7bfb1). */
+export interface CertificationChoice {
+  id: string
+  name: string
+  rank: number
+  icon: string
+  tag: string
+  restricted: boolean
+  description: string
 }
 
 // Classification (ticket 5e8680d7).
@@ -1147,6 +1169,8 @@ export interface LinkTarget {
 }
 
 export interface CurationAssetDetail extends CurationAssetSummary {
+  /** Niveaux de certification de la branche, pour le choix (ticket bee7bfb1). */
+  certifications?: CertificationChoice[]
   description: string
   source_description?: string
   business_name: string
@@ -1399,6 +1423,8 @@ export interface Certification {
   restricted: boolean
   created_at: string
   updated_at: string
+  /** Nombre d'assets qui portent le niveau (ticket bee7bfb1). */
+  assets?: number
 }
 export interface CertificationInput {
   name: string
@@ -2776,7 +2802,14 @@ export const api = {
       sources: { slug: string; label: string }[]
       assets: CurationAssetSummary[]
       schemes: ClassScheme[]
+      certifications?: CertificationChoice[]
     }>(`/api/spaces/${spaceId}/branches/${branchId}/curation-assets`),
+  /** Assigne (ou retire, vide) le niveau de certification d'un asset (ticket bee7bfb1). */
+  certifyAsset: (spaceId: string, branchId: string, slug: string, path: string, certification: string) =>
+    apiFetch<{ ok: boolean; commit: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/certification`,
+      { method: 'PUT', body: JSON.stringify({ path, certification }) },
+    ),
   /** Déclare (ou retire, liste vide) la classification de l'asset et de ses champs. */
   classifyAsset: (
     spaceId: string,

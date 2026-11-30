@@ -167,8 +167,8 @@ export function GovernanceCertificationsPage() {
                   {cert.description}
                 </div>
               </span>
-              <span className="pill" style={{ marginLeft: 'auto' }} title={t('assetsPendingTitle')}>
-                {t('pendingDash')} {t('assetsWord')}
+              <span className="pill" style={{ marginLeft: 'auto' }}>
+                {cert.assets ?? 0} {t('assetsWord')}
               </span>
             </button>
           ))}

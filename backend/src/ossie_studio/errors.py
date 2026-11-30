@@ -169,6 +169,9 @@ ERROR_CODES: tuple[str, ...] = (
     "field_not_available",
     # Tag gouverné encore posé sur des assets (ticket db130ab5).
     "tag_in_use",
+    # Certification d'un asset (ticket bee7bfb1).
+    "certification_in_use",
+    "certification_restricted",
     # Métriques de modèle (ticket 68acadff).
     "metric_name_required",
     "metric_name_taken",

@@ -384,6 +384,14 @@ def update_certification(root: Path, cert_id: str, changes: Values) -> Cert:
 
 
 def delete_certification(root: Path, cert_id: str) -> None:
-    _find_cert(repo.read_certs(root), cert_id)
+    cert = _find_cert(repo.read_certs(root), cert_id)
+    # Assignée à des assets (son tag posé), elle ne se supprime pas (ticket bee7bfb1,
+    # critère 5 de 7f2cd9ef).
+    used = tag_usages(root).get(normalize_tag_id(cert.tag), []) if cert.tag else []
+    if used:
+        raise GovernanceRefused(
+            "certification_in_use", 409, certification_id=cert_id, count=len(used),
+            assets=[f"{a.source}/{a.path}" for a in used],
+        )  # fmt: skip
     if not repo.delete_cert(root, cert_id):
         raise GovernanceRefused("certification_not_found", 404, certification_id=cert_id)

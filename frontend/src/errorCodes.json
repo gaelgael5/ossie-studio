@@ -294,6 +294,8 @@
   "dataset_not_derived",
   "field_not_available",
   "tag_in_use",
+  "certification_in_use",
+  "certification_restricted",
   "metric_name_required",
   "metric_name_taken",
   "metric_expression_required",
