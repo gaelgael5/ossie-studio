@@ -83,6 +83,7 @@ from ossie_studio.db import create_pool
 from ossie_studio.db.migrate import run_migrations
 from ossie_studio.doc_index.passes import Validation
 from ossie_studio.domains import rules as _domain_rules  # noqa: F401 — règle de publication des domaines
+from ossie_studio.editor_assets import NoCacheAssets
 from ossie_studio.errors import ApiError, api_error_handler
 from ossie_studio.governance import rules as _governance_rules  # noqa: F401 — enregistre les règles
 from ossie_studio.health import resolve_health
@@ -282,6 +283,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_agent_connections_router)
     # Flux OIDC : navigations du navigateur (redirections), pas de l'API JSON.
     app.include_router(oidc_login_router)
+    # Bug 926b3dc1 : les composants d'édition sont revalidés à chaque chargement, pour
+    # qu'une montée de version soit vue sans vider le cache du navigateur.
+    app.add_middleware(
+        NoCacheAssets,
+        prefixes=[JSLT_EDITOR_PATH, ARCHIMATE_EDITOR_PATH, BPMN_EDITOR_PATH, DMN_EDITOR_PATH],
+    )
     # Ajouté en dernier, donc le plus à l'extérieur : `/mcp` est aiguillé avant
     # la session et le routeur de l'IHM (voir mcp_surface/guard.py).
     app.add_middleware(McpSurfaceMiddleware)

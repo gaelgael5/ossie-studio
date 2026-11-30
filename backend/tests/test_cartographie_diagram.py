@@ -504,3 +504,11 @@ async def test_composant_servi_par_l_application(client: AsyncClient) -> None:
     assert script.status_code == 200 and "javascript" in script.headers["content-type"]
     schema = await client.get("/api/archimate/hydrated-model.schema.json")
     assert schema.json()["$defs"]["noeud"] == contract_schema()["$defs"]["noeud"]
+    # Bug 926b3dc1 : revalidé à chaque chargement, une montée de version se voit aussitôt.
+    assert script.headers["cache-control"] == "no-cache"
+    assert "etag" in script.headers
+    for path in ("/api/bpmn/urban-bpmn.js", "/api/dmn/urban-dmn.js"):
+        other = await client.get(path)
+        assert other.headers.get("cache-control") == "no-cache", path
+    health = await client.get("/api/health")
+    assert health.headers.get("cache-control") != "no-cache"
