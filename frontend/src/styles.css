@@ -3994,6 +3994,11 @@ td.cell-error {
   justify-content: space-between;
   align-items: center;
 }
+/* Le lien du type et le crayon de l'objet, groupés à droite du titre. */
+.carto-section-actions {
+  align-items: center;
+  gap: 12px;
+}
 .carto-doc-head {
   justify-content: space-between;
 }
