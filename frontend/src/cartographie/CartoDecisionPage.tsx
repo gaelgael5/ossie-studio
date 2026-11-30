@@ -157,7 +157,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   }
   const saveProblems = problemsOf(save.error)
   return (
-    <main className="carto-model-page">
+    <main className="carto-model-page carto-decision-page">
       <div className="breadcrumb">
         {t('cartoTitle')} › <Link to={DECISIONS_TAB_PATH}>{t('cartoTabDecisions')}</Link> › {data?.name ?? decisionKey}
       </div>

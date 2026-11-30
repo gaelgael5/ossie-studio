@@ -4676,6 +4676,39 @@ urban-dmn {
   --urban-dmn-text: var(--text);
   --urban-dmn-border: var(--border);
 }
+/* La page d'une décision (Gael, 30/11 : « des marges de 10 pixels sur la gauche, bas,
+   droite ») : l'éditeur occupe la page jusqu'à 10 px des bords. Les autres pages gardent
+   leurs 2,5 cm (ticket c501cdcd). */
+.page:has(> .carto-decision-page) {
+  padding: 24px 10px 10px;
+  display: flex;
+  flex-direction: column;
+}
+.carto-decision-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.carto-decision-page .carto-dmn-layout {
+  flex: 1;
+  grid-template-rows: minmax(480px, 1fr);
+  align-items: stretch;
+}
+.carto-decision-page .carto-decision-editor {
+  height: auto;
+}
+.carto-decision-page .carto-dmn-toolbox {
+  max-height: none;
+  min-height: 0;
+}
+@media (max-width: 900px) {
+  .carto-decision-page .carto-dmn-layout {
+    grid-template-rows: none;
+  }
+  .carto-decision-page .carto-decision-editor {
+    height: 70vh;
+  }
+}
 .carto-dmn-bar {
   display: flex;
   align-items: center;
