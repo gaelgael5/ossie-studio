@@ -7,6 +7,12 @@ import { stringify } from 'yaml'
 import { CartoTypePage } from './CartoTypePage'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+// L'éditeur JSLT (Web Component) : un simple champ de saisie (ticket 3846b80d).
+vi.mock('../imports/JsltEditor', () => ({
+  default: ({ value, onChange, ariaLabel, readOnly }: { value: string; onChange: (v: string) => void; ariaLabel: string; readOnly: boolean }) => (
+    <textarea aria-label={ariaLabel} value={value} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />
+  ),
+}))
 
 // L'éditeur visuel (JSONJoy) et Monaco sont remplacés par un double, comme dans
 // les tests des Référentiels : un champ pour le YAML et un bouton qui simule une
@@ -898,6 +904,30 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     expect(within(inspector()).getByText(/Lien à clé composée vers « a\+b »/)).toBeInTheDocument()
   })
 
+  it('« Champ calculé » : case, template JSLT et mode ; envoyé avec le type ; aussi sur « nom » (ticket 3846b80d)', async () => {
+    const calls = await open({ detail: { ...detailOf({ properties: PROPS, categories: CATS }) } })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(await within(inspector()).findByRole('checkbox', { name: 'Calculer cette valeur' }))
+    const editor = await within(inspector()).findByRole('textbox', { name: 'Template JSLT du champ calculé' })
+    await user.type(editor, '$.nom')
+    await user.selectOptions(within(inspector()).getByRole('combobox', { name: 'Recalcul' }), 'une_fois')
+    expect(row('computed')).toHaveClass('modified')
+    // Propriété de base : la ligne « nom » ouvre son seul calcul.
+    await user.click(screen.getByText('nom', { selector: 'td' }))
+    await user.click(await within(inspector()).findByRole('checkbox', { name: 'Calculer cette valeur' }))
+    await user.type(within(inspector()).getByRole('textbox', { name: 'Template JSLT du champ calculé' }), '$.cle')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!)
+    expect(put.computed).toEqual(
+      expect.arrayContaining([
+        { property: 'canal', template: '$.nom', mode: 'une_fois' },
+        { property: 'nom', template: '$.cle', mode: 'chaque_enregistrement' },
+      ]),
+    )
+  })
+
   it('sans propriété choisie : un message invite à en choisir une', async () => {
     await open()
     expect(within(inspector()).getByText('Choisissez une propriété dans la liste pour voir ses réglages.')).toBeInTheDocument()
@@ -907,7 +937,7 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     await open()
     await userEvent.setup().click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
     expect(within(inspector()).getByRole('heading', { name: /date_de_debut/ })).toHaveTextContent('Texte')
-    expect(rows()).toEqual(['category', 'constraint', 'title', 'default', 'x-multiline', 'control'])
+    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'default', 'x-multiline', 'control'])
     expect(within(inspector()).getByRole('combobox', { name: 'Catégorie' })).toHaveValue('planning')
     expect(row('control')).toHaveTextContent('Date (auto)')
     // Libellés en français, aide sous le libellé ; ni recherche, ni sections repliables.
@@ -923,9 +953,9 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
     expect(within(inspector()).getByRole('heading', { name: /niveau/ })).toHaveTextContent('Nombre entier')
-    expect(rows()).toEqual(['category', 'constraint', 'title', 'default', 'control'])
+    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'default', 'control'])
     await user.click(screen.getByRole('button', { name: 'choisir mots' }))
-    expect(rows()).toEqual(['category', 'constraint', 'title', 'control'])
+    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'control'])
   })
 
   it('choisir une catégorie, puis « Sans catégorie » : seul le fichier d’extension change (critère 3)', async () => {

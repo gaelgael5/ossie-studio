@@ -24,6 +24,7 @@ from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.catalog import ArchimateType, catalog
 from ossie_studio.cartographie.categories import Category, TypeCategories, cleaned
+from ossie_studio.cartographie.computed import Computed
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.indexed import IndexedCartographie
 from ossie_studio.cartographie.indexed import load as indexed_load
@@ -105,6 +106,16 @@ class ConstraintBody(BaseModel):
     target: str = Field(min_length=1, max_length=200)
 
 
+class ComputedBody(BaseModel):
+    """Un champ calculé réglé dans l'Inspecteur (ticket 3846b80d) : la propriété (de
+    base comprise), le template JSLT et le mode de recalcul."""
+
+    model_config = ConfigDict(extra="forbid")
+    property: str = Field(min_length=1, max_length=200)
+    template: str = Field(min_length=1, max_length=20_000)
+    mode: Literal["chaque_enregistrement", "une_fois"] = "chaque_enregistrement"
+
+
 class SchemaBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_: dict[str, Any] = Field(alias="schema")
@@ -113,6 +124,8 @@ class SchemaBody(BaseModel):
     # Absent : contraintes et liens vers les référentiels gardés (suivent les renommages).
     # Présent : ils remplacent ceux du fichier, sauf un lien à clé composée, gardé.
     constraints: list[ConstraintBody] | None = Field(default=None, max_length=500)
+    # Absent : les champs calculés du fichier sont gardés ; présent : ils le remplacent.
+    computed: list[ComputedBody] | None = Field(default=None, max_length=500)
 
 
 def api_error(exc: CartographieError) -> ApiError:
@@ -396,6 +409,13 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         # Contraintes des propriétés (ticket 1a0b1abb), telles que l'Inspecteur les
         # règle ; `editable` faux : lien à clé composée, réglé par l'API des liens.
         "constraints": _constraints_payload(space, slug),
+        # Champs calculés (ticket 3846b80d), tels que l'Inspecteur les règle.
+        "computed": [c.payload() for c in space.computed.get(slug, [])],
+        "computed_problems": [
+            problem_payload(p)
+            for p in space.problems
+            if p.path == extend and p.code.startswith("computed_")
+        ],
         "constraint_problems": [
             problem_payload(p)
             for p in space.problems
@@ -447,11 +467,19 @@ def _save_type_following(
     ctype: CartoType,
     categories: TypeCategories | None = None,
     constraints: list[tuple[str, str, str]] | None = None,
+    computed: list[Computed] | None = None,
 ) -> CartoType:
     """Enregistre le type ; une propriété renommée l'est aussi dans ses objets
     (save_type) et ses imports, dans le même commit du brouillon (ticket 859579bb)."""
     before = read_cartographie(root).types.get(ctype.slug)
-    saved = save_type(root, ctype, create=False, categories=categories, constraints=constraints)
+    saved = save_type(
+        root,
+        ctype,
+        create=False,
+        categories=categories,
+        constraints=constraints,
+        computed=computed,
+    )
     if before is not None:
         follow_type_renames(root, before, saved)
     return saved
@@ -478,11 +506,16 @@ async def save_type_route(
         if body.constraints is not None
         else None
     )
+    computed = (
+        [Computed(c.property, c.template, c.mode) for c in body.computed]
+        if body.computed is not None
+        else None
+    )
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         _saved, revision = await target.write(
             f"modifie le type {slug}",
-            lambda root: _save_type_following(root, ctype, categories, constraints),
+            lambda root: _save_type_following(root, ctype, categories, constraints, computed),
         )
         space = await target.cartographie()
     except CartographieError as exc:

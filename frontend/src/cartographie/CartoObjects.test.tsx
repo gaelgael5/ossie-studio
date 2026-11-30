@@ -117,6 +117,7 @@ function setup(
     app?: Record<string, unknown>
     schema?: Record<string, unknown>
     categories?: { categories: { slug: string; label: string }[]; properties: Record<string, string> }
+    computed?: { property: string; mode: string }[]
   } = {},
 ) {
   const calls: Call[] = []
@@ -124,6 +125,7 @@ function setup(
   let app = {
     ...appDetail(options.app ?? { criticite: 'haute', responsable: 'Équipe Ventes', version: 'v2', protocole: 'REST' }, options.schema),
     categories: options.categories ?? { categories: [], properties: {} },
+    computed: options.computed ?? [],
   }
   vi.stubGlobal(
     'fetch',
@@ -623,6 +625,21 @@ describe('Cartographie — fiche en lecture d’abord (epic « Property grid »,
     const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
     expect(within(sheet).queryByRole('button', { name: /^Modifier / })).toBeNull()
     expect(within(sheet).getByText('4 / 5')).toBeInTheDocument()
+  })
+
+  it('champ calculé « à chaque enregistrement » : lecture seule, marqué « calculé » ; « une seule fois » modifiable (ticket 3846b80d)', async () => {
+    open({
+      computed: [
+        { property: 'criticite', mode: 'chaque_enregistrement' },
+        { property: 'perimetres', mode: 'une_fois' },
+        { property: 'nom', mode: 'chaque_enregistrement' },
+      ],
+    })
+    const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
+    expect(within(sheet).queryByRole('button', { name: 'Modifier criticite' })).toBeNull()
+    expect(within(sheet).getByText(/calculé/)).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: 'Modifier perimetres' })).toBeInTheDocument()
+    expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
   })
 
   it('clavier : Tab parcourt les valeurs, Entrée ouvre, Échap referme sans modifier (critère 9)', async () => {

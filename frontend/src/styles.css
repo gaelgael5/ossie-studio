@@ -6001,3 +6001,14 @@ body.split-dragging {
 .carto-relation-repair .error-list {
   margin: 0;
 }
+/* Champ calculé de l'Inspecteur (ticket 3846b80d) : l'éditeur JSLT sur trois lignes. */
+.carto-computed-editor {
+  min-height: calc(3 * 1.5em + 12px);
+  max-height: calc(3 * 1.5em + 12px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.carto-computed-badge {
+  margin-left: 8px;
+}

@@ -178,9 +178,15 @@ function ObjectEditor({
   // Une clé est unique dans son type (ticket 421832ee) : seules celles du type choisi sont prises.
   const takenKeys = new Set(objects.filter((o) => o.type === type).map((o) => o.key))
   const [name, setName] = useState(detail?.name ?? '')
+  // Champs calculés du type (ticket 3846b80d) : « à chaque enregistrement » toujours
+  // calculé par le serveur, « une seule fois » à la création. Ces champs ne se
+  // saisissent pas : la valeur envoyée serait remplacée.
+  const [typeForComputed, setTypeForComputed] = useState<{ property: string; mode: string }[]>([])
+  const computedRules = isNew ? typeForComputed : (detail.computed ?? [])
+  const locked = new Set(computedRules.filter((c) => isNew || c.mode === 'chaque_enregistrement').map((c) => c.property))
   // Clé saisie à la main ; null : elle suit le nom (création seulement, figée ensuite).
   const [manualKey, setManualKey] = useState<string | null>(null)
-  const key = detail?.key ?? manualKey ?? keyFromName(name, takenKeys)
+  const key = detail?.key ?? (locked.has('cle') ? '' : manualKey ?? keyFromName(name, takenKeys))
   const [documentation, setDocumentation] = useState(detail?.documentation ?? '')
   const [properties, setProperties] = useState<Props>(detail?.properties ?? {})
   const [opened, setOpened] = useState<string[]>([])
@@ -194,13 +200,16 @@ function ObjectEditor({
   })
   // Les propriétés en erreur selon le schéma du type (validation de la fiche).
   const [sheetErrors, setSheetErrors] = useState<Set<string>>(new Set())
-  const schema = (isNew ? typeDetail.data?.object_schema : detail.schema) ?? null
+  const fetchedComputed = typeDetail.data?.computed
+  if (isNew && JSON.stringify(fetchedComputed ?? []) !== JSON.stringify(typeForComputed)) setTypeForComputed(fetchedComputed ?? [])
+  const rawSchema = (isNew ? typeDetail.data?.object_schema : detail.schema) ?? null
+  const schema = rawSchema && locked.size > 0 ? lockedSchema(rawSchema, locked) : rawSchema
   const summary = types.find((ty) => ty.slug === type)
   const archimate = isNew ? summary?.archimate ?? '' : detail.archimate
   const info = catalog.types.find((ty) => ty.name === archimate)
   const typeTitle = isNew ? summary?.title ?? '' : detail.type_title
 
-  const keyError = isNew
+  const keyError = isNew && !locked.has('cle')
     ? !key
       ? name.trim()
         ? t('cartoKeyRequired')
@@ -220,10 +229,10 @@ function ObjectEditor({
       ).length
   const dirty = isNew ? Boolean(key || name || documentation || Object.keys(properties).length) : changed > 0
   const saveable =
-    Boolean(name.trim()) &&
+    (Boolean(name.trim()) || locked.has('nom')) &&
     missing.length === 0 &&
     sheetErrors.size === 0 &&
-    (!isNew || (key !== '' && keyError === null && type !== ''))
+    (!isNew || ((key !== '' || locked.has('cle')) && keyError === null && type !== ''))
 
   const invalidate = () =>
     Promise.all(
@@ -394,9 +403,11 @@ function ObjectEditor({
                 id="carto-object-name"
                 className="input"
                 value={name}
-                readOnly={readOnly}
+                readOnly={readOnly || locked.has('nom')}
+                placeholder={locked.has('nom') ? t('cartoComputedValue') : undefined}
                 onChange={(e) => setName(e.target.value)}
               />
+              {locked.has('nom') ? <span className="field-hint">{t('cartoComputedHint')}</span> : null}
             </div>
             <div className="form-grid">
               <div className="field">
@@ -407,8 +418,8 @@ function ObjectEditor({
                   id="carto-object-key"
                   className="input mono"
                   value={key}
-                  disabled={!isNew || readOnly}
-                  placeholder={isNew ? 'APP-BOUTIQUE' : undefined}
+                  disabled={!isNew || readOnly || locked.has('cle')}
+                  placeholder={isNew ? (locked.has('cle') ? t('cartoComputedValue') : 'APP-BOUTIQUE') : undefined}
                   onChange={(e) => setManualKey(e.target.value.toUpperCase())}
                 />
                 {keyError ? <span className="field-error">{keyError}</span> : null}
@@ -457,7 +468,8 @@ function ObjectEditor({
                   <p className="muted">{t('cartoDocEmpty')}</p>
                 )}
               </div>
-              {!readOnly ? (
+              {locked.has('documentation') ? <span className="field-hint">{t('cartoComputedHint')}</span> : null}
+              {!readOnly && !locked.has('documentation') ? (
                 <div className="row">
                   <button type="button" className="btn btn-sm" onClick={() => setWriting(true)}>
                     {t('cartoWrite')}
@@ -472,6 +484,7 @@ function ObjectEditor({
             branchId={branchId}
             detailLinks={detail?.referentiel_links ?? []}
             schema={schema}
+            computed={locked}
             typeSlug={type}
             typeTitle={typeTitle}
             properties={properties}
@@ -628,6 +641,7 @@ function PropertiesSection({
   branchId,
   detailLinks,
   schema,
+  computed,
   typeSlug,
   typeTitle,
   properties,
@@ -650,6 +664,8 @@ function PropertiesSection({
   onErrors: (paths: Set<string>) => void
   detailLinks: CartoObjectReferentielLink[]
   schema: Props | null
+  /** Les propriétés calculées (ticket 3846b80d) : verrouillées, marquées « calculé ». */
+  computed?: Set<string>
   typeSlug: string
   typeTitle: string
   properties: Props
@@ -712,6 +728,8 @@ function PropertiesSection({
           readOnly={readOnly}
           problems={problems}
           categories={categories}
+          locked={computed ? [...computed] : undefined}
+          marks={computed ? new Map([...computed].map((p) => [p, t('pgComputedBadge')])) : undefined}
           label={t('cartoPropertiesOf', { type: typeTitle || '—' })}
           onErrors={onErrors}
           onChange={onChange}
@@ -725,6 +743,20 @@ function PropertiesSection({
       ) : null}
     </section>
   )
+}
+
+/** Le schéma où les propriétés calculées (ticket 3846b80d) sont en lecture seule et ne sont plus obligatoires à la saisie (le serveur les pose). */
+function lockedSchema(schema: Props, names: Set<string>): Props {
+  const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>
+  const properties = Object.fromEntries(
+    Object.entries(props).map(([name, s]) =>
+      names.has(name)
+        ? [name, { ...s, readOnly: true }]
+        : [name, s],
+    ),
+  )
+  const required = Array.isArray(schema.required) ? schema.required.filter((r) => !names.has(String(r))) : undefined
+  return { ...schema, properties, ...(required ? { required } : {}) }
 }
 
 /** Le schéma sans ces propriétés (celles que porte un lien vers un référentiel). */

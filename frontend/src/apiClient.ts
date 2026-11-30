@@ -1852,6 +1852,17 @@ export interface CartoTypeDetail {
   constraints?: CartoConstraint[]
   /** Problèmes des contraintes (cible disparue, propriété inconnue…). */
   constraint_problems?: { path: string; code: string; detail: string; field: string }[]
+  /** Champs calculés (ticket 3846b80d), propriétés de base comprises. */
+  computed?: CartoComputed[]
+  /** Problèmes des calculs (propriété inconnue, template illisible). */
+  computed_problems?: { path: string; code: string; detail: string; field: string }[]
+}
+
+/** Un champ calculé : template JSLT, recalculé à chaque enregistrement ou une seule fois. */
+export interface CartoComputed {
+  property: string
+  template: string
+  mode: 'chaque_enregistrement' | 'une_fois'
 }
 
 /** Une contrainte d'une propriété : référentiel, type de la cartographie ou domaine. */
@@ -1972,6 +1983,8 @@ export interface CartoObjectDetail {
   referentiel_links?: CartoObjectReferentielLink[]
   /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */
   categories?: CartoCategories
+  /** Ses champs calculés (ticket 3846b80d) : « chaque_enregistrement » en lecture seule. */
+  computed?: { property: string; mode: CartoComputed['mode'] }[]
 }
 
 /** Une valeur de l'objet dans un référentiel lié : `empty` (rien à vérifier),
@@ -2984,6 +2997,8 @@ export const api = {
     // Ticket 1a0b1abb : absentes, celles du fichier restent ; présentes, elles le
     // remplacent (un lien à clé composée, non éditable, est gardé par le serveur).
     constraints?: CartoConstraint[],
+    // Ticket 3846b80d : absents, ceux du fichier restent ; présents, ils le remplacent.
+    computed?: CartoComputed[],
   ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
@@ -2995,6 +3010,7 @@ export const api = {
           ...(constraints
             ? { constraints: constraints.filter((c) => c.editable !== false).map(({ property, kind, target }) => ({ property, kind, target })) }
             : {}),
+          ...(computed ? { computed } : {}),
         }),
       },
     ),

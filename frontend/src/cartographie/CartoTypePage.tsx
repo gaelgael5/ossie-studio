@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, cartoImports, sessionCapabilities } from '../apiClient'
-import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoConstraint, CartoTypeDetail } from '../apiClient'
+import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoComputed, CartoConstraint, CartoTypeDetail } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -19,6 +19,7 @@ import { ImportsTab } from '../imports/ImportsTab'
 import { ArchimateIcon } from './ArchimateIcon'
 import { TypeObjects } from './TypeObjects'
 import { followConstraints, sameConstraints } from './ConstraintField'
+import { BASE_FIELDS, followComputed, sameComputed } from './ComputedField'
 import { followProperties, PropertyCategories, sameCategories } from './PropertyCategories'
 import { RELATIONS, TypeRelations, readDeviations, writeDeviations } from './TypeRelations'
 import type { Deviations } from './TypeRelations'
@@ -214,7 +215,18 @@ function TypeEditor({
   const savedConstraints = useMemo(() => detail.constraints ?? [], [detail.constraints])
   const [constraints, setConstraints] = useState<CartoConstraint[]>(savedConstraints)
   const [shownConstraints, setShownConstraints] = useState(savedConstraints)
-  if (shown !== detail.yaml || !sameCategories(shownCats, detail.categories) || !sameConstraints(shownConstraints, savedConstraints)) {
+  // Champs calculés (ticket 3846b80d) : même règle, enregistrés avec le type.
+  const savedComputed = useMemo(() => detail.computed ?? [], [detail.computed])
+  const [computed, setComputed] = useState<CartoComputed[]>(savedComputed)
+  const [shownComputed, setShownComputed] = useState(savedComputed)
+  if (
+    shown !== detail.yaml ||
+    !sameCategories(shownCats, detail.categories) ||
+    !sameConstraints(shownConstraints, savedConstraints) ||
+    !sameComputed(shownComputed, savedComputed)
+  ) {
+    setShownComputed(savedComputed)
+    setComputed(savedComputed)
     setShown(detail.yaml)
     setText(detail.yaml)
     setShownCats(detail.categories)
@@ -234,8 +246,9 @@ function TypeEditor({
   const saved = detail.document as RefModel
   const catsDirty = !sameCategories(cats, detail.categories)
   const constraintsDirty = !sameConstraints(constraints, savedConstraints)
+  const computedDirty = !sameComputed(computed, savedComputed)
   const dirty =
-    (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty || constraintsDirty
+    (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty || constraintsDirty || computedDirty
   const added = parsed.ok && parsed.model.properties ? Object.keys(parsed.model.properties) : []
   const guard = parsed.ok ? guardOf(parsed.model, detail) : null
   const title = parsed.ok && typeof parsed.model.title === 'string' ? parsed.model.title : detail.title
@@ -253,7 +266,15 @@ function TypeEditor({
     // Les catégories partent avec le type : un seul « Enregistrer », un seul commit.
     // Les contraintes ne partent que modifiées : un agent qui n'en envoie pas garde celles du fichier.
     mutationFn: (model: RefModel) =>
-      api.saveCartoType(spaceId, branchId, detail.slug, model, cats, constraintsDirty ? constraints : undefined),
+      api.saveCartoType(
+        spaceId,
+        branchId,
+        detail.slug,
+        model,
+        cats,
+        constraintsDirty ? constraints : undefined,
+        computedDirty ? computed : undefined,
+      ),
     onSuccess: invalidate,
   })
   // Écarts `x-relations` caducs retirés du fichier (ticket 18f04aa8).
@@ -283,6 +304,7 @@ function TypeEditor({
       setText(detail.yaml)
       setCats(detail.categories)
       setConstraints(savedConstraints)
+      setComputed(savedComputed)
       // Un réglage refusé en attente dans l'Inspecteur est abandonné aussi.
       setResetId((n) => n + 1)
     },
@@ -320,6 +342,7 @@ function TypeEditor({
     const after = Object.keys(next.properties ?? {})
     setCats(followProperties(cats, added, after))
     setConstraints(followConstraints(constraints, added, after))
+    setComputed(followComputed(computed, added, after))
     // Même règle pour la propriété montrée dans l'Inspecteur.
     if (picked !== null && !after.includes(picked)) {
       const moved = Object.keys(followProperties({ categories: [], properties: { [picked]: '_' } }, added, after).properties)
@@ -593,6 +616,15 @@ function TypeEditor({
               onConstraint={(property, next) =>
                 setConstraints([...constraints.filter((c) => c.property !== property), ...(next ? [next] : [])])
               }
+              computed={computed}
+              savedComputed={savedComputed}
+              computedProblems={[
+                ...(detail.computed_problems ?? []),
+                ...saveProblems.filter((p) => p.code.startsWith('computed_')).map((p) => ({ field: p.field, detail: p.detail ?? '' })),
+              ]}
+              onComputed={(property, next) =>
+                setComputed([...computed.filter((c) => c.property !== property), ...(next ? [next] : [])])
+              }
             />
           ) : (
             <p className="empty-note text-danger">{t('pgInspUnreadable')}</p>
@@ -606,7 +638,13 @@ function TypeEditor({
             {/* Sous les propriétés ajoutées, seules rangeables ; les propriétés
                 de base ArchiMate, en dessous, n'ont pas de catégorie. */}
             <PropertyCategories value={cats} properties={added} readOnly={readOnly} onChange={setCats} />
-            <BaseProperties catalog={catalog} info={info} />
+            <BaseProperties
+              catalog={catalog}
+              info={info}
+              picked={picked}
+              computed={computed}
+              onPick={pick}
+            />
           </>
         }
         yamlActions={
@@ -644,7 +682,19 @@ function ArchimateBand({ info, archimate, title }: { info: ArchimateTypeInfo | u
   )
 }
 
-function BaseProperties({ catalog, info }: { catalog: CartoCatalog; info: ArchimateTypeInfo | undefined }) {
+function BaseProperties({
+  catalog,
+  info,
+  picked,
+  computed,
+  onPick,
+}: {
+  catalog: CartoCatalog
+  info: ArchimateTypeInfo | undefined
+  picked: string | null
+  computed: CartoComputed[]
+  onPick: (name: string) => void
+}) {
   const { t } = useTranslation()
   // Une relation porte aussi ses deux extrémités, `source` et `cible`, champs de
   // chaque objet comme `cle` et `nom` (bug c5cf543c : un type Flow ne les montrait
@@ -659,20 +709,35 @@ function BaseProperties({ catalog, info }: { catalog: CartoCatalog; info: Archim
         <div className="carto-detail-title">{t('cartoBaseTitle')}</div>
         <table className="table">
           <tbody>
-            {base.map((b) => (
-              <tr key={b.name}>
+            {base.map((b) => {
+              // `cle`, `nom`, `documentation` : la ligne ouvre leur calcul dans
+              // l'Inspecteur (ticket 3846b80d) ; `source` et `cible` restent figées.
+              const pickable = BASE_FIELDS.includes(b.name)
+              return (
+              <tr
+                key={b.name}
+                className={`${pickable ? 'row-clickable' : ''}${picked === b.name ? ' selected' : ''}`}
+                tabIndex={pickable ? 0 : undefined}
+                onClick={pickable ? () => onPick(b.name) : undefined}
+                onKeyDown={pickable ? (e) => e.key === 'Enter' && onPick(b.name) : undefined}
+                aria-selected={pickable ? picked === b.name : undefined}
+              >
                 <td className="mono">
                   <span aria-label={t('cartoLocked')} title={t('cartoLocked')}>
                     {'🔒'}
                   </span>{' '}
                   {b.name}
+                  {computed.some((c) => c.property === b.name) ? (
+                    <span className="badge carto-computed-badge">{t('pgComputedBadge')}</span>
+                  ) : null}
                 </td>
                 <td>
                   <span className="pill">{b.type}</span>
                 </td>
                 <td className="muted">{t(`cartoBaseRole_${b.name}`)}</td>
               </tr>
-            ))}
+              )
+            })}
             {(info?.attributes ?? []).map((a) => (
               <tr key={a.name}>
                 <td className="mono">

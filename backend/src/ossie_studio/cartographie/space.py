@@ -57,6 +57,16 @@ from ossie_studio.cartographie.categories import (
     parse_categories,
     refuse_invalid,
 )
+from ossie_studio.cartographie.computed import (
+    BASE_FIELDS,
+    COMPUTED_KEY,
+    Computed,
+    apply_computed,
+    check_computed,
+    computed_section,
+    parse_computed,
+    renamed_computed,
+)
 from ossie_studio.cartographie.constraints import (
     CONSTRAINTS_KEY,
     DOMAIN,
@@ -128,6 +138,8 @@ class Cartographie:
     # Contraintes vers un type de la cartographie ou un domaine (même fichier,
     # ticket 1a0b1abb), par slug de type.
     constraints: dict[str, list[Constraint]] = field(default_factory=dict)
+    # Champs calculés (même fichier, ticket 3846b80d), par slug de type.
+    computed: dict[str, list[Computed]] = field(default_factory=dict)
     # Clé seule -> identifiants `type/CLÉ` qui la portent (pour lire une clé seule).
     _keys: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
     # Identifiant -> relations qui le désignent (calculé à la demande).
@@ -415,12 +427,16 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             data = read_extend_data(root, slug)
             cats = parse_categories(data)
             constraints = parse_constraints(data)
+            computed = parse_computed(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
             space.problems.append(Problem(rel, "type_extend_unreadable", str(exc)))
             continue
         if constraints:
             space.constraints[slug] = constraints
+        if computed:
+            space.computed[slug] = computed
+            space.problems.extend(check_computed(rel, space.type_properties(slug, cat), computed))
         if cats:
             space.categories[slug] = cats
             # Une propriété ou une catégorie inconnue est signalée ici, ignorée à
@@ -539,6 +555,7 @@ def save_type(
     cat: Catalog | None = None,
     categories: TypeCategories | None = None,
     constraints: list[tuple[str, str, str]] | None = None,
+    computed: list[Computed] | None = None,
 ) -> CartoType:
     """Crée ou modifie un type de l'espace. Le slug et `x-archimate` d'un type
     existant sont figés ; seuls le libellé et les propriétés ajoutées changent.
@@ -598,6 +615,21 @@ def save_type(
             for c in renamed_constraints(before_constraints, renames)
             if c.property in ctype.properties
         ]
+    # Champs calculés (ticket 3846b80d) : ceux de l'Inspecteur remplacent ceux du
+    # fichier ; sans eux, un calcul suit le renommage et disparaît avec sa propriété.
+    before_computed = space.computed.get(ctype.slug, [])
+    # Propriétés ajoutées et attributs ArchiMate du type, plus les propriétés de base.
+    computable = set(properties_schema(ctype, cat.get(ctype.archimate))["properties"])
+    computable.update(BASE_FIELDS)
+    after_computed = [
+        c
+        for c in (computed if computed is not None else renamed_computed(before_computed, renames))
+        if c.property in computable
+    ]
+    if computed is not None:
+        computed_problems = check_computed(extend_path(ctype.slug), computable, computed)
+        if computed_problems:
+            raise CartographieError("type_invalid", problems=computed_problems)
     if categories is not None:
         refuse_invalid(extend_path(ctype.slug), ctype.properties, categories)
     after_cats = cleaned(
@@ -625,6 +657,8 @@ def save_type(
         write_extend_sections(
             root, ctype.slug, {CONSTRAINTS_KEY: constraints_section(after_constraints)}
         )
+    if after_computed != before_computed:
+        write_extend_sections(root, ctype.slug, {COMPUTED_KEY: computed_section(after_computed)})
     return ctype
 
 
@@ -822,13 +856,20 @@ def save_object(
     cat = cat or catalog()
     space = read_cartographie(root, cat)
     _refuse_duplicates(space)
+    # Champs calculés (ticket 3846b80d) : avant tout le reste, la clé peut en être un.
+    rules = space.computed.get(obj.type)
+    computed_problems: list[Problem] = []
+    if rules:
+        obj, computed_problems = apply_computed(
+            space, obj, rules, create=create, path=object_path(obj.type, obj.key)
+        )
     path = object_path(obj.type, obj.key)
     existing = space.objects.get(obj.ref)
     if create and (existing is not None or (root / path).exists()):
         raise CartographieError("object_key_taken", status=409, key=obj.key, type=obj.type)
     if not create and existing is None:
         raise CartographieError("object_not_found", status=404, key=obj.ref)
-    problems = check_object(obj, path, space.types.get(obj.type), cat)
+    problems = computed_problems + check_object(obj, path, space.types.get(obj.type), cat)
     obj, end_problems = _canonical_ends(space, obj, path)
     problems += end_problems
     refused = _relation_not_allowed(space, obj, path, cat)
@@ -903,6 +944,20 @@ def _check_batch(
     cat = cat or catalog()
     merged = Cartographie(types=space.types, objects=dict(space.objects))
     problems: list[Problem] = []
+    # Champs calculés (ticket 3846b80d) : un objet absent de l'espace est une création.
+    if space.computed:
+        objects = list(objects)
+        for index, obj in enumerate(objects):
+            rules = space.computed.get(obj.type)
+            if rules:
+                objects[index], found = apply_computed(
+                    space,
+                    obj,
+                    rules,
+                    create=obj.ref not in space.objects,
+                    path=object_path(obj.type, obj.key),
+                )
+                problems.extend(replace(p, index=index) for p in found)
     first: dict[str, int] = {}
     for index, obj in enumerate(objects):
         if obj.ref in first:

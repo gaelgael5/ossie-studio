@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { createAjv } from '@jsonforms/core'
-import type { CartoCategories, CartoConstraint, CartoConstraintTargets } from '../apiClient'
+import type { CartoCategories, CartoComputed, CartoConstraint, CartoConstraintTargets } from '../apiClient'
 import { ConstraintField } from './ConstraintField'
+import { BASE_FIELDS, ComputedField } from './ComputedField'
 import type { RefModel } from '../referentiels/modelRules'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { PropertySheet } from '../propertyGrid/PropertySheet'
@@ -166,6 +167,10 @@ export function TypeInspector({
   savedConstraints = [],
   targets,
   onConstraint,
+  computed = [],
+  savedComputed = [],
+  computedProblems = [],
+  onComputed,
 }: {
   model: RefModel
   /** Le type enregistré : un réglage qui en diffère porte le trait « modifié ». */
@@ -187,6 +192,13 @@ export function TypeInspector({
   targets?: CartoConstraintTargets
   /** Absent : pas de champ « Contrainte » (écran qui ne les gère pas). */
   onConstraint?: (property: string, next: CartoConstraint | null) => void
+  /** Champs calculés du type (ticket 3846b80d), en mémoire et enregistrés. */
+  computed?: CartoComputed[]
+  savedComputed?: CartoComputed[]
+  /** Refus du serveur sur un calcul (`computed_template`…), par propriété. */
+  computedProblems?: { field: string; detail: string }[]
+  /** Absent : pas de champ « Champ calculé ». */
+  onComputed?: (property: string, next: CartoComputed | null) => void
 }) {
   const { t } = useTranslation()
   // Une autre propriété choisie remonte le panneau (saisie refusée abandonnée, état
@@ -197,6 +209,30 @@ export function TypeInspector({
   if (name !== session.name) setSession({ name, id: name !== null && name === renamed ? session.id : session.id + 1 })
   const props = (model.properties ?? {}) as Record<string, Schema>
   const schema = name !== null ? props[name] : undefined
+  const computedField = (property: string) =>
+    onComputed ? (
+      <ComputedField
+        key={`computed-${property}`}
+        property={property}
+        value={computed.find((c) => c.property === property)}
+        saved={savedComputed.find((c) => c.property === property)}
+        readOnly={readOnly}
+        problem={computedProblems.find((p) => p.field === property)?.detail}
+        onChange={(next) => onComputed(property, next)}
+      />
+    ) : null
+  // Une propriété de base (`cle`, `nom`, `documentation`) : figée par ArchiMate, seul
+  // son calcul se règle (ticket 3846b80d, « même les propriétés de base »).
+  if (name !== null && BASE_FIELDS.includes(name) && !schema) {
+    return (
+      <div className="stack">
+        <div className="pg-insp-head">
+          <strong>{name}</strong> <span className="muted">{t('pgComputedBase')}</span>
+        </div>
+        <div className="pg-sheet pg-form">{computedField(name)}</div>
+      </div>
+    )
+  }
   if (name === null || !schema || typeof schema !== 'object') {
     return <p className="empty-note">{t('pgInspPick')}</p>
   }
@@ -220,6 +256,7 @@ export function TypeInspector({
       savedConstraint={savedConstraints.find((c) => c.property === name)}
       targets={targets}
       onConstraint={onConstraint}
+      computedField={computedField(name)}
     />
   )
 }
@@ -328,6 +365,7 @@ function PropertyInspector({
   savedConstraint,
   targets,
   onConstraint,
+  computedField,
 }: {
   model: RefModel
   saved: RefModel
@@ -343,6 +381,7 @@ function PropertyInspector({
   savedConstraint: CartoConstraint | undefined
   targets: CartoConstraintTargets | undefined
   onConstraint?: (property: string, next: CartoConstraint | null) => void
+  computedField?: ReactNode
 }) {
   const { t } = useTranslation()
   const current = useMemo(
@@ -438,6 +477,7 @@ function PropertyInspector({
               onChange={(next) => onConstraint(name, next)}
             />
           ) : null}
+          {computedField}
         </div>
         <PropertySheet
         schema={meta}

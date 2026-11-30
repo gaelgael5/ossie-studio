@@ -261,6 +261,11 @@ def _detail(
         "categories": cleaned(
             space.categories.get(obj.type, TypeCategories()), ctype.properties if ctype else {}
         ).payload(),
+        # Ses champs calculés (ticket 3846b80d) : « chaque_enregistrement » est en
+        # lecture seule sur la fiche, « une_fois » se modifie après la création.
+        "computed": [
+            {"property": c.property, "mode": c.mode} for c in space.computed.get(obj.type, [])
+        ],
     }
 
 
@@ -351,7 +356,10 @@ async def _write_and_read(
 ) -> dict[str, Any]:
     """Écrit dans le brouillon, puis rend la fiche relue (dates, état, relations)."""
     try:
-        _result, revision = await target.write(intent, fn)
+        result, revision = await target.write(intent, fn)
+        # La clé d'un objet créé peut être calculée (ticket 3846b80d) : la fiche relue
+        # est celle de l'objet écrit, pas forcément celle de la clé envoyée.
+        ref = result.ref
         space = await target.cartographie()
         models = await target.read(lambda root: models_retaining(root, ref))
     except CartographieError as exc:
