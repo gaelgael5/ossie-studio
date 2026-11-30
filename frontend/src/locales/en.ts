@@ -1611,7 +1611,7 @@ export const en = {
     cartoEnd_target: 'Target',
     cartoPropertiesOf: 'Properties · {{type}}',
     cartoEditType: 'Edit the type ↗',
-    cartoEditTypeHere: 'Edit the type',
+    cartoEditObject: 'Edit the object',
     cartoEditTypeTitle: 'Edit the type “{{type}}”',
     cartoChooseTypeFirst: 'Choose the type of the object first.',
     cartoNoProperties: 'This type has no property; add some in the type window.',

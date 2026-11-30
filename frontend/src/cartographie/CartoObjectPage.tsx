@@ -24,7 +24,6 @@ import { asciiLower } from '../slug'
 import { useWorkspace } from '../workspace'
 import type { FieldProblems } from '../referentiels/ValuePanel'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
-import { TypeEditDialog } from './CartoTypePage'
 import { ArchimateIcon } from './ArchimateIcon'
 import { RelationRulePanel } from './RelationRulePanel'
 import { FoldedProperties, isEmpty, missingRequired, propertyNames } from './FoldedProperties'
@@ -174,6 +173,13 @@ function ObjectEditor({
   const from = (useLocation().state as { from?: { ref: string; name: string } } | null)?.from
   const [relating, setRelating] = useState(false)
   const isNew = detail === null
+  // Ticket dc564209 (reprise du 30/11) : un objet existant s'ouvre en lecture ;
+  // « Modifier l'objet » passe la fiche en édition. Un nouvel objet n'a rien à
+  // lire : il est saisi tout de suite. `locked` en lecture vaut pour le nom, la
+  // documentation et la propertyGrid ; les relations s'enregistrent à part et
+  // gardent `readOnly` (le droit d'écrire).
+  const [editing, setEditing] = useState(isNew)
+  const viewOnly = readOnly || !editing
   const isRelation = Boolean(detail?.ends)
   const relationArchimate = new Set(catalog.types.filter((ty) => ty.kind === 'relation').map((ty) => ty.name))
   // Une relation se crée en reliant deux objets (ticket « Relations ») : pas ici.
@@ -263,6 +269,7 @@ function ObjectEditor({
         void invalidate()
         return
       }
+      setEditing(false)
       await invalidate()
     },
   })
@@ -275,7 +282,7 @@ function ObjectEditor({
       void invalidate()
     },
   })
-  const release = useUnsaved(EDITOR_ID, { label: detail?.name ?? t('cartoNewObjectTitle'), dirty: !readOnly && dirty, saveable }, () =>
+  const release = useUnsaved(EDITOR_ID, { label: detail?.name ?? t('cartoNewObjectTitle'), dirty: !viewOnly && dirty, saveable }, () =>
     save.mutateAsync(),
   )
   useSaveShortcut(() => EDITOR_ID)
@@ -337,7 +344,7 @@ function ObjectEditor({
           </div>
           {!readOnly ? (
             <div className="page-actions">
-              {changed > 0 || errorCount > 0 ? (
+              {editing && (changed > 0 || errorCount > 0) ? (
                 <span className="carto-changed">
                   {[
                     changed > 0 ? t('pgChanges', { count: changed }) : '',
@@ -347,43 +354,47 @@ function ObjectEditor({
                     .join(' · ')}
                 </span>
               ) : null}
-              {!isNew ? (
+              {!isNew && !editing ? (
                 <DeleteObject
                   used={used.length + (detail.models?.length ?? 0)}
                   busy={remove.isPending}
                   onDelete={() => remove.mutate()}
                 />
               ) : null}
-              <button
-                type="button"
-                className="btn"
-                disabled={!dirty}
-                onClick={() => {
-                  if (isNew) {
-                    // Annuler est un choix explicite : pas de question en sortant.
-                    release()
-                    navigate(objectsListPath())
-                    return
-                  }
-                  setName(detail.name)
-                  setDocumentation(detail.documentation)
-                  setProperties(detail.properties)
-                  setOpened([])
-                  save.reset()
-                }}
-              >
-                {t('refCancel')}
-              </button>
-              <BusyButton
-                type="button"
-                className="btn btn-primary"
-                busy={save.isPending}
-                busyText={t('refSaveBusy')}
-                disabled={!dirty || !saveable}
-                onClick={() => save.mutate()}
-              >
-                {isNew ? t('cartoCreateObject') : t('refSave')}
-              </BusyButton>
+              {editing ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      if (isNew) {
+                        // Annuler est un choix explicite : pas de question en sortant.
+                        release()
+                        navigate(objectsListPath())
+                        return
+                      }
+                      setName(detail.name)
+                      setDocumentation(detail.documentation)
+                      setProperties(detail.properties)
+                      setOpened([])
+                      save.reset()
+                      setEditing(false)
+                    }}
+                  >
+                    {t('refCancel')}
+                  </button>
+                  <BusyButton
+                    type="button"
+                    className="btn btn-primary"
+                    busy={save.isPending}
+                    busyText={t('refSaveBusy')}
+                    disabled={!dirty || !saveable}
+                    onClick={() => save.mutate()}
+                  >
+                    {isNew ? t('cartoCreateObject') : t('refSave')}
+                  </BusyButton>
+                </>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -409,7 +420,7 @@ function ObjectEditor({
                 id="carto-object-name"
                 className="input"
                 value={name}
-                readOnly={readOnly || locked.has('nom')}
+                readOnly={viewOnly || locked.has('nom')}
                 placeholder={locked.has('nom') ? t('cartoComputedValue') : undefined}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -475,7 +486,7 @@ function ObjectEditor({
                 )}
               </div>
               {locked.has('documentation') ? <span className="field-hint">{t('cartoComputedHint')}</span> : null}
-              {!readOnly && !locked.has('documentation') ? (
+              {!viewOnly && !locked.has('documentation') ? (
                 <div className="row">
                   <button type="button" className="btn btn-sm" onClick={() => setWriting(true)}>
                     {t('cartoWrite')}
@@ -496,7 +507,10 @@ function ObjectEditor({
             properties={properties}
             saved={detail?.properties ?? {}}
             opened={opened}
-            readOnly={readOnly}
+            readOnly={viewOnly}
+            canWrite={!readOnly}
+            editing={editing}
+            onEdit={() => setEditing(true)}
             problems={fieldProblems}
             missing={missing}
             categories={(isNew ? typeDetail.data?.categories : detail.categories) ?? null}
@@ -675,6 +689,9 @@ function PropertiesSection({
   saved,
   opened,
   readOnly,
+  canWrite,
+  editing,
+  onEdit,
   problems,
   missing,
   categories,
@@ -698,14 +715,17 @@ function PropertiesSection({
   properties: Props
   saved: Props
   opened: string[]
+  /** La propertyGrid en lecture : pas le droit d'écrire, ou fiche pas encore en édition. */
   readOnly: boolean
+  canWrite: boolean
+  editing: boolean
+  onEdit: () => void
   problems: FieldProblems
   missing: string[]
   onChange: (next: Props) => void
   onOpen: (property: string) => void
 }) {
   const { t } = useTranslation()
-  const [editingType, setEditingType] = useState(false)
   const all = propertyNames(schema)
   // Les propriétés liées à un référentiel (ticket 43478978) se choisissent dans ses
   // valeurs, au-dessus des autres : elles sortent de la liste.
@@ -716,23 +736,20 @@ function PropertiesSection({
     <section className="panel carto-section" aria-label={t('cartoPropertiesOf', { type: typeTitle })}>
       <div className="row carto-section-head">
         <h2 className="carto-detail-title">{t('cartoPropertiesOf', { type: typeTitle || '—' })}</h2>
-        {/* Ticket dc564209 : avec le droit de modifier, l'édition du type s'ouvre
-            par-dessus la fiche (rien n'est perdu de l'objet en cours) ; sans lui, le
-            lien vers la page du type, en lecture. */}
-        {typeSlug && !readOnly ? (
-          <button type="button" className="btn btn-sm" onClick={() => setEditingType(true)}>
-            {t('cartoEditTypeHere')}
+        {/* Ticket dc564209 (reprise du 30/11) : « Modifier l'objet » passe la
+            propertyGrid en édition ; le type se modifie dans sa propre fiche (la
+            fenêtre par-dessus l'objet était un malentendu). */}
+        {canWrite && !editing ? (
+          <button type="button" className="btn btn-sm" onClick={onEdit}>
+            {t('cartoEditObject')}
           </button>
         ) : null}
-        {typeSlug && readOnly ? (
+        {typeSlug ? (
           <Link to={`/cartographie/types/${encodeURIComponent(typeSlug)}`} className="link-strong small">
             {t('cartoEditType')}
           </Link>
         ) : null}
       </div>
-      {editingType ? (
-        <TypeEditDialog spaceId={spaceId} branchId={branchId} slug={typeSlug} onClose={() => setEditingType(false)} />
-      ) : null}
       {!schema ? <p className="muted">{t('cartoChooseTypeFirst')}</p> : null}
       {schema && all.length === 0 ? <p className="muted">{t('cartoNoProperties')}</p> : null}
       {schema ? (

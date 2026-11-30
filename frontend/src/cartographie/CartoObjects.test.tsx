@@ -226,32 +226,50 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('Cartographie — « Modifier le type » depuis la fiche (ticket dc564209)', () => {
-  it('l’édition du type s’ouvre dans une fenêtre ; Enregistrer écrit le type, ferme et relit la fiche', async () => {
-    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE')
+/** Ticket dc564209 (reprise du 30/11) : la fiche d'un objet s'ouvre en lecture ; « Modifier l'objet » la passe en édition. */
+async function startEditing() {
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Modifier l’objet' }))
+}
+
+describe('Cartographie — « Modifier l’objet » et « Modifier le type » (ticket dc564209, reprise du 30/11)', () => {
+  it('la fiche s’ouvre en lecture ; « Modifier l’objet » passe la propertyGrid en édition ; Annuler repasse en lecture', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
+    expect(within(sheet).queryByRole('button', { name: /^Modifier / })).toBeNull()
+    expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
+    expect(screen.queryByRole('button', { name: 'Enregistrer' })).toBeNull()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Modifier le type' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Modifier le type « Application »' })
-    await user.click(await within(dialog).findByRole('button', { name: 'ajouter Process' }))
-    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Modifier le type/ })).not.toBeInTheDocument())
-    const put = calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/types/application`)!
-    expect(String(put.body)).toContain('"process"')
-    // La fiche est relue (son schéma), sans quitter l'écran.
-    expect(calls.filter((c) => c.method === 'GET' && c.path === `${BASE}/objets/application/APP-BOUTIQUE`).length).toBeGreaterThan(1)
-    expect(screen.getByRole('heading', { name: 'Boutique en ligne' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Modifier l’objet' }))
+    expect(within(sheet).getByRole('button', { name: 'Modifier criticite' })).toBeInTheDocument()
+    expect(screen.getByLabelText(/^Nom/)).not.toHaveAttribute('readonly')
+    expect(screen.queryByRole('button', { name: 'Modifier l’objet' })).toBeNull()
+    await user.type(screen.getByLabelText(/^Nom/), ' bis')
+    await user.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(screen.getByLabelText(/^Nom/)).toHaveValue('Boutique en ligne')
+    expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
+    expect(screen.getByRole('button', { name: 'Modifier l’objet' })).toBeInTheDocument()
   })
 
-  it('Fermer une fenêtre modifiée le demande', async () => {
+  it('Enregistrer écrit l’objet et repasse en lecture', async () => {
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute' } })
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    await startEditing()
+    const user = userEvent.setup()
+    await user.clear(screen.getByLabelText(/^Nom/))
+    await user.type(screen.getByLabelText(/^Nom/), 'Boutique')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    await screen.findByRole('heading', { name: 'Boutique' })
+    expect(await screen.findByRole('button', { name: 'Modifier l’objet' })).toBeInTheDocument()
+    expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
+  })
+
+  it('« Modifier le type ↗ » mène à la fiche du type, sans fenêtre par-dessus', async () => {
     setup('/cartographie/objets/application/APP-BOUTIQUE')
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
-    const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Modifier le type' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Modifier le type « Application »' })
-    await user.click(await within(dialog).findByRole('button', { name: 'ajouter Process' }))
-    await user.click(within(dialog).getByRole('button', { name: 'Fermer' }))
-    expect(await screen.findByRole('button', { name: 'Continuer sans enregistrer' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Modifier le type ↗' })).toHaveAttribute('href', '/cartographie/types/application')
+    expect(screen.queryByRole('button', { name: 'Modifier le type' })).toBeNull()
   })
 })
 
@@ -368,6 +386,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('propriété obligatoire vide : affichée, enregistrement refusé avec la propriété (critère 5)', async () => {
     setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { responsable: 'Équipe' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    await startEditing()
     // Message sous la propriété (validation du schéma du type, epic « Property grid »).
     const row = screen.getByRole('button', { name: 'Modifier criticite' }).closest('.pg-row')
     await waitFor(() => expect(row).toHaveTextContent('requis'))
@@ -382,6 +401,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('7 propriétés, 3 renseignées : 3 champs, 4 repliées ; « + Renseigner » (critère 6)', async () => {
     const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute', version: 'v2', protocole: 'REST' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    await startEditing()
     for (const shown of ['criticite', 'version', 'protocole']) {
       expect(screen.getByRole('button', { name: `Modifier ${shown}` })).toBeInTheDocument()
     }
@@ -408,6 +428,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
   it('documentation avec une liste à puces relue identique (critère 7)', async () => {
     const calls = setup('/cartographie/objets/application/APP-BOUTIQUE')
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    await startEditing()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: '✎ Rédiger' }))
     // La documentation affichée passe aussi par l'éditeur (en lecture) : celui de la fenêtre.
@@ -534,6 +555,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const schema = { ...APP_SCHEMA, properties: { ...APP_SCHEMA.properties, criticite: { type: 'string', enum: ['haute', 'basse'], description: 'Impact d’une panne sur les ventes' } } }
     setup('/cartographie/objets/application/APP-BOUTIQUE', { schema })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    await startEditing()
     // En lecture, au survol du nom ; champ ouvert, sous lui.
     expect(screen.getByTitle('Impact d’une panne sur les ventes')).toHaveTextContent('criticite')
     await userEvent.setup().click(screen.getByRole('button', { name: 'Modifier criticite' }))
@@ -556,6 +578,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     }
     setup('/cartographie/objets/application/APP-BOUTIQUE', { schema, app: { serveurs: [{ nom: 'web', ports: [80, 443] }] } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    await startEditing()
     const user = userEvent.setup()
     // Replié avec son nombre d'éléments (epic « Property grid ») ; déplié en retrait.
     await user.click(screen.getByRole('button', { name: /1 élément/ }))
@@ -682,6 +705,7 @@ describe('Cartographie — fiche en lecture d’abord (epic « Property grid »,
   it('sections dans l’ordre des catégories, « Sans catégorie » en dernier, pastille de couleur (critères 1 et 2)', async () => {
     open()
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    await startEditing()
     const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
     await waitFor(() =>
       expect(within(sheet).getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual([
@@ -698,6 +722,7 @@ describe('Cartographie — fiche en lecture d’abord (epic « Property grid »,
   it('un type sans catégorie : une seule liste, sans erreur (critère 2)', async () => {
     open({ categories: { categories: [], properties: {} } })
     const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
+    await startEditing()
     expect(within(sheet).queryAllByRole('region')).toEqual([])
     expect(within(sheet).getByRole('button', { name: 'Modifier criticite' })).toHaveTextContent('4 / 5')
   })
@@ -705,6 +730,7 @@ describe('Cartographie — fiche en lecture d’abord (epic « Property grid »,
   it('contrôle déduit du schéma pour chaque propriété (critère 3)', async () => {
     open()
     await screen.findByRole('group', { name: 'Propriétés · Application' })
+    await startEditing()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Modifier type_d_application' }))
     expect(screen.getByRole('radiogroup', { name: 'type_d_application' })).toBeInTheDocument()
@@ -725,6 +751,7 @@ describe('Cartographie — fiche en lecture d’abord (epic « Property grid »,
   it('deux modifications : deux traits, compteur ; Annuler les retire ; Enregistrer écrit comme avant (critères 4 et 6)', async () => {
     const calls = open()
     await screen.findByRole('group', { name: 'Propriétés · Application' })
+    await startEditing()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Modifier type_d_application' }))
     await user.click(screen.getByRole('radio', { name: 'mobile' }))
@@ -735,6 +762,8 @@ describe('Cartographie — fiche en lecture d’abord (epic « Property grid »,
     await user.click(screen.getByRole('button', { name: 'Annuler' }))
     await waitFor(() => expect(document.querySelectorAll('.pg-row.modified')).toHaveLength(0))
     expect(screen.queryByText(/modifications?$/)).toBeNull()
+    // Annuler repasse la fiche en lecture (ticket dc564209) : on la rouvre en édition.
+    await startEditing()
     await user.click(screen.getByRole('button', { name: 'Modifier criticite' }))
     await user.click(screen.getByRole('radio', { name: '5' }))
     await waitFor(() => expect(screen.getByText('1 modification')).toBeInTheDocument())
@@ -746,6 +775,7 @@ describe('Cartographie — fiche en lecture d’abord (epic « Property grid »,
   it('obligatoire vidée : message sous le champ, compteur d’erreur, Enregistrer refusé (critère 5)', async () => {
     open({ app: { ...SHEET_VALUES, type_d_application: undefined } })
     await screen.findByRole('group', { name: 'Propriétés · Application' })
+    await startEditing()
     const row = screen.getByRole('button', { name: 'Modifier type_d_application' }).closest('.pg-row')
     await waitFor(() => expect(row).toHaveTextContent('requis'))
     const user = userEvent.setup()
@@ -772,6 +802,7 @@ describe('Cartographie — fiche en lecture d’abord (epic « Property grid »,
       ],
     })
     const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
+    await startEditing()
     expect(within(sheet).queryByRole('button', { name: 'Modifier criticite' })).toBeNull()
     expect(within(sheet).getByText(/calculé/)).toBeInTheDocument()
     expect(within(sheet).getByRole('button', { name: 'Modifier perimetres' })).toBeInTheDocument()
@@ -781,6 +812,7 @@ describe('Cartographie — fiche en lecture d’abord (epic « Property grid »,
   it('clavier : Tab parcourt les valeurs, Entrée ouvre, Échap referme sans modifier (critère 9)', async () => {
     open()
     await screen.findByRole('group', { name: 'Propriétés · Application' })
+    await startEditing()
     const user = userEvent.setup()
     const first = screen.getByRole('button', { name: 'Modifier criticite' })
     first.focus()
