@@ -45,6 +45,14 @@ from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import BPMN, CARTO_DIR, is_valid_key, object_ref, split_ref
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.cartographie.xml_text import (
+    URBAN_NS,
+    escape_attr,
+    reference_xml,
+    with_id,
+    with_name,
+    with_reference,
+)
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 
 PROCESSES_DIR = f"{CARTO_DIR}/processus"
@@ -53,8 +61,6 @@ BPMN_NS = "http://www.omg.org/spec/BPMN/20100524/MODEL"
 BPMNDI_NS = "http://www.omg.org/spec/BPMN/20100524/DI"
 DC_NS = "http://www.omg.org/spec/DD/20100524/DC"
 DI_NS = "http://www.omg.org/spec/DD/20100524/DI"
-# L'extension du composant urban-bpmn (`src/moddle/urban.json`).
-URBAN_NS = "https://github.com/gaelgael5/urban-bpmn/schema/1.0"
 COLLABORATION_ARCHIMATE = "BusinessCollaboration"
 
 # Les éléments que l'on compte (BPMN 2.0, noms locaux).
@@ -387,135 +393,34 @@ def processes_detailing(root: Path, ref: str) -> list[str]:
 
 # --- Écriture -----------------------------------------------------------------------------
 
-_START_TAG = r"<(?:(?P<prefix>[A-Za-z_][\w.-]*):)?{name}(?=[\s/>])[^>]*>"
-_ID_ATTR = re.compile(r"""(\sid\s*=\s*)(["'])(.*?)\2""", re.DOTALL)
-
-
-def _start_tag(text: str, name: str, start: int = 0) -> re.Match[str] | None:
-    """La première balise ouvrante `<x:name …>` (ou sans préfixe) à partir de `start`,
-    hors commentaires et instructions."""
-    pattern = re.compile(_START_TAG.format(name=re.escape(name)), re.DOTALL)
-    position = start
-    while True:
-        found = pattern.search(text, position)
-        if found is None:
-            return None
-        before = text[: found.start()]
-        if before.rfind("<!--") > before.rfind("-->"):  # dans un commentaire
-            position = found.end()
-            continue
-        return found
-
 
 def with_definitions_id(text: str, key: str) -> str:
     """Le même texte, l'`id` du `bpmn:definitions` remplacé par la clé (ajouté s'il
     manque). Rien d'autre ne change."""
-    tag = _start_tag(text, "definitions")
-    if tag is None:
-        raise CartographieError("process_not_bpmn")
-    original = tag.group(0)
-    found = _ID_ATTR.search(original)
-    if found:
-        changed = original[: found.start(3)] + key + original[found.end(3) :]
-    else:
-        name_end = len(tag.group("prefix") or "") + (2 if tag.group("prefix") else 1)
-        name_end += len("definitions")
-        changed = f'{original[:name_end]} id="{key}"{original[name_end:]}'
-    return text[: tag.start()] + changed + text[tag.end() :]
+    return with_id(text, "definitions", key, "process_not_bpmn")
 
 
 def with_process_name(text: str, name: str) -> str:
     """Le même texte, le nom du premier `bpmn:process` remplacé (ajouté s'il manque)."""
-    tag = _start_tag(text, "process")
-    if tag is None:
-        raise CartographieError("process_not_bpmn")
-    original = tag.group(0)
-    value = _escape(name)
-    found = _NAME_ATTR.search(original)
-    if found:
-        changed = original[: found.start(3)] + value + original[found.end(3) :]
-    else:
-        name_end = len(f"{tag.group('prefix')}:" if tag.group("prefix") else "") + len("<process")
-        changed = f'{original[:name_end]} name="{value}"{original[name_end:]}'
-    return text[: tag.start()] + changed + text[tag.end() :]
-
-
-_NAME_ATTR = re.compile(r"""(\sname\s*=\s*)(["'])(.*?)\2""", re.DOTALL)
-
-
-def _escape(value: str) -> str:
-    """Une valeur d'attribut XML (entre guillemets doubles)."""
-    return (
-        value.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
-    )
-
-
-def _reference_xml(key: str, type_slug: str) -> str:
-    type_attr = f' type="{type_slug}"' if type_slug else ""
-    return f'<urban:reference xmlns:urban="{URBAN_NS}" cle="{key}"{type_attr}/>'
-
-
-def _without_urban_references(text: str, inner: str) -> str:
-    """`inner` sans ses références d'urban-bpmn, quel que soit leur préfixe : celui
-    déclaré en tête du fichier (bpmn.io) ou sur la balise elle-même (Ossie)."""
-    declared = re.findall(r"xmlns:([A-Za-z_][\w.-]*)\s*=\s*[\"']" + re.escape(URBAN_NS), text)
-    for prefix in set(declared):
-        name = re.escape(prefix) + r":reference"
-        inner = re.sub(rf"<{name}\b[^>]*/>", "", inner)
-        inner = re.sub(rf"<{name}\b[^>]*>.*?</{name}\s*>", "", inner, flags=re.DOTALL)
-    return inner
+    return with_name(text, "process", name, "process_not_bpmn")
 
 
 def with_detail(text: str, key: str | None, type_slug: str = "") -> str:
     """Le même texte, le premier `bpmn:process` rattaché au processus métier `key`
     (None : rattachement retiré). Seule la balise de l'extension change ; l'espace de
-    noms d'urban-bpmn est déclaré sur elle, le reste du fichier est intact."""
-    tag = _start_tag(text, "process")
-    if tag is None:
-        raise CartographieError("process_not_bpmn")
-    prefix = f"{tag.group('prefix')}:" if tag.group("prefix") else ""
-    opening = tag.group(0)
-    if opening.endswith("/>"):  # processus vide, écrit en une balise
-        if key is None:
-            return text
-        ext_open, ext_end = f"<{prefix}extensionElements>", f"</{prefix}extensionElements>"
-        body = ext_open + _reference_xml(key, type_slug) + ext_end
-        return (
-            text[: tag.start()] + opening[:-2].rstrip() + ">" + body + f"</{prefix}process>"
-            + text[tag.end() :]
-        )  # fmt: skip
-    close = text.find(f"</{prefix}process>", tag.end())
-    ext = _start_tag(text, "extensionElements", tag.end())
-    reference = _reference_xml(key, type_slug) if key is not None else ""
-    direct = ext is not None and close != -1 and ext.start() < close
-    if ext is not None and direct and _direct_child(text, tag.end(), ext.start()):
-        ext_prefix = f"{ext.group('prefix')}:" if ext.group("prefix") else ""
-        ext_close = text.find(f"</{ext_prefix}extensionElements>", ext.end())
-        inner = text[ext.end() : ext_close]
-        inner = _without_urban_references(text, inner)
-        if not reference and not inner.strip():  # plus rien : le conteneur part aussi
-            end = ext_close + len(f"</{ext_prefix}extensionElements>")
-            return text[: ext.start()] + text[end:]
-        return text[: ext.end()] + reference + inner + text[ext_close:]
-    if key is None:
-        return text
-    body = f"<{prefix}extensionElements>{reference}</{prefix}extensionElements>"
-    return text[: tag.end()] + body + text[tag.end() :]
-
-
-def _direct_child(text: str, start: int, position: int) -> bool:
-    """Vrai si la balise en `position` est un enfant direct de l'élément ouvert juste
-    avant `start` : seul du blanc ou des commentaires les séparent."""
-    between = re.sub(r"<!--.*?-->", "", text[start:position], flags=re.DOTALL)
-    return between.strip() == ""
+    noms d'urban-bpmn est déclaré sur elle, le reste du fichier est intact. Le
+    conteneur créé suit les `documentation` du processus (ordre du schéma BPMN)."""
+    return with_reference(
+        text, "process", key, type_slug, missing="process_not_bpmn", leading=("documentation",)
+    )
 
 
 def new_process_xml(
     key: str, name: str, detail_of: str | None = None, detail_type: str = ""
 ) -> str:
     """Un processus neuf : un événement de début, dessiné."""
-    escaped = _escape(name)
-    reference = _reference_xml(detail_of, detail_type) if detail_of else ""
+    escaped = escape_attr(name)
+    reference = reference_xml(detail_of, detail_type) if detail_of else ""
     extension = (
         f"\n    <bpmn:extensionElements>{reference}</bpmn:extensionElements>" if detail_of else ""
     )

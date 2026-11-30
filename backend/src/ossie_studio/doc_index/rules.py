@@ -37,6 +37,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from ossie_studio.cartographie.decision import list_decisions, read_decision
 from ossie_studio.cartographie.diagram import CLEANED_ON_OPEN, list_diagrams, read_diagram
 from ossie_studio.cartographie.diagram import WARNINGS as DIAGRAM_WARNINGS
 from ossie_studio.cartographie.errors import CartographieError
@@ -217,8 +218,9 @@ _ALL_CARTO_WARNINGS = frozenset(_CARTO_WARNINGS) | _MODEL_WARNINGS
 class CartoRule:
     """Le validateur de la cartographie : types et objets (schéma du type, relation
     permise par les règles effectives du type source, clés en double…), puis, avec le
-    même espace lu, les modèles (fichier, règles, graphique) et les processus BPMN
-    (ticket 8b97e443 ; sans le contrôle XSD, trop lourd pour chaque passe). Un fichier
+    même espace lu, les modèles (fichier, règles, graphique), les processus BPMN
+    (ticket 8b97e443 ; sans le contrôle XSD, trop lourd pour chaque passe) et les
+    décisions DMN (ticket c68594d6). Un fichier
     de règles partagé par plusieurs modèles ne donne qu'une ligne par problème."""
 
     name = "carto"
@@ -234,6 +236,12 @@ class CartoRule:
         for key in list_processes(view):
             try:
                 problems += read_process(view, key, space=space).problems
+            except CartographieError:
+                continue
+        # Les décisions DMN (ticket c68594d6), lues comme les processus.
+        for key in list_decisions(view):
+            try:
+                problems += read_decision(view, key, space=space).problems
             except CartographieError:
                 continue
         out: list[Finding] = []
