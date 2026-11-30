@@ -1549,7 +1549,7 @@ export const en = {
     cartoFolded_other: '{{count}} properties not filled in',
     cartoFill: '+ Fill in a property',
     cartoRelationsTitle: 'Relationships',
-    cartoRelationsHint: 'A relationship is edited in its own record: a click on the row opens it. A click on the linked object name opens this relationship's computed field rule on the right.',
+    cartoRelationsHint: 'A relationship is edited in its own record: a click on the row opens it. A click on the linked object name opens this relationship’s computed field rule on the right.',
     cartoRelationsNone: 'No relationship yet.',
     cartoRelations_out: 'Outgoing',
     cartoRelations_in: 'Incoming',
