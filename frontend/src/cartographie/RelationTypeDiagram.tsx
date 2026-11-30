@@ -18,8 +18,11 @@ const COL_GAP = 150
 const ROW_GAP = 22
 const PAD = 24
 // Écart vertical entre deux flèches d'un même couple d'objets (deux relations « Communique »
-// vers le même CRM) : chaque relation garde sa flèche, sans doublon de boîte.
-const PARALLEL_GAP = 9
+// vers le même CRM) : chaque relation garde sa flèche, sans doublon de boîte. Assez pour
+// que leurs libellés (10 px) ne se chevauchent pas, resserré quand elles sont nombreuses
+// pour rester dans la hauteur de la boîte.
+const PARALLEL_GAP = 13
+const gapFor = (count: number) => Math.min(PARALLEL_GAP, (NODE_H - 6) / Math.max(1, count - 1))
 
 interface Node {
   id: string
@@ -107,7 +110,8 @@ export function RelationTypeDiagram({
     const placed = edges.map((e) => {
       const rank = seen.get(e.node) ?? 0
       seen.set(e.node, rank + 1)
-      const offset = (rank - ((siblings.get(e.node) ?? 1) - 1) / 2) * PARALLEL_GAP
+      const count = siblings.get(e.node) ?? 1
+      const offset = (rank - (count - 1) / 2) * gapFor(count)
       return { ...e, offset }
     })
     const width = PAD * 2 + 3 * NODE_W + 2 * COL_GAP
