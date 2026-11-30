@@ -54,7 +54,7 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 13  # 13 : x-details des types de la cartographie (ticket 2b16e67b)
+INDEXER_VERSION = 14  # 14 : décisions DMN de la cartographie (ticket 970e183d)
 
 ANY_TYPE = "*"
 
@@ -257,6 +257,26 @@ def _processus(m: re.Match[str], data: bytes) -> IndexedFile:
     return IndexedFile([document], [doc_key("processus", key)], refs)
 
 
+def _decision(m: re.Match[str], data: bytes) -> IndexedFile:
+    """Une décision DMN (ticket 970e183d) : elle cite les objets de la cartographie
+    auxquels ses éléments sont rattachés, dont l'objet qu'elle détaille ; son nom est
+    celui du `dmn:definitions` (la recherche la retrouve par son nom)."""
+    from ossie_studio.cartographie.decision import parse_decision
+    from ossie_studio.cartographie.errors import CartographieError
+
+    key = m["stem"].upper()
+    try:
+        decision = parse_decision(data.decode("utf-8"))
+    except (CartographieError, UnicodeDecodeError):
+        return IndexedFile(
+            [IndexedDocument("decision", {"key": key}, key)], [doc_key("decision", key)]
+        )
+    refs = [ref for r in decision.references if (ref := carto_ref(r.designation))]
+    fields = {"detail_of": decision.detail_of, "version": decision.version}
+    document = IndexedDocument("decision", {"key": key}, decision.name or key, fields)
+    return IndexedFile([document], [doc_key("decision", key)], refs)
+
+
 def _referentiel_modele(m: re.Match[str], data: bytes) -> IndexedFile:
     name = m["name"]
     doc = _mapping(_yaml(data))
@@ -432,6 +452,7 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
         _single("carto_regles", "slug", "slug"),
     ),
     (re.compile(r"^cartographie/processus/(?P<stem>[a-z0-9-]+)\.bpmn$"), _processus),
+    (re.compile(r"^cartographie/decisions/(?P<stem>[a-z0-9-]+)\.dmn$"), _decision),
     (
         re.compile(rf"^referentiels/(?P<name>{_SLUG})/modele\.schema\.yaml$"),
         _referentiel_modele,

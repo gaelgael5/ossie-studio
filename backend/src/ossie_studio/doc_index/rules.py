@@ -200,13 +200,14 @@ _CARTO_WARNINGS = ("property_referentiel_unknown", "type_extend_orphan")
 _CARTO_WARNING_PREFIXES = ("referentiel_link_",)
 # Déjà une référence cassée (`references`, références sortantes de l'index) : une
 # extrémité de relation, un document, des règles ou un graphique cités par un modèle,
-# un objet cité par un processus, introuvables.
+# un objet cité par un processus ou une décision DMN, introuvables.
 _CARTO_SKIPPED = (
     "relation_endpoint_unknown",
     "model_document_missing",
     "rules_missing",
     "graphic_missing",
     "process_reference_unknown",
+    "decision_reference_unknown",
 )
 # Ce qu'un modèle signale sans bloquer (ticket 8b97e443) : une entrée du graphique qui
 # ne correspond à rien (ignorée), un document gardé que plus rien n'affiche (retiré à

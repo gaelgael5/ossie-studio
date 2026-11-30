@@ -168,8 +168,10 @@ def test_reference_vers_une_cle_supprimee(root: Path) -> None:
     assert [(p.code, p.detail, p.field) for p in found.problems] == [
         ("decision_reference_unknown", "OBJ-CLIENT", "dayType_id")
     ]
+    # Au journal, la référence cassée vient de la règle des références de l'index (comme
+    # pour un processus, ticket 970e183d) : la règle de la cartographie ne la double pas.
     findings = [f for f in CartoRule().check(root) if f.path == decision_path("DEC-PLAT-DETAIL")]
-    assert {f.message_code for f in findings} == {"decision_reference_unknown"}
+    assert findings == []
 
 
 def test_entites_refusees_et_pas_du_dmn(root: Path) -> None:

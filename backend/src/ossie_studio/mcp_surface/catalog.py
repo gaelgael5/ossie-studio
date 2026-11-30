@@ -389,7 +389,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="spaces:read",
         description=(
             "Write a list of documents of any writable document type (map types, objects and "
-            "relationships, models, BPMN processes, reference-list models and values, "
+            "relationships, models, BPMN processes, DMN decisions, reference-list models and "
+            "values, "
             "governance, tag / classification / sorting rules, domains and their datasets, "
             "relationships and references) to the user's draft, all together or not at "
             "all (one draft change, never published). Each entry gives its document_type and "
@@ -420,7 +421,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="spaces:read",
         description=(
             "List the documents of one document type (list_document_types): map types, objects and "
-            "relationships, models, BPMN processes, reference lists, governance, rules, "
+            "relationships, models, BPMN processes, DMN decisions, reference lists, governance, "
+            "rules, "
             "domains and datasets, raw and asset schemas. Filters: identity fields as "
             "partial filters "
             "(e.g. identity={type: 'application'} for carto_objet, {referentiel: 'pays'} for "
@@ -464,7 +466,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="spaces:read",
         description=(
             "List every document type (map types, objects and relationships, models, "
-            "BPMN processes, reference lists, governance, rules, domains and datasets; raw "
+            "BPMN processes, DMN decisions, reference lists, governance, rules, domains and "
+            "datasets; raw "
             "and asset schemas, read-only): for each, whether it is writable (or the action "
             "that produces it), its identity fields and their "
             "format, the path rule (the system computes the path), the standard of its "
@@ -497,8 +500,9 @@ CATALOG: tuple[Primitive, ...] = (
             "Modify one document of the user's draft, given its document_type, identity and "
             "version "
             "(read_document), by operations set / add / remove. Paths are JSONPath (RFC 9535 "
-            "singular query, e.g. '$.proprietes.volume_jour') or, for a BPMN process, XPath "
-            "with the bpmn:, bpmndi:, dc:, di: and urban: prefixes; each path designates "
+            "singular query, e.g. '$.proprietes.volume_jour') or, for a BPMN process or a DMN "
+            "decision, XPath with the bpmn:, bpmndi:, dmn:, dmndi:, dc:, di: and urban: prefixes; "
+            "each path designates "
             "exactly one node. Frozen identity fields cannot change. The modified document is "
             "checked whole like the screen before writing; on refusal nothing is written and "
             "every error is returned with its path ($.operations[i].path for a malformed "

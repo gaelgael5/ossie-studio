@@ -31,6 +31,7 @@ from ossie_studio.repo_files import decoded_text, text_facts
 CARTO_TYPES = ("carto_type", "carto_objet")
 TEXT_FACT = "carto_text"
 PROCESS_FACT = "process"
+DECISION_FACT = "decision"
 
 
 def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
@@ -39,7 +40,13 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
 
     - un modèle, son graphique, un fichier de règles : leur texte (`carto_text`). Leurs
       problèmes dépendent de toute la cartographie : ils se calculent à la lecture ;
-    - un processus BPMN : ce que sa liste en montre (`process`, `process_summary`)."""
+    - un processus BPMN : ce que sa liste en montre (`process`, `process_summary`) ;
+    - une décision DMN : de même (`decision`, `decision_summary`, ticket 970e183d)."""
+    from ossie_studio.cartographie.decision import (
+        DECISION_SUFFIX,
+        DECISIONS_DIR,
+        decision_summary,
+    )
     from ossie_studio.cartographie.diagram import (
         GRAPHIC_SUFFIX,
         MODEL_SUFFIX,
@@ -60,6 +67,13 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
         except UnicodeDecodeError:
             return {PROCESS_FACT: {"readable": False}}
         return {PROCESS_FACT: process_summary(text)}
+    # Une décision DMN (ticket 970e183d) : ce que sa liste en montre.
+    if folder == DECISIONS_DIR and name.endswith(DECISION_SUFFIX):
+        try:
+            text = decoded_text(data)
+        except UnicodeDecodeError:
+            return {DECISION_FACT: {"readable": False}}
+        return {DECISION_FACT: decision_summary(text)}
     return None
 
 
