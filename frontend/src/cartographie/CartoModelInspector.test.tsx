@@ -227,7 +227,9 @@ describe('Diagramme d’un modèle — inspecteur (ticket 5468fbed)', () => {
     await user.clear(within(inspector()).getByRole('textbox', { name: 'nom' }))
     await user.keyboard('{Enter}')
     await waitFor(() => expect(row('nom')).toHaveTextContent('requis'))
-    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    // La page apprend l'invalidité un rendu après le message (JSON Forms, puis l'inspecteur) :
+    // on attend l'état final (bug 6c2485bd).
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled())
     // Le nom rétabli, une autre valeur est refusée par le serveur.
     await user.click(within(inspector()).getByRole('button', { name: 'Modifier nom' }))
     await user.type(within(inspector()).getByRole('textbox', { name: 'nom' }), 'Boutique{Enter}')
