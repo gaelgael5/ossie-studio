@@ -514,34 +514,6 @@ export interface CollectionRun {
   message: string
 }
 
-export interface ContractAnalysis {
-  openapi: string
-  title: string
-  declared_version: string
-  schema_count: number
-  operation_count: number
-  external_refs: string[]
-  proposed_version: string
-}
-export interface ContractItem {
-  version: string
-  file: string
-  original_file: string
-  openapi: string
-  declared_version: string
-  schema_count: number
-  operation_count: number
-  uploaded_at: string
-  author: string
-  collected: boolean
-}
-export interface ContractDeposit {
-  filename: string
-  content: string
-  version: string
-  replace: boolean
-}
-
 export interface PluginParamItem {
   slug: string
   label: string
@@ -2901,33 +2873,6 @@ export const api = {
     apiFetch<{ collections: CollectionRun[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/collections`,
     ),
-  listContracts: (spaceId: string, branchId: string, slug: string) =>
-    apiFetch<{ contracts: ContractItem[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/contracts`,
-    ),
-  analyzeContract: (
-    spaceId: string,
-    branchId: string,
-    slug: string,
-    filename: string,
-    content: string,
-  ) =>
-    apiFetch<ContractAnalysis>(
-      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/contracts/analyze`,
-      { method: 'POST', body: JSON.stringify({ filename, content }) },
-    ),
-  depositContract: (spaceId: string, branchId: string, slug: string, body: ContractDeposit) =>
-    apiFetch<ContractAnalysis>(
-      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/contracts`,
-      { method: 'POST', body: JSON.stringify(body) },
-    ),
-  removeContract: (spaceId: string, branchId: string, slug: string, version: string) =>
-    apiFetch(
-      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/contracts/${encodeURIComponent(version)}`,
-      { method: 'DELETE' },
-    ),
-  contractDownloadUrl: (spaceId: string, branchId: string, slug: string, version: string) =>
-    `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/contracts/${encodeURIComponent(version)}/download`,
   listSourceScan: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<{ fichiers: ScanFileItem[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/scan`,

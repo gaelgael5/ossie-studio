@@ -54,7 +54,7 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 15  # 15 : copies intégrales GraphQL et WSDL dans raw (ticket 072448de)
+INDEXER_VERSION = 16  # 16 : contrats déposés dans une source retirés (ticket e3ea0336)
 
 ANY_TYPE = "*"
 

@@ -28,12 +28,6 @@ from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.writes import SourceWriteArgs, open_for_write
 from ossie_studio.models import User
 from ossie_studio.sources import source_actions as actions
-from ossie_studio.sources.contracts import (
-    ContractExistsError,
-    ContractNotFoundError,
-    deposit_contract_fn,
-    remove_contract_fn,
-)
 from ossie_studio.sources.jobs import FAILED, CollectJobs
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.service import (
@@ -60,8 +54,8 @@ _ABSENT = object()
 class DeclareSourceArgs(BranchArgs):
     slug: str = Field(description="Slug of the new source (lowercase, digits, single hyphens).")
     label: str
-    type: str = Field(description="'git', a database engine, or 'openapi'.")
-    connection: str = Field(default="", description="Connection slug (none for 'openapi').")
+    type: str = Field(description="'git' or a database engine.")
+    connection: str = Field(default="", description="Connection slug (forge or database).")
     parameters: dict[str, Any] = Field(
         default_factory=dict,
         description="Type-specific parameters, as in the manifest (document type 'source').",
@@ -76,16 +70,6 @@ class UpdateSourceArgs(SourceWriteArgs):
 
 class CollectSourceArgs(SourceWriteArgs):
     force: bool = Field(default=False, description="Collect even if nothing changed.")
-
-
-class DepositContractArgs(SourceWriteArgs):
-    version: str = Field(description="Version name of the contract, e.g. 'v1'.")
-    content: str = Field(description="The OpenAPI contract, as YAML or JSON text.")
-    filename: str = ""
-
-
-class ContractVersionArgs(SourceWriteArgs):
-    version: str
 
 
 # --- Outils ---------------------------------------------------------------------------------
@@ -264,75 +248,3 @@ async def get_collect_status(ctx: PrimitiveContext, args: SourceWriteArgs) -> di
     space, branch, _username, _token = await branch_of(ctx, args.space_id, args.branch_id)
     job = _jobs(ctx).get(actions.job_key(space.id, branch.id, ctx.user, args.source))
     return _job_payload(job.payload() if job is not None else {"state": "idle"}, args.source)
-
-
-# --- Contrats OpenAPI ----------------------------------------------------------------------------
-
-
-async def _require_openapi(ctx: PrimitiveContext, bv: BranchView, source: str) -> None:
-    try:
-        await actions.require_openapi_source(
-            ctx.conn, ctx.state.crypto, bv.workdir, bv.space.id, bv.branch.git_ref, source
-        )
-    except (ApiError, SourceError) as exc:
-        raise _refusal(exc) from None
-
-
-async def deposit_contract(ctx: PrimitiveContext, args: DepositContractArgs) -> dict[str, Any]:
-    bv, user = await open_for_write(ctx, args)
-    await _require_openapi(ctx, bv, args.source)
-    raw = args.content.encode("utf-8")
-    version = args.version.strip()
-    try:
-        entry, analysis = actions.prepare_deposit(
-            raw, version, args.filename, user.email, ctx.state.settings
-        )
-    except SourceError as exc:
-        raise _refusal(exc) from None
-    before = await _snapshot(ctx, user, bv)
-    try:
-        # L'agent ne remplace jamais une version existante : il la retire d'abord
-        # (geste destructif, confirmé par le client), puis la redépose.
-        await bv.workdir.commit_to_branch(
-            bv.space.id,
-            bv.branch.git_ref,
-            bv.space.repo_url,
-            bv.username,
-            bv.token,
-            user.email,
-            user.email,
-            f"dépose le contrat {args.source} {version}",
-            deposit_contract_fn(args.source, entry, raw, replace=False),
-        )
-    except ContractExistsError:
-        raise PrimitiveError("contract_version_taken", version=version) from None
-    except WorkdirError as exc:
-        raise PrimitiveError(exc.code) from None
-    return {
-        "view": "draft",
-        "changed_paths": _changed(before, await _snapshot(ctx, user, bv)),
-        "contract": actions.analysis_payload(analysis),
-    }
-
-
-async def remove_contract(ctx: PrimitiveContext, args: ContractVersionArgs) -> dict[str, Any]:
-    bv, user = await open_for_write(ctx, args)
-    await _require_openapi(ctx, bv, args.source)
-    before = await _snapshot(ctx, user, bv)
-    try:
-        await bv.workdir.commit_to_branch(
-            bv.space.id,
-            bv.branch.git_ref,
-            bv.space.repo_url,
-            bv.username,
-            bv.token,
-            user.email,
-            user.email,
-            f"retire le contrat {args.source} {args.version}",
-            remove_contract_fn(args.source, args.version),
-        )
-    except ContractNotFoundError:
-        raise PrimitiveError("contract_not_found", version=args.version) from None
-    except WorkdirError as exc:
-        raise PrimitiveError(exc.code) from None
-    return {"view": "draft", "changed_paths": _changed(before, await _snapshot(ctx, user, bv))}

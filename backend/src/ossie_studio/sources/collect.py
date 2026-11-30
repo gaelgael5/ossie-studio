@@ -26,7 +26,7 @@ from ossie_studio.parsers.base import (
 )
 from ossie_studio.parsers.graphql import inspect_contract as inspect_graphql
 from ossie_studio.parsers.openapi import FoundContract, inspect_contract
-from ossie_studio.parsers.registry import contract_plugins, openapi_plugin, select_code_plugins
+from ossie_studio.parsers.registry import contract_plugins, select_code_plugins
 from ossie_studio.parsers.wsdl import inspect_contract as inspect_wsdl
 from ossie_studio.sources.collect_core import RAW_DIR, checksum
 from ossie_studio.sources.contract_links import sync_contract_links
@@ -36,7 +36,7 @@ from ossie_studio.sources.jvm_modules import jvm_module_actions, read_jvm_projec
 from ossie_studio.sources.module_functions import sync_module_functions
 from ossie_studio.sources.module_views import sync_module_views
 from ossie_studio.sources.npm_modules import npm_module_actions, read_npm_projects
-from ossie_studio.sources.paths import CONTRATS_DIR, CONTRATS_INDEX, SOURCES_DIR
+from ossie_studio.sources.paths import SOURCES_DIR
 from ossie_studio.sources.progress import CollectProgress
 from ossie_studio.sources.python_modules import python_module_actions, read_python_projects
 from ossie_studio.sources.schema_resolve import (
@@ -163,18 +163,6 @@ def _read_source_files(
         files[rel] = path.read_bytes()
         if progress is not None:
             progress.scanned = len(files)  # compteur affiché pendant le scan
-    return files
-
-
-def _read_contrats(work_copy: Path, source_slug: str) -> dict[str, bytes]:
-    """Les contrats déposés d'une source OpenAPI (hors fichier d'index), nom de
-    fichier → octets. Ce sont les « fichiers source » d'une collecte OpenAPI."""
-    base = work_copy / SOURCES_DIR / source_slug / CONTRATS_DIR
-    files: dict[str, bytes] = {}
-    if base.is_dir():
-        for path in sorted(base.iterdir()):
-            if path.is_file() and path.name != CONTRATS_INDEX:
-                files[path.name] = path.read_bytes()
     return files
 
 
@@ -416,9 +404,7 @@ class SourceCollector:
         writes, deletes = await asyncio.to_thread(sync_module_views, raw_files, writes, deletes)
 
         # 5. Écriture unique + commit local unique.
-        descripteur = commit_descriptor or (
-            f" {source_commit[:7]}" if source_commit else " (contrats)"
-        )
+        descripteur = commit_descriptor or (f" {source_commit[:7]}" if source_commit else "")
         message = (
             f"collecte {source_slug}{descripteur} : +{agg.added} ~{agg.modified} -{agg.deleted}"
         )
@@ -591,59 +577,6 @@ class SourceCollector:
             return [c for c in found if c is not None]
 
         return await asyncio.to_thread(inspect_all)
-
-    async def collect_openapi(
-        self,
-        *,
-        workdir: DraftWorkdir,
-        space: GitSpace,
-        branch_slug: str,
-        branch_label: str,
-        space_username: str,
-        space_token: str | None,
-        source_slug: str,
-        author_name: str,
-        author_email: str,
-        force: bool,
-        plugin_params: dict[str, dict[str, str]] | None = None,
-        progress: CollectProgress | None = None,
-    ) -> CollectReport:
-        """Collecte une source `openapi` : pas de descente (les contrats sont déjà
-        versionnés dans `contrats/`), `source_commit` vide."""
-        key = f"{space.id}/{branch_slug}/{source_slug}"
-        async with self._lock(key):
-            start = time.monotonic()
-            progress = progress or CollectProgress()
-            progress.enter("scan")
-            try:
-                contrats = await workdir.read_branch(
-                    space.id,
-                    branch_slug,
-                    space.repo_url,
-                    space_username,
-                    space_token,
-                    lambda wc: _read_contrats(wc, source_slug),
-                )
-            except WorkdirError as exc:
-                raise CollectionError(exc.code) from None
-            return await self._run(
-                workdir=workdir,
-                space=space,
-                branch_slug=branch_slug,
-                branch_label=branch_label,
-                space_username=space_username,
-                space_token=space_token,
-                source_slug=source_slug,
-                source_files=contrats,
-                plugins=[openapi_plugin()],
-                author_name=author_name,
-                author_email=author_email,
-                force=force,
-                source_commit="",
-                start=start,
-                plugin_params=plugin_params or {},
-                progress=progress,
-            )
 
     async def collect_sql(
         self,

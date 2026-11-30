@@ -782,8 +782,6 @@ def object_folder(mode: str, entries: SourceEntries, obj: ExplorerObject) -> str
         return obj.parser or "unknown"
     if entries.type == "git":
         return _dirname(obj.origin)
-    if entries.type == "openapi":
-        return obj.origin
     if entries.type:  # base de données : base > schéma (clé d'origine `schéma.objet`)
         schema = obj.origin.split(".", 1)[0] if "." in obj.origin else ""
         if not schema:
@@ -1079,7 +1077,7 @@ FAMILIES = (FAMILY_SCHEMA, FAMILY_OPENAPI, FAMILY_GRAPHQL, FAMILY_WSDL, FAMILY_M
 
 def object_family(obj: ExplorerObject) -> str:
     """« openapi » pour un objet issu d'un contrat OpenAPI (parseur openapi,
-    contrat déposé ou trouvé dans une source Git), « graphql » / « wsdl » pour un
+    contrat trouvé dans une source Git), « graphql » / « wsdl » pour un
     contrat GraphQL ou WSDL (ticket e98c93a1), « schema » pour tout autre."""
     if obj.parser.startswith("openapi"):
         return FAMILY_OPENAPI

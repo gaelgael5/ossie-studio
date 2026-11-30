@@ -21,10 +21,10 @@ _PYTHON = PythonParser()
 _TYPESCRIPT = TypeScriptParser()
 _KOTLIN_JAVA = KotlinJavaParser()
 _SQLSERVER_PROJECT = SqlServerProjectParser()
-_OPENAPI = OpenApiParser()
-# Le même parseur `openapi`, pour une source Git : il cherche les contrats parmi
-# les YAML / JSON du dépôt (reconnaissance par contenu) — ticket 56be38c6.
-_OPENAPI_REPO = OpenApiParser(repository=True)
+# Le parseur `openapi` d'une source Git : il cherche les contrats parmi les YAML /
+# JSON du dépôt (reconnaissance par contenu) — ticket 56be38c6. Le dépôt de contrats
+# se fait dans l'espace Contrats (ticket e3ea0336).
+_OPENAPI_REPO = OpenApiParser()
 # Les contrats GraphQL et WSDL d'une source Git (ticket e98c93a1), reconnus eux aussi
 # par leur contenu.
 _GRAPHQL = GraphQLParser()
@@ -53,7 +53,7 @@ _ALL_PLUGINS: tuple[Plugin, ...] = (
     _SQLSERVER_PROJECT,
     _DEMO,
     _MARKDOWN,
-    _OPENAPI,
+    _OPENAPI_REPO,
     _GRAPHQL,
     _WSDL,
 )
@@ -67,11 +67,6 @@ def all_plugins() -> tuple[Plugin, ...]:
 def code_plugins() -> tuple[Plugin, ...]:
     """Les plugins de code applicables à une source Git."""
     return _CODE_PLUGINS
-
-
-def openapi_plugin() -> Plugin:
-    """Le plugin qui traite les contrats **déposés** d'une source OpenAPI."""
-    return _OPENAPI
 
 
 def plugin_by_id(plugin_id: str) -> Plugin | None:
@@ -141,20 +136,14 @@ def plugin_usage(sources: list[tuple[str, str, str, list[str] | None]]) -> dict[
 
     - source Git : les parseurs nommés par son manifeste, ou tous les parseurs
       de code s'il n'en nomme aucun (c'est ce que la collecte lance) ;
-    - source de contrats déposés : le plugin `openapi` ;
     - source base de données : un extracteur SQL, pas un plugin installé — rien.
     Un parseur inconnu de l'installation est ignoré (Gael, cadrage du 24/11).
     """
-    from ossie_studio.sources.manifest import GIT_TYPE, OPENAPI_TYPE
+    from ossie_studio.sources.manifest import GIT_TYPE
 
     usage: dict[str, list[str]] = {}
     for slug, _label, source_type, parseurs in sources:
-        if source_type == GIT_TYPE:
-            ids = [p.id for p in select_code_plugins(parseurs)]
-        elif source_type == OPENAPI_TYPE:
-            ids = [_OPENAPI.id]
-        else:
-            ids = []
+        ids = [p.id for p in select_code_plugins(parseurs)] if source_type == GIT_TYPE else []
         for pid in dict.fromkeys(ids):
             usage.setdefault(pid, []).append(slug)
     return usage

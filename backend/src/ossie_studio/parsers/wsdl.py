@@ -427,7 +427,7 @@ class WsdlParser:
                 ContractFacts(title=found.name, operations=len(found.operations)),
             )
         writes, deletes = contract_copy_actions(
-            contracts, context.raw.read_index(WSDL_COPIES.index), repository=True, kind=WSDL_COPIES
+            contracts, context.raw.read_index(WSDL_COPIES.index), kind=WSDL_COPIES
         )
         result.writes.extend(writes)
         result.deletes.extend(deletes)

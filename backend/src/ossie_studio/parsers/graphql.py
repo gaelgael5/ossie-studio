@@ -448,7 +448,6 @@ class GraphQLParser:
         writes, deletes = contract_copy_actions(
             contracts,
             context.raw.read_index(GRAPHQL_COPIES.index),
-            repository=True,
             kind=GRAPHQL_COPIES,
         )
         result.writes.extend(writes)

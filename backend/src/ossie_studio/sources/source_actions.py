@@ -8,19 +8,17 @@ fonctions — une validation n'existe qu'à un endroit.
 Ce service ne connaît ni FastAPI ni MCP. Ses refus sont des `SourceError` (code,
 statut, détails), que chaque appelant traduit : l'écran en `ApiError` (gestionnaire
 d'erreurs de l'application), l'agent en refus nommé. Les exceptions des couches du
-dessous (`SourceExistsError`, `SourceNotFoundError`, `ContractExistsError`,
-`ContractNotFoundError`, `WorkdirError`) passent telles quelles : chaque appelant les
-traduit comme avant.
+dessous (`SourceExistsError`, `SourceNotFoundError`, `WorkdirError`) passent telles
+quelles : chaque appelant les traduit comme avant.
 
-Une règle diffère volontairement entre l'écran et l'agent : l'agent ne remplace
-jamais une version de contrat existante (`replace` reste à l'appelant).
+Le dépôt de contrats n'est plus une affaire de source : il se fait dans l'espace
+Contrats (ticket e3ea0336).
 """
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +26,6 @@ import asyncpg
 import httpx
 
 from ossie_studio.api.branches import space_credentials
-from ossie_studio.config import Settings
 from ossie_studio.connections.service import (
     db_get_connection_by_slug,
     resolve_connection_token,
@@ -42,20 +39,16 @@ from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.forges.base import ForgeError
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
-from ossie_studio.parsers.openapi import Analysis, OpenApiError, is_valid_version_name
-from ossie_studio.parsers.openapi import analyze as analyze_contract
 from ossie_studio.parsers.params_service import db_get_plugin_params
 from ossie_studio.parsers.registry import conflicting_glob, unknown_code_parseur
 from ossie_studio.secretstore.service import resolve_secret_value
 from ossie_studio.sources.collect import CollectionError, CollectReport, SourceCollector
-from ossie_studio.sources.contracts import ContractEntry, ContractView, read_contracts_view
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.jobs import CollectJob, CollectJobs, JobKey
 from ossie_studio.sources.manifest import (
     DB_TYPES,
     GIT_TYPE,
     MANIFEST_VERSION,
-    OPENAPI_TYPE,
     ManifestError,
     SourceManifest,
     manifest_from_mapping,
@@ -77,7 +70,7 @@ def str_list(value: object) -> list[str] | None:
 
 
 def check_source_type(source_type: str) -> None:
-    if source_type not in (GIT_TYPE, *DB_TYPES, OPENAPI_TYPE):
+    if source_type not in (GIT_TYPE, *DB_TYPES):
         raise SourceError("invalid_request", 400, fields=["type_unknown"])
 
 
@@ -121,10 +114,7 @@ async def build_manifest(
 ) -> tuple[SourceManifest, dict[str, object] | None]:
     if not is_valid_source_slug(slug):
         raise SourceError("invalid_request", 400, fields=["slug_invalid"])
-    # Source par dépôt : pas de connexion à résoudre.
-    connection_info: dict[str, object] | None = None
-    if source_type != OPENAPI_TYPE:
-        connection_info = await resolve_connection(conn, source_type, connection)
+    connection_info = await resolve_connection(conn, source_type, connection)
     try:
         manifest = manifest_from_mapping(
             {
@@ -132,7 +122,7 @@ async def build_manifest(
                 "slug": slug,
                 "label": label,
                 "type": source_type,
-                "connection": connection_info["slug"] if connection_info is not None else "",
+                "connection": connection_info["slug"],
                 "parameters": parameters,
                 "triage": triage or [],
             }
@@ -209,8 +199,8 @@ async def prepare_manifest(
 
 
 # --- Lectures (ticket 29e685a2) ----------------------------------------------------------
-# « Il faut que le validateur appelle la même méthode » : l'écran des sources et les
-# types de document `source` et `contrat` de l'agent lisent par ces fonctions. La
+# « Il faut que le validateur appelle la même méthode » : l'écran des sources et le
+# type de document `source` de l'agent lisent par ces fonctions. La
 # lecture par l'index des documents (agent) applique la même règle d'entrée
 # (`sources.service.entry_of`).
 
@@ -221,21 +211,11 @@ def read_entries(root: Path) -> list[SourceEntry]:
     return read_sources_tree(root)
 
 
-def read_contracts(root: Path, slug: str) -> list[ContractView]:
-    """Les versions déposées du contrat OpenAPI d'une source, et si la collecte les a
-    prises."""
-    return read_contracts_view(root, slug)
-
-
 def entry_payload(entry: SourceEntry, connection: dict[str, object] | None) -> dict[str, object]:
     if entry.manifest is None:
         return {"slug": entry.slug, "ok": False, "error": entry.error}
     manifest = entry.manifest
-    if manifest.type == OPENAPI_TYPE:
-        # Source par dépôt : pas de connexion (ni manquante, ni à afficher).
-        shown: dict[str, object] = {"kind": "none"}
-    else:
-        shown = connection or {"slug": manifest.connection, "kind": "missing"}
+    shown: dict[str, object] = connection or {"slug": manifest.connection, "kind": "missing"}
     return {
         "slug": manifest.slug,
         "ok": True,
@@ -381,25 +361,7 @@ async def collect(
         raise SourceError("source_not_found", 404, slug=slug)
     manifest = entry.manifest
     plugin_params = await db_get_plugin_params(conn)
-    if manifest.type == OPENAPI_TYPE:
-        try:
-            report = await collector.collect_openapi(
-                workdir=workdir,
-                space=space,
-                branch_slug=branch_slug,
-                branch_label=branch_slug,
-                space_username=space_username,
-                space_token=space_token,
-                source_slug=slug,
-                author_name=user.email,
-                author_email=user.email,
-                force=force,
-                progress=progress,
-                plugin_params=plugin_params,
-            )
-        except CollectionError as exc:
-            raise collect_error(exc.code) from None
-    elif manifest.type == GIT_TYPE:
+    if manifest.type == GIT_TYPE:
         connection = await db_get_connection_by_slug(conn, manifest.connection)
         if connection is None:
             raise SourceError("invalid_request", 400, fields=["connection_invalid"])
@@ -468,104 +430,3 @@ async def collect(
         conn, space_id=space_id, branch_slug=branch_slug, source_slug=slug, files=report.files
     )
     return report_payload(report)
-
-
-# --- Contrats OpenAPI déposés --------------------------------------------------------------
-
-
-def check_contract_size(raw: bytes, settings: Settings) -> None:
-    if len(raw) > settings.openapi_max_contract_bytes:
-        max_mo = settings.openapi_max_contract_bytes // (1024 * 1024)
-        raise SourceError("contract_too_large", 400, max=max_mo)
-
-
-def contract_error(exc: OpenApiError) -> SourceError:
-    code = {
-        "not_openapi": "contract_not_openapi",
-        "yaml_invalid": "contract_yaml_invalid",
-        "swagger_unsupported": "contract_swagger_unsupported",
-        "ref_missing": "contract_ref_missing",
-    }.get(exc.code, "contract_not_openapi")
-    if exc.code == "ref_missing":
-        return SourceError(code, 400, ref=exc.detail)
-    return SourceError(code, 400)
-
-
-def analyze(raw: bytes, settings: Settings) -> Analysis:
-    """L'analyse d'un contrat, sans rien écrire : taille, puis forme OpenAPI."""
-    check_contract_size(raw, settings)
-    try:
-        return analyze_contract(raw)
-    except OpenApiError as exc:
-        raise contract_error(exc) from None
-
-
-def analysis_payload(analysis: Analysis) -> dict[str, object]:
-    return {
-        "openapi": analysis.openapi,
-        "title": analysis.title,
-        "declared_version": analysis.declared_version,
-        "schema_count": analysis.schema_count,
-        "operation_count": analysis.operation_count,
-        "external_refs": analysis.external_refs,
-        "proposed_version": analysis.proposed_version,
-    }
-
-
-def contract_payload(view: ContractView) -> dict[str, object]:
-    e = view.entry
-    return {
-        "version": e.version,
-        "file": e.file,
-        "original_file": e.original_file,
-        "openapi": e.openapi,
-        "declared_version": e.declared_version,
-        "schema_count": e.schema_count,
-        "operation_count": e.operation_count,
-        "uploaded_at": e.uploaded_at,
-        "author": e.author,
-        "collected": view.collected,
-    }
-
-
-async def require_openapi_source(
-    conn: asyncpg.Connection,
-    crypto: CryptoService,
-    workdir: DraftWorkdir,
-    space_id: uuid.UUID,
-    branch_slug: str,
-    slug: str,
-) -> None:
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    entries = await list_sources(workdir, space, branch_slug, username, token)
-    entry = next((e for e in entries if e.slug == slug and e.manifest is not None), None)
-    if entry is None or entry.manifest is None:
-        raise SourceError("source_not_found", 404, slug=slug)
-    if entry.manifest.type != OPENAPI_TYPE:
-        raise SourceError("invalid_request", 400, fields=["not_openapi_source"])
-
-
-def prepare_deposit(
-    raw: bytes, version: str, filename: str, author: str, settings: Settings
-) -> tuple[ContractEntry, Analysis]:
-    """Ce qu'un dépôt range : taille, nom de version, analyse du contrat, puis l'entrée
-    de l'index (faits du dépôt). `version` est déjà débarrassée de ses espaces."""
-    check_contract_size(raw, settings)
-    if not is_valid_version_name(version):
-        raise SourceError("contract_version_invalid", 400)
-    try:
-        analysis = analyze_contract(raw)
-    except OpenApiError as exc:
-        raise contract_error(exc) from None
-    entry = ContractEntry(
-        version=version,
-        file=f"{version}.yaml",
-        original_file=filename.strip() or f"{version}.yaml",
-        openapi=analysis.openapi,
-        declared_version=analysis.declared_version,
-        schema_count=analysis.schema_count,
-        operation_count=analysis.operation_count,
-        uploaded_at=datetime.now(UTC).isoformat(),
-        author=author,
-    )
-    return entry, analysis

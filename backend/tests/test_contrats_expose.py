@@ -39,7 +39,7 @@ def _raw_files(source: str, files: dict[str, tuple[str, str]]) -> dict[str, str]
     by_format: dict[str, list[dict[str, object]]] = {}
     for path, (fmt, content) in files.items():
         kind = COPY_KINDS[fmt]
-        [rel] = copy_names([path], repository=True, kind=kind).values()
+        [rel] = copy_names([path], kind=kind).values()
         out[f"sources/{source}/raw/contracts/{rel}"] = content
         version = "2.4.0" if fmt == "openapi" else ""
         by_format.setdefault(fmt, []).append({"path": rel, "source": path, "version": version})

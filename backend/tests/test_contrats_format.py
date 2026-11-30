@@ -91,7 +91,7 @@ def _source(root: Path, slug: str) -> Path:
 
 def _raw_contract(raw: Path, source_path: str, content: str) -> None:
     """Ce que la collecte tient dans raw : la copie intégrale et son index."""
-    [rel] = copy_names([source_path], repository=True).values()
+    [rel] = copy_names([source_path]).values()
     (raw / "contracts" / rel).parent.mkdir(parents=True, exist_ok=True)
     (raw / "contracts" / rel).write_text(content, encoding="utf-8")
     index = {"version": 1, "contracts": [{"path": rel, "source": source_path}]}
@@ -300,15 +300,15 @@ def test_deux_ecritures_identiques_memes_octets(tmp_path: Path) -> None:
 
 
 def test_noms_des_copies_par_format() -> None:
-    assert copy_names(["api/s.graphql"], repository=True, kind=GRAPHQL_COPIES) == {
+    assert copy_names(["api/s.graphql"], kind=GRAPHQL_COPIES) == {
         "api/s.graphql": "api/contrat.full.graphql"
     }
     # Un SDL et son introspection voisins, de même radical : départagés.
-    assert copy_names(["api/s.graphql", "api/s.json"], repository=True, kind=GRAPHQL_COPIES) == {
+    assert copy_names(["api/s.graphql", "api/s.json"], kind=GRAPHQL_COPIES) == {
         "api/s.graphql": "api/s.graphql.contrat.full.graphql",
         "api/s.json": "api/s.json.contrat.full.graphql.json",
     }
-    assert copy_names(["c.wsdl"], repository=True, kind=WSDL_COPIES) == {
+    assert copy_names(["c.wsdl"], kind=WSDL_COPIES) == {
         "c.wsdl": "contrat.full.wsdl"
     }
 
@@ -394,7 +394,7 @@ def test_exclure_un_repertoire_retire_les_copies_de_tous_les_formats(tmp_path: P
     root = tmp_path / "espace"
     raw = _source(root, "depot")
     for kind, source in ((GRAPHQL_COPIES, "api/s.graphql"), (WSDL_COPIES, "soap/c.wsdl")):
-        [rel] = copy_names([source], repository=True, kind=kind).values()
+        [rel] = copy_names([source], kind=kind).values()
         (raw / "contracts" / rel).parent.mkdir(parents=True, exist_ok=True)
         (raw / "contracts" / rel).write_text("x", encoding="utf-8")
         index = {"version": 1, "contracts": [{"path": rel, "source": source}]}

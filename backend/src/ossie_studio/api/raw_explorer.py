@@ -89,9 +89,6 @@ from ossie_studio.spaces.workdir import WorkdirError
 
 log = structlog.get_logger(__name__)
 
-# Type d'une source de contrats déposés (les autres sources de contrats sont Git).
-OPENAPI_SOURCE_TYPE = "openapi"
-
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/raw-explorer")
 
 # Commits montrés dans l'onglet Historique de l'aperçu (latitude du ticket).
@@ -1039,9 +1036,7 @@ async def get_explorer_contract(
         present = {o.file for o in entries.objects}
         files = {
             name: file
-            for name, file in schema_files_of(
-                contract.source, doc, repository=entries.type != OPENAPI_SOURCE_TYPE
-            ).items()
+            for name, file in schema_files_of(contract.source, doc).items()
             if file in present
         }
         readable = readable_contract(doc, files)

@@ -1,10 +1,9 @@
-import { useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CollectReport, ContractAnalysis, SourceItem } from '../apiClient'
-import { ApiRequestError, errorMessages } from '../errors'
+import type { CollectReport, SourceItem } from '../apiClient'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { BusyButton } from '../components/BusyButton'
@@ -16,13 +15,12 @@ import { exclusionsOf } from '../sourceExclusions'
 import { SourceExclusions } from '../components/SourceExclusions'
 import { SourceContractsSearch } from '../components/SourceContractsSearch'
 
-const COLLECTABLE_TYPES = ['git', 'openapi', 'postgres', 'sqlserver', 'snowflake']
+const COLLECTABLE_TYPES = ['git', 'postgres', 'sqlserver', 'snowflake']
 
-const LINKABLE_TABS: string[] = ['overview', 'contrats', 'collectes', 'scan', 'manifeste']
+const LINKABLE_TABS: string[] = ['overview', 'collectes', 'scan', 'manifeste']
 
 type Tab =
   | 'overview'
-  | 'contrats'
   | 'collectes'
   | 'scan'
   | 'manifeste'
@@ -30,9 +28,6 @@ type Tab =
 
 function sourceMeta(s: SourceItem, t: (k: string) => string): string {
   const p = s.parameters ?? {}
-  if (s.type === 'openapi') {
-    return `${s.slug} · ${t('openapiKind')}`
-  }
   if (s.type === 'git') {
     const excluded = exclusionsOf(p)
     const suffix = excluded.length > 0 ? ` · ${t('excludedDirsShort')} ${excluded.join(', ')}` : ''
@@ -69,14 +64,11 @@ export function SourceDetailPage() {
     retry: false,
   })
   const source = sources.data?.sources.find((s) => s.slug === slug)
-  const isOpenapi = source?.type === 'openapi'
-  // Types que le serveur sait collecter (sources/manifest.py : git, OPENAPI_TYPE,
-  // DB_TYPES). Les bases en étaient absentes : leur bouton restait grisé (917102e5).
+  // Types que le serveur sait collecter (sources/manifest.py : git, DB_TYPES).
+  // Les bases en étaient absentes : leur bouton restait grisé (917102e5).
   const collectable = !!source?.type && COLLECTABLE_TYPES.includes(source.type)
-  const tabList: Tab[] = isOpenapi
-    ? ['overview', 'contrats', 'collectes', 'scan', 'manifeste', 'raw']
-    : ['overview', 'collectes', 'scan', 'manifeste', 'raw']
-  const effectiveTab: Tab = tab ?? (isOpenapi ? 'contrats' : 'collectes')
+  const tabList: Tab[] = ['overview', 'collectes', 'scan', 'manifeste', 'raw']
+  const effectiveTab: Tab = tab ?? 'collectes'
   const collections = useQuery({
     queryKey: ['collections', ws.spaceId, ws.branchId, slug],
     queryFn: () => api.listCollections(ws.spaceId as string, ws.branchId as string, slug),
@@ -157,15 +149,13 @@ export function SourceDetailPage() {
             {t(
               id === 'overview'
                 ? 'sourceOverview'
-                : id === 'contrats'
-                  ? 'tabContracts'
-                  : id === 'collectes'
-                    ? 'tabCollectes'
-                    : id === 'scan'
-                      ? 'tabScan'
-                      : id === 'manifeste'
-                        ? 'tabManifeste'
-                        : 'tabRawExplorer',
+                : id === 'collectes'
+                  ? 'tabCollectes'
+                  : id === 'scan'
+                    ? 'tabScan'
+                    : id === 'manifeste'
+                      ? 'tabManifeste'
+                      : 'tabRawExplorer',
             )}
           </button>
         ))}
@@ -176,11 +166,9 @@ export function SourceDetailPage() {
         <div className="page-section">
           <CollectChecklist
             steps={
-              source?.type === 'openapi'
-                ? ['scan', 'process', 'resolve', 'write']
-                : source?.type === 'git'
-                  ? ['download', 'scan', 'process', 'resolve', 'write']
-                  : ['download', 'process', 'resolve', 'write']
+              source?.type === 'git'
+                ? ['download', 'scan', 'process', 'resolve', 'write']
+                : ['download', 'process', 'resolve', 'write']
             }
             progress={collect.progress}
             sourceType={source?.type ?? ''}
@@ -215,14 +203,6 @@ export function SourceDetailPage() {
           spaceId={ws.spaceId as string}
           branchId={ws.branchId as string}
           source={source}
-        />
-      ) : null}
-
-      {effectiveTab === 'contrats' ? (
-        <ContractsTab
-          spaceId={ws.spaceId as string}
-          branchId={ws.branchId as string}
-          slug={slug}
         />
       ) : null}
 
@@ -386,281 +366,6 @@ export function ReportCard({
             {t('publishBranch')}
           </Link>
         ) : null}
-      </div>
-    </div>
-  )
-}
-
-type Pending = { filename: string; content: string; analysis: ContractAnalysis }
-
-function ContractsTab({
-  spaceId,
-  branchId,
-  slug,
-}: {
-  spaceId: string
-  branchId: string
-  slug: string
-}) {
-  const { t } = useTranslation()
-  const queryClient = useQueryClient()
-  const fileRef = useRef<HTMLInputElement>(null)
-  const [messages, setMessages] = useState<string[]>([])
-  const [pending, setPending] = useState<Pending | null>(null)
-  const [version, setVersion] = useState('')
-
-  const contracts = useQuery({
-    queryKey: ['contracts', spaceId, branchId, slug],
-    queryFn: () => api.listContracts(spaceId, branchId, slug),
-    retry: false,
-  })
-  const list = contracts.data?.contracts ?? []
-  const refresh = () =>
-    queryClient.invalidateQueries({ queryKey: ['contracts', spaceId, branchId, slug] })
-
-  const analyze = useMutation({
-    mutationFn: (file: { filename: string; content: string }) =>
-      api
-        .analyzeContract(spaceId, branchId, slug, file.filename, file.content)
-        .then((analysis) => ({ ...file, analysis })),
-    onSuccess: (res) => {
-      setPending(res)
-      setVersion(res.analysis.proposed_version)
-      setMessages([])
-    },
-    onError: (err) => {
-      setPending(null)
-      setMessages(errorMessages(t, err))
-    },
-  })
-
-  const deposit = useMutation({
-    mutationFn: (replace: boolean) =>
-      api.depositContract(spaceId, branchId, slug, {
-        filename: pending?.filename ?? '',
-        content: pending?.content ?? '',
-        version,
-        replace,
-      }),
-    onSuccess: async () => {
-      setPending(null)
-      setMessages([])
-      await refresh()
-    },
-    onError: (err) => {
-      if (err instanceof ApiRequestError && err.body.error === 'contract_version_taken') {
-        if (window.confirm(t('replaceContractConfirm', { version }))) {
-          deposit.mutate(true)
-          return
-        }
-        setMessages([])
-        return
-      }
-      setMessages(errorMessages(t, err))
-    },
-  })
-
-  const remove = useMutation({
-    mutationFn: (v: string) => api.removeContract(spaceId, branchId, slug, v),
-    onSuccess: refresh,
-    onError: (err) => setMessages(errorMessages(t, err)),
-  })
-
-  function onFile(file: File | undefined, forcedVersion?: string): void {
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      analyze.mutate({ filename: file.name, content: String(reader.result ?? '') })
-      if (forcedVersion) setVersion(forcedVersion)
-    }
-    reader.readAsText(file)
-  }
-
-  const [replacing, setReplacing] = useState('')
-  const needsCollect = list.some((c) => !c.collected)
-
-  return (
-    <div className="stack">
-      {needsCollect ? <div className="banner">{t('contractsNeedCollect')}</div> : null}
-      <ErrorList messages={messages} />
-      <input
-        ref={fileRef}
-        type="file"
-        accept=".yaml,.yml,.json,application/json,application/yaml"
-        style={{ display: 'none' }}
-        onChange={(e) => {
-          onFile(e.target.files?.[0], replacing || undefined)
-          setReplacing('')
-          e.target.value = ''
-        }}
-      />
-      <div className="master-detail">
-        <div className="panel">
-          <p className="panel-label">{t('contractsDeposited')}</p>
-          <p className="muted small">
-            {t('contractsPathNote', { slug })}
-          </p>
-          {list.length > 0 ? (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>{t('colVersion')}</th>
-                  <th>{t('colOrigin')}</th>
-                  <th>{t('colOpenapi')}</th>
-                  <th>{t('colContent')}</th>
-                  <th>{t('colDeposited')}</th>
-                  <th>{t('colCollectState')}</th>
-                  <th aria-label={t('colActions')} />
-                </tr>
-              </thead>
-              <tbody>
-                {list.map((c) => (
-                  <tr key={c.version}>
-                    <td>
-                      <strong>{c.version}</strong>
-                      <div className="muted mono small">
-                        {c.file}
-                      </div>
-                    </td>
-                    <td className="muted">{c.original_file}</td>
-                    <td className="mono">{c.openapi}</td>
-                    <td className="muted">
-                      {t('schemasOps', { schemas: c.schema_count, ops: c.operation_count })}
-                    </td>
-                    <td className="muted small">
-                      {new Date(c.uploaded_at).toLocaleDateString()}
-                      <div>{c.author}</div>
-                    </td>
-                    <td>
-                      {c.collected ? (
-                        <span className="pill text-ok">
-                          {t('contractCollected')}
-                        </span>
-                      ) : (
-                        <span className="pill text-warn">
-                          {t('contractToCollect')}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <div className="row">
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => {
-                            setReplacing(c.version)
-                            fileRef.current?.click()
-                          }}
-                        >
-                          {t('replaceContract')}
-                        </button>
-                        <a
-                          className="btn btn-sm"
-                          href={api.contractDownloadUrl(spaceId, branchId, slug, c.version)}
-                        >
-                          {t('downloadContract')}
-                        </a>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-danger"
-                          onClick={() => {
-                            if (window.confirm(t('removeContractConfirm', { version: c.version })))
-                              remove.mutate(c.version)
-                          }}
-                        >
-                          {t('removeContract')}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <div className="empty-note">{t('noContracts')}</div>
-          )}
-          <div className="info-note" style={{ marginTop: 12 }}>
-            {t('contractsCoexistNote')}
-          </div>
-        </div>
-
-        <div className="panel">
-          <p className="panel-label">{t('depositContract')}</p>
-          <button
-            type="button"
-            className="dropzone"
-            onClick={() => fileRef.current?.click()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault()
-              onFile(e.dataTransfer.files?.[0])
-            }}
-          >
-            <strong>{t('dropContract')}</strong>
-            <div className="muted small">
-              {t('dropContractHint')}
-            </div>
-          </button>
-
-          {pending ? (
-            <div className="panel" style={{ marginTop: 12 }}>
-              <p className="mono" style={{ fontWeight: 600 }}>
-                {pending.filename}
-              </p>
-              <ul style={{ margin: '8px 0', paddingLeft: 18 }}>
-                <li>
-                  {t('analysisHead', {
-                    openapi: pending.analysis.openapi,
-                    titre: pending.analysis.title,
-                    version: pending.analysis.declared_version,
-                  })}
-                </li>
-                <li>
-                  {t('schemasOps', {
-                    schemas: pending.analysis.schema_count,
-                    ops: pending.analysis.operation_count,
-                  })}
-                </li>
-                {pending.analysis.external_refs.length > 0 ? (
-                  <li className="text-warn">
-                    {t('externalRefs', {
-                      count: pending.analysis.external_refs.length,
-                      refs: pending.analysis.external_refs.join(', '),
-                    })}
-                  </li>
-                ) : null}
-              </ul>
-              <div className="field">
-                <label className="field-label" htmlFor="c-version">
-                  {t('saveAsVersion')}
-                </label>
-                <input
-                  id="c-version"
-                  className="input mono"
-                  value={version}
-                  onChange={(e) => setVersion(e.target.value)}
-                />
-                <span className="field-hint">{t('saveAsVersionHint')}</span>
-              </div>
-              <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
-                <button type="button" className="btn" onClick={() => setPending(null)}>
-                  {t('cancelEdit')}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={deposit.isPending || !version}
-                  onClick={() => deposit.mutate(false)}
-                >
-                  {t('deposit')}
-                </button>
-              </div>
-            </div>
-          ) : null}
-          <div className="info-note" style={{ marginTop: 12 }}>
-            {t('contractsCommitNote')}
-          </div>
-        </div>
       </div>
     </div>
   )

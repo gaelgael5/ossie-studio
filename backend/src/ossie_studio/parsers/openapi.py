@@ -40,7 +40,6 @@ OPENAPI_PARSER_ID = "openapi"
 # 1.1 : `x-source` porte `file` / `pointer` (au lieu de `fichier` / `pointeur`).
 # Le changement de version force la régénération des schémas déjà collectés.
 OPENAPI_PARSER_VERSION = "1.1"
-_GLOBS = ["*.yaml", "*.yml", "*.json"]
 # Dans un dépôt Git, les contrats peuvent être n'importe où : mêmes extensions,
 # à toute profondeur. L'extension ne suffit pas (configuration, CI, Kubernetes,
 # package.json…) : le contenu tranche (`sniff_contract`).
@@ -49,7 +48,6 @@ _REPO_GLOBS = ["**/*.yaml", "**/*.yml", "**/*.json"]
 _SCHEMA_REF_PREFIX = "#/components/schemas/"
 _HTTP_METHODS = ("get", "put", "post", "delete", "patch", "options", "head", "trace")
 _NAME_CLEAN = re.compile(r"[^a-zA-Z0-9]+")
-_VERSION_RE = re.compile(r"^[a-z0-9]+(?:[.-][a-z0-9]+)*$")
 
 
 class OpenApiError(Exception):
@@ -73,15 +71,6 @@ class Analysis:
     schema_count: int
     operation_count: int
     external_refs: list[str] = field(default_factory=list)
-
-    @property
-    def proposed_version(self) -> str:
-        return proposed_version_name(self.declared_version)
-
-
-def is_valid_version_name(name: str) -> bool:
-    """Nom de version rangé : minuscules, chiffres, points et tirets, sans bord."""
-    return bool(name) and len(name) <= 40 and bool(_VERSION_RE.match(name))
 
 
 def proposed_version_name(declared: str) -> str:
@@ -438,51 +427,45 @@ def path_prefix(path: str) -> str:
     return _slug(path)
 
 
-def _schema_version(filename: str, doc: dict[str, Any], *, repository: bool) -> str:
+def _schema_version(filename: str, doc: dict[str, Any]) -> str:
     """Préfixe d'identité des schémas d'un contrat (voir `_contract_schemas`)."""
-    if not repository:
-        return PurePosixPath(filename).stem
     raw_info = doc.get("info")
     declared = str(raw_info.get("version", "")) if isinstance(raw_info, dict) else ""
     return repo_prefix(filename, declared)
 
 
-def schema_files_of(filename: str, doc: dict[str, Any], *, repository: bool) -> dict[str, str]:
+def schema_files_of(filename: str, doc: dict[str, Any]) -> dict[str, str]:
     """Nom d'objet de `components/schemas` → fichier schéma découpé dans `raw/`
     (ticket e79d008f : la vue du contrat complet ouvre ses objets)."""
-    version = _schema_version(filename, doc, repository=repository)
+    version = _schema_version(filename, doc)
     return {name: _dest_name(version, name) for name in _schemas(doc)}
 
 
-def _valid_contract(filename: str, raw: bytes, *, repository: bool) -> dict[str, Any] | None:
+def _valid_contract(filename: str, raw: bytes) -> dict[str, Any] | None:
     """Document chargé si le contrat est collectable (mêmes refus que
     `_contract_schemas`), None sinon."""
     try:
         doc = load_document(raw)
-        if repository:
-            _check_internal_refs(_schemas(doc))
+        _check_internal_refs(_schemas(doc))
     except OpenApiError:
         return None
     return doc
 
 
-def _contract_schemas(filename: str, raw: bytes, *, repository: bool = False) -> list[ParsedObject]:
-    """Les schémas tirés d'un contrat. Contrat déposé : `filename` nomme la
-    version (son radical : `v1.yaml` → `v1`). Contrat d'un dépôt : chemin et
+def _contract_schemas(filename: str, raw: bytes) -> list[ParsedObject]:
+    """Les schémas tirés d'un contrat d'un dépôt, identifiés par son chemin et son
     `info.version` (`repo_prefix`)."""
     try:
         doc = load_document(raw)
     except OpenApiError as exc:
         raise ParserError("syntax", exc.detail or exc.code) from exc
-    if repository:
-        # Contrat trouvé dans un dépôt : il n'a pas été validé à un dépôt. Une
-        # référence interne vers un objet absent le rend mal formé, comme dans
-        # « Rechercher les contrats » — il est signalé, pas collecté à moitié.
-        try:
-            _check_internal_refs(_schemas(doc))
-        except OpenApiError as exc:
-            raise ParserError("syntax", f"{exc.code}: {exc.detail}") from exc
-    version = _schema_version(filename, doc, repository=repository)
+    # Une référence interne vers un objet absent rend le contrat mal formé, comme
+    # dans « Rechercher les contrats » : il est signalé, pas collecté à moitié.
+    try:
+        _check_internal_refs(_schemas(doc))
+    except OpenApiError as exc:
+        raise ParserError("syntax", f"{exc.code}: {exc.detail}") from exc
+    version = _schema_version(filename, doc)
     major = _major(doc)
     schemas = _schemas(doc)
     names = set(schemas)
@@ -512,27 +495,20 @@ def _contract_schemas(filename: str, raw: bytes, *, repository: bool = False) ->
 
 
 class OpenApiParser:
-    """Parseur `openapi` : d'un contrat, tire un schéma par objet de
-    `components/schemas`, converti en JSON Schema 2020-12 et marqué de son origine.
-
-    Deux usages, un seul identifiant (`openapi`) :
-    - source `openapi` : les contrats déposés dans `contrats/` (tous des contrats,
-      validés au dépôt) ;
-    - source Git (`repository=True`, ticket 56be38c6) : choisi dans le manifeste à
-      côté des parseurs de code, il cherche les contrats parmi les YAML / JSON du
-      dépôt, les reconnaît par leur contenu (`claims`) et les identifie par leur
-      chemin et leur version."""
+    """Parseur `openapi` d'une source Git (ticket 56be38c6) : choisi dans le manifeste à
+    côté des parseurs de code, il cherche les contrats parmi les YAML / JSON du dépôt,
+    les reconnaît par leur contenu (`claims`), les identifie par leur chemin et leur
+    version, et tire un schéma par objet de `components/schemas`, converti en JSON
+    Schema 2020-12 et marqué de son origine. Le dépôt de contrats se fait dans
+    l'espace Contrats et ne produit rien dans raw (ticket e3ea0336)."""
 
     id = OPENAPI_PARSER_ID
     version = OPENAPI_PARSER_VERSION
     label = "Contrats OpenAPI"
     cible = CIBLE_RAW
 
-    def __init__(self, *, repository: bool = False) -> None:
-        self.repository = repository
-
     def globs(self) -> list[str]:
-        return list(_REPO_GLOBS if self.repository else _GLOBS)
+        return list(_REPO_GLOBS)
 
     def parameters(self) -> list[PluginParam]:
         return []
@@ -550,12 +526,10 @@ class OpenApiParser:
         for path, raw in context.contents.items():
             if not (self.handles(path) and self.claims(path, raw)):
                 continue
-            doc = _valid_contract(path, raw, repository=self.repository)
+            doc = _valid_contract(path, raw)
             if doc is not None:
                 contracts[path] = (raw, doc)
-        writes, deletes = full_contract_actions(
-            contracts, context.raw.read_index(CONTRACTS_INDEX), repository=self.repository
-        )
+        writes, deletes = full_contract_actions(contracts, context.raw.read_index(CONTRACTS_INDEX))
         result.writes.extend(writes)
         result.deletes.extend(deletes)
         return result
@@ -564,15 +538,13 @@ class OpenApiParser:
         return matches_globs(self.globs(), path.lower())
 
     def claims(self, path: str, content: bytes) -> bool:
-        """Reconnaissance par contenu (voir `claims` du socle). Dans un dépôt,
-        seuls les contrats OpenAPI 3.x sont pris ; les autres YAML / JSON et les
-        Swagger 2.0 restent « ignorés », sans erreur. Un contrat déposé est
-        toujours pris : il a été validé au dépôt, et un fichier devenu illisible
-        doit être signalé."""
-        return not self.repository or sniff_contract(path, content) == CONTRACT_OPENAPI
+        """Reconnaissance par contenu (voir `claims` du socle) : seuls les contrats
+        OpenAPI 3.x sont pris ; les autres YAML / JSON et les Swagger 2.0 restent
+        « ignorés », sans erreur."""
+        return sniff_contract(path, content) == CONTRACT_OPENAPI
 
     def parse(self, files: dict[str, bytes]) -> list[ParsedObject]:
         objects: list[ParsedObject] = []
         for filename, raw in sorted(files.items()):
-            objects.extend(_contract_schemas(filename, raw, repository=self.repository))
+            objects.extend(_contract_schemas(filename, raw))
         return objects

@@ -333,6 +333,17 @@ def detect_format(filename: str, raw: bytes) -> str | None:
     return None
 
 
+def default_filename(content: str) -> str:
+    """Un nom de fichier pour un contenu déposé sans nom (par un agent), d'après le
+    contenu : JSON ou YAML OpenAPI, JSON d'introspection, WSDL, sinon un SDL GraphQL.
+    Le format reconnu est ensuite comparé à celui du contrat (`check_deposit`)."""
+    raw = content.encode("utf-8")
+    for name in ("contrat.json", "contrat.yaml", "contrat.wsdl"):
+        if detect_format(name, raw) is not None:
+            return name
+    return "contrat.graphql"
+
+
 def check_deposit(fmt: str, filename: str, raw: bytes) -> str:
     """L'extension rangée d'un fichier déposé dans un contrat de format `fmt`. Lève
     ContractError : « contract_version_format_mismatch » (un autre format que celui du

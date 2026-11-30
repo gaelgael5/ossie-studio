@@ -85,8 +85,6 @@ def operation_count(doc: dict[str, Any]) -> int:
 def full_contract_actions(
     contracts: dict[str, tuple[bytes, dict[str, Any]]],
     previous_index: str | None,
-    *,
-    repository: bool,
 ) -> tuple[list[OutputAction], list[str]]:
     """Écritures et suppressions (relatives à `raw/`) des copies intégrales des
     contrats OpenAPI **valides** (chemin → contenu, document chargé) ; voir
@@ -102,7 +100,7 @@ def full_contract_actions(
         )
         for source, (raw, doc) in contracts.items()
     }
-    return contract_copy_actions(facts, previous_index, repository=repository, kind=OPENAPI_COPIES)
+    return contract_copy_actions(facts, previous_index, kind=OPENAPI_COPIES)
 
 
 # --- Vue lisible --------------------------------------------------------------

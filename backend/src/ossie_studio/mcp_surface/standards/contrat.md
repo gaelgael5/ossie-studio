@@ -1,30 +1,70 @@
-# OpenAPI contract (contrat)
+# Contracts space (contrat, contrat_version, contrat_document)
 
-An OpenAPI contract deposited on an OpenAPI source, one document per version. A deposited
-contract cannot be fetched again, so Ossie keeps it in the space, as it was deposited.
-**Read-only**: it is deposited and removed by actions — `deposit_contract`,
-`remove_contract` (they also analyse the contract and update the index of the source).
-`write_documents` and `patch_document` refuse it (`document_type_read_only`, naming these two
-actions).
+A contract is **an API and its versions**, in one format: `openapi` (OpenAPI 3.x), `graphql`
+(SDL, or a JSON introspection result) or `wsdl` (WSDL 1.1). It lives in the Contracts space,
+under `contrats/<key in lowercase>/`; Ossie computes every path from the identity (a given
+`path` is refused). Writing needs the capability `contrats:write`, reading `contrats:read`.
 
-Identity: `source` (the slug of an OpenAPI source, `list_documents(document_type: source)`) and
-`version` (the name the contract was deposited under, e.g. `v1`). Ossie computes where it
-is: under `sources/<source>/contrats/`, the file the index `contrats.yaml` keeps for that
-version.
+A version is either **a file deposited in the contract** (kept as it is under `versions/`), or
+**a contract found by the collection in a Git source**, which **stays in raw**: the contract
+points to it (`source` + `chemin`, its path in the repository) and follows each collection —
+nothing is copied. A deposited file produces nothing in raw.
 
-Content — the OpenAPI 3.x document as deposited (Swagger 2.0 is refused at deposit), read
-as an object (a JSON contract is valid YAML and is read the same way).
+## contrat — the manifest
 
-Reading:
+Identity: `key` (capitals, digits, hyphens, e.g. `CTR-COMMANDES`; unique, frozen — a Flow
+relationship refers to it). Content — `contrat.yaml`:
 
-- `list_documents(document_type: contrat, identity: {source})`: each deposited version with the facts
-  of the deposit — `file`, `original_file`, `openapi` (version of the specification),
-  `declared_version` (`info.version`), `schema_count`, `operation_count`, `uploaded_at`,
-  `author` — and `collected` (whether the last collection took this file). The deposited
-  version is in `identity.version`; `version` is, as for every document type, the version of the
-  document. A source that is not of type `openapi` has no contract: empty list;
-- `read_document(document_type: contrat, identity: {source, version})`: the contract, its path and its
-  version. The size limit of written documents does not apply to reading.
+```yaml example
+cle: CTR-COMMANDES
+nom: API Commandes
+format: openapi                 # openapi | graphql | wsdl, frozen
+versions:
+  - version: v1
+    fichier: versions/v1.yaml   # deposited (written by contrat_version / deposit_contract)
+  - version: v2
+    source: depot-commandes     # exposed from raw: a contract collected in a Git source
+    chemin: api/v2/openapi.yaml
+documents:
+  - cle: fonctionnel
+    sujet: Ce que fait l'API et pour qui      # written (text: contrat_document)
+  - cle: migration-v2
+    sujet: Passer de la v1 à la v2
+    version: v2                               # optional: a version of the contract
+  - cle: readme-depot
+    sujet: README du dépôt
+    source: depot-commandes                   # marked from raw: a collected markdown
+    chemin: docs/README.md
+```
 
-What the collection made of a contract is read through the document type `schema_raw` (one raw
-schema per schema of the contract, `v1-<name>.schema.yaml`).
+- Version name: lowercase, digits, dots, hyphens; unique. A version exposed from raw must
+  exist in raw (`contract_version_raw_missing`, `contract_version_source_missing`) and be of the
+  contract's format (`contract_version_format_mismatch`); find collected contracts with
+  `list_documents(document_type: schema_raw)` or the raw explorer. A deposited version is
+  added with `contrat_version` (or `deposit_contract`), not by writing `fichier` here.
+- Document key: lowercase, digits, hyphens; unique, frozen. Adding a written document to the
+  list creates its (empty) file; its text is then written with `contrat_document`.
+- Deleting a `contrat` deletes its directory, never anything in raw.
+
+## contrat_version — a version's file
+
+Identity: `key` and `version`. Reading gives the file as it is (deposited, or the copy the
+collection keeps in raw). Writing **deposits** a file (text) in the contract's format — same
+analysis and refusals as the screen: another format is refused
+(`contract_version_format_mismatch`), a malformed file too (`contract_version_malformed`); a new
+version is created, an existing deposited version is replaced; a version exposed from raw is not
+replaced (`contract_version_not_deposited`). Deleting removes the version (a deposited file is
+deleted; an exposed version only leaves the contract, raw is untouched).
+
+The actions `deposit_contract` (never replaces: remove first) and `remove_contract` do the same.
+
+## contrat_document — a document's text
+
+Identity: `key` and `document`. Content: the markdown text. The document must be in the
+manifest's `documents` (`contract_document_not_found`); a document marked from raw is read here
+but not written (`contract_document_not_written`).
+
+## Flows
+
+A Flow relationship of the map lists the contracts it uses (`contrats`, document type
+`carto_objet`); see the standard `carto-objet`.

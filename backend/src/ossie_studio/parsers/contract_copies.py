@@ -55,18 +55,14 @@ WSDL_COPIES = CopyKind("wsdl", "contracts-index-wsdl.yaml", "contrat.full.wsdl")
 COPY_KINDS = {k.format: k for k in (OPENAPI_COPIES, GRAPHQL_COPIES, WSDL_COPIES)}
 
 
-def contract_folder(source: str, *, repository: bool) -> str:
+def contract_folder(source: str) -> str:
     """Dossier d'affichage du contrat — le même que celui de ses schémas dans
-    l'arborescence d'origine (`explorer.object_folder`) : le dossier du fichier
-    dans un dépôt, le fichier lui-même pour un contrat déposé."""
-    if not repository:
-        return source
+    l'arborescence d'origine (`explorer.object_folder`) : le dossier du fichier dans
+    le dépôt."""
     return source.rsplit("/", 1)[0] if "/" in source else ""
 
 
-def copy_names(
-    sources: Iterable[str], *, repository: bool, kind: CopyKind = OPENAPI_COPIES
-) -> dict[str, str]:
+def copy_names(sources: Iterable[str], *, kind: CopyKind = OPENAPI_COPIES) -> dict[str, str]:
     """Contrat d'origine → chemin de sa copie sous `contracts/`.
 
     Un seul contrat de ce format dans le dossier : exactement le nom en dur (p. ex.
@@ -75,7 +71,7 @@ def copy_names(
     copie sans perdre le suffixe qui le signale."""
     by_folder: dict[str, list[str]] = {}
     for source in sorted(set(sources)):
-        by_folder.setdefault(contract_folder(source, repository=repository), []).append(source)
+        by_folder.setdefault(contract_folder(source), []).append(source)
     out: dict[str, str] = {}
     for folder, items in by_folder.items():
         prefix = f"{folder}/" if folder else ""
@@ -156,7 +152,6 @@ def contract_copy_actions(
     contracts: dict[str, tuple[bytes, ContractFacts]],
     previous_index: str | None,
     *,
-    repository: bool,
     kind: CopyKind,
 ) -> tuple[list[OutputAction], list[str]]:
     """Écritures et suppressions (relatives à `raw/`) des copies intégrales d'un format.
@@ -166,7 +161,7 @@ def contract_copy_actions(
     ses voisines (un second contrat dans le dossier renomme la première) ; une copie
     identique ne change rien au commit. Une copie dont le contrat a disparu ou est
     devenu invalide est supprimée."""
-    names = copy_names(contracts, repository=repository, kind=kind)
+    names = copy_names(contracts, kind=kind)
     entries: dict[str, ContractEntry] = {}
     writes: list[OutputAction] = []
     for source, (raw, facts) in sorted(contracts.items()):

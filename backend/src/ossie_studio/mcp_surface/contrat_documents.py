@@ -1,0 +1,451 @@
+"""Les types de document de l'espace Contrats dans les primitives communes (ticket docflow
+118300dc, epic « Contrats — espace Contrats et formats GraphQL / WSDL »).
+
+Gael : les agents lisent et écrivent dans l'espace Contrats, comme pour les autres types
+de document ; « les MCP restent, juste ça bouge l'endroit où ça les stocke ». Trois types,
+avec le même validateur que l'écran (`contrats.format`) :
+
+- `contrat` (identité `{key}`) : le manifeste `contrat.yaml` — nom, format, versions
+  marquées depuis raw, liste des documents ;
+- `contrat_version` (identité `{key, version}`) : écrire = déposer un fichier (mêmes
+  analyses et mêmes refus que l'écran) ; lire = le fichier tel quel, déposé ou tenu
+  dans raw par la collecte ;
+- `contrat_document` (identité `{key, document}`) : écrire = rédiger un document
+  (markdown) ; un document marqué depuis raw se lit mais ne s'écrit pas.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from ossie_studio.cartographie.model import is_valid_key
+from ossie_studio.contrats.format import (
+    Contract,
+    ContractError,
+    check_contract,
+    contract_dir,
+    default_filename,
+    delete_contract,
+    deposit_version,
+    document_content_path,
+    document_path,
+    is_valid_document_key,
+    is_valid_version_name,
+    load_contracts,
+    manifest_path,
+    parse_contract,
+    raw_contract_format,
+    raw_document_path,
+    read_contract,
+    remove_document,
+    remove_version,
+    save_contract,
+    save_document_text,
+    source_exists,
+    version_content_path,
+)
+from ossie_studio.drafts.store import git_blob_sha
+from ossie_studio.mcp_surface.document_type_base import (
+    Document,
+    DocumentError,
+    Item,
+    ListFilter,
+    ListQuery,
+    Location,
+)
+from ossie_studio.problems import Problem
+
+STANDARD = "contrat"
+FORMAT: ListFilter = ListFilter("format", "Format of the contract: 'openapi', 'graphql' or 'wsdl'.")
+
+
+def _bad(doc_type: str, field: str, value: Any, expected: str) -> DocumentError:
+    return DocumentError(
+        "write_identity_invalid",
+        field,
+        f"« {value} » n'est pas {expected} (type de document {doc_type}).",
+        expected=expected,
+        received=value,
+    )
+
+
+def _key(doc_type: str, identity: Mapping[str, Any]) -> str:
+    key = identity.get("key")
+    if not isinstance(key, str) or not is_valid_key(key):
+        raise _bad(doc_type, "key", key, "une clé de contrat (majuscules, chiffres, tirets)")
+    return key
+
+
+def _refusal(exc: ContractError, field: str = "$") -> DocumentError:
+    return DocumentError(exc.code, field, _message(exc.code, exc.detail), received=exc.detail)
+
+
+def _problem(problem: Problem) -> DocumentError:
+    field = f"$.{problem.field}" if problem.field else "$"
+    return DocumentError(problem.code, field, _message(problem.code, problem.detail))
+
+
+_MESSAGES = {
+    "contract_not_found": "Le contrat {d} n'existe pas (list_documents, type contrat).",
+    "contract_key_duplicate": "Un contrat porte déjà la clé {d}.",
+    "contract_key_invalid": "Clé de contrat invalide : {d} (majuscules, chiffres, tirets).",
+    "contract_name_missing": "Le contrat doit avoir un nom (`nom`).",
+    "contract_format_unknown": "Format inconnu : {d} (openapi, graphql ou wsdl).",
+    "contract_unreadable": "Le manifeste du contrat est illisible : {d}.",
+    "contract_version_taken": "La version {d} existe déjà : la retirer d'abord.",
+    "contract_version_not_found": "La version {d} n'existe pas dans ce contrat.",
+    "contract_version_not_deposited": (
+        "La version {d} est marquée depuis raw : elle ne se remplace pas par un dépôt."
+    ),
+    "contract_version_name_invalid": (
+        "Nom de version invalide : {d} (minuscules, chiffres, points et tirets)."
+    ),
+    "contract_version_format_mismatch": (
+        "Le fichier n'est pas du format du contrat (format reconnu : {d})."
+    ),
+    "contract_version_malformed": "Le fichier est mal formé : {d}.",
+    "contract_version_origin_invalid": (
+        "La version {d} doit être déposée (`fichier`) ou marquée depuis raw (`source` et "
+        "`chemin`) ; un dépôt passe par le type contrat_version."
+    ),
+    "contract_version_file_invalid": "Fichier de version mal placé : {d}.",
+    "contract_version_source_missing": "La source {d} n'existe pas.",
+    "contract_version_raw_missing": "Le contrat {d} n'est pas dans raw (collecte de la source).",
+    "contract_document_duplicate": "Le document {d} existe déjà dans ce contrat.",
+    "contract_document_not_found": (
+        "Le document {d} n'est pas dans le contrat : l'ajouter d'abord à la liste `documents` "
+        "du manifeste (type contrat)."
+    ),
+    "contract_document_not_written": (
+        "Le document {d} est marqué depuis raw : il se lit mais ne s'écrit pas ici."
+    ),
+    "contract_document_key_invalid": "Clé de document invalide : {d} (minuscules, chiffres, -).",
+    "contract_document_subject_missing": "Le document {d} doit avoir un sujet.",
+    "contract_document_version_unknown": "Le document désigne une version inconnue : {d}.",
+    "contract_document_origin_invalid": (
+        "Le document {d} doit être rédigé, ou marqué depuis raw (`source` et `chemin`)."
+    ),
+    "contract_document_file_missing": (
+        "Le document rédigé {d} n'a pas son fichier : l'ajouter à la liste `documents` crée "
+        "ce fichier."
+    ),
+    "contract_document_raw_missing": "Le markdown {d} n'est pas dans raw.",
+}
+
+
+def _message(code: str, detail: str) -> str:
+    return _MESSAGES.get(code, "Refus de l'espace Contrats : {d}.").format(d=detail or code)
+
+
+# --- Localisation ----------------------------------------------------------------------------
+
+
+def locate_contrat(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    key = _key("contrat", identity)
+    return Location("contrat", {"key": key}, manifest_path(key))
+
+
+def locate_version(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    key = _key("contrat_version", identity)
+    name = identity.get("version")
+    if not isinstance(name, str) or not is_valid_version_name(name):
+        raise _bad("contrat_version", "version", name, "un nom de version (ex. « v1 »)")
+    path = None
+    contract = read_contract(root, key) if root is not None else None
+    version = contract.version(name) if contract is not None else None
+    if root is not None and contract is not None and version is not None:
+        path = version_content_path(root, contract, version)
+    return Location("contrat_version", {"key": key, "version": name}, path)
+
+
+def locate_document(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    key = _key("contrat_document", identity)
+    doc_key = identity.get("document")
+    if not isinstance(doc_key, str) or not is_valid_document_key(doc_key):
+        raise _bad("contrat_document", "document", doc_key, "une clé de document (ex. « auth »)")
+    path: str | None = document_path(key, doc_key)
+    contract = read_contract(root, key) if root is not None else None
+    document = contract.document(doc_key) if contract is not None else None
+    if root is not None and contract is not None and document is not None and not document.written:
+        path = document_content_path(root, contract, document)
+    return Location("contrat_document", {"key": key, "document": doc_key}, path)
+
+
+# --- Validateurs (le service de l'écran) -----------------------------------------------------
+
+
+def _file(root: Path, path: str | None, parse: Any) -> Document | None:
+    if path is None or not (root / path).is_file():
+        return None
+    data = (root / path).read_bytes()
+    return Document(parse(data), git_blob_sha(data), path)
+
+
+def _require(root: Path, key: str) -> Contract:
+    try:
+        contract = read_contract(root, key)
+    except ContractError as exc:
+        raise _refusal(exc) from None
+    if contract is None:
+        raise _refusal(ContractError("contract_not_found", key), "key")
+    return contract
+
+
+class ContratStore:
+    """Le manifeste d'un contrat : écrit par `save_contract` (contrôles de forme du
+    format). Un dépôt de fichier passe par `contrat_version`, un texte de document par
+    `contrat_document`."""
+
+    def read(self, root: Path, location: Location) -> Document | None:
+        return _file(root, location.path, lambda d: yaml.safe_load(d.decode("utf-8")))
+
+    def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        if not isinstance(content, Mapping):
+            raise DocumentError(
+                "write_content_invalid",
+                "$",
+                "Le contenu d'un contrat est son manifeste : un objet (cle, nom, format, "
+                "versions, documents).",
+                received=type(content).__name__,
+            )
+        try:
+            contract = parse_contract(yaml.safe_dump(dict(content), allow_unicode=True))
+        except ContractError as exc:
+            raise _refusal(exc) from None
+        if contract.key != location.identity["key"]:
+            raise DocumentError(
+                "write_identity_mismatch",
+                "$.cle",
+                f"La clé du contenu ({contract.key}) n'est pas celle de l'identité.",
+                expected=location.identity["key"],
+                received=contract.key,
+            )
+        _check_new_raw_targets(
+            root, contract, None if create else read_contract(root, contract.key)
+        )
+        # Un document rédigé ajouté reçoit son fichier (vide), comme à l'écran.
+        for document in contract.documents:
+            target = root / document_path(contract.key, document.key)
+            if document.written and is_valid_document_key(document.key) and not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("", encoding="utf-8")
+        problems = save_contract(root, contract, create=create)
+        if problems:
+            raise _problem(problems[0])
+        return [
+            _message(p.code, p.detail)
+            for p in check_contract(root, contract)
+            if p.code.endswith("raw_missing") or p.code.endswith("source_missing")
+        ]
+
+    def delete(self, root: Path, location: Location) -> None:
+        try:
+            delete_contract(root, location.identity["key"])
+        except ContractError as exc:
+            raise _refusal(exc, "key") from None
+
+
+def _check_new_raw_targets(root: Path, contract: Contract, before: Contract | None) -> None:
+    """Une version ou un document **ajouté** depuis raw doit y exister (et, pour une
+    version, être du format du contrat) : c'est ce que l'écran propose (« Exposer… »).
+    Une entrée déjà là dont la cible a disparu reste seulement signalée."""
+    for rank, version in enumerate(contract.versions):
+        known = before is not None and before.version(version.name) == version
+        if version.deposited or known or not (version.source and version.path):
+            continue
+        found = raw_contract_format(root, version.source, version.path)
+        if found is None:
+            code = (
+                "contract_version_raw_missing"
+                if source_exists(root, version.source)
+                else "contract_version_source_missing"
+            )
+            detail = version.path if code.endswith("raw_missing") else version.source
+            raise _problem(Problem("", code, detail, rank, f"versions[{rank}]"))
+        if found != contract.format:
+            raise _problem(
+                Problem("", "contract_version_format_mismatch", found, rank, f"versions[{rank}]")
+            )
+    for rank, document in enumerate(contract.documents):
+        known = before is not None and before.document(document.key) == document
+        if document.written or known or not (document.source and document.path):
+            continue
+        if raw_document_path(root, document.source, document.path) is None:
+            raise _problem(
+                Problem(
+                    "", "contract_document_raw_missing", document.path, rank, f"documents[{rank}]"
+                )
+            )
+
+
+class ContratVersionStore:
+    """Une version : déposer (création) ou remplacer (modification) un fichier, mêmes
+    analyses et refus que l'écran ; rien n'est écrit dans raw. Supprimer = retirer la
+    version (une version marquée depuis raw quitte seulement le contrat)."""
+
+    def read(self, root: Path, location: Location) -> Document | None:
+        return _file(root, location.path, lambda d: d.decode("utf-8-sig", errors="replace"))
+
+    def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        if not isinstance(content, str):
+            raise DocumentError(
+                "write_content_invalid",
+                "$",
+                "Le contenu d'une version est le fichier du contrat, en texte.",
+                received=type(content).__name__,
+            )
+        key, name = location.identity["key"], location.identity["version"]
+        contract = _require(root, key)
+        existing = contract.version(name)
+        if create and existing is not None:
+            raise _refusal(ContractError("contract_version_taken", name), "version")
+        try:
+            deposit_version(
+                root, key, name, default_filename(content), content.encode()
+            )
+        except ContractError as exc:
+            raise _refusal(exc) from None
+        return []
+
+    def delete(self, root: Path, location: Location) -> None:
+        try:
+            remove_version(root, location.identity["key"], location.identity["version"])
+        except ContractError as exc:
+            raise _refusal(exc, "version") from None
+
+
+class ContratDocumentStore:
+    """Le texte d'un document rédigé (markdown) ; un document marqué depuis raw se lit
+    mais ne s'écrit pas. Le document doit figurer dans le manifeste (type `contrat`)."""
+
+    def read(self, root: Path, location: Location) -> Document | None:
+        return _file(root, location.path, lambda d: d.decode("utf-8", errors="replace"))
+
+    def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        if not isinstance(content, str):
+            raise DocumentError(
+                "write_content_invalid",
+                "$",
+                "Le contenu d'un document est son texte markdown.",
+                received=type(content).__name__,
+            )
+        try:
+            save_document_text(
+                root, location.identity["key"], location.identity["document"], content
+            )
+        except ContractError as exc:
+            raise _refusal(exc, "document") from None
+        return []
+
+    def delete(self, root: Path, location: Location) -> None:
+        try:
+            remove_document(root, location.identity["key"], location.identity["document"])
+        except ContractError as exc:
+            raise _refusal(exc, "document") from None
+
+
+# --- Listes ------------------------------------------------------------------------------------
+
+
+def _given(query: ListQuery, name: str) -> str | None:
+    value = query.identity.get(name)
+    return value if isinstance(value, str) and value else None
+
+
+def _version(root: Path, path: str | None) -> str | None:
+    if path is None or not (root / path).is_file():
+        return None
+    return git_blob_sha((root / path).read_bytes())
+
+
+def contrats(root: Path, query: ListQuery) -> list[Item]:
+    """Les contrats de l'espace : clé, nom, format, versions et documents."""
+    wanted = _given(query, "key")
+    fmt = query.filters.get("format")
+    out = []
+    for key, contract in sorted(load_contracts(root).items()):
+        if (wanted and key != wanted) or (fmt and contract.format != fmt):
+            continue
+        path = manifest_path(key)
+        summary = {
+            "format": contract.format,
+            "versions": [v.name for v in contract.versions],
+            "documents": [d.key for d in contract.documents],
+        }
+        text = " ".join([contract.name, *(d.subject for d in contract.documents)])
+        out.append(
+            Item(
+                {"key": key},
+                contract.name or key,
+                path,
+                summary,
+                text=text,
+                version=_version(root, path),
+            )
+        )
+    return out
+
+
+def contrat_versions(root: Path, query: ListQuery) -> list[Item]:
+    """Les versions des contrats : déposées, ou marquées depuis raw (source, chemin)."""
+    wanted = _given(query, "key")
+    out = []
+    for key, contract in sorted(load_contracts(root).items()):
+        if wanted and key != wanted:
+            continue
+        for version in contract.versions:
+            path = version_content_path(root, contract, version) or (
+                f"{contract_dir(key)}/{version.file}" if version.deposited else ""
+            )
+            summary: dict[str, Any] = {
+                "format": contract.format,
+                "origin": "deposited" if version.deposited else "raw",
+            }
+            if not version.deposited:
+                summary.update(source=version.source, chemin=version.path)
+            out.append(
+                Item(
+                    {"key": key, "version": version.name},
+                    f"{key} {version.name}",
+                    path,
+                    summary,
+                    version=_version(root, path),
+                )
+            )
+    return out
+
+
+def contrat_documents(root: Path, query: ListQuery) -> list[Item]:
+    """Les documents des contrats : rédigés, ou marqués depuis raw (lecture seule)."""
+    wanted = _given(query, "key")
+    out = []
+    for key, contract in sorted(load_contracts(root).items()):
+        if wanted and key != wanted:
+            continue
+        for document in contract.documents:
+            path = document_content_path(root, contract, document) or document_path(
+                key, document.key
+            )
+            summary: dict[str, Any] = {
+                "subject": document.subject,
+                "origin": "written" if document.written else "raw",
+            }
+            if document.version:
+                summary["version"] = document.version
+            if not document.written:
+                summary.update(source=document.source, chemin=document.path)
+            out.append(
+                Item(
+                    {"key": key, "document": document.key},
+                    document.subject or document.key,
+                    path,
+                    summary,
+                    text=document.subject,
+                    version=_version(root, path),
+                )
+            )
+    return out

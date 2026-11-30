@@ -14,7 +14,7 @@ Content — the rule file:
 - `id` (optional, must match the identity), `name`, `description`;
 - `enabled` (default true);
 - `files`: glob patterns of the source files aimed at (`"*.cs"`), and/or `sources`: source types
-  (`git`, `openapi`, `postgres`, `sqlserver`, `snowflake`); at least one of the two;
+  (`git`, `postgres`, `sqlserver`, `snowflake`); at least one of the two;
 - `match`: `any` (default: one condition type is enough) or `all`;
 - `when`: the conditions, by type — `inherits` (direct base classes), `annotation`, `name`,
   `path`, `field`, `kind` (`class`, `enum`, `model`...); each a list of glob patterns, case

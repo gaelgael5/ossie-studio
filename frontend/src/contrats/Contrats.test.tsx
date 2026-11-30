@@ -122,6 +122,10 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
       } else if (path === `${BASE}/CTR-COMMANDES/documents/authentification`) {
         body = { key: 'authentification', subject: 'Authentification', version: '', origin: 'written', source: '', path: '', editable: true, available: true, text: '' }
       } else if (path.startsWith(`${BASE}/CTR-COMMANDES`)) body = DETAIL
+      // Fiche d'un contrat qui vient d'être créé : vide.
+      else if (path.startsWith(`${BASE}/CTR-`)) {
+        body = { ...summary(path.split('/').pop() ?? '', 'Nouveau', 'wsdl'), versions: [], document_list: [], operations: [], flows: [] }
+      }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
