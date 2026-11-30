@@ -1,8 +1,8 @@
-import { lazy, Suspense, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { api, sessionCapabilities } from "../apiClient";
+import { lazy, Suspense, useCallback, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { api, sessionCapabilities } from '../apiClient'
 import type {
   ArchimateTypeInfo,
   CartoCatalog,
@@ -12,48 +12,36 @@ import type {
   CartoObjectSummary,
   CartoRelationSide,
   CartoTypeSummary,
-} from "../apiClient";
-import { ApiRequestError, errorMessages } from "../errors";
-import { BusyButton } from "../components/BusyButton";
-import { ErrorList } from "../components/ErrorList";
-import { MarkdownView } from "../components/MarkdownView";
-import type { MarkdownEditorHandle } from "../components/MarkdownEditor";
-import { NoBranchNote } from "../components/NoBranchNote";
-import { useSession } from "../hooks";
-import { asciiLower } from "../slug";
-import { useWorkspace } from "../workspace";
-import type { FieldProblems } from "../referentiels/ValuePanel";
-import {
-  UnsavedProvider,
-  useSaveShortcut,
-  useUnsaved,
-} from "../referentiels/unsaved";
-import { TypeEditDialog } from "./CartoTypePage";
-import { ArchimateIcon } from "./ArchimateIcon";
-import { RelationRulePanel } from "./RelationRulePanel";
-import {
-  FoldedProperties,
-  isEmpty,
-  missingRequired,
-  propertyNames,
-} from "./FoldedProperties";
-import type { Props } from "./FoldedProperties";
-import {
-  ReferentielFields,
-  linkedProperties,
-  useLinkChoices,
-} from "./ReferentielFields";
-import { longDate } from "./dates";
-import { cartoModelPath } from "./ModelsTab";
-import { NewDecisionDialog } from "./DecisionDialogs";
-import { cartoDecisionPath } from "./DecisionsTab";
-import { NewProcessDialog } from "./ProcessDialogs";
-import { cartoProcessPath } from "./ProcessesTab";
-import { cartoObjectPath } from "./ObjectsTab";
-import { RelateDialog } from "./RelateDialog";
-import type { RelateSource } from "./RelateDialog";
-import { IconButton } from "../components/IconButton";
-import { objectColor } from "../propertyGrid/controls";
+} from '../apiClient'
+import { ApiRequestError, errorMessages } from '../errors'
+import { BusyButton } from '../components/BusyButton'
+import { ErrorList } from '../components/ErrorList'
+import { MarkdownView } from '../components/MarkdownView'
+import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
+import { NoBranchNote } from '../components/NoBranchNote'
+import { useSession } from '../hooks'
+import { asciiLower } from '../slug'
+import { useWorkspace } from '../workspace'
+import type { FieldProblems } from '../referentiels/ValuePanel'
+import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
+import { TypeEditDialog } from './CartoTypePage'
+import { ArchimateIcon } from './ArchimateIcon'
+import { RelationRulePanel } from './RelationRulePanel'
+import { FoldedProperties, isEmpty, missingRequired, propertyNames } from './FoldedProperties'
+import type { Props } from './FoldedProperties'
+import { ReferentielFields, linkedProperties, useLinkChoices } from './ReferentielFields'
+import { longDate } from './dates'
+import { cartoModelPath } from './ModelsTab'
+import { NewDecisionDialog } from './DecisionDialogs'
+import { cartoDecisionPath } from './DecisionsTab'
+import { NewProcessDialog } from './ProcessDialogs'
+import { cartoProcessPath } from './ProcessesTab'
+import { cartoObjectPath } from './ObjectsTab'
+import { RelationTypeDiagram, relationTypesOf } from './RelationTypeDiagram'
+import { RelateDialog } from './RelateDialog'
+import type { RelateSource } from './RelateDialog'
+import { IconButton } from '../components/IconButton'
+import { objectColor } from '../propertyGrid/controls'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
 // (/cartographie/objets/<clé>) ou à créer (/cartographie/objets/nouveau) :
@@ -62,16 +50,16 @@ import { objectColor } from "../propertyGrid/controls";
 // schéma du type (les facultatives vides repliées), relations en lecture seule
 // (une relation se modifie dans sa propre fiche), fichier et dates tirées de Git.
 
-const MarkdownEditor = lazy(() => import("../components/MarkdownEditor"));
+const MarkdownEditor = lazy(() => import('../components/MarkdownEditor'))
 
-const EDITOR_ID = "carto-object";
-const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
+const EDITOR_ID = 'carto-object'
+const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
 // Codes des problèmes du serveur → messages des champs du formulaire (Référentiels).
 const FIELD_CODES: Record<string, string> = {
-  property_required: "value_required",
-  property_unknown: "value_unknown_property",
-  property_invalid: "other",
-};
+  property_required: 'value_required',
+  property_unknown: 'value_unknown_property',
+  property_invalid: 'other',
+}
 
 /** Clé proposée à partir du nom (ticket 62a8c315) : majuscules sans accents,
  * tirets à la place du reste ; suffixe -2, -3… si elle est déjà prise. Vide si
@@ -79,111 +67,76 @@ const FIELD_CODES: Record<string, string> = {
 export function keyFromName(name: string, taken: Set<string>): string {
   const base = asciiLower(name)
     .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  if (!base || !taken.has(base)) return base;
-  let n = 2;
-  while (taken.has(`${base}-${n}`)) n += 1;
-  return `${base}-${n}`;
+    .replace(/[^A-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  if (!base || !taken.has(base)) return base
+  let n = 2
+  while (taken.has(`${base}-${n}`)) n += 1
+  return `${base}-${n}`
 }
 
 function same(a: unknown, b: unknown): boolean {
-  return (isEmpty(a) && isEmpty(b)) || JSON.stringify(a) === JSON.stringify(b);
+  return (isEmpty(a) && isEmpty(b)) || JSON.stringify(a) === JSON.stringify(b)
 }
 
 export function CartoObjectPage() {
-  const { t } = useTranslation();
-  const ws = useWorkspace();
+  const { t } = useTranslation()
+  const ws = useWorkspace()
   // La fiche d'un objet : son type et sa clé (ticket 421832ee, une clé n'est unique que
   // dans son type) ; sans eux, un nouvel objet.
-  const { type = "", key = "" } = useParams();
-  const objectRef = type && key ? `${type}/${key}` : "";
+  const { type = '', key = '' } = useParams()
+  const objectRef = type && key ? `${type}/${key}` : ''
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? (
-          <NoBranchNote spaceId={ws.spaceId} />
-        ) : (
-          <div className="empty-note">{t("noSpaceYet")}</div>
-        )}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
       </main>
-    );
+    )
   }
   return (
     <UnsavedProvider>
-      <ObjectScreen
-        key={objectRef || "new"}
-        spaceId={ws.spaceId}
-        branchId={ws.branchId}
-        objectRef={objectRef}
-      />
+      <ObjectScreen key={objectRef || 'new'} spaceId={ws.spaceId} branchId={ws.branchId} objectRef={objectRef} />
     </UnsavedProvider>
-  );
+  )
 }
 
-function ObjectScreen({
-  spaceId,
-  branchId,
-  objectRef,
-}: {
-  spaceId: string;
-  branchId: string;
-  objectRef: string;
-}) {
-  const { t } = useTranslation();
-  const session = useSession();
-  const canWrite = sessionCapabilities(session.data).includes(
-    "cartographie:write",
-  );
-  const isNew = objectRef === "";
+function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branchId: string; objectRef: string }) {
+  const { t } = useTranslation()
+  const session = useSession()
+  const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  const isNew = objectRef === ''
   const catalog = useQuery({
-    queryKey: ["carto-catalog"],
+    queryKey: ['carto-catalog'],
     queryFn: () => api.getCartoCatalog(spaceId, branchId),
     staleTime: Infinity,
-  });
+  })
   const types = useQuery({
-    queryKey: ["carto-types", spaceId, branchId],
+    queryKey: ['carto-types', spaceId, branchId],
     queryFn: () => api.listCartoTypes(spaceId, branchId),
-  });
+  })
   const objects = useQuery({
-    queryKey: ["carto-objects", spaceId, branchId],
+    queryKey: ['carto-objects', spaceId, branchId],
     queryFn: () => api.listCartoObjects(spaceId, branchId),
-  });
+  })
   const detail = useQuery({
-    queryKey: ["carto-object", spaceId, branchId, objectRef],
+    queryKey: ['carto-object', spaceId, branchId, objectRef],
     queryFn: () => api.getCartoObject(spaceId, branchId, objectRef),
     enabled: !isNew,
-  });
-  const errors = [
-    catalog.error,
-    types.error,
-    objects.error,
-    detail.error,
-  ].flatMap((e) => (e ? errorMessages(t, e) : []));
-  const ready =
-    catalog.data && types.data && objects.data && (isNew || detail.data);
+  })
+  const errors = [catalog.error, types.error, objects.error, detail.error].flatMap((e) => (e ? errorMessages(t, e) : []))
+  const ready = catalog.data && types.data && objects.data && (isNew || detail.data)
   return (
     <main className="stack">
       <ErrorList messages={errors} />
-      {!ready && errors.length === 0 ? (
-        <p className="muted">{t("loading")}</p>
-      ) : null}
+      {!ready && errors.length === 0 ? <p className="muted">{t('loading')}</p> : null}
       {detail.error ? (
         <Link to="/cartographie/objets" className="btn btn-sm">
-          {t("cartoBackToObjects")}
+          {t('cartoBackToObjects')}
         </Link>
       ) : null}
       {ready ? (
         <ObjectEditor
-          key={
-            detail.data
-              ? JSON.stringify([
-                  detail.data.name,
-                  detail.data.documentation,
-                  detail.data.properties,
-                ])
-              : "new"
-          }
+          key={detail.data ? JSON.stringify([detail.data.name, detail.data.documentation, detail.data.properties]) : 'new'}
           spaceId={spaceId}
           branchId={branchId}
           catalog={catalog.data}
@@ -194,7 +147,7 @@ function ObjectScreen({
         />
       ) : null}
     </main>
-  );
+  )
 }
 
 function ObjectEditor({
@@ -206,193 +159,140 @@ function ObjectEditor({
   detail,
   readOnly,
 }: {
-  spaceId: string;
-  branchId: string;
-  catalog: CartoCatalog;
-  types: CartoTypeSummary[];
-  objects: CartoObjectSummary[];
-  detail: CartoObjectDetail | null;
-  readOnly: boolean;
+  spaceId: string
+  branchId: string
+  catalog: CartoCatalog
+  types: CartoTypeSummary[]
+  objects: CartoObjectSummary[]
+  detail: CartoObjectDetail | null
+  readOnly: boolean
 }) {
-  const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
   // D'où l'on vient (fiche d'un objet → fiche d'une relation) : le retour y ramène.
-  const from = (
-    useLocation().state as { from?: { ref: string; name: string } } | null
-  )?.from;
-  const [relating, setRelating] = useState(false);
-  const isNew = detail === null;
-  const isRelation = Boolean(detail?.ends);
-  const relationArchimate = new Set(
-    catalog.types.filter((ty) => ty.kind === "relation").map((ty) => ty.name),
-  );
+  const from = (useLocation().state as { from?: { ref: string; name: string } } | null)?.from
+  const [relating, setRelating] = useState(false)
+  const isNew = detail === null
+  const isRelation = Boolean(detail?.ends)
+  const relationArchimate = new Set(catalog.types.filter((ty) => ty.kind === 'relation').map((ty) => ty.name))
   // Une relation se crée en reliant deux objets (ticket « Relations ») : pas ici.
-  const choosable = types.filter((ty) => !relationArchimate.has(ty.archimate));
-  const [type, setType] = useState(detail?.type ?? "");
+  const choosable = types.filter((ty) => !relationArchimate.has(ty.archimate))
+  const [type, setType] = useState(detail?.type ?? '')
   // Une clé est unique dans son type (ticket 421832ee) : seules celles du type choisi sont prises.
-  const takenKeys = new Set(
-    objects.filter((o) => o.type === type).map((o) => o.key),
-  );
-  const [name, setName] = useState(detail?.name ?? "");
+  const takenKeys = new Set(objects.filter((o) => o.type === type).map((o) => o.key))
+  const [name, setName] = useState(detail?.name ?? '')
   // Champs calculés du type (ticket 3846b80d) : « à chaque enregistrement » toujours
   // calculé par le serveur, « une seule fois » à la création. Ces champs ne se
   // saisissent pas : la valeur envoyée serait remplacée.
-  const [typeForComputed, setTypeForComputed] = useState<
-    { property: string; mode: string }[]
-  >([]);
-  const computedRules = isNew ? typeForComputed : (detail.computed ?? []);
-  const locked = new Set(
-    computedRules
-      .filter((c) => isNew || c.mode === "chaque_enregistrement")
-      .map((c) => c.property),
-  );
+  const [typeForComputed, setTypeForComputed] = useState<{ property: string; mode: string }[]>([])
+  const computedRules = isNew ? typeForComputed : (detail.computed ?? [])
+  const locked = new Set(computedRules.filter((c) => isNew || c.mode === 'chaque_enregistrement').map((c) => c.property))
   // Clé saisie à la main ; null : elle suit le nom (création seulement, figée ensuite).
-  const [manualKey, setManualKey] = useState<string | null>(null);
-  const key =
-    detail?.key ??
-    (locked.has("cle") ? "" : (manualKey ?? keyFromName(name, takenKeys)));
-  const [documentation, setDocumentation] = useState(
-    detail?.documentation ?? "",
-  );
-  const [properties, setProperties] = useState<Props>(detail?.properties ?? {});
-  const [opened, setOpened] = useState<string[]>([]);
-  const [writing, setWriting] = useState(false);
+  const [manualKey, setManualKey] = useState<string | null>(null)
+  const key = detail?.key ?? (locked.has('cle') ? '' : manualKey ?? keyFromName(name, takenKeys))
+  const [documentation, setDocumentation] = useState(detail?.documentation ?? '')
+  const [properties, setProperties] = useState<Props>(detail?.properties ?? {})
+  const [opened, setOpened] = useState<string[]>([])
+  const [writing, setWriting] = useState(false)
   // La relation dont le panneau de règle est ouvert à droite (ticket 12892431).
-  const [pickedRelation, setPickedRelation] = useState<string | null>(null);
+  const [pickedRelation, setPickedRelation] = useState<string | null>(null)
   // Un nouvel objet lit son type (schéma et catégories des propriétés) ; un objet
   // existant les reçoit avec sa fiche.
   const typeDetail = useQuery({
-    queryKey: ["carto-type", spaceId, branchId, type],
+    queryKey: ['carto-type', spaceId, branchId, type],
     queryFn: () => api.getCartoType(spaceId, branchId, type),
-    enabled: isNew && type !== "",
-  });
+    enabled: isNew && type !== '',
+  })
   // Les propriétés en erreur selon le schéma du type (validation de la fiche).
-  const [sheetErrors, setSheetErrors] = useState<Set<string>>(new Set());
-  const fetchedComputed = typeDetail.data?.computed;
-  if (
-    isNew &&
-    JSON.stringify(fetchedComputed ?? []) !== JSON.stringify(typeForComputed)
-  )
-    setTypeForComputed(fetchedComputed ?? []);
-  const rawSchema =
-    (isNew ? typeDetail.data?.object_schema : detail.schema) ?? null;
-  const schema =
-    rawSchema && locked.size > 0 ? lockedSchema(rawSchema, locked) : rawSchema;
-  const summary = types.find((ty) => ty.slug === type);
-  const archimate = isNew ? (summary?.archimate ?? "") : detail.archimate;
-  const info = catalog.types.find((ty) => ty.name === archimate);
-  const typeTitle = isNew ? (summary?.title ?? "") : detail.type_title;
+  const [sheetErrors, setSheetErrors] = useState<Set<string>>(new Set())
+  const fetchedComputed = typeDetail.data?.computed
+  if (isNew && JSON.stringify(fetchedComputed ?? []) !== JSON.stringify(typeForComputed)) setTypeForComputed(fetchedComputed ?? [])
+  const rawSchema = (isNew ? typeDetail.data?.object_schema : detail.schema) ?? null
+  const schema = rawSchema && locked.size > 0 ? lockedSchema(rawSchema, locked) : rawSchema
+  const summary = types.find((ty) => ty.slug === type)
+  const archimate = isNew ? summary?.archimate ?? '' : detail.archimate
+  const info = catalog.types.find((ty) => ty.name === archimate)
+  const typeTitle = isNew ? summary?.title ?? '' : detail.type_title
 
-  const keyError =
-    isNew && !locked.has("cle")
-      ? !key
-        ? name.trim()
-          ? t("cartoKeyRequired")
+  const keyError = isNew && !locked.has('cle')
+    ? !key
+      ? name.trim()
+        ? t('cartoKeyRequired')
+        : null
+      : !KEY_FORMAT.test(key)
+        ? t('cartoKeyFormat')
+        : takenKeys.has(key)
+          ? t('cartoKeyTaken')
           : null
-        : !KEY_FORMAT.test(key)
-          ? t("cartoKeyFormat")
-          : takenKeys.has(key)
-            ? t("cartoKeyTaken")
-            : null
-      : null;
-  const missing = missingRequired(schema, properties);
+    : null
+  const missing = missingRequired(schema, properties)
   const changed = isNew
     ? 0
-    : [name !== detail.name, documentation !== detail.documentation].filter(
-        Boolean,
-      ).length +
-      [
-        ...new Set([
-          ...Object.keys(properties),
-          ...Object.keys(detail.properties),
-        ]),
-      ].filter((p) => !same(properties[p], detail.properties[p])).length;
-  const dirty = isNew
-    ? Boolean(key || name || documentation || Object.keys(properties).length)
-    : changed > 0;
+    : [name !== detail.name, documentation !== detail.documentation].filter(Boolean).length +
+      [...new Set([...Object.keys(properties), ...Object.keys(detail.properties)])].filter(
+        (p) => !same(properties[p], detail.properties[p]),
+      ).length
+  const dirty = isNew ? Boolean(key || name || documentation || Object.keys(properties).length) : changed > 0
   const saveable =
-    (Boolean(name.trim()) || locked.has("nom")) &&
+    (Boolean(name.trim()) || locked.has('nom')) &&
     missing.length === 0 &&
     sheetErrors.size === 0 &&
-    (!isNew ||
-      ((key !== "" || locked.has("cle")) && keyError === null && type !== ""));
+    (!isNew || ((key !== '' || locked.has('cle')) && keyError === null && type !== ''))
 
   const invalidate = () =>
     Promise.all(
-      [
-        "carto-objects",
-        "carto-object",
-        "carto-types",
-        "carto-type",
-        "draft",
-        "draftChanges",
-      ].map((k) => queryClient.invalidateQueries({ queryKey: [k] })),
-    );
-  const body = () => ({ name: name.trim(), documentation, properties });
+      ['carto-objects', 'carto-object', 'carto-types', 'carto-type', 'draft', 'draftChanges'].map((k) =>
+        queryClient.invalidateQueries({ queryKey: [k] }),
+      ),
+    )
+  const body = () => ({ name: name.trim(), documentation, properties })
   const save = useMutation({
     mutationFn: () =>
       isNew
         ? api.createCartoObject(spaceId, branchId, { key, type, ...body() })
         : api.saveCartoObject(spaceId, branchId, detail.ref, body()),
     onSuccess: async (saved) => {
-      queryClient.setQueryData(
-        ["carto-object", spaceId, branchId, saved.ref],
-        saved,
-      );
+      queryClient.setQueryData(['carto-object', spaceId, branchId, saved.ref], saved)
       if (isNew) {
         // Fiche de l'objet créé tout de suite : ni garde « quitter sans
         // enregistrer » (elle relançait la création → objet en double), ni
         // attente des listes et du brouillon, rafraîchis en arrière-plan.
-        release();
-        navigate(cartoObjectPath(saved.ref), { replace: true });
-        void invalidate();
-        return;
+        release()
+        navigate(cartoObjectPath(saved.ref), { replace: true })
+        void invalidate()
+        return
       }
-      await invalidate();
+      await invalidate()
     },
-  });
+  })
   const remove = useMutation({
-    mutationFn: () =>
-      api.deleteCartoObject(spaceId, branchId, detail?.ref ?? ""),
+    mutationFn: () => api.deleteCartoObject(spaceId, branchId, detail?.ref ?? ''),
     onSuccess: async () => {
       // Objet supprimé : plus rien à enregistrer, la garde ne retient pas.
-      release();
-      navigate("/cartographie/objets");
-      void invalidate();
+      release()
+      navigate('/cartographie/objets')
+      void invalidate()
     },
-  });
-  const release = useUnsaved(
-    EDITOR_ID,
-    {
-      label: detail?.name ?? t("cartoNewObjectTitle"),
-      dirty: !readOnly && dirty,
-      saveable,
-    },
-    () => save.mutateAsync(),
-  );
-  useSaveShortcut(() => EDITOR_ID);
+  })
+  const release = useUnsaved(EDITOR_ID, { label: detail?.name ?? t('cartoNewObjectTitle'), dirty: !readOnly && dirty, saveable }, () =>
+    save.mutateAsync(),
+  )
+  useSaveShortcut(() => EDITOR_ID)
 
   const serverProblems =
-    save.error instanceof ApiRequestError &&
-    Array.isArray(save.error.body.error_args?.problems)
-      ? (save.error.body.error_args.problems as {
-          code: string;
-          field: string;
-        }[])
-      : [];
+    save.error instanceof ApiRequestError && Array.isArray(save.error.body.error_args?.problems)
+      ? (save.error.body.error_args.problems as { code: string; field: string }[])
+      : []
   // Une obligatoire vide est signalée par la fiche elle-même (validation du schéma) :
   // seuls les refus du serveur s'ajoutent sous les champs.
-  const fieldProblems: FieldProblems = new Map();
+  const fieldProblems: FieldProblems = new Map()
   for (const p of serverProblems) {
-    if (p.field && FIELD_CODES[p.code])
-      fieldProblems.set(p.field, [FIELD_CODES[p.code]]);
+    if (p.field && FIELD_CODES[p.code]) fieldProblems.set(p.field, [FIELD_CODES[p.code]])
   }
-  const used = detail
-    ? [...detail.relations.outgoing, ...detail.relations.incoming]
-    : [];
-  const errorCount = new Set([...sheetErrors, ...fieldProblems.keys()]).size;
-  const color = objectColor(schema, properties);
+  const used = detail ? [...detail.relations.outgoing, ...detail.relations.incoming] : []
+  const errorCount = new Set([...sheetErrors, ...fieldProblems.keys()]).size
+  const color = objectColor(schema, properties)
 
   return (
     <>
@@ -404,54 +304,34 @@ function ObjectEditor({
               <Link to={cartoObjectPath(from.ref)} className="btn btn-sm">
                 {`← ${from.name}`}
               </Link>
-              <span className="muted small">{t("cartoOpenedFrom")}</span>
+              <span className="muted small">{t('cartoOpenedFrom')}</span>
             </>
           ) : (
             <Link to="/cartographie/objets" className="btn btn-sm">
-              {t("cartoBackToObjects")}
+              {t('cartoBackToObjects')}
             </Link>
           )}
           <div className="breadcrumb">
-            {t("cartoTitle")} ›{" "}
-            <Link to="/cartographie/objets">{t("cartoTabObjects")}</Link> ›{" "}
-            {isNew ? t("cartoNewObjectTitle") : detail.key}
+            {t('cartoTitle')} › <Link to="/cartographie/objets">{t('cartoTabObjects')}</Link> ›{' '}
+            {isNew ? t('cartoNewObjectTitle') : detail.key}
           </div>
         </div>
         <div className="page-head">
           <div className="carto-object-title">
             <span className="carto-icon-tile carto-icon-tile-lg">
-              {info ? (
-                <ArchimateIcon svg={info.icon} className="archimate-icon-lg" />
-              ) : null}
+              {info ? <ArchimateIcon svg={info.icon} className="archimate-icon-lg" /> : null}
             </span>
             <div>
               <h1 className="page-title">
-                {color ? (
-                  <span
-                    className="pg-object-color"
-                    style={{ background: color }}
-                  />
-                ) : null}{" "}
-                {isNew ? name || t("cartoNewObjectTitle") : name || detail.name}
+                {color ? <span className="pg-object-color" style={{ background: color }} /> : null}{' '}
+                {isNew ? name || t('cartoNewObjectTitle') : name || detail.name}
               </h1>
               <div className="carto-type-head">
                 {key ? <span className="pill carto-key">{key}</span> : null}
-                {typeTitle ? (
-                  <span className="carto-layer-chip">{typeTitle}</span>
-                ) : null}
-                {info ? (
-                  <span className="muted">
-                    {t("cartoTypeBasedOn", { type: info.label })}
-                  </span>
-                ) : null}
-                {detail?.state === "created" ? (
-                  <span className="badge carto-badge-new">{t("cartoNew")}</span>
-                ) : null}
-                {detail?.state === "modified" ? (
-                  <span className="badge badge-warn">
-                    {t("cartoUnpublished")}
-                  </span>
-                ) : null}
+                {typeTitle ? <span className="carto-layer-chip">{typeTitle}</span> : null}
+                {info ? <span className="muted">{t('cartoTypeBasedOn', { type: info.label })}</span> : null}
+                {detail?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
+                {detail?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
               </div>
             </div>
           </div>
@@ -460,11 +340,11 @@ function ObjectEditor({
               {changed > 0 || errorCount > 0 ? (
                 <span className="carto-changed">
                   {[
-                    changed > 0 ? t("pgChanges", { count: changed }) : "",
-                    errorCount > 0 ? t("pgErrors", { count: errorCount }) : "",
+                    changed > 0 ? t('pgChanges', { count: changed }) : '',
+                    errorCount > 0 ? t('pgErrors', { count: errorCount }) : '',
                   ]
                     .filter(Boolean)
-                    .join(" · ")}
+                    .join(' · ')}
                 </span>
               ) : null}
               {!isNew ? (
@@ -481,106 +361,79 @@ function ObjectEditor({
                 onClick={() => {
                   if (isNew) {
                     // Annuler est un choix explicite : pas de question en sortant.
-                    release();
-                    navigate("/cartographie/objets");
-                    return;
+                    release()
+                    navigate('/cartographie/objets')
+                    return
                   }
-                  setName(detail.name);
-                  setDocumentation(detail.documentation);
-                  setProperties(detail.properties);
-                  setOpened([]);
-                  save.reset();
+                  setName(detail.name)
+                  setDocumentation(detail.documentation)
+                  setProperties(detail.properties)
+                  setOpened([])
+                  save.reset()
                 }}
               >
-                {t("refCancel")}
+                {t('refCancel')}
               </button>
               <BusyButton
                 type="button"
                 className="btn btn-primary"
                 busy={save.isPending}
-                busyText={t("refSaveBusy")}
+                busyText={t('refSaveBusy')}
                 disabled={!dirty || !saveable}
                 onClick={() => save.mutate()}
               >
-                {isNew ? t("cartoCreateObject") : t("refSave")}
+                {isNew ? t('cartoCreateObject') : t('refSave')}
               </BusyButton>
             </div>
           ) : null}
         </div>
       </div>
       {isRelation && detail?.ends ? (
-        <RelationBand
-          catalog={catalog}
-          detail={detail}
-          properties={properties}
-        />
+        <RelationBand catalog={catalog} detail={detail} properties={properties} />
       ) : null}
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
-      <ErrorList
-        messages={remove.error ? errorMessages(t, remove.error) : []}
-      />
+      <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
       {detail && detail.problems.length > 0 ? (
-        <ErrorList
-          messages={detail.problems.map((p) =>
-            t("cartoFileProblem", { code: p.code, field: p.field || p.detail }),
-          )}
-        />
+        <ErrorList messages={detail.problems.map((p) => t('cartoFileProblem', { code: p.code, field: p.field || p.detail }))} />
       ) : null}
       <div className="carto-object-layout">
         <div className="stack">
-          <section
-            className="panel carto-section"
-            aria-label={t("cartoIdentity")}
-          >
-            <h2 className="carto-detail-title">{t("cartoIdentity")}</h2>
+          <section className="panel carto-section" aria-label={t('cartoIdentity')}>
+            <h2 className="carto-detail-title">{t('cartoIdentity')}</h2>
             {/* Le nom d'abord : la clé s'en déduit (ticket 62a8c315). */}
             <div className="field">
               <label className="field-label" htmlFor="carto-object-name">
-                {t("cartoName")} <span className="text-danger">*</span>
+                {t('cartoName')} <span className="text-danger">*</span>
               </label>
               <input
                 id="carto-object-name"
                 className="input"
                 value={name}
-                readOnly={readOnly || locked.has("nom")}
-                placeholder={
-                  locked.has("nom") ? t("cartoComputedValue") : undefined
-                }
+                readOnly={readOnly || locked.has('nom')}
+                placeholder={locked.has('nom') ? t('cartoComputedValue') : undefined}
                 onChange={(e) => setName(e.target.value)}
               />
-              {locked.has("nom") ? (
-                <span className="field-hint">{t("cartoComputedHint")}</span>
-              ) : null}
+              {locked.has('nom') ? <span className="field-hint">{t('cartoComputedHint')}</span> : null}
             </div>
             <div className="form-grid">
               <div className="field">
                 <label className="field-label" htmlFor="carto-object-key">
-                  {t("cartoKey")} {!isNew ? "🔒" : null}
+                  {t('cartoKey')} {!isNew ? '🔒' : null}
                 </label>
                 <input
                   id="carto-object-key"
                   className="input mono"
                   value={key}
-                  disabled={!isNew || readOnly || locked.has("cle")}
-                  placeholder={
-                    isNew
-                      ? locked.has("cle")
-                        ? t("cartoComputedValue")
-                        : "APP-BOUTIQUE"
-                      : undefined
-                  }
+                  disabled={!isNew || readOnly || locked.has('cle')}
+                  placeholder={isNew ? (locked.has('cle') ? t('cartoComputedValue') : 'APP-BOUTIQUE') : undefined}
                   onChange={(e) => setManualKey(e.target.value.toUpperCase())}
                 />
-                {keyError ? (
-                  <span className="field-error">{keyError}</span>
-                ) : null}
-                <span className="field-hint">
-                  {isNew ? t("cartoKeyHintNew") : t("cartoKeyHint")}
-                </span>
+                {keyError ? <span className="field-error">{keyError}</span> : null}
+                <span className="field-hint">{isNew ? t('cartoKeyHintNew') : t('cartoKeyHint')}</span>
               </div>
               <div className="field">
                 <label className="field-label" htmlFor="carto-object-type">
-                  {t("cartoObjectType")} {!isNew ? "🔒" : null}
+                  {t('cartoObjectType')} {!isNew ? '🔒' : null}
                 </label>
                 {isNew ? (
                   <select
@@ -589,12 +442,12 @@ function ObjectEditor({
                     value={type}
                     disabled={readOnly}
                     onChange={(e) => {
-                      setType(e.target.value);
-                      setProperties({});
-                      setOpened([]);
+                      setType(e.target.value)
+                      setProperties({})
+                      setOpened([])
                     }}
                   >
-                    <option value="">{t("cartoChooseObjectType")}</option>
+                    <option value="">{t('cartoChooseObjectType')}</option>
                     {choosable.map((ty) => (
                       <option key={ty.slug} value={ty.slug}>
                         {ty.title}
@@ -602,48 +455,32 @@ function ObjectEditor({
                     ))}
                   </select>
                 ) : (
-                  <input
-                    id="carto-object-type"
-                    className="input"
-                    value={detail.type_title}
-                    disabled
-                  />
+                  <input id="carto-object-type" className="input" value={detail.type_title} disabled />
                 )}
-                <span className="field-hint">{t("cartoTypeHint")}</span>
+                <span className="field-hint">{t('cartoTypeHint')}</span>
               </div>
             </div>
             <div className="field">
               <div className="row carto-doc-head">
-                <span className="field-label">{t("cartoDocumentation")}</span>
+                <span className="field-label">{t('cartoDocumentation')}</span>
                 {!isNew && documentation !== detail.documentation ? (
-                  <span className="carto-changed">{t("cartoDocChanged")}</span>
+                  <span className="carto-changed">{t('cartoDocChanged')}</span>
                 ) : null}
               </div>
-              <div
-                className={`carto-doc${!isNew && documentation !== detail.documentation ? " carto-doc-changed" : ""}`}
-              >
+              <div className={`carto-doc${!isNew && documentation !== detail.documentation ? ' carto-doc-changed' : ''}`}>
                 {documentation ? (
-                  <MarkdownView
-                    markdown={documentation}
-                    label={t("cartoDocumentation")}
-                  />
+                  <MarkdownView markdown={documentation} label={t('cartoDocumentation')} />
                 ) : (
-                  <p className="muted">{t("cartoDocEmpty")}</p>
+                  <p className="muted">{t('cartoDocEmpty')}</p>
                 )}
               </div>
-              {locked.has("documentation") ? (
-                <span className="field-hint">{t("cartoComputedHint")}</span>
-              ) : null}
-              {!readOnly && !locked.has("documentation") ? (
+              {locked.has('documentation') ? <span className="field-hint">{t('cartoComputedHint')}</span> : null}
+              {!readOnly && !locked.has('documentation') ? (
                 <div className="row">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => setWriting(true)}
-                  >
-                    {t("cartoWrite")}
+                  <button type="button" className="btn btn-sm" onClick={() => setWriting(true)}>
+                    {t('cartoWrite')}
                   </button>
-                  <span className="field-hint">{t("cartoWriteHint")}</span>
+                  <span className="field-hint">{t('cartoWriteHint')}</span>
                 </div>
               ) : null}
             </div>
@@ -662,10 +499,8 @@ function ObjectEditor({
             readOnly={readOnly}
             problems={fieldProblems}
             missing={missing}
-            categories={
-              (isNew ? typeDetail.data?.categories : detail.categories) ?? null
-            }
-            categoriesPending={isNew && type !== "" && typeDetail.isPending}
+            categories={(isNew ? typeDetail.data?.categories : detail.categories) ?? null}
+            categoriesPending={isNew && type !== '' && typeDetail.isPending}
             onErrors={setSheetErrors}
             onChange={setProperties}
             onOpen={(p) => setOpened((list) => [...list, p])}
@@ -681,62 +516,38 @@ function ObjectEditor({
               onPick={setPickedRelation}
             />
           ) : null}
-          {detail && pickedRelation
-            ? (() => {
-                const side = [
-                  ...detail.relations.outgoing,
-                  ...detail.relations.incoming,
-                ].find((r) => r.ref === pickedRelation);
-                return side ? (
-                  <RelationRulePanel
-                    key={side.ref}
-                    spaceId={spaceId}
-                    branchId={branchId}
-                    relation={side}
-                    readOnly={readOnly}
-                    onClose={() => setPickedRelation(null)}
-                  />
-                ) : null;
-              })()
-            : null}
+          {detail && pickedRelation ? (
+            (() => {
+              const side = [...detail.relations.outgoing, ...detail.relations.incoming].find((r) => r.ref === pickedRelation)
+              return side ? (
+                <RelationRulePanel
+                  key={side.ref}
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  relation={side}
+                  readOnly={readOnly}
+                  onClose={() => setPickedRelation(null)}
+                />
+              ) : null
+            })()
+          ) : null}
           {detail && used.length > 0 ? (
             <p className="carto-in-use" role="note">
-              {t(
-                isRelation
-                  ? "cartoDeleteRefusedRelation"
-                  : "cartoDeleteRefused",
-                {
-                  count: used.length,
-                  relations: used.map((r) => r.key).join(", "),
-                },
-              )}
+              {t(isRelation ? 'cartoDeleteRefusedRelation' : 'cartoDeleteRefused', {
+                count: used.length,
+                relations: used.map((r) => r.key).join(', '),
+              })}
             </p>
           ) : null}
           {/* La section de détail suit `x-details` du type (ticket 2b16e67b). */}
-          {detail?.details === "bpmn" ? (
-            <BpmnDetailSection
-              spaceId={spaceId}
-              branchId={branchId}
-              detail={detail}
-              objects={objects}
-              readOnly={readOnly}
-            />
+          {detail?.details === 'bpmn' ? (
+            <BpmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
-          {detail?.details === "dmn" ? (
-            <DmnDetailSection
-              spaceId={spaceId}
-              branchId={branchId}
-              detail={detail}
-              objects={objects}
-              readOnly={readOnly}
-            />
+          {detail?.details === 'dmn' ? (
+            <DmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
-          {detail && (detail.models?.length ?? 0) > 0 ? (
-            <ModelsSection models={detail.models} />
-          ) : null}
-          {isRelation && detail ? (
-            <RuleSection catalog={catalog} detail={detail} />
-          ) : null}
+          {detail && (detail.models?.length ?? 0) > 0 ? <ModelsSection models={detail.models} /> : null}
+          {isRelation && detail ? <RuleSection catalog={catalog} detail={detail} /> : null}
           <FileSection detail={detail} typeSlug={type} keyValue={key} />
         </div>
       </div>
@@ -753,73 +564,50 @@ function ObjectEditor({
       {writing ? (
         <WriteDialog
           initial={documentation}
-          title={t("cartoWriteTitle", { name: name || key })}
+          title={t('cartoWriteTitle', { name: name || key })}
           onApply={(text) => {
-            setDocumentation(text);
-            setWriting(false);
+            setDocumentation(text)
+            setWriting(false)
           }}
           onClose={() => setWriting(false)}
         />
       ) : null}
     </>
-  );
+  )
 }
 
 function relateSource(detail: CartoObjectDetail): RelateSource {
-  return {
-    key: detail.key,
-    ref: detail.ref,
-    name: detail.name,
-    type_title: detail.type_title,
-    archimate: detail.archimate,
-  };
+  return { key: detail.key, ref: detail.ref, name: detail.name, type_title: detail.type_title, archimate: detail.archimate }
 }
 
 /** Fiche d'une relation : source → cible, reliées par le type et la valeur de son
  * attribut (« écriture → lecture » quand elle change). Figées : un clic sur un nom
  * ouvre la fiche de l'objet. */
-function RelationBand({
-  catalog,
-  detail,
-  properties,
-}: {
-  catalog: CartoCatalog;
-  detail: CartoObjectDetail;
-  properties: Props;
-}) {
-  const { t } = useTranslation();
-  const info = catalog.types.find((ty) => ty.name === detail.archimate);
+function RelationBand({ catalog, detail, properties }: { catalog: CartoCatalog; detail: CartoObjectDetail; properties: Props }) {
+  const { t } = useTranslation()
+  const info = catalog.types.find((ty) => ty.name === detail.archimate)
   const label = (values: Props) => {
     for (const a of info?.attributes ?? []) {
-      const found = a.values.find((v) => v.value === values[a.name])?.label;
-      if (found) return found;
+      const found = a.values.find((v) => v.value === values[a.name])?.label
+      if (found) return found
     }
-    return "";
-  };
-  const before = label(detail.properties);
-  const now = label(properties);
-  const value =
-    before && now && before !== now ? `${before} → ${now}` : now || before;
-  const ends = detail.ends!;
+    return ''
+  }
+  const before = label(detail.properties)
+  const now = label(properties)
+  const value = before && now && before !== now ? `${before} → ${now}` : now || before
+  const ends = detail.ends!
   return (
-    <section className="panel carto-section" aria-label={t("cartoBandTitle")}>
+    <section className="panel carto-section" aria-label={t('cartoBandTitle')}>
       <div className="carto-band carto-relate-band">
-        {(["source", "target"] as const).map((end, index) => {
-          const e = ends[end];
-          const icon = catalog.types.find(
-            (ty) => ty.name === e.archimate,
-          )?.icon;
+        {(['source', 'target'] as const).map((end, index) => {
+          const e = ends[end]
+          const icon = catalog.types.find((ty) => ty.name === e.archimate)?.icon
           const card = (
             <div key={end} className="carto-end">
-              <span className="carto-icon-tile carto-icon-tile-lg">
-                {icon ? (
-                  <ArchimateIcon svg={icon} className="archimate-icon-lg" />
-                ) : null}
-              </span>
+              <span className="carto-icon-tile carto-icon-tile-lg">{icon ? <ArchimateIcon svg={icon} className="archimate-icon-lg" /> : null}</span>
               <div className="carto-end-text">
-                <span className="carto-filter-label">
-                  {t(`cartoEnd_${end}`)}
-                </span>
+                <span className="carto-filter-label">{t(`cartoEnd_${end}`)}</span>
                 {e.exists && e.ref ? (
                   <Link to={cartoObjectPath(e.ref)} className="link-strong">
                     {e.name}
@@ -830,67 +618,49 @@ function RelationBand({
                 <span className="mono muted small">{e.key}</span>
               </div>
               <span className="mono muted small carto-end-type">
-                {t("cartoEndType", {
-                  type: e.is_relation
-                    ? t("cartoRelationOf", { type: e.type_title })
-                    : e.type_title,
+                {t('cartoEndType', {
+                  type: e.is_relation ? t('cartoRelationOf', { type: e.type_title }) : e.type_title,
                 })}
               </span>
             </div>
-          );
+          )
           if (index === 0) {
             return [
               card,
               <div key="arrow" className="carto-arrow">
                 <strong>{detail.type_title}</strong>
-                {value ? (
-                  <span className="carto-arrow-value">{value}</span>
-                ) : null}
+                {value ? <span className="carto-arrow-value">{value}</span> : null}
                 <span className="carto-arrow-line" aria-hidden="true" />
               </div>,
-            ];
+            ]
           }
-          return card;
+          return card
         })}
       </div>
-      <p className="muted small">{t("cartoBandHint")}</p>
+      <p className="muted small">{t('cartoBandHint')}</p>
     </section>
-  );
+  )
 }
 
-function RuleSection({
-  catalog,
-  detail,
-}: {
-  catalog: CartoCatalog;
-  detail: CartoObjectDetail;
-}) {
-  const { t } = useTranslation();
-  const label = (name: string | null | undefined) =>
-    catalog.types.find((ty) => ty.name === name)?.label ?? name ?? "—";
-  const ends = detail.ends!;
-  const source = ends.source.is_relation
-    ? t("cartoARelation")
-    : label(ends.source.archimate);
-  const target = ends.target.is_relation
-    ? t("cartoARelation")
-    : label(ends.target.archimate);
+function RuleSection({ catalog, detail }: { catalog: CartoCatalog; detail: CartoObjectDetail }) {
+  const { t } = useTranslation()
+  const label = (name: string | null | undefined) => catalog.types.find((ty) => ty.name === name)?.label ?? name ?? '—'
+  const ends = detail.ends!
+  const source = ends.source.is_relation ? t('cartoARelation') : label(ends.source.archimate)
+  const target = ends.target.is_relation ? t('cartoARelation') : label(ends.target.archimate)
   return (
-    <section className="panel carto-section" aria-label={t("cartoRuleTitle")}>
-      <h2 className="carto-detail-title">{t("cartoRuleTitle")}</h2>
-      <p>{t("cartoRuleText", { source, target })}</p>
+    <section className="panel carto-section" aria-label={t('cartoRuleTitle')}>
+      <h2 className="carto-detail-title">{t('cartoRuleTitle')}</h2>
+      <p>{t('cartoRuleText', { source, target })}</p>
       <div className="carto-chips">
         {(detail.rule ?? []).map((name) => (
-          <span
-            key={name}
-            className={name === detail.archimate ? "carto-prop-chip" : "pill"}
-          >
+          <span key={name} className={name === detail.archimate ? 'carto-prop-chip' : 'pill'}>
             {label(name)}
           </span>
         ))}
       </div>
     </section>
-  );
+  )
 }
 
 function PropertiesSection({
@@ -913,78 +683,58 @@ function PropertiesSection({
   onChange,
   onOpen,
 }: {
-  spaceId: string;
-  branchId: string;
-  categories: CartoCategories | null;
+  spaceId: string
+  branchId: string
+  categories: CartoCategories | null
   /** Les catégories du type ne sont pas encore lues : la fiche attend ses sections. */
-  categoriesPending: boolean;
-  onErrors: (paths: Set<string>) => void;
-  detailLinks: CartoObjectReferentielLink[];
-  schema: Props | null;
+  categoriesPending: boolean
+  onErrors: (paths: Set<string>) => void
+  detailLinks: CartoObjectReferentielLink[]
+  schema: Props | null
   /** Les propriétés calculées (ticket 3846b80d) : verrouillées, marquées « calculé ». */
-  computed?: Set<string>;
-  typeSlug: string;
-  typeTitle: string;
-  properties: Props;
-  saved: Props;
-  opened: string[];
-  readOnly: boolean;
-  problems: FieldProblems;
-  missing: string[];
-  onChange: (next: Props) => void;
-  onOpen: (property: string) => void;
+  computed?: Set<string>
+  typeSlug: string
+  typeTitle: string
+  properties: Props
+  saved: Props
+  opened: string[]
+  readOnly: boolean
+  problems: FieldProblems
+  missing: string[]
+  onChange: (next: Props) => void
+  onOpen: (property: string) => void
 }) {
-  const { t } = useTranslation();
-  const [editingType, setEditingType] = useState(false);
-  const all = propertyNames(schema);
+  const { t } = useTranslation()
+  const [editingType, setEditingType] = useState(false)
+  const all = propertyNames(schema)
   // Les propriétés liées à un référentiel (ticket 43478978) se choisissent dans ses
   // valeurs, au-dessus des autres : elles sortent de la liste.
-  const choices = useLinkChoices(spaceId, branchId, typeSlug).data;
-  const linked = linkedProperties(choices);
-  const shown =
-    schema && linked.size > 0 ? withoutProperties(schema, linked) : schema;
+  const choices = useLinkChoices(spaceId, branchId, typeSlug).data
+  const linked = linkedProperties(choices)
+  const shown = schema && linked.size > 0 ? withoutProperties(schema, linked) : schema
   return (
-    <section
-      className="panel carto-section"
-      aria-label={t("cartoPropertiesOf", { type: typeTitle })}
-    >
+    <section className="panel carto-section" aria-label={t('cartoPropertiesOf', { type: typeTitle })}>
       <div className="row carto-section-head">
-        <h2 className="carto-detail-title">
-          {t("cartoPropertiesOf", { type: typeTitle || "—" })}
-        </h2>
+        <h2 className="carto-detail-title">{t('cartoPropertiesOf', { type: typeTitle || '—' })}</h2>
         {/* Ticket dc564209 : avec le droit de modifier, l'édition du type s'ouvre
             par-dessus la fiche (rien n'est perdu de l'objet en cours) ; sans lui, le
             lien vers la page du type, en lecture. */}
         {typeSlug && !readOnly ? (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setEditingType(true)}
-          >
-            {t("cartoEditTypeHere")}
+          <button type="button" className="btn btn-sm" onClick={() => setEditingType(true)}>
+            {t('cartoEditTypeHere')}
           </button>
         ) : null}
         {typeSlug && readOnly ? (
-          <Link
-            to={`/cartographie/types/${encodeURIComponent(typeSlug)}`}
-            className="link-strong small"
-          >
-            {t("cartoEditType")}
+          <Link to={`/cartographie/types/${encodeURIComponent(typeSlug)}`} className="link-strong small">
+            {t('cartoEditType')}
           </Link>
         ) : null}
       </div>
       {editingType ? (
-        <TypeEditDialog
-          spaceId={spaceId}
-          branchId={branchId}
-          slug={typeSlug}
-          onClose={() => setEditingType(false)}
-        />
+        <TypeEditDialog spaceId={spaceId} branchId={branchId} slug={typeSlug} onClose={() => setEditingType(false)} />
       ) : null}
-      {!schema ? <p className="muted">{t("cartoChooseTypeFirst")}</p> : null}
-      {schema && all.length === 0 ? (
-        <p className="muted">{t("cartoNoProperties")}</p>
-      ) : null}
+      {!schema ? <p className="muted">{t('cartoChooseTypeFirst')}</p> : null}
+      {schema && all.length === 0 ? <p className="muted">{t('cartoNoProperties')}</p> : null}
       {schema ? (
         <ReferentielFields
           choices={choices}
@@ -995,9 +745,7 @@ function PropertiesSection({
           onChange={onChange}
         />
       ) : null}
-      {shown && categoriesPending ? (
-        <p className="muted">{t("loading")}</p>
-      ) : null}
+      {shown && categoriesPending ? <p className="muted">{t('loading')}</p> : null}
       {shown && !categoriesPending ? (
         <FoldedProperties
           schema={shown}
@@ -1008,12 +756,8 @@ function PropertiesSection({
           problems={problems}
           categories={categories}
           locked={computed ? [...computed] : undefined}
-          marks={
-            computed
-              ? new Map([...computed].map((p) => [p, t("pgComputedBadge")]))
-              : undefined
-          }
-          label={t("cartoPropertiesOf", { type: typeTitle || "—" })}
+          marks={computed ? new Map([...computed].map((p) => [p, t('pgComputedBadge')])) : undefined}
+          label={t('cartoPropertiesOf', { type: typeTitle || '—' })}
           onErrors={onErrors}
           onChange={onChange}
           onOpen={onOpen}
@@ -1021,55 +765,44 @@ function PropertiesSection({
       ) : null}
       {missing.length > 0 ? (
         <p className="field-error" role="alert">
-          {t("cartoMissingRequired", { properties: missing.join(", ") })}
+          {t('cartoMissingRequired', { properties: missing.join(', ') })}
         </p>
       ) : null}
     </section>
-  );
+  )
 }
 
 /** Le schéma où les propriétés calculées (ticket 3846b80d) sont en lecture seule et ne sont plus obligatoires à la saisie (le serveur les pose). */
 function lockedSchema(schema: Props, names: Set<string>): Props {
-  const props = (schema.properties ?? {}) as Record<
-    string,
-    Record<string, unknown>
-  >;
+  const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>
   const properties = Object.fromEntries(
     Object.entries(props).map(([name, s]) =>
-      names.has(name) ? [name, { ...s, readOnly: true }] : [name, s],
+      names.has(name)
+        ? [name, { ...s, readOnly: true }]
+        : [name, s],
     ),
-  );
-  const required = Array.isArray(schema.required)
-    ? schema.required.filter((r) => !names.has(String(r)))
-    : undefined;
-  return { ...schema, properties, ...(required ? { required } : {}) };
+  )
+  const required = Array.isArray(schema.required) ? schema.required.filter((r) => !names.has(String(r))) : undefined
+  return { ...schema, properties, ...(required ? { required } : {}) }
 }
 
 /** Le schéma sans ces propriétés (celles que porte un lien vers un référentiel). */
 function withoutProperties(schema: Props, names: Set<string>): Props {
   const properties = Object.fromEntries(
-    Object.entries((schema.properties ?? {}) as Record<string, unknown>).filter(
-      ([name]) => !names.has(name),
-    ),
-  );
-  const required = Array.isArray(schema.required)
-    ? schema.required.filter((r) => !names.has(String(r)))
-    : undefined;
-  return { ...schema, properties, ...(required ? { required } : {}) };
+    Object.entries((schema.properties ?? {}) as Record<string, unknown>).filter(([name]) => !names.has(name)),
+  )
+  const required = Array.isArray(schema.required) ? schema.required.filter((r) => !names.has(String(r))) : undefined
+  return { ...schema, properties, ...(required ? { required } : {}) }
 }
 
-function relationLabel(
-  r: CartoRelationSide,
-  info: ArchimateTypeInfo | undefined,
-  direction: "out" | "in",
-): string {
+function relationLabel(r: CartoRelationSide, info: ArchimateTypeInfo | undefined, direction: 'out' | 'in'): string {
   // L'attribut renseigné de la relation (« écriture » pour un accès), sinon le verbe.
   for (const a of info?.attributes ?? []) {
-    const value = r.properties[a.name];
-    const label = a.values.find((v) => v.value === value)?.label;
-    if (label) return label;
+    const value = r.properties[a.name]
+    const label = a.values.find((v) => v.value === value)?.label
+    if (label) return label
   }
-  return info?.verbs?.[direction] ?? "";
+  return info?.verbs?.[direction] ?? ''
 }
 
 function RelationsSection({
@@ -1079,17 +812,22 @@ function RelationsSection({
   picked,
   onPick,
 }: {
-  catalog: CartoCatalog;
-  detail: CartoObjectDetail;
-  onRelate: (() => void) | null;
-  picked: string | null;
-  onPick: (ref: string) => void;
+  catalog: CartoCatalog
+  detail: CartoObjectDetail
+  onRelate: (() => void) | null
+  picked: string | null
+  onPick: (ref: string) => void
 }) {
-  const { t } = useTranslation();
-  const { outgoing, incoming } = detail.relations;
-  const title = detail.ends
-    ? t("cartoRelationsOnRelation")
-    : t("cartoRelationsTitle");
+  const { t } = useTranslation()
+  const { outgoing, incoming } = detail.relations
+  const title = detail.ends ? t('cartoRelationsOnRelation') : t('cartoRelationsTitle')
+  // Ticket 7f35a574 : un diagramme par type de relation présent sur la fiche.
+  const relationTypes = relationTypesOf(outgoing, incoming)
+  const [diagram, setDiagram] = useState<string | null>(null)
+  const shownType = relationTypes.find((rt) => rt.type === diagram)
+  const closeDiagram = useCallback(() => setDiagram(null), [])
+  const arrowLabel = (r: CartoRelationSide, direction: 'out' | 'in') =>
+    r.name && r.name !== r.key ? r.name : relationLabel(r, catalog.types.find((ty) => ty.name === r.archimate), direction)
   return (
     <section className="panel carto-section" aria-label={title}>
       <div className="row carto-section-head">
@@ -1097,26 +835,35 @@ function RelationsSection({
           {title} · {outgoing.length + incoming.length}
         </h2>
         {onRelate ? (
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={onRelate}
-          >
-            {t("cartoRelate")}
+          <button type="button" className="btn btn-sm btn-primary" onClick={onRelate}>
+            {t('cartoRelate')}
           </button>
         ) : null}
       </div>
-      <p className="muted small">
-        {detail.ends
-          ? t("cartoRelationsOnRelationHint")
-          : t("cartoRelationsHint")}
-      </p>
-      {outgoing.length + incoming.length === 0 ? (
-        <p className="muted">{t("cartoRelationsNone")}</p>
+      <p className="muted small">{detail.ends ? t('cartoRelationsOnRelationHint') : t('cartoRelationsHint')}</p>
+      {relationTypes.length > 0 ? (
+        <div className="row carto-rel-diagrams">
+          {relationTypes.map((rt) => (
+            <button key={rt.type} type="button" className="btn btn-sm" onClick={() => setDiagram(rt.type)}>
+              {t('cartoRelDiagramButton', { relation: rt.title, count: rt.outgoing.length + rt.incoming.length })}
+            </button>
+          ))}
+        </div>
       ) : null}
-      {(["out", "in"] as const).map((direction) => {
-        const rows = direction === "out" ? outgoing : incoming;
-        if (rows.length === 0) return null;
+      {shownType ? (
+        <RelationTypeDiagram
+          center={{ name: detail.name, key: detail.key, typeTitle: detail.type_title }}
+          typeTitle={shownType.title}
+          outgoing={shownType.outgoing}
+          incoming={shownType.incoming}
+          labelOf={arrowLabel}
+          onClose={closeDiagram}
+        />
+      ) : null}
+      {outgoing.length + incoming.length === 0 ? <p className="muted">{t('cartoRelationsNone')}</p> : null}
+      {(['out', 'in'] as const).map((direction) => {
+        const rows = direction === 'out' ? outgoing : incoming
+        if (rows.length === 0) return null
         return (
           <div key={direction} className="stack carto-relations">
             <div className="carto-detail-title">
@@ -1134,10 +881,10 @@ function RelationsSection({
               />
             ))}
           </div>
-        );
+        )
       })}
     </section>
-  );
+  )
 }
 
 function RelationRow({
@@ -1148,90 +895,67 @@ function RelationRow({
   picked,
   onPick,
 }: {
-  relation: CartoRelationSide;
-  direction: "out" | "in";
-  info: ArchimateTypeInfo | undefined;
-  from: { ref: string; name: string };
-  picked: boolean;
-  onPick: () => void;
+  relation: CartoRelationSide
+  direction: 'out' | 'in'
+  info: ArchimateTypeInfo | undefined
+  from: { ref: string; name: string }
+  picked: boolean
+  onPick: () => void
 }) {
-  const navigate = useNavigate();
-  const { t } = useTranslation();
+  const navigate = useNavigate()
+  const { t } = useTranslation()
   // Ticket 710c0d8c : l'œil déplie sous la ligne la description de l'objet lié.
-  const [shown, setShown] = useState(false);
-  const otherName = relation.other.name ?? relation.other.key ?? "";
-  const documentation = relation.other.documentation?.trim() ?? "";
+  const [shown, setShown] = useState(false)
+  const otherName = relation.other.name ?? relation.other.key ?? ''
+  const documentation = relation.other.documentation?.trim() ?? ''
   // La fiche de la relation garde d'où l'on vient : son retour y ramène.
-  const open = () =>
-    navigate(cartoObjectPath(relation.ref), { state: { from } });
+  const open = () => navigate(cartoObjectPath(relation.ref), { state: { from } })
   return (
     <div className="carto-relation-item">
       <div
-        className={`carto-relation-row${picked ? " selected" : ""}`}
+        className={`carto-relation-row${picked ? ' selected' : ''}`}
         role="link"
         tabIndex={0}
-        aria-label={`${relation.type_title} ${relation.other.name ?? relation.other.key ?? ""}`}
+        aria-label={`${relation.type_title} ${relation.other.name ?? relation.other.key ?? ''}`}
         onClick={open}
         onKeyDown={(e) => {
-          if (e.key === "Enter") open();
+          if (e.key === 'Enter') open()
         }}
       >
         <div>
           <strong>{relation.type_title}</strong>
-          <div className="muted small">
-            {relationLabel(relation, info, direction)}
-          </div>
+          <div className="muted small">{relationLabel(relation, info, direction)}</div>
         </div>
         <div>
           {/* Ticket 12892431 : l'objet cible ouvre à droite le panneau de règle de cette
-            relation (les liens vers l'objet et la relation y sont repris). */}
+              relation (les liens vers l'objet et la relation y sont repris). */}
           <button
             type="button"
             className="link-button link-strong carto-rel-pick"
-            aria-label={t("cartoRelRuleOpen", {
-              name: relation.other.name ?? relation.other.key ?? "",
-            })}
+            aria-label={t('cartoRelRuleOpen', { name: relation.other.name ?? relation.other.key ?? '' })}
             onClick={(e) => {
-              e.stopPropagation();
-              onPick();
+              e.stopPropagation()
+              onPick()
             }}
             onKeyDown={(e) => e.stopPropagation()}
           >
-            {relation.other.exists ? (
-              relation.other.name
-            ) : (
-              <span className="muted">{relation.other.key}</span>
-            )}
+            {relation.other.exists ? relation.other.name : <span className="muted">{relation.other.key}</span>}
           </button>
           <div className="mono muted small">{relation.other.key}</div>
         </div>
         <button
           type="button"
-          className={`btn btn-sm btn-icon carto-rel-eye${shown ? " active" : ""}`}
+          className={`btn btn-sm btn-icon carto-rel-eye${shown ? ' active' : ''}`}
           aria-expanded={shown}
-          aria-label={t(shown ? "cartoRelDocHide" : "cartoRelDocShow", {
-            name: otherName,
-          })}
-          title={t(shown ? "cartoRelDocHide" : "cartoRelDocShow", {
-            name: otherName,
-          })}
+          aria-label={t(shown ? 'cartoRelDocHide' : 'cartoRelDocShow', { name: otherName })}
+          title={t(shown ? 'cartoRelDocHide' : 'cartoRelDocShow', { name: otherName })}
           onClick={(e) => {
-            e.stopPropagation();
-            setShown((v) => !v);
+            e.stopPropagation()
+            setShown((v) => !v)
           }}
           onKeyDown={(e) => e.stopPropagation()}
         >
-          <svg
-            viewBox="0 0 24 24"
-            width="16"
-            height="16"
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" />
             <circle cx="12" cy="12" r="3" />
             {shown ? <line x1="3" y1="3" x2="21" y2="21" /> : null}
@@ -1240,22 +964,16 @@ function RelationRow({
         <span aria-hidden="true">›</span>
       </div>
       {shown ? (
-        <div
-          className="carto-rel-doc"
-          data-testid={`carto-rel-doc-${relation.ref}`}
-        >
+        <div className="carto-rel-doc" data-testid={`carto-rel-doc-${relation.ref}`}>
           {documentation ? (
-            <MarkdownView
-              markdown={documentation}
-              label={t("cartoRelDocLabel", { name: otherName })}
-            />
+            <MarkdownView markdown={documentation} label={t('cartoRelDocLabel', { name: otherName })} />
           ) : (
-            <p className="muted small">{t("cartoRelDocNone")}</p>
+            <p className="muted small">{t('cartoRelDocNone')}</p>
           )}
         </div>
       ) : null}
     </div>
-  );
+  )
 }
 
 /** « Détail DMN » : la section des objets d'un type `x-details: dmn` (tickets 2b16e67b
@@ -1267,46 +985,40 @@ function DmnDetailSection({
   objects,
   readOnly,
 }: {
-  spaceId: string;
-  branchId: string;
-  detail: CartoObjectDetail;
-  objects: CartoObjectSummary[];
-  readOnly: boolean;
+  spaceId: string
+  branchId: string
+  detail: CartoObjectDetail
+  objects: CartoObjectSummary[]
+  readOnly: boolean
 }) {
-  const { t } = useTranslation();
-  const [creating, setCreating] = useState(false);
-  const decisions = detail.decisions ?? [];
+  const { t } = useTranslation()
+  const [creating, setCreating] = useState(false)
+  const decisions = detail.decisions ?? []
   const all = useQuery({
-    queryKey: ["carto-decisions", spaceId, branchId],
+    queryKey: ['carto-decisions', spaceId, branchId],
     queryFn: () => api.listCartoDecisions(spaceId, branchId),
     enabled: creating,
-  });
+  })
   // Une décision DMN ne détaille qu'un objet dont le type se détaille en DMN.
   const choices = objects
-    .filter((o) => o.details === "dmn")
-    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }));
+    .filter((o) => o.details === 'dmn')
+    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
   return (
-    <section className="panel carto-section" aria-label={t("cartoDmnDetail")}>
-      <h2 className="carto-detail-title">{t("cartoDmnDetail")}</h2>
+    <section className="panel carto-section" aria-label={t('cartoDmnDetail')}>
+      <h2 className="carto-detail-title">{t('cartoDmnDetail')}</h2>
       {decisions.length > 0 ? (
         <div className="row carto-bpmn-links">
           {decisions.map((key, i) => (
-            <Link
-              key={key}
-              to={cartoDecisionPath(key)}
-              className={`btn${i === 0 ? " btn-primary" : ""}`}
-            >
-              {decisions.length === 1
-                ? t("cartoOpenDmnDetail")
-                : t("cartoOpenDmnDetailKey", { key })}
+            <Link key={key} to={cartoDecisionPath(key)} className={`btn${i === 0 ? ' btn-primary' : ''}`}>
+              {decisions.length === 1 ? t('cartoOpenDmnDetail') : t('cartoOpenDmnDetailKey', { key })}
             </Link>
           ))}
         </div>
       ) : readOnly ? (
-        <p className="muted small">{t("cartoNoDmnDetail")}</p>
+        <p className="muted small">{t('cartoNoDmnDetail')}</p>
       ) : (
         <button type="button" className="btn" onClick={() => setCreating(true)}>
-          {t("cartoCreateDmnDetail")}
+          {t('cartoCreateDmnDetail')}
         </button>
       )}
       {creating ? (
@@ -1320,7 +1032,7 @@ function DmnDetailSection({
         />
       ) : null}
     </section>
-  );
+  )
 }
 
 /** Le détail BPMN d'un processus métier (epic « Cartographie — processus BPMN », ticket
@@ -1332,46 +1044,40 @@ function BpmnDetailSection({
   objects,
   readOnly,
 }: {
-  spaceId: string;
-  branchId: string;
-  detail: CartoObjectDetail;
-  objects: CartoObjectSummary[];
-  readOnly: boolean;
+  spaceId: string
+  branchId: string
+  detail: CartoObjectDetail
+  objects: CartoObjectSummary[]
+  readOnly: boolean
 }) {
-  const { t } = useTranslation();
-  const [creating, setCreating] = useState(false);
-  const processes = detail.processes ?? [];
+  const { t } = useTranslation()
+  const [creating, setCreating] = useState(false)
+  const processes = detail.processes ?? []
   const all = useQuery({
-    queryKey: ["carto-processes", spaceId, branchId],
+    queryKey: ['carto-processes', spaceId, branchId],
     queryFn: () => api.listCartoProcesses(spaceId, branchId),
     enabled: creating,
-  });
+  })
   // Un processus BPMN ne détaille qu'un objet dont le type se détaille en BPMN.
   const choices = objects
-    .filter((o) => o.details === "bpmn")
-    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }));
+    .filter((o) => o.details === 'bpmn')
+    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
   return (
-    <section className="panel carto-section" aria-label={t("cartoBpmnDetail")}>
-      <h2 className="carto-detail-title">{t("cartoBpmnDetail")}</h2>
+    <section className="panel carto-section" aria-label={t('cartoBpmnDetail')}>
+      <h2 className="carto-detail-title">{t('cartoBpmnDetail')}</h2>
       {processes.length > 0 ? (
         <div className="row carto-bpmn-links">
           {processes.map((key, i) => (
-            <Link
-              key={key}
-              to={cartoProcessPath(key)}
-              className={`btn${i === 0 ? " btn-primary" : ""}`}
-            >
-              {processes.length === 1
-                ? t("cartoOpenBpmnDetail")
-                : t("cartoOpenBpmnDetailKey", { key })}
+            <Link key={key} to={cartoProcessPath(key)} className={`btn${i === 0 ? ' btn-primary' : ''}`}>
+              {processes.length === 1 ? t('cartoOpenBpmnDetail') : t('cartoOpenBpmnDetailKey', { key })}
             </Link>
           ))}
         </div>
       ) : readOnly ? (
-        <p className="muted small">{t("cartoNoBpmnDetail")}</p>
+        <p className="muted small">{t('cartoNoBpmnDetail')}</p>
       ) : (
         <button type="button" className="btn" onClick={() => setCreating(true)}>
-          {t("cartoCreateBpmnDetail")}
+          {t('cartoCreateBpmnDetail')}
         </button>
       )}
       {creating ? (
@@ -1385,18 +1091,15 @@ function BpmnDetailSection({
         />
       ) : null}
     </section>
-  );
+  )
 }
 
 /** Les modèles qui retiennent l'objet : il ne se supprime pas tant qu'ils le retiennent. */
-function ModelsSection({ models }: { models: CartoObjectDetail["models"] }) {
-  const { t } = useTranslation();
+function ModelsSection({ models }: { models: CartoObjectDetail['models'] }) {
+  const { t } = useTranslation()
   return (
-    <section
-      className="panel carto-section"
-      aria-label={t("cartoObjectModels")}
-    >
-      <h2 className="carto-detail-title">{t("cartoObjectModels")}</h2>
+    <section className="panel carto-section" aria-label={t('cartoObjectModels')}>
+      <h2 className="carto-detail-title">{t('cartoObjectModels')}</h2>
       <ul className="carto-model-uses">
         {models.map((m) => (
           <li key={m.slug}>
@@ -1405,109 +1108,61 @@ function ModelsSection({ models }: { models: CartoObjectDetail["models"] }) {
         ))}
       </ul>
       <p className="carto-in-use" role="note">
-        {t("cartoDeleteRefusedModel", {
-          count: models.length,
-          models: models.map((m) => m.name).join(", "),
-        })}
+        {t('cartoDeleteRefusedModel', { count: models.length, models: models.map((m) => m.name).join(', ') })}
       </p>
     </section>
-  );
+  )
 }
 
-function FileSection({
-  detail,
-  typeSlug,
-  keyValue,
-}: {
-  detail: CartoObjectDetail | null;
-  typeSlug: string;
-  keyValue: string;
-}) {
-  const { t, i18n } = useTranslation();
-  const path =
-    detail?.path ??
-    (typeSlug && keyValue
-      ? `cartographie/objets/${typeSlug}/${keyValue.toLowerCase()}.yaml`
-      : "—");
-  const dates = detail?.dates;
+function FileSection({ detail, typeSlug, keyValue }: { detail: CartoObjectDetail | null; typeSlug: string; keyValue: string }) {
+  const { t, i18n } = useTranslation()
+  const path = detail?.path ?? (typeSlug && keyValue ? `cartographie/objets/${typeSlug}/${keyValue.toLowerCase()}.yaml` : '—')
+  const dates = detail?.dates
   return (
-    <section className="panel carto-section" aria-label={t("cartoFile")}>
-      <h2 className="carto-detail-title">{t("cartoFile")}</h2>
+    <section className="panel carto-section" aria-label={t('cartoFile')}>
+      <h2 className="carto-detail-title">{t('cartoFile')}</h2>
       <dl className="carto-file-list">
-        <dt>{t("cartoFile")}</dt>
+        <dt>{t('cartoFile')}</dt>
         <dd className="mono">{path}</dd>
         {dates ? (
           <>
-            <dt>{t("cartoCreated")}</dt>
-            <dd>
-              {t("cartoDateBy", {
-                date: longDate(dates.created_at, i18n.resolvedLanguage),
-                author: dates.created_by,
-              })}
-            </dd>
-            <dt>{t("cartoModified")}</dt>
-            <dd>
-              {t("cartoDateBy", {
-                date: longDate(dates.updated_at, i18n.resolvedLanguage),
-                author: dates.updated_by,
-              })}
-            </dd>
+            <dt>{t('cartoCreated')}</dt>
+            <dd>{t('cartoDateBy', { date: longDate(dates.created_at, i18n.resolvedLanguage), author: dates.created_by })}</dd>
+            <dt>{t('cartoModified')}</dt>
+            <dd>{t('cartoDateBy', { date: longDate(dates.updated_at, i18n.resolvedLanguage), author: dates.updated_by })}</dd>
           </>
         ) : (
           <>
-            <dt>{t("cartoCreated")}</dt>
-            <dd className="muted">{t("cartoNotPublished")}</dd>
+            <dt>{t('cartoCreated')}</dt>
+            <dd className="muted">{t('cartoNotPublished')}</dd>
           </>
         )}
       </dl>
-      <p className="info-note small">{t("cartoFileNote")}</p>
+      <p className="info-note small">{t('cartoFileNote')}</p>
     </section>
-  );
+  )
 }
 
-function DeleteObject({
-  used,
-  busy,
-  onDelete,
-}: {
-  used: number;
-  busy: boolean;
-  onDelete: () => void;
-}) {
-  const { t } = useTranslation();
-  const [confirming, setConfirming] = useState(false);
+function DeleteObject({ used, busy, onDelete }: { used: number; busy: boolean; onDelete: () => void }) {
+  const { t } = useTranslation()
+  const [confirming, setConfirming] = useState(false)
   if (confirming) {
     return (
       <>
-        <BusyButton
-          type="button"
-          className="btn btn-danger"
-          busy={busy}
-          busyText={t("cartoDeleteBusy")}
-          onClick={onDelete}
-        >
-          {t("cartoDeleteObjectYes")}
+        <BusyButton type="button" className="btn btn-danger" busy={busy} busyText={t('cartoDeleteBusy')} onClick={onDelete}>
+          {t('cartoDeleteObjectYes')}
         </BusyButton>
-        <button
-          type="button"
-          className="btn"
-          onClick={() => setConfirming(false)}
-        >
-          {t("cancelEdit")}
+        <button type="button" className="btn" onClick={() => setConfirming(false)}>
+          {t('cancelEdit')}
         </button>
       </>
-    );
+    )
   }
   return (
-    <button
-      type="button"
-      className="btn"
-      disabled={used > 0}
-      onClick={() => setConfirming(true)}
-    >
-      {t("cartoDeleteObject")}
+    <button type="button" className="btn" disabled={used > 0} onClick={() => setConfirming(true)}>
+      {t('cartoDeleteObject')}
     </button>
-  );
+  )
 }
 
 function WriteDialog({
@@ -1516,48 +1171,39 @@ function WriteDialog({
   onApply,
   onClose,
 }: {
-  initial: string;
-  title: string;
-  onApply: (text: string) => void;
-  onClose: () => void;
+  initial: string
+  title: string
+  onApply: (text: string) => void
+  onClose: () => void
 }) {
-  const { t } = useTranslation();
-  const handle = useRef<MarkdownEditorHandle | null>(null);
+  const { t } = useTranslation()
+  const handle = useRef<MarkdownEditorHandle | null>(null)
   return (
     <div className="modal-backdrop">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="panel modal-panel modal-editor"
-      >
+      <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel modal-editor">
         <div className="row modal-head">
           <h2>{title}</h2>
-          <IconButton icon="close" label={t("close")} onClick={onClose} />
+          <IconButton icon="close" label={t('close')} onClick={onClose} />
         </div>
-        <Suspense fallback={<p className="muted">{t("loading")}</p>}>
+        <Suspense fallback={<p className="muted">{t('loading')}</p>}>
           <MarkdownEditor
             initial={initial}
             label={title}
             fill
             onReady={(h) => {
-              handle.current = h;
+              handle.current = h
             }}
           />
         </Suspense>
         <div className="row modal-foot">
           <button type="button" className="btn" onClick={onClose}>
-            {t("cancelEdit")}
+            {t('cancelEdit')}
           </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => onApply(handle.current?.getMarkdown() ?? initial)}
-          >
-            {t("cartoApply")}
+          <button type="button" className="btn btn-primary" onClick={() => onApply(handle.current?.getMarkdown() ?? initial)}>
+            {t('cartoApply')}
           </button>
         </div>
       </div>
     </div>
-  );
+  )
 }
