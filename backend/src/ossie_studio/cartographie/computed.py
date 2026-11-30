@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ossie_studio.cartographie.errors import CartographieError, Problem
@@ -352,12 +353,83 @@ def check_relation_computed(
 def rules_for(space: Cartographie, obj: CartoObject) -> list[Computed]:
     """Les règles qui s'appliquent à cet objet : celles de son type et, pour une
     relation, celles du couple (type source, type cible), qui l'emportent par
-    propriété. Une extrémité introuvable (pas encore écrite) : pas de règle de couple."""
-    rules = {c.property: c for c in space.computed.get(obj.type, [])}
+    propriété, puis celle de la relation précise (ticket 12892431). Une extrémité
+    introuvable (pas encore écrite) : pas de règle de couple."""
+    return sorted(c for _origin, c in rule_origins(space, obj).values())
+
+
+# --- Règle propre à une relation précise (ticket 12892431) ---------------------------
+#
+# Gael (30/11) : « Dans les objets on a les relations qui sont visibles je veux pouvoir
+# pour chaque objet cible pouvoir ajouter une règle ». Décision du même jour : la règle
+# vaut **pour cette relation seule** et remplace celle du couple de types. Elle vit dans
+# le fichier d'extension du **type de la relation** (hors document standard), par clé :
+#
+#     calculs_par_relation:
+#       SRV-1:
+#         libelle:
+#           template: '"cas particulier"'
+#
+# Priorité : relation précise, puis couple, puis propriété du type de relation. La
+# règle disparaît avec la relation (`forget_object_rules`, appelé à chaque suppression).
+
+OBJECT_COMPUTED_KEY = "calculs_par_relation"
+ORIGIN_TYPE, ORIGIN_COUPLE, ORIGIN_RELATION = "type", "couple", "relation"
+
+
+def parse_object_computed(data: Mapping[str, Any]) -> dict[str, list[Computed]]:
+    """La section `calculs_par_relation` : règles par clé de relation."""
+    raw = data.get(OBJECT_COMPUTED_KEY) or {}
+    if not isinstance(raw, dict):
+        raise CartographieError(
+            "type_extend_unreadable", detail=f"{OBJECT_COMPUTED_KEY} : dictionnaire attendu"
+        )
+    out: dict[str, list[Computed]] = {}
+    for key, props in raw.items():
+        if not isinstance(key, str) or not isinstance(props, dict):
+            raise CartographieError(
+                "type_extend_unreadable", detail=f"{OBJECT_COMPUTED_KEY} : {key} illisible"
+            )
+        out[key] = parse_computed({COMPUTED_KEY: props})
+    return out
+
+
+def object_computed_section(rules: Mapping[str, list[Computed]]) -> dict[str, Any] | None:
+    """La section à écrire (None : retirée), clés triées, sans entrée vide."""
+    return {key: computed_section(found) for key, found in sorted(rules.items()) if found} or None
+
+
+def rule_origins(space: Cartographie, obj: CartoObject) -> dict[str, tuple[str, Computed]]:
+    """Par propriété, la règle qui s'applique et son origine (`type`, `couple`,
+    `relation`) : ce que la fiche montre comme « hérité de … »."""
+    out: dict[str, tuple[str, Computed]] = {
+        c.property: (ORIGIN_TYPE, c) for c in space.computed.get(obj.type, [])
+    }
     if obj.is_relation:
         source, target = space.find(obj.source), space.find(obj.target)
         if source is not None and target is not None:
             for r in space.relation_computed.get(source[1].type, []):
                 if r.relation == obj.type and r.target == target[1].type:
-                    rules[r.property] = r.rule()
-    return sorted(rules.values())
+                    out[r.property] = (ORIGIN_COUPLE, r.rule())
+        for c in space.object_computed.get(obj.type, {}).get(obj.key, []):
+            out[c.property] = (ORIGIN_RELATION, c)
+    return out
+
+
+def forget_object_rules(root: Path, type_slug: str, key: str) -> None:
+    """Retire la règle propre d'un objet supprimé (rien s'il n'en a pas)."""
+    # Import tardif : le module des liens dépend des référentiels, inutile au calcul.
+    from ossie_studio.cartographie.referentiel_links import (
+        read_extend_data,
+        write_extend_sections,
+    )
+
+    try:
+        data = read_extend_data(root, type_slug)
+        rules = parse_object_computed(data)
+    except CartographieError:
+        return  # Fichier illisible : signalé à la lecture, rien à retirer ici.
+    if key in rules:
+        rules.pop(key)
+        section = object_computed_section(rules)
+        write_extend_sections(root, type_slug, {OBJECT_COMPUTED_KEY: section})

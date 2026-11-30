@@ -88,7 +88,15 @@ _IGNORABLE = tuple(
     for t in (
         getattr(exp, name, None)
         for name in (
-            "Grant", "Insert", "Delete", "Update", "Merge", "Drop", "Set", "Use", "Comment",
+            "Grant",
+            "Insert",
+            "Delete",
+            "Update",
+            "Merge",
+            "Drop",
+            "Set",
+            "Use",
+            "Comment",
         )
     )
     if t is not None
@@ -101,7 +109,7 @@ def _slug(name: str) -> str:
 
 def _strip_ident(value: str) -> str:
     value = value.strip()
-    if len(value) >= 2 and value[0] in "[\"" and value[-1] in "]\"":
+    if len(value) >= 2 and value[0] in '["' and value[-1] in ']"':
         return value[1:-1]
     return value
 
@@ -278,16 +286,26 @@ def _add_fk(fk: exp.ForeignKey, obj: _Obj) -> None:
     ref = fk.args.get("reference")
     ref_schema, ref_object, ref_cols = _reference_target(ref)
     obj.foreign_keys.append(
-        {"columns": cols, "ref_schema": ref_schema, "ref_object": ref_object,
-         "ref_columns": ref_cols, "enforced": True}
+        {
+            "columns": cols,
+            "ref_schema": ref_schema,
+            "ref_object": ref_object,
+            "ref_columns": ref_cols,
+            "enforced": True,
+        }
     )
 
 
 def _add_column_fk(col: str, ref: exp.Reference, obj: _Obj) -> None:
     ref_schema, ref_object, ref_cols = _reference_target(ref)
     obj.foreign_keys.append(
-        {"columns": [col], "ref_schema": ref_schema, "ref_object": ref_object,
-         "ref_columns": ref_cols or [col], "enforced": True}
+        {
+            "columns": [col],
+            "ref_schema": ref_schema,
+            "ref_object": ref_object,
+            "ref_columns": ref_cols or [col],
+            "enforced": True,
+        }
     )
 
 
@@ -340,7 +358,7 @@ def _from_aliases(select: exp.Select) -> dict[str, tuple[str, str]]:
     for src in sources:
         if isinstance(src, exp.Table):
             schema = (src.db or "dbo") or "dbo"
-            alias = (src.alias or src.name)
+            alias = src.alias or src.name
             aliases[alias.lower()] = (schema, src.name)
     return aliases
 
@@ -575,7 +593,8 @@ class SqlServerProjectParser:
         sql_files = {p: c for p, c in contents.items() if p.endswith(".sql")}
         proj_files = {p: c for p, c in contents.items() if p.endswith(".sqlproj")}
         schema_jsons = {
-            p: c for p, c in contents.items()
+            p: c
+            for p, c in contents.items()
             if p.endswith(".schema.json") and _schema_json_target(p.rsplit("/", 1)[-1])
         }
         # Sans projet SQL, le parseur ne revendique rien (cf. parseur de démo).

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
+from ossie_studio.cartographie.computed import forget_object_rules
 from ossie_studio.cartographie.diagram import Diagram, diagram_path, list_diagrams, parse_diagram
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import object_path, split_ref
@@ -89,5 +90,8 @@ def delete_where_possible(root: Path, refs: list[str], cat: Catalog | None = Non
     for ref in wanted:
         if ref in going:
             (root / space.objects[ref][0]).unlink()
+            # Sa règle propre de champ calculé part avec elle (ticket 12892431).
+            obj = space.objects[ref][1]
+            forget_object_rules(root, obj.type, obj.key)
             result.deleted.append(ref)
     return result

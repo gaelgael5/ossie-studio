@@ -21,9 +21,7 @@ def _clear_cache() -> None:
     _cache.clear()
 
 
-async def connector_discovery_status(
-    factory: Callable[[], httpx.AsyncClient], issuer: str
-) -> str:
+async def connector_discovery_status(factory: Callable[[], httpx.AsyncClient], issuer: str) -> str:
     """« ok » si la découverte de l'issuer répond, « unreachable » sinon. Une
     découverte injoignable ne lève jamais : elle ne bloque ni la page ni la
     suppression."""

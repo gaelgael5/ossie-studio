@@ -192,8 +192,13 @@ class SqlServerEngine(DatabaseEngine):
                     return [dict(zip(names, row, strict=False)) for row in cur.fetchall()]
 
                 tables = [
-                    {"schema": r["schema_name"], "name": r["name"], "kind": r["kind"],
-                     "comment": r.get("comment"), "indexed": bool(r.get("indexed"))}
+                    {
+                        "schema": r["schema_name"],
+                        "name": r["name"],
+                        "kind": r["kind"],
+                        "comment": r.get("comment"),
+                        "indexed": bool(r.get("indexed")),
+                    }
                     for r in q(
                         "SELECT s.name AS schema_name, o.name AS name, "
                         "CASE WHEN o.type='V' THEN 'view' ELSE 'table' END AS kind, "
@@ -208,12 +213,21 @@ class SqlServerEngine(DatabaseEngine):
                     )
                 ]
                 columns = [
-                    {"schema": r["schema_name"], "table": r["table_name"], "name": r["column_name"],
-                     "position": r.get("pos", 0), "is_nullable": r.get("is_nullable"),
-                     "default": r.get("default_def"), "data_type": r.get("data_type", ""),
-                     "max_len": r.get("char_len"), "precision": r.get("precision"),
-                     "scale": r.get("scale"), "comment": r.get("comment"),
-                     "computed": r.get("computed"), "identity": bool(r.get("is_identity"))}
+                    {
+                        "schema": r["schema_name"],
+                        "table": r["table_name"],
+                        "name": r["column_name"],
+                        "position": r.get("pos", 0),
+                        "is_nullable": r.get("is_nullable"),
+                        "default": r.get("default_def"),
+                        "data_type": r.get("data_type", ""),
+                        "max_len": r.get("char_len"),
+                        "precision": r.get("precision"),
+                        "scale": r.get("scale"),
+                        "comment": r.get("comment"),
+                        "computed": r.get("computed"),
+                        "identity": bool(r.get("is_identity")),
+                    }
                     for r in q(
                         "SELECT s.name AS schema_name, o.name AS table_name, "
                         "c.name AS column_name, "
@@ -248,10 +262,16 @@ class SqlServerEngine(DatabaseEngine):
                     "WHERE kc.type IN ('PK','UQ')"
                 )
                 fks = [
-                    {"schema": r["schema_name"], "table": r["table_name"],
-                     "column": r["column_name"],
-                     "ref_schema": r["ref_schema"], "ref_table": r["ref_table"],
-                     "ref_column": r["ref_column"], "seq": r.get("seq", 0), "fk_name": r["fk_name"]}
+                    {
+                        "schema": r["schema_name"],
+                        "table": r["table_name"],
+                        "column": r["column_name"],
+                        "ref_schema": r["ref_schema"],
+                        "ref_table": r["ref_table"],
+                        "ref_column": r["ref_column"],
+                        "seq": r.get("seq", 0),
+                        "fk_name": r["fk_name"],
+                    }
                     for r in q(
                         "SELECT s.name AS schema_name, t.name AS table_name, "
                         "cpa.name AS column_name, rs.name AS ref_schema, rt.name AS ref_table, "
@@ -273,15 +293,25 @@ class SqlServerEngine(DatabaseEngine):
                 cn.close()
 
             def _norm(r: dict[str, Any]) -> dict[str, Any]:
-                return {"schema": r["schema_name"], "table": r["table_name"],
-                        "column": r["column_name"], "seq": r.get("seq", 0),
-                        "constraint": r.get("constraint_name")}
+                return {
+                    "schema": r["schema_name"],
+                    "table": r["table_name"],
+                    "column": r["column_name"],
+                    "seq": r.get("seq", 0),
+                    "constraint": r.get("constraint_name"),
+                }
 
             pks = [_norm(r) for r in key_rows if str(r.get("ctype", "")).strip() == "PK"]
             uqs = [_norm(r) for r in key_rows if str(r.get("ctype", "")).strip() == "UQ"]
             return build_catalog(
-                tables=tables, columns=columns, primary_keys=pks, unique_keys=uqs,
-                foreign_keys=fks, schemas=schemas, exclusions=exclusions, queries=queries,
+                tables=tables,
+                columns=columns,
+                primary_keys=pks,
+                unique_keys=uqs,
+                foreign_keys=fks,
+                schemas=schemas,
+                exclusions=exclusions,
+                queries=queries,
             )
 
         return await asyncio.to_thread(_work)

@@ -61,7 +61,7 @@ export function ComputedField({
   /** Libellé de la ligne ; absent : « Champ calculé » (Inspecteur d'une propriété). */
   title?: string
   /** Une règle qui s'applique déjà sans celle-ci (règle de la propriété du type de relation). */
-  inherited?: CartoComputed
+  inherited?: CartoComputed & { origin?: string }
   value: CartoComputed | undefined
   saved: CartoComputed | undefined
   readOnly: boolean
@@ -89,7 +89,7 @@ export function ComputedField({
       <span className="pg-name">{title ?? t('pgInspLabel_computed')}</span>
       <span className="pg-help">{title ? null : t('pgInspHint_computed')}</span>
       {inherited && !value ? (
-        <span className="pg-help">{t('pgComputedInherited', { template: inherited.template })}</span>
+        <span className="pg-help">{t(inherited.origin === 'couple' ? 'pgComputedInherited_couple' : 'pgComputedInherited', { template: inherited.template })}</span>
       ) : null}
       <div className="pg-cell stack">
         <label className="carto-check">

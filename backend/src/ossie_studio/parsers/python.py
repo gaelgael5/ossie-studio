@@ -77,8 +77,21 @@ _PRIMITIVES: dict[str, dict[str, Any]] = {
     "NoneType": {"type": "null"},
 }
 _LIST_TYPES = frozenset(
-    {"list", "List", "Sequence", "MutableSequence", "set", "Set", "frozenset",
-     "FrozenSet", "MutableSet", "Collection", "Iterable", "tuple", "Tuple"}
+    {
+        "list",
+        "List",
+        "Sequence",
+        "MutableSequence",
+        "set",
+        "Set",
+        "frozenset",
+        "FrozenSet",
+        "MutableSet",
+        "Collection",
+        "Iterable",
+        "tuple",
+        "Tuple",
+    }
 )
 _DICT_TYPES = frozenset(
     {"dict", "Dict", "Mapping", "MutableMapping", "OrderedDict", "DefaultDict", "defaultdict"}
@@ -465,9 +478,7 @@ def _params(src: bytes, node: Node | None, *, skip_first: bool) -> list[_Param]:
             first = False
             continue
         first = False
-        params.append(
-            _Param(name, _type_text(src, type_node), _type_ref(src, type_node), optional)
-        )
+        params.append(_Param(name, _type_text(src, type_node), _type_ref(src, type_node), optional))
     return params
 
 

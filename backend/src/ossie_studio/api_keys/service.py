@@ -136,9 +136,7 @@ async def db_purge_revoked_keys(
     return len(rows)
 
 
-async def resolve_api_key(
-    conn: asyncpg.Connection, token: str, _resource: str
-) -> McpCaller | None:
+async def resolve_api_key(conn: asyncpg.Connection, token: str, _resource: str) -> McpCaller | None:
     """Résolveur de la surface MCP : une clé active → son compte de service.
 
     Inconnue ou révoquée : None, sans rien qui les distingue. Le dernier usage

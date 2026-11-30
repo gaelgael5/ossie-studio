@@ -6,6 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CartographiePage } from '../pages/CartographiePage'
 import { CartoObjectPage } from './CartoObjectPage'
 
+// L'éditeur JSLT (Web Component) : un simple champ de saisie (ticket 12892431).
+vi.mock('../imports/JsltEditor', () => ({
+  default: ({ value, onChange, ariaLabel, readOnly }: { value: string; onChange: (v: string) => void; ariaLabel: string; readOnly: boolean }) => (
+    <textarea aria-label={ariaLabel} value={value} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />
+  ),
+}))
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 // L'éditeur des propriétés d'un type (jsonjoy-builder, Monaco), dans la fenêtre
 // « Modifier le type » (ticket dc564209) : un bouton qui ajoute une propriété.
@@ -176,6 +182,14 @@ function setup(
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT` && method === 'DELETE') body = { deleted: 'PRC-PAIEMENT' }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT`) body = { ...PRISE, key: 'PRC-PAIEMENT', ref: 'processus-de-vente/PRC-PAIEMENT', name: 'Paiement en ligne', relations: { outgoing: [], incoming: [] }, processes: [] }
       else if (path === `${BASE}/objets/processus-de-vente/OBJ-RETENU`) body = { ...PRISE, key: 'OBJ-RETENU', ref: 'processus-de-vente/OBJ-RETENU', name: 'Objet retenu', relations: { outgoing: [], incoming: [] }, models: [{ slug: 'boutique', name: 'Boutique — vue applicative' }] }
+      else if (path.endsWith('/calculs') && method === 'GET')
+        // Ticket 12892431 : la règle d'une relation précise et ce qui s'applique déjà.
+        body = {
+          ref: 'acces/REL-ECRIT-COMMANDE',
+          properties: ['cle', 'nom', 'documentation', 'acces'],
+          rules: [{ property: 'nom', template: '$.source.nom', mode: 'chaque_enregistrement', origin: 'couple' }],
+        }
+      else if (path.endsWith('/calculs') && method === 'PUT') body = { ...PRISE, revision: 'draft:3' }
       else if (path.startsWith(`${BASE}/objets/`)) {
         // Toute autre fiche (relation ouverte, objet créé) : une fiche sans relation.
         const [type, key] = path.split('/').slice(-2).map(decodeURIComponent)
@@ -261,6 +275,28 @@ describe('Cartographie — onglet Objets (ticket 6f71bcba)', () => {
     await user.click(screen.getByRole('button', { name: /^Relations/ }))
     expect(names()).toEqual(['Écrit la commande'])
     expect(screen.getByText('4 objets · 1 relation')).toBeInTheDocument()
+  })
+
+  it('vue en liste, regroupée par type, triée Z → A ; retrouvée au retour (ticket 4a168989)', async () => {
+    window.localStorage.clear()
+    setup('/cartographie/objets')
+    await screen.findByRole('link', { name: 'Prise de commande' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Liste' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Regrouper' }), 'type')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Trier' }), 'name_desc')
+    // Une table par type, types dans l'ordre alphabétique, objets triés Z → A dedans.
+    const tables = screen.getAllByRole('table').map((tb) => tb.getAttribute('aria-label'))
+    expect(tables).toEqual(['Objets de type Application', 'Objets de type Document métier', 'Objets de type Processus de vente'])
+    const vente = screen.getByRole('table', { name: 'Objets de type Processus de vente' })
+    expect(within(vente).getAllByRole('link').map((a) => a.textContent)).toEqual(['Prise de commande', 'Paiement en ligne'])
+    expect(screen.getByRole('heading', { name: 'Processus de vente · 2' })).toBeInTheDocument()
+    // En vrac : un seul tableau.
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Regrouper' }), 'none')
+    expect(screen.getAllByRole('table')).toHaveLength(1)
+    // Les choix sont gardés par le navigateur.
+    expect(JSON.parse(window.localStorage.getItem('ossie.carto.objects.view')!)).toEqual({ display: 'list', grouping: 'none', sort: 'name_desc' })
+    window.localStorage.clear()
   })
 })
 
@@ -385,12 +421,25 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!).documentation).toBe(markdown)
   })
 
-  it('relations en lecture seule : la ligne ouvre la relation, le nom ouvre l’objet lié (critère 8)', async () => {
-    setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
+  it('relations en lecture seule : la ligne ouvre la relation, le nom ouvre le panneau de règle (critère 8 ; ticket 12892431)', async () => {
+    const calls = setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     const row = await screen.findByRole('link', { name: 'Accès Commande' })
     expect(within(row).getByText('écriture')).toBeInTheDocument()
-    expect(within(row).getByRole('link', { name: 'Commande' })).toHaveAttribute('href', '/cartographie/objets/document-metier/OBJ-COMMANDE')
     expect(within(row).queryByRole('textbox')).not.toBeInTheDocument()
+    const pickUser = userEvent.setup()
+    await pickUser.click(within(row).getByRole('button', { name: 'Règle de la relation vers Commande' }))
+    const panel = await screen.findByRole('complementary', { name: 'Règle : Accès → Commande' })
+    // Les liens vers l'objet cible et la relation sont repris dans le panneau.
+    expect(within(panel).getByRole('link', { name: 'Ouvrir Commande' })).toHaveAttribute('href', '/cartographie/objets/document-metier/OBJ-COMMANDE')
+    // La règle du couple est montrée comme héritée ; on pose une règle propre sur « acces ».
+    expect(await within(panel).findByText(/celle du couple de types s’applique : \$\.source\.nom/)).toBeInTheDocument()
+    await pickUser.click(within(panel).getByRole('checkbox', { name: 'Calculer acces' }))
+    await pickUser.type(within(panel).getByRole('textbox', { name: 'Template JSLT de acces' }), '"Read"')
+    await pickUser.click(within(panel).getByRole('button', { name: 'Enregistrer la règle' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/calculs'))).toBe(true))
+    const put = JSON.parse(calls.find((c) => c.method === 'PUT' && c.path.endsWith('/calculs'))!.body!)
+    expect(put.computed).toEqual([{ property: 'acces', template: '"Read"', mode: 'chaque_enregistrement' }])
+    await pickUser.click(within(panel).getByRole('button', { name: 'Fermer' }))
     const user = userEvent.setup()
     await user.click(row)
     expect(await screen.findByRole('heading', { name: 'Fiche REL-ECRIT-COMMANDE' })).toBeInTheDocument()

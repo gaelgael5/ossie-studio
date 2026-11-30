@@ -7,9 +7,7 @@ import asyncpg
 
 async def _init_connection(conn: asyncpg.Connection) -> None:
     # jsonb ↔ dict/list transparents : on lit et écrit du JSON natif, pas du texte.
-    await conn.set_type_codec(
-        "jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog"
-    )
+    await conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
 
 
 async def create_pool(dsn: str) -> asyncpg.Pool:

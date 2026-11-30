@@ -78,19 +78,37 @@ _TYPES: dict[str, dict[str, Any]] = {
     "Void": {"type": "null"},
 }
 _LIST_TYPES = frozenset(
-    {"List", "Set", "Collection", "Iterable", "MutableList", "MutableSet",
-     "MutableCollection", "ArrayList", "HashSet", "LinkedList", "Array"}
+    {
+        "List",
+        "Set",
+        "Collection",
+        "Iterable",
+        "MutableList",
+        "MutableSet",
+        "MutableCollection",
+        "ArrayList",
+        "HashSet",
+        "LinkedList",
+        "Array",
+    }
 )
-_DICT_TYPES = frozenset(
-    {"Map", "MutableMap", "HashMap", "LinkedHashMap", "SortedMap", "TreeMap"}
-)
+_DICT_TYPES = frozenset({"Map", "MutableMap", "HashMap", "LinkedHashMap", "SortedMap", "TreeMap"})
 # Annotations qui rendent un champ Java obligatoire.
 _REQUIRED_ANNOTATIONS = frozenset({"NotNull", "NonNull", "Id"})
 # Retour d'une méthode : enveloppes déballées (le vrai résultat est le type
 # porté) et flux rendus en liste.
 _WRAPPERS = frozenset(
-    {"ResponseEntity", "HttpEntity", "Mono", "Optional", "CompletableFuture",
-     "CompletionStage", "DeferredResult", "Callable", "Deferred"}
+    {
+        "ResponseEntity",
+        "HttpEntity",
+        "Mono",
+        "Optional",
+        "CompletableFuture",
+        "CompletionStage",
+        "DeferredResult",
+        "Callable",
+        "Deferred",
+    }
 )
 _STREAMS = frozenset({"Flux", "Flow", "Stream"})
 
@@ -232,9 +250,7 @@ def _java_annotations(
     return annos, required, constraints
 
 
-def _java_anno_args(
-    src: bytes, arglist: Node | None
-) -> tuple[dict[str, str], list[str]]:
+def _java_anno_args(src: bytes, arglist: Node | None) -> tuple[dict[str, str], list[str]]:
     named: dict[str, str] = {}
     positional: list[str] = []
     if arglist is None:
@@ -280,9 +296,7 @@ def _kotlin_annotations(
     return annos, constraints
 
 
-def _kotlin_anno_args(
-    src: bytes, value_args: Node | None
-) -> tuple[dict[str, str], list[str]]:
+def _kotlin_anno_args(src: bytes, value_args: Node | None) -> tuple[dict[str, str], list[str]]:
     named: dict[str, str] = {}
     positional: list[str] = []
     if value_args is None:
@@ -427,7 +441,8 @@ def _kotlin_type_ref(src: bytes, node: Node | None) -> tuple[_TypeRef, bool]:
         name = _text(src, ident)
         args_node = next((c for c in node.named_children if c.type == "type_arguments"), None)
         projections = [
-            p for p in (args_node.named_children if args_node else [])
+            p
+            for p in (args_node.named_children if args_node else [])
             if p.type == "type_projection"
         ]
         args = [p.named_children[0] for p in projections if p.named_children]
@@ -729,7 +744,7 @@ def _java_bases(src: bytes, node: Node) -> list[str]:
     if interfaces is not None:
         for tl in interfaces.named_children:
             target = tl if tl.type == "type_list" else None
-            for c in (target.named_children if target else [interfaces]):
+            for c in target.named_children if target else [interfaces]:
                 if c.type in ("type_identifier", "generic_type", "scoped_type_identifier"):
                     bases.append(_base_name(src, c))
     return bases
@@ -814,8 +829,11 @@ def _kotlin_package(src: bytes, root: Node) -> str:
     for child in root.named_children:
         if child.type == "package_header":
             ident = next(
-                (c for c in child.named_children
-                 if c.type in ("qualified_identifier", "identifier")),
+                (
+                    c
+                    for c in child.named_children
+                    if c.type in ("qualified_identifier", "identifier")
+                ),
                 None,
             )
             return _text(src, ident)
@@ -839,9 +857,11 @@ def _kotlin_walk(src: bytes, node: Node, *, enclosing: str, out: list[_Type]) ->
 
 
 def _kotlin_build_type(src: bytes, node: Node, *, enclosing: str) -> _Type:
-    name = _text(src, node.child_by_field_name("name")) or _text(
-        src, next((c for c in node.named_children if c.type == "identifier"), None)
-    ) or "?"
+    name = (
+        _text(src, node.child_by_field_name("name"))
+        or _text(src, next((c for c in node.named_children if c.type == "identifier"), None))
+        or "?"
+    )
     qualified = f"{enclosing}.{name}" if enclosing else name
     modifiers = next((c for c in node.named_children if c.type == "modifiers"), None)
     class_mods = _kotlin_class_modifiers(src, modifiers)
@@ -878,9 +898,7 @@ def _kotlin_build_type(src: bytes, node: Node, *, enclosing: str) -> _Type:
 def _kotlin_class_modifiers(src: bytes, modifiers: Node | None) -> set[str]:
     if modifiers is None:
         return set()
-    return {
-        _text(src, c) for c in modifiers.named_children if c.type == "class_modifier"
-    }
+    return {_text(src, c) for c in modifiers.named_children if c.type == "class_modifier"}
 
 
 def _kotlin_kind(node: Node, class_mods: set[str]) -> str:

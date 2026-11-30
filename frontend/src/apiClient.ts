@@ -1940,6 +1940,14 @@ export interface CartoObjectSummary {
   state: 'created' | 'modified' | null
 }
 
+/** Les champs calculés d'une relation précise (ticket 12892431) : propriétés et règle
+ *  qui s'applique à chacune, avec son origine. */
+export interface CartoObjectRules {
+  ref: CartoRef
+  properties: string[]
+  rules: (CartoComputed & { origin: 'type' | 'couple' | 'relation' })[]
+}
+
 export interface CartoRelationSide {
   key: string
   ref: CartoRef
@@ -3022,6 +3030,8 @@ export const api = {
     computed?: CartoComputed[],
     // Ticket 692dcd89 : absentes, celles du fichier restent ; présentes, elles le remplacent.
     relationComputed?: CartoRelationComputed[],
+    // Bug dbbb3d31 : vrai, une propriété retirée perd ses valeurs (confirmé à l'écran).
+    dropRemoved?: boolean,
   ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
@@ -3035,6 +3045,7 @@ export const api = {
             : {}),
           ...(computed ? { computed } : {}),
           ...(relationComputed ? { relation_computed: relationComputed } : {}),
+          ...(dropRemoved ? { drop_removed: true } : {}),
         }),
       },
     ),
@@ -3099,6 +3110,14 @@ export const api = {
     apiFetch<CartoObjectDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`,
       { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  // Ticket 12892431 : la règle propre d'une relation et ce qui s'applique déjà.
+  getCartoObjectRules: (spaceId: string, branchId: string, ref: CartoRef) =>
+    apiFetch<CartoObjectRules>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/calculs`),
+  saveCartoObjectRules: (spaceId: string, branchId: string, ref: CartoRef, computed: CartoComputed[]) =>
+    apiFetch<CartoObjectDetail & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/calculs`,
+      { method: 'PUT', body: JSON.stringify({ computed }) },
     ),
   deleteCartoObject: (spaceId: string, branchId: string, ref: CartoRef) =>
     apiFetch<{ deleted: string; revision: string | null }>(
