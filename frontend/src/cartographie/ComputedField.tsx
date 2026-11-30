@@ -1,6 +1,6 @@
 import { Suspense, lazy, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { CartoComputed } from '../apiClient'
+import type { CartoComputed, CartoRelationComputed } from '../apiClient'
 
 // Le réglage « Champ calculé » de l'Inspecteur d'une propriété (ticket 3846b80d, Gael :
 // « on ajoute un flag champ calculé. quand il est coché j'ai un champ (on reprend
@@ -38,8 +38,19 @@ export function sameComputed(a: CartoComputed[], b: CartoComputed[]): boolean {
   return norm(a) === norm(b)
 }
 
+/** Même contenu pour les règles par couple (ticket 692dcd89), quel que soit l'ordre. */
+export function sameRelationComputed(a: CartoRelationComputed[], b: CartoRelationComputed[]): boolean {
+  const norm = (list: CartoRelationComputed[]) =>
+    JSON.stringify(
+      list.map((c) => [c.relation, c.target, c.property, c.template, c.mode]).sort((x, y) => x.join().localeCompare(y.join())),
+    )
+  return norm(a) === norm(b)
+}
+
 export function ComputedField({
   property,
+  title,
+  inherited,
   value,
   saved,
   readOnly,
@@ -47,6 +58,10 @@ export function ComputedField({
   onChange,
 }: {
   property: string
+  /** Libellé de la ligne ; absent : « Champ calculé » (Inspecteur d'une propriété). */
+  title?: string
+  /** Une règle qui s'applique déjà sans celle-ci (règle de la propriété du type de relation). */
+  inherited?: CartoComputed
   value: CartoComputed | undefined
   saved: CartoComputed | undefined
   readOnly: boolean
@@ -70,13 +85,16 @@ export function ComputedField({
     }
   }
   return (
-    <div className={`pg-row${modified ? ' modified' : ''}`} data-testid="pg-row-computed">
-      <span className="pg-name">{t('pgInspLabel_computed')}</span>
-      <span className="pg-help">{t('pgInspHint_computed')}</span>
+    <div className={`pg-row${modified ? ' modified' : ''}`} data-testid={title ? `pg-row-computed-${property}` : 'pg-row-computed'}>
+      <span className="pg-name">{title ?? t('pgInspLabel_computed')}</span>
+      <span className="pg-help">{title ? null : t('pgInspHint_computed')}</span>
+      {inherited && !value ? (
+        <span className="pg-help">{t('pgComputedInherited', { template: inherited.template })}</span>
+      ) : null}
       <div className="pg-cell stack">
         <label className="carto-check">
           <input
-            id="pg-insp-computed"
+            id={`pg-insp-computed-${property}`}
             type="checkbox"
             checked={on}
             disabled={readOnly}
@@ -88,7 +106,7 @@ export function ComputedField({
               }
             }}
           />
-          {t('pgComputedOn')}
+          {title ? t('pgComputedOnFor', { property: title }) : t('pgComputedOn')}
         </label>
         {on ? (
           <>
@@ -98,13 +116,13 @@ export function ComputedField({
                   value={value?.template ?? ''}
                   onChange={(template) => apply(template, mode)}
                   readOnly={readOnly}
-                  ariaLabel={t('pgComputedTemplate')}
+                  ariaLabel={title ? t('pgComputedTemplateFor', { property: title }) : t('pgComputedTemplate')}
                 />
               </Suspense>
             </div>
             <select
               className="select"
-              aria-label={t('pgComputedMode')}
+              aria-label={title ? t('pgComputedModeFor', { property: title }) : t('pgComputedMode')}
               value={mode}
               disabled={readOnly || !value}
               onChange={(e) => value && apply(value.template, e.target.value)}

@@ -24,7 +24,7 @@ from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.catalog import ArchimateType, catalog
 from ossie_studio.cartographie.categories import Category, TypeCategories, cleaned
-from ossie_studio.cartographie.computed import Computed
+from ossie_studio.cartographie.computed import Computed, RelationComputed
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.indexed import IndexedCartographie
 from ossie_studio.cartographie.indexed import load as indexed_load
@@ -116,6 +116,14 @@ class ComputedBody(BaseModel):
     mode: Literal["chaque_enregistrement", "une_fois"] = "chaque_enregistrement"
 
 
+class RelationComputedBody(ComputedBody):
+    """Une règle par couple de la page Relations (ticket 692dcd89) : type de relation,
+    type cible, propriété du type de relation, template et mode."""
+
+    relation: str = Field(min_length=1, max_length=200)
+    target: str = Field(min_length=1, max_length=200)
+
+
 class SchemaBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_: dict[str, Any] = Field(alias="schema")
@@ -126,6 +134,8 @@ class SchemaBody(BaseModel):
     constraints: list[ConstraintBody] | None = Field(default=None, max_length=500)
     # Absent : les champs calculés du fichier sont gardés ; présent : ils le remplacent.
     computed: list[ComputedBody] | None = Field(default=None, max_length=500)
+    # Absent : les règles par couple du fichier sont gardées ; présent : elles le remplacent.
+    relation_computed: list[RelationComputedBody] | None = Field(default=None, max_length=2000)
 
 
 def api_error(exc: CartographieError) -> ApiError:
@@ -411,6 +421,8 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         "constraints": _constraints_payload(space, slug),
         # Champs calculés (ticket 3846b80d), tels que l'Inspecteur les règle.
         "computed": [c.payload() for c in space.computed.get(slug, [])],
+        # Règles par couple de la page Relations (ticket 692dcd89).
+        "relation_computed": [r.payload() for r in space.relation_computed.get(slug, [])],
         "computed_problems": [
             problem_payload(p)
             for p in space.problems
@@ -468,6 +480,7 @@ def _save_type_following(
     categories: TypeCategories | None = None,
     constraints: list[tuple[str, str, str]] | None = None,
     computed: list[Computed] | None = None,
+    relation_computed: list[RelationComputed] | None = None,
 ) -> CartoType:
     """Enregistre le type ; une propriété renommée l'est aussi dans ses objets
     (save_type) et ses imports, dans le même commit du brouillon (ticket 859579bb)."""
@@ -479,6 +492,7 @@ def _save_type_following(
         categories=categories,
         constraints=constraints,
         computed=computed,
+        relation_computed=relation_computed,
     )
     if before is not None:
         follow_type_renames(root, before, saved)
@@ -511,11 +525,21 @@ async def save_type_route(
         if body.computed is not None
         else None
     )
+    relation_computed = (
+        [
+            RelationComputed(r.relation, r.target, r.property, r.template, r.mode)
+            for r in body.relation_computed
+        ]
+        if body.relation_computed is not None
+        else None
+    )
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         _saved, revision = await target.write(
             f"modifie le type {slug}",
-            lambda root: _save_type_following(root, ctype, categories, constraints, computed),
+            lambda root: _save_type_following(
+                root, ctype, categories, constraints, computed, relation_computed
+            ),
         )
         space = await target.cartographie()
     except CartographieError as exc:

@@ -242,3 +242,122 @@ def apply_computed(
         else:
             properties[prop] = value
     return replace(obj, properties=properties, **changes), problems
+
+
+# --- Par couple type source → type cible (ticket 692dcd89) ---------------------------
+#
+# Gael (30/11) : « la règle … puisse être différente par type d'objet source et cible »,
+# « dans la page des Relations pouvoir sélectionner une relation d'une source à une cible
+# et ajouter un champ calculé ». Décision du même jour : la valeur calculée est une
+# propriété du **type de relation**. La règle vit dans le fichier d'extension du type
+# **source**, puisque c'est sa page Relations qui la règle et son Enregistrer qui l'écrit :
+#
+#     calculs_relations:
+#       communique:            # type de relation
+#         application:         # type cible
+#           libelle:           # propriété du type de relation (de base comprise)
+#             template: '$.source.nom + " → " + $.cible.nom'
+#             mode: chaque_enregistrement
+#
+# Priorité à l'écriture d'une relation : règle du couple, sinon règle de la propriété
+# posée sur le type de relation (ticket 3846b80d).
+
+RELATION_COMPUTED_KEY = "calculs_relations"
+
+
+@dataclass(frozen=True, order=True)
+class RelationComputed:
+    """Pour les relations de type `relation` d'un objet de ce type vers un objet de type
+    `target` : la propriété `property` de la relation est calculée par `template`."""
+
+    relation: str
+    target: str
+    property: str
+    template: str
+    mode: str = EACH_SAVE
+
+    def payload(self) -> dict[str, str]:
+        return {
+            "relation": self.relation,
+            "target": self.target,
+            "property": self.property,
+            "template": self.template,
+            "mode": self.mode,
+        }
+
+    def rule(self) -> Computed:
+        return Computed(self.property, self.template, self.mode)
+
+
+def parse_relation_computed(data: Mapping[str, Any]) -> list[RelationComputed]:
+    """La section `calculs_relations` du fichier d'extension. Illisible :
+    CartographieError « type_extend_unreadable »."""
+    raw = data.get(RELATION_COMPUTED_KEY) or {}
+
+    def unreadable(where: str) -> CartographieError:
+        return CartographieError(
+            "type_extend_unreadable", detail=f"{RELATION_COMPUTED_KEY} : {where} illisible"
+        )
+
+    if not isinstance(raw, dict):
+        raise unreadable(RELATION_COMPUTED_KEY)
+    out: list[RelationComputed] = []
+    for relation, targets in raw.items():
+        if not isinstance(relation, str) or not isinstance(targets, dict):
+            raise unreadable(str(relation))
+        for target, props in targets.items():
+            if not isinstance(target, str) or not isinstance(props, dict):
+                raise unreadable(f"{relation}/{target}")
+            for c in parse_computed({COMPUTED_KEY: props}):
+                out.append(RelationComputed(relation, target, c.property, c.template, c.mode))
+    return sorted(out)
+
+
+def relation_computed_section(rules: Iterable[RelationComputed]) -> dict[str, Any] | None:
+    """La section à écrire (None : retirée), triée."""
+    out: dict[str, Any] = {}
+    for r in sorted(rules):
+        out.setdefault(r.relation, {}).setdefault(r.target, {})[r.property] = {
+            "template": r.template,
+            "mode": r.mode,
+        }
+    return out or None
+
+
+def check_relation_computed(
+    where: str,
+    rules: list[RelationComputed],
+    relation_properties: Mapping[str, Container[str]],
+    types: Container[str],
+) -> list[Problem]:
+    """Les problèmes des règles par couple : type de relation ou type cible inconnu,
+    propriété absente du type de relation, template illisible. `relation_properties` :
+    les propriétés calculables de chaque type de relation de l'espace (base comprise)."""
+    problems: list[Problem] = []
+    for r in rules:
+        field = f"{r.relation}/{r.target}/{r.property}"
+        props = relation_properties.get(r.relation)
+        if props is None:
+            problems.append(Problem(where, "computed_relation_unknown", r.relation, field=field))
+        elif r.property not in props and r.property not in BASE_FIELDS:
+            problems.append(Problem(where, "computed_field", r.property, field=field))
+        if r.target not in types:
+            problems.append(Problem(where, "computed_target_unknown", r.target, field=field))
+        reason = template_problem(r.template)
+        if reason is not None:
+            problems.append(Problem(where, "computed_template", reason, field=field))
+    return sorted(set(problems))
+
+
+def rules_for(space: Cartographie, obj: CartoObject) -> list[Computed]:
+    """Les règles qui s'appliquent à cet objet : celles de son type et, pour une
+    relation, celles du couple (type source, type cible), qui l'emportent par
+    propriété. Une extrémité introuvable (pas encore écrite) : pas de règle de couple."""
+    rules = {c.property: c for c in space.computed.get(obj.type, [])}
+    if obj.is_relation:
+        source, target = space.find(obj.source), space.find(obj.target)
+        if source is not None and target is not None:
+            for r in space.relation_computed.get(source[1].type, []):
+                if r.relation == obj.type and r.target == target[1].type:
+                    rules[r.property] = r.rule()
+    return sorted(rules.values())

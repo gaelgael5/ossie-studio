@@ -60,12 +60,18 @@ from ossie_studio.cartographie.categories import (
 from ossie_studio.cartographie.computed import (
     BASE_FIELDS,
     COMPUTED_KEY,
+    RELATION_COMPUTED_KEY,
     Computed,
+    RelationComputed,
     apply_computed,
     check_computed,
+    check_relation_computed,
     computed_section,
     parse_computed,
+    parse_relation_computed,
+    relation_computed_section,
     renamed_computed,
+    rules_for,
 )
 from ossie_studio.cartographie.constraints import (
     CONSTRAINTS_KEY,
@@ -140,6 +146,8 @@ class Cartographie:
     constraints: dict[str, list[Constraint]] = field(default_factory=dict)
     # Champs calculés (même fichier, ticket 3846b80d), par slug de type.
     computed: dict[str, list[Computed]] = field(default_factory=dict)
+    # Champs calculés des relations par couple, par slug du type source (ticket 692dcd89).
+    relation_computed: dict[str, list[RelationComputed]] = field(default_factory=dict)
     # Clé seule -> identifiants `type/CLÉ` qui la portent (pour lire une clé seule).
     _keys: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
     # Identifiant -> relations qui le désignent (calculé à la demande).
@@ -428,12 +436,20 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             cats = parse_categories(data)
             constraints = parse_constraints(data)
             computed = parse_computed(data)
+            relation_computed = parse_relation_computed(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
             space.problems.append(Problem(rel, "type_extend_unreadable", str(exc)))
             continue
         if constraints:
             space.constraints[slug] = constraints
+        if relation_computed:
+            space.relation_computed[slug] = relation_computed
+            space.problems.extend(
+                check_relation_computed(
+                    rel, relation_computed, relation_properties(space, cat), space.types
+                )
+            )
         if computed:
             space.computed[slug] = computed
             space.problems.extend(check_computed(rel, space.type_properties(slug, cat), computed))
@@ -532,6 +548,15 @@ def _domain_names(root: Path) -> list[str]:
     return list_domain_names(root)
 
 
+def relation_properties(space: Cartographie, cat: Catalog) -> dict[str, set[str]]:
+    """Les propriétés calculables de chaque type de relation de l'espace (ticket
+    692dcd89) : ses propriétés et attributs ArchiMate, plus les propriétés de base."""
+    return {
+        slug: set(space.type_properties(slug, cat)) | set(BASE_FIELDS)
+        for slug in space.relation_type_slugs(cat)
+    }
+
+
 def constraint_index(root: Path, space: Cartographie) -> ConstraintIndex:
     """Les valeurs admises par les contraintes (ticket 1a0b1abb) : clés des objets
     d'un type, lues dans la cartographie déjà lue ; datasets d'un domaine, à la demande."""
@@ -556,6 +581,7 @@ def save_type(
     categories: TypeCategories | None = None,
     constraints: list[tuple[str, str, str]] | None = None,
     computed: list[Computed] | None = None,
+    relation_computed: list[RelationComputed] | None = None,
 ) -> CartoType:
     """Crée ou modifie un type de l'espace. Le slug et `x-archimate` d'un type
     existant sont figés ; seuls le libellé et les propriétés ajoutées changent.
@@ -630,6 +656,21 @@ def save_type(
         computed_problems = check_computed(extend_path(ctype.slug), computable, computed)
         if computed_problems:
             raise CartographieError("type_invalid", problems=computed_problems)
+    # Règles par couple (ticket 692dcd89) : celles de la page Relations remplacent
+    # celles du fichier ; sans elles, celles du fichier restent.
+    before_relation_computed = space.relation_computed.get(ctype.slug, [])
+    after_relation_computed = (
+        before_relation_computed if relation_computed is None else sorted(relation_computed)
+    )
+    if relation_computed is not None:
+        couple_problems = check_relation_computed(
+            extend_path(ctype.slug),
+            relation_computed,
+            relation_properties(space, cat),
+            space.types,
+        )
+        if couple_problems:
+            raise CartographieError("type_invalid", problems=couple_problems)
     if categories is not None:
         refuse_invalid(extend_path(ctype.slug), ctype.properties, categories)
     after_cats = cleaned(
@@ -659,6 +700,12 @@ def save_type(
         )
     if after_computed != before_computed:
         write_extend_sections(root, ctype.slug, {COMPUTED_KEY: computed_section(after_computed)})
+    if after_relation_computed != before_relation_computed:
+        write_extend_sections(
+            root,
+            ctype.slug,
+            {RELATION_COMPUTED_KEY: relation_computed_section(after_relation_computed)},
+        )
     return ctype
 
 
@@ -857,7 +904,7 @@ def save_object(
     space = read_cartographie(root, cat)
     _refuse_duplicates(space)
     # Champs calculés (ticket 3846b80d) : avant tout le reste, la clé peut en être un.
-    rules = space.computed.get(obj.type)
+    rules = rules_for(space, obj)
     computed_problems: list[Problem] = []
     if rules:
         obj, computed_problems = apply_computed(
@@ -945,10 +992,10 @@ def _check_batch(
     merged = Cartographie(types=space.types, objects=dict(space.objects))
     problems: list[Problem] = []
     # Champs calculés (ticket 3846b80d) : un objet absent de l'espace est une création.
-    if space.computed:
+    if space.computed or space.relation_computed:
         objects = list(objects)
         for index, obj in enumerate(objects):
-            rules = space.computed.get(obj.type)
+            rules = rules_for(space, obj)
             if rules:
                 objects[index], found = apply_computed(
                     space,

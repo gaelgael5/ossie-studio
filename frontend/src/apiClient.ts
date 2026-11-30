@@ -1856,6 +1856,14 @@ export interface CartoTypeDetail {
   computed?: CartoComputed[]
   /** Problèmes des calculs (propriété inconnue, template illisible). */
   computed_problems?: { path: string; code: string; detail: string; field: string }[]
+  /** Règles par couple de la page Relations (ticket 692dcd89). */
+  relation_computed?: CartoRelationComputed[]
+}
+
+/** Un champ calculé d'une propriété du type de relation, pour un couple (relation, cible). */
+export interface CartoRelationComputed extends CartoComputed {
+  relation: string
+  target: string
 }
 
 /** Un champ calculé : template JSLT, recalculé à chaque enregistrement ou une seule fois. */
@@ -2999,6 +3007,8 @@ export const api = {
     constraints?: CartoConstraint[],
     // Ticket 3846b80d : absents, ceux du fichier restent ; présents, ils le remplacent.
     computed?: CartoComputed[],
+    // Ticket 692dcd89 : absentes, celles du fichier restent ; présentes, elles le remplacent.
+    relationComputed?: CartoRelationComputed[],
   ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
@@ -3011,6 +3021,7 @@ export const api = {
             ? { constraints: constraints.filter((c) => c.editable !== false).map(({ property, kind, target }) => ({ property, kind, target })) }
             : {}),
           ...(computed ? { computed } : {}),
+          ...(relationComputed ? { relation_computed: relationComputed } : {}),
         }),
       },
     ),

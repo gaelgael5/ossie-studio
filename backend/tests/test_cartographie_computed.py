@@ -138,3 +138,76 @@ async def test_refus_nommes(space: ApiSpace) -> None:
     assert refused.status_code == 400, refused.text
     fields = {p.get("field") for p in refused.json()["error_args"]["problems"]}
     assert any("niveau" in (f or "") for f in fields), refused.text
+
+
+async def test_regles_par_couple_de_types(space: ApiSpace) -> None:
+    """Ticket 692dcd89 : une propriété du type de relation calculée selon le couple
+    (type source, type cible) ; sans règle de couple, celle de la propriété s'applique."""
+    forge_edit(
+        space,
+        {
+            "cartographie/types/service.schema.yaml": (
+                "title: Service\nx-archimate: Serving\ntype: object\n"
+                "properties:\n  libelle:\n    type: string\n"
+            ),
+            "cartographie/types/etape.schema.yaml": (
+                "title: Étape\nx-archimate: BusinessProcess\ntype: object\n"
+            ),
+            "cartographie/objets/etape/etp-1.yaml": "cle: ETP-1\ntype: etape\nnom: Saisie\n",
+            "cartographie/objets/application/app-1.yaml": (
+                "cle: APP-1\ntype: application\nnom: Paie\n"
+            ),
+        },
+    )
+    # Règle de la propriété, posée sur le type de relation (ticket 3846b80d).
+    service = (await space.client.get(_url(space, "/types/service"))).json()
+    fallback = await space.client.put(
+        _url(space, "/types/service"),
+        json={
+            "schema": service["document"],
+            "computed": [{"property": "libelle", "template": '"défaut"'}],
+        },
+    )
+    assert fallback.status_code == 200, fallback.text
+    detail = (await space.client.get(_url(space, "/types/application"))).json()
+    couple = {
+        "relation": "service",
+        "target": "processus",
+        "property": "libelle",
+        "template": '$.source.nom + " → " + $.cible.nom',
+    }
+    saved = await space.client.put(
+        _url(space, "/types/application"),
+        json={"schema": detail["document"], "relation_computed": [couple]},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["relation_computed"] == [{**couple, "mode": "chaque_enregistrement"}]
+
+    async def relate(key: str, target: str) -> dict[str, Any]:
+        answer = await space.client.post(
+            _url(space, "/objets"),
+            json={
+                "key": key,
+                "type": "service",
+                "name": key,
+                "source": "application/APP-1",
+                "target": target,
+            },
+        )
+        assert answer.status_code == 201, answer.text
+        data: dict[str, Any] = answer.json()
+        return data
+
+    assert (await relate("SRV-1", "processus/PRC-1"))["properties"]["libelle"] == "Paie → Vente"
+    assert (await relate("SRV-2", "etape/ETP-1"))["properties"]["libelle"] == "défaut"
+    # Une règle vers un type de relation ou une cible inconnus : refusée, nommée.
+    bad = await space.client.put(
+        _url(space, "/types/application"),
+        json={
+            "schema": detail["document"],
+            "relation_computed": [{**couple, "relation": "absente", "target": "nulle-part"}],
+        },
+    )
+    assert bad.status_code == 400
+    codes = {p["code"] for p in bad.json()["error_args"]["problems"]}
+    assert codes == {"computed_relation_unknown", "computed_target_unknown"}

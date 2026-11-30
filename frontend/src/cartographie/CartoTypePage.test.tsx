@@ -490,6 +490,25 @@ describe('Cartographie — relations permises d’un type (ticket 2643fd8f)', ()
     expect(lastPut(calls)!['x-relations']).toEqual({ desactivees: [{ relation: 'flux', cibles: ['application'] }] })
   })
 
+  it('cliquer une cible ouvre ses champs calculés ; la règle du couple part avec le type (ticket 692dcd89)', async () => {
+    const calls = setup()
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: 'Relations' }))
+    await user.click(screen.getByRole('button', { name: 'Champs calculés de Flux vers Application' }))
+    const panel = await screen.findByRole('complementary', { name: 'Champs calculés : Flux → Application' })
+    // Le clic n'a pas décoché la cible.
+    expect(screen.getByRole('checkbox', { name: 'Flux vers Application' })).toBeChecked()
+    await user.click(await within(panel).findByRole('checkbox', { name: 'Calculer nom' }))
+    await user.type(within(panel).getByRole('textbox', { name: 'Template JSLT de nom' }), '$.cible.nom')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!)
+    expect(put.relation_computed).toEqual([
+      { relation: 'flux', target: 'application', property: 'nom', template: '$.cible.nom', mode: 'chaque_enregistrement' },
+    ])
+  })
+
   it('ajouter une relation et une cible hors ArchiMate', async () => {
     const calls = setup()
     await screen.findByRole('heading', { name: 'Processus de vente' })

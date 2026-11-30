@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, cartoImports, sessionCapabilities } from '../apiClient'
-import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoComputed, CartoConstraint, CartoTypeDetail } from '../apiClient'
+import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoComputed, CartoConstraint, CartoRelationComputed, CartoTypeDetail } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -19,7 +19,7 @@ import { ImportsTab } from '../imports/ImportsTab'
 import { ArchimateIcon } from './ArchimateIcon'
 import { TypeObjects } from './TypeObjects'
 import { followConstraints, sameConstraints } from './ConstraintField'
-import { BASE_FIELDS, followComputed, sameComputed } from './ComputedField'
+import { BASE_FIELDS, followComputed, sameComputed, sameRelationComputed } from './ComputedField'
 import { followProperties, PropertyCategories, sameCategories } from './PropertyCategories'
 import { RELATIONS, TypeRelations, readDeviations, writeDeviations } from './TypeRelations'
 import type { Deviations } from './TypeRelations'
@@ -219,6 +219,16 @@ function TypeEditor({
   const savedComputed = useMemo(() => detail.computed ?? [], [detail.computed])
   const [computed, setComputed] = useState<CartoComputed[]>(savedComputed)
   const [shownComputed, setShownComputed] = useState(savedComputed)
+  // Règles par couple de la page Relations (ticket 692dcd89) : même règle.
+  const savedRelationComputed = useMemo(() => detail.relation_computed ?? [], [detail.relation_computed])
+  const [relationComputed, setRelationComputed] = useState<CartoRelationComputed[]>(savedRelationComputed)
+  const [shownRelationComputed, setShownRelationComputed] = useState(savedRelationComputed)
+  if (
+    JSON.stringify(shownRelationComputed) !== JSON.stringify(savedRelationComputed)
+  ) {
+    setShownRelationComputed(savedRelationComputed)
+    setRelationComputed(savedRelationComputed)
+  }
   if (
     shown !== detail.yaml ||
     !sameCategories(shownCats, detail.categories) ||
@@ -247,8 +257,9 @@ function TypeEditor({
   const catsDirty = !sameCategories(cats, detail.categories)
   const constraintsDirty = !sameConstraints(constraints, savedConstraints)
   const computedDirty = !sameComputed(computed, savedComputed)
+  const relationComputedDirty = !sameRelationComputed(relationComputed, savedRelationComputed)
   const dirty =
-    (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty || constraintsDirty || computedDirty
+    (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty || constraintsDirty || computedDirty || relationComputedDirty
   const added = parsed.ok && parsed.model.properties ? Object.keys(parsed.model.properties) : []
   const guard = parsed.ok ? guardOf(parsed.model, detail) : null
   const title = parsed.ok && typeof parsed.model.title === 'string' ? parsed.model.title : detail.title
@@ -274,6 +285,7 @@ function TypeEditor({
         cats,
         constraintsDirty ? constraints : undefined,
         computedDirty ? computed : undefined,
+        relationComputedDirty ? relationComputed : undefined,
       ),
     onSuccess: invalidate,
   })
@@ -305,6 +317,7 @@ function TypeEditor({
       setCats(detail.categories)
       setConstraints(savedConstraints)
       setComputed(savedComputed)
+      setRelationComputed(savedRelationComputed)
       // Un réglage refusé en attente dans l'Inspecteur est abandonné aussi.
       setResetId((n) => n + 1)
     },
@@ -555,6 +568,14 @@ function TypeEditor({
             deviations={readDeviations(parsed.model)}
             readOnly={readOnly}
             onChange={onRelations}
+            computed={{
+              spaceId,
+              branchId,
+              rules: relationComputed,
+              saved: savedRelationComputed,
+              problems: [...(detail.computed_problems ?? []), ...saveProblems.filter((p) => p.code.startsWith('computed_')).map((p) => ({ field: p.field, detail: p.detail ?? '' }))],
+              onChange: setRelationComputed,
+            }}
           />
         ) : (
           <p className="empty-note text-danger">{t('cartoRelationsUnreadable')}</p>

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { CartoCatalog, CartoTypeDetail } from '../apiClient'
+import type { CartoCatalog, CartoRelationComputed, CartoTypeDetail } from '../apiClient'
 import { ArchimateIcon } from './ArchimateIcon'
+import { RelationComputedPanel } from './RelationComputedPanel'
 
 // Onglet « Relations » de la fiche d'un type (ticket 2643fd8f). Pour chaque type
 // de relation de l'espace : les cibles qu'ArchiMate permet depuis ce type
@@ -61,6 +62,7 @@ export function TypeRelations({
   deviations,
   readOnly,
   onChange,
+  computed,
 }: {
   detail: CartoTypeDetail
   /** Pour les icônes et les libellés ArchiMate (même graphisme que « + Relier… »). */
@@ -68,8 +70,19 @@ export function TypeRelations({
   deviations: Deviations
   readOnly: boolean
   onChange: (next: Deviations) => void
+  /** Champs calculés par couple (ticket 692dcd89) ; absent : cibles non cliquables. */
+  computed?: {
+    spaceId: string
+    branchId: string
+    rules: CartoRelationComputed[]
+    saved: CartoRelationComputed[]
+    problems: { field: string; detail: string }[]
+    onChange: (next: CartoRelationComputed[]) => void
+  }
 }) {
   const { t } = useTranslation()
+  // Le couple (relation, cible) ouvert dans le panneau de droite.
+  const [picked, setPicked] = useState<{ relation: string; target: string } | null>(null)
   // Relations ajoutées à l'écran, pas encore pourvues d'une cible.
   const [pending, setPending] = useState<string[]>([])
   const titleOf = new Map(detail.space_types.map((ty) => [ty.slug, ty.title]))
@@ -101,7 +114,9 @@ export function TypeRelations({
     onChange(next)
   }
 
+  const pickedRelation = picked ? detail.relations.find((r) => r.relation === picked.relation) : undefined
   return (
+    <div className={picked && computed ? 'carto-relations-layout' : undefined}>
     <section className="stack carto-relations" aria-label={t('cartoTypeTab_relations')}>
       <p className="muted small">{t('cartoRelationsIntro', { type: detail.title })}</p>
       {shown.length === 0 ? <p className="empty-note">{t('cartoTypeRelationsNone')}</p> : null}
@@ -125,9 +140,27 @@ export function TypeRelations({
                 />
                 <span className="carto-icon-tile">{iconOf(archimateOf.get(target))}</span>
                 <span className="carto-rel-target-text">
-                  <strong>{titleOf.get(target) ?? target}</strong>
+                  {computed ? (
+                    <button
+                      type="button"
+                      className={`link-button carto-rel-pick${picked?.relation === r.relation && picked.target === target ? ' selected' : ''}`}
+                      aria-label={t('cartoRelComputedOpen', { relation: r.title, target: titleOf.get(target) ?? target })}
+                      onClick={(e) => {
+                        // Le libellé englobe la case : le clic ouvre le panneau sans décocher.
+                        e.preventDefault()
+                        setPicked({ relation: r.relation, target })
+                      }}
+                    >
+                      <strong>{titleOf.get(target) ?? target}</strong>
+                    </button>
+                  ) : (
+                    <strong>{titleOf.get(target) ?? target}</strong>
+                  )}
                   <span className="mono muted small">{labelOf(archimateOf.get(target))}</span>
                 </span>
+                {computed?.rules.some((c) => c.relation === r.relation && c.target === target) ? (
+                  <span className="pill carto-computed-badge">{t('pgComputedBadge')}</span>
+                ) : null}
                 {off ? <span className="badge">{t('cartoTargetDisabled')}</span> : null}
                 {origin === 'added' ? <span className="badge badge-warn">{t('cartoOutsideArchimate')}</span> : null}
               </label>
@@ -211,5 +244,24 @@ export function TypeRelations({
         </select>
       ) : null}
     </section>
+    {picked && computed ? (
+      <RelationComputedPanel
+        key={`${picked.relation}/${picked.target}`}
+        spaceId={computed.spaceId}
+        branchId={computed.branchId}
+        relation={picked.relation}
+        relationTitle={pickedRelation?.title ?? picked.relation}
+        target={picked.target}
+        targetTitle={titleOf.get(picked.target) ?? picked.target}
+        sourceTitle={detail.title}
+        rules={computed.rules}
+        saved={computed.saved}
+        readOnly={readOnly}
+        problems={computed.problems}
+        onChange={computed.onChange}
+        onClose={() => setPicked(null)}
+      />
+    ) : null}
+    </div>
   )
 }

@@ -30,6 +30,7 @@ from ossie_studio.api.list_index import ListIndex
 from ossie_studio.cartographie.bulk import delete_where_possible
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.categories import TypeCategories, cleaned
+from ossie_studio.cartographie.computed import rules_for
 from ossie_studio.cartographie.diagram import delete_object, models_retaining
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates, file_dates
@@ -263,9 +264,8 @@ def _detail(
         ).payload(),
         # Ses champs calculés (ticket 3846b80d) : « chaque_enregistrement » est en
         # lecture seule sur la fiche, « une_fois » se modifie après la création.
-        "computed": [
-            {"property": c.property, "mode": c.mode} for c in space.computed.get(obj.type, [])
-        ],
+        # Pour une relation, celles de son couple de types l'emportent (ticket 692dcd89).
+        "computed": [{"property": c.property, "mode": c.mode} for c in rules_for(space, obj)],
     }
 
 
