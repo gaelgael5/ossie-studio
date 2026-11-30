@@ -1367,8 +1367,18 @@ export interface GovernedTag {
   // Faux : tag posé par une règle active, pas encore enregistré dans le
   // vocabulaire (bug 44931826). `rules` : noms des règles actives qui le posent.
   stored?: boolean
+  /** Nombre d'assets de la vue qui portent le tag (ticket db130ab5). */
+  assets?: number
   rules?: string[]
 }
+/** Un asset qui porte un tag (ticket db130ab5). */
+export interface TaggedAsset {
+  source: string
+  path: string
+  title: string
+  tags: string[]
+}
+
 export interface GovernedTagInput {
   id?: string
   owner: string
@@ -3412,7 +3422,10 @@ export const api = {
     apiFetch<{ ok: boolean }>(`/api/spaces/${id}/probe`, { method: 'POST' }),
   deleteSpace: (id: string) => apiFetch(`/api/spaces/${id}`, { method: 'DELETE' }),
 
-  listGovernedTags: () => apiFetch<{ tags: GovernedTag[] }>('/api/governance/tags'),
+  listGovernedTags: () =>
+    apiFetch<{ tags: GovernedTag[]; unmanaged?: { id: string; assets: number }[] }>('/api/governance/tags'),
+  // Les assets qui portent chaque tag, dans la vue (ticket db130ab5).
+  governedTagUsages: () => apiFetch<{ usages: Record<string, TaggedAsset[]> }>('/api/governance/tags/usages'),
   createGovernedTag: (body: GovernedTagInput) =>
     apiFetch<GovernedTag>('/api/governance/tags', { method: 'POST', body: JSON.stringify(body) }),
   updateGovernedTag: (id: string, body: GovernedTagInput) =>

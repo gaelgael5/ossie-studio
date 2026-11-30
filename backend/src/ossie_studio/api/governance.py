@@ -28,6 +28,7 @@ from ossie_studio.governance.repo import (
 )
 from ossie_studio.governance.tag_rules import rule_tag_sources
 from ossie_studio.governance.tags import normalize_tag_id
+from ossie_studio.governance.usage import TaggedAsset, tag_usages
 from ossie_studio.governance.yaml_io import TagImportError, export_tags_yaml, parse_tags_yaml
 from ossie_studio.slugs import slugify
 
@@ -80,18 +81,55 @@ async def list_tags(
     branch_id: uuid.UUID,
 ) -> dict[str, object]:
     ctx = await gov_ctx(conn, crypto, workdir, space_id, branch_id)
-    tags, sources = await ctx.read(lambda root: (read_tags(root), rule_tag_sources(root)))
+    tags, sources, usages, certs = await ctx.read(
+        lambda root: (read_tags(root), rule_tag_sources(root), tag_usages(root), read_certs(root))
+    )
     known = {t.id for t in tags}
+
+    def count(tag_id: str) -> int:
+        return len(usages.get(tag_id, []))
+
     # Tags posés par les règles actives sans être enregistrés (bug 44931826) :
     # montrés avec leurs règles ; « stored » faux tant qu'on ne les a pas modifiés.
-    rows = [{**_payload(t), "stored": True, "rules": sources.get(t.id, [])} for t in tags]
+    rows = [
+        {**_payload(t), "stored": True, "rules": sources.get(t.id, []), "assets": count(t.id)}
+        for t in tags
+    ]
     rows += [
-        {**_payload(Tag(tag_id)), "stored": False, "rules": names}
+        {**_payload(Tag(tag_id)), "stored": False, "rules": names, "assets": count(tag_id)}
         for tag_id, names in sorted(sources.items())
         if tag_id not in known
     ]
     rows.sort(key=lambda r: str(r["id"]))
-    return {"tags": rows}
+    # Tags posés sur des assets sans définition (ticket db130ab5) ; ceux d'une
+    # certification n'en sont pas : ils activent son badge.
+    cert_tags = {c.tag for c in certs}
+    unmanaged = [
+        {"id": tag_id, "assets": len(found)}
+        for tag_id, found in sorted(usages.items())
+        if tag_id not in known and tag_id not in sources and tag_id not in cert_tags
+    ]
+    return {"tags": rows, "unmanaged": unmanaged}
+
+
+def _tagged(asset: TaggedAsset) -> dict[str, object]:
+    return {"source": asset.source, "path": asset.path, "title": asset.title, "tags": asset.tags}
+
+
+@router.get("/usages")
+async def tags_usages(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: GovernanceRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """Pour chaque tag posé sur des assets de la vue, les assets qui le portent
+    (ticket db130ab5)."""
+    ctx = await gov_ctx(conn, crypto, workdir, space_id, branch_id)
+    usages = await ctx.read(tag_usages)
+    return {"usages": {tag: [_tagged(a) for a in found] for tag, found in usages.items()}}
 
 
 @router.post("", status_code=201)

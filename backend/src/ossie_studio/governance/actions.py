@@ -31,6 +31,7 @@ from ossie_studio.governance.classifications import (
 )
 from ossie_studio.governance.repo import Cert, Level, Scheme, Tag
 from ossie_studio.governance.tags import normalize_tag_id, validate_tag_fields
+from ossie_studio.governance.usage import tag_usages
 from ossie_studio.slugs import is_valid_slug, slugify
 
 Values = Mapping[str, Any]
@@ -140,6 +141,14 @@ def delete_tag(root: Path, raw_id: str) -> str:
     if validate_tag_fields(tag_id, {}, {}):
         raise GovernanceRefused("tag_not_found", 404, tag_id=tag_id)
     _find_tag(root, tag_id)
+    # Un tag encore posé sur des assets ne se supprime pas : on le retire d'abord des
+    # assets (ticket db130ab5, critère 6 de d79cf62d).
+    used = tag_usages(root).get(tag_id, [])
+    if used:
+        raise GovernanceRefused(
+            "tag_in_use", 409, tag_id=tag_id, count=len(used),
+            assets=[f"{a.source}/{a.path}" for a in used],
+        )  # fmt: skip
     if not repo.delete_tag(root, tag_id):
         raise GovernanceRefused("tag_not_found", 404, tag_id=tag_id)
     return tag_id
