@@ -1,0 +1,228 @@
+import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
+import { api } from '../apiClient'
+import type { CartoDecisionSummary } from '../apiClient'
+import { errorMessages } from '../errors'
+import { BusyButton } from '../components/BusyButton'
+import { ErrorList } from '../components/ErrorList'
+import { asciiLower } from '../slug'
+import { shortDate } from './dates'
+import { DecisionPreview } from './DecisionPreview'
+import { cartoObjectPath } from './ObjectsTab'
+
+// Écran Décisions de la Cartographie (epic « Cartographie — décisions DMN », ticket
+// c5a78542), sur le modèle de l'écran Processus (Gael, 30/11 : « ok ») : les décisions DMN
+// en vignettes, avec l'aperçu de leur dessin, une barre de filtre (recherche, Toutes /
+// Rattachées / Non rattachées), « + Nouvelle décision » et « Importer un fichier DMN ».
+// Une décision non rattachée est signalée, avec « Rattacher… ».
+
+export const DECISIONS_TAB_PATH = '/cartographie/decisions'
+
+export function cartoDecisionPath(key: string): string {
+  return `${DECISIONS_TAB_PATH}/${encodeURIComponent(key)}`
+}
+
+type Attachment = 'all' | 'attached' | 'unattached'
+
+export function DecisionsTab({
+  spaceId,
+  branchId,
+  decisions,
+  editable,
+  onNew,
+  onImport,
+  onAttach,
+}: {
+  spaceId: string
+  branchId: string
+  decisions: CartoDecisionSummary[]
+  editable: boolean
+  onNew: () => void
+  onImport: () => void
+  onAttach: (decision: CartoDecisionSummary) => void
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const [search, setSearch] = useState('')
+  const [attachment, setAttachment] = useState<Attachment>('all')
+  const remove = useMutation({
+    mutationFn: (key: string) => api.deleteCartoDecision(spaceId, branchId, key),
+    onSuccess: async () => {
+      await Promise.all(
+        ['carto-decisions', 'carto-object', 'draft', 'draftChanges'].map((k) =>
+          queryClient.invalidateQueries({ queryKey: [k] }),
+        ),
+      )
+    },
+  })
+  const needle = asciiLower(search.trim())
+  const shown = decisions
+    .filter((d) => !needle || asciiLower(`${d.name} ${d.key} ${d.detail_of?.name ?? ''}`).includes(needle))
+    .filter((d) => attachment === 'all' || (attachment === 'attached') === (d.detail_of !== null))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key))
+  return (
+    <>
+      <div className="panel carto-filters carto-object-filters">
+        <div className="carto-filter-row">
+          <input
+            type="search"
+            className="input carto-object-search"
+            aria-label={t('cartoDecisionSearch')}
+            placeholder={t('cartoDecisionSearch')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <div className="carto-filter-group" role="group" aria-label={t('cartoDecisionAttachment')}>
+            {(['all', 'attached', 'unattached'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                className={`curation-chip${attachment === value ? ' active' : ''}`}
+                aria-pressed={attachment === value}
+                onClick={() => setAttachment(value)}
+              >
+                {t(`cartoDecisionAttachment_${value}`)}
+              </button>
+            ))}
+          </div>
+          <span className="carto-object-count">{t('cartoDecisionsCount', { count: decisions.length })}</span>
+        </div>
+      </div>
+      <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+      {decisions.length > 0 && shown.length === 0 ? <p className="empty-note">{t('cartoDecisionsNone')}</p> : null}
+      {decisions.length === 0 && !editable ? <p className="empty-note">{t('cartoDecisionsEmpty')}</p> : null}
+      <div className="carto-grid carto-model-grid">
+        {shown.map((d) => (
+          <DecisionCard
+            key={d.key}
+            decision={d}
+            deleting={remove.isPending && remove.variables === d.key}
+            onDelete={editable ? () => remove.mutate(d.key) : null}
+            onAttach={editable ? () => onAttach(d) : null}
+          />
+        ))}
+        {editable ? (
+          <div className="carto-card carto-card-add carto-model-add">
+            <button type="button" className="carto-add-link" onClick={onNew}>
+              {t('cartoNewDecision')}
+            </button>
+            <button type="button" className="carto-add-sub" onClick={onImport}>
+              {t('cartoNewDecisionOrImport')}
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </>
+  )
+}
+
+function DecisionCard({
+  decision,
+  deleting,
+  onDelete,
+  onAttach,
+}: {
+  decision: CartoDecisionSummary
+  deleting: boolean
+  onDelete: (() => void) | null
+  onAttach: (() => void) | null
+}) {
+  const { t, i18n } = useTranslation()
+  const [menu, setMenu] = useState<'closed' | 'open' | 'confirm'>('closed')
+  const dates = decision.dates
+  const when = dates
+    ? dates.created_at === dates.updated_at
+      ? t('cartoCreatedOn', { date: shortDate(dates.created_at, i18n.resolvedLanguage) })
+      : t('cartoUpdatedOn', { date: shortDate(dates.updated_at, i18n.resolvedLanguage) })
+    : t('cartoUnpublishedDate')
+  const detail = decision.detail_of
+  return (
+    <article className="carto-card carto-card-link carto-object-card carto-model-card">
+      <Link to={cartoDecisionPath(decision.key)} className="carto-card-cover" aria-label={decision.name} />
+      <div className="carto-model-thumb">
+        <DecisionPreview preview={decision.preview} />
+      </div>
+      <div className="carto-model-body">
+        <div className="carto-object-head">
+          <h2 className="carto-card-title">{decision.name}</h2>
+          {decision.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
+          {decision.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
+        </div>
+        <span className="pill carto-key">{decision.key}</span>
+        {detail ? (
+          <p className="carto-process-detail">
+            {t('cartoDecisionDetailOf')}{' '}
+            <Link to={cartoObjectPath(detail.ref)} className="carto-over-cover">
+              {detail.name ?? detail.key}
+            </Link>
+          </p>
+        ) : (
+          <p className="carto-model-warn">{t('cartoDecisionUnattached')}</p>
+        )}
+        {decision.errors > 0 ? <p className="carto-model-warn">{t('cartoModelProblems', { count: decision.errors })}</p> : null}
+        <div className="carto-chips">
+          <span className="carto-prop-chip">{t('cartoDmnDecisionsCount', { count: decision.decisions })}</span>
+          <span className="carto-prop-chip">{t('cartoDmnInputsCount', { count: decision.inputs })}</span>
+          <span className="carto-prop-chip">{t('cartoDmnSourcesCount', { count: decision.sources })}</span>
+          {decision.unattached_inputs > 0 ? (
+            <span className="carto-prop-chip carto-chip-warn">
+              {t('cartoDmnUnattachedInputs', { count: decision.unattached_inputs })}
+            </span>
+          ) : null}
+        </div>
+      </div>
+      <div className="carto-card-foot">
+        <span>{when}</span>
+        {!detail && onAttach ? (
+          <button type="button" className="btn btn-sm carto-over-cover carto-process-attach" onClick={onAttach}>
+            {t('cartoProcessAttach')}
+          </button>
+        ) : (
+          <span className="mono muted small carto-model-author">{dates?.updated_by ?? ''}</span>
+        )}
+        <span className="carto-model-actions">
+          {onDelete ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={t('cartoDecisionMenu')}
+              aria-expanded={menu !== 'closed'}
+              onClick={() => setMenu(menu === 'closed' ? 'open' : 'closed')}
+            >
+              {'…'}
+            </button>
+          ) : null}
+          <Link to={cartoDecisionPath(decision.key)} className="btn btn-sm btn-primary">
+            {t('cartoModelOpen')}
+          </Link>
+        </span>
+        {onDelete && menu !== 'closed' ? (
+          <div className="carto-model-menu" role="menu">
+            {menu === 'open' ? (
+              <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setMenu('confirm')}>
+                {t('cartoDeleteDecision')}
+              </button>
+            ) : (
+              <>
+                <BusyButton
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  busy={deleting}
+                  busyText={t('cartoDeleteBusy')}
+                  onClick={onDelete}
+                >
+                  {t('cartoDeleteModelYes')}
+                </BusyButton>
+                <button type="button" className="btn btn-sm" onClick={() => setMenu('closed')}>
+                  {t('cancelEdit')}
+                </button>
+              </>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </article>
+  )
+}

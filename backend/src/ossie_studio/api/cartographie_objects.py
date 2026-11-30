@@ -36,6 +36,7 @@ from ossie_studio.cartographie.bulk import delete_where_possible
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.categories import TypeCategories, cleaned
 from ossie_studio.cartographie.computed import BASE_FIELDS, Computed, rule_origins, rules_for
+from ossie_studio.cartographie.decision import decisions_detailing
 from ossie_studio.cartographie.diagram import delete_object, models_retaining
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates, file_dates
@@ -142,6 +143,7 @@ def _summary(
         "ref": obj.ref,
         "type_title": str(ctype.get("title") or "") if ctype is not None else obj.type,
         "archimate": str(ctype.get("archimate") or "") if ctype is not None else "",
+        "details": space.details_of(obj.type),
         "name": obj.name,
         "excerpt": obj.excerpt,
         "properties": list(obj.properties),
@@ -207,6 +209,7 @@ def _end(space: Cartographie, value: str | None) -> dict[str, Any]:
         "name": found[1].name if found else None,
         "type_title": ctype.title if ctype else None,
         "archimate": ctype.archimate if ctype else None,
+        "details": space.details_of(found[1].type) if found else "",
         "is_relation": found[1].is_relation if found else False,
         "exists": found is not None,
     }
@@ -230,6 +233,7 @@ def _detail(
     states: dict[str, str],
     models: list[tuple[str, str]],
     processes: list[str] | None = None,
+    decisions: list[str] | None = None,
 ) -> dict[str, Any]:
     found = space.objects.get(ref)
     if found is None:
@@ -248,6 +252,8 @@ def _detail(
         "ref": obj.ref,
         "type_title": ctype.title if ctype else obj.type,
         "archimate": ctype.archimate if ctype else "",
+        # Le document de détail effectif de son type (ticket 2b16e67b).
+        "details": space.details_of(obj.type),
         "name": obj.name,
         "documentation": obj.documentation,
         "properties": obj.properties,
@@ -266,6 +272,8 @@ def _detail(
         "models": [{"slug": slug, "name": name} for slug, name in models],
         # Les processus BPMN qui le détaillent (epic « Cartographie — processus BPMN »).
         "processes": processes or [],
+        # Les décisions DMN qui le détaillent (epic « Cartographie — décisions DMN »).
+        "decisions": decisions or [],
         # Ses valeurs dans les référentiels liés à son type (ticket 43478978).
         "referentiel_links": object_links(
             obj, path, space.links.get(obj.type, []), space.referentiels, space.problems
@@ -336,6 +344,7 @@ async def get_object(
         space = await target.cartographie()
         models = await target.read(lambda root: models_retaining(root, ref))
         processes = await target.read(lambda root: processes_detailing(root, ref))
+        decisions = await target.read(lambda root: decisions_detailing(root, ref))
         found = space.objects.get(ref)
         # Le fichier tel qu'il est stocké (ticket 7dc220a4 : l'onglet Résumé d'un type
         # affiche « pour le moment l'objet yaml »), pas une resérialisation.
@@ -348,7 +357,7 @@ async def get_object(
         raise ApiError(exc.code, status_code=502) from None
     dates = await carto_history(conn, crypto, manager, space_id, branch_id)
     states = await draft_states(conn, workdir, branch_id)
-    return {**_detail(space, ref, dates, states, models, processes), "yaml": text}
+    return {**_detail(space, ref, dates, states, models, processes, decisions), "yaml": text}
 
 
 def _stored_text(root: Path, path: str) -> str | None:

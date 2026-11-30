@@ -95,6 +95,19 @@ async def facts_under(
     return {r["path"]: (r["blob"], _json(r["facts"])) for r in rows}
 
 
+async def has_file(conn: asyncpg.Connection, key: ViewKey, path: str) -> bool:
+    """Le fichier `path` est dans la vue `key` (False si la vue n'existe pas)."""
+    view_id = await _view_id(conn, key)
+    if view_id is None:
+        return False
+    found: bool = await conn.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM doc_index_file WHERE view_id = $1 AND path = $2)",
+        view_id,
+        path,
+    )
+    return found
+
+
 _UNDER = """
     EXISTS (SELECT 1 FROM unnest($2::text[]) AS p(prefix) WHERE starts_with(f.path, p.prefix))
 """

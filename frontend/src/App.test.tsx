@@ -1102,6 +1102,7 @@ test('menu : « Cartographie » juste après « Modèles », avant « Gouvernanc
     ['Objets', '/cartographie/objets'],
     ['Modèles', '/cartographie/modeles'],
     ['Processus', '/cartographie/processus'],
+    ['Décisions', '/cartographie/decisions'],
   ])
 })
 

@@ -21,6 +21,7 @@ from ossie_studio.api.audit import router as api_audit_router
 from ossie_studio.api.branches import router as api_branches_router
 from ossie_studio.api.cartographie import ARCHIMATE_EDITOR_PATH, BPMN_EDITOR_PATH
 from ossie_studio.api.cartographie import router as api_cartographie_router
+from ossie_studio.api.cartographie_decisions import router as api_cartographie_decisions_router
 from ossie_studio.api.cartographie_imports import router as api_cartographie_imports_router
 from ossie_studio.api.cartographie_models import router as api_cartographie_models_router
 from ossie_studio.api.cartographie_objects import router as api_cartographie_objects_router
@@ -69,6 +70,7 @@ from ossie_studio.api.tag_rules import router as api_tag_rules_router
 from ossie_studio.api.teams import router as api_teams_router
 from ossie_studio.api.users import router as api_users_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
+from ossie_studio.cartographie import format as _carto_format  # noqa: F401 — migration au brouillon
 from ossie_studio.config import Settings
 from ossie_studio.crypto import CryptoService
 from ossie_studio.db import create_pool
@@ -227,6 +229,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_referentiels_router)
     app.include_router(api_cartographie_models_router)
     app.include_router(api_cartographie_processes_router)
+    app.include_router(api_cartographie_decisions_router)
     app.include_router(api_referentiel_imports_router)
     app.include_router(api_cartographie_imports_router)
     # Éditeur de template JSLT (urban-json-editor, comme Miles) : ses assets sous /api,

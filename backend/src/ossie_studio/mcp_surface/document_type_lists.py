@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ossie_studio.cartographie.catalog import ArchimateType, catalog
+from ossie_studio.cartographie.decision import decision_keys, decision_path, decision_summary
 from ossie_studio.cartographie.diagram import (
     MapView,
     diagram_path,
@@ -29,7 +30,7 @@ from ossie_studio.cartographie.diagram import (
     rule_slugs,
     rules_path,
 )
-from ossie_studio.cartographie.indexed import PROCESS_FACT, IndexedCartographie
+from ossie_studio.cartographie.indexed import DECISION_FACT, PROCESS_FACT, IndexedCartographie
 from ossie_studio.cartographie.indexed import TEXT_FACT as CARTO_TEXT_FACT
 from ossie_studio.cartographie.model import object_path, split_ref, type_path
 from ossie_studio.cartographie.process import process_keys, process_path, process_summary
@@ -130,6 +131,9 @@ CONTAINS = ListFilter(
 )
 DETAIL_OF = ListFilter(
     "detail_of", "Key of a business process of the map: the BPMN processes that detail it."
+)
+DECISION_DETAIL_OF = ListFilter(
+    "detail_of", "Key of an object whose type is detailed in DMN: the decisions that detail it."
 )
 SOURCE_TYPE = ListFilter("type", "Type of the source, e.g. 'git', 'snowflake', 'openapi'.")
 RAW_KIND = ListFilter(
@@ -340,6 +344,13 @@ class _FileCarto:
             return {"readable": False}
         return process_summary(text)
 
+    def decision(self, path: str) -> dict[str, Any]:
+        try:
+            text = (self.root / path).read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return {"readable": False}
+        return decision_summary(text)
+
     def version(self, path: str) -> str | None:
         return None  # celle du fichier, calculée par la liste
 
@@ -364,6 +375,15 @@ class _IndexCarto:
         summary = (found[1] or {}).get(PROCESS_FACT)
         if not isinstance(summary, dict):
             raise LookupError(f"{path} : processus non gardé par l'index")
+        return summary
+
+    def decision(self, path: str) -> dict[str, Any]:
+        found = self._snap.files.get(path)
+        if found is None:
+            raise FileNotFoundError(path)
+        summary = (found[1] or {}).get(DECISION_FACT)
+        if not isinstance(summary, dict):
+            raise LookupError(f"{path} : décision non gardée par l'index")
         return summary
 
     def version(self, path: str) -> str | None:
@@ -460,6 +480,32 @@ def _processes(provider: _Carto, query: ListQuery) -> list[Item]:
     return out
 
 
+def _decisions(provider: _Carto, query: ListQuery) -> list[Item]:
+    """Les décisions DMN (ticket 970e183d), comme les processus."""
+    wanted = _given(query, "detail_of")
+    out = []
+    for key in decision_keys(provider.files):
+        path = decision_path(key)
+        found = provider.decision(path)
+        version = provider.version(path)
+        if not found.get("readable"):
+            if not wanted:
+                out.append(Item({"key": key}, key, path, {"readable": False}, version=version))
+            continue
+        if wanted and found.get("detail_of") != wanted:
+            continue
+        summary = {
+            "readable": True,
+            "version": found.get("version"),
+            "detail_of": found.get("detail_of"),
+            "has_diagram": found.get("has_diagram"),
+            "decisions": found.get("decisions"),
+            "inputs": found.get("inputs"),
+        }
+        out.append(Item({"key": key}, found.get("name") or key, path, summary, version=version))
+    return out
+
+
 def _carto_on_files(
     build: Callable[[_Carto, ListQuery], list[Item]],
 ) -> Callable[[Path, ListQuery], list[Item]]:
@@ -486,6 +532,8 @@ carto_rules = _carto_on_files(_carto_rules)
 carto_rules_indexed = _carto_on_index(_carto_rules)
 processes = _carto_on_files(_processes)
 processes_indexed = _carto_on_index(_processes)
+decisions = _carto_on_files(_decisions)
+decisions_indexed = _carto_on_index(_decisions)
 
 
 # --- Référentiels -------------------------------------------------------------------------

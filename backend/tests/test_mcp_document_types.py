@@ -52,6 +52,7 @@ def test_le_registre_declare_les_genres_du_tableau() -> None:
         "carto_graphique",
         "carto_regles",
         "processus",
+        "decision",
         "referentiel_modele",
         "referentiel_valeur",
         "tag",
@@ -82,7 +83,7 @@ def test_le_registre_declare_les_genres_du_tableau() -> None:
         # de tri).
         assert is_known_capability(kind.capability) if kind.writable else kind.produced_by
         assert is_known_capability(kind.read_capability)
-        assert kind.syntax == ("xpath" if kind.name == "processus" else "jsonpath")
+        assert kind.syntax == ("xpath" if kind.name in ("processus", "decision") else "jsonpath")
 
 
 # --- Critère 2 : le chemin calculé est celui qu'écrit l'écran (ses services) -------------

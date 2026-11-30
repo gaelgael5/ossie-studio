@@ -30,6 +30,7 @@ import { CartographiePage } from './pages/CartographiePage'
 import { CartoTypePage } from './cartographie/CartoTypePage'
 import { CartoObjectPage } from './cartographie/CartoObjectPage'
 import { CartoModelPage } from './cartographie/CartoModelPage'
+import { CartoDecisionPage } from './cartographie/CartoDecisionPage'
 import { CartoProcessPage } from './cartographie/CartoProcessPage'
 import { CartoImportRunPage, ReferentielImportRunPage } from './imports/ImportRunPage'
 import { ReferentielsPage } from './pages/ReferentielsPage'
@@ -164,6 +165,8 @@ function AppRoutes() {
         <Route path="/cartographie/modeles/:slug" element={gate('cartographie:read', <CartoModelPage />)} />
         <Route path="/cartographie/processus" element={gate('cartographie:read', <CartographiePage />)} />
         <Route path="/cartographie/processus/:key" element={gate('cartographie:read', <CartoProcessPage />)} />
+        <Route path="/cartographie/decisions" element={gate('cartographie:read', <CartographiePage />)} />
+        <Route path="/cartographie/decisions/:key" element={gate('cartographie:read', <CartoDecisionPage />)} />
         <Route path="/domaines" element={gate('curation:read', <DomainsPage />)} />
         <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
         <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />

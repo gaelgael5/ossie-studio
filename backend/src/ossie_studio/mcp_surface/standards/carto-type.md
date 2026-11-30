@@ -11,6 +11,9 @@ Content — the type's schema file:
   frozen once objects exist. A relationship type uses an ArchiMate relationship (`Access`,
   `Assignment`, `Serving`...). Every ArchiMate 3.2 type (id, French label, layer, nature) is
   given with this standard by `describe_standard('carto-type')`, in `archimate_catalogue`.
+- `x-details` (optional): the standard of the document that details the type's objects,
+  `bpmn` (a BPMN process) or `dmn` (a DMN decision). Only on a type based on
+  `BusinessProcess`, and frozen at creation. Absent: the type has no detail document.
 - `type: object`.
 - `properties` / `required`: only the **added** properties (JSON Schema 2020-12: string with
   `enum`, `format: date`, number, integer, boolean, object, array; names in lowercase, digits and

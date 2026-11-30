@@ -38,6 +38,7 @@ const CATALOG = {
   types: [
     archimate('BusinessActor', 'Acteur métier', 'business'),
     archimate('BusinessInteraction', 'Interaction métier', 'business'),
+    archimate('BusinessProcess', 'Processus métier', 'business'),
     archimate('ApplicationComponent', 'Composant applicatif', 'application'),
     archimate('Composition', 'Composition', ''),
     archimate('Association', 'Association', ''),
@@ -153,6 +154,34 @@ describe('Cartographie — types en vignettes (ticket e7521e80)', () => {
       archimate: 'ApplicationComponent',
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('document de détail : proposé pour un processus métier seulement (ticket 2b16e67b)', async () => {
+    const calls = setup({ types: [] })
+    const user = userEvent.setup()
+    await user.click((await screen.findAllByRole('button', { name: '+ Ajouter' }))[0])
+    const dialog = screen.getByRole('dialog', { name: 'Ajouter un type' })
+    // Acteur métier : aucun choix.
+    await user.click(within(dialog).getByRole('button', { name: 'Acteur métier' }))
+    expect(within(dialog).queryByLabelText('Document de détail')).not.toBeInTheDocument()
+    // Processus métier : BPMN par défaut ; DMN choisi part avec l'ajout.
+    await user.click(within(dialog).getByRole('button', { name: 'Processus métier' }))
+    const choice = within(dialog).getByLabelText('Document de détail')
+    expect(choice).toHaveValue('bpmn')
+    await user.selectOptions(choice, 'dmn')
+    await user.clear(within(dialog).getByLabelText('Libellé'))
+    await user.type(within(dialog).getByLabelText('Libellé'), 'Décision')
+    await waitFor(() =>
+      expect(calls.some((c) => c.path === `${BASE}/types/apercu` && JSON.parse(c.body!).details === 'dmn')).toBe(true),
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Ajouter' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/types`)).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.method === 'POST' && c.path === `${BASE}/types`)!.body!)).toEqual({
+      label: 'Décision',
+      slug: 'decision',
+      archimate: 'BusinessProcess',
+      details: 'dmn',
+    })
   })
 
   it('un libellé saisi est conservé quand on change de type (critère 3)', async () => {

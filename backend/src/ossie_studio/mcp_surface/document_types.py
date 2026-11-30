@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
+from ossie_studio.cartographie.decision import DECISIONS_DIR, decision_path
 from ossie_studio.cartographie.diagram import (
     MODELS_DIR,
     RULES_DIR,
@@ -272,6 +273,12 @@ def _diagram_file(doc_type: str, path_of: Callable[[str], str]) -> Locator:
 def _processus(root: Path | None, identity: Mapping[str, Any]) -> Location:
     return Location(
         "processus", _ids(identity, "key"), process_path(_key("processus", "key", identity))
+    )
+
+
+def _decision(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    return Location(
+        "decision", _ids(identity, "key"), decision_path(_key("decision", "key", identity))
     )
 
 
@@ -633,6 +640,26 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         index_lister=lists.processes_indexed,
         index_facts=f"{PROCESSES_DIR}/",
         list_filters=(lists.DETAIL_OF,),
+    ),
+    DocumentType(
+        name="decision",
+        validation=(_CARTO, _REFERENCES),
+        description=(
+            "A DMN decision (XML, DMNDI diagram included) detailing an object of the map whose "
+            "type is detailed in DMN."
+        ),
+        label="décision DMN",
+        identity=(IdentityField("key", "Key of the DMN decision.", f"{_KEY}, e.g. 'DMN-REMISE'"),),
+        standard="dmn",
+        syntax="xpath",
+        capability="cartographie:write",
+        read_capability="cartographie:read",
+        locator=_decision,
+        store=stores.DecisionStore(),
+        lister=lists.decisions,
+        index_lister=lists.decisions_indexed,
+        index_facts=f"{DECISIONS_DIR}/",
+        list_filters=(lists.DECISION_DETAIL_OF,),
     ),
     DocumentType(
         name="referentiel_modele",

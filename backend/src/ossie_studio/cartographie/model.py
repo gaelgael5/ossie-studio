@@ -42,6 +42,14 @@ OBJECTS_DIR = f"{CARTO_DIR}/objets"
 TYPE_SUFFIX = ".schema.yaml"
 OBJECT_SUFFIX = ".yaml"
 ARCHIMATE_KEY = "x-archimate"
+# Le standard du document qui détaille les objets du type (ticket 2b16e67b, epic DMN) :
+# liste fermée ; absente, le type n'a pas de document de détail. Seuls les types qui
+# reposent sur `BusinessProcess` peuvent la porter, et elle est figée à la création
+# (la changer rendrait orphelins les fichiers de détail existants).
+DETAILS_KEY = "x-details"
+BPMN, DMN = "bpmn", "dmn"
+DETAIL_STANDARDS = (BPMN, DMN)
+DETAILED_ARCHIMATE = "BusinessProcess"
 # Écarts aux relations permises par ArchiMate, côté type source (ticket 2643fd8f) :
 # `desactivees` et `ajoutees`, chacune une liste de { relation, cibles }.
 RELATIONS_KEY = "x-relations"
@@ -142,9 +150,14 @@ class CartoType:
     # touchés.
     disabled: dict[str, list[str]] = field(default_factory=dict)
     added: dict[str, list[str]] = field(default_factory=dict)
+    # `x-details` tel qu'écrit (« » : absent) ; une valeur hors liste est signalée.
+    details: str = ""
 
     def document(self) -> dict[str, Any]:
-        doc: dict[str, Any] = {"title": self.title, ARCHIMATE_KEY: self.archimate, "type": "object"}
+        doc: dict[str, Any] = {"title": self.title, ARCHIMATE_KEY: self.archimate}
+        if self.details:
+            doc[DETAILS_KEY] = self.details
+        doc["type"] = "object"
         if self.properties:
             doc["properties"] = self.properties
         if self.required:
@@ -226,7 +239,14 @@ def parse_type(slug: str, text: str) -> CartoType:
         required=[str(r) for r in required] if isinstance(required, list) else [],
         disabled=disabled,
         added=added,
+        details=_text_value(data.get(DETAILS_KEY)),
     )
+
+
+def _text_value(value: Any) -> str:
+    """Une valeur écrite à la main, gardée telle quelle pour être signalée si elle
+    n'est pas attendue (jamais devinée)."""
+    return "" if value is None else str(value)
 
 
 def dump_type(ctype: CartoType) -> str:
@@ -257,6 +277,12 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
     for name in ctype.required:
         if name not in ctype.properties:
             problems.append(Problem(where, "required_unknown", field=name))
+    if ctype.details and ctype.details not in DETAIL_STANDARDS:
+        problems.append(Problem(where, "type_details_unknown", ctype.details, field=DETAILS_KEY))
+    elif ctype.details and ctype.archimate != DETAILED_ARCHIMATE:
+        problems.append(
+            Problem(where, "type_details_not_allowed", ctype.archimate, field=DETAILS_KEY)
+        )
     return problems
 
 

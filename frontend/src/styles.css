@@ -4403,6 +4403,24 @@ urban-archimate {
   font-family: var(--font-ui);
   fill: var(--text);
 }
+/* Aperçu d'une décision DMN (ticket c5a78542) : mêmes traits que l'aperçu BPMN. */
+.carto-dmn-shape {
+  fill: var(--panel);
+  stroke: var(--primary);
+  stroke-width: 1;
+}
+.carto-dmn-annotation {
+  fill: none;
+}
+.carto-dmn-knowledge,
+.carto-dmn-source {
+  stroke-dasharray: 3 2;
+}
+/* Une donnée d'entrée DMN non rattachée, sur la vignette d'une décision. */
+.carto-chip-warn {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
 .carto-process-detail {
   margin: 0;
   font-size: 0.9rem;

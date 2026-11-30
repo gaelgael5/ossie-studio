@@ -255,3 +255,55 @@ async def test_regles_par_couple_de_types(space: ApiSpace) -> None:
     assert bad.status_code == 400
     codes = {p["code"] for p in bad.json()["error_args"]["problems"]}
     assert codes == {"computed_field", "computed_template"}
+
+
+async def test_couple_retire_emporte_sa_regle(space: ApiSpace) -> None:
+    """Ticket 692dcd89, critère 3 : la cible retirée du type (couple désactivé dans
+    `x-relations`), sa règle disparaît du fichier d'extension ; les autres restent."""
+    forge_edit(
+        space,
+        {
+            "cartographie/types/service.schema.yaml": (
+                "title: Service\nx-archimate: Serving\ntype: object\n"
+                "properties:\n  libelle:\n    type: string\n"
+            ),
+            "cartographie/types/etape.schema.yaml": (
+                "title: Étape\nx-archimate: BusinessProcess\ntype: object\n"
+            ),
+        },
+    )
+    detail = (await space.client.get(_url(space, "/types/application"))).json()
+    rule = {"relation": "service", "property": "libelle", "template": '"x"'}
+    couples = [{**rule, "target": "processus"}, {**rule, "target": "etape"}]
+    saved = await space.client.put(
+        _url(space, "/types/application"),
+        json={"schema": detail["document"], "relation_computed": couples},
+    )
+    assert saved.status_code == 200, saved.text
+    assert {r["target"] for r in saved.json()["relation_computed"]} == {"processus", "etape"}
+
+    # La cible « processus » retirée de la relation « service » (écran ou agent, sans
+    # renvoyer les règles) : sa règle part avec elle, celle d'« etape » reste.
+    document = dict(detail["document"])
+    document["x-relations"] = {"desactivees": [{"relation": "service", "cibles": ["processus"]}]}
+    answer = await space.client.put(_url(space, "/types/application"), json={"schema": document})
+    assert answer.status_code == 200, answer.text
+    after = (await space.client.get(_url(space, "/types/application"))).json()
+    assert [r["target"] for r in after["relation_computed"]] == ["etape"]
+
+
+async def test_renommer_une_propriete_garde_son_calcul(space: ApiSpace) -> None:
+    """Un renommage de propriété (même position, même définition) fait suivre son champ
+    calculé ; avant la correction, le calcul restait sous l'ancien nom (signalé)."""
+    saved = await _set_computed(space, [{"property": "libelle", "template": '"x"'}])
+    assert saved.status_code == 200, saved.text
+    detail = (await space.client.get(_url(space, "/types/application"))).json()
+    document = dict(detail["document"])
+    document["properties"] = {
+        ("intitule" if k == "libelle" else k): v for k, v in document["properties"].items()
+    }
+    renamed = await space.client.put(_url(space, "/types/application"), json={"schema": document})
+    assert renamed.status_code == 200, renamed.text
+    after = (await space.client.get(_url(space, "/types/application"))).json()
+    assert [c["property"] for c in after["computed"]] == ["intitule"]
+    assert not [p for p in after["problems"] if p["code"] == "computed_field"]

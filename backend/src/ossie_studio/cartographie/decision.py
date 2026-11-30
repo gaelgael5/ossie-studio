@@ -1,0 +1,506 @@
+"""Format d'une décision DMN de la cartographie (enabler c68594d6, epic « Cartographie —
+décisions DMN »). Aligné sur le format d'un processus BPMN (`process.py`, Gael le
+30/11 : « ok »).
+
+Une décision = **un fichier XML DMN standard** (DMN 1.2 à 1.5), dessin compris (section
+**DMNDI**), rangé dans `cartographie/decisions/<clé en minuscules>.dmn`. La clé suit la
+règle des clés de la cartographie (majuscules, chiffres, tirets, unique, figée) ; c'est
+l'`id` du `dmn:definitions`. Elle est distincte de la clé de l'objet détaillé : le
+fichier ne se nomme jamais d'après elle. Ossie **garde le fichier tel quel** : il le lit
+et le contrôle, et n'y change que ce qui doit l'être (l'`id` du document, la référence à
+l'objet détaillé), par des retouches ciblées du texte (`xml_text.py`). Une expression
+FEEL reste du texte : jamais interprétée, jamais réécrite.
+
+**Lien avec la cartographie** : l'extension des composants `urban-bpmn` et `urban-dmn`,
+`<urban:reference cle="…" type="…"/>` dans `extensionElements` (même balise et même
+espace de noms, contrat d'urban-dmn) :
+- sur `dmn:definitions` : l'**objet détaillé**, dont le type porte `x-details: dmn`
+  (facultatif : un fichier importé peut être non rattaché) ;
+- sur une `inputData` ou une `knowledgeSource` : un objet d'un type prévu par
+  `ATTACHABLE` (hypothèse par défaut, Gael : « on verra plus tard »).
+Les décisions secondaires, les modèles de connaissance (BKM) et les services de décision
+restent internes au fichier : aucun rattachement.
+
+Contrôles à la lecture (avec l'élément en cause) : XML illisible (entités refusées) ou
+qui n'est pas du DMN ; dessin absent ; `id` du document différent de la clé ; référence
+vers une clé inexistante ; objet détaillé dont le type ne porte pas `x-details: dmn` ;
+Input Data ou Knowledge Source rattachée à un objet d'un type non prévu.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from xml.etree.ElementTree import Element, ParseError
+
+from defusedxml import DefusedXmlException  # type: ignore[import-untyped]
+from defusedxml import ElementTree as SafeET
+
+from ossie_studio.cartographie.errors import CartographieError, Problem
+from ossie_studio.cartographie.model import (
+    CARTO_DIR,
+    DMN,
+    is_valid_key,
+    object_ref,
+    split_ref,
+)
+from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.cartographie.xml_text import (
+    URBAN_NS,
+    escape_attr,
+    reference_xml,
+    with_id,
+    with_name,
+    with_reference,
+)
+from ossie_studio.repo_files import DiskFiles, RepoFiles
+
+DECISIONS_DIR = f"{CARTO_DIR}/decisions"
+# Ce qu'écrit une décision neuve (DMN 1.5, comme l'éditeur d'Apache KIE).
+DMN15_NS = "https://www.omg.org/spec/DMN/20230324/MODEL/"
+DMNDI15_NS = "https://www.omg.org/spec/DMN/20230324/DMNDI/"
+DC_NS = "http://www.omg.org/spec/DMN/20180521/DC/"
+DI_NS = "http://www.omg.org/spec/DMN/20180521/DI/"
+DECISION_SUFFIX = ".dmn"
+# Les espaces de noms du modèle DMN, par version (1.2 à 1.5).
+DMN_NAMESPACES = {
+    "http://www.omg.org/spec/DMN/20180521/MODEL/": "1.2",
+    "https://www.omg.org/spec/DMN/20191111/MODEL/": "1.3",
+    "https://www.omg.org/spec/DMN/20211108/MODEL/": "1.4",
+    "https://www.omg.org/spec/DMN/20230324/MODEL/": "1.5",
+}
+
+# Ce qu'une Input Data ou une Knowledge Source peut désigner, par type ArchiMate : une
+# seule table, facile à changer (hypothèse par défaut, décision à venir de Gael).
+ATTACHABLE: dict[str, tuple[str, ...]] = {
+    "input_data": ("BusinessObject", "DataObject"),
+    "knowledge_source": ("Constraint", "Principle", "Representation"),
+}
+# Un élément rattaché, selon sa nature (nom local DMN).
+_KINDS = {
+    "definitions": "definitions",
+    "inputData": "input_data",
+    "knowledgeSource": "knowledge_source",
+}
+# Ce que compte une vignette (noms locaux DMN).
+_COUNTED = {
+    "decision": "decisions",
+    "inputData": "inputs",
+    "knowledgeSource": "sources",
+    "businessKnowledgeModel": "knowledge_models",
+    "decisionTable": "tables",
+}
+
+
+def decision_path(key: str) -> str:
+    return f"{DECISIONS_DIR}/{key.lower()}{DECISION_SUFFIX}"
+
+
+def _local(tag: str) -> tuple[str, str]:
+    """(espace de noms, nom local) d'une balise `{ns}nom`."""
+    if tag.startswith("{"):
+        ns, _, name = tag[1:].partition("}")
+        return ns, name
+    return "", tag
+
+
+# --- Lecture ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Reference:
+    """Un élément de la décision rattaché à un objet Ossie."""
+
+    element: str  # id DMN de l'élément
+    kind: str  # definitions | input_data | knowledge_source | other
+    name: str  # nom porté par le XML (la source reste l'objet Ossie)
+    key: str
+    type: str = ""  # slug du type de l'espace, tel que l'extension le garde
+
+    @property
+    def designation(self) -> str:
+        """L'objet désigné : `type/CLÉ`, ou la clé seule sans type."""
+        return object_ref(self.type, self.key) if self.type else self.key
+
+
+@dataclass(frozen=True)
+class Shape:
+    """Une forme du dessin (`dmndi:DMNShape`) : géométrie et nature."""
+
+    element: str
+    kind: str  # nom local de l'élément DMN dessiné
+    name: str
+    x: float
+    y: float
+    width: float
+    height: float
+
+
+@dataclass(frozen=True)
+class Edge:
+    element: str
+    points: tuple[tuple[float, float], ...]
+
+
+@dataclass
+class Decision:
+    """Ce qu'Ossie lit d'un fichier DMN : identité, version, rattachements, nombres,
+    dessin."""
+
+    id: str  # id du dmn:definitions
+    name: str
+    version: str  # 1.2 à 1.5
+    references: list[Reference] = field(default_factory=list)
+    counts: dict[str, int] = field(default_factory=dict)
+    shapes: list[Shape] = field(default_factory=list)
+    edges: list[Edge] = field(default_factory=list)
+    input_ids: list[str] = field(default_factory=list)
+
+    @property
+    def has_diagram(self) -> bool:
+        return bool(self.shapes)
+
+    @property
+    def unattached_inputs(self) -> int:
+        """Les données d'entrée qui ne désignent aucun objet de la cartographie."""
+        attached = {r.element for r in self.references if r.kind == "input_data"}
+        return len([i for i in self.input_ids if i not in attached])
+
+    @property
+    def detail_reference(self) -> Reference | None:
+        """La référence à l'objet détaillé (sur `dmn:definitions`)."""
+        return next((r for r in self.references if r.kind == "definitions"), None)
+
+    @property
+    def detail_of(self) -> str | None:
+        reference = self.detail_reference
+        return reference.key if reference is not None else None
+
+    def detail_in(self, space: Cartographie) -> str | None:
+        """L'objet détaillé (`type/CLÉ`), trouvé dans la cartographie."""
+        reference = self.detail_reference
+        return resolve_reference(space, reference) if reference is not None else None
+
+
+def resolve_reference(space: Cartographie, reference: Reference) -> str | None:
+    """L'objet (`type/CLÉ`) qu'une référence désigne : par son type et sa clé ; à défaut,
+    par sa clé seule si elle n'existe que dans un type (comme le BPMN)."""
+    return space.resolve(reference.designation) or space.resolve(reference.key)
+
+
+def _reference_of(element: Element, model_ns: str) -> tuple[str, str] | None:
+    for child in element:
+        if _local(child.tag) != (model_ns, "extensionElements"):
+            continue
+        for value in child:
+            if _local(value.tag) == (URBAN_NS, "reference") and value.get("cle"):
+                type_slug, key = split_ref(str(value.get("cle")))
+                return key, str(value.get("type") or type_slug or "")
+    return None
+
+
+def parse_decision(text: str) -> Decision:
+    """Lit un fichier DMN. Lève CartographieError « decision_unreadable » (XML illisible
+    ou entités, avec le message de l'analyseur) ou « decision_not_dmn »."""
+    try:
+        root = SafeET.fromstring(text)
+    except (ParseError, DefusedXmlException) as exc:
+        raise CartographieError("decision_unreadable", detail=str(exc)) from None
+    model_ns, local = _local(root.tag)
+    if local != "definitions" or model_ns not in DMN_NAMESPACES:
+        raise CartographieError("decision_not_dmn", detail=root.tag)
+    decision = Decision(
+        id=str(root.get("id") or ""),
+        name=str(root.get("name") or ""),
+        version=DMN_NAMESPACES[model_ns],
+        counts={name: 0 for name in _COUNTED.values()},
+    )
+    names: dict[str, tuple[str, str]] = {}  # id -> (nature, nom)
+    for element in root.iter():
+        ns, name = _local(element.tag)
+        if ns != model_ns:
+            continue
+        element_id = str(element.get("id") or "")
+        if element_id:
+            names[element_id] = (name, str(element.get("name") or ""))
+        if name in _COUNTED:
+            decision.counts[_COUNTED[name]] += 1
+        if name == "inputData":
+            decision.input_ids.append(element_id)
+        found = _reference_of(element, model_ns)
+        if found is not None:
+            decision.references.append(
+                Reference(
+                    element_id,
+                    _KINDS.get(name, "other"),
+                    str(element.get("name") or ""),
+                    found[0],
+                    found[1],
+                )
+            )
+    for drawn in root.iter():
+        ns, name = _local(drawn.tag)
+        if "/DMNDI/" not in ns or name not in ("DMNShape", "DMNEdge"):
+            continue
+        # `dmnElementRef` est un QName : l'élément d'un modèle importé garde son préfixe.
+        target = str(drawn.get("dmnElementRef") or "").rsplit(":", 1)[-1]
+        if name == "DMNShape":
+            bounds = next((c for c in drawn if _local(c.tag)[1] == "Bounds"), None)
+            if bounds is None:
+                continue
+            kind, label = names.get(target, ("", ""))
+            decision.shapes.append(
+                Shape(
+                    target,
+                    kind,
+                    label,
+                    _number(bounds.get("x")),
+                    _number(bounds.get("y")),
+                    _number(bounds.get("width")),
+                    _number(bounds.get("height")),
+                )
+            )
+        else:
+            points = tuple(
+                (_number(w.get("x")), _number(w.get("y")))
+                for w in drawn
+                if _local(w.tag)[1] == "waypoint"
+            )
+            decision.edges.append(Edge(target, points))
+    return decision
+
+
+def _number(value: str | None) -> float:
+    try:
+        return float(value) if value is not None else 0.0
+    except ValueError:
+        return 0.0
+
+
+def check_decision(decision: Decision, path: str, key: str, space: Cartographie) -> list[Problem]:
+    """Les contrôles d'une décision contre la cartographie de la branche."""
+    problems: list[Problem] = []
+
+    def add(code: str, detail: str = "", where: str = "") -> None:
+        problems.append(Problem(path, code, detail, field=where))
+
+    if not decision.has_diagram:
+        add("decision_no_diagram")
+    if decision.id != key:
+        add("decision_id_mismatch", decision.id, "definitions")
+    for ref in decision.references:
+        target = resolve_reference(space, ref)
+        if target is None:
+            add("decision_reference_unknown", ref.key, ref.element)
+            continue
+        if ref.kind == "definitions" and space.details(target) != DMN:
+            add("decision_detail_not_dmn", ref.key, ref.element)
+        allowed = ATTACHABLE.get(ref.kind)
+        if allowed is not None and space.archimate(target) not in allowed:
+            add(f"decision_{ref.kind}_not_allowed", ref.key, ref.element)
+    return problems
+
+
+@dataclass
+class DecisionRead:
+    key: str
+    path: str
+    decision: Decision | None
+    problems: list[Problem]
+
+
+def list_decisions(root: Path) -> list[str]:
+    """Les clés des décisions de la branche (d'après le nom de leur fichier)."""
+    return decision_keys(DiskFiles(root))
+
+
+def decision_keys(files: RepoFiles) -> list[str]:
+    """`list_decisions`, lu par `files` (la copie de travail ou l'index des documents)."""
+    return sorted(
+        rel.rsplit("/", 1)[-1][: -len(DECISION_SUFFIX)].upper()
+        for rel in files.files_in(DECISIONS_DIR, DECISION_SUFFIX, recursive=False)
+    )
+
+
+def decision_summary(text: str) -> dict[str, Any]:
+    """Ce que la liste des décisions montre d'un fichier DMN (calculé une fois, gardé
+    par l'index) : lisible ou non, et pour une décision lisible son nom, sa version,
+    l'objet qu'elle détaille, la présence du dessin et ses nombres."""
+    try:
+        decision = parse_decision(text)
+    except CartographieError:
+        return {"readable": False}
+    return {
+        "readable": True,
+        "name": decision.name,
+        "version": decision.version,
+        "detail_of": decision.detail_of,
+        "has_diagram": decision.has_diagram,
+        "unattached_inputs": decision.unattached_inputs,
+        **decision.counts,
+    }
+
+
+def read_decision(root: Path, key: str, space: Cartographie | None = None) -> DecisionRead:
+    """Lit une décision avec ses contrôles. Refus nommé « decision_not_found »."""
+    path = decision_path(key)
+    file = root / path
+    if not is_valid_key(key) or not file.is_file():
+        raise CartographieError("decision_not_found", status=404, key=key)
+    try:
+        decision = parse_decision(file.read_text(encoding="utf-8"))
+    except UnicodeDecodeError as exc:
+        return DecisionRead(key, path, None, [Problem(path, "decision_unreadable", str(exc))])
+    except CartographieError as exc:
+        detail = str(exc.detail.get("detail", ""))
+        return DecisionRead(key, path, None, [Problem(path, exc.code, detail)])
+    space = space if space is not None else read_cartographie(root)
+    problems = check_decision(decision, path, key, space)
+    return DecisionRead(key, path, decision, sorted(set(problems)))
+
+
+def referenced_objects(decision: Decision, space: Cartographie) -> list[dict[str, Any]]:
+    """Les objets que la décision référence, **noms à jour** : ce que reçoit le
+    composant à l'ouverture (`references`) pour remettre les noms des éléments."""
+    out: dict[str, dict[str, Any]] = {}
+    for ref in decision.references:
+        found = space.find(resolve_reference(space, ref))
+        if found is None or ref.key in out:
+            continue
+        out[ref.key] = {"cle": ref.key, "nom": found[1].name, "type": found[1].type}
+    return list(out.values())
+
+
+def decisions_detailing(root: Path, ref: str) -> list[str]:
+    """Les décisions DMN qui détaillent un objet (`type/CLÉ`)."""
+    space = read_cartographie(root)
+    wanted = space.resolve(ref) or ref
+    out = []
+    for decision_key in list_decisions(root):
+        try:
+            text = (root / decision_path(decision_key)).read_text(encoding="utf-8")
+            if parse_decision(text).detail_in(space) == wanted:
+                out.append(decision_key)
+        except (CartographieError, UnicodeDecodeError):
+            continue
+    return out
+
+
+# --- Écriture -----------------------------------------------------------------------------
+
+
+def with_definitions_id(text: str, key: str) -> str:
+    """Le même texte, l'`id` du `dmn:definitions` remplacé par la clé (ajouté s'il
+    manque). Rien d'autre ne change."""
+    return with_id(text, "definitions", key, "decision_not_dmn")
+
+
+def with_detail(text: str, key: str | None, type_slug: str = "") -> str:
+    """Le même texte, le `dmn:definitions` rattaché à l'objet détaillé `key` (None :
+    rattachement retiré). Seule la référence change ; le conteneur créé suit la
+    `description` du document (ordre du schéma DMN)."""
+    return with_reference(
+        text, "definitions", key, type_slug, missing="decision_not_dmn", leading=("description",)
+    )
+
+
+def save_decision(root: Path, key: str, text: str, *, create: bool) -> list[Problem]:
+    """Écrit une décision (création, import ou enregistrement de l'éditeur) : le texte
+    tel quel, l'`id` du document aligné sur la clé. Refus nommés (rien n'est écrit) :
+    clé invalide, décision déjà présente ou absente, XML illisible ou pas du DMN, dessin
+    absent, référence vers une clé inexistante ou d'un type non prévu."""
+    if not is_valid_key(key):
+        raise CartographieError("decision_key_invalid", key=key)
+    path = decision_path(key)
+    exists = (root / path).exists()
+    if create and exists:
+        raise CartographieError("decision_exists", status=409, key=key)
+    if not create and not exists:
+        raise CartographieError("decision_not_found", status=404, key=key)
+    parse_decision(text)  # illisible ou pas du DMN : refusé avec le message de l'analyseur
+    text = with_definitions_id(text, key)
+    problems = check_decision(parse_decision(text), path, key, read_cartographie(root))
+    if problems:
+        raise CartographieError("decision_invalid", problems=problems, key=key)
+    (root / DECISIONS_DIR).mkdir(parents=True, exist_ok=True)
+    (root / path).write_text(text, encoding="utf-8")
+    return []
+
+
+def delete_decision(root: Path, key: str) -> None:
+    """Supprime le fichier d'une décision ; jamais les objets rattachés."""
+    path = root / decision_path(key)
+    if not is_valid_key(key) or not path.is_file():
+        raise CartographieError("decision_not_found", status=404, key=key)
+    path.unlink()
+
+
+# --- Écritures de l'écran -------------------------------------------------------------------
+
+
+def new_decision_xml(
+    key: str, name: str, detail_of: str | None = None, detail_type: str = ""
+) -> str:
+    """Une décision neuve (DMN 1.5) : une décision portant le nom saisi, dessinée."""
+    escaped = escape_attr(name)
+    reference = reference_xml(detail_of, detail_type) if detail_of else ""
+    extension = f"\n  <extensionElements>{reference}</extensionElements>" if detail_of else ""
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="{DMN15_NS}" xmlns:dmndi="{DMNDI15_NS}"
+    xmlns:dc="{DC_NS}" xmlns:di="{DI_NS}"
+    id="{key}" name="{escaped}" namespace="https://ossie.studio/dmn/{key.lower()}"
+    exporter="Ossie Studio">{extension}
+  <decision id="Decision_1" name="{escaped}" />
+  <dmndi:DMNDI>
+    <dmndi:DMNDiagram id="DMNDiagram_1">
+      <dmndi:DMNShape id="DMNShape_Decision_1" dmnElementRef="Decision_1">
+        <dc:Bounds x="160" y="100" width="180" height="80" />
+      </dmndi:DMNShape>
+    </dmndi:DMNDiagram>
+  </dmndi:DMNDI>
+</definitions>
+"""
+
+
+def with_decision_name(text: str, name: str) -> str:
+    """Le même texte, le nom du `dmn:definitions` remplacé (ajouté s'il manque)."""
+    return with_name(text, "definitions", name, "decision_not_dmn")
+
+
+# --- Aperçu d'une vignette ------------------------------------------------------------------
+
+_PREVIEW_KINDS = {
+    "decision": "decision",
+    "inputData": "input",
+    "knowledgeSource": "source",
+    "businessKnowledgeModel": "knowledge",
+    "decisionService": "service",
+    "textAnnotation": "annotation",
+}
+
+
+def preview(decision: Decision, space: Cartographie) -> dict[str, Any]:
+    """L'aperçu du dessin : les formes (géométrie, nature simplifiée, libellé — le nom à
+    jour pour un élément rattaché) et les liens (leurs points)."""
+    by_element = {r.element: r for r in decision.references}
+
+    def label(shape: Shape) -> str:
+        ref = by_element.get(shape.element)
+        found = space.find(resolve_reference(space, ref)) if ref else None
+        return found[1].name if found else shape.name
+
+    return {
+        "boxes": [
+            {
+                "x": s.x,
+                "y": s.y,
+                "l": s.width,
+                "h": s.height,
+                "kind": _PREVIEW_KINDS.get(s.kind, "other"),
+                "label": label(s),
+            }
+            for s in decision.shapes
+        ],
+        "links": [{"points": [list(p) for p in e.points]} for e in decision.edges if e.points],
+    }

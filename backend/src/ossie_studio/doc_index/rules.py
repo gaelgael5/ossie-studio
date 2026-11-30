@@ -37,6 +37,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from ossie_studio.cartographie.decision import list_decisions, read_decision
 from ossie_studio.cartographie.diagram import CLEANED_ON_OPEN, list_diagrams, read_diagram
 from ossie_studio.cartographie.diagram import WARNINGS as DIAGRAM_WARNINGS
 from ossie_studio.cartographie.errors import CartographieError
@@ -199,13 +200,14 @@ _CARTO_WARNINGS = ("property_referentiel_unknown", "type_extend_orphan")
 _CARTO_WARNING_PREFIXES = ("referentiel_link_",)
 # Déjà une référence cassée (`references`, références sortantes de l'index) : une
 # extrémité de relation, un document, des règles ou un graphique cités par un modèle,
-# un objet cité par un processus, introuvables.
+# un objet cité par un processus ou une décision DMN, introuvables.
 _CARTO_SKIPPED = (
     "relation_endpoint_unknown",
     "model_document_missing",
     "rules_missing",
     "graphic_missing",
     "process_reference_unknown",
+    "decision_reference_unknown",
 )
 # Ce qu'un modèle signale sans bloquer (ticket 8b97e443) : une entrée du graphique qui
 # ne correspond à rien (ignorée), un document gardé que plus rien n'affiche (retiré à
@@ -217,8 +219,9 @@ _ALL_CARTO_WARNINGS = frozenset(_CARTO_WARNINGS) | _MODEL_WARNINGS
 class CartoRule:
     """Le validateur de la cartographie : types et objets (schéma du type, relation
     permise par les règles effectives du type source, clés en double…), puis, avec le
-    même espace lu, les modèles (fichier, règles, graphique) et les processus BPMN
-    (ticket 8b97e443 ; sans le contrôle XSD, trop lourd pour chaque passe). Un fichier
+    même espace lu, les modèles (fichier, règles, graphique), les processus BPMN
+    (ticket 8b97e443 ; sans le contrôle XSD, trop lourd pour chaque passe) et les
+    décisions DMN (ticket c68594d6). Un fichier
     de règles partagé par plusieurs modèles ne donne qu'une ligne par problème."""
 
     name = "carto"
@@ -234,6 +237,12 @@ class CartoRule:
         for key in list_processes(view):
             try:
                 problems += read_process(view, key, space=space).problems
+            except CartographieError:
+                continue
+        # Les décisions DMN (ticket c68594d6), lues comme les processus.
+        for key in list_decisions(view):
+            try:
+                problems += read_decision(view, key, space=space).problems
             except CartographieError:
                 continue
         out: list[Finding] = []

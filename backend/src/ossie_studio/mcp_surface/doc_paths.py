@@ -155,7 +155,7 @@ def _apply_one(doc: Any, segments: list[str | int], operation: Operation) -> Non
         node[last] = operation.value
 
 
-# --- XPath (BPMN) -------------------------------------------------------------------------
+# --- XPath (BPMN, DMN) --------------------------------------------------------------------
 
 NAMESPACES = {
     "bpmn": "http://www.omg.org/spec/BPMN/20100524/MODEL",
@@ -170,6 +170,11 @@ _ATTRIBUTE = re.compile(r"^(.*)/@([A-Za-z_][\w.-]*(?::[A-Za-z_][\w.-]*)?)$")
 
 def _namespaces(root: Any) -> dict[str, str]:
     found = {k: v for k, v in (root.nsmap or {}).items() if k}
+    # Une décision DMN (ticket 970e183d) : `dmn:` et `dmndi:` désignent les espaces de noms
+    # de sa version, même quand le fichier écrit le modèle sans préfixe (dmn-js).
+    model = etree.QName(root).namespace or ""
+    if "/spec/DMN/" in model and model.endswith("/MODEL/"):
+        found.update(dmn=model, dmndi=model[: -len("MODEL/")] + "DMNDI/")
     return {**found, **NAMESPACES}
 
 
