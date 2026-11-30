@@ -740,9 +740,8 @@ function PropertiesSection({
             propertyGrid en édition ; le type se modifie dans sa propre fiche (la
             fenêtre par-dessus l'objet était un malentendu). */}
         {canWrite && !editing ? (
-          <button type="button" className="btn btn-sm" onClick={onEdit}>
-            {t('cartoEditObject')}
-          </button>
+          // Un crayon plutôt qu'un libellé (Gael, 30/11) ; le libellé reste en infobulle et pour les lecteurs d'écran.
+          <IconButton icon="edit" label={t('cartoEditObject')} onClick={onEdit} />
         ) : null}
         {typeSlug ? (
           <Link to={`/cartographie/types/${encodeURIComponent(typeSlug)}`} className="link-strong small">
