@@ -64,6 +64,15 @@ Identity: `key` and `document`. Content: the markdown text. The document must be
 manifest's `documents` (`contract_document_not_found`); a document marked from raw is read here
 but not written (`contract_document_not_written`).
 
+## Searching
+
+`list_documents` lists contracts and their documents from the index, without reading the files.
+`search` on `contrat` matches the name, the documents' subjects and the text of the written
+documents; on `contrat_document`, the subject and the text of a written document. A document
+marked from raw is listed once, under the contract that exposes it (`source`, `chemin`), found by
+its subject; its text stays the raw document's and is not indexed again. A deposited contract is
+not collected in raw: this is the only way to find it by search.
+
 ## Flows
 
 A Flow relationship of the map lists the contracts it uses (`contrats`, document type

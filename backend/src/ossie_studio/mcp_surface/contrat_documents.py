@@ -40,14 +40,18 @@ from ossie_studio.contrats.format import (
     parse_contract,
     raw_contract_format,
     raw_document_path,
+    raw_document_rel,
     read_contract,
     remove_document,
     remove_version,
     save_contract,
     save_document_text,
     source_exists,
+    source_manifest_path,
     version_content_path,
 )
+from ossie_studio.contrats.indexed import DOCUMENT_FACT, MANIFEST_FACT, is_manifest
+from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface.document_type_base import (
     Document,
@@ -304,9 +308,7 @@ class ContratVersionStore:
         if create and existing is not None:
             raise _refusal(ContractError("contract_version_taken", name), "version")
         try:
-            deposit_version(
-                root, key, name, default_filename(content), content.encode()
-            )
+            deposit_version(root, key, name, default_filename(content), content.encode())
         except ContractError as exc:
             raise _refusal(exc) from None
         return []
@@ -348,7 +350,71 @@ class ContratDocumentStore:
             raise _refusal(exc, "document") from None
 
 
-# --- Listes ------------------------------------------------------------------------------------
+# --- Listes : fichiers ou index (ticket 050b96ea) ----------------------------------------------
+
+
+class _FileContrats:
+    """Les contrats d'une copie de travail."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def contracts(self) -> dict[str, Contract]:
+        return load_contracts(self.root)
+
+    def written_text(self, key: str, document_key: str) -> str:
+        try:
+            return (self.root / document_path(key, document_key)).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return ""
+
+    def raw_document(self, source: str, path: str) -> str | None:
+        return raw_document_path(self.root, source, path)
+
+    def version(self, path: str) -> str | None:
+        return None  # celle du fichier, calculée par la liste
+
+
+class _IndexContrats:
+    """Les contrats d'une vue, lus dans l'index : le texte des manifestes et des documents
+    rédigés (`contrats.indexed`), et la présence des copies tenues dans raw."""
+
+    def __init__(self, snap: Snapshot) -> None:
+        self._files = snap.files
+
+    def _text(self, path: str, fact: str) -> str | None:
+        found = self._files.get(path)
+        value = (found[1] or {}).get(fact) if found is not None else None
+        return value if isinstance(value, str) else None
+
+    def contracts(self) -> dict[str, Contract]:
+        out: dict[str, Contract] = {}
+        for path in sorted(p for p in self._files if is_manifest(p)):
+            text = self._text(path, MANIFEST_FACT)
+            if text is None:
+                continue
+            try:
+                contract = parse_contract(text)
+            except ContractError:
+                continue
+            out.setdefault(contract.key, contract)
+        return out
+
+    def written_text(self, key: str, document_key: str) -> str:
+        return self._text(document_path(key, document_key), DOCUMENT_FACT) or ""
+
+    def raw_document(self, source: str, path: str) -> str | None:
+        rel = raw_document_rel(source, path)
+        if rel is None or source_manifest_path(source) not in self._files:
+            return None
+        return rel if rel in self._files else None
+
+    def version(self, path: str) -> str | None:
+        found = self._files.get(path)
+        return found[0] if found is not None else None
+
+
+_Contrats = _FileContrats | _IndexContrats
 
 
 def _given(query: ListQuery, name: str) -> str | None:
@@ -356,18 +422,13 @@ def _given(query: ListQuery, name: str) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _version(root: Path, path: str | None) -> str | None:
-    if path is None or not (root / path).is_file():
-        return None
-    return git_blob_sha((root / path).read_bytes())
-
-
-def contrats(root: Path, query: ListQuery) -> list[Item]:
-    """Les contrats de l'espace : clé, nom, format, versions et documents."""
+def _contrats(provider: _Contrats, query: ListQuery) -> list[Item]:
+    """Les contrats de l'espace : clé, nom, format, versions et documents. La recherche
+    porte sur le nom, les sujets des documents et le texte des documents rédigés."""
     wanted = _given(query, "key")
     fmt = query.filters.get("format")
     out = []
-    for key, contract in sorted(load_contracts(root).items()):
+    for key, contract in sorted(provider.contracts().items()):
         if (wanted and key != wanted) or (fmt and contract.format != fmt):
             continue
         path = manifest_path(key)
@@ -376,16 +437,11 @@ def contrats(root: Path, query: ListQuery) -> list[Item]:
             "versions": [v.name for v in contract.versions],
             "documents": [d.key for d in contract.documents],
         }
-        text = " ".join([contract.name, *(d.subject for d in contract.documents)])
+        written = [provider.written_text(key, d.key) for d in contract.documents if d.written]
+        text = " ".join([contract.name, *(d.subject for d in contract.documents), *written])
+        name = contract.name or key
         out.append(
-            Item(
-                {"key": key},
-                contract.name or key,
-                path,
-                summary,
-                text=text,
-                version=_version(root, path),
-            )
+            Item({"key": key}, name, path, summary, text=text, version=provider.version(path))
         )
     return out
 
@@ -408,44 +464,63 @@ def contrat_versions(root: Path, query: ListQuery) -> list[Item]:
             if not version.deposited:
                 summary.update(source=version.source, chemin=version.path)
             out.append(
-                Item(
-                    {"key": key, "version": version.name},
-                    f"{key} {version.name}",
-                    path,
-                    summary,
-                    version=_version(root, path),
-                )
+                Item({"key": key, "version": version.name}, f"{key} {version.name}", path, summary)
             )
     return out
 
 
-def contrat_documents(root: Path, query: ListQuery) -> list[Item]:
-    """Les documents des contrats : rédigés, ou marqués depuis raw (lecture seule)."""
+def _contrat_documents(provider: _Contrats, query: ListQuery) -> list[Item]:
+    """Les documents des contrats : rédigés (la recherche porte sur leur texte), ou
+    marqués depuis raw (lecture seule). Un document marqué n'est listé qu'une fois, sous
+    le contrat qui l'expose ; son texte est celui d'un document de raw, il n'est pas
+    repris ici."""
     wanted = _given(query, "key")
     out = []
-    for key, contract in sorted(load_contracts(root).items()):
+    for key, contract in sorted(provider.contracts().items()):
         if wanted and key != wanted:
             continue
         for document in contract.documents:
-            path = document_content_path(root, contract, document) or document_path(
-                key, document.key
-            )
             summary: dict[str, Any] = {
                 "subject": document.subject,
                 "origin": "written" if document.written else "raw",
             }
             if document.version:
                 summary["version"] = document.version
-            if not document.written:
+            if document.written:
+                path = document_path(key, document.key)
+                text = f"{document.subject} {provider.written_text(key, document.key)}"
+            else:
                 summary.update(source=document.source, chemin=document.path)
+                path = (
+                    provider.raw_document(document.source, document.path)
+                    or raw_document_rel(document.source, document.path)
+                    or ""
+                )
+                text = document.subject
             out.append(
                 Item(
                     {"key": key, "document": document.key},
                     document.subject or document.key,
                     path,
                     summary,
-                    text=document.subject,
-                    version=_version(root, path),
+                    text=text,
+                    version=provider.version(path) if path else None,
                 )
             )
     return out
+
+
+def contrats(root: Path, query: ListQuery) -> list[Item]:
+    return _contrats(_FileContrats(root), query)
+
+
+def contrats_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    return _contrats(_IndexContrats(snap), query)
+
+
+def contrat_documents(root: Path, query: ListQuery) -> list[Item]:
+    return _contrat_documents(_FileContrats(root), query)
+
+
+def contrat_documents_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    return _contrat_documents(_IndexContrats(snap), query)

@@ -44,6 +44,7 @@ from ossie_studio.cartographie.diagram import (
 from ossie_studio.cartographie.model import is_valid_key, object_path, type_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
 from ossie_studio.cartographie.space import read_cartographie
+from ossie_studio.contrats.format import CONTRATS_DIR
 from ossie_studio.domains.documents import DOMAINS_DIR
 from ossie_studio.governance import classification_rules as classification_rule_service
 from ossie_studio.governance import tag_rules as tag_rule_service
@@ -1051,6 +1052,10 @@ DOCUMENT_TYPES = (
         locator=contrat_documents.locate_contrat,
         store=contrat_documents.ContratStore(),
         lister=contrat_documents.contrats,
+        # La recherche passe par l'index (ticket 050b96ea) : nom, sujets et texte des
+        # documents rédigés ; un contrat déposé n'est pas collecté dans raw.
+        index_lister=contrat_documents.contrats_indexed,
+        index_facts=f"{CONTRATS_DIR}/",
         list_filters=(contrat_documents.FORMAT,),
     ),
     DocumentType(
@@ -1096,6 +1101,10 @@ DOCUMENT_TYPES = (
         locator=contrat_documents.locate_document,
         store=contrat_documents.ContratDocumentStore(),
         lister=contrat_documents.contrat_documents,
+        # Par l'index aussi (ticket 050b96ea) ; les sources pour la copie d'un document
+        # marqué depuis raw.
+        index_lister=contrat_documents.contrat_documents_indexed,
+        index_facts=(f"{CONTRATS_DIR}/", f"{SOURCES_DIR}/"),
     ),
     DocumentType(
         name="schema_raw",

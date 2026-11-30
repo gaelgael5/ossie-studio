@@ -247,9 +247,7 @@ def dump_contract(contract: Contract) -> str:
 
 
 def source_exists(root: Path, source: str) -> bool:
-    return (
-        is_valid_source_slug(source) and (root / SOURCES_DIR / source / MANIFEST_FILENAME).is_file()
-    )
+    return is_valid_source_slug(source) and (root / source_manifest_path(source)).is_file()
 
 
 def _raw_dir(root: Path, source: str) -> Path:
@@ -291,11 +289,23 @@ def raw_contract_declared_version(root: Path, fmt: str, source: str, path: str) 
     return next((e.version for e in entries if e.source == path), "")
 
 
+def source_manifest_path(source: str) -> str:
+    return f"{SOURCES_DIR}/{source}/{MANIFEST_FILENAME}"
+
+
+def raw_document_rel(source: str, path: str) -> str | None:
+    """Où la collecte tient la copie d'un markdown (`raw/docs/<chemin>`), sans vérifier
+    qu'elle existe ; None pour une source ou un chemin invalides."""
+    if not is_valid_source_slug(source) or not path or ".." in PurePosixPath(path).parts:
+        return None
+    return f"{SOURCES_DIR}/{source}/{RAW_DIR}/{DOCS_DIR}/{path}"
+
+
 def raw_document_path(root: Path, source: str, path: str) -> str | None:
     """Le chemin de la copie d'un markdown collecté (`raw/docs/<chemin>`), ou None."""
-    if not source_exists(root, source) or not path or ".." in PurePosixPath(path).parts:
+    rel = raw_document_rel(source, path)
+    if rel is None or not source_exists(root, source):
         return None
-    rel = f"{SOURCES_DIR}/{source}/{RAW_DIR}/{DOCS_DIR}/{path}"
     return rel if (root / rel).is_file() else None
 
 
