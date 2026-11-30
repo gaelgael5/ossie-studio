@@ -32,6 +32,8 @@ import type { Props } from './FoldedProperties'
 import { ReferentielFields, linkedProperties, useLinkChoices } from './ReferentielFields'
 import { longDate } from './dates'
 import { cartoModelPath } from './ModelsTab'
+import { NewDecisionDialog } from './DecisionDialogs'
+import { cartoDecisionPath } from './DecisionsTab'
 import { NewProcessDialog } from './ProcessDialogs'
 import { cartoProcessPath } from './ProcessesTab'
 import { cartoObjectPath } from './ObjectsTab'
@@ -540,7 +542,9 @@ function ObjectEditor({
           {detail?.details === 'bpmn' ? (
             <BpmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
-          {detail?.details === 'dmn' ? <DmnDetailSection /> : null}
+          {detail?.details === 'dmn' ? (
+            <DmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
+          ) : null}
           {detail && (detail.models?.length ?? 0) > 0 ? <ModelsSection models={detail.models} /> : null}
           {isRelation && detail ? <RuleSection catalog={catalog} detail={detail} /> : null}
           <FileSection detail={detail} typeSlug={type} keyValue={key} />
@@ -914,14 +918,61 @@ function RelationRow({
 
 /** Le détail BPMN d'un processus métier (epic « Cartographie — processus BPMN », ticket
  * 7e061c3e) : l'ouvrir s'il existe, sinon le créer, rattaché à ce processus métier. */
-/** « Détail DMN » : la section des objets d'un type `x-details: dmn` (ticket 2b16e67b) ;
- * les décisions rattachées viennent avec l'onglet Décisions. */
-function DmnDetailSection() {
+/** « Détail DMN » : la section des objets d'un type `x-details: dmn` (tickets 2b16e67b
+ * et c5a78542) : ouvrir les décisions qui détaillent l'objet, ou en créer une. */
+function DmnDetailSection({
+  spaceId,
+  branchId,
+  detail,
+  objects,
+  readOnly,
+}: {
+  spaceId: string
+  branchId: string
+  detail: CartoObjectDetail
+  objects: CartoObjectSummary[]
+  readOnly: boolean
+}) {
   const { t } = useTranslation()
+  const [creating, setCreating] = useState(false)
+  const decisions = detail.decisions ?? []
+  const all = useQuery({
+    queryKey: ['carto-decisions', spaceId, branchId],
+    queryFn: () => api.listCartoDecisions(spaceId, branchId),
+    enabled: creating,
+  })
+  // Une décision DMN ne détaille qu'un objet dont le type se détaille en DMN.
+  const choices = objects
+    .filter((o) => o.details === 'dmn')
+    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
   return (
     <section className="panel carto-section" aria-label={t('cartoDmnDetail')}>
       <h2 className="carto-detail-title">{t('cartoDmnDetail')}</h2>
-      <p className="empty-note">{t('cartoDmnDetailNone')}</p>
+      {decisions.length > 0 ? (
+        <div className="row carto-bpmn-links">
+          {decisions.map((key, i) => (
+            <Link key={key} to={cartoDecisionPath(key)} className={`btn${i === 0 ? ' btn-primary' : ''}`}>
+              {decisions.length === 1 ? t('cartoOpenDmnDetail') : t('cartoOpenDmnDetailKey', { key })}
+            </Link>
+          ))}
+        </div>
+      ) : readOnly ? (
+        <p className="muted small">{t('cartoNoDmnDetail')}</p>
+      ) : (
+        <button type="button" className="btn" onClick={() => setCreating(true)}>
+          {t('cartoCreateDmnDetail')}
+        </button>
+      )}
+      {creating ? (
+        <NewDecisionDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          choices={choices}
+          taken={new Set((all.data?.decisions ?? []).map((d) => d.key))}
+          initialDetail={detail.ref}
+          onClose={() => setCreating(false)}
+        />
+      ) : null}
     </section>
   )
 }

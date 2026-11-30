@@ -126,6 +126,8 @@ function setup(
     schema?: Record<string, unknown>
     categories?: { categories: { slug: string; label: string }[]; properties: Record<string, string> }
     computed?: { property: string; mode: string }[]
+    /** Objets en plus dans la liste (ticket c5a78542 : un objet d'un type `x-details: dmn`). */
+    extraObjects?: Record<string, unknown>[]
   } = {},
 ) {
   const calls: Call[] = []
@@ -165,7 +167,7 @@ function setup(
           extend_path: 'cartographie/types/application.extend.yaml',
         }
       }
-      else if (path === `${BASE}/objets` && method === 'GET') body = { readonly: false, objects: OBJECTS }
+      else if (path === `${BASE}/objets` && method === 'GET') body = { readonly: false, objects: [...OBJECTS, ...(options.extraObjects ?? [])] }
       else if (path === `${BASE}/modeles`) body = { readonly: false, models: [], rules: [] }
       else if (path === `${BASE}/processus`) body = { readonly: false, processes: [] }
       else if (path === `${BASE}/objets` && method === 'POST') {
@@ -178,6 +180,7 @@ function setup(
         body = { ...app, revision: 'draft:2' }
       } else if (path === `${BASE}/objets/application/APP-BOUTIQUE`) body = app
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PRISE-COMMANDE`) body = PRISE
+      else if (path === `${BASE}/objets/processus-de-vente/DEC-DETAILLEE`) body = { ...PRISE, key: 'DEC-DETAILLEE', ref: 'processus-de-vente/DEC-DETAILLEE', name: 'Remise détaillée', details: 'dmn', relations: { outgoing: [], incoming: [] }, processes: [], decisions: ['DMN-REMISE'] }
       else if (path === `${BASE}/objets/processus-de-vente/DEC-REMISE`) body = { ...PRISE, key: 'DEC-REMISE', ref: 'processus-de-vente/DEC-REMISE', name: 'Remise client', details: 'dmn', relations: { outgoing: [], incoming: [] }, processes: [] }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT` && method === 'DELETE') body = { deleted: 'PRC-PAIEMENT' }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT`) body = { ...PRISE, key: 'PRC-PAIEMENT', ref: 'processus-de-vente/PRC-PAIEMENT', name: 'Paiement en ligne', relations: { outgoing: [], incoming: [] }, processes: [] }
@@ -517,11 +520,29 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     )
   })
 
-  it('la section de détail suit x-details : « Détail DMN », pas de BPMN (ticket 2b16e67b)', async () => {
-    setup('/cartographie/objets/processus-de-vente/DEC-REMISE')
+  it('la section de détail suit x-details : « Détail DMN », pas de BPMN (tickets 2b16e67b, c5a78542)', async () => {
+    setup('/cartographie/objets/processus-de-vente/DEC-REMISE', {
+      extraObjects: [summary('DEC-REMISE', 'processus-de-vente', 'Processus de vente', 'BusinessProcess', 'Remise client', { details: 'dmn' })],
+    })
     await screen.findByRole('heading', { name: 'Remise client' })
-    expect(screen.getByRole('region', { name: 'Détail DMN' })).toBeInTheDocument()
+    const section = screen.getByRole('region', { name: 'Détail DMN' })
     expect(screen.queryByRole('region', { name: 'Détail BPMN' })).not.toBeInTheDocument()
+    // Pas encore de décision : « Créer le détail DMN », objet détaillé déjà choisi.
+    const user = userEvent.setup()
+    await user.click(within(section).getByRole('button', { name: 'Créer le détail DMN' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouvelle décision' })
+    expect(within(dialog).getByLabelText('Objet détaillé')).toHaveValue('processus-de-vente/DEC-REMISE')
+    expect(within(dialog).getByLabelText('Clé')).toHaveValue('DMN-REMISE-CLIENT')
+  })
+
+  it('une décision existe : « Ouvrir le détail DMN » (ticket c5a78542, critère 3)', async () => {
+    setup('/cartographie/objets/processus-de-vente/DEC-DETAILLEE')
+    await screen.findByRole('heading', { name: 'Remise détaillée' })
+    const section = screen.getByRole('region', { name: 'Détail DMN' })
+    expect(within(section).getByRole('link', { name: 'Ouvrir le détail DMN' })).toHaveAttribute(
+      'href',
+      '/cartographie/decisions/DMN-REMISE',
+    )
   })
 
   it('« Créer le détail BPMN » propose le processus métier déjà choisi', async () => {

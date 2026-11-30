@@ -8,6 +8,7 @@ import { errorMessages } from '../errors'
 import { asciiLower } from '../slug'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { Check, Dialog } from './DialogParts'
 import { ProcessPreview } from './ProcessPreview'
 import { cartoProcessPath } from './ProcessesTab'
 import { IconButton } from '../components/IconButton'
@@ -90,21 +91,6 @@ function DetailField({
   )
 }
 
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  const { t } = useTranslation()
-  return (
-    <div role="dialog" aria-label={title} className="dialog-backdrop">
-      <div className="panel dialog-panel stack">
-        <div className="row dialog-head">
-          <h2>{title}</h2>
-          <IconButton icon="close" label={t('close')} onClick={onClose} />
-        </div>
-        {children}
-      </div>
-    </div>
-  )
-}
-
 export function NewProcessDialog({
   spaceId,
   branchId,
@@ -164,18 +150,6 @@ export function NewProcessDialog({
         </BusyButton>
       </div>
     </Dialog>
-  )
-}
-
-function Check({ state, children }: { state: 'ok' | 'warn' | 'ko'; children: React.ReactNode }) {
-  const mark = { ok: '✓', warn: '!', ko: '✗' }[state]
-  return (
-    <li className={`carto-check carto-check-${state}`}>
-      <span className="carto-check-mark" aria-hidden="true">
-        {mark}
-      </span>
-      {children}
-    </li>
   )
 }
 

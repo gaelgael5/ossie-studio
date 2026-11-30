@@ -52,6 +52,8 @@ const MAIN_NAV: NavEntry[] = [
       { key: 'cartoTabModels', to: '/cartographie/modeles', capability: 'cartographie:read', prefix: '/cartographie/modeles' },
       // Les processus BPMN (epic « Cartographie — processus BPMN », Gael).
       { key: 'cartoTabProcesses', to: '/cartographie/processus', capability: 'cartographie:read', prefix: '/cartographie/processus' },
+      // Les décisions DMN, après les processus (epic « Cartographie — décisions DMN »).
+      { key: 'cartoTabDecisions', to: '/cartographie/decisions', capability: 'cartographie:read', prefix: '/cartographie/decisions' },
     ],
   },
   { key: 'navGovernance', to: '/governance/tags', capability: 'governance:read', prefix: '/governance' },

@@ -2008,6 +2008,8 @@ export interface CartoObjectDetail {
   models: { slug: string; name: string }[]
   /** Les processus BPMN qui le détaillent (epic « Cartographie — processus BPMN »). */
   processes?: string[]
+  /** Les décisions DMN qui détaillent l'objet (ticket c5a78542). */
+  decisions?: string[]
   /** Ses valeurs dans les référentiels liés à son type (ticket 43478978). */
   referentiel_links?: CartoObjectReferentielLink[]
   /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */
@@ -2229,6 +2231,66 @@ export interface CartoProcessCheck {
 }
 
 export interface CartoProcessBody {
+  key: string
+  name: string
+  detail_of: string | null
+}
+
+// --- Décisions DMN (epic « Cartographie — décisions DMN », ticket c5a78542) ------------------
+
+/** L'aperçu du dessin d'une décision : formes (nature simplifiée) et liens (points). */
+export interface CartoDecisionPreview {
+  boxes: {
+    x: number
+    y: number
+    l: number
+    h: number
+    kind: 'decision' | 'input' | 'source' | 'knowledge' | 'service' | 'annotation' | 'other'
+    label: string
+  }[]
+  links: { points: number[][] }[]
+}
+
+export interface CartoDecisionSummary {
+  key: string
+  name: string
+  path: string
+  errors: number
+  readable: boolean
+  /** DMN 1.2 à 1.5 ; null pour un fichier illisible. */
+  version: string | null
+  /** L'objet détaillé ; null : non rattachée. */
+  detail_of: { key: string; ref: CartoRef; name: string | null; exists: boolean } | null
+  decisions: number
+  inputs: number
+  sources: number
+  knowledge_models: number
+  tables: number
+  /** Données d'entrée qui ne désignent aucun objet de la cartographie. */
+  unattached_inputs: number
+  preview: CartoDecisionPreview
+  dates: CartoDates | null
+  state: 'created' | 'modified' | null
+}
+
+export interface CartoDecisionCheck {
+  valid: boolean
+  error: { code: string; detail?: string } | null
+  version?: string
+  has_diagram?: boolean
+  decisions?: number
+  inputs?: number
+  sources?: number
+  knowledge_models?: number
+  tables?: number
+  unattached_inputs?: number
+  attached?: number
+  name?: string
+  suggested_key?: string
+  preview?: CartoDecisionPreview
+}
+
+export interface CartoDecisionBody {
   key: string
   name: string
   detail_of: string | null
@@ -3209,6 +3271,38 @@ export const api = {
     apiFetch<{ deleted: string; revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}`, {
       method: 'DELETE',
     }),
+  listCartoDecisions: (spaceId: string, branchId: string) =>
+    apiFetch<{ decisions: CartoDecisionSummary[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions`),
+  /** Une décision : sa vignette, ses problèmes et le fichier tel qu'il est rangé. */
+  getCartoDecision: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<CartoDecisionSummary & { problems: CartoProblem[]; content: string }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
+    ),
+  createCartoDecision: (spaceId: string, branchId: string, body: CartoDecisionBody) =>
+    apiFetch<CartoDecisionSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  checkCartoDecisionImport: (spaceId: string, branchId: string, body: { content: string; filename: string }) =>
+    apiFetch<CartoDecisionCheck>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/verifier`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  importCartoDecision: (spaceId: string, branchId: string, body: CartoDecisionBody & { content: string }) =>
+    apiFetch<CartoDecisionSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/importer`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  attachCartoDecision: (spaceId: string, branchId: string, key: string, detailOf: string | null) =>
+    apiFetch<CartoDecisionSummary & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/rattacher`,
+      { method: 'POST', body: JSON.stringify({ detail_of: detailOf }) },
+    ),
+  deleteCartoDecision: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<{ deleted: string; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+    ),
   /** La boîte à outils de l'éditeur BPMN : « Liés au processus », puis les autres. */
   getCartoProcessToolbox: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ detail_of: string | null; groupes: CartoToolGroup[] }>(

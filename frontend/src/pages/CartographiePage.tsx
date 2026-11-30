@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { ArchimateTypeInfo, CartoCatalog, CartoProcessSummary, CartoTypeSummary } from '../apiClient'
+import type { ArchimateTypeInfo, CartoCatalog, CartoDecisionSummary, CartoProcessSummary, CartoTypeSummary } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
@@ -17,6 +17,8 @@ import { ModelsTab, MODELS_TAB_PATH } from '../cartographie/ModelsTab'
 import { NewModelDialog } from '../cartographie/NewModelDialog'
 import { ProcessesTab, PROCESSES_TAB_PATH } from '../cartographie/ProcessesTab'
 import { AttachProcessDialog, ImportProcessDialog, NewProcessDialog } from '../cartographie/ProcessDialogs'
+import { DecisionsTab, DECISIONS_TAB_PATH } from '../cartographie/DecisionsTab'
+import { AttachDecisionDialog, ImportDecisionDialog, NewDecisionDialog } from '../cartographie/DecisionDialogs'
 
 // Écrans de la cartographie (epic « Cartographie — types et objets ») : Types
 // (ticket e7521e80, /cartographie/types), Objets (ticket 6f71bcba,
@@ -57,7 +59,7 @@ export function CartographiePage() {
 export const OBJECTS_TAB_PATH = '/cartographie/objets'
 export const TYPES_PATH = '/cartographie/types'
 
-type Screen = 'types' | 'objects' | 'models' | 'processes'
+type Screen = 'types' | 'objects' | 'models' | 'processes' | 'decisions'
 
 
 function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
@@ -68,6 +70,8 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   const [newModel, setNewModel] = useState(false)
   const [processDialog, setProcessDialog] = useState<'new' | 'import' | null>(null)
   const [attaching, setAttaching] = useState<CartoProcessSummary | null>(null)
+  const [decisionDialog, setDecisionDialog] = useState<'new' | 'import' | null>(null)
+  const [attachingDecision, setAttachingDecision] = useState<CartoDecisionSummary | null>(null)
   const pathname = useLocation().pathname
   // /cartographie (ancien écran à onglets) ouvre les Objets.
   const tab: Screen = pathname.startsWith(TYPES_PATH)
@@ -76,7 +80,9 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
       ? 'models'
       : pathname.startsWith(PROCESSES_TAB_PATH)
         ? 'processes'
-        : 'objects'
+        : pathname.startsWith(DECISIONS_TAB_PATH)
+          ? 'decisions'
+          : 'objects'
   const objectsTab = tab === 'objects'
   // Chaque écran ne charge que ce qu'il affiche (le catalogue, petit, sert partout).
   const catalog = useQuery({
@@ -104,11 +110,16 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
     queryFn: () => api.listCartoProcesses(spaceId, branchId),
     enabled: tab === 'processes',
   })
+  const decisions = useQuery({
+    queryKey: ['carto-decisions', spaceId, branchId],
+    queryFn: () => api.listCartoDecisions(spaceId, branchId),
+    enabled: tab === 'decisions',
+  })
   const editable =
     canWrite &&
     !(list.data?.readonly ?? objects.data?.readonly ?? models.data?.readonly ?? processes.data?.readonly ?? false)
   const types = list.data?.types ?? []
-  const errors = [catalog.error, list.error, objects.error, models.error, processes.error].flatMap((e) =>
+  const errors = [catalog.error, list.error, objects.error, models.error, processes.error, decisions.error].flatMap((e) =>
     e ? errorMessages(t, e) : [],
   )
   const subtitle = {
@@ -116,8 +127,15 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
     objects: 'cartoObjectsSubtitle',
     models: 'cartoModelsSubtitle',
     processes: 'cartoProcessesSubtitle',
+    decisions: 'cartoDecisionsSubtitle',
   }[tab]
-  const title = { types: 'cartoTabTypes', objects: 'cartoTabObjects', models: 'cartoTabModels', processes: 'cartoTabProcesses' }[tab]
+  const title = {
+    types: 'cartoTabTypes',
+    objects: 'cartoTabObjects',
+    models: 'cartoTabModels',
+    processes: 'cartoTabProcesses',
+    decisions: 'cartoTabDecisions',
+  }[tab]
   // Ce qu'un processus BPMN peut détailler : les objets dont le type se détaille en BPMN
   // (`x-details`, ticket 2b16e67b), pas une décision.
   const businessProcesses = (objects.data?.objects ?? [])
@@ -125,6 +143,12 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
     .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
     .sort((a, b) => a.name.localeCompare(b.name))
   const processKeys = new Set((processes.data?.processes ?? []).map((p) => p.key))
+  // Ce qu'une décision DMN peut détailler : les objets dont le type porte `x-details: dmn`.
+  const detailedByDmn = (objects.data?.objects ?? [])
+    .filter((o) => o.details === 'dmn')
+    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+  const decisionKeys = new Set((decisions.data?.decisions ?? []).map((d) => d.key))
   return (
     <main>
       <div className="breadcrumb">{t('cartoTitle')}</div>
@@ -148,6 +172,16 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             </button>
           </div>
         ) : null}
+        {editable && tab === 'decisions' ? (
+          <div className="page-actions">
+            <button type="button" className="btn" onClick={() => setDecisionDialog('import')}>
+              {t('cartoImportDecision')}
+            </button>
+            <button type="button" className="btn btn-primary" onClick={() => setDecisionDialog('new')}>
+              {t('cartoNewDecision')}
+            </button>
+          </div>
+        ) : null}
         {editable && tab === 'models' ? (
           <button type="button" className="btn btn-primary" onClick={() => setNewModel(true)}>
             {t('cartoNewModel')}
@@ -160,7 +194,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
         ) : null}
       </div>
       <ErrorList messages={errors} />
-      {list.isLoading || catalog.isLoading || objects.isLoading || models.isLoading || processes.isLoading ? (
+      {list.isLoading || catalog.isLoading || objects.isLoading || models.isLoading || processes.isLoading || decisions.isLoading ? (
         <p className="muted">{t('loading')}</p>
       ) : null}
       {catalog.data && list.data && tab === 'types' ? (
@@ -195,6 +229,44 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           onNew={() => setProcessDialog('new')}
           onImport={() => setProcessDialog('import')}
           onAttach={setAttaching}
+        />
+      ) : null}
+      {decisions.data && tab === 'decisions' ? (
+        <DecisionsTab
+          spaceId={spaceId}
+          branchId={branchId}
+          decisions={decisions.data.decisions}
+          editable={editable}
+          onNew={() => setDecisionDialog('new')}
+          onImport={() => setDecisionDialog('import')}
+          onAttach={setAttachingDecision}
+        />
+      ) : null}
+      {decisionDialog === 'new' ? (
+        <NewDecisionDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          choices={detailedByDmn}
+          taken={decisionKeys}
+          onClose={() => setDecisionDialog(null)}
+        />
+      ) : null}
+      {decisionDialog === 'import' ? (
+        <ImportDecisionDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          choices={detailedByDmn}
+          taken={decisionKeys}
+          onClose={() => setDecisionDialog(null)}
+        />
+      ) : null}
+      {attachingDecision ? (
+        <AttachDecisionDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          decision={attachingDecision}
+          choices={detailedByDmn}
+          onClose={() => setAttachingDecision(null)}
         />
       ) : null}
       {processDialog === 'new' ? (

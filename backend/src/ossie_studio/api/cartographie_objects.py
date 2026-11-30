@@ -36,6 +36,7 @@ from ossie_studio.cartographie.bulk import delete_where_possible
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.categories import TypeCategories, cleaned
 from ossie_studio.cartographie.computed import BASE_FIELDS, Computed, rule_origins, rules_for
+from ossie_studio.cartographie.decision import decisions_detailing
 from ossie_studio.cartographie.diagram import delete_object, models_retaining
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates, file_dates
@@ -229,6 +230,7 @@ def _detail(
     states: dict[str, str],
     models: list[tuple[str, str]],
     processes: list[str] | None = None,
+    decisions: list[str] | None = None,
 ) -> dict[str, Any]:
     found = space.objects.get(ref)
     if found is None:
@@ -267,6 +269,8 @@ def _detail(
         "models": [{"slug": slug, "name": name} for slug, name in models],
         # Les processus BPMN qui le détaillent (epic « Cartographie — processus BPMN »).
         "processes": processes or [],
+        # Les décisions DMN qui le détaillent (epic « Cartographie — décisions DMN »).
+        "decisions": decisions or [],
         # Ses valeurs dans les référentiels liés à son type (ticket 43478978).
         "referentiel_links": object_links(
             obj, path, space.links.get(obj.type, []), space.referentiels, space.problems
@@ -337,6 +341,7 @@ async def get_object(
         space = await target.cartographie()
         models = await target.read(lambda root: models_retaining(root, ref))
         processes = await target.read(lambda root: processes_detailing(root, ref))
+        decisions = await target.read(lambda root: decisions_detailing(root, ref))
         found = space.objects.get(ref)
         # Le fichier tel qu'il est stocké (ticket 7dc220a4 : l'onglet Résumé d'un type
         # affiche « pour le moment l'objet yaml »), pas une resérialisation.
@@ -349,7 +354,7 @@ async def get_object(
         raise ApiError(exc.code, status_code=502) from None
     dates = await carto_history(conn, crypto, manager, space_id, branch_id)
     states = await draft_states(conn, workdir, branch_id)
-    return {**_detail(space, ref, dates, states, models, processes), "yaml": text}
+    return {**_detail(space, ref, dates, states, models, processes, decisions), "yaml": text}
 
 
 def _stored_text(root: Path, path: str) -> str | None:

@@ -46,10 +46,22 @@ from ossie_studio.cartographie.model import (
     split_ref,
 )
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
-from ossie_studio.cartographie.xml_text import URBAN_NS, with_id, with_reference
+from ossie_studio.cartographie.xml_text import (
+    URBAN_NS,
+    escape_attr,
+    reference_xml,
+    with_id,
+    with_name,
+    with_reference,
+)
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 
 DECISIONS_DIR = f"{CARTO_DIR}/decisions"
+# Ce qu'écrit une décision neuve (DMN 1.5, comme l'éditeur d'Apache KIE).
+DMN15_NS = "https://www.omg.org/spec/DMN/20230324/MODEL/"
+DMNDI15_NS = "https://www.omg.org/spec/DMN/20230324/DMNDI/"
+DC_NS = "http://www.omg.org/spec/DMN/20180521/DC/"
+DI_NS = "http://www.omg.org/spec/DMN/20180521/DI/"
 DECISION_SUFFIX = ".dmn"
 # Les espaces de noms du modèle DMN, par version (1.2 à 1.5).
 DMN_NAMESPACES = {
@@ -112,20 +124,48 @@ class Reference:
         return object_ref(self.type, self.key) if self.type else self.key
 
 
+@dataclass(frozen=True)
+class Shape:
+    """Une forme du dessin (`dmndi:DMNShape`) : géométrie et nature."""
+
+    element: str
+    kind: str  # nom local de l'élément DMN dessiné
+    name: str
+    x: float
+    y: float
+    width: float
+    height: float
+
+
+@dataclass(frozen=True)
+class Edge:
+    element: str
+    points: tuple[tuple[float, float], ...]
+
+
 @dataclass
 class Decision:
-    """Ce qu'Ossie lit d'un fichier DMN : identité, version, rattachements, nombres."""
+    """Ce qu'Ossie lit d'un fichier DMN : identité, version, rattachements, nombres,
+    dessin."""
 
     id: str  # id du dmn:definitions
     name: str
     version: str  # 1.2 à 1.5
     references: list[Reference] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
-    shapes: int = 0
+    shapes: list[Shape] = field(default_factory=list)
+    edges: list[Edge] = field(default_factory=list)
+    input_ids: list[str] = field(default_factory=list)
 
     @property
     def has_diagram(self) -> bool:
-        return self.shapes > 0
+        return bool(self.shapes)
+
+    @property
+    def unattached_inputs(self) -> int:
+        """Les données d'entrée qui ne désignent aucun objet de la cartographie."""
+        attached = {r.element for r in self.references if r.kind == "input_data"}
+        return len([i for i in self.input_ids if i not in attached])
 
     @property
     def detail_reference(self) -> Reference | None:
@@ -176,25 +216,66 @@ def parse_decision(text: str) -> Decision:
         version=DMN_NAMESPACES[model_ns],
         counts={name: 0 for name in _COUNTED.values()},
     )
+    names: dict[str, tuple[str, str]] = {}  # id -> (nature, nom)
     for element in root.iter():
         ns, name = _local(element.tag)
-        if ns == model_ns:
-            if name in _COUNTED:
-                decision.counts[_COUNTED[name]] += 1
-            found = _reference_of(element, model_ns)
-            if found is not None:
-                decision.references.append(
-                    Reference(
-                        str(element.get("id") or ""),
-                        _KINDS.get(name, "other"),
-                        str(element.get("name") or ""),
-                        found[0],
-                        found[1],
-                    )
+        if ns != model_ns:
+            continue
+        element_id = str(element.get("id") or "")
+        if element_id:
+            names[element_id] = (name, str(element.get("name") or ""))
+        if name in _COUNTED:
+            decision.counts[_COUNTED[name]] += 1
+        if name == "inputData":
+            decision.input_ids.append(element_id)
+        found = _reference_of(element, model_ns)
+        if found is not None:
+            decision.references.append(
+                Reference(
+                    element_id,
+                    _KINDS.get(name, "other"),
+                    str(element.get("name") or ""),
+                    found[0],
+                    found[1],
                 )
-        elif name == "DMNShape" and "/DMNDI/" in ns:
-            decision.shapes += 1
+            )
+    for drawn in root.iter():
+        ns, name = _local(drawn.tag)
+        if "/DMNDI/" not in ns or name not in ("DMNShape", "DMNEdge"):
+            continue
+        # `dmnElementRef` est un QName : l'élément d'un modèle importé garde son préfixe.
+        target = str(drawn.get("dmnElementRef") or "").rsplit(":", 1)[-1]
+        if name == "DMNShape":
+            bounds = next((c for c in drawn if _local(c.tag)[1] == "Bounds"), None)
+            if bounds is None:
+                continue
+            kind, label = names.get(target, ("", ""))
+            decision.shapes.append(
+                Shape(
+                    target,
+                    kind,
+                    label,
+                    _number(bounds.get("x")),
+                    _number(bounds.get("y")),
+                    _number(bounds.get("width")),
+                    _number(bounds.get("height")),
+                )
+            )
+        else:
+            points = tuple(
+                (_number(w.get("x")), _number(w.get("y")))
+                for w in drawn
+                if _local(w.tag)[1] == "waypoint"
+            )
+            decision.edges.append(Edge(target, points))
     return decision
+
+
+def _number(value: str | None) -> float:
+    try:
+        return float(value) if value is not None else 0.0
+    except ValueError:
+        return 0.0
 
 
 def check_decision(decision: Decision, path: str, key: str, space: Cartographie) -> list[Problem]:
@@ -256,6 +337,7 @@ def decision_summary(text: str) -> dict[str, Any]:
         "version": decision.version,
         "detail_of": decision.detail_of,
         "has_diagram": decision.has_diagram,
+        "unattached_inputs": decision.unattached_inputs,
         **decision.counts,
     }
 
@@ -352,3 +434,73 @@ def delete_decision(root: Path, key: str) -> None:
     if not is_valid_key(key) or not path.is_file():
         raise CartographieError("decision_not_found", status=404, key=key)
     path.unlink()
+
+
+# --- Écritures de l'écran -------------------------------------------------------------------
+
+
+def new_decision_xml(
+    key: str, name: str, detail_of: str | None = None, detail_type: str = ""
+) -> str:
+    """Une décision neuve (DMN 1.5) : une décision portant le nom saisi, dessinée."""
+    escaped = escape_attr(name)
+    reference = reference_xml(detail_of, detail_type) if detail_of else ""
+    extension = f"\n  <extensionElements>{reference}</extensionElements>" if detail_of else ""
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="{DMN15_NS}" xmlns:dmndi="{DMNDI15_NS}"
+    xmlns:dc="{DC_NS}" xmlns:di="{DI_NS}"
+    id="{key}" name="{escaped}" namespace="https://ossie.studio/dmn/{key.lower()}"
+    exporter="Ossie Studio">{extension}
+  <decision id="Decision_1" name="{escaped}" />
+  <dmndi:DMNDI>
+    <dmndi:DMNDiagram id="DMNDiagram_1">
+      <dmndi:DMNShape id="DMNShape_Decision_1" dmnElementRef="Decision_1">
+        <dc:Bounds x="160" y="100" width="180" height="80" />
+      </dmndi:DMNShape>
+    </dmndi:DMNDiagram>
+  </dmndi:DMNDI>
+</definitions>
+"""
+
+
+def with_decision_name(text: str, name: str) -> str:
+    """Le même texte, le nom du `dmn:definitions` remplacé (ajouté s'il manque)."""
+    return with_name(text, "definitions", name, "decision_not_dmn")
+
+
+# --- Aperçu d'une vignette ------------------------------------------------------------------
+
+_PREVIEW_KINDS = {
+    "decision": "decision",
+    "inputData": "input",
+    "knowledgeSource": "source",
+    "businessKnowledgeModel": "knowledge",
+    "decisionService": "service",
+    "textAnnotation": "annotation",
+}
+
+
+def preview(decision: Decision, space: Cartographie) -> dict[str, Any]:
+    """L'aperçu du dessin : les formes (géométrie, nature simplifiée, libellé — le nom à
+    jour pour un élément rattaché) et les liens (leurs points)."""
+    by_element = {r.element: r for r in decision.references}
+
+    def label(shape: Shape) -> str:
+        ref = by_element.get(shape.element)
+        found = space.find(resolve_reference(space, ref)) if ref else None
+        return found[1].name if found else shape.name
+
+    return {
+        "boxes": [
+            {
+                "x": s.x,
+                "y": s.y,
+                "l": s.width,
+                "h": s.height,
+                "kind": _PREVIEW_KINDS.get(s.kind, "other"),
+                "label": label(s),
+            }
+            for s in decision.shapes
+        ],
+        "links": [{"points": [list(p) for p in e.points]} for e in decision.edges if e.points],
+    }
