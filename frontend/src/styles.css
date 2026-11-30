@@ -4720,25 +4720,19 @@ urban-dmn {
   --urban-dmn-border: var(--border);
 }
 /* La page d'une décision (Gael, 30/11 : « des marges de 10 pixels sur la gauche, bas,
-   droite ») : l'éditeur occupe la page jusqu'à 10 px des bords. Les autres pages gardent
-   leurs 2,5 cm (ticket c501cdcd). */
-.page:has(> .carto-decision-page) {
-  padding: 24px 10px 10px;
-  display: flex;
-  flex-direction: column;
-}
-.carto-decision-page {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-}
+   droite ») : les marges de 10 px et la hauteur de la fenêtre viennent des règles de la
+   page d'un modèle (`.carto-model-page`, ticket 98d1dddd) ; ici, la boîte à outils et
+   l'éditeur prennent la hauteur restante. */
 .carto-decision-page .carto-dmn-layout {
   flex: 1;
-  grid-template-rows: minmax(480px, 1fr);
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
   align-items: stretch;
 }
 .carto-decision-page .carto-decision-editor {
   height: auto;
+  /* Une fenêtre basse garde ses 10 px en bas (comme le modèle). */
+  min-height: 320px;
 }
 .carto-decision-page .carto-dmn-toolbox {
   max-height: none;

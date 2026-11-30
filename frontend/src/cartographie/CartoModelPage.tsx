@@ -172,7 +172,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
             ) : null}
             {data?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
             {data?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
-            {!canWrite ? <span className="badge">{t('cartoReadOnly')}</span> : null}
+            {!canWrite ? <span className="badge badge-muted">{t('cartoReadOnly')}</span> : null}
           </div>
           {data?.description ? <p className="page-sub">{data.description}</p> : null}
         </div>

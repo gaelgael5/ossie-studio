@@ -169,7 +169,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
             {data?.version ? <span className="muted small">{`DMN ${data.version}`}</span> : null}
             {data?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
             {data?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
-            {!canWrite ? <span className="badge">{t('cartoReadOnly')}</span> : null}
+            {!canWrite ? <span className="badge badge-muted">{t('cartoReadOnly')}</span> : null}
             {data ? (
               detail ? (
                 <span className="carto-process-detail">
