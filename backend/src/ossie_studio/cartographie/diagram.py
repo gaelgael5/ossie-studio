@@ -1143,11 +1143,15 @@ def toolbox(
     Relations existantes (ticket da6d73de, Gael : « que celles existantes par rapport
     aux éléments qui sont dans le diagramme ») : seulement celles dont la source et la
     cible sont toutes deux parmi les éléments du modèle (`elements`, `type/CLÉ` ou clé
-    seule), moins celles déjà posées dans la vue (`placed`). Sans élément, pas de
-    groupe des relations."""
+    seule), moins celles déjà posées dans la vue (`placed`). L'écran y passe les
+    éléments posés sur la vue courante, pas tous ceux du modèle (Gael : « les relations
+    possibles par rapport aux objets sur la zone de travail »). Moins de deux éléments
+    distincts, pas de groupe des relations (Gael : « moins de deux objets la liste des
+    relations est vide ») : une relation d'un objet vers lui-même n'est pas proposée seule."""
     cat = cat or catalog()
     vp = viewpoints().get(viewpoint) if viewpoint else None
     wanted = {space.resolve(e) or e for e in elements}
+    relatable = len(wanted) >= 2
     shown = {space.resolve(p) or p for p in placed}
     groups: list[dict[str, Any]] = []
     relations: list[dict[str, Any]] = []
@@ -1159,6 +1163,8 @@ def toolbox(
             space.objects_of(ctype.slug), key=lambda po: (po[1].name.casefold(), po[1].key)
         )
         if base.is_relation:
+            if not relatable:
+                continue
             relations += [
                 _relation_tool(space, obj, base.icon())
                 for _path, obj in objects

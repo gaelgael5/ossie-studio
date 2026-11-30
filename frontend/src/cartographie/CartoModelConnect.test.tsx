@@ -141,11 +141,16 @@ async function connect(diagram: FakeArchimate): Promise<{ answer: Promise<Connec
 }
 
 describe('Diagramme d’un modèle avec urban-archimate 0.2.0', () => {
-  it('boîte à outils : Ossie demande les relations entre les éléments du modèle, moins celles de la vue (da6d73de)', async () => {
+  it('boîte à outils : Ossie demande les relations entre les objets posés sur la vue, moins celles déjà posées (da6d73de)', async () => {
     const calls = setup()
     const diagram = await element()
-    await diagram.delegates.toolbox!({ vueId: 'VUE-1', elements: ['APP-AMS-PUDO', 'APP-PARCEL21'], elementsVue: ['APP-AMS-PUDO'] })
+    await diagram.delegates.toolbox!({
+      vueId: 'VUE-1',
+      elements: ['APP-AMS-PUDO', 'APP-PARCEL21', 'APP-TRANSPORTEUR'],
+      elementsVue: ['APP-AMS-PUDO', 'APP-PARCEL21'],
+    })
     const url = new URL(calls.filter((c) => c.includes('/outils')).at(-1)!, 'http://x')
+    // Les objets de la zone de travail, pas tous ceux du modèle (Gael, 30/11).
     expect(url.searchParams.getAll('elements')).toEqual(['application/APP-AMS-PUDO', 'application/APP-PARCEL21'])
     expect(url.searchParams.getAll('posees')).toEqual(['flux/REL-PUDO-PARCEL'])
   })

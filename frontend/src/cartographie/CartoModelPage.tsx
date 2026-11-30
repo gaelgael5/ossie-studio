@@ -28,7 +28,7 @@ import { ConnectDialog } from './ConnectDialog'
 // Ticket 5468fbed : à droite du diagramme, l'inspecteur de l'élément sélectionné ; les
 // objets qu'on y modifie partent avec le modèle, dans le même enregistrement.
 // urban-archimate 0.2.0 : la boîte à outils ne propose que les relations entre les
-// éléments du modèle, moins celles déjà posées dans la vue (ticket da6d73de) ; relier deux
+// objets posés sur la vue courante, moins celles déjà posées (ticket da6d73de) ; relier deux
 // objets ouvre la fenêtre « Relier » d'Ossie, qui propose de reprendre des relations
 // existantes ou d'en créer une (délégué `connect`, ticket b7e31e48).
 
@@ -135,7 +135,10 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   )
   const delegates = useMemo<ArchimateDelegates>(
     () => ({
-      toolbox: async ({ pointDeVue, vueId, elements }) => {
+      // Les relations proposées sont celles entre les objets posés sur la vue courante
+      // (`elementsVue`), pas tous ceux du modèle (Gael : « par rapport aux objets sur la
+      // zone de travail », ticket da6d73de) ; le serveur n'en propose aucune sous deux objets.
+      toolbox: async ({ pointDeVue, vueId, elements, elementsVue }) => {
         currentView.current = vueId
         const ref = (key: string) => refs.current.get(key) ?? key
         const answer = await api.getCartoModelToolbox(
@@ -143,7 +146,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           branchId,
           slug,
           pointDeVue ?? '',
-          (elements ?? []).map(ref),
+          (elementsVue ?? elements ?? []).map(ref),
           placedIn(vueId).map(ref),
         )
         return answer.groupes.map((g) => (g.id === RELATIONS_GROUP ? { ...g, libelle: t('cartoToolboxRelations') } : g))

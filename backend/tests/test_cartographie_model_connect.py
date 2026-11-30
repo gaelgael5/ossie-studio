@@ -114,6 +114,14 @@ def test_les_relations_deja_posees_et_le_diagramme_vide(carto: tuple[Path, Carto
     assert all(g["id"] != "relations" for g in toolbox(space))
 
 
+def test_moins_de_deux_objets_poses_aucune_relation(carto: tuple[Path, Cartographie]) -> None:
+    """Gael (30/11) : « moins de deux objets la liste des relations est vide », même
+    écrit de deux façons (`type/CLÉ` et clé seule) pour le même objet."""
+    _root, space = carto
+    for elements in (["APP-AMS-PUDO"], ["APP-AMS-PUDO", "application/APP-AMS-PUDO"]):
+        assert all(g["id"] != "relations" for g in toolbox(space, elements=elements))
+
+
 # --- b7e31e48 : la fenêtre « Relier » -----------------------------------------------------
 
 
