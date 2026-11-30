@@ -39,6 +39,7 @@ export function documentPath(documentType: string | null, identity: Record<strin
       return text('name') ? `/domaines/${text('name')}` : null
     case 'dataset':
     case 'relation_dataset':
+    case 'metrique_dataset':
     case 'reference_dataset':
       return text('domain') ? `/domaines/${text('domain')}` : null
     case 'source':

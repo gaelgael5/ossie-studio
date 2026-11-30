@@ -1,6 +1,7 @@
 """Le modèle sémantique Ossie dans l'écriture commune (epic « Primitives MCP — écriture
 commune par type de document », ticket b4aeae83) : types de document `domaine`, `dataset`,
-`relation_dataset`, `reference_dataset`.
+`relation_dataset`, `reference_dataset`, et `metrique_dataset` (métrique de modèle,
+ticket 82701310).
 
 Un domaine `<nom>`, ce sont trois fichiers dans `domaines/` (`<nom>.ossie.yaml`,
 `<nom>.virtuel.ossie.yaml`, `<nom>.extend.yaml`). L'agent ne choisit jamais le
@@ -43,15 +44,18 @@ from ossie_studio.domains.documents import (
     Domain,
     DomainError,
     DomainField,
+    Metric,
     Reference,
     Relationship,
     delete_domain,
     is_valid_domain_name,
     list_domains,
+    metric_consultable,
     read_domain,
     write_domain,
 )
 from ossie_studio.domains.indexed import IndexedDomains
+from ossie_studio.domains.metrics import MetricInput, delete_metric, save_metric
 from ossie_studio.mcp_surface.document_type_base import (
     Document,
     DocumentError,
@@ -69,6 +73,7 @@ _OSSIE_SCHEMA_FILE = Path(__file__).parents[1] / "domains" / "schemas" / "osi-sc
 _DATASET_KEYS = ("name", "source", "description", "primary_key", "unique_keys", "fields")
 _FIELD_KEYS = ("name", "expression", "label", "description")
 _RELATION_KEYS = ("name", "from", "to", "from_columns", "to_columns")
+_METRIC_KEYS = ("name", "expression", "description")
 
 
 # --- Chemins, calculés par les constantes du service ------------------------------------------
@@ -96,6 +101,9 @@ def _extend_part(name: str) -> dict[str, Any]:
     if name == "dataset":
         part: dict[str, Any] = properties["datasets"]["additionalProperties"]
         return part
+    if name == "metric":
+        metric: dict[str, Any] = properties["metrics"]["additionalProperties"]
+        return metric
     reference: dict[str, Any] = properties["references"]["items"]
     return reference
 
@@ -134,6 +142,31 @@ def reference_schema() -> dict[str, Any]:
     }
 
 
+def metric_schema() -> dict[str, Any]:
+    """Le contenu d'une métrique de modèle (ticket 82701310) : la part Ossie 0.1.1
+    (`SemanticModel.metrics`, schéma officiel) et la part extension (ses datasets, au
+    moins un, et son type)."""
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Métrique de modèle (Ossie 0.1.1 + extension)",
+        "type": "object",
+        "required": ["ossie", "extension"],
+        "additionalProperties": False,
+        "properties": {
+            "ossie": {"$ref": "#/$defs/Metric"},
+            "extension": _metric_extension(),
+        },
+        "$defs": _ossie_defs(),
+    }
+
+
+def _metric_extension() -> dict[str, Any]:
+    part = dict(_extend_part("metric"))
+    properties = dict(part["properties"])
+    properties["datasets"] = {**properties["datasets"], "minItems": 1}
+    return {**part, "properties": properties, "required": ["datasets"]}
+
+
 def domain_schema() -> dict[str, Any]:
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -155,6 +188,8 @@ def _validator(name: str) -> Draft202012Validator:
         "dataset_extension": _extend_part("dataset"),
         "relation": relation_schema(),
         "reference": reference_schema(),
+        "metric_ossie": {"$ref": "#/$defs/Metric", "$defs": _ossie_defs()},
+        "metric_extension": _metric_extension(),
         "domain": domain_schema(),
     }
     return Draft202012Validator(schemas[name])
@@ -342,6 +377,59 @@ def _relation(name: str, content: Any) -> Relationship:
     )
 
 
+def metric_document(m: Metric) -> dict[str, Any]:
+    ossie: dict[str, Any] = {
+        "name": m.name,
+        "expression": {"dialects": [{"dialect": DIALECT, "expression": m.expression}]},
+    }
+    if m.description:
+        ossie["description"] = m.description
+    extension: dict[str, Any] = {"datasets": list(m.datasets)}
+    if m.datatype:
+        extension["datatype"] = m.datatype
+    return {"ossie": ossie, "extension": extension}
+
+
+def _metric(name: str, content: Any) -> MetricInput:
+    data = _mapping(content, "métrique de modèle")
+    unknown = sorted(set(data) - {"ossie", "extension"})
+    if unknown:
+        raise DocumentError(
+            "write_content_invalid",
+            f"$.{unknown[0]}",
+            "Une métrique a deux parties : « ossie » (Ossie 0.1.1) et « extension » "
+            f"(ses datasets et son type) ; reçu aussi : {', '.join(unknown)}.",
+            received=unknown,
+        )
+    ossie = data.get("ossie")
+    extension = data.get("extension")
+    if isinstance(ossie, Mapping):
+        # Comme une relation : le nom vient de l'identité s'il n'est pas répété.
+        _same("$.ossie.name", ossie.get("name"), name, "métrique de modèle")
+        ossie = {**ossie, "name": name}
+    _check_schema("metric_ossie", ossie, "$.ossie")
+    _check_schema("metric_extension", extension, "$.extension")
+    assert isinstance(ossie, dict) and isinstance(extension, dict)
+    dropped = sorted(set(ossie) - set(_METRIC_KEYS))
+    if dropped:
+        raise _not_kept("$.ossie", dropped)
+    dialects = ossie["expression"]["dialects"]
+    if len(dialects) != 1 or dialects[0]["dialect"] != DIALECT:
+        raise DocumentError(
+            "write_content_invalid",
+            "$.ossie.expression.dialects",
+            f"Une seule expression SQL, en dialecte {DIALECT}.",
+            received=dialects,
+        )
+    return MetricInput(
+        name=name,
+        expression=str(dialects[0]["expression"]),
+        datasets=[str(d) for d in extension["datasets"]],
+        datatype=str(extension.get("datatype") or ""),
+        description=str(ossie.get("description") or ""),
+    )
+
+
 def reference_document(ref: Reference) -> dict[str, Any]:
     doc = {
         "name": ref.name,
@@ -388,6 +476,18 @@ def _version(content: Any) -> str:
 # --- Refus du service, au bon chemin ----------------------------------------------------------
 
 
+# Le champ du contenu d'une métrique visé par chaque refus du service (ticket 82701310).
+_METRIC_PLACES = {
+    "metric_name_taken": "$.ossie.name",
+    "metric_name_required": "$.ossie.name",
+    "metric_expression_required": "$.ossie.expression",
+    "metric_datatype_invalid": "$.extension.datatype",
+    "metric_datasets_required": "$.extension.datasets",
+    "metric_dataset_missing": "$.extension.datasets",
+    "metric_cross_document": "$.extension.datasets",
+}
+
+
 def _refused(exc: DomainError, content: Any = None) -> DocumentError:
     """Un refus du service des domaines, rattaché au champ du document quand on le
     sait (une colonne inconnue d'une relation : le rang de la colonne)."""
@@ -401,6 +501,8 @@ def _refused(exc: DomainError, content: Any = None) -> DocumentError:
                 break
     elif exc.code.startswith(("relationship_dataset", "reference_dataset")):
         where = "$.from"
+    elif exc.code in _METRIC_PLACES:
+        where = _METRIC_PLACES[exc.code]
     return DocumentError(
         "write_content_invalid",
         where,
@@ -556,6 +658,46 @@ class ReferenceStore:
         _save(root, domain)
 
 
+class MetricStore:
+    """Une métrique de modèle (ticket 82701310) : écrite dans le document Ossie de ses
+    datasets, ses datasets et son type dans l'extension. Les écritures passent par les
+    opérations de l'écran (`domains/metrics.py`) : une seule règle métier."""
+
+    def read(self, root: Path, location: Location) -> Document | None:
+        domain = read_domain(root, location.identity["domain"])
+        if domain is None:
+            return None
+        metric = next((m for m in domain.metrics if m.name == location.identity["name"]), None)
+        if metric is None:
+            return None
+        doc = metric_document(metric)
+        return Document(doc, _version(doc), _metric_path(domain, metric))
+
+    def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        domain = _domain_or_refuse(root, location.identity["domain"])
+        data = _metric(location.identity["name"], content)
+        current = data.name if any(m.name == data.name for m in domain.metrics) else None
+        try:
+            save_metric(domain, data, current)
+        except DomainError as exc:
+            raise _refused(exc, content) from None
+        _save(root, domain, content)
+        return []
+
+    def delete(self, root: Path, location: Location) -> None:
+        domain = _domain_or_refuse(root, location.identity["domain"])
+        try:
+            delete_metric(domain, location.identity["name"])
+        except DomainError as exc:
+            raise _refused(exc) from None
+        _save(root, domain)
+
+
+def _metric_path(domain: Domain, metric: Metric) -> str:
+    by_name = {d.name: d for d in domain.datasets}
+    return ossie_path(domain.name, metric_consultable(metric, by_name))
+
+
 # --- Emplacements -----------------------------------------------------------------------------
 
 
@@ -607,6 +749,12 @@ def locate_relation(root: Path | None, identity: Mapping[str, Any]) -> Location:
     return Location("relation_dataset", {"domain": domain, "name": name}, None, (name,))
 
 
+def locate_metric(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    domain = _domain_name("metrique_dataset", identity, "domain")
+    name = _member_name("metrique_dataset", identity)
+    return Location("metrique_dataset", {"domain": domain, "name": name}, None, (name,))
+
+
 def locate_reference(root: Path | None, identity: Mapping[str, Any]) -> Location:
     domain = _domain_name("reference_dataset", identity, "domain")
     name = _member_name("reference_dataset", identity)
@@ -648,6 +796,7 @@ def _domain_items(found: list[Domain], query: ListQuery) -> list[Item]:
             "datasets": len(domain.datasets),
             "relationships": len(domain.relationships),
             "references": len(domain.references),
+            "metrics": len(domain.metrics),
             "warnings": list(domain.warnings),
             **{k: v for k, v in doc.items() if k != "name"},
         }
@@ -728,6 +877,30 @@ def _reference_items(found: list[Domain], query: ListQuery) -> list[Item]:
     return out
 
 
+def _metric_items(found: list[Domain], query: ListQuery) -> list[Item]:
+    out = []
+    for domain in _domains(found, query, "domain"):
+        for metric in domain.metrics:
+            doc = metric_document(metric)
+            summary = {
+                "datasets": list(metric.datasets),
+                "datatype": metric.datatype,
+                "expression": metric.expression,
+                "description": metric.description,
+            }
+            out.append(
+                Item(
+                    {"domain": domain.name, "name": metric.name},
+                    metric.name,
+                    _metric_path(domain, metric),
+                    summary,
+                    version=_version(doc),
+                    related=(extend_path(domain.name),),
+                )
+            )
+    return out
+
+
 domain_items = _from_files(_domain_items)
 domain_items_indexed = _indexed(_domain_items)
 dataset_items = _from_files(_dataset_items)
@@ -736,3 +909,5 @@ relation_items = _from_files(_relation_items)
 relation_items_indexed = _indexed(_relation_items)
 reference_items = _from_files(_reference_items)
 reference_items_indexed = _indexed(_reference_items)
+metric_items = _from_files(_metric_items)
+metric_items_indexed = _indexed(_metric_items)
