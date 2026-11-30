@@ -4407,8 +4407,41 @@ td.cell-error {
 /* Page d'un modèle (ticket f5421cc7) : le diagramme occupe la page. Ticket 98d1dddd
    (Gael : « sur la gauche, bas et droite tu laisses juste 10 pixels de marge ») : la page
    d'un modèle quitte les marges de 2,5 cm des autres écrans. */
+/* La page d'un modèle remplit la fenêtre en hauteur : l'éditeur s'arrête à 10 px du bas
+   quelle que soit la hauteur de l'en-tête (barre du brouillon comprise). */
+.app-shell:has(.carto-model-page) {
+  height: 100vh;
+}
 .page:has(.carto-model-page) {
   padding: 16px 10px 10px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carto-model-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carto-model-page > .split-pane {
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+.carto-model-page > .split-pane > .split-pane-side {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carto-model-page > .split-pane .carto-model-canvas {
+  flex: 1;
+  height: auto;
+}
+.carto-model-page > .split-pane .carto-model-inspector {
+  flex: 1;
+  max-height: none;
+  min-height: 0;
 }
 .carto-model-canvas {
   height: calc(100vh - 230px);
