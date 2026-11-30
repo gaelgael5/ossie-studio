@@ -42,6 +42,7 @@ from ossie_studio.domains.documents import (
 from ossie_studio.domains.follow import AssetState, add_fields, asset_states, read_asset
 from ossie_studio.domains.links import field_link_views, link_manual_field, unlink_manual_field
 from ossie_studio.domains.manual import DatasetInput, FieldInput, Impact, save_manual_dataset
+from ossie_studio.domains.metrics import MetricInput, delete_metric, save_metric
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.models import GitSpace
@@ -165,6 +166,21 @@ class ManualDatasetBody(BaseModel):
         )
 
 
+class MetricBody(BaseModel):
+    """Métrique de modèle (ticket 68acadff) : nom, datasets sur lesquels elle porte
+    (au moins un), expression SQL, type facultatif, description."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = ""
+    datasets: list[str] = []
+    expression: str = ""
+    datatype: str = ""
+    description: str = ""
+
+    def as_input(self) -> MetricInput:
+        return MetricInput(**self.model_dump())
+
+
 class FieldsBody(BaseModel):
     """Champs disponibles de l'asset à reprendre dans un dataset dérivé (ticket
     f4cf2f77)."""
@@ -252,6 +268,15 @@ def _domain_error(exc: DomainError) -> ApiError:
         # Champs disponibles d'un dataset dérivé (ticket f4cf2f77).
         "dataset_not_derived": 409,
         "field_not_available": 409,
+        # Métriques de modèle (ticket 68acadff).
+        "metric_name_required": 400,
+        "metric_name_taken": 409,
+        "metric_expression_required": 400,
+        "metric_datatype_invalid": 400,
+        "metric_datasets_required": 400,
+        "metric_dataset_missing": 400,
+        "metric_cross_document": 400,
+        "metric_not_found": 404,
     }
     code = exc.code if exc.code in known else "domain_invalid"
     return ApiError(code, status_code=known.get(exc.code, 400), detail=exc.detail)
@@ -340,6 +365,7 @@ def _summary(domain: Domain) -> dict[str, object]:
         "description": domain.description,
         "consultable": sum(1 for d in domain.datasets if d.consultable),
         "virtual": sum(1 for d in domain.datasets if not d.consultable),
+        "metric_count": len(domain.metrics),
         # Appartenance des assets, pour la Curation (« dans les domaines … »).
         "assets": [asdict(d.asset) for d in domain.datasets if d.asset],
         "warnings": domain.warnings,
@@ -357,6 +383,7 @@ def _detail(
         "datasets": [_dataset_payload(d, targets, found.get(d.name)) for d in domain.datasets],
         "relationships": [asdict(r) for r in domain.relationships],
         "references": [asdict(r) for r in domain.references],
+        "metrics": [asdict(m) for m in domain.metrics],
         # Types proposés par le formulaire du dataset manuel : servis d'ici pour que
         # l'écran n'ait pas sa propre liste (ticket 9bfa21d7 : une liste unique).
         "datatypes": list(DATATYPES),
@@ -962,4 +989,70 @@ async def delete_reference(
     return await _change_domain(
         conn, crypto, workdir, user, space_id, branch_id, name,
         f"supprime la référence {reference}", change,
+    )  # fmt: skip
+
+
+# --- Métriques de modèle (ticket 68acadff) --------------------------------------------------
+# Gael (29/11) : métriques de modèle seulement ; modifiables au niveau du modèle, y
+# compris pour les datasets dérivés. Mêmes droits et même journal que les relations.
+
+
+@router.post("/{name}/metrics", status_code=201)
+async def create_metric(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: CurationWrite,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    body: MetricBody,
+) -> dict[str, object]:
+    def change(domain: Domain) -> None:
+        save_metric(domain, body.as_input())
+
+    return await _change_domain(
+        conn, crypto, workdir, user, space_id, branch_id, name,
+        f"ajoute la métrique {body.name.strip()}", change,
+    )  # fmt: skip
+
+
+@router.put("/{name}/metrics/{metric}")
+async def save_domain_metric(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: CurationWrite,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    metric: str,
+    body: MetricBody,
+) -> dict[str, object]:
+    def change(domain: Domain) -> None:
+        save_metric(domain, body.as_input(), metric)
+
+    return await _change_domain(
+        conn, crypto, workdir, user, space_id, branch_id, name,
+        f"modifie la métrique {metric}", change,
+    )  # fmt: skip
+
+
+@router.delete("/{name}/metrics/{metric}")
+async def delete_domain_metric(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: CurationWrite,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    metric: str,
+) -> dict[str, object]:
+    def change(domain: Domain) -> None:
+        delete_metric(domain, metric)
+
+    return await _change_domain(
+        conn, crypto, workdir, user, space_id, branch_id, name,
+        f"supprime la métrique {metric}", change,
     )  # fmt: skip

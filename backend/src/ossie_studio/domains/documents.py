@@ -5,9 +5,10 @@ domaine `<nom>`, dans `domaines/` à la racine du dépôt de l'espace :
 
 | Fichier | Contenu |
 |---|---|
-| `<nom>.ossie.yaml` | datasets consultables (table, vue), relations — Ossie 0.1.1 strict |
+| `<nom>.ossie.yaml` | datasets consultables (table, vue), relations, métriques — Ossie 0.1.1 |
 | `<nom>.virtuel.ossie.yaml` | datasets non consultables (classe de code, contrat…) — même forme |
-| `<nom>.extend.yaml` | ce qui sort de la norme (asset, consultable, dérivé, types, références) |
+| `<nom>.extend.yaml` | ce qui sort de la norme (asset, consultable, dérivé, types, références, |
+| | datasets et type des métriques) |
 
 « La priorité est bien de garder les standards non altérés » (Gael) : aucune
 donnée propre à Ossie-studio dans un document Ossie, pas de `custom_extensions`.
@@ -126,6 +127,24 @@ class Reference:
 
 
 @dataclass
+class Metric:
+    """Métrique de modèle Ossie (ticket 68acadff ; option « modèle seul » décidée par
+    Gael le 29/11/2026). Le document Ossie garde la forme standard (`name`,
+    `expression`, `description`) ; les datasets sur lesquels elle porte et son type
+    sont des extensions, dans le `.extend.yaml`. Elle est écrite dans le document de
+    ses datasets (consultable ou virtuel)."""
+
+    name: str
+    expression: str
+    datasets: list[str] = field(default_factory=list)  # extension
+    datatype: str = ""  # extension, parmi `DATATYPES`
+    description: str = ""
+    # Document où elle est lue, quand ses datasets ne le disent pas (métrique écrite à
+    # la main sans entrée d'extension).
+    consultable: bool = True
+
+
+@dataclass
 class Domain:
     name: str  # slug : nom des fichiers et `name` du modèle Ossie
     description: str = ""
@@ -135,6 +154,7 @@ class Domain:
     datasets: list[Dataset] = field(default_factory=list)
     relationships: list[Relationship] = field(default_factory=list)
     references: list[Reference] = field(default_factory=list)
+    metrics: list[Metric] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)  # lecture : incohérences signalées
 
     def dataset(self, name: str) -> Dataset | None:
@@ -217,6 +237,14 @@ EXTEND_SCHEMA: dict[str, Any] = {
                 },
             },
         },
+        "metrics": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {"datasets": _STR_LIST, "datatype": {"enum": list(DATATYPES)}},
+            },
+        },
         "references": {
             "type": "array",
             "items": {
@@ -277,11 +305,30 @@ def _ossie_field(f: DomainField) -> dict[str, Any]:
     return out
 
 
+def metric_consultable(metric: Metric, datasets: dict[str, Dataset]) -> bool:
+    """Le document d'une métrique : celui de ses datasets (vérifiés par `check_domain`),
+    sinon celui où elle a été lue."""
+    kinds = {datasets[d].consultable for d in metric.datasets if d in datasets}
+    return kinds.pop() if len(kinds) == 1 else metric.consultable
+
+
+def _ossie_metric(m: Metric) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "name": m.name,
+        "expression": {"dialects": [{"dialect": DIALECT, "expression": m.expression}]},
+    }
+    if m.description:
+        out["description"] = m.description
+    return out
+
+
 def _ossie_document(domain: Domain, consultable: bool) -> dict[str, Any] | None:
     datasets = [d for d in domain.datasets if d.consultable == consultable]
     if not datasets:
         return None
     names = {d.name for d in datasets}
+    by_name = {d.name: d for d in domain.datasets}
+    metrics = [m for m in domain.metrics if metric_consultable(m, by_name) == consultable]
     relations = [
         r for r in domain.relationships if r.from_dataset in names and r.to_dataset in names
     ]
@@ -299,6 +346,8 @@ def _ossie_document(domain: Domain, consultable: bool) -> dict[str, Any] | None:
             }
             for r in relations
         ]
+    if metrics:
+        model["metrics"] = [_ossie_metric(m) for m in metrics]
     return {"version": OSSIE_VERSION, "semantic_model": [model]}
 
 
@@ -331,6 +380,13 @@ def _extend_document(domain: Domain) -> dict[str, Any]:
         doc["description"] = domain.description
     if datasets:
         doc["datasets"] = datasets
+    metrics = {
+        m.name: {k: v for k, v in (("datasets", list(m.datasets)), ("datatype", m.datatype)) if v}
+        for m in domain.metrics
+        if m.datasets or m.datatype
+    }
+    if metrics:
+        doc["metrics"] = metrics
     if domain.references:
         doc["references"] = [
             {
@@ -385,6 +441,30 @@ def check_domain(domain: Domain) -> None:
     for ref in domain.references:
         if ref.from_dataset not in by_name or ref.to_dataset not in by_name:
             raise DomainError("reference_dataset_missing", ref.name)
+    _check_metrics(domain, by_name)
+
+
+def _check_metrics(domain: Domain, by_name: dict[str, Dataset]) -> None:
+    """Métriques de modèle (ticket 68acadff) : nom unique, expression non vide, type
+    connu, datasets existants et tous dans le même document Ossie."""
+    names = [m.name for m in domain.metrics]
+    duplicate = next((n for n in names if names.count(n) > 1), None)
+    if duplicate:
+        raise DomainError("metric_name_taken", duplicate)
+    for m in domain.metrics:
+        if not m.name.strip():
+            raise DomainError("metric_name_required")
+        if not m.expression.strip():
+            raise DomainError("metric_expression_required", m.name)
+        if m.datatype and m.datatype not in DATATYPES:
+            raise DomainError("metric_datatype_invalid", f"{m.name} : {m.datatype}")
+        missing = next((d for d in m.datasets if d not in by_name), None)
+        if missing is not None:
+            raise DomainError("metric_dataset_missing", f"{m.name}.{missing}")
+        if len({by_name[d].consultable for d in m.datasets}) > 1:
+            # Comme une relation : un consultable et un virtuel ne sont pas dans le
+            # même document Ossie.
+            raise DomainError("metric_cross_document", m.name)
 
 
 def domain_documents(domain: Domain) -> dict[str, dict[str, Any] | None]:
@@ -501,7 +581,9 @@ def domain_from(name: str, load: Callable[[str], Any]) -> Domain | None:
         label=str(extend.get("label") or ""),
     )
     ext_datasets: dict[str, Any] = extend.get("datasets") or {}
+    ext_metrics: dict[str, Any] = extend.get("metrics") or {}
     seen: set[str] = set()
+    seen_metrics: set[str] = set()
     for suffix, consultable in ((OSSIE_SUFFIX, True), (VIRTUAL_SUFFIX, False)):
         doc = load(suffix)
         if doc is MISSING:
@@ -539,6 +621,19 @@ def domain_from(name: str, load: Callable[[str], Any]) -> Domain | None:
                     )
                 )
                 seen.add(raw["name"])
+            for raw in model.get("metrics") or []:
+                ext = ext_metrics.get(raw["name"]) or {}
+                domain.metrics.append(
+                    Metric(
+                        name=raw["name"],
+                        expression=_expression(raw),
+                        datasets=list(ext.get("datasets") or []),
+                        datatype=str(ext.get("datatype") or ""),
+                        description=str(raw.get("description") or ""),
+                        consultable=consultable,
+                    )
+                )
+                seen_metrics.add(raw["name"])
             for rel in model.get("relationships") or []:
                 domain.relationships.append(
                     Relationship(
@@ -551,6 +646,8 @@ def domain_from(name: str, load: Callable[[str], Any]) -> Domain | None:
                 )
     for orphan in sorted(set(ext_datasets) - seen):
         domain.warnings.append(f"extend_orphan_dataset:{orphan}")
+    for orphan in sorted(set(ext_metrics) - seen_metrics):
+        domain.warnings.append(f"extend_orphan_metric:{orphan}")
     for ref in extend.get("references") or []:
         if ref["from"] not in seen or ref["to"] not in seen:
             domain.warnings.append(f"extend_orphan_reference:{ref['name']}")

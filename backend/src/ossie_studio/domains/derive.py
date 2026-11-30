@@ -351,4 +351,7 @@ def remove_dataset(domain: Domain, name: str) -> bool:
         r for r in domain.relationships if name not in (r.from_dataset, r.to_dataset)
     ]
     domain.references = [r for r in domain.references if name not in (r.from_dataset, r.to_dataset)]
+    # Une métrique qui porte sur le dataset le cite dans son expression : elle part
+    # avec lui (ticket 68acadff), comme ses relations.
+    domain.metrics = [m for m in domain.metrics if name not in m.datasets]
     return True

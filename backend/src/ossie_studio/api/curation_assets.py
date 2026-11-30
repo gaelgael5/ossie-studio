@@ -9,6 +9,7 @@ Accès : `curation:read`, comme l'enrichissement.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Any
@@ -38,6 +39,7 @@ from ossie_studio.sources.explorer_graph import ReferenceGraph
 from ossie_studio.sources.explorer_service import ensure_index, reference_graph
 from ossie_studio.sources.paths import ASSETS_DIR, is_valid_source_slug, source_rel_dir
 from ossie_studio.sources.referentiel_links import LinkTarget, read_targets
+from ossie_studio.sources.referentiel_values import value_checks
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -54,30 +56,51 @@ def _workdir_error(exc: WorkdirError) -> ApiError:
     return ApiError(exc.code, status_code=404 if exc.code == "branch_not_found" else 502)
 
 
+AssetMap = dict[tuple[str, str], dict[str, Any]]
+
+
 async def _load(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
-) -> tuple[
-    dict[tuple[str, str], dict[str, Any]], ReferenceGraph, list[Scheme], dict[str, LinkTarget]
-]:
+) -> tuple[AssetMap, ReferenceGraph, list[Scheme], dict[str, LinkTarget]]:
     """Assets du brouillon de la personne, graphe de l'explorateur, schémas de
     classification et référentiels (même vue)."""
+    assets, graph, schemes, targets, _more = await _load_with(
+        conn, crypto, workdir, space_id, branch_id, None
+    )
+    return assets, graph, schemes, targets
+
+
+async def _load_with(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    extra: Callable[[Path, AssetMap, dict[str, LinkTarget]], Any] | None,
+) -> tuple[AssetMap, ReferenceGraph, list[Scheme], dict[str, LinkTarget], Any]:
+    """`_load`, plus `extra(root, assets, référentiels)` lu dans la même vue (None
+    sans `extra`)."""
     branch = await db_get_branch(conn, branch_id)
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
     space, username, token = await space_credentials(conn, crypto, space_id)
+
+    def read(root: Path) -> tuple[AssetMap, list[Scheme], dict[str, LinkTarget], Any]:
+        assets, schemes, targets = read_curation_view(root)
+        return assets, schemes, targets, extra(root, assets, targets) if extra else None
+
     try:
         explorer = await ensure_index(conn, workdir, space, branch.git_ref, username, token)
-        assets, schemes, targets = await workdir.read_branch(
-            space.id, branch.git_ref, space.repo_url, username, token, read_curation_view
+        assets, schemes, targets, more = await workdir.read_branch(
+            space.id, branch.git_ref, space.repo_url, username, token, read
         )
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
-    graph = reference_graph(explorer, DEFAULT_MODE)
-    return assets, graph, schemes, targets
+    return assets, reference_graph(explorer, DEFAULT_MODE), schemes, targets, more
 
 
 def _summary_payload(summary: AssetSummary) -> dict[str, object]:
@@ -152,11 +175,19 @@ async def get_curation_asset(
     path: str,
 ) -> dict[str, object]:
     _check(source, path)
-    assets, graph, schemes, targets = await _load(conn, crypto, workdir, space_id, branch_id)
+
+    def checks(root: Path, assets: AssetMap, targets: dict[str, LinkTarget]) -> Any:
+        # Valeurs déclarées dans raw comparées aux référentiels liés (ticket 4cbb5f50).
+        found = assets.get((source, path))
+        return value_checks(root, source, found, targets) if found is not None else {}
+
+    assets, graph, schemes, targets, found_checks = await _load_with(
+        conn, crypto, workdir, space_id, branch_id, checks
+    )
     asset = assets.get((source, path))
     if asset is None:
         raise ApiError("asset_not_retained", status_code=404, path=path)
-    view = asset_view((source, path), asset, assets, graph, targets)
+    view = asset_view((source, path), asset, assets, graph, targets, found_checks)
     return {
         **_summary_payload(summarize({(source, path): asset}, graph, schemes, targets)[0]),
         "description": view.description,

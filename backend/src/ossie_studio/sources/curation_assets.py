@@ -32,6 +32,7 @@ from ossie_studio.sources.explorer import BADGE_MODIFIED, SchemaRef, list_source
 from ossie_studio.sources.explorer_graph import ReferenceGraph
 from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, safe_assets_path
 from ossie_studio.sources.referentiel_links import LinkTarget, issues, link_views, read_targets
+from ossie_studio.sources.referentiel_values import ValueCheck
 
 AssetKey = tuple[str, str]  # (source, fichier du schéma)
 
@@ -229,6 +230,9 @@ class AssetProperty:
     referentiel: dict[str, Any] | None = None
     # Description de la source (f578d601), affichée quand rien n'est rédigé.
     source_description: str = ""
+    # Valeurs déclarées dans raw comparées au référentiel lié (ticket 4cbb5f50), None
+    # si la propriété n'est pas liée ou si raw ne déclare pas ses valeurs.
+    referentiel_values: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -258,8 +262,10 @@ def asset_view(
     assets: dict[AssetKey, dict[str, Any]],
     graph: ReferenceGraph,
     targets: Mapping[str, LinkTarget] | None = None,
+    value_checks: Mapping[str, ValueCheck] | None = None,
 ) -> AssetView:
     summary = summarize({key: asset}, graph, (), targets)[0]
+    checks = value_checks or {}
     links = link_views(asset, targets or {})
     located = graph.located(key)
     refs: dict[str, SchemaRef] = {}
@@ -300,6 +306,7 @@ def asset_view(
                 missing=raw_fields is not None and name not in raw_fields,
                 referentiel=asdict(links[name]) if name in links else None,
                 source_description=source_description(prop),
+                referentiel_values=asdict(checks[name]) if name in checks else None,
             )
         )
     return AssetView(
