@@ -1,0 +1,422 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
+import { api, sessionCapabilities } from '../apiClient'
+import type { ContratExposure, ContratFormat } from '../apiClient'
+import { errorMessages } from '../errors'
+import { BusyButton } from '../components/BusyButton'
+import { ErrorList } from '../components/ErrorList'
+import { useSession } from '../hooks'
+import { contratPath, suggestedContratKey } from './ContratsPage'
+
+// « Exposer » depuis l'explorateur raw (ticket 072448de). Gael : « Les contrats trouvés
+// par la collecte (Git) restent dans raw, où on les voit comme aujourd'hui. Ce qui
+// change, c'est qu'on peut les marquer « exposé », et ils apparaissent alors dans
+// l'espace Contrats. On peut flaguer de la doc pour être exposé à côté du contrat. »
+// Rien n'est copié : l'espace Contrats écrit une version (ou un document) qui pointe
+// vers raw. Badges visibles avec « Contrats : lire », actions avec « Contrats : modifier ».
+
+const INVALIDATED = ['contrats', 'contrat', 'contrat-exposures', 'draft', 'draftChanges']
+
+/** Ce que l'espace Contrats expose d'une source, par chemin d'origine. */
+export function useContratExposures(spaceId: string, branchId: string, source: string) {
+  const session = useSession()
+  const caps = sessionCapabilities(session.data)
+  const query = useQuery({
+    queryKey: ['contrat-exposures', spaceId, branchId, source],
+    queryFn: () => api.listContratExposures(spaceId, branchId, source),
+    enabled: caps.includes('contrats:read') && !!source,
+    retry: false,
+  })
+  const byPath = new Map<string, ContratExposure[]>()
+  for (const e of query.data?.exposures ?? []) byPath.set(e.path, [...(byPath.get(e.path) ?? []), e])
+  return {
+    byPath,
+    canRead: caps.includes('contrats:read'),
+    canWrite: caps.includes('contrats:write'),
+  }
+}
+
+/** Badges « Exposé · <clé> » d'une vignette (lecture seule). */
+export function ExposedBadges({ exposures }: { exposures: ContratExposure[] | undefined }) {
+  const { t } = useTranslation()
+  if (!exposures?.length) return null
+  return (
+    <>
+      {exposures.map((e) => (
+        <span key={`${e.contract_key}-${e.item}`} className="raw-badge raw-badge-exposed">
+          {t('exposedBadge', { key: e.contract_key })}
+        </span>
+      ))}
+    </>
+  )
+}
+
+function useInvalidate() {
+  const queryClient = useQueryClient()
+  return () => Promise.all(INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
+}
+
+/**
+ * Le bandeau « Exposé » d'un contrat ou d'un document de raw : un badge par contrat qui
+ * l'expose (lien vers le contrat, « Ne plus exposer »), et l'action « Exposer… ».
+ */
+export function ExposurePanel({
+  spaceId,
+  branchId,
+  source,
+  path,
+  target,
+}: {
+  spaceId: string
+  branchId: string
+  source: string
+  /** Chemin d'origine du contrat ou du markdown dans le dépôt. */
+  path: string
+  target: { kind: 'version'; format: ContratFormat } | { kind: 'document'; title: string }
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  const { byPath, canRead, canWrite } = useContratExposures(spaceId, branchId, source)
+  const [exposing, setExposing] = useState(false)
+  const unexpose = useMutation({
+    mutationFn: (e: ContratExposure) =>
+      e.kind === 'version'
+        ? api.removeContratVersion(spaceId, branchId, e.contract_key, e.item)
+        : api.removeContratDocument(spaceId, branchId, e.contract_key, e.item),
+    onSuccess: () => invalidate(),
+  })
+  if (!canRead) return null
+  const mine = (byPath.get(path) ?? []).filter((e) => e.kind === target.kind)
+  return (
+    <div className="row exposure-panel">
+      {mine.map((e) => (
+        <span key={`${e.contract_key}-${e.item}`} className="row">
+          <Link to={contratPath(e.contract_key)} className="raw-badge raw-badge-exposed">
+            {t('exposedBadge', { key: e.contract_key })}
+          </Link>
+          {canWrite ? (
+            <BusyButton
+              type="button"
+              className="btn btn-sm"
+              busy={unexpose.isPending && unexpose.variables === e}
+              busyText={t('contratSaving')}
+              onClick={() => unexpose.mutate(e)}
+            >
+              {t('unexpose')}
+            </BusyButton>
+          ) : null}
+        </span>
+      ))}
+      {canWrite ? (
+        <button type="button" className="btn btn-sm" onClick={() => setExposing(true)}>
+          {target.kind === 'version' ? t('exposeContract') : t('exposeDocument')}
+        </button>
+      ) : null}
+      <ErrorList messages={unexpose.error ? errorMessages(t, unexpose.error) : []} />
+      {exposing && target.kind === 'version' ? (
+        <ExposeContractDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          source={source}
+          path={path}
+          format={target.format}
+          onClose={() => setExposing(false)}
+        />
+      ) : null}
+      {exposing && target.kind === 'document' ? (
+        <ExposeDocumentDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          source={source}
+          path={path}
+          title={target.title}
+          onClose={() => setExposing(false)}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function ExposeContractDialog({
+  spaceId,
+  branchId,
+  source,
+  path,
+  format,
+  onClose,
+}: {
+  spaceId: string
+  branchId: string
+  source: string
+  path: string
+  format: ContratFormat
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  const contracts = useQuery({
+    queryKey: ['contrats', spaceId, branchId],
+    queryFn: () => api.listContrats(spaceId, branchId),
+  })
+  // Un contrat d'un autre format n'est pas proposé (critère 3).
+  const sameFormat = (contracts.data?.contracts ?? []).filter((c) => c.format === format)
+  const [mode, setMode] = useState<'existing' | 'new'>('existing')
+  const [chosen, setChosen] = useState('')
+  const [name, setName] = useState('')
+  const [key, setKey] = useState('')
+  const [keyTouched, setKeyTouched] = useState(false)
+  const [version, setVersion] = useState<string | null>(null)
+  const effectiveMode = sameFormat.length === 0 ? 'new' : mode
+  const target = effectiveMode === 'existing' ? chosen || sameFormat[0]?.key || '' : keyTouched ? key : suggestedContratKey(name)
+  const proposed = useQuery({
+    queryKey: ['contrat-exposed-name', spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path],
+    queryFn: () => api.suggestExposedVersionName(spaceId, branchId, effectiveMode === 'existing' ? target : '', source, path),
+  })
+  const shownVersion = version ?? proposed.data?.name ?? ''
+  const expose = useMutation({
+    mutationFn: () =>
+      api.exposeContratVersion(spaceId, branchId, {
+        key: target.trim(),
+        name: name.trim(),
+        create: effectiveMode === 'new',
+        version: shownVersion.trim(),
+        source,
+        path,
+      }),
+    onSuccess: async () => {
+      await invalidate()
+      onClose()
+    },
+  })
+  return (
+    <div className="modal-backdrop">
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('exposeContractTitle')}
+        className="panel modal-panel stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          expose.mutate()
+        }}
+      >
+        <h2>{t('exposeContractTitle')}</h2>
+        <p className="muted small">{t('exposeContractIntro', { path, format: t(`contratFormatLabel.${format}`) })}</p>
+        {sameFormat.length > 0 ? (
+          <div className="carto-filter-group" role="group" aria-label={t('exposeTarget')}>
+            {(['existing', 'new'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                className={`curation-chip${effectiveMode === value ? ' active' : ''}`}
+                aria-pressed={effectiveMode === value}
+                onClick={() => {
+                  setMode(value)
+                  setVersion(null)
+                }}
+              >
+                {t(`exposeTarget_${value}`)}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="muted small">{t('exposeNoContractOfFormat')}</p>
+        )}
+        {effectiveMode === 'existing' ? (
+          <label className="field">
+            <span>{t('exposeContractChoice')}</span>
+            <select
+              className="input"
+              value={target}
+              onChange={(e) => {
+                setChosen(e.target.value)
+                setVersion(null)
+              }}
+            >
+              {sameFormat.map((c) => (
+                <option key={c.key} value={c.key}>
+                  {c.name} ({c.key})
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <>
+            <label className="field">
+              <span>{t('contratName')}</span>
+              <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+            </label>
+            <label className="field">
+              <span>{t('contratKey')}</span>
+              <input
+                className="input mono"
+                aria-label={t('contratKey')}
+                value={target}
+                onChange={(e) => {
+                  setKeyTouched(true)
+                  setKey(e.target.value.toUpperCase())
+                }}
+              />
+            </label>
+          </>
+        )}
+        <label className="field">
+          <span>{t('contratVersionName')}</span>
+          <input
+            className="input mono"
+            aria-label={t('contratVersionName')}
+            value={shownVersion}
+            onChange={(e) => setVersion(e.target.value.toLowerCase())}
+          />
+        </label>
+        <ErrorList messages={expose.error ? errorMessages(t, expose.error) : []} />
+        <div className="row modal-foot">
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancelEdit')}
+          </button>
+          <BusyButton
+            type="submit"
+            className="btn btn-primary"
+            busy={expose.isPending}
+            busyText={t('contratSaving')}
+            disabled={!target.trim() || !shownVersion.trim() || (effectiveMode === 'new' && !name.trim())}
+          >
+            {t('exposeConfirm')}
+          </BusyButton>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+function ExposeDocumentDialog({
+  spaceId,
+  branchId,
+  source,
+  path,
+  title,
+  onClose,
+}: {
+  spaceId: string
+  branchId: string
+  source: string
+  path: string
+  title: string
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  const contracts = useQuery({
+    queryKey: ['contrats', spaceId, branchId],
+    queryFn: () => api.listContrats(spaceId, branchId),
+  })
+  const all = contracts.data?.contracts ?? []
+  const [chosen, setChosen] = useState('')
+  const target = chosen || all[0]?.key || ''
+  const detail = useQuery({
+    queryKey: ['contrat', spaceId, branchId, target],
+    queryFn: () => api.getContrat(spaceId, branchId, target),
+    enabled: !!target,
+  })
+  const stem = (path.split('/').pop() ?? path).replace(/\.(md|markdown)$/i, '')
+  const [docKey, setDocKey] = useState(
+    stem
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, ''),
+  )
+  const [subject, setSubject] = useState(title)
+  const [version, setVersion] = useState('')
+  const expose = useMutation({
+    mutationFn: () =>
+      api.addContratDocument(spaceId, branchId, target, {
+        key: docKey.trim(),
+        subject: subject.trim(),
+        version,
+        source,
+        path,
+      }),
+    onSuccess: async () => {
+      await invalidate()
+      onClose()
+    },
+  })
+  return (
+    <div className="modal-backdrop">
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('exposeDocumentTitle')}
+        className="panel modal-panel stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          expose.mutate()
+        }}
+      >
+        <h2>{t('exposeDocumentTitle')}</h2>
+        <p className="muted small">{t('exposeDocumentIntro', { path })}</p>
+        {contracts.isSuccess && all.length === 0 ? <p className="muted">{t('exposeNoContract')}</p> : null}
+        <label className="field">
+          <span>{t('exposeContractChoice')}</span>
+          <select
+            className="input"
+            value={target}
+            onChange={(e) => {
+              setChosen(e.target.value)
+              setVersion('')
+            }}
+          >
+            {all.map((c) => (
+              <option key={c.key} value={c.key}>
+                {c.name} ({c.key})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>{t('contratDocumentKey')}</span>
+          <input
+            className="input mono"
+            aria-label={t('contratDocumentKey')}
+            value={docKey}
+            onChange={(e) => setDocKey(e.target.value.toLowerCase())}
+          />
+        </label>
+        <label className="field">
+          <span>{t('contratDocumentSubject')}</span>
+          <input className="input" value={subject} onChange={(e) => setSubject(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>{t('contratDocumentVersion')}</span>
+          <select className="input" value={version} onChange={(e) => setVersion(e.target.value)}>
+            <option value="">{t('contratDocumentNoVersion')}</option>
+            {(detail.data?.versions ?? []).map((v) => (
+              <option key={v.name} value={v.name}>
+                {v.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <ErrorList messages={expose.error ? errorMessages(t, expose.error) : []} />
+        <div className="row modal-foot">
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancelEdit')}
+          </button>
+          <BusyButton
+            type="submit"
+            className="btn btn-primary"
+            busy={expose.isPending}
+            busyText={t('contratSaving')}
+            disabled={!target || !docKey.trim() || !subject.trim()}
+          >
+            {t('exposeConfirm')}
+          </BusyButton>
+        </div>
+      </form>
+    </div>
+  )
+}

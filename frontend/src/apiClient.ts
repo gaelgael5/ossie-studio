@@ -719,6 +719,8 @@ export interface RawContractItem {
   title: string
   version: string
   operations: number
+  /** openapi | graphql | wsdl : le format de la copie (ticket 072448de). */
+  format: ContratFormat
 }
 
 /** Ce que transporte un schéma, mis en mots par l'écran. */
@@ -2352,6 +2354,17 @@ export interface ContratVersionContent {
   readable: RawContractDetail['readable']
 }
 
+/** Un contrat ou un document de raw exposé dans un contrat (ticket 072448de). */
+export interface ContratExposure {
+  source: string
+  path: string
+  kind: 'version' | 'document'
+  contract_key: string
+  contract_name: string
+  format: ContratFormat
+  item: string
+}
+
 export interface ContratDocumentContent {
   key: string
   subject: string
@@ -3417,6 +3430,23 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ detail_of: detailOf }) },
     ),
   // --- Espace Contrats -------------------------------------------------------
+  listContratExposures: (spaceId: string, branchId: string, source: string) =>
+    apiFetch<{ exposures: ContratExposure[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/expositions?source=${encodeURIComponent(source)}`,
+    ),
+  suggestExposedVersionName: (spaceId: string, branchId: string, key: string, source: string, path: string) =>
+    apiFetch<{ name: string; format: ContratFormat }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer/nom-propose?${new URLSearchParams({ key, source, path })}`,
+    ),
+  exposeContratVersion: (
+    spaceId: string,
+    branchId: string,
+    body: { key: string; name: string; create: boolean; version: string; source: string; path: string },
+  ) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   listContrats: (spaceId: string, branchId: string) =>
     apiFetch<{ contracts: ContratSummary[]; problems: ContratProblem[]; formats: ContratFormat[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats`,
@@ -3473,7 +3503,7 @@ export const api = {
     spaceId: string,
     branchId: string,
     key: string,
-    body: { key: string; subject: string; version: string },
+    body: { key: string; subject: string; version: string; source?: string; path?: string },
   ) =>
     apiFetch<ContratDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents`,

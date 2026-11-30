@@ -30,6 +30,7 @@ from typing import Any
 import yaml
 
 from ossie_studio.parsers.application import custom_links
+from ossie_studio.parsers.contract_copies import COPY_KINDS, parse_contracts_index
 from ossie_studio.parsers.conventions import (
     CODE_LANGUAGE_KEY,
     SCHEMA_SUFFIX,
@@ -40,7 +41,6 @@ from ossie_studio.parsers.conventions import (
     load_schema,
 )
 from ossie_studio.parsers.markdown import DOCS_INDEX, parse_docs_index
-from ossie_studio.parsers.openapi_full import CONTRACTS_INDEX, parse_contracts_index
 from ossie_studio.sources.collect_core import (
     RAW_DIR,
     TECH_MANIFEST_NAME,
@@ -284,15 +284,17 @@ class ExplorerDocument:
 
 @dataclass(frozen=True)
 class ExplorerContract:
-    """Copie intégrale d'un contrat OpenAPI (ticket e79d008f), sous
-    `raw/contracts/` : `path` y est relatif et finit par
-    `contrat.full.openapi.yaml` ; `source` est le contrat d'origine."""
+    """Copie intégrale d'un contrat (ticket e79d008f pour OpenAPI ; GraphQL et WSDL
+    depuis c6725ef9), sous `raw/contracts/` : `path` y est relatif et finit par le
+    nom en dur de son format (`contrat.full.openapi.yaml`…) ; `source` est le contrat
+    d'origine ; `format` celui de l'index qui le porte."""
 
     path: str
     source: str
     title: str
     version: str
     operations: int
+    format: str = "openapi"
 
 
 @dataclass
@@ -736,21 +738,26 @@ def docs_of(text: str) -> list[ExplorerDocument]:
 
 
 def _read_contracts(raw_dir: Path) -> list[ExplorerContract]:
-    index_file = raw_dir / CONTRACTS_INDEX
-    if not index_file.is_file():
-        return []
-    try:
-        text = index_file.read_text(encoding="utf-8")
-    except OSError:
-        return []
-    return contracts_of(text)
+    """Les copies de contrats des trois formats, d'après leurs index."""
+    out: list[ExplorerContract] = []
+    for kind in COPY_KINDS.values():
+        index_file = raw_dir / kind.index
+        if not index_file.is_file():
+            continue
+        try:
+            text = index_file.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        out.extend(contracts_of(text, kind.format))
+    return sorted(out, key=lambda c: c.path)
 
 
-def contracts_of(text: str) -> list[ExplorerContract]:
-    """Les copies de contrats de `raw/contracts/`, d'après leur index (son texte)."""
-    entries = parse_contracts_index(text)
+def contracts_of(text: str, fmt: str = "openapi") -> list[ExplorerContract]:
+    """Les copies de contrats de `raw/contracts/`, d'après l'index d'un format (son
+    texte)."""
+    entries = parse_contracts_index(text, fmt)
     return [
-        ExplorerContract(e.path, e.source, e.title, e.version, e.operations)
+        ExplorerContract(e.path, e.source, e.title, e.version, e.operations, fmt)
         for e in sorted(entries.values(), key=lambda c: c.path)
     ]
 
@@ -758,9 +765,9 @@ def contracts_of(text: str) -> list[ExplorerContract]:
 def _contract_folder(mode: str, contract: ExplorerContract) -> str:
     """Le dossier de la copie est celui de ses schémas en arborescence d'origine
     (son chemin sous `contracts/` le porte déjà) ; dans les autres modes, le
-    dossier du parseur `openapi` / des contrats."""
+    dossier du parseur du contrat (`openapi`, `graphql`, `wsdl`)."""
     if mode in ("kind", "parser"):
-        return CONTRACTS_FOLDER
+        return contract.format or CONTRACTS_FOLDER
     return _dirname(contract.path)
 
 
@@ -1018,8 +1025,8 @@ def subtree_file_counts(index: SourceIndex, family: str = "") -> dict[str, int]:
             own = len(folder.documents)
         else:
             own = sum(1 for o in folder.objects if object_family(o) == family)
-            # Le contrat complet est de la famille « Contrats OpenAPI ».
-            own += len(folder.contracts) if family == FAMILY_OPENAPI else 0
+            # Le contrat complet est de la famille de son format.
+            own += sum(1 for c in folder.contracts if c.format == family)
         if not own:
             continue
         current: str | None = path

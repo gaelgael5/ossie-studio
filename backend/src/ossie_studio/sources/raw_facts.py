@@ -26,6 +26,7 @@ from typing import Any
 
 import yaml
 
+from ossie_studio.parsers.contract_copies import COPY_KINDS
 from ossie_studio.parsers.conventions import (
     SCHEMA_SUFFIX,
     SchemaReadError,
@@ -33,7 +34,6 @@ from ossie_studio.parsers.conventions import (
     load_schema,
 )
 from ossie_studio.parsers.markdown import DOCS_INDEX
-from ossie_studio.parsers.openapi_full import CONTRACTS_INDEX
 from ossie_studio.sources.collect_core import RAW_DIR, TechEntry, TechManifest, checksum
 from ossie_studio.sources.contracts import (
     OPENAPI_INDEX,
@@ -306,10 +306,14 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
                 if text is not None
                 else []
             )
-        if name == CONTRACTS_INDEX:
+        kind = next((k for k in COPY_KINDS.values() if k.index == name), None)
+        if kind is not None:
             text = _text(data)
             out["contracts"] = (
-                [[c.path, c.source, c.title, c.version, c.operations] for c in contracts_of(text)]
+                [
+                    [c.path, c.source, c.title, c.version, c.operations, c.format]
+                    for c in contracts_of(text, kind.format)
+                ]
                 if text is not None
                 else []
             )
@@ -406,10 +410,16 @@ class IndexedSource:
                 ExplorerDocument(d[0], d[1], int(d[2]), tuple(d[3]))
                 for d in facts(DOCS_INDEX, "docs") or []
             ],
-            contracts=[
-                ExplorerContract(c[0], c[1], c[2], c[3], int(c[4]))
-                for c in facts(CONTRACTS_INDEX, "contracts") or []
-            ],
+            contracts=sorted(
+                (
+                    ExplorerContract(
+                        c[0], c[1], c[2], c[3], int(c[4]), str(c[5]) if len(c) > 5 else kind.format
+                    )
+                    for kind in COPY_KINDS.values()
+                    for c in facts(kind.index, "contracts") or []
+                ),
+                key=lambda c: c.path,
+            ),
         )
 
     def entries(self, base_blobs: dict[str, str] | None = None) -> SourceEntries:

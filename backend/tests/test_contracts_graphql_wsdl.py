@@ -24,7 +24,12 @@ from ossie_studio.parsers.registry import (
     select_code_plugins,
 )
 from ossie_studio.sources.collect import SourceCollector
-from ossie_studio.sources.explorer import FAMILIES, FAMILY_GRAPHQL, FAMILY_WSDL
+from ossie_studio.sources.explorer import (
+    FAMILIES,
+    FAMILY_GRAPHQL,
+    FAMILY_WSDL,
+    collect_source_entries,
+)
 from tests.test_collect_service import _base_branch, _make_bare_with, _push, _raw, setup
 
 __all__ = ["setup"]  # fixture importée : pytest la trouve dans ce module
@@ -438,3 +443,22 @@ async def test_rechercher_les_contrats_graphql_et_wsdl(
     assert found[2].title == "Commandes"
     with pytest.raises(AssertionError, match="aucune vue"):
         _raw(tmp_path, space)
+
+
+async def test_copies_integrales_vues_par_l_explorateur(
+    setup: tuple[SourceCollector, GitSpace, Path, Path],
+) -> None:
+    """Ticket 072448de : la collecte tient la copie intégrale des contrats GraphQL et
+    WSDL (comme OpenAPI) ; l'explorateur raw les liste avec leur format."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    url, _ = _make_bare_with(tmp_path, "src", _repo_files())
+    await _collect(collector, space, url)
+    raw = _raw(tmp_path, space)
+    assert (raw / "contracts/soap/contrat.full.wsdl").read_text("utf-8") == _WSDL11
+    entries = collect_source_entries(raw.parents[2], "api")
+    assert sorted((c.path, c.format, c.source) for c in entries.contracts) == [
+        ("api/introspection.contrat.full.graphql.json", "graphql", "api/introspection.json"),
+        ("api/schema.contrat.full.graphql", "graphql", "api/schema.graphql"),
+        ("soap/contrat.full.wsdl", "wsdl", "soap/commandes.wsdl"),
+    ]

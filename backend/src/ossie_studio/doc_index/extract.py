@@ -54,7 +54,7 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 14  # 14 : décisions DMN de la cartographie (ticket 970e183d)
+INDEXER_VERSION = 15  # 15 : copies intégrales GraphQL et WSDL dans raw (ticket 072448de)
 
 ANY_TYPE = "*"
 

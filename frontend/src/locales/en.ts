@@ -870,6 +870,23 @@ export const en = {
     contratDocumentEmpty: 'Empty document: write it.',
     contratDocumentUnavailable: 'The document file cannot be found.',
     contratReadOnlyFromRaw: 'Read only (from raw)',
+    // Expose from the raw explorer (ticket 072448de).
+    exposedBadge: 'Exposed · {{key}}',
+    unexpose: 'Stop exposing',
+    exposeContract: 'Expose…',
+    exposeDocument: 'Expose next to a contract…',
+    exposeContractTitle: 'Expose this contract',
+    exposeContractIntro:
+      '{{path}} ({{format}}) stays in raw: the Contracts space refers to it as a version and follows its changes.',
+    exposeTarget: 'Add to',
+    exposeTarget_existing: 'An existing contract',
+    exposeTarget_new: 'A new contract',
+    exposeNoContractOfFormat: 'No contract of this format: create one.',
+    exposeContractChoice: 'Contract',
+    exposeConfirm: 'Expose',
+    exposeDocumentTitle: 'Expose next to a contract',
+    exposeDocumentIntro: '{{path}} stays in raw: the contract shows it read only.',
+    exposeNoContract: 'No contract in the space: create one in the Contracts space.',
     changesLink: 'See the changes',
     changesTitle: 'Changes',
     changesIntro:

@@ -873,6 +873,23 @@ export const fr = {
     contratDocumentEmpty: 'Document vide : rédigez-le.',
     contratDocumentUnavailable: 'Le fichier du document est introuvable.',
     contratReadOnlyFromRaw: 'Lecture seule (depuis raw)',
+    // Exposer depuis l'explorateur raw (ticket 072448de).
+    exposedBadge: 'Exposé · {{key}}',
+    unexpose: 'Ne plus exposer',
+    exposeContract: 'Exposer…',
+    exposeDocument: 'Exposer à côté d’un contrat…',
+    exposeContractTitle: 'Exposer ce contrat',
+    exposeContractIntro:
+      '{{path}} ({{format}}) reste dans raw : l’espace Contrats le désigne comme une version et suit ses changements.',
+    exposeTarget: 'Ajouter à',
+    exposeTarget_existing: 'Un contrat existant',
+    exposeTarget_new: 'Un nouveau contrat',
+    exposeNoContractOfFormat: 'Aucun contrat de ce format : créez-en un.',
+    exposeContractChoice: 'Contrat',
+    exposeConfirm: 'Exposer',
+    exposeDocumentTitle: 'Exposer à côté d’un contrat',
+    exposeDocumentIntro: '{{path}} reste dans raw : le contrat le montre en lecture seule.',
+    exposeNoContract: 'Aucun contrat dans l’espace : créez-en un dans l’espace Contrats.',
     changesLink: 'Voir les modifications',
     changesTitle: 'Modifications',
     changesIntro:

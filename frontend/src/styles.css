@@ -1944,6 +1944,17 @@ td .raw-ref-menu {
   background: var(--danger-bg);
   border-color: transparent;
 }
+/* Contrat ou document exposé dans l'espace Contrats (ticket 072448de). */
+.raw-badge-exposed {
+  color: var(--success);
+  background: var(--success-bg);
+  border-color: transparent;
+  text-decoration: none;
+}
+.exposure-panel {
+  margin: 8px 0;
+  flex-wrap: wrap;
+}
 .raw-tag {
   font-size: 0.68rem;
   font-weight: 600;
@@ -2702,6 +2713,15 @@ td .raw-ref-menu {
 .raw-glyph-oas {
   color: #5b21b6;
   background: #ede9fe;
+}
+/* GraphQL et WSDL (ticket 072448de) : même forme, autre teinte. */
+.raw-glyph-graphql {
+  color: #9d174d;
+  background: #fce7f3;
+}
+.raw-glyph-wsdl {
+  color: #1e40af;
+  background: #dbeafe;
 }
 .oas-head {
   display: flex;

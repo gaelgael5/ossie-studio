@@ -38,15 +38,19 @@ from ossie_studio.contrats.format import (
     deposit_version,
     detect_format,
     document_content_path,
+    expose_version,
+    exposures,
     is_valid_document_key,
     is_valid_version_name,
     manifest_path,
+    raw_contract_format,
     read_contract,
     read_contracts,
     remove_document,
     remove_version,
     save_contract,
     save_document_text,
+    suggest_exposed_name,
     suggest_version_name,
     version_content_path,
 )
@@ -103,6 +107,24 @@ class DocumentBody(BaseModel):
     key: str
     subject: str
     version: str = ""
+    # Document marqué depuis raw (ticket 072448de) : la source et le chemin du
+    # markdown collecté ; vides pour un document rédigé.
+    source: str = ""
+    path: str = ""
+
+
+class ExposeBody(BaseModel):
+    """Exposer un contrat collecté : comme version d'un contrat existant, ou d'un
+    contrat créé du même coup (`create`, avec son nom ; le format est celui du contrat
+    collecté)."""
+
+    model_config = ConfigDict(extra="forbid")
+    key: str
+    version: str
+    source: str
+    path: str
+    create: bool = False
+    name: str = ""
 
 
 class DocumentUpdateBody(BaseModel):
@@ -118,6 +140,8 @@ class DocumentTextBody(BaseModel):
 
 def _error(exc: ContractError) -> ApiError:
     extra: dict[str, object] = {"detail": exc.detail} if exc.detail else {}
+    if exc.code == "contract_version_taken":
+        extra["version"] = exc.detail  # message partagé avec l'onglet d'une source
     return ApiError(exc.code, status_code=_STATUS.get(exc.code, 422), **extra)
 
 
@@ -321,6 +345,82 @@ async def list_contracts(
         "problems": payload["problems"],
         "formats": list(FORMATS),
     }
+
+
+@router.get("/expositions")
+async def list_exposures(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    source: str | None = None,
+) -> dict[str, object]:
+    """Ce que l'espace Contrats expose de raw (d'une source, ou de toutes) : les badges
+    « Exposé · <clé> » de l'explorateur raw (ticket 072448de)."""
+    found = await _read(
+        conn, crypto, workdir, space_id, branch_id, user, lambda r: exposures(r, source)
+    )
+    return {"exposures": [e.payload() for e in found]}
+
+
+@router.get("/exposer/nom-propose")
+async def suggest_exposed_version_name(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    source: str,
+    path: str,
+    key: str = "",
+) -> dict[str, object]:
+    """Le nom de version proposé pour exposer un contrat collecté, dans le contrat
+    `key` (ou un contrat à créer) : la règle du dépôt."""
+
+    def read(root: Path) -> dict[str, object]:
+        fmt = raw_contract_format(root, source, path)
+        if fmt is None:
+            raise _error(ContractError("contract_version_raw_missing", path))
+        contract = _require(root, key) if key else Contract(key="", name="", format=fmt)
+        return {"name": suggest_exposed_name(root, contract, source, path), "format": fmt}
+
+    return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+
+
+@router.post("/exposer", status_code=201)
+async def expose_contract_version(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    body: ExposeBody,
+) -> dict[str, object]:
+    """Expose un contrat collecté (source Git, chemin) comme version d'un contrat :
+    une entrée `source` + `chemin` dans le manifeste, rien n'est copié. Un contrat d'un
+    autre format est refusé."""
+    key = body.key.strip()
+
+    def write(root: Path) -> None:
+        if body.create:
+            fmt = raw_contract_format(root, body.source, body.path)
+            if fmt is None:
+                raise ContractError("contract_version_raw_missing", body.path)
+            created = Contract(key=key, name=body.name.strip(), format=fmt)
+            problems = save_contract(root, created, create=True)
+            if problems:
+                raise _problems_error(problems)
+        contract = _require(root, key)
+        expose_version(root, contract, body.version.strip(), body.source, body.path)
+
+    return await _write(
+        conn, crypto, workdir, space_id, branch_id, user,
+        f"expose {body.path} ({body.source}) dans le contrat {key}", key, write,
+    )  # fmt: skip
 
 
 @router.post("", status_code=201)
@@ -596,7 +696,11 @@ async def add_document_route(
     """Ajoute un document rédigé (clé, sujet, version facultative) : son fichier est
     créé vide, à rédiger ensuite. Sans limite de nombre."""
     document = ContractDocument(
-        key=body.key.strip(), subject=body.subject.strip(), version=body.version.strip()
+        key=body.key.strip(),
+        subject=body.subject.strip(),
+        version=body.version.strip(),
+        source=body.source.strip(),
+        path=body.path.strip(),
     )
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,

@@ -14,6 +14,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
 import type {
   RawBadge,
+  ContratExposure,
   RawContractItem,
   RawDocumentItem,
   RawExplorerMode,
@@ -36,7 +37,8 @@ import { RefMenu } from './RawRefMenu'
 import { setReadingMode, useReadingMode } from '../readingMode'
 import { RawGraph } from './RawGraph'
 import { RawDocumentPage, RawExclusive } from './RawExclusive'
-import { FULL_CONTRACT_NAME, RawContractPage, isContractSelection } from './RawContractPage'
+import { CONTRACT_GLYPHS, RawContractPage, fullContractName, isContractSelection } from './RawContractPage'
+import { ExposedBadges, useContratExposures } from '../contrats/Exposure'
 import {
   DEFAULT_EXCLUSIONS,
   excludingEntry,
@@ -267,6 +269,9 @@ export function RawExplorer({
     ? (urlMode as RawExplorerMode)
     : storedMode()
   const sourceSlug = params.get('source') ?? ''
+  // Badges « Exposé · <clé> » des contrats et documents de la source (ticket 072448de).
+  const exposures = useContratExposures(spaceId, branchId, sourceSlug)
+  const exposedBy = (path: string) => exposures.byPath.get(path)
   const path = params.get('path') ?? ''
   const selected = params.get('sel') ?? ''
   const opened = params.get('open') ?? ''
@@ -564,9 +569,11 @@ export function RawExplorer({
   const shownFolders = searching ? [] : (folder.data?.folders ?? [])
   const shownDocuments =
     searching || (familyFilter && familyFilter !== 'markdown') ? [] : (folder.data?.documents ?? [])
-  // Contrat OpenAPI complet (ticket e79d008f) : de la famille « Contrats OpenAPI ».
-  const shownContracts =
-    searching || (familyFilter && familyFilter !== 'openapi') ? [] : (folder.data?.contracts ?? [])
+  // Contrat complet (ticket e79d008f) : de la famille de son format (OpenAPI, GraphQL,
+  // WSDL ; ticket 072448de).
+  const shownContracts = searching
+    ? []
+    : (folder.data?.contracts ?? []).filter((c) => !familyFilter || (c.format ?? 'openapi') === familyFilter)
   const hasContent = searching ? !!results.data : !!folder.data
 
   const messages = [sources.error, tree.error, results.error]
@@ -1088,6 +1095,7 @@ export function RawExplorer({
               onSelect={selectObject}
               onOpenItem={(file) => go({ open: file, sel: file })}
               excludedBy={excludedBy}
+              exposedBy={exposedBy}
               refMenu={(o) => (
                 <RefMenu
                   spaceId={spaceId}
@@ -1116,6 +1124,7 @@ export function RawExplorer({
               onOpenFolder={(p) => go({ path: p, sel: null })}
               onSelect={selectObject}
               onOpenItem={(file) => go({ open: file, sel: file })}
+              exposedBy={exposedBy}
               refMenu={(o) => (
                 <RefMenu
                   spaceId={spaceId}
@@ -1389,6 +1398,8 @@ interface ContentProps {
   onOpenItem?: (file: string) => void
   /** Compteur « référencé par » d'un objet, avec son menu déroulant. */
   refMenu?: (obj: RawObjectItem) => ReactNode
+  /** Ce que l'espace Contrats expose d'un chemin d'origine (ticket 072448de). */
+  exposedBy?: (path: string) => ContratExposure[] | undefined
 }
 
 function Tiles({
@@ -1406,6 +1417,7 @@ function Tiles({
   excludedBy,
   onOpenItem,
   refMenu,
+  exposedBy,
 }: ContentProps) {
   const { t } = useTranslation()
   const isSelected = (o: RawObjectItem) =>
@@ -1440,7 +1452,10 @@ function Tiles({
         <section>
           <h2 className="panel-label">{t('rawSectionContracts')}</h2>
           <div className="raw-tiles">
-            {contracts.map((c) => (
+            {contracts.map((c) => {
+              const format = c.format ?? 'openapi'
+              const fullName = fullContractName(c.path) ?? lastSegment(c.path)
+              return (
               // Un clic ouvre la vue lisible, comme un document.
               <button
                 key={c.path}
@@ -1448,14 +1463,14 @@ function Tiles({
                 className="raw-tile raw-tile-contract"
                 onClick={() => onOpenItem?.(c.path)}
               >
-                <span className="raw-glyph raw-glyph-oas">OAS</span>
+                <span className={`raw-glyph raw-glyph-oas raw-glyph-${format}`}>{CONTRACT_GLYPHS[format]}</span>
                 {/* Le nom en dur est le repère (Gael : « pour comprendre que c'est
                     un répertoire qui expose un contrat OAS ») : toujours en entier ;
                     le radical, quand le dossier a plusieurs contrats, en dessous. */}
-                <span className="raw-tile-name mono">{FULL_CONTRACT_NAME}</span>
-                {lastSegment(c.path) !== FULL_CONTRACT_NAME ? (
+                <span className="raw-tile-name mono">{fullName}</span>
+                {lastSegment(c.path) !== fullName ? (
                   <span className="raw-tile-sub mono">
-                    {lastSegment(c.path).slice(0, -FULL_CONTRACT_NAME.length - 1)}
+                    {lastSegment(c.path).slice(0, -fullName.length - 1)}
                   </span>
                 ) : null}
                 <span className="raw-tile-sub">
@@ -1464,8 +1479,14 @@ function Tiles({
                 <span className="raw-tile-sub">
                   {t('rawContractTileSub', { count: c.operations })}
                 </span>
+                {exposedBy?.(c.source)?.length ? (
+                  <span className="raw-badges">
+                    <ExposedBadges exposures={exposedBy(c.source)?.filter((e) => e.kind === 'version')} />
+                  </span>
+                ) : null}
               </button>
-            ))}
+              )
+            })}
           </div>
         </section>
       ) : null}
@@ -1541,6 +1562,11 @@ function Tiles({
                 <span className="raw-glyph raw-glyph-doc">DOC</span>
                 <span className="raw-tile-name">{d.title}</span>
                 <span className="raw-tile-sub">{t('rawSections', { count: d.sections })}</span>
+                {exposedBy?.(d.path)?.length ? (
+                  <span className="raw-badges">
+                    <ExposedBadges exposures={exposedBy(d.path)?.filter((e) => e.kind === 'document')} />
+                  </span>
+                ) : null}
               </button>
             ))}
           </div>
@@ -1566,6 +1592,7 @@ function ListView({
   onSelect,
   onOpenItem,
   refMenu,
+  exposedBy,
 }: ContentProps & {
   sort: { key: SortKey; asc: boolean }
   onSort: (key: SortKey) => void
@@ -1663,8 +1690,11 @@ function ListView({
               onClick={() => onOpenItem?.(c.path)}
             >
               <td>
-                <span className="raw-glyph-sm raw-glyph-oas">OAS</span>{' '}
-                <span className="mono">{lastSegment(c.path)}</span>
+                <span className={`raw-glyph-sm raw-glyph-oas raw-glyph-${c.format ?? 'openapi'}`}>
+                  {CONTRACT_GLYPHS[c.format ?? 'openapi']}
+                </span>{' '}
+                <span className="mono">{lastSegment(c.path)}</span>{' '}
+                <ExposedBadges exposures={exposedBy?.(c.source)?.filter((e) => e.kind === 'version')} />
               </td>
               <td className="muted">{t('rawKindContract')}</td>
               <td className="muted">{t('rawContractTileSub', { count: c.operations })}</td>
@@ -1680,7 +1710,8 @@ function ListView({
               onClick={() => (onOpenItem ? onOpenItem(d.path) : onSelect(d.path))}
             >
               <td>
-                <span className="raw-glyph-sm raw-glyph-doc">DOC</span> {d.title}
+                <span className="raw-glyph-sm raw-glyph-doc">DOC</span> {d.title}{' '}
+                <ExposedBadges exposures={exposedBy?.(d.path)?.filter((e) => e.kind === 'document')} />
               </td>
               <td className="muted">{t('rawKindDocument')}</td>
               <td className="muted">{t('rawSections', { count: d.sections })}</td>
