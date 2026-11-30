@@ -29,6 +29,7 @@ import { RelationRulePanel } from './RelationRulePanel'
 import { FoldedProperties, isEmpty, missingRequired, propertyNames } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
 import { ReferentielFields, linkedProperties, useLinkChoices } from './ReferentielFields'
+import { useCartoDisplay } from './ValueDisplay'
 import { longDate } from './dates'
 import { cartoModelPath } from './ModelsTab'
 import { NewDecisionDialog } from './DecisionDialogs'
@@ -730,6 +731,7 @@ function PropertiesSection({
   // Les propriétés liées à un référentiel (ticket 43478978) se choisissent dans ses
   // valeurs, au-dessus des autres : elles sortent de la liste.
   const choices = useLinkChoices(spaceId, branchId, typeSlug).data
+  const display = useCartoDisplay(spaceId, branchId, typeSlug).data
   const linked = linkedProperties(choices)
   const shown = schema && linked.size > 0 ? withoutProperties(schema, linked) : schema
   return (
@@ -756,6 +758,7 @@ function PropertiesSection({
       {schema ? (
         <ReferentielFields
           choices={choices}
+          display={display}
           values={properties}
           saved={saved}
           detailLinks={detailLinks}

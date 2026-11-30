@@ -1889,6 +1889,24 @@ export interface CartoConstraint {
 }
 
 /** Exhaustivité d'une propriété (ticket f16cdab5) : ses valeurs distinctes et le nombre d'objets de chacune. */
+/** Affichage par valeur d'un type (ticket 65cacaec) : une icône en couleur devant une
+ *  valeur d'une propriété liée à un référentiel à clé simple. */
+export interface CartoDisplayRule {
+  property: string
+  value: string
+  icon: string
+  color: string
+}
+
+export interface CartoDisplay {
+  slug: string
+  rules: CartoDisplayRule[]
+  /** Le référentiel `icones` ; null : il n'existe pas encore. */
+  icons: { code: string; label: string; svg: string }[] | null
+  /** Les propriétés qui peuvent avoir un affichage, avec les valeurs de leur référentiel. */
+  properties: { property: string; referentiel: string; values: { value: string; hint: string }[] }[]
+}
+
 export interface CartoPropertyValues {
   property: string
   objects: number
@@ -3136,6 +3154,26 @@ export const api = {
   getCartoPropertyValues: (spaceId: string, branchId: string, slug: string, property: string) =>
     apiFetch<CartoPropertyValues>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/proprietes/${encodeURIComponent(property)}/valeurs`,
+    ),
+  getCartoDisplay: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<CartoDisplay>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/affichage`,
+    ),
+  saveCartoDisplay: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    property: string,
+    rules: { value: string; icon: string; color: string }[],
+  ) =>
+    apiFetch<CartoDisplay & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/affichage/${encodeURIComponent(property)}`,
+      { method: 'PUT', body: JSON.stringify({ rules }) },
+    ),
+  createCartoIcons: (spaceId: string, branchId: string) =>
+    apiFetch<{ created: boolean; referentiel: string; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/icones`,
+      { method: 'POST' },
     ),
   getCartoConstraintTargets: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<CartoConstraintTargets>(

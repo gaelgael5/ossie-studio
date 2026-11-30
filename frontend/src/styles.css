@@ -6194,3 +6194,9 @@ body.split-dragging {
   border-top: 1px solid var(--border);
   padding-top: 12px;
 }
+
+/* Affichage par valeur (ticket 65cacaec) : l'icône en couleur devant la valeur. */
+.carto-value-shown{display:inline-flex;align-items:center;gap:6px;font-weight:500}
+.carto-value-icon{flex:none;vertical-align:middle}
+.carto-display-table td{vertical-align:middle}
+.carto-display-color{width:40px;height:28px;padding:0;border:1px solid var(--border, #ccc);border-radius:4px;background:none}

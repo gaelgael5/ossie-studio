@@ -18,9 +18,19 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
-from ossie_studio.api.common import CartographieRead, CartographieWrite
+from ossie_studio.api.common import CartographieRead, CartographieWrite, ReferentielsWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.constraints import TYPE
+from ossie_studio.cartographie.display import (
+    DISPLAY_KEY,
+    ICONS_REFERENTIEL,
+    MAX_RULES,
+    DisplayRule,
+    check_rules,
+    display_section,
+    ensure_icons,
+    read_icons,
+)
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.referentiel_links import (
     KeyIndex,
@@ -30,6 +40,7 @@ from ossie_studio.cartographie.referentiel_links import (
     property_kind,
     read_infos,
     shown,
+    write_extend_sections,
 )
 from ossie_studio.cartographie.space import (
     Cartographie,
@@ -390,3 +401,134 @@ async def get_property_values(
         return await target.read(lambda root: property_values(read_cartographie(root), slug, prop))
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
+
+
+# --- Affichage par valeur (ticket 65cacaec) -----------------------------------------------
+# Gael : « en fonction de la valeur ajouter une icone spécifique et en couleur », pour une
+# propriété contrainte sur un référentiel. Règles et format : `cartographie/display.py`.
+
+
+class DisplayRuleBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    value: str = Field(max_length=500)
+    icon: str = Field(max_length=200)
+    color: str = Field(max_length=20)
+
+
+class DisplayBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rules: list[DisplayRuleBody] = Field(default_factory=list, max_length=MAX_RULES)
+
+
+def _single_links(space: Cartographie, slug: str) -> dict[str, str]:
+    """Propriété → référentiel, pour les liens à clé simple du type."""
+    return {
+        prop: link.referentiel
+        for link in space.links.get(slug, [])
+        if len(link.properties) == 1
+        for prop in link.properties
+    }
+
+
+def display_payload(root: Path, slug: str) -> dict[str, Any]:
+    """Les règles d'affichage du type, les icônes du référentiel `icones` (None : il
+    manque) et, pour chaque propriété qui peut en avoir, les valeurs de son référentiel."""
+    space = read_cartographie(root)
+    _type_or_404(space, slug)
+    icons = read_icons(root)
+    index = KeyIndex(root)
+    properties = []
+    for prop, referentiel in sorted(_single_links(space, slug).items()):
+        key = index.key(referentiel)
+        values = []
+        for value in index.values(referentiel)[:MAX_CHOICES]:
+            parts = key_of(value, key)
+            if parts is not None and len(parts) == 1:
+                values.append({"value": str(parts[0]), "hint": _hint(value, key)})
+        properties.append({"property": prop, "referentiel": referentiel, "values": values})
+    return {
+        "slug": slug,
+        "rules": [r.payload() for r in space.display.get(slug, [])],
+        "icons": (
+            None
+            if icons is None
+            else [{"code": c, **i} for c, i in sorted(icons.items(), key=lambda ci: ci[0])]
+        ),
+        "properties": properties,
+    }
+
+
+def save_display(root: Path, slug: str, prop: str, rules: list[DisplayRule]) -> None:
+    """Remplace l'affichage d'une propriété (liste vide : retiré). Refus nommés."""
+    space = read_cartographie(root)
+    _type_or_404(space, slug)
+    if prop not in _single_links(space, slug):
+        raise CartographieError("display_not_referentiel", status=400, property=prop)
+    check_rules(prop, rules, read_icons(root))
+    others = [r for r in space.display.get(slug, []) if r.property != prop]
+    write_extend_sections(root, slug, {DISPLAY_KEY: display_section(others + rules)})
+
+
+@router.get("/types/{slug}/affichage")
+async def get_display(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+) -> dict[str, object]:
+    """L'affichage par valeur du type (fiche d'un objet, Inspecteur du type)."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        return await target.read(lambda root: display_payload(root, slug))
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+
+
+@router.put("/types/{slug}/affichage/{prop}")
+async def save_display_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    prop: str,
+    body: DisplayBody,
+) -> dict[str, object]:
+    """Remplace l'affichage d'une propriété du type, dans le brouillon."""
+    rules = [DisplayRule(prop, r.value.strip(), r.icon, r.color.lower()) for r in body.rules]
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        _none, revision = await target.write(
+            f"affichage de {prop} dans le type {slug}",
+            lambda root: save_display(root, slug, prop, rules),
+        )
+        payload = await target.read(lambda root: display_payload(root, slug))
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {**payload, "revision": revision}
+
+
+@router.post("/icones")
+async def create_icons_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ReferentielsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """Crée le référentiel d'icônes avec son jeu de départ s'il manque (idempotent :
+    un référentiel existant n'est jamais écrasé)."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        created, revision = await target.write("crée le référentiel d'icônes", ensure_icons)
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {"created": created, "referentiel": ICONS_REFERENTIEL, "revision": revision}

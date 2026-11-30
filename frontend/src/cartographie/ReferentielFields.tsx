@@ -2,9 +2,10 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoLinkChoices, CartoObjectReferentielLink } from '../apiClient'
+import type { CartoDisplay, CartoLinkChoices, CartoObjectReferentielLink } from '../apiClient'
 import type { Props } from './FoldedProperties'
 import { cartoObjectPath } from './ObjectsTab'
+import { ValueIcon, displayOf } from './ValueDisplay'
 
 // Les propriétés liées à un référentiel sur la fiche d'un objet (ticket 43478978) :
 // une liste des valeurs du référentiel (une clé composée se choisit d'un coup),
@@ -52,6 +53,7 @@ export function ReferentielFields({
   detailLinks,
   readOnly,
   onChange,
+  display,
 }: {
   choices: CartoLinkChoices | undefined
   values: Props
@@ -59,6 +61,8 @@ export function ReferentielFields({
   detailLinks: CartoObjectReferentielLink[]
   readOnly: boolean
   onChange: (next: Props) => void
+  /** Affichage par valeur du type (ticket 65cacaec) : l'icône en couleur devant la valeur. */
+  display?: CartoDisplay
 }) {
   const { t } = useTranslation()
   const links = choices?.links ?? []
@@ -78,6 +82,16 @@ export function ReferentielFields({
               {link.properties.join(' + ')}
               {link.kind ? <span className="muted small"> · {link.title ?? link.referentiel}</span> : null}
             </label>
+            {(() => {
+              // Une icône seulement pour un lien à clé simple dont la valeur est connue.
+              const shown = link.properties.length === 1 && choice !== 'absent' ? displayOf(display, link.properties[0], first) : null
+              return shown ? (
+                <span className="carto-value-shown" data-testid={`carto-value-icon-${link.properties[0]}`}>
+                  <ValueIcon svg={shown.svg} color={shown.color} label={shown.label} />
+                  <span>{String(first)}</span>
+                </span>
+              ) : null
+            })()}
             <select
               id={id}
               className="select"

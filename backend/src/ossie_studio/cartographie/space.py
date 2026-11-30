@@ -88,6 +88,13 @@ from ossie_studio.cartographie.constraints import (
     parse_constraints,
     renamed_constraints,
 )
+from ossie_studio.cartographie.display import (
+    DISPLAY_KEY,
+    DisplayRule,
+    display_section,
+    kept_display,
+    parse_display,
+)
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.format import effective_details, is_migrated
 from ossie_studio.cartographie.model import (
@@ -155,6 +162,8 @@ class Cartographie:
     relation_computed: dict[str, list[RelationComputed]] = field(default_factory=dict)
     # Règles propres à une relation, par slug de type puis clé (ticket 12892431).
     object_computed: dict[str, dict[str, list[Computed]]] = field(default_factory=dict)
+    # Affichage par valeur des propriétés liées à un référentiel (ticket 65cacaec).
+    display: dict[str, list[DisplayRule]] = field(default_factory=dict)
     # La vue porte le repère de format (ticket 2b16e67b) : seul `x-details` dit le
     # standard de détail d'un type ; sans repère, `BusinessProcess` vaut `bpmn`.
     migrated: bool = False
@@ -460,12 +469,15 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             computed = parse_computed(data)
             relation_computed = parse_relation_computed(data)
             object_computed = parse_object_computed(data)
+            display = parse_display(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
             space.problems.append(Problem(rel, "type_extend_unreadable", str(exc)))
             continue
         if constraints:
             space.constraints[slug] = constraints
+        if display:
+            space.display[slug] = display
         if object_computed:
             space.object_computed[slug] = object_computed
             computable = set(space.type_properties(slug, cat)) | set(BASE_FIELDS)
@@ -786,6 +798,13 @@ def save_type(
         )
     if after_computed != before_computed:
         write_extend_sections(root, ctype.slug, {COMPUTED_KEY: computed_section(after_computed)})
+    # Affichage par valeur (ticket 65cacaec) : suit le renommage, disparaît avec la
+    # propriété ou avec son lien à clé simple vers un référentiel.
+    before_display = space.display.get(ctype.slug, [])
+    single = {p for link in after_links if len(link.properties) == 1 for p in link.properties}
+    after_display = kept_display(before_display, renames, single & computable)
+    if after_display != before_display:
+        write_extend_sections(root, ctype.slug, {DISPLAY_KEY: display_section(after_display)})
     if after_relation_computed != before_relation_computed:
         write_extend_sections(
             root,
