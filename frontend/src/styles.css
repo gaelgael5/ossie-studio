@@ -4428,6 +4428,9 @@ td.cell-error {
   flex: 1;
   min-height: 0;
   align-items: stretch;
+  /* La rangée prend la hauteur donnée, jamais celle du contenu : un inspecteur long
+     défile au lieu d'allonger la page sous le bas de la fenêtre. */
+  grid-template-rows: minmax(0, 1fr);
 }
 .carto-model-page > .split-pane > .split-pane-side {
   min-height: 0;
@@ -4437,6 +4440,8 @@ td.cell-error {
 .carto-model-page > .split-pane .carto-model-canvas {
   flex: 1;
   height: auto;
+  /* Une fenêtre basse garde ses 10 px en bas : plancher plus bas que les 480 px d'origine. */
+  min-height: 320px;
 }
 .carto-model-page > .split-pane .carto-model-inspector {
   flex: 1;
