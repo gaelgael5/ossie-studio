@@ -165,18 +165,22 @@ type Guard =
   | { kind: 'keys'; keys: string }
   | { kind: 'archimate' }
   | { kind: 'title' }
-  | { kind: 'in_use'; property: string; count: number }
 
 function guardOf(model: RefModel, detail: CartoTypeDetail): Guard | null {
   const unsupported = Object.keys(model).filter((k) => !TYPE_KEYS.has(k))
   if (unsupported.length > 0) return { kind: 'keys', keys: unsupported.join(', ') }
   if (model[ARCHIMATE] !== detail.archimate) return { kind: 'archimate' }
   if (typeof model.title !== 'string' || !model.title.trim()) return { kind: 'title' }
-  const kept = model.properties ?? {}
-  for (const [property, count] of Object.entries(detail.usage)) {
-    if (count > 0 && !(property in kept)) return { kind: 'in_use', property, count }
-  }
   return null
+}
+
+/** Les propriétés retirées que des objets renseignent (bug dbbb3d31) : elles ne
+ *  bloquent plus l'enregistrement, une confirmation dit combien de valeurs partent. */
+function removedInUse(model: RefModel, detail: CartoTypeDetail): { property: string; count: number }[] {
+  const kept = model.properties ?? {}
+  return Object.entries(detail.usage)
+    .filter(([property, count]) => count > 0 && !(property in kept))
+    .map(([property, count]) => ({ property, count }))
 }
 
 function TypeEditor({
@@ -273,6 +277,12 @@ function TypeEditor({
         queryClient.invalidateQueries({ queryKey: [k] }),
       ),
     )
+  // Bug dbbb3d31 (Gael : « Retirer aussi les valeurs ») : une propriété retirée encore
+  // renseignée demande une confirmation sur place ; confirmée, ses valeurs partent des
+  // objets dans le même enregistrement. Une ref, lue au moment de l'envoi.
+  const dropping = parsed.ok ? removedInUse(parsed.model, detail) : []
+  const [confirmDrop, setConfirmDrop] = useState(false)
+  const dropConfirmed = useRef(false)
   const save = useMutation({
     // Les catégories partent avec le type : un seul « Enregistrer », un seul commit.
     // Les contraintes ne partent que modifiées : un agent qui n'en envoie pas garde celles du fichier.
@@ -286,9 +296,47 @@ function TypeEditor({
         constraintsDirty ? constraints : undefined,
         computedDirty ? computed : undefined,
         relationComputedDirty ? relationComputed : undefined,
+        dropConfirmed.current,
       ),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      dropConfirmed.current = false
+      setConfirmDrop(false)
+      return invalidate()
+    },
   })
+  /** « Enregistrer » : d'abord la confirmation si des valeurs vont partir. */
+  const requestSave = (run: () => void) => {
+    if (dropping.length > 0 && !dropConfirmed.current) setConfirmDrop(true)
+    else run()
+  }
+  const dropConfirmation =
+    confirmDrop && dropping.length > 0 ? (
+      <div className="carto-drop-confirm" role="group" aria-label={t('cartoDropTitle')}>
+        <ul className="stack">
+          {dropping.map((d) => (
+            <li key={d.property}>{t('cartoDropLine', { property: d.property, count: d.count })}</li>
+          ))}
+        </ul>
+        <div className="row">
+          <button type="button" className="btn btn-sm" onClick={() => setConfirmDrop(false)}>
+            {t('refCancel')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              dropConfirmed.current = true
+              setConfirmDrop(false)
+              if (embedded) {
+                if (parsed.ok) save.mutate(parsed.model, { onSuccess: () => embedded.onClose() })
+              } else void all.save()
+            }}
+          >
+            {t('cartoDropConfirm')}
+          </button>
+        </div>
+      </div>
+    ) : null
   // Écarts `x-relations` caducs retirés du fichier (ticket 18f04aa8).
   const repair = useMutation({
     mutationFn: () => api.repairCartoTypeRelations(spaceId, branchId, detail.slug),
@@ -416,10 +464,12 @@ function TypeEditor({
               busy={save.isPending || all.busy}
               busyText={t('refSaveBusy')}
               disabled={!all.dirty || !all.saveable}
-              onClick={() => {
-                // Enregistré sans refus : la fenêtre se ferme sur la fiche relue.
-                if (parsed.ok) save.mutate(parsed.model, { onSuccess: () => embedded.onClose() })
-              }}
+              onClick={() =>
+                requestSave(() => {
+                  // Enregistré sans refus : la fenêtre se ferme sur la fiche relue.
+                  if (parsed.ok) save.mutate(parsed.model, { onSuccess: () => embedded.onClose() })
+                })
+              }
             >
               {t('refSave')}
             </BusyButton>
@@ -488,7 +538,7 @@ function TypeEditor({
                 busy={save.isPending || all.busy}
                 busyText={t('refSaveBusy')}
                 disabled={!all.dirty || !all.saveable}
-                onClick={() => void all.save()}
+                onClick={() => requestSave(() => void all.save())}
               >
                 {t('refSave')}
               </BusyButton>
@@ -521,6 +571,7 @@ function TypeEditor({
       />
       {/* Sous l'en-tête et non sous les éditeurs : un enregistrement refusé (nom de
           propriété invalide…) passait inaperçu en bas de page (ticket 859579bb). */}
+      {dropConfirmation}
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
       {save.error instanceof ApiRequestError && Array.isArray(save.error.body.error_args?.relations) ? (
         <ul className="carto-problems">
@@ -594,9 +645,7 @@ function TypeEditor({
       ) : null}
       {tab === 'properties' && guard ? (
         <p className="empty-note text-danger" role="alert">
-          {guard.kind === 'in_use'
-            ? t('cartoGuard_in_use', { property: guard.property, count: guard.count })
-            : guard.kind === 'keys'
+          {guard.kind === 'keys'
               ? t('cartoGuard_keys', { keys: guard.keys })
               : t(`cartoGuard_${guard.kind}`)}
         </p>

@@ -621,6 +621,7 @@ def save_type(
     constraints: list[tuple[str, str, str]] | None = None,
     computed: list[Computed] | None = None,
     relation_computed: list[RelationComputed] | None = None,
+    drop_removed: bool = False,
 ) -> CartoType:
     """Crée ou modifie un type de l'espace. Le slug et `x-archimate` d'un type
     existant sont figés ; seuls le libellé et les propriétés ajoutées changent.
@@ -649,14 +650,26 @@ def save_type(
     # 859579bb) : sa valeur passe sous le nouveau nom, au lieu du refus
     # « property_in_use » d'une propriété retirée.
     renames = property_renames(current, ctype) if current is not None else {}
+    # Bug dbbb3d31 (Gael, 30/11 : « Retirer aussi les valeurs ») : une propriété retirée
+    # sur demande (`drop_removed`, après confirmation à l'écran) perd ses valeurs dans
+    # les objets, dans le même commit ; sans la demande, le refus « property_in_use »
+    # reste (un agent ne perd jamais de valeurs sans l'avoir demandé).
+    removed = (
+        set(current.properties) - set(ctype.properties) - set(renames)
+        if drop_removed and current is not None
+        else set()
+    )
     moved: dict[str, CartoObject] = {}
-    if renames:
+    if renames or removed:
         for path, obj in space.objects_of(ctype.slug):
-            if any(k in renames for k in obj.properties):
-                props = {renames.get(k, k): v for k, v in obj.properties.items()}
+            if any(k in renames or k in removed for k in obj.properties):
+                props = {
+                    renames.get(k, k): v for k, v in obj.properties.items() if k not in removed
+                }
                 moved[path] = replace(obj, properties=props)
-        space = Cartographie(
-            types=space.types,
+        # `replace` garde le reste de la cartographie lue (contraintes, calculs…).
+        space = replace(
+            space,
             objects={
                 **space.objects,
                 **{k: (p, moved[p]) for k, (p, _o) in space.objects.items() if p in moved},

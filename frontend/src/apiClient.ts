@@ -3017,6 +3017,8 @@ export const api = {
     computed?: CartoComputed[],
     // Ticket 692dcd89 : absentes, celles du fichier restent ; présentes, elles le remplacent.
     relationComputed?: CartoRelationComputed[],
+    // Bug dbbb3d31 : vrai, une propriété retirée perd ses valeurs (confirmé à l'écran).
+    dropRemoved?: boolean,
   ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
@@ -3030,6 +3032,7 @@ export const api = {
             : {}),
           ...(computed ? { computed } : {}),
           ...(relationComputed ? { relation_computed: relationComputed } : {}),
+          ...(dropRemoved ? { drop_removed: true } : {}),
         }),
       },
     ),

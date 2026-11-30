@@ -6042,3 +6042,24 @@ body.split-dragging {
 .carto-rel-pick.selected strong {
   text-decoration: underline;
 }
+/* Confirmation du retrait de propriétés renseignées (bug dbbb3d31). */
+.carto-drop-confirm {
+  border: 1px solid var(--danger-fg);
+  border-radius: 8px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--danger-fg);
+}
+/* Vue Objets : liste et sections par type (ticket 4a168989). */
+.carto-object-group + .carto-object-group {
+  margin-top: 20px;
+}
+.carto-list-type {
+  gap: 6px;
+  align-items: center;
+}
+.carto-object-table td .badge {
+  margin-left: 8px;
+}

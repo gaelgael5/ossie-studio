@@ -32,9 +32,7 @@ async def db_get_db_connection(
     return DbConnection.from_row(row) if row is not None else None
 
 
-async def db_get_db_connection_by_slug(
-    conn: asyncpg.Connection, slug: str
-) -> DbConnection | None:
+async def db_get_db_connection_by_slug(conn: asyncpg.Connection, slug: str) -> DbConnection | None:
     row = await conn.fetchrow("SELECT * FROM db_connections WHERE slug = $1", slug)
     return DbConnection.from_row(row) if row is not None else None
 
@@ -115,9 +113,7 @@ async def db_update_db_connection_status(
     )
 
 
-async def db_delete_db_connection(
-    conn: asyncpg.Connection, connection_id: uuid.UUID
-) -> str | None:
+async def db_delete_db_connection(conn: asyncpg.Connection, connection_id: uuid.UUID) -> str | None:
     """Supprime la seule connexion ; rend le slug de son secret. None si absente.
     Le secret n'est jamais supprimé ici."""
     connection = await db_get_db_connection(conn, connection_id)

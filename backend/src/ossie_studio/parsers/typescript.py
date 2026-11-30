@@ -77,8 +77,20 @@ _ARRAY_GENERICS = frozenset({"Array", "ReadonlyArray"})
 _DICT_GENERICS = frozenset({"Record", "Map", "ReadonlyMap", "WeakMap"})
 # Types utilitaires : non résolus, notés tels quels.
 _UTILITY_GENERICS = frozenset(
-    {"Partial", "Required", "Readonly", "Pick", "Omit", "Exclude", "Extract",
-     "NonNullable", "Parameters", "ReturnType", "InstanceType", "Awaited"}
+    {
+        "Partial",
+        "Required",
+        "Readonly",
+        "Pick",
+        "Omit",
+        "Exclude",
+        "Extract",
+        "NonNullable",
+        "Parameters",
+        "ReturnType",
+        "InstanceType",
+        "Awaited",
+    }
 )
 
 
@@ -809,9 +821,7 @@ def _functions_index(
 
 
 def _field_prop(src: bytes, node: Node) -> _Prop:
-    accessibility = next(
-        (c for c in node.children if c.type == "accessibility_modifier"), None
-    )
+    accessibility = next((c for c in node.children if c.type == "accessibility_modifier"), None)
     visibility = _text(src, accessibility) if accessibility is not None else "public"
     return _Prop(
         name=_text(src, node.child_by_field_name("name")),
@@ -1021,7 +1031,8 @@ def _build_schema(decl: _Decl, res: _Resolver) -> dict[str, Any]:
         schema["required"] = sorted(required)
     if decl.bases:
         schema["allOf"] = [
-            {"$ref": schema_file(_slug(res.known[b]))} if b in res.known
+            {"$ref": schema_file(_slug(res.known[b]))}
+            if b in res.known
             else {"x-unresolved-type": b}
             for b in decl.bases
         ]

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { cartoRefPath } from '../apiClient'
 import type { CartoCatalog, CartoObjectSummary, CartoTypeSummary } from '../apiClient'
 import { asciiLower } from '../slug'
@@ -23,6 +23,35 @@ export function cartoObjectPath(ref: string): string {
 }
 
 type Sort = 'name' | 'name_desc' | 'updated'
+// Ticket 4a168989 (Gael : « choisir une vue en liste … regrouper par types ou en vrac
+// … trier par ordre alphabétique ») : affichage et regroupement, combinables avec la
+// recherche, les pastilles et le tri ; retrouvés d'une visite à l'autre (navigateur).
+type Display = 'cards' | 'list'
+type Grouping = 'none' | 'type'
+const VIEW_KEY = 'ossie.carto.objects.view'
+
+function readView(): { display: Display; grouping: Grouping; sort: Sort } {
+  const fallback = { display: 'cards' as Display, grouping: 'none' as Grouping, sort: 'name' as Sort }
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(VIEW_KEY) ?? '{}') as Record<string, unknown>
+    return {
+      display: raw.display === 'list' ? 'list' : 'cards',
+      grouping: raw.grouping === 'type' ? 'type' : 'none',
+      sort: raw.sort === 'name_desc' || raw.sort === 'updated' ? raw.sort : 'name',
+    }
+  } catch {
+    // Stockage indisponible (navigation privée…) : la vue par défaut, sans erreur.
+    return fallback
+  }
+}
+
+function writeView(view: { display: Display; grouping: Grouping; sort: Sort }): void {
+  try {
+    window.localStorage.setItem(VIEW_KEY, JSON.stringify(view))
+  } catch {
+    // Rien à faire : le choix vaut pour la visite en cours.
+  }
+}
 
 function updatedOf(o: CartoObjectSummary): string {
   return o.dates?.updated_at ?? ''
@@ -46,7 +75,24 @@ export function ObjectsTab({
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
   const [type, setType] = useState('')
-  const [sort, setSort] = useState<Sort>('name')
+  const [initial] = useState(readView)
+  const [sort, setSortState] = useState<Sort>(initial.sort)
+  const [display, setDisplayState] = useState<Display>(initial.display)
+  const [grouping, setGroupingState] = useState<Grouping>(initial.grouping)
+  const remember = (next: Partial<{ display: Display; grouping: Grouping; sort: Sort }>) =>
+    writeView({ display, grouping, sort, ...next })
+  const setSort = (next: Sort) => {
+    setSortState(next)
+    remember({ sort: next })
+  }
+  const setDisplay = (next: Display) => {
+    setDisplayState(next)
+    remember({ display: next })
+  }
+  const setGrouping = (next: Grouping) => {
+    setGroupingState(next)
+    remember({ grouping: next })
+  }
   const [shown, setShown] = useState(PAGE)
   const [relating, setRelating] = useState<CartoObjectSummary | null>(null)
   const icons = useMemo(() => new Map(catalog.types.map((ty) => [ty.name, ty.icon])), [catalog])
@@ -65,7 +111,25 @@ export function ObjectsTab({
     const order = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key)
     return sort === 'name_desc' ? -order : order
   })
-  const visible = sorted.slice(0, shown)
+  // Par type : les sections dans l'ordre des titres de type, les objets triés dedans ;
+  // la pagination porte sur cet ordre.
+  const titles = new Map(types.map((ty) => [ty.slug, ty.title]))
+  const titleOf = (o: CartoObjectSummary) => titles.get(o.type) ?? o.type_title ?? o.type
+  const ordered =
+    grouping === 'type'
+      ? [...sorted].sort((a, b) => titleOf(a).localeCompare(titleOf(b), undefined, { sensitivity: 'base' }))
+      : sorted
+  const totals = new Map<string, number>()
+  for (const o of ordered) totals.set(o.type, (totals.get(o.type) ?? 0) + 1)
+  const visible = ordered.slice(0, shown)
+  const groups: { type: string; title: string; items: CartoObjectSummary[] }[] = []
+  if (grouping === 'type') {
+    for (const o of visible) {
+      const last = groups.at(-1)
+      if (last && last.type === o.type) last.items.push(o)
+      else groups.push({ type: o.type, title: titleOf(o), items: [o] })
+    }
+  } else groups.push({ type: '', title: '', items: visible })
   const choose = (next: string) => {
     setType(next)
     setShown(PAGE)
@@ -105,6 +169,26 @@ export function ObjectsTab({
               <option value="updated">{t('cartoSort_updated')}</option>
             </select>
           </label>
+          <label className="carto-filter-group">
+            <span className="carto-filter-label">{t('cartoGrouping')}</span>
+            <select className="select" value={grouping} onChange={(e) => setGrouping(e.target.value as Grouping)}>
+              <option value="none">{t('cartoGrouping_none')}</option>
+              <option value="type">{t('cartoGrouping_type')}</option>
+            </select>
+          </label>
+          <div className="carto-filter-group carto-display" role="group" aria-label={t('cartoDisplay')}>
+            {(['cards', 'list'] as Display[]).map((d) => (
+              <button
+                key={d}
+                type="button"
+                className={`curation-chip${display === d ? ' active' : ''}`}
+                aria-pressed={display === d}
+                onClick={() => setDisplay(d)}
+              >
+                {t(`cartoDisplay_${d}`)}
+              </button>
+            ))}
+          </div>
           <span className="carto-object-count">
             {t('cartoObjectsCount', { count: elements.length })} · {t('cartoRelationsCount', { count: relations.length })}
           </span>
@@ -124,17 +208,39 @@ export function ObjectsTab({
       </div>
       {objects.length > 0 && visible.length === 0 ? <p className="empty-note">{t('cartoObjectsNone')}</p> : null}
       {objects.length === 0 && !editable ? <p className="empty-note">{t('cartoObjectsEmpty')}</p> : null}
-      <div className="carto-grid carto-object-grid">
-        {visible.map((o) => (
-          <ObjectCard key={o.ref} object={o} icon={icons.get(o.archimate)} onRelate={editable ? () => setRelating(o) : null} />
-        ))}
-        {editable && type !== RELATIONS_FILTER ? (
-          <Link to={NEW_OBJECT_PATH} className="carto-card carto-card-add">
-            <span>{t('cartoNewObject')}</span>
-            <span className="muted small">{t('cartoNewObjectHint')}</span>
-          </Link>
-        ) : null}
-      </div>
+      {groups.map((group, index) => {
+        const last = index === groups.length - 1
+        const addCard =
+          last && editable && type !== RELATIONS_FILTER && display === 'cards' ? (
+            <Link to={NEW_OBJECT_PATH} className="carto-card carto-card-add">
+              <span>{t('cartoNewObject')}</span>
+              <span className="muted small">{t('cartoNewObjectHint')}</span>
+            </Link>
+          ) : null
+        return (
+          <section
+            key={group.type || 'all'}
+            className="stack carto-object-group"
+            aria-label={group.type ? t('cartoGroupOf', { type: group.title }) : undefined}
+          >
+            {group.type ? (
+              <h2 className="carto-detail-title">
+                {group.title} · {totals.get(group.type) ?? group.items.length}
+              </h2>
+            ) : null}
+            {display === 'cards' ? (
+              <div className="carto-grid carto-object-grid">
+                {group.items.map((o) => (
+                  <ObjectCard key={o.ref} object={o} icon={icons.get(o.archimate)} onRelate={editable ? () => setRelating(o) : null} />
+                ))}
+                {addCard}
+              </div>
+            ) : (
+              <ObjectTable objects={group.items} icons={icons} label={group.type ? t('cartoGroupOf', { type: group.title }) : t('cartoObjectsTable')} />
+            )}
+          </section>
+        )
+      })}
       {relating ? (
         <RelateDialog
           spaceId={spaceId}
@@ -154,6 +260,58 @@ export function ObjectsTab({
         </div>
       ) : null}
     </>
+  )
+}
+
+/** La vue en liste (ticket 4a168989) : une ligne ouvre la fiche. */
+function ObjectTable({ objects, icons, label }: { objects: CartoObjectSummary[]; icons: Map<string, string>; label: string }) {
+  const { t, i18n } = useTranslation()
+  const navigate = useNavigate()
+  if (objects.length === 0) return null
+  return (
+    <div className="table-wrap">
+      <table className="table carto-object-table" aria-label={label}>
+        <thead>
+          <tr>
+            <th>{t('cartoKey')}</th>
+            <th>{t('cartoName')}</th>
+            <th>{t('cartoObjectType')}</th>
+            <th>{t('cartoRelationsTitle')}</th>
+            <th>{t('cartoListUpdated')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {objects.map((o) => (
+            <tr
+              key={o.ref}
+              className="row-clickable"
+              tabIndex={0}
+              onClick={() => navigate(cartoObjectPath(o.ref))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && e.target === e.currentTarget) navigate(cartoObjectPath(o.ref))
+              }}
+            >
+              <td className="mono">{o.key}</td>
+              <td>
+                <Link to={cartoObjectPath(o.ref)} onClick={(e) => e.stopPropagation()}>
+                  {o.name}
+                </Link>
+                {o.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
+                {o.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
+              </td>
+              <td>
+                <span className="row carto-list-type">
+                  {icons.get(o.archimate) ? <ArchimateIcon svg={icons.get(o.archimate)!} /> : null}
+                  {o.type_title}
+                </span>
+              </td>
+              <td>{o.relations}</td>
+              <td className="mono muted small">{o.dates ? shortDate(o.dates.updated_at, i18n.resolvedLanguage) : '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 

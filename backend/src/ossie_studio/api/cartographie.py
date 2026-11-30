@@ -136,6 +136,9 @@ class SchemaBody(BaseModel):
     computed: list[ComputedBody] | None = Field(default=None, max_length=500)
     # Absent : les règles par couple du fichier sont gardées ; présent : elles le remplacent.
     relation_computed: list[RelationComputedBody] | None = Field(default=None, max_length=2000)
+    # Bug dbbb3d31 : vrai, une propriété retirée perd ses valeurs dans les objets
+    # (confirmé à l'écran) ; faux (défaut), elle est refusée tant qu'un objet l'utilise.
+    drop_removed: bool = False
 
 
 def api_error(exc: CartographieError) -> ApiError:
@@ -481,6 +484,7 @@ def _save_type_following(
     constraints: list[tuple[str, str, str]] | None = None,
     computed: list[Computed] | None = None,
     relation_computed: list[RelationComputed] | None = None,
+    drop_removed: bool = False,
 ) -> CartoType:
     """Enregistre le type ; une propriété renommée l'est aussi dans ses objets
     (save_type) et ses imports, dans le même commit du brouillon (ticket 859579bb)."""
@@ -493,6 +497,7 @@ def _save_type_following(
         constraints=constraints,
         computed=computed,
         relation_computed=relation_computed,
+        drop_removed=drop_removed,
     )
     if before is not None:
         follow_type_renames(root, before, saved)
@@ -538,7 +543,7 @@ async def save_type_route(
         _saved, revision = await target.write(
             f"modifie le type {slug}",
             lambda root: _save_type_following(
-                root, ctype, categories, constraints, computed, relation_computed
+                root, ctype, categories, constraints, computed, relation_computed, body.drop_removed
             ),
         )
         space = await target.cartographie()

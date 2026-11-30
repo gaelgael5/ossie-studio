@@ -273,6 +273,28 @@ describe('Cartographie — onglet Objets (ticket 6f71bcba)', () => {
     expect(names()).toEqual(['Écrit la commande'])
     expect(screen.getByText('4 objets · 1 relation')).toBeInTheDocument()
   })
+
+  it('vue en liste, regroupée par type, triée Z → A ; retrouvée au retour (ticket 4a168989)', async () => {
+    window.localStorage.clear()
+    setup('/cartographie/objets')
+    await screen.findByRole('link', { name: 'Prise de commande' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Liste' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Regrouper' }), 'type')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Trier' }), 'name_desc')
+    // Une table par type, types dans l'ordre alphabétique, objets triés Z → A dedans.
+    const tables = screen.getAllByRole('table').map((tb) => tb.getAttribute('aria-label'))
+    expect(tables).toEqual(['Objets de type Application', 'Objets de type Document métier', 'Objets de type Processus de vente'])
+    const vente = screen.getByRole('table', { name: 'Objets de type Processus de vente' })
+    expect(within(vente).getAllByRole('link').map((a) => a.textContent)).toEqual(['Prise de commande', 'Paiement en ligne'])
+    expect(screen.getByRole('heading', { name: 'Processus de vente · 2' })).toBeInTheDocument()
+    // En vrac : un seul tableau.
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Regrouper' }), 'none')
+    expect(screen.getAllByRole('table')).toHaveLength(1)
+    // Les choix sont gardés par le navigateur.
+    expect(JSON.parse(window.localStorage.getItem('ossie.carto.objects.view')!)).toEqual({ display: 'list', grouping: 'none', sort: 'name_desc' })
+    window.localStorage.clear()
+  })
 })
 
 describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {

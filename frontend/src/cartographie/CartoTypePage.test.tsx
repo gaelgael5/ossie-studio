@@ -355,16 +355,25 @@ describe('Cartographie — personnaliser un type (ticket 5c39d4df)', () => {
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
   })
 
-  it('retirer canal utilisé par 23 objets : refusé avant l’envoi (critère 4)', async () => {
+  it('retirer canal utilisé par 23 objets : confirmation sur place, puis valeurs retirées (bug dbbb3d31)', async () => {
     const calls = setup({ detail: detailOf({ properties: { canal: CANAL }, usage: { canal: 23 } }) })
     await screen.findByRole('heading', { name: 'Processus de vente' })
     await openProperties()
     visualChange.current = (m) => ({ ...m, properties: {} })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'visuel' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('Retirer canal : refusé tant que 23 objets l’utilisent.')
-    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    // Enregistrer reste actif ; il demande d'abord la confirmation.
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    const confirm = screen.getByRole('group', { name: 'Retirer des propriétés renseignées' })
+    expect(confirm).toHaveTextContent('La propriété canal est renseignée dans 23 objets : leurs valeurs seront retirées.')
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+    // Annuler : rien n'est envoyé.
+    await user.click(within(confirm).getByRole('button', { name: 'Annuler' }))
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await user.click(screen.getByRole('button', { name: 'Retirer les valeurs et enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!).drop_removed).toBe(true)
   })
 
   it('changer x-archimate dans le YAML : refusé avant l’envoi', async () => {

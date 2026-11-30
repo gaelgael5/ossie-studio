@@ -149,9 +149,7 @@ async def db_update_connection_status(
     )
 
 
-async def db_delete_connection(
-    conn: asyncpg.Connection, connection_id: uuid.UUID
-) -> str | None:
+async def db_delete_connection(conn: asyncpg.Connection, connection_id: uuid.UUID) -> str | None:
     """Supprime la seule connexion ; rend le slug de son secret (pour que
     l'appelant décide s'il faut aussi le supprimer). None si elle n'existe pas.
     Le secret n'est jamais supprimé ici."""
