@@ -671,6 +671,13 @@ def save_type(
         )
         if couple_problems:
             raise CartographieError("type_invalid", problems=couple_problems)
+    # Une cible ou une relation retirée du type emporte sa règle (critère 3) : seule
+    # reste la règle d'un couple que la règle effective du type modifié permet encore.
+    after_relation_computed = [
+        r
+        for r in after_relation_computed
+        if r.relation in changed.effective(ctype.slug, r.target, cat)
+    ]
     if categories is not None:
         refuse_invalid(extend_path(ctype.slug), ctype.properties, categories)
     after_cats = cleaned(
