@@ -218,11 +218,12 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       {hydrated.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {hydrated.data ? (
         // Ticket 98d1dddd (Gael : « la partie propertygrid est beaucoup trop large, étends
-        // plus le diagramme ») : le diagramme prend environ 80 % au départ. Nouvel
-        // identifiant : la largeur retenue avec l'ancien partage (70 %) n'est pas reprise.
+        // plus le diagramme ») : le diagramme prend 82 % au départ (reprise : « réduis la
+        // propertyGrid de droite de 10 % », 80 % avant). Nouvel identifiant à chaque
+        // changement : une largeur retenue avec l'ancien partage n'est pas reprise.
         <SplitPane
-          id="carto-model-inspector-2"
-          defaultRatio={0.8}
+          id="carto-model-inspector-3"
+          defaultRatio={0.82}
           left={
             <ModelDiagram
               hydrated={hydrated.data}
