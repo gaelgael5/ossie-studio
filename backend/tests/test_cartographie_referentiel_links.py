@@ -446,3 +446,27 @@ async def test_agent_refuse_une_valeur_absente(app: FastAPI, space: ApiSpace) ->
     assert not error, schema
     pays = schema["schema"]["properties"]["proprietes"]["properties"]["pays"]
     assert pays["x-referentiel"] == {"referentiel": "pays", "propriete": "code"}
+
+
+# --- Exhaustivité d'une propriété (ticket f16cdab5) ---------------------------------------
+
+
+async def test_exhaustivite_d_une_propriete(space: ApiSpace) -> None:
+    forge_edit(
+        space,
+        {
+            "cartographie/objets/application/app-03.yaml": (
+                "cle: APP-03\ntype: application\nnom: Sans pays\n"
+            ),
+            "cartographie/objets/application/app-04.yaml": (
+                "cle: APP-04\ntype: application\nnom: Encore\nproprietes:\n  pays: FR\n"
+            ),
+        },
+    )
+    answer = await space.client.get(_carto(space, "/types/application/proprietes/pays/valeurs"))
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert (body["objects"], body["empty"], body["other"]) == (4, 1, 0)
+    assert body["values"] == [{"value": "FR", "count": 2}, {"value": "IT", "count": 1}]
+    missing = await space.client.get(_carto(space, "/types/inconnu/proprietes/pays/valeurs"))
+    assert missing.status_code == 404

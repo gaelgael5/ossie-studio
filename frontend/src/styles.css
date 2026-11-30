@@ -6181,3 +6181,16 @@ body.split-dragging {
 .carto-object-table td .badge {
   margin-left: 8px;
 }
+
+/* Exhaustivité d'une propriété (ticket f16cdab5) : la liste défile, la création reste visible. */
+.carto-exhaustive-table {
+  max-height: 50vh;
+  overflow: auto;
+}
+.carto-exhaustive-check {
+  width: 2rem;
+}
+.carto-exhaustive-create {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}

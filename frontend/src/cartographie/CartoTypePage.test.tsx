@@ -192,6 +192,12 @@ function setup(
           ],
           domains: [{ name: 'ventes', label: 'Ventes' }],
         }
+      // Exhaustivité d'une propriété et création d'un référentiel (ticket f16cdab5).
+      else if (path === `${BASE}/types/processus-de-vente/proprietes/canal/valeurs`)
+        body = { property: 'canal', objects: 4, empty: 1, other: 0, values: [{ value: 'web', count: 2 }, { value: 'boutique', count: 1 }] }
+      else if (path === BASE.replace('/cartographie', '/referentiels') && method === 'POST')
+        body = { name: 'canaux', title: 'Canaux', model: { title: 'Canaux', type: 'object', 'x-key': ['code'], required: ['code'], properties: { code: { type: 'string' } } } }
+      else if (path === BASE.replace('/cartographie', '/referentiels/canaux/valeurs') && method === 'PUT') body = { values: [], count: 1, revision: 'draft:7' }
       else if (path === `${BASE}/types`) body = { readonly: false, types: [] }
       else if (path === `${BASE}/types/processus-de-vente/imports`) body = { imports: [] }
       else if (path === `${BASE}/objets`)
@@ -930,6 +936,41 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     // Lien à clé composée : montré en lecture.
     await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
     expect(within(inspector()).getByText(/Lien à clé composée vers « a\+b »/)).toBeInTheDocument()
+  })
+
+  it('« Voir l’exhaustivité » : valeurs saisies, cases, création d’un référentiel et contrainte pré-remplie (ticket f16cdab5)', async () => {
+    const calls = await open({ capabilities: ['cartographie:read', 'cartographie:write', 'referentiels:write'] })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(await within(inspector()).findByRole('button', { name: 'Voir l’exhaustivité de la propriété' }))
+    const dialog = await screen.findByRole('dialog', { name: /Exhaustivité de/ })
+    expect(await within(dialog).findByText(/4 objets du type · 2 valeur\(s\) distincte\(s\) · 1 objet sans valeur/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('row', { name: /web 2/ })).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Retenir boutique' }))
+    const label = within(dialog).getByLabelText('Libellé du référentiel')
+    await user.clear(label)
+    await user.type(label, 'Canaux')
+    await user.click(within(dialog).getByRole('button', { name: 'Créer le référentiel (1 valeur)' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Exhaustivité de/ })).not.toBeInTheDocument())
+    const created = calls.find((c) => c.method === 'POST' && c.path.endsWith('/referentiels'))!
+    expect(JSON.parse(created.body!)).toEqual({ label: 'Canaux', slug: 'canaux' })
+    const values = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/referentiels/canaux/valeurs'))!
+    expect(JSON.parse(values.body!)).toEqual({ values: [{ code: 'web' }] })
+    expect(row('constraint')).toHaveClass('modified')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/types/processus-de-vente'))).toBe(true))
+    const put = JSON.parse(calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/types/processus-de-vente')).at(-1)!.body!)
+    expect(put.constraints).toEqual([{ property: 'canal', kind: 'referentiel', target: 'canaux' }])
+  })
+
+  it('exhaustivité sans le droit d’écrire les référentiels : la synthèse se lit, pas de création (ticket f16cdab5)', async () => {
+    await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(await within(inspector()).findByRole('button', { name: 'Voir l’exhaustivité de la propriété' }))
+    const dialog = await screen.findByRole('dialog', { name: /Exhaustivité de/ })
+    expect(await within(dialog).findByRole('row', { name: /boutique 1/ })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: /Créer le référentiel/ })).toBeNull()
   })
 
   it('« Champ calculé » : case, template JSLT et mode ; envoyé avec le type ; aussi sur « nom » (ticket 3846b80d)', async () => {
