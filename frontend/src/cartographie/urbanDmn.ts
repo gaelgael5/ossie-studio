@@ -5,6 +5,7 @@
 // (`/api/dmn/types/contract/types.d.ts`, ticket 370d1409).
 
 import type { CartoDmnObject } from '../apiClient'
+import { withBuild } from '../assetBuild'
 
 export const DMN_ASSETS = '/api/dmn'
 export const DMN_TAG = 'urban-dmn'
@@ -64,7 +65,7 @@ export function loadUrbanDmn(): Promise<void> {
     loading = new Promise<void>((resolve, reject) => {
       const script = document.createElement('script')
       script.type = 'module'
-      script.src = `${DMN_ASSETS}/urban-dmn.js`
+      script.src = withBuild(`${DMN_ASSETS}/urban-dmn.js`)
       script.addEventListener('load', () => resolve())
       script.addEventListener('error', () => {
         loading = null

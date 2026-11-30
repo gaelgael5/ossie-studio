@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 
 import { opensSource, runsOn } from "./jsltKeys";
+import { withBuild } from "../assetBuild";
 
 /** Assets du composant, servis par l'application elle-même (voir app.py), jamais par un CDN. */
 const ASSETS = "/api/jslt-editor";
@@ -22,7 +23,7 @@ function loadComponent(): Promise<void> {
       }
       const script = document.createElement("script");
       script.type = "module";
-      script.src = `${ASSETS}/jslt-editor.js`;
+      script.src = withBuild(`${ASSETS}/jslt-editor.js`);
       script.addEventListener("load", () => resolve());
       script.addEventListener("error", () => reject(new Error("jslt-editor introuvable")));
       document.head.append(script);

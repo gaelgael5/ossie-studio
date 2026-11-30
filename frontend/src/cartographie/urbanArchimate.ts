@@ -5,6 +5,7 @@
 // (`src/contract/types.ts` du dépôt urban-archimate).
 
 import type { CartoDropResult, CartoToolGroup } from '../apiClient'
+import { withBuild } from '../assetBuild'
 
 export const ARCHIMATE_ASSETS = '/api/archimate'
 export const ARCHIMATE_TAG = 'urban-archimate'
@@ -76,7 +77,7 @@ export function loadUrbanArchimate(): Promise<void> {
     loading = new Promise<void>((resolve, reject) => {
       const script = document.createElement('script')
       script.type = 'module'
-      script.src = `${ARCHIMATE_ASSETS}/urban-archimate.js`
+      script.src = withBuild(`${ARCHIMATE_ASSETS}/urban-archimate.js`)
       script.addEventListener('load', () => resolve())
       script.addEventListener('error', () => {
         loading = null
