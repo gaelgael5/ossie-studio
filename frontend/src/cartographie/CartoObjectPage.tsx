@@ -852,7 +852,7 @@ function RelationsSection({
       ) : null}
       {shownType ? (
         <RelationTypeDiagram
-          center={{ name: detail.name, key: detail.key, typeTitle: detail.type_title }}
+          center={{ name: detail.name, key: detail.key, ref: detail.ref, typeTitle: detail.type_title, documentation: detail.documentation ?? '' }}
           typeTitle={shownType.title}
           outgoing={shownType.outgoing}
           incoming={shownType.incoming}
