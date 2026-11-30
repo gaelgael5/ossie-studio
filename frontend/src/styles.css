@@ -4023,7 +4023,7 @@ td.cell-error {
 }
 .carto-relation-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto auto;
   gap: 12px;
   align-items: center;
   border: 1px solid var(--border);
@@ -4034,6 +4034,22 @@ td.cell-error {
 .carto-relation-row:hover,
 .carto-relation-row:focus-visible {
   border-color: var(--primary);
+}
+/* Ticket 710c0d8c : la description dépliée colle à sa ligne. */
+.carto-rel-eye {
+  padding: 2px 6px;
+  color: var(--muted, inherit);
+}
+.carto-rel-eye.active {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.carto-rel-doc {
+  border: 1px solid var(--border);
+  border-top: none;
+  border-radius: 0 0 var(--radius) var(--radius);
+  padding: 8px 12px;
+  margin-top: -4px;
 }
 .carto-in-use {
   margin: 0;
