@@ -458,7 +458,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     // La règle du couple est montrée comme héritée ; on pose une règle propre sur « acces ».
     expect(await within(panel).findByText(/celle du couple de types s’applique : \$\.source\.nom/)).toBeInTheDocument()
     await pickUser.click(within(panel).getByRole('checkbox', { name: 'Calculer acces' }))
-    await pickUser.type(within(panel).getByRole('textbox', { name: 'Template JSLT de acces' }), '"Read"')
+    await pickUser.type(await within(panel).findByRole('textbox', { name: 'Template JSLT de acces' }), '"Read"')
     await pickUser.click(within(panel).getByRole('button', { name: 'Enregistrer la règle' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/calculs'))).toBe(true))
     const put = JSON.parse(calls.find((c) => c.method === 'PUT' && c.path.endsWith('/calculs'))!.body!)
