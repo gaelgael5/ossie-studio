@@ -49,7 +49,8 @@ async def test_seuls_les_assets_retenus_avec_compteurs_et_proprietes(sp: ApiSpac
     api = f"{sp.base}/curation-assets"
     empty = await sp.client.get(api)
     assert empty.status_code == 200, empty.text
-    assert empty.json() == {"sources": [], "assets": [], "schemes": []}
+    # Les niveaux de certification proposés (ticket bee7bfb1) : aucun ici.
+    assert empty.json() == {"sources": [], "assets": [], "schemes": [], "certifications": []}
 
     cur = f"{sp.base}/sources/app/curation"
     r = await sp.client.post(

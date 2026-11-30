@@ -110,8 +110,12 @@ async def test_renommer_ou_supprimer_un_tag_impacte_les_assets(app: FastAPI, gov
             "sources/s/assets/Autre.schema.yaml": json.dumps({"title": "Autre"}),
         },
     )
-    # Supprimer le tag : l'asset qui le porte est impacté, pas l'autre.
-    await gov.delete("/api/governance/tags/pii")
+    # Un tag porté par un asset ne se supprime plus (ticket db130ab5) : refus 409.
+    refused = await gov.delete("/api/governance/tags/pii")
+    assert refused.status_code == 409, refused.text
+    # Le modifier : l'asset qui le porte est impacté, pas l'autre.
+    r = await gov.put("/api/governance/tags/pii", json={"description": "Données personnelles"})
+    assert r.status_code == 200, r.text
     impacts = (await gov.client.get(f"{gov.space.base}/draft/impacts")).json()["impacts"]
     assert [(i["path"], i["rules"]) for i in impacts] == [
         ("sources/s/assets/User.schema.yaml", ["governance_assets"])
