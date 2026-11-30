@@ -4098,7 +4098,7 @@ td.cell-error {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
+  grid-template-columns: minmax(220px, 18%) minmax(0, 1fr) minmax(260px, 26%);
   gap: 12px;
 }
 .carto-rel-diagram-body .raw-graph-canvas {
@@ -4424,9 +4424,52 @@ td.cell-error {
   padding-left: 18px;
 }
 
-/* Page d'un modèle (ticket f5421cc7) : le diagramme occupe la page. */
+/* Page d'un modèle (ticket f5421cc7) : le diagramme occupe la page. Ticket 98d1dddd
+   (Gael : « sur la gauche, bas et droite tu laisses juste 10 pixels de marge ») : la page
+   d'un modèle quitte les marges de 2,5 cm des autres écrans. */
+/* La page d'un modèle remplit la fenêtre en hauteur : l'éditeur s'arrête à 10 px du bas
+   quelle que soit la hauteur de l'en-tête (barre du brouillon comprise). */
+.app-shell:has(.carto-model-page) {
+  height: 100vh;
+}
+.page:has(.carto-model-page) {
+  padding: 16px 10px 10px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carto-model-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carto-model-page > .split-pane {
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+  /* La rangée prend la hauteur donnée, jamais celle du contenu : un inspecteur long
+     défile au lieu d'allonger la page sous le bas de la fenêtre. */
+  grid-template-rows: minmax(0, 1fr);
+}
+.carto-model-page > .split-pane > .split-pane-side {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carto-model-page > .split-pane .carto-model-canvas {
+  flex: 1;
+  height: auto;
+  /* Une fenêtre basse garde ses 10 px en bas : plancher plus bas que les 480 px d'origine. */
+  min-height: 320px;
+}
+.carto-model-page > .split-pane .carto-model-inspector {
+  flex: 1;
+  max-height: none;
+  min-height: 0;
+}
 .carto-model-canvas {
-  height: calc(100vh - 290px);
+  height: calc(100vh - 230px);
   min-height: 480px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -6196,7 +6239,7 @@ body.split-dragging {
 /* Inspecteur du diagramme d'un modèle (ticket 5468fbed) : à la hauteur du diagramme,
  * défilant seul. */
 .carto-model-inspector {
-  max-height: calc(100vh - 290px);
+  max-height: calc(100vh - 230px);
   min-height: 480px;
   overflow: auto;
   padding: 2px 4px 8px 0;
@@ -6364,4 +6407,29 @@ body.split-dragging {
 .carto-value-shown{display:inline-flex;align-items:center;gap:6px;font-weight:500}
 .carto-value-icon{flex:none;vertical-align:middle}
 .carto-display-table td{vertical-align:middle}
-.carto-display-color{width:40px;height:28px;padding:0;border:1px solid var(--border, #ccc);border-radius:4px;background:none}
+.carto-display-color{width:40px;height:28px;padding:0;border:1px solid var(--border);border-radius:4px;background:none}
+/* Choix d'une icône : la grille des icônes dessinées (ticket 65cacaec, reprise). */
+.carto-icon-picker{display:flex;flex-direction:column;gap:6px;min-width:200px}
+.carto-icon-picker-button{text-align:left;cursor:pointer}
+.carto-icon-picker-menu{display:grid;grid-template-columns:repeat(auto-fill,minmax(36px,1fr));gap:4px;padding:6px;border:1px solid var(--border);border-radius:6px;background:var(--panel)}
+.carto-icon-picker-none{grid-column:1/-1;text-align:left;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:none;cursor:pointer}
+.carto-icon-picker-option{display:flex;align-items:center;justify-content:center;height:36px;border:1px solid transparent;border-radius:4px;background:none;cursor:pointer}
+.carto-icon-picker-option:hover,.carto-icon-picker-none:hover{border-color:var(--border);background:var(--surface-muted)}
+.carto-icon-picker-option[aria-selected="true"],.carto-icon-picker-none[aria-selected="true"]{border-color:currentColor;background:var(--surface-muted)}
+.carto-value-select{display:flex;align-items:center;gap:8px}
+.carto-value-select > .select{flex:1}
+
+/* Troisième reprise de 7f35a574 : « Relations affichées », sources et cibles à cocher. */
+.carto-rel-diagram-filter{min-height:0;overflow:auto;border:1px solid var(--border);border-radius:var(--radius);padding:12px;align-content:start}
+.carto-rel-filter-head{justify-content:space-between;align-items:baseline}
+.carto-rel-filter-actions{gap:6px;flex-wrap:wrap}
+.carto-rel-filter-list,.carto-rel-filter-sub{list-style:none;margin:0;padding:0}
+.carto-rel-filter-sub{padding-left:22px}
+.carto-rel-filter-row{display:flex;align-items:center;gap:6px;padding:2px 0;min-width:0}
+.carto-rel-filter-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.carto-rel-filter-fold{border:none;background:none;cursor:pointer;color:var(--muted);font-size:12px;white-space:nowrap}
+
+/* Ticket 10283112 : l'icône d'une valeur contrainte dans la property grid. */
+.pg-enum-icon{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.pg-enum-icon > .select{flex:1}
+.pg-seg .carto-value-icon{margin-right:4px;vertical-align:-3px}

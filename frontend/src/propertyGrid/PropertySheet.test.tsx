@@ -1,10 +1,24 @@
 import { useState } from 'react'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PropertySheet, sheetPath } from './PropertySheet'
 import { controlOf } from './controls'
 import { sectionsOf, sheetUiSchema } from './uischema'
+
+// BlockNote est remplacé par un champ texte, comme dans les tests de la cartographie.
+vi.mock('../components/MarkdownEditor', async () => {
+  const { useEffect, useRef } = await import('react')
+  return {
+    default: function FakeEditor({ initial, onReady, label, editable = true }: { initial: string; onReady: (h: { getMarkdown: () => string }) => void; label: string; editable?: boolean }) {
+      const ref = useRef<HTMLTextAreaElement>(null)
+      useEffect(() => {
+        onReady({ getMarkdown: () => ref.current?.value ?? '' })
+      }, [onReady])
+      return <textarea ref={ref} aria-label={`éditeur ${label}`} defaultValue={initial} readOnly={!editable} />
+    },
+  }
+})
 
 const SCHEMA = {
   type: 'object',
@@ -163,5 +177,57 @@ describe('fiche en lecture d’abord', () => {
   it('en lecture seule, aucun champ ne s’ouvre', () => {
     render(<Sheet readOnly />)
     expect(screen.queryByRole('button', { name: /^Modifier / })).toBeNull()
+  })
+})
+
+// Ticket ae88ff34 (Gael : « quand le champ est prévu multiligne, la sélection l'ouvre dans
+// une popup avec le bon composant de lecture pour du markdown »).
+describe('champ multiligne dans une fenêtre', () => {
+  const LONG = { type: 'object', properties: { note: { type: 'string', format: 'markdown' } } }
+  function LongSheet({ readOnly = false, onValues }: { readOnly?: boolean; onValues?: (v: Record<string, unknown>) => void }) {
+    const [data, setData] = useState<Record<string, unknown>>({ note: '**gras**' })
+    return (
+      <PropertySheet
+        schema={LONG}
+        uischema={sheetUiSchema([{ label: null, names: ['note'] }])}
+        data={data}
+        saved={{ note: '**gras**' }}
+        readOnly={readOnly}
+        label="Fiche"
+        onChange={(next) => {
+          setData(next)
+          onValues?.(next)
+        }}
+      />
+    )
+  }
+
+  it('se rédige dans la fenêtre ; Annuler ne change rien, Appliquer marque la ligne', async () => {
+    const user = userEvent.setup()
+    let last: Record<string, unknown> = {}
+    render(<LongSheet onValues={(v) => (last = v)} />)
+    await user.click(screen.getByRole('button', { name: 'Modifier note' }))
+    const dialog = await screen.findByRole('dialog', { name: 'note' })
+    const editor = await within(dialog).findByRole('textbox', { name: 'éditeur note' })
+    expect(editor).toHaveValue('**gras**')
+    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Modifier note' }))
+    const again = await within(await screen.findByRole('dialog', { name: 'note' })).findByRole('textbox', { name: 'éditeur note' })
+    await user.clear(again)
+    await user.type(again, 'Nouveau texte')
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Appliquer' }))
+    await waitFor(() => expect(last.note).toBe('Nouveau texte'))
+    expect(screen.getByRole('button', { name: 'Modifier note' }).closest('.pg-row')).toHaveClass('modified')
+  })
+
+  it('en lecture seule, la fenêtre ne fait que lire ; Échap la ferme', async () => {
+    const user = userEvent.setup()
+    render(<LongSheet readOnly />)
+    await user.click(screen.getByRole('button', { name: 'Lire note' }))
+    const dialog = await screen.findByRole('dialog', { name: 'note' })
+    expect(within(dialog).queryByRole('button', { name: 'Appliquer' })).toBeNull()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

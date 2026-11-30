@@ -536,7 +536,7 @@ async def test_affichage_par_valeur_et_referentiel_d_icones(space: ApiSpace) -> 
         {"property": "pays", "value": "FR", "icon": "valide", "color": "#2e7d32"}
     ]
     codes = [i["code"] for i in body["icons"]]
-    assert "valide" in codes and codes == sorted(codes)
+    assert {"valide", "medaille"} <= set(codes) and codes == sorted(codes)
     cleared = await space.client.put(f"{display}/pays", json={"rules": []})
     assert cleared.json()["rules"] == []
 

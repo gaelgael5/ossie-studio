@@ -16,7 +16,8 @@ Décisions :
 - seule une propriété liée à un référentiel **à clé simple** peut en avoir un (la
   valeur se compare sur sa forme texte, comme les contraintes) ;
 - les icônes viennent d'un **référentiel de l'espace**, `icones` (clé `code`,
-  `libelle`, `svg` : le tracé d'une icône 24x24 dessinée au trait). On peut y ajouter
+  `libelle`, `svg` : le tracé d'une icône 24x24 **pleine**, peinte dans sa couleur, les
+  détails en découpe — Gael : « que les icones soient pleins »). On peut y ajouter
   ses propres icônes comme dans n'importe quel référentiel ; l'écran propose de le
   créer avec le jeu de départ ci-dessous s'il manque ;
 - une icône disparue du référentiel n'est pas une erreur à la lecture : la valeur
@@ -105,7 +106,8 @@ ICONS_MODEL: dict[str, Any] = {
     "title": "Icônes",
     "description": (
         "Icônes de l'affichage personnalisé des types de la cartographie. `svg` : le "
-        "tracé (attribut d d'un path SVG) d'une icône 24x24 dessinée au trait."
+        "tracé (attribut d d'un path SVG) d'une icône 24x24 pleine : remplie de sa "
+        "couleur, règle evenodd (un sous-tracé intérieur fait une découpe)."
     ),
     "type": "object",
     "x-key": ["code"],
@@ -117,50 +119,161 @@ ICONS_MODEL: dict[str, Any] = {
     },
 }
 
-# Jeu de départ : des formes simples dessinées pour Ossie (aucune bibliothèque tierce).
-_CIRCLE = "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20z"
+# Jeu de départ : des icônes pleines (Gael, 30/11 : « dans la mesure du possible
+# j'aimerai que les icones soient pleins »), remplies en règle evenodd. Plusieurs tracés
+# reprennent Material Icons (Google, licence Apache 2.0) ; les autres sont dessinés pour
+# Ossie.
+_DISK = "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z"
 ICONS_STARTER: list[tuple[str, str, str]] = [
-    ("alerte", "Alerte", "M12 3l10 18H2zM12 10v5M12 18v.01"),
-    ("archive", "Archive", "M3 4h18v4H3zM5 8v12h14V8M10 12h4"),
+    ("alerte", "Alerte", "M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"),
+    (
+        "archive",
+        "Archive",
+        "M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23"
+        "C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27z"
+        "M12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z",
+    ),
     (
         "base_de_donnees",
         "Base de données",
-        "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"
-        "M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+        "M12 2C7.58 2 4 3.34 4 5s3.58 3 8 3 8-1.34 8-3-3.58-3-8-3z"
+        "M4 7v4c0 1.66 3.58 3 8 3s8-1.34 8-3V7c0 1.66-3.58 3-8 3S4 8.66 4 7z"
+        "m0 6v4c0 1.66 3.58 3 8 3s8-1.34 8-3v-4c0 1.66-3.58 3-8 3s-8-1.34-8-3z",
     ),
-    ("bouclier", "Bouclier", "M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"),
-    ("cadenas", "Cadenas", "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"),
-    ("carre", "Carré", "M5 5h14v14H5z"),
-    ("cercle", "Cercle", "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z"),
-    ("coeur", "Cœur", "M12 21C5 15 2 11.5 2 8a5 5 0 0 1 10-1 5 5 0 0 1 10 1c0 3.5-3 7-10 13z"),
-    ("drapeau", "Drapeau", "M5 21V4M5 4h12l-2 4 2 4H5"),
-    ("eclair", "Éclair", "M13 2L4 14h7l-1 8 9-12h-7z"),
-    ("etiquette", "Étiquette", "M3 3h8l10 10-8 8L3 11zM7 7v.01"),
-    ("etoile", "Étoile", "M12 2l3 7h7l-5.5 4.5 2 7.5-6.5-4.5-6.5 4.5 2-7.5L2 9h7z"),
-    ("feuille", "Feuille", "M5 19C5 9 11 4 20 4c0 9-5 15-15 15zM5 19l8-8"),
-    ("flamme", "Flamme", "M12 2c1 4 6 6 6 12a6 6 0 0 1-12 0c0-3 2-5 3-6 0 2 1 3 2 3 0-3-1-6 1-9z"),
-    ("fleche_bas", "Flèche vers le bas", "M12 4v16M5 13l7 7 7-7"),
-    ("fleche_haut", "Flèche vers le haut", "M12 20V4M5 11l7-7 7 7"),
-    ("fusee", "Fusée", "M12 2c4 3 5 8 3 13H9C7 10 8 5 12 2zM9 15l-3 4h4M15 15l3 4h-4M12 8v.01"),
-    ("globe", "Globe", f"{_CIRCLE}M2 12h20M12 2c3 3 3 17 0 20M12 2c-3 3-3 17 0 20"),
-    ("horloge", "Horloge", f"{_CIRCLE}M12 6v6l4 2"),
-    ("info", "Information", f"{_CIRCLE}M12 11v6M12 7v.01"),
+    ("bouclier", "Bouclier", "M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"),
+    (
+        "cadenas",
+        "Cadenas",
+        "M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12"
+        "c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"
+        "m3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z",
+    ),
+    ("carre", "Carré", "M4 4h16v16H4z"),
+    ("cercle", "Cercle", _DISK),
+    (
+        "coeur",
+        "Cœur",
+        "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 "
+        "2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54z",
+    ),
+    ("drapeau", "Drapeau", "M14.4 6L14 4H5v17h2v-7h5.6l.4 2h7V6z"),
+    ("eclair", "Éclair", "M7 2v11h3v9l7-12h-4l4-8z"),
+    (
+        "etiquette",
+        "Étiquette",
+        "M17.63 5.84C17.27 5.33 16.67 5 16 5L5 5.01C3.9 5.01 3 5.9 3 7v10c0 1.1.9 1.99 2 "
+        "1.99L16 19c.67 0 1.27-.33 1.63-.84L22 12l-4.37-6.16z",
+    ),
+    (
+        "etoile",
+        "Étoile",
+        "M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z",
+    ),
+    (
+        "feuille",
+        "Feuille",
+        "M20 3C10 3 4 8.5 4 16c0 1.5.3 2.9.8 4L3 21.8 4.2 23l2-2"
+        "c1.4.6 2.9 1 4.3 1C17 22 21 15 20 3z",
+    ),
+    (
+        "flamme",
+        "Flamme",
+        "M13.5.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36"
+        "C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67z",
+    ),
+    (
+        "fleche_bas",
+        "Flèche vers le bas",
+        "M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z",
+    ),
+    (
+        "fleche_haut",
+        "Flèche vers le haut",
+        "M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z",
+    ),
+    (
+        "fusee",
+        "Fusée",
+        "M12 2c3 2.5 4.5 6 4 11l2.5 3.5V20l-4-1.5h-5L5.5 20v-3.5L8 13c-.5-5 1-8.5 4-11z"
+        "m0 6a1.5 1.5 0 1 0 0 3 1.5 1.5 0 1 0 0-3z",
+    ),
+    (
+        "globe",
+        "Globe",
+        f"{_DISK}m-1 2.1C8.6 6 8 9 8 11H4.1A8 8 0 0 1 11 4.1zm2 0A8 8 0 0 1 19.9 11H16"
+        "c0-2-.6-5-3-6.9zM10 11c0-2.2.7-4.5 2-6 1.3 1.5 2 3.8 2 6zm-5.9 2H8c0 2 .6 5 3 6.9"
+        "A8 8 0 0 1 4.1 13zm5.9 0h4c0 2.2-.7 4.5-2 6-1.3-1.5-2-3.8-2-6zm6 0h3.9"
+        "a8 8 0 0 1-6.9 6.9c2.4-1.9 3-4.9 3-6.9z",
+    ),
+    ("horloge", "Horloge", f"{_DISK}M11 6v6.6l4.7 2.8 1-1.7-3.7-2.2V6z"),
+    ("info", "Information", f"{_DISK}m1 15h-2v-6h2v6zm0-8h-2V7h2v2z"),
     (
         "insecte",
         "Anomalie",
-        "M8 8h8v8a4 4 0 0 1-8 0zM9 4l1.5 3M15 4l-1.5 3M3 12h5M16 12h5M4 18l4-2M20 18l-4-2",
+        "M9 7h6a3 3 0 0 1 3 3v5a6 6 0 0 1-12 0v-5a3 3 0 0 1 3-3zM8 3l1.5-1 2 4h-1.5z"
+        "M16 3l-1.5-1-2 4H14zM2 11h4v2H2zm16 0h4v2h-4zM2.5 18l3.5-2 1 1.7-3.5 2z"
+        "m19 0l-3.5-2-1 1.7 3.5 2z",
     ),
-    ("interdit", "Interdit", f"{_CIRCLE}M5 5l14 14"),
-    ("lecture", "Lecture", "M7 4l13 8-13 8z"),
-    ("nuage", "Nuage", "M7 18a4 4 0 0 1 0-8 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 18 18z"),
-    ("pause", "Pause", "M8 5v14M16 5v14"),
-    ("personne", "Personne", "M12 3a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM4 21c0-4 3.6-7 8-7s8 3 8 7"),
-    ("pouce_bas", "Pouce vers le bas", "M7 14V3H3v11zM7 14l4 8a3 3 0 0 0 3-3v-4h6L18 3H7"),
-    ("pouce_haut", "Pouce vers le haut", "M7 10v11H3V10zM7 10l4-8a3 3 0 0 1 3 3v4h6l-2 12H7"),
-    ("question", "Question", f"{_CIRCLE}M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17v.01"),
-    ("refus", "Refus", "M6 6l12 12M18 6L6 18"),
-    ("serveur", "Serveur", "M3 4h18v6H3zM3 14h18v6H3zM7 7v.01M7 17v.01"),
-    ("valide", "Validé", "M5 12l5 5 9-10"),
+    (
+        "interdit",
+        "Interdit",
+        f"{_DISK}M4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9C4.63 15.55 4 13.85 4 12z"
+        "m8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1C19.37 8.45 20 10.15 20 12c0 4.42-3.58 8-8 8z",
+    ),
+    ("lecture", "Lecture", "M8 5v14l11-7z"),
+    # Demandée par Gael (30/11) : deux rubans et un médaillon, l'étoile en découpe.
+    (
+        "medaille",
+        "Médaille",
+        "M6 2h4l2 6H8.5zM14 2h4l-2.5 6H12zM12 9a6.5 6.5 0 1 0 0 13 6.5 6.5 0 1 0 0-13z"
+        "m0 2.8l1.2 2.5 2.7.3-2 1.9.5 2.7-2.4-1.3-2.4 1.3.5-2.7-2-1.9 2.7-.3z",
+    ),
+    (
+        "nuage",
+        "Nuage",
+        "M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14"
+        "c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z",
+    ),
+    ("pause", "Pause", "M6 19h4V5H6v14zm8-14v14h4V5h-4z"),
+    (
+        "personne",
+        "Personne",
+        "M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16"
+        "v-2c0-2.66-5.33-4-8-4z",
+    ),
+    (
+        "pouce_bas",
+        "Pouce vers le bas",
+        "M15 3H6c-.83 0-1.54.5-1.84 1.22l-3.02 7.05c-.09.23-.14.47-.14.73v2c0 1.1.9 2 2 2h6.31"
+        "l-.95 4.57-.03.32c0 .41.17.79.44 1.06L9.83 23l6.59-6.59c.36-.36.58-.86.58-1.41V5"
+        "c0-1.1-.9-2-2-2zm4 0v12h4V3h-4z",
+    ),
+    (
+        "pouce_haut",
+        "Pouce vers le haut",
+        "M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06"
+        "L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22"
+        "l3.02-7.05c.09-.23.14-.47.14-.73v-2z",
+    ),
+    (
+        "question",
+        "Question",
+        f"{_DISK}m1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5"
+        "c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8"
+        "c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z",
+    ),
+    (
+        "refus",
+        "Refus",
+        "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 "
+        "19 17.59 13.41 12z",
+    ),
+    (
+        "serveur",
+        "Serveur",
+        "M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z",
+    ),
+    ("valide", "Validé", "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"),
 ]
 
 

@@ -112,7 +112,30 @@ function setup(options: { capabilities?: string[]; refuse?: boolean } = {}) {
       else if (path === `${BASE}/objets/application/APP-BOUTIQUE`) body = APP
       else if (path === `${BASE}/objets/acces/REL-ECRIT`) body = REL
       else if (path === `${BASE}/types/application/referentiels/valeurs`)
-        body = { slug: 'application', links: [{ referentiel: 'pays', proprietes: { code: 'pays' }, properties: ['pays'], readable: true, choices: [], truncated: false }] }
+        body = {
+          slug: 'application',
+          links: [
+            {
+              referentiel: 'pays',
+              proprietes: { pays: 'code' },
+              properties: ['pays'],
+              readable: true,
+              choices: [
+                { value: { pays: 'DE' }, label: 'DE', hint: 'Allemagne' },
+                { value: { pays: 'FR' }, label: 'FR', hint: 'France' },
+              ],
+              truncated: false,
+            },
+          ],
+        }
+      else if (path === `${BASE}/types/application/affichage`)
+        body = {
+          slug: 'application',
+          rules: [{ property: 'pays', value: 'FR', icon: 'valide', color: '#2e7d32' }],
+          icons: [{ code: 'valide', label: 'Validé', svg: 'M5 12l5 5 9-10' }],
+          properties: [],
+        }
+      else if (path.includes('/affichage')) body = { slug: 'x', rules: [], icons: null, properties: [] }
       else if (path.includes('/referentiels/valeurs')) body = { slug: 'x', links: [] }
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -195,11 +218,20 @@ describe('Diagramme d’un modèle — inspecteur (ticket 5468fbed)', () => {
     expect(puts[0].modele).toEqual(SAVED.modele)
   })
 
-  it('une propriété liée à un référentiel ne s’ouvre pas et porte son repère (critère 3)', async () => {
+  it('une propriété contrainte se choisit dans les valeurs du référentiel, avec son icône (ticket 10283112)', async () => {
     setup()
     await pick('APP-BOUTIQUE')
     await waitFor(() => expect(row('pays')).toHaveTextContent('référentiel'))
-    expect(within(inspector()).queryByRole('button', { name: 'Modifier pays' })).not.toBeInTheDocument()
+    // Gael : « je devrais pouvoir sélectionner dans une liste et voir l'icône choisie ».
+    expect(row('pays')).toHaveTextContent('FR — France')
+    expect(within(row('pays')).getByRole('img', { name: 'Validé' })).toHaveAttribute('fill', '#2e7d32')
+    await userEvent.setup().click(within(inspector()).getByRole('button', { name: 'Modifier pays' }))
+    // Deux valeurs : un sélecteur segmenté, l'icône dans le bouton de sa valeur.
+    expect(within(row('pays')).getByRole('radio', { name: /FR — France/ })).toContainElement(within(row('pays')).getByRole('img', { name: 'Validé' }))
+    await userEvent.setup().click(within(row('pays')).getByRole('radio', { name: /DE — Allemagne/ }))
+    expect(row('pays')).toHaveTextContent('DE — Allemagne')
+    expect(row('pays')).toHaveClass('modified')
+    expect(within(row('pays')).queryByRole('img')).toBeNull()
   })
 
   it('une relation : source et cible en lecture seule, ses propriétés éditables (critère 4)', async () => {
