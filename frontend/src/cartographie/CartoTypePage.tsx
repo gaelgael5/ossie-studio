@@ -203,6 +203,8 @@ function TypeEditor({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  // Créer un référentiel depuis l'exhaustivité d'une propriété (ticket f16cdab5).
+  const canWriteReferentiels = sessionCapabilities(useSession().data).includes('referentiels:write')
   const info = catalog.types.find((ty) => ty.name === detail.archimate)
   const layer = catalog.layers.find((l) => l.key === info?.layer)?.label ?? (info?.kind === 'relation' ? t('cartoLayerRelations') : '')
   const [text, setText] = useState(detail.yaml)
@@ -695,6 +697,7 @@ function TypeEditor({
               onComputed={(property, next) =>
                 setComputed([...computed.filter((c) => c.property !== property), ...(next ? [next] : [])])
               }
+              exhaustive={{ spaceId, branchId, typeSlug: detail.slug, canCreate: canWriteReferentiels }}
             />
           ) : (
             <p className="empty-note text-danger">{t('pgInspUnreadable')}</p>

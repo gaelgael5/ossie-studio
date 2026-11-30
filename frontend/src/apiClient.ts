@@ -1893,6 +1893,17 @@ export interface CartoConstraint {
   editable?: boolean
 }
 
+/** Exhaustivité d'une propriété (ticket f16cdab5) : ses valeurs distinctes et le nombre d'objets de chacune. */
+export interface CartoPropertyValues {
+  property: string
+  objects: number
+  /** Objets sans valeur. */
+  empty: number
+  /** Objets dont la valeur n'est pas simple (objet) : non listée. */
+  other: number
+  values: { value: string | number | boolean; count: number }[]
+}
+
 /** Ce que le champ « Contrainte » de l'Inspecteur propose (ticket 1a0b1abb). */
 export interface CartoConstraintTargets {
   referentiels: { name: string; title: string; key: { name: string; type: string; title: string }[]; error: string | null }[]
@@ -3125,6 +3136,11 @@ export const api = {
           ...(dropRemoved ? { drop_removed: true } : {}),
         }),
       },
+    ),
+  // Ticket f16cdab5 : les valeurs saisies d'une propriété dans les objets du type.
+  getCartoPropertyValues: (spaceId: string, branchId: string, slug: string, property: string) =>
+    apiFetch<CartoPropertyValues>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/proprietes/${encodeURIComponent(property)}/valeurs`,
     ),
   getCartoConstraintTargets: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<CartoConstraintTargets>(

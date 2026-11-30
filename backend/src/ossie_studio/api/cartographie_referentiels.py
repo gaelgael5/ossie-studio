@@ -9,6 +9,7 @@ ici. La fiche d'un objet prend ses choix de valeurs ici (`…/referentiels/valeu
 
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
 from typing import Any
@@ -331,3 +332,61 @@ async def get_link_choices(
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     return {"slug": slug, "links": links}
+
+
+# --- Exhaustivité d'une propriété (ticket f16cdab5) ----------------------------------------
+# Gael : « une synthèse de toutes les valeurs de la propriété » d'un type, pour en faire
+# un référentiel puis contraindre la propriété dessus. Une valeur simple (texte, nombre,
+# booléen) est comptée ; un tableau compte chacun de ses éléments simples ; le reste
+# (objets) est compté à part dans `other`, car il ne peut pas devenir la clé d'un
+# référentiel.
+
+
+def property_values(space: Cartographie, slug: str, prop: str) -> dict[str, Any]:
+    """Les valeurs distinctes de `prop` dans les objets du type, avec le nombre
+    d'objets qui portent chacune, triées par fréquence puis par valeur."""
+    _type_or_404(space, slug)
+    counts: dict[str, tuple[str | int | float | bool, int]] = {}
+    objects = empty = other = 0
+    for _path, obj in space.objects_of(slug):
+        objects += 1
+        value = obj.properties.get(prop)
+        items = value if isinstance(value, list) else [value]
+        simple = [v for v in items if isinstance(v, (str, int, float, bool)) and v != ""]
+        if not simple:
+            if value is None or value == "" or value == []:
+                empty += 1
+            else:
+                other += 1
+            continue
+        # Un objet qui répète une valeur dans son tableau ne compte qu'une fois pour elle.
+        for v in {json.dumps(v, ensure_ascii=False): v for v in simple}.values():
+            key = json.dumps(v, ensure_ascii=False)
+            counts[key] = (v, counts.get(key, (v, 0))[1] + 1)
+    values = sorted(counts.values(), key=lambda vc: (-vc[1], str(vc[0]).casefold()))
+    return {
+        "property": prop,
+        "objects": objects,
+        "empty": empty,
+        "other": other,
+        "values": [{"value": v, "count": c} for v, c in values],
+    }
+
+
+@router.get("/types/{slug}/proprietes/{prop}/valeurs")
+async def get_property_values(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    prop: str,
+) -> dict[str, object]:
+    """Exhaustivité d'une propriété du type : ses valeurs saisies (vue de la personne)."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        return await target.read(lambda root: property_values(read_cartographie(root), slug, prop))
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None

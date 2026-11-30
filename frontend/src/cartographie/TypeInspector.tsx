@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next'
 import { createAjv } from '@jsonforms/core'
 import type { CartoCategories, CartoComputed, CartoConstraint, CartoConstraintTargets } from '../apiClient'
 import { ConstraintField } from './ConstraintField'
+import { PropertyValuesDialog } from './PropertyValuesDialog'
 import { BASE_FIELDS, ComputedField } from './ComputedField'
 import type { RefModel } from '../referentiels/modelRules'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
@@ -171,6 +172,7 @@ export function TypeInspector({
   savedComputed = [],
   computedProblems = [],
   onComputed,
+  exhaustive,
 }: {
   model: RefModel
   /** Le type enregistré : un réglage qui en diffère porte le trait « modifié ». */
@@ -199,6 +201,8 @@ export function TypeInspector({
   computedProblems?: { field: string; detail: string }[]
   /** Absent : pas de champ « Champ calculé ». */
   onComputed?: (property: string, next: CartoComputed | null) => void
+  /** Absent : pas de bouton « Voir l'exhaustivité » (ticket f16cdab5). */
+  exhaustive?: Exhaustive
 }) {
   const { t } = useTranslation()
   // Une autre propriété choisie remonte le panneau (saisie refusée abandonnée, état
@@ -257,8 +261,17 @@ export function TypeInspector({
       targets={targets}
       onConstraint={onConstraint}
       computedField={computedField(name)}
+      exhaustive={exhaustive}
     />
   )
+}
+
+/** De quoi lire les valeurs saisies d'une propriété et en créer un référentiel. */
+export interface Exhaustive {
+  spaceId: string
+  branchId: string
+  typeSlug: string
+  canCreate: boolean
 }
 
 /** Le champ « Catégorie » : liste des catégories du type, « Sans catégorie » et
@@ -366,6 +379,7 @@ function PropertyInspector({
   targets,
   onConstraint,
   computedField,
+  exhaustive,
 }: {
   model: RefModel
   saved: RefModel
@@ -382,8 +396,10 @@ function PropertyInspector({
   targets: CartoConstraintTargets | undefined
   onConstraint?: (property: string, next: CartoConstraint | null) => void
   computedField?: ReactNode
+  exhaustive?: Exhaustive
 }) {
   const { t } = useTranslation()
+  const [showValues, setShowValues] = useState(false)
   const current = useMemo(
     () => settingsOf(name, schema, requiredOf(model).includes(name), cats.properties[name]),
     [name, schema, model, cats],
@@ -449,6 +465,32 @@ function PropertyInspector({
         </h3>
         {titleText ? <p className="pg-head-doc">{titleText}</p> : null}
       </div>
+      {/* Ticket f16cdab5 : seulement pour une propriété déjà enregistrée dans le type,
+          la seule que des objets peuvent porter. */}
+      {exhaustive && savedSchema ? (
+        <div className="row">
+          <button type="button" className="btn btn-sm" onClick={() => setShowValues(true)}>
+            {t('cartoExhaustiveButton')}
+          </button>
+        </div>
+      ) : null}
+      {showValues && exhaustive ? (
+        <PropertyValuesDialog
+          spaceId={exhaustive.spaceId}
+          branchId={exhaustive.branchId}
+          typeSlug={exhaustive.typeSlug}
+          property={name}
+          propertyTitle={titleText ?? name}
+          propertyType={type === 'array' ? (typeof settings.itemType === 'string' ? settings.itemType : 'string') : type}
+          canCreate={exhaustive.canCreate && !readOnly && Boolean(onConstraint)}
+          onClose={() => setShowValues(false)}
+          onCreated={(referentiel) => {
+            setShowValues(false)
+            // « pour après spécifier la contrainte » : pré-remplie, à enregistrer avec le type.
+            onConstraint?.(name, { property: name, kind: 'referentiel', target: referentiel })
+          }}
+        />
+      ) : null}
       {refusals.length > 0 ? (
         <div className="notice pg-refused" role="alert">
           <span>{t('pgInspRefused')}</span>
