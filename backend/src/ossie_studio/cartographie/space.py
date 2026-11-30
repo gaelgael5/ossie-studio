@@ -93,6 +93,8 @@ from ossie_studio.cartographie.format import effective_details, is_migrated
 from ossie_studio.cartographie.model import (
     ADDED,
     DISABLED,
+    FLOW_ARCHIMATE,
+    FLOW_CONTRACTS,
     OBJECTS_DIR,
     RELATIONS_KEY,
     TYPE_SUFFIX,
@@ -564,8 +566,35 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             constrained = space.constraints.get(obj.type)
             if constrained:
                 space.problems.extend(absent_constraint_problems(obj, rel, constrained, cindex))
+    space.problems.extend(_flow_contract_problems(root, space))
     space.problems = sorted(set(space.problems))
     return space
+
+
+def _flow_contract_problems(root: Path, space: Cartographie) -> list[Problem]:
+    """Relation Flux → contrats (ticket 38b57b11) : une référence vers un contrat
+    inconnu, ou une opération absente de toutes ses versions, est **signalée** (jamais
+    refusée) — à la lecture, donc sur la fiche, quand un contrat change et à la
+    publication."""
+    flows = [
+        (rel, obj)
+        for _ref, (rel, obj) in space.objects.items()
+        if obj.properties.get(FLOW_CONTRACTS) and space.archimate_of(obj.type) == FLOW_ARCHIMATE
+    ]
+    if not flows:
+        return []
+    # Import tardif : l'espace Contrats lit la cartographie (clés), pas l'inverse.
+    from ossie_studio.contrats.operations import ContractIndex, flow_refs
+
+    index = ContractIndex(root)
+    out: list[Problem] = []
+    for rel, obj in flows:
+        for broken in index.broken(flow_refs(obj.properties.get(FLOW_CONTRACTS))):
+            detail = (
+                f"{broken.contract} · {broken.operation}" if broken.operation else broken.contract
+            )
+            out.append(Problem(rel, broken.code, detail, field=FLOW_CONTRACTS))
+    return out
 
 
 def _uses_domains(groups: Iterable[list[Constraint]]) -> bool:

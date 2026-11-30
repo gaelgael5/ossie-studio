@@ -54,6 +54,12 @@ const LIST = [
 
 const DETAIL = {
   ...summary('CTR-COMMANDES', 'API Commandes', 'openapi'),
+  operations: ['POST /commandes'],
+  // Relation Flux → contrats (ticket 38b57b11) : les flux qui le citent.
+  flows: [
+    { ref: 'flux/REL-ENVOIE', name: 'Envoie la commande', path: 'p', operation: 'POST /commandes', broken: '' },
+    { ref: 'flux/REL-ANNULE', name: 'Annule', path: 'p', operation: 'DELETE /commandes', broken: 'flow_operation_unknown' },
+  ],
   versions: [
     { name: 'v1', origin: 'deposited', file: 'versions/v1.yaml', source: '', path: '', available: true, problems: [] },
     {
@@ -273,6 +279,16 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/documents'))).toBe(true))
     const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/documents'))!
     expect(JSON.parse(post.body!)).toEqual({ key: 'quotas', subject: 'Limites d’appel', version: 'v1' })
+  })
+
+  it('liste les flux qui citent le contrat ; une référence cassée est signalée (ticket 38b57b11)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES' })
+    const flows = await screen.findByRole('region', { name: 'Flux qui l’utilisent' })
+    expect(within(flows).getByRole('link', { name: 'Envoie la commande' })).toHaveAttribute(
+      'href',
+      '/cartographie/objets/flux/REL-ENVOIE',
+    )
+    expect(within(flows).getByText(/opération absente de toutes les versions/)).toBeInTheDocument()
   })
 
   it('sans « Contrats : modifier » : lecture seule', async () => {

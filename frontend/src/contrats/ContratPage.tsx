@@ -15,7 +15,8 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { ContractReadableView } from '../pages/RawContractPage'
 import { useWorkspace } from '../workspace'
-import { CONTRATS_PATH } from './ContratsPage'
+import { cartoObjectPath } from '../cartographie/ObjectsTab'
+import { CONTRATS_PATH } from './paths'
 
 const MarkdownEditor = lazy(() => import('../components/MarkdownEditor'))
 
@@ -169,6 +170,7 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
           {shownVersion ? (
             <VersionView spaceId={spaceId} branchId={branchId} contractKey={data.key} name={shownVersion} />
           ) : null}
+          <FlowsSection contract={data} />
           <DocumentsSection
             spaceId={spaceId}
             branchId={branchId}
@@ -556,6 +558,34 @@ function DepositDialog({
         </div>
       </div>
     </div>
+  )
+}
+
+/** Les relations Flux qui citent le contrat (ticket 38b57b11), avec l'opération citée
+ * et, si elle ne tient plus, la raison (signalée, jamais bloquante). */
+function FlowsSection({ contract }: { contract: ContratDetail }) {
+  const { t } = useTranslation()
+  return (
+    <section className="panel stack stack-tight" aria-label={t('contratFlows')}>
+      <p className="panel-label">{t('contratFlows')}</p>
+      {contract.flows.length === 0 ? <p className="muted">{t('contratNoFlow')}</p> : null}
+      {contract.flows.length > 0 ? (
+        <ul className="contrat-flows">
+          {contract.flows.map((f, index) => (
+            <li key={`${f.ref}-${f.operation}-${index}`}>
+              <Link to={cartoObjectPath(f.ref)}>{f.name}</Link>{' '}
+              <span className="mono small muted">{f.operation || t('flowContractWhole')}</span>
+              {f.broken ? (
+                <span className="carto-model-warn small">
+                  {' '}
+                  {t(`cartoProblem_${f.broken}`, { detail: f.operation || contract.key })}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
   )
 }
 

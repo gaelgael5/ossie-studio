@@ -11,6 +11,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { asciiLower } from '../slug'
 import { useWorkspace } from '../workspace'
+import { contratPath } from './paths'
 
 // Espace Contrats (epic « Contrats — espace Contrats et formats GraphQL / WSDL », ticket
 // 872a2cd7). Gael : « l'upload des contrats doit se faire dans ce nouvel espace
@@ -18,12 +19,7 @@ import { useWorkspace } from '../workspace'
 // Cartographie : nom, clé, format, versions (déposées / marquées depuis raw), documents,
 // versions signalées. Filtres : recherche, format. « + Nouveau contrat » : clé, nom, format.
 
-export const CONTRATS_PATH = '/contrats'
 export const CONTRAT_FORMATS: ContratFormat[] = ['openapi', 'graphql', 'wsdl']
-
-export function contratPath(key: string): string {
-  return `${CONTRATS_PATH}/${encodeURIComponent(key)}`
-}
 
 export function ContratsPage() {
   const { t } = useTranslation()
@@ -136,6 +132,9 @@ function ContratCard({ contract }: { contract: ContratSummary }) {
         <span className="carto-prop-chip">{t('contratVersionsDeposited', { count: contract.versions_deposited })}</span>
         <span className="carto-prop-chip">{t('contratVersionsRaw', { count: contract.versions_raw })}</span>
         <span className="carto-prop-chip">{t('contratDocumentsCount', { count: contract.documents })}</span>
+        {contract.flow_count ? (
+          <span className="carto-prop-chip">{t('contratFlowsCount', { count: contract.flow_count })}</span>
+        ) : null}
         {contract.versions_signaled > 0 ? (
           <span className="carto-prop-chip carto-chip-warn">
             {t('contratVersionsSignaled', { count: contract.versions_signaled })}

@@ -2302,6 +2302,19 @@ export interface ContratSummary {
   documents: number
   problems: ContratProblem[]
   state: 'created' | 'modified' | null
+  /** Nombre de relations Flux qui le citent (ticket 38b57b11). */
+  flow_count?: number
+}
+
+/** Une relation Flux qui cite un contrat (ticket 38b57b11). */
+export interface ContratFlowUse {
+  ref: string
+  name: string
+  path: string
+  /** Vide : le contrat entier. */
+  operation: string
+  /** flow_contract_unknown | flow_operation_unknown, vide si la référence tient. */
+  broken: string
 }
 
 export interface ContratVersionItem {
@@ -2328,6 +2341,9 @@ export interface ContratDocumentItem {
 export interface ContratDetail extends ContratSummary {
   versions: ContratVersionItem[]
   document_list: ContratDocumentItem[]
+  /** Les opérations du contrat, toutes versions confondues (ticket 38b57b11). */
+  operations: string[]
+  flows: ContratFlowUse[]
   revision?: string | null
 }
 

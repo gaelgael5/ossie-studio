@@ -8,7 +8,8 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { useSession } from '../hooks'
-import { contratPath, suggestedContratKey } from './ContratsPage'
+import { suggestedContratKey } from './ContratsPage'
+import { contratPath } from './paths'
 
 // « Exposer » depuis l'explorateur raw (ticket 072448de). Gael : « Les contrats trouvés
 // par la collecte (Git) restent dans raw, où on les voit comme aujourd'hui. Ce qui

@@ -24,6 +24,7 @@ from ossie_studio.api.cartographie import cartographie_target
 from ossie_studio.api.common import ContratsRead, ContratsWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.service import CartographieTarget
+from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.contrats.format import (
     CONTRATS_DIR,
     FORMAT_OPENAPI,
@@ -54,6 +55,7 @@ from ossie_studio.contrats.format import (
     suggest_version_name,
     version_content_path,
 )
+from ossie_studio.contrats.operations import ContractIndex, FlowUse, contract_operations, flow_uses
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
@@ -217,6 +219,21 @@ def _document_payload(
     }
 
 
+def _flow_payload(use: FlowUse) -> dict[str, Any]:
+    return {
+        "ref": use.ref,
+        "name": use.name,
+        "path": use.path,
+        "operation": use.operation,
+        "broken": use.broken,
+    }
+
+
+def _flows(root: Path) -> list[FlowUse]:
+    """Les références des relations Flux vers des contrats (ticket 38b57b11)."""
+    return flow_uses(read_cartographie(root), ContractIndex(root))
+
+
 def _summary(root: Path, contract: Contract, problems: list[Problem]) -> dict[str, Any]:
     versions = [
         _version_payload(root, contract, i, problems) for i in range(len(contract.versions))
@@ -237,8 +254,14 @@ def _summary(root: Path, contract: Contract, problems: list[Problem]) -> dict[st
 def _detail(root: Path, key: str) -> dict[str, Any]:
     contract = _require(root, key)
     problems = check_contract(root, contract)
+    flows = [u for u in _flows(root) if u.contract == contract.key]
     return {
         **_summary(root, contract, problems),
+        # Relation Flux → contrats (ticket 38b57b11) : les opérations du contrat, toutes
+        # versions confondues (ce qu'une relation peut citer), et les flux qui le citent.
+        "operations": contract_operations(root, contract),
+        "flows": [_flow_payload(u) for u in flows],
+        "flow_count": len({u.ref for u in flows}),
         "versions": [
             _version_payload(root, contract, i, problems) for i in range(len(contract.versions))
         ],
@@ -330,8 +353,12 @@ async def list_contracts(
 
     def read(root: Path) -> dict[str, Any]:
         found = read_contracts(root)
+        uses = _flows(root)
         items = [
-            _summary(root, c, [p for p in found.problems if p.path == found.paths[c.key]])
+            {
+                **_summary(root, c, [p for p in found.problems if p.path == found.paths[c.key]]),
+                "flow_count": len({u.ref for u in uses if u.contract == c.key}),
+            }
             for c in found.contracts
         ]
         known = set(found.paths.values())

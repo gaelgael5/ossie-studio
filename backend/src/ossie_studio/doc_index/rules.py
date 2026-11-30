@@ -196,7 +196,14 @@ def reference_findings(files: Mapping[str, IndexedRow]) -> list[Finding]:
 
 # Ce que la cartographie signale sans bloquer : une valeur absente du référentiel lié
 # (ticket 43478978 : « seulement signalé »), un lien cassé vers un référentiel.
-_CARTO_WARNINGS = ("property_referentiel_unknown", "type_extend_orphan")
+# Une relation Flux qui cite un contrat inconnu ou une opération absente (ticket
+# 38b57b11) : signalée, la publication avertit sans bloquer.
+_CARTO_WARNINGS = (
+    "property_referentiel_unknown",
+    "type_extend_orphan",
+    "flow_contract_unknown",
+    "flow_operation_unknown",
+)
 _CARTO_WARNING_PREFIXES = ("referentiel_link_",)
 # Déjà une référence cassée (`references`, références sortantes de l'index) : une
 # extrémité de relation, un document, des règles ou un graphique cités par un modèle,

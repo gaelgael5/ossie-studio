@@ -527,6 +527,19 @@ def read_contracts(root: Path) -> ContractsRead:
     return out
 
 
+def load_contracts(root: Path) -> dict[str, Contract]:
+    """Les contrats lisibles de l'espace, par clé, sans les contrôler (lecture rapide :
+    les relations Flux qui les citent, ticket 38b57b11)."""
+    out: dict[str, Contract] = {}
+    for path in contract_manifests(root):
+        try:
+            contract = parse_contract((root / path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ContractError):
+            continue
+        out.setdefault(contract.key, contract)
+    return out
+
+
 def read_contract(root: Path, key: str) -> Contract | None:
     target = root / manifest_path(key)
     if not is_valid_key(key) or not target.is_file():
