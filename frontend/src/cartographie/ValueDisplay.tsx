@@ -12,7 +12,9 @@ import { Dialog } from './DialogParts'
 // Gael : « en fonction de la valeur ajouter une icone spécifique et en couleur »). Les
 // icônes viennent du référentiel `icones` de l'espace : leur tracé y est une donnée, on
 // en ajoute comme dans n'importe quel référentiel. Le tracé passe par l'attribut `d`
-// d'un <path> (jamais du HTML injecté) : une valeur hostile ne peut rien exécuter.
+// d'un <path> (jamais du HTML injecté) : une valeur hostile ne peut rien exécuter. Les
+// icônes sont pleines (Gael : « que les icones soient pleins ») : remplies de leur
+// couleur, règle evenodd pour les découpes.
 
 const DEFAULT_COLOR = '#2563eb'
 
@@ -44,11 +46,8 @@ export function ValueIcon({ svg, color, label, size = 18 }: { svg: string; color
       viewBox="0 0 24 24"
       width={size}
       height={size}
-      fill="none"
-      stroke={color}
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
+      fill={color}
+      fillRule="evenodd"
       role="img"
       aria-label={label}
     >
@@ -59,6 +58,86 @@ export function ValueIcon({ svg, color, label, size = 18 }: { svg: string; color
 }
 
 type Row = { icon: string; color: string }
+
+/** Le choix d'une icône, les icônes dessinées (Gael, 30/11 : « Il faut les icones dans
+ *  le menu sinon compliqué ») : une liste native ne sait montrer que du texte. La grille
+ *  s'ouvre dans la cellule, sous le bouton, plutôt qu'en surimpression : le tableau de la
+ *  fenêtre défile et rognerait un menu flottant. */
+function IconPicker({
+  label,
+  value,
+  icons,
+  color,
+  disabled,
+  onChange,
+}: {
+  label: string
+  value: string
+  icons: { code: string; label: string; svg: string }[]
+  color: string
+  disabled: boolean
+  onChange: (code: string) => void
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const current = icons.find((i) => i.code === value)
+  const pick = (code: string) => {
+    onChange(code)
+    setOpen(false)
+  }
+  return (
+    <div className="carto-icon-picker">
+      <button
+        type="button"
+        className="select carto-icon-picker-button"
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {current ? (
+          <span className="carto-value-shown">
+            <ValueIcon svg={current.svg} color={color} label={current.label} />
+            {current.label}
+          </span>
+        ) : value ? (
+          t('cartoDisplayIconGone', { icon: value })
+        ) : (
+          t('cartoDisplayNoIcon')
+        )}
+      </button>
+      {open && !disabled ? (
+        <div
+          role="listbox"
+          aria-label={label}
+          className="carto-icon-picker-menu"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setOpen(false)
+          }}
+        >
+          <button type="button" role="option" aria-selected={!value} className="carto-icon-picker-none" onClick={() => pick('')}>
+            {t('cartoDisplayNoIcon')}
+          </button>
+          {icons.map((i) => (
+            <button
+              key={i.code}
+              type="button"
+              role="option"
+              aria-selected={i.code === value}
+              aria-label={i.label}
+              title={i.label}
+              className="carto-icon-picker-option"
+              onClick={() => pick(i.code)}
+            >
+              <ValueIcon svg={i.svg} color={color} label={i.label} size={20} />
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
 
 export function DisplayDialog({
   spaceId,
@@ -177,26 +256,16 @@ export function DisplayDialog({
                           {hint ? <span className="muted small"> — {hint}</span> : null}
                         </td>
                         <td>
-                          <select
-                            className="select"
-                            aria-label={t('cartoDisplayIconOf', { value })}
+                          <IconPicker
+                            label={t('cartoDisplayIconOf', { value })}
                             value={row?.icon ?? ''}
+                            icons={icons ?? []}
+                            color={row?.color ?? DEFAULT_COLOR}
                             disabled={disabled}
-                            onChange={(e) =>
-                              setEdits((s) => ({
-                                ...s,
-                                [value]: e.target.value ? { icon: e.target.value, color: row?.color ?? DEFAULT_COLOR } : null,
-                              }))
+                            onChange={(code) =>
+                              setEdits((s) => ({ ...s, [value]: code ? { icon: code, color: row?.color ?? DEFAULT_COLOR } : null }))
                             }
-                          >
-                            <option value="">{t('cartoDisplayNoIcon')}</option>
-                            {row && icons && !icon ? <option value={row.icon}>{t('cartoDisplayIconGone', { icon: row.icon })}</option> : null}
-                            {(icons ?? []).map((i) => (
-                              <option key={i.code} value={i.code}>
-                                {i.label}
-                              </option>
-                            ))}
-                          </select>
+                          />
                         </td>
                         <td>
                           <input

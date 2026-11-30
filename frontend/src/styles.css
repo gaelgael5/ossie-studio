@@ -6199,4 +6199,14 @@ body.split-dragging {
 .carto-value-shown{display:inline-flex;align-items:center;gap:6px;font-weight:500}
 .carto-value-icon{flex:none;vertical-align:middle}
 .carto-display-table td{vertical-align:middle}
-.carto-display-color{width:40px;height:28px;padding:0;border:1px solid var(--border, #ccc);border-radius:4px;background:none}
+.carto-display-color{width:40px;height:28px;padding:0;border:1px solid var(--border);border-radius:4px;background:none}
+/* Choix d'une icône : la grille des icônes dessinées (ticket 65cacaec, reprise). */
+.carto-icon-picker{display:flex;flex-direction:column;gap:6px;min-width:200px}
+.carto-icon-picker-button{text-align:left;cursor:pointer}
+.carto-icon-picker-menu{display:grid;grid-template-columns:repeat(auto-fill,minmax(36px,1fr));gap:4px;padding:6px;border:1px solid var(--border);border-radius:6px;background:var(--panel)}
+.carto-icon-picker-none{grid-column:1/-1;text-align:left;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:none;cursor:pointer}
+.carto-icon-picker-option{display:flex;align-items:center;justify-content:center;height:36px;border:1px solid transparent;border-radius:4px;background:none;cursor:pointer}
+.carto-icon-picker-option:hover,.carto-icon-picker-none:hover{border-color:var(--border);background:var(--surface-muted)}
+.carto-icon-picker-option[aria-selected="true"],.carto-icon-picker-none[aria-selected="true"]{border-color:currentColor;background:var(--surface-muted)}
+.carto-value-select{display:flex;align-items:center;gap:8px}
+.carto-value-select > .select{flex:1}

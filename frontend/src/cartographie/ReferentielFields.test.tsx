@@ -90,9 +90,22 @@ describe('Fiche d’un objet — affichage par valeur (ticket 65cacaec)', () => 
   it('l’icône réglée, dans sa couleur, devant la valeur', () => {
     show({ pays: 'FR' })
     const icon = screen.getByRole('img', { name: 'Validé' })
-    expect(icon).toHaveAttribute('stroke', '#2e7d32')
+    expect(icon).toHaveAttribute('fill', '#2e7d32')
     expect(icon.querySelector('path')).toHaveAttribute('d', 'M5 12l5 5 9-10')
     expect(screen.getByTestId('carto-value-icon-pays')).toHaveTextContent('FR')
+    // Pas de doublon (Gael : « L'affichage est double ») : en lecture, plus de liste.
+    expect(screen.queryByRole('combobox', { name: 'pays' })).toBeNull()
+  })
+
+  it('en édition, l’icône devant la liste, la valeur n’est pas répétée', () => {
+    render(
+      <MemoryRouter>
+        <ReferentielFields choices={CHOICES} values={{ pays: 'FR' }} saved={{ pays: 'FR' }} detailLinks={[]} readOnly={false} onChange={vi.fn()} display={DISPLAY} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('combobox', { name: 'pays' })).toHaveDisplayValue('FR — France')
+    expect(screen.getByTestId('carto-value-icon-pays')).not.toHaveTextContent('FR')
+    expect(screen.getByRole('img', { name: 'Validé' })).toBeInTheDocument()
   })
 
   it('sans règle, icône disparue ou référentiel d’icônes absent : la valeur s’affiche comme avant', () => {
