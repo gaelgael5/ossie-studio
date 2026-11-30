@@ -3567,6 +3567,12 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/modele/apercu`,
       { method: 'POST', body: JSON.stringify({ model }) },
     ),
+  // Ticket e2518639 : supprime le référentiel dans le brouillon (refus `referentiel_in_use`).
+  deleteReferentiel: (spaceId: string, branchId: string, name: string) =>
+    apiFetch<{ deleted: string; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+    ),
   saveReferentielModel: (spaceId: string, branchId: string, name: string, model: Record<string, unknown>) =>
     apiFetch<ReferentielDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/modele`,

@@ -75,7 +75,7 @@ const PREVIEW = {
   duplicates: [],
 }
 
-function setup(url: string, options: { readonly?: boolean; capabilities?: string[] } = {}) {
+function setup(url: string, options: { readonly?: boolean; capabilities?: string[]; deleteRefused?: boolean } = {}) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['referentiels:read', 'referentiels:write']
   vi.stubGlobal(
@@ -101,6 +101,14 @@ function setup(url: string, options: { readonly?: boolean; capabilities?: string
         body = { ok: false, problems: [{ path: 'FR+site \u203a libelle', code: 'value_required', detail: '', index: 0, field: 'libelle' }] }
       else if (path === `${BASE}/delais/historique`)
         body = { commits: [{ sha: 'abcdef1234567890', author: 'Gael', date: '2026-11-24T08:00:00+00:00', message: 'référentiel : crée delais' }] }
+      // Ticket e2518639 : suppression, refusée si un type de la cartographie y est lié.
+      else if (path === `${BASE}/delais` && method === 'DELETE' && options.deleteRefused)
+        return Promise.resolve({
+          ok: false,
+          status: 409,
+          text: () => Promise.resolve(JSON.stringify({ error: 'referentiel_in_use', error_args: { name: 'delais', types: 'Application' } })),
+        })
+      else if (path === `${BASE}/delais` && method === 'DELETE') body = { deleted: 'delais', revision: 'draft:9' }
       else if (path === `${BASE}/delais`) body = { ...DETAIL, readonly: options.readonly ?? false }
       else if (path === `${BASE}/tarifs`) body = { ...DETAIL, name: 'tarifs', title: 'Tarifs' }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
@@ -349,5 +357,32 @@ describe('Référentiels — liste des imports sous celle des référentiels (ti
     expect(screen.getByRole('complementary', { name: 'Référentiels' }).compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     await user.click(screen.getByRole('tab', { name: /Historique/ }))
     expect(screen.queryByRole('complementary', { name: 'Imports' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Référentiels — supprimer un référentiel (ticket e2518639)', () => {
+  it('dans le paramétrage : confirmation, suppression, retour à la liste', async () => {
+    const calls = setup('/referentiels/delais/parametrage')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Supprimer le référentiel' }))
+    expect(screen.getByText(/Supprimer « Délais », ses valeurs et ses imports/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Supprimer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/delais`)).toBe(true))
+    expect(await screen.findByText('Choisissez un référentiel', { exact: false })).toBeInTheDocument()
+  })
+
+  it('lié par un type de la cartographie : le refus nomme le type, rien ne change', async () => {
+    setup('/referentiels/delais/parametrage', { deleteRefused: true })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Supprimer le référentiel' }))
+    await user.click(screen.getByRole('button', { name: 'Supprimer' }))
+    expect(await screen.findByText(/Suppression refusée.*Application/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Délais' })).toBeInTheDocument()
+  })
+
+  it('sans le droit d’écrire : pas de bouton', async () => {
+    setup('/referentiels/delais', { capabilities: ['referentiels:read'] })
+    await screen.findByRole('heading', { name: 'Délais' })
+    expect(screen.queryByRole('button', { name: 'Supprimer le référentiel' })).toBeNull()
   })
 })

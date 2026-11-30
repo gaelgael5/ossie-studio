@@ -311,6 +311,11 @@ function ReferentielView({
               {t('refSettingsOpen')}
             </Link>
           ) : null}
+          {/* Ticket e2518639 : la suppression vit dans le paramétrage, comme le
+              modèle — un geste rare, loin de la saisie des valeurs. */}
+          {settings && !readOnly ? (
+            <DeleteReferentiel spaceId={spaceId} branchId={branchId} name={name} title={data?.title ?? name} />
+          ) : null}
           {settings && tab === 'imports' && !readOnly ? (
             <div className="page-actions ref-head-actions">
               <button type="button" className="btn" disabled={!importsSave.dirty} onClick={importsSave.discard}>
@@ -406,6 +411,53 @@ function ReferentielView({
         </div>
       ) : null}
       {settings && tab === 'history' ? <HistoryTab spaceId={spaceId} branchId={branchId} name={name} /> : null}
+    </div>
+  )
+}
+
+/** « Supprimer le référentiel » avec confirmation sur place (ticket e2518639). Le
+ *  serveur refuse tant qu'un type de la cartographie y lie une propriété ; le refus
+ *  s'affiche sous le bouton. */
+function DeleteReferentiel({ spaceId, branchId, name, title }: { spaceId: string; branchId: string; name: string; title: string }) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const [confirming, setConfirming] = useState(false)
+  const remove = useMutation({
+    mutationFn: () => api.deleteReferentiel(spaceId, branchId, name),
+    onSuccess: async () => {
+      queryClient.removeQueries({ queryKey: ['referentiel', spaceId, branchId, name] })
+      navigate('/referentiels')
+      await Promise.all(
+        ['referentiels', 'carto-constraint-targets', 'draft', 'draftChanges'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })),
+      )
+    },
+  })
+  return (
+    <div className="stack ref-delete">
+      {confirming ? (
+        <div className="row">
+          <span className="small">{t('refDeleteConfirm', { name: title })}</span>
+          <BusyButton type="button" className="btn btn-danger" busy={remove.isPending} busyText={t('refDeleteBusy')} onClick={() => remove.mutate()}>
+            {t('refDeleteYes')}
+          </BusyButton>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setConfirming(false)
+              remove.reset()
+            }}
+          >
+            {t('cancelEdit')}
+          </button>
+        </div>
+      ) : (
+        <button type="button" className="btn btn-sm" onClick={() => setConfirming(true)}>
+          {t('refDelete')}
+        </button>
+      )}
+      <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
     </div>
   )
 }

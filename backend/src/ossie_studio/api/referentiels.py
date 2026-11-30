@@ -24,6 +24,7 @@ from ossie_studio.api.branches import WorkdirDep, space_credentials
 from ossie_studio.api.common import ReferentielsRead, ReferentielsWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
+from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.drafts.workdir import DraftWorkdir
@@ -31,14 +32,17 @@ from ossie_studio.errors import ApiError
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.models import User
 from ossie_studio.referentiels import published
+from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.model_change import adapt_values, preview
 from ossie_studio.referentiels.repo import (
     REFERENTIELS_DIR,
     Referentiel,
+    delete_referentiel,
     model_path,
     read_referentiel,
     referentiel_dir,
+    require_referentiel,
     write_referentiel,
 )
 from ossie_studio.referentiels.service import ReferentielTarget
@@ -331,6 +335,42 @@ async def save_values(
     ref: Referentiel
     ref, revision = await write_in(target, f"valeurs de {name}", write)
     return {"values": ref.values, "count": len(ref.values), "revision": revision}
+
+
+@router.delete("/{name}")
+async def delete_referentiel_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ReferentielsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+) -> dict[str, object]:
+    """Supprime le référentiel dans le brouillon (ticket e2518639). Refus
+    « referentiel_in_use » tant qu'un type de la cartographie y lie une propriété :
+    le type deviendrait invalide. Les liens d'assets, eux, deviennent « cassés » et
+    sont signalés (ticket 8269c642) : ils ne bloquent pas."""
+    target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
+
+    def write(root: Path) -> None:
+        require_referentiel(root, name)
+        space = read_cartographie(root)
+        users = sorted(
+            {
+                str(space.types[slug].title or slug) if slug in space.types else slug
+                for slug, links in space.links.items()
+                if any(link.referentiel == name for link in links)
+            },
+            key=str.casefold,
+        )
+        if users:
+            raise ReferentielError("referentiel_in_use", 409, name=name, types=", ".join(users))
+        delete_referentiel(root, name)
+
+    _none: None
+    _none, revision = await write_in(target, f"supprime {name}", write)
+    return {"deleted": name, "revision": revision}
 
 
 @router.get("/{name}/historique")
