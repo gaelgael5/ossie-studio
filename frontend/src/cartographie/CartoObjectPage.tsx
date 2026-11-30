@@ -36,7 +36,7 @@ import { NewDecisionDialog } from './DecisionDialogs'
 import { cartoDecisionPath } from './DecisionsTab'
 import { NewProcessDialog } from './ProcessDialogs'
 import { cartoProcessPath } from './ProcessesTab'
-import { cartoObjectPath } from './ObjectsTab'
+import { cartoObjectPath, objectsListPath } from './ObjectsTab'
 import { RelationTypeDiagram, relationTypesOf } from './RelationTypeDiagram'
 import { RelateDialog } from './RelateDialog'
 import type { RelateSource } from './RelateDialog'
@@ -130,7 +130,7 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
       <ErrorList messages={errors} />
       {!ready && errors.length === 0 ? <p className="muted">{t('loading')}</p> : null}
       {detail.error ? (
-        <Link to="/cartographie/objets" className="btn btn-sm">
+        <Link to={objectsListPath()} className="btn btn-sm">
           {t('cartoBackToObjects')}
         </Link>
       ) : null}
@@ -271,7 +271,7 @@ function ObjectEditor({
     onSuccess: async () => {
       // Objet supprimé : plus rien à enregistrer, la garde ne retient pas.
       release()
-      navigate('/cartographie/objets')
+      navigate(objectsListPath())
       void invalidate()
     },
   })
@@ -307,12 +307,12 @@ function ObjectEditor({
               <span className="muted small">{t('cartoOpenedFrom')}</span>
             </>
           ) : (
-            <Link to="/cartographie/objets" className="btn btn-sm">
+            <Link to={objectsListPath()} className="btn btn-sm">
               {t('cartoBackToObjects')}
             </Link>
           )}
           <div className="breadcrumb">
-            {t('cartoTitle')} › <Link to="/cartographie/objets">{t('cartoTabObjects')}</Link> ›{' '}
+            {t('cartoTitle')} › <Link to={objectsListPath()}>{t('cartoTabObjects')}</Link> ›{' '}
             {isNew ? t('cartoNewObjectTitle') : detail.key}
           </div>
         </div>
@@ -362,7 +362,7 @@ function ObjectEditor({
                   if (isNew) {
                     // Annuler est un choix explicite : pas de question en sortant.
                     release()
-                    navigate('/cartographie/objets')
+                    navigate(objectsListPath())
                     return
                   }
                   setName(detail.name)
@@ -904,10 +904,11 @@ function RelationRow({
 }) {
   const navigate = useNavigate()
   const { t } = useTranslation()
-  // Ticket 710c0d8c : l'œil déplie sous la ligne la description de l'objet lié.
+  // Ticket 710c0d8c : l'œil déplie sous la ligne la description de la relation (et non de
+  // l'objet lié : correction de Gael du 30/11).
   const [shown, setShown] = useState(false)
   const otherName = relation.other.name ?? relation.other.key ?? ''
-  const documentation = relation.other.documentation?.trim() ?? ''
+  const documentation = relation.documentation?.trim() ?? ''
   // La fiche de la relation garde d'où l'on vient : son retour y ramène.
   const open = () => navigate(cartoObjectPath(relation.ref), { state: { from } })
   return (
@@ -966,7 +967,7 @@ function RelationRow({
       {shown ? (
         <div className="carto-rel-doc" data-testid={`carto-rel-doc-${relation.ref}`}>
           {documentation ? (
-            <MarkdownView markdown={documentation} label={t('cartoRelDocLabel', { name: otherName })} />
+            <MarkdownView markdown={documentation} label={t('cartoRelDocLabel', { name: relation.name || relation.key })} />
           ) : (
             <p className="muted small">{t('cartoRelDocNone')}</p>
           )}

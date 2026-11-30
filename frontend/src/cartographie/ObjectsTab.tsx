@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { cartoRefPath } from '../apiClient'
 import type { CartoCatalog, CartoObjectSummary, CartoTypeSummary } from '../apiClient'
 import { asciiLower } from '../slug'
@@ -53,6 +53,31 @@ function writeView(view: { display: Display; grouping: Grouping; sort: Sort }): 
   }
 }
 
+// Bug 76a4d061 (Gael : « je filtre sur processus métier, j'ouvre un objet, Retour aux
+// objets : je perds le filtre ») : le type filtré et la recherche sont dans l'adresse
+// (`?type=…&q=…`, partageable et rechargeable), et la dernière adresse de la liste est
+// gardée pour la session : « Retour aux objets » et le fil d'Ariane de la fiche y ramènent.
+export const OBJECTS_PATH = '/cartographie/objets'
+const LIST_KEY = 'ossie.carto.objects.query'
+
+/** La liste des objets avec le filtre et la recherche laissés en la quittant. */
+export function objectsListPath(): string {
+  try {
+    const query = window.sessionStorage.getItem(LIST_KEY) ?? ''
+    return query.startsWith('?') ? `${OBJECTS_PATH}${query}` : OBJECTS_PATH
+  } catch {
+    return OBJECTS_PATH
+  }
+}
+
+function rememberListQuery(query: string): void {
+  try {
+    window.sessionStorage.setItem(LIST_KEY, query)
+  } catch {
+    // Stockage indisponible : le retour mène à la liste sans filtre.
+  }
+}
+
 function updatedOf(o: CartoObjectSummary): string {
   return o.dates?.updated_at ?? ''
 }
@@ -73,8 +98,20 @@ export function ObjectsTab({
   editable: boolean
 }) {
   const { t } = useTranslation()
-  const [search, setSearch] = useState('')
-  const [type, setType] = useState('')
+  const [params, setParams] = useSearchParams()
+  const search = params.get('q') ?? ''
+  const type = params.get('type') ?? ''
+  const setFilter = (key: 'q' | 'type', value: string) => {
+    const next = new URLSearchParams(params)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    // `replace` : taper une recherche n'empile pas une entrée d'historique par lettre.
+    setParams(next, { replace: true })
+  }
+  const setSearch = (value: string) => setFilter('q', value)
+  const setType = (value: string) => setFilter('type', value)
+  const query = params.toString()
+  useEffect(() => rememberListQuery(query ? `?${query}` : ''), [query])
   const [initial] = useState(readView)
   const [sort, setSortState] = useState<Sort>(initial.sort)
   const [display, setDisplayState] = useState<Display>(initial.display)

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { CartoRelationSide } from '../apiClient'
 import { IconButton } from '../components/IconButton'
@@ -16,6 +16,8 @@ import { cartoObjectPath } from './ObjectsTab'
 // sont cliquables pour afficher la description sur la droite ») : un clic sur une boîte ne
 // quitte plus la page, il montre l'objet dans le panneau de droite, qui garde le lien vers
 // sa fiche.
+// Deuxième reprise du 30/11 : un clic sur une flèche montre la relation (sa description),
+// un double-clic ouvre la fiche de l'objet ou de la relation.
 
 const NODE_W = 200
 const NODE_H = 46
@@ -65,7 +67,14 @@ export function RelationTypeDiagram({
   onClose: () => void
 }) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
+  // Une boîte (son id) ou une flèche (`rel:` + ref de la relation).
   const [selected, setSelected] = useState('center')
+  const openSheet = (ref: string | null) => {
+    if (!ref) return
+    onClose()
+    navigate(cartoObjectPath(ref))
+  }
   const title = t('cartoRelDiagramTitle', { relation: typeTitle, name: center.name })
 
   useEffect(() => {
@@ -135,7 +144,30 @@ export function RelationTypeDiagram({
     documentation: center.documentation,
   }
   const nodes = [...layout.columns.in, ...layout.columns.out]
-  const picked = selected === 'center' ? centerNode : nodes.find((n) => n.id === selected)
+  const pickedNode = selected === 'center' ? centerNode : nodes.find((n) => n.id === selected)
+  const pickedEdge = layout.edges.find((e) => `rel:${e.relation.ref}` === selected)
+  const nodeTitle = (id: string) => nodes.find((n) => n.id === id)?.title ?? ''
+  // Ce que montre le panneau de droite, pour une boîte comme pour une flèche.
+  const picked = pickedEdge
+    ? {
+        title: pickedEdge.relation.name || pickedEdge.relation.key,
+        sub: [pickedEdge.relation.type_title, pickedEdge.relation.key].join(' · '),
+        ends:
+          pickedEdge.direction === 'in'
+            ? `${nodeTitle(pickedEdge.node)} → ${center.name}`
+            : `${center.name} → ${nodeTitle(pickedEdge.node)}`,
+        ref: pickedEdge.relation.ref as string | null,
+        documentation: pickedEdge.relation.documentation ?? '',
+      }
+    : pickedNode
+      ? {
+          title: pickedNode.title,
+          sub: [pickedNode.typeTitle, pickedNode.key].filter(Boolean).join(' · '),
+          ends: null,
+          ref: pickedNode.ref,
+          documentation: pickedNode.documentation,
+        }
+      : null
   const short = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
   return (
@@ -177,9 +209,24 @@ export function RelationTypeDiagram({
                 const lx = e.direction === 'in' ? x1 + 8 : x2 - 8
                 const ly = (e.direction === 'in' ? y1 : y2) - 4
                 return (
-                  <g key={e.relation.ref} className="raw-graph-edge" data-testid={`carto-rel-edge-${e.relation.ref}`}>
+                  <g
+                    key={e.relation.ref}
+                    className={`raw-graph-edge carto-rel-edge${selected === `rel:${e.relation.ref}` ? ' selected' : ''}`}
+                    data-testid={`carto-rel-edge-${e.relation.ref}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={selected === `rel:${e.relation.ref}`}
+                    aria-label={t('cartoRelDiagramShowRelation', { name: e.relation.name || e.relation.key })}
+                    onClick={() => setSelected(`rel:${e.relation.ref}`)}
+                    onDoubleClick={() => openSheet(e.relation.ref)}
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'Enter' || ev.key === ' ') setSelected(`rel:${e.relation.ref}`)
+                    }}
+                  >
                     <title>{`${e.relation.name || e.relation.key} (${e.relation.key})`}</title>
                     <path d={d} markerEnd="url(#carto-rel-arrow)" />
+                    {/* Zone de clic plus large que le trait, invisible : une flèche se vise facilement. */}
+                    <path d={d} className="carto-rel-hit" />
                     <text x={lx} y={ly} textAnchor={e.direction === 'in' ? 'start' : 'end'}>
                       {short(labelOf(e.relation, e.direction), 28)}
                     </text>
@@ -199,6 +246,7 @@ export function RelationTypeDiagram({
                     aria-pressed={n.id === selected}
                     aria-label={t('cartoRelDiagramShow', { name: n.title })}
                     onClick={() => setSelected(n.id)}
+                    onDoubleClick={() => openSheet(n.ref)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') setSelected(n.id)
                     }}
@@ -219,7 +267,8 @@ export function RelationTypeDiagram({
           {picked ? (
             <aside className="carto-rel-diagram-side stack" aria-label={t('cartoRelDocLabel', { name: picked.title })}>
               <h3 className="carto-detail-title">{picked.title}</h3>
-              <div className="mono muted small">{[picked.typeTitle, picked.key].filter(Boolean).join(' · ')}</div>
+              <div className="mono muted small">{picked.sub}</div>
+              {picked.ends ? <div className="small">{picked.ends}</div> : null}
               {picked.ref ? (
                 <Link to={cartoObjectPath(picked.ref)} className="btn btn-sm" onClick={onClose}>
                   {t('cartoRelDiagramOpenSheet')}

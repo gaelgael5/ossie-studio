@@ -110,7 +110,7 @@ const PRISE = {
   path: 'cartographie/objets/processus-de-vente/prc-prise-commande.yaml',
   schema: { type: 'object', properties: {}, additionalProperties: false },
   relations: {
-    outgoing: [{ key: 'REL-ECRIT-COMMANDE', ref: 'acces/REL-ECRIT-COMMANDE', name: 'Écrit la commande', type: 'acces', type_title: 'Accès', archimate: 'Access', properties: { acces: 'Write' }, other: { key: 'OBJ-COMMANDE', ref: 'document-metier/OBJ-COMMANDE', name: 'Commande', type_title: 'Document métier', exists: true, documentation: '**Pièce** de vente' } }],
+    outgoing: [{ key: 'REL-ECRIT-COMMANDE', ref: 'acces/REL-ECRIT-COMMANDE', name: 'Écrit la commande', type: 'acces', type_title: 'Accès', archimate: 'Access', properties: { acces: 'Write' }, documentation: 'Flux **d’écriture**', other: { key: 'OBJ-COMMANDE', ref: 'document-metier/OBJ-COMMANDE', name: 'Commande', type_title: 'Document métier', exists: true, documentation: '**Pièce** de vente' } }],
     incoming: [],
   },
   dates: DATES, state: null, problems: [], processes: ['PRC-PRISE-COMMANDE-DETAIL'],
@@ -448,34 +448,60 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(await screen.findByRole('heading', { name: 'Fiche REL-ECRIT-COMMANDE' })).toBeInTheDocument()
   })
 
-  it('l’œil d’une relation déplie la description de l’objet lié, sans ouvrir la relation (ticket 710c0d8c)', async () => {
+  it('l’œil d’une relation déplie la description de la relation, sans ouvrir la relation (ticket 710c0d8c)', async () => {
     setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     const row = await screen.findByRole('link', { name: 'Accès Commande' })
     const user = userEvent.setup()
-    const eye = within(row).getByRole('button', { name: 'Voir la description de Commande' })
+    const eye = within(row).getByRole('button', { name: 'Voir la description de la relation vers Commande' })
     expect(eye).toHaveAttribute('aria-expanded', 'false')
     await user.click(eye)
-    expect(await screen.findByRole('textbox', { name: 'éditeur Description de Commande' })).toHaveValue('**Pièce** de vente')
+    // La description de la relation, pas celle de l'objet lié (correction de Gael du 30/11).
+    expect(await screen.findByRole('textbox', { name: 'éditeur Description de Écrit la commande' })).toHaveValue('Flux **d’écriture**')
     expect(screen.queryByRole('heading', { name: 'Fiche REL-ECRIT-COMMANDE' })).not.toBeInTheDocument()
-    await user.click(within(row).getByRole('button', { name: 'Cacher la description de Commande' }))
-    expect(screen.queryByRole('textbox', { name: 'éditeur Description de Commande' })).not.toBeInTheDocument()
+    await user.click(within(row).getByRole('button', { name: 'Cacher la description de la relation vers Commande' }))
+    expect(screen.queryByRole('textbox', { name: 'éditeur Description de Écrit la commande' })).not.toBeInTheDocument()
   })
 
-  it('un diagramme par type de relation : objet au centre, liens du type, Échap ferme (ticket 7f35a574)', async () => {
+  it('un diagramme par type de relation : clic sur une boîte ou une flèche, double-clic ouvre la fiche (ticket 7f35a574)', async () => {
     setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Diagramme Accès · 1' }))
     const dialog = await screen.findByRole('dialog', { name: 'Relations « Accès » de Prise de commande' })
-    expect(within(dialog).getByText('À gauche, les 0 objets qui le relient ; à droite, les 1 qu’il relie. Un clic sur un objet affiche sa description à droite.')).toBeInTheDocument()
-    // Au départ, le panneau de droite montre l'objet courant ; un clic montre l'objet lié.
+    // Au départ, le panneau de droite montre l'objet courant.
     expect(within(dialog).getByRole('complementary', { name: 'Description de Prise de commande' })).toBeInTheDocument()
+    // Un clic sur une boîte : la description de l'objet.
     await user.click(within(dialog).getByRole('button', { name: 'Afficher Commande' }))
     const side = within(dialog).getByRole('complementary', { name: 'Description de Commande' })
     expect(await within(side).findByRole('textbox', { name: 'éditeur Description de Commande' })).toHaveValue('**Pièce** de vente')
     expect(within(side).getByRole('link', { name: 'Ouvrir la fiche' })).toHaveAttribute('href', '/cartographie/objets/document-metier/OBJ-COMMANDE')
-    expect(within(dialog).getByTestId('carto-rel-edge-acces/REL-ECRIT-COMMANDE')).toHaveTextContent('Écrit la commande')
+    // Un clic sur la flèche : la description de la relation.
+    const edge = within(dialog).getByRole('button', { name: 'Afficher la relation Écrit la commande' })
+    expect(edge).toHaveTextContent('Écrit la commande')
+    await user.click(edge)
+    const relSide = within(dialog).getByRole('complementary', { name: 'Description de Écrit la commande' })
+    expect(within(relSide).getByText('Prise de commande → Commande')).toBeInTheDocument()
+    expect(await within(relSide).findByRole('textbox', { name: 'éditeur Description de Écrit la commande' })).toHaveValue('Flux **d’écriture**')
+    // Échap ferme ; rouvert, un double-clic sur la flèche ouvre la fiche de la relation.
     await user.keyboard('{Escape}')
-    expect(screen.queryByRole('dialog', { name: 'Relations « Accès » de Prise de commande' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Diagramme Accès · 1' }))
+    await user.dblClick(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Afficher la relation Écrit la commande' }))
+    expect(await screen.findByRole('heading', { name: 'Fiche REL-ECRIT-COMMANDE' })).toBeInTheDocument()
+  })
+
+  it('« Retour aux objets » ramène à la liste avec son filtre et sa recherche (bug 76a4d061)', async () => {
+    setup('/cartographie/objets')
+    await screen.findByRole('link', { name: 'Prise de commande' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /^Processus de vente/ }))
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher par nom ou par clé…' }), 'prise')
+    expect(names()).toEqual(['Prise de commande'])
+    await user.click(screen.getByRole('link', { name: 'Prise de commande' }))
+    await user.click(await screen.findByRole('link', { name: '← Retour aux objets' }))
+    await screen.findByRole('searchbox', { name: 'Rechercher par nom ou par clé…' })
+    expect(screen.getByRole('searchbox', { name: 'Rechercher par nom ou par clé…' })).toHaveValue('prise')
+    expect(names()).toEqual(['Prise de commande'])
+    window.sessionStorage.clear()
   })
 
   it('supprimer : refusé si utilisé (relation nommée), sinon le fichier disparaît (critère 9)', async () => {

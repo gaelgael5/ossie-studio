@@ -186,6 +186,9 @@ def _side(space: Cartographie, relation_ref: str, other_value: str | None) -> di
         "type_title": rtype.title if rtype else relation.type,
         "archimate": rtype.archimate if rtype else "",
         "properties": relation.properties,
+        # Ticket 710c0d8c (correction du 30/11) : l'œil de la ligne montre la description
+        # de la relation elle-même, pas celle de l'objet lié.
+        "documentation": relation.documentation or "",
         "other": {
             "key": _key_of(space, other_value),
             "ref": _canonical(space, other_value),

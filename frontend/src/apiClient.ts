@@ -1956,13 +1956,15 @@ export interface CartoRelationSide {
   type_title: string
   archimate: string
   properties: Record<string, unknown>
+  /** La description de la relation elle-même (ticket 710c0d8c). */
+  documentation?: string
   other: {
     key: string | null
     ref: CartoRef | null
     name: string | null
     type_title: string | null
     exists: boolean
-    /** Ticket 710c0d8c : déplié par l'œil de la ligne. */
+    /** La description de l'objet lié : panneau du diagramme par type (ticket 7f35a574). */
     documentation?: string
   }
 }

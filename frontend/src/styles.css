@@ -4100,6 +4100,24 @@ td.cell-error {
   align-self: flex-start;
   justify-self: start;
 }
+.carto-rel-edge {
+  cursor: pointer;
+}
+.raw-graph-edge path.carto-rel-hit {
+  stroke: transparent;
+  stroke-width: 14;
+}
+.carto-rel-edge:hover path:not(.carto-rel-hit),
+.carto-rel-edge.selected path:not(.carto-rel-hit) {
+  stroke: var(--primary);
+}
+.carto-rel-edge.selected path:not(.carto-rel-hit) {
+  stroke-width: 2.5;
+}
+.carto-rel-edge.selected text {
+  fill: var(--primary);
+  font-weight: 600;
+}
 .raw-graph-node.selected rect {
   stroke: var(--primary);
   stroke-width: 2.5;
