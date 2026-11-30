@@ -38,6 +38,7 @@ from ossie_studio.parsers.base import (
     PluginResult,
     matches_globs,
 )
+from ossie_studio.parsers.contract_copies import WSDL_COPIES, ContractFacts, contract_copy_actions
 from ossie_studio.parsers.conventions import dump_schema, schema_file
 from ossie_studio.parsers.openapi import FoundContract, path_prefix
 
@@ -409,7 +410,28 @@ class WsdlParser:
     def run(self, context: PluginContext) -> PluginResult:
         from ossie_studio.sources.collect_core import schema_plugin_run
 
-        return schema_plugin_run(context, self)
+        result = schema_plugin_run(context, self)
+        # Ticket c6725ef9 : à côté du découpage, la copie intégrale de chaque contrat
+        # valide (comme OpenAPI) ; l'espace Contrats y lit une version marquée depuis
+        # raw. Hors du moteur incrémental : le nom d'une copie dépend de ses voisines.
+        contracts: dict[str, tuple[bytes, ContractFacts]] = {}
+        for path, raw in context.contents.items():
+            if not (self.handles(path) and self.claims(path, raw)):
+                continue
+            try:
+                found = read_wsdl(raw)
+            except ParserError:
+                continue  # mal formé ou non pris en charge : signalé, pas copié
+            contracts[path] = (
+                raw,
+                ContractFacts(title=found.name, operations=len(found.operations)),
+            )
+        writes, deletes = contract_copy_actions(
+            contracts, context.raw.read_index(WSDL_COPIES.index), repository=True, kind=WSDL_COPIES
+        )
+        result.writes.extend(writes)
+        result.deletes.extend(deletes)
+        return result
 
     def handles(self, path: str) -> bool:
         return matches_globs(self.globs(), path.lower())
