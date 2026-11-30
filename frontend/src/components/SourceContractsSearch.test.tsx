@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SourceItem } from '../apiClient'
-import { SourceContractsSearch, openapiChosen } from './SourceContractsSearch'
+import { SourceContractsSearch, anyContractParserChosen, contractParserChosen } from './SourceContractsSearch'
 
 function source(parsers?: string[]): SourceItem {
   return {
@@ -18,7 +18,15 @@ function source(parsers?: string[]): SourceItem {
 
 const FOUND = {
   contracts: [
-    { path: 'old/swagger.yaml', status: 'unsupported', title: 'Vieille', version: '0.9', openapi: '2.0', error: '' },
+    {
+      path: 'old/swagger.yaml',
+      status: 'unsupported',
+      title: 'Vieille',
+      version: '0.9',
+      openapi: '2.0',
+      error: '',
+      format: 'openapi',
+    },
     {
       path: 'services/commandes/openapi.yaml',
       status: 'supported',
@@ -26,8 +34,35 @@ const FOUND = {
       version: '1.2.0',
       openapi: '3.0.3',
       error: '',
+      format: 'openapi',
     },
-    { path: 'broken/openapi.yaml', status: 'invalid', title: '', version: '', openapi: '', error: 'ref_missing' },
+    {
+      path: 'broken/openapi.yaml',
+      status: 'invalid',
+      title: '',
+      version: '',
+      openapi: '',
+      error: 'ref_missing',
+      format: 'openapi',
+    },
+    {
+      path: 'api/schema.graphql',
+      status: 'supported',
+      title: '',
+      version: '',
+      openapi: '',
+      error: '',
+      format: 'graphql',
+    },
+    {
+      path: 'soap/v2.wsdl',
+      status: 'unsupported',
+      title: '',
+      version: '',
+      openapi: '',
+      error: 'wsdl20_unsupported',
+      format: 'wsdl',
+    },
   ],
 }
 
@@ -51,35 +86,49 @@ function setup(src: SourceItem, payload: unknown = FOUND) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('SourceContractsSearch', () => {
-  it('liste les contrats trouvés avec leur état, sans rien chercher avant le clic', async () => {
-    const calls = setup(source(['csharp', 'openapi']))
+  it('liste les contrats trouvés avec leur format et leur état, sans rien chercher avant le clic', async () => {
+    const calls = setup(source(['csharp', 'openapi', 'graphql', 'wsdl']))
     expect(calls).toHaveLength(0)
-    expect(screen.queryByText(/n’est pas choisi/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/n’est choisi sur cette source/)).not.toBeInTheDocument()
     await userEvent.setup().click(screen.getByRole('button', { name: 'Rechercher les contrats' }))
     expect(await screen.findByText('services/commandes/openapi.yaml')).toBeInTheDocument()
     expect(calls[0]).toEqual({ method: 'POST', url: '/api/spaces/s1/branches/b1/sources/colis-21/openapi-search' })
     expect(screen.getByText('API Commandes')).toBeInTheDocument()
-    expect(screen.getByText('Pris en charge')).toBeInTheDocument()
+    expect(screen.getByText('OpenAPI 3.0.3')).toBeInTheDocument()
+    expect(screen.getByText('GraphQL')).toBeInTheDocument()
+    expect(screen.getByText('WSDL')).toBeInTheDocument()
+    expect(screen.getAllByText('Pris en charge')).toHaveLength(2)
     expect(screen.getByText('Non pris en charge (Swagger 2.0)')).toBeInTheDocument()
+    expect(screen.getByText('Non pris en charge (WSDL 2.0)')).toBeInTheDocument()
     expect(screen.getByText('ref_missing')).toBeInTheDocument()
+    expect(screen.queryByText(/non collecté/)).not.toBeInTheDocument()
+  })
+
+  it('signale un contrat dont le parseur n’est pas choisi', async () => {
+    setup(source(['openapi']))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Rechercher les contrats' }))
+    const row = (await screen.findByText('api/schema.graphql')).closest('tr') as HTMLElement
+    expect(row).toHaveTextContent('non collecté')
   })
 
   it('dit quand aucun contrat n’est trouvé', async () => {
     setup(source(), { contracts: [] })
     await userEvent.setup().click(screen.getByRole('button', { name: 'Rechercher les contrats' }))
-    expect(await screen.findByText('Aucun contrat OpenAPI trouvé dans le dépôt.')).toBeInTheDocument()
+    expect(await screen.findByText('Aucun contrat trouvé dans le dépôt.')).toBeInTheDocument()
   })
 
-  it('prévient quand le parseur OpenAPI n’est pas choisi sur la source', () => {
+  it('prévient quand aucun parseur de contrats n’est choisi sur la source', () => {
     setup(source(['csharp']))
-    expect(screen.getByText(/n’est pas choisi sur cette source/)).toBeInTheDocument()
+    expect(screen.getByText(/n’est choisi sur cette source/)).toBeInTheDocument()
   })
 })
 
-describe('openapiChosen', () => {
-  it('vrai sans liste (tous les parseurs) ou si openapi y figure', () => {
-    expect(openapiChosen(source())).toBe(true)
-    expect(openapiChosen(source(['openapi']))).toBe(true)
-    expect(openapiChosen(source(['csharp']))).toBe(false)
+describe('contractParserChosen', () => {
+  it('vrai sans liste (tous les parseurs) ou si le parseur du format y figure', () => {
+    expect(contractParserChosen(source(), 'graphql')).toBe(true)
+    expect(contractParserChosen(source(['openapi']), 'openapi')).toBe(true)
+    expect(contractParserChosen(source(['openapi']), 'wsdl')).toBe(false)
+    expect(anyContractParserChosen(source(['wsdl']))).toBe(true)
+    expect(anyContractParserChosen(source(['csharp']))).toBe(false)
   })
 })

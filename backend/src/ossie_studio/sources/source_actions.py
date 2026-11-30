@@ -310,6 +310,8 @@ def report_payload(report: CollectReport) -> dict[str, object]:
         "errors": [
             {"source": e.source, "cause": e.cause, "detail": e.detail} for e in report.errors
         ],
+        # Avertissements (ticket e98c93a1) : fichiers traités, import ou type non suivi.
+        "notes": [{"source": n.source, "cause": n.cause, "detail": n.detail} for n in report.notes],
     }
 
 

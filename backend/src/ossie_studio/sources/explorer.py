@@ -1008,7 +1008,7 @@ def folder_item_count(folder: _Folder) -> int:
 def subtree_file_counts(index: SourceIndex, family: str = "") -> dict[str, int]:
     """Fichiers (objets + documents) de chaque dossier, sous-arbre compris, en
     une passe : chaque dossier ajoute les siens à tous ses ancêtres. `family`
-    (schema | openapi | markdown) : ne compte que ce type,
+    (schema | openapi | graphql | wsdl | markdown) : ne compte que ce type,
     pour que l'arbre suive le filtre « Type »."""
     counts = dict.fromkeys(index.folders, 0)
     for path, folder in index.folders.items():
@@ -1064,14 +1064,21 @@ class SearchCriteria:
 
 FAMILY_SCHEMA = "schema"
 FAMILY_OPENAPI = "openapi"
+FAMILY_GRAPHQL = "graphql"
+FAMILY_WSDL = "wsdl"
 FAMILY_MARKDOWN = "markdown"  # les documents : aucun objet n'en est
-FAMILIES = (FAMILY_SCHEMA, FAMILY_OPENAPI, FAMILY_MARKDOWN)
+FAMILIES = (FAMILY_SCHEMA, FAMILY_OPENAPI, FAMILY_GRAPHQL, FAMILY_WSDL, FAMILY_MARKDOWN)
 
 
 def object_family(obj: ExplorerObject) -> str:
     """« openapi » pour un objet issu d'un contrat OpenAPI (parseur openapi,
-    contrat déposé ou trouvé dans une source Git), « schema » pour tout autre."""
-    return FAMILY_OPENAPI if obj.parser.startswith("openapi") else FAMILY_SCHEMA
+    contrat déposé ou trouvé dans une source Git), « graphql » / « wsdl » pour un
+    contrat GraphQL ou WSDL (ticket e98c93a1), « schema » pour tout autre."""
+    if obj.parser.startswith("openapi"):
+        return FAMILY_OPENAPI
+    if obj.parser in (FAMILY_GRAPHQL, FAMILY_WSDL):
+        return obj.parser
+    return FAMILY_SCHEMA
 
 
 def object_matches(obj: ExplorerObject, criteria: SearchCriteria) -> bool:

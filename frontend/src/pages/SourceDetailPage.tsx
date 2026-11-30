@@ -284,7 +284,7 @@ export function SourceDetailPage() {
   )
 }
 
-function ReportCard({
+export function ReportCard({
   report,
   publishHref,
   rawExplorerHref,
@@ -294,6 +294,7 @@ function ReportCard({
   rawExplorerHref: string
 }) {
   const { t } = useTranslation()
+  const notes = report.notes ?? []
   const step = (label: string, detail: string) => (
     <div style={{ marginBottom: 8 }}>
       <strong>{'✓ '}{label}</strong>
@@ -348,6 +349,30 @@ function ReportCard({
             ))}
           </tbody>
         </table>
+      ) : null}
+      {notes.length > 0 ? (
+        <section className="stack stack-tight" aria-label={t('collectNotesTitle')}>
+          <p className="panel-label">{t('collectNotesTitle')}</p>
+          <p className="muted small">{t('collectNotesIntro')}</p>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t('collectErrorFile')}</th>
+                <th>{t('colCause')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {notes.map((n, i) => (
+                <tr key={`${n.source}-${n.cause}-${n.detail ?? ''}-${i}`}>
+                  <td className="mono">{n.source}</td>
+                  <td>
+                    <CollectErrorCause cause={n.cause} detail={n.detail} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
       ) : null}
       <div className="row" style={{ marginTop: 12 }}>
         <span className="btn btn-sm" aria-disabled="true" title={t('rawExplorerSoon')}>

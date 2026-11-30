@@ -16,6 +16,7 @@ from ossie_studio.parsers.base import (
     STATUT_IGNORE,
     FileRow,
     OutputAction,
+    ParseNote,
     Plugin,
     PluginContext,
     PluginError,
@@ -23,8 +24,10 @@ from ossie_studio.parsers.base import (
     RawAccess,
     matches_globs,
 )
+from ossie_studio.parsers.graphql import inspect_contract as inspect_graphql
 from ossie_studio.parsers.openapi import FoundContract, inspect_contract
-from ossie_studio.parsers.registry import openapi_plugin, select_code_plugins
+from ossie_studio.parsers.registry import contract_plugins, openapi_plugin, select_code_plugins
+from ossie_studio.parsers.wsdl import inspect_contract as inspect_wsdl
 from ossie_studio.sources.collect_core import RAW_DIR, checksum
 from ossie_studio.sources.contract_links import sync_contract_links
 from ossie_studio.sources.csharp_modules import csharp_module_actions
@@ -83,6 +86,8 @@ class CollectReport:
     duration_ms: int
     resolved: int = 0
     files: list[FileStatus] = field(default_factory=list)
+    # Avertissements : fichiers traités, avec un import ou un type non suivi.
+    notes: list[ParseNote] = field(default_factory=list)
 
 
 # Dossiers exclus du scan par défaut (surchargeables dans le manifeste).
@@ -231,6 +236,7 @@ class _Aggregate:
     writes: list[OutputAction] = field(default_factory=list)
     deletes: list[str] = field(default_factory=list)
     errors: list[PluginError] = field(default_factory=list)
+    notes: list[ParseNote] = field(default_factory=list)
     added: int = 0
     modified: int = 0
     deleted: int = 0
@@ -242,6 +248,7 @@ class _Aggregate:
         self.writes += result.writes
         self.deletes += result.deletes
         self.errors += result.errors
+        self.notes += result.notes
         self.added += result.added
         self.modified += result.modified
         self.deleted += result.deleted
@@ -465,6 +472,7 @@ class SourceCollector:
             duration_ms=int((time.monotonic() - start) * 1000),
             resolved=resolved,
             files=files,
+            notes=agg.notes,
         )
 
     async def collect(
@@ -547,7 +555,8 @@ class SourceCollector:
         exclusions: list[str] | None = None,
     ) -> list[FoundContract]:
         """« Rechercher les contrats » (ticket 56be38c6) : descend le dépôt comme
-        la collecte, puis liste les contrats OpenAPI trouvés — sans rien écrire
+        la collecte, puis liste les contrats OpenAPI, GraphQL et WSDL trouvés (ticket
+        e98c93a1) — sans rien écrire
         dans le brouillon. Mêmes sous-répertoires et exclusions que la collecte,
         pour montrer exactement ce qu'elle prendrait."""
         try:
@@ -562,17 +571,23 @@ class SourceCollector:
         except SourceDownloadError as exc:
             raise CollectionError(exc.code) from None
         source_dir = self._downloader.source_path(space.id, source_slug)
-        repo_plugin = next(p for p in select_code_plugins(["openapi"]))
+        # OpenAPI, GraphQL et WSDL (ticket e98c93a1) : tous les motifs des contrats.
+        patterns = sorted({g for p in contract_plugins() for g in p.globs()})
         files = await asyncio.to_thread(
             _read_source_files,
             source_dir,
             directories=directories,
             exclusions=exclusions,
-            patterns=repo_plugin.globs(),
+            patterns=patterns,
         )
+        inspectors = (inspect_contract, inspect_graphql, inspect_wsdl)
 
         def inspect_all() -> list[FoundContract]:
-            found = (inspect_contract(path, data) for path, data in sorted(files.items()))
+            found = (
+                inspect(path, data)
+                for path, data in sorted(files.items())
+                for inspect in inspectors
+            )
             return [c for c in found if c is not None]
 
         return await asyncio.to_thread(inspect_all)

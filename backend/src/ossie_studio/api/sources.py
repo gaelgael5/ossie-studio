@@ -370,6 +370,7 @@ async def search_branch_source_contracts(
                 "version": c.version,
                 "openapi": c.openapi,
                 "error": c.error,
+                "format": c.format,
             }
             for c in found
         ]

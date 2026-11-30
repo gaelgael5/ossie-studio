@@ -502,6 +502,9 @@ export interface CollectReport {
   duration_ms: number
   /** `cause` : code stable traduit par l'interface ; `detail` : précision technique. */
   errors: { source: string; cause: string; detail?: string }[]
+  /** Avertissements qui n'empêchent pas la lecture du fichier (import externe non
+   * suivi, type introuvable…), même forme que les erreurs (ticket e98c93a1). */
+  notes?: { source: string; cause: string; detail?: string }[]
 }
 /** Un commit publié qui a touché la source (l'historique est porté par Git). */
 export interface CollectionRun {
@@ -1613,12 +1616,14 @@ export type AgentProfileBody = {
 
 export type FoundContract = {
   path: string
-  /** supported | unsupported (Swagger 2.0) | invalid (mal formé) */
+  /** supported | unsupported (Swagger 2.0, WSDL 2.0) | invalid (mal formé) */
   status: 'supported' | 'unsupported' | 'invalid'
   title: string
   version: string
   openapi: string
   error: string
+  /** openapi | graphql | wsdl : l'id du parseur qui le prendrait (ticket e98c93a1). */
+  format: string
 }
 
 // Domaines (tickets a7baaaa3, 36d35a88) : un domaine = un modèle Ossie.

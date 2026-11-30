@@ -141,11 +141,13 @@ class FoundContract:
     """Un contrat trouvé dans un dépôt, pour « Rechercher les contrats »."""
 
     path: str
-    status: str  # supported | unsupported (Swagger 2.0) | invalid (mal formé)
+    status: str  # supported | unsupported (Swagger 2.0, WSDL 2.0) | invalid (mal formé)
     title: str = ""
     version: str = ""  # info.version
     openapi: str = ""  # version d'OpenAPI (ou de Swagger)
     error: str = ""  # code de refus pour un contrat mal formé
+    # Le format du contrat (ticket e98c93a1) : openapi | graphql | wsdl.
+    format: str = "openapi"
 
 
 def inspect_contract(path: str, raw: bytes) -> FoundContract | None:
@@ -426,6 +428,14 @@ def repo_prefix(path: str, declared_version: str) -> str:
     stem = str(PurePosixPath(path).with_suffix(""))
     version = _slug(declared_version) if declared_version.strip() else ""
     return f"{_slug(stem)}-{version}" if version else _slug(stem)
+
+
+def path_prefix(path: str) -> str:
+    """Préfixe des schémas d'un contrat sans version déclarée (GraphQL, WSDL — ticket
+    e98c93a1) : son chemin complet, extension comprise. Un `schema.graphql` et son
+    introspection `schema.json` voisins, ou un `commandes.graphql` et un
+    `commandes.wsdl`, donnent ainsi des schémas distincts."""
+    return _slug(path)
 
 
 def _schema_version(filename: str, doc: dict[str, Any], *, repository: bool) -> str:
