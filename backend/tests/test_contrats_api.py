@@ -1,0 +1,251 @@
+"""L'espace Contrats côté serveur (ticket docflow 872a2cd7) et ses capacités (ticket
+68127c0e), epic « Contrats — espace Contrats et formats GraphQL / WSDL ».
+
+Créer un contrat, y déposer une version (sans collecte : rien dans raw), lire sa
+version, ajouter et rédiger des documents sans limite ; lecture seule sans
+`contrats:write`, rien sans `contrats:read`.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+
+from ossie_studio.authz.catalog import ALL_CAPABILITIES, SPACE_SCOPED
+from tests.conftest import create_plain_user, login
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.test_contracts_graphql_wsdl import _SDL, _WSDL11
+
+PASSWORD = "motdepasse-solide"
+
+_OPENAPI = """openapi: 3.1.0
+info:
+  title: API Commandes
+  version: 1.0.0
+paths:
+  /commandes:
+    get:
+      summary: Lister les commandes
+      responses:
+        '200':
+          description: ok
+"""
+
+
+@pytest.fixture
+async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+    return await make_api_space(client, app, tmp_path)
+
+
+def _url(space: ApiSpace, rest: str = "") -> str:
+    return f"{space.base}/contrats{rest}"
+
+
+async def _draft_paths(space: ApiSpace) -> set[str]:
+    draft = (await space.client.get(f"{space.base}/draft")).json()
+    return {o["path"] for o in draft["objects"]}
+
+
+async def _create(space: ApiSpace, key: str, fmt: str) -> None:
+    created = await space.client.post(_url(space), json={"key": key, "name": key, "format": fmt})
+    assert created.status_code == 201, created.text
+
+
+async def test_creer_et_deposer_une_version_openapi(space: ApiSpace) -> None:
+    """Critère 1 : rangé sous contrats/ctr-commandes/versions/, dans le brouillon,
+    aucun schéma ajouté dans raw."""
+    await _create(space, "CTR-COMMANDES", "openapi")
+    analysis = await space.client.post(
+        _url(space, "/CTR-COMMANDES/versions/analyser"),
+        json={"filename": "openapi.yaml", "content": _OPENAPI},
+    )
+    body = analysis.json()
+    assert (body["valid"], body["suggested_name"], body["replaces"]) == (True, "v1", False)
+    assert (body["title"], body["operations"]) == ("API Commandes", 1)
+
+    deposited = await space.client.put(
+        _url(space, "/CTR-COMMANDES/versions/v1"),
+        json={"filename": "openapi.yaml", "content": _OPENAPI},
+    )
+    assert deposited.status_code == 200, deposited.text
+    [version] = deposited.json()["versions"]
+    assert (version["name"], version["origin"], version["available"]) == ("v1", "deposited", True)
+    paths = await _draft_paths(space)
+    assert "contrats/ctr-commandes/versions/v1.yaml" in paths
+    assert not any(p.startswith("sources/") for p in paths)
+
+    shown = (await space.client.get(_url(space, "/CTR-COMMANDES/versions/v1"))).json()
+    assert shown["text"] == _OPENAPI
+    assert shown["readable"]["operations"][0]["summary"] == "Lister les commandes"
+    # Redéposer la même version demande de confirmer le remplacement.
+    again = await space.client.put(
+        _url(space, "/CTR-COMMANDES/versions/v1"),
+        json={"filename": "openapi.yaml", "content": _OPENAPI},
+    )
+    assert (again.status_code, again.json()["error"]) == (409, "contract_version_taken")
+    replaced = await space.client.put(
+        _url(space, "/CTR-COMMANDES/versions/v1"),
+        json={"filename": "openapi.yaml", "content": _OPENAPI, "replace": True},
+    )
+    assert replaced.status_code == 200
+    download = await space.client.get(_url(space, "/CTR-COMMANDES/versions/v1/telecharger"))
+    assert download.content == _OPENAPI.encode()
+    assert "ctr-commandes-v1.yaml" in download.headers["content-disposition"]
+
+    listed = (await space.client.get(_url(space))).json()
+    [item] = listed["contracts"]
+    assert (item["key"], item["format"], item["versions_deposited"]) == (
+        "CTR-COMMANDES",
+        "openapi",
+        1,
+    )
+    assert item["state"] == "created"
+
+
+async def test_deposer_un_sdl_graphql(space: ApiSpace) -> None:
+    """Critère 2 : version proposée `v1`, texte brut affiché."""
+    await _create(space, "CTR-COLIS", "graphql")
+    analysis = await space.client.post(
+        _url(space, "/CTR-COLIS/versions/analyser"),
+        json={"filename": "schema.graphql", "content": _SDL},
+    )
+    assert analysis.json()["suggested_name"] == "v1"
+    await space.client.put(
+        _url(space, "/CTR-COLIS/versions/v1"), json={"filename": "schema.graphql", "content": _SDL}
+    )
+    shown = (await space.client.get(_url(space, "/CTR-COLIS/versions/v1"))).json()
+    assert (shown["text"], shown["readable"]) == (_SDL, None)
+
+
+async def test_deposer_un_autre_format_refuse(space: ApiSpace) -> None:
+    """Critère 3 : refusé avec le message, rien n'est écrit."""
+    await _create(space, "CTR-COMMANDES", "openapi")
+    analysis = await space.client.post(
+        _url(space, "/CTR-COMMANDES/versions/analyser"),
+        json={"filename": "service.wsdl", "content": _WSDL11},
+    )
+    body = analysis.json()
+    assert (body["valid"], body["detected_format"]) == (False, "wsdl")
+    assert body["error"]["code"] == "contract_version_format_mismatch"
+    refused = await space.client.put(
+        _url(space, "/CTR-COMMANDES/versions/v1"),
+        json={"filename": "service.wsdl", "content": _WSDL11},
+    )
+    assert (refused.status_code, refused.json()["error"]) == (
+        422,
+        "contract_version_format_mismatch",
+    )
+    assert not any("/versions/" in p for p in await _draft_paths(space))
+
+
+async def test_documents_rediges_sans_limite(space: ApiSpace) -> None:
+    """Critères 4 et 5 : `documents/authentification.md` écrit, listé dans le manifeste,
+    relu à l'identique ; trois documents ou plus coexistent."""
+    await _create(space, "CTR-COMMANDES", "openapi")
+    for key in ("authentification", "erreurs", "quotas"):
+        added = await space.client.post(
+            _url(space, "/CTR-COMMANDES/documents"), json={"key": key, "subject": f"Sujet {key}"}
+        )
+        assert added.status_code == 201, added.text
+    text = "# Authentification\n\nUn jeton **OAuth2** est requis.\n"
+    written = await space.client.put(
+        _url(space, "/CTR-COMMANDES/documents/authentification/texte"), json={"text": text}
+    )
+    assert written.status_code == 200
+    assert [d["key"] for d in written.json()["document_list"]] == [
+        "authentification",
+        "erreurs",
+        "quotas",
+    ]
+    read = (await space.client.get(_url(space, "/CTR-COMMANDES/documents/authentification"))).json()
+    assert (read["text"], read["editable"], read["origin"]) == (text, True, "written")
+    assert "contrats/ctr-commandes/documents/authentification.md" in await _draft_paths(space)
+    duplicate = await space.client.post(
+        _url(space, "/CTR-COMMANDES/documents"), json={"key": "quotas", "subject": "Encore"}
+    )
+    assert duplicate.status_code == 409
+
+
+async def test_document_marque_depuis_raw_en_lecture_seule(space: ApiSpace) -> None:
+    forge_edit(
+        space,
+        {
+            "sources/depot/manifest.yaml": "slug: depot\ntype: git\n",
+            "sources/depot/raw/docs/docs/README.md": "# Dépôt\n",
+            "contrats/ctr-a/contrat.yaml": (
+                "cle: CTR-A\nnom: A\nformat: openapi\ndocuments:\n"
+                "- cle: readme\n  sujet: README\n  source: depot\n  chemin: docs/README.md\n"
+            ),
+        },
+    )
+    read = (await space.client.get(_url(space, "/CTR-A/documents/readme"))).json()
+    assert (read["text"], read["editable"], read["origin"]) == ("# Dépôt\n", False, "raw")
+    refused = await space.client.put(
+        _url(space, "/CTR-A/documents/readme/texte"), json={"text": "x"}
+    )
+    assert (refused.status_code, refused.json()["error"]) == (422, "contract_document_not_written")
+
+
+async def test_renommer_et_supprimer(space: ApiSpace) -> None:
+    await _create(space, "CTR-A", "wsdl")
+    renamed = await space.client.patch(_url(space, "/CTR-A"), json={"name": "Service A"})
+    assert renamed.json()["name"] == "Service A"
+    assert (await space.client.delete(_url(space, "/CTR-A"))).status_code == 204
+    assert (await space.client.get(_url(space, "/CTR-A"))).status_code == 404
+    duplicate_key = await space.client.post(
+        _url(space), json={"key": "mauvaise clé", "name": "X", "format": "openapi"}
+    )
+    assert (duplicate_key.status_code, duplicate_key.json()["error"]) == (
+        422,
+        "contract_key_invalid",
+    )
+
+
+def test_capacites_au_catalogue() -> None:
+    """Ticket 68127c0e : deux capacités, déclinables par espace."""
+    assert {"contrats:read", "contrats:write"} <= ALL_CAPABILITIES
+    assert {"contrats:read", "contrats:write"} <= SPACE_SCOPED
+
+
+async def _as(app: FastAPI, email: str, capabilities: list[str]) -> AsyncClient:
+    await create_plain_user(app, email, PASSWORD)
+    async with app.state.pool.acquire() as conn:
+        user_id = await conn.fetchval("SELECT id FROM users WHERE email = $1", email)
+        profile = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ($1, $2) RETURNING id",
+            email,
+            capabilities,
+        )
+        await conn.execute("UPDATE users SET profile_id = $2 WHERE id = $1", user_id, profile)
+    client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    await login(client, email, PASSWORD)
+    return client
+
+
+async def test_droits(app: FastAPI, space: ApiSpace) -> None:
+    """Ticket 68127c0e, critères 1 et 2 (côté serveur) : `contrats:read` seul lit ;
+    sans `contrats:read`, l'API refuse."""
+    await _create(space, "CTR-A", "openapi")
+    forge_edit(space, {"contrats/ctr-a/contrat.yaml": "cle: CTR-A\nnom: A\nformat: openapi\n"})
+    reader = await _as(app, "ana@example.org", ["spaces:read", "contrats:read"])
+    try:
+        assert (await reader.get(_url(space))).status_code == 200
+        assert (await reader.get(_url(space, "/CTR-A"))).status_code == 200
+        created = await reader.post(
+            _url(space), json={"key": "CTR-B", "name": "B", "format": "wsdl"}
+        )
+        assert created.status_code == 403
+        deposit = await reader.put(_url(space, "/CTR-A/versions/v1"), json={"content": _OPENAPI})
+        assert deposit.status_code == 403
+        assert (await reader.delete(_url(space, "/CTR-A"))).status_code == 403
+    finally:
+        await reader.aclose()
+    outsider = await _as(app, "bob@example.org", ["spaces:read", "cartographie:read"])
+    try:
+        assert (await outsider.get(_url(space))).status_code == 403
+        assert (await outsider.get(_url(space, "/CTR-A"))).status_code == 403
+    finally:
+        await outsider.aclose()

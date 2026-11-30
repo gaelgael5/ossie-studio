@@ -10,20 +10,48 @@ import { ErrorList } from './ErrorList'
 // « Rechercher les contrats » d'une source Git (ticket docflow 56be38c6). Gael,
 // 18/11/2026 : « dans la partie raw parsing de répertoire git il faut la
 // possibilité de chercher et trouver les contrats openapi ». On voit, avant de
-// collecter, ce que le parseur `openapi` prendrait ; rien n'est écrit.
+// collecter, ce que les parseurs de contrats prendraient ; rien n'est écrit.
+// Les contrats GraphQL et WSDL s'y ajoutent (ticket e98c93a1).
 
-/** Le parseur `openapi` tourne-t-il sur cette source ? Sans liste dans le
- * manifeste, tous les parseurs de code tournent (dont `openapi`). */
-export function openapiChosen(source: SourceItem): boolean {
+/** Les parseurs de contrats, par format (le format d'un contrat trouvé est l'id
+ * de son parseur). */
+const CONTRACT_PARSERS = ['openapi', 'graphql', 'wsdl'] as const
+
+/** Le parseur de ce format tourne-t-il sur cette source ? Sans liste dans le
+ * manifeste, tous les parseurs de code tournent (dont ceux des contrats). */
+export function contractParserChosen(source: SourceItem, format: string): boolean {
   const parsers = source.parameters?.parsers
-  return !Array.isArray(parsers) || parsers.length === 0 || parsers.includes('openapi')
+  return !Array.isArray(parsers) || parsers.length === 0 || parsers.includes(format)
 }
 
-function StatusCell({ contract }: { contract: FoundContract }) {
+/** Au moins un parseur de contrats tourne-t-il sur cette source ? */
+export function anyContractParserChosen(source: SourceItem): boolean {
+  return CONTRACT_PARSERS.some((format) => contractParserChosen(source, format))
+}
+
+/** Le format dit en clair : la version pour OpenAPI, le nom pour les autres. */
+function formatLabel(contract: FoundContract): string {
+  if (contract.format === 'graphql') return 'GraphQL'
+  if (contract.format === 'wsdl') return 'WSDL'
+  return contract.openapi ? `OpenAPI ${contract.openapi}` : 'OpenAPI'
+}
+
+function StatusCell({ contract, chosen }: { contract: FoundContract; chosen: boolean }) {
   const { t } = useTranslation()
-  if (contract.status === 'supported') return <span>{t('contractsSearchSupported')}</span>
+  const notCollected = chosen ? null : (
+    <div className="muted small">{t('contractsSearchNotCollected')}</div>
+  )
+  if (contract.status === 'supported') {
+    return (
+      <>
+        <span>{t('contractsSearchSupported')}</span>
+        {notCollected}
+      </>
+    )
+  }
   if (contract.status === 'unsupported') {
-    return <span className="muted">{t('contractsSearchUnsupported')}</span>
+    const key = contract.format === 'wsdl' ? 'contractsSearchUnsupportedWsdl' : 'contractsSearchUnsupported'
+    return <span className="muted">{t(key)}</span>
   }
   return (
     <span className="text-danger">
@@ -53,7 +81,7 @@ export function SourceContractsSearch({
     <section className="panel stack stack-tight" aria-label={t('contractsSearchTitle')}>
       <p className="panel-label">{t('contractsSearchTitle')}</p>
       <p className="muted small">{t('contractsSearchIntro')}</p>
-      {!openapiChosen(source) ? <p className="muted small">{t('contractsSearchNotChosen')}</p> : null}
+      {!anyContractParserChosen(source) ? <p className="muted small">{t('contractsSearchNotChosen')}</p> : null}
       <ErrorList messages={messages} />
       <div>
         <BusyButton
@@ -77,7 +105,7 @@ export function SourceContractsSearch({
                 <th>{t('contractsSearchPath')}</th>
                 <th>{t('contractsSearchName')}</th>
                 <th>{t('contractsSearchVersion')}</th>
-                <th>{t('contractsSearchOpenapi')}</th>
+                <th>{t('contractsSearchFormat')}</th>
                 <th>{t('contractsSearchStatus')}</th>
               </tr>
             </thead>
@@ -87,9 +115,9 @@ export function SourceContractsSearch({
                   <td className="mono">{c.path}</td>
                   <td>{c.title}</td>
                   <td className="mono">{c.version}</td>
-                  <td className="mono">{c.openapi}</td>
+                  <td className="mono">{formatLabel(c)}</td>
                   <td>
-                    <StatusCell contract={c} />
+                    <StatusCell contract={c} chosen={contractParserChosen(source, c.format)} />
                   </td>
                 </tr>
               ))}

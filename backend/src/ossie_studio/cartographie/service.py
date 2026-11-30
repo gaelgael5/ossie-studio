@@ -29,6 +29,9 @@ class CartographieTarget:
     username: str
     token: str | None
     author: str
+    # Préfixe du message de commit : « cartographie », ou « contrats » pour l'espace
+    # Contrats (ticket 872a2cd7), qui écrit dans le brouillon de la même façon.
+    scope: str = "cartographie"
 
     async def read[T](self, fn: Callable[[Path], T]) -> T:
         return await self.workdir.read_branch(
@@ -64,7 +67,7 @@ class CartographieTarget:
             self.token,
             self.author,
             self.author,
-            f"cartographie : {intent}",
+            f"{self.scope} : {intent}",
             lambda root: results.append(fn(root)),
         )
         return results[-1], revision

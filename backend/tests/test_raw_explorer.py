@@ -67,7 +67,7 @@ def _manifest(slug: str, type_: str = "git", triage: list | None = None, **param
             slug=slug,
             label=slug.upper(),
             type=type_,
-            connection="" if type_ == "openapi" else "c",
+            connection="c",
             parameters=dict(params),
             triage=list(triage or []),
         )
@@ -165,23 +165,6 @@ def test_base_de_donnees_base_schema(tmp_path: Path) -> None:
     assert index.folders[""].folders == {"ventes"}
     assert index.folders["ventes"].folders == {"ventes/public", "ventes/audit"}
     assert [o.title for o in index.folders["ventes/public"].objects] == ["orders"]
-
-
-def test_openapi_par_contrat(tmp_path: Path) -> None:
-    raw = "sources/paiement/raw"
-    _write(
-        tmp_path,
-        {
-            "sources/paiement/manifest.yaml": _manifest("paiement", "openapi"),
-            f"{raw}/v1-payment.schema.yaml": _schema(
-                "Payment",
-                kind="contract-schema",
-                **{"x-source": {"file": "v1.yaml", "pointer": "#/components/schemas/Payment"}},
-            ),
-        },
-    )
-    index = build_source_index(tmp_path, "paiement", "origin")
-    assert [o.title for o in index.folders["v1.yaml"].objects] == ["Payment"]
 
 
 def test_badges_retenu_ecarte_erreur_et_absents_sans_information(tmp_path: Path) -> None:

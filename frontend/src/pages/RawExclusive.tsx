@@ -18,6 +18,7 @@ import { CodeViewer } from '../components/CodeViewer'
 import { sectionsMentioning } from '../components/SafeMarkdown'
 import { MarkdownView } from '../components/MarkdownView'
 import { FieldRuleClasses, RemovedFieldClasses } from '../components/FieldRuleClasses'
+import { ExposurePanel } from '../contrats/Exposure'
 import {
   ExposureLegend,
   FieldType,
@@ -576,6 +577,14 @@ export function RawDocumentPage({
         <section className="panel raw-doc">
           <h2>{doc.data.title}</h2>
           <div className="mono small muted">{doc.data.path}</div>
+          {/* « Exposer à côté d'un contrat… » et badges (ticket 072448de). */}
+          <ExposurePanel
+            spaceId={spaceId}
+            branchId={branchId}
+            source={slug}
+            path={doc.data.path}
+            target={{ kind: 'document', title: doc.data.title }}
+          />
           <MarkdownView markdown={doc.data.markdown} label={doc.data.title} />
         </section>
       ) : (

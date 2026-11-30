@@ -20,7 +20,7 @@ import { IconButton } from '../components/IconButton'
 
 // Types que le serveur sait collecter (sources/manifest.py) : les bases en
 // étaient absentes, leur ligne n'avait pas de lien « Collecter » (0d85e746).
-const COLLECTABLE_TYPES = ['git', 'openapi', 'postgres', 'sqlserver', 'snowflake']
+const COLLECTABLE_TYPES = ['git', 'postgres', 'sqlserver', 'snowflake']
 
 function asList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
@@ -34,9 +34,6 @@ function whatIsRead(source: SourceItem, t: (k: string, o?: Record<string, unknow
 
 function whatIsReadBase(source: SourceItem, t: (k: string) => string): string {
   const p = source.parameters ?? {}
-  if (source.type === 'openapi') {
-    return t('openapiContractsRead')
-  }
   if (source.type === 'git') {
     const dirs = asList(p.directories)
     const where = dirs.length > 0 ? dirs.join(', ') : t('wholeRepo')
@@ -51,7 +48,6 @@ function whatIsReadBase(source: SourceItem, t: (k: string) => string): string {
 type Editing =
   | { kind: 'git'; source?: SourceItem }
   | { kind: 'sql'; source?: SourceItem }
-  | { kind: 'openapi'; source?: SourceItem }
   | null
 
 export function SourcesPage() {
@@ -173,17 +169,6 @@ export function SourcesPage() {
                 >
                   {t('sourceTypeSql')}
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ margin: 4, textAlign: 'left' }}
-                  onClick={() => {
-                    setMenuOpen(false)
-                    setEditing({ kind: 'openapi' })
-                  }}
-                >
-                  {t('sourceTypeOpenapi')}
-                </button>
               </div>
             ) : null}
           </div>
@@ -278,9 +263,7 @@ export function SourcesPage() {
                             <div className="muted small">
                               {source.connection?.kind === 'missing'
                                 ? t('connectionMissing')
-                                : source.connection?.kind === 'none'
-                                  ? t('sourceNoConnection')
-                                  : source.connection?.label}
+                                : source.connection?.label}
                             </div>
                           </>
                         ) : (
@@ -305,7 +288,7 @@ export function SourcesPage() {
                         <div className="row">
                           {source.ok && COLLECTABLE_TYPES.includes(source.type ?? '') ? (
                             <Link to={`/sources/${source.slug}`} className="btn btn-sm btn-primary">
-                              {source.type === 'openapi' ? t('openContracts') : t('collect')}
+                              {t('collect')}
                             </Link>
                           ) : null}
                           {source.ok ? (
@@ -313,15 +296,7 @@ export function SourcesPage() {
                               type="button"
                               className="btn btn-sm"
                               onClick={() =>
-                                setEditing({
-                                  kind:
-                                    source.type === 'git'
-                                      ? 'git'
-                                      : source.type === 'openapi'
-                                        ? 'openapi'
-                                        : 'sql',
-                                  source,
-                                })
+                                setEditing({ kind: source.type === 'git' ? 'git' : 'sql', source })
                               }
                             >
                               {t('editSource')}
@@ -379,112 +354,7 @@ export function SourcesPage() {
           onDeclaredCollect={declaredCollect}
         />
       ) : null}
-      {editing?.kind === 'openapi' ? (
-        <OpenApiSourceModal
-          spaceId={ws.spaceId as string}
-          branchId={ws.branchId as string}
-          source={editing.source}
-          onClose={() => setEditing(null)}
-          onSaved={async (slug) => {
-            setEditing(null)
-            await invalidate()
-            if (slug) navigate(`/sources/${slug}`)
-          }}
-        />
-      ) : null}
     </Frame>
-  )
-}
-
-function OpenApiSourceModal({
-  spaceId,
-  branchId,
-  source,
-  onClose,
-  onSaved,
-}: {
-  spaceId: string
-  branchId: string
-  source?: SourceItem
-  onClose: () => void
-  onSaved: (slug?: string) => void
-}) {
-  const { t } = useTranslation()
-  const editMode = source !== undefined
-  // Paire libellé/slug : règle commune (components/LabelSlugFields).
-  const pair = useLabelSlug({ label: source?.label, slug: source?.slug })
-  const { label } = pair
-  const slug = pair.finalSlug
-  const [messages, setMessages] = useState<string[]>([])
-  const tri = useTriRules(spaceId, branchId, source?.slug)
-
-
-  const save = useMutation({
-    mutationFn: () => {
-      const body: SourceInput = {
-        slug,
-        label,
-        type: 'openapi',
-        connection: '',
-        parameters: {},
-      }
-      return editMode
-        ? api
-            .updateSource(spaceId, branchId, source!.slug, {
-              label,
-              connection: '',
-              parameters: {},
-            })
-            .then(async (saved) => {
-              await tri.persist()
-              return saved
-            })
-        : api.declareSource(spaceId, branchId, body)
-    },
-    // À la création, on ouvre le détail pour y déposer les contrats.
-    onSuccess: (saved) => onSaved(editMode ? undefined : saved.slug),
-    onError: (err) => setMessages(errorMessages(t, err)),
-  })
-
-  return (
-    <Modal
-      title={editMode ? t('editOpenapiSource') : t('newOpenapiSource')}
-      onClose={onClose}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose}>
-            {t('cancelEdit')}
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={save.isPending || !label || !slug}
-            onClick={() => {
-              setMessages([])
-              save.mutate()
-            }}
-          >
-            {editMode ? t('declare') : t('declareOpenapi')}
-          </button>
-        </>
-      }
-    >
-      <ErrorList messages={messages} />
-      <div className="stack">
-        <p className="muted">{t('openapiSourceIntro')}</p>
-        <div className="form-grid">
-          <LabelSlugFields
-            idPrefix="o"
-            state={pair}
-            labelText={t('fieldLabel')}
-            slugText={t('fieldSlug')}
-            slugLocked={editMode}
-          />
-        </div>
-        {editMode ? <TriRulesEditor state={tri} /> : null}
-        <div className="info-note">{t('openapiSourceNote')}</div>
-      </div>
-    </Modal>
   )
 }
 

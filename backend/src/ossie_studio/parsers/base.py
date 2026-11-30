@@ -104,6 +104,18 @@ class PluginError:
     detail: str = ""
 
 
+@dataclass(frozen=True)
+class ParseNote:
+    """Un avertissement sur un fichier lu, qui ne l'empêche pas d'être traité : un
+    import ou un type référencé non suivi (ticket e98c93a1). Rendu dans le compte rendu
+    de la collecte, à côté des erreurs, sans marquer le fichier en échec. Un parseur
+    le produit par sa méthode facultative `parse_with_notes`."""
+
+    source: str
+    cause: str
+    detail: str = ""
+
+
 @dataclass
 class PluginResult:
     """Ce qu'un plugin rend au socle : des écritures, des suppressions (chemins
@@ -120,6 +132,8 @@ class PluginResult:
     unchanged: int = 0
     read: int = 0
     retained: int = 0
+    # Avertissements du compte rendu (fichiers traités quand même).
+    notes: list[ParseNote] = field(default_factory=list)
 
 
 class RawAccess(Protocol):
@@ -181,6 +195,18 @@ class Parser(Protocol):
         """Transforme les fichiers (chemin → contenu) en objets. Lève ParserError
         pour un fichier illisible."""
         ...
+
+
+def parse_with_notes(
+    parser: Parser, files: dict[str, bytes]
+) -> tuple[list[ParsedObject], list[ParseNote]]:
+    """`parser.parse`, et les avertissements du parseur s'il en produit (méthode
+    facultative `parse_with_notes`, comme `claims`)."""
+    method = getattr(parser, "parse_with_notes", None)
+    if method is None:
+        return parser.parse(files), []
+    objects, notes = method(files)
+    return list(objects), list(notes)
 
 
 def claims(parser: Parser, path: str, content: bytes) -> bool:

@@ -528,7 +528,7 @@ describe('Cartographie — relations permises d’un type (ticket 2643fd8f)', ()
     // Le clic n'a pas décoché la cible.
     expect(screen.getByRole('checkbox', { name: 'Flux vers Application' })).toBeChecked()
     await user.click(await within(panel).findByRole('checkbox', { name: 'Calculer nom' }))
-    await user.type(within(panel).getByRole('textbox', { name: 'Template JSLT de nom' }), '$.cible.nom')
+    await user.type(await within(panel).findByRole('textbox', { name: 'Template JSLT de nom' }), '$.cible.nom')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     const put = JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!)

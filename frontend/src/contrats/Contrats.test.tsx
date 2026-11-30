@@ -1,0 +1,306 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ContratPage } from './ContratPage'
+import { ContratsPage, suggestedContratKey } from './ContratsPage'
+
+vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+vi.mock('../components/MarkdownEditor', async () => {
+  const { useEffect, useRef } = await import('react')
+  return {
+    default: function FakeEditor({
+      initial,
+      onReady,
+      label,
+    }: {
+      initial: string
+      onReady: (h: { getMarkdown: () => string }) => void
+      label: string
+    }) {
+      const ref = useRef<HTMLTextAreaElement>(null)
+      useEffect(() => {
+        onReady({ getMarkdown: () => ref.current?.value ?? '' })
+      }, [onReady])
+      return <textarea ref={ref} aria-label={`éditeur ${label}`} defaultValue={initial} />
+    },
+  }
+})
+
+const BASE = '/api/spaces/s1/branches/b1/contrats'
+
+function summary(key: string, name: string, format: string, extra: Record<string, unknown> = {}) {
+  return {
+    key,
+    name,
+    format,
+    path: `contrats/${key.toLowerCase()}/contrat.yaml`,
+    versions_deposited: 1,
+    versions_raw: 0,
+    versions_signaled: 0,
+    documents: 0,
+    problems: [],
+    state: null,
+    ...extra,
+  }
+}
+
+const LIST = [
+  summary('CTR-COMMANDES', 'API Commandes', 'openapi', { versions_raw: 1, versions_signaled: 1, documents: 3 }),
+  summary('CTR-COLIS', 'Colis', 'graphql'),
+  summary('CTR-SOAP', 'Service SOAP', 'wsdl'),
+]
+
+const DETAIL = {
+  ...summary('CTR-COMMANDES', 'API Commandes', 'openapi'),
+  operations: ['POST /commandes'],
+  // Relation Flux → contrats (ticket 38b57b11) : les flux qui le citent.
+  flows: [
+    { ref: 'flux/REL-ENVOIE', name: 'Envoie la commande', path: 'p', operation: 'POST /commandes', broken: '' },
+    { ref: 'flux/REL-ANNULE', name: 'Annule', path: 'p', operation: 'DELETE /commandes', broken: 'flow_operation_unknown' },
+  ],
+  versions: [
+    { name: 'v1', origin: 'deposited', file: 'versions/v1.yaml', source: '', path: '', available: true, problems: [] },
+    {
+      name: 'v2',
+      origin: 'raw',
+      file: '',
+      source: 'depot-commandes',
+      path: 'api/v2/openapi.yaml',
+      available: false,
+      problems: [{ path: 'p', code: 'contract_version_raw_missing', detail: 'api/v2/openapi.yaml', field: 'versions[1]' }],
+    },
+  ],
+  document_list: [
+    { key: 'authentification', subject: 'Authentification', version: '', origin: 'written', source: '', path: '', available: true, problems: [] },
+    {
+      key: 'readme',
+      subject: 'README du dépôt',
+      version: 'v2',
+      origin: 'raw',
+      source: 'depot-commandes',
+      path: 'docs/README.md',
+      available: true,
+      problems: [],
+    },
+  ],
+}
+
+const ANALYSIS_OK = {
+  valid: true,
+  error: null,
+  format: 'openapi',
+  detected_format: 'openapi',
+  suggested_name: 'v3',
+  replaces: false,
+  taken_by_raw: false,
+  title: 'API Commandes',
+  declared_version: '3.0.0',
+  operations: 2,
+}
+
+function setup(options: { capabilities?: string[]; at?: string; analysis?: Record<string, unknown> } = {}) {
+  const calls: { method: string; path: string; body?: string }[] = []
+  const capabilities = options.capabilities ?? ['contrats:read', 'contrats:write']
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      calls.push({ method, path, body: init?.body as string | undefined })
+      let body: unknown = {}
+      if (path === '/api/session') body = { authenticated: true, capabilities }
+      else if (path === BASE && method === 'GET') body = { contracts: LIST, problems: [], formats: ['openapi', 'graphql', 'wsdl'] }
+      else if (path === BASE && method === 'POST') {
+        const req = JSON.parse(String(init?.body)) as { key: string; name: string; format: string }
+        body = { ...summary(req.key, req.name, req.format), versions: [], document_list: [], state: 'created' }
+      } else if (path === `${BASE}/CTR-COMMANDES/versions/analyser`) body = options.analysis ?? ANALYSIS_OK
+      else if (path === `${BASE}/CTR-COMMANDES/versions/v1` && method === 'GET') {
+        body = { name: 'v1', format: 'openapi', file: 'f', text: 'openapi: 3.1.0\n', readable: null }
+      } else if (path === `${BASE}/CTR-COMMANDES/documents/readme`) {
+        body = { key: 'readme', subject: 'README du dépôt', version: 'v2', origin: 'raw', source: 'depot-commandes', path: 'docs/README.md', editable: false, available: true, text: '# Dépôt\n' }
+      } else if (path === `${BASE}/CTR-COMMANDES/documents/authentification`) {
+        body = { key: 'authentification', subject: 'Authentification', version: '', origin: 'written', source: '', path: '', editable: true, available: true, text: '' }
+      } else if (path.startsWith(`${BASE}/CTR-COMMANDES`)) body = DETAIL
+      // Fiche d'un contrat qui vient d'être créé : vide.
+      else if (path.startsWith(`${BASE}/CTR-`)) {
+        body = { ...summary(path.split('/').pop() ?? '', 'Nouveau', 'wsdl'), versions: [], document_list: [], operations: [], flows: [] }
+      }
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+    }),
+  )
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[options.at ?? '/contrats']}>
+        <Routes>
+          <Route path="/contrats" element={<ContratsPage />} />
+          <Route path="/contrats/:key" element={<ContratPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return calls
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+function card(name: string): HTMLElement {
+  return screen.getByRole('link', { name }).closest('article') as HTMLElement
+}
+
+describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
+  it('les contrats en vignettes : clé, format, versions, documents, versions signalées', async () => {
+    setup()
+    await screen.findByRole('link', { name: 'API Commandes' })
+    expect(screen.getByRole('heading', { level: 1, name: 'Contrats' })).toBeInTheDocument()
+    const commandes = card('API Commandes')
+    expect(within(commandes).getByText('CTR-COMMANDES')).toBeInTheDocument()
+    expect(within(commandes).getByText('OpenAPI')).toBeInTheDocument()
+    expect(within(commandes).getByText('1 version déposée')).toBeInTheDocument()
+    expect(within(commandes).getByText('1 version exposée depuis raw')).toBeInTheDocument()
+    expect(within(commandes).getByText('3 documents')).toBeInTheDocument()
+    expect(within(commandes).getByText('1 version signalée')).toBeInTheDocument()
+  })
+
+  it('filtre par format et par recherche', async () => {
+    setup()
+    await screen.findByRole('link', { name: 'API Commandes' })
+    await userEvent.click(screen.getByRole('button', { name: 'GraphQL' }))
+    expect(screen.queryByRole('link', { name: 'API Commandes' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Colis' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Tous' }))
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Rechercher un contrat' }), 'soap')
+    expect(screen.getByRole('link', { name: 'Service SOAP' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Colis' })).not.toBeInTheDocument()
+  })
+
+  it('créer un contrat : clé proposée depuis le nom, format choisi', async () => {
+    const calls = setup()
+    await userEvent.click(await screen.findByRole('button', { name: '+ Nouveau contrat' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau contrat' })
+    await userEvent.type(within(dialog).getByLabelText('Nom'), 'API Facturation')
+    expect(within(dialog).getByLabelText('Clé')).toHaveValue('CTR-API-FACTURATION')
+    await userEvent.selectOptions(within(dialog).getByLabelText('Format'), 'wsdl')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le contrat' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
+    expect(JSON.parse(post.body!)).toEqual({ key: 'CTR-API-FACTURATION', name: 'API Facturation', format: 'wsdl' })
+  })
+
+  it('sans « Contrats : modifier », pas de création', async () => {
+    setup({ capabilities: ['contrats:read'] })
+    await screen.findByRole('link', { name: 'API Commandes' })
+    expect(screen.queryByRole('button', { name: '+ Nouveau contrat' })).not.toBeInTheDocument()
+  })
+
+  it('clé proposée', () => {
+    expect(suggestedContratKey('Écritures comptables')).toBe('CTR-ECRITURES-COMPTABLES')
+    expect(suggestedContratKey('  ')).toBe('')
+  })
+})
+
+describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
+  it('versions avec leur origine ; une version marquée disparue est signalée', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES' })
+    await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
+    const versions = screen.getByRole('region', { name: 'Versions' })
+    const v2 = within(versions).getByText('v2').closest('tr') as HTMLElement
+    expect(v2).toHaveTextContent('depot-commandes')
+    expect(v2).toHaveTextContent('api/v2/openapi.yaml')
+    expect(v2).toHaveTextContent('a disparu de raw')
+    expect(within(v2).getByRole('button', { name: 'Afficher' })).toBeDisabled()
+    const v1 = within(versions).getByText('v1').closest('tr') as HTMLElement
+    expect(within(v1).getByRole('link', { name: 'Télécharger' })).toHaveAttribute('href', `${BASE}/CTR-COMMANDES/versions/v1/telecharger`)
+    await userEvent.click(within(v1).getByRole('button', { name: 'Afficher' }))
+    expect(await screen.findByRole('region', { name: 'Version v1' })).toBeInTheDocument()
+  })
+
+  it('déposer une version : analyse, nom proposé, dépôt', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Déposer une version' }))
+    const dialog = screen.getByRole('dialog', { name: 'Déposer une version' })
+    const file = new File(['openapi: 3.0.0\n'], 'openapi.yaml', { type: 'text/yaml' })
+    fireEvent.change(within(dialog).getByLabelText('Fichier'), { target: { files: [file] } })
+    expect(await within(dialog).findByText(/Contrat OpenAPI reconnu/)).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Nom de la version')).toHaveValue('v3')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Déposer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(put.path).toBe(`${BASE}/CTR-COMMANDES/versions/v3`)
+    expect(JSON.parse(put.body!)).toEqual({ filename: 'openapi.yaml', content: 'openapi: 3.0.0\n', replace: false })
+  })
+
+  it('un fichier d’un autre format est refusé avec le message', async () => {
+    setup({
+      at: '/contrats/CTR-COMMANDES',
+      analysis: {
+        ...ANALYSIS_OK,
+        valid: false,
+        detected_format: 'wsdl',
+        error: { code: 'contract_version_format_mismatch', detail: 'wsdl' },
+      },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Déposer une version' }))
+    const dialog = screen.getByRole('dialog', { name: 'Déposer une version' })
+    const file = new File(['<definitions/>'], 'service.wsdl', { type: 'text/xml' })
+    fireEvent.change(within(dialog).getByLabelText('Fichier'), { target: { files: [file] } })
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('pas du format du contrat')
+    expect(within(dialog).getByRole('button', { name: 'Déposer' })).toBeDisabled()
+  })
+
+  it('documents : rédigé (Rédiger) et marqué depuis raw (lecture seule)', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
+    const documents = screen.getByRole('region', { name: 'Documents' })
+    const readme = within(documents).getByText('readme').closest('tr') as HTMLElement
+    await userEvent.click(within(readme).getByRole('button', { name: 'Afficher' }))
+    const shown = await screen.findByRole('region', { name: 'README du dépôt' })
+    expect(within(shown).getByText('Lecture seule (depuis raw)')).toBeInTheDocument()
+    expect(within(shown).queryByRole('button', { name: 'Rédiger' })).not.toBeInTheDocument()
+
+    const auth = within(documents).getByText('authentification').closest('tr') as HTMLElement
+    await userEvent.click(within(auth).getByRole('button', { name: 'Afficher' }))
+    const written = await screen.findByRole('region', { name: 'Authentification' })
+    await userEvent.click(within(written).getByRole('button', { name: 'Rédiger' }))
+    const editor = await screen.findByLabelText('éditeur Authentification')
+    await userEvent.type(editor, 'Un jeton est requis.')
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Authentification' })).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/texte'))).toBe(true))
+    const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/texte'))!
+    expect(JSON.parse(put.body!)).toEqual({ text: 'Un jeton est requis.' })
+  })
+
+  it('ajouter un document : clé, sujet, version facultative', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter un document' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ajouter un document' })
+    await userEvent.type(within(dialog).getByLabelText('Clé'), 'quotas')
+    await userEvent.type(within(dialog).getByLabelText('Sujet'), 'Limites d’appel')
+    await userEvent.selectOptions(within(dialog).getByLabelText('Version concernée'), 'v1')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter un document' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/documents'))).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/documents'))!
+    expect(JSON.parse(post.body!)).toEqual({ key: 'quotas', subject: 'Limites d’appel', version: 'v1' })
+  })
+
+  it('liste les flux qui citent le contrat ; une référence cassée est signalée (ticket 38b57b11)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES' })
+    const flows = await screen.findByRole('region', { name: 'Flux qui l’utilisent' })
+    expect(within(flows).getByRole('link', { name: 'Envoie la commande' })).toHaveAttribute(
+      'href',
+      '/cartographie/objets/flux/REL-ENVOIE',
+    )
+    expect(within(flows).getByText(/opération absente de toutes les versions/)).toBeInTheDocument()
+  })
+
+  it('sans « Contrats : modifier » : lecture seule', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES', capabilities: ['contrats:read'] })
+    await screen.findByRole('heading', { level: 1, name: 'API Commandes' })
+    expect(screen.queryByRole('button', { name: 'Déposer une version' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ajouter un document' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retirer' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Supprimer le contrat' })).not.toBeInTheDocument()
+  })
+})

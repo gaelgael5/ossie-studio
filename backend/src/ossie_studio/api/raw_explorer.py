@@ -89,9 +89,6 @@ from ossie_studio.spaces.workdir import WorkdirError
 
 log = structlog.get_logger(__name__)
 
-# Type d'une source de contrats déposés (les autres sources de contrats sont Git).
-OPENAPI_SOURCE_TYPE = "openapi"
-
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/raw-explorer")
 
 # Commits montrés dans l'onglet Historique de l'aperçu (latitude du ticket).
@@ -143,6 +140,7 @@ def _contract_payload(contract: ExplorerContract) -> dict[str, object]:
         "title": contract.title,
         "version": contract.version,
         "operations": contract.operations,
+        "format": contract.format,
     }
 
 
@@ -1002,9 +1000,10 @@ async def get_explorer_contract(
     slug: str,
     path: str,
 ) -> dict[str, object]:
-    """Contrat OpenAPI complet (ticket e79d008f) : sa copie intégrale telle
-    quelle (`yaml`) et sa vue lisible (opérations, ce qu'on donne, ce qu'on
-    reçoit), chaque objet relié à son schéma découpé quand il existe."""
+    """Contrat complet (ticket e79d008f) : sa copie intégrale telle quelle (`yaml`,
+    le texte quel que soit le format) et, pour OpenAPI, sa vue lisible (opérations,
+    ce qu'on donne, ce qu'on reçoit), chaque objet relié à son schéma découpé quand
+    il existe. GraphQL et WSDL (ticket 072448de) : le texte brut seulement."""
     if not is_valid_source_slug(slug) or ".." in path.split("/") or path.startswith("/"):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
     explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
@@ -1026,6 +1025,8 @@ async def get_explorer_contract(
         raise _workdir_error(exc) from None
     if text is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
+    if contract.format != "openapi":
+        return {**_contract_payload(contract), "yaml": text, "readable": None}
     try:
         doc = load_document(text.encode("utf-8"))
     except OpenApiError:
@@ -1035,9 +1036,7 @@ async def get_explorer_contract(
         present = {o.file for o in entries.objects}
         files = {
             name: file
-            for name, file in schema_files_of(
-                contract.source, doc, repository=entries.type != OPENAPI_SOURCE_TYPE
-            ).items()
+            for name, file in schema_files_of(contract.source, doc).items()
             if file in present
         }
         readable = readable_contract(doc, files)

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type {
+  ContratFormat,
   RawContractDetail,
   RawContractObject,
   RawContractOperation,
@@ -11,18 +12,36 @@ import type {
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { CodeViewer } from '../components/CodeViewer'
+import { ExposurePanel } from '../contrats/Exposure'
 
 const STALE_MS = 30_000
 
 /** Objets du contrat, pour dire une référence en mots (liste ou objet, nom affiché). */
 const SchemasContext = createContext<Record<string, RawContractObject>>({})
 
-/** Nom en dur de la copie intégrale d'un contrat (ticket e79d008f). */
+/** Nom en dur de la copie intégrale d'un contrat OpenAPI (ticket e79d008f). */
 export const FULL_CONTRACT_NAME = 'contrat.full.openapi.yaml'
 
-export function isContractSelection(sel: string): boolean {
-  return sel.endsWith(FULL_CONTRACT_NAME)
+/** Noms en dur des copies intégrales, par format (GraphQL et WSDL : ticket 072448de),
+ * du plus long au plus court pour qu'un suffixe ne masque pas l'autre. */
+export const FULL_CONTRACT_NAMES: readonly { name: string; format: ContratFormat }[] = [
+  { name: 'contrat.full.graphql.json', format: 'graphql' },
+  { name: FULL_CONTRACT_NAME, format: 'openapi' },
+  { name: 'contrat.full.graphql', format: 'graphql' },
+  { name: 'contrat.full.wsdl', format: 'wsdl' },
+]
+
+/** Le nom en dur que porte une copie de contrat, ou null. */
+export function fullContractName(path: string): string | null {
+  return FULL_CONTRACT_NAMES.find((n) => path.endsWith(n.name))?.name ?? null
 }
+
+export function isContractSelection(sel: string): boolean {
+  return fullContractName(sel) !== null
+}
+
+/** Le pictogramme d'un format de contrat. */
+export const CONTRACT_GLYPHS: Record<ContratFormat, string> = { openapi: 'OAS', graphql: 'GQL', wsdl: 'WSDL' }
 
 // Gael : « un affichage que même un enfant comprendrait ». Chaque méthode HTTP
 // devient un verbe de tous les jours, avec sa couleur ; le mot technique reste
@@ -73,6 +92,7 @@ export function RawContractPage({
     retry: false,
   })
   const data = contract.data
+  const format: ContratFormat = data?.format ?? 'openapi'
   const showYaml = tab === 'yaml' || (data && !data.readable)
   return (
     <div className="raw-exclusive">
@@ -88,7 +108,7 @@ export function RawContractPage({
       ) : data ? (
         <section className="panel oas">
           <header className="oas-head">
-            <span className="raw-glyph raw-glyph-oas">OAS</span>
+            <span className={`raw-glyph raw-glyph-oas raw-glyph-${format}`}>{CONTRACT_GLYPHS[format]}</span>
             <div>
               <h2>{data.readable?.title || data.title || t('rawContract.untitled')}</h2>
               <div className="mono small muted">
@@ -96,34 +116,49 @@ export function RawContractPage({
               </div>
             </div>
           </header>
-          <div className="tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={!showYaml}
-              className={`tab${!showYaml ? ' active' : ''}`}
-              disabled={!data.readable}
-              onClick={() => setTab('readable')}
-            >
-              {t('rawContract.tabReadable')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={!!showYaml}
-              className={`tab${showYaml ? ' active' : ''}`}
-              onClick={() => setTab('yaml')}
-            >
-              {t('rawContract.tabYaml')}
-            </button>
-          </div>
-          {showYaml ? (
-            <>
-              {!data.readable ? <p className="muted">{t('rawContract.unreadable')}</p> : null}
-              <CodeViewer value={data.yaml} label={data.title || path} maxHeight={760} />
-            </>
+          {/* « Exposer… » et badges « Exposé · <clé> » (ticket 072448de). */}
+          <ExposurePanel
+            spaceId={spaceId}
+            branchId={branchId}
+            source={slug}
+            path={data.source}
+            target={{ kind: 'version', format }}
+          />
+          {format !== 'openapi' ? (
+            // GraphQL et WSDL : le texte brut (Gael : « ok »).
+            <CodeViewer value={data.yaml} label={data.title || path} maxHeight={760} />
           ) : (
-            <Readable data={data} onOpenObject={onOpenObject} />
+            <>
+              <div className="tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!showYaml}
+                  className={`tab${!showYaml ? ' active' : ''}`}
+                  disabled={!data.readable}
+                  onClick={() => setTab('readable')}
+                >
+                  {t('rawContract.tabReadable')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!!showYaml}
+                  className={`tab${showYaml ? ' active' : ''}`}
+                  onClick={() => setTab('yaml')}
+                >
+                  {t('rawContract.tabYaml')}
+                </button>
+              </div>
+              {showYaml ? (
+                <>
+                  {!data.readable ? <p className="muted">{t('rawContract.unreadable')}</p> : null}
+                  <CodeViewer value={data.yaml} label={data.title || path} maxHeight={760} />
+                </>
+              ) : (
+                <ContractReadableView view={data.readable!} onOpenObject={onOpenObject} />
+              )}
+            </>
           )}
         </section>
       ) : (
@@ -133,9 +168,16 @@ export function RawContractPage({
   )
 }
 
-function Readable({ data, onOpenObject }: { data: RawContractDetail; onOpenObject: (file: string) => void }) {
+/** La « lecture facile » d'un contrat OpenAPI (opérations, graphe, objets) ; reprise
+ * par l'espace Contrats pour une version OpenAPI (ticket 872a2cd7). */
+export function ContractReadableView({
+  view,
+  onOpenObject,
+}: {
+  view: NonNullable<RawContractDetail['readable']>
+  onOpenObject: (file: string) => void
+}) {
   const { t } = useTranslation()
-  const view = data.readable!
   // Ticket 82686dc0 (Gael) : « sur le clic d'une méthode … une vue graph comme
   // pour les vignettes ; au clic sur un objet, les propriétés sur la droite ».
   // La sélection reste dans l'écran (pas dans l'adresse) : c'est une lecture.

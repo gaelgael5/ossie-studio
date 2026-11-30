@@ -69,6 +69,8 @@ def test_le_registre_declare_les_genres_du_tableau() -> None:
         "metrique_dataset",
         "source",
         "contrat",
+        "contrat_version",
+        "contrat_document",
         "schema_raw",
         "extension_raw",
         "point_entree",

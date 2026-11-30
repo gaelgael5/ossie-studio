@@ -32,6 +32,8 @@ Pour un domaine (ticket fc5bb3b4) : ses documents lus (`domains/indexed.py`). Po
 gouvernance (ticket bb279dd6) : le texte de ses fichiers (`governance/files.py`). Pour
 les modèles de la cartographie (ticket 3ad04bfc) : le texte des modèles, graphiques et
 règles, et ce que la liste des processus montre d'un BPMN (`cartographie/indexed.py`).
+Pour l'espace Contrats (ticket 050b96ea) : le texte des manifestes et des documents
+rédigés (`contrats/indexed.py`).
 
 **Cartographie** (ticket 06171fd3, la recherche passe par l'index) : un type et un objet
 sont aussi lus par le service de la cartographie (`parse_type`, `parse_object`), aux
@@ -54,7 +56,7 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 14  # 14 : décisions DMN de la cartographie (ticket 970e183d)
+INDEXER_VERSION = 17  # 17 : espace Contrats (ticket 050b96ea)
 
 ANY_TYPE = "*"
 
@@ -520,6 +522,7 @@ def index_file(path: str, data: bytes) -> IndexedFile:
     # Import local : les faits viennent des services des sources, qui importent
     # eux-mêmes des modules proches de l'index.
     from ossie_studio.cartographie.indexed import file_facts as carto_facts
+    from ossie_studio.contrats.indexed import file_facts as contract_facts
     from ossie_studio.domains.indexed import file_facts as domain_facts
     from ossie_studio.governance.files import file_facts as governance_facts
     from ossie_studio.referentiels.indexed import file_facts as referentiel_facts
@@ -531,5 +534,6 @@ def index_file(path: str, data: bytes) -> IndexedFile:
         or domain_facts(path, data)
         or governance_facts(path, data)
         or carto_facts(path, data)
+        or contract_facts(path, data)
     )
     return IndexedFile(found.documents, list(dict.fromkeys(keys)), refs, facts)

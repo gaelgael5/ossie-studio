@@ -81,7 +81,7 @@ LINKS: dict[str, Link] = {
 MEMBERSHIP = ("Aggregation", "Composition")
 
 
-def _related(space: Cartographie, source: str, target: str, kinds: tuple[str, ...]) -> bool:
+def related(space: Cartographie, source: str, target: str, kinds: tuple[str, ...]) -> bool:
     """Une relation de l'un de ces types ArchiMate va-t-elle de `source` à `target`
     (identifiants `type/CLÉ`) ?"""
     for ref, (_path, obj) in space.objects.items():
@@ -104,7 +104,7 @@ def is_linked(space: Cartographie, detail_of: str, key: str) -> bool:
     if link is None or detail is None or ref is None:
         return False
     source, target = (ref, detail) if link.object_is_source else (detail, ref)
-    return _related(space, source, target, (link.archimate,))
+    return related(space, source, target, (link.archimate,))
 
 
 def members(space: Cartographie, collaboration: str) -> list[dict[str, Any]]:
@@ -232,7 +232,7 @@ def _warning(
     """La relation qui manque, nommée (l'écran en fait la phrase et l'action)."""
     detail = space.resolve(detail_of)
     collab = space.resolve(collaboration)
-    if archimate == ACTOR and collab and _related(space, collab, ref, MEMBERSHIP):
+    if archimate == ACTOR and collab and related(space, collab, ref, MEMBERSHIP):
         return None  # membre de la collaboration rattachée : relié
     if detail is not None:
         if is_linked(space, detail, ref):

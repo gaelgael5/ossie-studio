@@ -63,7 +63,7 @@ def test_analyse_openapi_31() -> None:
     assert a.schema_count == 2
     assert a.operation_count == 1
     assert a.external_refs == []
-    assert a.proposed_version == "v2"
+    assert proposed_version_name(a.declared_version) == "v2"
 
 
 def test_analyse_refuse_swagger_2() -> None:
@@ -125,7 +125,8 @@ def test_version_proposee(declared: str, expected: str) -> None:
     assert proposed_version_name(declared) == expected
 
 
-# --- Parseur : un schéma par objet, version-scopé ---------------------------
+# --- Parseur : un schéma par objet, identifié par le chemin et la version déclarée ---
+# (sources Git, ticket 56be38c6 ; le dépôt de fichiers a quitté les Sources, e3ea0336)
 
 
 def test_un_schema_par_objet_prefixe_par_version() -> None:
@@ -133,7 +134,7 @@ def test_un_schema_par_objet_prefixe_par_version() -> None:
         components={"schemas": {"Commande": {"type": "object"}, "Ligne": {"type": "object"}}}
     )
     keys = sorted(o.key for o in OpenApiParser().parse({"v1.yaml": raw}))
-    assert keys == ["v1-commande", "v1-ligne"]
+    assert keys == ["v1-2-1-0-commande", "v1-2-1-0-ligne"]
 
 
 def test_versions_coexistent() -> None:
@@ -142,8 +143,8 @@ def test_versions_coexistent() -> None:
     keys_v1 = {o.key for o in parser.parse({"v1.yaml": raw})}
     keys_v2 = {o.key for o in parser.parse({"v2.yaml": raw})}
     # Commande v1 et v2 sont deux schémas distincts.
-    assert keys_v1 == {"v1-commande"}
-    assert keys_v2 == {"v2-commande"}
+    assert keys_v1 == {"v1-2-1-0-commande"}
+    assert keys_v2 == {"v2-2-1-0-commande"}
 
 
 def test_schema_porte_origine_et_usage() -> None:
@@ -163,8 +164,8 @@ def test_schema_porte_origine_et_usage() -> None:
             }
         },
     )
-    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-commande")
-    assert schema["$id"] == "v1-commande.schema.yaml"
+    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-2-1-0-commande")
+    assert schema["$id"] == "v1-2-1-0-commande.schema.yaml"
     assert schema["x-source"] == {"file": "v1.yaml", "pointer": "#/components/schemas/Commande"}
     assert schema["x-used-by"] == ["POST /commandes"]
 
@@ -181,8 +182,8 @@ def test_ref_interne_pointe_vers_le_fichier_genere() -> None:
             }
         }
     )
-    schema = _schema_of(OpenApiParser(), "v2.yaml", raw, "v2-commande")
-    assert schema["properties"]["ligne"] == {"$ref": "v2-ligne.schema.yaml"}
+    schema = _schema_of(OpenApiParser(), "v2.yaml", raw, "v2-2-1-0-commande")
+    assert schema["properties"]["ligne"] == {"$ref": "v2-2-1-0-ligne.schema.yaml"}
 
 
 def test_ref_externe_devient_x_unresolved() -> None:
@@ -196,7 +197,7 @@ def test_ref_externe_devient_x_unresolved() -> None:
             }
         }
     )
-    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-commande")
+    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-2-1-0-commande")
     assert schema["properties"]["montant"] == {"x-unresolved-type": "commun.yaml#/Money"}
 
 
@@ -215,7 +216,7 @@ def test_30_nullable_type_admet_null() -> None:
             }
         },
     )
-    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-commande")
+    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-2-1-0-commande")
     assert schema["properties"]["note"]["type"] == ["string", "null"]
     assert "nullable" not in schema["properties"]["note"]
 
@@ -235,9 +236,9 @@ def test_30_nullable_avec_ref_devient_anyof() -> None:
             }
         },
     )
-    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-commande")
+    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-2-1-0-commande")
     ligne = schema["properties"]["ligne"]
-    assert ligne == {"anyOf": [{"$ref": "v1-ligne.schema.yaml"}, {"type": "null"}]}
+    assert ligne == {"anyOf": [{"$ref": "v1-2-1-0-ligne.schema.yaml"}, {"type": "null"}]}
 
 
 def test_30_example_devient_examples() -> None:
@@ -247,7 +248,7 @@ def test_30_example_devient_examples() -> None:
             "schemas": {"Commande": {"type": "string", "example": "ABC"}}
         },
     )
-    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-commande")
+    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-2-1-0-commande")
     assert schema["examples"] == ["ABC"]
     assert "example" not in schema
 
@@ -261,7 +262,7 @@ def test_30_exclusive_minimum_booleen_devient_numerique() -> None:
             }
         },
     )
-    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-commande")
+    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-2-1-0-commande")
     assert schema["exclusiveMinimum"] == 5
     assert "minimum" not in schema
 
@@ -272,7 +273,7 @@ def test_31_type_tableau_inchange() -> None:
             "schemas": {"Commande": {"type": ["string", "null"], "example": "x"}}
         },
     )
-    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-commande")
+    schema = _schema_of(OpenApiParser(), "v1.yaml", raw, "v1-2-1-0-commande")
     # 3.1 : type tableau gardé ; example (OpenAPI) normalisé en examples (standard).
     assert schema["type"] == ["string", "null"]
     assert schema["examples"] == ["x"]

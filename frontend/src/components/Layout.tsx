@@ -56,6 +56,9 @@ const MAIN_NAV: NavEntry[] = [
       { key: 'cartoTabDecisions', to: '/cartographie/decisions', capability: 'cartographie:read', prefix: '/cartographie/decisions' },
     ],
   },
+  // Espace Contrats (epic « Contrats », ticket 872a2cd7) : place proposée, juste après
+  // la Cartographie (ses flux désigneront des contrats), à confirmer par Gael.
+  { key: 'navContrats', to: '/contrats', capability: 'contrats:read', prefix: '/contrats' },
   { key: 'navGovernance', to: '/governance/tags', capability: 'governance:read', prefix: '/governance' },
 ]
 

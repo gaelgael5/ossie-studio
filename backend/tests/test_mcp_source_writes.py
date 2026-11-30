@@ -1,5 +1,6 @@
 """Sources par l'agent (epic « Primitives MCP d'écriture », ticket 3) : déclarer,
-modifier, supprimer, collecter, contrats OpenAPI — mêmes contrôles que l'écran,
+modifier, supprimer, collecter — mêmes contrôles que l'écran (le dépôt de contrats est
+dans l'espace Contrats, `tests/test_mcp_contrats.py`),
 dans le brouillon de la personne ; jamais pour une clé d'API."""
 
 from __future__ import annotations
@@ -198,85 +199,7 @@ async def test_memes_refus_que_l_ecran_sans_ecriture(app: FastAPI, space: ApiSpa
     assert unknown["error"] == "source_not_found"
 
 
-# --- Contrats OpenAPI et collecte -----------------------------------------------------
-
-
-async def test_parcours_openapi_jusqu_a_la_collecte(
-    app: FastAPI, client: AsyncClient, space: ApiSpace
-) -> None:
-    await _ok(
-        app,
-        AGENT,
-        "declare_source",
-        _branch(space, slug="boutique", label="Boutique", type="openapi"),
-    )
-    deposited = await _ok(
-        app,
-        AGENT,
-        "deposit_contract",
-        _branch(space, source="boutique", version="v1", content=CONTRACT, filename="boutique.yaml"),
-    )
-    assert deposited["contract"]["schema_count"] == 2
-    assert any(p.startswith("sources/boutique/contrats/") for p in deposited["changed_paths"])
-    contracts = await _ok(app, AGENT, "list_documents", _contracts(space))
-    assert [c["identity"]["version"] for c in contracts["documents"]] == ["v1"]
-
-    # L'agent ne remplace jamais une version existante.
-    taken = await _refusal(
-        app,
-        AGENT,
-        "deposit_contract",
-        _branch(space, source="boutique", version="v1", content=CONTRACT),
-    )
-    assert taken == {"error": "contract_version_taken", "version": "v1"}
-
-    collected = await _ok(app, AGENT, "collect_source", _branch(space, source="boutique"))
-    assert collected["state"] == "done", collected
-    raw = {"document_type": "schema_raw", "identity": {"source": "boutique"}}
-    schemas = await _ok(app, AGENT, "list_documents", _branch(space, branch="draft", **raw))
-    assert {s["identity"]["name"] for s in schemas["documents"]} == {
-        "v1-commande.schema.yaml",
-        "v1-ligne.schema.yaml",
-    }
-    assert all(s.get("unpublished") for s in schemas["documents"])
-
-    status = await _ok(app, AGENT, "get_collect_status", _branch(space, source="boutique"))
-    assert status["state"] == "done"
-    # La même collecte se voit à l'écran (même tâche, rattachée à la personne).
-    screen = await client.get(f"{space.base}/sources/boutique/collect")
-    assert screen.json()["state"] == "done"
-
-    removed = await _ok(
-        app, AGENT, "remove_contract", _branch(space, source="boutique", version="v1")
-    )
-    assert removed["changed_paths"]
-    assert (await _ok(app, AGENT, "list_documents", _contracts(space)))["documents"] == []
-    gone = await _refusal(
-        app, AGENT, "remove_contract", _branch(space, source="boutique", version="v1")
-    )
-    assert gone == {"error": "contract_not_found", "version": "v1"}
-
-
-async def test_refus_des_contrats(app: FastAPI, space: ApiSpace) -> None:
-    await _ok(
-        app, AGENT, "declare_source", _branch(space, slug="boutique", label="B", type="openapi")
-    )
-    await _ok(app, AGENT, "declare_source", _branch(space, **GIT_SOURCE))
-    deposit = _branch(space, source="boutique", version="v1")
-    assert (await _refusal(app, AGENT, "deposit_contract", {**deposit, "content": "a: [b"}))[
-        "error"
-    ] == "contract_yaml_invalid"
-    assert (await _refusal(app, AGENT, "deposit_contract", {**deposit, "content": "a: 1"}))[
-        "error"
-    ] == "contract_not_openapi"
-    bad_version = await _refusal(
-        app, AGENT, "deposit_contract", {**deposit, "version": "v 1", "content": CONTRACT}
-    )
-    assert bad_version["error"] == "contract_version_invalid"
-    on_git = await _refusal(
-        app, AGENT, "deposit_contract", _branch(space, source="api", version="v1", content=CONTRACT)
-    )
-    assert on_git == {"error": "invalid_request", "fields": ["not_openapi_source"]}
+# --- Collecte -----------------------------------------------------------------------------
 
 
 async def test_collecte_d_une_source_inconnue(app: FastAPI, space: ApiSpace) -> None:

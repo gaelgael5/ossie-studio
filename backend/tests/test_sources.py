@@ -371,243 +371,61 @@ async def test_liste_reservee_a_la_capacite(
 # ---------------------------------------------------------------------------
 # Intégration : sources OpenAPI (dépôt de contrats)
 # ---------------------------------------------------------------------------
-_CONTRACT_31 = """openapi: 3.1.0
-info:
-  title: API paiement
-  version: 2.0.0
-paths:
-  /commandes:
-    post:
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Commande'
-      responses:
-        '200':
-          description: ok
-components:
-  schemas:
-    Commande:
-      type: object
-      properties:
-        note:
-          type: [string, 'null']
-    Ligne:
-      type: object
-"""
-
-_SWAGGER_2 = 'swagger: "2.0"\ninfo:\n  title: x\n  version: 1\n'
-
-_REF_MISSING = """openapi: 3.1.0
-info:
-  title: x
-  version: 1.0.0
-components:
-  schemas:
-    Commande:
-      type: object
-      properties:
-        remise:
-          $ref: '#/components/schemas/Remise'
-"""
 
 
-async def _declare_openapi(client: AsyncClient, base: str, slug: str = "api-paiement") -> None:
-    r = await client.post(
-        base,
-        json={
-            "slug": slug,
-            "label": "API paiement",
-            "type": "openapi",
-            "connection": "",
-            "parameters": {},
+async def _declare_local_git(
+    client: AsyncClient,
+    base: str,
+    connection_id: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Une source Git dont la collecte lit un dépôt local (le dépôt de la forge factice
+    n'existe pas) : deux schémas JSON sous `src/`."""
+    from tests.test_collect_service import _make_bare_with
+
+    url, _work = _make_bare_with(
+        tmp_path,
+        "depot-local",
+        {
+            "src/a.schema.json": '{"$id": "a.schema.json", "type": "object"}',
+            "src/b.schema.json": '{"$id": "b.schema.json", "type": "object"}',
         },
     )
+
+    class _LocalStrategy:
+        def git_clone_url(self, _base: str, _repository: str) -> str:
+            return url
+
+        def git_username(self) -> str:
+            return "x"
+
+    from ossie_studio.sources import source_actions
+
+    r = await client.post(base, json=_git_body(connection_id, slug="api-paiement"))
     assert r.status_code == 201, r.text
-
-
-async def test_declarer_openapi_sans_connexion(
-    branch: tuple[AsyncClient, str, str, str], tmp_path: Path
-) -> None:
-    client, space_id, branch_id, _ = branch
-    base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    await _declare_openapi(client, base)
-    listed = (await client.get(base)).json()["sources"]
-    source = next(s for s in listed if s["slug"] == "api-paiement")
-    assert source["type"] == "openapi"
-    assert source["connection"] == {"kind": "none"}
-    manifest = _view(tmp_path, space_id) / "sources" / "api-paiement" / "manifest.yaml"
-    assert "type: openapi" in manifest.read_text(encoding="utf-8")
-
-
-async def test_analyse_avant_depot_ne_rien_ecrire(
-    branch: tuple[AsyncClient, str, str, str], tmp_path: Path
-) -> None:
-    client, space_id, branch_id, _ = branch
-    base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    await _declare_openapi(client, base)
-    r = await client.post(
-        f"{base}/api-paiement/contracts/analyze",
-        json={"filename": "paiement.yaml", "content": _CONTRACT_31},
-    )
-    assert r.status_code == 200, r.text
-    data = r.json()
-    assert data["openapi"] == "3.1.0"
-    assert data["schema_count"] == 2
-    assert data["operation_count"] == 1
-    assert data["proposed_version"] == "v2"
-    # Rien n'a été rangé.
-    contrats = _view(tmp_path, space_id) / "sources" / "api-paiement" / "contrats"
-    assert not contrats.exists()
-
-
-async def test_depot_collecte_telechargement_retrait(
-    branch: tuple[AsyncClient, str, str, str], tmp_path: Path
-) -> None:
-    client, space_id, branch_id, _ = branch
-    base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    await _declare_openapi(client, base)
-    # Dépôt.
-    r = await client.post(
-        f"{base}/api-paiement/contracts",
-        json={
-            "filename": "paiement.yaml",
-            "content": _CONTRACT_31,
-            "version": "v2",
-            "replace": False,
-        },
-    )
-    assert r.status_code == 201, r.text
-    # Liste : un contrat, pas encore collecté.
-    contracts = (await client.get(f"{base}/api-paiement/contracts")).json()["contracts"]
-    assert len(contracts) == 1
-    assert contracts[0]["version"] == "v2"
-    assert contracts[0]["original_file"] == "paiement.yaml"
-    assert contracts[0]["collected"] is False
-    # Collecte : les schémas apparaissent, l'état passe à collecté.
-    collect = await client.post(f"{base}/api-paiement/collect")
-    assert collect.status_code == 200, collect.text
-    assert collect.json()["added"] == 2
-    raw = _view(tmp_path, space_id) / "sources" / "api-paiement" / "raw"
-    assert (raw / "v2-commande.schema.yaml").is_file()
-    after = (await client.get(f"{base}/api-paiement/contracts")).json()["contracts"]
-    assert after[0]["collected"] is True
-    # Téléchargement : octets déposés.
-    dl = await client.get(f"{base}/api-paiement/contracts/v2/download")
-    assert dl.status_code == 200
-    assert dl.content.decode("utf-8") == _CONTRACT_31
-    # Retrait : fichier + schémas partent.
-    rm = await client.delete(f"{base}/api-paiement/contracts/v2")
-    assert rm.status_code == 204
-    assert not (raw / "v2-commande.schema.yaml").exists()
-    assert (await client.get(f"{base}/api-paiement/contracts")).json()["contracts"] == []
-
-
-async def test_depot_version_existante_demande_confirmation(
-    branch: tuple[AsyncClient, str, str, str],
-) -> None:
-    client, space_id, branch_id, _ = branch
-    base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    await _declare_openapi(client, base)
-    body = {"filename": "p.yaml", "content": _CONTRACT_31, "version": "v2", "replace": False}
-    assert (await client.post(f"{base}/api-paiement/contracts", json=body)).status_code == 201
-    again = await client.post(f"{base}/api-paiement/contracts", json=body)
-    assert again.status_code == 409
-    assert again.json()["error"] == "contract_version_taken"
-    # Confirmé : remplace.
-    body["replace"] = True
-    assert (await client.post(f"{base}/api-paiement/contracts", json=body)).status_code == 201
-
-
-async def test_depot_refuse_swagger_2(branch: tuple[AsyncClient, str, str, str]) -> None:
-    client, space_id, branch_id, _ = branch
-    base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    await _declare_openapi(client, base)
-    r = await client.post(
-        f"{base}/api-paiement/contracts",
-        json={"filename": "s.yaml", "content": _SWAGGER_2, "version": "v1", "replace": False},
-    )
-    assert r.status_code == 400
-    assert r.json()["error"] == "contract_swagger_unsupported"
-
-
-async def test_depot_refuse_ref_absente(branch: tuple[AsyncClient, str, str, str]) -> None:
-    client, space_id, branch_id, _ = branch
-    base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    await _declare_openapi(client, base)
-    r = await client.post(
-        f"{base}/api-paiement/contracts",
-        json={"filename": "r.yaml", "content": _REF_MISSING, "version": "v1", "replace": False},
-    )
-    assert r.status_code == 400
-    assert r.json()["error"] == "contract_ref_missing"
-
-
-async def test_depot_refuse_version_invalide(branch: tuple[AsyncClient, str, str, str]) -> None:
-    client, space_id, branch_id, _ = branch
-    base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    await _declare_openapi(client, base)
-    r = await client.post(
-        f"{base}/api-paiement/contracts",
-        json={"filename": "p.yaml", "content": _CONTRACT_31, "version": "V 1!", "replace": False},
-    )
-    assert r.status_code == 400
-    assert r.json()["error"] == "contract_version_invalid"
-
-
-async def test_depot_refuse_trop_volumineux(
-    branch: tuple[AsyncClient, str, str, str], app: FastAPI
-) -> None:
-    client, space_id, branch_id, _ = branch
-    app.state.settings.openapi_max_contract_bytes = 50
-    base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    await _declare_openapi(client, base)
-    r = await client.post(
-        f"{base}/api-paiement/contracts",
-        json={"filename": "p.yaml", "content": _CONTRACT_31, "version": "v2", "replace": False},
-    )
-    assert r.status_code == 400
-    assert r.json()["error"] == "contract_too_large"
-
-
-async def test_depot_reserve_a_la_capacite(
-    branch: tuple[AsyncClient, str, str, str], app: FastAPI
-) -> None:
-    client, space_id, branch_id, _ = branch
-    base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    await _declare_openapi(client, base)
-    await create_plain_user(app, "lecteur@example.org", "mot-de-passe-solide")
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as other:
-        await login(other, "lecteur@example.org", "mot-de-passe-solide")
-        r = await other.post(
-            f"{base}/api-paiement/contracts",
-            json={"filename": "p.yaml", "content": _CONTRACT_31, "version": "v2", "replace": False},
-        )
-    assert r.status_code == 403
+    # La déclaration a vérifié la branche auprès de la forge factice ; la collecte lit
+    # le dépôt local.
+    monkeypatch.setattr(source_actions, "get_strategy", lambda _forge: _LocalStrategy())
 
 
 async def test_table_de_travail_apres_collecte(
-    branch: tuple[AsyncClient, str, str, str],
+    branch: tuple[AsyncClient, str, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, space_id, branch_id, _ = branch
+    client, space_id, branch_id, connection_id = branch
     base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    await _declare_openapi(client, base)
-    await client.post(
-        f"{base}/api-paiement/contracts",
-        json={"filename": "p.yaml", "content": _CONTRACT_31, "version": "v2", "replace": False},
-    )
+    await _declare_local_git(client, base, connection_id, tmp_path, monkeypatch)
     await client.post(f"{base}/api-paiement/collect")
-    # L'index de travail porte le contrat vu, sa cible et son statut de traitement.
+    # L'index de travail porte le fichier vu, sa cible et son statut de traitement.
     scan = (await client.get(f"{base}/api-paiement/scan")).json()["fichiers"]
-    row = next(f for f in scan if f["path"] == "v2.yaml")
+    row = next(f for f in scan if f["path"] == "src/a.schema.json")
     assert row["cible"] == "raw"
     assert row["statut"] == "traité"
     assert row["crc"]
 
 
 async def test_collecte_longue_suivie_en_tache_de_fond(
-    branch: tuple[AsyncClient, str, str, str], monkeypatch: pytest.MonkeyPatch
+    branch: tuple[AsyncClient, str, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Collecte « longue » (aucune attente) : 202 tout de suite, la tâche continue
     # côté serveur et l'état se suit jusqu'au rapport — même sans la requête.
@@ -616,14 +434,10 @@ async def test_collecte_longue_suivie_en_tache_de_fond(
     from ossie_studio.api import sources as sources_api
 
     monkeypatch.setattr(sources_api, "COLLECT_WAIT_SECONDS", 0.0)
-    client, space_id, branch_id, _ = branch
+    client, space_id, branch_id, connection_id = branch
     base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
     assert (await client.get(f"{base}/api-paiement/collect")).json() == {"state": "idle"}
-    await _declare_openapi(client, base)
-    await client.post(
-        f"{base}/api-paiement/contracts",
-        json={"filename": "p.yaml", "content": _CONTRACT_31, "version": "v2", "replace": False},
-    )
+    await _declare_local_git(client, base, connection_id, tmp_path, monkeypatch)
     started = await client.post(f"{base}/api-paiement/collect")
     assert started.status_code == 202, started.text
     assert started.json()["state"] == "running"
@@ -636,13 +450,12 @@ async def test_collecte_longue_suivie_en_tache_de_fond(
     assert status["state"] == "done", status
     report = status["report"]
     assert isinstance(report, dict) and report["added"] == 2
-    # Avancement : toutes les étapes franchies (pas de descente pour OpenAPI),
-    # la barre au bout.
+    # Avancement : toutes les étapes franchies, la barre au bout.
     progress = status["progress"]
     assert isinstance(progress, dict)
-    assert progress["done"] == ["scan", "process", "resolve", "write"]
+    assert progress["done"][-3:] == ["process", "resolve", "write"]
     assert progress["step"] == ""
-    assert progress["processed"] == progress["total"] == progress["scanned"] == 1
+    assert progress["processed"] == progress["total"] == 2
 
 
 async def test_collecte_en_echec_rapporte_l_erreur(
@@ -659,14 +472,31 @@ async def test_collecte_en_echec_rapporte_l_erreur(
 
 
 async def test_rechercher_les_contrats_refuse_une_source_non_git(
-    branch: tuple[AsyncClient, str, str, str],
+    branch: tuple[AsyncClient, str, str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Ticket 56be38c6 : « Rechercher les contrats » ne vaut que pour une source Git.
     client, space_id, branch_id, _ = branch
     base = f"/api/spaces/{space_id}/branches/{branch_id}/sources"
-    await _declare_openapi(client, base)
-    r = await client.post(f"{base}/api-paiement/openapi-search")
+    from ossie_studio.sources import source_actions
+
+    entrepot = manifest_from_mapping(
+        {
+            "version": 2,
+            "slug": "entrepot",
+            "label": "Entrepôt",
+            "type": "postgres",
+            "connection": "pg",
+            "parameters": {"database": "ventes"},
+        }
+    )
+
+    async def existing(*_args: object) -> object:
+        return entrepot
+
+    monkeypatch.setattr(source_actions, "existing_manifest", existing)
+    r = await client.post(f"{base}/entrepot/openapi-search")
     assert r.status_code == 400, r.text
     assert "not_git_source" in r.text
+    monkeypatch.undo()
     r = await client.post(f"{base}/inconnue/openapi-search")
     assert r.status_code == 404, r.text

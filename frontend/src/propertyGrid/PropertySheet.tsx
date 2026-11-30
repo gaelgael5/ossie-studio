@@ -24,6 +24,7 @@ import { JsonForms, JsonFormsDispatch, withJsonFormsControlProps, withJsonFormsL
 import { IconButton } from '../components/IconButton'
 import { ValueIcon } from '../components/ValueIcon'
 import { MarkdownDialog } from '../components/MarkdownDialog'
+import { FlowContractsEditor } from '../contrats/FlowContractsControl'
 import {
   type Control,
   type Schema,
@@ -792,7 +793,25 @@ const controlIs = (control: Control) => and(isControl, schemaMatches((s) => cont
 const SIMPLE_CONTROLS: Control[] = ['segmented', 'select', 'scale', 'number', 'switch', 'chips', 'date', 'datetime', 'color', 'textarea', 'text']
 const sheetControl = withJsonFormsControlProps(SheetControl)
 
+/** Relation Flux → contrats (ticket 38b57b11) : la propriété de base `contrats` d'un
+ *  Flux se saisit en choisissant un contrat, puis une opération parmi les siennes. */
+function SheetFlowContracts(props: ControlProps) {
+  const { data, path, schema, label, required, errors, enabled, visible, handleChange } = props
+  const { modified, messages, editable, mark, starred } = useRowState(path, data, enabled, errors)
+  const change = useChange(handleChange)
+  if (!visible) return null
+  const name = label || path
+  return (
+    <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)}>
+      <FlowContractsEditor value={data} editable={editable} onChange={(next) => change(path, next)} />
+    </Row>
+  )
+}
+
+const isFlowContracts = and(isControl, schemaMatches((s) => Boolean((s as Record<string, unknown>)['x-flow-contracts'])))
+
 export const SHEET_RENDERERS: JsonFormsRendererRegistryEntry[] = [
+  { tester: rankWith(5, isFlowContracts), renderer: withJsonFormsControlProps(SheetFlowContracts) },
   { tester: rankWith(1, uiTypeIs('VerticalLayout')), renderer: withJsonFormsLayoutProps(SheetVertical) },
   { tester: rankWith(1, uiTypeIs('Group')), renderer: withJsonFormsLayoutProps(SheetGroup) },
   // Repli : un schéma sans type connu s'affiche en lecture, comme un texte.

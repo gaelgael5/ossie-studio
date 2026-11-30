@@ -1,0 +1,275 @@
+"""L'espace Contrats dans les primitives MCP (tickets docflow e3ea0336 et 118300dc, epic
+« Contrats — espace Contrats et formats GraphQL / WSDL »).
+
+Gael : « les MCP restent, juste ça bouge l'endroit où ça les stocke ». Les actions
+`deposit_contract` et `remove_contract` écrivent dans l'espace Contrats ; les types
+`contrat`, `contrat_version` et `contrat_document` s'écrivent par les primitives communes,
+avec le même validateur que l'écran.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import asyncpg
+import pytest
+import yaml
+from fastapi import FastAPI
+from httpx import AsyncClient
+
+from ossie_studio.mcp_surface import write_guide
+from ossie_studio.mcp_surface.caller import McpCaller
+from ossie_studio.mcp_surface.catalog import CATALOG
+from tests.mcp_helpers import call_tool
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.test_contracts_graphql_wsdl import _SDL, _WSDL11
+from tests.test_contrats_expose import _OPENAPI, _raw_files
+from tests.test_mcp_document_writes import _draft
+
+AGENT = "agent-contrats"
+PRIMITIVES = [
+    "list_documents",
+    "read_document",
+    "write_documents",
+    "patch_document",
+    "deposit_contract",
+    "remove_contract",
+]
+STANDARD = {"primitive": "describe_standard", "standard": "contrat"}
+
+
+@pytest.fixture
+async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+    api_space = await make_api_space(client, app, tmp_path)
+    files = _raw_files(
+        "depot",
+        {"api/v2/openapi.yaml": ("openapi", _OPENAPI), "soap/c.wsdl": ("wsdl", _WSDL11)},
+    )
+    files["sources/depot/raw/docs/docs/README.md"] = "# Dépôt\n"
+    forge_edit(api_space, files)
+    async with app.state.pool.acquire() as conn:
+        profile = await conn.fetchval(
+            "INSERT INTO agent_profiles (name, primitives, all_read) VALUES ('ctr', $1, true) "
+            "RETURNING id",
+            PRIMITIVES,
+        )
+        admin_id = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
+    caller = McpCaller(
+        kind="oauth", ref="c", agent_profile_id=profile, user_id=admin_id, client_id="claude"
+    )
+
+    async def resolver(_conn: asyncpg.Connection, token: str, _res: str) -> McpCaller | None:
+        return caller if token == AGENT else None
+
+    app.state.mcp_resolvers.append(resolver)
+    return api_space
+
+
+async def _call(app: FastAPI, tool: str, space: ApiSpace, **args: Any) -> tuple[bool, Any]:
+    ids = {"space_id": space.space_id, "branch_id": space.branch_id}
+    result = await call_tool(app, AGENT, tool, {**ids, **args})
+    if result.is_error:
+        return True, json.loads(result.content[0].text)
+    return False, result.structured_content
+
+
+async def _write(app: FastAPI, space: ApiSpace, documents: list[dict[str, Any]]) -> Any:
+    return await _call(app, "write_documents", space, message="Contrats", documents=documents)
+
+
+def _contrat(key: str, fmt: str = "openapi", **extra: Any) -> dict[str, Any]:
+    content = {"cle": key, "nom": f"API {key}", "format": fmt, **extra}
+    return {"document_type": "contrat", "identity": {"key": key}, "content": content}
+
+
+async def test_creer_deposer_rediger(app: FastAPI, space: ApiSpace) -> None:
+    """Critère 1 : un agent crée CTR-COMMANDES, dépose une v1, rédige le document
+    « fonctionnel » : rangé comme à l'écran."""
+    error, body = await _write(app, space, [_contrat("CTR-COMMANDES")])
+    assert not error, body
+    error, deposited = await _call(
+        app, "deposit_contract", space, contrat="CTR-COMMANDES", version="v1", content=_OPENAPI
+    )
+    assert not error, deposited
+    assert deposited["contract"]["file"] == "contrats/ctr-commandes/versions/v1.yaml"
+    assert "contrats/ctr-commandes/versions/v1.yaml" in deposited["changed_paths"]
+    with_doc = _contrat(
+        "CTR-COMMANDES",
+        versions=[{"version": "v1", "fichier": "versions/v1.yaml"}],
+        documents=[{"cle": "fonctionnel", "sujet": "Ce que fait l'API"}],
+    )
+    error, current = await _call(
+        app, "read_document", space, document_type="contrat",
+        identity={"key": "CTR-COMMANDES"}, branch="draft",
+    )  # fmt: skip
+    assert not error, current
+    error, body = await _write(app, space, [{**with_doc, "version": current["version"]}])
+    assert not error, body
+    # Ajouté au manifeste, le document a son fichier (vide) : on le rédige.
+    doc_id = {"key": "CTR-COMMANDES", "document": "fonctionnel"}
+    error, empty = await _call(
+        app, "read_document", space, document_type="contrat_document", identity=doc_id,
+        branch="draft",
+    )  # fmt: skip
+    assert not error and empty["content"] == ""
+    text = "# Fonctionnel\n\nL'API prend les commandes.\n"
+    error, body = await _write(
+        app,
+        space,
+        [
+            {
+                "document_type": "contrat_document",
+                "identity": doc_id,
+                "content": text,
+                "version": empty["version"],
+            }
+        ],
+    )
+    assert not error, body
+    path = "contrats/ctr-commandes/documents/fonctionnel.md"
+    assert (await _draft(app, space, path)) == text.encode()
+    # Relu par les primitives communes.
+    error, read = await _call(
+        app, "read_document", space, document_type="contrat_version",
+        identity={"key": "CTR-COMMANDES", "version": "v1"}, branch="draft",
+    )  # fmt: skip
+    assert not error and read["content"] == _OPENAPI
+    error, listed = await _call(
+        app, "list_documents", space, document_type="contrat", branch="draft"
+    )
+    assert not error, listed
+    [found] = listed["documents"]
+    assert found["identity"] == {"key": "CTR-COMMANDES"}
+    assert (found["versions"], found["documents"]) == (["v1"], ["fonctionnel"])
+    # L'agent ne remplace jamais une version : il la retire d'abord.
+    error, taken = await _call(
+        app, "deposit_contract", space, contrat="CTR-COMMANDES", version="v1", content=_OPENAPI
+    )
+    assert error and taken["error"] == "contract_version_taken"
+    error, removed = await _call(
+        app, "remove_contract", space, contrat="CTR-COMMANDES", version="v1"
+    )
+    assert not error, removed
+    assert (await _draft(app, space, "contrats/ctr-commandes/versions/v1.yaml")) is None
+
+
+async def test_version_marquee_depuis_raw(app: FastAPI, space: ApiSpace) -> None:
+    """Critère 2 : rien n'est copié ; une référence vers un fichier inexistant est
+    refusée, un autre format aussi."""
+    exposed = _contrat(
+        "CTR-COMMANDES",
+        versions=[{"version": "v2", "source": "depot", "chemin": "api/v2/openapi.yaml"}],
+    )
+    error, body = await _write(app, space, [exposed])
+    assert not error, body
+    assert (await _draft(app, space, "contrats/ctr-commandes/versions/v2.yaml")) is None
+    error, read = await _call(
+        app, "read_document", space, document_type="contrat_version",
+        identity={"key": "CTR-COMMANDES", "version": "v2"}, branch="draft",
+    )  # fmt: skip
+    assert not error and "version: 2.4.0" in read["content"]
+    for chemin, code in (
+        ("absent.yaml", "contract_version_raw_missing"),
+        ("soap/c.wsdl", "contract_version_format_mismatch"),
+    ):
+        refused = _contrat(
+            "CTR-AUTRE", versions=[{"version": "v1", "source": "depot", "chemin": chemin}]
+        )
+        error, body = await _write(app, space, [refused])
+        assert error, body
+        assert body["errors"][0]["code"] == code
+        assert body["errors"][0]["aide"] == STANDARD
+    assert (await _draft(app, space, "contrats/ctr-autre/contrat.yaml")) is None
+
+
+async def test_document_marque_depuis_raw_ne_s_ecrit_pas(app: FastAPI, space: ApiSpace) -> None:
+    """Critère 3 : refusé, avec renvoi vers le standard."""
+    marked = _contrat(
+        "CTR-A",
+        documents=[
+            {"cle": "readme", "sujet": "README", "source": "depot", "chemin": "docs/README.md"}
+        ],
+    )
+    error, body = await _write(app, space, [marked])
+    assert not error, body
+    doc_id = {"key": "CTR-A", "document": "readme"}
+    error, read = await _call(
+        app, "read_document", space, document_type="contrat_document", identity=doc_id,
+        branch="draft",
+    )  # fmt: skip
+    assert not error and read["content"] == "# Dépôt\n"
+    error, body = await _write(
+        app,
+        space,
+        [
+            {
+                "document_type": "contrat_document",
+                "identity": doc_id,
+                "content": "réécrit",
+                "version": read["version"],
+            }
+        ],
+    )
+    assert error, body
+    assert body["errors"][0]["code"] == "contract_document_not_written"
+    assert body["errors"][0]["aide"] == STANDARD
+
+
+@pytest.mark.parametrize(
+    ("fmt", "content"),
+    [("openapi", _WSDL11), ("graphql", _OPENAPI), ("wsdl", _SDL)],
+)
+async def test_un_autre_format_refuse(
+    app: FastAPI, space: ApiSpace, fmt: str, content: str
+) -> None:
+    """Critère 4 : refusé, rien n'est écrit (action et primitive commune)."""
+    error, body = await _write(app, space, [_contrat("CTR-A", fmt)])
+    assert not error, body
+    error, refused = await _call(
+        app, "deposit_contract", space, contrat="CTR-A", version="v1", content=content
+    )
+    assert error and refused["error"] == "contract_version_format_mismatch"
+    error, body = await _write(
+        app,
+        space,
+        [
+            {
+                "document_type": "contrat_version",
+                "identity": {"key": "CTR-A", "version": "v1"},
+                "content": content,
+            }
+        ],
+    )
+    assert error and body["errors"][0]["code"] == "contract_version_format_mismatch"
+    error, versions = await _call(
+        app, "list_documents", space, document_type="contrat_version", branch="draft"
+    )
+    assert not error and versions["documents"] == []
+
+
+async def test_l_ancienne_identite_n_existe_plus(app: FastAPI, space: ApiSpace) -> None:
+    """Critère 5 : plus d'identité `{source, version}` ; les actions gardent leur nom
+    (Gael : « les MCP restent ») mais rangent dans l'espace Contrats."""
+    error, body = await _call(
+        app, "read_document", space, document_type="contrat",
+        identity={"source": "depot", "version": "v1"},
+    )  # fmt: skip
+    assert error, body
+    deposit = next(p for p in CATALOG if p.id == "deposit_contract")
+    assert (deposit.domain, deposit.capability) == ("contrats", "contrats:write")
+    result = await call_tool(app, AGENT, "list_document_types", {})
+    kinds = {k["document_type"]: k for k in result.structured_content["document_types"]}
+    assert {"contrat", "contrat_version", "contrat_document"} <= set(kinds)
+    assert [f["name"] for f in kinds["contrat"]["identity"]] == ["key"]
+
+
+async def test_l_exemple_du_standard_passe_en_un_appel(app: FastAPI, space: ApiSpace) -> None:
+    """L'exemple du standard `contrat` (créer, déposer) passe tel quel par
+    write_documents, en un seul appel ; le document listé existe, vide."""
+    [(_nature, text)] = write_guide.examples("contrat")
+    error, body = await _write(app, space, yaml.safe_load(text))
+    assert not error, body
+    assert (await _draft(app, space, "contrats/ctr-commandes/versions/v1.yaml")) is not None
+    assert (await _draft(app, space, "contrats/ctr-commandes/documents/fonctionnel.md")) == b""

@@ -52,9 +52,6 @@ class Settings(BaseSettings):
     # publication réaligne la copie. Vrai pour les tests qui modifient la forge.
     git_read_follows_forge: bool = False
 
-    # Taille maximale d'un contrat OpenAPI déposé (octets). Au-delà : refus.
-    openapi_max_contract_bytes: int = 5 * 1024 * 1024
-
     # Taille maximale d'un document écrit par un agent (octets), tel qu'il est écrit :
     # chaque entrée de write_documents, le document obtenu par patch_document, une
     # valeur de référentiel seule (epic « Primitives MCP — écriture commune par type de document »).

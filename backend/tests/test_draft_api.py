@@ -11,14 +11,13 @@ from httpx import AsyncClient
 
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
-MANIFEST = "sources/api-x/manifest.yaml"
+# Un objet que l'écran écrit sans réseau : un contrat de l'espace Contrats (la source
+# `openapi` qui servait ici a quitté les Sources, ticket e3ea0336).
+MANIFEST = "contrats/ctr-x/contrat.yaml"
 
 
-def _manifest(slug: str, label: str) -> str:
-    return (
-        f"version: 2\nslug: {slug}\nlabel: {label}\ntype: openapi\n"
-        "connection: ''\nparameters: {}\n"
-    )
+def _manifest(key: str, name: str) -> str:
+    return f"cle: {key}\nnom: {name}\nformat: openapi\n"
 
 
 @pytest.fixture
@@ -26,9 +25,9 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     return await make_api_space(client, app, tmp_path)
 
 
-async def _declare(sp: ApiSpace, slug: str = "api-x") -> None:
-    body = {"slug": slug, "label": slug.upper(), "type": "openapi"}
-    response = await sp.client.post(f"{sp.base}/sources", json=body)
+async def _declare(sp: ApiSpace, key: str = "CTR-X") -> None:
+    body = {"key": key, "name": key, "format": "openapi"}
+    response = await sp.client.post(f"{sp.base}/contrats", json=body)
     assert response.status_code == 201, response.text
 
 
@@ -57,23 +56,23 @@ async def test_brouillon_liste_ses_objets(sp: ApiSpace) -> None:
 
 async def test_objet_publie_hors_brouillon_ne_signale_rien(sp: ApiSpace) -> None:
     await _declare(sp)
-    forge_edit(sp, {"sources/ailleurs.txt": "x"})
+    forge_edit(sp, {"contrats/ailleurs.txt": "x"})
     assert (await _draft(sp))["changed_upstream_count"] == 0
 
 
 async def test_meme_objet_publie_par_un_autre_signale(sp: ApiSpace) -> None:
     await _declare(sp)
-    forge_edit(sp, {MANIFEST: _manifest("api-x", "AUTRE")})
+    forge_edit(sp, {MANIFEST: _manifest("CTR-X", "AUTRE")})
     draft = await _draft(sp)
     assert draft["changed_upstream_count"] == 1
     assert draft["objects"][0]["changed_upstream"] is True  # type: ignore[index]
 
 
 async def test_suppression_cote_publie_signalee(sp: ApiSpace) -> None:
-    forge_edit(sp, {"sources/api-y/manifest.yaml": _manifest("api-y", "Y")})
-    put = await sp.client.put(f"{sp.base}/sources/api-y", json={"label": "Y modifié"})
-    assert put.status_code in (200, 204), put.text
-    forge_edit(sp, {"sources/api-y/manifest.yaml": None})
+    forge_edit(sp, {"contrats/ctr-y/contrat.yaml": _manifest("CTR-Y", "Y")})
+    put = await sp.client.patch(f"{sp.base}/contrats/CTR-Y", json={"name": "Y modifié"})
+    assert put.status_code == 200, put.text
+    forge_edit(sp, {"contrats/ctr-y/contrat.yaml": None})
     draft = await _draft(sp)
     assert draft["objects"][0]["state"] == "modified"  # type: ignore[index]
     assert draft["objects"][0]["changed_upstream"] is True  # type: ignore[index]
@@ -81,9 +80,9 @@ async def test_suppression_cote_publie_signalee(sp: ApiSpace) -> None:
 
 async def test_vue_publiee_ignore_le_brouillon(sp: ApiSpace) -> None:
     await _declare(sp)
-    merged = (await sp.client.get(f"{sp.base}/sources")).json()["sources"]
-    published = (await sp.client.get(f"{sp.base}/sources", params={"view": "published"})).json()[
-        "sources"
+    merged = (await sp.client.get(f"{sp.base}/contrats")).json()["contracts"]
+    published = (await sp.client.get(f"{sp.base}/contrats", params={"view": "published"})).json()[
+        "contracts"
     ]
-    assert [s["slug"] for s in merged] == ["api-x"]
+    assert [c["key"] for c in merged] == ["CTR-X"]
     assert published == []

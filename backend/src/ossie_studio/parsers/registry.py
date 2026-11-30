@@ -3,12 +3,14 @@ from __future__ import annotations
 from ossie_studio.parsers.base import Plugin
 from ossie_studio.parsers.csharp import CSharpParser
 from ossie_studio.parsers.demo import DemoJsonSchemaParser
+from ossie_studio.parsers.graphql import GraphQLParser
 from ossie_studio.parsers.kotlin_java import KotlinJavaParser
 from ossie_studio.parsers.markdown import MarkdownPlugin
 from ossie_studio.parsers.openapi import OpenApiParser
 from ossie_studio.parsers.python import PythonParser
 from ossie_studio.parsers.sqlserver_project import SqlServerProjectParser
 from ossie_studio.parsers.typescript import TypeScriptParser
+from ossie_studio.parsers.wsdl import WsdlParser
 
 # Plugins **en dur** pour l'instant. L'interface et le registre sont pensés pour
 # qu'on puisse en brancher d'autres plus tard sans relivrer l'application.
@@ -19,10 +21,14 @@ _PYTHON = PythonParser()
 _TYPESCRIPT = TypeScriptParser()
 _KOTLIN_JAVA = KotlinJavaParser()
 _SQLSERVER_PROJECT = SqlServerProjectParser()
-_OPENAPI = OpenApiParser()
-# Le même parseur `openapi`, pour une source Git : il cherche les contrats parmi
-# les YAML / JSON du dépôt (reconnaissance par contenu) — ticket 56be38c6.
-_OPENAPI_REPO = OpenApiParser(repository=True)
+# Le parseur `openapi` d'une source Git : il cherche les contrats parmi les YAML /
+# JSON du dépôt (reconnaissance par contenu) — ticket 56be38c6. Le dépôt de contrats
+# se fait dans l'espace Contrats (ticket e3ea0336).
+_OPENAPI_REPO = OpenApiParser()
+# Les contrats GraphQL et WSDL d'une source Git (ticket e98c93a1), reconnus eux aussi
+# par leur contenu.
+_GRAPHQL = GraphQLParser()
+_WSDL = WsdlParser()
 
 # Plugins appliqués au **code** d'une source Git (choisis par le manifeste, défaut
 # : tous). `openapi` en fait partie depuis le ticket 56be38c6 : sans risque par
@@ -36,6 +42,8 @@ _CODE_PLUGINS: tuple[Plugin, ...] = (
     _DEMO,
     _MARKDOWN,
     _OPENAPI_REPO,
+    _GRAPHQL,
+    _WSDL,
 )
 _ALL_PLUGINS: tuple[Plugin, ...] = (
     _CSHARP,
@@ -45,7 +53,9 @@ _ALL_PLUGINS: tuple[Plugin, ...] = (
     _SQLSERVER_PROJECT,
     _DEMO,
     _MARKDOWN,
-    _OPENAPI,
+    _OPENAPI_REPO,
+    _GRAPHQL,
+    _WSDL,
 )
 
 
@@ -59,11 +69,6 @@ def code_plugins() -> tuple[Plugin, ...]:
     return _CODE_PLUGINS
 
 
-def openapi_plugin() -> Plugin:
-    """Le plugin qui traite les contrats **déposés** d'une source OpenAPI."""
-    return _OPENAPI
-
-
 def plugin_by_id(plugin_id: str) -> Plugin | None:
     return next((p for p in _ALL_PLUGINS if p.id == plugin_id), None)
 
@@ -75,10 +80,18 @@ def unknown_code_parseur(parseurs: list[str]) -> str | None:
     return next((pid for pid in parseurs if pid not in known), None)
 
 
+def _by_content(plugin: Plugin) -> bool:
+    """Le plugin reconnaît ses fichiers par leur contenu (méthode `claims`) : un
+    contrat OpenAPI, GraphQL ou WSDL. Deux tels plugins peuvent partager un motif
+    (`**/*.json`) sans se disputer un fichier : chacun ne prend que les siens."""
+    return getattr(plugin, "claims", None) is not None
+
+
 def conflicting_glob(parseurs: list[str]) -> str | None:
     """Un motif globing pris en charge par deux des parseurs choisis, s'il existe
-    (pour refuser deux parseurs qui se disputent le même fichier)."""
-    owner: dict[str, str] = {}
+    (pour refuser deux parseurs qui se disputent le même fichier). Deux parseurs qui
+    reconnaissent leurs fichiers par le contenu ne se disputent rien (ticket e98c93a1)."""
+    owner: dict[str, Plugin] = {}
     # Les instances « source Git » (dont `openapi` en mode dépôt), pas celles
     # des types de source : ce sont leurs motifs qui se disputent les fichiers.
     by_id = {p.id: p for p in _CODE_PLUGINS}
@@ -87,10 +100,19 @@ def conflicting_glob(parseurs: list[str]) -> str | None:
         if plugin is None:
             continue
         for pattern in plugin.globs():
-            if pattern in owner and owner[pattern] != pid:
-                return pattern
-            owner[pattern] = pid
+            other = owner.get(pattern)
+            if other is not None and other.id != pid:
+                if not (_by_content(other) and _by_content(plugin)):
+                    return pattern
+                continue
+            owner[pattern] = plugin
     return None
+
+
+def contract_plugins() -> list[Plugin]:
+    """Les parseurs de contrats d'une source Git (OpenAPI, GraphQL, WSDL), pour
+    « Rechercher les contrats »."""
+    return [_OPENAPI_REPO, _GRAPHQL, _WSDL]
 
 
 def select_code_plugins(parseurs: list[str] | None) -> list[Plugin]:
@@ -114,20 +136,14 @@ def plugin_usage(sources: list[tuple[str, str, str, list[str] | None]]) -> dict[
 
     - source Git : les parseurs nommés par son manifeste, ou tous les parseurs
       de code s'il n'en nomme aucun (c'est ce que la collecte lance) ;
-    - source de contrats déposés : le plugin `openapi` ;
     - source base de données : un extracteur SQL, pas un plugin installé — rien.
     Un parseur inconnu de l'installation est ignoré (Gael, cadrage du 24/11).
     """
-    from ossie_studio.sources.manifest import GIT_TYPE, OPENAPI_TYPE
+    from ossie_studio.sources.manifest import GIT_TYPE
 
     usage: dict[str, list[str]] = {}
     for slug, _label, source_type, parseurs in sources:
-        if source_type == GIT_TYPE:
-            ids = [p.id for p in select_code_plugins(parseurs)]
-        elif source_type == OPENAPI_TYPE:
-            ids = [_OPENAPI.id]
-        else:
-            ids = []
+        ids = [p.id for p in select_code_plugins(parseurs)] if source_type == GIT_TYPE else []
         for pid in dict.fromkeys(ids):
             usage.setdefault(pid, []).append(slug)
     return usage

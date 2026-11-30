@@ -244,11 +244,11 @@ async def test_ecriture_api_sans_capacite_403_avec_rattachement_201(
     async with app.state.pool.acquire() as conn:
         reader = await conn.fetchval(
             "INSERT INTO profiles (name, capabilities) VALUES ('L', $1) RETURNING id",
-            ["spaces:read", "sources:read"],
+            ["spaces:read", "contrats:read"],
         )
         writer = await conn.fetchval(
             "INSERT INTO profiles (name, capabilities) VALUES ('W', $1) RETURNING id",
-            ["sources:declare"],
+            ["contrats:write"],
         )
         user_id = await conn.fetchval(
             "UPDATE users SET profile_id = $1 WHERE email = 'contrib@x.org' RETURNING id", reader
@@ -269,8 +269,10 @@ async def test_ecriture_api_sans_capacite_403_avec_rattachement_201(
             app.state.crypto.encrypt(SecretValue("jeton")),
             space.connection_id,  # type: ignore[attr-defined]
         )
-    body = {"slug": "api-x", "label": "API X", "type": "openapi"}
-    url = f"/api/spaces/{space.id}/branches/{workdir.branch_id}/sources"  # type: ignore[attr-defined]
+    # Une écriture de l'écran sans réseau : créer un contrat (la source `openapi` qui
+    # servait ici a quitté les Sources, ticket e3ea0336).
+    body = {"key": "CTR-X", "name": "API X", "format": "openapi"}
+    url = f"/api/spaces/{space.id}/branches/{workdir.branch_id}/contrats"  # type: ignore[attr-defined]
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         await login(client, "contrib@x.org", "motdepasse-solide")
         app.state.workdir_manager = workdir._manager

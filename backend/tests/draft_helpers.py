@@ -89,10 +89,6 @@ class DraftCollector(SourceCollector):
         kwargs.setdefault("workdir", self.dw)
         return await super().collect(**kwargs)  # type: ignore[arg-type]
 
-    async def collect_openapi(self, **kwargs: object) -> CollectReport:  # type: ignore[override]
-        kwargs.setdefault("workdir", self.dw)
-        return await super().collect_openapi(**kwargs)  # type: ignore[arg-type]
-
     async def collect_sql(self, **kwargs: object) -> CollectReport:  # type: ignore[override]
         kwargs.setdefault("workdir", self.dw)
         return await super().collect_sql(**kwargs)  # type: ignore[arg-type]

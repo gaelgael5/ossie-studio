@@ -20,9 +20,9 @@ GIT_TYPE = "git"
 # Les types « base » partagent la même forme de paramètres ; le type vaut le
 # moteur de la connexion choisie.
 DB_TYPES = ("postgres", "sqlserver", "snowflake")
-# Source alimentée par **dépôt de fichiers** (contrats OpenAPI) : pas de connexion.
-OPENAPI_TYPE = "openapi"
-SOURCE_TYPES = (GIT_TYPE, *DB_TYPES, OPENAPI_TYPE)
+# Le dépôt de contrats a quitté les Sources pour l'espace Contrats (ticket e3ea0336) :
+# une source `openapi` encore présente est signalée « type inconnu », sans plantage.
+SOURCE_TYPES = (GIT_TYPE, *DB_TYPES)
 
 # Clés autorisées, par type. Toute autre clé est refusée (manifeste strict).
 _GIT_KEYS = {"repository", "branch", "directories", "parsers", "exclusions"}
@@ -103,11 +103,7 @@ def _validate(data: dict[str, Any]) -> list[str]:
         errors.append("type_unknown")
 
     connection = data.get("connection")
-    if source_type == OPENAPI_TYPE:
-        # Source par dépôt : pas de connexion.
-        if isinstance(connection, str) and connection.strip():
-            errors.append("connection_forbidden")
-    elif not isinstance(connection, str) or not connection.strip():
+    if not isinstance(connection, str) or not connection.strip():
         errors.append("connection_required")
 
     params = data.get("parameters")
@@ -117,9 +113,6 @@ def _validate(data: dict[str, Any]) -> list[str]:
         errors += _validate_git_params(params)
     elif source_type in DB_TYPES:
         errors += _validate_db_params(params)
-    elif source_type == OPENAPI_TYPE and params:
-        # Aucun paramètre : les contrats vivent dans contrats/, pas dans le manifeste.
-        errors.append("parameters_forbidden")
 
     errors += validate_tri_rules(data.get("triage"))
     return errors

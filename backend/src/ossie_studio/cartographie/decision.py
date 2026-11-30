@@ -2,7 +2,7 @@
 décisions DMN »). Aligné sur le format d'un processus BPMN (`process.py`, Gael le
 30/11 : « ok »).
 
-Une décision = **un fichier XML DMN standard** (DMN 1.2 à 1.5), dessin compris (section
+Une décision = **un fichier XML DMN standard** (DMN 1.2 à 1.6), dessin compris (section
 **DMNDI**), rangé dans `cartographie/decisions/<clé en minuscules>.dmn`. La clé suit la
 règle des clés de la cartographie (majuscules, chiffres, tirets, unique, figée) ; c'est
 l'`id` du `dmn:definitions`. Elle est distincte de la clé de l'objet détaillé : le
@@ -63,12 +63,14 @@ DMNDI15_NS = "https://www.omg.org/spec/DMN/20230324/DMNDI/"
 DC_NS = "http://www.omg.org/spec/DMN/20180521/DC/"
 DI_NS = "http://www.omg.org/spec/DMN/20180521/DI/"
 DECISION_SUFFIX = ".dmn"
-# Les espaces de noms du modèle DMN, par version (1.2 à 1.5).
+# Les espaces de noms du modèle DMN, par version (1.2 à 1.6). L'éditeur urban-dmn
+# (ticket 370d1409) enregistre en DMN 1.6, avec le dessin DMNDI de la 1.5.
 DMN_NAMESPACES = {
     "http://www.omg.org/spec/DMN/20180521/MODEL/": "1.2",
     "https://www.omg.org/spec/DMN/20191111/MODEL/": "1.3",
     "https://www.omg.org/spec/DMN/20211108/MODEL/": "1.4",
     "https://www.omg.org/spec/DMN/20230324/MODEL/": "1.5",
+    "https://www.omg.org/spec/DMN/20240513/MODEL/": "1.6",
 }
 
 # Ce qu'une Input Data ou une Knowledge Source peut désigner, par type ArchiMate : une
@@ -150,7 +152,7 @@ class Decision:
 
     id: str  # id du dmn:definitions
     name: str
-    version: str  # 1.2 à 1.5
+    version: str  # 1.2 à 1.6
     references: list[Reference] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
     shapes: list[Shape] = field(default_factory=list)

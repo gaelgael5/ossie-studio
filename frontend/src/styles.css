@@ -1944,6 +1944,17 @@ td .raw-ref-menu {
   background: var(--danger-bg);
   border-color: transparent;
 }
+/* Contrat ou document exposé dans l'espace Contrats (ticket 072448de). */
+.raw-badge-exposed {
+  color: var(--success);
+  background: var(--success-bg);
+  border-color: transparent;
+  text-decoration: none;
+}
+.exposure-panel {
+  margin: 8px 0;
+  flex-wrap: wrap;
+}
 .raw-tag {
   font-size: 0.68rem;
   font-weight: 600;
@@ -2703,6 +2714,15 @@ td .raw-ref-menu {
   color: #5b21b6;
   background: #ede9fe;
 }
+/* GraphQL et WSDL (ticket 072448de) : même forme, autre teinte. */
+.raw-glyph-graphql {
+  color: #9d174d;
+  background: #fce7f3;
+}
+.raw-glyph-wsdl {
+  color: #1e40af;
+  background: #dbeafe;
+}
 .oas-head {
   display: flex;
   gap: 12px;
@@ -2911,7 +2931,7 @@ td .raw-ref-menu {
 /* --- Référentiels (epic « Référentiels ») ------------------------------------ */
 .ref-layout {
   display: grid;
-  grid-template-columns: minmax(220px, 280px) 1fr;
+  grid-template-columns: minmax(240px, 300px) 1fr;
   gap: 16px;
   align-items: start;
 }
@@ -4658,6 +4678,145 @@ urban-bpmn {
   --ub-fond: var(--bg);
   --ub-bordure: var(--border);
   --ub-accent: var(--primary);
+}
+/* L'éditeur d'une décision (ticket 370d1409) : la boîte à outils d'Ossie à gauche, le
+   composant urban-dmn à droite. */
+.carto-dmn-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) 1fr;
+  gap: 12px;
+  align-items: start;
+  margin-top: 8px;
+}
+@media (max-width: 900px) {
+  .carto-dmn-layout {
+    grid-template-columns: 1fr;
+  }
+}
+.carto-decision-editor {
+  isolation: isolate;
+  height: calc(100vh - 300px);
+  min-height: 480px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+.carto-decision-editor urban-dmn {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* Raccord du composant urban-dmn (son contrat : variables --urban-dmn-*). Posées aussi
+   sur la racine : ses fenêtres flottantes sont rendues hors de l'élément. */
+:root,
+urban-dmn {
+  --urban-dmn-font-family: var(--font-ui);
+  --urban-dmn-font-family-mono: var(--mono);
+  --urban-dmn-accent: var(--primary);
+  --urban-dmn-background: var(--bg);
+  --urban-dmn-surface: var(--panel);
+  --urban-dmn-text: var(--text);
+  --urban-dmn-border: var(--border);
+}
+/* La page d'une décision (Gael, 30/11 : « des marges de 10 pixels sur la gauche, bas,
+   droite ») : les marges de 10 px et la hauteur de la fenêtre viennent des règles de la
+   page d'un modèle (`.carto-model-page`, ticket 98d1dddd) ; ici, la boîte à outils et
+   l'éditeur prennent la hauteur restante. */
+.carto-decision-page .carto-dmn-layout {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+}
+.carto-decision-page .carto-decision-editor {
+  height: auto;
+  /* Une fenêtre basse garde ses 10 px en bas (comme le modèle). */
+  min-height: 320px;
+}
+.carto-decision-page .carto-dmn-toolbox {
+  max-height: none;
+  min-height: 0;
+}
+@media (max-width: 900px) {
+  .carto-decision-page .carto-dmn-layout {
+    grid-template-rows: none;
+  }
+  .carto-decision-page .carto-decision-editor {
+    height: 70vh;
+  }
+}
+.carto-dmn-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.carto-dmn-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 6px 10px;
+}
+.carto-dmn-toolbox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: calc(100vh - 300px);
+  overflow: auto;
+}
+.carto-dmn-tool-group-title {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.carto-dmn-tools {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.carto-dmn-tool {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.carto-dmn-tool:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+.carto-dmn-tool:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.carto-dmn-tool-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.carto-dmn-tool-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.carto-dmn-tool-element {
+  font-size: 11px;
+  color: var(--primary);
 }
 .carto-attach-prompt {
   max-width: 640px;

@@ -316,8 +316,9 @@ CATALOG: tuple[Primitive, ...] = (
         access="write",
         capability="sources:declare",
         description=(
-            "Declare a data source on a branch: Git repository, database, or OpenAPI (contracts "
-            "deposited later). Same checks as the screen. Written to the user's draft."
+            "Declare a data source on a branch: Git repository or database (contracts are "
+            "deposited in the Contracts space, deposit_contract). Same checks as the screen. "
+            "Written to the user's draft."
         ),
         person_only=True,
     ),
@@ -357,25 +358,30 @@ CATALOG: tuple[Primitive, ...] = (
         ),
         person_only=True,
     ),
+    # Déposer et retirer une version d'un contrat de l'espace Contrats (tickets e3ea0336,
+    # 118300dc) : Gael, « les MCP restent, juste ça bouge l'endroit où ça les stocke ».
     Primitive(
         id="deposit_contract",
-        domain="sources",
+        domain="contrats",
         access="write",
-        capability="sources:declare",
+        capability="contrats:write",
         description=(
-            "Deposit an OpenAPI contract (YAML or JSON text) on an OpenAPI source, under a "
-            "version name. Never replaces an existing version: remove it first. Written to "
-            "the user's draft."
+            "Deposit a file as a new version of a contract of the Contracts space, in the "
+            "contract's format (OpenAPI 3.x, GraphQL or WSDL 1.1); a file of another format is "
+            "refused. Never replaces an existing version: remove it first. Nothing is written "
+            "to raw. Written to the user's draft."
         ),
         person_only=True,
     ),
     Primitive(
         id="remove_contract",
-        domain="sources",
+        domain="contrats",
         access="write",
-        capability="sources:declare",
+        capability="contrats:write",
         description=(
-            "Remove a contract version from an OpenAPI source. Written to the user's draft."
+            "Remove a version from a contract of the Contracts space: a deposited file is "
+            "deleted, a version exposed from raw only leaves the contract (raw is untouched). "
+            "Written to the user's draft."
         ),
         person_only=True,
         destructive=True,

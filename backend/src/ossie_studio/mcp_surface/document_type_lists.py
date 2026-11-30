@@ -86,7 +86,6 @@ from ossie_studio.repo_files import DiskFiles, IndexTexts, RepoFiles
 from ossie_studio.sources import source_actions
 from ossie_studio.sources.asset_files import extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
-from ossie_studio.sources.contracts import ContractView
 from ossie_studio.sources.curation import (
     CurationObject,
     list_curation,
@@ -101,7 +100,6 @@ from ossie_studio.sources.explorer_application import (
 )
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
-    CONTRATS_DIR,
     MANIFEST_FILENAME,
     SOURCES_DIR,
     is_valid_source_slug,
@@ -135,7 +133,7 @@ DETAIL_OF = ListFilter(
 DECISION_DETAIL_OF = ListFilter(
     "detail_of", "Key of an object whose type is detailed in DMN: the decisions that detail it."
 )
-SOURCE_TYPE = ListFilter("type", "Type of the source, e.g. 'git', 'snowflake', 'openapi'.")
+SOURCE_TYPE = ListFilter("type", "Type of the source, e.g. 'git', 'snowflake'.")
 RAW_KIND = ListFilter(
     "kind", "Nature of the raw object (its x-kind), e.g. 'module', 'class', 'table', 'view'."
 )
@@ -708,41 +706,6 @@ def _sources_list(provider: _Provider, query: ListQuery) -> list[Item]:
     return out
 
 
-def contracts(root: Path, query: ListQuery) -> list[Item]:
-    """Ce que rendait `list_contracts` : chaque version déposée d'un contrat OpenAPI,
-    ses faits de dépôt (index `contrats.yaml`) et si la collecte l'a pris."""
-    return _contracts(_FileSources(root), query)
-
-
-def contracts_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
-    """`contracts`, tirée de l'index des documents (ticket 3492625e)."""
-    return _contracts(_IndexSources(snap), query)
-
-
-def _contracts(provider: _Provider, query: ListQuery) -> list[Item]:
-    out = []
-    for source in _sources(provider, query):
-        base = f"{source_rel_dir(source)}/{CONTRATS_DIR}"
-        for view in provider.contracts_view(source):
-            entry = view.entry
-            out.append(
-                Item(
-                    {"source": source, "version": entry.version},
-                    f"{source} {entry.version}",
-                    f"{base}/{entry.file}",
-                    # La version déposée est dans l'identité : « version » reste celle du
-                    # document (à donner telle quelle à une écriture).
-                    {
-                        **{k: v for k, v in entry.to_mapping().items() if k != "version"},
-                        "collected": view.collected,
-                    },
-                    text=f"{entry.original_file} {entry.declared_version}",
-                    version=provider.version(f"{base}/{entry.file}"),
-                )
-            )
-    return out
-
-
 # --- Schémas raw et d'assets, en lecture seule (ticket 56f3784a) --------------------------
 
 
@@ -758,9 +721,6 @@ class _FileSources:
 
     def tree(self) -> list[SourceEntry]:
         return source_actions.read_entries(self.root)
-
-    def contracts_view(self, source: str) -> list[ContractView]:
-        return source_actions.read_contracts(self.root, source)
 
     def tri_rules_raw(self, source: str) -> list[dict[str, Any]]:
         return read_tri_rules_raw(self.root, source)
@@ -795,9 +755,6 @@ class _IndexSources:
 
     def tree(self) -> list[SourceEntry]:
         return self.sources.tree()
-
-    def contracts_view(self, source: str) -> list[ContractView]:
-        return self.sources.source(source).contracts_view()
 
     def tri_rules_raw(self, source: str) -> list[dict[str, Any]]:
         return self.sources.source(source).tri_rules_raw()
