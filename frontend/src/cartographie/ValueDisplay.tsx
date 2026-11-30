@@ -7,6 +7,9 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { Dialog } from './DialogParts'
+import { ValueIcon } from '../components/ValueIcon'
+
+export { ValueIcon }
 
 // Affichage personnalisé d'une propriété contrainte sur un référentiel (ticket 65cacaec,
 // Gael : « en fonction de la valeur ajouter une icone spécifique et en couleur »). Les
@@ -39,23 +42,6 @@ export function displayOf(
   return rule && icon ? { svg: icon.svg, color: rule.color, label: icon.label } : null
 }
 
-export function ValueIcon({ svg, color, label, size = 18 }: { svg: string; color: string; label: string; size?: number }) {
-  return (
-    <svg
-      className="carto-value-icon"
-      viewBox="0 0 24 24"
-      width={size}
-      height={size}
-      fill={color}
-      fillRule="evenodd"
-      role="img"
-      aria-label={label}
-    >
-      <title>{label}</title>
-      <path d={svg} />
-    </svg>
-  )
-}
 
 type Row = { icon: string; color: string }
 

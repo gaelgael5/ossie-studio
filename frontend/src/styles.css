@@ -4404,9 +4404,14 @@ td.cell-error {
   padding-left: 18px;
 }
 
-/* Page d'un modèle (ticket f5421cc7) : le diagramme occupe la page. */
+/* Page d'un modèle (ticket f5421cc7) : le diagramme occupe la page. Ticket 98d1dddd
+   (Gael : « sur la gauche, bas et droite tu laisses juste 10 pixels de marge ») : la page
+   d'un modèle quitte les marges de 2,5 cm des autres écrans. */
+.page:has(.carto-model-page) {
+  padding: 16px 10px 10px;
+}
 .carto-model-canvas {
-  height: calc(100vh - 290px);
+  height: calc(100vh - 230px);
   min-height: 480px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -6031,7 +6036,7 @@ body.split-dragging {
 /* Inspecteur du diagramme d'un modèle (ticket 5468fbed) : à la hauteur du diagramme,
  * défilant seul. */
 .carto-model-inspector {
-  max-height: calc(100vh - 290px);
+  max-height: calc(100vh - 230px);
   min-height: 480px;
   overflow: auto;
   padding: 2px 4px 8px 0;
@@ -6220,3 +6225,8 @@ body.split-dragging {
 .carto-rel-filter-row{display:flex;align-items:center;gap:6px;padding:2px 0;min-width:0}
 .carto-rel-filter-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .carto-rel-filter-fold{border:none;background:none;cursor:pointer;color:var(--muted);font-size:12px;white-space:nowrap}
+
+/* Ticket 10283112 : l'icône d'une valeur contrainte dans la property grid. */
+.pg-enum-icon{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.pg-enum-icon > .select{flex:1}
+.pg-seg .carto-value-icon{margin-right:4px;vertical-align:-3px}

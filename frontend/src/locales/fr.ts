@@ -6,6 +6,7 @@ export const fr = {
     pgYes: 'Oui',
     pgNo: 'Non',
     pgEditValue: 'Modifier {{name}}',
+    pgReadValue: 'Lire {{name}}',
     pgClear: 'Effacer {{name}}',
     pgColorPick: 'Couleur de {{name}}',
     pgChipRemove: 'Retirer {{value}}',

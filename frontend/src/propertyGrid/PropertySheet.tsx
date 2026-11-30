@@ -22,6 +22,8 @@ import type {
 } from '@jsonforms/core'
 import { JsonForms, JsonFormsDispatch, withJsonFormsControlProps, withJsonFormsLayoutProps } from '@jsonforms/react'
 import { IconButton } from '../components/IconButton'
+import { ValueIcon } from '../components/ValueIcon'
+import { MarkdownDialog } from '../components/MarkdownDialog'
 import {
   type Control,
   type Schema,
@@ -208,6 +210,16 @@ function shortDate(value: string, lang: string): string {
   return date.toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
+/** L'icône réglée pour une valeur d'énumération (`x-icons`, valeur → tracé, couleur,
+ *  libellé) : l'affichage personnalisé d'une propriété contrainte (tickets 65cacaec et
+ *  10283112). */
+function enumIcon(schema: Schema, value: unknown): ReactNode {
+  const icons = (schema['x-icons'] ?? {}) as Record<string, { svg?: unknown; color?: unknown; label?: unknown }>
+  const icon = isEmpty(value) ? undefined : icons[String(value)]
+  if (!icon || typeof icon.svg !== 'string' || typeof icon.color !== 'string') return null
+  return <ValueIcon svg={icon.svg} color={icon.color} label={typeof icon.label === 'string' ? icon.label : String(value)} size={16} />
+}
+
 /** La valeur en lecture : texte normal, tiret atténué si vide (en formulaire : « Non
  *  renseigné », ou « Non » pour un interrupteur). */
 function ValueView({ schema, value, control }: { schema: Schema; value: unknown; control: Control }) {
@@ -220,7 +232,17 @@ function ValueView({ schema, value, control }: { schema: Schema; value: unknown;
   if (control === 'switch') {
     return value ? <span>{t('pgYes')}</span> : <span className="pg-empty">{t('pgNo')}</span>
   }
-  if (control === 'segmented' || control === 'select') return <span>{enumLabel(schema, value)}</span>
+  if (control === 'segmented' || control === 'select') {
+    const icon = enumIcon(schema, value)
+    return icon ? (
+      <span className="pg-enum-icon">
+        {icon}
+        {enumLabel(schema, value)}
+      </span>
+    ) : (
+      <span>{enumLabel(schema, value)}</span>
+    )
+  }
   if (control === 'scale') {
     const range = scaleOf(schema)
     const n = Number(value)
@@ -309,6 +331,7 @@ function Editor({
             className={`pg-seg${value === option ? ' active' : ''}`}
             onClick={() => choose(option)}
           >
+            {enumIcon(schema, option)}
             {enumLabel(schema, option)}
           </button>
         ))}
@@ -317,7 +340,8 @@ function Editor({
   }
   if (control === 'select') {
     const unset = typeof schema['x-unset'] === 'string' ? (schema['x-unset'] as string) : t('refPanelEmptyOption')
-    return (
+    const icon = enumIcon(schema, value)
+    const select = (
       <select autoFocus aria-label={label} className="select pg-input" value={isEmpty(value) ? '' : String(value)} onChange={(e) => choose(enumValue(schema, e.target.value))}>
         <option value="">{unset}</option>
         {(enumOf(schema) ?? []).map((option) => (
@@ -326,6 +350,15 @@ function Editor({
           </option>
         ))}
       </select>
+    )
+    // Une liste native ne montre que du texte : l'icône de la valeur choisie à côté.
+    return icon ? (
+      <span className="pg-enum-icon">
+        {icon}
+        {select}
+      </span>
+    ) : (
+      select
     )
   }
   if (control === 'switch') {
@@ -513,6 +546,8 @@ function SheetControl(props: ControlProps) {
   const initial = useRef<unknown>(undefined)
   const valueButton = useRef<HTMLButtonElement>(null)
   const wasOpen = useRef(false)
+  // Ticket ae88ff34 : un champ multiligne se lit et se rédige dans une fenêtre, en Markdown.
+  const [long, setLong] = useState(false)
   useEffect(() => {
     // Ligne refermée : le focus revient sur sa valeur (Tab reprend de là).
     if (wasOpen.current && !open) valueButton.current?.focus()
@@ -536,6 +571,40 @@ function SheetControl(props: ControlProps) {
   }
   const onBlur = (e: FocusEvent<HTMLDivElement>) => {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) close()
+  }
+  if (control === 'textarea') {
+    const text = isEmpty(data) ? '' : String(data)
+    return (
+      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hint}>
+        {editable || text ? (
+          <button
+            ref={valueButton}
+            type="button"
+            className="pg-value"
+            aria-label={t(editable ? 'pgEditValue' : 'pgReadValue', { name })}
+            onClick={() => setLong(true)}
+          >
+            <ValueView schema={schema as Schema} value={data} control={control} />
+          </button>
+        ) : (
+          <span className="pg-value pg-value-static">
+            <ValueView schema={schema as Schema} value={data} control={control} />
+          </span>
+        )}
+        {long ? (
+          <MarkdownDialog
+            title={name}
+            initial={text}
+            readOnly={!editable}
+            onApply={(next) => {
+              set(next.trim() === '' ? undefined : next.replace(/\n+$/, ''))
+              setLong(false)
+            }}
+            onClose={() => setLong(false)}
+          />
+        ) : null}
+      </Row>
+    )
   }
   return (
     <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hint}>
