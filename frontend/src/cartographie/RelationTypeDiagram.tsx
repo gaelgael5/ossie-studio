@@ -1,0 +1,230 @@
+import { useEffect, useMemo } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import type { CartoRelationSide } from '../apiClient'
+import { IconButton } from '../components/IconButton'
+import { cartoObjectPath } from './ObjectsTab'
+
+// Le diagramme d'un type de relation autour d'un objet (ticket 7f35a574, Gael : « un
+// diagramme pour chaque type de relation, comme ceux faits pour les collectes »). Même
+// dessin que le graphe de l'explorateur raw (RawGraph) et mêmes classes `raw-graph-*` :
+// l'objet au centre, ceux qui le relient à gauche, ceux qu'il relie à droite. SVG maison
+// en colonnes, comme là-bas : quelques dizaines de boîtes, pas besoin d'une bibliothèque.
+// Les données sont celles de la fiche : aucun appel de plus.
+
+const NODE_W = 200
+const NODE_H = 46
+const COL_GAP = 150
+const ROW_GAP = 22
+const PAD = 24
+// Écart vertical entre deux flèches d'un même couple d'objets (deux relations « Communique »
+// vers le même CRM) : chaque relation garde sa flèche, sans doublon de boîte.
+const PARALLEL_GAP = 9
+
+interface Node {
+  id: string
+  title: string
+  key: string | null
+  ref: string | null
+  typeTitle: string | null
+  exists: boolean
+}
+
+interface Edge {
+  relation: CartoRelationSide
+  node: string
+  direction: 'out' | 'in'
+}
+
+const nodeId = (direction: 'out' | 'in', r: CartoRelationSide) => `${direction}:${r.other.ref ?? r.other.key ?? r.ref}`
+
+export function RelationTypeDiagram({
+  center,
+  typeTitle,
+  outgoing,
+  incoming,
+  labelOf,
+  onClose,
+}: {
+  center: { name: string; key: string; typeTitle: string }
+  typeTitle: string
+  /** Les relations de ce seul type, dans chaque sens. */
+  outgoing: CartoRelationSide[]
+  incoming: CartoRelationSide[]
+  /** Le libellé d'une flèche : le nom de la relation, sinon son verbe. */
+  labelOf: (r: CartoRelationSide, direction: 'out' | 'in') => string
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const title = t('cartoRelDiagramTitle', { relation: typeTitle, name: center.name })
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  const layout = useMemo(() => {
+    const columns: Record<'in' | 'out', Node[]> = { in: [], out: [] }
+    const edges: Edge[] = []
+    for (const [direction, rows] of [
+      ['in', incoming],
+      ['out', outgoing],
+    ] as const) {
+      for (const r of rows) {
+        const id = nodeId(direction, r)
+        if (!columns[direction].some((n) => n.id === id)) {
+          columns[direction].push({
+            id,
+            title: r.other.name ?? r.other.key ?? '?',
+            key: r.other.key,
+            ref: r.other.exists ? r.other.ref : null,
+            typeTitle: r.other.type_title,
+            exists: r.other.exists,
+          })
+        }
+        edges.push({ relation: r, node: id, direction })
+      }
+      columns[direction].sort((a, b) => a.title.localeCompare(b.title))
+    }
+    const tallest = Math.max(1, columns.in.length, columns.out.length)
+    const height = PAD * 2 + tallest * (NODE_H + ROW_GAP) - ROW_GAP
+    const columnX = { in: PAD, center: PAD + NODE_W + COL_GAP, out: PAD + 2 * (NODE_W + COL_GAP) }
+    const pos = new Map<string, { x: number; y: number }>()
+    for (const direction of ['in', 'out'] as const) {
+      const column = columns[direction]
+      const top = (height - (column.length * (NODE_H + ROW_GAP) - ROW_GAP)) / 2
+      column.forEach((n, i) => pos.set(n.id, { x: columnX[direction], y: top + i * (NODE_H + ROW_GAP) }))
+    }
+    const centerPos = { x: columnX.center, y: (height - NODE_H) / 2 }
+    // Rang de chaque flèche parmi celles du même objet, pour les écarter.
+    const siblings = new Map<string, number>()
+    for (const e of edges) siblings.set(e.node, (siblings.get(e.node) ?? 0) + 1)
+    const seen = new Map<string, number>()
+    const placed = edges.map((e) => {
+      const rank = seen.get(e.node) ?? 0
+      seen.set(e.node, rank + 1)
+      const offset = (rank - ((siblings.get(e.node) ?? 1) - 1) / 2) * PARALLEL_GAP
+      return { ...e, offset }
+    })
+    const width = PAD * 2 + 3 * NODE_W + 2 * COL_GAP
+    return { columns, edges: placed, pos, centerPos, width, height }
+  }, [incoming, outgoing])
+
+  const open = (n: Node) => {
+    if (!n.ref) return
+    onClose()
+    navigate(cartoObjectPath(n.ref))
+  }
+  const short = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
+  return (
+    <div className="modal-backdrop">
+      <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel carto-rel-diagram">
+        <div className="row modal-head">
+          <h2>{title}</h2>
+          <IconButton icon="close" label={t('close')} onClick={onClose} />
+        </div>
+        <p className="muted small">
+          {t('cartoRelDiagramHint', { incoming: incoming.length, outgoing: outgoing.length })}
+        </p>
+        <div className="raw-graph-canvas">
+          <svg
+            width={layout.width}
+            height={layout.height}
+            viewBox={`0 0 ${layout.width} ${layout.height}`}
+            role="img"
+            aria-label={title}
+          >
+            <defs>
+              <marker id="carto-rel-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" className="raw-graph-arrow" />
+              </marker>
+            </defs>
+            {layout.edges.map((e) => {
+              const other = layout.pos.get(e.node)
+              if (!other) return null
+              const c = layout.centerPos
+              // Entrante : de l'objet de gauche vers le centre ; sortante : du centre vers la droite.
+              const [x1, y1, x2, y2] =
+                e.direction === 'in'
+                  ? [other.x + NODE_W, other.y + NODE_H / 2 + e.offset, c.x, c.y + NODE_H / 2 + e.offset]
+                  : [c.x + NODE_W, c.y + NODE_H / 2 + e.offset, other.x, other.y + NODE_H / 2 + e.offset]
+              const bend = Math.max(40, (x2 - x1) / 2)
+              const d = `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`
+              // Le libellé se pose près de l'objet lié, là où les flèches sont déjà écartées.
+              const lx = e.direction === 'in' ? x1 + 8 : x2 - 8
+              const ly = (e.direction === 'in' ? y1 : y2) - 4
+              return (
+                <g key={e.relation.ref} className="raw-graph-edge" data-testid={`carto-rel-edge-${e.relation.ref}`}>
+                  <title>{`${e.relation.name || e.relation.key} (${e.relation.key})`}</title>
+                  <path d={d} markerEnd="url(#carto-rel-arrow)" />
+                  <text x={lx} y={ly} textAnchor={e.direction === 'in' ? 'start' : 'end'}>
+                    {short(labelOf(e.relation, e.direction), 28)}
+                  </text>
+                </g>
+              )
+            })}
+            <g className="raw-graph-node center" transform={`translate(${layout.centerPos.x},${layout.centerPos.y})`} aria-label={center.name}>
+              <rect width={NODE_W} height={NODE_H} rx="4" />
+              <text x="10" y="19" className="raw-graph-node-title">
+                {short(center.name, 25)}
+              </text>
+              <text x="10" y="36" className="raw-graph-node-sub">
+                {short(`${center.typeTitle} · ${center.key}`, 30)}
+              </text>
+            </g>
+            {[...layout.columns.in, ...layout.columns.out].map((n) => {
+              const p = layout.pos.get(n.id)
+              if (!p) return null
+              return (
+                <g
+                  key={n.id}
+                  className={`raw-graph-node${n.ref ? '' : ' external'}`}
+                  transform={`translate(${p.x},${p.y})`}
+                  role={n.ref ? 'link' : undefined}
+                  tabIndex={n.ref ? 0 : undefined}
+                  aria-label={n.ref ? t('cartoRelDiagramOpen', { name: n.title }) : n.title}
+                  onClick={() => open(n)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') open(n)
+                  }}
+                >
+                  <title>{n.exists ? n.title : t('cartoRelDiagramMissing', { key: n.key ?? '' })}</title>
+                  <rect width={NODE_W} height={NODE_H} rx="4" />
+                  <text x="10" y="19" className="raw-graph-node-title">
+                    {short(n.title, 25)}
+                  </text>
+                  <text x="10" y="36" className="raw-graph-node-sub">
+                    {short([n.typeTitle, n.key].filter(Boolean).join(' · '), 30)}
+                  </text>
+                </g>
+              )
+            })}
+          </svg>
+        </div>
+        <div className="row modal-foot">
+          <button type="button" className="btn" onClick={onClose}>
+            {t('close')}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Les types de relation présents sur la fiche, avec leurs relations dans chaque sens. */
+export function relationTypesOf(outgoing: CartoRelationSide[], incoming: CartoRelationSide[]) {
+  const byType = new Map<string, { type: string; title: string; outgoing: CartoRelationSide[]; incoming: CartoRelationSide[] }>()
+  const entry = (r: CartoRelationSide) => {
+    const found = byType.get(r.type) ?? { type: r.type, title: r.type_title, outgoing: [], incoming: [] }
+    byType.set(r.type, found)
+    return found
+  }
+  for (const r of outgoing) entry(r).outgoing.push(r)
+  for (const r of incoming) entry(r).incoming.push(r)
+  return [...byType.values()].sort((a, b) => a.title.localeCompare(b.title))
+}

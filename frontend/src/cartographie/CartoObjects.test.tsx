@@ -455,6 +455,18 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(screen.queryByRole('textbox', { name: 'éditeur Description de Commande' })).not.toBeInTheDocument()
   })
 
+  it('un diagramme par type de relation : objet au centre, liens du type, Échap ferme (ticket 7f35a574)', async () => {
+    setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Diagramme Accès · 1' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Relations « Accès » de Prise de commande' })
+    expect(within(dialog).getByText('À gauche, les 0 objets qui le relient ; à droite, les 1 qu’il relie. Un clic sur un objet ouvre sa fiche.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: 'Ouvrir Commande' })).toBeInTheDocument()
+    expect(within(dialog).getByTestId('carto-rel-edge-acces/REL-ECRIT-COMMANDE')).toHaveTextContent('Écrit la commande')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'Relations « Accès » de Prise de commande' })).not.toBeInTheDocument()
+  })
+
   it('supprimer : refusé si utilisé (relation nommée), sinon le fichier disparaît (critère 9)', async () => {
     setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     await screen.findByRole('heading', { name: 'Prise de commande' })

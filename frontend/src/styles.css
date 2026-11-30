@@ -4051,6 +4051,17 @@ td.cell-error {
   padding: 8px 12px;
   margin-top: -4px;
 }
+/* Ticket 7f35a574 : les boutons des diagrammes par type, et la fenêtre large. */
+.carto-rel-diagrams {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.modal-panel.carto-rel-diagram {
+  width: min(1100px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+}
 .carto-in-use {
   margin: 0;
   background: var(--warn-bg);
