@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -160,6 +160,7 @@ function setup(
   const detail = options.detail ?? detailOf()
   // Ticket 18f04aa8 : après « Corriger », le type relu n'a plus ses écarts caducs.
   let repaired = false
+  let iconsCreated = false
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -192,6 +193,18 @@ function setup(
           ],
           domains: [{ name: 'ventes', label: 'Ventes' }],
         }
+      // Affichage par valeur et référentiel d'icônes (ticket 65cacaec).
+      else if (path === `${BASE}/types/processus-de-vente/affichage` && method === 'GET')
+        body = {
+          slug: 'processus-de-vente',
+          rules: [{ property: 'canal', value: 'web', icon: 'valide', color: '#2e7d32' }],
+          icons: iconsCreated ? [{ code: 'valide', label: 'Validé', svg: 'M5 12l5 5 9-10' }, { code: 'refus', label: 'Refus', svg: 'M6 6l12 12' }] : null,
+          properties: [{ property: 'canal', referentiel: 'canaux', values: [{ value: 'boutique', hint: 'Boutique' }, { value: 'web', hint: 'Site' }] }],
+        }
+      else if (path === `${BASE}/icones` && method === 'POST') {
+        iconsCreated = true
+        body = { created: true, referentiel: 'icones', revision: 'draft:8' }
+      } else if (path === `${BASE}/types/processus-de-vente/affichage/canal` && method === 'PUT') body = { slug: 'processus-de-vente', rules: [], icons: [], properties: [], revision: 'draft:9' }
       // Exhaustivité d'une propriété et création d'un référentiel (ticket f16cdab5).
       else if (path === `${BASE}/types/processus-de-vente/proprietes/canal/valeurs`)
         body = { property: 'canal', objects: 4, empty: 1, other: 0, values: [{ value: 'web', count: 2 }, { value: 'boutique', count: 1 }] }
@@ -971,6 +984,45 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     const dialog = await screen.findByRole('dialog', { name: /Exhaustivité de/ })
     expect(await within(dialog).findByRole('row', { name: /boutique 1/ })).toBeInTheDocument()
     expect(within(dialog).queryByRole('button', { name: /Créer le référentiel/ })).toBeNull()
+  })
+
+  it('« Personnaliser l’affichage » : création du référentiel d’icônes, puis une icône et une couleur par valeur (ticket 65cacaec)', async () => {
+    const calls = await open({
+      capabilities: ['cartographie:read', 'cartographie:write', 'referentiels:write'],
+      detail: { ...detailOf({ properties: PROPS, categories: CATS }), constraints: [{ property: 'canal', kind: 'referentiel', target: 'canaux', editable: true }] },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(await within(inspector()).findByRole('button', { name: 'Personnaliser l’affichage' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Affichage de « canal »' })
+    expect(await within(dialog).findByText('Le référentiel d’icônes n’existe pas encore dans cet espace.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('combobox', { name: 'Icône de web' })).toBeDisabled()
+    await user.click(within(dialog).getByRole('button', { name: 'Créer le référentiel d’icônes' }))
+    const icon = await within(dialog).findByRole('combobox', { name: 'Icône de boutique' })
+    await waitFor(() => expect(icon).toBeEnabled())
+    expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/cartographie/icones'))).toBe(true)
+    // La règle enregistrée se retrouve ; on en ajoute une sur « boutique ».
+    expect(within(dialog).getByRole('combobox', { name: 'Icône de web' })).toHaveValue('valide')
+    await user.selectOptions(icon, 'Refus')
+    fireEvent.input(within(dialog).getByLabelText('Couleur de boutique'), { target: { value: '#c62828' } })
+    expect(within(dialog).getByRole('img', { name: 'Refus' })).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Affichage de « canal »' })).not.toBeInTheDocument())
+    const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/affichage/canal'))!
+    expect(JSON.parse(put.body!)).toEqual({
+      rules: [
+        { value: 'boutique', icon: 'refus', color: '#c62828' },
+        { value: 'web', icon: 'valide', color: '#2e7d32' },
+      ],
+    })
+  })
+
+  it('« Personnaliser l’affichage » absent tant que la propriété n’a pas de contrainte « Référentiel » enregistrée (ticket 65cacaec)', async () => {
+    await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await within(inspector()).findByRole('button', { name: 'Voir l’exhaustivité de la propriété' })
+    expect(within(inspector()).queryByRole('button', { name: 'Personnaliser l’affichage' })).toBeNull()
   })
 
   it('« Champ calculé » : case, template JSLT et mode ; envoyé avec le type ; aussi sur « nom » (ticket 3846b80d)', async () => {

@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
-import type { CartoLinkChoices, CartoObjectReferentielLink } from '../apiClient'
+import type { CartoDisplay, CartoLinkChoices, CartoObjectReferentielLink } from '../apiClient'
 import { ReferentielFields, linkedProperties } from './ReferentielFields'
 import type { Props } from './FoldedProperties'
 
@@ -66,5 +66,43 @@ describe('Fiche d’un objet — valeurs des référentiels (ticket 43478978)', 
     setup({ pays: 'IT' }, [{ referentiel: 'pays', title: 'Pays', properties: ['pays'], value: 'IT', parts: ['IT'], status: 'absent' }])
     expect(screen.getByRole('combobox', { name: 'pays' })).toHaveDisplayValue('IT (absente du référentiel)')
     expect(screen.getByText('absente du référentiel : choisissez une valeur du référentiel')).toBeInTheDocument()
+  })
+})
+
+describe('Fiche d’un objet — affichage par valeur (ticket 65cacaec)', () => {
+  const DISPLAY: CartoDisplay = {
+    slug: 'application',
+    rules: [
+      { property: 'pays', value: 'FR', icon: 'valide', color: '#2e7d32' },
+      { property: 'pays', value: 'DE', icon: 'disparue', color: '#c62828' },
+    ],
+    icons: [{ code: 'valide', label: 'Validé', svg: 'M5 12l5 5 9-10' }],
+    properties: [],
+  }
+  function show(values: Props, display: CartoDisplay = DISPLAY) {
+    render(
+      <MemoryRouter>
+        <ReferentielFields choices={CHOICES} values={values} saved={values} detailLinks={[]} readOnly onChange={vi.fn()} display={display} />
+      </MemoryRouter>,
+    )
+  }
+
+  it('l’icône réglée, dans sa couleur, devant la valeur', () => {
+    show({ pays: 'FR' })
+    const icon = screen.getByRole('img', { name: 'Validé' })
+    expect(icon).toHaveAttribute('stroke', '#2e7d32')
+    expect(icon.querySelector('path')).toHaveAttribute('d', 'M5 12l5 5 9-10')
+    expect(screen.getByTestId('carto-value-icon-pays')).toHaveTextContent('FR')
+  })
+
+  it('sans règle, icône disparue ou référentiel d’icônes absent : la valeur s’affiche comme avant', () => {
+    show({ pays: 'DE' })
+    expect(screen.queryByRole('img')).toBeNull()
+    screen.getByRole('combobox', { name: 'pays' })
+  })
+
+  it('référentiel d’icônes supprimé : aucune icône, aucune erreur', () => {
+    show({ pays: 'FR' }, { ...DISPLAY, icons: null })
+    expect(screen.queryByRole('img')).toBeNull()
   })
 })

@@ -5,6 +5,7 @@ import { createAjv } from '@jsonforms/core'
 import type { CartoCategories, CartoComputed, CartoConstraint, CartoConstraintTargets } from '../apiClient'
 import { ConstraintField } from './ConstraintField'
 import { PropertyValuesDialog } from './PropertyValuesDialog'
+import { DisplayDialog } from './ValueDisplay'
 import { BASE_FIELDS, ComputedField } from './ComputedField'
 import type { RefModel } from '../referentiels/modelRules'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
@@ -400,6 +401,7 @@ function PropertyInspector({
 }) {
   const { t } = useTranslation()
   const [showValues, setShowValues] = useState(false)
+  const [showDisplay, setShowDisplay] = useState(false)
   const current = useMemo(
     () => settingsOf(name, schema, requiredOf(model).includes(name), cats.properties[name]),
     [name, schema, model, cats],
@@ -472,7 +474,26 @@ function PropertyInspector({
           <button type="button" className="btn btn-sm" onClick={() => setShowValues(true)}>
             {t('cartoExhaustiveButton')}
           </button>
+          {/* Ticket 65cacaec : seulement une fois la contrainte « Référentiel » enregistrée
+              (à clé simple) ; l'affichage se règle sur les valeurs de ce référentiel. */}
+          {savedConstraint?.kind === 'referentiel' && savedConstraint.editable !== false ? (
+            <button type="button" className="btn btn-sm" onClick={() => setShowDisplay(true)}>
+              {t('cartoDisplayButton')}
+            </button>
+          ) : null}
         </div>
+      ) : null}
+      {showDisplay && exhaustive ? (
+        <DisplayDialog
+          spaceId={exhaustive.spaceId}
+          branchId={exhaustive.branchId}
+          typeSlug={exhaustive.typeSlug}
+          property={name}
+          propertyTitle={titleText ?? name}
+          readOnly={readOnly}
+          canCreateIcons={exhaustive.canCreate}
+          onClose={() => setShowDisplay(false)}
+        />
       ) : null}
       {showValues && exhaustive ? (
         <PropertyValuesDialog
