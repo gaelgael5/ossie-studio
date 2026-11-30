@@ -728,7 +728,7 @@ function BaseProperties({
                   </span>{' '}
                   {b.name}
                   {computed.some((c) => c.property === b.name) ? (
-                    <span className="badge carto-computed-badge">{t('pgComputedBadge')}</span>
+                    <span className="pill carto-computed-badge">{t('pgComputedBadge')}</span>
                   ) : null}
                 </td>
                 <td>
