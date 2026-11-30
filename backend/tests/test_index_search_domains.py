@@ -17,6 +17,7 @@ from ossie_studio.domains.documents import (
     Dataset,
     Domain,
     DomainField,
+    Metric,
     Reference,
     Relationship,
     write_domain,
@@ -49,6 +50,8 @@ VENTES = Domain(
     ],
     relationships=[Relationship("commande_client", "Commandes", "Clients", ["client"], ["id"])],
     references=[Reference("panier_client", "Paniers", "id", "Clients", "field", "n:1")],
+    # Métrique de modèle (ticket 82701310).
+    metrics=[Metric("nb_commandes", "COUNT(*)", ["Commandes"], "Integer", "Commandes passées.")],
 )  # fmt: skip
 
 
@@ -122,6 +125,9 @@ CASES: list[tuple[str, dict[str, Any]]] = [
     ("relation_dataset", {"identity": {"domain": "ventes"}}),
     ("reference_dataset", {}),
     ("reference_dataset", {"identity": {"domain": "ventes"}}),
+    ("metrique_dataset", {}),
+    ("metrique_dataset", {"identity": {"domain": "ventes"}}),
+    ("metrique_dataset", {"search": "nb_commandes"}),
 ]
 
 
@@ -162,6 +168,15 @@ async def test_les_listes_rendent_ce_qu_on_attend(app: FastAPI, space: ApiSpace)
         "Clients",
         "Paniers",
     }
+    # Ticket 82701310 : la métrique est listée et trouvée par son nom.
+    error, metrics = await _call(app, {**ids, "document_type": "metrique_dataset"})
+    [metric] = metrics["documents"]
+    assert metric["identity"] == {"domain": "ventes", "name": "nb_commandes"}
+    assert (metric["datasets"], metric["datatype"]) == (["Commandes"], "Integer")
+    error, found = await _call(
+        app, {**ids, "document_type": "metrique_dataset", "search": "nb_commandes"}
+    )
+    assert [d["identity"]["name"] for d in found["documents"]] == ["nb_commandes"]
 
 
 async def test_domaine_ajoute_hors_application(

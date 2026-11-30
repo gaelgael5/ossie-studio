@@ -20,6 +20,7 @@ from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.models import GitSpace, User
+from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources import curation_actions
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import (
@@ -41,7 +42,11 @@ from ossie_studio.sources.curation import (
     read_tri_rules,
     read_tri_rules_raw,
 )
-from ossie_studio.sources.curation_actions import CurationTarget, domain_changes
+from ossie_studio.sources.curation_actions import (
+    CertificationRefusedError,
+    CurationTarget,
+    domain_changes,
+)
 from ossie_studio.sources.manifest import ManifestError
 from ossie_studio.sources.paths import is_valid_source_slug, source_rel_dir
 from ossie_studio.sources.tri import TRI_KINDS, TRI_TARGETS
@@ -336,6 +341,53 @@ async def enrich_source_asset(
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
     log.info("curation_enrich", author=user.email, slug=slug, path=body.path)
+    return {"ok": True, "commit": result.revision, **domain_changes(result)}
+
+
+class CertifyBody(BaseModel):
+    """Niveau de certification d'un asset (ticket bee7bfb1) : l'id d'une certification
+    de la branche, ou vide pour retirer le niveau."""
+
+    model_config = ConfigDict(extra="forbid")
+    path: str
+    certification: str = ""
+
+
+@router.put("/certification")
+async def certify_source_asset(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    user: CurationWrite,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: CertifyBody,
+) -> dict[str, object]:
+    """Assigner un niveau à un asset : « Curation : modifier » suffit pour un niveau
+    ouvert ; un niveau restreint demande aussi « Gouvernance : certifier »."""
+    _check(slug, body.path)
+    branch_slug = await _branch_slug(conn, space_id, branch_id)
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    can_certify = "governance:certify" in await load_capabilities(conn, user, space_id)
+    try:
+        result = await curation_actions.certify(
+            _target(workdir, space, branch_slug, username, token, user),
+            slug,
+            body.path,
+            body.certification.strip(),
+            can_certify=can_certify,
+        )
+    except AssetNotRetainedError as exc:
+        raise ApiError("asset_not_retained", status_code=404, path=exc.path) from None
+    except CertificationRefusedError as exc:
+        raise ApiError(exc.code, status_code=exc.status, certification=exc.certification) from None
+    except WorkdirError as exc:
+        raise _workdir_error(exc) from None
+    log.info(
+        "curation_certified", author=user.email, slug=slug, path=body.path,
+        certification=body.certification or None, commit=result.revision,
+    )  # fmt: skip
     return {"ok": True, "commit": result.revision, **domain_changes(result)}
 
 

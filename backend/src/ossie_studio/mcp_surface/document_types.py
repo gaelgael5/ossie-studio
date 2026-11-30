@@ -961,6 +961,27 @@ DOCUMENT_TYPES = (
         identity_paths=("$.name",),
         content_schema=domains.reference_schema,
     ),
+    DocumentType(
+        name="metrique_dataset",
+        validation=(_READABLE, _DOMAIN, _REFERENCES),
+        description=(
+            "A model metric of a domain (Ossie SemanticModel.metrics: name, SQL expression, "
+            "description); the datasets it is computed on and its type are an extension."
+        ),
+        label="métrique de modèle",
+        identity=(_DOMAIN_FIELD, _MEMBER_NAME),
+        standard="metrique-dataset",
+        syntax="jsonpath",
+        capability="curation:write",
+        read_capability="curation:read",
+        locator=domains.locate_metric,
+        store=domains.MetricStore(),
+        lister=domains.metric_items,
+        index_lister=domains.metric_items_indexed,
+        index_facts=f"{DOMAINS_DIR}/",
+        identity_paths=("$.ossie.name",),
+        content_schema=domains.metric_schema,
+    ),
 )
 
 # Les sources et leurs schémas, en lecture seule (tickets 56f3784a et 88fd2cc5).

@@ -1044,6 +1044,28 @@ export interface CurationAssetSummary {
   class_levels: string[]
   /** Liens de référentiel partiels ou cassés (ticket 8269c642). */
   referentiel_issues?: number
+  /** Niveau de certification (ticket bee7bfb1), null sans niveau. */
+  certification?: AssetCertification | null
+}
+
+/** Niveau de certification d'un asset : celui de plus bas rang ; `conflict` s'il en porte plusieurs. */
+export interface AssetCertification {
+  id: string
+  name: string
+  rank: number
+  icon: string
+  tag: string
+  conflict: boolean
+}
+/** Un niveau proposé à l'assignation (ticket bee7bfb1). */
+export interface CertificationChoice {
+  id: string
+  name: string
+  rank: number
+  icon: string
+  tag: string
+  restricted: boolean
+  description: string
 }
 
 // Classification (ticket 5e8680d7).
@@ -1147,6 +1169,8 @@ export interface LinkTarget {
 }
 
 export interface CurationAssetDetail extends CurationAssetSummary {
+  /** Niveaux de certification de la branche, pour le choix (ticket bee7bfb1). */
+  certifications?: CertificationChoice[]
   description: string
   source_description?: string
   business_name: string
@@ -1367,8 +1391,18 @@ export interface GovernedTag {
   // Faux : tag posé par une règle active, pas encore enregistré dans le
   // vocabulaire (bug 44931826). `rules` : noms des règles actives qui le posent.
   stored?: boolean
+  /** Nombre d'assets de la vue qui portent le tag (ticket db130ab5). */
+  assets?: number
   rules?: string[]
 }
+/** Un asset qui porte un tag (ticket db130ab5). */
+export interface TaggedAsset {
+  source: string
+  path: string
+  title: string
+  tags: string[]
+}
+
 export interface GovernedTagInput {
   id?: string
   owner: string
@@ -1389,6 +1423,8 @@ export interface Certification {
   restricted: boolean
   created_at: string
   updated_at: string
+  /** Nombre d'assets qui portent le niveau (ticket bee7bfb1). */
+  assets?: number
 }
 export interface CertificationInput {
   name: string
@@ -1458,6 +1494,9 @@ export interface ClassificationLevel {
   color: string
   icon: string
   position: number
+  // Déclarations du niveau dans la vue (ticket 71b8151e) : sur l'objet d'un asset, sur un champ.
+  used_assets?: number
+  used_fields?: number
 }
 export interface ClassificationScheme {
   id: string
@@ -1468,6 +1507,9 @@ export interface ClassificationScheme {
   is_primary: boolean
   display_order: number
   levels: ClassificationLevel[]
+  // Assets et champs qui déclarent une valeur de ce schéma (ticket 71b8151e).
+  used_assets?: number
+  used_fields?: number
 }
 export interface SchemeInput {
   id?: string
@@ -2766,7 +2808,14 @@ export const api = {
       sources: { slug: string; label: string }[]
       assets: CurationAssetSummary[]
       schemes: ClassScheme[]
+      certifications?: CertificationChoice[]
     }>(`/api/spaces/${spaceId}/branches/${branchId}/curation-assets`),
+  /** Assigne (ou retire, vide) le niveau de certification d'un asset (ticket bee7bfb1). */
+  certifyAsset: (spaceId: string, branchId: string, slug: string, path: string, certification: string) =>
+    apiFetch<{ ok: boolean; commit: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/certification`,
+      { method: 'PUT', body: JSON.stringify({ path, certification }) },
+    ),
   /** Déclare (ou retire, liste vide) la classification de l'asset et de ses champs. */
   classifyAsset: (
     spaceId: string,
@@ -3412,7 +3461,10 @@ export const api = {
     apiFetch<{ ok: boolean }>(`/api/spaces/${id}/probe`, { method: 'POST' }),
   deleteSpace: (id: string) => apiFetch(`/api/spaces/${id}`, { method: 'DELETE' }),
 
-  listGovernedTags: () => apiFetch<{ tags: GovernedTag[] }>('/api/governance/tags'),
+  listGovernedTags: () =>
+    apiFetch<{ tags: GovernedTag[]; unmanaged?: { id: string; assets: number }[] }>('/api/governance/tags'),
+  // Les assets qui portent chaque tag, dans la vue (ticket db130ab5).
+  governedTagUsages: () => apiFetch<{ usages: Record<string, TaggedAsset[]> }>('/api/governance/tags/usages'),
   createGovernedTag: (body: GovernedTagInput) =>
     apiFetch<GovernedTag>('/api/governance/tags', { method: 'POST', body: JSON.stringify(body) }),
   updateGovernedTag: (id: string, body: GovernedTagInput) =>

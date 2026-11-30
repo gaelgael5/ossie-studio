@@ -25,12 +25,14 @@ from typing import Any
 from ossie_studio.domains.follow import Change, Followed, follow_source
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.governance.classification_resolve import check_declaration
-from ossie_studio.governance.repo import Scheme, read_schemes
+from ossie_studio.governance.repo import Scheme, read_certs, read_schemes
+from ossie_studio.governance.tags import normalize_tag_id
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers.conventions import load_schema
-from ossie_studio.sources.asset_files import extend_name
+from ossie_studio.sources.asset_files import extend_name, load_asset, write_asset
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import (
+    AssetNotRetainedError,
     ReviewDecisions,
     ReviewResult,
     apply_review_fn,
@@ -257,18 +259,102 @@ async def enrich(
     """Poser ou retirer l'enrichissement de l'objet et de ses champs. Seules les
     clés données changent (une valeur vide retire la clé). Lève
     AssetNotRetainedError si l'asset n'existe pas."""
-    inner = enrich_asset_fn(slug, path, object_values, field_values)
     touched: list[str] = []
 
     def write(root: Path) -> None:
         if target.strict:
             _check_fields(safe_assets_path(root, slug) / path, list(field_values))
+        values = _keep_certification(root, slug, path, object_values)
+        inner = enrich_asset_fn(slug, path, values, field_values)
         touched[:] = _touched_files(safe_assets_path(root, slug), path, inner, root)
 
     followed = Followed()
     revision = await target.write(
         f"curation {slug} : enrichir {path}", _following(slug, write, followed)
     )
+    return _result(revision, slug, touched, followed)
+
+
+def _cert_tags(root: Path) -> set[str]:
+    return {normalize_tag_id(c.tag) for c in read_certs(root) if c.tag}
+
+
+def _keep_certification(
+    root: Path, slug: str, path: str, object_values: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Les tags d'un asset donnés à l'enrichissement sont ses tags **ordinaires** : le
+    tag de sa certification ne s'y montre pas (ticket bee7bfb1), il est donc repris de
+    l'asset tel quel, jamais perdu."""
+    if object_values is None or "tags" not in object_values:
+        return object_values
+    asset_file = safe_assets_path(root, slug) / path
+    if not asset_file.is_file():
+        return object_values
+    cert_tags = _cert_tags(root)
+    current = load_asset(asset_file).get("x-tags")
+    kept = (
+        [t for t in current if normalize_tag_id(str(t)) in cert_tags]
+        if isinstance(current, list)
+        else []
+    )
+    given = [t for t in object_values["tags"] or [] if normalize_tag_id(str(t)) not in cert_tags]
+    return {**object_values, "tags": given + kept}
+
+
+class CertificationRefusedError(Exception):
+    """Niveau introuvable, ou restreint sans la capacité « Gouvernance : certifier »."""
+
+    def __init__(self, code: str, status: int, certification: str) -> None:
+        super().__init__(code)
+        self.code = code
+        self.status = status
+        self.certification = certification
+
+
+async def certify(
+    target: CurationTarget, slug: str, path: str, certification: str, *, can_certify: bool
+) -> WriteResult:
+    """Assigner un niveau de certification à un asset (ticket bee7bfb1) : son tag est
+    écrit dans `x-tags`, à la place de tout autre tag de certification (un seul niveau
+    par asset). `certification` vide retire le niveau. Un niveau restreint demande la
+    capacité « Gouvernance : certifier » (`can_certify`). Lève AssetNotRetainedError
+    ou CertificationRefusedError."""
+    touched: list[str] = []
+
+    def change(root: Path) -> None:
+        asset_file = safe_assets_path(root, slug) / path
+        if not asset_file.is_file():
+            raise AssetNotRetainedError(path)
+        certs = read_certs(root)
+        chosen = None
+        if certification:
+            chosen = next((c for c in certs if c.id == certification), None)
+            if chosen is None or not chosen.tag:
+                raise CertificationRefusedError("certification_not_found", 404, certification)
+            if chosen.restricted and not can_certify:
+                raise CertificationRefusedError("certification_restricted", 403, certification)
+        cert_tags = {normalize_tag_id(c.tag) for c in certs if c.tag}
+        asset = load_asset(asset_file)
+        current = asset.get("x-tags")
+        tags = [
+            t
+            for t in (current if isinstance(current, list) else [])
+            if normalize_tag_id(str(t)) not in cert_tags
+        ]
+        if chosen is not None:
+            tags.append(normalize_tag_id(chosen.tag))
+        if tags:
+            asset["x-tags"] = tags
+        else:
+            asset.pop("x-tags", None)
+        write_asset(asset_file, asset)
+
+    def write(root: Path) -> None:
+        touched[:] = _touched_files(safe_assets_path(root, slug), path, change, root)
+
+    followed = Followed()
+    intent = f"curation {slug} : certifier {path} ({certification or 'aucun niveau'})"
+    revision = await target.write(intent, _following(slug, write, followed))
     return _result(revision, slug, touched, followed)
 
 

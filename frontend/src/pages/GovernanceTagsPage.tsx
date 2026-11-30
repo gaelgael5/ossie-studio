@@ -1,8 +1,9 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
-import type { GovernedTag } from '../apiClient'
+import type { GovernedTag, TaggedAsset } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { GovernanceFrame } from '../components/GovernanceFrame'
@@ -84,7 +85,23 @@ export function GovernanceTagsPage() {
   const [importText, setImportText] = useState('')
 
   const tags = useQuery({ queryKey: ['governed-tags'], queryFn: api.listGovernedTags })
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['governed-tags'] })
+  // Les assets qui portent chaque tag (ticket db130ab5).
+  const usages = useQuery({ queryKey: ['governed-tag-usages'], queryFn: api.governedTagUsages })
+  const invalidate = () =>
+    Promise.all(
+      ['governed-tags', 'governed-tag-usages'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
+    )
+  const adopt = useMutation({
+    mutationFn: (tagId: string) =>
+      api.createGovernedTag({ id: tagId, owner: '', description: '', links: {}, properties: {} }),
+    onSuccess: async (tag) => {
+      setMessages([])
+      setNotice(t('unmanagedAdopted', { id: tag.id }))
+      setSelectedId(tag.id)
+      await invalidate()
+    },
+    onError: (err) => onError(err),
+  })
   const onError = (err: unknown) => {
     setNotice('')
     setMessages(errorMessages(t, err))
@@ -173,6 +190,8 @@ export function GovernanceTagsPage() {
   }
 
   const all = tags.data?.tags ?? []
+  const unmanaged = tags.data?.unmanaged ?? []
+  const usedBy = (tagId: string) => usages.data?.usages[tagId] ?? []
   const rows = buildTree(all, filter.trim().toLowerCase())
   const selected = all.find((tag) => tag.id === selectedId) ?? null
 
@@ -250,6 +269,11 @@ export function GovernanceTagsPage() {
                         }}
                       >
                         <span className="mono">{row.path.split('/').pop()}</span>
+                        {row.tag.assets ? (
+                          <span className="pill small" title={t('tagAssetCountTitle', { count: row.tag.assets })}>
+                            {row.tag.assets}
+                          </span>
+                        ) : null}
                         {row.tag.stored === false ? (
                           <span className="pill small" title={t('tagFromRulesTitle')}>
                             {t('tagFromRulesPill')}
@@ -274,9 +298,7 @@ export function GovernanceTagsPage() {
             )}
             <div style={{ borderTop: '1px solid var(--border)', marginTop: 10, paddingTop: 10 }}>
               <span className="muted">{t('tagsUnmanaged')}</span>{' '}
-              <span className="pill" title={t('assetsPendingTitle')}>
-                {t('pendingDash')}
-              </span>
+              <span className="pill">{unmanaged.length}</span>
             </div>
           </div>
           <div className="info-note">{t('treePrefixNote')}</div>
@@ -381,18 +403,9 @@ export function GovernanceTagsPage() {
                 </div>
               </div>
 
-              <div className="panel">
-                <p className="panel-label">{t('usagesTitle')}</p>
-                <div className="empty-note">{t('usagesPending')}</div>
-                <p className="muted" style={{ marginBottom: 0 }}>
-                  {t('tagDeleteAssetNote')}
-                </p>
-              </div>
+              <TagUsages assets={usedBy(selected.id)} tagId={selected.id} />
 
-              <div className="panel">
-                <p className="panel-label">{t('unmanagedPreviewTitle')}</p>
-                <div className="empty-note">{t('unmanagedPending')}</div>
-              </div>
+              <UnmanagedTags rows={unmanaged} pending={adopt.isPending} onAdopt={(tagId) => adopt.mutate(tagId)} />
             </>
           ) : (
             <div className="empty-note">{t('selectTagHint')}</div>
@@ -400,6 +413,91 @@ export function GovernanceTagsPage() {
         </div>
       </div>
     </GovernanceFrame>
+  )
+}
+
+/** Les assets qui portent le tag sélectionné, et leurs autres tags (ticket db130ab5). */
+function TagUsages({ assets, tagId }: { assets: TaggedAsset[]; tagId: string }) {
+  const { t } = useTranslation()
+  return (
+    <section className="panel" aria-label={t('usagesTitle')}>
+      <p className="panel-label">{t('usagesTitle')}</p>
+      {assets.length === 0 ? (
+        <div className="empty-note">{t('usagesNone')}</div>
+      ) : (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>{t('usagesColAsset')}</th>
+              <th>{t('usagesColSource')}</th>
+              <th>{t('usagesColOtherTags')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {assets.map((a) => (
+              <tr key={`${a.source}/${a.path}`}>
+                <td>
+                  <Link to={`/curation?${new URLSearchParams({ source: a.source, path: a.path }).toString()}`}>
+                    {a.title}
+                  </Link>
+                </td>
+                <td className="mono small">{a.source}</td>
+                <td className="small">
+                  {a.tags.filter((other) => other !== tagId).join(', ') || <span className="muted">—</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p className="muted" style={{ marginBottom: 0 }}>
+        {t('tagDeleteAssetNote')}
+      </p>
+    </section>
+  )
+}
+
+/** Tags posés sur des assets sans définition, à adopter (ticket db130ab5). */
+function UnmanagedTags({
+  rows,
+  pending,
+  onAdopt,
+}: {
+  rows: { id: string; assets: number }[]
+  pending: boolean
+  onAdopt: (tagId: string) => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <section className="panel" aria-label={t('unmanagedPreviewTitle')}>
+      <p className="panel-label">{t('unmanagedPreviewTitle')}</p>
+      {rows.length === 0 ? (
+        <div className="empty-note">{t('unmanagedNone')}</div>
+      ) : (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>{t('usagesColTag')}</th>
+              <th>{t('usagesColAssets')}</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.id}>
+                <td className="mono">{row.id}</td>
+                <td>{row.assets}</td>
+                <td>
+                  <button type="button" className="btn btn-sm" disabled={pending} onClick={() => onAdopt(row.id)}>
+                    {t('unmanagedAdopt')}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
   )
 }
 

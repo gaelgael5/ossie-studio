@@ -31,6 +31,7 @@ from ossie_studio.governance.classifications import (
 )
 from ossie_studio.governance.repo import Cert, Level, Scheme, Tag
 from ossie_studio.governance.tags import normalize_tag_id, validate_tag_fields
+from ossie_studio.governance.usage import rename_level, tag_usages
 from ossie_studio.slugs import is_valid_slug, slugify
 
 Values = Mapping[str, Any]
@@ -140,6 +141,14 @@ def delete_tag(root: Path, raw_id: str) -> str:
     if validate_tag_fields(tag_id, {}, {}):
         raise GovernanceRefused("tag_not_found", 404, tag_id=tag_id)
     _find_tag(root, tag_id)
+    # Un tag encore posé sur des assets ne se supprime pas : on le retire d'abord des
+    # assets (ticket db130ab5, critère 6 de d79cf62d).
+    used = tag_usages(root).get(tag_id, [])
+    if used:
+        raise GovernanceRefused(
+            "tag_in_use", 409, tag_id=tag_id, count=len(used),
+            assets=[f"{a.source}/{a.path}" for a in used],
+        )  # fmt: skip
     if not repo.delete_tag(root, tag_id):
         raise GovernanceRefused("tag_not_found", 404, tag_id=tag_id)
     return tag_id
@@ -281,10 +290,14 @@ def add_level(root: Path, scheme_id: str, values: Values) -> Level:
 def update_level(root: Path, scheme_id: str, level_id: str, changes: Values) -> Level:
     scheme = find_scheme(root, scheme_id)
     index = _level_index(scheme, level_id)
+    previous = scheme.levels[index].name
     level = _level(scheme_id, _merged(scheme.levels[index], LEVEL_FIELDS, changes), level_id, index)
     _check_level_free(scheme, level)
     scheme.levels[index] = level
     repo.write_scheme(root, scheme)
+    # Les assets stockent le nom du niveau : un renommage les réécrit, dans le même
+    # enregistrement du brouillon (ticket 71b8151e, critère 7 de e9759db9).
+    rename_level(root, scheme_id, previous, level.name)
     return level
 
 
@@ -375,6 +388,14 @@ def update_certification(root: Path, cert_id: str, changes: Values) -> Cert:
 
 
 def delete_certification(root: Path, cert_id: str) -> None:
-    _find_cert(repo.read_certs(root), cert_id)
+    cert = _find_cert(repo.read_certs(root), cert_id)
+    # Assignée à des assets (son tag posé), elle ne se supprime pas (ticket bee7bfb1,
+    # critère 5 de 7f2cd9ef).
+    used = tag_usages(root).get(normalize_tag_id(cert.tag), []) if cert.tag else []
+    if used:
+        raise GovernanceRefused(
+            "certification_in_use", 409, certification_id=cert_id, count=len(used),
+            assets=[f"{a.source}/{a.path}" for a in used],
+        )  # fmt: skip
     if not repo.delete_cert(root, cert_id):
         raise GovernanceRefused("certification_not_found", 404, certification_id=cert_id)

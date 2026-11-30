@@ -54,7 +54,7 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 11
+INDEXER_VERSION = 12  # 12 : métriques de modèle des domaines (ticket 82701310)
 
 ANY_TYPE = "*"
 
@@ -338,8 +338,10 @@ def _certification(m: re.Match[str], data: bytes) -> IndexedFile:
 
 
 def _domaine(m: re.Match[str], data: bytes) -> IndexedFile:
-    """Le fichier d'extension d'un domaine : le domaine, et ses références entre
-    datasets (`references`, chacune citant ses deux datasets)."""
+    """Le fichier d'extension d'un domaine : le domaine, ses références entre datasets
+    (`references`, chacune citant ses deux datasets), et les datasets sur lesquels
+    portent ses métriques (`metrics`, ticket 82701310 : la métrique elle-même est
+    indexée depuis le document Ossie, où elle vit)."""
     domain = m["name"]
     doc = _mapping(_yaml(data))
     documents = [IndexedDocument("domaine", {"name": domain}, _text(doc.get("label")) or domain)]
@@ -358,12 +360,18 @@ def _domaine(m: re.Match[str], data: bytes) -> IndexedFile:
         refs += [
             doc_key("dataset", domain, entry[s]) for s in ("from", "to") if _text(entry.get(s))
         ]
+    metrics = _mapping(doc.get("metrics"))
+    for entry in metrics.values():
+        datasets = _mapping(entry).get("datasets")
+        for name in datasets if isinstance(datasets, list) else []:
+            if _text(name):
+                refs.append(doc_key("dataset", domain, _text(name)))
     return IndexedFile(documents, keys, refs)
 
 
 def _domain_datasets(m: re.Match[str], data: bytes) -> IndexedFile:
-    """Le document Ossie d'un domaine (consultable ou virtuel) : ses datasets et ses
-    relations (chacune citant ses deux datasets)."""
+    """Le document Ossie d'un domaine (consultable ou virtuel) : ses datasets, ses
+    relations (chacune citant ses deux datasets) et ses métriques (ticket 82701310)."""
     domain = m["name"]
     doc = _mapping(_yaml(data))
     documents: list[IndexedDocument] = []
@@ -391,6 +399,14 @@ def _domain_datasets(m: re.Match[str], data: bytes) -> IndexedFile:
             refs += [
                 doc_key("dataset", domain, entry[s]) for s in ("from", "to") if _text(entry.get(s))
             ]
+        metrics = model.get("metrics")
+        for item in metrics if isinstance(metrics, list) else []:
+            name = _text(_mapping(item).get("name"))
+            if name:
+                documents.append(
+                    IndexedDocument("metrique_dataset", {"domain": domain, "name": name}, name)
+                )
+                keys.append(doc_key("metrique_dataset", domain, name))
     return IndexedFile(documents, keys, refs)
 
 

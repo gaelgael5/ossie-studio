@@ -271,6 +271,11 @@ export const fr = {
     verifyRunning: 'Vérification auprès du service…',
     testRunning: 'Test…',
     deleteLevelConfirm: 'Supprimer le niveau « {{name}} » ?',
+    deleteUsedLevelConfirm:
+      'Le niveau « {{name}} » est utilisé ({{usage}}). Le supprimer rend ces valeurs invalides. Supprimer quand même ?',
+    renameUsedLevelConfirm:
+      'Le niveau « {{from}} » est utilisé ({{usage}}). Le renommer en « {{to}} » réécrit ces assets. Continuer ?',
+    levelUsedBy: '{{assets}} assets · {{fields}} champs',
     deleteMappingConfirm: 'Supprimer la correspondance du rôle « {{role}} » ?',
     deleteSecretConfirm: 'Supprimer le secret « {{label}} » ({{slug}}) ? Sa valeur sera perdue définitivement.',
     cancel: 'Annuler',
@@ -879,6 +884,8 @@ export const fr = {
     createScheme: 'Créer un schéma',
     updateScheme: 'Enregistrer le schéma',
     deleteSchemeConfirm: 'Supprimer ce schéma et ses niveaux ?',
+    deleteUsedSchemeConfirm:
+      'Ce schéma est utilisé ({{usage}}). Le supprimer rend ces valeurs invalides. Supprimer quand même ?',
     noSchemes: 'Aucun schéma.',
     addFromPreset: 'Ajouter depuis un preset',
     importScheme: 'Importer un schéma (YAML)',
@@ -1169,7 +1176,6 @@ export const fr = {
     noDescription: 'Sans description',
     pendingDash: '—',
     assetsWord: 'assets',
-    assetsPendingTitle: 'Disponible avec la Curation (assets).',
     navSpaces: 'Espaces',
     navCollectGroup: 'Collecte',
     navSources: 'Sources',
@@ -2328,12 +2334,33 @@ export const fr = {
     tagLinksTitle: 'Liens',
     tagPropertiesTitle: 'Propriétés',
     usagesTitle: 'Usages',
-    usagesPending: 'Les usages d’un tag sur les assets apparaîtront avec la Curation.',
     tagDeleteAssetNote:
-      'Un tag posé sur des assets ne pourra pas être supprimé : il faudra d’abord le retirer des assets (effectif avec la Curation).',
+      'Un tag posé sur des assets ne peut pas être supprimé : retirez-le d’abord des assets.',
     unmanagedPreviewTitle: 'Tags non gérés',
-    unmanagedPending:
-      'Les tags utilisés sur les assets mais non définis apparaîtront ici, avec « Créer le tag géré » (avec la Curation).',
+    // Usages des tags sur les assets (ticket db130ab5).
+    usagesNone: 'Aucun asset ne porte ce tag.',
+    usagesColAsset: 'Asset',
+    usagesColSource: 'Source',
+    usagesColOtherTags: 'Autres tags',
+    usagesColTag: 'Tag',
+    usagesColAssets: 'Assets',
+    unmanagedNone: 'Aucun tag non géré : tous les tags posés sur les assets sont définis.',
+    unmanagedAdopt: 'Créer le tag géré',
+    unmanagedAdopted: 'Tag géré créé : {{id}}. Les assets n’ont pas été modifiés.',
+    tagAssetCountTitle_one: '{{count}} asset porte ce tag',
+    tagAssetCountTitle_other: '{{count}} assets portent ce tag',
+    // Certification d'un asset (ticket bee7bfb1).
+    certBadgeTitle: 'Certification {{name}} (rang {{rank}})',
+    certConflict: 'deux niveaux',
+    certConflictHint: 'Cet asset porte plusieurs tags de certification : le niveau de plus bas rang est affiché. Choisissez-en un seul.',
+    certPanelTitle: 'Certification',
+    certPanelNone: 'Aucune certification définie.',
+    certPanelDefine: 'Définir les niveaux',
+    certRestrictedHint: 'Niveau restreint : demande la capacité « Gouvernance : certifier ».',
+    certRemove: 'Retirer le niveau',
+    certPanelHint: 'Un seul niveau par asset : son tag est écrit dans x-tags de l’asset.',
+    certFilterLabel: 'Filtrer par certification',
+    certFilterAll: 'Toutes les certifications',
     selectTagHint: 'Sélectionnez un tag dans l’arbre pour voir son détail.',
     newCertification: '+ Nouvelle certification',
     rankShort: 'rang {{rank}}',
@@ -2362,9 +2389,9 @@ export const fr = {
     rankSensitiveNote:
       'Plus le rang est élevé, plus le niveau est sensible : c’est lui qui l’emporte quand un asset est dérivé de ses champs.',
     renameWarnNote:
-      'Renommer un niveau utilisé réécrira la valeur dans les assets concernés, par un commit local par espace et par branche (effectif avec la Curation).',
+      'Renommer un niveau utilisé réécrit la valeur dans les assets qui le portent, dans le même enregistrement du brouillon.',
     deleteWarnNote:
-      'Supprimer un niveau utilisé rendra ses valeurs invalides : elles n’affichent plus de badge et apparaissent dans « Valeurs invalides » (effectif avec la Curation).',
+      'Supprimer un niveau utilisé rend ses valeurs invalides : elles n’affichent plus de badge et apparaissent dans « Valeurs invalides ».',
     otherSchemesTitle: 'Autres schémas, aperçu des badges',
     multiValueNote:
       'Multi-valeurs : un badge par valeur, trois au plus puis « +N ». Ne peut pas être le schéma principal.',
@@ -3502,6 +3529,9 @@ export const fr = {
       dataset_derived_readonly: 'Ce dataset est dérivé d’un asset : il ne se modifie pas ici ({{detail}}).',
       dataset_not_derived: 'Ce dataset n’est pas dérivé d’un asset ({{detail}}).',
       field_not_available: 'Ce champ n’est plus disponible dans l’asset ({{detail}}) : rechargez la page.',
+      tag_in_use: 'Ce tag est encore posé sur {{count}} asset(s) : retirez-le d’abord ({{assets}}).',
+      certification_in_use: 'Ce niveau est assigné à {{count}} asset(s) : retirez-le d’abord ({{assets}}).',
+      certification_restricted: 'Ce niveau est restreint : il demande la capacité « Gouvernance : certifier ».',
       metric_name_required: 'Donnez un nom à la métrique.',
       metric_name_taken: 'Une métrique porte déjà ce nom ({{detail}}).',
       metric_expression_required: 'L’expression SQL de la métrique est obligatoire ({{detail}}).',

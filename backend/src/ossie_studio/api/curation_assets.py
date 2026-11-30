@@ -23,7 +23,8 @@ from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.governance.classification_resolve import classify, scheme_payload
-from ossie_studio.governance.repo import Scheme
+from ossie_studio.governance.repo import Cert, Scheme, read_certs
+from ossie_studio.governance.usage import certification_of
 from ossie_studio.sources.asset_files import extend_name
 from ossie_studio.sources.curation import is_schema_file
 from ossie_studio.sources.curation_assets import (
@@ -116,15 +117,40 @@ async def list_curation_assets(
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
 ) -> dict[str, object]:
-    assets, graph, schemes, targets = await _load(conn, crypto, workdir, space_id, branch_id)
+    assets, graph, schemes, targets, certs = await _load_with(
+        conn, crypto, workdir, space_id, branch_id, lambda root, _a, _t: read_certs(root)
+    )
     labels = {s.slug: s.label for s in graph.sources}
     summaries = summarize(assets, graph, schemes, targets)
     sources = sorted({s.source for s in summaries})
     return {
         "sources": [{"slug": slug, "label": labels.get(slug) or slug} for slug in sources],
-        "assets": [_summary_payload(s) for s in summaries],
+        "assets": [
+            {**_summary_payload(s), **_certification(assets[(s.source, s.path)], certs)}
+            for s in summaries
+        ],
         # Schémas de classification, pour les badges et le filtre par niveau.
         "schemes": [scheme_payload(sc) for sc in schemes],
+        # Niveaux de certification, pour le badge, le filtre et le choix (bee7bfb1).
+        "certifications": [_cert_choice(c) for c in sorted(certs, key=lambda c: c.rank)],
+    }
+
+
+def _certification(asset: dict[str, Any], certs: list[Cert]) -> dict[str, object]:
+    """Le niveau de certification de l'asset (ticket bee7bfb1), None sans niveau."""
+    found = certification_of(asset, certs)
+    return {"certification": asdict(found) if found else None}
+
+
+def _cert_choice(cert: Cert) -> dict[str, object]:
+    return {
+        "id": cert.id,
+        "name": cert.name,
+        "rank": cert.rank,
+        "icon": cert.icon,
+        "tag": cert.tag,
+        "restricted": cert.restricted,
+        "description": cert.description,
     }
 
 
@@ -177,11 +203,13 @@ async def get_curation_asset(
     _check(source, path)
 
     def checks(root: Path, assets: AssetMap, targets: dict[str, LinkTarget]) -> Any:
-        # Valeurs déclarées dans raw comparées aux référentiels liés (ticket 4cbb5f50).
+        # Valeurs déclarées dans raw comparées aux référentiels liés (ticket 4cbb5f50),
+        # et niveaux de certification (ticket bee7bfb1).
         found = assets.get((source, path))
-        return value_checks(root, source, found, targets) if found is not None else {}
+        values = value_checks(root, source, found, targets) if found is not None else {}
+        return values, read_certs(root)
 
-    assets, graph, schemes, targets, found_checks = await _load_with(
+    assets, graph, schemes, targets, (found_checks, certs) = await _load_with(
         conn, crypto, workdir, space_id, branch_id, checks
     )
     asset = assets.get((source, path))
@@ -195,6 +223,8 @@ async def get_curation_asset(
         "business_name": view.business_name,
         "properties": [asdict(p) for p in view.properties],
         "governance": _classification_payload(asset, schemes, rule_values(graph, (source, path))),
+        **_certification(asset, certs),
+        "certifications": [_cert_choice(c) for c in sorted(certs, key=lambda c: c.rank)],
     }
 
 
