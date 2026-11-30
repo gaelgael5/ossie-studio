@@ -659,15 +659,18 @@ def save_type(
     # Règles par couple (ticket 692dcd89) : celles de la page Relations remplacent
     # celles du fichier ; sans elles, celles du fichier restent.
     before_relation_computed = space.relation_computed.get(ctype.slug, [])
-    after_relation_computed = (
-        before_relation_computed if relation_computed is None else sorted(relation_computed)
-    )
+    # Une règle dont le type de relation ou le type cible a disparu de l'espace
+    # disparaît avec lui (critère du ticket) : retirée ici, jamais un refus.
+    couple_props = relation_properties(space, cat)
+    after_relation_computed = [
+        r
+        for r in (before_relation_computed if relation_computed is None else relation_computed)
+        if r.relation in couple_props and r.target in space.types
+    ]
+    after_relation_computed.sort()
     if relation_computed is not None:
         couple_problems = check_relation_computed(
-            extend_path(ctype.slug),
-            relation_computed,
-            relation_properties(space, cat),
-            space.types,
+            extend_path(ctype.slug), after_relation_computed, couple_props, space.types
         )
         if couple_problems:
             raise CartographieError("type_invalid", problems=couple_problems)

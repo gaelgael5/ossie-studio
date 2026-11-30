@@ -200,14 +200,24 @@ async def test_regles_par_couple_de_types(space: ApiSpace) -> None:
 
     assert (await relate("SRV-1", "processus/PRC-1"))["properties"]["libelle"] == "Paie → Vente"
     assert (await relate("SRV-2", "etape/ETP-1"))["properties"]["libelle"] == "défaut"
-    # Une règle vers un type de relation ou une cible inconnus : refusée, nommée.
+    # Une règle vers un type de relation ou une cible disparus : retirée avec eux.
+    stale = await space.client.put(
+        _url(space, "/types/application"),
+        json={
+            "schema": detail["document"],
+            "relation_computed": [couple, {**couple, "relation": "absente", "target": "nulle"}],
+        },
+    )
+    assert stale.status_code == 200, stale.text
+    assert [r["relation"] for r in stale.json()["relation_computed"]] == ["service"]
+    # Une propriété absente du type de relation, ou un template illisible : refus nommé.
     bad = await space.client.put(
         _url(space, "/types/application"),
         json={
             "schema": detail["document"],
-            "relation_computed": [{**couple, "relation": "absente", "target": "nulle-part"}],
+            "relation_computed": [{**couple, "property": "inconnue", "template": "$.nom +"}],
         },
     )
     assert bad.status_code == 400
     codes = {p["code"] for p in bad.json()["error_args"]["problems"]}
-    assert codes == {"computed_relation_unknown", "computed_target_unknown"}
+    assert codes == {"computed_field", "computed_template"}
