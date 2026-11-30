@@ -15,9 +15,11 @@ from typing import Any
 
 import asyncpg
 import pytest
+import yaml
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.mcp_surface import write_guide
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.catalog import CATALOG
 from tests.mcp_helpers import call_tool
@@ -261,3 +263,13 @@ async def test_l_ancienne_identite_n_existe_plus(app: FastAPI, space: ApiSpace) 
     kinds = {k["document_type"]: k for k in result.structured_content["document_types"]}
     assert {"contrat", "contrat_version", "contrat_document"} <= set(kinds)
     assert [f["name"] for f in kinds["contrat"]["identity"]] == ["key"]
+
+
+async def test_l_exemple_du_standard_passe_en_un_appel(app: FastAPI, space: ApiSpace) -> None:
+    """L'exemple du standard `contrat` (créer, déposer) passe tel quel par
+    write_documents, en un seul appel ; le document listé existe, vide."""
+    [(_nature, text)] = write_guide.examples("contrat")
+    error, body = await _write(app, space, yaml.safe_load(text))
+    assert not error, body
+    assert (await _draft(app, space, "contrats/ctr-commandes/versions/v1.yaml")) is not None
+    assert (await _draft(app, space, "contrats/ctr-commandes/documents/fonctionnel.md")) == b""

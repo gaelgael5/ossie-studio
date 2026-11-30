@@ -48,8 +48,8 @@ _FILES = {
 }
 
 
-async def _list(app: FastAPI, space: ApiSpace, document_type: str, **args: Any) -> list[Any]:
-    error, body = await _call(app, "list_documents", space, document_type=document_type, **args)
+async def _list(app: FastAPI, at: ApiSpace, document_type: str, **args: Any) -> list[Any]:
+    error, body = await _call(app, "list_documents", at, document_type=document_type, **args)
     assert not error, body
     return list(body["documents"])
 

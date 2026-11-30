@@ -15,7 +15,7 @@ nothing is copied. A deposited file produces nothing in raw.
 Identity: `key` (capitals, digits, hyphens, e.g. `CTR-COMMANDES`; unique, frozen — a Flow
 relationship refers to it). Content — `contrat.yaml`:
 
-```yaml example
+```yaml
 cle: CTR-COMMANDES
 nom: API Commandes
 format: openapi                 # openapi | graphql | wsdl, frozen
@@ -45,6 +45,33 @@ documents:
 - Document key: lowercase, digits, hyphens; unique, frozen. Adding a written document to the
   list creates its (empty) file; its text is then written with `contrat_document`.
 - Deleting a `contrat` deletes its directory, never anything in raw.
+
+Example — create a contract and deposit its v1, in one `write_documents` call:
+
+```yaml example
+- document_type: contrat
+  identity: {key: CTR-COMMANDES}
+  content:
+    cle: CTR-COMMANDES
+    nom: API Commandes
+    format: openapi
+    documents:
+      - cle: fonctionnel
+        sujet: Ce que fait l'API et pour qui
+- document_type: contrat_version
+  identity: {key: CTR-COMMANDES, version: v1}
+  content: |
+    openapi: 3.0.3
+    info: {title: Commandes, version: 1.0.0}
+    paths:
+      /commandes:
+        get:
+          responses:
+            "200": {description: Les commandes}
+```
+
+The document `fonctionnel` now exists, empty: read it (`read_document`, type
+`contrat_document`) and write its text with the version it gives.
 
 ## contrat_version — a version's file
 

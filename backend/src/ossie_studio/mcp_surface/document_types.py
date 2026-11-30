@@ -1060,7 +1060,7 @@ DOCUMENT_TYPES = (
     ),
     DocumentType(
         name="contrat_version",
-        validation=(),
+        validation=(_READABLE,),
         description=(
             "A version of a contract: the file as it is (deposited in the contract, or the copy "
             "the collection keeps in raw for a version exposed from a Git source). Writing "
@@ -1083,7 +1083,7 @@ DOCUMENT_TYPES = (
     ),
     DocumentType(
         name="contrat_document",
-        validation=(),
+        validation=(_READABLE,),
         description=(
             "A document of a contract (markdown). A written document must first be listed in "
             "the contract's manifest (document type 'contrat'); a document marked from raw is "
