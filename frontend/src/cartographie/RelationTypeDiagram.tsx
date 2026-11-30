@@ -18,6 +18,11 @@ import { cartoObjectPath } from './ObjectsTab'
 // sa fiche.
 // Deuxième reprise du 30/11 : un clic sur une flèche montre la relation (sa description),
 // un double-clic ouvre la fiche de l'objet ou de la relation.
+// Troisième reprise du 30/11 (Gael : « permettre de selectionner / deselectionner les
+// relation en les regroupants par cible et source pour aléger le diagram ») : un panneau à
+// gauche, « Sources » et « Cibles », une case par objet lié (toutes ses relations) qu'on
+// déplie pour cocher relation par relation. Le choix dure le temps de la fenêtre : il
+// allège une lecture, il ne décrit pas l'objet.
 
 const NODE_W = 200
 const NODE_H = 46
@@ -85,12 +90,26 @@ export function RelationTypeDiagram({
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
+  // Les relations masquées (ref), toutes affichées à l'ouverture.
+  const [hidden, setHidden] = useState<Set<string>>(new Set())
+  const shownIn = useMemo(() => incoming.filter((r) => !hidden.has(String(r.ref))), [incoming, hidden])
+  const shownOut = useMemo(() => outgoing.filter((r) => !hidden.has(String(r.ref))), [outgoing, hidden])
+  const toggle = (refs: string[], show: boolean) =>
+    setHidden((h) => {
+      const next = new Set(h)
+      for (const ref of refs) {
+        if (show) next.delete(ref)
+        else next.add(ref)
+      }
+      return next
+    })
+
   const layout = useMemo(() => {
     const columns: Record<'in' | 'out', Node[]> = { in: [], out: [] }
     const edges: Edge[] = []
     for (const [direction, rows] of [
-      ['in', incoming],
-      ['out', outgoing],
+      ['in', shownIn],
+      ['out', shownOut],
     ] as const) {
       for (const r of rows) {
         const id = nodeId(direction, r)
@@ -132,7 +151,7 @@ export function RelationTypeDiagram({
     })
     const width = PAD * 2 + 3 * NODE_W + 2 * COL_GAP
     return { columns, edges: placed, pos, centerPos, width, height }
-  }, [incoming, outgoing])
+  }, [shownIn, shownOut])
 
   const centerNode: Node = {
     id: 'center',
@@ -144,8 +163,9 @@ export function RelationTypeDiagram({
     documentation: center.documentation,
   }
   const nodes = [...layout.columns.in, ...layout.columns.out]
-  const pickedNode = selected === 'center' ? centerNode : nodes.find((n) => n.id === selected)
+  // Une boîte ou une flèche masquée par le panneau de gauche : on revient à l'objet central.
   const pickedEdge = layout.edges.find((e) => `rel:${e.relation.ref}` === selected)
+  const pickedNode = selected === 'center' || !pickedEdge ? (nodes.find((n) => n.id === selected) ?? centerNode) : undefined
   const nodeTitle = (id: string) => nodes.find((n) => n.id === id)?.title ?? ''
   // Ce que montre le panneau de droite, pour une boîte comme pour une flèche.
   const picked = pickedEdge
@@ -179,8 +199,28 @@ export function RelationTypeDiagram({
         </div>
         <p className="muted small">
           {t('cartoRelDiagramHint', { incoming: incoming.length, outgoing: outgoing.length })}
+          {hidden.size > 0 ? ` ${t('cartoRelFilterHidden', { count: hidden.size })}` : null}
         </p>
         <div className="carto-rel-diagram-body">
+          <aside className="carto-rel-diagram-filter stack" aria-label={t('cartoRelFilterTitle')}>
+            <h3 className="carto-detail-title">{t('cartoRelFilterTitle')}</h3>
+            <RelationGroup
+              title={t('cartoRelFilterSources')}
+              direction="in"
+              rows={incoming}
+              hidden={hidden}
+              labelOf={labelOf}
+              onToggle={toggle}
+            />
+            <RelationGroup
+              title={t('cartoRelFilterTargets')}
+              direction="out"
+              rows={outgoing}
+              hidden={hidden}
+              labelOf={labelOf}
+              onToggle={toggle}
+            />
+          </aside>
           <div className="raw-graph-canvas">
             <svg
               width={layout.width}
@@ -291,6 +331,130 @@ export function RelationTypeDiagram({
         </div>
       </div>
     </div>
+  )
+}
+
+/** Un groupe du panneau « Relations affichées » : une ligne par objet lié, avec une case
+ *  pour toutes ses relations (à moitié cochée si une partie est masquée), dépliable pour
+ *  les cocher une à une. */
+function RelationGroup({
+  title,
+  direction,
+  rows,
+  hidden,
+  labelOf,
+  onToggle,
+}: {
+  title: string
+  direction: 'in' | 'out'
+  rows: CartoRelationSide[]
+  hidden: Set<string>
+  labelOf: (r: CartoRelationSide, direction: 'in' | 'out') => string
+  onToggle: (refs: string[], show: boolean) => void
+}) {
+  const { t } = useTranslation()
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const groups = useMemo(() => {
+    const byObject = new Map<string, { id: string; title: string; relations: CartoRelationSide[] }>()
+    for (const r of rows) {
+      const id = nodeId(direction, r)
+      const found = byObject.get(id) ?? { id, title: r.other.name ?? r.other.key ?? '?', relations: [] }
+      found.relations.push(r)
+      byObject.set(id, found)
+    }
+    return [...byObject.values()].sort((a, b) => a.title.localeCompare(b.title))
+  }, [rows, direction])
+  const needle = query.trim().toLocaleLowerCase()
+  const listed = needle ? groups.filter((g) => g.title.toLocaleLowerCase().includes(needle)) : groups
+  const refsOf = (list: { relations: CartoRelationSide[] }[]) => list.flatMap((g) => g.relations.map((r) => String(r.ref)))
+  if (groups.length === 0) return null
+  return (
+    <section className="stack carto-rel-filter-group" aria-label={title}>
+      <div className="row carto-rel-filter-head">
+        <strong>{title}</strong>
+        <span className="muted small">{groups.length}</span>
+      </div>
+      <div className="row carto-rel-filter-actions">
+        <button type="button" className="btn btn-sm" onClick={() => onToggle(refsOf(listed), true)}>
+          {t('cartoRelFilterAll')}
+        </button>
+        <button type="button" className="btn btn-sm" onClick={() => onToggle(refsOf(listed), false)}>
+          {t('cartoRelFilterNone')}
+        </button>
+      </div>
+      {groups.length > 8 ? (
+        <input
+          type="search"
+          className="input"
+          aria-label={t('cartoRelFilterSearch', { group: title })}
+          placeholder={t('cartoRelFilterSearchPlaceholder')}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      ) : null}
+      <ul className="carto-rel-filter-list">
+        {listed.map((g) => {
+          const refs = g.relations.map((r) => String(r.ref))
+          const shown = refs.filter((ref) => !hidden.has(ref)).length
+          const unfolded = open.has(g.id)
+          return (
+            <li key={g.id}>
+              <div className="carto-rel-filter-row">
+                <input
+                  type="checkbox"
+                  aria-label={t('cartoRelFilterObject', { name: g.title })}
+                  checked={shown === refs.length}
+                  ref={(el) => {
+                    if (el) el.indeterminate = shown > 0 && shown < refs.length
+                  }}
+                  onChange={() => onToggle(refs, shown < refs.length)}
+                />
+                <span className="carto-rel-filter-name" title={g.title}>
+                  {g.title}
+                </span>
+                {refs.length > 1 ? (
+                  <button
+                    type="button"
+                    className="carto-rel-filter-fold"
+                    aria-expanded={unfolded}
+                    aria-label={t(unfolded ? 'cartoRelFilterFold' : 'cartoRelFilterUnfold', { name: g.title })}
+                    onClick={() =>
+                      setOpen((o) => {
+                        const next = new Set(o)
+                        if (next.has(g.id)) next.delete(g.id)
+                        else next.add(g.id)
+                        return next
+                      })
+                    }
+                  >
+                    {shown}/{refs.length} {unfolded ? '▾' : '▸'}
+                  </button>
+                ) : null}
+              </div>
+              {unfolded ? (
+                <ul className="carto-rel-filter-sub">
+                  {g.relations.map((r) => (
+                    <li key={String(r.ref)}>
+                      <label className="carto-rel-filter-row">
+                        <input
+                          type="checkbox"
+                          checked={!hidden.has(String(r.ref))}
+                          onChange={(e) => onToggle([String(r.ref)], e.target.checked)}
+                        />
+                        <span className="carto-rel-filter-name" title={labelOf(r, direction)}>
+                          {labelOf(r, direction)}
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }
 

@@ -4078,7 +4078,7 @@ td.cell-error {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
+  grid-template-columns: minmax(220px, 18%) minmax(0, 1fr) minmax(260px, 26%);
   gap: 12px;
 }
 .carto-rel-diagram-body .raw-graph-canvas {
@@ -6210,3 +6210,13 @@ body.split-dragging {
 .carto-icon-picker-option[aria-selected="true"],.carto-icon-picker-none[aria-selected="true"]{border-color:currentColor;background:var(--surface-muted)}
 .carto-value-select{display:flex;align-items:center;gap:8px}
 .carto-value-select > .select{flex:1}
+
+/* Troisième reprise de 7f35a574 : « Relations affichées », sources et cibles à cocher. */
+.carto-rel-diagram-filter{min-height:0;overflow:auto;border:1px solid var(--border);border-radius:var(--radius);padding:12px;align-content:start}
+.carto-rel-filter-head{justify-content:space-between;align-items:baseline}
+.carto-rel-filter-actions{gap:6px;flex-wrap:wrap}
+.carto-rel-filter-list,.carto-rel-filter-sub{list-style:none;margin:0;padding:0}
+.carto-rel-filter-sub{padding-left:22px}
+.carto-rel-filter-row{display:flex;align-items:center;gap:6px;padding:2px 0;min-width:0}
+.carto-rel-filter-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.carto-rel-filter-fold{border:none;background:none;cursor:pointer;color:var(--muted);font-size:12px;white-space:nowrap}
