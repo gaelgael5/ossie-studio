@@ -43,7 +43,13 @@ from ossie_studio.cartographie.referentiel_links import extend_path
 from ossie_studio.cartographie.renames import follow_type_renames
 from ossie_studio.cartographie.rules import involved_relations
 from ossie_studio.cartographie.service import CartographieTarget
-from ossie_studio.cartographie.space import Cartographie, delete_type, read_cartographie, save_type
+from ossie_studio.cartographie.space import (
+    Cartographie,
+    delete_type,
+    read_cartographie,
+    repair_relations,
+    save_type,
+)
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.drafts.workdir import DraftWorkdir
@@ -485,6 +491,37 @@ async def save_type_route(
         raise ApiError(exc.code, status_code=502) from None
     states = await draft_states(conn, workdir, branch_id)
     return {**_detail(space, slug, states), "revision": revision}
+
+
+@router.post("/types/{slug}/relations/correction")
+async def repair_type_relations(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+) -> dict[str, object]:
+    """Retire du fichier du type les écarts `x-relations` devenus caducs (relation ou
+    cible supprimée, cible sans effet — ticket 18f04aa8) ; rend le détail à jour et les
+    problèmes corrigés."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        fixed, revision = await target.write(
+            f"corrige les relations du type {slug}", lambda root: repair_relations(root, slug)
+        )
+        space = await target.cartographie()
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    states = await draft_states(conn, workdir, branch_id)
+    return {
+        **_detail(space, slug, states),
+        "fixed": [problem_payload(p) for p in fixed],
+        "revision": revision,
+    }
 
 
 @router.delete("/types/{slug}")

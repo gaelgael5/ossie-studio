@@ -3002,6 +3002,12 @@ export const api = {
     apiFetch<CartoConstraintTargets>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/contraintes/cibles`,
     ),
+  // Ticket 18f04aa8 : retire du fichier du type les écarts `x-relations` caducs.
+  repairCartoTypeRelations: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<CartoTypeDetail & { fixed: CartoProblem[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/relations/correction`,
+      { method: 'POST' },
+    ),
   deleteCartoType: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<{ deleted: string; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,

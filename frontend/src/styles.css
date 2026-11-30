@@ -5991,3 +5991,13 @@ body.split-dragging {
   align-self: flex-start;
   width: auto;
 }
+/* Écarts `x-relations` caducs et leur bouton « Corriger » (ticket 18f04aa8). */
+.carto-relation-repair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.carto-relation-repair .error-list {
+  margin: 0;
+}

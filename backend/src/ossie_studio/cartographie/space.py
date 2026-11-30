@@ -347,6 +347,46 @@ def check_relations(space: Cartographie, ctype: CartoType, cat: Catalog) -> list
     return problems
 
 
+# Les écarts `x-relations` qu'on retire sans changer la règle effective (ticket
+# 18f04aa8) : une relation ou une cible supprimée de l'espace (typiquement un type de
+# relation supprimé alors qu'un type le citait encore) et une cible sans effet. Tant
+# qu'ils restent, `save_type` refuse tout enregistrement du type.
+REPAIRABLE_RELATION_CODES = frozenset(
+    {"relations_relation_unknown", "relations_target_unknown", "relations_no_effect"}
+)
+
+
+def repair_relations(root: Path, slug: str, cat: Catalog | None = None) -> list[Problem]:
+    """Retire du fichier du type les écarts `x-relations` caducs et rend les problèmes
+    corrigés ; rien à corriger : aucune écriture (rejouable)."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    ctype = space.types.get(slug)
+    if ctype is None:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    fixed = [p for p in check_relations(space, ctype, cat) if p.code in REPAIRABLE_RELATION_CODES]
+    if not fixed:
+        return []
+    drop = {p.field for p in fixed}
+
+    def kept(kind: str, couples: dict[str, list[str]]) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for relation, targets in couples.items():
+            base = f"{RELATIONS_KEY}/{kind}/{relation}"
+            if base in drop:
+                continue
+            left = [t for t in targets if f"{base}/{t}" not in drop]
+            if left:
+                out[relation] = left
+        return out
+
+    repaired = replace(
+        ctype, disabled=kept(DISABLED, ctype.disabled), added=kept(ADDED, ctype.added)
+    )
+    write_document(root / type_path(slug), repaired.document(), dump_model)
+    return fixed
+
+
 def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
     cat = cat or catalog()
     space = Cartographie()

@@ -95,7 +95,7 @@ function detailOf(
     objects: options.objects ?? 23,
     usage: options.usage ?? {},
     state: null,
-    problems: [],
+    problems: [] as { path: string; code: string; detail: string; field: string }[],
     relations: [
       { relation: 'flux', title: 'Flux', archimate: 'Flow', archimate_targets: ['processus-de-vente', 'application'] },
       { relation: 'composition', title: 'Composition', archimate: 'Composition', archimate_targets: [] },
@@ -152,6 +152,8 @@ function setup(
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
   const detail = options.detail ?? detailOf()
+  // Ticket 18f04aa8 : après « Corriger », le type relu n'a plus ses écarts caducs.
+  let repaired = false
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -160,7 +162,11 @@ function setup(
       let body: unknown = {}
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/catalogue`) body = CATALOG
-      else if (path === `${BASE}/types/processus-de-vente` && method === 'GET') body = detail
+      else if (path === `${BASE}/types/processus-de-vente` && method === 'GET') body = repaired ? { ...detail, problems: [] } : detail
+      else if (path === `${BASE}/types/processus-de-vente/relations/correction` && method === 'POST') {
+        repaired = true
+        body = { ...detail, problems: [], fixed: detail.problems, revision: 'draft:6' }
+      }
       else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT' && options.putError)
         return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify(options.putError)) })
       else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT') {
@@ -1061,5 +1067,24 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     expect(within(inspector()).getByRole('combobox', { name: 'Catégorie' })).toBeDisabled()
     expect(within(inspector()).queryByRole('button', { name: /^Modifier / })).not.toBeInTheDocument()
     expect(within(inspector()).queryByRole('option', { name: '+ Nouvelle catégorie…' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Cartographie — écarts de relations caducs (ticket 18f04aa8)', () => {
+  const stale = { path: 'cartographie/types/processus-de-vente.schema.yaml', code: 'relations_relation_unknown', detail: 'composition', field: 'x-relations/desactivees/composition' }
+
+  it('le message devient un bouton « Corriger » ; le clic corrige le fichier et le message disparaît', async () => {
+    const calls = setup({ detail: { ...detailOf(), problems: [stale] } })
+    const user = userEvent.setup()
+    expect(await screen.findByText(/type de relation absent de l’espace — « composition »/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Corriger : retirer cet écart du fichier du type' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/relations/correction'))).toBe(true))
+    await waitFor(() => expect(screen.queryByText(/« composition »/)).not.toBeInTheDocument())
+  })
+
+  it('sans le droit de modifier : le message seul, sans bouton', async () => {
+    setup({ capabilities: ['cartographie:read'], detail: { ...detailOf(), problems: [stale] } })
+    expect(await screen.findByText(/« composition »/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Corriger/ })).not.toBeInTheDocument()
   })
 })

@@ -191,3 +191,43 @@ async def test_ecarts_invalides_refuses(space: ApiSpace) -> None:
     shape = await _save(space, {"ajoutees": "flux"})
     assert shape.status_code == 400
     assert shape.json()["error_args"]["fields"] == ["schema_relations"]
+
+
+async def test_correction_des_ecarts_caducs(space: ApiSpace) -> None:
+    """Ticket 18f04aa8 : un type cite une relation supprimée de l'espace (et une cible
+    supprimée) ; « Corriger » retire ces entrées et garde l'écart valide, puis
+    l'enregistrement du type redevient possible. Rejouer ne change rien."""
+    forge_edit(
+        space,
+        {
+            "cartographie/types/application.schema.yaml": (
+                "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
+                "x-relations:\n"
+                "  desactivees:\n"
+                "  - relation: absente\n    cibles: [processus]\n"
+                "  - relation: flux\n    cibles: [application, disparu]\n"
+            )
+        },
+    )
+    before = await _detail(space)
+    assert {p["code"] for p in before["problems"]} >= {
+        "relations_relation_unknown",
+        "relations_target_unknown",
+    }
+    refused = await _save(space, before["document"].get("x-relations"))
+    assert refused.status_code == 400
+    answer = await space.client.post(_types(space, "/application/relations/correction"))
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert sorted(p["field"] for p in body["fixed"]) == [
+        "x-relations/desactivees/absente",
+        "x-relations/desactivees/flux/disparu",
+    ]
+    assert not [p for p in body["problems"] if p["code"].startswith("relations_")]
+    text = await _file(space)
+    assert "absente" not in text and "disparu" not in text and "application" in text
+    assert (
+        await _save(space, (await _detail(space))["document"]["x-relations"])
+    ).status_code == 200
+    again = await space.client.post(_types(space, "/application/relations/correction"))
+    assert again.status_code == 200 and again.json()["fixed"] == []

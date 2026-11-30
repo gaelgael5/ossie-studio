@@ -26,6 +26,7 @@ import { IconButton } from '../components/IconButton'
 import { TypeInspector } from './TypeInspector'
 import type { SaveProblem } from './TypeInspector'
 import { ProblemSummary } from './ProblemSummary'
+import { RelationRepair, isRepairable } from './RelationRepair'
 
 // Fenêtre d'édition d'un type de cartographie (ticket 5c39d4df), sur le modèle de
 // l'onglet Modèle des Référentiels : propriétés de base ArchiMate en lecture
@@ -255,6 +256,11 @@ function TypeEditor({
       api.saveCartoType(spaceId, branchId, detail.slug, model, cats, constraintsDirty ? constraints : undefined),
     onSuccess: invalidate,
   })
+  // Écarts `x-relations` caducs retirés du fichier (ticket 18f04aa8).
+  const repair = useMutation({
+    mutationFn: () => api.repairCartoTypeRelations(spaceId, branchId, detail.slug),
+    onSuccess: invalidate,
+  })
   const remove = useMutation({
     mutationFn: () => api.deleteCartoType(spaceId, branchId, detail.slug),
     onSuccess: async () => {
@@ -467,7 +473,16 @@ function TypeEditor({
         </Link>
       </div>
       )}
-      <ErrorList messages={detail.problems.map((p) => t('cartoFileProblem', { code: p.code, field: p.field || p.detail }))} />
+      <ErrorList
+        messages={detail.problems.filter((p) => !isRepairable(p)).map((p) => t('cartoFileProblem', { code: p.code, field: p.field || p.detail }))}
+      />
+      <RelationRepair
+        problems={detail.problems.filter(isRepairable)}
+        readOnly={readOnly}
+        busy={repair.isPending}
+        error={repair.error}
+        onRepair={() => repair.mutate()}
+      />
       {/* Sous l'en-tête et non sous les éditeurs : un enregistrement refusé (nom de
           propriété invalide…) passait inaperçu en bas de page (ticket 859579bb). */}
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
