@@ -31,6 +31,8 @@ import { CartoTypePage } from './cartographie/CartoTypePage'
 import { CartoObjectPage } from './cartographie/CartoObjectPage'
 import { CartoModelPage } from './cartographie/CartoModelPage'
 import { CartoDecisionPage } from './cartographie/CartoDecisionPage'
+import { ContratPage } from './contrats/ContratPage'
+import { ContratsPage } from './contrats/ContratsPage'
 import { CartoProcessPage } from './cartographie/CartoProcessPage'
 import { CartoImportRunPage, ReferentielImportRunPage } from './imports/ImportRunPage'
 import { ReferentielsPage } from './pages/ReferentielsPage'
@@ -167,6 +169,9 @@ function AppRoutes() {
         <Route path="/cartographie/processus/:key" element={gate('cartographie:read', <CartoProcessPage />)} />
         <Route path="/cartographie/decisions" element={gate('cartographie:read', <CartographiePage />)} />
         <Route path="/cartographie/decisions/:key" element={gate('cartographie:read', <CartoDecisionPage />)} />
+        {/* Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e). */}
+        <Route path="/contrats" element={gate('contrats:read', <ContratsPage />)} />
+        <Route path="/contrats/:key" element={gate('contrats:read', <ContratPage />)} />
         <Route path="/domaines" element={gate('curation:read', <DomainsPage />)} />
         <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
         <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />

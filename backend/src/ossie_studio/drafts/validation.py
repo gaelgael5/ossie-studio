@@ -63,8 +63,8 @@ def _digest(file: Path) -> str:
 
 # Dossiers du travail versionné. Domaines, cartographie et référentiels n'y étaient
 # pas : un `valeurs.json` ou un `.extend.yaml` de domaine illisible passait la
-# publication sans un mot (ticket 661efd1c).
-_WORK_FOLDERS = ("sources", "governance", "domaines", "cartographie", "referentiels")
+# publication sans un mot (ticket 661efd1c). L'espace Contrats (ticket 872a2cd7) aussi.
+_WORK_FOLDERS = ("sources", "governance", "domaines", "cartographie", "referentiels", "contrats")
 
 
 def _work_files(view: Path) -> Iterator[Path]:

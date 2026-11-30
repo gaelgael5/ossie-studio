@@ -123,7 +123,7 @@ export function RawContractPage({
               <CodeViewer value={data.yaml} label={data.title || path} maxHeight={760} />
             </>
           ) : (
-            <Readable data={data} onOpenObject={onOpenObject} />
+            <ContractReadableView view={data.readable!} onOpenObject={onOpenObject} />
           )}
         </section>
       ) : (
@@ -133,9 +133,16 @@ export function RawContractPage({
   )
 }
 
-function Readable({ data, onOpenObject }: { data: RawContractDetail; onOpenObject: (file: string) => void }) {
+/** La « lecture facile » d'un contrat OpenAPI (opérations, graphe, objets) ; reprise
+ * par l'espace Contrats pour une version OpenAPI (ticket 872a2cd7). */
+export function ContractReadableView({
+  view,
+  onOpenObject,
+}: {
+  view: NonNullable<RawContractDetail['readable']>
+  onOpenObject: (file: string) => void
+}) {
   const { t } = useTranslation()
-  const view = data.readable!
   // Ticket 82686dc0 (Gael) : « sur le clic d'une méthode … une vue graph comme
   // pour les vignettes ; au clic sur un objet, les propriétés sur la droite ».
   // La sélection reste dans l'écran (pas dans l'adresse) : c'est une lecture.

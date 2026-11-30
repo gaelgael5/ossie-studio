@@ -2277,6 +2277,93 @@ export interface CartoDecisionPreview {
   links: { points: number[][] }[]
 }
 
+// Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses
+// versions, déposées ou marquées depuis raw, et ses documents.
+export type ContratFormat = 'openapi' | 'graphql' | 'wsdl'
+
+export interface ContratProblem {
+  path: string
+  code: string
+  detail: string
+  index?: number
+  field?: string
+}
+
+export interface ContratSummary {
+  key: string
+  name: string
+  format: ContratFormat
+  path: string
+  versions_deposited: number
+  versions_raw: number
+  versions_signaled: number
+  documents: number
+  problems: ContratProblem[]
+  state: 'created' | 'modified' | null
+}
+
+export interface ContratVersionItem {
+  name: string
+  origin: 'deposited' | 'raw'
+  file: string
+  source: string
+  path: string
+  available: boolean
+  problems: ContratProblem[]
+}
+
+export interface ContratDocumentItem {
+  key: string
+  subject: string
+  version: string
+  origin: 'written' | 'raw'
+  source: string
+  path: string
+  available: boolean
+  problems: ContratProblem[]
+}
+
+export interface ContratDetail extends ContratSummary {
+  versions: ContratVersionItem[]
+  document_list: ContratDocumentItem[]
+  revision?: string | null
+}
+
+export interface ContratVersionAnalysis {
+  valid: boolean
+  error: { code: string; detail: string } | null
+  format: ContratFormat
+  detected_format: ContratFormat | null
+  suggested_name: string
+  replaces: boolean
+  taken_by_raw: boolean
+  title?: string
+  declared_version?: string
+  openapi?: string
+  operations?: number
+  schemas?: number
+}
+
+export interface ContratVersionContent {
+  name: string
+  format: ContratFormat
+  file: string
+  text: string
+  readable: RawContractDetail['readable']
+}
+
+export interface ContratDocumentContent {
+  key: string
+  subject: string
+  version: string
+  origin: 'written' | 'raw'
+  source: string
+  path: string
+  editable: boolean
+  available: boolean
+  text: string | null
+}
+
 export interface CartoDecisionSummary {
   key: string
   name: string
@@ -3328,6 +3415,94 @@ export const api = {
     apiFetch<CartoDecisionSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/rattacher`,
       { method: 'POST', body: JSON.stringify({ detail_of: detailOf }) },
+    ),
+  // --- Espace Contrats -------------------------------------------------------
+  listContrats: (spaceId: string, branchId: string) =>
+    apiFetch<{ contracts: ContratSummary[]; problems: ContratProblem[]; formats: ContratFormat[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats`,
+    ),
+  createContrat: (spaceId: string, branchId: string, body: { key: string; name: string; format: string }) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getContrat: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`),
+  renameContrat: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    }),
+  deleteContrat: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+    }),
+  analyzeContratVersion: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    body: { filename: string; content: string },
+  ) =>
+    apiFetch<ContratVersionAnalysis>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/analyser`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  depositContratVersion: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    name: string,
+    body: { filename: string; content: string; replace: boolean },
+  ) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  removeContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+    ),
+  getContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<ContratVersionContent>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
+    ),
+  contratVersionDownloadUrl: (spaceId: string, branchId: string, key: string, name: string) =>
+    `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/telecharger`,
+  addContratDocument: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    body: { key: string; subject: string; version: string },
+  ) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  updateContratDocument: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    documentKey: string,
+    body: { subject: string; version: string },
+  ) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+    ),
+  getContratDocument: (spaceId: string, branchId: string, key: string, documentKey: string) =>
+    apiFetch<ContratDocumentContent>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}`,
+    ),
+  writeContratDocument: (spaceId: string, branchId: string, key: string, documentKey: string, text: string) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}/texte`,
+      { method: 'PUT', body: JSON.stringify({ text }) },
+    ),
+  removeContratDocument: (spaceId: string, branchId: string, key: string, documentKey: string) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}`,
+      { method: 'DELETE' },
     ),
   deleteCartoDecision: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ deleted: string; revision: string | null }>(

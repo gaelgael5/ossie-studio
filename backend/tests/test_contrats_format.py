@@ -284,7 +284,7 @@ def test_formats_reconnus_au_depot() -> None:
     assert check_deposit("openapi", "v1.yml", _OPENAPI_V1.encode()) == "yaml"
     with pytest.raises(ContractError) as exc:
         check_deposit("graphql", "s.graphql", b"type A { x: ")
-    assert exc.value.code == "contract_version_invalid"
+    assert exc.value.code == "contract_version_malformed"
 
 
 def test_deux_ecritures_identiques_memes_octets(tmp_path: Path) -> None:

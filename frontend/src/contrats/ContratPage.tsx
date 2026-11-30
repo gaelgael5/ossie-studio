@@ -1,0 +1,889 @@
+import { Suspense, lazy, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { api, sessionCapabilities } from '../apiClient'
+import type { ContratDetail, ContratDocumentItem, ContratProblem, ContratVersionAnalysis, ContratVersionItem } from '../apiClient'
+import { errorMessages, translateError } from '../errors'
+import { BusyButton } from '../components/BusyButton'
+import { CodeViewer } from '../components/CodeViewer'
+import { ErrorList } from '../components/ErrorList'
+import { IconButton } from '../components/IconButton'
+import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
+import { MarkdownView } from '../components/MarkdownView'
+import { NoBranchNote } from '../components/NoBranchNote'
+import { useSession } from '../hooks'
+import { ContractReadableView } from '../pages/RawContractPage'
+import { useWorkspace } from '../workspace'
+import { CONTRATS_PATH } from './ContratsPage'
+
+const MarkdownEditor = lazy(() => import('../components/MarkdownEditor'))
+
+// Fiche d'un contrat (ticket 872a2cd7) : ses versions (déposées, ou marquées depuis raw
+// avec leur source et leur chemin), « Déposer une version » sur le modèle de l'onglet
+// « Contrats » d'une source OpenAPI (analyse avant enregistrement, nom proposé et
+// modifiable, confirmation de remplacement, Remplacer / Télécharger / Retirer), sans
+// collecte ; l'affichage d'une version (« lecture facile » pour OpenAPI, texte brut pour
+// GraphQL et WSDL) ; ses documents, rédigés avec l'éditeur BlockNote ou marqués depuis
+// raw (lecture seule).
+
+const INVALIDATED = ['contrats', 'contrat', 'contrat-version', 'contrat-document', 'draft', 'draftChanges']
+
+export function ContratPage() {
+  const { t } = useTranslation()
+  const ws = useWorkspace()
+  const { key = '' } = useParams()
+  if (!ws.spaceId || !ws.branchId) {
+    return (
+      <main>
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+      </main>
+    )
+  }
+  return <ContratScreen key={key} spaceId={ws.spaceId} branchId={ws.branchId} contratKey={key} />
+}
+
+function useInvalidate() {
+  const queryClient = useQueryClient()
+  return () => Promise.all(INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
+}
+
+function problemText(t: ReturnType<typeof useTranslation>['t'], p: ContratProblem): string {
+  return translateError(t, { error: p.code, error_args: { detail: p.detail } })
+}
+
+function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; branchId: string; contratKey: string }) {
+  const { t } = useTranslation()
+  const session = useSession()
+  const editable = sessionCapabilities(session.data).includes('contrats:write')
+  const navigate = useNavigate()
+  const invalidate = useInvalidate()
+  const [shownVersion, setShownVersion] = useState<string | null>(null)
+  const [shownDocument, setShownDocument] = useState<string | null>(null)
+  const [depositing, setDepositing] = useState<{ name: string | null } | null>(null)
+  const [addingDocument, setAddingDocument] = useState(false)
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const contract = useQuery({
+    queryKey: ['contrat', spaceId, branchId, contratKey],
+    queryFn: () => api.getContrat(spaceId, branchId, contratKey),
+  })
+  const rename = useMutation({
+    mutationFn: (name: string) => api.renameContrat(spaceId, branchId, contratKey, name),
+    onSuccess: async () => {
+      setRenaming(null)
+      await invalidate()
+    },
+  })
+  const remove = useMutation({
+    mutationFn: () => api.deleteContrat(spaceId, branchId, contratKey),
+    onSuccess: async () => {
+      await invalidate()
+      navigate(CONTRATS_PATH)
+    },
+  })
+  const data = contract.data
+  const contractProblems = (data?.problems ?? []).filter((p) => !p.field)
+  return (
+    <main>
+      <div className="breadcrumb">
+        <Link to={CONTRATS_PATH}>{t('contratsTitle')}</Link> › {data?.name ?? contratKey}
+      </div>
+      <ErrorList messages={contract.error ? errorMessages(t, contract.error) : []} />
+      {data ? (
+        <>
+          <div className="row page-head">
+            {renaming !== null ? (
+              <form
+                className="row"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  rename.mutate(renaming)
+                }}
+              >
+                <input
+                  className="input"
+                  aria-label={t('contratName')}
+                  value={renaming}
+                  onChange={(e) => setRenaming(e.target.value)}
+                  autoFocus
+                />
+                <BusyButton type="submit" className="btn btn-primary btn-sm" busy={rename.isPending} busyText={t('contratSaving')}>
+                  {t('save')}
+                </BusyButton>
+                <button type="button" className="btn btn-sm" onClick={() => setRenaming(null)}>
+                  {t('cancelEdit')}
+                </button>
+              </form>
+            ) : (
+              <h1 className="page-title">{data.name}</h1>
+            )}
+            <span className="pill carto-key">{data.key}</span>
+            <span className="badge">{t(`contratFormatLabel.${data.format}`)}</span>
+            {editable && renaming === null ? (
+              <span className="row">
+                <button type="button" className="btn btn-sm" onClick={() => setRenaming(data.name)}>
+                  {t('contratRename')}
+                </button>
+                {confirmDelete ? (
+                  <>
+                    <span className="muted small">{t('contratDeleteConfirm')}</span>
+                    <BusyButton
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      busy={remove.isPending}
+                      busyText={t('contratDeleting')}
+                      onClick={() => remove.mutate()}
+                    >
+                      {t('contratDelete')}
+                    </BusyButton>
+                    <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(false)}>
+                      {t('cancelEdit')}
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="btn btn-sm" onClick={() => setConfirmDelete(true)}>
+                    {t('contratDelete')}
+                  </button>
+                )}
+              </span>
+            ) : null}
+          </div>
+          <ErrorList messages={[...(rename.error ? errorMessages(t, rename.error) : []), ...(remove.error ? errorMessages(t, remove.error) : [])]} />
+          {contractProblems.length > 0 ? (
+            <ul className="carto-model-warn">
+              {contractProblems.map((p) => (
+                <li key={`${p.code}-${p.detail}`}>{problemText(t, p)}</li>
+              ))}
+            </ul>
+          ) : null}
+          <VersionsSection
+            spaceId={spaceId}
+            branchId={branchId}
+            contract={data}
+            editable={editable}
+            shown={shownVersion}
+            onShow={setShownVersion}
+            onDeposit={(name) => setDepositing({ name })}
+          />
+          {shownVersion ? (
+            <VersionView spaceId={spaceId} branchId={branchId} contractKey={data.key} name={shownVersion} />
+          ) : null}
+          <DocumentsSection
+            spaceId={spaceId}
+            branchId={branchId}
+            contract={data}
+            editable={editable}
+            shown={shownDocument}
+            onShow={setShownDocument}
+            onAdd={() => setAddingDocument(true)}
+          />
+          {shownDocument ? (
+            <DocumentView
+              spaceId={spaceId}
+              branchId={branchId}
+              contractKey={data.key}
+              documentKey={shownDocument}
+              editable={editable}
+            />
+          ) : null}
+          {depositing ? (
+            <DepositDialog
+              spaceId={spaceId}
+              branchId={branchId}
+              contract={data}
+              replacing={depositing.name}
+              onClose={() => setDepositing(null)}
+              onDone={(name) => {
+                setDepositing(null)
+                setShownVersion(name)
+              }}
+            />
+          ) : null}
+          {addingDocument ? (
+            <AddDocumentDialog
+              spaceId={spaceId}
+              branchId={branchId}
+              contract={data}
+              onClose={() => setAddingDocument(false)}
+              onDone={(key) => {
+                setAddingDocument(false)
+                setShownDocument(key)
+              }}
+            />
+          ) : null}
+        </>
+      ) : null}
+    </main>
+  )
+}
+
+function VersionsSection({
+  spaceId,
+  branchId,
+  contract,
+  editable,
+  shown,
+  onShow,
+  onDeposit,
+}: {
+  spaceId: string
+  branchId: string
+  contract: ContratDetail
+  editable: boolean
+  shown: string | null
+  onShow: (name: string | null) => void
+  onDeposit: (replacing: string | null) => void
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  const remove = useMutation({
+    mutationFn: (name: string) => api.removeContratVersion(spaceId, branchId, contract.key, name),
+    onSuccess: async (_data, name) => {
+      if (shown === name) onShow(null)
+      await invalidate()
+    },
+  })
+  return (
+    <section className="panel stack stack-tight" aria-label={t('contratVersions')}>
+      <div className="row">
+        <p className="panel-label">{t('contratVersions')}</p>
+        {editable ? (
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => onDeposit(null)}>
+            {t('contratDepositVersion')}
+          </button>
+        ) : null}
+      </div>
+      <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+      {contract.versions.length === 0 ? <p className="muted">{t('contratNoVersion')}</p> : null}
+      {contract.versions.length > 0 ? (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t('contratVersion')}</th>
+                <th>{t('contratOrigin')}</th>
+                <th>{t('contratVersionActions')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {contract.versions.map((v) => (
+                <VersionRow
+                  key={v.name}
+                  version={v}
+                  shown={shown === v.name}
+                  downloadUrl={api.contratVersionDownloadUrl(spaceId, branchId, contract.key, v.name)}
+                  editable={editable}
+                  removing={remove.isPending && remove.variables === v.name}
+                  onShow={() => onShow(shown === v.name ? null : v.name)}
+                  onReplace={() => onDeposit(v.name)}
+                  onRemove={() => remove.mutate(v.name)}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+function VersionRow({
+  version,
+  shown,
+  downloadUrl,
+  editable,
+  removing,
+  onShow,
+  onReplace,
+  onRemove,
+}: {
+  version: ContratVersionItem
+  shown: boolean
+  downloadUrl: string
+  editable: boolean
+  removing: boolean
+  onShow: () => void
+  onReplace: () => void
+  onRemove: () => void
+}) {
+  const { t } = useTranslation()
+  const [confirming, setConfirming] = useState(false)
+  return (
+    <tr>
+      <td className="mono">{version.name}</td>
+      <td>
+        {version.origin === 'deposited' ? (
+          t('contratOriginDeposited')
+        ) : (
+          <span>
+            {t('contratOriginRaw')} <span className="mono small">{version.source}</span> ·{' '}
+            <span className="mono small">{version.path}</span>
+          </span>
+        )}
+        {version.problems.map((p) => (
+          <div key={p.code} className="carto-model-warn small">
+            {problemText(t, p)}
+          </div>
+        ))}
+      </td>
+      <td>
+        <span className="row">
+          <button type="button" className="btn btn-sm" disabled={!version.available} aria-pressed={shown} onClick={onShow}>
+            {shown ? t('contratHide') : t('contratShow')}
+          </button>
+          {version.available ? (
+            <a className="btn btn-sm" href={downloadUrl} download>
+              {t('contratDownload')}
+            </a>
+          ) : null}
+          {editable && version.origin === 'deposited' ? (
+            <button type="button" className="btn btn-sm" onClick={onReplace}>
+              {t('contratReplace')}
+            </button>
+          ) : null}
+          {editable ? (
+            confirming ? (
+              <>
+                <BusyButton type="button" className="btn btn-sm btn-danger" busy={removing} busyText={t('contratDeleting')} onClick={onRemove}>
+                  {t('contratRemoveConfirm')}
+                </BusyButton>
+                <button type="button" className="btn btn-sm" onClick={() => setConfirming(false)}>
+                  {t('cancelEdit')}
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn btn-sm" onClick={() => setConfirming(true)}>
+                {t('contratRemove')}
+              </button>
+            )
+          ) : null}
+        </span>
+      </td>
+    </tr>
+  )
+}
+
+function VersionView({
+  spaceId,
+  branchId,
+  contractKey,
+  name,
+}: {
+  spaceId: string
+  branchId: string
+  contractKey: string
+  name: string
+}) {
+  const { t } = useTranslation()
+  const [tab, setTab] = useState<'readable' | 'text'>('readable')
+  const version = useQuery({
+    queryKey: ['contrat-version', spaceId, branchId, contractKey, name],
+    queryFn: () => api.getContratVersion(spaceId, branchId, contractKey, name),
+  })
+  const data = version.data
+  const readable = data?.readable ?? null
+  const showText = !readable || tab === 'text'
+  return (
+    <section className="panel oas" aria-label={t('contratVersionView', { name })}>
+      <p className="panel-label">{t('contratVersionView', { name })}</p>
+      <ErrorList messages={version.error ? errorMessages(t, version.error) : []} />
+      {data ? (
+        <>
+          {readable ? (
+            <div className="tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!showText}
+                className={`tab${!showText ? ' active' : ''}`}
+                onClick={() => setTab('readable')}
+              >
+                {t('rawContract.tabReadable')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={showText}
+                className={`tab${showText ? ' active' : ''}`}
+                onClick={() => setTab('text')}
+              >
+                {t('contratRawText')}
+              </button>
+            </div>
+          ) : null}
+          {showText ? (
+            <CodeViewer value={data.text} label={`${contractKey} ${name}`} maxHeight={760} />
+          ) : (
+            <ContractReadableView view={readable!} onOpenObject={() => undefined} />
+          )}
+        </>
+      ) : null}
+    </section>
+  )
+}
+
+/** Lit un fichier choisi en texte (les contrats sont des fichiers texte). */
+function readFile(file: File): Promise<string> {
+  return file.text()
+}
+
+function DepositDialog({
+  spaceId,
+  branchId,
+  contract,
+  replacing,
+  onClose,
+  onDone,
+}: {
+  spaceId: string
+  branchId: string
+  contract: ContratDetail
+  replacing: string | null
+  onClose: () => void
+  onDone: (name: string) => void
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  const [file, setFile] = useState<{ name: string; content: string } | null>(null)
+  const [analysis, setAnalysis] = useState<ContratVersionAnalysis | null>(null)
+  const [name, setName] = useState(replacing ?? '')
+  const [confirmReplace, setConfirmReplace] = useState(false)
+  const analyze = useMutation({
+    mutationFn: (picked: { name: string; content: string }) =>
+      api.analyzeContratVersion(spaceId, branchId, contract.key, { filename: picked.name, content: picked.content }),
+    onSuccess: (result) => {
+      setAnalysis(result)
+      if (!replacing) setName(result.suggested_name)
+    },
+  })
+  const exists = contract.versions.find((v) => v.name === name.trim())
+  const replaces = exists !== undefined
+  const deposit = useMutation({
+    mutationFn: () =>
+      api.depositContratVersion(spaceId, branchId, contract.key, name.trim(), {
+        filename: file!.name,
+        content: file!.content,
+        replace: replaces,
+      }),
+    onSuccess: async () => {
+      await invalidate()
+      onDone(name.trim())
+    },
+  })
+  const blockedByRaw = exists?.origin === 'raw'
+  const canDeposit = !!file && !!analysis?.valid && !!name.trim() && !blockedByRaw && (!replaces || confirmReplace)
+  return (
+    <div className="modal-backdrop">
+      <div role="dialog" aria-modal="true" aria-label={t('contratDepositTitle')} className="panel modal-panel stack">
+        <div className="row modal-head">
+          <h2>{replacing ? t('contratReplaceTitle', { name: replacing }) : t('contratDepositTitle')}</h2>
+          <IconButton icon="close" label={t('close')} onClick={onClose} />
+        </div>
+        <p className="muted small">{t('contratDepositIntro', { format: t(`contratFormatLabel.${contract.format}`) })}</p>
+        <label className="field">
+          <span>{t('contratDepositFile')}</span>
+          <input
+            type="file"
+            aria-label={t('contratDepositFile')}
+            onChange={async (e) => {
+              const picked = e.target.files?.[0]
+              if (!picked) return
+              const content = await readFile(picked)
+              const next = { name: picked.name, content }
+              setFile(next)
+              setAnalysis(null)
+              setConfirmReplace(false)
+              analyze.mutate(next)
+            }}
+          />
+        </label>
+        <ErrorList messages={analyze.error ? errorMessages(t, analyze.error) : []} />
+        {analysis ? (
+          analysis.valid ? (
+            <div className="stack stack-tight">
+              <p>
+                {t('contratDepositRecognized', { format: t(`contratFormatLabel.${analysis.format}`) })}
+                {analysis.title ? ` — ${analysis.title}` : ''}
+                {analysis.declared_version ? ` (${analysis.declared_version})` : ''}
+              </p>
+              {analysis.operations !== undefined ? (
+                <p className="muted small">{t('contratDepositOperations', { count: analysis.operations })}</p>
+              ) : null}
+              <label className="field">
+                <span>{t('contratVersionName')}</span>
+                <input
+                  className="input mono"
+                  aria-label={t('contratVersionName')}
+                  value={name}
+                  disabled={!!replacing}
+                  onChange={(e) => {
+                    setName(e.target.value.toLowerCase())
+                    setConfirmReplace(false)
+                  }}
+                />
+                <span className="muted small">{t('contratVersionNameHelp')}</span>
+              </label>
+              {blockedByRaw ? <p className="text-danger">{t('contratVersionTakenByRaw', { name: name.trim() })}</p> : null}
+              {replaces && !blockedByRaw ? (
+                <label className="row">
+                  <input type="checkbox" checked={confirmReplace} onChange={(e) => setConfirmReplace(e.target.checked)} />
+                  <span>{t('contratReplaceConfirm', { name: name.trim() })}</span>
+                </label>
+              ) : null}
+            </div>
+          ) : (
+            <p className="text-danger" role="alert">
+              {analysis.error ? translateError(t, { error: analysis.error.code, error_args: { detail: analysis.error.detail } }) : null}
+            </p>
+          )
+        ) : null}
+        <ErrorList messages={deposit.error ? errorMessages(t, deposit.error) : []} />
+        <div className="row modal-foot">
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancelEdit')}
+          </button>
+          <BusyButton
+            type="button"
+            className="btn btn-primary"
+            busy={deposit.isPending}
+            busyText={t('contratDepositing')}
+            disabled={!canDeposit}
+            onClick={() => deposit.mutate()}
+          >
+            {replaces ? t('contratReplace') : t('contratDeposit')}
+          </BusyButton>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function DocumentsSection({
+  spaceId,
+  branchId,
+  contract,
+  editable,
+  shown,
+  onShow,
+  onAdd,
+}: {
+  spaceId: string
+  branchId: string
+  contract: ContratDetail
+  editable: boolean
+  shown: string | null
+  onShow: (key: string | null) => void
+  onAdd: () => void
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  const remove = useMutation({
+    mutationFn: (key: string) => api.removeContratDocument(spaceId, branchId, contract.key, key),
+    onSuccess: async (_data, key) => {
+      if (shown === key) onShow(null)
+      await invalidate()
+    },
+  })
+  return (
+    <section className="panel stack stack-tight" aria-label={t('contratDocuments')}>
+      <div className="row">
+        <p className="panel-label">{t('contratDocuments')}</p>
+        {editable ? (
+          <button type="button" className="btn btn-sm btn-primary" onClick={onAdd}>
+            {t('contratAddDocument')}
+          </button>
+        ) : null}
+      </div>
+      <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+      {contract.document_list.length === 0 ? <p className="muted">{t('contratNoDocument')}</p> : null}
+      {contract.document_list.length > 0 ? (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>{t('contratDocumentKey')}</th>
+                <th>{t('contratDocumentSubject')}</th>
+                <th>{t('contratVersion')}</th>
+                <th>{t('contratOrigin')}</th>
+                <th>{t('contratVersionActions')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {contract.document_list.map((d) => (
+                <DocumentRow
+                  key={d.key}
+                  document={d}
+                  shown={shown === d.key}
+                  editable={editable}
+                  removing={remove.isPending && remove.variables === d.key}
+                  onShow={() => onShow(shown === d.key ? null : d.key)}
+                  onRemove={() => remove.mutate(d.key)}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+function DocumentRow({
+  document,
+  shown,
+  editable,
+  removing,
+  onShow,
+  onRemove,
+}: {
+  document: ContratDocumentItem
+  shown: boolean
+  editable: boolean
+  removing: boolean
+  onShow: () => void
+  onRemove: () => void
+}) {
+  const { t } = useTranslation()
+  const [confirming, setConfirming] = useState(false)
+  return (
+    <tr>
+      <td className="mono">{document.key}</td>
+      <td>{document.subject}</td>
+      <td className="mono">{document.version}</td>
+      <td>
+        {document.origin === 'written' ? (
+          t('contratOriginWritten')
+        ) : (
+          <span>
+            {t('contratOriginRaw')} <span className="mono small">{document.source}</span> ·{' '}
+            <span className="mono small">{document.path}</span>
+          </span>
+        )}
+        {document.problems.map((p) => (
+          <div key={p.code} className="carto-model-warn small">
+            {problemText(t, p)}
+          </div>
+        ))}
+      </td>
+      <td>
+        <span className="row">
+          <button type="button" className="btn btn-sm" disabled={!document.available} aria-pressed={shown} onClick={onShow}>
+            {shown ? t('contratHide') : t('contratShow')}
+          </button>
+          {editable ? (
+            confirming ? (
+              <>
+                <BusyButton type="button" className="btn btn-sm btn-danger" busy={removing} busyText={t('contratDeleting')} onClick={onRemove}>
+                  {t('contratRemoveConfirm')}
+                </BusyButton>
+                <button type="button" className="btn btn-sm" onClick={() => setConfirming(false)}>
+                  {t('cancelEdit')}
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn btn-sm" onClick={() => setConfirming(true)}>
+                {t('contratRemove')}
+              </button>
+            )
+          ) : null}
+        </span>
+      </td>
+    </tr>
+  )
+}
+
+function DocumentView({
+  spaceId,
+  branchId,
+  contractKey,
+  documentKey,
+  editable,
+}: {
+  spaceId: string
+  branchId: string
+  contractKey: string
+  documentKey: string
+  editable: boolean
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  const [writing, setWriting] = useState(false)
+  const document = useQuery({
+    queryKey: ['contrat-document', spaceId, branchId, contractKey, documentKey],
+    queryFn: () => api.getContratDocument(spaceId, branchId, contractKey, documentKey),
+  })
+  const save = useMutation({
+    mutationFn: (text: string) => api.writeContratDocument(spaceId, branchId, contractKey, documentKey, text),
+    onSuccess: async () => {
+      setWriting(false)
+      await invalidate()
+    },
+  })
+  const data = document.data
+  return (
+    <section className="panel stack stack-tight" aria-label={data?.subject ?? documentKey}>
+      <div className="row">
+        <p className="panel-label">{data?.subject ?? documentKey}</p>
+        {data && !data.editable ? <span className="badge">{t('contratReadOnlyFromRaw')}</span> : null}
+        {editable && data?.editable ? (
+          <button type="button" className="btn btn-sm" onClick={() => setWriting(true)}>
+            {t('contratWriteDocument')}
+          </button>
+        ) : null}
+      </div>
+      <ErrorList messages={[...(document.error ? errorMessages(t, document.error) : []), ...(save.error ? errorMessages(t, save.error) : [])]} />
+      {data ? (
+        data.text ? (
+          <MarkdownView markdown={data.text} label={data.subject} />
+        ) : (
+          <p className="muted">{data.available ? t('contratDocumentEmpty') : t('contratDocumentUnavailable')}</p>
+        )
+      ) : null}
+      {writing && data ? (
+        <WriteDialog
+          initial={data.text ?? ''}
+          title={data.subject}
+          saving={save.isPending}
+          onApply={(text) => save.mutate(text)}
+          onClose={() => setWriting(false)}
+        />
+      ) : null}
+    </section>
+  )
+}
+
+function WriteDialog({
+  initial,
+  title,
+  saving,
+  onApply,
+  onClose,
+}: {
+  initial: string
+  title: string
+  saving: boolean
+  onApply: (text: string) => void
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const handle = useRef<MarkdownEditorHandle | null>(null)
+  return (
+    <div className="modal-backdrop">
+      <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel modal-editor">
+        <div className="row modal-head">
+          <h2>{title}</h2>
+          <IconButton icon="close" label={t('close')} onClick={onClose} />
+        </div>
+        <Suspense fallback={<p className="muted">{t('loading')}</p>}>
+          <MarkdownEditor
+            initial={initial}
+            label={title}
+            fill
+            onReady={(h) => {
+              handle.current = h
+            }}
+          />
+        </Suspense>
+        <div className="row modal-foot">
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancelEdit')}
+          </button>
+          <BusyButton
+            type="button"
+            className="btn btn-primary"
+            busy={saving}
+            busyText={t('contratSaving')}
+            onClick={() => onApply(handle.current?.getMarkdown() ?? initial)}
+          >
+            {t('save')}
+          </BusyButton>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function AddDocumentDialog({
+  spaceId,
+  branchId,
+  contract,
+  onClose,
+  onDone,
+}: {
+  spaceId: string
+  branchId: string
+  contract: ContratDetail
+  onClose: () => void
+  onDone: (key: string) => void
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  const [key, setKey] = useState('')
+  const [subject, setSubject] = useState('')
+  const [version, setVersion] = useState('')
+  const add = useMutation({
+    mutationFn: () => api.addContratDocument(spaceId, branchId, contract.key, { key: key.trim(), subject: subject.trim(), version }),
+    onSuccess: async () => {
+      await invalidate()
+      onDone(key.trim())
+    },
+  })
+  return (
+    <div className="modal-backdrop">
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('contratAddDocumentTitle')}
+        className="panel modal-panel stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          add.mutate()
+        }}
+      >
+        <h2>{t('contratAddDocumentTitle')}</h2>
+        <label className="field">
+          <span>{t('contratDocumentKey')}</span>
+          <input
+            className="input mono"
+            aria-label={t('contratDocumentKey')}
+            value={key}
+            onChange={(e) => setKey(e.target.value.toLowerCase())}
+            autoFocus
+          />
+          <span className="muted small">{t('contratDocumentKeyHelp')}</span>
+        </label>
+        <label className="field">
+          <span>{t('contratDocumentSubject')}</span>
+          <input className="input" value={subject} onChange={(e) => setSubject(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>{t('contratDocumentVersion')}</span>
+          <select className="input" value={version} onChange={(e) => setVersion(e.target.value)}>
+            <option value="">{t('contratDocumentNoVersion')}</option>
+            {contract.versions.map((v) => (
+              <option key={v.name} value={v.name}>
+                {v.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <ErrorList messages={add.error ? errorMessages(t, add.error) : []} />
+        <div className="row modal-foot">
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancelEdit')}
+          </button>
+          <BusyButton
+            type="submit"
+            className="btn btn-primary"
+            busy={add.isPending}
+            busyText={t('contratSaving')}
+            disabled={!key.trim() || !subject.trim()}
+          >
+            {t('contratAddDocument')}
+          </BusyButton>
+        </div>
+      </form>
+    </div>
+  )
+}
