@@ -4078,11 +4078,15 @@ td.cell-error {
 }
 .carto-rel-diagram-body .raw-graph-canvas {
   min-height: 0;
+  display: flex;
 }
-/* Le dessin occupe la largeur de sa zone ; un diagramme haut défile. */
+/* Le dessin occupe la largeur de sa zone, centré en hauteur ; `margin: auto` (et non
+   align-items: center) pour qu'un diagramme plus haut que la zone défile sans être
+   coupé en haut. */
 .carto-rel-diagram-body .raw-graph-canvas svg {
   width: 100%;
   height: auto;
+  margin: auto;
 }
 .carto-rel-diagram-side {
   min-height: 0;
@@ -4093,6 +4097,7 @@ td.cell-error {
   align-content: start;
 }
 .carto-rel-diagram-side .btn {
+  align-self: flex-start;
   justify-self: start;
 }
 .raw-graph-node.selected rect {
