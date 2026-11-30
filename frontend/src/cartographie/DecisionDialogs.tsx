@@ -371,3 +371,51 @@ export function AttachDecisionDialog({
     </Dialog>
   )
 }
+
+/** Une décision non rattachée qu'on ouvre pour la modifier (ticket 370d1409) : proposer
+ * d'abord l'objet qu'elle détaille (un objet dont le type porte `x-details: dmn`) ;
+ * « Continuer sans » ouvre l'éditeur avec tout l'espace dans la boîte à outils. */
+export function AttachDecisionPrompt({
+  spaceId,
+  branchId,
+  decision,
+  choices,
+  onContinue,
+}: {
+  spaceId: string
+  branchId: string
+  decision: CartoDecisionSummary
+  choices: DetailedChoice[]
+  onContinue: () => void
+}) {
+  const { t } = useTranslation()
+  const invalidate = useInvalidate()
+  const [detail, setDetail] = useState('')
+  const attach = useMutation({
+    mutationFn: () => api.attachCartoDecision(spaceId, branchId, decision.key, detail),
+    onSuccess: () => invalidate(),
+  })
+  return (
+    <section className="panel carto-attach-prompt stack" aria-label={t('cartoAttachDecisionPromptTitle')}>
+      <h2 className="carto-detail-title">{t('cartoAttachDecisionPromptTitle')}</h2>
+      <p className="muted">{t('cartoAttachDecisionPromptText')}</p>
+      <ErrorList messages={attach.error ? errorMessages(t, attach.error) : []} />
+      <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoAttachDecisionHint')} />
+      <div className="row">
+        <BusyButton
+          type="button"
+          className="btn btn-primary"
+          busy={attach.isPending}
+          busyText={t('cartoAttachBusy')}
+          disabled={!detail}
+          onClick={() => attach.mutate()}
+        >
+          {t('cartoAttachPromptAttach')}
+        </BusyButton>
+        <button type="button" className="btn" onClick={onContinue}>
+          {t('cartoAttachPromptContinue')}
+        </button>
+      </div>
+    </section>
+  )
+}

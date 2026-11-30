@@ -1,11 +1,12 @@
 """Décisions DMN de la cartographie : liste en vignettes, créer, importer un fichier DMN,
 rattacher à l'objet détaillé, supprimer (ticket c5a78542, epic « Cartographie —
-décisions DMN »), sur le modèle de l'onglet Processus (Gael, 30/11 : « ok »).
+décisions DMN »), sur le modèle de l'onglet Processus (Gael, 30/11 : « ok ») ; ouvrir dans
+l'éditeur urban-dmn — contenu avec les noms à jour, boîte à outils — et enregistrer
+(ticket 370d1409).
 
 Une décision = un fichier DMN gardé tel quel (voir `cartographie.decision`), écrit dans
 le brouillon de la personne, sur toute branche. Les dates viennent de l'historique Git
-de la branche ; une décision du seul brouillon n'en a pas encore. L'éditeur (ouvrir,
-enregistrer) vient avec le composant urban-dmn (ticket 370d1409).
+de la branche ; une décision du seul brouillon n'en a pas encore.
 """
 
 from __future__ import annotations
@@ -35,11 +36,13 @@ from ossie_studio.cartographie.decision import (
     parse_decision,
     preview,
     read_decision,
+    referenced_objects,
     resolve_reference,
     save_decision,
     with_decision_name,
     with_detail,
 )
+from ossie_studio.cartographie.decision_tools import decision_toolbox
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR, split_ref
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
@@ -76,6 +79,11 @@ class CheckBody(BaseModel):
 class AttachBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     detail_of: str | None = None
+
+
+class SaveBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str = ""  # le XML DMN rendu par le composant
 
 
 def _end(space: Cartographie, reference: Reference | None) -> dict[str, Any] | None:
@@ -350,6 +358,99 @@ async def get_decision(
         raise ApiError(exc.code, status_code=502) from None
     dates = await carto_history(conn, crypto, manager, space_id, branch_id, DECISIONS_DIR)
     return _decorate(item, dates, await draft_states(conn, workdir, branch_id))
+
+
+async def _read_space(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: User,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    fn: Callable[[Path], dict[str, Any]],
+) -> dict[str, object]:
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        result: dict[str, object] = await target.read(fn)
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return result
+
+
+@router.get("/{key}/contenu")
+async def decision_content(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+) -> dict[str, object]:
+    """Le fichier DMN tel quel, et les objets qu'il référence avec leur nom à jour : ce
+    que reçoit le composant à l'ouverture (`referencedObjects`)."""
+
+    def read(root: Path) -> dict[str, Any]:
+        space = read_cartographie(root)
+        found = read_decision(root, key, space)
+        text = (root / found.path).read_text(encoding="utf-8", errors="replace")
+        references = referenced_objects(found.decision, space) if found.decision else []
+        return {"key": key, "content": text, "references": references}
+
+    return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
+
+
+@router.get("/{key}/outils")
+async def decision_tools(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+) -> dict[str, object]:
+    """La boîte à outils de l'éditeur : « Liés à la décision » (relations ArchiMate de
+    l'objet détaillé), puis les autres objets de l'espace des mêmes types ; chaque outil
+    dit l'élément DMN à créer et, s'il n'est pas relié, la relation qui manque."""
+
+    def read(root: Path) -> dict[str, Any]:
+        space = read_cartographie(root)
+        decision = read_decision(root, key, space).decision
+        detail = decision.detail_in(space) if decision else None
+        return {
+            "detail_of": decision.detail_of if decision else None,
+            "groupes": decision_toolbox(space, detail),
+        }
+
+    return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
+
+
+@router.put("/{key}")
+async def save_decision_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    body: SaveBody,
+) -> dict[str, object]:
+    """Enregistre ce que rend l'éditeur : le XML tel quel, après le contrôle de tout
+    fichier DMN (lisible, dessin, références vers des clés existantes et du bon type) ;
+    refusé sinon, rien n'est écrit."""
+
+    def write(root: Path) -> None:
+        save_decision(root, key, _checked(body.content), create=False)
+
+    return await _write(
+        conn, crypto, workdir, manager, space_id, branch_id, user,
+        f"enregistre la décision {key}", key, write,
+    )  # fmt: skip
 
 
 @router.post("/{key}/rattacher")

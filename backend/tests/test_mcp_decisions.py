@@ -122,5 +122,5 @@ async def test_l_index_liste_et_retrouve_une_decision(app: FastAPI, dmn_space: A
 
 def test_le_standard_dmn_decrit_versions_dessin_et_rattachements() -> None:
     text = write_guide.standards()["dmn"]["markdown"]
-    for expected in ("1.2 to 1.5", "dmndi:DMNDI", "x-details: dmn", "inputData", "knowledgeSource"):
+    for expected in ("1.2 to 1.6", "dmndi:DMNDI", "x-details: dmn", "inputData", "knowledgeSource"):
         assert expected in text, expected

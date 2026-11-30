@@ -8,6 +8,7 @@ import httpx
 import structlog
 import urban_archimate
 import urban_bpmn
+import urban_dmn
 import urban_json_editor
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -19,7 +20,11 @@ from ossie_studio.api.api_keys import router as api_api_keys_router
 from ossie_studio.api.app_settings import router as api_settings_router
 from ossie_studio.api.audit import router as api_audit_router
 from ossie_studio.api.branches import router as api_branches_router
-from ossie_studio.api.cartographie import ARCHIMATE_EDITOR_PATH, BPMN_EDITOR_PATH
+from ossie_studio.api.cartographie import (
+    ARCHIMATE_EDITOR_PATH,
+    BPMN_EDITOR_PATH,
+    DMN_EDITOR_PATH,
+)
 from ossie_studio.api.cartographie import router as api_cartographie_router
 from ossie_studio.api.cartographie_decisions import router as api_cartographie_decisions_router
 from ossie_studio.api.cartographie_imports import router as api_cartographie_imports_router
@@ -242,6 +247,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     urban_archimate.mount(app, ARCHIMATE_EDITOR_PATH)
     # Et celui des processus BPMN (urban-bpmn), même principe.
     urban_bpmn.mount(app, BPMN_EDITOR_PATH)
+    # Et celui des décisions DMN (urban-dmn, ticket 370d1409).
+    urban_dmn.mount(app, DMN_EDITOR_PATH)
     app.include_router(api_sources_router)
     app.include_router(api_space_plugins_router)
     app.include_router(api_parsing_router)

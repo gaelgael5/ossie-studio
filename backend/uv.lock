@@ -1214,6 +1214,7 @@ dependencies = [
     { name = "tree-sitter-typescript" },
     { name = "urban-archimate" },
     { name = "urban-bpmn" },
+    { name = "urban-dmn" },
     { name = "urban-json" },
     { name = "urban-json-editor" },
     { name = "uvicorn", extra = ["standard"] },
@@ -1265,6 +1266,7 @@ requires-dist = [
     { name = "tree-sitter-typescript", specifier = ">=0.23.2" },
     { name = "urban-archimate", specifier = "==0.1.3" },
     { name = "urban-bpmn", specifier = "==0.1.1" },
+    { name = "urban-dmn", specifier = "==0.1.0" },
     { name = "urban-json", specifier = "==0.9.0" },
     { name = "urban-json-editor", specifier = "==0.4.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
@@ -2072,6 +2074,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/9f/83/9d7132dbdadcdbb23a6e63dee75d17adfec04199a0f35a83b5670a4ec666/urban_bpmn-0.1.1.tar.gz", hash = "sha256:6fc9ac87efb25eef5e1679b676a71f47beb8f130000aa58fae6fd287fb52a671", size = 999942, upload-time = "2026-11-26T17:59:39.729Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f7/bc/24cd4f529c52d183d5a13377c0fdeb1878e8037a18f1bfa2d284225975b8/urban_bpmn-0.1.1-py3-none-any.whl", hash = "sha256:95bb300129cf29dd084c3b9ee55ef0d414f0dcdb7c0503c4305fe393c769fe0b", size = 1016097, upload-time = "2026-11-26T17:59:38.167Z" },
+]
+
+[[package]]
+name = "urban-dmn"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "starlette" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5b/dc/8d08a4d1bfc3a14cb9330a505522b3516fa413e3ac3fc0d3a8f423b5ecf8/urban_dmn-0.1.0.tar.gz", hash = "sha256:8b7f438fe78b6f0902a2b5a3f3e8841b2c2b45392178ab916ed3d04033f8f57c", size = 8810521, upload-time = "2026-11-30T13:16:09.242Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/12/50/ce7767d69090381df9069b513b4285709f41a31a1886bddc2389dd991080/urban_dmn-0.1.0-py3-none-any.whl", hash = "sha256:8020a1f074093bcef058c40911a4429fda27678367729a046b23ab2b062a19f3", size = 8933195, upload-time = "2026-11-30T13:16:06.908Z" },
 ]
 
 [[package]]

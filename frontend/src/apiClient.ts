@@ -2389,7 +2389,7 @@ export interface CartoDecisionSummary {
   path: string
   errors: number
   readable: boolean
-  /** DMN 1.2 à 1.5 ; null pour un fichier illisible. */
+  /** DMN 1.2 à 1.6 ; null pour un fichier illisible. */
   version: string | null
   /** L'objet détaillé ; null : non rattachée. */
   detail_of: { key: string; ref: CartoRef; name: string | null; exists: boolean } | null
@@ -2426,6 +2426,40 @@ export interface CartoDecisionBody {
   key: string
   name: string
   detail_of: string | null
+}
+
+/** Un objet de la cartographie référencé par une décision, nom à jour (`HostObject`
+ * du contrat d'urban-dmn). */
+export interface CartoDmnObject {
+  cle: string
+  nom: string
+  type: string
+}
+
+/** La relation qui manque entre un objet posé et l'objet détaillé (ticket 370d1409). */
+export interface CartoDmnMissing {
+  relation: string
+  source: CartoRef
+  source_name: string
+  target: CartoRef
+  target_name: string
+}
+
+/** Un outil de la boîte à outils d'une décision : ce qu'il faut pour le poser. */
+export interface CartoDmnTool {
+  cle: string
+  nom: string
+  type: string
+  ref: CartoRef
+  element: 'inputData' | 'knowledgeSource'
+  icone: string
+  description: string
+  relation_manquante?: CartoDmnMissing
+}
+
+export interface CartoDmnToolGroup {
+  id: 'lies' | 'autres' | 'objets'
+  outils: CartoDmnTool[]
 }
 
 // --- Référentiels (epic « Référentiels », ticket 829a86a7) ---------------------------------
@@ -3427,6 +3461,20 @@ export const api = {
     apiFetch<CartoDecisionSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/rattacher`,
       { method: 'POST', body: JSON.stringify({ detail_of: detailOf }) },
+    ),
+  /** Le fichier DMN tel quel et les objets référencés (noms à jour), pour le composant. */
+  getCartoDecisionContent: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<{ key: string; content: string; references: CartoDmnObject[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/contenu`,
+    ),
+  getCartoDecisionToolbox: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<{ detail_of: string | null; groupes: CartoDmnToolGroup[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/outils`,
+    ),
+  saveCartoDecision: (spaceId: string, branchId: string, key: string, content: string) =>
+    apiFetch<CartoDecisionSummary & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
+      { method: 'PUT', body: JSON.stringify({ content }) },
     ),
   // --- Espace Contrats -------------------------------------------------------
   listContratExposures: (spaceId: string, branchId: string, source: string) =>

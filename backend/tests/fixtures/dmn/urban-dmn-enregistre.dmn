@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20240513/MODEL/" xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/" xmlns:di="http://www.omg.org/spec/DMN/20180521/DI/" xmlns:dmndi="https://www.omg.org/spec/DMN/20230324/DMNDI/" xmlns:feel="https://www.omg.org/spec/DMN/20240513/FEEL/" xmlns:kie="https://kie.org/dmn/extensions/1.0" id="DMN-REMISE" name="Remise accordée" namespace="https://ossie.studio/dmn/dmn-remise" exporter="Ossie Studio" xmlns:urban="https://github.com/gaelgael5/urban-bpmn/schema/1.0">
+  <extensionElements>
+    <urban:reference xmlns:urban="https://github.com/gaelgael5/urban-bpmn/schema/1.0" cle="DEC-REMISE" type="decision" />
+  </extensionElements>
+  <decision id="Decision_1" name="Remise accordée" />
+  <inputData name="Client final" id="_19FAB231-F79A-469A-B873-1CF3F615F667">
+    <extensionElements>
+      <urban:reference cle="OBJ-CLIENT" type="document-metier" />
+    </extensionElements>
+    <variable name="Client final" id="_401187D8-B82B-4650-A8EA-DB132B865A17" />
+  </inputData>
+  <knowledgeSource name="Règle tarifaire" id="_2301556A-2314-43D1-8712-15DA0CCA27EA">
+    <extensionElements>
+      <urban:reference cle="PRI-REGLE" type="principe" />
+    </extensionElements>
+  </knowledgeSource>
+  <dmndi:DMNDI>
+    <dmndi:DMNDiagram id="DMNDiagram_1" name="Default DRD" useAlternativeInputDataShape="false">
+      <di:extension>
+        <kie:ComponentsWidthsExtension>
+          <kie:ComponentWidths />
+        </kie:ComponentsWidthsExtension>
+      </di:extension>
+      <dmndi:DMNShape id="DMNShape_Decision_1" dmnElementRef="Decision_1">
+        <dc:Bounds x="160" y="100" width="180" height="80" />
+      </dmndi:DMNShape>
+      <dmndi:DMNShape id="_5F43AC32-A7F8-4085-9477-96BF45130CBA" dmnElementRef="_19FAB231-F79A-469A-B873-1CF3F615F667" isCollapsed="false" isListedInputData="false">
+        <dc:Bounds x="80" y="80" width="160" height="80" />
+      </dmndi:DMNShape>
+      <dmndi:DMNShape id="_7DCBCB9F-D6BB-4767-A265-17401F970FD2" dmnElementRef="_2301556A-2314-43D1-8712-15DA0CCA27EA" isCollapsed="false" isListedInputData="false">
+        <dc:Bounds x="80" y="80" width="160" height="80" />
+      </dmndi:DMNShape>
+    </dmndi:DMNDiagram>
+  </dmndi:DMNDI>
+</definitions>

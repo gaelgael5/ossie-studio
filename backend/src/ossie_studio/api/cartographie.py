@@ -67,6 +67,8 @@ from ossie_studio.spaces.workdir import WorkdirError
 ARCHIMATE_EDITOR_PATH = "/api/archimate"
 # Et ceux de l'éditeur de processus BPMN `urban-bpmn` (ticket 48335b93).
 BPMN_EDITOR_PATH = "/api/bpmn"
+# L'éditeur des décisions DMN (urban-dmn, ticket 370d1409), même principe.
+DMN_EDITOR_PATH = "/api/dmn"
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie")
 

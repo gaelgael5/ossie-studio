@@ -199,10 +199,13 @@ describe('Cartographie — écran Décisions (ticket c5a78542)', () => {
     expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
   })
 
-  it('la page d’une décision : aperçu avec libellés et fichier rangé', async () => {
-    setup({ at: '/cartographie/decisions/DMN-PLAT' })
+  it('la page d’une décision en lecture : aperçu avec libellés et fichier rangé', async () => {
+    // Avec le droit d’écrire, l’éditeur s’installe (ticket 370d1409, CartoDecisionOpen.test) ;
+    // sans lui, le composant n’ayant pas de mode lecture seule, la page garde l’aperçu.
+    setup({ at: '/cartographie/decisions/DMN-PLAT', capabilities: ['cartographie:read'] })
     expect(await screen.findByRole('heading', { level: 1, name: 'Dish' })).toBeInTheDocument()
     expect(screen.getByText('<definitions/>')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Rattacher…' })).toBeInTheDocument()
+    expect(screen.getByText(/l’éditeur DMN demande le droit de modifier la cartographie/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
   })
 })

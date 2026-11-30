@@ -10,9 +10,10 @@ It is distinct from the key of the detailed object. The file is stored in
 
 Content — the DMN XML, **as text**:
 
-- Standard DMN XML, versions **1.2 to 1.5** (model namespaces
+- Standard DMN XML, versions **1.2 to 1.6** (model namespaces
   `http://www.omg.org/spec/DMN/20180521/MODEL/`, `https://www.omg.org/spec/DMN/20191111/MODEL/`,
-  `https://www.omg.org/spec/DMN/20211108/MODEL/`, `https://www.omg.org/spec/DMN/20230324/MODEL/`),
+  `https://www.omg.org/spec/DMN/20211108/MODEL/`, `https://www.omg.org/spec/DMN/20230324/MODEL/`,
+  `https://www.omg.org/spec/DMN/20240513/MODEL/`; the screen's editor saves in DMN 1.6),
   **with its diagram** (`dmndi:DMNDI`, at least one `dmndi:DMNShape`): a file without diagram is
   refused. A file declaring XML entities is refused. Other tools' extensions are kept; FEEL
   expressions are text, never interpreted nor rewritten.
