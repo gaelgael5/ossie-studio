@@ -342,7 +342,7 @@ modifie (nom, documentation, propriétés) restent dans la page et partent avec 
 dans `objets` (`[{ref: "type/CLÉ", name, documentation, properties}]`) : la même
 écriture du brouillon, écrits d'abord avec les contrôles de leur fiche (`save_object`) ;
 un refus nomme l'objet (`model_object_refused`, avec la raison et les problèmes) et
-n'écrit rien. Limites du composant (urban-archimate 0.1.3) : la sélection ne porte que
+n'écrit rien. Limites du composant jusqu'à urban-archimate 0.1.3 (la 0.2.0 signale toute la sélection et sait `updateObject`, pas encore exploités par Ossie) : la sélection ne portait que
 le premier élément sélectionné (le nombre d'une sélection multiple n'est pas signalé),
 et le libellé d'un objet renommé dans l'inspecteur ne se met à jour sur le dessin
 qu'après l'enregistrement (rechargement du modèle).
@@ -356,7 +356,7 @@ tel qu'il est écrit : objets et relations retenus, vues, nœuds, connexions). L
 est un document à part (`carto_graphique`), jamais mêlé au modèle.
 
 **Le composant** est servi par l'application sous `/api/archimate`
-(`urban_archimate.mount`, paquet `urban-archimate==0.1.3`) : `urban-archimate.js` et
+(`urban_archimate.mount`, paquet `urban-archimate==0.2.0`) : `urban-archimate.js` et
 le schéma.
 
 ## Un processus BPMN
