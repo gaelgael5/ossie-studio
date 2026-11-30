@@ -192,6 +192,9 @@ def _side(space: Cartographie, relation_ref: str, other_value: str | None) -> di
             "name": other[1].name if other else None,
             "type_title": other_type.title if other_type else None,
             "exists": other is not None,
+            # Ticket 710c0d8c : l'œil de la ligne déplie cette description sans
+            # appel de plus (une fiche a rarement plus de quelques dizaines de relations).
+            "documentation": (other[1].documentation or "") if other else "",
         },
     }
 

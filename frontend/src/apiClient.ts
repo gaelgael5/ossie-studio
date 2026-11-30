@@ -1956,7 +1956,15 @@ export interface CartoRelationSide {
   type_title: string
   archimate: string
   properties: Record<string, unknown>
-  other: { key: string | null; ref: CartoRef | null; name: string | null; type_title: string | null; exists: boolean }
+  other: {
+    key: string | null
+    ref: CartoRef | null
+    name: string | null
+    type_title: string | null
+    exists: boolean
+    /** Ticket 710c0d8c : déplié par l'œil de la ligne. */
+    documentation?: string
+  }
 }
 
 export interface CartoEnd {

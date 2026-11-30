@@ -138,6 +138,8 @@ async def test_fiche_avec_relations(space: ApiSpace) -> None:
         "Access",
         {"acces": "Write"},
     )
+    # La description de l'objet lié vient avec la ligne (ticket 710c0d8c).
+    assert isinstance(out["other"].pop("documentation"), str)
     assert out["other"] == {
         "key": "OBJ-COMMANDE",
         "ref": "document-metier/OBJ-COMMANDE",

@@ -110,7 +110,7 @@ const PRISE = {
   path: 'cartographie/objets/processus-de-vente/prc-prise-commande.yaml',
   schema: { type: 'object', properties: {}, additionalProperties: false },
   relations: {
-    outgoing: [{ key: 'REL-ECRIT-COMMANDE', ref: 'acces/REL-ECRIT-COMMANDE', name: 'Écrit la commande', type: 'acces', type_title: 'Accès', archimate: 'Access', properties: { acces: 'Write' }, other: { key: 'OBJ-COMMANDE', ref: 'document-metier/OBJ-COMMANDE', name: 'Commande', type_title: 'Document métier', exists: true } }],
+    outgoing: [{ key: 'REL-ECRIT-COMMANDE', ref: 'acces/REL-ECRIT-COMMANDE', name: 'Écrit la commande', type: 'acces', type_title: 'Accès', archimate: 'Access', properties: { acces: 'Write' }, other: { key: 'OBJ-COMMANDE', ref: 'document-metier/OBJ-COMMANDE', name: 'Commande', type_title: 'Document métier', exists: true, documentation: '**Pièce** de vente' } }],
     incoming: [],
   },
   dates: DATES, state: null, problems: [], processes: ['PRC-PRISE-COMMANDE-DETAIL'],
@@ -446,6 +446,19 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const user = userEvent.setup()
     await user.click(row)
     expect(await screen.findByRole('heading', { name: 'Fiche REL-ECRIT-COMMANDE' })).toBeInTheDocument()
+  })
+
+  it('l’œil d’une relation déplie la description de l’objet lié, sans ouvrir la relation (ticket 710c0d8c)', async () => {
+    setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
+    const row = await screen.findByRole('link', { name: 'Accès Commande' })
+    const user = userEvent.setup()
+    const eye = within(row).getByRole('button', { name: 'Voir la description de Commande' })
+    expect(eye).toHaveAttribute('aria-expanded', 'false')
+    await user.click(eye)
+    expect(await screen.findByRole('textbox', { name: 'éditeur Description de Commande' })).toHaveValue('**Pièce** de vente')
+    expect(screen.queryByRole('heading', { name: 'Fiche REL-ECRIT-COMMANDE' })).not.toBeInTheDocument()
+    await user.click(within(row).getByRole('button', { name: 'Cacher la description de Commande' }))
+    expect(screen.queryByRole('textbox', { name: 'éditeur Description de Commande' })).not.toBeInTheDocument()
   })
 
   it('supprimer : refusé si utilisé (relation nommée), sinon le fichier disparaît (critère 9)', async () => {
