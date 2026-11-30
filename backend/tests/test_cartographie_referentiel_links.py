@@ -470,3 +470,22 @@ async def test_exhaustivite_d_une_propriete(space: ApiSpace) -> None:
     assert body["values"] == [{"value": "FR", "count": 2}, {"value": "IT", "count": 1}]
     missing = await space.client.get(_carto(space, "/types/inconnu/proprietes/pays/valeurs"))
     assert missing.status_code == 404
+
+
+# --- Supprimer un référentiel (ticket e2518639) --------------------------------------------
+
+
+async def test_supprimer_un_referentiel(space: ApiSpace) -> None:
+    refused = await space.client.delete(f"{space.base}/referentiels/pays")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"] == "referentiel_in_use"
+    assert refused.json()["error_args"]["types"] == "Application"
+    assert (await space.client.get(f"{space.base}/referentiels/pays")).status_code == 200
+    deleted = await space.client.delete(f"{space.base}/referentiels/sites")
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["deleted"] == "sites"
+    assert (await space.client.get(f"{space.base}/referentiels/sites")).status_code == 404
+    listed = (await space.client.get(f"{space.base}/referentiels")).json()["referentiels"]
+    names = [r["name"] for r in listed]
+    assert names == ["pays"]
+    assert (await space.client.delete(f"{space.base}/referentiels/inconnu")).status_code == 404

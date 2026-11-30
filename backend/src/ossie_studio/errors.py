@@ -202,6 +202,7 @@ ERROR_CODES: tuple[str, ...] = (
     "referentiel_key_incomplete",
     "referentiel_value_not_found",
     "referentiel_name_taken",
+    "referentiel_in_use",
     "referentiel_name_invalid",
     "model_invalid",
     "values_invalid",

@@ -7,6 +7,7 @@ personne passe par `service.py`.
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -154,6 +155,13 @@ def write_referentiel(
         sorted_values(checked_model, checked_values),
         read_imports(root, name),
     )
+
+
+def delete_referentiel(root: Path, name: str) -> None:
+    """Retire tout le dossier du référentiel (modèle, valeurs, imports déclarés), dans
+    le brouillon (ticket e2518639). Les usages se vérifient avant, côté appelant."""
+    require_referentiel(root, name)
+    shutil.rmtree(root / referentiel_dir(name))
 
 
 def require_referentiel(root: Path, name: str) -> None:
