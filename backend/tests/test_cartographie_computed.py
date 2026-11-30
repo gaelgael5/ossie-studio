@@ -200,6 +200,40 @@ async def test_regles_par_couple_de_types(space: ApiSpace) -> None:
 
     assert (await relate("SRV-1", "processus/PRC-1"))["properties"]["libelle"] == "Paie → Vente"
     assert (await relate("SRV-2", "etape/ETP-1"))["properties"]["libelle"] == "défaut"
+    # Ticket 12892431 : règle propre à SRV-1 ; SRV-3, même couple, garde celle du couple.
+    await relate("SRV-3", "processus/PRC-1")
+    own = await space.client.put(
+        _url(space, "/objets/service/SRV-1/calculs"),
+        json={"computed": [{"property": "libelle", "template": '"cas particulier"'}]},
+    )
+    assert own.status_code == 200, own.text
+    assert own.json()["properties"]["libelle"] == "cas particulier"
+    shown = (await space.client.get(_url(space, "/objets/service/SRV-1/calculs"))).json()
+    assert "libelle" in shown["properties"] and "nom" in shown["properties"]
+    assert [(r["property"], r["origin"]) for r in shown["rules"]] == [("libelle", "relation")]
+    other = (await space.client.get(_url(space, "/objets/service/SRV-3/calculs"))).json()
+    assert [(r["property"], r["origin"]) for r in other["rules"]] == [("libelle", "couple")]
+    # Retirer la règle propre : celle du couple reprend.
+    back = await space.client.put(
+        _url(space, "/objets/service/SRV-1/calculs"), json={"computed": []}
+    )
+    assert back.json()["properties"]["libelle"] == "Paie → Vente"
+    # Supprimer la relation : sa règle propre disparaît avec elle.
+    await space.client.put(
+        _url(space, "/objets/service/SRV-3/calculs"),
+        json={"computed": [{"property": "nom", "template": '"x"'}]},
+    )
+    gone = await space.client.delete(_url(space, "/objets/service/SRV-3"))
+    assert gone.status_code == 200, gone.text
+    service_after = (await space.client.get(_url(space, "/types/service"))).json()
+    assert "SRV-3" not in str(service_after)
+    # Une règle propre sur un objet qui n'est pas une relation : refusée.
+    refused = await space.client.put(
+        _url(space, "/objets/application/APP-1/calculs"),
+        json={"computed": [{"property": "nom", "template": '"x"'}]},
+    )
+    assert refused.status_code == 400
+    assert refused.json()["error"] == "carto_computed_not_relation"
     # Une règle vers un type de relation ou une cible disparus : retirée avec eux.
     stale = await space.client.put(
         _url(space, "/types/application"),

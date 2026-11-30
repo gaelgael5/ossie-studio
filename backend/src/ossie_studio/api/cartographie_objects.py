@@ -23,14 +23,19 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import WorkdirDep, space_credentials
-from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
+from ossie_studio.api.cartographie import (
+    ComputedBody,
+    api_error,
+    cartographie_target,
+    draft_states,
+)
 from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
 from ossie_studio.cartographie.bulk import delete_where_possible
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.categories import TypeCategories, cleaned
-from ossie_studio.cartographie.computed import rules_for
+from ossie_studio.cartographie.computed import BASE_FIELDS, Computed, rule_origins, rules_for
 from ossie_studio.cartographie.diagram import delete_object, models_retaining
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates, file_dates
@@ -47,7 +52,12 @@ from ossie_studio.cartographie.model import (
 from ossie_studio.cartographie.process import processes_detailing
 from ossie_studio.cartographie.referentiel_links import object_links
 from ossie_studio.cartographie.service import CartographieTarget
-from ossie_studio.cartographie.space import Cartographie, read_cartographie, save_object
+from ossie_studio.cartographie.space import (
+    Cartographie,
+    read_cartographie,
+    save_object,
+    save_object_rules,
+)
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.spaces.branch_service import db_get_branch
@@ -406,6 +416,79 @@ async def create_object(
         intent,
         obj.ref,
         lambda root: save_object(root, obj, create=True),
+    )
+
+
+class ObjectRulesBody(BaseModel):
+    """La règle propre d'une relation (ticket 12892431) : ses champs calculés."""
+
+    model_config = ConfigDict(extra="forbid")
+    computed: list[ComputedBody] = Field(default_factory=list, max_length=500)
+
+
+@router.get("/{type_slug}/{key}/calculs")
+async def get_object_rules(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    type_slug: str,
+    key: str,
+) -> dict[str, object]:
+    """Ce que montre le panneau d'une relation (ticket 12892431) : ses propriétés
+    calculables (base comprise) et, par propriété, la règle qui s'applique avec son
+    origine (`type` de relation, `couple` de types, `relation` elle-même)."""
+    ref = object_ref(type_slug, key)
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        space = await target.cartographie()
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    found = space.objects.get(ref)
+    if found is None:
+        raise ApiError("carto_object_not_found", status_code=404, key=ref)
+    obj = found[1]
+    props = [p for p in space.type_properties(obj.type) if p not in BASE_FIELDS]
+    return {
+        "ref": ref,
+        "properties": [*BASE_FIELDS, *props],
+        "rules": [
+            {**rule.payload(), "origin": origin}
+            for origin, rule in sorted(rule_origins(space, obj).values(), key=lambda x: x[1])
+        ],
+    }
+
+
+@router.put("/{type_slug}/{key}/calculs")
+async def save_object_rules_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    type_slug: str,
+    key: str,
+    body: ObjectRulesBody,
+) -> dict[str, object]:
+    """Remplace la règle propre d'une relation et la réécrit aussitôt (ses valeurs
+    suivent) ; rend sa fiche relue."""
+    ref = object_ref(type_slug, key)
+    rules = [Computed(c.property, c.template, c.mode) for c in body.computed]
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    return await _write_and_read(
+        conn,
+        crypto,
+        target,
+        manager,
+        space_id,
+        branch_id,
+        f"règle des champs calculés de {ref}",
+        ref,
+        lambda root: save_object_rules(root, ref, rules),
     )
 
 

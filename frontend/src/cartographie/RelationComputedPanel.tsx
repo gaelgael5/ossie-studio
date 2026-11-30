@@ -66,7 +66,12 @@ export function RelationComputedPanel({
           {t('close')}
         </button>
       </div>
-      <p className="muted small">{t('cartoRelComputedIntro', { source: sourceTitle, relation: relationTitle, target: targetTitle })}</p>
+      {/* En gras (Gael, 30/11 : « dans la propertygrid ce n'est pas clair ») : ce sont
+          les propriétés de la relation, pas celles des objets qu'elle relie. */}
+      <p className="carto-rel-computed-what">
+        <strong>{t('cartoRelComputedWhat', { source: sourceTitle, relation: relationTitle, target: targetTitle })}</strong>
+      </p>
+      <p className="muted small">{t('cartoRelComputedIntro')}</p>
       {relationType.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {relationType.data ? (
         <div className="pg-sheet pg-form">

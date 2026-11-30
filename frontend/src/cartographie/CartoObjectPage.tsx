@@ -26,6 +26,7 @@ import type { FieldProblems } from '../referentiels/ValuePanel'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { TypeEditDialog } from './CartoTypePage'
 import { ArchimateIcon } from './ArchimateIcon'
+import { RelationRulePanel } from './RelationRulePanel'
 import { FoldedProperties, isEmpty, missingRequired, propertyNames } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
 import { ReferentielFields, linkedProperties, useLinkChoices } from './ReferentielFields'
@@ -191,6 +192,8 @@ function ObjectEditor({
   const [properties, setProperties] = useState<Props>(detail?.properties ?? {})
   const [opened, setOpened] = useState<string[]>([])
   const [writing, setWriting] = useState(false)
+  // La relation dont le panneau de règle est ouvert à droite (ticket 12892431).
+  const [pickedRelation, setPickedRelation] = useState<string | null>(null)
   // Un nouvel objet lit son type (schéma et catégories des propriétés) ; un objet
   // existant les reçoit avec sa fiche.
   const typeDetail = useQuery({
@@ -506,7 +509,24 @@ function ObjectEditor({
               catalog={catalog}
               detail={detail}
               onRelate={readOnly ? null : () => setRelating(true)}
+              picked={pickedRelation}
+              onPick={setPickedRelation}
             />
+          ) : null}
+          {detail && pickedRelation ? (
+            (() => {
+              const side = [...detail.relations.outgoing, ...detail.relations.incoming].find((r) => r.ref === pickedRelation)
+              return side ? (
+                <RelationRulePanel
+                  key={side.ref}
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  relation={side}
+                  readOnly={readOnly}
+                  onClose={() => setPickedRelation(null)}
+                />
+              ) : null
+            })()
           ) : null}
           {detail && used.length > 0 ? (
             <p className="carto-in-use" role="note">
@@ -782,10 +802,14 @@ function RelationsSection({
   catalog,
   detail,
   onRelate,
+  picked,
+  onPick,
 }: {
   catalog: CartoCatalog
   detail: CartoObjectDetail
   onRelate: (() => void) | null
+  picked: string | null
+  onPick: (ref: string) => void
 }) {
   const { t } = useTranslation()
   const { outgoing, incoming } = detail.relations
@@ -819,6 +843,8 @@ function RelationsSection({
                 direction={direction}
                 info={catalog.types.find((ty) => ty.name === r.archimate)}
                 from={{ ref: detail.ref, name: detail.name }}
+                picked={picked === r.ref}
+                onPick={() => onPick(r.ref)}
               />
             ))}
           </div>
@@ -833,18 +859,23 @@ function RelationRow({
   direction,
   info,
   from,
+  picked,
+  onPick,
 }: {
   relation: CartoRelationSide
   direction: 'out' | 'in'
   info: ArchimateTypeInfo | undefined
   from: { ref: string; name: string }
+  picked: boolean
+  onPick: () => void
 }) {
   const navigate = useNavigate()
+  const { t } = useTranslation()
   // La fiche de la relation garde d'où l'on vient : son retour y ramène.
   const open = () => navigate(cartoObjectPath(relation.ref), { state: { from } })
   return (
     <div
-      className="carto-relation-row"
+      className={`carto-relation-row${picked ? ' selected' : ''}`}
       role="link"
       tabIndex={0}
       aria-label={`${relation.type_title} ${relation.other.name ?? relation.other.key ?? ''}`}
@@ -858,13 +889,20 @@ function RelationRow({
         <div className="muted small">{relationLabel(relation, info, direction)}</div>
       </div>
       <div>
-        {relation.other.exists && relation.other.ref ? (
-          <Link to={cartoObjectPath(relation.other.ref)} className="link-strong" onClick={(e) => e.stopPropagation()}>
-            {relation.other.name}
-          </Link>
-        ) : (
-          <span className="muted">{relation.other.key}</span>
-        )}
+        {/* Ticket 12892431 : l'objet cible ouvre à droite le panneau de règle de cette
+            relation (les liens vers l'objet et la relation y sont repris). */}
+        <button
+          type="button"
+          className="link-button link-strong carto-rel-pick"
+          aria-label={t('cartoRelRuleOpen', { name: relation.other.name ?? relation.other.key ?? '' })}
+          onClick={(e) => {
+            e.stopPropagation()
+            onPick()
+          }}
+          onKeyDown={(e) => e.stopPropagation()}
+        >
+          {relation.other.exists ? relation.other.name : <span className="muted">{relation.other.key}</span>}
+        </button>
         <div className="mono muted small">{relation.other.key}</div>
       </div>
       <span aria-hidden="true">›</span>

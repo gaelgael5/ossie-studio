@@ -60,6 +60,7 @@ from ossie_studio.cartographie.categories import (
 from ossie_studio.cartographie.computed import (
     BASE_FIELDS,
     COMPUTED_KEY,
+    OBJECT_COMPUTED_KEY,
     RELATION_COMPUTED_KEY,
     Computed,
     RelationComputed,
@@ -67,7 +68,10 @@ from ossie_studio.cartographie.computed import (
     check_computed,
     check_relation_computed,
     computed_section,
+    forget_object_rules,
+    object_computed_section,
     parse_computed,
+    parse_object_computed,
     parse_relation_computed,
     relation_computed_section,
     renamed_computed,
@@ -148,6 +152,8 @@ class Cartographie:
     computed: dict[str, list[Computed]] = field(default_factory=dict)
     # Champs calculés des relations par couple, par slug du type source (ticket 692dcd89).
     relation_computed: dict[str, list[RelationComputed]] = field(default_factory=dict)
+    # Règles propres à une relation, par slug de type puis clé (ticket 12892431).
+    object_computed: dict[str, dict[str, list[Computed]]] = field(default_factory=dict)
     # Clé seule -> identifiants `type/CLÉ` qui la portent (pour lire une clé seule).
     _keys: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
     # Identifiant -> relations qui le désignent (calculé à la demande).
@@ -437,12 +443,21 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             constraints = parse_constraints(data)
             computed = parse_computed(data)
             relation_computed = parse_relation_computed(data)
+            object_computed = parse_object_computed(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
             space.problems.append(Problem(rel, "type_extend_unreadable", str(exc)))
             continue
         if constraints:
             space.constraints[slug] = constraints
+        if object_computed:
+            space.object_computed[slug] = object_computed
+            computable = set(space.type_properties(slug, cat)) | set(BASE_FIELDS)
+            for key, rules in object_computed.items():
+                space.problems.extend(
+                    replace(p, field=f"{key}/{p.field}")
+                    for p in check_computed(rel, computable, rules)
+                )
         if relation_computed:
             space.relation_computed[slug] = relation_computed
             space.problems.extend(
@@ -546,6 +561,30 @@ def _domain_names(root: Path) -> list[str]:
     from ossie_studio.domains.documents import list_domain_names
 
     return list_domain_names(root)
+
+
+def save_object_rules(
+    root: Path, ref: str, rules: list[Computed], cat: Catalog | None = None
+) -> CartoObject:
+    """Remplace la règle propre d'une relation (ticket 12892431) puis la réécrit, pour
+    que ses valeurs suivent aussitôt. Refus : objet introuvable, objet qui n'est pas une
+    relation, propriété inconnue ou template illisible."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    found = space.objects.get(ref)
+    if found is None:
+        raise CartographieError("object_not_found", status=404, key=ref)
+    obj = found[1]
+    if not obj.is_relation:
+        raise CartographieError("computed_not_relation", status=400, key=ref)
+    props = set(space.type_properties(obj.type, cat)) | set(BASE_FIELDS)
+    problems = check_computed(extend_path(obj.type), props, rules)
+    if problems:
+        raise CartographieError("type_invalid", problems=problems)
+    current = dict(space.object_computed.get(obj.type, {}))
+    current[obj.key] = sorted(rules)
+    write_extend_sections(root, obj.type, {OBJECT_COMPUTED_KEY: object_computed_section(current)})
+    return save_object(root, obj, create=False, cat=cat)
 
 
 def relation_properties(space: Cartographie, cat: Catalog) -> dict[str, set[str]]:
@@ -1048,6 +1087,7 @@ def delete_object(root: Path, ref: str, cat: Catalog | None = None) -> None:
     if users:
         raise CartographieError("object_in_use", status=409, key=ref, relations=users)
     (root / found[0]).unlink()
+    forget_object_rules(root, found[1].type, found[1].key)
 
 
 def delete_objects(root: Path, refs: list[str], cat: Catalog | None = None) -> None:
@@ -1066,6 +1106,8 @@ def delete_objects(root: Path, refs: list[str], cat: Catalog | None = None) -> N
             raise CartographieError("object_in_use", status=409, key=ref, relations=users)
     for ref in refs:
         (root / space.objects[ref][0]).unlink()
+        obj = space.objects[ref][1]
+        forget_object_rules(root, obj.type, obj.key)
 
 
 def allowed_between(

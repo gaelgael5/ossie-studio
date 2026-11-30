@@ -226,6 +226,7 @@ ERROR_CODES: tuple[str, ...] = (
     "referentiel_link_incomplete",
     "carto_type_exists",
     "carto_type_invalid",
+    "carto_computed_not_relation",
     "carto_type_not_found",
     "carto_type_archimate_frozen",
     "carto_property_in_use",
