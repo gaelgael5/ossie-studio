@@ -1554,7 +1554,7 @@ export const fr = {
     cartoFolded_other: '{{count}} propriétés non renseignées',
     cartoFill: '+ Renseigner une propriété',
     cartoRelationsTitle: 'Relations',
-    cartoRelationsHint: 'Une relation se modifie dans sa propre fiche : un clic sur la ligne l’ouvre. Un clic sur le nom ouvre la fiche de l’objet lié.',
+    cartoRelationsHint: 'Une relation se modifie dans sa propre fiche : un clic sur la ligne l’ouvre. Un clic sur le nom de l’objet lié ouvre à droite la règle de champs calculés de cette relation.',
     cartoRelationsNone: 'Aucune relation pour l’instant.',
     cartoRelations_out: 'Sortantes',
     cartoRelations_in: 'Entrantes',
