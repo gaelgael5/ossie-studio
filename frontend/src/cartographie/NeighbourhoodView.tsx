@@ -27,6 +27,11 @@ import type { ViewEditorProps, ViewFormat, ViewRenderProps } from './viewFormats
 // « impact indirect » (bordure en pointillé) — pas seulement une couleur ; un panneau
 // compte les impacts et les liste par distance, chaque objet cliquable. Changer la
 // profondeur met la simulation à jour.
+//
+// Propagation orientée (ticket 3c8cc298) : le réglage `propagation` donne, par relation,
+// le sens dans lequel l'impact traverse une arête (vers les cibles, vers les sources, les
+// deux par défaut). La distance d'impact peut alors différer du niveau d'affichage ; un
+// objet affiché mais non atteint reste non marqué.
 
 const DEFAULT_WIDTH = 900
 const HEIGHT = 460
@@ -80,14 +85,18 @@ export function radialLayout(nodes: CartoNeighbourNode[], edges: CartoNeighbourE
   return pos
 }
 
-/** La distance d'impact de chaque objet atteint depuis `center` en suivant les arêtes
- * (dans les deux sens), de proche en proche ; l'objet lui-même à 0. */
-export function impactLevels(center: string, edges: CartoNeighbourEdge[]): Map<string, number> {
+export type Propagation = 'vers_cibles' | 'vers_sources' | 'les_deux'
+
+/** La distance d'impact de chaque objet atteint depuis `center` en suivant les arêtes de
+ * proche en proche, chacune dans le sens réglé pour sa relation (les deux par défaut) ;
+ * l'objet lui-même à 0. */
+export function impactLevels(center: string, edges: CartoNeighbourEdge[], propagation: Record<string, Propagation> = {}): Map<string, number> {
   const next = new Map<string, string[]>()
   const link = (from: string, to: string) => next.set(from, [...(next.get(from) ?? []), to])
   for (const e of edges) {
-    link(e.source, e.cible)
-    link(e.cible, e.source)
+    const way = propagation[e.relation] ?? 'les_deux'
+    if (way !== 'vers_sources') link(e.source, e.cible)
+    if (way !== 'vers_cibles') link(e.cible, e.source)
   }
   const level = new Map<string, number>([[center, 0]])
   let frontier = [center]
@@ -146,7 +155,8 @@ export function NeighbourhoodRender({ view }: ViewRenderProps) {
   const truncated = data.tronque_niveau !== null && depth >= data.tronque_niveau
   // Simulation : la distance d'impact de chaque objet affiché (0 : l'objet de la fiche).
   const center = nodes.find((x) => x.niveau === 0)
-  const impact = simulate && center ? impactLevels(center.ref, edges) : new Map<string, number>()
+  const propagation = view.propagation && typeof view.propagation === 'object' ? (view.propagation as Record<string, Propagation>) : {}
+  const impact = simulate && center ? impactLevels(center.ref, edges, propagation) : new Map<string, number>()
   const impactOf = (ref: string) => {
     const d = impact.get(ref)
     return d === undefined || d === 0 ? null : d === 1 ? 'direct' : 'indirect'
@@ -320,6 +330,13 @@ export function NeighbourhoodEditor({ view, rank, relationTypes, objectTypes, di
   const { t } = useTranslation()
   const relations = Array.isArray(view.relations) ? (view.relations as string[]) : []
   const objets = Array.isArray(view.objets) ? (view.objets as string[]) : []
+  const propagation = view.propagation && typeof view.propagation === 'object' ? (view.propagation as Record<string, Propagation>) : {}
+  // Seules les valeurs autres que « les deux » sont écrites, pour les relations suivies.
+  const withPropagation = (base: CartoView, next: Record<string, Propagation>, kept: string[]) => {
+    const entries = Object.entries(next).filter(([r, way]) => kept.includes(r) && way !== 'les_deux')
+    const rest = Object.fromEntries(Object.entries(base).filter(([k]) => k !== 'propagation')) as CartoView
+    return entries.length ? { ...rest, propagation: Object.fromEntries(entries) } : rest
+  }
   return (
     <div className="row carto-tree-label-line carto-neighbour-editor">
       <ObjectsFilter
@@ -329,8 +346,22 @@ export function NeighbourhoodEditor({ view, rank, relationTypes, objectTypes, di
         disabled={disabled}
         label={t('cartoNeighbourRelationsOf', { rank })}
         emptyText={t('cartoNeighbourChooseRelations')}
-        onChange={(next) => onChange({ ...view, relations: next })}
+        onChange={(next) => onChange(withPropagation({ ...view, relations: next }, propagation, next))}
       />
+      {relations.map((relation) => (
+        <select
+          key={relation}
+          className="select"
+          aria-label={t('cartoNeighbourPropagationOf', { relation: relationTypes.find((rt) => rt.slug === relation)?.title ?? relation, rank })}
+          value={propagation[relation] ?? 'les_deux'}
+          disabled={disabled}
+          onChange={(e) => onChange(withPropagation(view, { ...propagation, [relation]: e.target.value as Propagation }, relations))}
+        >
+          <option value="les_deux">{t('cartoNeighbourPropagationBoth', { relation: relationTypes.find((rt) => rt.slug === relation)?.title ?? relation })}</option>
+          <option value="vers_cibles">{t('cartoNeighbourPropagationTargets', { relation: relationTypes.find((rt) => rt.slug === relation)?.title ?? relation })}</option>
+          <option value="vers_sources">{t('cartoNeighbourPropagationSources', { relation: relationTypes.find((rt) => rt.slug === relation)?.title ?? relation })}</option>
+        </select>
+      ))}
       <ObjectsFilter
         objectTypes={objectTypes}
         value={objets}

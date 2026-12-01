@@ -643,3 +643,27 @@ def test_voisinage_refus_nommes(tmp_path: Path, patch: dict[str, Any], code: str
         save_views(tmp_path, "application", [view_from_entry({**NEIGHBOURS, **patch})])
     assert exc.value.code == code
     assert exc.value.detail["rank"] == 1
+
+
+# --- Voisinage, propagation orientée (ticket 3c8cc298) ---------------------------------------
+
+
+def test_voisinage_propagation_reglage(tmp_path: Path) -> None:
+    """La propagation par relation s'écrit telle quelle ; valeur inconnue ou relation
+    absente de `relations` : refus nommé avec le rang."""
+    _write(tmp_path, NEIGHBOUR_FILES)
+    entry = {**NEIGHBOURS, "propagation": {"communique": "vers_cibles"}}
+    save_views(tmp_path, "application", [view_from_entry(entry)])
+    [view] = object_views(read_cartographie(tmp_path), "application/PORT", "application")
+    assert view["propagation"] == {"communique": "vers_cibles"}
+    for bad, code in (
+        ({"communique": "partout"}, "view_propagation_unknown"),
+        ({"compose": "vers_cibles"}, "view_propagation_relation"),
+        ("vers_cibles", "view_entry_invalid"),
+    ):
+        with pytest.raises(CartographieError) as exc:
+            save_views(
+                tmp_path, "application", [view_from_entry({**NEIGHBOURS, "propagation": bad})]
+            )
+        assert exc.value.code == code
+        assert exc.value.detail["rank"] == 1

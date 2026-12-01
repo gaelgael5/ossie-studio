@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import type { CartoNeighbourEdge, CartoNeighbourNode, CartoNeighbourhoodData, CartoObjectDetail, CartoView } from '../apiClient'
-import { radialLayout } from './NeighbourhoodView'
+import { impactLevels, radialLayout } from './NeighbourhoodView'
 import { ObjectViews, TypeViews } from './TypeViews'
 
 // Le rendu Markdown réel (BlockNote) n'a pas sa place ici : le texte suffit.
@@ -242,5 +242,81 @@ describe('Vue « Voisinage » : simulation d’indisponibilité (ticket 6ed7b6f2
     showRing()
     expect(document.querySelectorAll('[class*="carto-neighbour-impact-"]')).toHaveLength(0)
     expect(screen.queryByRole('region', { name: 'Impacts' })).not.toBeInTheDocument()
+  })
+})
+
+// Ticket 3c8cc298 : propagation orientée, sens réglé par relation.
+
+describe('Vue « Voisinage » : simulation orientée (ticket 3c8cc298)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('Communique vers les cibles : le paiement (cible) est touché, le CRM (source vers le portail) non (critère 1)', () => {
+    const levels = impactLevels('application/PORT', DATA.aretes, { communique: 'vers_cibles' })
+    expect(levels.get('application/PAY')).toBe(1)
+    expect(levels.get('application/FACT')).toBe(1)
+    expect(levels.get('application/BANK')).toBe(2)
+    expect(levels.has('application/CRM')).toBe(false)
+    // Supporte reste dans les deux sens : l'outil métier est touché à travers l'étape.
+    expect(levels.get('application/APP2')).toBe(2)
+  })
+
+  it('toutes les relations dans les deux sens : même résultat que la version simple (critère 2)', () => {
+    expect(impactLevels('application/PORT', DATA.aretes, { communique: 'les_deux', supporte: 'les_deux' })).toEqual(impactLevels('application/PORT', DATA.aretes))
+  })
+
+  it('un objet du second cercle atteint seulement à contre-sens : affiché, non marqué (critère 3)', async () => {
+    const data: CartoNeighbourhoodData = {
+      ...DATA,
+      noeuds: [...DATA.noeuds, n('X', 'Fournisseur', 2)],
+      aretes: [...DATA.aretes, e('FX', 'communique', 'application/X', 'application/PAY')],
+    }
+    const view: CartoView = { format: 'voisinage', relations: ['communique', 'supporte'], profondeur: 2, propagation: { communique: 'vers_cibles' }, voisinage: data }
+    const detail = { key: 'PORT', name: 'Portail client', vues: [view] } as unknown as CartoObjectDetail
+    render(
+      <MemoryRouter>
+        <ObjectViews detail={detail} />
+      </MemoryRouter>,
+    )
+    await userEvent.setup().click(screen.getByRole('checkbox', { name: 'Simuler l’indisponibilité de Portail client' }))
+    expect(screen.getByRole('button', { name: 'Fournisseur, niveau 2' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Banque, niveau 2, impact indirect' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'CRM, niveau 1' })).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Impacts' })).queryByRole('button', { name: 'Fournisseur' })).not.toBeInTheDocument()
+  })
+
+  it('réglage : un sens d’impact par relation suivie, écrit seulement s’il n’est pas « les deux »', async () => {
+    const calls: { method?: string; body?: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_path: string, init?: RequestInit) => {
+        calls.push({ method: init?.method, body: init?.body as string | undefined })
+        const body = init?.method === 'PUT' ? { ...JSON.parse(String(init.body)), revision: 'r1' } : {}
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TypeViews
+          spaceId="S"
+          branchId="B"
+          slug="application"
+          saved={[{ format: 'voisinage', relations: ['communique', 'supporte'], profondeur: 2 }]}
+          relationTypes={[{ slug: 'communique', title: 'Communique' }, { slug: 'supporte', title: 'Supporte' }]}
+          objectTypes={[]}
+          readOnly={false}
+        />
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Impact par « Communique », vue 1' }), 'vers_cibles')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les vues' }))
+    let put = calls.filter((c) => c.method === 'PUT').at(-1)!
+    expect(JSON.parse(put.body!).vues[0].propagation).toEqual({ communique: 'vers_cibles' })
+    // Ne plus suivre Communique retire son sens d'impact.
+    await user.click(screen.getByLabelText('Relations suivies de la vue 1'))
+    await user.click(screen.getByRole('checkbox', { name: 'Communique' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les vues' }))
+    put = calls.filter((c) => c.method === 'PUT').at(-1)!
+    expect(JSON.parse(put.body!).vues[0]).toEqual({ format: 'voisinage', relations: ['supporte'], profondeur: 2 })
   })
 })

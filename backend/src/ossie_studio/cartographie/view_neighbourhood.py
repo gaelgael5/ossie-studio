@@ -6,6 +6,10 @@ Réglage : `relations` (1 à 5 types de relation, suivis dans les deux sens), `o
 (filtre facultatif : un objet d'un autre type n'est ni affiché ni traversé),
 `profondeur` (1 à 3, 2 par défaut ; la fiche peut en changer sans recharger).
 
+Simulation orientée (ticket 3c8cc298) : `propagation`, facultative, donne pour une
+relation de `relations` le sens dans lequel l'indisponibilité se propage :
+`vers_cibles`, `vers_sources` ou `les_deux` (défaut). L'écran fait le calcul.
+
 Ce module ne lit pas l'espace : `views` l'importe pour son registre de contrôles.
 """
 
@@ -22,11 +26,13 @@ NEIGHBOURHOOD = "voisinage"
 MAX_RELATIONS = 5
 MAX_DEPTH = 3
 DEFAULT_DEPTH = 2
+PROPAGATIONS = ("vers_cibles", "vers_sources", "les_deux")
 
 
 def check_neighbourhood(view: View, rank: int, context: ViewContext) -> None:
     """Refus nommés avec le rang : liste de relations vide, de plus de 5 ou illisible ;
-    relation ou type d'objet inconnus ; profondeur hors de 1 à 3."""
+    relation ou type d'objet inconnus ; profondeur hors de 1 à 3 ; propagation illisible,
+    d'une valeur inconnue ou pour une relation absente de `relations`."""
     entry = view.entry
     relations = entry.get("relations")
     if (
@@ -49,6 +55,18 @@ def check_neighbourhood(view: View, rank: int, context: ViewContext) -> None:
         if object_type not in context.object_types:
             raise CartographieError(
                 "view_object_type_unknown", status=400, rank=rank, type=object_type
+            )
+    propagation = entry.get("propagation", {})
+    if not isinstance(propagation, dict):
+        raise CartographieError("view_entry_invalid", status=400, rank=rank, key="propagation")
+    for relation, way in propagation.items():
+        if relation not in relations:
+            raise CartographieError(
+                "view_propagation_relation", status=400, rank=rank, relation=str(relation)
+            )
+        if way not in PROPAGATIONS:
+            raise CartographieError(
+                "view_propagation_unknown", status=400, rank=rank, value=str(way)
             )
     depth = entry.get("profondeur", DEFAULT_DEPTH)
     if isinstance(depth, bool) or not isinstance(depth, int) or not 1 <= depth <= MAX_DEPTH:
