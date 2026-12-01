@@ -66,16 +66,23 @@ const SUMMARY = {
 }
 const APP = {
   key: 'APP-BOUTIQUE', type: 'application', ref: 'application/APP-BOUTIQUE', type_title: 'Application', archimate: 'ApplicationComponent',
-  name: 'Boutique en ligne', documentation: '', properties: { criticite: 3, pays: 'FR' }, source: null, target: null, path: 'a',
+  name: 'Boutique en ligne', documentation: '', properties: { criticite: 3, pays: 'FR', statut: 'obsolete' }, source: null, target: null, path: 'a',
   schema: {
     type: 'object',
     properties: {
       criticite: { type: 'integer', minimum: 1, maximum: 5 },
       editeur: { type: 'string' },
       pays: { type: 'string' },
+      statut: { type: 'string', enum: ['actif', 'obsolete'] },
     },
   },
   categories: { categories: [{ slug: 'classification', label: 'Classification' }], properties: { criticite: 'classification' } },
+  // L'affichage par valeur de `pays` et ses icônes, rendus avec l'objet (tickets 1341837e, 4af73d7e).
+  proprietes: {
+    pays: { affichage: { valeurs: { FR: { icone: 'valide', couleur: '#2e7d32' } } } },
+    statut: { affichage: { rendu: 'badge', valeurs: { obsolete: { couleur: '#c62828' } } } },
+  },
+  icones: { valide: { label: 'Validé', svg: 'M5 12l5 5 9-10' } },
   relations: { outgoing: [], incoming: [] }, dates: null, state: null, problems: [], models: [],
 }
 const REL = {
@@ -129,14 +136,6 @@ function setup(options: { capabilities?: string[]; refuse?: boolean } = {}) {
             },
           ],
         }
-      else if (path === `${BASE}/types/application/affichage`)
-        body = {
-          slug: 'application',
-          rules: [{ property: 'pays', value: 'FR', icon: 'valide', color: '#2e7d32' }],
-          icons: [{ code: 'valide', label: 'Validé', svg: 'M5 12l5 5 9-10' }],
-          properties: [],
-        }
-      else if (path.includes('/affichage')) body = { slug: 'x', rules: [], icons: null, properties: [] }
       else if (path.includes('/referentiels/valeurs')) body = { slug: 'x', links: [] }
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -216,7 +215,7 @@ describe('Diagramme d’un modèle — inspecteur (ticket 5468fbed)', () => {
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0].objets).toEqual([
-      { ref: 'application/APP-BOUTIQUE', name: 'Boutique en ligne', documentation: '', properties: { criticite: 4, pays: 'FR' } },
+      { ref: 'application/APP-BOUTIQUE', name: 'Boutique en ligne', documentation: '', properties: { criticite: 4, pays: 'FR', statut: 'obsolete' } },
     ])
     expect(puts[0].modele).toEqual(SAVED.modele)
   })
@@ -229,12 +228,23 @@ describe('Diagramme d’un modèle — inspecteur (ticket 5468fbed)', () => {
     expect(row('pays')).toHaveTextContent('FR — France')
     expect(within(row('pays')).getByRole('img', { name: 'Validé' })).toHaveAttribute('fill', '#2e7d32')
     await userEvent.setup().click(within(inspector()).getByRole('button', { name: 'Modifier pays' }))
-    // Deux valeurs : un sélecteur segmenté, l'icône dans le bouton de sa valeur.
+    // Les valeurs dans le rendu réglé (ticket 4af73d7e), l'icône dans le bouton de sa valeur.
     expect(within(row('pays')).getByRole('radio', { name: /FR — France/ })).toContainElement(within(row('pays')).getByRole('img', { name: 'Validé' }))
     await userEvent.setup().click(within(row('pays')).getByRole('radio', { name: /DE — Allemagne/ }))
     expect(row('pays')).toHaveTextContent('DE — Allemagne')
     expect(row('pays')).toHaveClass('modified')
     expect(within(row('pays')).queryByRole('img')).toBeNull()
+  })
+
+  it('un affichage par valeur réglé : le badge rouge « obsolete », comme sur la fiche (ticket 4af73d7e)', async () => {
+    setup()
+    await pick('APP-BOUTIQUE')
+    await waitFor(() => expect(row('statut')).toHaveTextContent('obsolete'))
+    const badge = row('statut').querySelector('.pv-badge') as HTMLElement
+    expect(badge).toHaveClass('text-light')
+    expect(badge.style.background).toBe('rgb(198, 40, 40)')
+    // Sans affichage réglé : inchangée.
+    expect(row('editeur').querySelector('.pv-badge')).toBeNull()
   })
 
   it('une relation : source et cible en lecture seule, ses propriétés éditables (critère 4)', async () => {

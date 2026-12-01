@@ -253,7 +253,7 @@ function Compact({ schema, value, settings }: KindProps) {
 
 /** Le champ d'édition : les valeurs permises, chacune dans le rendu réglé ; un choix
  *  (ou plusieurs pour une liste). Un booléen garde sa case à cocher. */
-function Edit({ schema, value, settings, label, required, onChange }: KindEditProps) {
+function Edit({ schema, value, settings, label, required, onChange, onDone }: KindEditProps) {
   const { t } = useTranslation()
   const display = displaySettingsOf(settings) ?? {}
   if (schema?.type === 'boolean') {
@@ -270,7 +270,12 @@ function Edit({ schema, value, settings, label, required, onChange }: KindEditPr
   const chosen = multiple ? (Array.isArray(value) ? value : []) : value
   const isChosen = (option: unknown) => (multiple ? (chosen as unknown[]).some((v) => valueText(v) === valueText(option)) : valueText(chosen) === valueText(option) && !isEmpty(chosen))
   const pick = (option: unknown) => {
-    if (!multiple) return onChange(option)
+    if (!multiple) {
+      // Un choix simple se fait d'un geste : la ligne se referme, comme le sélecteur d'avant.
+      onChange(option)
+      onDone?.()
+      return
+    }
     const list = chosen as unknown[]
     const next = isChosen(option) ? list.filter((v) => valueText(v) !== valueText(option)) : [...list, option]
     onChange(next.length > 0 ? next : undefined)
@@ -278,7 +283,16 @@ function Edit({ schema, value, settings, label, required, onChange }: KindEditPr
   return (
     <div role={multiple ? 'group' : 'radiogroup'} aria-label={label} className="pv-display-edit">
       {!multiple && !required ? (
-        <button type="button" role="radio" aria-checked={isEmpty(value)} className={`pv-display-option${isEmpty(value) ? ' active' : ''}`} onClick={() => onChange(undefined)}>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={isEmpty(value)}
+          className={`pv-display-option${isEmpty(value) ? ' active' : ''}`}
+          onClick={() => {
+            onChange(undefined)
+            onDone?.()
+          }}
+        >
           {t('pvDisplayNone')}
         </button>
       ) : null}

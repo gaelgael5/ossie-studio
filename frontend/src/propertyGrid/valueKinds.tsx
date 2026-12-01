@@ -1,7 +1,6 @@
-import type { ComponentType, ReactNode } from 'react'
+import type { ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ValueIcon } from '../components/ValueIcon'
-import { type Control, type Schema, controlOf, controlTypeOf, enumLabel, enumOf, isEmpty, itemsOf, scaleOf } from './controls'
+import { type Control, type Schema, controlOf, controlTypeOf, enumLabel, enumOf, itemsOf, scaleOf } from './controls'
 import { SVG_PATH_KIND } from './svgPathKind'
 import { GAUGE_KIND } from './gaugeKind'
 import { DISPLAY_KIND } from './display'
@@ -35,6 +34,8 @@ export interface KindEditProps extends KindProps {
   /** La propriété est obligatoire : pas de bouton pour effacer la valeur. */
   required?: boolean
   onChange: (next: unknown) => void
+  /** Referme la ligne (un choix fait d'un geste, comme les contrôles discrets). */
+  onDone?: () => void
 }
 
 export interface ValueKind {
@@ -119,31 +120,13 @@ function shortDate(value: string, lang: string): string {
   return date.toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-/** L'icône réglée pour une valeur d'énumération (`x-icons`, valeur → tracé, couleur,
- *  libellé) : l'affichage personnalisé d'une propriété contrainte (tickets 65cacaec et
- *  10283112). */
-export function enumIcon(schema: Schema, value: unknown): ReactNode {
-  const icons = (schema['x-icons'] ?? {}) as Record<string, { svg?: unknown; color?: unknown; label?: unknown }>
-  const icon = isEmpty(value) ? undefined : icons[String(value)]
-  if (!icon || typeof icon.svg !== 'string' || typeof icon.color !== 'string') return null
-  return <ValueIcon svg={icon.svg} color={icon.color} label={typeof icon.label === 'string' ? icon.label : String(value)} size={16} />
-}
-
 function SwitchGrid({ value }: KindProps) {
   const { t } = useTranslation()
   return value ? <span>{t('pgYes')}</span> : <span className="pg-empty">{t('pgNo')}</span>
 }
 
 function EnumGrid({ schema, value }: KindProps) {
-  const icon = enumIcon(schema, value)
-  return icon ? (
-    <span className="pg-enum-icon">
-      {icon}
-      {enumLabel(schema, value)}
-    </span>
-  ) : (
-    <span>{enumLabel(schema, value)}</span>
-  )
+  return <span>{enumLabel(schema, value)}</span>
 }
 
 function ScaleGrid({ schema, value }: KindProps) {

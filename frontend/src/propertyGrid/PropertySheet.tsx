@@ -39,7 +39,7 @@ import {
   scaleOf,
 } from './controls'
 import { objectUiSchema } from './uischema'
-import { GridValue, type PropertySettings, enumIcon, kindOf } from './valueKinds'
+import { GridValue, type PropertySettings, kindOf } from './valueKinds'
 
 // La fiche d'un objet typé par un schéma (epic « Property grid », ticket 83c2cf15) :
 // JSON Forms porte les données, la validation (celle du schéma) et la mise en page ;
@@ -266,7 +266,6 @@ function Editor({
             className={`pg-seg${value === option ? ' active' : ''}`}
             onClick={() => choose(option)}
           >
-            {enumIcon(schema, option)}
             {enumLabel(schema, option)}
           </button>
         ))}
@@ -275,8 +274,7 @@ function Editor({
   }
   if (control === 'select') {
     const unset = typeof schema['x-unset'] === 'string' ? (schema['x-unset'] as string) : t('refPanelEmptyOption')
-    const icon = enumIcon(schema, value)
-    const select = (
+    return (
       <select autoFocus aria-label={label} className="select pg-input" value={isEmpty(value) ? '' : String(value)} onChange={(e) => choose(enumValue(schema, e.target.value))}>
         <option value="">{unset}</option>
         {(enumOf(schema) ?? []).map((option) => (
@@ -285,15 +283,6 @@ function Editor({
           </option>
         ))}
       </select>
-    )
-    // Une liste native ne montre que du texte : l'icône de la valeur choisie à côté.
-    return icon ? (
-      <span className="pg-enum-icon">
-        {icon}
-        {select}
-      </span>
-    ) : (
-      select
     )
   }
   if (control === 'switch') {
@@ -549,7 +538,7 @@ function SheetControl(props: ControlProps) {
       {open ? (
         <div className="pg-edit" onKeyDown={onKeyDown} onBlur={onBlur}>
           {KindEdit ? (
-            <KindEdit schema={schema as Schema} value={data} settings={settings} label={name} required={Boolean(required)} onChange={set} />
+            <KindEdit schema={schema as Schema} value={data} settings={settings} label={name} required={Boolean(required)} onChange={set} onDone={close} />
           ) : (
             <Editor
               control={control}

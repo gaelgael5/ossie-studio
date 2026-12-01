@@ -6458,11 +6458,6 @@ body.split-dragging {
 .carto-rel-filter-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .carto-rel-filter-fold{border:none;background:none;cursor:pointer;color:var(--muted);font-size:12px;white-space:nowrap}
 
-/* Ticket 10283112 : l'icône d'une valeur contrainte dans la property grid. */
-.pg-enum-icon{display:inline-flex;align-items:center;gap:6px;min-width:0}
-.pg-enum-icon > .select{flex:1}
-.pg-seg .carto-value-icon{margin-right:4px;vertical-align:-3px}
-
 /* Étiquettes des liens d'un type de relation (ticket 159bdc09). */
 .carto-labels { margin-bottom: 16px; }
 .carto-labels-list { list-style: none; margin: 0; padding: 0; }
