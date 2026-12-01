@@ -41,7 +41,10 @@ const EDITOR_ID = 'carto-type'
 const ARCHIMATE = 'x-archimate'
 // Ce que le fichier d'un type garde (format f8167ae1) : le reste serait perdu,
 // le serveur le refuse ; on le dit avant l'envoi.
-const TYPE_KEYS = new Set(['$schema', 'title', ARCHIMATE, 'type', 'properties', 'required', RELATIONS])
+// `x-details` : le document de détail d'un processus ou d'une décision (ticket 2b16e67b),
+// contrôlé par le serveur. Absent d'ici, il rendait tout type BPMN/DMN impossible à
+// enregistrer depuis son écran (bug 62320c92).
+const TYPE_KEYS = new Set(['$schema', 'title', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details'])
 type Tab = 'summary' | 'properties' | 'relations' | 'imports'
 
 
@@ -659,7 +662,9 @@ function TypeEditor({
           readOnly={readOnly}
         />
       ) : null}
-      {tab === 'properties' && guard ? (
+      {/* Le motif d'un enregistrement bloqué, quel que soit l'onglet : depuis
+          « Relations », le bouton grisé restait sans explication (bug 62320c92). */}
+      {guard ? (
         <p className="empty-note text-danger" role="alert">
           {guard.kind === 'keys'
               ? t('cartoGuard_keys', { keys: guard.keys })

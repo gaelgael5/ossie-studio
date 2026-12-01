@@ -518,6 +518,32 @@ describe('Cartographie — relations permises d’un type (ticket 2643fd8f)', ()
     expect(lastPut(calls)!['x-relations']).toEqual({ desactivees: [{ relation: 'flux', cibles: ['application'] }] })
   })
 
+  it('un type avec un document de détail (x-details) s’enregistre depuis « Relations » (bug 62320c92)', async () => {
+    const base = detailOf()
+    const document = { ...base.document, 'x-details': 'bpmn' }
+    const calls = setup({ detail: { ...base, document, yaml: stringify(document) } })
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: 'Relations' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Flux vers Application' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)!['x-details']).toBe('bpmn')
+  })
+
+  it('une clé inconnue bloque l’enregistrement, et le motif se voit depuis « Relations » (bug 62320c92)', async () => {
+    const base = detailOf()
+    const document = { ...base.document, 'x-inconnue': 1 }
+    setup({ detail: { ...base, document, yaml: stringify(document) } })
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: 'Relations' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Flux vers Application' }))
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('x-inconnue')
+  })
+
   it('cliquer une cible ouvre ses champs calculés ; la règle du couple part avec le type (ticket 692dcd89)', async () => {
     const calls = setup()
     await screen.findByRole('heading', { name: 'Processus de vente' })
