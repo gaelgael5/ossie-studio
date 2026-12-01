@@ -3,8 +3,10 @@ import { useTranslation } from 'react-i18next'
 import type { CartoObjectPresentation, CartoTreeNode } from '../apiClient'
 import { RelatedDoc } from './RelationChevrons'
 import type { RelatedItem } from './RelationChevrons'
+import { ColorLegend } from './ColorLegend'
 import { squarify } from './squarify'
 import type { Rect } from './squarify'
+import { tagColor } from './tagPalette'
 
 // Les objets reliés en treemap dans la fiche d'un objet (ticket faf9d73f, epic « Mise en
 // forme des relations - Treemap ») : une surface de hauteur fixe découpée en blocs
@@ -18,6 +20,10 @@ import type { Rect } from './squarify'
 // texte réglé (« en amélioration continue » par défaut). Chaque bloc est un bouton dont
 // le nom accessible donne le nom et la valeur ; un clic montre sa documentation sous le
 // bloc, comme un chevron.
+//
+// Couleur selon une propriété (ticket 9c0553e1) : les blocs du deuxième niveau prennent la
+// couleur de leur valeur (palette, ordre et neutre de la carte de capacités), la légende
+// s'affiche au-dessus ; les blocs du premier niveau restent neutres.
 
 /** Hauteur de la surface. */
 const HEIGHT = 420
@@ -98,6 +104,8 @@ export function RelationTreemap({ presentation }: { presentation: CartoObjectPre
       ? t('cartoTreemapSizeCount', { relation: presentation.size_title ?? size.relation })
       : t('cartoTreemapSizeProperty', { property: presentation.size_title ?? size.propriete })
   const valueText = (value: number) => (sized ? format(value) : '')
+  const scale = presentation.node_colors ?? null
+  const noValue = t('cartoCapNoValue')
   const sums = groups.map((g) => g.enfants.reduce((a, c) => a + sizeOf(c, sized), 0))
   const outer = squarify(weights(sums, width * HEIGHT, GROUP_MIN_SHARE, GROUP_MIN_AREA), { x: 0, y: 0, w: width, h: HEIGHT })
   return (
@@ -110,6 +118,11 @@ export function RelationTreemap({ presentation }: { presentation: CartoObjectPre
       ) : (
         <>
           <p className="muted small carto-treemap-criterion">{criterion}</p>
+          {scale ? (
+            <ColorLegend
+              lines={[{ key: 'blocs', label: scale.titre, scale, values: groups.flatMap((g) => g.enfants.map((c) => c.valeur)) }]}
+            />
+          ) : null}
           <div ref={surface} className="carto-treemap" style={{ height: `${HEIGHT}px` }} role="list" aria-label={t('cartoTreemapList', { relation: presentation.relation_title })}>
             {groups.map((group, i) => {
               const rect = outer[i]
@@ -142,17 +155,19 @@ export function RelationTreemap({ presentation }: { presentation: CartoObjectPre
                     const id = `c:${i}:${j}`
                     const value = values[j]
                     const empty = sized && value <= 0
-                    const label = empty
+                    const base = empty
                       ? t('cartoTreemapBlock', { name: cell.name, value: emptyText })
                       : sized
                         ? t('cartoTreemapBlock', { name: cell.name, value: valueText(value) })
                         : cell.name
+                    const label = scale ? t('cartoTreemapBlockColored', { block: base, property: scale.titre, value: cell.valeur || noValue }) : base
+                    const color = scale ? tagColor(scale.valeurs, cell.valeur) : null
                     return (
                       <button
                         key={`${j}-${cell.ref}`}
                         type="button"
-                        className={`carto-treemap-cell${empty ? ' carto-treemap-cell-empty' : ''}${picked?.id === id ? ' active' : ''}`}
-                        style={box(cells[j])}
+                        className={`carto-treemap-cell${empty ? ' carto-treemap-cell-empty' : ''}${color ? ' carto-treemap-cell-colored' : ''}${picked?.id === id ? ' active' : ''}`}
+                        style={color ? { ...box(cells[j]), background: color.background, color: color.color } : box(cells[j])}
                         aria-pressed={picked?.id === id}
                         aria-label={label}
                         title={label}

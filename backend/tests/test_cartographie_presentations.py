@@ -11,7 +11,11 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.presentation_tree import build_tree, color_scales
+from ossie_studio.cartographie.presentation_tree import (
+    build_tree,
+    color_scales,
+    node_color_scale,
+)
 from ossie_studio.cartographie.presentations import (
     Column,
     Presentation,
@@ -801,3 +805,63 @@ async def test_treemap_par_l_api(api_space: ApiSpace) -> None:
         400,
         "carto_presentation_size_property_unknown",
     )
+
+
+# --- Treemap : couleur des blocs (ticket 9c0553e1) -------------------------------------------
+
+
+def test_treemap_couleur_des_blocs(size_space: Any, tmp_path: Path) -> None:
+    """Critère 1 : chaque bloc du deuxième niveau porte la valeur de la propriété ; les
+    couleurs suivent la même règle que les étiquettes (ordre de l'enum, puis hors enum).
+    Le premier niveau reste neutre (pas de valeur)."""
+    (tmp_path / "cartographie/types/etape.schema.yaml").write_text(
+        "title: Étape\nx-archimate: ValueStream\ntype: object\nproperties:\n"
+        "  sortValue:\n    type: integer\n"
+        "  criticite:\n    type: string\n    title: Criticité\n    enum: [Gold, Silver, Bronze]\n",
+        encoding="utf-8",
+    )
+    for key, name, value in (
+        ("S1", "Mesure", "Bronze"),
+        ("S2", "Analyse", "Gold"),
+        ("S4", "Retour", "Platine"),
+    ):
+        path, text = _object("etape", key, name, f"proprietes:\n  criticite: {value}\n")
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    space = read_cartographie(tmp_path)
+    item = Presentation("treemap", "compose", order="ordre", color_by="criticite")
+    tree = build_tree(space, "chaine/OOH", item)
+    conception = tree["noeuds"][0]
+    assert "valeur" not in conception
+    assert {c["key"]: c["valeur"] for c in conception["enfants"]} == {
+        "S2": "Gold",
+        "S3": None,
+        "S1": "Bronze",
+    }
+    assert node_color_scale(space, item, tree) == {
+        "propriete": "criticite",
+        "titre": "Criticité",
+        "valeurs": ["Gold", "Silver", "Bronze", "Platine"],
+    }
+    # Critère 2 : sans couleur réglée, pas de valeur.
+    plain = build_tree(space, "chaine/OOH", Presentation("treemap", "compose"))
+    assert "valeur" not in plain["noeuds"][0]["enfants"][0]
+
+
+def test_treemap_couleur_reglage(root: Path) -> None:
+    """`couleur_par` écrite pour un treemap seulement ; propriété absente des types
+    montrés : refus nommé avec le rang."""
+    item = Presentation("treemap", "compose", color_by="sortValue")
+    save_presentations(root, "chaine", [item])
+    assert read_cartographie(root).presentations["chaine"] == [item]
+    assert item.payload()["couleur_par"] == "sortValue"
+    assert "couleur_par" not in Presentation("chevrons", "compose", color_by="x").payload()
+    for bad in (
+        Presentation("treemap", "compose", color_by="inconnue"),
+        Presentation("treemap", "compose", objects=("chaine",), color_by="sortValue"),
+    ):
+        with pytest.raises(CartographieError) as exc:
+            save_presentations(root, "chaine", [bad])
+        assert (exc.value.code, exc.value.detail) == (
+            "presentation_color_by_unknown",
+            {"rank": 1, "property": bad.color_by},
+        )

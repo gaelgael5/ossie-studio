@@ -50,7 +50,11 @@ from ossie_studio.cartographie.model import (
     properties_schema,
     split_ref,
 )
-from ossie_studio.cartographie.presentation_tree import build_tree, color_scales
+from ossie_studio.cartographie.presentation_tree import (
+    build_tree,
+    color_scales,
+    node_color_scale,
+)
 from ossie_studio.cartographie.presentations import (
     BUILT_FORMATS,
     CAPABILITIES,
@@ -349,6 +353,9 @@ def _presentation_payload(space: Cartographie, ref: str, p: Presentation) -> dic
             if p.size.by == SIZE_COUNT
             else _object_property_title(space, p.objects, p.size.property)
         )
+    # Les couleurs des blocs d'un treemap (ticket 9c0553e1).
+    if p.format == TREEMAP and p.color_by:
+        out["node_colors"] = node_color_scale(space, p, out["arbre"])
     if p.format in TREE_FORMATS:
         # Le titre de chaque relation d'étiquettes, pour les distinguer (1fb8fac3).
         if p.tree_labels:

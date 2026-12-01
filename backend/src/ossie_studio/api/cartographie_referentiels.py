@@ -653,6 +653,8 @@ class PresentationBody(BaseModel):
     # bloc sans valeur (au-delà de 80, refus nommé).
     taille: SizeBody | None = None
     texte_sans_valeur: str = Field(default="", max_length=1000)
+    # Couleur des blocs d'un treemap (ticket 9c0553e1).
+    couleur_par: str = Field(default="", max_length=200)
 
 
 class PresentationsBody(BaseModel):
@@ -708,6 +710,7 @@ async def save_presentations_route(
             )
             if b.taille is not None
             else None,
+            b.couleur_par.strip(),
         )
         for b in body.presentations
     ]

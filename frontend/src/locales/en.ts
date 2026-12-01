@@ -1856,6 +1856,8 @@ export const en = {
     cartoTreemapSizeProperty: 'Size: {{property}}',
     cartoTreemapList: 'Treemap of the objects linked by {{relation}}',
     cartoTreemapBlock: '{{name}}: {{value}}',
+    cartoTreemapColorOf: 'Block colour, presentation {{rank}}',
+    cartoTreemapBlockColored: '{{block}} ({{property}}: {{value}})',
     cartoTreeLabelColorOf: 'Colour of labels {{n}}, presentation {{rank}}',
     cartoTreeLabelColorNone: 'Colour by: none',
     cartoTreeTagValued: '{{relation}}: {{name}} ({{property}}: {{value}})',

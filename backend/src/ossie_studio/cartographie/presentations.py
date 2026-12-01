@@ -150,6 +150,9 @@ class Presentation:
     # Carte de capacités : `texte_sans_etiquette` ; treemap : `texte_sans_valeur`.
     empty_text: str = ""
     size: Size | None = None
+    # Treemap (ticket 9c0553e1) : la propriété des objets du deuxième niveau qui choisit
+    # la couleur de leur bloc.
+    color_by: str = ""
 
     @property
     def tree_depth(self) -> int:
@@ -181,6 +184,8 @@ class Presentation:
             out["etiquettes"] = [label.payload() for label in self.tree_labels]
         if self.format == TREEMAP and self.size is not None:
             out["taille"] = self.size.payload()
+        if self.format == TREEMAP and self.color_by:
+            out["couleur_par"] = self.color_by
         if self.format in EMPTY_TEXT_KEYS and self.empty_text:
             out[EMPTY_TEXT_KEYS[self.format]] = self.empty_text
         return out
@@ -214,9 +219,11 @@ def parse_presentations(data: Mapping[str, Any]) -> list[Presentation]:
         key = EMPTY_TEXT_KEYS.get(str(fields[0]), "")
         empty_text = entry.get(key, "") if isinstance(entry, dict) and key else ""
         size = _parse_size(entry.get("taille") if isinstance(entry, dict) else None)
+        color_by = entry.get("couleur_par") or "" if isinstance(entry, dict) else ""
         if (
             columns is None
             or size is False
+            or not isinstance(color_by, str)
             or not isinstance(empty_text, str)
             or labels is None
             or not depth_ok
@@ -241,6 +248,7 @@ def parse_presentations(data: Mapping[str, Any]) -> list[Presentation]:
                 labels if fmt in TREE_FORMATS else (),
                 str(empty_text),
                 size if fmt == TREEMAP and isinstance(size, Size) else None,
+                str(color_by) if fmt == TREEMAP else "",
             )
         )
     return out
@@ -404,6 +412,12 @@ def check_presentations(
                 object_properties or {},
                 numeric_properties or {},
             )
+        if item.format == TREEMAP and item.color_by:
+            shown = item.objects or tuple(object_properties or {})
+            if not any(item.color_by in (object_properties or {}).get(t, ()) for t in shown):
+                raise CartographieError(
+                    "presentation_color_by_unknown", status=400, rank=rank, property=item.color_by
+                )
         if len(item.empty_text) > MAX_EMPTY_TEXT:
             raise CartographieError(
                 "presentation_empty_text_too_long", status=400, rank=rank, max=MAX_EMPTY_TEXT

@@ -2127,6 +2127,9 @@ export interface CartoPresentation {
   taille?: CartoTreemapSize
   /** Treemap : texte d'un bloc sans valeur ; absent : « en amélioration continue ». */
   texte_sans_valeur?: string
+  /** Treemap (ticket 9c0553e1) : la propriété des objets du deuxième niveau qui choisit
+   *  la couleur de leur bloc. */
+  couleur_par?: string
 }
 
 /** La taille des blocs d'un treemap (ticket faf9d73f) : le nombre d'objets reliés par une
@@ -2184,6 +2187,8 @@ export interface CartoTreeNode {
   /** Treemap (ticket faf9d73f) : la taille du bloc, si un critère est réglé ; null : sans
    *  valeur. */
   taille?: number | null
+  /** Treemap (ticket 9c0553e1) : la valeur de `couleur_par`, en texte ; null : sans valeur. */
+  valeur?: string | null
 }
 
 export interface CartoObjectPresentation extends CartoPresentation {
@@ -2199,6 +2204,8 @@ export interface CartoObjectPresentation extends CartoPresentation {
   tree_label_colors?: (CartoTagColorScale | null)[]
   /** Treemap : le titre du critère de taille (relation ou propriété). */
   size_title?: string
+  /** Treemap : les couleurs des blocs du deuxième niveau (ticket 9c0553e1). */
+  node_colors?: CartoTagColorScale
 }
 
 /** Une valeur de l'objet dans un référentiel lié : `empty` (rien à vérifier),

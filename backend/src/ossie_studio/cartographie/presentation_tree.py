@@ -23,7 +23,8 @@ valeur de la propriété réglée (None si elle manque, n'est pas un nombre ou e
 Couleur selon une propriété (ticket 91a0bb9c) : une relation d'étiquettes qui la règle
 donne à chaque étiquette sa `valeur` (en texte, None sans valeur), et `color_scales` les
 valeurs dans l'ordre des couleurs : celui de l'`enum` de la propriété, sinon
-alphabétique.
+alphabétique. Treemap (ticket 9c0553e1) : la même règle pour les blocs du deuxième
+niveau (`couleur_par` de la présentation, `node_color_scale`).
 """
 
 from __future__ import annotations
@@ -195,8 +196,13 @@ def build_tree(
                 queue.clear()
                 break
             node = _node(space, other_ref, relation_ref, presentation.tree_labels)
-            if presentation.format == TREEMAP and presentation.size and level == 2:
-                node["taille"] = node_size(space, other_ref, presentation.size)
+            if presentation.format == TREEMAP and level == 2:
+                if presentation.size:
+                    node["taille"] = node_size(space, other_ref, presentation.size)
+                if presentation.color_by:
+                    node["valeur"] = _text(
+                        space.objects[other_ref][1].properties.get(presentation.color_by)
+                    )
             count += 1
             siblings.append(node)
             if other_ref in seen:
@@ -208,15 +214,34 @@ def build_tree(
     return {"noeuds": roots, "tronque": truncated}
 
 
-def _schema_of(space: Cartographie, label: TreeLabel) -> dict[str, Any]:
-    """Le schéma de la propriété de couleur dans le premier type étiqueté qui la porte
-    (ceux du filtre, sinon tous) ; vide à défaut."""
-    for slug in label.objects or tuple(space.types):
+def _schema_of(space: Cartographie, types: tuple[str, ...], name: str) -> dict[str, Any]:
+    """Le schéma d'une propriété dans le premier type qui la porte (ceux donnés, sinon
+    tous) ; vide à défaut."""
+    for slug in types or tuple(space.types):
         ctype = space.types.get(slug)
-        schema = ctype.properties.get(label.color_by) if ctype else None
+        schema = ctype.properties.get(name) if ctype else None
         if isinstance(schema, dict):
             return schema
     return {}
+
+
+def _scale(
+    space: Cartographie, types: tuple[str, ...], name: str, present: set[str]
+) -> dict[str, Any]:
+    """Les couleurs d'une propriété : son nom, son titre, et les valeurs dans l'ordre des
+    couleurs. Avec un `enum`, ses valeurs dans son ordre (une couleur stable par valeur),
+    puis les valeurs présentes hors de l'`enum` ; sinon les valeurs présentes, par ordre
+    alphabétique."""
+    schema = _schema_of(space, types, name)
+    enum = schema.get("enum")
+    ordered = [t for v in enum if (t := _text(v))] if isinstance(enum, list) else []
+    extra = sorted(present - set(ordered), key=lambda v: (v.casefold(), v))
+    title = schema.get("title")
+    return {
+        "propriete": name,
+        "titre": title if isinstance(title, str) and title else name,
+        "valeurs": list(dict.fromkeys(ordered)) + extra,
+    }
 
 
 def _present(nodes: list[dict[str, Any]], index: int) -> set[str]:
@@ -233,26 +258,22 @@ def _present(nodes: list[dict[str, Any]], index: int) -> set[str]:
 def color_scales(
     space: Cartographie, presentation: Presentation, tree: dict[str, Any]
 ) -> list[dict[str, Any] | None]:
-    """Pour chaque relation d'étiquettes, ses couleurs (None sans `couleur_par`) : la
-    propriété, son titre, et les valeurs dans l'ordre des couleurs. Avec un `enum`, ses
-    valeurs dans son ordre (une couleur stable par valeur), puis les valeurs présentes
-    hors de l'`enum` ; sinon les valeurs présentes, par ordre alphabétique."""
-    scales: list[dict[str, Any] | None] = []
-    for index, label in enumerate(presentation.tree_labels):
-        if not label.color_by:
-            scales.append(None)
-            continue
-        schema = _schema_of(space, label)
-        enum = schema.get("enum")
-        ordered = [t for v in enum if (t := _text(v))] if isinstance(enum, list) else []
-        present = _present(tree["noeuds"], index)
-        extra = sorted(present - set(ordered), key=lambda v: (v.casefold(), v))
-        title = schema.get("title")
-        scales.append(
-            {
-                "propriete": label.color_by,
-                "titre": title if isinstance(title, str) and title else label.color_by,
-                "valeurs": list(dict.fromkeys(ordered)) + extra,
-            }
-        )
-    return scales
+    """Pour chaque relation d'étiquettes, ses couleurs (None sans `couleur_par`), voir
+    `_scale`."""
+    return [
+        _scale(space, label.objects, label.color_by, _present(tree["noeuds"], index))
+        if label.color_by
+        else None
+        for index, label in enumerate(presentation.tree_labels)
+    ]
+
+
+def node_color_scale(
+    space: Cartographie, presentation: Presentation, tree: dict[str, Any]
+) -> dict[str, Any]:
+    """Les couleurs des blocs du deuxième niveau d'un treemap (ticket 9c0553e1), voir
+    `_scale` ; les valeurs présentes sont celles des blocs."""
+    present = {
+        v for group in tree["noeuds"] for child in group["enfants"] if (v := child.get("valeur"))
+    }
+    return _scale(space, presentation.objects, presentation.color_by, present)

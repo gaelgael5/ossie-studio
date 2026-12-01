@@ -6654,6 +6654,12 @@ body.split-dragging {
 .carto-treemap-cell-empty .carto-treemap-value { font-family: inherit; font-size: 0.78rem; white-space: normal; }
 .carto-treemap-none { display: block; padding: 4px 6px; }
 .carto-treemap-empty { border-style: dashed; border-color: var(--border-strong); }
+/* Couleur des blocs selon une propriété (ticket 9c0553e1) : le texte suit la couleur. */
+.carto-treemap-cell-colored { border-color: var(--panel); }
+.carto-treemap-cell-colored .carto-treemap-name,
+.carto-treemap-cell-colored .carto-treemap-value { color: inherit; }
+.carto-treemap-cell-colored.carto-treemap-cell-empty { border-color: currentColor; }
+.carto-treemap-cell-colored.active { border-color: var(--text); box-shadow: inset 0 0 0 2px var(--text); }
 .carto-chevron-link:hover { text-decoration: underline; }
 .carto-chevron-order {
   font-family: var(--mono);

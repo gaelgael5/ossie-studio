@@ -7,6 +7,7 @@ import '../i18n'
 import type { CartoObjectPresentation, CartoTreeNode } from '../apiClient'
 import { RelationTreemap } from './RelationTreemap'
 import { TypePresentations } from './TypePresentations'
+import { TAG_NEUTRAL, TAG_PALETTE } from './tagPalette'
 
 // Le rendu Markdown réel (BlockNote) n'a pas sa place ici : le texte suffit.
 vi.mock('../components/MarkdownEditor', () => ({ default: ({ initial }: { initial: string }) => <div data-testid="markdown">{initial}</div> }))
@@ -186,5 +187,73 @@ describe('Réglage d’un treemap dans le type (ticket faf9d73f)', () => {
     await user.click(screen.getByRole('button', { name: 'Enregistrer la présentation' }))
     const put = calls.filter((c) => c.method === 'PUT').at(-1)!
     expect(JSON.parse(put.body!).presentations[0].taille).toEqual({ selon: 'propriete', propriete: 'cout' })
+  })
+})
+
+// Ticket 9c0553e1 : la couleur des blocs du deuxième niveau selon leur criticité (enum
+// Gold, Silver, Bronze), avec la légende de la carte de capacités.
+
+function rated(key: string, name: string, valeur: string | null, taille = 1): CartoTreeNode {
+  return { ...node(key, name, [], taille), valeur }
+}
+
+const RATED = [
+  node('E1', 'Conception', [rated('S1', 'Mesure', 'Gold', 2), rated('S2', 'Analyse', 'Bronze', 3)]),
+  node('E2', 'Collecte', [rated('S4', 'Retour', 'Silver', 3), rated('S5', 'Bilan', null, 1)]),
+]
+
+const COLORS = { propriete: 'criticite', titre: 'Criticité', valeurs: ['Gold', 'Silver', 'Bronze'] }
+
+describe('Couleur des blocs du treemap selon une propriété (ticket 9c0553e1)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('blocs colorés Gold / Silver / Bronze, légende au-dessus ; premier niveau neutre (critère 1)', () => {
+    show(presentation(RATED, { couleur_par: 'criticite', node_colors: COLORS }))
+    expect(screen.getByRole('button', { name: 'Mesure : 2 (Criticité : Gold)' })).toHaveStyle({ background: TAG_PALETTE[0].background })
+    expect(screen.getByRole('button', { name: 'Retour : 3 (Criticité : Silver)' })).toHaveStyle({ background: TAG_PALETTE[1].background })
+    expect(screen.getByRole('button', { name: 'Analyse : 3 (Criticité : Bronze)' })).toHaveStyle({ background: TAG_PALETTE[2].background })
+    expect(screen.getByRole('button', { name: 'Bilan : 1 (Criticité : Non renseigné)' })).toHaveStyle({ background: TAG_NEUTRAL.background })
+    const legend = screen.getByRole('group', { name: 'Légende' })
+    expect(legend).toHaveTextContent('Criticité')
+    expect(within(legend).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Gold', 'Silver', 'Bronze', 'Non renseigné'])
+    const head = screen.getByRole('button', { name: 'Conception : 5' })
+    expect(head.getAttribute('style')).toBeNull()
+    expect((head.closest('[role=listitem]') as HTMLElement).style.background).toBe('')
+  })
+
+  it('sans couleur réglée : rendu sans couleur ni légende (critère 2)', () => {
+    show(presentation(RATED))
+    expect(screen.queryByRole('group', { name: 'Légende' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Mesure : 2' }).style.background).toBe('')
+  })
+
+  it('réglage : « Couleur des blocs » parmi les propriétés des objets montrés', async () => {
+    const calls: { method?: string; body?: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        calls.push({ method: init?.method, body: init?.body as string | undefined })
+        let body: unknown = {}
+        if (init?.method === 'PUT') body = { ...JSON.parse(String(init.body)), revision: 'r1' }
+        else if (path.endsWith('/types/capacite'))
+          body = { slug: 'capacite', document: { properties: { criticite: { title: 'Criticité', enum: ['Gold', 'Silver', 'Bronze'] } } } }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TypePresentations spaceId="S" branchId="B" slug="chaine" saved={[]} relationTypes={[{ slug: 'compose', title: 'Compose' }]} objectTypes={[{ slug: 'capacite', title: 'Capacité' }]} readOnly={false} />
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '+ Ajouter une présentation' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Format de la présentation 1' }), 'treemap')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Relation de la présentation 1' }), 'compose')
+    const color = screen.getByRole('combobox', { name: 'Couleur des blocs de la présentation 1' })
+    await within(color).findByRole('option', { name: 'Criticité (Capacité)' })
+    await user.selectOptions(color, 'criticite')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer la présentation' }))
+    const put = calls.filter((c) => c.method === 'PUT').at(-1)!
+    expect(JSON.parse(put.body!)).toEqual({ presentations: [{ format: 'treemap', relation: 'compose', sens: 'sortantes', couleur_par: 'criticite' }] })
   })
 })

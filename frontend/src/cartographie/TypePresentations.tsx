@@ -353,8 +353,7 @@ function ColorBySelect({
   branchId,
   objectTypes,
   value,
-  n,
-  rank,
+  label,
   disabled,
   onChange,
 }: {
@@ -362,8 +361,8 @@ function ColorBySelect({
   branchId: string
   objectTypes: { slug: string; title: string }[]
   value: string
-  n: number
-  rank: number
+  /** Le nom accessible de la liste. */
+  label: string
   disabled: boolean
   onChange: (value: string) => void
 }) {
@@ -372,7 +371,7 @@ function ColorBySelect({
   return (
     <select
       className="select"
-      aria-label={t('cartoTreeLabelColorOf', { n, rank })}
+      aria-label={label}
       value={value}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
@@ -458,8 +457,7 @@ function TreeLabelsEditor({
                 branchId={branchId}
                 objectTypes={label.objets?.length ? objectTypes.filter((ot) => label.objets?.includes(ot.slug)) : objectTypes}
                 value={label.couleur_par ?? ''}
-                n={n}
-                rank={rank}
+                label={t('cartoTreeLabelColorOf', { n, rank })}
                 disabled={disabled}
                 onChange={(couleur_par) => set(i, { couleur_par: couleur_par || undefined })}
               />
@@ -584,6 +582,7 @@ export function TypePresentations({
           }
         : {}),
       ...(r.format === 'treemap' && r.texte_sans_valeur?.trim() ? { texte_sans_valeur: r.texte_sans_valeur.trim() } : {}),
+      ...(r.format === 'treemap' && r.couleur_par ? { couleur_par: r.couleur_par } : {}),
     }))
   const dirty = JSON.stringify(clean(rows)) !== JSON.stringify(clean(saved))
   const save = useMutation({
@@ -711,6 +710,15 @@ export function TypePresentations({
                     rank={rank}
                     disabled={readOnly}
                     onChange={(taille) => update(index, { taille })}
+                  />
+                  <ColorBySelect
+                    spaceId={spaceId}
+                    branchId={branchId}
+                    objectTypes={row.objets?.length ? objectTypes.filter((ot) => row.objets!.includes(ot.slug)) : objectTypes}
+                    value={row.couleur_par ?? ''}
+                    label={t('cartoTreemapColorOf', { rank })}
+                    disabled={readOnly}
+                    onChange={(couleur_par) => update(index, { couleur_par: couleur_par || undefined })}
                   />
                 </>
               ) : null}

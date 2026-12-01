@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import type { CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { CartoObjectDetail, CartoObjectPresentation, CartoTagColorScale, CartoTreeNode } from '../apiClient'
+import type { CartoObjectDetail, CartoObjectPresentation, CartoTreeNode } from '../apiClient'
 import { RelatedDoc, presentedSides } from './RelationChevrons'
 import type { RelatedItem } from './RelationChevrons'
 import { RelationTags } from './RelationTags'
-import { TAG_NEUTRAL, TAG_PALETTE, tagColor } from './tagPalette'
+import { ColorLegend } from './ColorLegend'
 
 // Les objets reliés en carte de capacités dans la fiche d'un objet (ticket 92014f4f, epic
 // « Mise en forme des relations - Carte de capacités ») : une rangée de chevrons, un par
@@ -21,9 +21,7 @@ import { TAG_NEUTRAL, TAG_PALETTE, tagColor } from './tagPalette'
 // étiquette montre sa documentation sous le bloc, comme un chevron.
 //
 // Couleur des étiquettes selon une propriété (ticket 91a0bb9c) : une légende au-dessus de
-// la carte, par relation colorée, donne une pastille par valeur présente (dans l'ordre de
-// la propriété), « Non renseigné » s'il manque des valeurs, et le nombre de valeurs au-delà
-// de la palette, qui partagent la couleur neutre.
+// la carte, par relation colorée (ColorLegend).
 
 /** Colonnes visibles d'un coup ; au-delà, le bloc défile. */
 const COLUMNS_SHOWN = 6
@@ -34,61 +32,6 @@ const COLUMN_GAP = 12
 
 function nodeItem(node: CartoTreeNode): RelatedItem {
   return { name: node.name, key: node.key, ref: node.ref, exists: true, documentation: node.documentation }
-}
-
-/** La légende d'une relation colorée : les valeurs présentes sur les cartes, colorées,
- * dans l'ordre de la propriété ; les autres (au-delà de la palette) ; des étiquettes sans
- * valeur. */
-function legendOf(columns: CartoTreeNode[], g: number, scale: CartoTagColorScale) {
-  const present = new Set<string>()
-  let missing = false
-  for (const column of columns) {
-    for (const card of column.enfants) {
-      for (const tag of card.etiquettes?.[g] ?? []) {
-        if (tag.valeur) present.add(tag.valeur)
-        else missing = true
-      }
-    }
-  }
-  const colored = scale.valeurs.slice(0, TAG_PALETTE.length).filter((v) => present.has(v))
-  const others = [...present].filter((v) => !colored.includes(v)).length
-  return { colored, others, missing }
-}
-
-function Legend({ columns, colors, titles }: { columns: CartoTreeNode[]; colors: (CartoTagColorScale | null)[]; titles: string[] }) {
-  const { t } = useTranslation()
-  const swatch = (background: string) => <span className="carto-cap-swatch" style={{ background }} aria-hidden="true" />
-  const groups = colors.flatMap((scale, g) => (scale ? [{ scale, g, ...legendOf(columns, g, scale) }] : []))
-  if (groups.length === 0) return null
-  return (
-    <div className="stack carto-cap-legend" role="group" aria-label={t('cartoCapLegend')}>
-      {groups.map(({ scale, g, colored, others, missing }) => (
-        <div key={g} className="row carto-cap-legend-line">
-          <span className="muted small">{t('cartoCapLegendOf', { relation: titles[g] ?? '', property: scale.titre })}</span>
-          <ul className="row carto-cap-legend-values">
-            {colored.map((value) => (
-              <li key={value} className="row">
-                {swatch(tagColor(scale.valeurs, value).background)}
-                {value}
-              </li>
-            ))}
-            {others > 0 ? (
-              <li className="row">
-                {swatch(TAG_NEUTRAL.background)}
-                {t('cartoCapLegendOthers', { count: others })}
-              </li>
-            ) : null}
-            {missing ? (
-              <li className="row">
-                {swatch(TAG_NEUTRAL.background)}
-                {t('cartoCapNoValue')}
-              </li>
-            ) : null}
-          </ul>
-        </div>
-      ))}
-    </div>
-  )
 }
 
 export function RelationCapabilities({ detail, presentation }: { detail: CartoObjectDetail; presentation: CartoObjectPresentation }) {
@@ -122,7 +65,20 @@ export function RelationCapabilities({ detail, presentation }: { detail: CartoOb
         <p className="muted">{t('cartoChevronsEmpty')}</p>
       ) : (
         <>
-          <Legend columns={columns} colors={labelColors} titles={labelTitles} />
+          <ColorLegend
+            lines={labelColors.flatMap((scale, g) =>
+              scale
+                ? [
+                    {
+                      key: String(g),
+                      label: t('cartoCapLegendOf', { relation: labelTitles[g] ?? '', property: scale.titre }),
+                      scale,
+                      values: columns.flatMap((c) => c.enfants.flatMap((card) => (card.etiquettes?.[g] ?? []).map((tag) => tag.valeur))),
+                    },
+                  ]
+                : [],
+            )}
+          />
           <div className="carto-cap-wrap">
             <ol className="carto-cap-columns" style={grid} aria-label={t('cartoCapList', { relation: presentation.relation_title })}>
               {columns.map((column, i) => {
