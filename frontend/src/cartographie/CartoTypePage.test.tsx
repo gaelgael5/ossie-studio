@@ -951,6 +951,20 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     return calls
   }
 
+  it('« Masquer dans les fiches » : coché puis envoyé avec le type ; une propriété obligatoire ne se masque pas (ticket cfb749d4)', async () => {
+    const base = detailOf({ properties: PROPS, categories: CATS })
+    const document = { ...base.document, required: ['niveau'] }
+    const calls = await open({ detail: { ...base, document, yaml: stringify(document) } })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    expect(within(inspector()).getByRole('checkbox', { name: 'Masquer dans les fiches' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(within(inspector()).getByRole('checkbox', { name: 'Masquer dans les fiches' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!).hidden).toEqual(['canal'])
+  })
+
   it('« Contrainte » : un type de la cartographie, puis un référentiel en deux listes ; envoyée avec le type (ticket 1a0b1abb)', async () => {
     const calls = await open({
       detail: { ...detailOf({ properties: PROPS, categories: CATS }), constraints: [{ property: 'niveau', kind: 'referentiel', target: 'a+b', editable: false }] },

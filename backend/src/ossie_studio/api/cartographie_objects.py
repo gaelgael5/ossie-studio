@@ -235,6 +235,19 @@ def _relation_parts(space: Cartographie, obj: CartoObject) -> dict[str, Any]:
     return {"ends": ends, "rule": allowed}
 
 
+def _with_hidden(schema: dict[str, Any], hidden: list[str]) -> dict[str, Any]:
+    """Le schéma des propriétés, une propriété masquée marquée `x-masquee` (ticket
+    cfb749d4) : les grilles ne la montrent pas, mais elle reste dans le schéma, donc
+    validée, et sa valeur reste dans l'objet (rien n'est retiré ni réécrit)."""
+    if not hidden:
+        return schema
+    props = dict(schema.get("properties") or {})
+    for name in hidden:
+        if name in props:
+            props[name] = {**props[name], "x-masquee": True}
+    return {**schema, "properties": props}
+
+
 def _detail(
     space: Cartographie,
     ref: str,
@@ -269,7 +282,9 @@ def _detail(
         "source": _canonical(space, obj.source),
         "target": _canonical(space, obj.target),
         "path": path,
-        "schema": properties_schema(ctype, base) if ctype else None,
+        "schema": _with_hidden(properties_schema(ctype, base), space.hidden.get(obj.type, []))
+        if ctype
+        else None,
         "relations": {
             "outgoing": [_side(space, k, space.objects[k][1].target) for k in outgoing],
             "incoming": [_side(space, k, space.objects[k][1].source) for k in incoming],

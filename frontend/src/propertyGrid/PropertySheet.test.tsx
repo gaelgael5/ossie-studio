@@ -231,3 +231,10 @@ describe('champ multiligne dans une fenêtre', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 })
+
+describe('propriété masquée (ticket cfb749d4)', () => {
+  it('une propriété marquée x-masquee n’entre dans aucune section', () => {
+    const schema = { type: 'object', properties: { a: { type: 'string' }, b: { type: 'string', 'x-masquee': true } } }
+    expect(sectionsOf(schema, null, null, 'Sans catégorie').flatMap((s) => s.names)).toEqual(['a'])
+  })
+})

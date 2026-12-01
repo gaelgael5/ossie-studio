@@ -6513,7 +6513,18 @@ body.split-dragging {
   clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 50%, calc(100% - 16px) 100%, 0 100%);
 }
 .carto-chevron:nth-child(even) { background: var(--muted-bg); color: var(--chip-fg); }
-.carto-chevron-link { font-weight: 600; color: inherit; text-decoration: none; white-space: nowrap; }
+.carto-chevron-link {
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.carto-chevron.active { background: var(--primary); color: var(--primary-fg); }
+.carto-chevron-doc { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .carto-chevron-link:hover { text-decoration: underline; }
 .carto-chevron-order {
   font-family: var(--mono);

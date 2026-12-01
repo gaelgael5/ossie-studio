@@ -6,6 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import type { CartoObjectDetail, CartoObjectPresentation, CartoRelationSide } from '../apiClient'
 import { RelationChevrons, orderedSides, withoutPresented } from './RelationChevrons'
+
+// Le rendu Markdown réel (BlockNote) n'a pas sa place ici : le texte suffit.
+vi.mock('../components/MarkdownEditor', () => ({ default: ({ initial }: { initial: string }) => <div data-testid="markdown">{initial}</div> }))
 import { TypePresentations } from './TypePresentations'
 
 // Ticket 2db5c355 : les étapes d'une chaîne de valeur en chevrons, rangées par une
@@ -20,7 +23,7 @@ function side(key: string, name: string, type: string, ordre?: unknown): CartoRe
     type_title: type,
     archimate: 'Composition',
     properties: ordre === undefined ? {} : { ordre },
-    other: { key, ref: `etape/${key}`, name, type_title: 'Étape', exists: true },
+    other: { key, ref: `etape/${key}`, name, type_title: 'Étape', exists: true, documentation: key === 'E1' ? '**Concevoir** le réseau' : '' },
   } as CartoRelationSide
 }
 
@@ -46,8 +49,26 @@ describe('Objets reliés en chevrons', () => {
     )
     const list = screen.getByRole('list', { name: 'Objets reliés par Compose' })
     expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Conception2', 'Collecte3', 'Opérations10', 'Sans ordre'])
-    expect(within(list).getByRole('link', { name: 'Conception' })).toHaveAttribute('href', '/cartographie/objets/etape/E1')
-    expect(screen.getByRole('heading')).toHaveTextContent('Compose · 4')
+    expect(screen.getAllByRole('heading')[0]).toHaveTextContent('Compose · 4')
+  })
+
+  it('un clic sur un chevron montre la documentation de l’objet en dessous ; recliquer referme (ticket f5b0963c)', async () => {
+    const detail = detailWith([side('E1', 'Conception', 'compose', 1), side('E2', 'Collecte', 'compose', 2)])
+    render(
+      <MemoryRouter>
+        <RelationChevrons detail={detail} presentation={PRESENTATION} />
+      </MemoryRouter>,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Conception' }))
+    expect(screen.getByRole('button', { name: 'Conception' })).toHaveAttribute('aria-pressed', 'true')
+    const doc = screen.getByRole('region', { name: 'Documentation de Conception' })
+    expect(await within(doc).findByTestId('markdown')).toHaveTextContent('**Concevoir** le réseau')
+    expect(within(doc).getByRole('link', { name: 'Ouvrir la fiche ↗' })).toHaveAttribute('href', '/cartographie/objets/etape/E1')
+    await user.click(screen.getByRole('button', { name: 'Collecte' }))
+    expect(screen.getByRole('region', { name: 'Documentation de Collecte' })).toHaveTextContent('Pas encore de documentation.')
+    await user.click(screen.getByRole('button', { name: 'Collecte' }))
+    expect(screen.queryByRole('region', { name: /^Documentation de/ })).not.toBeInTheDocument()
   })
 
   it('filtre sur le type d’objet et ordre sur une propriété de l’objet relié (ticket f827943f)', () => {
