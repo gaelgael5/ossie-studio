@@ -13,7 +13,11 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.cartographie.decision import new_decision_xml, parse_decision, with_detail
-from ossie_studio.cartographie.decision_tools import decision_attach_choices, decision_toolbox
+from ossie_studio.cartographie.decision_tools import (
+    decision_attach_choices,
+    decision_attach_types,
+    decision_toolbox,
+)
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.mcp_surface.doc_paths import Operation, apply_xml
 from tests.conftest import create_plain_user, login
@@ -171,6 +175,16 @@ def test_rattachables_sans_objet_detaille_ni_element_connu(carto: Cartographie) 
     choices = decision_attach_choices(carto, None, "inputData")
     assert len(choices) == 3 and all("relation_manquante" not in c for c in choices)
     assert decision_attach_choices(carto, "decision/DEC-REMISE", "decision") == []
+
+
+def test_types_admis_d_une_donnee_d_entree(carto: Cartographie) -> None:
+    """Ticket 3a4044cb : les types ArchiMate attendus et les types de l'espace bâtis
+    dessus, pour que la fenêtre montre aussi les types vides."""
+    admitted = decision_attach_types(carto, "inputData")
+    assert [a["name"] for a in admitted["archimate"]] == ["BusinessObject", "DataObject"]
+    assert {t["archimate"] for t in admitted["types"]} <= {"BusinessObject", "DataObject"}
+    assert "objet-donnees" in [t["slug"] for t in admitted["types"]]
+    assert decision_attach_types(carto, "decision") == {"archimate": [], "types": []}
 
 
 def test_le_xml_du_composant_est_du_dmn_1_6_lisible() -> None:

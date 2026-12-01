@@ -42,7 +42,11 @@ from ossie_studio.cartographie.decision import (
     with_decision_name,
     with_detail,
 )
-from ossie_studio.cartographie.decision_tools import decision_attach_choices, decision_toolbox
+from ossie_studio.cartographie.decision_tools import (
+    decision_attach_choices,
+    decision_attach_types,
+    decision_toolbox,
+)
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR, split_ref
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
@@ -447,7 +451,12 @@ async def decision_attachables(
         space = read_cartographie(root)
         decision = read_decision(root, key, space).decision
         detail = decision.detail_in(space) if decision else None
-        return {"element": element, "objets": decision_attach_choices(space, detail, element)}
+        # Les types admis viennent avec (ticket 3a4044cb), comme pour un processus.
+        return {
+            "element": element,
+            "objets": decision_attach_choices(space, detail, element),
+            **decision_attach_types(space, element),
+        }
 
     return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
 

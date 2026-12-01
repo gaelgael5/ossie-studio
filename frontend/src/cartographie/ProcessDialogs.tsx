@@ -3,9 +3,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoBpmnObject, CartoProcessCheck, CartoProcessSummary } from '../apiClient'
+import type { CartoProcessCheck, CartoProcessSummary } from '../apiClient'
 import { errorMessages } from '../errors'
-import { asciiLower, slugify } from '../slug'
+import { slugify } from '../slug'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { Check, Dialog } from './DialogParts'
@@ -438,63 +438,3 @@ export function AttachPrompt({
 /** Le choix de l'objet qu'un élément du dessin désigne (délégué « attach » de
  * l'éditeur) : participant → acteurs, couloir → rôles, objet de données → objets métier,
  * stockage → applications. */
-export function ObjectPickerDialog({
-  choices,
-  current,
-  onChoose,
-  onCancel,
-}: {
-  choices: CartoBpmnObject[]
-  current?: string
-  onChoose: (chosen: CartoBpmnObject) => void
-  onCancel: () => void
-}) {
-  const { t } = useTranslation()
-  const [search, setSearch] = useState('')
-  const [chosen, setChosen] = useState(current ?? '')
-  const needle = asciiLower(search.trim())
-  const shown = choices.filter((c) => !needle || asciiLower(`${c.nom} ${c.cle}`).includes(needle))
-  const picked = choices.find((c) => c.cle === chosen)
-  return (
-    <Dialog title={t('cartoBpmnAttachTitle')} onClose={onCancel}>
-      {choices.length === 0 ? (
-        <p className="muted">{t('cartoBpmnAttachNone')}</p>
-      ) : (
-        <>
-          <input
-            type="search"
-            className="input"
-            aria-label={t('cartoObjectSearch')}
-            placeholder={t('cartoObjectSearch')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <ul className="carto-pick-list" role="listbox" aria-label={t('cartoBpmnAttachTitle')}>
-            {shown.map((c) => (
-              <li key={c.cle}>
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={c.cle === chosen}
-                  className={`carto-pick${c.cle === chosen ? ' active' : ''}`}
-                  onClick={() => setChosen(c.cle)}
-                >
-                  <span>{c.nom}</span>
-                  <span className="mono muted small">{c.cle}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      <div className="row modal-foot">
-        <button type="button" className="btn" onClick={onCancel}>
-          {t('cancelEdit')}
-        </button>
-        <button type="button" className="btn btn-primary" disabled={!picked} onClick={() => picked && onChoose(picked)}>
-          {t('cartoProcessAttachConfirm')}
-        </button>
-      </div>
-    </Dialog>
-  )
-}

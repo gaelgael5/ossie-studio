@@ -47,6 +47,7 @@ from ossie_studio.cartographie.process import (
 )
 from ossie_studio.cartographie.process_tools import (
     attach_choices,
+    attach_types,
     process_drop,
     process_toolbox,
 )
@@ -498,7 +499,14 @@ async def process_attach_choices(
 
     def read(root: Path) -> dict[str, Any]:
         read_process(root, key)  # le processus doit exister
-        return {"element": element, "objets": attach_choices(read_cartographie(root), element)}
+        space = read_cartographie(root)
+        # Les types admis viennent avec (ticket 3a4044cb) : la fenêtre montre aussi
+        # les types sans objet et propose d'en créer un.
+        return {
+            "element": element,
+            "objets": attach_choices(space, element),
+            **attach_types(space, element),
+        }
 
     return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
 

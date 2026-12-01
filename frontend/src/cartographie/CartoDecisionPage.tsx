@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { CartoDmnMissing, CartoDmnTool, CartoObjectSummary, CartoProblem } from '../apiClient'
+import type { CartoAttachAdmitted, CartoDmnMissing, CartoDmnTool, CartoObjectSummary, CartoProblem } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -13,7 +13,7 @@ import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
-import { ObjectPickerDialog } from './ProcessDialogs'
+import { AttachDialog } from './AttachDialog'
 import { DecisionEditor } from './DecisionEditor'
 import type { DecisionView } from './DecisionEditor'
 import { DecisionToolbox } from './DecisionToolbox'
@@ -64,7 +64,13 @@ export function CartoDecisionPage() {
 /** Un objet posé qui n'est pas relié à l'objet détaillé. */
 type Warning = { ref: string; missing: CartoDmnMissing }
 type Relating = { ref: string; source: CartoObjectSummary; target: CartoObjectSummary; archimate: string }
-type Picking = { choices: CartoDmnTool[]; current?: string; resolve: (chosen: CartoDmnTool | null) => void }
+type Picking = {
+  choices: CartoDmnTool[]
+  admitted: CartoAttachAdmitted
+  element: string
+  current?: string
+  resolve: (chosen: CartoDmnTool | null) => void
+}
 
 function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; branchId: string; decisionKey: string }) {
   const { t } = useTranslation()
@@ -168,7 +174,8 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
     async (context: DmnAttachContext): Promise<DmnHostObject | null> => {
       const answer = await api.listCartoDecisionAttachable(spaceId, branchId, decisionKey, context.kind)
       const chosen = await new Promise<CartoDmnTool | null>((resolve) =>
-        setPicking({ choices: answer.objets, current: context.reference?.cle, resolve }),
+        setPicking({ choices: answer.objets, admitted: { archimate: answer.archimate ?? [], types: answer.types ?? [] },
+          element: context.kind, current: context.reference?.cle, resolve }),
       )
       if (!chosen) return null
       setDirty(true)
@@ -331,11 +338,16 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
         />
       ) : null}
       {picking ? (
-        <ObjectPickerDialog
+        <AttachDialog
+          spaceId={spaceId}
+          branchId={branchId}
           choices={picking.choices}
+          admitted={picking.admitted}
           current={picking.current}
+          canCreate={canWrite}
+          reload={async () => (await api.listCartoDecisionAttachable(spaceId, branchId, decisionKey, picking.element)).objets}
           onChoose={(chosen) => {
-            picking.resolve(picking.choices.find((c) => c.cle === chosen.cle) ?? null)
+            picking.resolve(chosen)
             setPicking(null)
           }}
           onCancel={() => {

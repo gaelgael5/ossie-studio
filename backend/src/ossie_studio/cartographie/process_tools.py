@@ -256,6 +256,35 @@ def _missing(space: Cartographie, archimate: str, source: str, target: str) -> d
     }
 
 
+def admitted_types(
+    space: Cartographie, kinds: tuple[str, ...], cat: Catalog | None = None, details: str = ""
+) -> dict[str, list[dict[str, str]]]:
+    """Ce qu'un élément attend, pour la fenêtre « Rattacher » (ticket 3a4044cb, Gael :
+    « on voit la liste de rôle et de type spécialisé et constater qu'elle est vide ») :
+    les types ArchiMate admis (libellé du catalogue) et les types de l'espace bâtis
+    dessus, même sans objet, dans l'ordre des types admis puis par titre. `details` :
+    seulement les types qui se détaillent dans ce standard (le processus d'un diagramme)."""
+    cat = cat or catalog()
+    archimate = [
+        {"name": name, "label": found.label if (found := cat.get(name)) else name} for name in kinds
+    ]
+    types = [
+        {"slug": t.slug, "title": t.title, "archimate": t.archimate}
+        for t in space.types.values()
+        if t.archimate in kinds and (not details or space.details_of(t.slug) == details)
+    ]
+    types.sort(key=lambda t: (kinds.index(t["archimate"]), t["title"].casefold(), t["slug"]))
+    return {"archimate": archimate, "types": types}
+
+
+def attach_types(
+    space: Cartographie, bpmn_type: str, cat: Catalog | None = None
+) -> dict[str, list[dict[str, str]]]:
+    """Les types admis par un élément du dessin BPMN (voir `admitted_types`)."""
+    kinds = ATTACHABLE.get(bpmn_type, ())
+    return admitted_types(space, kinds, cat, BPMN if kinds == (BUSINESS_PROCESS,) else "")
+
+
 def attach_choices(space: Cartographie, bpmn_type: str) -> list[dict[str, Any]]:
     """Les objets qu'un élément du dessin peut désigner (participant → acteurs, couloir →
     rôles, …), par nom ; aucun pour un autre élément."""
