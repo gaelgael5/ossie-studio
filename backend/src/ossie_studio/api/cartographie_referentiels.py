@@ -33,7 +33,12 @@ from ossie_studio.cartographie.display import (
 )
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.labels import MAX_LABELS, TypeLabel
-from ossie_studio.cartographie.presentations import MAX_PRESENTATIONS, Presentation
+from ossie_studio.cartographie.presentations import (
+    MAX_COLUMNS,
+    MAX_PRESENTATIONS,
+    Column,
+    Presentation,
+)
 from ossie_studio.cartographie.referentiel_links import (
     KeyIndex,
     ReferentielInfo,
@@ -563,6 +568,12 @@ async def save_labels_route(
     }
 
 
+class ColumnBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sur: str = Field(max_length=20)
+    propriete: str = Field(max_length=200)
+
+
 class PresentationBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     format: str = Field(max_length=40)
@@ -573,6 +584,8 @@ class PresentationBody(BaseModel):
     ordre_sur: str = Field(default="relation", max_length=20)
     # Le plafond métier (80) est refusé avec un code nommé ; ici, une borne de sécurité.
     titre: str = Field(default="", max_length=1000)
+    # Colonnes d'un tableau (ticket af5d4f3e) ; le plafond métier est refusé avec un code.
+    colonnes: list[ColumnBody] = Field(default_factory=list, max_length=MAX_COLUMNS * 10)
 
 
 class PresentationsBody(BaseModel):
@@ -605,6 +618,7 @@ async def save_presentations_route(
             tuple(dict.fromkeys(o.strip() for o in b.objets if o.strip())),
             b.ordre_sur.strip() or "relation",
             b.titre.strip(),
+            tuple(Column(c.sur.strip(), c.propriete.strip()) for c in b.colonnes),
         )
         for b in body.presentations
     ]

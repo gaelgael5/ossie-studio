@@ -6525,6 +6525,23 @@ body.split-dragging {
 }
 .carto-chevron.active { background: var(--primary); color: var(--primary-fg); }
 .carto-chevron-doc { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+/* Objets reliés en tableau (ticket af5d4f3e) : au-delà d'une dizaine de lignes, le
+   tableau défile dans le bloc, en-tête fixe ; trop de colonnes, il défile en largeur. */
+.carto-relation-table-wrap { max-height: 440px; max-width: 100%; overflow: auto; }
+/* Une case de grille s'élargit à son contenu par défaut : le bloc reste à la largeur de
+   la fiche, c'est le tableau qui défile. */
+.carto-object-band, .carto-table-band { min-width: 0; }
+.carto-relation-table thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); white-space: nowrap; }
+.carto-relation-table tbody th {
+  text-transform: none; letter-spacing: normal; font-family: inherit; font-size: inherit;
+  color: var(--text); padding: 10px; vertical-align: baseline; white-space: nowrap;
+}
+.carto-relation-table td { white-space: nowrap; }
+.carto-table-row { cursor: pointer; }
+.carto-table-row:hover > * { background: var(--muted-bg); }
+.carto-table-row.active > * { background: var(--muted-bg); box-shadow: inset 3px 0 0 var(--primary); }
+.carto-presentation-columns { flex: 1 1 100%; }
+.carto-presentation-columns-list { flex-wrap: wrap; gap: 6px; align-items: center; }
 .carto-chevron-link:hover { text-decoration: underline; }
 .carto-chevron-order {
   font-family: var(--mono);

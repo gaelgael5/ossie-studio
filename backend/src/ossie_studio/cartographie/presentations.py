@@ -18,7 +18,11 @@ les objets reliés par un type de relation :
 - `objets` : types des objets reliés à montrer (ticket f827943f, Gael : « un filtre sur
   les objets en plus du type de relation ») ; absente ou vide : tous ;
 - `titre` : titre du bloc dans la fiche (ticket 99ea4fc6, Gael : « la possibilité de
-  mettre un titre au bloc ») ; absent : le titre du type de relation.
+  mettre un titre au bloc ») ; absent : le titre du type de relation ;
+- `colonnes` (format `tableau` seulement, ticket af5d4f3e) : liste ordonnée de
+  `{sur: relation|objet, propriete}` ; le nom de l'objet relié est toujours la première
+  colonne et n'y figure pas. Sur une présentation `chevrons`, elle est ignorée à la
+  lecture et jamais écrite.
 
 L'écran calcule l'affichage à partir des relations de la fiche (elles portent déjà
 leurs propriétés) : rien n'est calculé ici, seul le réglage est lu, contrôlé et écrit.
@@ -33,13 +37,28 @@ from typing import Any
 from ossie_studio.cartographie.errors import CartographieError
 
 PRESENTATIONS_KEY = "presentations"
-FORMATS = ("chevrons",)
+CHEVRONS = "chevrons"
+TABLE = "tableau"
+FORMATS = (CHEVRONS, TABLE)
 DIRECTIONS = ("sortantes", "entrantes")
 ORDER_SOURCES = ("relation", "objet")
 # Au-delà, la fiche devient une pile de bandeaux.
 MAX_PRESENTATIONS = 5
 # Le titre tient sur la ligne d'en-tête du bloc.
 MAX_TITLE = 80
+# Au-delà, le tableau ne se lit plus dans la largeur d'une fiche.
+MAX_COLUMNS = 10
+
+
+@dataclass(frozen=True)
+class Column:
+    """Une colonne d'un tableau : une propriété de la relation ou de l'objet relié."""
+
+    on: str
+    property: str
+
+    def payload(self) -> dict[str, str]:
+        return {"sur": self.on, "propriete": self.property}
 
 
 @dataclass(frozen=True)
@@ -51,6 +70,7 @@ class Presentation:
     objects: tuple[str, ...] = ()
     order_on: str = "relation"
     title: str = ""
+    columns: tuple[Column, ...] = ()
 
     def payload(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -66,6 +86,8 @@ class Presentation:
             out["objets"] = list(self.objects)
         if self.title:
             out["titre"] = self.title
+        if self.format == TABLE and self.columns:
+            out["colonnes"] = [column.payload() for column in self.columns]
         return out
 
 
@@ -90,17 +112,45 @@ def parse_presentations(data: Mapping[str, Any]) -> list[Presentation]:
         objects = entry.get("objets") or [] if isinstance(entry, dict) else []
         order_on = entry.get("ordre_sur", "relation") if isinstance(entry, dict) else None
         title = entry.get("titre", "") if isinstance(entry, dict) else None
-        if not all(isinstance(f, str) for f in [*fields, order_on, title]) or not (
-            isinstance(objects, list) and all(isinstance(o, str) for o in objects)
+        columns = _parse_columns(entry.get("colonnes") if isinstance(entry, dict) else None)
+        if (
+            columns is None
+            or not all(isinstance(f, str) for f in [*fields, order_on, title])
+            or not (isinstance(objects, list) and all(isinstance(o, str) for o in objects))
         ):
             raise CartographieError(
                 "type_extend_unreadable", detail=f"{PRESENTATIONS_KEY}[{index}] illisible"
             )
         fmt, relation, direction, order = (str(f) for f in fields)
         out.append(
-            Presentation(fmt, relation, direction, order, tuple(objects), str(order_on), str(title))
+            Presentation(
+                fmt,
+                relation,
+                direction,
+                order,
+                tuple(objects),
+                str(order_on),
+                str(title),
+                columns if fmt == TABLE else (),
+            )
         )
     return out
+
+
+def _parse_columns(raw: Any) -> tuple[Column, ...] | None:
+    """Les colonnes d'une entrée (absentes : aucune) ; None si illisibles."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        return None
+    columns: list[Column] = []
+    for entry in raw:
+        on = entry.get("sur") if isinstance(entry, dict) else None
+        prop = entry.get("propriete") if isinstance(entry, dict) else None
+        if not isinstance(on, str) or not isinstance(prop, str):
+            return None
+        columns.append(Column(on, prop))
+    return tuple(columns)
 
 
 def presentations_section(items: Iterable[Presentation]) -> list[dict[str, Any]] | None:
@@ -170,3 +220,39 @@ def check_presentations(
                     rank=rank,
                     type=object_type,
                 )
+        if item.format == TABLE:
+            _check_columns(item, rank, relation_properties, object_properties or {})
+
+
+def _check_columns(
+    item: Presentation,
+    rank: int,
+    relation_properties: Mapping[str, Iterable[str]],
+    object_properties: Mapping[str, Iterable[str]],
+) -> None:
+    """Les colonnes d'un tableau : au plus `MAX_COLUMNS`, chacune une propriété du type
+    de relation (`relation`) ou d'un des types d'objet montrés (`objet`, tous s'il n'y a
+    pas de filtre)."""
+    if len(item.columns) > MAX_COLUMNS:
+        raise CartographieError(
+            "presentation_columns_too_many", status=400, rank=rank, max=MAX_COLUMNS
+        )
+    shown = item.objects or tuple(object_properties)
+    for column in item.columns:
+        if column.on not in ORDER_SOURCES:
+            raise CartographieError(
+                "presentation_column_source_unknown", status=400, rank=rank, source=column.on
+            )
+        known = (
+            set(relation_properties[item.relation])
+            if column.on == "relation"
+            else {p for t in shown for p in object_properties.get(t, ())}
+        )
+        if column.property not in known:
+            raise CartographieError(
+                "presentation_column_unknown",
+                status=400,
+                rank=rank,
+                property=column.property,
+                on=column.on,
+            )

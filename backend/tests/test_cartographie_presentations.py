@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.presentations import Presentation, parse_presentations
+from ossie_studio.cartographie.presentations import Column, Presentation, parse_presentations
 from ossie_studio.cartographie.space import read_cartographie, save_presentations
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
@@ -42,7 +42,7 @@ FILES: dict[str, str] = dict(
         _type(
             "compose",
             "title: Compose\nx-archimate: Composition\ntype: object\n"
-            "properties:\n  ordre:\n    type: integer\n",
+            "properties:\n  ordre:\n    type: integer\n    title: Ordre\n",
         ),
         _object("chaine", "OOH", "Hors domicile"),
         _object("etape", "E1", "Conception"),
@@ -85,7 +85,7 @@ def test_reglage_ecrit_et_relu(root: Path) -> None:
     ("slug", "item", "code"),
     [
         ("compose", Presentation("chevrons", "compose"), "presentation_on_relation"),
-        ("chaine", Presentation("tableau", "compose"), "presentation_format_unknown"),
+        ("chaine", Presentation("carte", "compose"), "presentation_format_unknown"),
         ("chaine", Presentation("chevrons", "etape"), "presentation_relation_unknown"),
         (
             "chaine",
@@ -147,6 +147,67 @@ def test_titre_du_bloc(root: Path) -> None:
         )
 
 
+def test_tableau_colonnes_ecrites_et_relues(root: Path) -> None:
+    """Ticket af5d4f3e : `format: tableau` et ses `colonnes` ordonnées ; sur une
+    présentation `chevrons`, les colonnes sont ignorées à la lecture et jamais écrites."""
+    columns = (Column("relation", "ordre"), Column("objet", "sortValue"))
+    item = Presentation("tableau", "compose", "sortantes", "ordre", columns=columns)
+    save_presentations(root, "chaine", [item])
+    assert read_cartographie(root).presentations["chaine"] == [item]
+    text = (root / "cartographie/types/chaine.extend.yaml").read_text(encoding="utf-8")
+    assert "format: tableau" in text and "colonnes" in text
+    assert item.payload()["colonnes"] == [
+        {"sur": "relation", "propriete": "ordre"},
+        {"sur": "objet", "propriete": "sortValue"},
+    ]
+    # Sans colonne : rien n'est écrit ; sur des chevrons : ni écrites, ni relues.
+    assert "colonnes" not in Presentation("tableau", "compose").payload()
+    assert "colonnes" not in Presentation("chevrons", "compose", columns=columns).payload()
+    entry = {
+        "format": "chevrons",
+        "relation": "compose",
+        "colonnes": [c.payload() for c in columns],
+    }
+    assert parse_presentations({"presentations": [entry]})[0].columns == ()
+    with pytest.raises(CartographieError):
+        parse_presentations({"presentations": [{**entry, "colonnes": "ordre"}]})
+
+
+@pytest.mark.parametrize(
+    ("item", "code"),
+    [
+        (
+            Presentation("tableau", "compose", columns=(Column("relation", "rang"),)),
+            "presentation_column_unknown",
+        ),
+        (
+            Presentation("tableau", "compose", columns=(Column("objet", "inconnue"),)),
+            "presentation_column_unknown",
+        ),
+        (
+            # Filtre sur les chaînes : `sortValue` (propriété des étapes) n'est pas montrée.
+            Presentation(
+                "tableau", "compose", objects=("chaine",), columns=(Column("objet", "sortValue"),)
+            ),
+            "presentation_column_unknown",
+        ),
+        (
+            Presentation("tableau", "compose", columns=(Column("ailleurs", "ordre"),)),
+            "presentation_column_source_unknown",
+        ),
+        (
+            Presentation("tableau", "compose", columns=(Column("relation", "ordre"),) * 11),
+            "presentation_columns_too_many",
+        ),
+    ],
+)
+def test_tableau_refus_nommes(root: Path, item: Presentation, code: str) -> None:
+    with pytest.raises(CartographieError) as exc:
+        save_presentations(root, "chaine", [Presentation("chevrons", "compose"), item])
+    assert exc.value.code == code
+    assert exc.value.detail["rank"] == 2
+
+
 def test_trop_de_presentations_et_section_illisible(root: Path) -> None:
     with pytest.raises(CartographieError) as exc:
         save_presentations(root, "chaine", [Presentation("chevrons", "compose")] * 6)
@@ -182,6 +243,20 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     assert orders == {"E1": 1, "E2": 2}
     # L'objet relié vient avec son type et ses propriétés (filtre, ordre sur l'objet).
     assert {s["other"]["type"] for s in detail["relations"]["outgoing"]} == {"etape"}
+    # Un tableau (ticket af5d4f3e) : colonnes relues, en-têtes donnés avec la fiche
+    # (titre de la propriété, à défaut son nom).
+    columns = [
+        {"sur": "relation", "propriete": "ordre"},
+        {"sur": "objet", "propriete": "sortValue"},
+    ]
+    table = await api_space.client.put(
+        f"{base}/types/chaine/presentations",
+        json={"presentations": [{"format": "tableau", "relation": "compose", "colonnes": columns}]},
+    )
+    assert table.status_code == 200, table.text
+    assert table.json()["presentations"][0]["colonnes"] == columns
+    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    assert detail["presentations"][0]["column_titles"] == ["Ordre", "sortValue"]
     # Le titre du bloc (ticket 99ea4fc6), sans les espaces autour, arrive avec la fiche.
     titled = await api_space.client.put(
         f"{base}/types/chaine/presentations",

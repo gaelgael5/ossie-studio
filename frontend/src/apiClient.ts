@@ -2091,8 +2091,15 @@ export interface CartoObjectDetail {
 
 /** Une présentation des objets reliés (section `presentations` du type) : format,
  *  type de relation, sens, propriété d'ordre de la relation (vide : par nom). */
+/** Une colonne d'un tableau (ticket af5d4f3e) : une propriété de la relation ou de
+ *  l'objet relié. */
+export interface CartoPresentationColumn {
+  sur: 'relation' | 'objet'
+  propriete: string
+}
+
 export interface CartoPresentation {
-  format: 'chevrons'
+  format: 'chevrons' | 'tableau'
   relation: string
   sens: 'sortantes' | 'entrantes'
   ordre?: string
@@ -2102,10 +2109,14 @@ export interface CartoPresentation {
   objets?: string[]
   /** Titre du bloc dans la fiche (ticket 99ea4fc6) ; absent : le titre du type de relation. */
   titre?: string
+  /** Colonnes du tableau, après celle du nom (format `tableau`, ticket af5d4f3e). */
+  colonnes?: CartoPresentationColumn[]
 }
 
 export interface CartoObjectPresentation extends CartoPresentation {
   relation_title: string
+  /** En-têtes des colonnes du tableau, dans leur ordre : titre de la propriété. */
+  column_titles?: string[]
 }
 
 /** Une valeur de l'objet dans un référentiel lié : `empty` (rien à vérifier),

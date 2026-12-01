@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -10,6 +10,7 @@ import { RelationChevrons, orderedSides, withoutPresented } from './RelationChev
 // Le rendu Markdown réel (BlockNote) n'a pas sa place ici : le texte suffit.
 vi.mock('../components/MarkdownEditor', () => ({ default: ({ initial }: { initial: string }) => <div data-testid="markdown">{initial}</div> }))
 import { TypePresentations } from './TypePresentations'
+import { RelationTable } from './RelationTable'
 
 // Ticket 2db5c355 : les étapes d'une chaîne de valeur en chevrons, rangées par une
 // propriété de la relation, réglées dans le type.
@@ -106,6 +107,66 @@ describe('Objets reliés en chevrons', () => {
   })
 })
 
+describe('Objets reliés en tableau (ticket af5d4f3e)', () => {
+  const TABLE: CartoObjectPresentation = {
+    ...PRESENTATION,
+    format: 'tableau',
+    colonnes: [
+      { sur: 'relation', propriete: 'ordre' },
+      { sur: 'objet', propriete: 'description' },
+    ],
+    column_titles: ['Ordre', 'Description'],
+  }
+  const withDescription = (s: CartoRelationSide, description?: string) =>
+    ({ ...s, other: { ...s.other, properties: description === undefined ? {} : { description } } }) as CartoRelationSide
+
+  it('Nom, puis les colonnes réglées, lignes dans l’ordre réglé ; valeur absente : cellule vide (critères 1 et 6)', () => {
+    const detail = detailWith([
+      withDescription(side('E3', 'Opérations', 'compose', 3), 'Exploiter'),
+      withDescription(side('E1', 'Conception', 'compose', 1), 'Concevoir'),
+      withDescription(side('E2', 'Collecte', 'compose', 2)),
+    ])
+    render(
+      <MemoryRouter>
+        <RelationTable detail={detail} presentation={TABLE} />
+      </MemoryRouter>,
+    )
+    const table = screen.getByRole('table', { name: 'Tableau des objets reliés par Compose' })
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Nom', 'Ordre', 'Description'])
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows.map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))).toEqual([
+      ['1', 'Concevoir'],
+      ['2', ''],
+      ['3', 'Exploiter'],
+    ])
+    expect(rows.map((r) => within(r).getByRole('rowheader').textContent)).toEqual(['Conception', 'Collecte', 'Opérations'])
+    expect(screen.getAllByRole('heading')[0]).toHaveTextContent('Compose · 3')
+  })
+
+  it('sans colonne réglée : la seule colonne Nom (critère 3)', () => {
+    render(
+      <MemoryRouter>
+        <RelationTable detail={detailWith([side('E1', 'Conception', 'compose', 1)])} presentation={{ ...PRESENTATION, format: 'tableau' }} />
+      </MemoryRouter>,
+    )
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Nom'])
+  })
+
+  it('un clic sur une ligne montre la documentation de l’objet, comme un chevron (critère 7)', async () => {
+    render(
+      <MemoryRouter>
+        <RelationTable detail={detailWith([side('E1', 'Conception', 'compose', 1), side('E2', 'Collecte', 'compose', 2)])} presentation={TABLE} />
+      </MemoryRouter>,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getAllByRole('row')[1])
+    const doc = screen.getByRole('region', { name: /Conception/ })
+    expect(within(doc).getByTestId('markdown')).toHaveTextContent('**Concevoir** le réseau')
+    await user.click(screen.getByRole('button', { name: 'Conception' }))
+    expect(screen.queryByRole('region', { name: /Conception/ })).not.toBeInTheDocument()
+  })
+})
+
 describe('Réglage dans le type', () => {
   afterEach(() => vi.unstubAllGlobals())
 
@@ -155,5 +216,65 @@ describe('Réglage dans le type', () => {
     await user.click(screen.getByRole('button', { name: 'Enregistrer la présentation' }))
     const titled = calls.filter((c) => c.method === 'PUT').at(-1)!
     expect(JSON.parse(titled.body!).presentations[0].titre).toBe('Étapes')
+  })
+
+  it('format Tableau : choisir et ordonner les colonnes, puis enregistrer (ticket af5d4f3e)', async () => {
+    const calls: { path: string; method?: string; body?: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        calls.push({ path, method: init?.method, body: init?.body as string | undefined })
+        let body: unknown = {}
+        if (path.endsWith('/types/compose')) body = { document: { properties: { ordre: { type: 'integer', title: 'Ordre' } } } }
+        if (path.endsWith('/types/etape')) body = { document: { properties: { sortValue: { type: 'integer', title: 'sortValue' } } } }
+        if (init?.method === 'PUT') body = { ...JSON.parse(String(init.body)), revision: 'r1' }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TypePresentations spaceId="S" branchId="B" slug="chaine" saved={[]} relationTypes={[{ slug: 'compose', title: 'Compose' }]} objectTypes={[{ slug: 'etape', title: 'Étape' }]} readOnly={false} />
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '+ Ajouter une présentation' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Format de la présentation 1' }), 'tableau')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Relation de la présentation 1' }), 'compose')
+    const add = await screen.findByRole('combobox', { name: '+ Colonne…' })
+    await waitFor(() => expect(within(add).getByRole('option', { name: 'Ordre' })).toBeInTheDocument())
+    await user.selectOptions(add, 'Ordre')
+    await user.selectOptions(screen.getByRole('combobox', { name: '+ Colonne…' }), 'sortValue (Étape)')
+    // Une colonne déjà choisie n'est plus proposée ; « sortValue » passe avant « Ordre ».
+    expect(within(screen.getByRole('combobox', { name: '+ Colonne…' })).queryByRole('option', { name: 'Ordre' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Placer la colonne sortValue (Étape) plus à gauche' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer la présentation' }))
+    const put = calls.filter((c) => c.method === 'PUT').at(-1)!
+    expect(JSON.parse(put.body!)).toEqual({
+      presentations: [
+        {
+          format: 'tableau',
+          relation: 'compose',
+          sens: 'sortantes',
+          colonnes: [
+            { sur: 'objet', propriete: 'sortValue' },
+            { sur: 'relation', propriete: 'ordre' },
+          ],
+        },
+      ],
+    })
+  })
+
+  it('format Tableau en lecture seule : les colonnes se consultent sans se modifier (critère 9)', () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('{}') })))
+    const saved = [{ format: 'tableau' as const, relation: 'compose', sens: 'sortantes' as const, colonnes: [{ sur: 'relation' as const, propriete: 'ordre' }] }]
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TypePresentations spaceId="S" branchId="B" slug="chaine" saved={saved} relationTypes={[{ slug: 'compose', title: 'Compose' }]} objectTypes={[]} readOnly />
+      </QueryClientProvider>,
+    )
+    const group = screen.getByRole('group', { name: 'Colonnes du tableau de la présentation 1' })
+    expect(within(group).getByText('ordre')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: '+ Colonne…' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Retirer la colonne/ })).not.toBeInTheDocument()
   })
 })

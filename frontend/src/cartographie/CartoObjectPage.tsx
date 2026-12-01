@@ -42,6 +42,7 @@ import { RelateDialog } from './RelateDialog'
 import type { RelateSource } from './RelateDialog'
 import { IconButton } from '../components/IconButton'
 import { RelationChevrons, withoutPresented } from './RelationChevrons'
+import { RelationTable } from './RelationTable'
 import { objectColor } from '../propertyGrid/controls'
 import { lazyChunk } from '../lazyChunk'
 
@@ -627,9 +628,14 @@ function ObjectEditor({
             <div className="stack">{identityBlock}</div>
             <div className="stack">{relationsBlock}</div>
             <div className="stack carto-object-band">
-              {bands.map((p) => (
-                <RelationChevrons key={`${p.relation}-${p.sens}`} detail={detail} presentation={p} />
-              ))}
+              {bands.map((p, i) =>
+                // Le format choisi dans le type : chevrons, ou tableau (ticket af5d4f3e).
+                p.format === 'tableau' ? (
+                  <RelationTable key={`${i}-${p.relation}-${p.sens}`} detail={detail} presentation={p} />
+                ) : (
+                  <RelationChevrons key={`${i}-${p.relation}-${p.sens}`} detail={detail} presentation={p} />
+                ),
+              )}
             </div>
             <div className="stack">{propertiesBlock}</div>
             <div className="stack">{sideBlocks}</div>

@@ -110,23 +110,30 @@ export function RelationChevrons({ detail, presentation }: { detail: CartoObject
           })}
         </ol>
       )}
-      {chosen ? (
-        <div className="carto-chevron-doc" role="region" aria-label={t('cartoChevronDocOf', { name: chosen.other.name ?? chosen.other.key ?? '' })}>
-          <div className="row carto-section-head">
-            <strong>{chosen.other.name ?? chosen.other.key}</strong>
-            {chosen.other.exists && chosen.other.ref ? (
-              <Link to={cartoObjectPath(chosen.other.ref)} className="link-strong small">
-                {t('cartoChevronOpen')}
-              </Link>
-            ) : null}
-          </div>
-          {chosen.other.documentation?.trim() ? (
-            <MarkdownView markdown={chosen.other.documentation} label={t('cartoDocumentation')} />
-          ) : (
-            <p className="muted">{t('cartoDocEmpty')}</p>
-          )}
-        </div>
-      ) : null}
+      {chosen ? <RelatedDoc side={chosen} /> : null}
     </section>
+  )
+}
+
+/** La documentation de l'objet relié choisi (un chevron, une ligne de tableau), en
+ * Markdown sous le bloc, avec le lien vers sa fiche (ticket f5b0963c). */
+export function RelatedDoc({ side }: { side: CartoRelationSide }) {
+  const { t } = useTranslation()
+  return (
+    <div className="carto-chevron-doc" role="region" aria-label={t('cartoChevronDocOf', { name: side.other.name ?? side.other.key ?? '' })}>
+      <div className="row carto-section-head">
+        <strong>{side.other.name ?? side.other.key}</strong>
+        {side.other.exists && side.other.ref ? (
+          <Link to={cartoObjectPath(side.other.ref)} className="link-strong small">
+            {t('cartoChevronOpen')}
+          </Link>
+        ) : null}
+      </div>
+      {side.other.documentation?.trim() ? (
+        <MarkdownView markdown={side.other.documentation} label={t('cartoDocumentation')} />
+      ) : (
+        <p className="muted">{t('cartoDocEmpty')}</p>
+      )}
+    </div>
   )
 }

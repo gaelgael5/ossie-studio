@@ -50,6 +50,7 @@ from ossie_studio.cartographie.model import (
     properties_schema,
     split_ref,
 )
+from ossie_studio.cartographie.presentations import TABLE, Presentation
 from ossie_studio.cartographie.process import processes_detailing
 from ossie_studio.cartographie.referentiel_links import object_links
 from ossie_studio.cartographie.service import CartographieTarget
@@ -315,11 +316,38 @@ def _detail(
         # relation qui n'existe plus est ignorée. L'écran range les objets lui-même :
         # les relations ci-dessus portent leurs propriétés.
         "presentations": [
-            {**p.payload(), "relation_title": space.types[p.relation].title}
+            {
+                **p.payload(),
+                "relation_title": space.types[p.relation].title,
+                # En-têtes des colonnes d'un tableau (ticket af5d4f3e).
+                **({"column_titles": _column_titles(space, p)} if p.format == TABLE else {}),
+            }
             for p in space.presentations.get(obj.type, [])
             if p.relation in space.types
         ],
     }
+
+
+def _column_titles(space: Cartographie, presentation: Presentation) -> list[str]:
+    """Les en-têtes des colonnes d'un tableau (ticket af5d4f3e) : le titre de la propriété
+    dans le type de relation, ou dans le premier type d'objet montré qui la porte (tous
+    les types s'il n'y a pas de filtre) ; à défaut, son nom."""
+
+    def title_in(type_slug: str, name: str) -> str | None:
+        ctype = space.types.get(type_slug)
+        schema = ctype.properties.get(name) if ctype else None
+        title = schema.get("title") if isinstance(schema, dict) else None
+        return title if isinstance(title, str) and title else None
+
+    titles = []
+    for column in presentation.columns:
+        if column.on == "relation":
+            found = title_in(presentation.relation, column.property)
+        else:
+            types = presentation.objects or tuple(space.types)
+            found = next((t for s in types if (t := title_in(s, column.property))), None)
+        titles.append(found or column.property)
+    return titles
 
 
 @router.get("")
