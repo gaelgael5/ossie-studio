@@ -194,13 +194,15 @@ describe('Diagramme d’un modèle avec urban-archimate 0.2.0', () => {
     const user = userEvent.setup()
     expect(within(dialog).getByRole('button', { name: 'Créer la relation' })).toBeDisabled()
     await user.click(await within(dialog).findByRole('radio', { name: /Flux/ }))
-    // La clé proposée évite celles du type et celle de la relation pas encore enregistrée.
-    expect(within(dialog).getByLabelText(/Clé/)).toHaveValue('REL-AMS-PUDO-PARCEL21')
+    // Le nom d'abord ; la clé vient du nom (bug 59039146).
+    const fields = within(dialog).getAllByRole('textbox').filter((f) => /connect-(name|key)/.test(f.id))
+    expect(fields.map((f) => f.id)).toEqual(['carto-connect-name', 'carto-connect-key'])
+    expect(within(dialog).getByLabelText(/Clé/)).toHaveValue('TRANSMET-A-PARCEL21')
     expect(within(dialog).getByLabelText(/Nom/)).toHaveValue('Transmet à Parcel21')
     await user.click(within(dialog).getByRole('button', { name: 'Créer la relation' }))
     const result = await answer
     expect(result?.relations).toEqual([
-      { data: { cle: 'REL-AMS-PUDO-PARCEL21', type: 'flux', nom: 'Transmet à Parcel21', source: 'APP-AMS-PUDO', cible: 'APP-PARCEL21' } },
+      { data: { cle: 'TRANSMET-A-PARCEL21', type: 'flux', nom: 'Transmet à Parcel21', source: 'APP-AMS-PUDO', cible: 'APP-PARCEL21' } },
     ])
     expect(result?.schemasType).toEqual([FLUX_SCHEMA])
   })

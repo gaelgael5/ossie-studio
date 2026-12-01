@@ -210,6 +210,13 @@ function ObjectEditor({
   const reachable = relateTargets.data ? new Set(relateTargets.data.types) : null
   const choosable = types.filter((ty) => !relationArchimate.has(ty.archimate) && (!reachable || reachable.has(ty.slug)))
   const [type, setType] = useState(detail?.type ?? '')
+  // Un seul type proposé (souvent : cible créée depuis « Relier », types reliables) : il
+  // est choisi d'office (bug 59039146) ; une fois, la personne peut revenir au choix vide.
+  const [typeDefaulted, setTypeDefaulted] = useState(false)
+  if (isNew && !typeDefaulted && type === '' && choosable.length === 1 && (!relateFrom || relateTargets.data)) {
+    setTypeDefaulted(true)
+    setType(choosable[0].slug)
+  }
   // Une clé est unique dans son type (ticket 421832ee) : seules celles du type choisi sont prises.
   const takenKeys = new Set(objects.filter((o) => o.type === type).map((o) => o.key))
   const [name, setName] = useState(detail?.name ?? '')

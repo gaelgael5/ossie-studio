@@ -8,7 +8,7 @@ import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import type { FieldProblems } from '../referentiels/ValuePanel'
-import { asciiLower } from '../slug'
+import { asciiLower, slugify } from '../slug'
 import { ArchimateIcon } from './ArchimateIcon'
 import { FoldedProperties, missingRequired } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
@@ -40,22 +40,18 @@ export interface RelateSource {
   archimate: string
 }
 
-/** La clé sans son préfixe (« PRC-PRISE-COMMANDE » → « PRISE-COMMANDE »). */
-function stem(key: string): string {
-  const parts = key.split('-')
-  return parts.length > 1 ? parts.slice(1).join('-') : key
-}
-
 /** La création d'un objet à relier ensuite à `source` (`type/CLÉ`) : ses types sont ceux
  * que la source peut relier, et l'objet créé revient à la source pour la relation. */
 export function relateNewObjectPath(source: string): string {
   return `${NEW_OBJECT_PATH}?relier=${encodeURIComponent(source)}`
 }
 
-/** Une clé proposée à partir des deux clés, libre dans le type de la relation. */
-export function proposedKey(source: string, target: string, taken: Set<string>): string {
-  const base = `REL-${stem(source)}-${stem(target)}`
-  if (!taken.has(base)) return base
+/** La clé proposée depuis le nom (règle commune des créations, bug 59039146 : « le
+ * label génère le slug ») : son slug en majuscules, libre dans le type de la relation.
+ * Avant, elle venait des clés des deux extrémités, sans lien avec le nom. */
+export function keyFromName(name: string, taken: Set<string>): string {
+  const base = slugify(name).toUpperCase()
+  if (!base || !taken.has(base)) return base
   let n = 2
   while (taken.has(`${base}-${n}`)) n += 1
   return `${base}-${n}`
@@ -97,9 +93,7 @@ export function RelateDialog({
   const [choice, setChoice] = useState<CartoRelationTypeChoice | null>(null)
   // Une clé est unique dans son type : la clé proposée évite celles des relations
   // (de tous types : le type n'est pas encore choisi).
-  const [key, setKey] = useState(() =>
-    initialTarget ? proposedKey(source.key, initialTarget.key, new Set(objects.filter((o) => o.is_relation).map((o) => o.key))) : '',
-  )
+  const [typedKey, setKey] = useState('')
   const [keyTouched, setKeyTouched] = useState(false)
   const [name, setName] = useState('')
   const [nameTouched, setNameTouched] = useState(false)
@@ -141,7 +135,6 @@ export function RelateDialog({
 
   // Nom et clé proposés tant que la personne ne les a pas saisis.
   const propose = (nextTarget: CartoObjectSummary | null, nextChoice: CartoRelationTypeChoice | null) => {
-    if (nextTarget && !keyTouched) setKey(proposedKey(source.key, nextTarget.key, taken))
     if (nextTarget && nextChoice && !nameTouched) {
       const verb = byName.get(nextChoice.archimate)?.verbs?.out ?? nextChoice.title
       setName(capitalize(`${verb} ${nextTarget.name}`))
@@ -174,6 +167,8 @@ export function RelateDialog({
     }
   }, [allowed.data, initialArchimate])
 
+  // La clé suit le nom tant qu'elle n'a pas été saisie (le nom proposé l'entraîne aussi).
+  const key = keyTouched ? typedKey : keyFromName(name, taken)
   const keyError = !key ? null : !KEY_FORMAT.test(key) ? t('cartoKeyFormat') : taken.has(key) ? t('cartoKeyTaken') : null
   const schema = choice?.object_schema ?? null
   const missing = missingRequired(schema, properties)
@@ -339,6 +334,20 @@ export function RelateDialog({
           <div className="stack">
             <h3 className="carto-detail-title">{t('cartoRelateStepRelation')}</h3>
             <div className="field">
+              <label className="field-label" htmlFor="carto-relate-name">
+                {t('cartoName')} <span className="text-danger">*</span>
+              </label>
+              <input
+                id="carto-relate-name"
+                className="input"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value)
+                  setNameTouched(true)
+                }}
+              />
+            </div>
+            <div className="field">
               <label className="field-label" htmlFor="carto-relate-key">
                 {t('cartoKey')} <span className="text-danger">*</span>
               </label>
@@ -353,20 +362,6 @@ export function RelateDialog({
               />
               {keyError ? <span className="field-error">{keyError}</span> : null}
               <span className="field-hint">{t('cartoRelateKeyHint')}</span>
-            </div>
-            <div className="field">
-              <label className="field-label" htmlFor="carto-relate-name">
-                {t('cartoName')} <span className="text-danger">*</span>
-              </label>
-              <input
-                id="carto-relate-name"
-                className="input"
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value)
-                  setNameTouched(true)
-                }}
-              />
             </div>
             {schema ? (
               <FoldedProperties

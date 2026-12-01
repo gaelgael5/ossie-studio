@@ -172,16 +172,17 @@ describe('Cartographie — relations (ticket b58a0a13)', () => {
     const dialog = await openRelate(user, 'Prise de commande')
     await user.click(within(dialog).getByRole('option', { name: /Commande OBJ-COMMANDE/ }))
     await user.click(await within(dialog).findByRole('radio', { name: /Accès/ }))
-    expect(within(dialog).getByLabelText(/^Clé/)).toHaveValue('REL-PRISE-COMMANDE-COMMANDE')
+    // La clé vient du nom proposé (bug 59039146).
+    expect(within(dialog).getByLabelText(/^Clé/)).toHaveValue('ACCEDE-A-COMMANDE')
     expect(within(dialog).getByLabelText(/^Nom/)).toHaveValue('Accède à Commande')
     await user.click(within(dialog).getByRole('button', { name: 'Modifier acces' }))
     await user.click(within(dialog).getByRole('radio', { name: 'écriture' }))
     await waitFor(() => expect(within(dialog).getByText('Accès · écriture')).toBeInTheDocument())
-    expect(within(dialog).getByText('cartographie/objets/acces/rel-prise-commande-commande.yaml')).toBeInTheDocument()
+    expect(within(dialog).getByText('cartographie/objets/acces/accede-a-commande.yaml')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Créer la relation' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!)).toEqual({
-      key: 'REL-PRISE-COMMANDE-COMMANDE',
+      key: 'ACCEDE-A-COMMANDE',
       type: 'acces',
       name: 'Accède à Commande',
       documentation: '',
@@ -189,6 +190,21 @@ describe('Cartographie — relations (ticket b58a0a13)', () => {
       source: 'processus/PRC-PRISE-COMMANDE',
       target: 'document/OBJ-COMMANDE',
     })
+  })
+
+  it('le nom saisi refait la clé ; une clé saisie n’est plus réécrite (bug 59039146)', async () => {
+    setup('/cartographie/objets/processus/PRC-PRISE-COMMANDE')
+    const user = userEvent.setup()
+    const dialog = await openRelate(user, 'Prise de commande')
+    await user.click(within(dialog).getByRole('option', { name: /Commande OBJ-COMMANDE/ }))
+    await user.click(await within(dialog).findByRole('radio', { name: /Accès/ }))
+    await user.clear(within(dialog).getByLabelText(/^Nom/))
+    await user.type(within(dialog).getByLabelText(/^Nom/), 'Lit la commande')
+    expect(within(dialog).getByLabelText(/^Clé/)).toHaveValue('LIT-LA-COMMANDE')
+    await user.clear(within(dialog).getByLabelText(/^Clé/))
+    await user.type(within(dialog).getByLabelText(/^Clé/), 'REL-A-MOI')
+    await user.type(within(dialog).getByLabelText(/^Nom/), ' client')
+    expect(within(dialog).getByLabelText(/^Clé/)).toHaveValue('REL-A-MOI')
   })
 
   it('fiche de la relation : passer à « lecture », le retour ramène à l’objet (critère 4)', async () => {
@@ -267,6 +283,18 @@ describe('Nouvelle relation : cibles reliables et cible créée à la volée (Ga
     const reopened = await screen.findByRole('dialog', { name: 'Nouvelle relation' })
     expect(await within(reopened).findByRole('option', { name: /Bon de livraison/ })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('heading', { name: 'Client' })).toBeInTheDocument()
+  })
+
+  it('un seul type reliable : il est choisi d’office à la création (bug 59039146)', async () => {
+    setup('/cartographie/objets/acteur/ACT-CLIENT', { reachable: ['document', 'flux'] })
+    const user = userEvent.setup()
+    const dialog = await openRelate(user, 'Client')
+    await user.click(within(dialog).getByRole('button', { name: 'créez-la' }))
+    expect(await screen.findByRole('heading', { name: 'Nouvel objet' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText(/Type d’objet|Type/)).toHaveValue('document'))
+    // On peut toujours revenir au choix vide.
+    await user.selectOptions(screen.getByLabelText(/Type d’objet|Type/), '')
+    expect(screen.getByLabelText(/Type d’objet|Type/)).toHaveValue('')
   })
 
   it('le bouton « + Créer un objet » mène aussi à la création', async () => {

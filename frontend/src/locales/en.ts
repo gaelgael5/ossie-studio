@@ -1462,7 +1462,7 @@ export const en = {
     cartoRelateStepRelation: '3 · The relationship',
     cartoRelateNone: 'ArchiMate allows no relationship between these two types.',
     cartoRelateWithoutType: 'Also allowed by ArchiMate, but no type of the space is based on it: {{types}}. Add it in the Types tab.',
-    cartoRelateKeyHint: 'Proposed from the two keys; editable, then frozen.',
+    cartoRelateKeyHint: 'Computed from the name; editable, then frozen.',
     cartoRelateFile: 'File created:',
     cartoRelateDocLater: 'The documentation is written afterwards in the record of the relationship.',
     cartoRelateCreate: 'Create the relationship',

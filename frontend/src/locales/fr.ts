@@ -1467,7 +1467,7 @@ export const fr = {
     cartoRelateStepRelation: '3 · La relation',
     cartoRelateNone: 'ArchiMate ne permet aucune relation entre ces deux types.',
     cartoRelateWithoutType: 'Aussi permis par ArchiMate, mais aucun type de l’espace n’y repose : {{types}}. Ajoutez-le dans l’onglet Types.',
-    cartoRelateKeyHint: 'Proposée à partir des deux clés ; modifiable, puis figée.',
+    cartoRelateKeyHint: 'Calculée depuis le nom ; modifiable, puis figée.',
     cartoRelateFile: 'Fichier créé :',
     cartoRelateDocLater: 'La documentation se rédige ensuite dans la fiche de la relation.',
     cartoRelateCreate: 'Créer la relation',

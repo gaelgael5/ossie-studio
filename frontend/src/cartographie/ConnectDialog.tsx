@@ -10,7 +10,7 @@ import type { FieldProblems } from '../referentiels/ValuePanel'
 import { asciiLower } from '../slug'
 import { FoldedProperties, missingRequired } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
-import { proposedKey } from './RelateDialog'
+import { keyFromName } from './RelateDialog'
 import type { ConnectResult } from './urbanArchimate'
 
 // La fenêtre « Relier » du diagramme d'un modèle (ticket b7e31e48, Gael : « avant de partir
@@ -84,9 +84,11 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
     return keys
   }, [choices, choice, pending])
   // Clé et nom proposés tant que la personne ne les a pas saisis.
-  const shownKey = keyTouched || !choices ? key : proposedKey(choices.source.cle, choices.cible.cle, taken)
+
   const verb = choice ? (byName.get(choice.archimate)?.verbs?.out ?? choice.title) : ''
   const shownName = nameTouched || !choices || !choice ? name : capitalize(`${verb} ${choices.cible.nom}`)
+  // La clé suit le nom (règle commune, bug 59039146) tant qu'elle n'a pas été saisie.
+  const shownKey = keyTouched || !choices ? key : keyFromName(shownName, taken)
 
   const needle = asciiLower(search.trim())
   const existing = (choices?.existantes ?? []).filter(
@@ -214,6 +216,20 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
                 ))}
               </div>
               <div className="field">
+                <label className="field-label" htmlFor="carto-connect-name">
+                  {t('cartoName')} <span className="text-danger">*</span>
+                </label>
+                <input
+                  id="carto-connect-name"
+                  className="input"
+                  value={shownName}
+                  onChange={(e) => {
+                    setName(e.target.value)
+                    setNameTouched(true)
+                  }}
+                />
+              </div>
+              <div className="field">
                 <label className="field-label" htmlFor="carto-connect-key">
                   {t('cartoKey')} <span className="text-danger">*</span>
                 </label>
@@ -227,20 +243,6 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
                   }}
                 />
                 {keyError ? <span className="field-error">{keyError}</span> : null}
-              </div>
-              <div className="field">
-                <label className="field-label" htmlFor="carto-connect-name">
-                  {t('cartoName')} <span className="text-danger">*</span>
-                </label>
-                <input
-                  id="carto-connect-name"
-                  className="input"
-                  value={shownName}
-                  onChange={(e) => {
-                    setName(e.target.value)
-                    setNameTouched(true)
-                  }}
-                />
               </div>
               {schema ? (
                 <FoldedProperties
