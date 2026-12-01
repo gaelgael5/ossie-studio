@@ -1,29 +1,31 @@
 import i18n from 'i18next'
-import LanguageDetector from 'i18next-browser-languagedetector'
 import { initReactI18next } from 'react-i18next'
 import { fr } from './locales/fr'
 import { en } from './locales/en'
+import { cultureOf, detectCulture, rememberCulture } from './culture'
 
 export const SUPPORTED_LANGUAGES = ['fr', 'en'] as const
 export type Language = (typeof SUPPORTED_LANGUAGES)[number]
 
-// Ordre de résolution de la langue : choix mémorisé (localStorage) >
-// langue du navigateur > anglais (repli). Une langue non supportée (ex.
-// allemand) retombe sur l'anglais.
-void i18n
-  .use(LanguageDetector)
-  .use(initReactI18next)
-  .init({
-    resources: { fr, en },
-    supportedLngs: [...SUPPORTED_LANGUAGES],
-    fallbackLng: 'en',
-    load: 'languageOnly',
-    detection: {
-      order: ['localStorage', 'navigator'],
-      caches: ['localStorage'],
-      lookupLocalStorage: 'ossie.lang',
-    },
-    interpolation: { escapeValue: false },
-  })
+// La langue de l'interface se déduit de la culture de l'utilisateur (ticket 27392178) :
+// i18next garde la culture (`fr-CH`) comme langue et charge la traduction de sa langue
+// (`fr`) ; une langue non traduite retombe sur l'anglais pour les textes. Culture de
+// départ : celle mémorisée dans le navigateur, sinon l'ancienne langue mémorisée, sinon
+// celle du navigateur, sinon `fr-FR` (voir `culture.ts`).
+void i18n.use(initReactI18next).init({
+  resources: { fr, en },
+  lng: detectCulture(),
+  supportedLngs: [...SUPPORTED_LANGUAGES],
+  nonExplicitSupportedLngs: true,
+  fallbackLng: 'en',
+  load: 'languageOnly',
+  interpolation: { escapeValue: false },
+})
+
+// Une culture choisie est mémorisée dans le navigateur.
+i18n.on('languageChanged', (lng) => {
+  const culture = cultureOf(lng)
+  if (culture && culture === lng) rememberCulture(culture)
+})
 
 export default i18n

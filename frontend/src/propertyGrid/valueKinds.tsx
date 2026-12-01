@@ -4,6 +4,7 @@ import { type Control, type Schema, controlOf, controlTypeOf, enumLabel, enumOf,
 import { SVG_PATH_KIND } from './svgPathKind'
 import { GAUGE_KIND } from './gaugeKind'
 import { DISPLAY_KIND } from './display'
+import { formatDate, formatDateTime, formatNumber } from '../format'
 import { URL_KIND, URL_TEMPLATE_KIND } from './linkKind'
 import { EMAIL_KIND } from './emailKind'
 
@@ -122,10 +123,40 @@ function PlainCompact({ value }: KindProps) {
   return <>{plainText(value)}</>
 }
 
-function shortDate(value: string, lang: string): string {
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`) : null
-  if (!date || Number.isNaN(date.getTime())) return value
-  return date.toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric' })
+/** Une valeur illisible pour son genre : la valeur brute, avec une marque
+ *  d'avertissement, sans erreur. */
+function Unreadable({ text, reason }: { text: string; reason: string }) {
+  return (
+    <span className="pv-unreadable" title={reason}>
+      <span className="pv-link-warning" role="img" aria-label={reason}>
+        !
+      </span>
+      {text}
+    </span>
+  )
+}
+
+// Nombres et dates selon la culture de l'utilisateur (ticket 27392178) : séparateurs de
+// la culture, toutes les décimales ; date courte ; date et heure dans le fuseau du
+// navigateur. Une date mal formée : la valeur brute avec un avertissement.
+
+function NumberView({ value }: KindProps) {
+  const { i18n } = useTranslation()
+  return <>{typeof value === 'number' ? formatNumber(value, i18n.language) : plainText(value)}</>
+}
+
+function DateView({ value }: KindProps) {
+  const { t, i18n } = useTranslation()
+  if (value === undefined || value === null || value === '') return null
+  const shown = formatDate(String(value), i18n.language)
+  return shown === null ? <Unreadable text={String(value)} reason={t('pvDateInvalid')} /> : <>{shown}</>
+}
+
+function DateTimeView({ value }: KindProps) {
+  const { t, i18n } = useTranslation()
+  if (value === undefined || value === null || value === '') return null
+  const shown = formatDateTime(String(value), i18n.language)
+  return shown === null ? <Unreadable text={String(value)} reason={t('pvDateInvalid')} /> : <>{shown}</>
 }
 
 function SwitchGrid({ value }: KindProps) {
@@ -177,11 +208,6 @@ function ColorGrid({ value }: KindProps) {
   )
 }
 
-function DateGrid({ value }: KindProps) {
-  const { i18n } = useTranslation()
-  return <span>{shortDate(String(value), i18n.language)}</span>
-}
-
 function LongGrid({ value }: KindProps) {
   return <span className="pg-long">{String(value)}</span>
 }
@@ -200,10 +226,10 @@ const BUILT_IN: [Control, ValueKind][] = [
   ['scale', { Grid: ScaleGrid, Compact: PlainCompact }],
   ['chips', { Grid: ChipsGrid, Compact: PlainCompact }],
   ['color', { Grid: ColorGrid, Compact: PlainCompact }],
-  ['date', { Grid: DateGrid, Compact: PlainCompact }],
-  ['datetime', TEXT],
+  ['date', { Grid: DateView, Compact: DateView }],
+  ['datetime', { Grid: DateTimeView, Compact: DateTimeView }],
   ['textarea', { Grid: LongGrid, Compact: PlainCompact }],
-  ['number', TEXT],
+  ['number', { Grid: NumberView, Compact: NumberView }],
   ['text', TEXT],
   ['object', TEXT],
   ['objectList', TEXT],

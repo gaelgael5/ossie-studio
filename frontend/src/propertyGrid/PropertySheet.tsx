@@ -22,6 +22,7 @@ import type {
 } from '@jsonforms/core'
 import { JsonForms, JsonFormsDispatch, withJsonFormsControlProps, withJsonFormsLayoutProps } from '@jsonforms/react'
 import { IconButton } from '../components/IconButton'
+import { formatNumber, parseNumber } from '../format'
 import { MarkdownDialog } from '../components/MarkdownDialog'
 import { FlowContractsEditor } from '../contrats/FlowContractsControl'
 import {
@@ -247,7 +248,7 @@ function Editor({
   onChange: (next: unknown) => void
   onDone: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const choose = (next: unknown) => {
     onChange(next)
     onDone()
@@ -338,17 +339,44 @@ function Editor({
       <textarea autoFocus aria-label={label} className="textarea pg-input" rows={3} value={isEmpty(value) ? '' : String(value)} onChange={(e) => onChange(parseText(schema, e.target.value))} />
     )
   }
-  const type = control === 'number' ? 'number' : control === 'date' ? 'date' : 'text'
+  // Un nombre se saisit dans la culture de l'utilisateur (ticket 27392178).
+  if (control === 'number') return <NumberInput schema={schema} value={value} label={label} onChange={onChange} />
+  const type = control === 'date' ? 'date' : 'text'
   return (
     <input
       autoFocus
       aria-label={label}
       className="input pg-input"
       type={type}
+      lang={control === 'date' ? i18n.language : undefined}
       step={schema.type === 'number' ? 'any' : undefined}
       placeholder={control === 'datetime' ? '2026-11-24T10:00:00Z' : undefined}
       value={isEmpty(value) ? '' : String(value)}
       onChange={(e) => onChange(parseText(schema, e.target.value))}
+    />
+  )
+}
+
+/** La saisie d'un nombre dans la culture (« 1 250,75 » en fr-FR) ; la valeur
+ *  enregistrée reste un nombre JSON. Une saisie illisible est remontée telle quelle : la
+ *  validation du schéma la signale sous le champ. */
+function NumberInput({ schema, value, label, onChange }: { schema: Schema; value: unknown; label: string; onChange: (next: unknown) => void }) {
+  const { i18n } = useTranslation()
+  const [text, setText] = useState(() => (typeof value === 'number' ? formatNumber(value, i18n.language) : isEmpty(value) ? '' : String(value)))
+  return (
+    <input
+      autoFocus
+      aria-label={label}
+      className="input pg-input"
+      type="text"
+      inputMode="decimal"
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value)
+        if (e.target.value.trim() === '') return onChange(undefined)
+        const parsed = parseNumber(e.target.value, i18n.language)
+        onChange(parsed === null || (schema.type === 'integer' && !Number.isInteger(parsed)) ? e.target.value : parsed)
+      }}
     />
   )
 }

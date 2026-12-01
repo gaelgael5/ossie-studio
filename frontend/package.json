@@ -25,7 +25,6 @@
     "codemirror": "5.65.20",
     "diff-match-patch": "1.0.5",
     "i18next": "23.16.5",
-    "i18next-browser-languagedetector": "8.0.0",
     "jsonjoy-builder": "file:vendor/jsonjoy-builder-1.0.4-89529b6.tgz",
     "mermaid": "11.17.2",
     "monaco-editor": "0.52.2",

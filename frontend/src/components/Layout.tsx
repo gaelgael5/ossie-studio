@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, sessionCapabilities } from '../apiClient'
 import { useSession } from '../hooks'
-import { LanguageSelector } from '../LanguageSelector'
+import { CultureSelector } from '../CultureSelector'
 import { useWorkspace } from '../workspace'
 import { DraftBar, DraftViewSelect, draftQuery } from './DraftBar'
 import { useBranchHead } from '../useBranchHead'
@@ -89,7 +89,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <div className="app-shell">
         <div className="topbar-plain">
           <Brand />
-          <LanguageSelector />
+          <CultureSelector />
         </div>
         <div className="page">{children}</div>
       </div>
@@ -322,7 +322,7 @@ function AppNav({
                   connexion, elle reste dans le bandeau simple. */}
               <hr className="menu-sep" />
               <div className="menu-lang">
-                <LanguageSelector />
+                <CultureSelector />
               </div>
               <hr className="menu-sep" />
               <button

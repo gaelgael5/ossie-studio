@@ -19,7 +19,12 @@ from ossie_studio.models import OidcConnector
 from ossie_studio.oidc.forms import email_domain
 from ossie_studio.oidc.service import db_connectors_for_domain, db_list_connectors
 from ossie_studio.profiles.service import load_capabilities, load_capabilities_by_space
-from ossie_studio.users.service import SUPPORTED_LANGUAGES, db_set_language
+from ossie_studio.users.service import (
+    LEGACY_CULTURES,
+    SUPPORTED_CULTURES,
+    culture_of,
+    db_set_language,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -42,6 +47,11 @@ class LanguageBody(BaseModel):
     language: str = ""
 
 
+class CultureBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    culture: str = ""
+
+
 @router.get("/session")
 async def session_state(request: Request, conn: ConnDep) -> dict[str, object]:
     """État d'amorçage et d'authentification, pour le routage côté SPA."""
@@ -54,18 +64,18 @@ async def session_state(request: Request, conn: ConnDep) -> dict[str, object]:
     if user is not None:
         for caps in (await load_capabilities_by_space(conn, user.id)).values():
             space_capabilities |= caps
-    # Langue enregistrée sur le compte ; une valeur inconnue → "" (l'interface
-    # retombe alors sur le socle i18n, c.-à-d. l'anglais à défaut).
-    language = ""
-    if user is not None and user.language in SUPPORTED_LANGUAGES:
-        language = user.language
+    # Culture enregistrée sur le compte (ticket 27392178) et la langue qui s'en déduit ;
+    # une ancienne langue (`fr`, `en`) se relit comme sa culture ; une valeur inconnue → ""
+    # (l'interface garde alors celle du navigateur).
+    culture = culture_of(user.language) if user is not None else ""
     return {
         "bootstrap_required": not bootstrap_done,
         "authenticated": user is not None,
         "user": user_payload(user) if user is not None else None,
         "capabilities": capabilities,
         "space_capabilities": sorted(space_capabilities),
-        "language": language,
+        "culture": culture,
+        "language": culture.split("-")[0] if culture else "",
     }
 
 
@@ -75,9 +85,22 @@ async def set_language(request: Request, conn: ConnDep, body: LanguageBody) -> d
     user = await get_current_user(request, conn)
     if user is None:
         raise ApiError("unauthenticated", status_code=401)
-    if body.language not in SUPPORTED_LANGUAGES:
+    # Ancienne route (avant le ticket 27392178) : la langue devient sa culture.
+    if body.language not in LEGACY_CULTURES:
         raise ApiError("invalid_request", status_code=400, fields=["language_invalid"])
-    await db_set_language(conn, user.id, body.language)
+    await db_set_language(conn, user.id, LEGACY_CULTURES[body.language])
+    return {"ok": True}
+
+
+@router.put("/session/culture")
+async def set_culture(request: Request, conn: ConnDep, body: CultureBody) -> dict[str, bool]:
+    """Enregistre la culture du compte de la session (ticket 27392178)."""
+    user = await get_current_user(request, conn)
+    if user is None:
+        raise ApiError("unauthenticated", status_code=401)
+    if body.culture not in SUPPORTED_CULTURES:
+        raise ApiError("invalid_request", status_code=400, fields=["culture_invalid"])
+    await db_set_language(conn, user.id, body.culture)
     return {"ok": True}
 
 

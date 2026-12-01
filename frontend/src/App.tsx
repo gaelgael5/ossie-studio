@@ -2,7 +2,7 @@ import { type ReactElement, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
 import { Layout } from './components/Layout'
-import { SUPPORTED_LANGUAGES } from './i18n'
+import { cultureOf } from './culture'
 import { useSession } from './hooks'
 import { sessionCapabilities } from './apiClient'
 import { SetupPage } from './pages/SetupPage'
@@ -79,20 +79,16 @@ function AppRoutes() {
   const { t, i18n } = useTranslation()
   const session = useSession()
 
-  // Une fois connecté, la langue du compte l'emporte et le navigateur la retient
-  // (i18next écrit dans localStorage). Valeur inconnue → on ne force rien.
-  const accountLanguage = session.data?.language
+  // Une fois connecté, la culture du compte l'emporte et le navigateur la retient
+  // (ticket 27392178 ; une ancienne langue `fr` se relit `fr-FR`). Valeur inconnue → on
+  // ne force rien.
+  const accountCulture = cultureOf(session.data?.culture || session.data?.language)
   const isAuthenticated = session.data?.authenticated
   useEffect(() => {
-    if (
-      isAuthenticated &&
-      accountLanguage &&
-      (SUPPORTED_LANGUAGES as readonly string[]).includes(accountLanguage) &&
-      i18n.resolvedLanguage !== accountLanguage
-    ) {
-      void i18n.changeLanguage(accountLanguage)
+    if (isAuthenticated && accountCulture && i18n.language !== accountCulture) {
+      void i18n.changeLanguage(accountCulture)
     }
-  }, [isAuthenticated, accountLanguage, i18n])
+  }, [isAuthenticated, accountCulture, i18n])
 
   if (session.isLoading || !session.data) {
     return (

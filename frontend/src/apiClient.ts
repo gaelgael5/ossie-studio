@@ -77,6 +77,8 @@ export interface SessionState {
   /** Capacités gagnées sur au moins un espace par une équipe rattachée. */
   space_capabilities?: string[]
   language?: string
+  /** La culture du compte (ticket 27392178) : `fr-FR`, `en-US`… ; « » : aucune. */
+  culture?: string
 }
 
 /** Capacités qui ouvrent un écran : globales + gagnées sur au moins un espace.
@@ -3009,10 +3011,11 @@ export interface ReferentielCommit {
 
 export const api = {
   session: () => apiFetch<SessionState>('/api/session'),
-  setLanguage: (language: string) =>
-    apiFetch<{ ok: boolean }>('/api/session/language', {
+  // Ticket 27392178 : la culture du compte, à la place de la langue.
+  setCulture: (culture: string) =>
+    apiFetch<{ ok: boolean }>('/api/session/culture', {
       method: 'PUT',
-      body: JSON.stringify({ language }),
+      body: JSON.stringify({ culture }),
     }),
   setup: (email: string, password: string) =>
     apiFetch<{ user: SessionUser }>('/api/setup', {

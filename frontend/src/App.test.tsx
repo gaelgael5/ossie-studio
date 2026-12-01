@@ -1074,8 +1074,9 @@ test('langue : dans le menu de l’utilisateur, plus dans le bandeau (ticket bce
   })
   renderAt('/')
   const userButton = await screen.findByRole('button', { name: /gael@example\.org/ })
-  expect(screen.queryByRole('combobox', { name: 'Langue' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('combobox', { name: 'Culture' })).not.toBeInTheDocument()
   await userEvent.setup().click(userButton)
   const menu = screen.getByRole('menu')
-  expect(within(menu).getByRole('combobox', { name: 'Langue' })).toHaveValue('fr')
+  // Ticket 27392178 : une culture à la place de la langue (`fr` se relit `fr-FR`).
+  expect(within(menu).getByRole('combobox', { name: 'Culture' })).toHaveValue('fr-FR')
 })
