@@ -125,10 +125,12 @@ def test_moins_de_deux_objets_poses_aucune_relation(carto: tuple[Path, Cartograp
 # --- b7e31e48 : la fenêtre « Relier » -----------------------------------------------------
 
 
-def test_relier_propose_les_relations_existantes_dans_les_deux_sens(
+def test_relier_propose_les_relations_existantes_dans_le_sens_tire(
     carto: tuple[Path, Cartographie],
 ) -> None:
-    """Critère 1 : A et B ont deux relations ; les deux sont proposées, avec leur document
+    """Critère 1, revu par le bug b064d1cb : A et B ont une relation dans chaque sens ;
+    tirer de A vers B ne propose que celle de A vers B (Gael : « la fenêtre affiche
+    également des flux qui vont dans l'autre sens, c'est un bug »), avec son document
     tel que le reçoit le composant (extrémités en clé seule) ; rien n'est écrit."""
     root, space = carto
     read = read_diagram(root, "boutique-applicatif", space)
@@ -137,13 +139,11 @@ def test_relier_propose_les_relations_existantes_dans_les_deux_sens(
         "application/APP-AMS-PUDO",
         "Parcel21",
     )
-    by_key = {e["cle"]: e for e in choices["existantes"]}
-    assert set(by_key) == {"REL-PUDO-PARCEL", "REL-PARCEL-PUDO"}
-    assert (by_key["REL-PUDO-PARCEL"]["sens"], by_key["REL-PARCEL-PUDO"]["sens"]) == (
-        "direct",
-        "inverse",
-    )
-    assert by_key["REL-PARCEL-PUDO"]["objet"] == {
+    assert [(e["cle"], e["sens"]) for e in choices["existantes"]] == [("REL-PUDO-PARCEL", "direct")]
+    # Tirée dans l'autre sens, seule l'autre relation est proposée.
+    back = connect_choices(read, space, "APP-PARCEL21", "APP-AMS-PUDO")
+    assert [e["cle"] for e in back["existantes"]] == ["REL-PARCEL-PUDO"]
+    assert back["existantes"][0]["objet"] == {
         "chemin": "cartographie/objets/flux/rel-parcel-pudo.yaml",
         "data": {
             "cle": "REL-PARCEL-PUDO",
@@ -192,7 +192,7 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
         f"{base}/relier", params={"source": "APP-AMS-PUDO", "cible": "APP-PARCEL21"}
     )
     assert connect.status_code == 200, connect.text
-    assert len(connect.json()["existantes"]) == 2
+    assert [e["cle"] for e in connect.json()["existantes"]] == ["REL-PUDO-PARCEL"]
     absent = await api_space.client.get(
         f"{base}/relier", params={"source": "APP-AMS-PUDO", "cible": "APP-ABSENT"}
     )

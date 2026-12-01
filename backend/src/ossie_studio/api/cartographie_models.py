@@ -417,7 +417,7 @@ async def model_connect(
     cible: str = "",
 ) -> dict[str, Any]:
     """La fenêtre « Relier » (délégué `connect`, ticket b7e31e48) : les relations
-    existantes entre les deux objets, dans les deux sens, et ce qu'il faut pour en
+    existantes de la source vers la cible (bug b064d1cb), et ce qu'il faut pour en
     créer une. Rien n'est écrit."""
 
     def read(root: Path, space: Cartographie) -> dict[str, Any]:

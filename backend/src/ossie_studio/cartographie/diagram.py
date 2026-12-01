@@ -1262,8 +1262,12 @@ def connect_choices(
     """Ce que montre la fenêtre « Relier » (délégué `connect` d'urban-archimate, ticket
     b7e31e48), quand on relie deux objets du diagramme (`type/CLÉ` ou clé seule) :
 
-    - les relations existantes entre les deux, dans les deux sens, avec leur document
-      tel que le reçoit le composant (extrémités en clé seule) ;
+    - les relations existantes de la source vers la cible, avec leur document tel que
+      le reçoit le composant (extrémités en clé seule). Seulement dans le sens tiré
+      (bug b064d1cb, Gael : « la fenêtre affiche également des flux qui vont dans
+      l'autre sens, c'est un bug ») : celles de la cible vers la source se retrouvent
+      en tirant la liaison dans l'autre sens. `sens` reste dans la réponse (toujours
+      « direct ») pour ne pas rompre le contrat du composant ;
     - les schémas et blocs de règles propres des types de relation en jeu (ceux des
       relations existantes et ceux que l'on peut créer de la source vers la cible) ;
     - les clés déjà prises dans chacun de ces types (clé proposée d'une nouvelle).
@@ -1281,7 +1285,7 @@ def connect_choices(
     existing = []
     for ref, (path, obj) in space.objects.items():
         between = space.ends(obj)
-        if obj.source is None or between not in ((src, dst), (dst, src)):
+        if obj.source is None or between != (src, dst):
             continue
         ctype = space.types.get(obj.type)
         existing.append(
@@ -1292,7 +1296,7 @@ def connect_choices(
                 "type": obj.type,
                 "type_title": ctype.title if ctype else obj.type,
                 "archimate": space.archimate(ref),
-                "sens": "direct" if between == (src, dst) else "inverse",
+                "sens": "direct",
                 "objet": {"chemin": path, "data": model_document(space, obj)},
             }
         )
