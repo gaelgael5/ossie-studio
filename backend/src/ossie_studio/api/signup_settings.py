@@ -30,9 +30,13 @@ class SettingsBody(BaseModel):
     link_minutes: int = service.DEFAULT_MINUTES
 
 
-async def _payload(conn: Any, found: SignupSettings) -> dict[str, Any]:
+def _public_base(request: Request) -> str:
+    return str(getattr(request.app.state.settings, "public_base_url", "") or "")
+
+
+async def _payload(conn: Any, found: SignupSettings, public_base_url: str) -> dict[str, Any]:
     profiles = await conn.fetch("SELECT id, name, is_admin FROM profiles ORDER BY lower(name)")
-    offered = await service.offered(conn, found)
+    offered = await service.offered(conn, found, public_base_url)
     return {
         "signup_enabled": found.signup_enabled,
         "allowed_domains": found.allowed_domains,
@@ -52,8 +56,11 @@ async def _payload(conn: Any, found: SignupSettings) -> dict[str, Any]:
 
 
 @router.get("/signup/settings")
-async def get_settings(conn: ConnDep, _user: SettingsRead) -> dict[str, Any]:
-    return await _payload(conn, await service.db_get(conn))
+async def get_settings(request: Request, conn: ConnDep, _user: SettingsRead) -> dict[str, Any]:
+    # Réglage enregistré avant qu'on relève l'adresse de l'application : l'administrateur
+    # qui ouvre la page la fournit (liens des mails).
+    await service.db_heal_app_url(conn, _app_url(request))
+    return await _payload(conn, await service.db_get(conn), _public_base(request))
 
 
 def _app_url(request: Request) -> str:
@@ -93,12 +100,12 @@ async def save_settings(
         conn, user, UPDATED, "signup_settings", "inscriptions", "Inscriptions", detail
     ):
         await service.db_save(conn, wanted, user.id, _app_url(request))
-    return await _payload(conn, wanted)
+    return await _payload(conn, await service.db_get(conn), _public_base(request))
 
 
 @router.get("/auth/signup-options")
-async def public_options(conn: ConnDep) -> dict[str, bool]:
+async def public_options(request: Request, conn: ConnDep) -> dict[str, bool]:
     """Ce que propose la page de connexion, sans être connecté : deux booléens, jamais
     la liste des domaines permis."""
-    offered = await service.offered(conn)
+    offered = await service.offered(conn, None, _public_base(request))
     return {"inscription": offered.signup, "mot_de_passe_oublie": offered.reset}

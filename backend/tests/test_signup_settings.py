@@ -91,6 +91,7 @@ async def test_reglage_complet_puis_serveur_coupe_puis_profil_supprime(
     profile = await _profile(app)
     saved = await admin_client.put(
         "/api/signup/settings",
+        headers={"Origin": "https://studio.exemple.fr"},
         json={
             "signup_enabled": True,
             "allowed_domains": ["Exemple.FR", "filiale.exemple.fr", "exemple.fr"],
@@ -145,3 +146,22 @@ async def test_sans_droit_de_modifier(client: AsyncClient, app: FastAPI) -> None
     await create_plain_user(app, "lecteur@ossie.test", "motdepasse-solide-1")
     await login(client, "lecteur@ossie.test", "motdepasse-solide-1")
     assert (await client.put("/api/signup/settings", json={})).status_code == 403
+
+
+async def test_sans_adresse_de_l_application_rien_n_est_propose_puis_la_page_la_releve(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Liens des mails : sans `public_base_url` ni adresse relevée chez l'administrateur,
+    ils seraient incomplets ; rien n'est proposé. Ouvrir la page la relève (Referer)."""
+    await configure(admin_client, FakeListmonk(), app)
+    profile = await _profile(app)
+    body = {"signup_enabled": True, "profile_id": profile, "reset_enabled": True}
+    saved = await admin_client.put("/api/signup/settings", json=body)
+    assert saved.json()["offered"]["suspended"] == "url"
+    assert (await admin_client.get("/api/auth/signup-options")).json()["inscription"] is False
+    page = await admin_client.get(
+        "/api/signup/settings", headers={"Referer": "https://studio.exemple.fr/inscriptions"}
+    )
+    assert page.json()["offered"] == {"signup": True, "reset": True, "suspended": None}
+    stored = await db_fetchval(app, "SELECT app_url FROM signup_settings")
+    assert stored == "https://studio.exemple.fr"

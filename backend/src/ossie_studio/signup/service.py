@@ -164,7 +164,7 @@ async def request_signup(
     `disabled`, `domain_refused`, `rate_limited`, `mail_failed`."""
     conn = ctx.conn
     found = await signup_settings.db_get(conn)
-    if not (await signup_settings.offered(conn, found)).signup:
+    if not (await signup_settings.offered(conn, found, ctx.public_base_url)).signup:
         raise SignupError("disabled", status=403)
     if not signup_settings.domain_allowed(found, email):
         raise SignupError("domain_refused")
@@ -232,7 +232,7 @@ async def confirm_signup(conn: asyncpg.Connection, token: str) -> uuid.UUID:
     if row is None:
         raise SignupError("token_invalid")
     found = await signup_settings.db_get(conn)
-    if not (await signup_settings.offered(conn, found)).signup:
+    if not (await signup_settings.offered(conn, found, need_url=False)).signup:
         raise SignupError("disabled", status=403)
     if not signup_settings.domain_allowed(found, row["email"]):
         raise SignupError("domain_refused")
@@ -271,7 +271,7 @@ async def request_reset(ctx: Context, email: str) -> uuid.UUID | None:
     inconnu : rien. Rend le compte concerné (pour l'audit), jamais à l'écran."""
     conn = ctx.conn
     found = await signup_settings.db_get(conn)
-    if not (await signup_settings.offered(conn, found)).reset:
+    if not (await signup_settings.offered(conn, found, ctx.public_base_url)).reset:
         raise SignupError("disabled", status=403)
     if await _throttled(conn, RESET, email, ctx.ip):
         log.warning("reset_rate_limited")

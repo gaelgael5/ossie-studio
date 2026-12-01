@@ -1417,6 +1417,7 @@ export const fr = {
     signupSaved: 'Réglage enregistré.',
     signupSuspended_mail: 'Les inscriptions sont acceptées mais suspendues : le serveur de mail est désactivé.',
     signupSuspended_profile: 'Les inscriptions sont acceptées mais suspendues : le profil attribué n’existe plus. Choisissez-en un autre.',
+    signupSuspended_url: 'Les inscriptions et le mot de passe oublié sont suspendus : l’adresse de l’application, nécessaire aux liens des mails, n’est pas connue. Rechargez cette page pour la relever.',
     mailTitle: 'Serveur de mail',
     mailIntro: 'Ossie envoie ses mails (inscription, mot de passe oublié) par un serveur Listmonk. Ce réglage dit où le joindre, avec quel identifiant et sous quel expéditeur.',
     mailConnection: 'Connexion à Listmonk',

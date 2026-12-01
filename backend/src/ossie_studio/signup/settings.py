@@ -37,12 +37,14 @@ class SignupSettings:
     profile_id: uuid.UUID | None = None
     reset_enabled: bool = False
     link_minutes: int = DEFAULT_MINUTES
+    # L'adresse de l'application vue par l'administrateur (liens des mails).
+    app_url: str = ""
 
 
 async def db_get(conn: asyncpg.Connection) -> SignupSettings:
     row = await conn.fetchrow(
-        "SELECT signup_enabled, allowed_domains, profile_id, reset_enabled, link_minutes "
-        "FROM signup_settings WHERE id = 1"
+        "SELECT signup_enabled, allowed_domains, profile_id, reset_enabled, link_minutes, "
+        "app_url FROM signup_settings WHERE id = 1"
     )
     if row is None:
         return SignupSettings()
@@ -52,6 +54,7 @@ async def db_get(conn: asyncpg.Connection) -> SignupSettings:
         profile_id=row["profile_id"],
         reset_enabled=row["reset_enabled"],
         link_minutes=row["link_minutes"],
+        app_url=row["app_url"],
     )
 
 
@@ -141,16 +144,39 @@ class Offered:
     suspended: str | None = None
 
 
-async def offered(conn: asyncpg.Connection, settings: SignupSettings | None = None) -> Offered:
+async def offered(
+    conn: asyncpg.Connection,
+    settings: SignupSettings | None = None,
+    public_base_url: str = "",
+    *,
+    need_url: bool = True,
+) -> Offered:
+    """Ce qui est proposé. Sans adresse de l'application connue (`public_base_url` non
+    configurée et réglage jamais enregistré depuis le navigateur d'un administrateur),
+    les liens des mails seraient incomplets : rien n'est proposé (`suspended = "url"`).
+    `need_url=False` : la confirmation d'un lien déjà reçu n'en a pas besoin."""
     settings = settings or await db_get(conn)
     mail = (await db_get_server(conn)).enabled
+    has_url = bool(public_base_url.strip() or settings.app_url) or not need_url
+    wanted = settings.signup_enabled or settings.reset_enabled
     suspended = None
-    if settings.signup_enabled and not mail:
+    if wanted and not mail:
         suspended = "mail"
     elif settings.signup_enabled and settings.profile_id is None:
         suspended = "profile"
+    elif wanted and not has_url:
+        suspended = "url"
     return Offered(
-        signup=settings.signup_enabled and mail and settings.profile_id is not None,
-        reset=settings.reset_enabled and mail,
+        signup=settings.signup_enabled and mail and settings.profile_id is not None and has_url,
+        reset=settings.reset_enabled and mail and has_url,
         suspended=suspended,
     )
+
+
+async def db_heal_app_url(conn: asyncpg.Connection, app_url: str) -> None:
+    """Pose l'adresse de l'application si elle manque encore (réglage enregistré avant
+    qu'on la relève) : appelée quand un administrateur ouvre la page."""
+    if app_url:
+        await conn.execute(
+            "UPDATE signup_settings SET app_url = $1 WHERE id = 1 AND app_url = ''", app_url
+        )

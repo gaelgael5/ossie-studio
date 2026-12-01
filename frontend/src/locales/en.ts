@@ -1412,6 +1412,7 @@ export const en = {
     signupSaved: 'Setting saved.',
     signupSuspended_mail: 'Sign-ups are accepted but suspended: the mail server is disabled.',
     signupSuspended_profile: 'Sign-ups are accepted but suspended: the assigned profile no longer exists. Choose another one.',
+    signupSuspended_url: 'Sign-ups and forgotten password are suspended: the application address, needed for the emailed links, is unknown. Reload this page to record it.',
     mailTitle: 'Mail server',
     mailIntro: 'Ossie sends its emails (sign-up, forgotten password) through a Listmonk server. This setting says where to reach it, with which credential and under which sender.',
     mailConnection: 'Listmonk connection',

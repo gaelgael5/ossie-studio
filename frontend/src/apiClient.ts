@@ -2451,7 +2451,7 @@ export interface SignupSettings {
   reset_enabled: boolean
   link_minutes: number
   profiles: { id: string; name: string }[]
-  offered: { signup: boolean; reset: boolean; suspended: 'mail' | 'profile' | null }
+  offered: { signup: boolean; reset: boolean; suspended: 'mail' | 'profile' | 'url' | null }
 }
 
 export interface SignupSettingsBody {
