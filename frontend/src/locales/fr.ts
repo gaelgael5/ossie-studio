@@ -1584,6 +1584,8 @@ export const fr = {
     wikiHelpTitle_archimate: 'Ouvrir « ArchiMate en accéléré » dans le wiki (nouvel onglet)',
     wikiHelpTitle_bpmn: 'Ouvrir « BPMN en accéléré » dans le wiki (nouvel onglet)',
     wikiHelpTitle_dmn: 'Ouvrir « DMN en accéléré » dans le wiki (nouvel onglet)',
+    wikiHelpTitle_referentiels: 'Ouvrir l’aide de la liste des référentiels dans le wiki (nouvel onglet)',
+    wikiHelpTitle_referentiel: 'Ouvrir l’aide de la fiche d’un référentiel dans le wiki (nouvel onglet)',
     cartoBackToModels: '← Modèles',
     cartoConnectTitle: 'Relier {{source}} et {{target}}',
     cartoConnectTitleShort: 'Relier',

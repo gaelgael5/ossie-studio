@@ -33,6 +33,7 @@ import {
   modelInternal,
 } from '../referentiels/modelRules'
 import { IconButton, IconLink } from '../components/IconButton'
+import { WikiHelp } from '../components/WikiHelp'
 
 // Référentiels (epic dc0bba30, ticket 829a86a7). Gael : « La partie modélisation
 // doit pouvoir gérer un objet JSON avec plusieurs propriétés » ; l'éditeur du modèle
@@ -108,6 +109,9 @@ function ReferentielsScreen({ spaceId, branchId }: { spaceId: string; branchId: 
         <aside className="panel ref-list" aria-label={t('refTitle')}>
           <div className="row ref-list-head">
             <h1 className="page-title">{t('refTitle')}</h1>
+            {/* Ticket 2557e78c : l'aide suit la page — la liste seule tant qu'aucun
+                référentiel n'est ouvert ; la fiche ouverte a la sienne dans son en-tête. */}
+            {!name ? <WikiHelp topic="referentiels" className="btn btn-sm" /> : null}
           </div>
           {editable ? (
             <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
@@ -311,6 +315,7 @@ function ReferentielView({
         </div>
         <div className="row ref-view-head">
           <h2 className="page-title">{data?.title ?? name}</h2>
+          <WikiHelp topic="referentiel" className="btn btn-sm" />
           {settings ? (
             <Link to={refPath(name)} className="btn btn-sm">
               {t('refBackToValues')}

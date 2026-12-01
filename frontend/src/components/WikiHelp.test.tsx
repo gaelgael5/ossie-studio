@@ -10,6 +10,9 @@ describe('Bouton Aide vers le wiki', () => {
     ['archimate', 'ArchiMate-en-acc%C3%A9l%C3%A9r%C3%A9'],
     ['bpmn', 'BPMN-en-acc%C3%A9l%C3%A9r%C3%A9'],
     ['dmn', 'DMN-en-acc%C3%A9l%C3%A9r%C3%A9'],
+    // Ticket 2557e78c : la liste des référentiels, puis la fiche d'un référentiel.
+    ['referentiels', 'R%C3%A9f%C3%A9rentiels'],
+    ['referentiel', 'Fiche-r%C3%A9f%C3%A9rentiel'],
   ] as const)('%s : la page du wiki, dans un nouvel onglet', (topic, page) => {
     render(<WikiHelp topic={topic} />)
     const link = screen.getByRole('link', { name: 'Aide' })

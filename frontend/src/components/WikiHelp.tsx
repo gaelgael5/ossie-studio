@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next'
 
 // Le bouton « Aide » des éditeurs ArchiMate, BPMN et DMN (ticket 41045248, Gael : « dans
-// les trois DSL, fais un bouton aide qui redirige sur la doc du wiki »). Les cours
+// les trois DSL, fais un bouton aide qui redirige sur la doc du wiki ») et de l'écran
+// Référentiels (ticket 2557e78c). Les cours
 // vivent dans le wiki GitHub du dépôt (ticket 80bfd399) : l'adresse n'est écrite qu'ici.
 // Nouvel onglet : le diagramme en cours d'édition n'est pas quitté, la saisie reste.
 
@@ -12,6 +13,9 @@ export const WIKI_PAGES = {
   archimate: 'ArchiMate-en-accéléré',
   bpmn: 'BPMN-en-accéléré',
   dmn: 'DMN-en-accéléré',
+  // Écran Référentiels (ticket 2557e78c) : la liste seule, puis la fiche d'un référentiel.
+  referentiels: 'Référentiels',
+  referentiel: 'Fiche-référentiel',
 } as const
 
 export type WikiTopic = keyof typeof WIKI_PAGES
@@ -20,14 +24,14 @@ export function wikiUrl(topic: WikiTopic): string {
   return `${WIKI_URL}/${encodeURIComponent(WIKI_PAGES[topic])}`
 }
 
-export function WikiHelp({ topic }: { topic: WikiTopic }) {
+export function WikiHelp({ topic, className = 'btn' }: { topic: WikiTopic; className?: string }) {
   const { t } = useTranslation()
   return (
     <a
       href={wikiUrl(topic)}
       target="_blank"
       rel="noopener noreferrer"
-      className="btn"
+      className={className}
       title={t(`wikiHelpTitle_${topic}`)}
     >
       {t('wikiHelp')}

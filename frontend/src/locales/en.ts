@@ -1579,6 +1579,8 @@ export const en = {
     wikiHelpTitle_archimate: 'Open “ArchiMate en accéléré” in the wiki (new tab)',
     wikiHelpTitle_bpmn: 'Open “BPMN en accéléré” in the wiki (new tab)',
     wikiHelpTitle_dmn: 'Open “DMN en accéléré” in the wiki (new tab)',
+    wikiHelpTitle_referentiels: 'Open the help on the list of reference data in the wiki (new tab)',
+    wikiHelpTitle_referentiel: 'Open the help on a reference data page in the wiki (new tab)',
     cartoBackToModels: '← Models',
     cartoConnectTitle: 'Connect {{source}} and {{target}}',
     cartoConnectTitleShort: 'Connect',
