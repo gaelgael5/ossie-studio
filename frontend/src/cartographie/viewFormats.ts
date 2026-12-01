@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 import type { CartoObjectDetail, CartoView } from '../apiClient'
 import { MATRIX_FORMAT } from './MatrixView'
 import { SANKEY_FORMAT } from './SankeyView'
+import { NEIGHBOURHOOD_FORMAT } from './NeighbourhoodView'
 
 // Le registre des formats de vue des relations (ticket 9dcdab3d) : chaque format livré
 // (matrice, Sankey, voisinage) y déclare son nom, sa vue vierge, son éditeur de réglage
@@ -42,4 +43,6 @@ export const VIEW_FORMATS: Record<string, ViewFormat> = {
   matrice: MATRIX_FORMAT,
   // Sankey (ticket f92a7f94).
   sankey: SANKEY_FORMAT,
+  // Voisinage (ticket f0ac44f6).
+  voisinage: NEIGHBOURHOOD_FORMAT,
 }

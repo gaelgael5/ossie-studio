@@ -266,6 +266,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_view_thickness_unknown",
     "carto_view_thickness_property_unknown",
     "carto_view_thickness_property_not_numeric",
+    "carto_view_relations_invalid",
     "carto_property_hidden_required",
     "carto_type_not_found",
     "carto_type_archimate_frozen",

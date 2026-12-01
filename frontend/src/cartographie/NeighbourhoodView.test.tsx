@@ -1,0 +1,177 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import '../i18n'
+import type { CartoNeighbourEdge, CartoNeighbourNode, CartoNeighbourhoodData, CartoObjectDetail, CartoView } from '../apiClient'
+import { radialLayout } from './NeighbourhoodView'
+import { ObjectViews, TypeViews } from './TypeViews'
+
+// Le rendu Markdown réel (BlockNote) n'a pas sa place ici : le texte suffit.
+vi.mock('../components/MarkdownEditor', () => ({ default: ({ initial }: { initial: string }) => <div data-testid="markdown">{initial}</div> }))
+
+// Ticket f0ac44f6 : le voisinage du portail client par Communique et Supporte (données
+// calculées par le serveur, jusqu'à 3 niveaux).
+
+const n = (key: string, name: string, niveau: number, type = 'application'): CartoNeighbourNode => ({
+  ref: `${type}/${key}`, key, name, type, type_title: type, documentation: `Doc **${name}**`, niveau,
+})
+const e = (key: string, relation: string, source: string, cible: string, label = ''): CartoNeighbourEdge => ({
+  ref: `${relation}/${key}`, key, name: key, type: relation, type_title: relation, documentation: `Doc **${key}**`, relation, source, cible, label,
+})
+
+const DATA: CartoNeighbourhoodData = {
+  noeuds: [
+    n('PORT', 'Portail client', 0),
+    n('E1', 'Conception', 1, 'etape'),
+    n('CRM', 'CRM', 1),
+    n('FACT', 'Facturation', 1),
+    n('PAY', 'Paiement', 1),
+    n('BANK', 'Banque', 2),
+    n('APP2', 'Outil métier', 2),
+    n('CLEAR', 'Compensation', 3),
+  ],
+  aretes: [
+    e('F1', 'communique', 'application/PORT', 'application/PAY', 'autorisation'),
+    e('F5', 'communique', 'application/CRM', 'application/PORT'),
+    e('F6', 'communique', 'application/PORT', 'application/FACT'),
+    e('F7', 'communique', 'application/CRM', 'application/FACT'),
+    e('F8', 'communique', 'application/PAY', 'application/BANK'),
+    e('F9', 'communique', 'application/BANK', 'application/CLEAR'),
+    e('S1', 'supporte', 'application/PORT', 'etape/E1', 'sert'),
+    e('S2', 'supporte', 'application/APP2', 'etape/E1'),
+  ],
+  relations: [
+    { slug: 'communique', title: 'Communique' },
+    { slug: 'supporte', title: 'Supporte' },
+  ],
+  tronque_niveau: null,
+}
+
+function show(data: CartoNeighbourhoodData = DATA, profondeur = 2) {
+  const view: CartoView = { format: 'voisinage', titre: 'Voisinage du portail', relations: ['communique', 'supporte'], profondeur, voisinage: data }
+  const detail = { key: 'PORT', name: 'Portail client', vues: [view] } as unknown as CartoObjectDetail
+  return render(
+    <MemoryRouter>
+      <ObjectViews detail={detail} />
+    </MemoryRouter>,
+  )
+}
+
+const nodeNames = () =>
+  screen
+    .getAllByRole('button')
+    .map((b) => b.getAttribute('aria-label') ?? '')
+    .filter((name) => /, niveau \d$/.test(name))
+
+describe('Vue « Voisinage » (ticket f0ac44f6)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('profondeur 2 : centre, premier et second cercles ; deux styles de trait et leur légende (critère 1)', () => {
+    show()
+    expect(nodeNames()).toEqual([
+      'Portail client, niveau 0',
+      'Conception, niveau 1',
+      'CRM, niveau 1',
+      'Facturation, niveau 1',
+      'Paiement, niveau 1',
+      'Banque, niveau 2',
+      'Outil métier, niveau 2',
+    ])
+    expect(screen.getByRole('button', { name: 'Profondeur 2' })).toHaveAttribute('aria-pressed', 'true')
+    const dash = (relation: string) => document.querySelector(`g[data-relation="${relation}"] line`)?.getAttribute('stroke-dasharray') ?? ''
+    expect(dash('communique')).not.toEqual(dash('supporte'))
+    const legend = screen.getByRole('group', { name: 'Légende' })
+    expect(legend).toHaveTextContent('Communique')
+    expect(legend).toHaveTextContent('Supporte')
+  })
+
+  it('profondeur 1 : seuls les voisins directs ; 3 : un niveau de plus (critère 2)', async () => {
+    show()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Profondeur 1' }))
+    expect(nodeNames()).toHaveLength(5)
+    expect(document.querySelectorAll('g[data-relation]')).toHaveLength(5)
+    await user.click(screen.getByRole('button', { name: 'Profondeur 3' }))
+    expect(nodeNames()).toContain('Compensation, niveau 3')
+  })
+
+  it('clic sur un objet : sa documentation ; clic sur une arête : la relation et son détail (critère 5)', async () => {
+    show()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Banque, niveau 2' }))
+    expect(await within(screen.getByRole('region', { name: /Banque/ })).findByTestId('markdown')).toHaveTextContent('Doc **Banque**')
+    fireEvent.click(document.querySelector('g[data-relation="communique"]') as Element)
+    const relation = screen.getByRole('region', { name: 'Relation' })
+    expect(relation).toHaveTextContent('Portail client → Paiement · Communique · autorisation')
+    expect(await within(relation).findByTestId('markdown')).toHaveTextContent('Doc **F1**')
+  })
+
+  it('au clavier : Entrée sur un objet montre sa documentation', async () => {
+    show()
+    const crm = screen.getByRole('button', { name: 'CRM, niveau 1' })
+    crm.focus()
+    fireEvent.keyDown(crm, { key: 'Enter' })
+    expect(await within(await screen.findByRole('region', { name: /CRM/ })).findByTestId('markdown')).toHaveTextContent('Doc **CRM**')
+  })
+
+  it('survol d’un objet : ses voisins directs en évidence, les autres atténués', async () => {
+    show()
+    const user = userEvent.setup()
+    await user.hover(screen.getByRole('button', { name: 'Banque, niveau 2' }))
+    expect(screen.getByRole('button', { name: 'Paiement, niveau 1' })).not.toHaveClass('dim')
+    expect(screen.getByRole('button', { name: 'CRM, niveau 1' })).toHaveClass('dim')
+  })
+
+  it('troncature : mention seulement quand la profondeur affichée atteint le niveau amputé (critère 4)', async () => {
+    show({ ...DATA, tronque_niveau: 3 })
+    expect(screen.queryByText('Graphe tronqué à 60 objets')).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Profondeur 3' }))
+    expect(screen.getByText('Graphe tronqué à 60 objets')).toBeInTheDocument()
+  })
+
+  it('placement stable pour les mêmes données, objets du premier cercle à des places distinctes', () => {
+    const level2 = DATA.noeuds.filter((x) => x.niveau <= 2)
+    const a = radialLayout(level2, DATA.aretes, 900, 460)
+    const b = radialLayout(level2, DATA.aretes, 900, 460)
+    expect([...a.entries()]).toEqual([...b.entries()])
+    const ring = level2.filter((x) => x.niveau === 1).map((x) => a.get(x.ref)!)
+    expect(new Set(ring.map((p) => `${Math.round(p.x)}:${Math.round(p.y)}`)).size).toBe(ring.length)
+    expect(a.get('application/PORT')).toMatchObject({ x: 450, y: 230 })
+  })
+
+  it('réglage : relations suivies, objets, profondeur', async () => {
+    const calls: { method?: string; body?: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_path: string, init?: RequestInit) => {
+        calls.push({ method: init?.method, body: init?.body as string | undefined })
+        const body = init?.method === 'PUT' ? { ...JSON.parse(String(init.body)), revision: 'r1' } : {}
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TypeViews
+          spaceId="S"
+          branchId="B"
+          slug="application"
+          saved={[{ format: 'voisinage', relations: [], profondeur: 2 }]}
+          relationTypes={[{ slug: 'communique', title: 'Communique' }, { slug: 'supporte', title: 'Supporte' }]}
+          objectTypes={[]}
+          readOnly={false}
+        />
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    const save = screen.getByRole('button', { name: 'Enregistrer les vues' })
+    await user.click(screen.getByLabelText('Relations suivies de la vue 1'))
+    await user.click(screen.getByRole('checkbox', { name: 'Communique' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Supporte' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Profondeur de la vue 1' }), '3')
+    await user.click(save)
+    const put = calls.filter((c) => c.method === 'PUT').at(-1)!
+    expect(JSON.parse(put.body!)).toEqual({ vues: [{ format: 'voisinage', relations: ['communique', 'supporte'], profondeur: 3 }] })
+  })
+})

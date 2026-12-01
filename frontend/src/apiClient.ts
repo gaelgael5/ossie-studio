@@ -2166,6 +2166,29 @@ export interface CartoSankeyData {
   relation_title: string
 }
 
+/** Un objet d'une vue « Voisinage » (ticket f0ac44f6) : son niveau (0 : l'objet de la
+ *  fiche). */
+export interface CartoNeighbourNode extends Omit<CartoTreeTag, 'valeur'> {
+  niveau: number
+}
+
+/** Une arête d'une vue « Voisinage » : la relation, son type, sa source et sa cible. */
+export interface CartoNeighbourEdge extends Omit<CartoTreeTag, 'valeur'> {
+  relation: string
+  source: string
+  cible: string
+  label: string
+}
+
+/** Les données d'une vue « Voisinage », calculées par le serveur jusqu'à 3 niveaux ;
+ *  `tronque_niveau` : le premier niveau amputé par la troncature à 60 (null : aucun). */
+export interface CartoNeighbourhoodData {
+  noeuds: CartoNeighbourNode[]
+  aretes: CartoNeighbourEdge[]
+  relations: { slug: string; title: string }[]
+  tronque_niveau: number | null
+}
+
 /** Une vue des relations (ticket 9dcdab3d) : son format, son titre, puis les clés propres
  *  au format. */
 export interface CartoView {

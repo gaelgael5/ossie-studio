@@ -6680,6 +6680,26 @@ body.split-dragging {
 .carto-sankey-value { font-family: var(--mono); fill: var(--muted); }
 .carto-sankey-criterion { margin: 0; }
 .carto-sankey-editor { flex: 1 1 100%; }
+/* Voisinage (ticket f0ac44f6) : cercles concentriques ; un style de trait par relation ;
+   survol : l'objet, ses arêtes et ses voisins directs, le reste atténué. */
+.carto-neighbour { width: 100%; min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); }
+.carto-neighbour svg { display: block; }
+.carto-neighbour-depth { gap: 6px; align-items: center; }
+.carto-neighbour-edge line { stroke: var(--muted); stroke-width: 1.4; }
+.carto-neighbour-edge .carto-neighbour-hit { stroke: transparent; stroke-width: 10; cursor: pointer; }
+.carto-neighbour-edge.lit line:not(.carto-neighbour-hit) { stroke: var(--primary); stroke-width: 2.2; }
+.carto-neighbour-edge.dim line:not(.carto-neighbour-hit) { stroke-opacity: 0.18; }
+.carto-neighbour-node { cursor: pointer; }
+.carto-neighbour-node circle { fill: var(--panel); stroke: var(--primary); stroke-width: 2; }
+.carto-neighbour-level-0 circle { fill: var(--primary); }
+.carto-neighbour-node text { font-size: 11px; fill: var(--text); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
+.carto-neighbour-level-0 text { font-size: 13px; font-weight: 600; }
+.carto-neighbour-node.dim { opacity: 0.25; }
+.carto-neighbour-node.active circle { stroke: var(--text); stroke-width: 3; }
+.carto-neighbour-node:focus { outline: none; }
+.carto-neighbour-node:focus-visible circle { stroke: var(--text); stroke-width: 3; }
+.carto-neighbour-sample { stroke: var(--muted); stroke-width: 2; }
+.carto-neighbour-editor { flex: 1 1 100%; }
 /* Treemap (ticket faf9d73f) : une surface de hauteur fixe, des blocs positionnés en
    pixels ; un bloc du premier niveau a son nom en bandeau, ses blocs dedans. */
 .carto-treemap-band { min-width: 0; }

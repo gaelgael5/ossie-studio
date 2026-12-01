@@ -490,6 +490,7 @@ export function ObjectsFilter({
   rank,
   disabled,
   label,
+  emptyText,
   onChange,
 }: {
   objectTypes: { slug: string; title: string }[]
@@ -498,6 +499,8 @@ export function ObjectsFilter({
   disabled: boolean
   /** Le nom accessible du choix ; défaut : celui du filtre de la présentation. */
   label?: string
+  /** Le texte sans choix ; défaut : « tous ». */
+  emptyText?: string
   onChange: (value: string[]) => void
 }) {
   const { t } = useTranslation()
@@ -505,7 +508,7 @@ export function ObjectsFilter({
     <details className="carto-presentation-objects">
       <summary aria-label={label ?? t('cartoPresentationObjectsOf', { rank })}>
         {value.length === 0
-          ? t('cartoPresentationObjectsAll')
+          ? (emptyText ?? t('cartoPresentationObjectsAll'))
           : value.map((v) => objectTypes.find((ot) => ot.slug === v)?.title ?? v).join(', ')}
       </summary>
       <div className="stack">

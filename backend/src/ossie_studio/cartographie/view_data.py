@@ -10,6 +10,8 @@ from typing import Any
 from ossie_studio.cartographie.space import Cartographie
 from ossie_studio.cartographie.view_matrix import MATRIX
 from ossie_studio.cartographie.view_matrix_data import build_matrix
+from ossie_studio.cartographie.view_neighbourhood import NEIGHBOURHOOD
+from ossie_studio.cartographie.view_neighbourhood_data import build_neighbourhood
 from ossie_studio.cartographie.view_sankey import SANKEY
 from ossie_studio.cartographie.view_sankey_data import build_sankey
 from ossie_studio.cartographie.views import View, view_formats
@@ -18,6 +20,7 @@ from ossie_studio.cartographie.views import View, view_formats
 VIEW_BUILDERS: dict[str, Callable[[Cartographie, str, View], dict[str, Any]]] = {
     MATRIX: build_matrix,
     SANKEY: build_sankey,
+    NEIGHBOURHOOD: build_neighbourhood,
 }
 
 

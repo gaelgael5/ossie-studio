@@ -532,3 +532,114 @@ def test_sankey_refus_nommes(tmp_path: Path, patch: dict[str, Any], code: str) -
         save_views(tmp_path, "application", [view_from_entry({**SANKEY_VIEW, **patch})])
     assert exc.value.code == code
     assert exc.value.detail["rank"] == 1
+
+
+# --- Voisinage (ticket f0ac44f6) -------------------------------------------------------------
+
+# Autour du portail (échanges ci-dessus) : la banque derrière le paiement (niveau 2), la
+# compensation derrière la banque (niveau 3) ; le portail supporte une étape, elle-même
+# supportée par une autre application (atteinte seulement à travers l'étape).
+NEIGHBOUR_FILES: dict[str, str] = {
+    **EXCHANGE_FILES,
+    **dict(
+        [
+            ("cartographie/types/supporte.schema.yaml", "title: Supporte\nx-archimate: Serving\n"),
+            _obj("application", "BANK", "Banque"),
+            _obj("application", "CLEAR", "Compensation"),
+            _obj("application", "APP2", "Outil métier"),
+            _rel("communique", "F8", "application/PAY", "application/BANK"),
+            _rel("communique", "F9", "application/BANK", "application/CLEAR"),
+            _rel("supporte", "S1", "application/PORT", "etape/E1", "sert"),
+            _rel("supporte", "S2", "application/APP2", "etape/E1"),
+        ]
+    ),
+}
+
+NEIGHBOURS = {"format": "voisinage", "relations": ["communique", "supporte"]}
+
+
+def _levels(view: dict[str, Any]) -> dict[str, int]:
+    return {n["name"]: n["niveau"] for n in view["voisinage"]["noeuds"]}
+
+
+def test_voisinage_niveaux_et_aretes(tmp_path: Path) -> None:
+    """Critères 1 et 3 : parcours en largeur dans les deux sens, toujours jusqu'à 3
+    niveaux ; un objet atteint par deux chemins n'apparaît qu'une fois, au plus proche ;
+    chaque arête porte son type, sa source, sa cible et son libellé."""
+    _write(tmp_path, NEIGHBOUR_FILES)
+    save_views(tmp_path, "application", [view_from_entry(NEIGHBOURS)])
+    [view] = object_views(read_cartographie(tmp_path), "application/PORT", "application")
+    assert _levels(view) == {
+        "Portail client": 0,
+        "Conception": 1,
+        "CRM": 1,
+        "Facturation": 1,
+        "Paiement": 1,
+        "Banque": 2,
+        "Outil métier": 2,
+        "Compensation": 3,
+    }
+    edges = {e["ref"]: e for e in view["voisinage"]["aretes"]}
+    assert edges["supporte/S1"]["relation"] == "supporte"
+    assert (edges["supporte/S1"]["source"], edges["supporte/S1"]["cible"]) == (
+        "application/PORT",
+        "etape/E1",
+    )
+    assert edges["supporte/S1"]["label"] == "sert"
+    # L'arête entre deux voisins (CRM → Facturation) est là aussi.
+    assert "communique/F7" in edges
+    assert view["voisinage"]["relations"] == [
+        {"slug": "communique", "title": "Communique"},
+        {"slug": "supporte", "title": "Supporte"},
+    ]
+    assert view["voisinage"]["tronque_niveau"] is None
+
+
+def test_voisinage_filtre_ni_affiche_ni_traverse(tmp_path: Path) -> None:
+    """Critère 6 : avec le filtre Application, l'étape n'est pas gardée, et l'outil
+    métier, atteint seulement à travers elle, non plus."""
+    _write(tmp_path, NEIGHBOUR_FILES)
+    save_views(
+        tmp_path, "application", [view_from_entry({**NEIGHBOURS, "objets": ["application"]})]
+    )
+    [view] = object_views(read_cartographie(tmp_path), "application/PORT", "application")
+    levels = _levels(view)
+    assert "Conception" not in levels and "Outil métier" not in levels
+    assert levels["Banque"] == 2
+
+
+def test_voisinage_tronque_a_60(tmp_path: Path) -> None:
+    """Critère 4 : 80 voisins directs → 60 objets gardés (les plus proches, puis par nom),
+    et le premier niveau amputé."""
+    many = dict(
+        [_obj("application", f"V{i:02d}", f"Voisin {i:02d}") for i in range(80)]
+        + [
+            _rel("communique", f"H{i:02d}", "application/PORT", f"application/V{i:02d}")
+            for i in range(80)
+        ]
+    )
+    _write(tmp_path, {**NEIGHBOUR_FILES, **many})
+    save_views(tmp_path, "application", [view_from_entry(NEIGHBOURS)])
+    [view] = object_views(read_cartographie(tmp_path), "application/PORT", "application")
+    assert len(view["voisinage"]["noeuds"]) == 60
+    assert view["voisinage"]["tronque_niveau"] == 1
+    kept = {n["ref"] for n in view["voisinage"]["noeuds"]}
+    assert all(e["source"] in kept and e["cible"] in kept for e in view["voisinage"]["aretes"])
+
+
+@pytest.mark.parametrize(
+    ("patch", "code"),
+    [
+        ({"relations": []}, "view_relations_invalid"),
+        ({"relations": ["communique"] * 6}, "view_relations_invalid"),
+        ({"relations": ["inconnue"]}, "view_relation_unknown"),
+        ({"objets": ["inconnu"]}, "view_object_type_unknown"),
+        ({"profondeur": 4}, "view_depth_invalid"),
+    ],
+)
+def test_voisinage_refus_nommes(tmp_path: Path, patch: dict[str, Any], code: str) -> None:
+    _write(tmp_path, NEIGHBOUR_FILES)
+    with pytest.raises(CartographieError) as exc:
+        save_views(tmp_path, "application", [view_from_entry({**NEIGHBOURS, **patch})])
+    assert exc.value.code == code
+    assert exc.value.detail["rank"] == 1

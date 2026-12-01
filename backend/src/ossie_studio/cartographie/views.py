@@ -24,6 +24,7 @@ from typing import Any
 
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.view_matrix import MATRIX, check_matrix
+from ossie_studio.cartographie.view_neighbourhood import NEIGHBOURHOOD, check_neighbourhood
 from ossie_studio.cartographie.view_sankey import SANKEY, check_sankey
 
 VIEWS_KEY = "vues"
@@ -66,6 +67,7 @@ class ViewContext:
 VIEW_CHECKS: dict[str, Callable[[View, int, ViewContext], None]] = {
     MATRIX: check_matrix,
     SANKEY: check_sankey,
+    NEIGHBOURHOOD: check_neighbourhood,
 }
 
 
