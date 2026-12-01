@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { CartoDecisionSummary, CartoDmnMissing, CartoDmnTool, CartoObjectSummary, CartoProblem } from '../apiClient'
+import type { CartoDmnMissing, CartoDmnTool, CartoObjectSummary, CartoProblem } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -15,7 +15,6 @@ import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/un
 import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
 import { DecisionEditor } from './DecisionEditor'
 import type { DecisionView } from './DecisionEditor'
-import { DecisionPreview } from './DecisionPreview'
 import { DecisionToolbox } from './DecisionToolbox'
 import { DECISIONS_TAB_PATH } from './DecisionsTab'
 import { cartoObjectPath } from './ObjectsTab'
@@ -32,8 +31,9 @@ import type { DmnElement } from './urbanDmn'
 // avertissement et « Créer la relation » pré-remplie. Une décision non rattachée demande
 // d'abord son objet détaillé (« Continuer sans » reste possible). Enregistrer contrôle le
 // XML rendu par le composant (comme tout fichier DMN) avant de l'écrire ; Ctrl+S, et une
-// garde en quittant l'écran. Sans le droit « Cartographie : modifier » : le composant n'a
-// pas de mode lecture seule, la page montre l'aperçu et le fichier.
+// garde en quittant l'écran. Sans le droit « Cartographie : modifier » : le même éditeur,
+// en lecture seule (urban-dmn 0.1.1, ticket 9bdd5298), sans boîte à outils, sans
+// enregistrement ni rattachement ; le sélecteur « Schéma / Table » reste.
 
 const EDITOR_ID = 'carto-decision'
 const KNOWN_RELATIONS = ['Access', 'Association']
@@ -82,11 +82,13 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const data = decision.data
   const detail = data?.detail_of ?? null
   const asking = canWrite && data !== undefined && !detail && !continued
-  const editing = canWrite && data !== undefined && !asking
+  // L'éditeur s'ouvre pour tous ; il ne modifie que pour qui a le droit d'écrire.
+  const showEditor = data !== undefined && !asking
+  const editing = canWrite && showEditor
   const content = useQuery({
     queryKey: [...summaryKey, 'contenu'],
     queryFn: () => api.getCartoDecisionContent(spaceId, branchId, decisionKey),
-    enabled: editing,
+    enabled: showEditor,
     // L'éditeur garde le modèle en cours : on ne le recharge pas dans son dos.
     refetchOnWindowFocus: false,
   })
@@ -234,7 +236,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
           onContinue={() => setContinued(true)}
         />
       ) : null}
-      {editing ? (
+      {showEditor ? (
         <>
           <div className="carto-dmn-bar">
             <div className="curation-filters" role="group" aria-label={t('cartoDmnView')}>
@@ -250,7 +252,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                 </button>
               ))}
             </div>
-            {data?.version && data.version !== '1.6' ? (
+            {editing && data?.version && data.version !== '1.6' ? (
               <span className="muted small">{t('cartoDmnSavedAs16', { version: data.version })}</span>
             ) : null}
           </div>
@@ -268,15 +270,16 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
               />
             </div>
           ))}
-          <div className="carto-dmn-layout">
-            <DecisionToolbox groups={toolbox.data?.groupes ?? []} disabled={!ready} onPick={place} />
+          <div className={`carto-dmn-layout${editing ? '' : ' carto-dmn-layout-readonly'}`}>
+            {editing ? <DecisionToolbox groups={toolbox.data?.groupes ?? []} disabled={!ready} onPick={place} /> : null}
             {content.isLoading ? <p className="muted">{t('loading')}</p> : null}
             {content.data ? (
               <DecisionEditor
                 xml={content.data.content}
                 references={content.data.references}
                 view={view}
-                onChanged={() => setDirty(true)}
+                readOnly={!editing}
+                onChanged={editing ? () => setDirty(true) : undefined}
                 onReady={(opened) => {
                   element.current = opened
                   setReady(true)
@@ -288,7 +291,6 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
           </div>
         </>
       ) : null}
-      {data && !canWrite ? <ReadOnlyDecision decision={data} /> : null}
       {attaching && data ? (
         <AttachDecisionDialog
           spaceId={spaceId}
@@ -337,41 +339,6 @@ function Problems({ problems }: { problems: CartoProblem[] }) {
         ))}
       </ul>
     </section>
-  )
-}
-
-/** Sans le droit d'écrire : les nombres, l'aperçu du dessin et le fichier tel qu'il est
- * rangé (le composant n'a pas de mode lecture seule). */
-function ReadOnlyDecision({ decision: data }: { decision: CartoDecisionSummary & { content: string } }) {
-  const { t } = useTranslation()
-  return (
-    <>
-      <section className="panel carto-section" aria-label={t('cartoDecisionDetailField')}>
-        <div className="carto-chips">
-          <span className="carto-prop-chip">{t('cartoDmnDecisionsCount', { count: data.decisions })}</span>
-          <span className="carto-prop-chip">{t('cartoDmnInputsCount', { count: data.inputs })}</span>
-          <span className="carto-prop-chip">{t('cartoDmnSourcesCount', { count: data.sources })}</span>
-          <span className="carto-prop-chip">{t('cartoDmnKnowledgeCount', { count: data.knowledge_models })}</span>
-          <span className="carto-prop-chip">{t('cartoDmnTablesCount', { count: data.tables })}</span>
-          {data.unattached_inputs > 0 ? (
-            <span className="carto-prop-chip carto-chip-warn">
-              {t('cartoDmnUnattachedInputs', { count: data.unattached_inputs })}
-            </span>
-          ) : null}
-        </div>
-      </section>
-      <section className="panel carto-section" aria-label={t('cartoImportPreview')}>
-        <h2 className="carto-detail-title">{t('cartoImportPreview')}</h2>
-        <div className="carto-import-preview">
-          <DecisionPreview preview={data.preview} width={900} height={380} labels />
-        </div>
-        <p className="info-note">{t('cartoDecisionReadOnlyNote')}</p>
-      </section>
-      <section className="panel carto-section" aria-label={t('cartoFile')}>
-        <h2 className="carto-detail-title">{t('cartoFile')}</h2>
-        <pre className="carto-file">{data.content}</pre>
-      </section>
-    </>
   )
 }
 

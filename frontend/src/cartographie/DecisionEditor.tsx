@@ -9,8 +9,8 @@ import type { DmnElement } from './urbanDmn'
 // XML tel quel et les objets référencés avec leur nom à jour (il les applique). Son thème
 // suit celui d'Ossie par le raccord `--urban-dmn-*` de styles.css. Le composant montre
 // soit le schéma, soit la table d'une décision (pas les deux côte à côte) : `view` passe
-// de l'un à l'autre. Il n'a pas de mode lecture seule : sans le droit d'écrire, la page
-// montre l'aperçu à la place.
+// de l'un à l'autre. Sans le droit d'écrire, il s'ouvre en lecture seule (urban-dmn 0.1.1,
+// ticket 9bdd5298) : on navigue, on ouvre la table, rien ne se modifie.
 
 export type DecisionView = 'schema' | 'table'
 
@@ -18,13 +18,15 @@ interface Props {
   xml: string
   references: CartoDmnObject[]
   view: DecisionView
+  /** Lecture seule : posée avant l'ajout de l'élément à la page (lue à sa création). */
+  readOnly?: boolean
   /** À chaque modification du modèle (indicateur « modifié »). */
   onChanged?: () => void
   /** Une fois la décision ouverte : l'élément, pour la pose et l'enregistrement. */
   onReady?: (element: DmnElement) => void
 }
 
-export function DecisionEditor({ xml, references, view, onChanged, onReady }: Props) {
+export function DecisionEditor({ xml, references, view, readOnly = false, onChanged, onReady }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const element = useRef<DmnElement | null>(null)
@@ -42,6 +44,7 @@ export function DecisionEditor({ xml, references, view, onChanged, onReady }: Pr
       .then(() => {
         if (cancelled || !container) return
         const created = document.createElement(DMN_TAG) as DmnElement
+        created.readOnly = readOnly
         created.delegates = {
           resolveObjectName: (ref) => latest.current.references.find((r) => r.cle === ref.cle)?.nom,
         }
@@ -64,7 +67,7 @@ export function DecisionEditor({ xml, references, view, onChanged, onReady }: Pr
       element.current = null
       container?.replaceChildren()
     }
-  }, [xml, references])
+  }, [xml, references, readOnly])
 
   useEffect(() => {
     const current = element.current

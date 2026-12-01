@@ -30,8 +30,12 @@ class FakeDmn extends HTMLElement {
   openedDecisionId: string | undefined = undefined
   lastError: string | undefined = undefined
   originalVersion = '1.5'
+  readOnly = false
+  /** Le mode lu à l'ajout à la page (le vrai composant le lit à sa création). */
+  readOnlyAtConnect: boolean | null = null
   connectedCallback() {
     FakeDmn.last = this
+    this.readOnlyAtConnect = this.readOnly
   }
   setXml(xml: string, options: { referencedObjects?: unknown } = {}) {
     this.opened = { xml, referencedObjects: options.referencedObjects }
@@ -263,11 +267,57 @@ describe('Cartographie — ouvrir et enregistrer une décision (ticket 370d1409)
     await editor()
   })
 
-  it('sans le droit d’écrire : pas d’éditeur, l’aperçu et le fichier (critère 5)', async () => {
-    setup({ capabilities: ['cartographie:read'] })
-    expect(await screen.findByText('lecture seule')).toBeInTheDocument()
-    expect(await screen.findByText(XML)).toBeInTheDocument()
+  it('qui peut modifier : l’éditeur n’est pas en lecture seule (ticket 9bdd5298, critère 6)', async () => {
+    setup()
+    const element = await editor()
+    expect(element.readOnlyAtConnect).toBe(false)
+    expect(await screen.findByRole('button', { name: 'Poser Client (Donnée d’entrée)' })).toBeInTheDocument()
+  })
+})
+
+describe('Cartographie — décision en lecture seule (ticket 9bdd5298)', () => {
+  const READER = ['cartographie:read']
+
+  it('l’éditeur s’ouvre en lecture seule, posée avant l’ajout à la page, avec les noms à jour (critère 1)', async () => {
+    const calls = setup({ capabilities: READER })
+    const element = await editor()
+    expect(element.readOnlyAtConnect).toBe(true)
+    expect(element.opened).toEqual({ xml: XML, referencedObjects: REFERENCES })
+    expect(screen.getByText('lecture seule')).toBeInTheDocument()
+    // Pas de boîte à outils : ses objets ne sont pas demandés.
+    expect(calls.some((c) => c.path.includes('/outils'))).toBe(false)
+  })
+
+  it('ni boîte à outils, ni « Enregistrer », ni rattachement (critère 2)', async () => {
+    setup({ capabilities: READER })
+    await editor()
+    expect(screen.queryByRole('button', { name: /^Poser / })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
-    expect(FakeDmn.last).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Changer l’objet détaillé…' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
+  })
+
+  it('décision non rattachée : pas de proposition, l’éditeur s’ouvre directement (critère 2)', async () => {
+    setup({ capabilities: READER, detail: false })
+    const element = await editor()
+    expect(element.readOnlyAtConnect).toBe(true)
+    expect(screen.queryByRole('region', { name: 'Rattacher cette décision à un objet de la cartographie' })).not.toBeInTheDocument()
+  })
+
+  it('le sélecteur « Schéma / Table » fonctionne (critère 3)', async () => {
+    setup({ capabilities: READER })
+    const element = await editor()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Table' }))
+    await waitFor(() => expect(element.openedDecisionId).toBe('Decision_1'))
+    await user.click(screen.getByRole('button', { name: 'Schéma' }))
+    expect(element.openedDecisionId).toBeUndefined()
+  })
+
+  it('jamais « modifié, non enregistré » (critère 4)', async () => {
+    setup({ capabilities: READER })
+    const element = await editor()
+    element.dispatchEvent(new Event('urban-dmn-change'))
+    await waitFor(() => expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument())
   })
 })

@@ -29,6 +29,8 @@ export interface DmnReference extends DmnObjectRef {
 }
 
 export interface DmnElement extends HTMLElement {
+  /** Lecture seule (0.1.1) : le même éditeur, verrouillé ; posé avant l'ajout à la page. */
+  readOnly: boolean
   delegates: { resolveObjectName?: (ref: DmnObjectRef) => string | undefined }
   setXml: (xml: string, options?: { referencedObjects?: ReadonlyArray<CartoDmnObject> }) => void
   getXml: () => string
