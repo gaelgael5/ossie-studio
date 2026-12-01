@@ -12,7 +12,12 @@ from httpx import AsyncClient
 
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.presentation_tree import build_tree
-from ossie_studio.cartographie.presentations import Column, Presentation, parse_presentations
+from ossie_studio.cartographie.presentations import (
+    Column,
+    Presentation,
+    TreeLabel,
+    parse_presentations,
+)
 from ossie_studio.cartographie.space import read_cartographie, save_presentations
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
@@ -268,6 +273,18 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
     # Sans ordre réglé : par nom (Collecte, Conception).
     assert [n["key"] for n in detail["presentations"][0]["arbre"]["noeuds"]] == ["E2", "E1"]
+    # Étiquettes (ticket 1fb8fac3) : le titre de leur relation arrive avec la fiche.
+    labelled = {
+        "format": "arbre",
+        "relation": "compose",
+        "etiquettes": [{"relation": "compose", "sens": "entrantes"}],
+    }
+    saved_labels = await api_space.client.put(
+        f"{base}/types/chaine/presentations", json={"presentations": [labelled]}
+    )
+    assert saved_labels.status_code == 200, saved_labels.text
+    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    assert detail["presentations"][0]["tree_label_titles"] == ["Compose"]
     # Le titre du bloc (ticket 99ea4fc6), sans les espaces autour, arrive avec la fiche.
     titled = await api_space.client.put(
         f"{base}/types/chaine/presentations",
@@ -317,6 +334,16 @@ TREE_FILES: dict[str, str] = {
             _compose("C21", "etape/E2", "etape/S4"),
             _compose("C22", "etape/S4", "etape/E2"),
             _compose("C23", "etape/E2", "chaine/X"),
+            # Étiquettes (ticket 1fb8fac3) : des applications supportent l'analyse (S2).
+            _type("application", "title: Application\nx-archimate: ApplicationComponent\n"),
+            _type("supporte", "title: Supporte\nx-archimate: Serving\n"),
+            *[_object("application", f"A{i}", f"Appli {chr(72 - i)}") for i in range(1, 8)],
+            *[
+                _object(
+                    "supporte", f"P{i}", f"P{i}", f"source: application/A{i}\ncible: etape/S2\n"
+                )
+                for i in range(1, 8)
+            ],
         ]
     ),
 }
@@ -387,4 +414,51 @@ def test_arbre_reglage(root: Path) -> None:
     with pytest.raises(CartographieError):
         parse_presentations(
             {"presentations": [{"format": "arbre", "relation": "compose", "profondeur": "3"}]}
+        )
+
+
+def test_arbre_etiquettes(tree_space: Any) -> None:
+    """Ticket 1fb8fac3, critères 1 et 3 : chaque nœud porte les objets reliés par la
+    relation d'étiquettes (ici les applications qui le supportent), rangés par nom."""
+    supports = TreeLabel("supporte", "entrantes", ("application",))
+    tree = build_tree(
+        tree_space, "chaine/OOH", Presentation("arbre", "compose", tree_labels=(supports,))
+    )
+    conception = tree["noeuds"][1]
+    analyse = next(n for n in conception["enfants"] if n["key"] == "S2")
+    [apps] = analyse["etiquettes"]
+    assert [a["name"] for a in apps] == [f"Appli {c}" for c in "ABCDEFG"]
+    assert (apps[0]["ref"], apps[0]["type_title"]) == ("application/A7", "Application")
+    assert conception["etiquettes"] == [[]]
+    # Sans étiquettes réglées : pas de clé (comportement de 1b8195c5).
+    plain = build_tree(tree_space, "chaine/OOH", Presentation("arbre", "compose"))
+    assert "etiquettes" not in plain["noeuds"][0]
+
+
+def test_arbre_etiquettes_reglage(root: Path) -> None:
+    """Critère 6 et contrôles : au plus deux relations, connues, sens et types connus ;
+    écrites pour un arbre seulement."""
+    labels = (TreeLabel("compose", "entrantes"), TreeLabel("compose", objects=("etape",)))
+    item = Presentation("arbre", "compose", tree_labels=labels)
+    save_presentations(root, "chaine", [item])
+    assert read_cartographie(root).presentations["chaine"] == [item]
+    assert item.payload()["etiquettes"] == [
+        {"relation": "compose", "sens": "entrantes"},
+        {"relation": "compose", "sens": "sortantes", "objets": ["etape"]},
+    ]
+    assert "etiquettes" not in Presentation("chevrons", "compose", tree_labels=labels).payload()
+    refused = [
+        ((TreeLabel("compose"),) * 3, "presentation_tree_labels_too_many"),
+        ((TreeLabel("inconnue"),), "presentation_relation_unknown"),
+        ((TreeLabel("compose", "partout"),), "presentation_direction_unknown"),
+        ((TreeLabel("compose", objects=("inconnu",)),), "presentation_object_type_unknown"),
+    ]
+    for bad, code in refused:
+        with pytest.raises(CartographieError) as exc:
+            save_presentations(root, "chaine", [Presentation("arbre", "compose", tree_labels=bad)])
+        assert exc.value.code == code
+        assert exc.value.detail["rank"] == 1
+    with pytest.raises(CartographieError):
+        parse_presentations(
+            {"presentations": [{"format": "arbre", "relation": "compose", "etiquettes": "x"}]}
         )

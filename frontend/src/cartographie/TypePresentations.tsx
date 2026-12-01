@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../apiClient'
-import type { CartoPresentation, CartoPresentationColumn } from '../apiClient'
+import type { CartoPresentation, CartoPresentationColumn, CartoTreeLabelSpec } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -22,6 +22,8 @@ const MAX_COLUMNS = 10
 // Profondeur d'un arbre (ticket 1b8195c5) : 3 niveaux par défaut, 5 au plus.
 const DEFAULT_DEPTH = 3
 const MAX_DEPTH = 5
+// Relations montrées en étiquettes sur les nœuds d'un arbre (ticket 1fb8fac3).
+const MAX_TREE_LABELS = 2
 
 type Row = CartoPresentation
 
@@ -220,24 +222,107 @@ function ColumnsEditor({
   )
 }
 
-/** Le filtre sur les objets reliés : leurs types (ticket f827943f) ; aucun : tous. */
-function ObjectsFilter({
+/** Les étiquettes d'un arbre (ticket 1fb8fac3) : une deuxième et une troisième relation,
+ * chacune avec son sens et son filtre par type d'objet, montrées sur chaque nœud. */
+function TreeLabelsEditor({
+  relationTypes,
   objectTypes,
   value,
   rank,
   disabled,
   onChange,
 }: {
+  relationTypes: { slug: string; title: string }[]
+  objectTypes: { slug: string; title: string }[]
+  value: CartoTreeLabelSpec[]
+  rank: number
+  disabled: boolean
+  onChange: (value: CartoTreeLabelSpec[]) => void
+}) {
+  const { t } = useTranslation()
+  const set = (index: number, patch: Partial<CartoTreeLabelSpec>) =>
+    onChange(value.map((label, i) => (i === index ? { ...label, ...patch } : label)))
+  return (
+    <div className="stack carto-tree-labels" role="group" aria-label={t('cartoTreeLabelsOf', { rank })}>
+      <span className="muted small">{t('cartoTreeLabels')}</span>
+      {value.map((label, i) => {
+        const n = i + 2
+        return (
+          <div key={i} className="row carto-tree-label-line">
+            <select
+              className="select"
+              aria-label={t('cartoTreeLabelRelationOf', { n, rank })}
+              value={label.relation}
+              disabled={disabled}
+              onChange={(e) => set(i, { relation: e.target.value })}
+            >
+              <option value="">{t('cartoPresentationChooseRelation')}</option>
+              {relationTypes.map((rt) => (
+                <option key={rt.slug} value={rt.slug}>
+                  {rt.title}
+                </option>
+              ))}
+            </select>
+            <select
+              className="select carto-presentation-direction"
+              aria-label={t('cartoTreeLabelDirectionOf', { n, rank })}
+              value={label.sens}
+              disabled={disabled}
+              onChange={(e) => set(i, { sens: e.target.value as CartoTreeLabelSpec['sens'] })}
+            >
+              <option value="sortantes">{t('cartoPresentationOutgoing')}</option>
+              <option value="entrantes">{t('cartoPresentationIncoming')}</option>
+            </select>
+            <ObjectsFilter
+              objectTypes={objectTypes}
+              value={label.objets ?? []}
+              rank={rank}
+              disabled={disabled}
+              label={t('cartoTreeLabelObjectsOf', { n, rank })}
+              onChange={(objets) => set(i, { objets })}
+            />
+            {!disabled ? (
+              <IconButton
+                icon="remove"
+                label={t('cartoTreeLabelRemove', { n, rank })}
+                onClick={() => onChange(value.filter((_l, j) => j !== i))}
+              />
+            ) : null}
+          </div>
+        )
+      })}
+      {!disabled && value.length < MAX_TREE_LABELS ? (
+        <div className="row">
+          <button type="button" className="btn btn-sm" onClick={() => onChange([...value, { relation: '', sens: 'sortantes' }])}>
+            {t('cartoTreeLabelAdd')}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** Le filtre sur les objets reliés : leurs types (ticket f827943f) ; aucun : tous. */
+function ObjectsFilter({
+  objectTypes,
+  value,
+  rank,
+  disabled,
+  label,
+  onChange,
+}: {
   objectTypes: { slug: string; title: string }[]
   value: string[]
   rank: number
   disabled: boolean
+  /** Le nom accessible du choix ; défaut : celui du filtre de la présentation. */
+  label?: string
   onChange: (value: string[]) => void
 }) {
   const { t } = useTranslation()
   return (
     <details className="carto-presentation-objects">
-      <summary aria-label={t('cartoPresentationObjectsOf', { rank })}>
+      <summary aria-label={label ?? t('cartoPresentationObjectsOf', { rank })}>
         {value.length === 0
           ? t('cartoPresentationObjectsAll')
           : value.map((v) => objectTypes.find((ot) => ot.slug === v)?.title ?? v).join(', ')}
@@ -296,6 +381,15 @@ export function TypePresentations({
       ...(r.titre?.trim() ? { titre: r.titre.trim() } : {}),
       ...(r.format === 'tableau' && r.colonnes?.length ? { colonnes: r.colonnes } : {}),
       ...(r.format === 'arbre' ? { profondeur: r.profondeur ?? DEFAULT_DEPTH } : {}),
+      ...(r.format === 'arbre' && r.etiquettes?.length
+        ? {
+            etiquettes: r.etiquettes.map((e) => ({
+              relation: e.relation,
+              sens: e.sens,
+              ...(e.objets?.length ? { objets: e.objets } : {}),
+            })),
+          }
+        : {}),
     }))
   const dirty = JSON.stringify(clean(rows)) !== JSON.stringify(clean(saved))
   const save = useMutation({
@@ -389,6 +483,16 @@ export function TypePresentations({
                   />
                 </label>
               ) : null}
+              {row.format === 'arbre' ? (
+                <TreeLabelsEditor
+                  relationTypes={relationTypes}
+                  objectTypes={objectTypes}
+                  value={row.etiquettes ?? []}
+                  rank={rank}
+                  disabled={readOnly}
+                  onChange={(etiquettes) => update(index, { etiquettes })}
+                />
+              ) : null}
               {row.format === 'tableau' ? (
                 <ColumnsEditor
                   spaceId={spaceId}
@@ -437,7 +541,7 @@ export function TypePresentations({
             className="btn btn-primary btn-sm"
             busy={save.isPending}
             busyText={t('cartoLabelsSaveBusy')}
-            disabled={!dirty || rows.some((r) => !r.relation)}
+            disabled={!dirty || rows.some((r) => !r.relation || (r.etiquettes ?? []).some((e) => !e.relation))}
             onClick={() => save.mutate()}
           >
             {t('cartoPresentationsSave')}

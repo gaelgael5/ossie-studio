@@ -245,6 +245,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_presentation_column_source_unknown",
     "carto_presentation_column_unknown",
     "carto_presentation_depth_invalid",
+    "carto_presentation_tree_labels_too_many",
     "carto_property_hidden_required",
     "carto_type_not_found",
     "carto_type_archimate_frozen",

@@ -24,7 +24,10 @@ les objets reliés par un type de relation :
   colonne et n'y figure pas. Sur une présentation `chevrons`, elle est ignorée à la
   lecture et jamais écrite ;
 - `profondeur` (format `arbre` seulement, ticket 1b8195c5) : nombre de niveaux suivis
-  depuis l'objet de la fiche, de 1 à 5, 3 si absente. Ignorée sur les autres formats.
+  depuis l'objet de la fiche, de 1 à 5, 3 si absente. Ignorée sur les autres formats ;
+- `etiquettes` (format `arbre` seulement, ticket 1fb8fac3) : 0 à 2 entrées
+  `{relation, sens, objets}`, une deuxième et une troisième relation montrées en
+  étiquettes sur chaque nœud (« les applications qui supportent une sous-capacité »).
 
 L'écran calcule l'affichage à partir des relations de la fiche (elles portent déjà
 leurs propriétés) : rien n'est calculé ici, seul le réglage est lu, contrôlé et écrit.
@@ -54,6 +57,23 @@ MAX_COLUMNS = 10
 # Profondeur d'un arbre : 3 niveaux si elle n'est pas réglée, 5 au plus (Gael).
 DEFAULT_DEPTH = 3
 MAX_DEPTH = 5
+# Étiquettes d'un arbre : une deuxième et une troisième relation, facultative (Gael).
+MAX_TREE_LABELS = 2
+
+
+@dataclass(frozen=True)
+class TreeLabel:
+    """Une relation montrée en étiquettes sur chaque nœud d'un arbre."""
+
+    relation: str
+    direction: str = "sortantes"
+    objects: tuple[str, ...] = ()
+
+    def payload(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"relation": self.relation, "sens": self.direction}
+        if self.objects:
+            out["objets"] = list(self.objects)
+        return out
 
 
 @dataclass(frozen=True)
@@ -78,6 +98,7 @@ class Presentation:
     title: str = ""
     columns: tuple[Column, ...] = ()
     depth: int | None = None
+    tree_labels: tuple[TreeLabel, ...] = ()
 
     @property
     def tree_depth(self) -> int:
@@ -102,6 +123,8 @@ class Presentation:
             out["colonnes"] = [column.payload() for column in self.columns]
         if self.format == TREE and self.depth is not None:
             out["profondeur"] = self.depth
+        if self.format == TREE and self.tree_labels:
+            out["etiquettes"] = [label.payload() for label in self.tree_labels]
         return out
 
 
@@ -129,8 +152,10 @@ def parse_presentations(data: Mapping[str, Any]) -> list[Presentation]:
         columns = _parse_columns(entry.get("colonnes") if isinstance(entry, dict) else None)
         depth = entry.get("profondeur") if isinstance(entry, dict) else None
         depth_ok = depth is None or (isinstance(depth, int) and not isinstance(depth, bool))
+        labels = _parse_tree_labels(entry.get("etiquettes") if isinstance(entry, dict) else None)
         if (
             columns is None
+            or labels is None
             or not depth_ok
             or not all(isinstance(f, str) for f in [*fields, order_on, title])
             or not (isinstance(objects, list) and all(isinstance(o, str) for o in objects))
@@ -150,9 +175,34 @@ def parse_presentations(data: Mapping[str, Any]) -> list[Presentation]:
                 str(title),
                 columns if fmt == TABLE else (),
                 depth if fmt == TREE else None,
+                labels if fmt == TREE else (),
             )
         )
     return out
+
+
+def _parse_tree_labels(raw: Any) -> tuple[TreeLabel, ...] | None:
+    """Les étiquettes d'un arbre (absentes : aucune) ; None si illisibles."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        return None
+    labels: list[TreeLabel] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            return None
+        relation = entry.get("relation")
+        direction = entry.get("sens", "sortantes")
+        objects = entry.get("objets") or []
+        if not (
+            isinstance(relation, str)
+            and isinstance(direction, str)
+            and isinstance(objects, list)
+            and all(isinstance(o, str) for o in objects)
+        ):
+            return None
+        labels.append(TreeLabel(relation, direction, tuple(objects)))
+    return tuple(labels)
 
 
 def _parse_columns(raw: Any) -> tuple[Column, ...] | None:
@@ -244,6 +294,39 @@ def check_presentations(
             raise CartographieError(
                 "presentation_depth_invalid", status=400, rank=rank, min=1, max=MAX_DEPTH
             )
+        if item.format == TREE:
+            _check_tree_labels(item, rank, relation_properties, known_objects)
+
+
+def _check_tree_labels(
+    item: Presentation,
+    rank: int,
+    relation_properties: Mapping[str, Iterable[str]],
+    known_objects: set[str],
+) -> None:
+    """Les étiquettes d'un arbre : au plus deux, chacune un type de relation de l'espace,
+    un sens connu, des types d'objet connus (mêmes codes que la présentation)."""
+    if len(item.tree_labels) > MAX_TREE_LABELS:
+        raise CartographieError(
+            "presentation_tree_labels_too_many", status=400, rank=rank, max=MAX_TREE_LABELS
+        )
+    for label in item.tree_labels:
+        if label.relation not in relation_properties:
+            raise CartographieError(
+                "presentation_relation_unknown", status=400, rank=rank, relation=label.relation
+            )
+        if label.direction not in DIRECTIONS:
+            raise CartographieError(
+                "presentation_direction_unknown",
+                status=400,
+                rank=rank,
+                direction=label.direction,
+            )
+        for object_type in label.objects:
+            if object_type not in known_objects:
+                raise CartographieError(
+                    "presentation_object_type_unknown", status=400, rank=rank, type=object_type
+                )
 
 
 def _check_columns(

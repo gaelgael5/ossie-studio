@@ -6568,6 +6568,21 @@ body.split-dragging {
 .carto-tree-label:hover { text-decoration: underline; }
 .carto-tree-repeat > .carto-tree-row .carto-tree-label { color: var(--muted); font-weight: 400; }
 .carto-tree-actions { gap: 6px; margin-left: auto; }
+/* Étiquettes des nœuds (ticket 1fb8fac3) : à droite ; la deuxième relation en pastilles
+   pleines, la troisième en pastilles cerclées (pas seulement la couleur). */
+.carto-tree-tags { margin-left: auto; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.carto-tree-tag-group { gap: 4px; flex-wrap: wrap; }
+.carto-tree-tag {
+  border: 1px solid var(--border-strong); border-radius: 999px; padding: 1px 8px;
+  font: inherit; font-size: 0.78rem; cursor: pointer; background: var(--muted-bg); color: var(--text);
+}
+.carto-tree-tag-2 .carto-tree-tag { background: transparent; border-style: dashed; }
+.carto-tree-tag:hover { border-color: var(--primary); }
+.carto-tree-tag.active { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.carto-tree-tag-more { background: transparent; color: var(--muted); }
+.carto-tree-labels { flex: 1 1 100%; }
+.carto-tree-label-line { gap: 8px; flex-wrap: wrap; align-items: center; }
+.carto-tree-label-line > .select { width: 220px; flex: none; }
 .carto-presentation-columns-list { flex-wrap: wrap; gap: 6px; align-items: center; }
 .carto-chevron-link:hover { text-decoration: underline; }
 .carto-chevron-order {

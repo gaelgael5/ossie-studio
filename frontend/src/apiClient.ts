@@ -2113,6 +2113,25 @@ export interface CartoPresentation {
   colonnes?: CartoPresentationColumn[]
   /** Niveaux suivis par un arbre, de 1 à 5 ; absent : 3 (format `arbre`, ticket 1b8195c5). */
   profondeur?: number
+  /** Relations montrées en étiquettes sur chaque nœud d'un arbre, 2 au plus (ticket 1fb8fac3). */
+  etiquettes?: CartoTreeLabelSpec[]
+}
+
+/** Une relation d'étiquettes d'un arbre : type de relation, sens, filtre par type d'objet. */
+export interface CartoTreeLabelSpec {
+  relation: string
+  sens: 'sortantes' | 'entrantes'
+  objets?: string[]
+}
+
+/** Un objet montré en étiquette sur un nœud d'arbre (ticket 1fb8fac3). */
+export interface CartoTreeTag {
+  ref: CartoRef
+  key: string
+  name: string
+  type: string
+  type_title: string
+  documentation: string
 }
 
 /** Un nœud de l'arbre d'une présentation, construit par le serveur (ticket 1b8195c5). */
@@ -2128,6 +2147,8 @@ export interface CartoTreeNode {
   /** Déjà présent plus haut : montré, mais pas déplié. */
   deja_present: boolean
   enfants: CartoTreeNode[]
+  /** Par relation d'étiquettes réglée, ses objets rangés par nom (ticket 1fb8fac3). */
+  etiquettes?: CartoTreeTag[][]
 }
 
 export interface CartoObjectPresentation extends CartoPresentation {
@@ -2136,6 +2157,8 @@ export interface CartoObjectPresentation extends CartoPresentation {
   column_titles?: string[]
   /** L'arbre (format `arbre`) : premier niveau, chaque nœud avec ses enfants. */
   arbre?: { noeuds: CartoTreeNode[]; tronque: boolean }
+  /** Le titre de chaque relation d'étiquettes, dans l'ordre du réglage. */
+  tree_label_titles?: string[]
 }
 
 /** Une valeur de l'objet dans un référentiel lié : `empty` (rien à vérifier),

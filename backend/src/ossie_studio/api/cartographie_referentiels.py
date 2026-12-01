@@ -36,8 +36,10 @@ from ossie_studio.cartographie.labels import MAX_LABELS, TypeLabel
 from ossie_studio.cartographie.presentations import (
     MAX_COLUMNS,
     MAX_PRESENTATIONS,
+    MAX_TREE_LABELS,
     Column,
     Presentation,
+    TreeLabel,
 )
 from ossie_studio.cartographie.referentiel_links import (
     KeyIndex,
@@ -574,6 +576,13 @@ class ColumnBody(BaseModel):
     propriete: str = Field(max_length=200)
 
 
+class TreeLabelBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    relation: str = Field(max_length=200)
+    sens: str = Field(default="sortantes", max_length=20)
+    objets: list[str] = Field(default_factory=list, max_length=200)
+
+
 class PresentationBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     format: str = Field(max_length=40)
@@ -588,6 +597,8 @@ class PresentationBody(BaseModel):
     colonnes: list[ColumnBody] = Field(default_factory=list, max_length=MAX_COLUMNS * 10)
     # Profondeur d'un arbre (ticket 1b8195c5) ; hors de 1 à 5, refus nommé.
     profondeur: int | None = None
+    # Étiquettes d'un arbre (ticket 1fb8fac3) ; au-delà de 2, refus nommé.
+    etiquettes: list[TreeLabelBody] = Field(default_factory=list, max_length=MAX_TREE_LABELS * 10)
 
 
 class PresentationsBody(BaseModel):
@@ -622,6 +633,14 @@ async def save_presentations_route(
             b.titre.strip(),
             tuple(Column(c.sur.strip(), c.propriete.strip()) for c in b.colonnes),
             b.profondeur,
+            tuple(
+                TreeLabel(
+                    e.relation.strip(),
+                    e.sens.strip() or "sortantes",
+                    tuple(dict.fromkeys(o.strip() for o in e.objets if o.strip())),
+                )
+                for e in b.etiquettes
+            ),
         )
         for b in body.presentations
     ]

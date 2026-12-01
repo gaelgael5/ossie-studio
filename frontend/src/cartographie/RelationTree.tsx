@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { CartoObjectDetail, CartoObjectPresentation, CartoTreeNode } from '../apiClient'
+import type { CartoObjectDetail, CartoObjectPresentation, CartoTreeNode, CartoTreeTag } from '../apiClient'
 import { Icon } from '../components/IconButton'
 import { RelatedDoc } from './RelationChevrons'
 import type { RelatedItem } from './RelationChevrons'
@@ -14,9 +14,17 @@ import type { RelatedItem } from './RelationChevrons'
 // montre sa documentation sous le bloc, comme un chevron. Accessible au clavier : flèches
 // haut et bas pour se déplacer, droite pour déplier, gauche pour replier, Entrée pour le
 // détail.
+//
+// Étiquettes (ticket 1fb8fac3) : sur chaque nœud, à droite, les objets reliés par une
+// deuxième puis une troisième relation réglée (les applications qui supportent une
+// sous-capacité), par nom ; les deux familles se distinguent par leur style et par le
+// titre de leur relation (infobulle, nom accessible). Au-delà de 4, « +N » déplie le
+// reste. Un clic sur une étiquette montre sa documentation, comme un nœud.
 
 /** Le chemin d'un nœud dans l'arbre : un même objet peut y paraître deux fois. */
 const ROOT = 'r'
+/** Étiquettes montrées d'une relation sur un nœud avant « +N ». */
+const TAGS_SHOWN = 4
 
 type Flat = { path: string; parent: string | null; level: number; node: CartoTreeNode | null }
 
@@ -52,7 +60,9 @@ export function RelationTree({ detail, presentation }: { detail: CartoObjectDeta
   // À l'ouverture : la racine dépliée, le premier niveau visible et replié.
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set([ROOT]))
   const [focused, setFocused] = useState<string>(ROOT)
-  const [picked, setPicked] = useState<string | null>(null)
+  // L'élément dont le détail est montré : un nœud (son chemin) ou une étiquette.
+  const [picked, setPicked] = useState<{ id: string; item: RelatedItem } | null>(null)
+  const [openTags, setOpenTags] = useState<Set<string>>(() => new Set())
   const items = useRef(new Map<string, HTMLLIElement>())
   const flat = visible(nodes, expanded)
   const byPath = new Map(flat.map((f) => [f.path, f]))
@@ -62,7 +72,62 @@ export function RelationTree({ detail, presentation }: { detail: CartoObjectDeta
     const node = byPath.get(path)?.node
     return node ? { name: node.name, key: node.key, ref: node.ref, exists: true, documentation: node.documentation } : null
   }
-  const chosen = picked ? itemOf(picked) : null
+  const chosen = picked?.item ?? null
+  const pick = (id: string, item: RelatedItem | null) =>
+    setPicked((current) => (current?.id === id || !item ? null : { id, item }))
+  const tagItem = (tag: CartoTreeTag): RelatedItem => ({ name: tag.name, key: tag.key, ref: tag.ref, exists: true, documentation: tag.documentation })
+  const labelTitles = presentation.tree_label_titles ?? []
+  const tags = (path: string, node: CartoTreeNode) => {
+    const groups = node.etiquettes ?? []
+    if (!groups.some((g) => g.length > 0)) return null
+    return (
+      <span className="row carto-tree-tags">
+        {groups.map((group, g) => {
+          const relation = labelTitles[g] ?? ''
+          const key = `${path}:${g}`
+          const all = openTags.has(key)
+          const shown = all ? group : group.slice(0, TAGS_SHOWN)
+          const more = group.length - shown.length
+          return (
+            <span key={g} className={`row carto-tree-tag-group carto-tree-tag-${g + 1}`}>
+              {shown.map((tag) => {
+                const id = `tag:${key}:${tag.ref}`
+                return (
+                  <button
+                    key={tag.ref}
+                    type="button"
+                    className={`carto-tree-tag${picked?.id === id ? ' active' : ''}`}
+                    title={relation}
+                    aria-label={t('cartoTreeTag', { relation, name: tag.name })}
+                    aria-pressed={picked?.id === id}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      pick(id, tagItem(tag))
+                    }}
+                  >
+                    {tag.name}
+                  </button>
+                )
+              })}
+              {more > 0 ? (
+                <button
+                  type="button"
+                  className="carto-tree-tag carto-tree-tag-more"
+                  aria-label={t('cartoTreeTagsMoreOf', { count: more, relation })}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setOpenTags((current) => new Set(current).add(key))
+                  }}
+                >
+                  {t('cartoTreeTagsMore', { count: more })}
+                </button>
+              ) : null}
+            </span>
+          )
+        })}
+      </span>
+    )
+  }
   const hasChildren = (path: string) => (path === ROOT ? nodes.length > 0 : (byPath.get(path)?.node?.enfants.length ?? 0) > 0)
   const toggle = (path: string, open?: boolean) =>
     setExpanded((current) => {
@@ -100,13 +165,13 @@ export function RelationTree({ detail, presentation }: { detail: CartoObjectDeta
       else if (current.parent) focus(current.parent)
     } else if (event.key === 'Enter' || event.key === ' ') {
       handled()
-      setPicked((p) => (p === current.path ? null : current.path))
+      pick(current.path, itemOf(current.path))
     }
   }
   const row = (path: string, label: string, node: CartoTreeNode | null, level: number, children: CartoTreeNode[]) => {
     const open = expanded.has(path)
     const expandable = children.length > 0 && !node?.deja_present
-    const active = picked === path
+    const active = picked?.id === path
     return (
       <li
         key={path}
@@ -143,13 +208,14 @@ export function RelationTree({ detail, presentation }: { detail: CartoObjectDeta
             className="carto-tree-label"
             onClick={() => {
               setFocused(path)
-              setPicked(active ? null : path)
+              pick(path, itemOf(path))
             }}
           >
             {label}
           </span>
           {expandable && !open ? <span className="muted small">{t('cartoTreeCount', { count: children.length })}</span> : null}
           {node?.deja_present ? <span className="muted small">{t('cartoTreeAlready')}</span> : null}
+          {node ? tags(path, node) : null}
         </div>
         {expandable && open ? (
           <ul role="group" className="carto-tree-group">

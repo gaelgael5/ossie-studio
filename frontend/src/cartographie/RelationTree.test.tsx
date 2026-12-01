@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
-import type { CartoObjectDetail, CartoObjectPresentation, CartoTreeNode } from '../apiClient'
+import type { CartoObjectDetail, CartoObjectPresentation, CartoTreeNode, CartoTreeTag } from '../apiClient'
 import { RelationTree } from './RelationTree'
 import { TypePresentations } from './TypePresentations'
 
@@ -110,6 +110,77 @@ describe('Objets reliés en arbre (ticket 1b8195c5)', () => {
   it('arbre tronqué : la fiche l’indique', () => {
     show(presentation(TREE, true))
     expect(screen.getByText('Arbre tronqué à 500 éléments.')).toBeInTheDocument()
+  })
+})
+
+describe('Étiquettes d’une deuxième et d’une troisième relation (ticket 1fb8fac3)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const app = (key: string, name: string): CartoTreeTag => ({ ref: `application/${key}`, key, name, type: 'application', type_title: 'Application', documentation: `Doc ${name}` })
+  const APPS = 'ABCDEFG'.split('').map((c) => app(`A${c}`, `Appli ${c}`))
+  const labelled = (): CartoObjectPresentation => {
+    const p = presentation([
+      { ...node('E1', 'Conception'), etiquettes: [APPS, [app('X1', 'Équipe X')]] },
+      { ...node('E2', 'Collecte'), etiquettes: [[], []] },
+    ])
+    return { ...p, etiquettes: [{ relation: 'supporte', sens: 'entrantes' }, { relation: 'pilote', sens: 'entrantes' }], tree_label_titles: ['Supporte', 'Pilote'] }
+  }
+
+  it('sur chaque nœud, la deuxième relation puis la troisième, distinguables ; 4 puis « +3 » (critères 1 à 3)', async () => {
+    show(labelled())
+    const conception = screen.getAllByRole('treeitem')[1]
+    const tags = within(conception).getAllByRole('button').map((b) => b.getAttribute('aria-label'))
+    expect(tags).toEqual([
+      'Supporte : Appli A', 'Supporte : Appli B', 'Supporte : Appli C', 'Supporte : Appli D',
+      'Montrer les 3 autres « Supporte »', 'Pilote : Équipe X',
+    ])
+    expect(within(conception).getByRole('button', { name: 'Pilote : Équipe X' })).toHaveAttribute('title', 'Pilote')
+    const user = userEvent.setup()
+    await user.click(within(conception).getByRole('button', { name: 'Montrer les 3 autres « Supporte »' }))
+    expect(within(conception).getAllByRole('button', { name: /^Supporte :/ })).toHaveLength(7)
+    // Sans objet relié, rien n'est montré.
+    expect(within(screen.getAllByRole('treeitem')[2]).queryAllByRole('button')).toHaveLength(0)
+  })
+
+  it('un clic sur une étiquette montre la documentation de l’objet (critère 4)', async () => {
+    show(labelled())
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Supporte : Appli B' }))
+    const doc = screen.getByRole('region', { name: /Appli B/ })
+    expect(await within(doc).findByTestId('markdown')).toHaveTextContent('Doc Appli B')
+    expect(within(doc).getByRole('link', { name: /Ouvrir la fiche/ })).toHaveAttribute('href', '/cartographie/objets/application/AB')
+  })
+
+  it('réglage : jusqu’à deux relations d’étiquettes, avec sens et objets', async () => {
+    const calls: { method?: string; body?: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_path: string, init?: RequestInit) => {
+        calls.push({ method: init?.method, body: init?.body as string | undefined })
+        const body = init?.method === 'PUT' ? { ...JSON.parse(String(init.body)), revision: 'r1' } : {}
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    const relations = [{ slug: 'compose', title: 'Compose' }, { slug: 'supporte', title: 'Supporte' }]
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TypePresentations spaceId="S" branchId="B" slug="chaine" saved={[]} relationTypes={relations} objectTypes={[{ slug: 'application', title: 'Application' }]} readOnly={false} />
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '+ Ajouter une présentation' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Format de la présentation 1' }), 'arbre')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Relation de la présentation 1' }), 'compose')
+    await user.click(screen.getByRole('button', { name: '+ Étiquettes' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Relation des étiquettes 2 de la présentation 1' }), 'supporte')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Sens des étiquettes 2 de la présentation 1' }), 'entrantes')
+    await user.click(screen.getByLabelText('Objets des étiquettes 2 de la présentation 1'))
+    await user.click(screen.getAllByRole('checkbox', { name: 'Application' }).at(-1)!)
+    await user.click(screen.getByRole('button', { name: '+ Étiquettes' }))
+    expect(screen.queryByRole('button', { name: '+ Étiquettes' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retirer les étiquettes 3 de la présentation 1' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer la présentation' }))
+    const put = calls.filter((c) => c.method === 'PUT').at(-1)!
+    expect(JSON.parse(put.body!).presentations[0].etiquettes).toEqual([{ relation: 'supporte', sens: 'entrantes', objets: ['application'] }])
   })
 })
 

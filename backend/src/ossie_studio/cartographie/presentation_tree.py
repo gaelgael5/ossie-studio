@@ -11,6 +11,10 @@ dit (`tronque`).
 Chaque nœud porte de quoi afficher son détail sans autre appel : nom, type, titre du
 type, documentation — comme `relations[].other` pour les chevrons. L'espace est celui
 que la fiche lit déjà : rien n'est relu.
+
+Étiquettes (ticket 1fb8fac3) : chaque nœud (pas la racine) porte, pour chaque relation
+d'étiquettes réglée, les objets qui lui sont reliés par elle, rangés par nom, avec le
+même détail que les nœuds.
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ import math
 from collections import deque
 from typing import Any
 
-from ossie_studio.cartographie.presentations import Presentation
+from ossie_studio.cartographie.presentations import Presentation, TreeLabel
 from ossie_studio.cartographie.space import Cartographie
 
 # Au-delà, l'arbre ne se lit plus dans une fiche (et la réponse grossit trop).
@@ -41,29 +45,41 @@ def _number(value: Any) -> float | None:
     return None
 
 
+def _related(
+    space: Cartographie, ref: str, relation_type: str, direction: str, objects: tuple[str, ...]
+) -> list[tuple[str, str]]:
+    """Les objets reliés à `ref` par un type de relation, dans un sens, selon un filtre
+    par type d'objet : couples (référence de la relation, référence de l'objet relié)."""
+    outgoing = direction == "sortantes"
+    found: list[tuple[str, str]] = []
+    for relation_ref in space.users(ref):
+        relation = space.objects[relation_ref][1]
+        if relation.type != relation_type:
+            continue
+        source, target = space.ends(relation)
+        if (source if outgoing else target) != ref:
+            continue
+        other = space.objects.get((target if outgoing else source) or "")
+        if other is None or (objects and other[1].type not in objects):
+            continue
+        found.append((relation_ref, other[1].ref))
+    return found
+
+
 def children(space: Cartographie, ref: str, presentation: Presentation) -> list[tuple[str, str]]:
     """Les objets reliés à `ref` par la relation de la présentation, dans son sens et selon
     son filtre, rangés par son ordre (même règle que les chevrons : nombres si toutes les
     valeurs en sont, sinon alphabétique ; sans valeur, à la fin ; à égalité, par nom).
     Rend des couples (référence de la relation, référence de l'objet relié)."""
-    outgoing = presentation.direction == "sortantes"
     found: list[tuple[str, str, Any, str]] = []
-    for relation_ref in space.users(ref):
+    for relation_ref, other_ref in _related(
+        space, ref, presentation.relation, presentation.direction, presentation.objects
+    ):
         relation = space.objects[relation_ref][1]
-        if relation.type != presentation.relation:
-            continue
-        source, target = space.ends(relation)
-        if (source if outgoing else target) != ref:
-            continue
-        other_ref = target if outgoing else source
-        other = space.objects.get(other_ref or "")
-        if other is None:
-            continue
-        if presentation.objects and other[1].type not in presentation.objects:
-            continue
-        holder = other[1] if presentation.order_on == "objet" else relation
+        other = space.objects[other_ref][1]
+        holder = other if presentation.order_on == "objet" else relation
         value = holder.properties.get(presentation.order) if presentation.order else None
-        found.append((relation_ref, other[1].ref, value, other[1].name or other[1].key))
+        found.append((relation_ref, other_ref, value, other.name or other.key))
     present = [v for _r, _o, v, _n in found if v not in (None, "")]
     numeric = bool(present) and all(_number(v) is not None for v in present)
 
@@ -79,7 +95,8 @@ def children(space: Cartographie, ref: str, presentation: Presentation) -> list[
     ]
 
 
-def _node(space: Cartographie, ref: str, relation_ref: str) -> dict[str, Any]:
+def _item(space: Cartographie, ref: str) -> dict[str, Any]:
+    """Ce qu'il faut pour montrer un objet et son détail sans autre appel."""
     _path, obj = space.objects[ref]
     ctype = space.types.get(obj.type)
     return {
@@ -89,10 +106,32 @@ def _node(space: Cartographie, ref: str, relation_ref: str) -> dict[str, Any]:
         "type": obj.type,
         "type_title": ctype.title if ctype else obj.type,
         "documentation": obj.documentation or "",
-        "relation": relation_ref,
-        "deja_present": False,
-        "enfants": [],
     }
+
+
+def _tags(
+    space: Cartographie, ref: str, labels: tuple[TreeLabel, ...]
+) -> list[list[dict[str, Any]]]:
+    """Les étiquettes d'un nœud : pour chaque relation réglée, ses objets, par nom."""
+    groups = []
+    for label in labels:
+        items = [
+            _item(space, other_ref)
+            for _r, other_ref in _related(
+                space, ref, label.relation, label.direction, label.objects
+            )
+        ]
+        groups.append(sorted(items, key=lambda i: (str(i["name"]).casefold(), i["ref"])))
+    return groups
+
+
+def _node(
+    space: Cartographie, ref: str, relation_ref: str, labels: tuple[TreeLabel, ...]
+) -> dict[str, Any]:
+    node = {**_item(space, ref), "relation": relation_ref, "deja_present": False, "enfants": []}
+    if labels:
+        node["etiquettes"] = _tags(space, ref, labels)
+    return node
 
 
 def build_tree(
@@ -113,7 +152,7 @@ def build_tree(
                 truncated = True
                 queue.clear()
                 break
-            node = _node(space, other_ref, relation_ref)
+            node = _node(space, other_ref, relation_ref, presentation.tree_labels)
             count += 1
             siblings.append(node)
             if other_ref in seen:

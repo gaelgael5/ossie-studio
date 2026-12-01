@@ -324,11 +324,22 @@ def _detail(
                 **({"column_titles": _column_titles(space, p)} if p.format == TABLE else {}),
                 # L'arbre, niveau par niveau, depuis l'objet (ticket 1b8195c5).
                 **({"arbre": build_tree(space, ref, p)} if p.format == TREE else {}),
+                # Le titre de chaque relation d'étiquettes, pour les distinguer (1fb8fac3).
+                **(
+                    {"tree_label_titles": [_type_title(space, e.relation) for e in p.tree_labels]}
+                    if p.format == TREE and p.tree_labels
+                    else {}
+                ),
             }
             for p in space.presentations.get(obj.type, [])
             if p.relation in space.types
         ],
     }
+
+
+def _type_title(space: Cartographie, slug: str) -> str:
+    ctype = space.types.get(slug)
+    return ctype.title if ctype else slug
 
 
 def _column_titles(space: Cartographie, presentation: Presentation) -> list[str]:
