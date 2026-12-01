@@ -6537,7 +6537,18 @@ body.split-dragging {
   color: var(--text); padding: 10px; vertical-align: baseline; white-space: nowrap;
 }
 .carto-relation-table td { white-space: nowrap; }
+.carto-relation-table tbody tr:last-child th { border-bottom: none; }
 .carto-table-row { cursor: pointer; }
+/* Tri par en-tête et filtre texte (ticket d687d59d). */
+.carto-table-sort {
+  all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit;
+}
+.carto-table-sort:hover { color: var(--text); }
+.carto-table-sort:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.carto-table-sort .icon { width: 12px; height: 12px; }
+.carto-table-filter { gap: 10px; align-items: center; margin-bottom: 8px; }
+.carto-table-filter > .input { max-width: 320px; }
 .carto-table-row:hover > * { background: var(--muted-bg); }
 .carto-table-row.active > * { background: var(--muted-bg); box-shadow: inset 3px 0 0 var(--primary); }
 .carto-presentation-columns { flex: 1 1 100%; }

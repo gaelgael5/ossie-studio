@@ -167,6 +167,78 @@ describe('Objets reliés en tableau (ticket af5d4f3e)', () => {
   })
 })
 
+describe('Tableau : tri par en-tête et filtre texte (ticket d687d59d)', () => {
+  // Réglé sans ordre : les lignes viennent par nom.
+  const BY_NAME: CartoObjectPresentation = {
+    ...PRESENTATION,
+    ordre: undefined,
+    format: 'tableau',
+    colonnes: [{ sur: 'relation', propriete: 'ordre' }],
+    column_titles: ['Ordre'],
+  }
+  const names = () => screen.getAllByRole('rowheader').map((h) => h.textContent)
+  const ordres = () => screen.getAllByRole('row').slice(1).map((r) => within(r).queryAllByRole('cell')[0]?.textContent)
+  const show = (sides: CartoRelationSide[]) =>
+    render(
+      <MemoryRouter>
+        <RelationTable detail={detailWith(sides)} presentation={BY_NAME} />
+      </MemoryRouter>,
+    )
+
+  it('croissant, décroissant, puis ordre réglé ; nombres comme des nombres ; vides en dernier (critères 1 à 3)', async () => {
+    show([side('E1', 'Conception', 'compose', 10), side('E2', 'Collecte', 'compose', 2), side('E3', 'Opérations', 'compose', 1), side('E4', 'Bilan', 'compose')])
+    expect(names()).toEqual(['Bilan', 'Collecte', 'Conception', 'Opérations'])
+    const user = userEvent.setup()
+    const ordre = screen.getByRole('button', { name: 'Ordre' })
+    await user.click(ordre)
+    expect(ordres()).toEqual(['1', '2', '10', ''])
+    expect(screen.getByRole('columnheader', { name: 'Ordre' })).toHaveAttribute('aria-sort', 'ascending')
+    await user.click(ordre)
+    expect(ordres()).toEqual(['10', '2', '1', ''])
+    expect(screen.getByRole('columnheader', { name: 'Ordre' })).toHaveAttribute('aria-sort', 'descending')
+    await user.click(ordre)
+    expect(names()).toEqual(['Bilan', 'Collecte', 'Conception', 'Opérations'])
+    expect(screen.getByRole('columnheader', { name: 'Ordre' })).toHaveAttribute('aria-sort', 'none')
+    // Le nom se trie aussi.
+    await user.click(screen.getByRole('button', { name: 'Nom' }))
+    await user.click(screen.getByRole('button', { name: 'Nom' }))
+    expect(names()).toEqual(['Opérations', 'Conception', 'Collecte', 'Bilan'])
+  })
+
+  const SIX = ['Création', 'Collecte', 'Conception', 'Opérations', 'Bilan', 'Suivi'].map((n, i) => side(`E${i}`, n, 'compose', i + 1))
+
+  it('filtre sans casse ni accents, compteur « 1 sur 6 » ; sans résultat, message et en-tête (critères 4 et 5)', async () => {
+    show(SIX)
+    const user = userEvent.setup()
+    const filter = screen.getByRole('searchbox', { name: 'Filtrer le tableau…' })
+    await user.type(filter, 'crea')
+    expect(names()).toEqual(['Création'])
+    expect(screen.getByText('1 sur 6')).toBeInTheDocument()
+    expect(screen.getAllByRole('heading')[0]).toHaveTextContent('Compose · 6')
+    await user.clear(filter)
+    await user.type(filter, 'zzz')
+    expect(screen.getByText('Aucun objet ne correspond.')).toBeInTheDocument()
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Nom', 'Ordre'])
+  })
+
+  it('moins de 6 lignes : pas de champ de filtre (critère 6)', () => {
+    show(SIX.slice(0, 4))
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+  })
+
+  it('rouvrir la fiche : ordre réglé et filtre vide (critère 7)', async () => {
+    const first = show(SIX)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Ordre' }))
+    await user.click(screen.getByRole('button', { name: 'Ordre' }))
+    await user.type(screen.getByRole('searchbox'), 'o')
+    first.unmount()
+    show(SIX)
+    expect(screen.getByRole('searchbox')).toHaveValue('')
+    expect(names()).toEqual(['Bilan', 'Collecte', 'Conception', 'Création', 'Opérations', 'Suivi'])
+  })
+})
+
 describe('Réglage dans le type', () => {
   afterEach(() => vi.unstubAllGlobals())
 
