@@ -45,7 +45,9 @@ describe('Registre des rendus de valeurs (ticket 5b64404c)', () => {
     expect(kindKeyOf({ type: 'string', format: 'essai' }, { controle: 'jauge-essai' })).toBe('jauge-essai')
     // Un contrôle réglé mais inconnu du registre : on passe au format, puis au type.
     expect(kindKeyOf({ type: 'integer' }, { controle: 'inconnu' })).toBe('number')
-    expect(kindKeyOf({ type: 'string', format: 'email' })).toBe('text')
+    // Un format sans genre enregistré : le contrôle déduit ; `email` a le sien (ticket 39c5e8f0).
+    expect(kindKeyOf({ type: 'string', format: 'hostname' })).toBe('text')
+    expect(kindKeyOf({ type: 'string', format: 'email' })).toBe('email')
     expect(kindKeyOf({ type: 'boolean' })).toBe('switch')
   })
 

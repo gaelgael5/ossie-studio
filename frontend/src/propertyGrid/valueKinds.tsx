@@ -5,6 +5,7 @@ import { SVG_PATH_KIND } from './svgPathKind'
 import { GAUGE_KIND } from './gaugeKind'
 import { DISPLAY_KIND } from './display'
 import { URL_KIND } from './linkKind'
+import { EMAIL_KIND } from './emailKind'
 
 // Le registre des rendus de valeurs (ticket 5b64404c, epic « Property grid - Socle des
 // affichages de propriété »). Gael (01/12/2026) : « c'est toute l'application », et
@@ -218,3 +219,5 @@ registerKind(DISPLAY, DISPLAY_KIND)
 // Lien cliquable (ticket 06e46d8b) : réglé (`controle: url`) ou `format: uri` standard.
 registerKind('url', URL_KIND)
 registerKind('uri', URL_KIND)
+// E-mail en mailto (ticket 39c5e8f0) : réglé (`controle: email`) ou `format: email`.
+registerKind('email', EMAIL_KIND)

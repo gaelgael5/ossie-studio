@@ -87,6 +87,12 @@ def test_lien_url() -> None:
     assert without_unfit_controls(entry, {"p": text}, {"p": {"type": "integer"}}) == {}
 
 
+def test_email() -> None:
+    """Ticket 39c5e8f0 : e-mail sur un texte seulement."""
+    check_controls({"p": {"type": "string"}}, {"p": {"controle": {"type": "email"}}})
+    assert _code({"type": "integer"}, {"type": "email"}) == "property_link_type"
+
+
 def test_seul_ce_que_l_enregistrement_change_est_verifie() -> None:
     broken = {"p": {"type": "integer", "minimum": 1}}
     settings = {"p": GAUGE}

@@ -30,6 +30,7 @@ COLORATIONS = ("risque", "amelioration")
 GAUGE_MAX_STEPS = 10
 
 URL = "url"
+EMAIL = "email"
 # Où s'ouvre un lien : nouvel onglet (défaut) ou le même (ticket 06e46d8b).
 TABS = ("nouveau", "meme")
 
@@ -65,14 +66,22 @@ def _check_url(name: str, schema: Mapping[str, Any], control: Mapping[str, Any])
         raise ApiError("property_link_tab", property=name, onglet=str(tab))
 
 
+def _check_email(name: str, schema: Mapping[str, Any], _control: Mapping[str, Any]) -> None:
+    """E-mail en mailto (ticket 39c5e8f0) : une propriété texte."""
+    kind = schema.get("type")
+    if kind != "string":
+        raise ApiError("property_link_type", property=name, type=str(kind or ""))
+
+
 # Les contrôles connus et la vérification de chacun (schéma de la propriété, réglage).
 CHECKS: dict[str, Callable[[str, Mapping[str, Any], Mapping[str, Any]], None]] = {
     GAUGE: _check_gauge,
     URL: _check_url,
+    EMAIL: _check_email,
 }
 # Le type JSON Schema que chaque contrôle demande : une propriété qui en change perd son
 # contrôle (le service du fichier d'extension s'en charge, ticket 2cdb871a).
-REQUIRED_TYPE: dict[str, str] = {GAUGE: "integer", URL: "string"}
+REQUIRED_TYPE: dict[str, str] = {GAUGE: "integer", URL: "string", EMAIL: "string"}
 
 
 def control_type(entry: Mapping[str, Any]) -> str | None:

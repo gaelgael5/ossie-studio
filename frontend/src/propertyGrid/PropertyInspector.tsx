@@ -119,10 +119,11 @@ export function settingsSchema(type: string, settings: Settings, t: TFunction, e
 
 /** Les contrôles qu'on choisit dans l'Inspecteur, par type de propriété (epics
  *  « Property grid - … ») : « auto » est le contrôle déduit du schéma (aucune entrée
- *  dans le fichier d'extension). Jauge à traits (ticket 2cdb871a), lien (06e46d8b). */
+ *  dans le fichier d'extension). Jauge à traits (ticket 2cdb871a), lien (06e46d8b),
+ *  e-mail (39c5e8f0). */
 export const CONTROL_CHOICES: Record<string, string[]> = {
   integer: ['auto', GAUGE],
-  string: ['auto', 'url'],
+  string: ['auto', 'url', 'email'],
 }
 /** Les réglages propres à un contrôle, montrés sous lui quand il est choisi. */
 const CONTROL_FIELDS: Record<string, string[]> = {
@@ -179,6 +180,7 @@ function withControlSettings(meta: Schema, settings: Settings, deduced: Control,
 function controlEntry(next: Settings): Record<string, unknown> | undefined {
   if (next.control === GAUGE) return { type: GAUGE, coloration: next.coloration === 'amelioration' ? 'amelioration' : 'risque' }
   if (next.control === 'url') return { type: 'url', onglet: next.onglet === 'meme' ? 'meme' : 'nouveau' }
+  if (next.control === 'email') return { type: 'email' }
   return undefined
 }
 
