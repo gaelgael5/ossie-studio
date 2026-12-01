@@ -242,6 +242,8 @@
   "property_unit_position",
   "property_relative_date_format",
   "property_help_too_long",
+  "property_condition_syntax",
+  "property_condition_required",
   "property_display_unsupported",
   "property_display_invalid",
   "property_display_rendering",

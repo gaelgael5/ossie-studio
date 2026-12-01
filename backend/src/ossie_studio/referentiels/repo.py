@@ -17,6 +17,7 @@ from typing import Any
 from ossie_studio.imports import files
 from ossie_studio.imports.declaration import Import, ImportDeclaration
 from ossie_studio.imports.errors import ImportsError
+from ossie_studio.property_conditions import check_conditions
 from ossie_studio.property_controls import (
     check_controls,
     check_units,
@@ -210,6 +211,10 @@ def model_settings_after(
     check_units(new, settings, renamed_props, before)
     # Aide d'une propriété (ticket 77e13556) : `description`, 300 caractères au plus.
     check_help(new, renamed_props)
+    # Condition d'affichage (ticket 10b654fa) : expression JSLT, jamais sur une propriété
+    # obligatoire.
+    required = after.get("required")
+    check_conditions(settings, required if isinstance(required, list) else [], before)
     # Affichage par valeur (ticket 1341837e) : icônes connues, couleurs, valeurs de
     # l'énumération ; les icônes ne se lisent que s'il y en a un.
     if needs_icons(settings):

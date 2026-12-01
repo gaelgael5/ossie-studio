@@ -5,6 +5,7 @@ import { type Schema, requiredOf } from '../propertyGrid/controls'
 import { PropertyInspector, withEntry } from '../propertyGrid/PropertyInspector'
 import type { PropertySettings } from '../propertyGrid/valueKinds'
 import type { DisplaySource } from '../propertyGrid/DisplaySettingsDialog'
+import type { ConditionTargets } from '../propertyGrid/ConditionField'
 import { applySettings, settingsOf } from '../cartographie/propertySettings'
 import type { RefModel } from './modelRules'
 
@@ -30,6 +31,7 @@ export function ModelInspector({
   savedSettings,
   onSettings,
   display,
+  conditionTargets,
 }: {
   model: RefModel
   /** Le modèle enregistré : un réglage qui en diffère porte le trait « modifié ». */
@@ -46,6 +48,8 @@ export function ModelInspector({
   onSettings?: (next: Record<string, PropertySettings>) => void
   /** De quoi personnaliser l'affichage par valeur (ticket 1341837e). */
   display?: DisplaySource
+  /** Les valeurs sur lesquelles tester une condition d'affichage (ticket 10b654fa). */
+  conditionTargets?: ConditionTargets
 }) {
   const { t } = useTranslation()
   const props = (model.properties ?? {}) as Record<string, Schema>
@@ -76,6 +80,8 @@ export function ModelInspector({
       onExtension={onSettings ? (entry) => onSettings(withEntry(settings ?? {}, name, entry)) : undefined}
       display={display}
       templateFields={Object.keys(props)}
+      conditionTargets={conditionTargets}
+      schemaSettings={settings}
     />
   )
 }

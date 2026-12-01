@@ -1,0 +1,190 @@
+"""Condition d'affichage d'une propriété (ticket docflow 10b654fa, epic « Property grid -
+Affichage conditionnel d'une propriété ») : expression JSLT sur l'objet entier, stockée
+dans `proprietes.<propriété>.condition` du fichier d'extension du schéma, mêmes règles
+pour un type de la cartographie et pour le modèle d'un référentiel."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from httpx import AsyncClient
+
+from ossie_studio.cartographie.model import parse_type, type_path
+from ossie_studio.cartographie.space import read_cartographie, save_type
+from ossie_studio.errors import ApiError
+from ossie_studio.property_conditions import (
+    ConditionError,
+    check_conditions,
+    evaluate_condition,
+    hidden_by_conditions,
+    record_of,
+)
+from ossie_studio.referentiels.model import dump_model
+from ossie_studio.referentiels.repo import (
+    model_path,
+    model_settings_after,
+    read_model_settings,
+    values_path,
+)
+from ossie_studio.referentiels.values import dump_values
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+
+OBSOLETE = '$.statut == "obsolete"'
+COND = {"condition": OBSOLETE}
+
+APP = (
+    "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
+    "required: [statut]\n"
+    "properties:\n  statut:\n    type: string\n    enum: [actif, obsolete]\n"
+    "  date_decommissionnement:\n    type: string\n    format: date\n"
+)
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    (tmp_path / type_path("app")).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / type_path("app")).write_text(APP, encoding="utf-8")
+    return tmp_path
+
+
+def test_evaluation() -> None:
+    """Critère 2 : `obsolete` affichée, `actif` cachée ; absent ou null : cachée ; une
+    valeur qui n'est ni vraie ni fausse est une erreur ; l'entrée est l'objet vu par la
+    grille (propriétés à la racine, clé, nom et documentation d'un objet de carto)."""
+    assert evaluate_condition(OBSOLETE, {"statut": "obsolete"}) is True
+    assert evaluate_condition(OBSOLETE, {"statut": "actif"}) is False
+    assert evaluate_condition("$.absent", {}) is False
+    with pytest.raises(ConditionError, match="vrai ou faux"):
+        evaluate_condition("$.statut", {"statut": "actif"})
+    with pytest.raises(ConditionError, match="ligne 1"):
+        evaluate_condition("$.statut ==", {})
+    record = record_of({"statut": "actif", "nom": "propre"}, {"cle": "A1", "nom": "base", "x": 1})
+    assert record == {"cle": "A1", "nom": "propre", "statut": "actif"}
+    assert evaluate_condition('$.cle == "A1"', record) is True
+
+
+def test_proprietes_cachees() -> None:
+    settings = {"date_decommissionnement": COND, "note": {"condition": "$.x"}, "a": {}}
+    hidden, errors = hidden_by_conditions(settings, {"statut": "actif", "x": 3})
+    assert hidden == ["date_decommissionnement"]
+    assert list(errors) == ["note"]
+
+
+def test_controles() -> None:
+    """Critères 3 et 4 : expression mal formée refusée avec le message du moteur ;
+    condition sur une propriété obligatoire refusée."""
+    check_conditions({"d": COND}, [])
+    with pytest.raises(ApiError) as exc:
+        check_conditions({"d": {"condition": "$.statut =="}}, [])
+    assert exc.value.code == "property_condition_syntax"
+    assert exc.value.args_dict["property"] == "d"
+    assert "ligne 1" in exc.value.args_dict["message"]
+    with pytest.raises(ApiError) as exc:
+        check_conditions({"statut": COND}, ["statut"])
+    assert exc.value.code == "property_condition_required"
+    # Inchangée : pas recompilée (une condition déjà enregistrée ne bloque pas le reste).
+    old = {"d": {"condition": "$.statut =="}}
+    check_conditions(old, [], old)
+
+
+def test_type_de_carto(root: Path) -> None:
+    """Critère 1 : la condition est enregistrée dans le fichier d'extension ; une
+    propriété renommée la garde ; retirée, elle la perd."""
+    save_type(
+        root,
+        parse_type("app", APP),
+        create=False,
+        settings={"date_decommissionnement": COND},
+    )
+    assert read_cartographie(root).settings["app"] == {"date_decommissionnement": COND}
+    renamed = APP.replace("date_decommissionnement", "fin")
+    save_type(root, parse_type("app", renamed), create=False)
+    assert read_cartographie(root).settings["app"] == {"fin": COND}
+    with pytest.raises(ApiError) as exc:
+        save_type(root, parse_type("app", renamed), create=False, settings={"statut": COND})
+    assert exc.value.code == "property_condition_required"
+    with pytest.raises(ApiError) as exc:
+        save_type(
+            root, parse_type("app", renamed), create=False, settings={"fin": {"condition": "$."}}
+        )
+    assert exc.value.code == "property_condition_syntax"
+    assert read_cartographie(root).settings["app"] == {"fin": COND}
+
+
+NOTES: dict[str, Any] = {
+    "title": "Notes",
+    "type": "object",
+    "x-key": ["code"],
+    "required": ["code"],
+    "properties": {
+        "code": {"type": "string"},
+        "statut": {"type": "string"},
+        "fin": {"type": "string"},
+    },
+}
+REF_FILES = {
+    model_path("notes"): dump_model(NOTES),
+    values_path("notes"): dump_values(NOTES, [{"code": "a", "statut": "actif"}]),
+}
+
+
+def test_modele_de_referentiel(tmp_path: Path) -> None:
+    """Critère 6 : même réglage sur un modèle de référentiel."""
+    for path, text in REF_FILES.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    assert model_settings_after(tmp_path, "notes", NOTES, NOTES, {"fin": COND}) == {"fin": COND}
+    with pytest.raises(ApiError) as exc:
+        model_settings_after(tmp_path, "notes", NOTES, NOTES, {"code": COND})
+    assert exc.value.code == "property_condition_required"
+    assert read_model_settings(tmp_path, "notes") == {}
+
+
+@pytest.fixture
+async def api_space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+    space = await make_api_space(client, app, tmp_path)
+    forge_edit(space, {type_path("app"): APP, **REF_FILES})
+    return space
+
+
+async def test_par_l_api(api_space: ApiSpace) -> None:
+    client = api_space.client
+    # « Tester sur » : affichée, cachée, ou l'erreur du moteur.
+    shown = await client.post(
+        "/api/jslt-condition", json={"expression": OBSOLETE, "objet": {"statut": "obsolete"}}
+    )
+    assert shown.json() == {"affichee": True, "erreur": None}
+    hidden = await client.post(
+        "/api/jslt-condition", json={"expression": OBSOLETE, "objet": {"statut": "actif"}}
+    )
+    assert hidden.json() == {"affichee": False, "erreur": None}
+    broken = await client.post("/api/jslt-condition", json={"expression": "$.statut =="})
+    assert broken.status_code == 200
+    assert broken.json()["affichee"] is None
+    assert "ligne 1" in broken.json()["erreur"]
+
+    base = f"{api_space.base}/cartographie"
+    detail = (await client.get(f"{base}/types/app")).json()
+    saved = await client.put(
+        f"{base}/types/app",
+        json={"schema": detail["document"], "proprietes": {"date_decommissionnement": COND}},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["proprietes"] == {"date_decommissionnement": COND}
+    refused = await client.put(
+        f"{base}/types/app", json={"schema": detail["document"], "proprietes": {"statut": COND}}
+    )
+    assert refused.status_code == 400
+    assert refused.json() == {
+        "error": "property_condition_required",
+        "error_args": {"property": "statut"},
+    }
+    refs = f"{api_space.base}/referentiels"
+    model = await client.put(
+        f"{refs}/notes/modele", json={"model": NOTES, "proprietes": {"fin": COND}}
+    )
+    assert model.status_code == 200, model.text
+    assert model.json()["proprietes"] == {"fin": COND}

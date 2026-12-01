@@ -166,6 +166,7 @@ from ossie_studio.cartographie.views import (
     parse_views,
     views_section,
 )
+from ossie_studio.property_conditions import check_conditions
 from ossie_studio.property_controls import (
     check_controls,
     check_units,
@@ -972,6 +973,9 @@ def save_type(
     check_units(ctype.properties, after_settings, renamed_props, renamed_settings)
     # Aide d'une propriété (ticket 77e13556) : `description`, 300 caractères au plus.
     check_help(ctype.properties, renamed_props if current else None)
+    # Condition d'affichage (ticket 10b654fa) : expression JSLT, jamais sur une propriété
+    # obligatoire.
+    check_conditions(after_settings, ctype.required, renamed_settings)
     # Affichage par valeur (ticket 1341837e) : icônes connues, couleurs, valeurs de
     # l'énumération ; les icônes ne se lisent que s'il y en a un.
     if needs_icons(after_settings):

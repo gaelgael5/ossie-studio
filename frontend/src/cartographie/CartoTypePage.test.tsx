@@ -1138,7 +1138,7 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     await open()
     await userEvent.setup().click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
     expect(within(inspector()).getByRole('heading', { name: /date_de_debut/ })).toHaveTextContent('Texte')
-    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'description', 'default', 'x-multiline', 'display', 'control'])
+    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'description', 'default', 'x-multiline', 'display', 'control', 'condition'])
     expect(within(inspector()).getByRole('combobox', { name: 'Catégorie' })).toHaveValue('planning')
     expect(row('control')).toHaveTextContent('Date (auto)')
     // Libellés en français, aide sous le libellé ; ni recherche, ni sections repliables.
@@ -1165,9 +1165,9 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
     expect(within(inspector()).getByRole('heading', { name: /niveau/ })).toHaveTextContent('Nombre entier')
     // Un entier : son unité (ticket 8c442f92).
-    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'description', 'default', 'control', 'unite', 'unitePosition'])
+    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'description', 'default', 'control', 'unite', 'unitePosition', 'condition'])
     await user.click(screen.getByRole('button', { name: 'choisir mots' }))
-    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'description', 'control'])
+    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'description', 'control', 'condition'])
   })
 
   it('choisir une catégorie, puis « Sans catégorie » : seul le fichier d’extension change (critère 3)', async () => {

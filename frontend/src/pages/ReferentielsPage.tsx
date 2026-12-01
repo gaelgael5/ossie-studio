@@ -17,6 +17,8 @@ import SchemaEditor from '../referentiels/SchemaEditor'
 import { ModelInspector } from '../referentiels/ModelInspector'
 import { DisplayIcons } from '../propertyGrid/display'
 import type { DisplaySource } from '../propertyGrid/DisplaySettingsDialog'
+import type { ConditionTargets } from '../propertyGrid/ConditionField'
+import { keyLabel } from '../referentiels/valueRules'
 import { ValuesTab } from '../referentiels/ValuesTab'
 import { ImportsTab } from '../imports/ImportsTab'
 import {
@@ -735,6 +737,17 @@ function ModelTab({
         ),
       ),
   })
+  // « Tester sur » d'une condition d'affichage (ticket 10b654fa) : les valeurs du
+  // référentiel (même requête que l'onglet Valeurs), chargées dès qu'un champ est choisi.
+  const values = useQuery({
+    queryKey: ['referentielValues', spaceId, branchId, detail.name],
+    queryFn: () => api.getReferentielValues(spaceId, branchId, detail.name),
+    enabled: picked !== null,
+  })
+  const conditionTargets: ConditionTargets = {
+    options: values.data?.values.map((value, i) => ({ id: String(i), label: keyLabel(value, modelKey(saved)) || String(i + 1) })),
+    recordOf: (id) => Promise.resolve(values.data?.values[Number(id)] ?? {}),
+  }
   const display: DisplaySource = {
     icons: icons.data ? icons.data.icons : undefined,
     error: icons.error ?? undefined,
@@ -844,6 +857,7 @@ function ModelTab({
             savedSettings={savedSettings}
             onSettings={setSettings}
             display={display}
+            conditionTargets={conditionTargets}
           />
         }
       />

@@ -4,9 +4,10 @@ import type { CartoCategories, CartoComputed, CartoConstraint, CartoConstraintTa
 import { ConstraintField } from './ConstraintField'
 import { PropertyValuesDialog } from './PropertyValuesDialog'
 import { useCartoDisplay } from './ValueDisplay'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../apiClient'
 import type { DisplaySource } from '../propertyGrid/DisplaySettingsDialog'
+import type { ConditionTargets } from '../propertyGrid/ConditionField'
 import { BASE_FIELDS, ComputedField } from './ComputedField'
 import type { RefModel } from '../referentiels/modelRules'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
@@ -173,6 +174,8 @@ export function TypeInspector({
       extension={settings?.[name]}
       savedExtension={savedSettings?.[name]}
       onExtension={onSettings ? (entry) => onSettings(withEntry(settings ?? {}, name, entry)) : undefined}
+      hiddenInSheets={isHidden}
+      schemaSettings={settings}
     />
     {onHidden ? (
       // Ticket cfb749d4 (Gael : « cacher le champ dans les propertyGrid ») : la valeur
@@ -311,6 +314,8 @@ function CartoPropertyInspector({
   extension,
   savedExtension,
   onExtension,
+  hiddenInSheets,
+  schemaSettings,
 }: {
   model: RefModel
   saved: RefModel
@@ -331,10 +336,31 @@ function CartoPropertyInspector({
   extension?: PropertySettings
   savedExtension?: PropertySettings
   onExtension?: (next: PropertySettings) => void
+  hiddenInSheets?: boolean
+  schemaSettings?: Record<string, PropertySettings>
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [showValues, setShowValues] = useState(false)
+  // « Tester sur » d'une condition d'affichage (ticket 10b654fa) : les objets du type ;
+  // l'objet testé est lu en entier, tel que le voit sa fiche (propriétés à la racine,
+  // clé, nom, documentation).
+  const objects = useQuery({
+    queryKey: ['carto-objects', exhaustive?.spaceId, exhaustive?.branchId],
+    queryFn: () => api.listCartoObjects(exhaustive?.spaceId ?? '', exhaustive?.branchId ?? ''),
+    enabled: Boolean(exhaustive),
+  })
+  const conditionTargets: ConditionTargets | undefined = exhaustive
+    ? {
+        options: objects.data?.objects
+          .filter((o) => o.type === exhaustive.typeSlug)
+          .map((o) => ({ id: o.ref, label: o.name && o.name !== o.key ? `${o.key} — ${o.name}` : o.key })),
+        recordOf: async (ref) => {
+          const obj = await api.getCartoObject(exhaustive.spaceId, exhaustive.branchId, ref)
+          return { cle: obj.key, nom: obj.name, documentation: obj.documentation, ...obj.properties }
+        },
+      }
+    : undefined
   // « Personnaliser l'affichage » (tickets 65cacaec, 1341837e) : les icônes et les
   // valeurs des référentiels liés, lues pour une propriété enregistrée du type ; le
   // réglage s'applique en mémoire et s'enregistre avec le type.
@@ -407,6 +433,9 @@ function CartoPropertyInspector({
       onExtension={onExtension}
       display={display}
       templateFields={[...Object.keys((model.properties ?? {}) as Record<string, unknown>), ...BASE_FIELDS]}
+      conditionTargets={conditionTargets}
+      hiddenInSheets={hiddenInSheets}
+      schemaSettings={schemaSettings}
       actions={
         <>
           {/* Ticket f16cdab5 : seulement pour une propriété déjà enregistrée dans le type,

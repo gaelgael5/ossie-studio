@@ -6172,6 +6172,22 @@ body.split-dragging {
   display: none;
 }
 /* L'icône reste sur la ligne du titre de la colonne. */
+/* Condition d'affichage (ticket 10b654fa) : « Tester sur » sous l'éditeur JSLT. */
+.pg-condition-test {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.pg-condition-test .select {
+  max-width: 260px;
+}
+.pg-condition-stale {
+  padding: 8px 12px;
+}
+.pg-condition-stale ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
 .th-with-help {
   white-space: nowrap;
 }

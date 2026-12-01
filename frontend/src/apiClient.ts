@@ -4006,6 +4006,13 @@ export const api = {
     apiFetch<{ icons: { code: string; label: string; svg: string }[] | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/affichage`,
     ),
+  // « Tester sur » d'une condition d'affichage (ticket 10b654fa) : l'objet tel que le
+  // voit la grille ; « affichée », « cachée », ou l'erreur du moteur.
+  testCondition: (expression: string, objet: Record<string, unknown>) =>
+    apiFetch<{ affichee: boolean | null; erreur: string | null }>('/api/jslt-condition', {
+      method: 'POST',
+      body: JSON.stringify({ expression, objet }),
+    }),
   getReferentielValues: (spaceId: string, branchId: string, name: string) =>
     apiFetch<{ values: Record<string, unknown>[]; count: number }>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/valeurs`,

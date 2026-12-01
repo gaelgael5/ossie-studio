@@ -10,6 +10,7 @@ import { COLORATIONS, GAUGE, GAUGE_MAX_STEPS, GaugePreview, colorationOf, scaleP
 import { type DisplaySettings, allowedValues, displaySettingsOf } from './display'
 import { BitsDisplayDialog, type DisplaySource, DisplaySettingsDialog } from './DisplaySettingsDialog'
 import { resolveTemplate, templateOf, templatePaths } from './linkKind'
+import { ConditionField, type ConditionTargets, conditionOf, staleCitations } from './ConditionField'
 import { enumLabel, itemsOf } from './controls'
 import {
   EXTRA,
@@ -368,6 +369,9 @@ export function PropertyInspector({
   onExtension,
   display,
   templateFields,
+  conditionTargets,
+  hiddenInSheets,
+  schemaSettings,
 }: {
   kind: SchemaKind
   name: string
@@ -401,6 +405,13 @@ export function PropertyInspector({
   /** Les champs qu'un gabarit de lien peut employer : les propriétés du schéma, et dans
    *  la carto la clé, le nom, la documentation (ticket 04b3b489). */
   templateFields?: string[]
+  /** Les objets sur lesquels tester une condition d'affichage (ticket 10b654fa). */
+  conditionTargets?: ConditionTargets
+  /** La propriété est masquée dans les fiches (cartographie, ticket cfb749d4). */
+  hiddenInSheets?: boolean
+  /** Les réglages de toutes les propriétés du schéma, en mémoire : les conditions qui
+   *  citent un champ absent sont signalées. */
+  schemaSettings?: Record<string, PropertySettings>
 }) {
   const { t } = useTranslation()
   const [displayOpen, setDisplayOpen] = useState(false)
@@ -539,6 +550,17 @@ export function PropertyInspector({
   // Un entier se règle en masque de bits (ticket 29918d9c).
   const bits = schema.type === 'integer'
   const canDisplay = Boolean(onExtension && display && (displayValues || bits) && Object.keys(before).length > 0)
+  // Condition d'affichage (ticket 10b654fa) : une expression JSLT, dans le fichier
+  // d'extension ; les conditions qui citent un champ absent (propriété renommée ou
+  // retirée : les expressions ne sont pas réécrites) sont signalées.
+  const applyCondition = (next: string | undefined) => {
+    if (!onExtension) return
+    const entry: PropertySettings = { ...(extension ?? {}) }
+    if (next) entry.condition = next
+    else delete entry.condition
+    onExtension(entry)
+  }
+  const stale = templateFields ? staleCitations(schemaSettings, templateFields) : []
   const applyDisplay = (next: DisplaySettings | undefined) => {
     if (!onExtension) return
     const entry: PropertySettings = { ...(extension ?? {}) }
@@ -587,6 +609,16 @@ export function PropertyInspector({
         />
       ) : null}
       {notice}
+      {stale.length > 0 ? (
+        <div className="panel pg-condition-stale" role="note">
+          <p className="text-warn small">{t('pgConditionStale')}</p>
+          <ul className="small">
+            {stale.map((s) => (
+              <li key={s.property}>{t('pgConditionStaleItem', { property: s.property, fields: s.cited.join(', ') })}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <div className="pg-form-card">
         {fields ? <div className="pg-sheet pg-form">{fields(slot)}</div> : null}
         <PropertySheet
@@ -605,6 +637,19 @@ export function PropertyInspector({
         {scale ? <GaugePreview key={`${scale.min}-${scale.max}`} scale={scale} /> : null}
         {controllable && settings.control === 'url_gabarit' && typeof settings.gabarit === 'string' && templatePaths(settings.gabarit) ? (
           <TemplatePreview template={settings.gabarit} />
+        ) : null}
+        {onExtension ? (
+          <div className="pg-sheet pg-form">
+            <ConditionField
+              value={conditionOf(extension)}
+              saved={conditionOf(savedExtension)}
+              required={current.required === true}
+              hiddenInSheets={hiddenInSheets}
+              readOnly={readOnly}
+              targets={conditionTargets}
+              onChange={applyCondition}
+            />
+          </div>
         ) : null}
       </div>
     </section>
