@@ -110,23 +110,40 @@ export function RelationChevrons({ detail, presentation }: { detail: CartoObject
           })}
         </ol>
       )}
-      {chosen ? (
-        <div className="carto-chevron-doc" role="region" aria-label={t('cartoChevronDocOf', { name: chosen.other.name ?? chosen.other.key ?? '' })}>
-          <div className="row carto-section-head">
-            <strong>{chosen.other.name ?? chosen.other.key}</strong>
-            {chosen.other.exists && chosen.other.ref ? (
-              <Link to={cartoObjectPath(chosen.other.ref)} className="link-strong small">
-                {t('cartoChevronOpen')}
-              </Link>
-            ) : null}
-          </div>
-          {chosen.other.documentation?.trim() ? (
-            <MarkdownView markdown={chosen.other.documentation} label={t('cartoDocumentation')} />
-          ) : (
-            <p className="muted">{t('cartoDocEmpty')}</p>
-          )}
-        </div>
-      ) : null}
+      {chosen ? <RelatedDoc item={chosen.other} /> : null}
     </section>
+  )
+}
+
+/** Ce que montre le détail d'un élément : un objet de la cartographie. */
+export interface RelatedItem {
+  name?: string | null
+  key?: string | null
+  ref?: string | null
+  exists?: boolean
+  documentation?: string | null
+}
+
+/** La documentation de l'objet choisi (un chevron, une ligne de tableau, un nœud d'arbre),
+ * en Markdown sous le bloc, avec le lien vers sa fiche (ticket f5b0963c ; règle de Gael :
+ * tout élément d'une mise en forme est cliquable et montre au moins sa description). */
+export function RelatedDoc({ item }: { item: RelatedItem }) {
+  const { t } = useTranslation()
+  return (
+    <div className="carto-chevron-doc" role="region" aria-label={t('cartoChevronDocOf', { name: item.name ?? item.key ?? '' })}>
+      <div className="row carto-section-head">
+        <strong>{item.name ?? item.key}</strong>
+        {item.exists && item.ref ? (
+          <Link to={cartoObjectPath(item.ref)} className="link-strong small">
+            {t('cartoChevronOpen')}
+          </Link>
+        ) : null}
+      </div>
+      {item.documentation?.trim() ? (
+        <MarkdownView markdown={item.documentation} label={t('cartoDocumentation')} />
+      ) : (
+        <p className="muted">{t('cartoDocEmpty')}</p>
+      )}
+    </div>
   )
 }

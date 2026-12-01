@@ -33,7 +33,16 @@ from ossie_studio.cartographie.display import (
 )
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.labels import MAX_LABELS, TypeLabel
-from ossie_studio.cartographie.presentations import MAX_PRESENTATIONS, Presentation
+from ossie_studio.cartographie.presentations import (
+    MAX_COLUMNS,
+    MAX_PRESENTATIONS,
+    MAX_TREE_LABELS,
+    TREEMAP,
+    Column,
+    Presentation,
+    Size,
+    TreeLabel,
+)
 from ossie_studio.cartographie.referentiel_links import (
     KeyIndex,
     ReferentielInfo,
@@ -52,7 +61,9 @@ from ossie_studio.cartographie.space import (
     save_labels,
     save_links,
     save_presentations,
+    save_views,
 )
+from ossie_studio.cartographie.views import MAX_VIEWS, view_from_entry
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.referentiels.values import key_of
@@ -597,6 +608,31 @@ async def save_definition_route(
     return {"definition": space.definitions.get(slug, ""), "revision": revision}
 
 
+class ColumnBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sur: str = Field(max_length=20)
+    propriete: str = Field(max_length=200)
+
+
+class TreeLabelBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    relation: str = Field(max_length=200)
+    sens: str = Field(default="sortantes", max_length=20)
+    objets: list[str] = Field(default_factory=list, max_length=200)
+    couleur_par: str = Field(default="", max_length=200)
+
+
+class SizeBody(BaseModel):
+    """La taille des blocs d'un treemap (ticket faf9d73f)."""
+
+    model_config = ConfigDict(extra="forbid")
+    selon: str = Field(max_length=40)
+    relation: str = Field(default="", max_length=200)
+    sens: str = Field(default="sortantes", max_length=20)
+    objets: list[str] = Field(default_factory=list, max_length=200)
+    propriete: str = Field(default="", max_length=200)
+
+
 class PresentationBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     format: str = Field(max_length=40)
@@ -607,6 +643,20 @@ class PresentationBody(BaseModel):
     ordre_sur: str = Field(default="relation", max_length=20)
     # Le plafond métier (80) est refusé avec un code nommé ; ici, une borne de sécurité.
     titre: str = Field(default="", max_length=1000)
+    # Colonnes d'un tableau (ticket af5d4f3e) ; le plafond métier est refusé avec un code.
+    colonnes: list[ColumnBody] = Field(default_factory=list, max_length=MAX_COLUMNS * 10)
+    # Profondeur d'un arbre (ticket 1b8195c5) ; hors de 1 à 5, refus nommé.
+    profondeur: int | None = None
+    # Étiquettes d'un arbre (ticket 1fb8fac3) ; au-delà de 2, refus nommé.
+    etiquettes: list[TreeLabelBody] = Field(default_factory=list, max_length=MAX_TREE_LABELS * 10)
+    # Texte d'une carte sans étiquette (ticket 92014f4f) ; au-delà de 80, refus nommé.
+    texte_sans_etiquette: str = Field(default="", max_length=1000)
+    # Treemap (ticket faf9d73f) : taille des blocs (absente : tous égaux) et texte d'un
+    # bloc sans valeur (au-delà de 80, refus nommé).
+    taille: SizeBody | None = None
+    texte_sans_valeur: str = Field(default="", max_length=1000)
+    # Couleur des blocs d'un treemap (ticket 9c0553e1).
+    couleur_par: str = Field(default="", max_length=200)
 
 
 class PresentationsBody(BaseModel):
@@ -615,6 +665,50 @@ class PresentationsBody(BaseModel):
     presentations: list[PresentationBody] = Field(
         default_factory=list, max_length=MAX_PRESENTATIONS * 10
     )
+
+
+class ViewBody(BaseModel):
+    """Une vue des relations (ticket 9dcdab3d) : format, titre, puis les clés du format,
+    contrôlées par le serveur selon le format."""
+
+    model_config = ConfigDict(extra="allow")
+    format: str = Field(max_length=40)
+    # Le plafond métier (80) est refusé avec un code nommé ; ici, une borne de sécurité.
+    titre: str = Field(default="", max_length=1000)
+
+
+class ViewsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Le plafond métier est refusé avec un code nommé ; ici, une borne de sécurité.
+    vues: list[ViewBody] = Field(default_factory=list, max_length=MAX_VIEWS * 10)
+
+
+@router.put("/types/{slug}/vues")
+async def save_views_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: ViewsBody,
+) -> dict[str, object]:
+    """Remplace les vues des relations dans la fiche des objets du type (ticket
+    9dcdab3d), dans le brouillon."""
+    items = [view_from_entry(b.model_dump()) for b in body.vues]
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        _none, revision = await target.write(
+            f"vues des relations dans les fiches du type {slug}",
+            lambda root: save_views(root, slug, items),
+        )
+        space = await target.cartographie()
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {"vues": [v.payload() for v in space.views.get(slug, [])], "revision": revision}
 
 
 @router.put("/types/{slug}/presentations")
@@ -639,6 +733,30 @@ async def save_presentations_route(
             tuple(dict.fromkeys(o.strip() for o in b.objets if o.strip())),
             b.ordre_sur.strip() or "relation",
             b.titre.strip(),
+            tuple(Column(c.sur.strip(), c.propriete.strip()) for c in b.colonnes),
+            b.profondeur,
+            tuple(
+                TreeLabel(
+                    e.relation.strip(),
+                    e.sens.strip() or "sortantes",
+                    tuple(dict.fromkeys(o.strip() for o in e.objets if o.strip())),
+                    e.couleur_par.strip(),
+                )
+                for e in b.etiquettes
+            ),
+            (
+                b.texte_sans_valeur if b.format.strip() == TREEMAP else b.texte_sans_etiquette
+            ).strip(),
+            Size(
+                b.taille.selon.strip(),
+                b.taille.relation.strip(),
+                b.taille.sens.strip() or "sortantes",
+                tuple(dict.fromkeys(o.strip() for o in b.taille.objets if o.strip())),
+                b.taille.propriete.strip(),
+            )
+            if b.taille is not None
+            else None,
+            b.couleur_par.strip(),
         )
         for b in body.presentations
     ]

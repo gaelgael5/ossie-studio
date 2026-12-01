@@ -1848,6 +1848,8 @@ export interface CartoTypeDetail {
   labels?: CartoTypeLabel[]
   /** Présentation des objets reliés dans la fiche des objets (ticket 2db5c355). */
   presentations?: CartoPresentation[]
+  /** Vues des relations (ticket 9dcdab3d), formats inconnus compris. */
+  vues?: CartoView[]
   /** Propriétés masquées dans les grilles des objets (ticket cfb749d4). */
   hidden?: string[]
   /** Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate. */
@@ -2091,12 +2093,21 @@ export interface CartoObjectDetail {
   computed?: { property: string; mode: CartoComputed['mode'] }[]
   /** La présentation des objets reliés réglée dans son type (ticket 2db5c355). */
   presentations?: CartoObjectPresentation[]
+  /** Vues des relations réglées dans le type, formats livrés seulement (ticket 9dcdab3d). */
+  vues?: CartoView[]
 }
 
 /** Une présentation des objets reliés (section `presentations` du type) : format,
  *  type de relation, sens, propriété d'ordre de la relation (vide : par nom). */
+/** Une colonne d'un tableau (ticket af5d4f3e) : une propriété de la relation ou de
+ *  l'objet relié. */
+export interface CartoPresentationColumn {
+  sur: 'relation' | 'objet'
+  propriete: string
+}
+
 export interface CartoPresentation {
-  format: 'chevrons'
+  format: 'chevrons' | 'tableau' | 'arbre' | 'capacites' | 'treemap'
   relation: string
   sens: 'sortantes' | 'entrantes'
   ordre?: string
@@ -2106,10 +2117,163 @@ export interface CartoPresentation {
   objets?: string[]
   /** Titre du bloc dans la fiche (ticket 99ea4fc6) ; absent : le titre du type de relation. */
   titre?: string
+  /** Colonnes du tableau, après celle du nom (format `tableau`, ticket af5d4f3e). */
+  colonnes?: CartoPresentationColumn[]
+  /** Niveaux suivis par un arbre, de 1 à 5 ; absent : 3 (format `arbre`, ticket 1b8195c5). */
+  profondeur?: number
+  /** Relations montrées en étiquettes sur chaque nœud d'un arbre, 2 au plus (ticket 1fb8fac3). */
+  etiquettes?: CartoTreeLabelSpec[]
+  /** Texte d'une carte sans étiquette (format `capacites`, ticket 92014f4f) ; absent :
+   *  « en amélioration continue ». */
+  texte_sans_etiquette?: string
+  /** Treemap (ticket faf9d73f) : la taille d'un bloc du deuxième niveau ; absente : tous
+   *  égaux. */
+  taille?: CartoTreemapSize
+  /** Treemap : texte d'un bloc sans valeur ; absent : « en amélioration continue ». */
+  texte_sans_valeur?: string
+  /** Treemap (ticket 9c0553e1) : la propriété des objets du deuxième niveau qui choisit
+   *  la couleur de leur bloc. */
+  couleur_par?: string
+}
+
+/** Les données d'une vue « Matrice » (ticket a6024b5f), calculées par le serveur :
+ *  `lignes[i].groupe` est l'index de son parent dans `groupes` (profondeur 2) ; une case
+ *  porte les relations comptées. */
+export interface CartoMatrixData {
+  groupes: CartoTreeTag[]
+  lignes: (CartoTreeTag & { groupe: number | null })[]
+  colonnes: CartoTreeTag[]
+  cases: { ligne: number; colonne: number; relations: (CartoTreeTag & { label: string })[] }[]
+  tronque: boolean
+}
+
+/** Un voisin d'une vue « Sankey » (ticket f92a7f94) : sa valeur (nombre de relations ou
+ *  somme d'une propriété) et ses relations, chacune avec sa valeur (null : sans valeur). */
+export interface CartoSankeyNode extends Omit<CartoTreeTag, 'valeur'> {
+  valeur: number
+  relations: (Omit<CartoTreeTag, 'valeur'> & { label: string; valeur: number | null })[]
+}
+
+/** Les données d'une vue « Sankey », calculées par le serveur : voisins entrants et
+ *  sortants par valeur décroissante ; `critere` : titre de la propriété d'épaisseur (null :
+ *  nombre de relations). */
+export interface CartoSankeyData {
+  centre: CartoTreeTag
+  entrants: CartoSankeyNode[]
+  sortants: CartoSankeyNode[]
+  sans_valeur: number
+  critere: string | null
+  relation_title: string
+}
+
+/** Un objet d'une vue « Voisinage » (ticket f0ac44f6) : son niveau (0 : l'objet de la
+ *  fiche). */
+export interface CartoNeighbourNode extends Omit<CartoTreeTag, 'valeur'> {
+  niveau: number
+}
+
+/** Une arête d'une vue « Voisinage » : la relation, son type, sa source et sa cible. */
+export interface CartoNeighbourEdge extends Omit<CartoTreeTag, 'valeur'> {
+  relation: string
+  source: string
+  cible: string
+  label: string
+}
+
+/** Les données d'une vue « Voisinage », calculées par le serveur jusqu'à 3 niveaux ;
+ *  `tronque_niveau` : le premier niveau amputé par la troncature à 60 (null : aucun). */
+export interface CartoNeighbourhoodData {
+  noeuds: CartoNeighbourNode[]
+  aretes: CartoNeighbourEdge[]
+  relations: { slug: string; title: string }[]
+  tronque_niveau: number | null
+}
+
+/** Une vue des relations (ticket 9dcdab3d) : son format, son titre, puis les clés propres
+ *  au format. */
+export interface CartoView {
+  format: string
+  titre?: string
+  [key: string]: unknown
+}
+
+/** La taille des blocs d'un treemap (ticket faf9d73f) : le nombre d'objets reliés par une
+ *  relation, ou la valeur d'une propriété numérique de l'objet. */
+export type CartoTreemapSize =
+  | { selon: 'nombre'; relation: string; sens: 'sortantes' | 'entrantes'; objets?: string[] }
+  | { selon: 'propriete'; propriete: string }
+
+/** Une relation d'étiquettes d'un arbre : type de relation, sens, filtre par type d'objet. */
+export interface CartoTreeLabelSpec {
+  relation: string
+  sens: 'sortantes' | 'entrantes'
+  objets?: string[]
+  /** Carte de capacités (ticket 91a0bb9c) : la propriété des objets étiquetés qui
+   *  choisit la couleur de leur étiquette. */
+  couleur_par?: string
+}
+
+/** Les couleurs d'une relation d'étiquettes (ticket 91a0bb9c) : la propriété, son titre,
+ *  ses valeurs dans l'ordre des couleurs (celui de son `enum`, sinon alphabétique). */
+export interface CartoTagColorScale {
+  propriete: string
+  titre: string
+  valeurs: string[]
+  /** Propriété à valeurs ordonnées (un `enum`) : le nombre de ses valeurs, en tête de
+   *  `valeurs`, colorées en dégradé. */
+  ordinal?: number
+}
+
+/** Un objet montré en étiquette sur un nœud d'arbre (ticket 1fb8fac3). */
+export interface CartoTreeTag {
+  ref: CartoRef
+  key: string
+  name: string
+  type: string
+  type_title: string
+  documentation: string
+  /** La valeur de la propriété `couleur_par` de sa relation, en texte (ticket 91a0bb9c) ;
+   *  null : non renseignée ; absente : pas de couleur réglée. */
+  valeur?: string | null
+}
+
+/** Un nœud de l'arbre d'une présentation, construit par le serveur (ticket 1b8195c5). */
+export interface CartoTreeNode {
+  ref: CartoRef
+  key: string
+  name: string
+  type: string
+  type_title: string
+  documentation: string
+  /** La relation qui le relie à son parent. */
+  relation: CartoRef
+  /** Déjà présent plus haut : montré, mais pas déplié. */
+  deja_present: boolean
+  enfants: CartoTreeNode[]
+  /** Par relation d'étiquettes réglée, ses objets rangés par nom (ticket 1fb8fac3). */
+  etiquettes?: CartoTreeTag[][]
+  /** Treemap (ticket faf9d73f) : la taille du bloc, si un critère est réglé ; null : sans
+   *  valeur. */
+  taille?: number | null
+  /** Treemap (ticket 9c0553e1) : la valeur de `couleur_par`, en texte ; null : sans valeur. */
+  valeur?: string | null
 }
 
 export interface CartoObjectPresentation extends CartoPresentation {
   relation_title: string
+  /** En-têtes des colonnes du tableau, dans leur ordre : titre de la propriété. */
+  column_titles?: string[]
+  /** L'arbre (format `arbre`) : premier niveau, chaque nœud avec ses enfants. */
+  arbre?: { noeuds: CartoTreeNode[]; tronque: boolean }
+  /** Le titre de chaque relation d'étiquettes, dans l'ordre du réglage. */
+  tree_label_titles?: string[]
+  /** Les couleurs de chaque relation d'étiquettes, dans l'ordre du réglage ; null : sans
+   *  couleur (carte de capacités, ticket 91a0bb9c). */
+  tree_label_colors?: (CartoTagColorScale | null)[]
+  /** Treemap : le titre du critère de taille (relation ou propriété). */
+  size_title?: string
+  /** Treemap : les couleurs des blocs du deuxième niveau (ticket 9c0553e1). */
+  node_colors?: CartoTagColorScale
 }
 
 /** Une valeur de l'objet dans un référentiel lié : `empty` (rien à vérifier),
@@ -3352,6 +3516,11 @@ export const api = {
     apiFetch<CartoDisplay & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/affichage/${encodeURIComponent(property)}`,
       { method: 'PUT', body: JSON.stringify({ rules }) },
+    ),
+  saveCartoViews: (spaceId: string, branchId: string, slug: string, vues: CartoView[]) =>
+    apiFetch<{ vues: CartoView[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/vues`,
+      { method: 'PUT', body: JSON.stringify({ vues }) },
     ),
   saveCartoPresentations: (spaceId: string, branchId: string, slug: string, presentations: CartoPresentation[]) =>
     apiFetch<{ presentations: CartoPresentation[]; revision: string | null }>(

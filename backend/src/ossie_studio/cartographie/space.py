@@ -134,6 +134,7 @@ from ossie_studio.cartographie.presentations import (
     PRESENTATIONS_KEY,
     Presentation,
     check_presentations,
+    is_numeric_schema,
     parse_presentations,
     presentations_section,
 )
@@ -153,6 +154,14 @@ from ossie_studio.cartographie.referentiel_links import (
     write_links,
 )
 from ossie_studio.cartographie.rules import allowed_relations
+from ossie_studio.cartographie.views import (
+    VIEWS_KEY,
+    View,
+    ViewContext,
+    check_views,
+    parse_views,
+    views_section,
+)
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.roundtrip import write_document
 
@@ -187,6 +196,9 @@ class Cartographie:
     labels: dict[str, list[TypeLabel]] = field(default_factory=dict)
     # Présentation des objets reliés dans la fiche d'un objet (ticket 2db5c355).
     presentations: dict[str, list[Presentation]] = field(default_factory=dict)
+    # Vues des relations dans la fiche d'un objet (ticket 9dcdab3d), formats inconnus
+    # compris (conservés à l'écriture).
+    views: dict[str, list[View]] = field(default_factory=dict)
     # Propriétés masquées dans les grilles des objets (ticket cfb749d4), par type.
     hidden: dict[str, list[str]] = field(default_factory=dict)
     # Définition propre au type (ticket 46a0d9b1), à la place de celle d'ArchiMate dans
@@ -518,6 +530,7 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             display = parse_display(data)
             labels = parse_labels(data)
             presentations = parse_presentations(data)
+            views = parse_views(data)
             hidden = parse_hidden(data)
             definition = parse_definition(data)
         except (CartographieError, UnicodeDecodeError) as exc:
@@ -532,6 +545,8 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             space.labels[slug] = labels
         if presentations:
             space.presentations[slug] = presentations
+        if views:
+            space.views[slug] = views
         if hidden:
             space.hidden[slug] = hidden
         if definition:
@@ -1334,8 +1349,48 @@ def save_presentations(
     object_properties = {
         s: list(t.properties) for s, t in space.types.items() if s not in relation_properties
     }
-    check_presentations(items, relation_properties, list(object_properties), object_properties)
+    numeric_properties = {
+        s: [name for name, schema in space.types[s].properties.items() if is_numeric_schema(schema)]
+        for s in object_properties
+    }
+    check_presentations(
+        items,
+        relation_properties,
+        list(object_properties),
+        object_properties,
+        numeric_properties,
+    )
     write_extend_sections(root, slug, {PRESENTATIONS_KEY: presentations_section(items)})
+
+
+def save_views(root: Path, slug: str, items: list[View], cat: Catalog | None = None) -> None:
+    """Remplace les vues des relations dans la fiche des objets d'un type d'élément
+    (ticket 9dcdab3d ; liste vide : section retirée). Une entrée d'un format inconnu est
+    conservée si elle est identique à celle du fichier. Refus nommés."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    ctype = space.types.get(slug)
+    if ctype is None:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    base = cat.get(ctype.archimate)
+    if base is not None and base.is_relation:
+        raise CartographieError("view_on_relation", status=400, slug=slug)
+    relations = {
+        s
+        for s, t in space.types.items()
+        if (b := cat.get(t.archimate)) is not None and b.is_relation
+    }
+    context = ViewContext(
+        relation_types=frozenset(relations),
+        object_types=frozenset(s for s in space.types if s not in relations),
+        properties={s: list(t.properties) for s, t in space.types.items()},
+        numeric={
+            s: [n for n, schema in t.properties.items() if is_numeric_schema(schema)]
+            for s, t in space.types.items()
+        },
+    )
+    check_views(items, space.views.get(slug, []), context)
+    write_extend_sections(root, slug, {VIEWS_KEY: views_section(items)})
 
 
 # Section du fichier d'extension : les propriétés masquées dans les grilles des objets

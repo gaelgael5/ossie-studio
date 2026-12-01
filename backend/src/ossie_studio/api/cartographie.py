@@ -449,6 +449,9 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         "labels": [label.payload() for label in space.labels.get(slug, [])],
         # Présentation des objets reliés dans la fiche des objets (ticket 2db5c355).
         "presentations": [p.payload() for p in space.presentations.get(slug, [])],
+        # Vues des relations (ticket 9dcdab3d), formats inconnus compris : l'écran les
+        # renvoie telles quelles pour les conserver.
+        "vues": [v.payload() for v in space.views.get(slug, [])],
         # Propriétés masquées dans les grilles des objets (ticket cfb749d4).
         "hidden": space.hidden.get(slug, []),
         # Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate.

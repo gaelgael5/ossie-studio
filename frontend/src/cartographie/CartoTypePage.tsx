@@ -19,6 +19,7 @@ import { ImportsTab } from '../imports/ImportsTab'
 import { RelationLabels } from './RelationLabels'
 import { TypeDefinition } from './TypeDefinition'
 import { TypePresentations } from './TypePresentations'
+import { TypeViews } from './TypeViews'
 import { ArchimateIcon } from './ArchimateIcon'
 import { TypeObjects } from './TypeObjects'
 import { followConstraints, sameConstraints } from './ConstraintField'
@@ -631,19 +632,34 @@ function TypeEditor({
         </>
       ) : null}
       {tab === 'relations' && info?.kind !== 'relation' ? (
-        <TypePresentations
-          spaceId={spaceId}
-          branchId={branchId}
-          slug={detail.slug}
-          saved={detail.presentations ?? []}
-          relationTypes={detail.space_types
-            .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind === 'relation')
-            .map((st) => ({ slug: st.slug, title: st.title }))}
-          objectTypes={detail.space_types
-            .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind !== 'relation')
-            .map((st) => ({ slug: st.slug, title: st.title }))}
-          readOnly={readOnly}
-        />
+        <>
+          <TypePresentations
+            spaceId={spaceId}
+            branchId={branchId}
+            slug={detail.slug}
+            saved={detail.presentations ?? []}
+            relationTypes={detail.space_types
+              .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind === 'relation')
+              .map((st) => ({ slug: st.slug, title: st.title }))}
+            objectTypes={detail.space_types
+              .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind !== 'relation')
+              .map((st) => ({ slug: st.slug, title: st.title }))}
+            readOnly={readOnly}
+          />
+          <TypeViews
+            spaceId={spaceId}
+            branchId={branchId}
+            slug={detail.slug}
+            saved={detail.vues ?? []}
+            relationTypes={detail.space_types
+              .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind === 'relation')
+              .map((st) => ({ slug: st.slug, title: st.title }))}
+            objectTypes={detail.space_types
+              .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind !== 'relation')
+              .map((st) => ({ slug: st.slug, title: st.title }))}
+            readOnly={readOnly}
+          />
+        </>
       ) : null}
       {tab === 'relations' && info?.kind === 'relation' ? (
         <TypeDefinition
