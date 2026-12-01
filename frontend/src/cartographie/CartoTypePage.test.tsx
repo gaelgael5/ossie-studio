@@ -1145,7 +1145,9 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     expect(row('title')).toHaveTextContent('Libellé affiché de la propriété.')
     expect(within(inspector()).queryByRole('searchbox')).not.toBeInTheDocument()
     expect(within(inspector()).queryByRole('button', { name: /Définition|Contraintes/ })).not.toBeInTheDocument()
-    expect(within(inspector()).queryByRole('button', { name: 'Modifier Contrôle de la fiche' })).not.toBeInTheDocument()
+    // Le contrôle d'un texte se choisit (ticket 06e46d8b) : automatique ou lien, pas de jauge.
+    await userEvent.setup().click(within(inspector()).getByRole('button', { name: 'Modifier Contrôle de la fiche' }))
+    expect(within(row('control')).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Date (auto)', 'Lien (URL)'])
   })
 
   it('un nombre : pas de « Plusieurs lignes » ; une liste : pas de valeur par défaut (critère 2)', async () => {

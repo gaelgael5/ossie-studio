@@ -29,6 +29,10 @@ COLORATIONS = ("risque", "amelioration")
 # Au-delà, les traits deviennent trop fins pour se lire (borne revue si besoin).
 GAUGE_MAX_STEPS = 10
 
+URL = "url"
+# Où s'ouvre un lien : nouvel onglet (défaut) ou le même (ticket 06e46d8b).
+TABS = ("nouveau", "meme")
+
 
 def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
@@ -51,13 +55,24 @@ def _check_gauge(name: str, schema: Mapping[str, Any], control: Mapping[str, Any
         raise ApiError("property_gauge_coloration", property=name, coloration=str(coloration))
 
 
+def _check_url(name: str, schema: Mapping[str, Any], control: Mapping[str, Any]) -> None:
+    """Lien (URL) : une propriété texte ; ouverture dans un nouvel onglet ou le même."""
+    kind = schema.get("type")
+    if kind != "string":
+        raise ApiError("property_link_type", property=name, type=str(kind or ""))
+    tab = control.get("onglet", TABS[0])
+    if tab not in TABS:
+        raise ApiError("property_link_tab", property=name, onglet=str(tab))
+
+
 # Les contrôles connus et la vérification de chacun (schéma de la propriété, réglage).
 CHECKS: dict[str, Callable[[str, Mapping[str, Any], Mapping[str, Any]], None]] = {
     GAUGE: _check_gauge,
+    URL: _check_url,
 }
 # Le type JSON Schema que chaque contrôle demande : une propriété qui en change perd son
 # contrôle (le service du fichier d'extension s'en charge, ticket 2cdb871a).
-REQUIRED_TYPE: dict[str, str] = {GAUGE: "integer"}
+REQUIRED_TYPE: dict[str, str] = {GAUGE: "integer", URL: "string"}
 
 
 def control_type(entry: Mapping[str, Any]) -> str | None:

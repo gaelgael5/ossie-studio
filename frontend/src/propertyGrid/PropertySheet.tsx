@@ -468,7 +468,8 @@ function SheetControl(props: ControlProps) {
   const control = controlOf(schema as Schema)
   // Le genre de la valeur (registre des rendus) : son rendu, et son champ s'il en a un.
   const settings = ctx.settings[path]
-  const KindEdit = kindOf(schema as Schema, settings).Edit
+  const valueKind = kindOf(schema as Schema, settings)
+  const KindEdit = valueKind.Edit
   const open = editable && ctx.editing === path
   const initial = useRef<unknown>(undefined)
   const valueButton = useRef<HTMLButtonElement>(null)
@@ -552,6 +553,22 @@ function SheetControl(props: ControlProps) {
           )}
           {hint ? <span className="field-hint pg-hint">{hint}</span> : null}
         </div>
+      ) : editable && valueKind.interactive && !isEmpty(data) ? (
+        // Un rendu qui contient un lien (ticket 06e46d8b) : le lien reste cliquable, un
+        // bouton à côté ouvre l'édition.
+        <span className="pg-value-row">
+          <span className="pg-value pg-value-static">
+            <ValueView schema={schema as Schema} value={data} control={control} settings={settings} />
+          </span>
+          <IconButton
+            icon="edit"
+            label={t('pgEditValue', { name })}
+            onClick={() => {
+              initial.current = data
+              ctx.setEditing(path)
+            }}
+          />
+        </span>
       ) : editable ? (
         <button
           ref={valueButton}

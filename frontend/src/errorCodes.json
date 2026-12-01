@@ -221,6 +221,8 @@
   "property_gauge_order",
   "property_gauge_steps",
   "property_gauge_coloration",
+  "property_link_type",
+  "property_link_tab",
   "property_display_unsupported",
   "property_display_invalid",
   "property_display_rendering",

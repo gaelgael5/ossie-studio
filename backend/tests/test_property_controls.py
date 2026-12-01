@@ -75,6 +75,18 @@ def test_regles_de_la_jauge() -> None:
     check_controls({"p": integer}, {"p": {"controle": {"type": "radar"}}})
 
 
+def test_lien_url() -> None:
+    """Ticket 06e46d8b : lien sur un texte, nouvel onglet (défaut) ou le même."""
+    text = {"type": "string"}
+    check_controls({"p": text}, {"p": {"controle": {"type": "url"}}})
+    check_controls({"p": text}, {"p": {"controle": {"type": "url", "onglet": "meme"}}})
+    assert _code({"type": "integer"}, {"type": "url"}) == "property_link_type"
+    assert _code(text, {"type": "url", "onglet": "fenetre"}) == "property_link_tab"
+    # Un texte devenu entier perd son lien.
+    entry = {"p": {"controle": {"type": "url"}}}
+    assert without_unfit_controls(entry, {"p": text}, {"p": {"type": "integer"}}) == {}
+
+
 def test_seul_ce_que_l_enregistrement_change_est_verifie() -> None:
     broken = {"p": {"type": "integer", "minimum": 1}}
     settings = {"p": GAUGE}

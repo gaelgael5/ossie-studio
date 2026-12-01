@@ -7010,3 +7010,34 @@ body.split-dragging {
 .viewpoint-picker-purpose p { margin: 6px 0 0; white-space: normal; line-height: 1.45; }
 .viewpoint-picker-chosen { white-space: normal; }
 .dialog-head-help { margin-left: auto; }
+/* Liens cliquables (ticket 06e46d8b). */
+.pv-link {
+  white-space: nowrap;
+  font-weight: 500;
+}
+.pv-link.compact {
+  font-weight: 600;
+  padding: 0 4px;
+}
+.pv-link-invalid {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pv-link-warning {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: var(--primary-fg);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+.pg-value-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}

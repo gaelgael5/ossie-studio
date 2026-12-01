@@ -144,10 +144,11 @@ describe('Jauge à traits : réglage dans l’Inspecteur (ticket 2cdb871a)', () 
     expect(onModel.mock.calls.some(([next]) => props(next).criticite.maximum === 12)).toBe(false)
   })
 
-  it('critère 3 : une propriété texte n’a pas l’option Jauge', () => {
+  it('critère 3 : une propriété texte n’a pas l’option Jauge', async () => {
     render(<Harness name="code" />)
-    expect(screen.queryByRole('button', { name: 'Modifier Contrôle de la fiche' })).not.toBeInTheDocument()
-    expect(screen.getByText('Texte (auto)')).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Modifier Contrôle de la fiche' }))
+    expect(screen.queryByRole('radio', { name: 'Jauge à traits' })).not.toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Texte (auto)' })).toBeInTheDocument()
   })
 
   it('critère 6 : sans droit d’écriture, le réglage est en lecture seule', () => {

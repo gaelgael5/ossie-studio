@@ -4,6 +4,7 @@ import { type Control, type Schema, controlOf, controlTypeOf, enumLabel, enumOf,
 import { SVG_PATH_KIND } from './svgPathKind'
 import { GAUGE_KIND } from './gaugeKind'
 import { DISPLAY_KIND } from './display'
+import { URL_KIND } from './linkKind'
 
 // Le registre des rendus de valeurs (ticket 5b64404c, epic « Property grid - Socle des
 // affichages de propriété »). Gael (01/12/2026) : « c'est toute l'application », et
@@ -51,6 +52,9 @@ export interface ValueKind {
   /** Le rendu grille montre lui-même une valeur vide (traits gris de la jauge) ;
    *  absent : la grille affiche son tiret. */
   showsEmpty?: boolean
+  /** Le rendu contient un élément actif (un lien) : la grille ne l'enveloppe pas dans le
+   *  bouton d'édition de la ligne, un bouton « Modifier » est mis à côté. */
+  interactive?: boolean
 }
 
 const REGISTRY = new Map<string, ValueKind>()
@@ -211,3 +215,6 @@ export { controlTypeOf }
 registerKind('svg-path', SVG_PATH_KIND)
 registerKind('jauge', GAUGE_KIND)
 registerKind(DISPLAY, DISPLAY_KIND)
+// Lien cliquable (ticket 06e46d8b) : réglé (`controle: url`) ou `format: uri` standard.
+registerKind('url', URL_KIND)
+registerKind('uri', URL_KIND)
