@@ -22,6 +22,7 @@ import { cartoObjectPath } from './ObjectsTab'
 import { RelateDialog } from './RelateDialog'
 import { freePosition } from './urbanDmn'
 import type { DmnAttachContext, DmnElement, DmnHostObject } from './urbanDmn'
+import { WikiHelp } from '../components/WikiHelp'
 
 // Page d'une décision DMN (on y arrive par « Ouvrir », par l'import ou par « Ouvrir le
 // détail DMN » de la fiche d'un objet ; ticket c5a78542). L'éditeur urban-dmn s'y installe
@@ -211,6 +212,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
         </div>
         <div className="page-actions">
           {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
+          <WikiHelp topic="dmn" />
           <Link to={DECISIONS_TAB_PATH} className="btn">
             {t('cartoBackToDecisions')}
           </Link>

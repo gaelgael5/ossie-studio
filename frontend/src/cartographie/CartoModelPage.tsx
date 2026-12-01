@@ -17,6 +17,7 @@ import { SplitPane } from '../components/SplitPane'
 import { MODELS_TAB_PATH } from './ModelsTab'
 import type { ArchimateDelegates, ArchimateElement, ConnectResult } from './urbanArchimate'
 import { ConnectDialog } from './ConnectDialog'
+import { WikiHelp } from '../components/WikiHelp'
 
 // Page d'un modèle de la cartographie (on y arrive par « Ouvrir », ticket 5a05c7bb) :
 // le diagramme occupe la page (ticket f5421cc7). Ossie lit le modèle et le passe
@@ -232,6 +233,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         </div>
         <div className="page-actions">
           {changed ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
+          <WikiHelp topic="archimate" />
           <Link to={MODELS_TAB_PATH} className="btn">
             {t('cartoBackToModels')}
           </Link>

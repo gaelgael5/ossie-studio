@@ -17,6 +17,7 @@ import { ProcessEditor } from './ProcessEditor'
 import { PROCESSES_TAB_PATH } from './ProcessesTab'
 import { RelateDialog } from './RelateDialog'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
+import { WikiHelp } from '../components/WikiHelp'
 
 // Page d'un processus BPMN de la cartographie (on y arrive par « Ouvrir », par l'import
 // ou par la fiche d'un processus métier ; ticket 7e061c3e) : l'éditeur urban-bpmn y
@@ -189,6 +190,7 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
         </div>
         <div className="page-actions">
           {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
+          <WikiHelp topic="bpmn" />
           <Link to={PROCESSES_TAB_PATH} className="btn">
             {t('cartoBackToProcesses')}
           </Link>
