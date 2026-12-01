@@ -104,7 +104,7 @@ describe('Référentiels — onglet Valeurs (ticket fbe04555)', () => {
     await user.click(within(panel).getByRole('button', { name: '+ Ajouter un élément' }))
     const fill = async (name: string, index: number, value: string) => {
       await user.click(within(panel).getAllByRole('button', { name: `Modifier ${name}` })[index])
-      await user.type(within(panel).getByRole('spinbutton', { name }), `${value}{Enter}`)
+      await user.type(within(panel).getByRole('textbox', { name }), `${value}{Enter}`)
     }
     await fill('poids_max', 0, '30')
     await fill('delai_jours', 0, '5')
@@ -179,7 +179,7 @@ describe('Référentiels — onglet Valeurs (ticket fbe04555)', () => {
     await user.click(within(panel).getByRole('button', { name: /1 élément/ }))
     await user.click(within(panel).getByRole('button', { name: '+ Ajouter un élément' }))
     await user.click(within(panel).getAllByRole('button', { name: 'Modifier poids_max' })[1])
-    await user.type(within(panel).getByRole('spinbutton', { name: 'poids_max' }), '5{Enter}')
+    await user.type(within(panel).getByRole('textbox', { name: 'poids_max' }), '5{Enter}')
     await waitFor(() => expect(within(panel).getByTestId('pg-row-paliers.1.delai_jours')).toHaveTextContent('requis'))
   })
 
@@ -345,7 +345,7 @@ describe('Référentiels — panneau de valeur en lecture d’abord (ticket 68a5
     await user.click(await screen.findByText('LYS'))
     const panel = screen.getByRole('dialog', { name: 'Valeur LYS' })
     await user.click(within(panel).getByRole('button', { name: 'Modifier capacite' }))
-    const field = within(panel).getByRole('spinbutton', { name: 'capacite' })
+    const field = within(panel).getByRole('textbox', { name: 'capacite' })
     await user.clear(field)
     await user.type(field, '5000{Enter}')
     await waitFor(() => expect(within(panel).getByTestId('pg-row-capacite')).toHaveTextContent('Au plus 1000.'))

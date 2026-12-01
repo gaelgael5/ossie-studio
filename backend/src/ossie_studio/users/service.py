@@ -9,7 +9,19 @@ import structlog
 log = structlog.get_logger(__name__)
 
 
-SUPPORTED_LANGUAGES = ("fr", "en")
+# La culture de l'utilisateur (ticket 27392178, Gael : « On ne choisit plus une langue mais
+# une culture ») : la langue de l'interface s'en déduit, nombres et dates suivent ses
+# formats. Elle est rangée dans la colonne `language` du compte (pas de migration, phase de
+# test) ; une ancienne langue enregistrée (`fr`, `en`) se relit comme sa culture.
+SUPPORTED_CULTURES = ("fr-FR", "fr-BE", "fr-CH", "fr-CA", "en-GB", "en-US")
+LEGACY_CULTURES = {"fr": "fr-FR", "en": "en-GB"}
+
+
+def culture_of(stored: str | None) -> str:
+    """La culture d'une préférence enregistrée ; « » si elle est inconnue."""
+    if stored in SUPPORTED_CULTURES:
+        return stored
+    return LEGACY_CULTURES.get(stored or "", "")
 
 
 class UserNotFoundError(Exception):

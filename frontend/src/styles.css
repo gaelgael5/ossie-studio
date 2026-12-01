@@ -73,6 +73,15 @@
   --warn-bg: #fdf6e3;
   --warn-fg: #7b6115;
   --warn-border: #f0e2bb;
+  /* Jauge à traits (ticket 2cdb871a) : vert → ambre → rouge selon la position de la
+     valeur sur l'échelle (`--gauge-t`, de 0 à 1, posée sur la jauge). */
+  --gauge-green: #2f9e44;
+  --gauge-amber: #f08c00;
+  --gauge-red: #e03131;
+  --gauge-off: #d3dde3;
+  /* Texte d'un badge de couleur moyenne (ticket 6baab99c) : noir pur pour 4,5:1. */
+  --badge-black: #000000;
+  --gauge-t: 0;
 
   --chip-bg: #dcf1ee;
   --chip-fg: #0a5a56;
@@ -6100,6 +6109,207 @@ body.split-dragging {
   line-height: 1.4;
   color: var(--muted);
 }
+/* Aide d'une propriété (ticket 77e13556) : une icône ⓘ discrète à côté du nom, l'aide
+   en infobulle au survol et au focus clavier. */
+.pg-name.has-help {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.pg-name-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pg-help-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin-left: 2px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: help;
+  vertical-align: middle;
+}
+.pg-help-icon:hover,
+.pg-help-icon:focus-visible {
+  color: var(--primary);
+}
+.pg-help-icon:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.pg-help-tip {
+  position: fixed;
+  z-index: 1000;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+  text-transform: none;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.pg-help-tip[hidden] {
+  display: none;
+}
+/* L'icône reste sur la ligne du titre de la colonne. */
+/* Condition d'affichage (ticket 10b654fa) : « Tester sur » sous l'éditeur JSLT. */
+.pg-condition-test {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.pg-condition-test .select {
+  max-width: 260px;
+}
+.pg-condition-stale {
+  padding: 8px 12px;
+}
+.pg-condition-stale ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+/* Condition d'affichage en erreur (ticket b808461a) : la propriété reste affichée. */
+.pg-condition-warning {
+  flex: 0 0 auto;
+  color: var(--warn-fg);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: help;
+}
+.pg-condition-unavailable {
+  margin: 0 0 4px;
+}
+/* Historique d'une propriété (ticket 81d9e8be) : une horloge au bout de la ligne,
+   visible au survol et au focus de la ligne ; la fenêtre de ses changements. */
+.pg-sheet.has-row-actions .pg-row {
+  grid-template-columns: minmax(150px, 36%) 1fr 26px;
+}
+.pg-row-action {
+  display: flex;
+  justify-content: center;
+  padding-top: 3px;
+  opacity: 0;
+}
+.pg-row:hover .pg-row-action,
+.pg-row:focus-within .pg-row-action,
+.pg-row-action:has([aria-expanded='true']) {
+  opacity: 1;
+}
+.carto-history-popover {
+  position: fixed;
+  z-index: 1000;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+}
+.carto-history-title {
+  margin: 0 0 6px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.carto-history-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.carto-history-list li {
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+}
+.carto-history-list li:first-child {
+  border-top: 0;
+}
+.carto-history-line,
+.carto-history-change,
+.carto-history-values {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+.carto-history-uncommitted {
+  color: var(--warn-fg);
+  font-weight: 600;
+}
+.carto-history-author {
+  font-weight: 600;
+}
+/* Bloc « Historique » de la fiche d'un objet (ticket be3eddbc). */
+.carto-history-toggle {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.carto-history-commits {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.carto-history-commits > li {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.carto-history-commits > li:first-child {
+  border-top: 0;
+}
+.carto-history-head {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+.carto-history-message {
+  color: var(--muted);
+}
+.carto-history-changes {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+.carto-history-changes li:has(> .carto-history-long) {
+  list-style: none;
+}
+.carto-history-text {
+  max-height: 160px;
+  overflow: auto;
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.th-with-help {
+  white-space: nowrap;
+}
 .pg-form .pg-cell .select {
   width: 100%;
   min-height: 34px;
@@ -6449,11 +6659,6 @@ body.split-dragging {
 .carto-rel-filter-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .carto-rel-filter-fold{border:none;background:none;cursor:pointer;color:var(--muted);font-size:12px;white-space:nowrap}
 
-/* Ticket 10283112 : l'icône d'une valeur contrainte dans la property grid. */
-.pg-enum-icon{display:inline-flex;align-items:center;gap:6px;min-width:0}
-.pg-enum-icon > .select{flex:1}
-.pg-seg .carto-value-icon{margin-right:4px;vertical-align:-3px}
-
 /* Étiquettes des liens d'un type de relation (ticket 159bdc09). */
 .carto-labels { margin-bottom: 16px; }
 .carto-labels-list { list-style: none; margin: 0; padding: 0; }
@@ -6780,10 +6985,214 @@ body.split-dragging {
   min-width: 220px;
 }
 
+/* Genre « tracé SVG » (ticket 95fec2d9) : l'icône dessinée dans la couleur du texte ;
+   tracé invalide : icône vide et marque d'avertissement. */
+.pv-svg { display: inline-flex; align-items: center; vertical-align: middle; }
+.pv-svg-icon { position: relative; display: inline-flex; flex: none; color: var(--text); }
+.pv-svg-icon svg { display: block; }
+.pv-svg-invalid svg { outline: 1px dashed var(--border-strong); outline-offset: -1px; border-radius: 3px; }
+.pv-svg-warning {
+  position: absolute; right: -4px; bottom: -4px; width: 12px; height: 12px; border-radius: 999px;
+  background: var(--danger-fg); color: var(--primary-fg); font-size: 9px; font-weight: 700; line-height: 12px; text-align: center;
+}
+.pv-svg-grid { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.pv-svg-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--muted); font-size: 0.8rem; }
+.pv-svg-edit { gap: 8px; align-items: center; flex-wrap: nowrap; }
+.pv-svg-edit > .input { flex: 1 1 auto; min-width: 0; }
+/* Ticket 95fec2d9 : proposition d'afficher en icônes les tracés d'un référentiel « Icônes ». */
+.ref-icons-proposal {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Jauge à traits (epic « Property grid - Jauge à traits », tickets 2cdb871a et 3d47f578). */
+.pv-gauge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.pv-gauge-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.pv-gauge-bar {
+  display: block;
+  width: 18px;
+  height: 6px;
+  border-radius: 2px;
+  background-color: var(--gauge-off);
+}
+.pv-gauge-bars.compact {
+  gap: 2px;
+}
+.pv-gauge-bars.compact .pv-gauge-bar {
+  width: 10px;
+  height: 4px;
+}
+.pv-gauge-bar.on {
+  /* `background-color` seul : le raccourci remettrait `background-clip` de la zone de clic. */
+  background-color: color-mix(
+    in oklch,
+    var(--gauge-red) calc(max(var(--gauge-t) - 0.5, 0) * 200%),
+    color-mix(in oklch, var(--gauge-amber) calc(min(var(--gauge-t), 0.5) * 200%), var(--gauge-green))
+  );
+}
+.pv-gauge-bars.previewing .pv-gauge-bar.on {
+  opacity: 0.6;
+}
+/* Zone de clic plus haute que le trait. */
+.pv-gauge-hit {
+  height: 18px;
+  padding: 6px 0;
+  background-clip: content-box;
+  cursor: pointer;
+}
+.pv-gauge-slider {
+  display: inline-flex;
+  border-radius: var(--radius-sm);
+}
+.pv-gauge-slider:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.pv-gauge-value {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pv-gauge-out {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pv-gauge-warning {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: var(--primary-fg);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+.pv-gauge-clear {
+  padding: 0 6px;
+  line-height: 1.4;
+}
+.pg-gauge-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px 14px;
+  border-top: 1px dashed var(--border);
+}
+
 /* Fenêtre « Rattacher » : objets rangés par type admis (ticket 3a4044cb). */
 .carto-attach-groups { max-height: 50vh; overflow-y: auto; gap: 12px; }
 .carto-attach-group .carto-detail-title { margin-bottom: 4px; }
 .carto-attach-new { border-top: 1px solid var(--border); padding-top: 12px; }
+
+/* Affichage par valeur en badge (ticket 6baab99c) : pastille de la couleur réglée, texte
+   clair ou foncé selon la couleur (contraste d'au moins 4,5:1), ou pastille neutre. */
+.pv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.pv-badge.compact {
+  padding: 0 6px;
+  font-size: 0.72rem;
+}
+.pv-badge.text-light {
+  color: var(--primary-fg);
+}
+.pv-badge.text-dark {
+  color: var(--text);
+}
+.pv-badge.text-black {
+  color: var(--badge-black);
+}
+.pv-badge.neutral {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.pv-badge-warning {
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: var(--primary-fg);
+  font-size: 0.65rem;
+}
+.pv-display-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.pv-display-list.compact {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  max-width: 100%;
+}
+.pv-display-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pv-display-option {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 3px 6px;
+  cursor: pointer;
+}
+.pv-display-option.active {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.pv-display-option:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.pv-display-color {
+  gap: 4px;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+.pv-display-check {
+  gap: 8px;
+  align-items: center;
+}
+/* Masque de bits (ticket 29918d9c). */
+.pv-bits-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pv-bits-bit {
+  gap: 6px;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+.pv-bits-bit .input {
+  width: 64px;
+}
+.pv-bits-actions {
+  gap: 2px;
+  flex-wrap: nowrap;
+}
 
 /* Choix du point de vue avec sa raison au survol (ticket 773a9504). */
 .viewpoint-picker { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
@@ -6802,6 +7211,72 @@ body.split-dragging {
 .viewpoint-picker-purpose p { margin: 6px 0 0; white-space: normal; line-height: 1.45; }
 .viewpoint-picker-chosen { white-space: normal; }
 .dialog-head-help { margin-left: auto; }
+/* Liens cliquables (ticket 06e46d8b). */
+.pv-link {
+  white-space: nowrap;
+  font-weight: 500;
+}
+.pv-link.compact {
+  font-weight: 600;
+  padding: 0 4px;
+}
+.pv-link-invalid {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pv-link-warning {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: var(--primary-fg);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+.pg-value-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+/* E-mail en mailto (ticket 39c5e8f0). */
+.pv-emails {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.pv-email {
+  overflow-wrap: anywhere;
+}
+/* Lien par gabarit (ticket 04b3b489). */
+.pv-link-template {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.pv-link-incomplete {
+  text-decoration: underline dotted var(--muted);
+  cursor: help;
+}
+.pg-template-preview .mono {
+  overflow-wrap: anywhere;
+}
+/* Unité d'une propriété numérique en édition (ticket 8c442f92). */
+.pg-unit-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pg-unit {
+  color: var(--muted);
+  white-space: nowrap;
+}
 
 /* Page « Serveur de mail » (ticket 97b00ec2). */
 .mail-enabled { gap: 8px; align-items: center; font-weight: 600; }

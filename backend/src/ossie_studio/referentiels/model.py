@@ -36,7 +36,9 @@ TAGS_KEYWORD = "x-tags"
 INTERNAL_KEYWORD = "x-interne"
 MAX_TAG_LENGTH = 40
 SIMPLE_TYPES = frozenset({"string", "integer", "number", "boolean"})
-STRING_FORMATS = frozenset({"date", "date-time"})
+# `svg-path` (ticket 95fec2d9) : le tracé d'une icône (attribut `d` d'un path SVG),
+# affiché en icône dans les grilles et les listes ; mot-clé standard, valeur libre.
+STRING_FORMATS = frozenset({"date", "date-time", "svg-path"})
 # Séparateur des chemins affichés : « FR+site \u203a paliers[2] \u203a delai_jours ».
 SEPARATOR = " \u203a "
 

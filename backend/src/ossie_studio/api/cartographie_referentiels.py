@@ -66,7 +66,9 @@ from ossie_studio.cartographie.space import (
 from ossie_studio.cartographie.views import MAX_VIEWS, view_from_entry
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
+from ossie_studio.property_display import DISPLAY_KEY as SETTINGS_DISPLAY_KEY
 from ossie_studio.referentiels.values import key_of
+from ossie_studio.schema_extend import PROPERTIES_KEY, properties_section
 from ossie_studio.spaces.workdir import WorkdirError
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie")
@@ -464,7 +466,7 @@ def display_payload(root: Path, slug: str) -> dict[str, Any]:
         properties.append({"property": prop, "referentiel": referentiel, "values": values})
     return {
         "slug": slug,
-        "rules": [r.payload() for r in space.display.get(slug, [])],
+        "rules": _rules_payload(space.effective_settings(slug)),
         "icons": (
             None
             if icons is None
@@ -474,15 +476,53 @@ def display_payload(root: Path, slug: str) -> dict[str, Any]:
     }
 
 
+def _rules_payload(settings: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
+    """Les règles icône + couleur des affichages réglés, à plat (forme du ticket
+    65cacaec, gardée pour l'API)."""
+    out: list[dict[str, str]] = []
+    for prop, entry in sorted(settings.items()):
+        display = entry.get(SETTINGS_DISPLAY_KEY)
+        valeurs = display.get("valeurs") if isinstance(display, dict) else None
+        for value, rule in sorted((valeurs or {}).items()):
+            if isinstance(rule, dict) and rule.get("icone") and rule.get("couleur"):
+                icon, color = rule["icone"], rule["couleur"]
+                out.append({"property": prop, "value": value, "icon": icon, "color": color})
+    return out
+
+
 def save_display(root: Path, slug: str, prop: str, rules: list[DisplayRule]) -> None:
-    """Remplace l'affichage d'une propriété (liste vide : retiré). Refus nommés."""
+    """Remplace les règles icône + couleur d'une propriété (liste vide : retirées).
+    Refus nommés. Écrites dans `proprietes.<propriété>.affichage` du fichier d'extension
+    (ticket 1341837e), le rendu réglé gardé ; l'ancienne section `affichage` de la
+    propriété est reprise, sans perte."""
     space = read_cartographie(root)
     _type_or_404(space, slug)
     if prop not in _single_links(space, slug):
         raise CartographieError("display_not_referentiel", status=400, property=prop)
     check_rules(prop, rules, read_icons(root))
+    settings = space.effective_settings(slug)
+    entry = dict(settings.get(prop, {}))
+    display = dict(entry.get(SETTINGS_DISPLAY_KEY) or {})
+    display.pop("valeurs", None)
+    if rules:
+        display["valeurs"] = {r.value: {"icone": r.icon, "couleur": r.color} for r in rules}
+    if display:
+        entry[SETTINGS_DISPLAY_KEY] = display
+    else:
+        entry.pop(SETTINGS_DISPLAY_KEY, None)
+    raw = {name: dict(e) for name, e in space.settings.get(slug, {}).items()}
+    if entry:
+        raw[prop] = {**raw.get(prop, {}), **entry}
+        if SETTINGS_DISPLAY_KEY not in entry:
+            raw[prop].pop(SETTINGS_DISPLAY_KEY, None)
+    else:
+        raw.pop(prop, None)
     others = [r for r in space.display.get(slug, []) if r.property != prop]
-    write_extend_sections(root, slug, {DISPLAY_KEY: display_section(others + rules)})
+    write_extend_sections(
+        root,
+        slug,
+        {DISPLAY_KEY: display_section(others), PROPERTIES_KEY: properties_section(raw)},
+    )
 
 
 @router.get("/types/{slug}/affichage")

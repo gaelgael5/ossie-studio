@@ -177,6 +177,11 @@ function ObjectSheet({
           readOnly={!writable}
           problems={problems}
           categories={detail.categories ?? categories}
+          settings={detail.proprietes}
+          base={{ cle: detail.key, nom: detail.name, documentation: detail.documentation }}
+          conditions={detail.conditions ?? null}
+          history={{ spaceId, branchId, ref: detail.ref }}
+          icons={detail.icones}
           locked={linked}
           marks={marks}
           label={t('pgSheetOf', { name: detail.name })}

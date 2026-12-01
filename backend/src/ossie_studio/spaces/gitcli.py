@@ -94,6 +94,40 @@ async def show_files(
     return result
 
 
+async def show_revisions(
+    cwd: Path, env: dict[str, str], specs: list[tuple[str, str]]
+) -> dict[tuple[str, str], str | None]:
+    """Contenu de chaque fichier `(commit, chemin)` (None s'il n'y existe pas), en UN
+    seul processus `git cat-file --batch` : les versions successives d'un fichier
+    (historique des valeurs d'un objet, ticket 173425d1)."""
+    if not specs:
+        return {}
+    proc = await asyncio.create_subprocess_exec(
+        "git",
+        "cat-file",
+        "--batch",
+        cwd=str(cwd),
+        env=env,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    asked = [s for s in specs if "\n" not in s[0] and "\n" not in s[1]]
+    out, _ = await proc.communicate("".join(f"{rev}:{path}\n" for rev, path in asked).encode())
+    result: dict[tuple[str, str], str | None] = dict.fromkeys(specs)
+    pos = 0
+    for spec in asked:
+        end = out.index(b"\n", pos)
+        header = out[pos:end].decode(errors="replace").split()
+        pos = end + 1
+        if len(header) == 3 and header[2].isdigit():
+            size = int(header[2])
+            if header[1] == "blob":
+                result[spec] = out[pos : pos + size].decode("utf-8", "replace")
+            pos += size + 1
+    return result
+
+
 def classify(stderr: str) -> str:
     """Traduit l'erreur git en cause stable (jamais « accès insuffisant »)."""
     s = stderr.lower()

@@ -77,6 +77,8 @@ export interface SessionState {
   /** Capacités gagnées sur au moins un espace par une équipe rattachée. */
   space_capabilities?: string[]
   language?: string
+  /** La culture du compte (ticket 27392178) : `fr-FR`, `en-US`… ; « » : aucune. */
+  culture?: string
 }
 
 /** Capacités qui ouvrent un écran : globales + gagnées sur au moins un espace.
@@ -1853,6 +1855,11 @@ export interface CartoTypeDetail {
   vues?: CartoView[]
   /** Propriétés masquées dans les grilles des objets (ticket cfb749d4). */
   hidden?: string[]
+  /** Réglages d'affichage par propriété (section `proprietes` du fichier d'extension :
+   *  catégorie, contrôle…, ticket 2cdb871a). */
+  proprietes?: Record<string, Record<string, unknown>>
+  /** Les icônes qu'emploient les affichages par valeur ({code: {label, svg}}, ticket 1341837e). */
+  icones?: Record<string, { label: string; svg: string }>
   /** Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate. */
   definition?: string
 }
@@ -2059,11 +2066,51 @@ export interface CartoRelationTypeChoice {
   /** Définition propre au type (ticket 46a0d9b1) ; vide : celle du concept ArchiMate. */
   definition?: string
   object_schema: Record<string, unknown>
+  /** Réglages d'affichage de ses propriétés (contrôle, ticket 3d47f578). */
+  proprietes?: Record<string, Record<string, unknown>>
+  /** Les icônes qu'emploient les affichages par valeur ({code: {label, svg}}, ticket 1341837e). */
+  icones?: Record<string, { label: string; svg: string }>
   /** Le schéma du type (titre, `x-archimate`, propriétés ajoutées), pour le composant de diagramme. */
   type_schema: Record<string, unknown>
 }
 
+/** Un changement de valeur : le chemin de la propriété (`contact.equipe`), l'ancienne
+ *  valeur (absente : ajout) et la nouvelle (absente : retrait). */
+export interface ValueChange {
+  chemin: string
+  avant?: unknown
+  apres?: unknown
+}
+
+/** Une entrée de l'historique d'un objet (ticket 173425d1) : un commit publié, ou ce
+ *  que le brouillon change encore (`non_commitee`). */
+export interface HistoryEntry {
+  commit?: string
+  date?: string
+  auteur?: string
+  message?: string
+  changements: ValueChange[]
+  non_commitee?: boolean
+  illisible?: boolean
+}
+
+export interface CartoObjectHistory {
+  ref: string
+  entrees: HistoryEntry[]
+  /** Le curseur de la page suivante ; null : fin. */
+  suivant: number | null
+}
+
+/** Les propriétés cachées par leur condition d'affichage pour un objet, et les
+ *  conditions en erreur (propriété → message ; elle reste affichée), ticket b808461a. */
+export interface ConditionState {
+  cachees: string[]
+  erreurs: Record<string, string>
+}
+
 export interface CartoObjectDetail {
+  /** Les propriétés cachées par leur condition d'affichage (ticket b808461a). */
+  conditions?: ConditionState
   /** Relation : ses deux extrémités, et les types ArchiMate permis entre elles. */
   ends?: { source: CartoEnd; target: CartoEnd }
   rule?: string[]
@@ -2097,6 +2144,10 @@ export interface CartoObjectDetail {
   referentiel_links?: CartoObjectReferentielLink[]
   /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */
   categories?: CartoCategories
+  /** Les réglages d'affichage des propriétés de son type (contrôle, ticket 3d47f578). */
+  proprietes?: Record<string, Record<string, unknown>>
+  /** Les icônes qu'emploient les affichages par valeur ({code: {label, svg}}, ticket 1341837e). */
+  icones?: Record<string, { label: string; svg: string }>
   /** Ses champs calculés (ticket 3846b80d) : « chaque_enregistrement » en lecture seule. */
   computed?: { property: string; mode: CartoComputed['mode'] }[]
   /** La présentation des objets reliés réglée dans son type (ticket 2db5c355). */
@@ -2783,6 +2834,11 @@ export interface ReferentielDetail {
   unpublished: boolean
   readonly: boolean
   revision?: string | null
+  /** Réglages d'affichage par propriété, toutes clés comprises (fichier d'extension du
+   *  modèle, ticket 675c2a5a). */
+  proprietes?: Record<string, Record<string, unknown>>
+  /** Les icônes qu'emploient les affichages par valeur ({code: {label, svg}}, ticket 1341837e). */
+  icones?: Record<string, { label: string; svg: string }>
 }
 
 export interface ReferentielProblem {
@@ -3029,10 +3085,11 @@ export interface ReferentielCommit {
 
 export const api = {
   session: () => apiFetch<SessionState>('/api/session'),
-  setLanguage: (language: string) =>
-    apiFetch<{ ok: boolean }>('/api/session/language', {
+  // Ticket 27392178 : la culture du compte, à la place de la langue.
+  setCulture: (culture: string) =>
+    apiFetch<{ ok: boolean }>('/api/session/culture', {
       method: 'PUT',
-      body: JSON.stringify({ language }),
+      body: JSON.stringify({ culture }),
     }),
   setup: (email: string, password: string) =>
     apiFetch<{ user: SessionUser }>('/api/setup', {
@@ -3560,6 +3617,8 @@ export const api = {
     dropRemoved?: boolean,
     // Ticket cfb749d4 : absentes, celles du fichier restent ; présentes, elles le remplacent.
     hidden?: string[],
+    // Ticket 2cdb871a : réglages par propriété (contrôle…) ; absents, ceux du fichier restent.
+    proprietes?: Record<string, Record<string, unknown>>,
   ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
@@ -3575,6 +3634,7 @@ export const api = {
           ...(relationComputed ? { relation_computed: relationComputed } : {}),
           ...(dropRemoved ? { drop_removed: true } : {}),
           ...(hidden ? { hidden } : {}),
+          ...(proprietes ? { proprietes } : {}),
         }),
       },
     ),
@@ -3662,6 +3722,15 @@ export const api = {
     apiFetch<{ readonly: boolean; objects: CartoObjectSummary[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets`,
     ),
+  // L'historique des valeurs d'un objet (ticket 173425d1) : `propriete` restreint aux
+  // commits qui la touchent ; `curseur` : la page suivante.
+  getCartoObjectHistory: (spaceId: string, branchId: string, ref: CartoRef, options: { propriete?: string; curseur?: number } = {}) => {
+    const query = new URLSearchParams()
+    if (options.propriete) query.set('propriete', options.propriete)
+    if (options.curseur) query.set('curseur', String(options.curseur))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return apiFetch<CartoObjectHistory>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/historique${suffix}`)
+  },
   getCartoObject: (spaceId: string, branchId: string, ref: CartoRef) =>
     apiFetch<CartoObjectDetail>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`),
   // « + Relier… » : types ArchiMate permis de `source` vers `target` (`type/CLÉ`), et types de
@@ -3999,13 +4068,36 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}`,
       { method: 'DELETE' },
     ),
-  saveReferentielModel: (spaceId: string, branchId: string, name: string, model: Record<string, unknown>) =>
+  saveReferentielModel: (
+    spaceId: string,
+    branchId: string,
+    name: string,
+    model: Record<string, unknown>,
+    // Ticket 2cdb871a : absents, les réglages du fichier d'extension suivent le modèle ;
+    // présents, ils les remplacent.
+    proprietes?: Record<string, Record<string, unknown>>,
+  ) =>
     apiFetch<ReferentielDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/modele`,
-      { method: 'PUT', body: JSON.stringify({ model }) },
+      { method: 'PUT', body: JSON.stringify({ model, ...(proprietes ? { proprietes } : {}) }) },
     ),
+  // Ticket 1341837e : les icônes pour « Personnaliser l'affichage » (null : référentiel absent).
+  getReferentielDisplay: (spaceId: string, branchId: string, name: string) =>
+    apiFetch<{ icons: { code: string; label: string; svg: string }[] | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/affichage`,
+    ),
+  // « Tester sur » d'une condition d'affichage (ticket 10b654fa) : l'objet tel que le
+  // voit la grille ; « affichée », « cachée », ou l'erreur du moteur.
+  // L'évaluation en direct d'une grille en édition (ticket b808461a).
+  evaluateConditions: (conditions: Record<string, string>, objet: Record<string, unknown>) =>
+    apiFetch<ConditionState>('/api/jslt-conditions', { method: 'POST', body: JSON.stringify({ conditions, objet }) }),
+  testCondition: (expression: string, objet: Record<string, unknown>) =>
+    apiFetch<{ affichee: boolean | null; erreur: string | null }>('/api/jslt-condition', {
+      method: 'POST',
+      body: JSON.stringify({ expression, objet }),
+    }),
   getReferentielValues: (spaceId: string, branchId: string, name: string) =>
-    apiFetch<{ values: Record<string, unknown>[]; count: number }>(
+    apiFetch<{ values: Record<string, unknown>[]; count: number; conditions?: ConditionState[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/valeurs`,
     ),
   verifyReferentielValues: (spaceId: string, branchId: string, name: string, values: Record<string, unknown>[]) =>

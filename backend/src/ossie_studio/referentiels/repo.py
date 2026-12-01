@@ -8,7 +8,7 @@ personne passe par `service.py`.
 from __future__ import annotations
 
 import shutil
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +17,16 @@ from typing import Any
 from ossie_studio.imports import files
 from ossie_studio.imports.declaration import Import, ImportDeclaration
 from ossie_studio.imports.errors import ImportsError
+from ossie_studio.property_conditions import check_conditions
+from ossie_studio.property_controls import (
+    check_controls,
+    check_units,
+    with_renamed_templates,
+    without_unfit_controls,
+    without_unfit_units,
+)
+from ossie_studio.property_display import check_display, needs_icons, without_stale_display
+from ossie_studio.property_help import check_help
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import (
     dump_model,
@@ -33,6 +43,14 @@ from ossie_studio.referentiels.values import (
     validate_values,
 )
 from ossie_studio.roundtrip import write_document
+from ossie_studio.schema_extend import (
+    ExtendUnreadable,
+    followed,
+    property_renames,
+    property_settings,
+    read_extend,
+    write_property_settings,
+)
 from ossie_studio.slugs import is_valid_slug
 
 REFERENTIELS_DIR = "referentiels"
@@ -119,6 +137,99 @@ def read_referentiel(root: Path, name: str) -> Referentiel:
     if not isinstance(values, list):
         raise ReferentielError("values_unreadable", name=name)
     return Referentiel(name, model, values, read_imports(root, name))
+
+
+# --- Réglages d'affichage des propriétés (ticket 675c2a5a) ------------------------------
+# Dans le fichier d'extension du modèle, `referentiels/<nom>/modele.extend.yaml`, par le
+# service commun à tous les schémas ; un fichier illisible se lit comme un référentiel
+# illisible.
+
+
+def read_model_settings(root: Path, name: str) -> dict[str, dict[str, Any]]:
+    """Les réglages par propriété du modèle (toutes clés comprises ; {} sans fichier)."""
+    try:
+        return property_settings(read_extend(root, model_path(name)))
+    except ExtendUnreadable as exc:
+        raise ReferentielError("extend_unreadable", name=name, detail=exc.detail) from None
+
+
+# Le référentiel des icônes de l'affichage par valeur (tickets 65cacaec, 1341837e) : lu
+# ici, à côté des autres référentiels, pour servir aussi bien la cartographie que les
+# modèles de référentiels.
+ICONS_REFERENTIEL = "icones"
+
+
+def read_icons(root: Path) -> dict[str, dict[str, str]] | None:
+    """Les icônes du référentiel `icones` par code ({code: {label, svg}}) ; None s'il
+    manque ou est illisible (l'affichage se fait alors sans icône)."""
+    try:
+        ref = read_referentiel(root, ICONS_REFERENTIEL)
+    except (ReferentielError, OSError, ValueError):
+        return None
+    out: dict[str, dict[str, str]] = {}
+    for value in ref.values:
+        if not isinstance(value, dict):
+            continue
+        code, svg = value.get("code"), value.get("svg")
+        if isinstance(code, str) and isinstance(svg, str) and code:
+            label = value.get("libelle")
+            out[code] = {"label": label if isinstance(label, str) and label else code, "svg": svg}
+    return out
+
+
+def _properties(model: Mapping[str, Any]) -> dict[str, Any]:
+    props = model.get("properties")
+    return props if isinstance(props, dict) else {}
+
+
+def model_settings_after(
+    root: Path,
+    name: str,
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+    sent: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Les réglages par propriété du modèle `after` : ceux envoyés par l'écran (`sent`),
+    sinon ceux du fichier. Ils suivent une propriété renommée et disparaissent avec une
+    propriété retirée (même règle que les types de la cartographie) ; une propriété qui
+    change de type perd un contrôle qui ne lui convient plus, une valeur retirée de
+    l'énumération perd sa règle d'affichage. Un contrôle ou un affichage mal réglé est
+    refusé (tickets 2cdb871a, 1341837e), avant toute écriture."""
+    old, new = _properties(before), _properties(after)
+    renames = property_renames(old, new)
+    stored = read_model_settings(root, name)
+    # Un gabarit de lien suit le renommage des propriétés qu'il emploie (ticket 04b3b489).
+    settings = with_renamed_templates(
+        followed(stored if sent is None else sent, renames, new), renames
+    )
+    renamed_props = {renames.get(k, k): v for k, v in old.items()}
+    settings = without_unfit_controls(settings, renamed_props, new)
+    settings = without_unfit_units(settings, renamed_props, new)
+    settings = without_stale_display(settings, renamed_props, new)
+    before = with_renamed_templates(followed(stored, renames, new), renames)
+    check_controls(new, settings, renamed_props, before)
+    check_units(new, settings, renamed_props, before)
+    # Aide d'une propriété (ticket 77e13556) : `description`, 300 caractères au plus.
+    check_help(new, renamed_props)
+    # Condition d'affichage (ticket 10b654fa) : expression JSLT, jamais sur une propriété
+    # obligatoire.
+    required = after.get("required")
+    check_conditions(settings, required if isinstance(required, list) else [], before)
+    # Affichage par valeur (ticket 1341837e) : icônes connues, couleurs, valeurs de
+    # l'énumération ; les icônes ne se lisent que s'il y en a un.
+    if needs_icons(settings):
+        check_display(new, settings, read_icons(root), (), renamed_props, before)
+    return settings
+
+
+def write_model_settings(root: Path, name: str, settings: Mapping[str, Mapping[str, Any]]) -> None:
+    """Remplace les réglages par propriété (rien n'est écrit s'ils ne changent pas). Le
+    fichier n'est créé qu'avec un premier réglage, et disparaît avec le dernier."""
+    try:
+        if dict(settings) != read_model_settings(root, name):
+            write_property_settings(root, model_path(name), settings)
+    except ExtendUnreadable as exc:
+        raise ReferentielError("extend_unreadable", name=name, detail=exc.detail) from None
 
 
 def is_internal(root: Path, name: str) -> bool:

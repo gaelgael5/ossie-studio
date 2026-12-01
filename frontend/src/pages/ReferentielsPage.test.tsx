@@ -64,6 +64,22 @@ const DETAIL = {
   unpublished: false,
   readonly: false,
 }
+const ICONS_MODEL = {
+  title: 'Icônes',
+  type: 'object',
+  'x-key': ['code'],
+  required: ['code', 'svg'],
+  properties: { code: { type: 'string' }, libelle: { type: 'string' }, svg: { type: 'string', title: 'Tracé SVG (24x24)' } },
+}
+const ICONS_DETAIL = {
+  ...DETAIL,
+  name: 'icones',
+  title: 'Icônes',
+  model: ICONS_MODEL,
+  model_yaml: stringify(ICONS_MODEL),
+  model_path: 'referentiels/icones/modele.schema.yaml',
+  count: 33,
+}
 const PREVIEW = {
   ok: true,
   model_problems: [],
@@ -111,6 +127,9 @@ function setup(url: string, options: { readonly?: boolean; capabilities?: string
       else if (path === `${BASE}/delais` && method === 'DELETE') body = { deleted: 'delais', revision: 'draft:9' }
       else if (path === `${BASE}/delais`) body = { ...DETAIL, readonly: options.readonly ?? false }
       else if (path === `${BASE}/tarifs`) body = { ...DETAIL, name: 'tarifs', title: 'Tarifs' }
+      // Ticket 95fec2d9 : le référentiel des icônes créé avant le genre « tracé SVG ».
+      else if (path === `${BASE}/icones/modele`) body = { ...ICONS_DETAIL, model: JSON.parse(String(init?.body)).model }
+      else if (path === `${BASE}/icones`) body = ICONS_DETAIL
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -341,6 +360,30 @@ describe('Référentiels — tags (ticket 43478978)', () => {
     const saved = JSON.parse(calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/delais/modele`)!.body!)
     expect(saved.model['x-tags']).toEqual(['entreprise'])
     expect(saved.model['x-key']).toEqual(['pays', 'mode'])
+  })
+})
+
+describe('Référentiels — icônes existantes en tracé SVG (ticket 95fec2d9)', () => {
+  it('le modèle des icônes propose l’affichage en icônes ; rien n’est écrit avant « Enregistrer »', async () => {
+    const calls = setup('/referentiels/icones/parametrage')
+    const note = await screen.findByRole('note')
+    expect(note).toHaveTextContent('La propriété « svg » contient les tracés des icônes')
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+    const user = userEvent.setup()
+    await user.click(within(note).getByRole('button', { name: 'Afficher en icônes' }))
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).toMatch(/svg:\n {4}type: string\n {4}title: Tracé SVG \(24x24\)\n {4}format: svg-path/)
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/icones/modele`)).toBe(true))
+    const saved = JSON.parse(calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/icones/modele`)!.body!)
+    expect(saved.model.properties.svg).toEqual({ type: 'string', title: 'Tracé SVG (24x24)', format: 'svg-path' })
+  })
+
+  it('un autre référentiel : pas de proposition', async () => {
+    setup('/referentiels/delais/parametrage')
+    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 })
 

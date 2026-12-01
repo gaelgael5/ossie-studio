@@ -1,30 +1,20 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { TFunction } from 'i18next'
-import { createAjv } from '@jsonforms/core'
 import type { CartoCategories, CartoComputed, CartoConstraint, CartoConstraintTargets } from '../apiClient'
 import { ConstraintField } from './ConstraintField'
 import { PropertyValuesDialog } from './PropertyValuesDialog'
-import { DisplayDialog } from './ValueDisplay'
+import { useCartoDisplay } from './ValueDisplay'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api } from '../apiClient'
+import type { DisplaySource } from '../propertyGrid/DisplaySettingsDialog'
+import type { ConditionTargets } from '../propertyGrid/ConditionField'
 import { BASE_FIELDS, ComputedField } from './ComputedField'
 import type { RefModel } from '../referentiels/modelRules'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
-import { PropertySheet } from '../propertyGrid/PropertySheet'
-import { type Control, type Schema, controlOf, requiredOf } from '../propertyGrid/controls'
-import { type Section, sheetUiSchema } from '../propertyGrid/uischema'
-import {
-  EXTRA,
-  INSPECTOR_KEYS,
-  ITEM_TYPES,
-  PROPERTY_NAME,
-  PROPERTY_TYPES,
-  STRING_FORMATS,
-  type Settings,
-  applySettings,
-  extraKeyword,
-  propertySchemaOf,
-  settingsOf,
-} from './propertySettings'
+import { type Schema, requiredOf } from '../propertyGrid/controls'
+import { PropertyInspector, rawSettings, withEntry } from '../propertyGrid/PropertyInspector'
+import type { PropertySettings } from '../propertyGrid/valueKinds'
+import { type Settings, applySettings, settingsOf } from './propertySettings'
 
 // L'Inspecteur de l'onglet Propriétés d'un type (epic « Property grid », ticket
 // 053d7451). Ticket cfb09a1b, décision de Gael : « certaines propriétés sont définies
@@ -36,6 +26,11 @@ import {
 // que la liste et le YAML : un réglage valide s'y écrit aussitôt ; un réglage refusé
 // (valeur par défaut hors des règles de la propriété…) reste dans l'Inspecteur,
 // signalé sous son champ, et bloque l'enregistrement tant qu'il n'est pas corrigé.
+//
+// Ticket 2795a926 : le panneau est l'Inspecteur commun (`propertyGrid/PropertyInspector`),
+// partagé avec l'onglet Modèle d'un référentiel ; s'y branchent ici les réglages propres
+// aux types de carto — catégorie, contrainte, champ calculé, exhaustivité et affichage
+// par valeur, masquer dans les fiches.
 
 import { ProblemSummary } from './ProblemSummary'
 
@@ -47,112 +42,6 @@ export interface SaveProblem {
   code: string
   field: string
   detail?: string
-}
-
-function num(type: string): Schema {
-  return { type: type === 'integer' ? 'integer' : 'number' }
-}
-
-/** Le schéma des réglages d'une propriété de type `type` : il donne leurs contrôles et
- *  leur validation à la fiche. */
-export function settingsSchema(type: string, settings: Settings, cats: CartoCategories, t: TFunction): Schema {
-  const hint = (key: string) => t(`pgInspHint_${key}`, { defaultValue: '' })
-  const props: Record<string, Schema> = {
-    name: { type: 'string', pattern: PROPERTY_NAME },
-    title: { type: 'string' },
-    type: { type: 'string', enum: PROPERTY_TYPES },
-    required: { type: 'boolean' },
-  }
-  const enumValues = Array.isArray(settings.enum) && settings.enum.length > 0 ? settings.enum : null
-  if (type === 'string') {
-    props.minLength = { type: 'integer', minimum: 0 }
-    props.maxLength = { type: 'integer', minimum: 0 }
-    props.pattern = { type: 'string' }
-    props.format = { type: 'string', enum: STRING_FORMATS }
-    props.enum = { type: 'array', items: { type: 'string' }, uniqueItems: true }
-    props.default = enumValues
-      ? { type: 'string', enum: enumValues }
-      : settings.format
-        ? { type: 'string', format: settings.format }
-        : { type: 'string' }
-    props['x-multiline'] = { type: 'boolean' }
-  } else if (type === 'integer' || type === 'number') {
-    for (const key of ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum']) props[key] = num(type)
-    props.multipleOf = { type: 'number', exclusiveMinimum: 0 }
-    props.enum = { type: 'array', items: num(type), uniqueItems: true }
-    props.default = enumValues ? { ...num(type), enum: enumValues } : num(type)
-  } else if (type === 'boolean') {
-    props.default = { type: 'boolean' }
-  } else if (type === 'array') {
-    props.itemType = { type: 'string', enum: ITEM_TYPES }
-    if (settings.itemType === 'string' || settings.itemType === undefined) {
-      props.itemEnum = { type: 'array', items: { type: 'string' }, uniqueItems: true }
-    }
-    props.minItems = { type: 'integer', minimum: 0 }
-    props.maxItems = { type: 'integer', minimum: 0 }
-    props.uniqueItems = { type: 'boolean' }
-  } else if (type === 'object') {
-    props.properties = { type: 'string' }
-  }
-  props.category =
-    cats.categories.length > 0
-      ? {
-          type: 'string',
-          enum: cats.categories.map((c) => c.slug),
-          'x-labels': Object.fromEntries(cats.categories.map((c) => [c.slug, c.label])),
-          'x-unset': t('pgNoCategory'),
-        }
-      : { type: 'string' }
-  props.control = { type: 'string' }
-  props.description = { type: 'string', format: 'textarea' }
-  for (const key of Object.keys(settings)) {
-    if (key.startsWith(EXTRA)) props[key] = {}
-  }
-  for (const [key, schema] of Object.entries(props)) {
-    const text = hint(key.startsWith(EXTRA) ? 'extra' : key)
-    if (text) schema.description = text
-  }
-  return { type: 'object', required: ['name', 'type'], properties: props }
-}
-
-/** Ce que l'Inspecteur affiche d'un réglage : le contrôle déduit et le nombre de
- *  sous-propriétés d'un objet sont rédigés. */
-function shown(settings: Settings, t: TFunction): Settings {
-  const out = { ...settings }
-  if (typeof out.control === 'string') {
-    out.control = t('pgControlAuto', { control: t(`pgControl_${out.control}`) })
-  }
-  if (typeof out.properties === 'number') out.properties = t('pgInspFields', { count: out.properties })
-  return out
-}
-
-/** Les réglages saisis, remis dans leur forme brute (contrôle et compte retirés). */
-function raw(next: Settings, base: Settings): Settings {
-  const out: Settings = { ...next, control: base.control }
-  if (base.properties !== undefined) out.properties = base.properties
-  return out
-}
-
-const ajv = createAjv({ allErrors: true })
-ajv.addFormat('textarea', true)
-
-/** Une validation ponctuelle : le schéma compilé ne reste pas dans le cache d'AJV. */
-function fits(schema: Schema, value: unknown): boolean {
-  try {
-    return ajv.validate(schema, value) === true
-  } catch {
-    return false
-  } finally {
-    ajv.removeSchema(schema)
-  }
-}
-
-/** La valeur par défaut respecte-t-elle la propriété qu'elle accompagne ? */
-function defaultFits(schema: Schema, value: unknown): boolean {
-  if (value === undefined) return true
-  const rest = { ...schema }
-  delete rest.default
-  return fits(rest, value)
 }
 
 export function TypeInspector({
@@ -177,6 +66,9 @@ export function TypeInspector({
   hidden = [],
   savedHidden = [],
   onHidden,
+  settings,
+  savedSettings,
+  onSettings,
 }: {
   model: RefModel
   /** Le type enregistré : un réglage qui en diffère porte le trait « modifié ». */
@@ -212,6 +104,11 @@ export function TypeInspector({
   savedHidden?: string[]
   /** Absent : pas de case « Masquer dans les fiches ». */
   onHidden?: (property: string, hidden: boolean) => void
+  /** Réglages par propriété du fichier d'extension (contrôle, ticket 2cdb871a). */
+  settings?: Record<string, PropertySettings>
+  savedSettings?: Record<string, PropertySettings>
+  /** Absent : le contrôle reste déduit (affiché seulement). */
+  onSettings?: (next: Record<string, PropertySettings>) => void
 }) {
   const { t } = useTranslation()
   // Une autre propriété choisie remonte le panneau (saisie refusée abandonnée, état
@@ -253,7 +150,7 @@ export function TypeInspector({
   const isHidden = hidden.includes(name)
   return (
     <>
-    <PropertyInspector
+    <CartoPropertyInspector
       key={session.id}
       model={model}
       saved={saved}
@@ -274,6 +171,11 @@ export function TypeInspector({
       onConstraint={onConstraint}
       computedField={computedField(name)}
       exhaustive={exhaustive}
+      extension={settings?.[name]}
+      savedExtension={savedSettings?.[name]}
+      onExtension={onSettings ? (entry) => onSettings(withEntry(settings ?? {}, name, entry)) : undefined}
+      hiddenInSheets={isHidden}
+      schemaSettings={settings}
     />
     {onHidden ? (
       // Ticket cfb749d4 (Gael : « cacher le champ dans les propertyGrid ») : la valeur
@@ -392,7 +294,7 @@ function CategoryField({
   )
 }
 
-function PropertyInspector({
+function CartoPropertyInspector({
   model,
   saved,
   cats,
@@ -409,6 +311,11 @@ function PropertyInspector({
   onConstraint,
   computedField,
   exhaustive,
+  extension,
+  savedExtension,
+  onExtension,
+  hiddenInSheets,
+  schemaSettings,
 }: {
   model: RefModel
   saved: RefModel
@@ -426,136 +333,157 @@ function PropertyInspector({
   onConstraint?: (property: string, next: CartoConstraint | null) => void
   computedField?: ReactNode
   exhaustive?: Exhaustive
+  extension?: PropertySettings
+  savedExtension?: PropertySettings
+  onExtension?: (next: PropertySettings) => void
+  hiddenInSheets?: boolean
+  schemaSettings?: Record<string, PropertySettings>
 }) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const [showValues, setShowValues] = useState(false)
-  const [showDisplay, setShowDisplay] = useState(false)
+  // « Tester sur » d'une condition d'affichage (ticket 10b654fa) : les objets du type ;
+  // l'objet testé est lu en entier, tel que le voit sa fiche (propriétés à la racine,
+  // clé, nom, documentation).
+  const objects = useQuery({
+    queryKey: ['carto-objects', exhaustive?.spaceId, exhaustive?.branchId],
+    queryFn: () => api.listCartoObjects(exhaustive?.spaceId ?? '', exhaustive?.branchId ?? ''),
+    enabled: Boolean(exhaustive),
+  })
+  const conditionTargets: ConditionTargets | undefined = exhaustive
+    ? {
+        options: objects.data?.objects
+          .filter((o) => o.type === exhaustive.typeSlug)
+          .map((o) => ({ id: o.ref, label: o.name && o.name !== o.key ? `${o.key} — ${o.name}` : o.key })),
+        recordOf: async (ref) => {
+          const obj = await api.getCartoObject(exhaustive.spaceId, exhaustive.branchId, ref)
+          return { cle: obj.key, nom: obj.name, documentation: obj.documentation, ...obj.properties }
+        },
+      }
+    : undefined
+  // « Personnaliser l'affichage » (tickets 65cacaec, 1341837e) : les icônes et les
+  // valeurs des référentiels liés, lues pour une propriété enregistrée du type ; le
+  // réglage s'applique en mémoire et s'enregistre avec le type.
+  const savedPropSchema = ((saved.properties ?? {}) as Record<string, Schema>)[name]
+  const displayData = useCartoDisplay(exhaustive?.spaceId ?? '', exhaustive?.branchId ?? '', exhaustive && savedPropSchema ? exhaustive.typeSlug : '')
+  const createIcons = useMutation({
+    mutationFn: () => api.createCartoIcons(exhaustive?.spaceId ?? '', exhaustive?.branchId ?? ''),
+    onSuccess: () =>
+      Promise.all([['carto-display'], ['referentiels'], ['draft'], ['draftChanges']].map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+  })
+  const linked =
+    savedConstraint?.kind === 'referentiel' && savedConstraint.editable !== false
+      ? displayData.data?.properties.find((p) => p.property === name)
+      : undefined
+  const display: DisplaySource | undefined = exhaustive
+    ? {
+        icons: displayData.data ? displayData.data.icons : undefined,
+        error: displayData.error ?? undefined,
+        canCreateIcons: exhaustive.canCreate,
+        onCreateIcons: () => createIcons.mutate(),
+        creatingIcons: createIcons.isPending,
+        createError: createIcons.error ?? undefined,
+        linked: linked ? { referentiel: linked.referentiel, values: linked.values } : undefined,
+      }
+    : undefined
   const current = useMemo(
     () => settingsOf(name, schema, requiredOf(model).includes(name), cats.properties[name]),
     [name, schema, model, cats],
   )
   const savedSchema = ((saved.properties ?? {}) as Record<string, Schema>)[name]
   const before = useMemo(
-    () =>
-      savedSchema
-        ? shown(settingsOf(name, savedSchema, requiredOf(saved).includes(name), savedCats.properties[name]), t)
-        : {},
-    [name, savedSchema, saved, savedCats, t],
+    () => (savedSchema ? settingsOf(name, savedSchema, requiredOf(saved).includes(name), savedCats.properties[name]) : {}),
+    [name, savedSchema, saved, savedCats],
   )
-  // La saisie refusée, gardée tant qu'elle n'est pas corrigée.
-  const [draft, setDraft] = useState<{ settings: Settings; problems: Map<string, string[]> } | null>(null)
-  useEffect(() => {
-    onInvalid(draft !== null)
-  }, [draft, onInvalid])
-  useEffect(() => () => onInvalid(false), [onInvalid])
-  const settings = draft?.settings ?? current
-  const type = typeof settings.type === 'string' ? settings.type : ''
-  const meta = useMemo(() => settingsSchema(type, settings, cats, t), [type, settings, cats, t])
-  const apply = (next: Settings) => {
-    const value = raw(next, current)
-    const problems = new Map<string, string[]>()
-    const target = propertySchemaOf(schema, value)
-    if (!defaultFits(target, target.default)) problems.set('default', [t('pgInspDefault')])
-    // Le contrôle déduit et le compte des sous-propriétés ne se saisissent pas.
-    const typed = { ...value }
-    delete typed.control
-    delete typed.properties
-    const valid = fits(settingsSchema(typeof value.type === 'string' ? value.type : '', value, cats, t), typed)
-    if (!valid || problems.size > 0) {
-      setDraft({ settings: value, problems })
-      return
-    }
-    setDraft(null)
-    onApply(applySettings(model, cats, name, value))
-  }
-  const createCategory = (category: { slug: string; label: string }) => {
+  // La catégorie, réglage propre aux types de carto : sa validation dans le panneau commun.
+  const extraSchema = useMemo<Record<string, Schema>>(
+    () => ({
+      category:
+        cats.categories.length > 0
+          ? {
+              type: 'string',
+              enum: cats.categories.map((c) => c.slug),
+              'x-labels': Object.fromEntries(cats.categories.map((c) => [c.slug, c.label])),
+              'x-unset': t('pgNoCategory'),
+            }
+          : { type: 'string' },
+    }),
+    [cats, t],
+  )
+  const createCategory = (category: { slug: string; label: string }, settings: Settings) => {
     const nextCats: CartoCategories = { ...cats, categories: [...cats.categories, category] }
-    setDraft(null)
-    onApply(applySettings(model, nextCats, name, { ...raw(settings, current), category: category.slug }))
+    onApply(applySettings(model, nextCats, name, { ...rawSettings(settings, current), category: category.slug }))
   }
-  // Seuls les réglages que la gauche ne gère pas, et ceux qu'a ce type de propriété ;
-  // les mots-clés écrits à la main dans le YAML, à part.
-  const keys = Object.keys(meta.properties as Record<string, Schema>)
-  const main = INSPECTOR_KEYS.filter((key) => keys.includes(key))
-  const extras = keys.filter((key) => key.startsWith(EXTRA))
-  const sections: Section[] = [
-    { label: null, names: main },
-    ...(extras.length > 0 ? [{ label: t('pgInspOther'), names: extras }] : []),
-  ]
-  const label = (key: string) => (key.startsWith(EXTRA) ? extraKeyword(key) : t(`pgInspLabel_${key}`))
   const refusals = refused.filter((p) => p.field === name || p.field.startsWith(`${name}/`))
-  const control: Control = controlOf(propertySchemaOf(schema, raw(settings, current)))
-  const titleText = typeof settings.title === 'string' && settings.title ? settings.title : null
+  const type = typeof current.type === 'string' ? current.type : ''
+  const titleText = typeof current.title === 'string' && current.title ? current.title : null
   return (
-    <section className="stack pg-inspector-panel" aria-label={t('pgInspOf', { name })}>
-      <div className="pg-head">
-        <h3 className="pg-head-title">
-          <span>{name}</span>
-          <span className="pg-type-badge">{t(`pgInspType_${type}`, { defaultValue: type || '?' })}</span>
-        </h3>
-        {titleText ? <p className="pg-head-doc">{titleText}</p> : null}
-      </div>
-      {/* Ticket f16cdab5 : seulement pour une propriété déjà enregistrée dans le type,
-          la seule que des objets peuvent porter. */}
-      {exhaustive && savedSchema ? (
-        <div className="row">
-          <button type="button" className="btn btn-sm" onClick={() => setShowValues(true)}>
-            {t('cartoExhaustiveButton')}
-          </button>
-          {/* Ticket 65cacaec : seulement une fois la contrainte « Référentiel » enregistrée
-              (à clé simple) ; l'affichage se règle sur les valeurs de ce référentiel. */}
-          {savedConstraint?.kind === 'referentiel' && savedConstraint.editable !== false ? (
-            <button type="button" className="btn btn-sm" onClick={() => setShowDisplay(true)}>
-              {t('cartoDisplayButton')}
-            </button>
+    <PropertyInspector
+      kind="carto_type"
+      name={name}
+      schema={schema}
+      current={current}
+      before={before}
+      readOnly={readOnly}
+      onApply={(value) => onApply(applySettings(model, cats, name, value))}
+      onInvalid={onInvalid}
+      extraSchema={extraSchema}
+      extension={extension}
+      savedExtension={savedExtension}
+      onExtension={onExtension}
+      display={display}
+      templateFields={[...Object.keys((model.properties ?? {}) as Record<string, unknown>), ...BASE_FIELDS]}
+      conditionTargets={conditionTargets}
+      hiddenInSheets={hiddenInSheets}
+      schemaSettings={schemaSettings}
+      actions={
+        <>
+          {/* Ticket f16cdab5 : seulement pour une propriété déjà enregistrée dans le type,
+              la seule que des objets peuvent porter. */}
+          {exhaustive && savedSchema ? (
+            <div className="row">
+              <button type="button" className="btn btn-sm" onClick={() => setShowValues(true)}>
+                {t('cartoExhaustiveButton')}
+              </button>
+            </div>
           ) : null}
-        </div>
-      ) : null}
-      {showDisplay && exhaustive ? (
-        <DisplayDialog
-          spaceId={exhaustive.spaceId}
-          branchId={exhaustive.branchId}
-          typeSlug={exhaustive.typeSlug}
-          property={name}
-          propertyTitle={titleText ?? name}
-          readOnly={readOnly}
-          canCreateIcons={exhaustive.canCreate}
-          onClose={() => setShowDisplay(false)}
-        />
-      ) : null}
-      {showValues && exhaustive ? (
-        <PropertyValuesDialog
-          spaceId={exhaustive.spaceId}
-          branchId={exhaustive.branchId}
-          typeSlug={exhaustive.typeSlug}
-          property={name}
-          propertyTitle={titleText ?? name}
-          propertyType={type === 'array' ? (typeof settings.itemType === 'string' ? settings.itemType : 'string') : type}
-          canCreate={exhaustive.canCreate && !readOnly && Boolean(onConstraint)}
-          onClose={() => setShowValues(false)}
-          onCreated={(referentiel) => {
-            setShowValues(false)
-            // « pour après spécifier la contrainte » : pré-remplie, à enregistrer avec le type.
-            onConstraint?.(name, { property: name, kind: 'referentiel', target: referentiel })
-          }}
-        />
-      ) : null}
-      {refusals.length > 0 ? (
-        <div className="notice pg-refused" role="alert">
-          <span>{t('pgInspRefused')}</span>
-          <ProblemSummary problems={refusals} showField={false} />
-        </div>
-      ) : null}
-      <div className="pg-form-card">
-        <div className="pg-sheet pg-form">
+          {showValues && exhaustive ? (
+            <PropertyValuesDialog
+              spaceId={exhaustive.spaceId}
+              branchId={exhaustive.branchId}
+              typeSlug={exhaustive.typeSlug}
+              property={name}
+              propertyTitle={titleText ?? name}
+              propertyType={type === 'array' ? (typeof current.itemType === 'string' ? current.itemType : 'string') : type}
+              canCreate={exhaustive.canCreate && !readOnly && Boolean(onConstraint)}
+              onClose={() => setShowValues(false)}
+              onCreated={(referentiel) => {
+                setShowValues(false)
+                // « pour après spécifier la contrainte » : pré-remplie, à enregistrer avec le type.
+                onConstraint?.(name, { property: name, kind: 'referentiel', target: referentiel })
+              }}
+            />
+          ) : null}
+        </>
+      }
+      notice={
+        refusals.length > 0 ? (
+          <div className="notice pg-refused" role="alert">
+            <span>{t('pgInspRefused')}</span>
+            <ProblemSummary problems={refusals} showField={false} />
+          </div>
+        ) : null
+      }
+      fields={(slot) => (
+        <>
           <CategoryField
-          value={typeof settings.category === 'string' ? settings.category : undefined}
-          saved={typeof before.category === 'string' ? before.category : undefined}
-          cats={cats}
-          readOnly={readOnly}
-          onPick={(slug) => apply({ ...shown({ ...settings, control }, t), category: slug })}
-          onCreate={createCategory}
-        />
+            value={typeof slot.settings.category === 'string' ? slot.settings.category : undefined}
+            saved={typeof slot.before.category === 'string' ? slot.before.category : undefined}
+            cats={cats}
+            readOnly={readOnly}
+            onPick={(slug) => slot.apply({ ...slot.settings, category: slug })}
+            onCreate={(category) => createCategory(category, slot.settings)}
+          />
           {onConstraint ? (
             <ConstraintField
               key={name}
@@ -569,21 +497,8 @@ function PropertyInspector({
             />
           ) : null}
           {computedField}
-        </div>
-        <PropertySheet
-        schema={meta}
-        uischema={sheetUiSchema(sections, label)}
-        data={shown({ ...settings, control }, t)}
-        saved={before}
-        readOnly={readOnly}
-        problems={draft?.problems}
-        locked={['control', ...extras]}
-        marks={new Map(extras.map((key) => [key, t('pgMarkYaml')]))}
-        variant="form"
-        label={t('pgInspOf', { name })}
-        onChange={apply}
-      />
-      </div>
-    </section>
+        </>
+      )}
+    />
   )
 }

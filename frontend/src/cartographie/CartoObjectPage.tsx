@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
+import type { ConditionState } from '../apiClient'
+import { type HistorySource, HistoryBlock } from './ValueHistory'
 import type {
   ArchimateTypeInfo,
   CartoCatalog,
@@ -30,6 +32,7 @@ import { FoldedProperties, isEmpty, missingRequired, propertyNames } from './Fol
 import type { Props } from './FoldedProperties'
 import { ReferentielFields, linkedProperties, useLinkChoices } from './ReferentielFields'
 import { useCartoDisplay } from './ValueDisplay'
+import { DisplayIcons } from '../propertyGrid/display'
 import { longDate } from './dates'
 import { cartoModelPath } from './ModelsTab'
 import { NewDecisionDialog } from './DecisionDialogs'
@@ -572,12 +575,27 @@ function ObjectEditor({
             problems={fieldProblems}
             missing={missing}
             categories={(isNew ? typeDetail.data?.categories : detail.categories) ?? null}
+            settings={(isNew ? typeDetail.data?.proprietes : detail.proprietes) ?? undefined}
+            icons={(isNew ? typeDetail.data?.icones : detail.icones) ?? undefined}
+            base={{ cle: key, nom: name, documentation }}
+            conditions={isNew ? null : (detail?.conditions ?? null)}
+            history={!isNew && detail ? { spaceId, branchId, ref: detail.ref } : undefined}
             categoriesPending={isNew && type !== '' && typeDetail.isPending}
             onErrors={setSheetErrors}
             onChange={setProperties}
             onOpen={(p) => setOpened((list) => [...list, p])}
           />
         )
+        // L'historique des valeurs (ticket be3eddbc) : sous les propriétés (et sous les
+        // présentations et vues des relations), replié, chargé au dépliage.
+        const historyBlock =
+          !isNew && detail ? (
+            <HistoryBlock
+              source={{ spaceId, branchId, ref: detail.ref }}
+              schema={schema}
+              settings={detail.proprietes ?? undefined}
+            />
+          ) : null
         const relationsBlock = (
           <>
           {detail ? (
@@ -656,7 +674,10 @@ function ObjectEditor({
               )}
               <ObjectViews detail={detail} />
             </div>
-            <div className="stack">{propertiesBlock}</div>
+            <div className="stack">
+              {propertiesBlock}
+              {historyBlock}
+            </div>
             <div className="stack">{sideBlocks}</div>
           </div>
         ) : (
@@ -664,6 +685,7 @@ function ObjectEditor({
             <div className="stack">
               {identityBlock}
               {propertiesBlock}
+              {historyBlock}
             </div>
             <div className="stack">
               {relationsBlock}
@@ -803,6 +825,11 @@ function PropertiesSection({
   problems,
   missing,
   categories,
+  settings,
+  icons,
+  base,
+  conditions,
+  history,
   categoriesPending,
   onErrors,
   onChange,
@@ -811,6 +838,16 @@ function PropertiesSection({
   spaceId: string
   branchId: string
   categories: CartoCategories | null
+  /** Les réglages d'affichage des propriétés du type (contrôle, ticket 3d47f578). */
+  settings?: Record<string, Record<string, unknown>>
+  /** Les icônes qu'emploient ses affichages par valeur (ticket 1341837e). */
+  icons?: Record<string, { label: string; svg: string }>
+  /** La clé, le nom et la documentation de l'objet, pour un gabarit de lien (04b3b489). */
+  base?: Record<string, unknown>
+  /** Les propriétés cachées par leur condition d'affichage (ticket b808461a). */
+  conditions?: ConditionState | null
+  /** L'objet enregistré : l'horloge de chaque ligne montre son historique (81d9e8be). */
+  history?: HistorySource
   /** Les catégories du type ne sont pas encore lues : la fiche attend ses sections. */
   categoriesPending: boolean
   onErrors: (paths: Set<string>) => void
@@ -856,15 +893,18 @@ function PropertiesSection({
       {!schema ? <p className="muted">{t('cartoChooseTypeFirst')}</p> : null}
       {schema && all.length === 0 ? <p className="muted">{t('cartoNoProperties')}</p> : null}
       {schema ? (
+        <DisplayIcons icons={icons}>
         <ReferentielFields
           choices={choices}
           display={display}
+          settings={settings}
           values={properties}
           saved={saved}
           detailLinks={detailLinks}
           readOnly={readOnly}
           onChange={onChange}
         />
+        </DisplayIcons>
       ) : null}
       {shown && categoriesPending ? <p className="muted">{t('loading')}</p> : null}
       {shown && !categoriesPending ? (
@@ -876,6 +916,11 @@ function PropertiesSection({
           readOnly={readOnly}
           problems={problems}
           categories={categories}
+          settings={settings}
+          icons={icons}
+          base={base}
+          conditions={conditions}
+          history={history}
           locked={computed ? [...computed] : undefined}
           marks={computed ? new Map([...computed].map((p) => [p, t('pgComputedBadge')])) : undefined}
           label={t('cartoPropertiesOf', { type: typeTitle || '—' })}
