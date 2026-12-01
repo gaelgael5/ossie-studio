@@ -359,7 +359,8 @@ export function PropertyInspector({
   // « Personnaliser l'affichage » (tickets 65cacaec, 1341837e) : pour une propriété
   // enregistrée à valeurs connues — énumération (ou liste à valeurs énumérées), ou valeurs
   // d'un référentiel lié (types de la cartographie).
-  const enumValues = schema.type === 'boolean' ? null : allowedValues(schema)
+  // Un booléen aussi (ticket 586cb202) : deux lignes, « Vrai » et « Faux ».
+  const enumValues = allowedValues(schema)
   const displayValues = display?.linked
     ? display.linked.values
     : enumValues?.map((value) => {

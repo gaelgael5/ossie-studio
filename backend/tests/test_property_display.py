@@ -81,6 +81,18 @@ def test_regles() -> None:
     assert _code(flag, {"rendu": "badge", "valeurs": empty_label}) == "property_display_label"
 
 
+def test_booleen_en_badge() -> None:
+    """Ticket 586cb202 : `true` / `false`, un libellé par valeur, « Ne rien afficher »
+    (`masquer`, sans couleur)."""
+    flag = {"type": "boolean"}
+    rules = {"true": {"libelle": "Exposé", "couleur": "#2e7d32"}, "false": {"masquer": True}}
+    check_one("expose", flag, False, {"rendu": "badge", "valeurs": rules}, ICONS)
+    no_color = {"true": {"libelle": "Exposé"}}
+    assert _code(flag, {"rendu": "badge", "valeurs": no_color}) == "property_display_color"
+    bad_hide = {"false": {"masquer": "oui"}}
+    assert _code(flag, {"rendu": "badge", "valeurs": bad_hide}) == "property_display_invalid"
+
+
 def test_masque_de_bits() -> None:
     integer = {"type": "integer"}
     bits = [{"bit": 0, "libelle": "Lecture", "couleur": "#1565c0"}]

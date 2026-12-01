@@ -166,7 +166,8 @@ function OneValue({
   const text = valueText(value)
   const rule = display.valeurs?.[text]
   if (rule?.masquer) return null
-  const label = rule?.libelle ?? enumLabel(schema, value)
+  // Un booléen sans libellé réglé : « Vrai » / « Faux » (ticket 586cb202).
+  const label = rule?.libelle ?? (typeof value === 'boolean' ? t(value ? 'pvTrue' : 'pvFalse') : enumLabel(schema, value))
   const icon = rule?.icone ? icons[rule.icone] : undefined
   const rendering = renderingOf(display)
   if (rendering === 'icone_texte') {

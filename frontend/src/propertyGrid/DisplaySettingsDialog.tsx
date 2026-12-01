@@ -119,7 +119,9 @@ export function IconPicker({
 }
 
 
-type Row = { icon: string; color: string }
+// Une ligne : icône (vide : aucune), couleur ; pour un booléen (ticket 586cb202), le
+// libellé affiché et « Ne rien afficher ».
+type Row = { icon: string; color: string; label?: string; hidden?: boolean }
 
 export function DisplaySettingsDialog({
   title,
@@ -147,13 +149,22 @@ export function DisplaySettingsDialog({
 }) {
   const { t } = useTranslation()
   const saved = display?.valeurs ?? {}
+  // Ticket 586cb202 : un booléen se règle en badge par défaut, avec un libellé par valeur.
+  const boolean = schema?.type === 'boolean'
   // Ticket 6baab99c : le rendu de la propriété ; en badge, l'icône d'une valeur est facultative.
-  const [rendering, setRendering] = useState<Rendering>(renderingOf(display))
+  const [rendering, setRendering] = useState<Rendering>(boolean && !display?.rendu ? 'badge' : renderingOf(display))
   const [rows, setRows] = useState<Record<string, Row | null>>(() =>
     Object.fromEntries(
-      Object.entries(saved).flatMap(([value, rule]) => (rule.couleur ? [[value, { icon: rule.icone ?? '', color: rule.couleur }]] : [])),
+      Object.entries(saved).flatMap(([value, rule]) =>
+        rule.couleur || rule.libelle || rule.masquer
+          ? [[value, { icon: rule.icone ?? '', color: rule.couleur ?? DEFAULT_COLOR, label: rule.libelle, hidden: rule.masquer }]]
+          : [],
+      ),
     ),
   )
+  const valueName = (value: string) => (boolean ? t(value === 'true' ? 'pvTrue' : 'pvFalse') : value)
+  const update = (value: string, patch: Partial<Row>) =>
+    setRows((s) => ({ ...s, [value]: { icon: '', color: DEFAULT_COLOR, ...(s[value] ?? {}), ...patch } }))
   const badge = rendering !== 'icone_texte'
   const iconMap: Record<string, DisplayIcon> = Object.fromEntries((source.icons ?? []).map((i) => [i.code, { label: i.label, svg: i.svg }]))
   // Les valeurs réglables, puis celles qui ont une règle sans y figurer (encore).
@@ -163,17 +174,28 @@ export function DisplaySettingsDialog({
     const valeurs: Record<string, DisplayRule> = {}
     for (const { value } of shown) {
       const row = rows[value]
+      if (!row) continue
+      const label = row.label?.trim()
+      if (row.hidden) {
+        // « Ne rien afficher » : la valeur ne montre rien (son libellé est gardé).
+        valeurs[value] = { masquer: true, ...(label ? { libelle: label } : {}) }
+        continue
+      }
       // En « icône + texte », une règle sans icône n'affiche rien de plus : elle part.
-      if (!row || (!badge && !row.icon)) continue
+      if (!badge && !row.icon) continue
       const rule: DisplayRule = { ...(saved[value] ?? {}), couleur: row.color }
+      delete rule.masquer
       if (row.icon) rule.icone = row.icon
       else delete rule.icone
+      if (label) rule.libelle = label
+      else delete rule.libelle
       valeurs[value] = rule
     }
     const next: DisplaySettings = { ...(display ?? {}) }
     delete next.valeurs
     delete next.rendu
-    if (rendering !== 'icone_texte') next.rendu = rendering
+    // Un booléen garde son rendu écrit : absent, il vaut « badge » à la prochaine ouverture.
+    if (rendering !== 'icone_texte' || boolean) next.rendu = rendering
     if (Object.keys(valeurs).length > 0) next.valeurs = valeurs
     onApply(Object.keys(next).length > 0 ? next : undefined)
     onClose()
@@ -230,8 +252,10 @@ export function DisplaySettingsDialog({
             <thead>
               <tr>
                 <th>{t('cartoExhaustiveValue')}</th>
+                {boolean ? <th>{t('pgDisplayLabel')}</th> : null}
                 <th>{t('cartoDisplayIcon')}</th>
                 <th>{t('cartoDisplayColor')}</th>
+                {boolean ? <th>{t('pgDisplayHideColumn')}</th> : null}
                 <th>{t('cartoDisplayPreview')}</th>
               </tr>
             </thead>
@@ -243,9 +267,20 @@ export function DisplaySettingsDialog({
                 return (
                   <tr key={value}>
                     <td>
-                      <span className="mono">{value}</span>
+                      <span className="mono">{valueName(value)}</span>
                       {valueHint ? <span className="muted small"> — {valueHint}</span> : null}
                     </td>
+                    {boolean ? (
+                      <td>
+                        <input
+                          className="input"
+                          aria-label={t('pgDisplayLabelOf', { value: valueName(value) })}
+                          value={row?.label ?? ''}
+                          disabled={readOnly}
+                          onChange={(e) => update(value, { label: e.target.value })}
+                        />
+                      </td>
+                    ) : null}
                     <td>
                       <IconPicker
                         label={t('cartoDisplayIconOf', { value })}
@@ -272,12 +307,25 @@ export function DisplaySettingsDialog({
                           onChange={(e) => setRows((s) => ({ ...s, [value]: { icon: row?.icon ?? '', color: e.target.value } }))}
                         />
                         {row && !disabled ? (
-                          <IconButton icon="close" label={t('pgDisplayRemove', { value })} onClick={() => setRows((s) => ({ ...s, [value]: null }))} />
+                          <IconButton icon="close" label={t('pgDisplayRemove', { value: valueName(value) })} onClick={() => setRows((s) => ({ ...s, [value]: null }))} />
                         ) : null}
                       </span>
                     </td>
+                    {boolean ? (
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={t('pgDisplayHide', { value: valueName(value) })}
+                          checked={Boolean(row?.hidden)}
+                          disabled={readOnly}
+                          onChange={(e) => update(value, { hidden: e.target.checked })}
+                        />
+                      </td>
+                    ) : null}
                     <td>
-                      {rendering === 'icone_texte' && !(icon && row) ? (
+                      {row?.hidden ? (
+                        <span className="muted">{t('pgDisplayHidden')}</span>
+                      ) : rendering === 'icone_texte' && !(icon && row) ? (
                         <span className="muted">{value}</span>
                       ) : rendering === 'icone_texte' && icon && row ? (
                         <span className="carto-value-shown">
@@ -288,8 +336,11 @@ export function DisplaySettingsDialog({
                         <DisplayIcons icons={iconMap}>
                           <DisplayValue
                             schema={schema?.type === 'array' ? undefined : schema}
-                            value={value}
-                            display={{ rendu: rendering, valeurs: row ? { [value]: { couleur: row.color, ...(row.icon ? { icone: row.icon } : {}) } } : {} }}
+                            value={boolean ? value === 'true' : value}
+                            display={{
+                              rendu: rendering,
+                              valeurs: row ? { [value]: { couleur: row.color, ...(row.icon ? { icone: row.icon } : {}), ...(row.label ? { libelle: row.label } : {}) } } : {},
+                            }}
                           />
                         </DisplayIcons>
                       )}
