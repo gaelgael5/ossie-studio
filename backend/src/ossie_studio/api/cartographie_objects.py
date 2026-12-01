@@ -73,6 +73,7 @@ from ossie_studio.cartographie.space import (
     save_object,
     save_object_rules,
 )
+from ossie_studio.cartographie.value_history import history_page, uncommitted_entry
 from ossie_studio.cartographie.view_data import object_views
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
@@ -568,6 +569,60 @@ class ObjectRulesBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     computed: list[ComputedBody] = Field(default_factory=list, max_length=500)
+
+
+@router.get("/{type_slug}/{key}/historique")
+async def get_object_history(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    type_slug: str,
+    key: str,
+    propriete: str | None = None,
+    curseur: int = 0,
+) -> dict[str, object]:
+    """L'historique des valeurs d'un objet (ticket 173425d1) : ses changements par
+    commit publié, du plus récent au plus ancien (renommages du fichier suivis), et en
+    tête, sur la première page, ce que le brouillon change encore (`non_commitee`).
+    `propriete` : seulement les commits qui touchent ce chemin, et ses changements.
+    50 commits par page ; `suivant` : le curseur de la page suivante (null : fin)."""
+    ref = object_ref(type_slug, key)
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        space = await target.cartographie()
+        found = space.objects.get(ref)
+        if found is None:
+            raise ApiError("carto_object_not_found", status_code=404, key=ref)
+        path = found[0]
+        current = await target.read(lambda root: _stored_text(root, path))
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    branch = await db_get_branch(conn, branch_id)
+    if branch is None or branch.space_id != space_id:
+        raise ApiError("branch_not_found", status_code=404)
+    repo, username, token = await space_credentials(conn, crypto, space_id)
+    try:
+        versions = await manager.file_versions(
+            repo.id, branch.git_ref, repo.repo_url, username, token, path
+        )
+    except WorkdirError as exc:
+        if exc.code != "branch_not_found":
+            raise ApiError(exc.code, status_code=502) from None
+        versions = []
+
+    async def load(specs: list[tuple[str, str]]) -> dict[tuple[str, str], str | None]:
+        return await manager.files_at(repo.id, branch.git_ref, specs)
+
+    entries, following = await history_page(versions, load, max(curseur, 0), propriete or None)
+    if curseur <= 0:
+        pending = await uncommitted_entry(current, versions, load, propriete or None)
+        if pending is not None:
+            entries = [pending, *entries]
+    return {"ref": ref, "entrees": entries, "suivant": following}
 
 
 @router.get("/{type_slug}/{key}/calculs")
