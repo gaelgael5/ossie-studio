@@ -535,6 +535,10 @@ class LabelBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     valeur: str = Field(max_length=500)
     couleur: str = Field(default="", max_length=7)
+    fond: str = Field(default="", max_length=7)
+    # Bornes métier (0 à MAX_MARGIN) refusées avec un code nommé par `check_labels`.
+    marge_haute: int = 0
+    marge_basse: int = 0
 
 
 class LabelsBody(BaseModel):
@@ -557,7 +561,16 @@ async def save_labels_route(
 ) -> dict[str, object]:
     """Remplace les étiquettes des liens d'un type de relation dans les diagrammes
     ArchiMate (ticket 159bdc09), dans le brouillon. Liste vide : le nom de la relation."""
-    labels = [TypeLabel(b.valeur.strip(), b.couleur.strip().lower()) for b in body.labels]
+    labels = [
+        TypeLabel(
+            b.valeur.strip(),
+            b.couleur.strip().lower(),
+            b.fond.strip().lower(),
+            b.marge_haute,
+            b.marge_basse,
+        )
+        for b in body.labels
+    ]
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         _none, revision = await target.write(

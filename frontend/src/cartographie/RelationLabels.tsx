@@ -14,23 +14,61 @@ import { IconButton } from '../components/IconButton'
 // les dessine sur le trait, dans l'ordre, à la place du nom de la relation. Enregistrées
 // par leur propre bouton (fichier d'extension du type), comme l'affichage par valeur :
 // elles ne dépendent pas du reste du type en cours d'édition.
+// Fond et marges haute / basse en pixels (ticket bc74019b, Gael : « je veux pouvoir
+// choisir une couleur de fond. Je veux pouvoir mettre une marge en pixel soit sur le top
+// soit sur le bas »), dessinés par urban-archimate 0.2.3.
 
 const MAX_LABELS = 10
 const DEFAULT_COLOR = '#0b6e6a'
+// Un jaune pâle : le texte, quelle que soit sa couleur, reste lisible dessus.
+const DEFAULT_BACKGROUND = '#fff3b0'
+// Même borne que le serveur (MAX_MARGIN de cartographie/labels.py).
+const MAX_MARGIN = 200
 const NAME = '$.nom'
 const KEY = '$.cle'
 const TEXT = 'texte'
 
-type Row = { source: string; text: string; color: string }
+type Row = { source: string; text: string; color: string; background: string; top: string; bottom: string }
 
 function rowOf(label: CartoTypeLabel): Row {
   const isPath = label.valeur.startsWith('$')
-  return { source: isPath ? label.valeur : TEXT, text: isPath ? '' : label.valeur, color: label.couleur ?? '' }
+  return {
+    source: isPath ? label.valeur : TEXT,
+    text: isPath ? '' : label.valeur,
+    color: label.couleur ?? '',
+    background: label.fond ?? '',
+    top: label.marge_haute ? String(label.marge_haute) : '',
+    bottom: label.marge_basse ? String(label.marge_basse) : '',
+  }
+}
+
+/** Une marge saisie : entier ; vide, nulle ou illisible = pas de marge (le serveur
+ * refuse, avec un message nommé, ce qui dépasse sa borne). */
+function marginOf(text: string): number {
+  const n = Math.floor(Number(text))
+  return Number.isFinite(n) && n > 0 ? n : 0
 }
 
 function labelOf(row: Row): CartoTypeLabel {
   const valeur = row.source === TEXT ? row.text.trim() : row.source
-  return row.color ? { valeur, couleur: row.color } : { valeur }
+  // Les clés absentes quand rien n'est réglé : la forme enregistrée par le serveur,
+  // comparée telle quelle pour savoir s'il reste quelque chose à enregistrer.
+  const label: CartoTypeLabel = { valeur }
+  if (row.color) label.couleur = row.color
+  if (row.background) label.fond = row.background
+  if (marginOf(row.top)) label.marge_haute = marginOf(row.top)
+  if (marginOf(row.bottom)) label.marge_basse = marginOf(row.bottom)
+  return label
+}
+
+/** Le style d'une étiquette dans l'aperçu : couleur, fond, marges. */
+function previewStyle(row: Row) {
+  return {
+    color: row.color || undefined,
+    backgroundColor: row.background || undefined,
+    marginTop: marginOf(row.top) ? `${marginOf(row.top)}px` : undefined,
+    marginBottom: marginOf(row.bottom) ? `${marginOf(row.bottom)}px` : undefined,
+  }
 }
 
 export function RelationLabels({
@@ -144,6 +182,55 @@ export function RelationLabels({
                   onChange={(e) => update(index, { color: e.target.value })}
                 />
               ) : null}
+              <label className="row carto-labels-color">
+                <input
+                  type="checkbox"
+                  checked={Boolean(row.background)}
+                  disabled={readOnly}
+                  onChange={(e) => update(index, { background: e.target.checked ? DEFAULT_BACKGROUND : '' })}
+                />
+                {t('cartoLabelsBackground')}
+              </label>
+              {row.background ? (
+                <input
+                  type="color"
+                  className="carto-display-color"
+                  aria-label={t('cartoLabelsBackgroundOf', { rank })}
+                  value={row.background}
+                  disabled={readOnly}
+                  onChange={(e) => update(index, { background: e.target.value })}
+                />
+              ) : null}
+              <label className="row carto-labels-margin">
+                {t('cartoLabelsMarginTop')}
+                <input
+                  type="number"
+                  className="input"
+                  min={0}
+                  max={MAX_MARGIN}
+                  step={1}
+                  placeholder="0"
+                  aria-label={t('cartoLabelsMarginTopOf', { rank })}
+                  value={row.top}
+                  disabled={readOnly}
+                  onChange={(e) => update(index, { top: e.target.value })}
+                />
+              </label>
+              <label className="row carto-labels-margin">
+                {t('cartoLabelsMarginBottom')}
+                <input
+                  type="number"
+                  className="input"
+                  min={0}
+                  max={MAX_MARGIN}
+                  step={1}
+                  placeholder="0"
+                  aria-label={t('cartoLabelsMarginBottomOf', { rank })}
+                  value={row.bottom}
+                  disabled={readOnly}
+                  onChange={(e) => update(index, { bottom: e.target.value })}
+                />
+              </label>
               {!readOnly ? (
                 <span className="row">
                   <IconButton
@@ -173,12 +260,12 @@ export function RelationLabels({
         // L'aperçu reprend la pile du composant : la première au-dessus du trait,
         // les suivantes en dessous.
         <div className="carto-labels-preview" aria-label={t('cartoLabelsPreview')}>
-          <span className="carto-labels-preview-text" style={{ color: rows[0].color || undefined }}>
+          <span className="carto-labels-preview-text" style={previewStyle(rows[0])}>
             {titleOf(rows[0])}
           </span>
           <span className="carto-labels-preview-line" aria-hidden="true" />
           {rows.slice(1).map((row, i) => (
-            <span key={i} className="carto-labels-preview-text" style={{ color: row.color || undefined }}>
+            <span key={i} className="carto-labels-preview-text" style={previewStyle(row)}>
               {titleOf(row)}
             </span>
           ))}
@@ -191,7 +278,12 @@ export function RelationLabels({
             type="button"
             className="btn btn-sm"
             disabled={rows.length >= MAX_LABELS}
-            onClick={() => setRows((list) => [...list, { source: list.length === 0 ? NAME : TEXT, text: '', color: '' }])}
+            onClick={() =>
+              setRows((list) => [
+                ...list,
+                { source: list.length === 0 ? NAME : TEXT, text: '', color: '', background: '', top: '', bottom: '' },
+              ])
+            }
           >
             {t('cartoLabelsAdd')}
           </button>
