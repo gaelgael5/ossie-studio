@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PropertySettings } from '../propertyGrid/valueKinds'
+import { type DisplayIcon, DisplayIcons } from '../propertyGrid/display'
 import type { FieldProblems } from '../referentiels/ValuePanel'
 import { PropertySheet } from '../propertyGrid/PropertySheet'
 import type { SheetVariant } from '../propertyGrid/PropertySheet'
@@ -51,6 +52,7 @@ export function FoldedProperties({
   label,
   onErrors,
   settings,
+  icons,
 }: {
   schema: Props
   values: Props
@@ -71,6 +73,8 @@ export function FoldedProperties({
   onErrors?: (paths: Set<string>) => void
   /** Les réglages d'affichage des propriétés du type (contrôle, ticket 3d47f578). */
   settings?: Record<string, PropertySettings>
+  /** Les icônes qu'emploient ses affichages par valeur (ticket 1341837e). */
+  icons?: Record<string, DisplayIcon>
 }) {
   const { t } = useTranslation()
   const all = propertyNames(schema)
@@ -100,6 +104,7 @@ export function FoldedProperties({
   return (
     <>
       {visible.length > 0 ? (
+        <DisplayIcons icons={icons}>
         <PropertySheet
           schema={schema}
           uischema={uischema}
@@ -115,6 +120,7 @@ export function FoldedProperties({
           onErrors={onErrors}
           settings={settings}
         />
+        </DisplayIcons>
       ) : null}
       {folded.length > 0 ? (
         <div className="carto-folded">

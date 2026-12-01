@@ -34,6 +34,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.property_display import needs_icons, used_icons
 from ossie_studio.referentiels import published
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import dump_model, model_internal
@@ -45,6 +46,7 @@ from ossie_studio.referentiels.repo import (
     is_internal,
     model_path,
     model_settings_after,
+    read_icons,
     read_model_settings,
     read_referentiel,
     referentiel_dir,
@@ -220,6 +222,7 @@ def _detail(
     unpublished: bool,
     readonly: bool,
     settings: dict[str, dict[str, Any]] | None = None,
+    icons: dict[str, Any] | None = None,
 ) -> dict[str, object]:
     return {
         "name": ref.name,
@@ -233,7 +236,16 @@ def _detail(
         "readonly": readonly,
         # Réglages d'affichage par propriété, toutes clés comprises (ticket 675c2a5a).
         "proprietes": settings or {},
+        # Les icônes qu'emploient les affichages par valeur (ticket 1341837e).
+        "icones": icons or {},
     }
+
+
+def _settings_and_icons(root: Path, name: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Les réglages par propriété du modèle et les icônes qu'ils emploient."""
+    settings = read_model_settings(root, name)
+    icons = used_icons(settings, read_icons(root)) if needs_icons(settings) else {}
+    return settings, icons
 
 
 def _starter_model(label: str) -> dict[str, Any]:
@@ -321,11 +333,35 @@ async def get_referentiel(
     name: str,
 ) -> dict[str, object]:
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
-    ref, settings = await read_in(
-        target, lambda root: (read_referentiel(root, name), read_model_settings(root, name))
+    ref, (settings, icons) = await read_in(
+        target, lambda root: (read_referentiel(root, name), _settings_and_icons(root, name))
     )
     touched = await _unpublished(conn, workdir, branch_id)
-    return _detail(ref, name in touched, False, settings)
+    return _detail(ref, name in touched, False, settings, icons)
+
+
+def _icons_payload(root: Path, name: str) -> dict[str, object]:
+    require_referentiel(root, name)
+    icons = read_icons(root)
+    listed = None if icons is None else [{"code": c, **i} for c, i in sorted(icons.items())]
+    return {"icons": listed}
+
+
+@router.get("/{name}/affichage")
+async def get_display(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ReferentielRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+) -> dict[str, object]:
+    """Les icônes du référentiel `icones` (None : il manque), pour la fenêtre
+    « Personnaliser l'affichage » de l'onglet Modèle (ticket 1341837e)."""
+    target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
+    payload: dict[str, object] = await read_in(target, lambda root: _icons_payload(root, name))
+    return payload
 
 
 @router.post("/{name}/modele/apercu")
@@ -375,10 +411,10 @@ async def save_model(
         values, _removed = adapt_values(body.model, current.values)
         saved = write_referentiel(root, name, body.model, values, create=False)
         write_model_settings(root, name, settings)
-        return saved, read_model_settings(root, name)
+        return saved, _settings_and_icons(root, name)
 
-    (ref, settings), revision = await write_in(target, f"modèle de {name}", write)
-    return {**_detail(ref, True, False, settings), "revision": revision}
+    (ref, (settings, icons)), revision = await write_in(target, f"modèle de {name}", write)
+    return {**_detail(ref, True, False, settings, icons), "revision": revision}
 
 
 @router.get("/{name}/valeurs")

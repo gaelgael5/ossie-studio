@@ -458,8 +458,10 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         "vues": [v.payload() for v in space.views.get(slug, [])],
         # Propriétés masquées dans les grilles des objets (ticket cfb749d4).
         "hidden": space.hidden.get(slug, []),
-        # Réglages d'affichage par propriété (ticket 2cdb871a) : contrôle, catégorie…
-        "proprietes": space.settings.get(slug, {}),
+        # Réglages d'affichage par propriété (ticket 2cdb871a) : contrôle, catégorie,
+        # affichage par valeur (l'ancienne section `affichage` comprise, ticket 1341837e).
+        "proprietes": space.effective_settings(slug),
+        "icones": space.display_icons(slug),
         # Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate.
         "definition": space.definitions.get(slug, ""),
         # Champs calculés (ticket 3846b80d), tels que l'Inspecteur les règle.

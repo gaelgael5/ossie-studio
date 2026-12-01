@@ -1855,6 +1855,8 @@ export interface CartoTypeDetail {
   /** Réglages d'affichage par propriété (section `proprietes` du fichier d'extension :
    *  catégorie, contrôle…, ticket 2cdb871a). */
   proprietes?: Record<string, Record<string, unknown>>
+  /** Les icônes qu'emploient les affichages par valeur ({code: {label, svg}}, ticket 1341837e). */
+  icones?: Record<string, { label: string; svg: string }>
   /** Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate. */
   definition?: string
 }
@@ -2061,6 +2063,8 @@ export interface CartoRelationTypeChoice {
   object_schema: Record<string, unknown>
   /** Réglages d'affichage de ses propriétés (contrôle, ticket 3d47f578). */
   proprietes?: Record<string, Record<string, unknown>>
+  /** Les icônes qu'emploient les affichages par valeur ({code: {label, svg}}, ticket 1341837e). */
+  icones?: Record<string, { label: string; svg: string }>
   /** Le schéma du type (titre, `x-archimate`, propriétés ajoutées), pour le composant de diagramme. */
   type_schema: Record<string, unknown>
 }
@@ -2101,6 +2105,8 @@ export interface CartoObjectDetail {
   categories?: CartoCategories
   /** Les réglages d'affichage des propriétés de son type (contrôle, ticket 3d47f578). */
   proprietes?: Record<string, Record<string, unknown>>
+  /** Les icônes qu'emploient les affichages par valeur ({code: {label, svg}}, ticket 1341837e). */
+  icones?: Record<string, { label: string; svg: string }>
   /** Ses champs calculés (ticket 3846b80d) : « chaque_enregistrement » en lecture seule. */
   computed?: { property: string; mode: CartoComputed['mode'] }[]
   /** La présentation des objets reliés réglée dans son type (ticket 2db5c355). */
@@ -2752,6 +2758,8 @@ export interface ReferentielDetail {
   /** Réglages d'affichage par propriété, toutes clés comprises (fichier d'extension du
    *  modèle, ticket 675c2a5a). */
   proprietes?: Record<string, Record<string, unknown>>
+  /** Les icônes qu'emploient les affichages par valeur ({code: {label, svg}}, ticket 1341837e). */
+  icones?: Record<string, { label: string; svg: string }>
 }
 
 export interface ReferentielProblem {
@@ -3955,6 +3963,11 @@ export const api = {
     apiFetch<ReferentielDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/modele`,
       { method: 'PUT', body: JSON.stringify({ model, ...(proprietes ? { proprietes } : {}) }) },
+    ),
+  // Ticket 1341837e : les icônes pour « Personnaliser l'affichage » (null : référentiel absent).
+  getReferentielDisplay: (spaceId: string, branchId: string, name: string) =>
+    apiFetch<{ icons: { code: string; label: string; svg: string }[] | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/affichage`,
     ),
   getReferentielValues: (spaceId: string, branchId: string, name: string) =>
     apiFetch<{ values: Record<string, unknown>[]; count: number }>(

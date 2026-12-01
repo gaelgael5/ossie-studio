@@ -4,6 +4,7 @@ import { ValueIcon } from '../components/ValueIcon'
 import { type Control, type Schema, controlOf, controlTypeOf, enumLabel, enumOf, isEmpty, itemsOf, scaleOf } from './controls'
 import { SVG_PATH_KIND } from './svgPathKind'
 import { GAUGE_KIND } from './gaugeKind'
+import { DISPLAY_KIND } from './display'
 
 // Le registre des rendus de valeurs (ticket 5b64404c, epic « Property grid - Socle des
 // affichages de propriété »). Gael (01/12/2026) : « c'est toute l'application », et
@@ -11,8 +12,9 @@ import { GAUGE_KIND } from './gaugeKind'
 // Un même genre de valeur s'affiche de façon cohérente partout.
 //
 // Le genre d'une valeur se détermine dans cet ordre : le contrôle réglé dans le fichier
-// d'extension du schéma (`proprietes.<nom>.controle`), sinon le `format` du JSON Schema
-// (s'il est enregistré), sinon le contrôle déduit du schéma (type, énumération, bornes).
+// d'extension du schéma (`proprietes.<nom>.controle`), sinon son affichage par valeur
+// (`proprietes.<nom>.affichage`), sinon le `format` du JSON Schema (s'il est enregistré),
+// sinon le contrôle déduit du schéma (type, énumération, bornes).
 // Chaque genre a deux rendus : « grille » (property grids : fiche d'un objet, inspecteur,
 // panneau de valeur d'un référentiel) et « compact » (listes et tableaux : une ligne,
 // hauteur fixe, détail en infobulle) ; il peut fournir son propre champ d'édition.
@@ -51,6 +53,8 @@ export interface ValueKind {
 }
 
 const REGISTRY = new Map<string, ValueKind>()
+/** Le genre de l'affichage par valeur (réglage `affichage`, ticket 1341837e). */
+const DISPLAY = 'affichage'
 
 /** Enregistre (ou remplace) le rendu d'un genre. */
 export function registerKind(key: string, kind: ValueKind): void {
@@ -68,11 +72,12 @@ function usable(key: unknown, schema: Schema | undefined, settings: PropertySett
   return kind !== undefined && (kind.accepts?.(schema, settings) ?? true)
 }
 
-/** Le genre d'une valeur : contrôle réglé, sinon format enregistré, sinon contrôle
- * déduit du schéma. */
+/** Le genre d'une valeur : contrôle réglé, sinon affichage par valeur réglé, sinon format
+ * enregistré, sinon contrôle déduit du schéma. */
 export function kindKeyOf(schema: Schema | undefined, settings?: PropertySettings): string {
   const control = controlTypeOf(settings)
   if (usable(control, schema, settings)) return control
+  if (settings?.affichage !== undefined && usable(DISPLAY, schema, settings)) return DISPLAY
   const format = schema?.format
   if (usable(format, schema, settings)) return format
   return controlOf(schema)
@@ -222,3 +227,4 @@ export { controlTypeOf }
 // ou un contrôle réglé dans le fichier d'extension.
 registerKind('svg-path', SVG_PATH_KIND)
 registerKind('jauge', GAUGE_KIND)
+registerKind(DISPLAY, DISPLAY_KIND)

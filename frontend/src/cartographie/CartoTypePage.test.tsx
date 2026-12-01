@@ -149,7 +149,10 @@ const OBJECT_A = {
 function setup(
   options: {
     capabilities?: string[]
-    detail?: ReturnType<typeof detailOf> & { constraints?: { property: string; kind: string; target: string; editable?: boolean }[] }
+    detail?: ReturnType<typeof detailOf> & {
+      constraints?: { property: string; kind: string; target: string; editable?: boolean }[]
+      proprietes?: Record<string, Record<string, unknown>>
+    }
     object?: Record<string, unknown>
     /** Refus du serveur à l'enregistrement du type. */
     putError?: Record<string, unknown>
@@ -1044,10 +1047,15 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     expect(within(dialog).queryByRole('button', { name: /Créer le référentiel/ })).toBeNull()
   })
 
-  it('« Personnaliser l’affichage » : création du référentiel d’icônes, puis une icône et une couleur par valeur (ticket 65cacaec)', async () => {
+  it('« Personnaliser l’affichage » : création du référentiel d’icônes, puis une icône et une couleur par valeur, enregistrées avec le type (tickets 65cacaec, 1341837e)', async () => {
     const calls = await open({
       capabilities: ['cartographie:read', 'cartographie:write', 'referentiels:write'],
-      detail: { ...detailOf({ properties: PROPS, categories: CATS }), constraints: [{ property: 'canal', kind: 'referentiel', target: 'canaux', editable: true }] },
+      detail: {
+        ...detailOf({ properties: PROPS, categories: CATS }),
+        constraints: [{ property: 'canal', kind: 'referentiel', target: 'canaux', editable: true }],
+        // La règle déjà réglée (ancienne section `affichage` comprise, rendue par le serveur).
+        proprietes: { canal: { affichage: { valeurs: { web: { icone: 'valide', couleur: '#2e7d32' } } } } },
+      },
     })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir canal' }))
@@ -1069,23 +1077,32 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     expect(within(dialog).queryByRole('listbox')).toBeNull()
     fireEvent.input(within(dialog).getByLabelText('Couleur de boutique'), { target: { value: '#c62828' } })
     expect(within(dialog).getAllByRole('img', { name: 'Refus' })[0]).toHaveAttribute('fill', '#c62828')
-    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Affichage de « canal »' })).not.toBeInTheDocument())
-    const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/affichage/canal'))!
-    expect(JSON.parse(put.body!)).toEqual({
-      rules: [
-        { value: 'boutique', icon: 'refus', color: '#c62828' },
-        { value: 'web', icon: 'valide', color: '#2e7d32' },
-      ],
+    // « Appliquer » : le réglage va dans le type en mémoire, envoyé par « Enregistrer ».
+    await user.click(within(dialog).getByRole('button', { name: 'Appliquer' }))
+    expect(screen.queryByRole('dialog', { name: 'Affichage de « canal »' })).not.toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PUT' && c.path.includes('/affichage'))).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const sent = JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!)
+    expect(sent.proprietes.canal.affichage).toEqual({
+      valeurs: {
+        web: { icone: 'valide', couleur: '#2e7d32' },
+        boutique: { icone: 'refus', couleur: '#c62828' },
+      },
     })
   })
 
-  it('« Personnaliser l’affichage » absent tant que la propriété n’a pas de contrainte « Référentiel » enregistrée (ticket 65cacaec)', async () => {
+  it('« Personnaliser l’affichage » : absent pour un texte sans énumération ni contrainte « Référentiel » enregistrée, présent pour une énumération (tickets 65cacaec, 1341837e)', async () => {
     await open()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
     await within(inspector()).findByRole('button', { name: 'Voir l’exhaustivité de la propriété' })
     expect(within(inspector()).queryByRole('button', { name: 'Personnaliser l’affichage' })).toBeNull()
+    // `canal` porte une énumération : une ligne par valeur, dans l'ordre de l'énumération.
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(await within(inspector()).findByRole('button', { name: 'Personnaliser l’affichage' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Affichage de « canal »' })
+    expect(within(dialog).getAllByRole('row').slice(1).map((r) => r.querySelector('.mono')?.textContent)).toEqual(['site', 'magasin', 'telephone'])
   })
 
   it('« Champ calculé » : case, template JSLT et mode ; envoyé avec le type ; aussi sur « nom » (ticket 3846b80d)', async () => {

@@ -7,6 +7,9 @@ import { type Control, type Schema, controlOf, controlTypeOf } from './controls'
 import { type Section, sheetUiSchema } from './uischema'
 import type { PropertySettings } from './valueKinds'
 import { COLORATIONS, GAUGE, GAUGE_MAX_STEPS, GaugePreview, colorationOf, scaleProblem } from './gauge'
+import { type DisplaySettings, allowedValues, displaySettingsOf } from './display'
+import { type DisplaySource, DisplaySettingsDialog } from './DisplaySettingsDialog'
+import { enumLabel, itemsOf } from './controls'
 import {
   EXTRA,
   INSPECTOR_KEYS,
@@ -236,6 +239,7 @@ export function PropertyInspector({
   extension,
   savedExtension,
   onExtension,
+  display,
 }: {
   kind: SchemaKind
   name: string
@@ -263,8 +267,12 @@ export function PropertyInspector({
   savedExtension?: PropertySettings
   /** Les réglages d'affichage modifiés ; absent : le contrôle reste déduit (affiché). */
   onExtension?: (next: PropertySettings) => void
+  /** De quoi personnaliser l'affichage par valeur (icônes, valeurs d'un référentiel lié,
+   *  ticket 1341837e) ; absent : pas de bouton. */
+  display?: DisplaySource
 }) {
   const { t } = useTranslation()
+  const [displayOpen, setDisplayOpen] = useState(false)
   // Une propriété entière dont l'écran gère les réglages d'affichage : son contrôle se
   // choisit (« Automatique » ou « Jauge à traits »).
   const gaugeable = Boolean(onExtension) && current.type === 'integer'
@@ -348,6 +356,24 @@ export function PropertyInspector({
     gaugeable && settings.control === GAUGE && scaleProblem(settings.minimum, settings.maximum) === null
       ? { min: settings.minimum as number, max: settings.maximum as number, coloration: settings.coloration === 'amelioration' ? ('amelioration' as const) : ('risque' as const) }
       : null
+  // « Personnaliser l'affichage » (tickets 65cacaec, 1341837e) : pour une propriété
+  // enregistrée à valeurs connues — énumération (ou liste à valeurs énumérées), ou valeurs
+  // d'un référentiel lié (types de la cartographie).
+  const enumValues = schema.type === 'boolean' ? null : allowedValues(schema)
+  const displayValues = display?.linked
+    ? display.linked.values
+    : enumValues?.map((value) => {
+        const label = enumLabel(schema.type === 'array' ? itemsOf(schema) : schema, value)
+        return { value, hint: label !== value ? label : '' }
+      })
+  const canDisplay = Boolean(onExtension && display && displayValues && Object.keys(before).length > 0)
+  const applyDisplay = (next: DisplaySettings | undefined) => {
+    if (!onExtension) return
+    const entry: PropertySettings = { ...(extension ?? {}) }
+    if (next) entry.affichage = next
+    else delete entry.affichage
+    onExtension(entry)
+  }
   return (
     <section className="stack pg-inspector-panel" aria-label={t('pgInspOf', { name })}>
       <div className="pg-head">
@@ -358,6 +384,25 @@ export function PropertyInspector({
         {titleText ? <p className="pg-head-doc">{titleText}</p> : null}
       </div>
       {actions}
+      {canDisplay ? (
+        <div className="row">
+          <button type="button" className="btn btn-sm" onClick={() => setDisplayOpen(true)}>
+            {t('cartoDisplayButton')}
+          </button>
+        </div>
+      ) : null}
+      {displayOpen && display && displayValues ? (
+        <DisplaySettingsDialog
+          title={t('cartoDisplayTitle', { name: titleText ?? name })}
+          hint={display.linked ? t('cartoDisplayHint', { referentiel: display.linked.referentiel }) : t('pgDisplayHint')}
+          values={displayValues}
+          display={displaySettingsOf(extension) ?? undefined}
+          source={display}
+          readOnly={readOnly}
+          onApply={applyDisplay}
+          onClose={() => setDisplayOpen(false)}
+        />
+      ) : null}
       {notice}
       <div className="pg-form-card">
         {fields ? <div className="pg-sheet pg-form">{fields(slot)}</div> : null}

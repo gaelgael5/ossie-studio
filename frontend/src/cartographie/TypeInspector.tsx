@@ -3,7 +3,10 @@ import { useTranslation } from 'react-i18next'
 import type { CartoCategories, CartoComputed, CartoConstraint, CartoConstraintTargets } from '../apiClient'
 import { ConstraintField } from './ConstraintField'
 import { PropertyValuesDialog } from './PropertyValuesDialog'
-import { DisplayDialog } from './ValueDisplay'
+import { useCartoDisplay } from './ValueDisplay'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { api } from '../apiClient'
+import type { DisplaySource } from '../propertyGrid/DisplaySettingsDialog'
 import { BASE_FIELDS, ComputedField } from './ComputedField'
 import type { RefModel } from '../referentiels/modelRules'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
@@ -330,8 +333,33 @@ function CartoPropertyInspector({
   onExtension?: (next: PropertySettings) => void
 }) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const [showValues, setShowValues] = useState(false)
-  const [showDisplay, setShowDisplay] = useState(false)
+  // « Personnaliser l'affichage » (tickets 65cacaec, 1341837e) : les icônes et les
+  // valeurs des référentiels liés, lues pour une propriété enregistrée du type ; le
+  // réglage s'applique en mémoire et s'enregistre avec le type.
+  const savedPropSchema = ((saved.properties ?? {}) as Record<string, Schema>)[name]
+  const displayData = useCartoDisplay(exhaustive?.spaceId ?? '', exhaustive?.branchId ?? '', exhaustive && savedPropSchema ? exhaustive.typeSlug : '')
+  const createIcons = useMutation({
+    mutationFn: () => api.createCartoIcons(exhaustive?.spaceId ?? '', exhaustive?.branchId ?? ''),
+    onSuccess: () =>
+      Promise.all([['carto-display'], ['referentiels'], ['draft'], ['draftChanges']].map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+  })
+  const linked =
+    savedConstraint?.kind === 'referentiel' && savedConstraint.editable !== false
+      ? displayData.data?.properties.find((p) => p.property === name)
+      : undefined
+  const display: DisplaySource | undefined = exhaustive
+    ? {
+        icons: displayData.data ? displayData.data.icons : undefined,
+        error: displayData.error ?? undefined,
+        canCreateIcons: exhaustive.canCreate,
+        onCreateIcons: () => createIcons.mutate(),
+        creatingIcons: createIcons.isPending,
+        createError: createIcons.error ?? undefined,
+        linked: linked ? { referentiel: linked.referentiel, values: linked.values } : undefined,
+      }
+    : undefined
   const current = useMemo(
     () => settingsOf(name, schema, requiredOf(model).includes(name), cats.properties[name]),
     [name, schema, model, cats],
@@ -377,6 +405,7 @@ function CartoPropertyInspector({
       extension={extension}
       savedExtension={savedExtension}
       onExtension={onExtension}
+      display={display}
       actions={
         <>
           {/* Ticket f16cdab5 : seulement pour une propriété déjà enregistrée dans le type,
@@ -386,26 +415,7 @@ function CartoPropertyInspector({
               <button type="button" className="btn btn-sm" onClick={() => setShowValues(true)}>
                 {t('cartoExhaustiveButton')}
               </button>
-              {/* Ticket 65cacaec : seulement une fois la contrainte « Référentiel » enregistrée
-                  (à clé simple) ; l'affichage se règle sur les valeurs de ce référentiel. */}
-              {savedConstraint?.kind === 'referentiel' && savedConstraint.editable !== false ? (
-                <button type="button" className="btn btn-sm" onClick={() => setShowDisplay(true)}>
-                  {t('cartoDisplayButton')}
-                </button>
-              ) : null}
             </div>
-          ) : null}
-          {showDisplay && exhaustive ? (
-            <DisplayDialog
-              spaceId={exhaustive.spaceId}
-              branchId={exhaustive.branchId}
-              typeSlug={exhaustive.typeSlug}
-              property={name}
-              propertyTitle={titleText ?? name}
-              readOnly={readOnly}
-              canCreateIcons={exhaustive.canCreate}
-              onClose={() => setShowDisplay(false)}
-            />
           ) : null}
           {showValues && exhaustive ? (
             <PropertyValuesDialog

@@ -4,6 +4,7 @@ import type { CartoCategories } from '../apiClient'
 import { type Schema, requiredOf } from '../propertyGrid/controls'
 import { PropertyInspector, withEntry } from '../propertyGrid/PropertyInspector'
 import type { PropertySettings } from '../propertyGrid/valueKinds'
+import type { DisplaySource } from '../propertyGrid/DisplaySettingsDialog'
 import { applySettings, settingsOf } from '../cartographie/propertySettings'
 import type { RefModel } from './modelRules'
 
@@ -28,6 +29,7 @@ export function ModelInspector({
   settings,
   savedSettings,
   onSettings,
+  display,
 }: {
   model: RefModel
   /** Le modèle enregistré : un réglage qui en diffère porte le trait « modifié ». */
@@ -42,6 +44,8 @@ export function ModelInspector({
   savedSettings?: Record<string, PropertySettings>
   /** Absent : le contrôle reste déduit (affiché seulement). */
   onSettings?: (next: Record<string, PropertySettings>) => void
+  /** De quoi personnaliser l'affichage par valeur (ticket 1341837e). */
+  display?: DisplaySource
 }) {
   const { t } = useTranslation()
   const props = (model.properties ?? {}) as Record<string, Schema>
@@ -70,6 +74,7 @@ export function ModelInspector({
       extension={settings?.[name]}
       savedExtension={savedSettings?.[name]}
       onExtension={onSettings ? (entry) => onSettings(withEntry(settings ?? {}, name, entry)) : undefined}
+      display={display}
     />
   )
 }

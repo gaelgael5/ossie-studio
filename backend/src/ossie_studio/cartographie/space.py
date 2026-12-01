@@ -98,6 +98,7 @@ from ossie_studio.cartographie.display import (
     display_section,
     kept_display,
     parse_display,
+    read_icons,
 )
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.format import effective_details, is_migrated
@@ -166,6 +167,14 @@ from ossie_studio.cartographie.views import (
     views_section,
 )
 from ossie_studio.property_controls import check_controls, without_unfit_controls
+from ossie_studio.property_display import DISPLAY_KEY as SETTINGS_DISPLAY_KEY
+from ossie_studio.property_display import (
+    check_display,
+    needs_icons,
+    used_icons,
+    with_legacy,
+    without_stale_display,
+)
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.roundtrip import write_document
 from ossie_studio.schema_extend import (
@@ -214,6 +223,9 @@ class Cartographie:
     # Réglages d'affichage par propriété (section `proprietes` du fichier d'extension,
     # toutes clés comprises : catégorie, contrôle…), par type (tickets 675c2a5a, 2cdb871a).
     settings: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    # Les icônes du référentiel `icones` ({code: {label, svg}}), lues seulement quand un
+    # affichage par valeur est réglé (tickets 65cacaec, 1341837e).
+    icons: dict[str, dict[str, str]] = field(default_factory=dict)
     # Définition propre au type (ticket 46a0d9b1), à la place de celle d'ArchiMate dans
     # les fenêtres « Relier ».
     definitions: dict[str, str] = field(default_factory=dict)
@@ -257,6 +269,16 @@ class Cartographie:
         """Le type ArchiMate d'un type de l'espace ; None s'il n'existe pas."""
         ctype = self.types.get(type_slug)
         return ctype.archimate if ctype is not None else None
+
+    def effective_settings(self, type_slug: str) -> dict[str, dict[str, Any]]:
+        """Les réglages par propriété d'un type, l'ancienne section `affichage` tenant
+        lieu d'affichage aux propriétés qui n'en ont pas dans `proprietes` (ticket
+        1341837e)."""
+        return with_legacy(self.settings.get(type_slug, {}), self.display.get(type_slug, []))
+
+    def display_icons(self, type_slug: str) -> dict[str, Any]:
+        """Les icônes qu'emploient les affichages réglés d'un type ({code: {label, svg}})."""
+        return used_icons(self.effective_settings(type_slug), self.icons)
 
     def details_of(self, type_slug: str) -> str:
         """Le standard de détail effectif d'un type (`bpmn`, `dmn`, ou « »)."""
@@ -667,6 +689,9 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
                 space.problems.extend(absent_constraint_problems(obj, rel, constrained, cindex))
     space.problems.extend(_flow_contract_problems(root, space))
     space.problems = sorted(set(space.problems))
+    # Les icônes ne se lisent que si un affichage par valeur les emploie.
+    if space.display or any(needs_icons(s) for s in space.settings.values()):
+        space.icons = read_icons(root) or {}
     return space
 
 
@@ -911,15 +936,38 @@ def save_type(
     # type perd un contrôle qui ne lui convient plus ; la catégorie y est une clé parmi
     # d'autres. Un contrôle mal réglé est refusé ici, avant toute écriture.
     before_settings = _property_settings(root, ctype.slug)
-    # Ce qu'il y avait, sous les noms d'après : seul ce que l'enregistrement change est
-    # revérifié.
-    renamed_settings = followed(before_settings, renames, ctype.properties)
+    before_display = space.display.get(ctype.slug, [])
+    # Propriétés liées à un référentiel à clé simple, avant et après : elles peuvent
+    # avoir un affichage par valeur (ticket 65cacaec).
+    single_before = {
+        p for link in renamed(links, renames) if len(link.properties) == 1 for p in link.properties
+    }
+    single_after = {p for link in after_links if len(link.properties) == 1 for p in link.properties}
+    # Ce qu'il y avait, sous les noms d'après (l'ancienne section `affichage` comprise) :
+    # seul ce que l'enregistrement change est revérifié.
+    renamed_settings = followed(
+        with_legacy(before_settings, before_display), renames, ctype.properties
+    )
     renamed_props = {renames.get(k, k): v for k, v in current.properties.items()} if current else {}
     after_settings = followed(
         before_settings if settings is None else settings, renames, ctype.properties
     )
     after_settings = without_unfit_controls(after_settings, renamed_props, ctype.properties)
+    after_settings = without_stale_display(
+        after_settings, renamed_props, ctype.properties, single_before, single_after
+    )
     check_controls(ctype.properties, after_settings, renamed_props, renamed_settings)
+    # Affichage par valeur (ticket 1341837e) : icônes connues, couleurs, valeurs de
+    # l'énumération ; les icônes ne se lisent que s'il y en a un.
+    if needs_icons(after_settings):
+        check_display(
+            ctype.properties,
+            after_settings,
+            read_icons(root),
+            single_after,
+            renamed_props,
+            renamed_settings,
+        )
     # Aller-retour (14bb8eb8) : sur un fichier existant, seules les lignes
     # changées bougent ; commentaires et mise en forme restent.
     write_document(root / type_path(ctype.slug), ctype.document(), dump_model)
@@ -940,9 +988,13 @@ def save_type(
         write_extend_sections(root, ctype.slug, {COMPUTED_KEY: computed_section(after_computed)})
     # Affichage par valeur (ticket 65cacaec) : suit le renommage, disparaît avec la
     # propriété ou avec son lien à clé simple vers un référentiel.
-    before_display = space.display.get(ctype.slug, [])
     single = {p for link in after_links if len(link.properties) == 1 for p in link.properties}
     after_display = kept_display(before_display, renames, single & computable)
+    # Une propriété dont l'affichage est dans `proprietes` est reprise de l'ancienne
+    # section, sans perte (ticket 1341837e).
+    after_display = [
+        r for r in after_display if SETTINGS_DISPLAY_KEY not in after_settings.get(r.property, {})
+    ]
     if after_display != before_display:
         write_extend_sections(root, ctype.slug, {DISPLAY_KEY: display_section(after_display)})
     if after_relation_computed != before_relation_computed:

@@ -18,6 +18,7 @@ from ossie_studio.imports import files
 from ossie_studio.imports.declaration import Import, ImportDeclaration
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.property_controls import check_controls, without_unfit_controls
+from ossie_studio.property_display import check_display, needs_icons, without_stale_display
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import (
     dump_model,
@@ -144,6 +145,30 @@ def read_model_settings(root: Path, name: str) -> dict[str, dict[str, Any]]:
         raise ReferentielError("extend_unreadable", name=name, detail=exc.detail) from None
 
 
+# Le référentiel des icônes de l'affichage par valeur (tickets 65cacaec, 1341837e) : lu
+# ici, à côté des autres référentiels, pour servir aussi bien la cartographie que les
+# modèles de référentiels.
+ICONS_REFERENTIEL = "icones"
+
+
+def read_icons(root: Path) -> dict[str, dict[str, str]] | None:
+    """Les icônes du référentiel `icones` par code ({code: {label, svg}}) ; None s'il
+    manque ou est illisible (l'affichage se fait alors sans icône)."""
+    try:
+        ref = read_referentiel(root, ICONS_REFERENTIEL)
+    except (ReferentielError, OSError, ValueError):
+        return None
+    out: dict[str, dict[str, str]] = {}
+    for value in ref.values:
+        if not isinstance(value, dict):
+            continue
+        code, svg = value.get("code"), value.get("svg")
+        if isinstance(code, str) and isinstance(svg, str) and code:
+            label = value.get("libelle")
+            out[code] = {"label": label if isinstance(label, str) and label else code, "svg": svg}
+    return out
+
+
 def _properties(model: Mapping[str, Any]) -> dict[str, Any]:
     props = model.get("properties")
     return props if isinstance(props, dict) else {}
@@ -159,15 +184,22 @@ def model_settings_after(
     """Les réglages par propriété du modèle `after` : ceux envoyés par l'écran (`sent`),
     sinon ceux du fichier. Ils suivent une propriété renommée et disparaissent avec une
     propriété retirée (même règle que les types de la cartographie) ; une propriété qui
-    change de type perd un contrôle qui ne lui convient plus. Un contrôle mal réglé est
-    refusé (ticket 2cdb871a), avant toute écriture."""
+    change de type perd un contrôle qui ne lui convient plus, une valeur retirée de
+    l'énumération perd sa règle d'affichage. Un contrôle ou un affichage mal réglé est
+    refusé (tickets 2cdb871a, 1341837e), avant toute écriture."""
     old, new = _properties(before), _properties(after)
     renames = property_renames(old, new)
     stored = read_model_settings(root, name)
     settings = followed(stored if sent is None else sent, renames, new)
     renamed_props = {renames.get(k, k): v for k, v in old.items()}
     settings = without_unfit_controls(settings, renamed_props, new)
-    check_controls(new, settings, renamed_props, followed(stored, renames, new))
+    settings = without_stale_display(settings, renamed_props, new)
+    before = followed(stored, renames, new)
+    check_controls(new, settings, renamed_props, before)
+    # Affichage par valeur (ticket 1341837e) : icônes connues, couleurs, valeurs de
+    # l'énumération ; les icônes ne se lisent que s'il y en a un.
+    if needs_icons(settings):
+        check_display(new, settings, read_icons(root), (), renamed_props, before)
     return settings
 
 

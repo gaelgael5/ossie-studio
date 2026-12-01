@@ -34,10 +34,16 @@ from typing import Any
 
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.referentiels.errors import ReferentielError
-from ossie_studio.referentiels.repo import read_referentiel, write_referentiel
+from ossie_studio.referentiels.repo import (
+    ICONS_REFERENTIEL,
+    read_referentiel,
+    write_referentiel,
+)
+
+# Lus avec les référentiels (ticket 1341837e) ; gardés ici sous leur nom d'origine.
+from ossie_studio.referentiels.repo import read_icons as read_icons
 
 DISPLAY_KEY = "affichage"
-ICONS_REFERENTIEL = "icones"
 COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 MAX_RULES = 500
 
@@ -280,24 +286,6 @@ ICONS_STARTER: list[tuple[str, str, str]] = [
 
 def icons_starter_values() -> list[dict[str, str]]:
     return [{"code": c, "libelle": label, "svg": svg} for c, label, svg in ICONS_STARTER]
-
-
-def read_icons(root: Path) -> dict[str, dict[str, str]] | None:
-    """Les icônes du référentiel `icones` par code ({code: {label, svg}}) ; None s'il
-    manque ou est illisible (l'affichage se fait alors sans icône)."""
-    try:
-        ref = read_referentiel(root, ICONS_REFERENTIEL)
-    except (ReferentielError, OSError, ValueError):
-        return None
-    out: dict[str, dict[str, str]] = {}
-    for value in ref.values:
-        if not isinstance(value, dict):
-            continue
-        code, svg = value.get("code"), value.get("svg")
-        if isinstance(code, str) and isinstance(svg, str) and code:
-            label = value.get("libelle")
-            out[code] = {"label": label if isinstance(label, str) and label else code, "svg": svg}
-    return out
 
 
 def ensure_icons(root: Path) -> bool:

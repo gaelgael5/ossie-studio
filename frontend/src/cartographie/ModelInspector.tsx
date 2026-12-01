@@ -12,6 +12,7 @@ import { sectionsOf, sheetUiSchema } from '../propertyGrid/uischema'
 import { cartoObjectPath } from './ObjectsTab'
 import { linkedProperties, useLinkChoices } from './ReferentielFields'
 import { displayOf, useCartoDisplay } from './ValueDisplay'
+import { DisplayIcons } from '../propertyGrid/display'
 
 // L'inspecteur du diagramme d'un modèle (epic « Property grid », ticket 5468fbed) : à
 // droite du diagramme, l'objet de cartographie de l'élément ou de la relation
@@ -344,6 +345,7 @@ function ObjectSheets({
         }
       />
       {schema && propertyNames.length > 0 ? (
+        <DisplayIcons icons={detail.icones}>
         <PropertySheet
           schema={schema}
           uischema={sheetUiSchema(sections)}
@@ -363,6 +365,7 @@ function ObjectSheets({
           onChange={(next) => change({ ...current, properties: next })}
           settings={detail.proprietes}
         />
+        </DisplayIcons>
       ) : null}
     </section>
   )

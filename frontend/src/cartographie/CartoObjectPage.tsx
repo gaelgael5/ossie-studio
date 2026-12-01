@@ -570,6 +570,7 @@ function ObjectEditor({
             missing={missing}
             categories={(isNew ? typeDetail.data?.categories : detail.categories) ?? null}
             settings={(isNew ? typeDetail.data?.proprietes : detail.proprietes) ?? undefined}
+            icons={(isNew ? typeDetail.data?.icones : detail.icones) ?? undefined}
             categoriesPending={isNew && type !== '' && typeDetail.isPending}
             onErrors={setSheetErrors}
             onChange={setProperties}
@@ -802,6 +803,7 @@ function PropertiesSection({
   missing,
   categories,
   settings,
+  icons,
   categoriesPending,
   onErrors,
   onChange,
@@ -812,6 +814,8 @@ function PropertiesSection({
   categories: CartoCategories | null
   /** Les réglages d'affichage des propriétés du type (contrôle, ticket 3d47f578). */
   settings?: Record<string, Record<string, unknown>>
+  /** Les icônes qu'emploient ses affichages par valeur (ticket 1341837e). */
+  icons?: Record<string, { label: string; svg: string }>
   /** Les catégories du type ne sont pas encore lues : la fiche attend ses sections. */
   categoriesPending: boolean
   onErrors: (paths: Set<string>) => void
@@ -878,6 +882,7 @@ function PropertiesSection({
           problems={problems}
           categories={categories}
           settings={settings}
+          icons={icons}
           locked={computed ? [...computed] : undefined}
           marks={computed ? new Map([...computed].map((p) => [p, t('pgComputedBadge')])) : undefined}
           label={t('cartoPropertiesOf', { type: typeTitle || '—' })}

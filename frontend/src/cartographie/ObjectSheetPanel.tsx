@@ -178,6 +178,7 @@ function ObjectSheet({
           problems={problems}
           categories={detail.categories ?? categories}
           settings={detail.proprietes}
+          icons={detail.icones}
           locked={linked}
           marks={marks}
           label={t('pgSheetOf', { name: detail.name })}

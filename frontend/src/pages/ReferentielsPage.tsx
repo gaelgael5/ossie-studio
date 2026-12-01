@@ -15,6 +15,8 @@ import { asciiLower } from '../slug'
 import { UnsavedProvider, useDirty, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import SchemaEditor from '../referentiels/SchemaEditor'
 import { ModelInspector } from '../referentiels/ModelInspector'
+import { DisplayIcons } from '../propertyGrid/display'
+import type { DisplaySource } from '../propertyGrid/DisplaySettingsDialog'
 import { ValuesTab } from '../referentiels/ValuesTab'
 import { ImportsTab } from '../imports/ImportsTab'
 import {
@@ -393,16 +395,19 @@ function ReferentielView({
       <ErrorList messages={detail.error ? errorMessages(t, detail.error) : []} />
       {detail.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {data && !settings ? (
-        <ValuesTab
-          spaceId={spaceId}
-          branchId={branchId}
-          name={name}
-          model={data.model as RefModel}
-          readOnly={readOnly}
-          onErrorCount={setValueErrors}
-          initialQuery={valueQuery}
-          settings={data.proprietes}
-        />
+        // Les icônes des affichages par valeur (ticket 1341837e), pour la table et le panneau.
+        <DisplayIcons icons={data.icones}>
+          <ValuesTab
+            spaceId={spaceId}
+            branchId={branchId}
+            name={name}
+            model={data.model as RefModel}
+            readOnly={readOnly}
+            onErrorCount={setValueErrors}
+            initialQuery={valueQuery}
+            settings={data.proprietes}
+          />
+        </DisplayIcons>
       ) : null}
       {data && settings && opened.has('model') ? (
         <div hidden={tab !== 'model'}>
@@ -715,6 +720,29 @@ function ModelTab({
   }
   const settingsDirty = JSON.stringify(settings) !== JSON.stringify(savedSettings)
   const dirty = modelDirty || settingsDirty
+  // « Personnaliser l'affichage » (ticket 1341837e) : les icônes du référentiel `icones`,
+  // et de quoi le créer s'il manque.
+  const icons = useQuery({
+    queryKey: ['referentiel-display', spaceId, branchId, detail.name],
+    queryFn: () => api.getReferentielDisplay(spaceId, branchId, detail.name),
+  })
+  const createIcons = useMutation({
+    mutationFn: () => api.createCartoIcons(spaceId, branchId),
+    onSuccess: () =>
+      Promise.all(
+        [['referentiel-display'], ['carto-display'], ['referentiels'], ['draft'], ['draftChanges']].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      ),
+  })
+  const display: DisplaySource = {
+    icons: icons.data ? icons.data.icons : undefined,
+    error: icons.error ?? undefined,
+    canCreateIcons: !readOnly,
+    onCreateIcons: () => createIcons.mutate(),
+    creatingIcons: createIcons.isPending,
+    createError: createIcons.error ?? undefined,
+  }
 
   // Aperçu de l'effet sur les valeurs existantes, à chaque modification lisible.
   useEffect(() => {
@@ -815,6 +843,7 @@ function ModelTab({
             settings={settings}
             savedSettings={savedSettings}
             onSettings={setSettings}
+            display={display}
           />
         }
       />
