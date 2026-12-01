@@ -47,6 +47,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.categories import (
@@ -97,6 +98,15 @@ from ossie_studio.cartographie.display import (
 )
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.format import effective_details, is_migrated
+from ossie_studio.cartographie.labels import (
+    COMPONENT_KEY,
+    LABELS_KEY,
+    TypeLabel,
+    check_labels,
+    kept_labels,
+    labels_section,
+    parse_labels,
+)
 from ossie_studio.cartographie.model import (
     ADDED,
     DISABLED,
@@ -166,6 +176,8 @@ class Cartographie:
     object_computed: dict[str, dict[str, list[Computed]]] = field(default_factory=dict)
     # Affichage par valeur des propriétés liées à un référentiel (ticket 65cacaec).
     display: dict[str, list[DisplayRule]] = field(default_factory=dict)
+    # Étiquettes des liens d'un type de relation dans les diagrammes (ticket 159bdc09).
+    labels: dict[str, list[TypeLabel]] = field(default_factory=dict)
     # La vue porte le repère de format (ticket 2b16e67b) : seul `x-details` dit le
     # standard de détail d'un type ; sans repère, `BusinessProcess` vaut `bpmn`.
     migrated: bool = False
@@ -353,6 +365,16 @@ class Cartographie:
         source_type, target_type = self._ends(source_key, target_key)
         return [self.types[s] for s in self.effective(source_type, target_type, cat)]
 
+    def component_type(self, slug: str) -> dict[str, Any]:
+        """Le schéma d'un type tel que le reçoit urban-archimate : son document, plus
+        les étiquettes de ses liens (`x-etiquettes`, ticket 159bdc09), qui vivent dans
+        le fichier d'extension et non dans le schéma écrit."""
+        doc = self.types[slug].document()
+        labels = self.labels.get(slug)
+        if labels:
+            doc[COMPONENT_KEY] = [label.payload() for label in labels]
+        return doc
+
     def archimate(self, key: str | None) -> str | None:
         """Le type ArchiMate d'un objet (celui de son type) ; None s'il est inconnu."""
         found = self.find(key)
@@ -480,6 +502,7 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             relation_computed = parse_relation_computed(data)
             object_computed = parse_object_computed(data)
             display = parse_display(data)
+            labels = parse_labels(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
             space.problems.append(Problem(rel, "type_extend_unreadable", str(exc)))
@@ -488,6 +511,8 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             space.constraints[slug] = constraints
         if display:
             space.display[slug] = display
+        if labels:
+            space.labels[slug] = labels
         if object_computed:
             space.object_computed[slug] = object_computed
             computable = set(space.type_properties(slug, cat)) | set(BASE_FIELDS)
@@ -848,7 +873,28 @@ def save_type(
             ctype.slug,
             {RELATION_COMPUTED_KEY: relation_computed_section(after_relation_computed)},
         )
+    # Étiquettes des liens (ticket 159bdc09) : suivent la propriété renommée,
+    # disparaissent avec la propriété retirée.
+    before_labels = space.labels.get(ctype.slug, [])
+    after_labels = kept_labels(before_labels, renames, ctype.properties)
+    if after_labels != before_labels:
+        write_extend_sections(root, ctype.slug, {LABELS_KEY: labels_section(after_labels)})
     return ctype
+
+
+def save_labels(root: Path, slug: str, labels: list[TypeLabel], cat: Catalog | None = None) -> None:
+    """Remplace les étiquettes des liens d'un type de relation (liste vide : retirées,
+    le composant revient au nom de la relation). Refus nommés."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    ctype = space.types.get(slug)
+    if ctype is None:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    base = cat.get(ctype.archimate)
+    if base is None or not base.is_relation:
+        raise CartographieError("label_not_relation", status=400, slug=slug)
+    check_labels(labels, ctype.properties)
+    write_extend_sections(root, slug, {LABELS_KEY: labels_section(labels)})
 
 
 def _from_inspector(

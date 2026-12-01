@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -42,6 +42,7 @@ import { RelateDialog } from './RelateDialog'
 import type { RelateSource } from './RelateDialog'
 import { IconButton } from '../components/IconButton'
 import { objectColor } from '../propertyGrid/controls'
+import { lazyChunk } from '../lazyChunk'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
 // (/cartographie/objets/<clé>) ou à créer (/cartographie/objets/nouveau) :
@@ -50,7 +51,7 @@ import { objectColor } from '../propertyGrid/controls'
 // schéma du type (les facultatives vides repliées), relations en lecture seule
 // (une relation se modifie dans sa propre fiche), fichier et dates tirées de Git.
 
-const MarkdownEditor = lazy(() => import('../components/MarkdownEditor'))
+const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 
 const EDITOR_ID = 'carto-object'
 const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/

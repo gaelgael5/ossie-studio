@@ -443,6 +443,8 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         # Contraintes des propriétés (ticket 1a0b1abb), telles que l'Inspecteur les
         # règle ; `editable` faux : lien à clé composée, réglé par l'API des liens.
         "constraints": _constraints_payload(space, slug),
+        # Étiquettes des liens dans les diagrammes (ticket 159bdc09) : types de relation.
+        "labels": [label.payload() for label in space.labels.get(slug, [])],
         # Champs calculés (ticket 3846b80d), tels que l'Inspecteur les règle.
         "computed": [c.payload() for c in space.computed.get(slug, [])],
         # Règles par couple de la page Relations (ticket 692dcd89).

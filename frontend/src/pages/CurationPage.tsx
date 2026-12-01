@@ -1,4 +1,4 @@
-import { Suspense, lazy, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -25,6 +25,7 @@ import { useWorkspace } from '../workspace'
 import { LinkReferentielDialog, ReferentielLinkCell, useLinkTargets } from '../curation/ReferentielLink'
 import { ReferentielValuesNote } from '../curation/ReferentielValuesNote'
 import { IconButton } from '../components/IconButton'
+import { lazyChunk } from '../lazyChunk'
 
 // Page « Curation » (ticket docflow aeb2e429) : les assets RETENUS de toutes les
 // sources, pour les consulter et rédiger leurs descriptions. Rien à voir avec
@@ -35,7 +36,7 @@ import { IconButton } from '../components/IconButton'
 // n'envoyant que la description (le nom métier et les tags restent).
 
 // L'éditeur (BlockNote + Mantine) pèse lourd : chargé à l'ouverture de la fenêtre.
-const MarkdownEditor = lazy(() => import('../components/MarkdownEditor'))
+const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 
 // « orphan » : l'objet raw de l'asset a disparu (ticket ce21a9e8, Gael : « si je
 // supprime les raws, je dois voir les orphelins sur les assets »).

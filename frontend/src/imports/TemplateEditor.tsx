@@ -1,6 +1,6 @@
 // Repris de Miles (`portail/frontend/src/dataModels/TemplateEditor.tsx`, commit aa88631) pour
 // l'onglet Imports des référentiels (ticket cda9c43a). Toute correction est à reporter.
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 
 import {
@@ -12,8 +12,9 @@ import {
   textTopWithin,
   viewportOf,
 } from "./editorMetrics";
+import { lazyChunk } from "../lazyChunk";
 
-const JsltEditor = lazy(() => import("./JsltEditor"));
+const JsltEditor = lazyChunk(() => import("./JsltEditor"));
 
 /** Où poser la gouttière et la bande, une fois la zone de saisie mesurée. */
 interface Placement {

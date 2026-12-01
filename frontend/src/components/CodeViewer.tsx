@@ -1,8 +1,9 @@
-import { Suspense, lazy } from 'react'
+import { Suspense } from 'react'
+import { lazyChunk } from '../lazyChunk'
 
 // Visionneuse YAML / JSON en lecture seule, colorée (Monaco, ticket a29fd1ec).
 // Chargée à la demande : Monaco pèse lourd, les autres pages n'en paient rien.
-const CodeViewerMonaco = lazy(() => import('./CodeViewerMonaco'))
+const CodeViewerMonaco = lazyChunk(() => import('./CodeViewerMonaco'))
 
 export function CodeViewer({
   value,

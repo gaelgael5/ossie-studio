@@ -3,6 +3,9 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   plugins: [react()],
+  // Repère de construction (bug 926b3dc1) : ajouté à l'adresse des composants d'édition
+  // servis par le backend, il change à chaque déploiement (voir src/assetBuild.ts).
+  define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
   // Travailleurs en modules ES (comme Miles) : celui de monaco-yaml se découpe en
   // morceaux, qu'un travailleur « iife » ne sait pas charger — Monaco retombait alors
   // sur le fil principal, sans service YAML (éditeur de modèle des référentiels).

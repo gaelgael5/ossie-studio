@@ -1844,6 +1844,15 @@ export interface CartoTypeDetail {
   computed_problems?: { path: string; code: string; detail: string; field: string }[]
   /** Règles par couple de la page Relations (ticket 692dcd89). */
   relation_computed?: CartoRelationComputed[]
+  /** Étiquettes des liens dans les diagrammes (types de relation, ticket 159bdc09). */
+  labels?: CartoTypeLabel[]
+}
+
+/** Une étiquette des liens d'un type de relation (`x-etiquettes` d'urban-archimate) :
+ *  chemin (`$.nom`, `$.cle`, `$.proprietes.<nom>`) ou texte fixe, couleur facultative. */
+export interface CartoTypeLabel {
+  valeur: string
+  couleur?: string
 }
 
 /** Un champ calculé d'une propriété du type de relation, pour un couple (relation, cible). */
@@ -2019,6 +2028,9 @@ export interface CartoConnectChoices {
   regles: Record<string, unknown>[]
   /** Les clés déjà prises, par type de relation. */
   cles: Record<string, string[]>
+  /** Les types de relation permis de la source vers la cible, comme `listRelationTypes`
+   *  (ticket 520e0dd8 : un seul appel pour toute la fenêtre). */
+  permises: { archimate: string[]; types: CartoRelationTypeChoice[] }
 }
 
 export interface CartoRelationTypeChoice {
@@ -3301,6 +3313,11 @@ export const api = {
     apiFetch<CartoDisplay & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/affichage/${encodeURIComponent(property)}`,
       { method: 'PUT', body: JSON.stringify({ rules }) },
+    ),
+  saveCartoTypeLabels: (spaceId: string, branchId: string, slug: string, labels: CartoTypeLabel[]) =>
+    apiFetch<{ labels: CartoTypeLabel[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/etiquettes`,
+      { method: 'PUT', body: JSON.stringify({ labels }) },
     ),
   createCartoIcons: (spaceId: string, branchId: string) =>
     apiFetch<{ created: boolean; referentiel: string; revision: string | null }>(

@@ -16,6 +16,7 @@ import { fromVisual, modelText, parseModel } from '../referentiels/modelRules'
 import type { RefModel } from '../referentiels/modelRules'
 import { UnsavedProvider, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import { ImportsTab } from '../imports/ImportsTab'
+import { RelationLabels } from './RelationLabels'
 import { ArchimateIcon } from './ArchimateIcon'
 import { TypeObjects } from './TypeObjects'
 import { followConstraints, sameConstraints } from './ConstraintField'
@@ -612,6 +613,19 @@ function TypeEditor({
           <ArchimateBand info={info} archimate={detail.archimate} title={title} />
           <TypeObjects spaceId={spaceId} branchId={branchId} slug={detail.slug} readOnly={readOnly} categories={cats} />
         </>
+      ) : null}
+      {tab === 'relations' && info?.kind === 'relation' ? (
+        <RelationLabels
+          spaceId={spaceId}
+          branchId={branchId}
+          slug={detail.slug}
+          saved={detail.labels ?? []}
+          properties={Object.entries((detail.document as RefModel).properties ?? {}).map(([name, schema]) => ({
+            name,
+            title: typeof (schema as { title?: unknown }).title === 'string' ? (schema as { title: string }).title : name,
+          }))}
+          readOnly={readOnly}
+        />
       ) : null}
       {tab === 'relations' ? (
         parsed.ok ? (

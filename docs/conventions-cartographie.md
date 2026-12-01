@@ -356,7 +356,7 @@ tel qu'il est écrit : objets et relations retenus, vues, nœuds, connexions). L
 est un document à part (`carto_graphique`), jamais mêlé au modèle.
 
 **Le composant** est servi par l'application sous `/api/archimate`
-(`urban_archimate.mount`, paquet `urban-archimate==0.2.0`) : `urban-archimate.js` et
+(`urban_archimate.mount`, paquet `urban-archimate==0.2.1`) : `urban-archimate.js` et
 le schéma.
 
 ## Un processus BPMN
@@ -432,7 +432,7 @@ Code : `api/cartographie_processes.py` (routes sous
 
 ### L'éditeur d'un processus (feature 48335b93)
 
-Le composant `urban-bpmn` (paquet `urban-bpmn==0.1.1`) est servi par l'application sous
+Le composant `urban-bpmn` (paquet `urban-bpmn==0.1.2`) est servi par l'application sous
 `/api/bpmn` (`urban_bpmn.mount`). Code : `cartographie/process_tools.py`, routes dans
 `api/cartographie_processes.py`, front `CartoProcessPage.tsx`, `ProcessEditor.tsx`,
 `urbanBpmn.ts`.

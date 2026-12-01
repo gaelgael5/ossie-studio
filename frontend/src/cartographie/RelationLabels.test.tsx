@@ -1,0 +1,73 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import '../i18n'
+import { RelationLabels } from './RelationLabels'
+import type { CartoTypeLabel } from '../apiClient'
+
+// Ticket 159bdc09 : les étiquettes des liens d'un type de relation dans les diagrammes.
+
+function setup(saved: CartoTypeLabel[], readOnly = false) {
+  const calls: { path: string; body?: string; method?: string }[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      calls.push({ path, body: init?.body as string | undefined, method: init?.method })
+      const body = init?.method === 'PUT' ? { ...JSON.parse(String(init.body)), revision: 'r1' } : {}
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+    }),
+  )
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <RelationLabels
+        spaceId="S"
+        branchId="B"
+        slug="interface"
+        saved={saved}
+        properties={[{ name: 'protocole', title: 'Protocole' }]}
+        readOnly={readOnly}
+      />
+    </QueryClientProvider>,
+  )
+  return calls
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('Étiquettes dans les diagrammes', () => {
+  it('sans étiquette : le nom de la relation ; on règle Nom puis Protocole en couleur, puis on enregistre', async () => {
+    const calls = setup([])
+    expect(screen.getByText('Aucune étiquette : le nom de la relation s’affiche.')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '+ Ajouter une étiquette' }))
+    expect(screen.getByRole('combobox', { name: 'Valeur de l’étiquette 1' })).toHaveValue('$.nom')
+    await user.click(screen.getByRole('button', { name: '+ Ajouter une étiquette' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Valeur de l’étiquette 2' }), 'Protocole')
+    await user.click(screen.getAllByRole('checkbox', { name: 'Couleur' })[1])
+    expect(screen.getByLabelText('Aperçu')).toHaveTextContent('Nom de la relation‹Protocole›')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(put.path).toBe('/api/spaces/S/branches/B/cartographie/types/interface/etiquettes')
+    expect(JSON.parse(put.body!)).toEqual({
+      labels: [{ valeur: '$.nom' }, { valeur: '$.proprietes.protocole', couleur: '#0b6e6a' }],
+    })
+  })
+
+  it('texte fixe, ordre et retrait', async () => {
+    const calls = setup([{ valeur: '$.cle' }, { valeur: 'API' }])
+    expect(screen.getByRole('textbox', { name: 'Texte de l’étiquette 2' })).toHaveValue('API')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Monter l’étiquette 2' }))
+    await user.click(screen.getByRole('button', { name: 'Retirer l’étiquette 2' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)).toEqual({ labels: [{ valeur: 'API' }] })
+  })
+
+  it('sans le droit de modifier : consultation seule', () => {
+    setup([{ valeur: '$.nom', couleur: '#aa0000' }], true)
+    expect(screen.getByRole('combobox', { name: 'Valeur de l’étiquette 1' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '+ Ajouter une étiquette' })).not.toBeInTheDocument()
+  })
+})

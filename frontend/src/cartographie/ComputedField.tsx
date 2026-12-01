@@ -1,6 +1,7 @@
-import { Suspense, lazy, useState } from 'react'
+import { Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CartoComputed, CartoRelationComputed } from '../apiClient'
+import { lazyChunk } from '../lazyChunk'
 
 // Le réglage « Champ calculé » de l'Inspecteur d'une propriété (ticket 3846b80d, Gael :
 // « on ajoute un flag champ calculé. quand il est coché j'ai un champ (on reprend
@@ -8,7 +9,7 @@ import type { CartoComputed, CartoRelationComputed } from '../apiClient'
 // recalculé à chaque enregistrement ou une seule fois »). Enregistré avec le type,
 // comme la catégorie et la contrainte.
 
-const JsltEditor = lazy(() => import('../imports/JsltEditor'))
+const JsltEditor = lazyChunk(() => import('../imports/JsltEditor'))
 
 export const EACH_SAVE = 'chaque_enregistrement'
 export const ONCE = 'une_fois'
