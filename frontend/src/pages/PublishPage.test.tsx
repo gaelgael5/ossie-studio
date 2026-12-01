@@ -105,6 +105,7 @@ function mockApi(
     recall?: unknown
     withdraw?: unknown
     queue?: unknown
+    draft?: unknown
   } = {},
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
@@ -124,7 +125,7 @@ function mockApi(
           mine_absent: false, proposed: null, conflicts: [{ pointer: '/a', base: 1, theirs: 3, mine: 2 }],
           marker: '⟨ à choisir ⟩', auto: 0, texts: { base: 'a: 1\n', theirs: 'a: 3\n', mine: 'a: 2\n', proposed: null },
         }
-      else if (path.endsWith('/draft')) body = DRAFT
+      else if (path.endsWith('/draft')) body = options.draft ?? DRAFT
       else if (path.endsWith('/readiness'))
         body = { ...readiness, validation: { errors: 1, errors_outside_draft: 1, to_validate: 0, queue: QUEUE_IDLE } }
       else if (path.includes('/draft/validation/state')) body = options.state ?? STATE
@@ -172,6 +173,21 @@ describe('PublishPage', () => {
     expect(screen.getByText('Votre jeton personnel n’est pas saisi.')).toBeInTheDocument()
     expect(screen.getByText('Pour publier, saisissez puis testez votre jeton personnel.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Publier' })).toBeDisabled()
+  })
+
+  it('sauvegarder mon brouillon : un lien qui télécharge l’archive du brouillon', async () => {
+    mockApi({ ok: true, reasons: [], conflicts: [] })
+    renderPage()
+    const link = await screen.findByRole('link', { name: 'Sauvegarder mon brouillon (.zip)' })
+    expect(link).toHaveAttribute('href', '/api/spaces/s1/branches/b1/draft/archive')
+    expect(link).toHaveAttribute('download')
+  })
+
+  it('brouillon vide : pas de sauvegarde proposée', async () => {
+    mockApi({ ok: true, reasons: [], conflicts: [] }, { draft: { count: 0, revision: 0, changed_upstream_count: 0, objects: [] } })
+    renderPage()
+    await screen.findByText('Aucune modification en cours sur cette branche.')
+    expect(screen.queryByRole('link', { name: 'Sauvegarder mon brouillon (.zip)' })).not.toBeInTheDocument()
   })
 
   it('publie avec le commentaire quand rien ne bloque', async () => {

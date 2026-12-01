@@ -193,6 +193,7 @@ ERROR_CODES: tuple[str, ...] = (
     "draft_path_invalid",
     "draft_object_too_large",
     "draft_object_not_found",
+    "draft_empty",
     "merge_collected_readonly",
     "merge_choice_invalid",
     "merge_value_invalid",

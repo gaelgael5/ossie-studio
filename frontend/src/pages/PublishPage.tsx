@@ -34,6 +34,8 @@ import {
 // sur la base entre-temps ouvre la fenêtre de fusion), « Retirer ma publication ».
 // Ticket 64a91c1c : sous la mise de côté, la file des publications en attente ; la
 // première se traite dans ma vue (base + branche), avec la validation ci-dessous.
+// « Sauvegarder mon brouillon (.zip) » : mon brouillon seul, en archive (fichiers créés
+// ou modifiés et `brouillon.json`, suppressions comprises), sans rien publier ni effacer.
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
 
@@ -255,9 +257,14 @@ export function PublishPage() {
         subtitle={t('publishIntro')}
         actions={
           objects.length > 0 ? (
-            <a className="btn" href="#mes-modifications">
-              {t('publishSeeChanges', { count: objects.length })}
-            </a>
+            <>
+              <a className="btn" href="#mes-modifications">
+                {t('publishSeeChanges', { count: objects.length })}
+              </a>
+              <a className="btn" href={api.draftArchiveUrl(spaceId, branchId)} download title={t('publishBackupDraftHint')}>
+                {t('publishBackupDraft')}
+              </a>
+            </>
           ) : null
         }
       />

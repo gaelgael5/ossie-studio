@@ -5,11 +5,15 @@ impacts, journal de validation). La règle métier vit dans
 
 from __future__ import annotations
 
+import tempfile
 import uuid
-from typing import Annotated, Any
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from typing import IO, Annotated, Any
 
 import structlog
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import space_credentials
@@ -20,12 +24,14 @@ from ossie_studio.doc_index.queue import PUBLICATION_PAGE, queue_state, request_
 from ossie_studio.doc_index.state import DEFAULT_LIMIT, FILTERS, MAX_LIMIT
 from ossie_studio.doc_index.store import ViewKey, db_view_summary
 from ossie_studio.drafts import preparation
+from ossie_studio.drafts.archive import archive_filename, write_draft_archive
 from ossie_studio.drafts.preparation import changed_upstream
 from ossie_studio.drafts.store import db_get_draft, db_list_objects
 from ossie_studio.drafts.validation import blocking
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.spaces.branch_service import db_get_branch
+from ossie_studio.spaces.service import db_get_space
 from ossie_studio.spaces.workdir import WorkdirError
 
 log = structlog.get_logger(__name__)
@@ -75,6 +81,60 @@ async def my_draft(
         "changed_upstream_count": sum(1 for i in items if i["changed_upstream"]),
         "objects": items,
     }
+
+
+# Au-delà, l'archive en cours d'écriture passe de la mémoire à un fichier temporaire.
+_ARCHIVE_SPOOL_BYTES = 16 * 1024 * 1024
+_ARCHIVE_CHUNK_BYTES = 256 * 1024
+
+
+def _stream_file(handle: IO[bytes]) -> Iterator[bytes]:
+    try:
+        while chunk := handle.read(_ARCHIVE_CHUNK_BYTES):
+            yield chunk
+    finally:
+        handle.close()
+
+
+@router.get("/archive")
+async def download_draft_archive(
+    conn: ConnDep,
+    _: SpacesRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> StreamingResponse:
+    """Sauvegarde de MON brouillon sur la branche, en zip : les fichiers créés ou
+    modifiés sous `fichiers/`, et `brouillon.json` (objets et états, suppressions
+    comprises). Rien de la branche publiée ; le brouillon n'est pas touché."""
+    draft = await db_get_draft(conn, workdir.user_id, branch_id)
+    if draft is None or draft.space_id != space_id:
+        raise ApiError("draft_empty", status_code=404)
+    branch = await db_get_branch(conn, branch_id)
+    space = await db_get_space(conn, space_id)
+    if branch is None or branch.space_id != space_id or space is None:
+        raise ApiError("branch_not_found", status_code=404)
+    at = datetime.now(UTC)
+    handle = tempfile.SpooledTemporaryFile(max_size=_ARCHIVE_SPOOL_BYTES)
+    try:
+        count = await write_draft_archive(conn, draft, space, branch, handle, at=at)
+        if count == 0:
+            raise ApiError("draft_empty", status_code=404)
+        size = handle.tell()
+        handle.seek(0)
+    except BaseException:
+        handle.close()
+        raise
+    log.info("draft_archive", space_id=str(space_id), branch_id=str(branch_id), objects=count)
+    filename = archive_filename(space, branch, at)
+    return StreamingResponse(
+        _stream_file(handle),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Length": str(size),
+        },
+    )
 
 
 # --- Fusion ------------------------------------------------------------------

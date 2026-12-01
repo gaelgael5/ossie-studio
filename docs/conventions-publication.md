@@ -166,3 +166,20 @@ documents suit, comme pour toute écriture du brouillon.
   traitement », ou après 10 minutes sans activité (page fermée, backend tombé). Un autre
   relecteur peut alors reprendre : le brouillon de traitement du premier est vidé (ses
   corrections non enregistrées sur la branche sont perdues).
+
+## Sauvegarder mon brouillon en archive
+
+Sur la page de publication, **« Sauvegarder mon brouillon (.zip) »** (affiché dès que le
+brouillon n'est pas vide) télécharge `GET …/draft/archive` (`api/drafts.py`, logique dans
+`drafts/archive.py`). L'archive ne contient **que le brouillon de la personne** sur la
+branche, jamais le reste de la branche ; rien n'est publié, rien n'est effacé.
+
+- `fichiers/<chemin>` : le contenu de chaque objet créé ou modifié, tel qu'il est stocké.
+- `brouillon.json` : `format` (1), date de sauvegarde, espace, branche (`git_ref`), commit
+  de base, révision, et la liste des objets (`path`, `state` : `created`, `modified` ou
+  `deleted`, `base_blob`). Un objet supprimé n'a pas de fichier : il n'est que dans le
+  manifeste, qui suffit ainsi à rejouer le brouillon, suppressions comprises.
+- Nom : `brouillon-<espace>-<branche>-<AAAAMMJJ-HHMMSS>.zip` (heure UTC).
+- Brouillon vide ou absent : `draft_empty` (404). Les objets sont lus un à un et l'archive
+  passe sur disque au-delà de 16 Mo : un brouillon issu d'une collecte (des milliers de
+  fichiers) n'est jamais chargé d'un bloc en mémoire.
