@@ -6657,6 +6657,27 @@ body.split-dragging {
 .carto-matrix-only { gap: 6px; align-items: center; font-size: 0.85rem; }
 .carto-matrix-counted { border-top: 1px solid var(--border); padding-top: 10px; gap: 6px; }
 .carto-matrix-counted-list { list-style: none; margin: 0; padding: 0; gap: 4px; }
+/* Sankey (ticket f92a7f94) : rubans translucides, nœuds en barres ; survol : les rubans
+   du nœud en évidence, les autres atténués ; ruban nul : trait en pointillé. */
+.carto-sankey { width: 100%; min-width: 0; overflow: hidden; }
+.carto-sankey svg { display: block; }
+.carto-sankey-ribbon { fill: var(--primary); fill-opacity: 0.28; cursor: pointer; transition: fill-opacity 0.15s; }
+.carto-sankey-ribbon.lit { fill-opacity: 0.55; }
+.carto-sankey-ribbon.dim { fill-opacity: 0.08; }
+.carto-sankey-zero { fill: none; stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 4 3; stroke-opacity: 0.7; }
+.carto-sankey-zero.dim { stroke-opacity: 0.2; }
+.carto-sankey-ribbon:focus, .carto-sankey-node:focus { outline: none; }
+.carto-sankey-ribbon:focus-visible, .carto-sankey-node:focus-visible { stroke: var(--text); stroke-width: 2; }
+.carto-sankey-node { cursor: pointer; }
+.carto-sankey-node rect { fill: var(--primary); }
+.carto-sankey-node.dim { opacity: 0.35; }
+.carto-sankey-node.active rect { fill: var(--text); }
+.carto-sankey-center rect { fill: var(--text); }
+.carto-sankey-node text { font-size: 12px; fill: var(--text); }
+.carto-sankey-label { font-weight: 600; fill: var(--primary); }
+.carto-sankey-value { font-family: var(--mono); fill: var(--muted); }
+.carto-sankey-criterion { margin: 0; }
+.carto-sankey-editor { flex: 1 1 100%; }
 /* Treemap (ticket faf9d73f) : une surface de hauteur fixe, des blocs positionnés en
    pixels ; un bloc du premier niveau a son nom en bandeau, ses blocs dedans. */
 .carto-treemap-band { min-width: 0; }

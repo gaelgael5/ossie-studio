@@ -2147,6 +2147,25 @@ export interface CartoMatrixData {
   tronque: boolean
 }
 
+/** Un voisin d'une vue « Sankey » (ticket f92a7f94) : sa valeur (nombre de relations ou
+ *  somme d'une propriété) et ses relations, chacune avec sa valeur (null : sans valeur). */
+export interface CartoSankeyNode extends Omit<CartoTreeTag, 'valeur'> {
+  valeur: number
+  relations: (Omit<CartoTreeTag, 'valeur'> & { label: string; valeur: number | null })[]
+}
+
+/** Les données d'une vue « Sankey », calculées par le serveur : voisins entrants et
+ *  sortants par valeur décroissante ; `critere` : titre de la propriété d'épaisseur (null :
+ *  nombre de relations). */
+export interface CartoSankeyData {
+  centre: CartoTreeTag
+  entrants: CartoSankeyNode[]
+  sortants: CartoSankeyNode[]
+  sans_valeur: number
+  critere: string | null
+  relation_title: string
+}
+
 /** Une vue des relations (ticket 9dcdab3d) : son format, son titre, puis les clés propres
  *  au format. */
 export interface CartoView {

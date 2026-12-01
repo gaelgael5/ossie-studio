@@ -9,7 +9,7 @@ import { VIEW_FORMATS } from './viewFormats'
 
 // Ticket 9dcdab3d : le bloc « Vues des relations », à part des présentations.
 
-const SANKEY: CartoView = { format: 'sankey', titre: 'Flux', niveaux: [{ relation: 'compose' }] }
+const BOUSSOLE: CartoView = { format: 'boussole', titre: 'Flux', niveaux: [{ relation: 'compose' }] }
 const RADAR: CartoView = { format: 'radar', axes: 3 }
 
 function stub(calls: { method?: string; body?: string }[]) {
@@ -57,18 +57,18 @@ describe('Bloc « Vues des relations » (ticket 9dcdab3d)', () => {
   it('un format inconnu est montré, déplacé, et renvoyé tel quel (critère 2)', async () => {
     const calls: { method?: string; body?: string }[] = []
     stub(calls)
-    block([SANKEY, RADAR])
-    expect(screen.getByText('Format « sankey » inconnu de cet écran : conservé tel quel')).toBeInTheDocument()
+    block([BOUSSOLE, RADAR])
+    expect(screen.getByText('Format « boussole » inconnu de cet écran : conservé tel quel')).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Titre de la vue 1' })).toBeDisabled()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Monter la vue 2' }))
     await user.click(screen.getByRole('button', { name: 'Enregistrer les vues' }))
     const put = calls.filter((c) => c.method === 'PUT').at(-1)!
-    expect(JSON.parse(put.body!)).toEqual({ vues: [RADAR, SANKEY] })
+    expect(JSON.parse(put.body!)).toEqual({ vues: [RADAR, BOUSSOLE] })
   })
 
   it('sans le droit de modifier : le bloc se consulte sans se modifier (critère 4)', () => {
-    block([SANKEY], true)
+    block([BOUSSOLE], true)
     expect(screen.queryByRole('button', { name: '+ Ajouter une vue' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Enregistrer les vues' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retirer la vue 1' })).not.toBeInTheDocument()
@@ -111,7 +111,7 @@ describe('Vues dans la fiche d’un objet (ticket 9dcdab3d)', () => {
       Editor: () => null,
       Render: ({ detail, view }) => <p>{`Contenu ${String(view.n)} de ${detail.key}`}</p>,
     }
-    const detail = { key: 'OOH', vues: [{ format: 'essai', titre: 'Premier', n: 1 }, SANKEY, { format: 'essai', n: 2 }] } as unknown as CartoObjectDetail
+    const detail = { key: 'OOH', vues: [{ format: 'essai', titre: 'Premier', n: 1 }, BOUSSOLE, { format: 'essai', n: 2 }] } as unknown as CartoObjectDetail
     render(<ObjectViews detail={detail} />)
     const zones = screen.getAllByRole('region')
     expect(zones.map((z) => z.getAttribute('aria-label'))).toEqual(['Premier', 'Vues des relations'])

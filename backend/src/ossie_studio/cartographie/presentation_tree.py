@@ -46,7 +46,7 @@ from ossie_studio.cartographie.space import Cartographie
 MAX_NODES = 500
 
 
-def _number(value: Any) -> float | None:
+def as_number(value: Any) -> float | None:
     """Une valeur d'ordre vue comme un nombre, si elle en est un (jamais un booléen)."""
     if isinstance(value, bool):
         return None
@@ -97,13 +97,13 @@ def children(space: Cartographie, ref: str, presentation: Presentation) -> list[
         value = holder.properties.get(presentation.order) if presentation.order else None
         found.append((relation_ref, other_ref, value, other.name or other.key))
     present = [v for _r, _o, v, _n in found if v not in (None, "")]
-    numeric = bool(present) and all(_number(v) is not None for v in present)
+    numeric = bool(present) and all(as_number(v) is not None for v in present)
 
     def rank(item: tuple[str, str, Any, str]) -> tuple[int, Any, str]:
         _r, _o, value, name = item
         if value in (None, ""):
             return (1, 0, name.casefold())
-        key: Any = _number(value) if numeric else str(value).casefold()
+        key: Any = as_number(value) if numeric else str(value).casefold()
         return (0, key, name.casefold())
 
     return [
@@ -171,7 +171,7 @@ def node_size(space: Cartographie, ref: str, size: Size) -> float | None:
     positive ou nulle de la propriété (None sinon)."""
     if size.by == SIZE_COUNT:
         return float(len(related(space, ref, size.relation, size.direction, size.objects)))
-    value = _number(space.objects[ref][1].properties.get(size.property))
+    value = as_number(space.objects[ref][1].properties.get(size.property))
     return value if value is not None and value >= 0 else None
 
 

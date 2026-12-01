@@ -36,7 +36,7 @@ function propertiesOf(document: unknown): [string, { title?: string; type?: unkn
 }
 
 /** Une propriété est-elle un nombre dans son schéma (taille d'un treemap) ? */
-function isNumeric(schema: { type?: unknown } | undefined): boolean {
+export function isNumeric(schema: { type?: unknown } | undefined): boolean {
   const kinds = Array.isArray(schema?.type) ? schema.type : [schema?.type]
   return kinds.some((k) => k === 'integer' || k === 'number')
 }
@@ -44,7 +44,7 @@ function isNumeric(schema: { type?: unknown } | undefined): boolean {
 /** Les propriétés qu'une présentation peut utiliser (ordre, colonnes d'un tableau) :
  * celles du type de relation, et celles des types d'objet montrés. Une propriété présente
  * dans plusieurs types d'objet n'est proposée qu'une fois, avec le titre du premier. */
-function usePropertyChoices(
+export function usePropertyChoices(
   spaceId: string,
   branchId: string,
   relation: string,

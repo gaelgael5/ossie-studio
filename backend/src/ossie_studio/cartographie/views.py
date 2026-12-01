@@ -24,6 +24,7 @@ from typing import Any
 
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.view_matrix import MATRIX, check_matrix
+from ossie_studio.cartographie.view_sankey import SANKEY, check_sankey
 
 VIEWS_KEY = "vues"
 # Au-delà, la fiche devient une pile de zones (Gael : 5, comme les présentations).
@@ -52,16 +53,20 @@ class View:
 
 @dataclass(frozen=True)
 class ViewContext:
-    """Ce qu'un format peut vérifier : les types de relation et d'objet de l'espace, et
-    les propriétés ajoutées de chaque type."""
+    """Ce qu'un format peut vérifier : les types de relation et d'objet de l'espace, les
+    propriétés ajoutées de chaque type, et celles qui sont des nombres."""
 
     relation_types: frozenset[str] = frozenset()
     object_types: frozenset[str] = frozenset()
     properties: Mapping[str, Iterable[str]] = field(default_factory=dict)
+    numeric: Mapping[str, Iterable[str]] = field(default_factory=dict)
 
 
 # Le contrôle propre à chaque format livré : refus nommés avec le rang.
-VIEW_CHECKS: dict[str, Callable[[View, int, ViewContext], None]] = {MATRIX: check_matrix}
+VIEW_CHECKS: dict[str, Callable[[View, int, ViewContext], None]] = {
+    MATRIX: check_matrix,
+    SANKEY: check_sankey,
+}
 
 
 def view_formats() -> tuple[str, ...]:

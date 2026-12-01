@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CartoObjectPresentation, CartoTreeNode } from '../apiClient'
 import { RelatedDoc } from './RelationChevrons'
@@ -7,6 +7,7 @@ import { ColorLegend } from './ColorLegend'
 import { squarify } from './squarify'
 import type { Rect } from './squarify'
 import { tagColor } from './tagPalette'
+import { useElementWidth } from './useElementWidth'
 
 // Les objets reliés en treemap dans la fiche d'un objet (ticket faf9d73f, epic « Mise en
 // forme des relations - Treemap ») : une surface de hauteur fixe découpée en blocs
@@ -69,21 +70,6 @@ function format(value: number): string {
   return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100)
 }
 
-function useWidth(ref: React.RefObject<HTMLDivElement | null>): number {
-  const [width, setWidth] = useState(DEFAULT_WIDTH)
-  useEffect(() => {
-    const el = ref.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      if (el.clientWidth > 0) setWidth(el.clientWidth)
-    })
-    observer.observe(el)
-    if (el.clientWidth > 0) setWidth(el.clientWidth)
-    return () => observer.disconnect()
-  }, [ref])
-  return width
-}
-
 const box = (r: Rect) => ({ left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` })
 
 export function RelationTreemap({ presentation }: { presentation: CartoObjectPresentation }) {
@@ -94,7 +80,7 @@ export function RelationTreemap({ presentation }: { presentation: CartoObjectPre
   const sized = size !== null
   const emptyText = presentation.texte_sans_valeur?.trim() || t('cartoCapEmptyDefault')
   const surface = useRef<HTMLDivElement>(null)
-  const width = useWidth(surface)
+  const width = useElementWidth(surface, DEFAULT_WIDTH)
   const [picked, setPicked] = useState<{ id: string; item: RelatedItem } | null>(null)
   const pick = (id: string, item: RelatedItem) => setPicked((current) => (current?.id === id ? null : { id, item }))
   // Le critère de taille, en clair.

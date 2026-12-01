@@ -1384,6 +1384,10 @@ def save_views(root: Path, slug: str, items: list[View], cat: Catalog | None = N
         relation_types=frozenset(relations),
         object_types=frozenset(s for s in space.types if s not in relations),
         properties={s: list(t.properties) for s, t in space.types.items()},
+        numeric={
+            s: [n for n, schema in t.properties.items() if is_numeric_schema(schema)]
+            for s, t in space.types.items()
+        },
     )
     check_views(items, space.views.get(slug, []), context)
     write_extend_sections(root, slug, {VIEWS_KEY: views_section(items)})

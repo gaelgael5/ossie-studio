@@ -29,8 +29,8 @@ FILES: dict[str, str] = {
     ),
 }
 
-# Un format pas encore livré : lu, ignoré dans la fiche, conservé à l'écriture.
-SANKEY = {"format": "sankey", "titre": "Flux", "niveaux": [{"relation": "compose"}]}
+# Un format inconnu (jamais livré) : lu, ignoré dans la fiche, conservé à l'écriture.
+UNKNOWN = {"format": "radar", "titre": "Radar", "axes": [{"relation": "compose"}]}
 
 
 def _write(root: Path, files: dict[str, str]) -> None:
@@ -61,29 +61,29 @@ def test_format_inconnu_ignore_dans_la_fiche_et_conserve(root: Path) -> None:
     """Critère 2 : une vue d'un format inconnu se lit sans erreur, n'est pas envoyée avec
     la fiche, et se conserve à l'enregistrement si elle revient telle quelle ; une
     nouvelle entrée d'un format inconnu est refusée."""
-    _write(root, {"cartographie/types/chaine.extend.yaml": yaml.safe_dump({"vues": [SANKEY]})})
+    _write(root, {"cartographie/types/chaine.extend.yaml": yaml.safe_dump({"vues": [UNKNOWN]})})
     space = read_cartographie(root)
-    assert space.views["chaine"] == [view_from_entry(SANKEY)]
+    assert space.views["chaine"] == [view_from_entry(UNKNOWN)]
     assert object_views(space, "chaine/OOH", "chaine") == []
-    save_views(root, "chaine", [view_from_entry(SANKEY)])
-    assert _extend(root)["vues"] == [SANKEY]
+    save_views(root, "chaine", [view_from_entry(UNKNOWN)])
+    assert _extend(root)["vues"] == [UNKNOWN]
     with pytest.raises(CartographieError) as exc:
-        save_views(root, "chaine", [view_from_entry({**SANKEY, "niveaux": []})])
+        save_views(root, "chaine", [view_from_entry({**UNKNOWN, "axes": []})])
     assert (exc.value.code, exc.value.detail) == (
         "view_format_unknown",
-        {"rank": 1, "format": "sankey"},
+        {"rank": 1, "format": "radar"},
     )
 
 
 def test_controles_communs(root: Path) -> None:
     """Critère 3 et contrôles : 5 vues au plus, titre de 80 caractères au plus, pas sur un
     type de relation ; liste vide : section retirée."""
-    _write(root, {"cartographie/types/chaine.extend.yaml": yaml.safe_dump({"vues": [SANKEY]})})
+    _write(root, {"cartographie/types/chaine.extend.yaml": yaml.safe_dump({"vues": [UNKNOWN]})})
     with pytest.raises(CartographieError) as exc:
-        save_views(root, "chaine", [view_from_entry(SANKEY)] * 6)
+        save_views(root, "chaine", [view_from_entry(UNKNOWN)] * 6)
     assert (exc.value.code, exc.value.detail) == ("view_too_many", {"max": 5})
     with pytest.raises(CartographieError) as exc:
-        save_views(root, "chaine", [View("sankey", "x" * 81, SANKEY)])
+        save_views(root, "chaine", [View("radar", "x" * 81, UNKNOWN)])
     assert (exc.value.code, exc.value.detail) == ("view_title_too_long", {"rank": 1, "max": 80})
     with pytest.raises(CartographieError) as exc:
         save_views(root, "compose", [])
@@ -100,15 +100,15 @@ def test_vues_et_presentations_independantes(root: Path) -> None:
         root,
         {
             "cartographie/types/chaine.extend.yaml": yaml.safe_dump(
-                {**_extend(root), "vues": [SANKEY]}
+                {**_extend(root), "vues": [UNKNOWN]}
             )
         },
     )
-    save_views(root, "chaine", [view_from_entry(SANKEY)])
+    save_views(root, "chaine", [view_from_entry(UNKNOWN)])
     save_presentations(root, "chaine", [presentation])
     space = read_cartographie(root)
     assert space.presentations["chaine"] == [presentation]
-    assert space.views["chaine"] == [view_from_entry(SANKEY)]
+    assert space.views["chaine"] == [view_from_entry(UNKNOWN)]
 
 
 def test_section_illisible() -> None:
@@ -145,7 +145,7 @@ async def api_space(app: Any, client: Any, tmp_path: Path) -> ApiSpace:
     space = await make_api_space(client, app, tmp_path)
     forge_edit(
         space,
-        {**FILES, "cartographie/types/chaine.extend.yaml": yaml.safe_dump({"vues": [SANKEY]})},
+        {**FILES, "cartographie/types/chaine.extend.yaml": yaml.safe_dump({"vues": [UNKNOWN]})},
     )
     return space
 
@@ -156,14 +156,14 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     inconnu nouveau."""
     base = f"{api_space.base}/cartographie"
     typ = (await api_space.client.get(f"{base}/types/chaine")).json()
-    assert typ["vues"] == [SANKEY]
+    assert typ["vues"] == [UNKNOWN]
     detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
     assert detail["vues"] == []
-    saved = await api_space.client.put(f"{base}/types/chaine/vues", json={"vues": [SANKEY]})
+    saved = await api_space.client.put(f"{base}/types/chaine/vues", json={"vues": [UNKNOWN]})
     assert saved.status_code == 200, saved.text
-    assert saved.json()["vues"] == [SANKEY]
+    assert saved.json()["vues"] == [UNKNOWN]
     refused = await api_space.client.put(
-        f"{base}/types/chaine/vues", json={"vues": [{"format": "radar"}]}
+        f"{base}/types/chaine/vues", json={"vues": [{"format": "boussole"}]}
     )
     assert (refused.status_code, refused.json()["error"]) == (400, "carto_view_format_unknown")
 
@@ -404,3 +404,131 @@ def test_matrice_presence_seule(tmp_path: Path) -> None:
     )
     _write(tmp_path, MATRIX_FILES)
     save_views(tmp_path, "chaine", [view_from_entry({**COVERAGE, "presence_seule": True})])
+
+
+# --- Sankey (ticket f92a7f94) ----------------------------------------------------------------
+
+# Les échanges du portail client, avec un volume sur certaines relations (F3 et F5 sans
+# volume, F4 non numérique, F6 négatif).
+SANKEY_FILES: dict[str, str] = {
+    **EXCHANGE_FILES,
+    "cartographie/types/communique.schema.yaml": (
+        "title: Communique\nx-archimate: Flow\ntype: object\nproperties:\n"
+        "  volume:\n    type: number\n    title: Volume quotidien\n"
+        "  protocole:\n    type: string\n"
+    ),
+    **dict(
+        [
+            _obj(
+                "communique",
+                "F1",
+                "autorisation",
+                "source: application/PORT\ncible: application/PAY\nproprietes:\n  volume: 100\n",
+            ),
+            _obj(
+                "communique",
+                "F2",
+                "capture",
+                "source: application/PORT\ncible: application/PAY\nproprietes:\n  volume: 50\n",
+            ),
+            _obj(
+                "communique",
+                "F4",
+                "statut",
+                "source: application/PAY\ncible: application/PORT\n"
+                "proprietes:\n  volume: beaucoup\n",
+            ),
+            _obj(
+                "communique",
+                "F6",
+                "F6",
+                "source: application/PORT\ncible: application/FACT\nproprietes:\n  volume: -5\n",
+            ),
+        ]
+    ),
+}
+
+SANKEY_VIEW = {"format": "sankey", "relation": "communique"}
+
+
+def _sides(view: dict[str, Any]) -> tuple[list[tuple[str, float]], list[tuple[str, float]]]:
+    data = view["sankey"]
+    return (
+        [(n["name"], n["valeur"]) for n in data["entrants"]],
+        [(n["name"], n["valeur"]) for n in data["sortants"]],
+    )
+
+
+def test_sankey_par_nombre(tmp_path: Path) -> None:
+    """Critère 1 : entrants à gauche, sortants à droite, valeur = nombre de relations,
+    voisins par valeur décroissante puis par nom ; un voisin peut être des deux côtés."""
+    _write(tmp_path, SANKEY_FILES)
+    save_views(tmp_path, "application", [view_from_entry(SANKEY_VIEW)])
+    [view] = object_views(read_cartographie(tmp_path), "application/PORT", "application")
+    incoming, outgoing = _sides(view)
+    assert incoming == [("CRM", 1.0), ("Paiement", 1.0)]
+    assert outgoing == [("Paiement", 3.0), ("Facturation", 1.0)]
+    data = view["sankey"]
+    assert data["centre"]["ref"] == "application/PORT"
+    assert data["sans_valeur"] == 0 and data["critere"] is None
+    assert data["relation_title"] == "Communique"
+    assert [r["label"] for r in data["sortants"][0]["relations"]] == [
+        "autorisation",
+        "capture",
+        "remboursement",
+    ]
+
+
+def test_sankey_par_propriete(tmp_path: Path) -> None:
+    """Critère 2 : valeur = somme de la propriété ; une relation sans valeur, non
+    numérique ou négative compte pour 0 et est comptée à part."""
+    _write(tmp_path, SANKEY_FILES)
+    entry = {**SANKEY_VIEW, "epaisseur": {"selon": "propriete", "propriete": "volume"}}
+    save_views(tmp_path, "application", [view_from_entry(entry)])
+    [view] = object_views(read_cartographie(tmp_path), "application/PORT", "application")
+    incoming, outgoing = _sides(view)
+    assert outgoing == [("Paiement", 150.0), ("Facturation", 0)]
+    assert incoming == [("CRM", 0), ("Paiement", 0)]
+    data = view["sankey"]
+    assert data["sans_valeur"] == 4
+    assert data["critere"] == "Volume quotidien"
+    paiement = data["sortants"][0]
+    assert [(r["label"], r["valeur"]) for r in paiement["relations"]] == [
+        ("autorisation", 100.0),
+        ("capture", 50.0),
+        ("remboursement", None),
+    ]
+
+
+def test_sankey_sans_relation(tmp_path: Path) -> None:
+    """Critère 4 : un objet sans relation du type : deux côtés vides, pas d'erreur."""
+    _write(tmp_path, {**SANKEY_FILES, **dict([_obj("application", "SEUL", "Isolé")])})
+    save_views(tmp_path, "application", [view_from_entry(SANKEY_VIEW)])
+    [view] = object_views(read_cartographie(tmp_path), "application/SEUL", "application")
+    assert _sides(view) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("patch", "code"),
+    [
+        ({"relation": "inconnue"}, "view_relation_unknown"),
+        ({"objets": ["inconnu"]}, "view_object_type_unknown"),
+        ({"epaisseur": "volume"}, "view_entry_invalid"),
+        ({"epaisseur": {"selon": "poids"}}, "view_thickness_unknown"),
+        (
+            {"epaisseur": {"selon": "propriete", "propriete": "inconnue"}},
+            "view_thickness_property_unknown",
+        ),
+        (
+            {"epaisseur": {"selon": "propriete", "propriete": "protocole"}},
+            "view_thickness_property_not_numeric",
+        ),
+    ],
+)
+def test_sankey_refus_nommes(tmp_path: Path, patch: dict[str, Any], code: str) -> None:
+    """Critère 5 et contrôles : refus nommés avec le rang."""
+    _write(tmp_path, SANKEY_FILES)
+    with pytest.raises(CartographieError) as exc:
+        save_views(tmp_path, "application", [view_from_entry({**SANKEY_VIEW, **patch})])
+    assert exc.value.code == code
+    assert exc.value.detail["rank"] == 1
