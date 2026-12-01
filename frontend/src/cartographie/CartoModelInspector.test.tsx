@@ -20,6 +20,7 @@ class FakeDiagram extends HTMLElement {
   delegates: ArchimateDelegates = {}
   readOnly = false
   noProperties = false
+  toolboxAccordeon = false
   loaded: Record<string, unknown> | null = null
   connectedCallback() {
     FakeDiagram.last = this
@@ -175,6 +176,8 @@ describe('Diagramme d’un modèle — inspecteur (ticket 5468fbed)', () => {
     setup()
     const d = await diagram()
     expect(d.noProperties).toBe(true)
+    // Boîte à outils en accordéon (ticket 8a216933).
+    expect(d.toolboxAccordeon).toBe(true)
     expect(within(inspector()).getByRole('region', { name: 'Modèle' })).toBeInTheDocument()
     expect(row('nom')).toHaveTextContent('Boutique')
     expect(row('elements')).toHaveTextContent('2')
