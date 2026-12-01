@@ -32,15 +32,18 @@ export const WIKI_PAGES = {
 
 export type WikiTopic = keyof typeof WIKI_PAGES
 
-export function wikiUrl(topic: WikiTopic): string {
-  return `${WIKI_URL}/${encodeURIComponent(WIKI_PAGES[topic])}`
+/** `anchor` : une section de la page, telle que GitHub la nomme (titre en minuscules,
+ * espaces en tirets), par exemple « créer-un-modèle ». */
+export function wikiUrl(topic: WikiTopic, anchor?: string): string {
+  const page = `${WIKI_URL}/${encodeURIComponent(WIKI_PAGES[topic])}`
+  return anchor ? `${page}#${encodeURIComponent(anchor)}` : page
 }
 
-export function WikiHelp({ topic, className = 'btn' }: { topic: WikiTopic; className?: string }) {
+export function WikiHelp({ topic, anchor, className = 'btn' }: { topic: WikiTopic; anchor?: string; className?: string }) {
   const { t } = useTranslation()
   return (
     <a
-      href={wikiUrl(topic)}
+      href={wikiUrl(topic, anchor)}
       target="_blank"
       rel="noopener noreferrer"
       className={className}

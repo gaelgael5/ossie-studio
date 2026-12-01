@@ -238,6 +238,9 @@ def test_points_de_vue_d_archi() -> None:
     archi_ids = [n.get("id") for n in ET.parse(ARCHI_DIR / "viewpoints.xml").iter("viewpoint")]
     assert list(vps) == [str(i).replace("_", "-") for i in archi_ids]
     assert set(cat.viewpoints) == set(vps), "un libellé français par point de vue"
+    # Ticket 773a9504 : une raison par point de vue, montrée au survol.
+    assert set(cat.viewpoint_purposes) == set(vps)
+    assert all(len(text) > 40 for text in cat.viewpoint_purposes.values())
     assert len(vps) == 25
     all_elements = tuple(t.name for t in cat.elements())
     assert vps["layered"].elements == all_elements

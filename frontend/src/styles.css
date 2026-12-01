@@ -6784,3 +6784,21 @@ body.split-dragging {
 .carto-attach-groups { max-height: 50vh; overflow-y: auto; gap: 12px; }
 .carto-attach-group .carto-detail-title { margin-bottom: 4px; }
 .carto-attach-new { border-top: 1px solid var(--border); padding-top: 12px; }
+
+/* Choix du point de vue avec sa raison au survol (ticket 773a9504). */
+.viewpoint-picker { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.viewpoint-picker-button { text-align: left; cursor: pointer; }
+.viewpoint-picker-pop {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 30;
+  display: flex; align-items: flex-start; gap: 0;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.viewpoint-picker-list { list-style: none; margin: 0; padding: 4px 0; max-height: 360px; overflow-y: auto; min-width: 230px; }
+.viewpoint-picker-option { padding: 4px 12px; cursor: pointer; white-space: nowrap; color: var(--text); }
+.viewpoint-picker-option.active { background: var(--surface-muted); }
+.viewpoint-picker-option.chosen { font-weight: 600; }
+.viewpoint-picker-purpose { width: 300px; padding: 10px 14px; border-left: 1px solid var(--border); font-size: 13px; color: var(--text); }
+.viewpoint-picker-purpose p { margin: 6px 0 0; white-space: normal; line-height: 1.45; }
+.viewpoint-picker-chosen { white-space: normal; }
+.dialog-head-help { margin-left: auto; }

@@ -16,8 +16,8 @@ const CATALOG = {
   base: [],
   types: [],
   viewpoints: [
-    { id: 'layered', label: 'En couches' },
-    { id: 'application-cooperation', label: 'Coopération applicative' },
+    { id: 'layered', label: 'En couches', purpose: 'Vue en couches qui traverse toute l’architecture.' },
+    { id: 'application-cooperation', label: 'Coopération applicative', purpose: 'Montrer comment les applications collaborent.' },
   ],
 }
 
@@ -177,7 +177,20 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
     expect(within(dialog).getByText('cartographie/modeles/vente-en-magasin.graphique.yaml')).toBeInTheDocument()
     expect(within(dialog).getByLabelText('Fichier de règles')).toHaveValue('standard')
     expect(within(dialog).getByLabelText('Première vue')).toHaveValue('Vue principale')
-    await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Point de vue' }), 'layered')
+    // Ticket 773a9504 : le survol d'un point de vue montre sa raison sans le choisir.
+    await user.click(within(dialog).getByRole('button', { name: 'Point de vue' }))
+    const list = within(dialog).getByRole('listbox', { name: 'Point de vue' })
+    await user.hover(within(list).getByRole('option', { name: 'Coopération applicative' }))
+    expect(within(dialog).getByRole('note', { name: 'Raison du point de vue' })).toHaveTextContent('Montrer comment les applications collaborent.')
+    expect(within(dialog).getByRole('button', { name: 'Point de vue' })).toHaveTextContent('aucun')
+    await user.click(within(list).getByRole('option', { name: 'En couches' }))
+    expect(within(dialog).getByRole('button', { name: 'Point de vue' })).toHaveTextContent('En couches')
+    expect(within(dialog).getByText('Vue en couches qui traverse toute l’architecture.')).toBeInTheDocument()
+    // L'aide de la création, dans le wiki.
+    expect(within(dialog).getByRole('link', { name: 'Aide' })).toHaveAttribute(
+      'href',
+      'https://github.com/gaelgael5/ossie-studio/wiki/Cartographie-Mod%C3%A8les#cr%C3%A9er-un-mod%C3%A8le',
+    )
     await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
     await screen.findByRole('heading', { name: 'Boutique — vue applicative' })
     const post = calls.find((c) => c.method === 'POST')
