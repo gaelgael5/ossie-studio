@@ -3889,6 +3889,13 @@ td.cell-error {
 .model-editor .jsonjoy :is(.bg-blue-50, .bg-purple-50, .bg-green-50, .bg-orange-50, .bg-pink-50, .bg-gray-50) {
   background-color: var(--chip-bg);
 }
+/* Un seul anneau de focus dans l'éditeur visuel : la bibliothèque ajoute le sien (ombre
+   sombre de 4 px décalée) par-dessus le contour de l'application ; coupé par le
+   conteneur, il faisait un bord gauche épais et sombre sur le champ « Définitions »
+   (Gael, 01/12). On garde le contour d'Ossie, commun à toute l'application. */
+.model-editor .jsonjoy :is(input, textarea, select, button):focus-visible {
+  box-shadow: none;
+}
 /* L'éditeur visuel (h-full) s'étire à la hauteur du YAML voisin : suivi d'un bloc
    (propriétés de base d'un type), il laissait un grand vide avant lui. */
 .model-editor-with-after > .jsonjoy {
