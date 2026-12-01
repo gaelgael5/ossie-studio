@@ -14,6 +14,10 @@ référentiel (« entreprise », « contrainte »…). Gael : « on dit simpleme
 peut taguer les référentiels et que tout se résout comme pour les référentiels ».
 Facultatifs ; chacun non vide, au plus 40 caractères, sans doublon (casse comprise).
 
+L'**usage interne** (`x-interne`, ticket 46a4c5cb) : un booléen ; vrai, le
+référentiel sert l'application elle-même (les icônes de la cartographie…), et le
+voir comme le modifier demandent des capacités en plus (`referentiels:internal_*`).
+
 Sortie déterministe : les propriétés gardent leur ordre de déclaration ; même
 modèle, mêmes octets.
 """
@@ -29,6 +33,7 @@ from ossie_studio.referentiels.errors import Problem, ReferentielError
 
 KEY_KEYWORD = "x-key"
 TAGS_KEYWORD = "x-tags"
+INTERNAL_KEYWORD = "x-interne"
 MAX_TAG_LENGTH = 40
 SIMPLE_TYPES = frozenset({"string", "integer", "number", "boolean"})
 STRING_FORMATS = frozenset({"date", "date-time"})
@@ -136,6 +141,8 @@ def check_model(model: Any) -> list[Problem]:
     raw_required = model.get("required")
     required: list[Any] = raw_required if isinstance(raw_required, list) else []
     problems.extend(_check_tags(model.get(TAGS_KEYWORD)))
+    if not isinstance(model.get(INTERNAL_KEYWORD, False), bool):
+        problems.append(Problem(INTERNAL_KEYWORD, "internal_invalid"))
     key = model.get(KEY_KEYWORD)
     if (
         not isinstance(key, list)
@@ -175,6 +182,11 @@ def model_tags(model: dict[str, Any]) -> list[str]:
     """Les tags du référentiel (liste vide sans tags, ou s'ils sont mal formés)."""
     tags = model.get(TAGS_KEYWORD)
     return [t for t in tags if isinstance(t, str)] if isinstance(tags, list) else []
+
+
+def model_internal(model: dict[str, Any]) -> bool:
+    """Le référentiel est-il à usage interne de l'application (`x-interne: true`) ?"""
+    return model.get(INTERNAL_KEYWORD) is True
 
 
 def load_model(text: str | bytes) -> Any:

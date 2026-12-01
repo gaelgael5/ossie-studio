@@ -43,7 +43,19 @@ CATALOG: tuple[Domain, ...] = (
         ),
     ),
     # Référentiels : données de référence tenues dans l'espace (epic « Référentiels »).
-    Domain("referentiels", ("referentiels:read", "referentiels:write")),
+    # `internal_read` / `internal_write` (ticket 46a4c5cb) : voir, puis modifier, un
+    # référentiel marqué « usage interne de l'application » (`x-interne`). Elles
+    # s'ajoutent à `read` / `write` ; Gael : « les droits pour le voir sont à usage
+    # restreint et pour le modifier encore plus ».
+    Domain(
+        "referentiels",
+        (
+            "referentiels:read",
+            "referentiels:write",
+            "referentiels:internal_read",
+            "referentiels:internal_write",
+        ),
+    ),
     # Cartographie : types et objets ArchiMate tenus dans l'espace (epic « Cartographie »).
     Domain("cartographie", ("cartographie:read", "cartographie:write")),
     # Contrats : l'espace Contrats, API et leurs versions (epic « Contrats », ticket

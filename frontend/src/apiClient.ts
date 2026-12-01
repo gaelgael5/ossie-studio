@@ -2636,6 +2636,8 @@ export interface ReferentielSummary {
   key?: string[]
   /** Tags libres du référentiel (`x-tags`, ticket 43478978). */
   tags?: string[]
+  /** À usage interne de l'application (`x-interne`, ticket 46a4c5cb). */
+  internal?: boolean
   count?: number
   unpublished: boolean
   error?: string
@@ -2648,6 +2650,8 @@ export interface ReferentielDetail {
   model_yaml: string
   model_path: string
   count: number
+  /** À usage interne de l'application (`x-interne`, ticket 46a4c5cb). */
+  internal?: boolean
   unpublished: boolean
   readonly: boolean
   revision?: string | null

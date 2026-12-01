@@ -7,6 +7,21 @@ export type RefModel = Record<string, unknown> & {
   'x-key'?: string[]
   /** Tags libres du référentiel (ticket 43478978). */
   'x-tags'?: string[]
+  /** À usage interne de l'application (ticket 46a4c5cb). */
+  'x-interne'?: boolean
+}
+
+/** Le référentiel est-il à usage interne de l'application ? */
+export function modelInternal(model: RefModel): boolean {
+  return model['x-interne'] === true
+}
+
+/** Le modèle avec ce réglage ; faux, `x-interne` disparaît du fichier. */
+export function withInternal(model: RefModel, internal: boolean): RefModel {
+  const next: RefModel = { ...model }
+  if (internal) next['x-interne'] = true
+  else delete next['x-interne']
+  return next
 }
 
 /** Longueur maximale d'un tag (la même règle que le serveur). */
@@ -102,6 +117,8 @@ export function fromVisual(current: RefModel, visual: Record<string, unknown>): 
   if (current['x-key'] !== undefined) next['x-key'] = current['x-key']
   // Les tags se règlent dans leur bandeau, comme la clé (ticket 43478978).
   if (current['x-tags'] !== undefined) next['x-tags'] = current['x-tags']
+  // L'usage interne se règle dans son bandeau (ticket 46a4c5cb).
+  if (current['x-interne'] !== undefined) next['x-interne'] = current['x-interne']
   // Renommage (bug 38bc8dc0) : une seule propriété disparaît et une seule
   // apparaît. Sans cela, renommer `code` (dans la clé) se lisait comme sa
   // suppression, la garde refusait et l'éditeur revenait à l'ancien nom. La clé
