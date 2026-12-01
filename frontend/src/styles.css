@@ -7142,3 +7142,7 @@ body.split-dragging {
   color: var(--muted);
   white-space: nowrap;
 }
+
+/* Page « Serveur de mail » (ticket 97b00ec2). */
+.mail-enabled { gap: 8px; align-items: center; font-weight: 600; }
+.mail-test-to { max-width: 320px; }

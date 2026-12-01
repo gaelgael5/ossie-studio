@@ -1,0 +1,245 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
+import { api, sessionCapabilities } from '../apiClient'
+import type { MailServer } from '../apiClient'
+import { errorMessages } from '../errors'
+import { BusyButton } from '../components/BusyButton'
+import { ErrorList } from '../components/ErrorList'
+import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { useSession } from '../hooks'
+
+// Page « Serveur de mail » (epic Inscription, ticket 97b00ec2, Gael : « il faut une page
+// pour paramétrer un serveur de mail de type listmonk »). Ossie envoie ses mails
+// (inscription, mot de passe oublié) par Listmonk. L'identifiant d'API se CHOISIT parmi
+// les secrets Listmonk, jamais tapé ici ; on éprouve le réglage saisi avant de
+// l'enregistrer. Lecture : settings:read ; le reste : settings:write.
+
+type Form = Pick<MailServer, 'enabled' | 'url' | 'secret_slug' | 'from_email' | 'from_name'>
+
+function formOf(server: MailServer): Form {
+  const { enabled, url, secret_slug, from_email, from_name } = server
+  return { enabled, url, secret_slug: secret_slug ?? '', from_email, from_name }
+}
+
+export function MailServerPage() {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const session = useSession()
+  const canWrite = sessionCapabilities(session.data).includes('settings:write')
+  const server = useQuery({ queryKey: ['mail-server'], queryFn: api.getMailServer })
+  const [form, setForm] = useState<Form | null>(null)
+  const [shown, setShown] = useState<MailServer | null>(null)
+  // Relu après un enregistrement : la saisie reprend la valeur enregistrée.
+  if (server.data && server.data !== shown) {
+    setShown(server.data)
+    setForm(formOf(server.data))
+  }
+  const [testTo, setTestTo] = useState('')
+  const [notice, setNotice] = useState('')
+  const update = (patch: Partial<Form>) => setForm((f) => (f ? { ...f, ...patch } : f))
+  const done = (text: string) => {
+    setNotice(text)
+    void queryClient.invalidateQueries({ queryKey: ['mail-server'] })
+  }
+  const save = useMutation({
+    mutationFn: () => api.saveMailServer({ ...form!, secret_slug: form!.secret_slug || null }),
+    onSuccess: () => done(t('mailSaved')),
+  })
+  const check = useMutation({
+    mutationFn: () => api.testMailServer({ ...form!, secret_slug: form!.secret_slug || null }),
+    onSuccess: () => setNotice(t('mailTestOk')),
+  })
+  const sync = useMutation({
+    mutationFn: api.syncMailTemplates,
+    onSuccess: (r) => done(t('mailSynced', { created: r.created, updated: r.updated })),
+  })
+  const sendTest = useMutation({
+    mutationFn: () => api.sendTestMail(testTo.trim()),
+    onSuccess: () => setNotice(t('mailTestSent', { to: testTo.trim() })),
+  })
+  const failure = [save, check, sync, sendTest].find((m) => m.error)?.error
+  const data = server.data
+  const dirty = Boolean(form && data && JSON.stringify(form) !== JSON.stringify(formOf(data)))
+  const synced = data?.templates.synced.length ?? 0
+  const expected = data?.templates.expected ?? 0
+  const readOnly = !canWrite
+  return (
+    <main>
+      <PageHeader breadcrumb={<SettingsCrumb />} title={t('mailTitle')} subtitle={t('mailIntro')} />
+      <ErrorList messages={server.error ? errorMessages(t, server.error) : failure ? errorMessages(t, failure) : []} />
+      {notice && !failure ? <p role="status" className="info-note">{notice}</p> : null}
+      {form && data ? (
+        <div className="page-body stack">
+          <section className="panel stack" aria-label={t('mailConnection')}>
+            <h2 className="carto-detail-title">{t('mailConnection')}</h2>
+            <label className="row mail-enabled">
+              <input
+                type="checkbox"
+                checked={form.enabled}
+                disabled={readOnly}
+                onChange={(e) => update({ enabled: e.target.checked })}
+              />
+              {t('mailEnabled')}
+            </label>
+            <p className="muted small">{t('mailEnabledHint')}</p>
+            <div className="form-grid">
+              <div className="field">
+                <label className="field-label" htmlFor="mail-url">
+                  {t('mailUrl')}
+                </label>
+                <input
+                  id="mail-url"
+                  className="input"
+                  placeholder="https://listmonk.exemple.fr"
+                  value={form.url}
+                  disabled={readOnly}
+                  onChange={(e) => update({ url: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="mail-secret">
+                  {t('mailSecret')}
+                </label>
+                <select
+                  id="mail-secret"
+                  className="select"
+                  value={form.secret_slug ?? ''}
+                  disabled={readOnly}
+                  onChange={(e) => update({ secret_slug: e.target.value })}
+                >
+                  <option value="">{t('mailSecretNone')}</option>
+                  {data.secrets.map((s) => (
+                    <option key={s.slug} value={s.slug}>
+                      {`${s.label} (${s.slug})`}
+                    </option>
+                  ))}
+                </select>
+                <span className="field-hint">
+                  {data.secrets.length === 0 ? t('mailSecretEmpty') : t('mailSecretHint')}{' '}
+                  <Link to="/secrets">{t('mailSecretLink')}</Link>
+                </span>
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="mail-from">
+                  {t('mailFromEmail')}
+                </label>
+                <input
+                  id="mail-from"
+                  className="input"
+                  placeholder="no-reply@exemple.fr"
+                  value={form.from_email}
+                  disabled={readOnly}
+                  onChange={(e) => update({ from_email: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="mail-from-name">
+                  {t('mailFromName')}
+                </label>
+                <input
+                  id="mail-from-name"
+                  className="input"
+                  placeholder="Ossie Studio"
+                  value={form.from_name}
+                  disabled={readOnly}
+                  onChange={(e) => update({ from_name: e.target.value })}
+                />
+              </div>
+            </div>
+            {!readOnly ? (
+              <div className="row">
+                <BusyButton
+                  type="button"
+                  className="btn"
+                  busy={check.isPending}
+                  busyText={t('mailTestBusy')}
+                  disabled={!form.url || !form.secret_slug}
+                  onClick={() => {
+                    setNotice('')
+                    check.mutate()
+                  }}
+                >
+                  {t('mailTest')}
+                </BusyButton>
+                <BusyButton
+                  type="button"
+                  className="btn btn-primary"
+                  busy={save.isPending}
+                  busyText={t('mailSaveBusy')}
+                  disabled={!dirty}
+                  onClick={() => {
+                    setNotice('')
+                    save.mutate()
+                  }}
+                >
+                  {t('mailSave')}
+                </BusyButton>
+              </div>
+            ) : null}
+          </section>
+
+          <section className="panel stack" aria-label={t('mailTemplates')}>
+            <h2 className="carto-detail-title">{t('mailTemplates')}</h2>
+            <p className="muted small">{t('mailTemplatesHint')}</p>
+            <p>
+              <span className={`badge ${synced === expected ? 'badge-ok' : 'badge-warn'}`}>
+                {t('mailTemplatesState', { synced, expected })}
+              </span>
+            </p>
+            {!readOnly ? (
+              <div className="row">
+                <BusyButton
+                  type="button"
+                  className="btn"
+                  busy={sync.isPending}
+                  busyText={t('mailSyncBusy')}
+                  disabled={!data.url || !data.secret_slug || dirty}
+                  title={dirty ? t('mailSaveFirst') : undefined}
+                  onClick={() => {
+                    setNotice('')
+                    sync.mutate()
+                  }}
+                >
+                  {t('mailSync')}
+                </BusyButton>
+              </div>
+            ) : null}
+          </section>
+
+          <section className="panel stack" aria-label={t('mailTestSend')}>
+            <h2 className="carto-detail-title">{t('mailTestSend')}</h2>
+            <p className="muted small">{t('mailTestSendHint')}</p>
+            {!readOnly ? (
+              <div className="row">
+                <input
+                  className="input mail-test-to"
+                  type="email"
+                  aria-label={t('mailTestTo')}
+                  placeholder={t('mailTestTo')}
+                  value={testTo}
+                  onChange={(e) => setTestTo(e.target.value)}
+                />
+                <BusyButton
+                  type="button"
+                  className="btn"
+                  busy={sendTest.isPending}
+                  busyText={t('mailTestSendBusy')}
+                  disabled={!testTo.trim() || !data.enabled || dirty}
+                  title={dirty ? t('mailSaveFirst') : undefined}
+                  onClick={() => {
+                    setNotice('')
+                    sendTest.mutate()
+                  }}
+                >
+                  {t('mailTestSendDo')}
+                </BusyButton>
+              </div>
+            ) : null}
+          </section>
+        </div>
+      ) : null}
+    </main>
+  )
+}

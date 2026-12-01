@@ -9,6 +9,7 @@ import { SetupPage } from './pages/SetupPage'
 import { LoginPage } from './pages/LoginPage'
 import { HomePage } from './pages/HomePage'
 import { SecretsPage } from './pages/SecretsPage'
+import { MailServerPage } from './pages/MailServerPage'
 import { ConnectorsPage } from './pages/ConnectorsPage'
 import { ForgesPage } from './pages/ForgesPage'
 import { SpacesPage } from './pages/SpacesPage'
@@ -171,6 +172,7 @@ function AppRoutes() {
         <Route path="/domaines" element={gate('curation:read', <DomainsPage />)} />
         <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
         <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />
+        <Route path="/serveur-mail" element={gate('settings:read', <MailServerPage />)} />
         <Route path="/oidc/connectors" element={gate('oidc:read', <ConnectorsPage />)} />
         <Route path="/forges" element={gate('connections:read', <ForgesPage />)} />
         <Route path="/parsing" element={gate('parsing:read', <ParsingPluginsPage />)} />
