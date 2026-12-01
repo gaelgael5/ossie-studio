@@ -115,7 +115,8 @@ ICONS_MODEL: dict[str, Any] = {
     "properties": {
         "code": {"type": "string", "title": "Code"},
         "libelle": {"type": "string", "title": "Libellé"},
-        "svg": {"type": "string", "title": "Tracé SVG (24x24)"},
+        # Affiché en icône dans les grilles et les listes (ticket 95fec2d9).
+        "svg": {"type": "string", "title": "Tracé SVG (24x24)", "format": "svg-path"},
     },
 }
 

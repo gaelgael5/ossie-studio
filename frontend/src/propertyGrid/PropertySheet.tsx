@@ -204,7 +204,7 @@ function relaxed(schema: Schema): Schema {
 function sheetAjv() {
   const ajv = createAjv({ allErrors: true })
   // Formats propres aux schémas d'Ossie Studio : acceptés tels quels.
-  for (const name of ['color', 'hex-color', 'textarea', 'markdown', 'multiline']) ajv.addFormat(name, true)
+  for (const name of ['color', 'hex-color', 'textarea', 'markdown', 'multiline', 'svg-path']) ajv.addFormat(name, true)
   return ajv
 }
 

@@ -17,7 +17,7 @@ export type Settings = Record<string, unknown>
 export const PROPERTY_TYPES = ['string', 'integer', 'number', 'boolean', 'array', 'object']
 export const ITEM_TYPES = ['string', 'integer', 'number', 'boolean', 'object']
 /** Formats acceptés par le serveur (`STRING_FORMATS` côté serveur). */
-export const STRING_FORMATS = ['date', 'date-time']
+export const STRING_FORMATS = ['date', 'date-time', 'svg-path']
 /** Nom d'une propriété (`_PROPERTY_NAME` côté serveur). */
 export const PROPERTY_NAME = '^[a-z][a-z0-9_]*$'
 
@@ -81,7 +81,7 @@ const COMMON = ['type', 'title', 'description']
 /** Les réglages que l'Inspecteur montre, dans l'ordre (ticket cfb09a1b) : ceux que
  *  l'éditeur de gauche ne gère pas. La catégorie, montrée en tête, a son propre champ.
  *  Nom, type, caractère requis, description et contraintes se règlent à gauche. */
-export const INSPECTOR_KEYS = ['title', 'default', 'x-multiline', 'control']
+export const INSPECTOR_KEYS = ['title', 'default', 'x-multiline', 'display', 'control']
 
 /** Le préfixe d'un réglage non géré (lecture seule) : `extra:<mot-clé>`. */
 export const EXTRA = 'extra:'
@@ -106,6 +106,8 @@ export function settingsOf(name: string, schema: Schema, required: boolean, cate
     if (key === 'items' || key === 'properties' || key === 'required') continue
     if (schema[key] !== undefined) out[key] = schema[key]
   }
+  // « Affichage » d'un texte (ticket 95fec2d9) : icône pour un tracé SVG, texte sinon.
+  if (type === 'string') out.display = schema.format === 'svg-path' ? 'svg-path' : 'text'
   if (type === 'array') {
     const items = itemsOf(schema)
     out.itemType = typeOf(items) || undefined
@@ -149,6 +151,9 @@ export function propertySchemaOf(current: Schema, next: Settings): Schema {
     else out[key] = next[key]
   }
   if (out['x-multiline'] === false) delete out['x-multiline']
+  // « Affichage » (ticket 95fec2d9) : l'icône pose `format: svg-path`, le texte le retire.
+  if (type === 'string' && next.display === 'svg-path') out.format = 'svg-path'
+  else if (type === 'string' && next.display === 'text' && out.format === 'svg-path') delete out.format
   if (out.uniqueItems === false) delete out.uniqueItems
   if (type === 'array') {
     const items = itemsOf(current)

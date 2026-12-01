@@ -658,6 +658,18 @@ function PreviewNotice({ preview }: { preview: ReferentielModelPreview }) {
   )
 }
 
+/** Le référentiel des icônes de la cartographie (créé par l'écran « Affichage », ticket
+ *  65cacaec) dont la propriété `svg` n'est pas encore affichée en icône (ticket 95fec2d9). */
+function iconsWithoutFormat(name: string, model: RefModel): boolean {
+  const svg = ((model.properties ?? {}) as Record<string, Record<string, unknown>>).svg
+  return name === 'icones' && svg?.type === 'string' && svg.format !== 'svg-path'
+}
+
+function withSvgFormat(model: RefModel): RefModel {
+  const props = (model.properties ?? {}) as Record<string, Record<string, unknown>>
+  return { ...model, properties: { ...props, svg: { ...props.svg, format: 'svg-path' } } }
+}
+
 function sameModel(a: RefModel, b: RefModel): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }
@@ -754,6 +766,16 @@ function ModelTab({
         <p className="empty-note text-danger" role="alert">
           {t(`refGuard_${violation.kind}`, { property: violation.property })}
         </p>
+      ) : null}
+      {!readOnly && parsed.ok && iconsWithoutFormat(detail.name, model) ? (
+        // Ticket 95fec2d9 : un référentiel « Icônes » créé avant le genre « tracé SVG » ;
+        // une proposition, rien n'est écrit sans « Enregistrer ».
+        <div className="banner row ref-icons-proposal" role="note">
+          <span>{t('refIconsProposal')}</span>
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => apply(withSvgFormat(model), modelKey(model))}>
+            {t('refIconsProposalApply')}
+          </button>
+        </div>
       ) : null}
       <SchemaEditor
         path={detail.model_path}

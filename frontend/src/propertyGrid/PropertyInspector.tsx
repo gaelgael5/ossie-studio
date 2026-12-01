@@ -74,6 +74,13 @@ export function settingsSchema(type: string, settings: Settings, t: TFunction, e
         ? { type: 'string', format: settings.format }
         : { type: 'string' }
     props['x-multiline'] = { type: 'boolean' }
+    // Ticket 95fec2d9 : « Affichage : texte / icône (tracé SVG) » écrit ou retire
+    // `format: svg-path` dans le schéma.
+    props.display = {
+      type: 'string',
+      enum: ['text', 'svg-path'],
+      'x-labels': { text: t('pgDisplay_text'), 'svg-path': t('pgDisplay_svg-path') },
+    }
   } else if (type === 'integer' || type === 'number') {
     for (const key of ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum']) props[key] = num(type)
     props.multipleOf = { type: 'number', exclusiveMinimum: 0 }
@@ -125,6 +132,7 @@ export function rawSettings(next: Settings, base: Settings): Settings {
 
 const ajv = createAjv({ allErrors: true })
 ajv.addFormat('textarea', true)
+ajv.addFormat('svg-path', true)
 
 /** Une validation ponctuelle : le schéma compilé ne reste pas dans le cache d'AJV. */
 function fits(schema: Schema, value: unknown): boolean {

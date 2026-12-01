@@ -6776,3 +6776,25 @@ body.split-dragging {
   overflow: auto;
   min-width: 220px;
 }
+
+/* Genre « tracé SVG » (ticket 95fec2d9) : l'icône dessinée dans la couleur du texte ;
+   tracé invalide : icône vide et marque d'avertissement. */
+.pv-svg { display: inline-flex; align-items: center; vertical-align: middle; }
+.pv-svg-icon { position: relative; display: inline-flex; flex: none; color: var(--text); }
+.pv-svg-icon svg { display: block; }
+.pv-svg-invalid svg { outline: 1px dashed var(--border-strong); outline-offset: -1px; border-radius: 3px; }
+.pv-svg-warning {
+  position: absolute; right: -4px; bottom: -4px; width: 12px; height: 12px; border-radius: 999px;
+  background: var(--danger-fg); color: #fff; font-size: 9px; font-weight: 700; line-height: 12px; text-align: center;
+}
+.pv-svg-grid { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.pv-svg-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--muted); font-size: 0.8rem; }
+.pv-svg-edit { gap: 8px; align-items: center; flex-wrap: nowrap; }
+.pv-svg-edit > .input { flex: 1 1 auto; min-width: 0; }
+/* Ticket 95fec2d9 : proposition d'afficher en icônes les tracés d'un référentiel « Icônes ». */
+.ref-icons-proposal {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  justify-content: space-between;
+  gap: 12px;
+}

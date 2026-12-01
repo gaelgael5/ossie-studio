@@ -2,6 +2,7 @@ import type { ComponentType, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ValueIcon } from '../components/ValueIcon'
 import { type Control, type Schema, controlOf, enumLabel, enumOf, isEmpty, itemsOf, scaleOf } from './controls'
+import { SVG_PATH_KIND } from './svgPathKind'
 
 // Le registre des rendus de valeurs (ticket 5b64404c, epic « Property grid - Socle des
 // affichages de propriété »). Gael (01/12/2026) : « c'est toute l'application », et
@@ -199,3 +200,7 @@ const BUILT_IN: [Control, ValueKind][] = [
 ]
 
 for (const [key, kind] of BUILT_IN) registerKind(key, kind)
+
+// Genres ajoutés par les epics « Property grid » : déclenchés par un `format` du schéma
+// ou un contrôle réglé dans le fichier d'extension.
+registerKind('svg-path', SVG_PATH_KIND)
