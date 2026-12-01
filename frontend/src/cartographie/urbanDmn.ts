@@ -11,6 +11,13 @@ export const DMN_ASSETS = '/api/dmn'
 export const DMN_TAG = 'urban-dmn'
 /** L'événement émis après chaque modification du modèle (`CHANGE_EVENT`). */
 export const DMN_CHANGE_EVENT = 'urban-dmn-change'
+/** L'événement émis à chaque changement de la vue affichée, quelle qu'en soit l'origine
+ * (méthode de l'hôte ou geste dans l'éditeur, « Back to Diagram »…) : `VIEW_EVENT` (0.1.1).
+ * Il n'émet jamais `urban-dmn-change`. */
+export const DMN_VIEW_EVENT = 'urban-dmn-view'
+
+/** Le contenu de `urban-dmn-view` (`ViewDetail`). */
+export type DmnViewDetail = { vue: 'schema' } | { vue: 'table'; decisionId: string }
 
 export interface DmnObjectRef {
   cle: string
@@ -23,13 +30,33 @@ export interface DmnAddOptions extends DmnObjectRef {
   position?: { x: number; y: number }
 }
 
+/** Ce que reçoit le délégué « attach » (`AttachContext`, 0.1.1) : la commande
+ * « Rattacher » du composant, sur une Input Data ou une Knowledge Source existante. */
+export interface DmnAttachContext {
+  elementId: string
+  kind: 'inputData' | 'knowledgeSource'
+  /** La référence actuelle de l'élément, s'il en a une. */
+  reference?: DmnObjectRef
+}
+
+/** Un objet choisi : le composant pose la référence et renomme l'élément. */
+export interface DmnHostObject extends DmnObjectRef {
+  nom: string
+}
+
 export interface DmnReference extends DmnObjectRef {
   elementId: string
   nom: string
 }
 
 export interface DmnElement extends HTMLElement {
-  delegates: { resolveObjectName?: (ref: DmnObjectRef) => string | undefined }
+  /** Lecture seule (0.1.1) : le même éditeur, verrouillé ; posé avant l'ajout à la page. */
+  readOnly: boolean
+  delegates: {
+    resolveObjectName?: (ref: DmnObjectRef) => string | undefined
+    /** Absent : pas de commande « Rattacher » (jamais en lecture seule). */
+    attach?: (context: DmnAttachContext) => Promise<DmnHostObject | null>
+  }
   setXml: (xml: string, options?: { referencedObjects?: ReadonlyArray<CartoDmnObject> }) => void
   getXml: () => string
   addReferencedNode: (options: DmnAddOptions) => string

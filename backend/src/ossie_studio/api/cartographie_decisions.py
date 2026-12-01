@@ -42,7 +42,7 @@ from ossie_studio.cartographie.decision import (
     with_decision_name,
     with_detail,
 )
-from ossie_studio.cartographie.decision_tools import decision_toolbox
+from ossie_studio.cartographie.decision_tools import decision_attach_choices, decision_toolbox
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR, split_ref
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
@@ -424,6 +424,30 @@ async def decision_tools(
             "detail_of": decision.detail_of if decision else None,
             "groupes": decision_toolbox(space, detail),
         }
+
+    return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
+
+
+@router.get("/{key}/rattachables")
+async def decision_attachables(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    element: str = "",
+) -> dict[str, object]:
+    """Les objets qu'un élément existant du dessin peut désigner (`element` : inputData ou
+    knowledgeSource ; ticket 1112c0c0), triés par nom ; chacun dit, s'il n'est pas relié à
+    l'objet détaillé, la relation qui manque."""
+
+    def read(root: Path) -> dict[str, Any]:
+        space = read_cartographie(root)
+        decision = read_decision(root, key, space).decision
+        detail = decision.detail_in(space) if decision else None
+        return {"element": element, "objets": decision_attach_choices(space, detail, element)}
 
     return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
 

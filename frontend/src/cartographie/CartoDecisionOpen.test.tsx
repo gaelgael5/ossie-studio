@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -30,8 +30,12 @@ class FakeDmn extends HTMLElement {
   openedDecisionId: string | undefined = undefined
   lastError: string | undefined = undefined
   originalVersion = '1.5'
+  readOnly = false
+  /** Le mode lu à l'ajout à la page (le vrai composant le lit à sa création). */
+  readOnlyAtConnect: boolean | null = null
   connectedCallback() {
     FakeDmn.last = this
+    this.readOnlyAtConnect = this.readOnly
   }
   setXml(xml: string, options: { referencedObjects?: unknown } = {}) {
     this.opened = { xml, referencedObjects: options.referencedObjects }
@@ -50,12 +54,24 @@ class FakeDmn extends HTMLElement {
   refreshReferencedNames() {
     return 0
   }
+  openCalls = 0
   openDecisionTable() {
-    this.openedDecisionId = 'Decision_1'
+    this.openCalls += 1
+    this.showTable('Decision_1')
     return Promise.resolve('Decision_1')
   }
   closeDecisionTable() {
+    this.showSchema()
+  }
+  // Ce que fait le vrai composant à chaque changement de vue (urban-dmn 0.1.1, `VIEW_EVENT`),
+  // y compris pour un geste dans l'éditeur (« Back to Diagram »…).
+  showTable(decisionId: string) {
+    this.openedDecisionId = decisionId
+    this.dispatchEvent(new CustomEvent('urban-dmn-view', { detail: { vue: 'table', decisionId } }))
+  }
+  showSchema() {
     this.openedDecisionId = undefined
+    this.dispatchEvent(new CustomEvent('urban-dmn-view', { detail: { vue: 'schema' } }))
   }
 }
 
@@ -156,6 +172,11 @@ function setup(options: { capabilities?: string[]; detail?: boolean; saveRefused
       } else if (p === `${BASE}/decisions/DMN-REMISE`) body = summary(detail)
       else if (p === `${BASE}/decisions/DMN-REMISE/contenu`) body = { key: 'DMN-REMISE', content: XML, references: REFERENCES }
       else if (p === `${BASE}/decisions/DMN-REMISE/outils`) body = detail ? TOOLS : { detail_of: null, groupes: [] }
+      else if (p === `${BASE}/decisions/DMN-REMISE/rattachables`) {
+        // Triés par nom, comme le serveur ; Panier n'est pas relié à l'objet détaillé.
+        const tools = [...TOOLS.groupes[0].outils, ...TOOLS.groupes[1].outils]
+        body = { element: 'inputData', objets: detail ? tools : tools.map((t) => ({ ...t, relation_manquante: undefined })) }
+      }
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -178,6 +199,14 @@ afterEach(() => {
 async function editor(): Promise<FakeDmn> {
   await waitFor(() => expect(FakeDmn.last?.opened ?? null).not.toBeNull())
   return FakeDmn.last!
+}
+
+/** L'éditeur ouvert et la page à jour (la boîte à outils devient utilisable) : un geste
+ * dans l'éditeur ne peut pas arriver avant. */
+async function readyEditor(): Promise<FakeDmn> {
+  const element = await editor()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Poser Client (Donnée d’entrée)' })).toBeEnabled())
+  return element
 }
 
 describe('Cartographie — ouvrir et enregistrer une décision (ticket 370d1409)', () => {
@@ -263,11 +292,188 @@ describe('Cartographie — ouvrir et enregistrer une décision (ticket 370d1409)
     await editor()
   })
 
-  it('sans le droit d’écrire : pas d’éditeur, l’aperçu et le fichier (critère 5)', async () => {
+  it('qui peut modifier : l’éditeur n’est pas en lecture seule (ticket 9bdd5298, critère 6)', async () => {
+    setup()
+    const element = await editor()
+    expect(element.readOnlyAtConnect).toBe(false)
+    expect(await screen.findByRole('button', { name: 'Poser Client (Donnée d’entrée)' })).toBeInTheDocument()
+  })
+})
+
+describe('Cartographie — sélecteur « Schéma / Table » d’accord avec l’éditeur (ticket 4087580f)', () => {
+  const pressed = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-pressed')
+
+  it('« Back to Diagram » dans l’éditeur : le sélecteur passe sur « Schéma » (critère 1)', async () => {
+    setup()
+    const element = await readyEditor()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Table' }))
+    await waitFor(() => expect(element.openedDecisionId).toBe('Decision_1'))
+    act(() => element.showSchema())
+    await waitFor(() => expect(pressed('Schéma')).toBe('true'))
+    expect(pressed('Table')).toBe('false')
+  })
+
+  it('table ouverte par un geste dans l’éditeur : le sélecteur passe sur « Table », sans rouvrir la première décision (critères 2 et 3)', async () => {
+    setup()
+    const element = await readyEditor()
+    act(() => element.showTable('Decision_2'))
+    await waitFor(() => expect(pressed('Table')).toBe('true'))
+    expect(element.openCalls).toBe(0)
+    expect(element.openedDecisionId).toBe('Decision_2')
+  })
+
+  it('cliquer sur le sélecteur : une seule ouverture, pas de retour parasite (critère 3)', async () => {
+    setup()
+    const element = await readyEditor()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Table' }))
+    await waitFor(() => expect(pressed('Table')).toBe('true'))
+    expect(element.openCalls).toBe(1)
+    await user.click(screen.getByRole('button', { name: 'Schéma' }))
+    await waitFor(() => expect(pressed('Schéma')).toBe('true'))
+    expect(element.openedDecisionId).toBeUndefined()
+    expect(element.openCalls).toBe(1)
+  })
+
+  it('un changement de vue ne marque jamais « modifié » (critère 4)', async () => {
+    setup()
+    const element = await readyEditor()
+    act(() => element.showTable('Decision_2'))
+    act(() => element.showSchema())
+    await waitFor(() => expect(pressed('Schéma')).toBe('true'))
+    expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument()
+  })
+
+  it('poser un objet ramène au schéma, et le sélecteur l’indique (critère 5)', async () => {
+    setup()
+    const element = await readyEditor()
+    act(() => element.showTable('Decision_2'))
+    await waitFor(() => expect(pressed('Table')).toBe('true'))
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Poser Client (Donnée d’entrée)' }))
+    await waitFor(() => expect(pressed('Schéma')).toBe('true'))
+    expect(element.openedDecisionId).toBeUndefined()
+  })
+})
+
+describe('Cartographie — rattacher après coup un élément de la décision (ticket 1112c0c0)', () => {
+  type Attach = (context: { elementId: string; kind: string; reference?: { cle: string } }) => Promise<unknown>
+  const attachOf = (element: FakeDmn) => element.delegates.attach as Attach | undefined
+
+  it('la commande ouvre la fenêtre de choix des objets proposés, triés par nom (critère 1)', async () => {
+    const calls = setup()
+    const element = await readyEditor()
+    const attach = attachOf(element)
+    expect(attach).toBeDefined()
+    void attach!({ elementId: 'InputData_1', kind: 'inputData' })
+    const dialog = await screen.findByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    expect(within(dialog).getAllByRole('option').map((o) => o.textContent)).toEqual(['ClientOBJ-CLIENT', 'PanierOBJ-PANIER'])
+    expect(calls.some((c) => c.path.endsWith('/rattachables?element=inputData'))).toBe(true)
+  })
+
+  it('choisir « Client » : le composant reçoit la référence et le nom ; « modifié », sans avertissement (critères 2 et 5)', async () => {
+    setup()
+    const element = await readyEditor()
+    const answer = attachOf(element)!({ elementId: 'InputData_1', kind: 'inputData' })
+    const dialog = await screen.findByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    const user = userEvent.setup()
+    await user.click(within(dialog).getByRole('option', { name: /Client/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Rattacher' }))
+    await expect(answer).resolves.toEqual({ cle: 'OBJ-CLIENT', type: 'document-metier', nom: 'Client' })
+    expect(await screen.findByText('modifié, non enregistré')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Créer la relation' })).not.toBeInTheDocument()
+  })
+
+  it('l’objet actuel est indiqué ; annuler ne change rien (critère 4)', async () => {
+    setup()
+    const element = await readyEditor()
+    const answer = attachOf(element)!({ elementId: 'InputData_1', kind: 'inputData', reference: { cle: 'OBJ-PANIER' } })
+    const dialog = await screen.findByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    expect(within(dialog).getByRole('option', { name: /Panier/ })).toHaveAttribute('aria-selected', 'true')
+    const user = userEvent.setup()
+    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    await expect(answer).resolves.toBeNull()
+    expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument()
+  })
+
+  it('objet non relié à l’objet détaillé : avertissement et « Créer la relation » pré-remplie (critère 5)', async () => {
+    setup()
+    const element = await readyEditor()
+    void attachOf(element)!({ elementId: 'InputData_1', kind: 'inputData' })
+    const dialog = await screen.findByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    const user = userEvent.setup()
+    await user.click(within(dialog).getByRole('option', { name: /Panier/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Rattacher' }))
+    const warning = await screen.findByRole('status')
+    expect(warning).toHaveTextContent('Panier')
+    expect(within(warning).getByRole('button', { name: 'Créer la relation' })).toBeInTheDocument()
+  })
+
+  it('décision non rattachée (« Continuer sans ») : pas d’avertissement (critère 5)', async () => {
+    setup({ detail: false })
+    const prompt = await screen.findByRole('region', { name: 'Rattacher cette décision à un objet de la cartographie' })
+    const user = userEvent.setup()
+    await user.click(within(prompt).getByRole('button', { name: 'Continuer sans' }))
+    const element = await editor()
+    void attachOf(element)!({ elementId: 'InputData_1', kind: 'inputData' })
+    const dialog = await screen.findByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    await user.click(within(dialog).getByRole('option', { name: /Panier/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Rattacher' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Rattacher l’élément à un objet' })).not.toBeInTheDocument())
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('sans le droit d’écrire : pas de délégué, donc pas de commande « Rattacher » (critère 6)', async () => {
     setup({ capabilities: ['cartographie:read'] })
-    expect(await screen.findByText('lecture seule')).toBeInTheDocument()
-    expect(await screen.findByText(XML)).toBeInTheDocument()
+    const element = await editor()
+    expect(attachOf(element)).toBeUndefined()
+  })
+})
+
+describe('Cartographie — décision en lecture seule (ticket 9bdd5298)', () => {
+  const READER = ['cartographie:read']
+
+  it('l’éditeur s’ouvre en lecture seule, posée avant l’ajout à la page, avec les noms à jour (critère 1)', async () => {
+    const calls = setup({ capabilities: READER })
+    const element = await editor()
+    expect(element.readOnlyAtConnect).toBe(true)
+    expect(element.opened).toEqual({ xml: XML, referencedObjects: REFERENCES })
+    expect(screen.getByText('lecture seule')).toBeInTheDocument()
+    // Pas de boîte à outils : ses objets ne sont pas demandés.
+    expect(calls.some((c) => c.path.includes('/outils'))).toBe(false)
+  })
+
+  it('ni boîte à outils, ni « Enregistrer », ni rattachement (critère 2)', async () => {
+    setup({ capabilities: READER })
+    await editor()
+    expect(screen.queryByRole('button', { name: /^Poser / })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
-    expect(FakeDmn.last).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Changer l’objet détaillé…' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
+  })
+
+  it('décision non rattachée : pas de proposition, l’éditeur s’ouvre directement (critère 2)', async () => {
+    setup({ capabilities: READER, detail: false })
+    const element = await editor()
+    expect(element.readOnlyAtConnect).toBe(true)
+    expect(screen.queryByRole('region', { name: 'Rattacher cette décision à un objet de la cartographie' })).not.toBeInTheDocument()
+  })
+
+  it('le sélecteur « Schéma / Table » fonctionne (critère 3)', async () => {
+    setup({ capabilities: READER })
+    const element = await editor()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Table' }))
+    await waitFor(() => expect(element.openedDecisionId).toBe('Decision_1'))
+    await user.click(screen.getByRole('button', { name: 'Schéma' }))
+    expect(element.openedDecisionId).toBeUndefined()
+  })
+
+  it('jamais « modifié, non enregistré » (critère 4)', async () => {
+    setup({ capabilities: READER })
+    const element = await editor()
+    element.dispatchEvent(new Event('urban-dmn-change'))
+    await waitFor(() => expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument())
   })
 })

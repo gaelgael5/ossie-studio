@@ -2100,6 +2100,8 @@ export interface CartoPresentation {
   ordre_sur?: 'relation' | 'objet'
   /** Types des objets reliés à montrer (ticket f827943f) ; absent : tous. */
   objets?: string[]
+  /** Titre du bloc dans la fiche (ticket 99ea4fc6) ; absent : le titre du type de relation. */
+  titre?: string
 }
 
 export interface CartoObjectPresentation extends CartoPresentation {
@@ -3578,6 +3580,12 @@ export const api = {
   getCartoDecisionToolbox: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ detail_of: string | null; groupes: CartoDmnToolGroup[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/outils`,
+    ),
+  /** Les objets qu'un élément existant d'une décision peut désigner (rattachement après
+   *  coup, ticket 1112c0c0) : même forme qu'un outil, triés par nom. */
+  listCartoDecisionAttachable: (spaceId: string, branchId: string, key: string, element: string) =>
+    apiFetch<{ element: string; objets: CartoDmnTool[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/rattachables?element=${encodeURIComponent(element)}`,
     ),
   saveCartoDecision: (spaceId: string, branchId: string, key: string, content: string) =>
     apiFetch<CartoDecisionSummary & { revision: string | null }>(

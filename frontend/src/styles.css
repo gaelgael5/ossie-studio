@@ -4696,6 +4696,10 @@ urban-bpmn {
     grid-template-columns: 1fr;
   }
 }
+/* Lecture seule : pas de boîte à outils, l'éditeur prend toute la largeur. */
+.carto-dmn-layout.carto-dmn-layout-readonly {
+  grid-template-columns: 1fr;
+}
 .carto-decision-editor {
   isolation: isolate;
   height: calc(100vh - 300px);

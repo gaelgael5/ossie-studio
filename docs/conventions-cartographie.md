@@ -356,7 +356,7 @@ tel qu'il est écrit : objets et relations retenus, vues, nœuds, connexions). L
 est un document à part (`carto_graphique`), jamais mêlé au modèle.
 
 **Le composant** est servi par l'application sous `/api/archimate`
-(`urban_archimate.mount`, paquet `urban-archimate==0.2.1`) : `urban-archimate.js` et
+(`urban_archimate.mount`, paquet `urban-archimate==0.2.3`) : `urban-archimate.js` et
 le schéma.
 
 ## Un processus BPMN

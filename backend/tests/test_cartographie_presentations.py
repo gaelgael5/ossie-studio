@@ -126,6 +126,27 @@ def test_filtre_par_type_d_objet_et_ordre_sur_l_objet(root: Path) -> None:
         assert exc.value.code == code
 
 
+def test_titre_du_bloc(root: Path) -> None:
+    """Ticket 99ea4fc6 : un titre facultatif, écrit seulement s'il est réglé ; au plus
+    80 caractères, sinon refus nommé avec le rang."""
+    item = Presentation("chevrons", "compose", title="Étapes de la chaîne")
+    save_presentations(root, "chaine", [item])
+    assert read_cartographie(root).presentations["chaine"] == [item]
+    assert item.payload()["titre"] == "Étapes de la chaîne"
+    assert "titre" not in Presentation("chevrons", "compose").payload()
+    with pytest.raises(CartographieError) as exc:
+        save_presentations(
+            root, "chaine", [item, Presentation("chevrons", "compose", title="x" * 81)]
+        )
+    assert exc.value.code == "presentation_title_too_long"
+    assert exc.value.detail == {"rank": 2, "max": 80}
+    save_presentations(root, "chaine", [Presentation("chevrons", "compose", title="x" * 80)])
+    with pytest.raises(CartographieError):
+        parse_presentations(
+            {"presentations": [{"format": "chevrons", "relation": "compose", "titre": 3}]}
+        )
+
+
 def test_trop_de_presentations_et_section_illisible(root: Path) -> None:
     with pytest.raises(CartographieError) as exc:
         save_presentations(root, "chaine", [Presentation("chevrons", "compose")] * 6)
@@ -161,6 +182,17 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     assert orders == {"E1": 1, "E2": 2}
     # L'objet relié vient avec son type et ses propriétés (filtre, ordre sur l'objet).
     assert {s["other"]["type"] for s in detail["relations"]["outgoing"]} == {"etape"}
+    # Le titre du bloc (ticket 99ea4fc6), sans les espaces autour, arrive avec la fiche.
+    titled = await api_space.client.put(
+        f"{base}/types/chaine/presentations",
+        json={
+            "presentations": [{"format": "chevrons", "relation": "compose", "titre": "  Étapes  "}]
+        },
+    )
+    assert titled.json()["presentations"][0]["titre"] == "Étapes"
+    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    assert detail["presentations"][0]["titre"] == "Étapes"
+    assert detail["presentations"][0]["relation_title"] == "Compose"
     refused = await api_space.client.put(
         f"{base}/types/chaine/presentations",
         json={"presentations": [{"format": "chevrons", "relation": "compose", "ordre": "rang"}]},
