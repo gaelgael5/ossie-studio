@@ -228,6 +228,13 @@ function ValueView({ schema, value, control, settings }: { schema: Schema; value
   return <GridValue schema={schema} value={value} settings={settings} record={record} />
 }
 
+/** Le texte de l'unité réglée d'une propriété (ticket 8c442f92). */
+function unitText(settings: PropertySettings | undefined): string | undefined {
+  const unit = settings?.unite
+  const text = unit && typeof unit === 'object' ? (unit as Record<string, unknown>).texte : undefined
+  return typeof text === 'string' && text.trim() ? text.trim() : undefined
+}
+
 /** Les contrôles qui valident leur choix d'un geste (la ligne se referme aussitôt). */
 const DISCRETE = new Set<Control>(['segmented', 'select', 'switch', 'scale'])
 
@@ -239,6 +246,7 @@ function Editor({
   required,
   onChange,
   onDone,
+  unit,
 }: {
   control: Control
   schema: Schema
@@ -247,6 +255,8 @@ function Editor({
   required: boolean
   onChange: (next: unknown) => void
   onDone: () => void
+  /** L'unité réglée d'un nombre, montrée à côté du champ (ticket 8c442f92). */
+  unit?: string
 }) {
   const { t, i18n } = useTranslation()
   const choose = (next: unknown) => {
@@ -340,7 +350,7 @@ function Editor({
     )
   }
   // Un nombre se saisit dans la culture de l'utilisateur (ticket 27392178).
-  if (control === 'number') return <NumberInput schema={schema} value={value} label={label} onChange={onChange} />
+  if (control === 'number') return <NumberInput schema={schema} value={value} label={label} unit={unit} onChange={onChange} />
   const type = control === 'date' ? 'date' : 'text'
   return (
     <input
@@ -360,10 +370,23 @@ function Editor({
 /** La saisie d'un nombre dans la culture (« 1 250,75 » en fr-FR) ; la valeur
  *  enregistrée reste un nombre JSON. Une saisie illisible est remontée telle quelle : la
  *  validation du schéma la signale sous le champ. */
-function NumberInput({ schema, value, label, onChange }: { schema: Schema; value: unknown; label: string; onChange: (next: unknown) => void }) {
+function NumberInput({
+  schema,
+  value,
+  label,
+  unit,
+  onChange,
+}: {
+  schema: Schema
+  value: unknown
+  label: string
+  /** L'unité réglée, affichée à côté du champ, non saisie (ticket 8c442f92). */
+  unit?: string
+  onChange: (next: unknown) => void
+}) {
   const { i18n } = useTranslation()
   const [text, setText] = useState(() => (typeof value === 'number' ? formatNumber(value, i18n.language) : isEmpty(value) ? '' : String(value)))
-  return (
+  const input = (
     <input
       autoFocus
       aria-label={label}
@@ -378,6 +401,14 @@ function NumberInput({ schema, value, label, onChange }: { schema: Schema; value
         onChange(parsed === null || (schema.type === 'integer' && !Number.isInteger(parsed)) ? e.target.value : parsed)
       }}
     />
+  )
+  return unit ? (
+    <span className="pg-unit-field">
+      {input}
+      <span className="pg-unit">{unit}</span>
+    </span>
+  ) : (
+    input
   )
 }
 
@@ -583,6 +614,7 @@ function SheetControl(props: ControlProps) {
               required={Boolean(required)}
               onChange={set}
               onDone={DISCRETE.has(control) ? close : () => undefined}
+              unit={unitText(settings)}
             />
           )}
           {hint ? <span className="field-hint pg-hint">{hint}</span> : null}

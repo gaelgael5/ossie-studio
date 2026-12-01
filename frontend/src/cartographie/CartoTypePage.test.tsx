@@ -1157,7 +1157,8 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
     expect(within(inspector()).getByRole('heading', { name: /niveau/ })).toHaveTextContent('Nombre entier')
-    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'default', 'control'])
+    // Un entier : son unité (ticket 8c442f92).
+    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'default', 'control', 'unite', 'unitePosition'])
     await user.click(screen.getByRole('button', { name: 'choisir mots' }))
     expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'control'])
   })

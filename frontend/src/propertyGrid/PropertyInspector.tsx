@@ -134,7 +134,10 @@ const CONTROL_FIELDS: Record<string, string[]> = {
   url_gabarit: ['gabarit', 'onglet'],
 }
 /** Les réglages de contrôle qui ne sont pas des mots-clés du schéma. */
-const CONTROL_KEYS = ['coloration', 'onglet', 'gabarit']
+const CONTROL_KEYS = ['coloration', 'onglet', 'gabarit', 'unite', 'unitePosition']
+/** L'unité d'une propriété numérique (ticket 8c442f92) : 12 caractères au plus. */
+const UNIT_MAX = 12
+const UNIT_POSITIONS = ['apres', 'avant'] as const
 export const TABS = ['nouveau', 'meme'] as const
 
 function tabOf(extension: PropertySettings | undefined): string {
@@ -179,6 +182,36 @@ function withControlSettings(meta: Schema, settings: Settings, deduced: Control,
   // Le contrôle a toujours une valeur (« Automatique » au moins) : pas de choix vide.
   const required = Array.isArray(meta.required) ? (meta.required as string[]) : []
   return { ...meta, properties: props, required: [...required, 'control'] }
+}
+
+/** Les champs de l'unité d'une propriété numérique (ticket 8c442f92). */
+function withUnitSettings(meta: Schema, t: TFunction): Schema {
+  const props = { ...(meta.properties as Record<string, Schema>) }
+  props.unite = { type: 'string', description: t('pgInspHint_unite', { max: UNIT_MAX }) }
+  props.unitePosition = {
+    type: 'string',
+    enum: [...UNIT_POSITIONS],
+    'x-labels': Object.fromEntries(UNIT_POSITIONS.map((p) => [p, t(`pgUnitPosition_${p}`)])),
+    description: t('pgInspHint_unitePosition'),
+  }
+  return { ...meta, properties: props }
+}
+
+/** Les réglages affichés de l'unité. */
+function withUnit(base: Settings, extension: PropertySettings | undefined): Settings {
+  const unit = extension?.unite && typeof extension.unite === 'object' ? (extension.unite as Record<string, unknown>) : undefined
+  const out: Settings = { ...base }
+  if (typeof unit?.texte === 'string') out.unite = unit.texte
+  else delete out.unite
+  out.unitePosition = unit?.position === 'avant' ? 'avant' : 'apres'
+  return out
+}
+
+/** L'entrée `unite` du fichier d'extension (undefined : aucune unité). */
+function unitEntry(next: Settings): Record<string, unknown> | undefined {
+  const text = typeof next.unite === 'string' ? next.unite.trim() : ''
+  if (!text) return undefined
+  return { texte: text, position: next.unitePosition === 'avant' ? 'avant' : 'apres' }
 }
 
 /** L'entrée `controle` du fichier d'extension pour les réglages saisis (undefined :
@@ -369,27 +402,30 @@ export function PropertyInspector({
   const propertyType = typeof current.type === 'string' ? current.type : ''
   const choices = useMemo(() => (onExtension ? (CONTROL_CHOICES[propertyType] ?? []) : []), [onExtension, propertyType])
   const controllable = choices.length > 1
-  const shownBefore = useMemo(
-    () => (controllable ? withControl(before, savedExtension, choices) : shownSettings(before, t)),
-    [controllable, before, savedExtension, t, choices],
-  )
+  // Une propriété numérique a une unité (ticket 8c442f92).
+  const numeric = Boolean(onExtension) && (propertyType === 'integer' || propertyType === 'number')
+  const shownBefore = useMemo(() => {
+    const base = controllable ? withControl(before, savedExtension, choices) : shownSettings(before, t)
+    return numeric ? withUnit(base, savedExtension) : base
+  }, [controllable, numeric, before, savedExtension, t, choices])
   // La saisie refusée, gardée tant qu'elle n'est pas corrigée.
   const [draft, setDraft] = useState<{ settings: Settings; problems: Map<string, string[]> } | null>(null)
   useEffect(() => {
     onInvalid(draft !== null)
   }, [draft, onInvalid])
   useEffect(() => () => onInvalid(false), [onInvalid])
-  const shownCurrent = useMemo(
-    () => (controllable ? withControl(current, extension, choices) : current),
-    [controllable, current, extension, choices],
-  )
+  const shownCurrent = useMemo(() => {
+    const base = controllable ? withControl(current, extension, choices) : current
+    return numeric ? withUnit(base, extension) : base
+  }, [controllable, numeric, current, extension, choices])
   const settings = draft?.settings ?? shownCurrent
   const type = typeof settings.type === 'string' ? settings.type : ''
   const deduced: Control = controlOf(schema)
   const meta = useMemo(() => {
     const base = settingsSchema(type, settings, t, extraSchema)
-    return controllable ? withControlSettings(base, settings, deduced, choices, t) : base
-  }, [type, settings, t, extraSchema, controllable, deduced, choices])
+    const withControls = controllable ? withControlSettings(base, settings, deduced, choices, t) : base
+    return numeric ? withUnitSettings(withControls, t) : withControls
+  }, [type, settings, t, extraSchema, controllable, numeric, deduced, choices])
   const apply = (next: Settings) => {
     const value = rawSettings(next, current)
     for (const key of CONTROL_KEYS) delete value[key]
@@ -407,6 +443,9 @@ export function PropertyInspector({
         problems.set(at, [t(`pgGauge_${problem}`, { max: GAUGE_MAX_STEPS })])
       }
     }
+    if (numeric && typeof next.unite === 'string' && next.unite.trim().length > UNIT_MAX) {
+      problems.set('unite', [t('pgUnitTooLong', { max: UNIT_MAX })])
+    }
     if (controllable && next.control === 'url_gabarit') {
       const problem = templateProblem(typeof next.gabarit === 'string' ? next.gabarit : '', templateFields)
       if (problem) problems.set('gabarit', [t(`pgLinkTemplate_${problem.code}`, { path: problem.path })])
@@ -419,19 +458,26 @@ export function PropertyInspector({
     delete typed.properties
     const valid = fits(settingsSchema(typeof value.type === 'string' ? value.type : '', value, t, extraSchema), typed)
     const entry = controllable ? controlEntry(next) : undefined
-    const shown = controllable
-      ? { ...value, ...withControl({}, entry ? { controle: entry } : {}, choices) }
-      : value
+    const unit = numeric ? unitEntry(next) : undefined
+    let shown: Settings = controllable ? { ...value, ...withControl({}, entry ? { controle: entry } : {}, choices) } : value
+    // Une saisie refusée garde l'unité tapée telle quelle.
+    if (numeric) shown = { ...shown, unite: next.unite, unitePosition: next.unitePosition ?? 'apres' }
     if (!valid || problems.size > 0) {
       setDraft({ settings: shown, problems })
       return
     }
     setDraft(null)
     onApply(value)
-    if (controllable && onExtension) {
+    if ((controllable || numeric) && onExtension) {
       const nextExtension: PropertySettings = { ...(extension ?? {}) }
-      if (entry) nextExtension.controle = entry
-      else delete nextExtension.controle
+      if (controllable) {
+        if (entry) nextExtension.controle = entry
+        else delete nextExtension.controle
+      }
+      if (numeric) {
+        if (unit) nextExtension.unite = unit
+        else delete nextExtension.unite
+      }
       if (JSON.stringify(nextExtension) !== JSON.stringify(extension ?? {})) onExtension(nextExtension)
     }
   }
@@ -441,6 +487,7 @@ export function PropertyInspector({
   const allowed = settingsFor(kind)
   const main = INSPECTOR_KEYS.filter((key) => keys.includes(key) && allowed.includes(key))
   if (controllable) main.push(...(CONTROL_FIELDS[String(settings.control)] ?? []))
+  if (numeric) main.push('unite', 'unitePosition')
   const extras = keys.filter((key) => key.startsWith(EXTRA))
   const sections: Section[] = [
     { label: null, names: main },

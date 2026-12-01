@@ -4,7 +4,7 @@ import { type Control, type Schema, controlOf, controlTypeOf, enumLabel, enumOf,
 import { SVG_PATH_KIND } from './svgPathKind'
 import { GAUGE_KIND } from './gaugeKind'
 import { DISPLAY_KIND } from './display'
-import { formatDate, formatDateTime, formatNumber } from '../format'
+import { formatDate, formatDateTime, formatNumber, withUnit } from '../format'
 import { URL_KIND, URL_TEMPLATE_KIND } from './linkKind'
 import { EMAIL_KIND } from './emailKind'
 
@@ -140,9 +140,16 @@ function Unreadable({ text, reason }: { text: string; reason: string }) {
 // la culture, toutes les décimales ; date courte ; date et heure dans le fuseau du
 // navigateur. Une date mal formée : la valeur brute avec un avertissement.
 
-function NumberView({ value }: KindProps) {
+/** L'unité réglée d'une propriété numérique (`proprietes.<nom>.unite`, ticket 8c442f92). */
+function unitOf(settings: PropertySettings | undefined): { texte?: unknown; position?: unknown } | undefined {
+  const unit = settings?.unite
+  return unit && typeof unit === 'object' ? (unit as { texte?: unknown; position?: unknown }) : undefined
+}
+
+function NumberView({ value, settings }: KindProps) {
   const { i18n } = useTranslation()
-  return <>{typeof value === 'number' ? formatNumber(value, i18n.language) : plainText(value)}</>
+  if (typeof value !== 'number') return <>{plainText(value)}</>
+  return <>{withUnit(formatNumber(value, i18n.language), unitOf(settings), i18n.language)}</>
 }
 
 function DateView({ value }: KindProps) {
@@ -168,7 +175,8 @@ function EnumGrid({ schema, value }: KindProps) {
   return <span>{enumLabel(schema, value)}</span>
 }
 
-function ScaleGrid({ schema, value }: KindProps) {
+function ScaleGrid({ schema, value, settings }: KindProps) {
+  const { i18n } = useTranslation()
   const range = scaleOf(schema)
   const n = Number(value)
   return (
@@ -180,7 +188,7 @@ function ScaleGrid({ schema, value }: KindProps) {
             ))
           : null}
       </span>
-      <span>{`${n} / ${range?.max ?? n}`}</span>
+      <span>{withUnit(`${n} / ${range?.max ?? n}`, unitOf(settings), i18n.language)}</span>
     </span>
   )
 }

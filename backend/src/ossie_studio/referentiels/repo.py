@@ -19,8 +19,10 @@ from ossie_studio.imports.declaration import Import, ImportDeclaration
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.property_controls import (
     check_controls,
+    check_units,
     with_renamed_templates,
     without_unfit_controls,
+    without_unfit_units,
 )
 from ossie_studio.property_display import check_display, needs_icons, without_stale_display
 from ossie_studio.referentiels.errors import ReferentielError
@@ -200,9 +202,11 @@ def model_settings_after(
     )
     renamed_props = {renames.get(k, k): v for k, v in old.items()}
     settings = without_unfit_controls(settings, renamed_props, new)
+    settings = without_unfit_units(settings, renamed_props, new)
     settings = without_stale_display(settings, renamed_props, new)
     before = with_renamed_templates(followed(stored, renames, new), renames)
     check_controls(new, settings, renamed_props, before)
+    check_units(new, settings, renamed_props, before)
     # Affichage par valeur (ticket 1341837e) : icônes connues, couleurs, valeurs de
     # l'énumération ; les icônes ne se lisent que s'il y en a un.
     if needs_icons(settings):

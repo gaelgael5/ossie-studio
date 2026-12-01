@@ -18,8 +18,10 @@ from ossie_studio.cartographie.space import read_cartographie, save_type
 from ossie_studio.errors import ApiError
 from ossie_studio.property_controls import (
     check_controls,
+    check_units,
     with_renamed_templates,
     without_unfit_controls,
+    without_unfit_units,
 )
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.repo import (
@@ -320,3 +322,23 @@ def test_gabarit_dans_un_type_de_carto(tmp_path: Path) -> None:
     with pytest.raises(ApiError) as exc:
         save_type(tmp_path, parse_type("tickets", without), create=False)
     assert exc.value.code == "property_link_template_removed"
+
+
+def test_unite() -> None:
+    """Ticket 8c442f92 : unité d'une propriété numérique, 12 caractères au plus."""
+    integer = {"p": {"type": "integer"}}
+    check_units(integer, {"p": {"unite": {"texte": "j"}}})
+    check_units({"p": {"type": "number"}}, {"p": {"unite": {"texte": "$", "position": "avant"}}})
+
+    def code(props: dict[str, Any], unit: dict[str, Any]) -> str:
+        with pytest.raises(ApiError) as exc:
+            check_units(props, {"p": {"unite": unit}})
+        return exc.value.code
+
+    assert code(integer, {"texte": "x" * 13}) == "property_unit_text"
+    assert code(integer, {"texte": " "}) == "property_unit_text"
+    assert code(integer, {"texte": "j", "position": "dessous"}) == "property_unit_position"
+    assert code({"p": {"type": "string"}}, {"texte": "j"}) == "property_unit_type"
+    entry = {"p": {"unite": {"texte": "j"}, "categorie": "c"}}
+    after = without_unfit_units(entry, integer, {"p": {"type": "string"}})
+    assert after == {"p": {"categorie": "c"}}

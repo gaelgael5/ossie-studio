@@ -54,3 +54,19 @@ export function formatDateTime(value: string, culture: string): string | null {
   if (Number.isNaN(date.getTime())) return null
   return new Intl.DateTimeFormat(culture, { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date)
 }
+
+/** Une valeur formatée avec son unité (ticket 8c442f92) : espace insécable entre valeur
+ *  et unité (« 12 j », « $ 3,500 ») ; `%` après la valeur suit l'usage de la culture
+ *  (collé en anglais, espacé en français). */
+export function withUnit(text: string, unit: { texte?: unknown; position?: unknown } | undefined, culture: string): string {
+  const label = typeof unit?.texte === 'string' ? unit.texte.trim() : ''
+  if (!label) return text
+  if (unit?.position === 'avant') return `${label}\u00a0${text}`
+  if (label === '%') {
+    const parts = new Intl.NumberFormat(culture, { style: 'percent' }).formatToParts(0.12)
+    const at = parts.findIndex((p) => p.type === 'percentSign')
+    const gap = at > 0 && parts[at - 1].type === 'literal' ? parts[at - 1].value : ''
+    return `${text}${gap}%`
+  }
+  return `${text}\u00a0${label}`
+}

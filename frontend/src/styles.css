@@ -7065,3 +7065,14 @@ body.split-dragging {
 .pg-template-preview .mono {
   overflow-wrap: anywhere;
 }
+/* Unité d'une propriété numérique en édition (ticket 8c442f92). */
+.pg-unit-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pg-unit {
+  color: var(--muted);
+  white-space: nowrap;
+}

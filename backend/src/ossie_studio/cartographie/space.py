@@ -168,8 +168,10 @@ from ossie_studio.cartographie.views import (
 )
 from ossie_studio.property_controls import (
     check_controls,
+    check_units,
     with_renamed_templates,
     without_unfit_controls,
+    without_unfit_units,
 )
 from ossie_studio.property_display import DISPLAY_KEY as SETTINGS_DISPLAY_KEY
 from ossie_studio.property_display import (
@@ -960,11 +962,13 @@ def save_type(
         renames,
     )
     after_settings = without_unfit_controls(after_settings, renamed_props, ctype.properties)
+    after_settings = without_unfit_units(after_settings, renamed_props, ctype.properties)
     after_settings = without_stale_display(
         after_settings, renamed_props, ctype.properties, single_before, single_after
     )
     # Un gabarit de lien peut employer la clé, le nom et la documentation de l'objet.
     check_controls(ctype.properties, after_settings, renamed_props, renamed_settings, BASE_FIELDS)
+    check_units(ctype.properties, after_settings, renamed_props, renamed_settings)
     # Affichage par valeur (ticket 1341837e) : icônes connues, couleurs, valeurs de
     # l'énumération ; les icônes ne se lisent que s'il y en a un.
     if needs_icons(after_settings):

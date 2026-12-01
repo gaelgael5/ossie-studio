@@ -275,3 +275,62 @@ def without_unfit_controls(
         if kept:
             out[name] = kept
     return out
+
+
+# --- Unité d'une propriété numérique (ticket 8c442f92) -----------------------------------
+# `proprietes.<propriété>.unite: {texte, position: apres|avant}` ; texte libre court.
+
+UNIT_KEY = "unite"
+UNIT_MAX = 12
+UNIT_POSITIONS = ("apres", "avant")
+NUMERIC_TYPES = frozenset({"integer", "number"})
+
+
+def check_units(
+    properties: Mapping[str, Any],
+    settings: Mapping[str, Mapping[str, Any]],
+    before_properties: Mapping[str, Any] | None = None,
+    before_settings: Mapping[str, Mapping[str, Any]] | None = None,
+) -> None:
+    """Refuse une unité mal réglée : propriété non numérique, texte vide ou de plus de
+    12 caractères, position inconnue. Seul ce que l'enregistrement change est vérifié."""
+    for name, entry in settings.items():
+        unit = entry.get(UNIT_KEY)
+        if unit is None:
+            continue
+        schema = properties.get(name)
+        if (
+            before_settings is not None
+            and before_properties is not None
+            and before_settings.get(name, {}).get(UNIT_KEY) == unit
+            and before_properties.get(name) == schema
+        ):
+            continue
+        kind = schema.get("type") if isinstance(schema, Mapping) else None
+        if kind not in NUMERIC_TYPES:
+            raise ApiError("property_unit_type", property=name, type=str(kind or ""))
+        text = unit.get("texte") if isinstance(unit, Mapping) else None
+        if not isinstance(text, str) or not text.strip() or len(text) > UNIT_MAX:
+            raise ApiError("property_unit_text", property=name, max=UNIT_MAX)
+        position = unit.get("position", UNIT_POSITIONS[0])
+        if position not in UNIT_POSITIONS:
+            raise ApiError("property_unit_position", property=name, position=str(position))
+
+
+def without_unfit_units(
+    settings: Mapping[str, Mapping[str, Any]],
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Une propriété numérique devenue texte perd son unité (le service s'en charge)."""
+    out: dict[str, dict[str, Any]] = {}
+    for name, entry in settings.items():
+        kept = dict(entry)
+        old, new = before.get(name), after.get(name)
+        old_type = old.get("type") if isinstance(old, Mapping) else None
+        new_type = new.get("type") if isinstance(new, Mapping) else None
+        if UNIT_KEY in kept and old_type in NUMERIC_TYPES and new_type not in NUMERIC_TYPES:
+            kept.pop(UNIT_KEY)
+        if kept:
+            out[name] = kept
+    return out
