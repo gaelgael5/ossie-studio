@@ -1,4 +1,4 @@
-import { Suspense } from 'react'
+import { Suspense, type ReactElement } from 'react'
 import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import './i18n'
@@ -9,7 +9,7 @@ import { UnsavedProvider, useUnsaved } from './referentiels/unsaved'
 // Bug 77d48dad : un onglet ouvert avant un redéploiement ne trouve plus un morceau de
 // code chargé à la demande.
 
-function Host({ load }: { load: () => Promise<{ default: () => JSX.Element } | undefined> }) {
+function Host({ load }: { load: () => Promise<{ default: () => ReactElement } | undefined> }) {
   const Editor = lazyChunk(load)
   return (
     <Suspense fallback="…">
