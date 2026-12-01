@@ -39,6 +39,7 @@ import {
   sameValue,
   scaleOf,
 } from './controls'
+import { HelpIcon, helpOf } from './HelpIcon'
 import { objectUiSchema } from './uischema'
 import { GridValue, type PropertySettings, kindOf } from './valueKinds'
 
@@ -479,6 +480,7 @@ function Row({
   messages,
   mark,
   hint,
+  help,
   children,
 }: {
   path: string
@@ -489,17 +491,33 @@ function Row({
   mark?: string
   /** La description de la propriété : au survol du nom, et sous le champ ouvert. */
   hint?: string
+  /** L'aide de la propriété (`description`, ticket 77e13556) : une icône ⓘ à côté du nom. */
+  help?: string
   children: ReactNode
 }) {
   // En formulaire, l'aide se lit sous le libellé plutôt qu'au survol.
   const form = useContext(SheetContext).variant === 'form'
+  // En formulaire, l'aide est déjà en clair : pas d'icône.
+  const showHelp = !form && Boolean(help)
   return (
     <div className={`pg-row${modified ? ' modified' : ''}${messages.length > 0 ? ' invalid' : ''}`} data-testid={`pg-row-${path}`}>
-      <span className="pg-name" title={hint || label}>
-        {label}
-        {required ? <span className="pg-required">{' *'}</span> : null}
-        {mark ? <span className="pg-mark">{mark}</span> : null}
-      </span>
+      {showHelp && help ? (
+        // Le nom se coupe en points de suspension, l'icône reste visible.
+        <span className="pg-name has-help">
+          <span className="pg-name-text" title={label}>
+            {label}
+            {required ? <span className="pg-required">{' *'}</span> : null}
+            {mark ? <span className="pg-mark">{mark}</span> : null}
+          </span>
+          <HelpIcon name={label} text={help} />
+        </span>
+      ) : (
+        <span className="pg-name" title={hint || label}>
+          {label}
+          {required ? <span className="pg-required">{' *'}</span> : null}
+          {mark ? <span className="pg-mark">{mark}</span> : null}
+        </span>
+      )}
       {form && hint ? <span className="pg-help">{hint}</span> : null}
       <div className="pg-cell">
         {children}
@@ -568,7 +586,7 @@ function SheetControl(props: ControlProps) {
   if (control === 'textarea') {
     const text = isEmpty(data) ? '' : String(data)
     return (
-      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hint}>
+      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hint} help={helpOf(schema as Schema)}>
         {editable || text ? (
           <button
             ref={valueButton}
@@ -600,7 +618,7 @@ function SheetControl(props: ControlProps) {
     )
   }
   return (
-    <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hint}>
+    <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hint} help={helpOf(schema as Schema)}>
       {open ? (
         <div className="pg-edit" onKeyDown={onKeyDown} onBlur={onBlur}>
           {KindEdit ? (
@@ -669,7 +687,7 @@ function SheetObject(props: ControlProps) {
   const count = propertiesOf(schema as Schema).filter(([key]) => !isEmpty((data as Record<string, unknown> | undefined)?.[key])).length
   return (
     <>
-      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)}>
+      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)} help={helpOf(schema as Schema)}>
         <button type="button" className="pg-value pg-fold" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
           <span className="pg-fold-mark" aria-hidden="true">
             {unfolded ? '▾' : '▸'}
@@ -714,7 +732,7 @@ function SheetObjectList(props: ControlProps) {
   }
   return (
     <>
-      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)}>
+      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)} help={helpOf(schema as Schema)}>
         <button type="button" className="pg-value pg-fold" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
           <span className="pg-fold-mark" aria-hidden="true">
             {unfolded ? '▾' : '▸'}
@@ -815,7 +833,7 @@ function SheetFlowContracts(props: ControlProps) {
   if (!visible) return null
   const name = label || path
   return (
-    <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)}>
+    <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)} help={helpOf(schema as Schema)}>
       <FlowContractsEditor value={data} editable={editable} onChange={(next) => change(path, next)} />
     </Row>
   )

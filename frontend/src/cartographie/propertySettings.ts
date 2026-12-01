@@ -79,9 +79,10 @@ const MANAGED: Record<string, string[]> = {
 const COMMON = ['type', 'title', 'description']
 
 /** Les réglages que l'Inspecteur montre, dans l'ordre (ticket cfb09a1b) : ceux que
- *  l'éditeur de gauche ne gère pas. La catégorie, montrée en tête, a son propre champ.
- *  Nom, type, caractère requis, description et contraintes se règlent à gauche. */
-export const INSPECTOR_KEYS = ['title', 'default', 'x-multiline', 'display', 'control']
+ *  l'éditeur de gauche ne gère pas, et l'aide (`description`, ticket 77e13556), qu'il
+ *  écrit à la même clé que l'éditeur visuel et le YAML. La catégorie, montrée en tête,
+ *  a son propre champ. Nom, type, caractère requis et contraintes se règlent à gauche. */
+export const INSPECTOR_KEYS = ['title', 'description', 'default', 'x-multiline', 'display', 'control']
 
 /** Le préfixe d'un réglage non géré (lecture seule) : `extra:<mot-clé>`. */
 export const EXTRA = 'extra:'

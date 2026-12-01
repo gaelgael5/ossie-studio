@@ -60,7 +60,7 @@ function num(type: string): Schema {
  *  leur validation à la fiche. `extra` : les réglages propres à un écran (la catégorie
  *  d'un type de carto). */
 export function settingsSchema(type: string, settings: Settings, t: TFunction, extra: Record<string, Schema> = {}): Schema {
-  const hint = (key: string) => t(`pgInspHint_${key}`, { defaultValue: '' })
+  const hint = (key: string) => t(`pgInspHint_${key}`, { defaultValue: '', max: HELP_MAX })
   const props: Record<string, Schema> = {
     name: { type: 'string', pattern: PROPERTY_NAME },
     title: { type: 'string' },
@@ -107,7 +107,8 @@ export function settingsSchema(type: string, settings: Settings, t: TFunction, e
   }
   Object.assign(props, extra)
   props.control = { type: 'string' }
-  props.description = { type: 'string', format: 'textarea' }
+  // L'aide (ticket 77e13556) : texte court, sans mise en forme — un champ d'une ligne.
+  props.description = { type: 'string' }
   for (const key of Object.keys(settings)) {
     if (key.startsWith(EXTRA)) props[key] = {}
   }
@@ -137,6 +138,9 @@ const CONTROL_FIELDS: Record<string, string[]> = {
 }
 /** Les réglages de contrôle qui ne sont pas des mots-clés du schéma. */
 const CONTROL_KEYS = ['coloration', 'onglet', 'gabarit', 'unite', 'unitePosition']
+/** L'aide d'une propriété (ticket 77e13556) : 300 caractères au plus (comme le serveur,
+ *  en caractères et non en unités UTF-16). */
+export const HELP_MAX = 300
 /** L'unité d'une propriété numérique (ticket 8c442f92) : 12 caractères au plus. */
 const UNIT_MAX = 12
 const UNIT_POSITIONS = ['apres', 'avant'] as const
@@ -452,6 +456,11 @@ export function PropertyInspector({
         const at = problem === 'bounds' && !Number.isInteger(value.minimum) ? 'minimum' : 'maximum'
         problems.set(at, [t(`pgGauge_${problem}`, { max: GAUGE_MAX_STEPS })])
       }
+    }
+    // Une aide faite d'espaces est une aide vide : elle disparaît du schéma.
+    if (typeof value.description === 'string' && !value.description.trim()) delete value.description
+    if (typeof value.description === 'string' && [...value.description].length > HELP_MAX) {
+      problems.set('description', [t('pgHelpTooLong', { max: HELP_MAX })])
     }
     if (numeric && typeof next.unite === 'string' && next.unite.trim().length > UNIT_MAX) {
       problems.set('unite', [t('pgUnitTooLong', { max: UNIT_MAX })])

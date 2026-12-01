@@ -181,6 +181,7 @@ from ossie_studio.property_display import (
     with_legacy,
     without_stale_display,
 )
+from ossie_studio.property_help import check_help
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.roundtrip import write_document
 from ossie_studio.schema_extend import (
@@ -969,6 +970,8 @@ def save_type(
     # Un gabarit de lien peut employer la clé, le nom et la documentation de l'objet.
     check_controls(ctype.properties, after_settings, renamed_props, renamed_settings, BASE_FIELDS)
     check_units(ctype.properties, after_settings, renamed_props, renamed_settings)
+    # Aide d'une propriété (ticket 77e13556) : `description`, 300 caractères au plus.
+    check_help(ctype.properties, renamed_props if current else None)
     # Affichage par valeur (ticket 1341837e) : icônes connues, couleurs, valeurs de
     # l'énumération ; les icônes ne se lisent que s'il y en a un.
     if needs_icons(after_settings):

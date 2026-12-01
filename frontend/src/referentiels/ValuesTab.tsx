@@ -11,6 +11,7 @@ import type { RefModel } from './modelRules'
 import { type FieldProblems, ValuePanel } from './ValuePanel'
 import { SplitPane } from '../components/SplitPane'
 import { CompactValue, type PropertySettings, kindKeyOf } from '../propertyGrid/valueKinds'
+import { HelpIcon, helpOf } from '../propertyGrid/HelpIcon'
 import type { Schema } from '../propertyGrid/controls'
 import {
   type Value,
@@ -211,13 +212,16 @@ export function ValuesTab({
         <table className="table">
           <thead>
             <tr>
-              {columns.map(([c]) => (
+              {/* L'aide d'une propriété (ticket 77e13556) : ⓘ à côté du titre de la colonne. */}
+              {columns.map(([c, s]) => (
                 <th key={c}>
-                  {c} {key.includes(c) ? <span className="badge">{t('refKeyBadge')}</span> : null}
+                  <ColumnTitle name={c} schema={s} /> {key.includes(c) ? <span className="badge">{t('refKeyBadge')}</span> : null}
                 </th>
               ))}
-              {complex.map(([c]) => (
-                <th key={c}>{c}</th>
+              {complex.map(([c, s]) => (
+                <th key={c}>
+                  <ColumnTitle name={c} schema={s} />
+                </th>
               ))}
               <th />
             </tr>
@@ -367,5 +371,17 @@ export function ValuesTab({
         </div>
       ) : null}
     </div>
+  )
+}
+
+/** Le titre d'une colonne : le nom de la propriété, et son aide en ⓘ s'il y en a une. */
+function ColumnTitle({ name, schema }: { name: string; schema: Schema }) {
+  const help = helpOf(schema)
+  if (!help) return <>{name}</>
+  return (
+    <span className="th-with-help">
+      {name}
+      <HelpIcon name={name} text={help} />
+    </span>
   )
 }

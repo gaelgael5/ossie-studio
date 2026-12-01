@@ -6109,6 +6109,72 @@ body.split-dragging {
   line-height: 1.4;
   color: var(--muted);
 }
+/* Aide d'une propriété (ticket 77e13556) : une icône ⓘ discrète à côté du nom, l'aide
+   en infobulle au survol et au focus clavier. */
+.pg-name.has-help {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.pg-name-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pg-help-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin-left: 2px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: help;
+  vertical-align: middle;
+}
+.pg-help-icon:hover,
+.pg-help-icon:focus-visible {
+  color: var(--primary);
+}
+.pg-help-icon:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.pg-help-tip {
+  position: fixed;
+  z-index: 1000;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+  text-transform: none;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.pg-help-tip[hidden] {
+  display: none;
+}
+/* L'icône reste sur la ligne du titre de la colonne. */
+.th-with-help {
+  white-space: nowrap;
+}
 .pg-form .pg-cell .select {
   width: 100%;
   min-height: 34px;

@@ -25,6 +25,7 @@ from ossie_studio.property_controls import (
     without_unfit_units,
 )
 from ossie_studio.property_display import check_display, needs_icons, without_stale_display
+from ossie_studio.property_help import check_help
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import (
     dump_model,
@@ -207,6 +208,8 @@ def model_settings_after(
     before = with_renamed_templates(followed(stored, renames, new), renames)
     check_controls(new, settings, renamed_props, before)
     check_units(new, settings, renamed_props, before)
+    # Aide d'une propriété (ticket 77e13556) : `description`, 300 caractères au plus.
+    check_help(new, renamed_props)
     # Affichage par valeur (ticket 1341837e) : icônes connues, couleurs, valeurs de
     # l'énumération ; les icônes ne se lisent que s'il y en a un.
     if needs_icons(settings):

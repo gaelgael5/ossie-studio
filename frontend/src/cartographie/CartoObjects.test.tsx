@@ -560,10 +560,10 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     setup('/cartographie/objets/application/APP-BOUTIQUE', { schema })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
     await startEditing()
-    // En lecture, au survol du nom ; champ ouvert, sous lui.
-    expect(screen.getByTitle('Impact d’une panne sur les ventes')).toHaveTextContent('criticite')
+    // En lecture, l'icône ⓘ à côté du nom (ticket 77e13556) ; champ ouvert, sous lui.
+    expect(screen.getByRole('button', { name: 'Aide : criticite' })).toHaveAccessibleDescription('Impact d’une panne sur les ventes')
     await userEvent.setup().click(screen.getByRole('button', { name: 'Modifier criticite' }))
-    expect(screen.getByText('Impact d’une panne sur les ventes')).toBeInTheDocument()
+    expect(screen.getByText('Impact d’une panne sur les ventes', { selector: '.pg-hint' })).toBeInTheDocument()
   })
 
   it('un tableau d’objets se déplie sur place, ses éléments en retrait', async () => {
@@ -590,7 +590,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const ports = screen.getByRole('button', { name: 'Modifier ports' })
     expect(ports).toHaveTextContent('80')
     expect(ports).toHaveTextContent('443')
-    expect(screen.getByTitle('Ports ouverts')).toHaveTextContent('ports')
+    expect(screen.getByRole('button', { name: 'Aide : ports' })).toHaveAccessibleDescription('Ports ouverts')
   })
 
   it('processus métier : « Ouvrir le détail BPMN » s’il existe, sinon « Créer le détail BPMN » (ticket 7e061c3e)', async () => {

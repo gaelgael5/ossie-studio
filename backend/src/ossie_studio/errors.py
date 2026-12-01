@@ -290,6 +290,7 @@ ERROR_CODES: tuple[str, ...] = (
     "property_unit_text",
     "property_unit_position",
     "property_relative_date_format",
+    "property_help_too_long",
     "property_display_unsupported",
     "property_display_invalid",
     "property_display_rendering",
