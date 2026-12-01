@@ -7173,3 +7173,8 @@ body.split-dragging {
 /* Page « Serveur de mail » (ticket 97b00ec2). */
 .mail-enabled { gap: 8px; align-items: center; font-weight: 600; }
 .mail-test-to { max-width: 320px; }
+
+.signup-minutes { max-width: 140px; }
+
+/* Liens « Créer un compte » / « Mot de passe oublié ? » (epic Inscription). */
+.login-extra { margin: 0; text-align: center; color: var(--muted); }

@@ -69,6 +69,8 @@ const SETTINGS_NAV: NavItem[] = [
   { key: 'navSecrets', to: '/secrets', capability: 'secrets:read', prefix: '/secrets' },
   // Serveur de mail Listmonk (epic Inscription, ticket 97b00ec2).
   { key: 'navMailServer', to: '/serveur-mail', capability: 'settings:read', prefix: '/serveur-mail' },
+  // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
+  { key: 'navSignup', to: '/inscriptions', capability: 'settings:read', prefix: '/inscriptions' },
   { key: 'navConnectors', to: '/oidc/connectors', capability: 'oidc:read', prefix: '/oidc' },
   { key: 'navForges', to: '/forges', capability: 'connections:read', prefix: '/forges' },
   { key: 'navParsingPlugins', to: '/parsing', capability: 'parsing:read', prefix: '/parsing' },

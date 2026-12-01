@@ -13,6 +13,7 @@ from ossie_studio.auth.service import (
     resolve_bootstrap_admin,
     resolve_login,
 )
+from ossie_studio.auth.sessions import open_session
 from ossie_studio.deps import ConnDep, bootstrap_is_done, get_current_user
 from ossie_studio.errors import ApiError
 from ossie_studio.models import OidcConnector
@@ -117,7 +118,7 @@ async def setup(request: Request, conn: ConnDep, body: Credentials) -> dict[str,
     except BootstrapConflictError:
         raise ApiError("admin_already_exists", status_code=409) from None
     request.app.state.bootstrap_done = True
-    request.session["user_id"] = str(user.id)
+    open_session(request, user.id)
     return {"user": user_payload(user)}
 
 
@@ -126,7 +127,7 @@ async def login(request: Request, conn: ConnDep, body: Credentials) -> dict[str,
     user = await resolve_login(conn, body.email.strip(), body.password)
     if user is None:
         raise ApiError("invalid_credentials", status_code=401)
-    request.session["user_id"] = str(user.id)
+    open_session(request, user.id)
     log.info("login_succeeded", user_id=str(user.id))
     return {"user": user_payload(user)}
 

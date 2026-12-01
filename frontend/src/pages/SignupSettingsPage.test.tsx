@@ -1,0 +1,74 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import '../i18n'
+import { SignupSettingsPage } from './SignupSettingsPage'
+
+// Ticket 1061cd69 : la page « Inscriptions ».
+
+const SETTINGS = {
+  signup_enabled: false,
+  allowed_domains: [],
+  profile_id: null,
+  reset_enabled: false,
+  link_minutes: 60,
+  profiles: [{ id: 'p1', name: 'Lecteur' }],
+  offered: { signup: false, reset: false, suspended: null },
+}
+
+function setup(settings: object = SETTINGS) {
+  const puts: unknown[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      let body: unknown = {}
+      if (path === '/api/session') body = { user: { email: 'a@b.c' }, capabilities: ['settings:read', 'settings:write'] }
+      else if (path === '/api/signup/settings') {
+        if (init?.method === 'PUT') puts.push(JSON.parse(String(init.body)))
+        body = settings
+      }
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+    }),
+  )
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter>
+        <SignupSettingsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return puts
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('Inscriptions', () => {
+  it('accepter les inscriptions : profil, domaines (une ligne chacun), mot de passe oublié, durée', async () => {
+    const puts = setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox', { name: 'Accepter les inscriptions' }))
+    await user.selectOptions(screen.getByLabelText('Profil attribué'), 'p1')
+    await user.type(screen.getByLabelText('Domaines permis'), 'Exemple.fr{enter}filiale.exemple.fr')
+    await user.click(screen.getByRole('checkbox', { name: 'Proposer « Mot de passe oublié ? »' }))
+    const minutes = screen.getByLabelText('Durée de validité des liens (minutes)')
+    await user.clear(minutes)
+    await user.type(minutes, '30')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0]).toEqual({
+      signup_enabled: true,
+      allowed_domains: ['Exemple.fr', 'filiale.exemple.fr'],
+      profile_id: 'p1',
+      reset_enabled: true,
+      link_minutes: 30,
+    })
+  })
+
+  it('acceptées mais suspendues faute de serveur de mail : la page le dit et renvoie au serveur de mail', async () => {
+    setup({ ...SETTINGS, signup_enabled: true, profile_id: 'p1', offered: { signup: false, reset: false, suspended: 'mail' } })
+    expect(await screen.findByText(/suspendues : le serveur de mail est désactivé/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Serveur de mail' })).toHaveAttribute('href', '/serveur-mail')
+  })
+})

@@ -204,9 +204,7 @@ async def replace_value(
         async with audited(
             conn, user, UPDATED, "secret", slug, detail={"change": "value_replaced"}
         ) as entry:
-            secret = await db_replace_secret_value(
-                conn, slug, crypto.encrypt(SecretValue(value))
-            )
+            secret = await db_replace_secret_value(conn, slug, crypto.encrypt(SecretValue(value)))
             reset = await db_reset_status_for_secret(conn, slug)
             entry.object_label = secret.label
     except SecretNotFoundError:

@@ -10,6 +10,7 @@ from fastapi import Depends, Request
 from starlette.applications import Starlette
 
 from ossie_studio.auth.service import db_count_users, db_get_user_by_id
+from ossie_studio.auth.sessions import session_still_valid
 from ossie_studio.config import Settings
 from ossie_studio.crypto import CryptoService
 from ossie_studio.drafts.workdir import DraftWorkdir
@@ -58,7 +59,12 @@ async def get_current_user(request: Request, conn: asyncpg.Connection) -> User |
         user_id = uuid.UUID(raw_id)
     except ValueError:
         return None
-    return await db_get_user_by_id(conn, user_id)
+    user = await db_get_user_by_id(conn, user_id)
+    # Sessions révoquées (mot de passe réinitialisé, ticket cdd479c6) : plus reconnue.
+    if user is not None and not session_still_valid(request, user):
+        request.session.clear()
+        return None
+    return user
 
 
 def get_crypto(request: Request) -> CryptoService:

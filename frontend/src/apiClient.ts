@@ -2467,6 +2467,25 @@ export interface MailServer {
   templates: { expected: number; synced: { message: string; language: string; synced_at: string }[] }
 }
 
+/** Le paramétrage des inscriptions (ticket 1061cd69). */
+export interface SignupSettings {
+  signup_enabled: boolean
+  allowed_domains: string[]
+  profile_id: string | null
+  reset_enabled: boolean
+  link_minutes: number
+  profiles: { id: string; name: string }[]
+  offered: { signup: boolean; reset: boolean; suspended: 'mail' | 'profile' | 'url' | null }
+}
+
+export interface SignupSettingsBody {
+  signup_enabled: boolean
+  allowed_domains: string[]
+  profile_id: string | null
+  reset_enabled: boolean
+  link_minutes: number
+}
+
 export interface MailServerBody {
   enabled: boolean
   url: string
@@ -3074,6 +3093,22 @@ export const api = {
     apiFetch<MailServer & { created: number; updated: number }>('/api/mail/templates/sync', { method: 'POST' }),
   sendTestMail: (to: string) =>
     apiFetch<{ ok: boolean }>('/api/mail/test', { method: 'POST', body: JSON.stringify({ to }) }),
+  // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
+  getSignupSettings: () => apiFetch<SignupSettings>('/api/signup/settings'),
+  saveSignupSettings: (body: SignupSettingsBody) =>
+    apiFetch<SignupSettings>('/api/signup/settings', { method: 'PUT', body: JSON.stringify(body) }),
+  getSignupOptions: () => apiFetch<{ inscription: boolean; mot_de_passe_oublie: boolean }>('/api/auth/signup-options'),
+  // Écrans publics de l'epic Inscription (tickets e932a493 et cdd479c6).
+  signup: (body: { email: string; display_name: string; password: string; language: string }) =>
+    apiFetch<{ ok: boolean }>('/api/auth/signup', { method: 'POST', body: JSON.stringify(body) }),
+  confirmSignup: (token: string) =>
+    apiFetch<{ ok: boolean; email: string }>('/api/auth/signup/confirm', { method: 'POST', body: JSON.stringify({ token }) }),
+  forgotPassword: (email: string) =>
+    apiFetch<{ ok: boolean }>('/api/auth/password/forgot', { method: 'POST', body: JSON.stringify({ email }) }),
+  checkResetToken: (token: string) =>
+    apiFetch<{ valid: boolean }>('/api/auth/password/check', { method: 'POST', body: JSON.stringify({ token }) }),
+  resetPassword: (token: string, password: string) =>
+    apiFetch<{ ok: boolean }>('/api/auth/password/reset', { method: 'POST', body: JSON.stringify({ token, password }) }),
   listSecrets: (category?: string) =>
     apiFetch<{
       secrets: {

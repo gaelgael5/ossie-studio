@@ -32,6 +32,14 @@ async def _secret(client: AsyncClient) -> None:
     assert response.status_code == 201
 
 
+def test_l_expediteur_garde_un_nom_avec_parentheses() -> None:
+    from ossie_studio.mail.service import MailServer
+
+    server = MailServer(from_email="no-reply@ossie.test", from_name="Ossie Studio (test)")
+    assert server.sender() == '"Ossie Studio (test)" <no-reply@ossie.test>'
+    assert MailServer(from_email="a@b.fr", from_name="Ossie").sender() == "Ossie <a@b.fr>"
+
+
 def test_chaque_message_a_un_modele_par_langue_avec_un_sujet() -> None:
     templates = all_templates()
     assert len(templates) == len(MESSAGES) * len(LANGUAGES)

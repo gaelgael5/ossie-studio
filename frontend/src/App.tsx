@@ -7,9 +7,11 @@ import { useSession } from './hooks'
 import { sessionCapabilities } from './apiClient'
 import { SetupPage } from './pages/SetupPage'
 import { LoginPage } from './pages/LoginPage'
+import { ForgotPasswordPage, ResetPasswordPage, SignupConfirmPage, SignupPage } from './pages/AccountPages'
 import { HomePage } from './pages/HomePage'
 import { SecretsPage } from './pages/SecretsPage'
 import { MailServerPage } from './pages/MailServerPage'
+import { SignupSettingsPage } from './pages/SignupSettingsPage'
 import { ConnectorsPage } from './pages/ConnectorsPage'
 import { ForgesPage } from './pages/ForgesPage'
 import { SpacesPage } from './pages/SpacesPage'
@@ -110,6 +112,11 @@ function AppRoutes() {
     <Layout>
       <Routes>
         <Route path="/status" element={<StatusPage />} />
+        {/* Écrans d'avant la connexion (epic Inscription) : ouverts sans session. */}
+        <Route path="/inscription" element={<SignupPage />} />
+        <Route path="/inscription/confirmer" element={<SignupConfirmPage />} />
+        <Route path="/mot-de-passe/oublie" element={<ForgotPasswordPage />} />
+        <Route path="/mot-de-passe/nouveau" element={<ResetPasswordPage />} />
         <Route
           path="/setup"
           element={bootstrap_required ? <SetupPage /> : <Navigate to="/" replace />}
@@ -173,6 +180,7 @@ function AppRoutes() {
         <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
         <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />
         <Route path="/serveur-mail" element={gate('settings:read', <MailServerPage />)} />
+        <Route path="/inscriptions" element={gate('settings:read', <SignupSettingsPage />)} />
         <Route path="/oidc/connectors" element={gate('oidc:read', <ConnectorsPage />)} />
         <Route path="/forges" element={gate('connections:read', <ForgesPage />)} />
         <Route path="/parsing" element={gate('parsing:read', <ParsingPluginsPage />)} />
