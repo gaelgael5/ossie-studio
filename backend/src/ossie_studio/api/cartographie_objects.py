@@ -73,6 +73,7 @@ from ossie_studio.cartographie.space import (
     save_object,
     save_object_rules,
 )
+from ossie_studio.cartographie.view_data import object_views
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.spaces.branch_service import db_get_branch
@@ -333,6 +334,9 @@ def _detail(
             for p in space.presentations.get(obj.type, [])
             if p.relation in space.types
         ],
+        # Vues des relations réglées dans son type (ticket 9dcdab3d), formats livrés
+        # seulement ; les relations qu'elles montrent restent dans la liste.
+        "vues": object_views(space, ref, obj.type),
     }
 
 

@@ -61,7 +61,9 @@ from ossie_studio.cartographie.space import (
     save_labels,
     save_links,
     save_presentations,
+    save_views,
 )
+from ossie_studio.cartographie.views import MAX_VIEWS, view_from_entry
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.referentiels.values import key_of
@@ -663,6 +665,50 @@ class PresentationsBody(BaseModel):
     presentations: list[PresentationBody] = Field(
         default_factory=list, max_length=MAX_PRESENTATIONS * 10
     )
+
+
+class ViewBody(BaseModel):
+    """Une vue des relations (ticket 9dcdab3d) : format, titre, puis les clés du format,
+    contrôlées par le serveur selon le format."""
+
+    model_config = ConfigDict(extra="allow")
+    format: str = Field(max_length=40)
+    # Le plafond métier (80) est refusé avec un code nommé ; ici, une borne de sécurité.
+    titre: str = Field(default="", max_length=1000)
+
+
+class ViewsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Le plafond métier est refusé avec un code nommé ; ici, une borne de sécurité.
+    vues: list[ViewBody] = Field(default_factory=list, max_length=MAX_VIEWS * 10)
+
+
+@router.put("/types/{slug}/vues")
+async def save_views_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: ViewsBody,
+) -> dict[str, object]:
+    """Remplace les vues des relations dans la fiche des objets du type (ticket
+    9dcdab3d), dans le brouillon."""
+    items = [view_from_entry(b.model_dump()) for b in body.vues]
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        _none, revision = await target.write(
+            f"vues des relations dans les fiches du type {slug}",
+            lambda root: save_views(root, slug, items),
+        )
+        space = await target.cartographie()
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {"vues": [v.payload() for v in space.views.get(slug, [])], "revision": revision}
 
 
 @router.put("/types/{slug}/presentations")

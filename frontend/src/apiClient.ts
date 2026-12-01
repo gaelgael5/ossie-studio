@@ -1848,6 +1848,8 @@ export interface CartoTypeDetail {
   labels?: CartoTypeLabel[]
   /** Présentation des objets reliés dans la fiche des objets (ticket 2db5c355). */
   presentations?: CartoPresentation[]
+  /** Vues des relations (ticket 9dcdab3d), formats inconnus compris. */
+  vues?: CartoView[]
   /** Propriétés masquées dans les grilles des objets (ticket cfb749d4). */
   hidden?: string[]
   /** Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate. */
@@ -2091,6 +2093,8 @@ export interface CartoObjectDetail {
   computed?: { property: string; mode: CartoComputed['mode'] }[]
   /** La présentation des objets reliés réglée dans son type (ticket 2db5c355). */
   presentations?: CartoObjectPresentation[]
+  /** Vues des relations réglées dans le type, formats livrés seulement (ticket 9dcdab3d). */
+  vues?: CartoView[]
 }
 
 /** Une présentation des objets reliés (section `presentations` du type) : format,
@@ -2130,6 +2134,14 @@ export interface CartoPresentation {
   /** Treemap (ticket 9c0553e1) : la propriété des objets du deuxième niveau qui choisit
    *  la couleur de leur bloc. */
   couleur_par?: string
+}
+
+/** Une vue des relations (ticket 9dcdab3d) : son format, son titre, puis les clés propres
+ *  au format. */
+export interface CartoView {
+  format: string
+  titre?: string
+  [key: string]: unknown
 }
 
 /** La taille des blocs d'un treemap (ticket faf9d73f) : le nombre d'objets reliés par une
@@ -3448,6 +3460,11 @@ export const api = {
     apiFetch<CartoDisplay & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/affichage/${encodeURIComponent(property)}`,
       { method: 'PUT', body: JSON.stringify({ rules }) },
+    ),
+  saveCartoViews: (spaceId: string, branchId: string, slug: string, vues: CartoView[]) =>
+    apiFetch<{ vues: CartoView[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/vues`,
+      { method: 'PUT', body: JSON.stringify({ vues }) },
     ),
   saveCartoPresentations: (spaceId: string, branchId: string, slug: string, presentations: CartoPresentation[]) =>
     apiFetch<{ presentations: CartoPresentation[]; revision: string | null }>(

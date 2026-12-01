@@ -6621,6 +6621,9 @@ body.split-dragging {
 .carto-cap-legend-values { list-style: none; margin: 0; padding: 0; gap: 12px; flex-wrap: wrap; font-size: 0.85rem; }
 .carto-cap-legend-values > li { gap: 5px; align-items: center; }
 .carto-cap-swatch { width: 12px; height: 12px; border-radius: 999px; border: 1px solid var(--border-strong); flex: none; }
+/* Vues des relations (ticket 9dcdab3d) : une zone par vue, sur toute la largeur. */
+.carto-view-band { min-width: 0; }
+.carto-view-unknown { flex: 0 1 260px; }
 /* Treemap (ticket faf9d73f) : une surface de hauteur fixe, des blocs positionnés en
    pixels ; un bloc du premier niveau a son nom en bandeau, ses blocs dedans. */
 .carto-treemap-band { min-width: 0; }

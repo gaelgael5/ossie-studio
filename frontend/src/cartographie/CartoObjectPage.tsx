@@ -46,6 +46,8 @@ import { RelationTable } from './RelationTable'
 import { RelationTree } from './RelationTree'
 import { RelationCapabilities } from './RelationCapabilities'
 import { RelationTreemap } from './RelationTreemap'
+import { ObjectViews } from './TypeViews'
+import { VIEW_FORMATS } from './viewFormats'
 import { objectColor } from '../propertyGrid/controls'
 import { lazyChunk } from '../lazyChunk'
 
@@ -626,7 +628,10 @@ function ObjectEditor({
         // Présentations réglées dans le type (ticket 2db5c355) : un bandeau sous
         // l'identité, sur toute la largeur (Gael : « peut aller jusqu'au bout à droite »).
         const bands = detail?.presentations ?? []
-        return bands.length > 0 && detail ? (
+        // Vues des relations (ticket 9dcdab3d) : sous les présentations, sur toute la
+        // largeur ; seuls les formats connus de l'écran.
+        const hasViews = (detail?.vues ?? []).some((v) => VIEW_FORMATS[v.format])
+        return (bands.length > 0 || hasViews) && detail ? (
           <div className="carto-object-layout">
             <div className="stack">{identityBlock}</div>
             <div className="stack">{relationsBlock}</div>
@@ -646,6 +651,7 @@ function ObjectEditor({
                   <RelationChevrons key={`${i}-${p.relation}-${p.sens}`} detail={detail} presentation={p} />
                 ),
               )}
+              <ObjectViews detail={detail} />
             </div>
             <div className="stack">{propertiesBlock}</div>
             <div className="stack">{sideBlocks}</div>
