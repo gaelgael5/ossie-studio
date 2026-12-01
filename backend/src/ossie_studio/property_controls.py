@@ -36,6 +36,9 @@ EMAIL = "email"
 # Lien construit sur un gabarit d'URL (ticket 04b3b489) : `{$.chemin}` désigne une valeur
 # de l'objet, chemins imbriqués possibles.
 URL_TEMPLATE = "url_gabarit"
+# Date affichée en relatif (« il y a 3 mois », ticket e16e6698).
+RELATIVE_DATE = "date_relative"
+DATE_FORMATS = frozenset({"date", "date-time"})
 # Où s'ouvre un lien : nouvel onglet (défaut) ou le même (ticket 06e46d8b).
 TABS = ("nouveau", "meme")
 
@@ -159,6 +162,14 @@ def _check_template(
         raise ApiError("property_link_template_path", property=name, path=f"$.{path}")
 
 
+def _check_relative_date(
+    name: str, schema: Mapping[str, Any], _control: Mapping[str, Any], _ctx: Context
+) -> None:
+    """Date relative : une propriété texte au format `date` ou `date-time`."""
+    if schema.get("type") != "string" or schema.get("format") not in DATE_FORMATS:
+        raise ApiError("property_relative_date_format", property=name)
+
+
 Check = Callable[[str, Mapping[str, Any], Mapping[str, Any], Context], None]
 
 # Les contrôles connus et la vérification de chacun (schéma de la propriété, réglage).
@@ -167,6 +178,7 @@ CHECKS: dict[str, Check] = {
     URL: _check_url,
     EMAIL: _check_email,
     URL_TEMPLATE: _check_template,
+    RELATIVE_DATE: _check_relative_date,
 }
 # Les types JSON Schema que chaque contrôle accepte : une propriété qui en sort perd son
 # contrôle (le service du fichier d'extension s'en charge, ticket 2cdb871a).
@@ -175,6 +187,7 @@ REQUIRED_TYPE: dict[str, frozenset[str]] = {
     URL: frozenset({"string"}),
     EMAIL: frozenset({"string"}),
     URL_TEMPLATE: SCALAR_TYPES,
+    RELATIVE_DATE: frozenset({"string"}),
 }
 
 

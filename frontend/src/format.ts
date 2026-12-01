@@ -70,3 +70,36 @@ export function withUnit(text: string, unit: { texte?: unknown; position?: unkno
   }
   return `${text}\u00a0${label}`
 }
+
+/** Une date ou une date et heure ISO lue en date (minuit local pour une date seule) ;
+ *  null : illisible. */
+function dateOf(value: string): Date | null {
+  const m = DATE.exec(value)
+  if (m) {
+    const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])]
+    const date = new Date(year, month - 1, day)
+    return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null
+  }
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return null
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+const DAY = 24 * 60 * 60 * 1000
+
+/** La distance d'une date à aujourd'hui dans la culture (ticket e16e6698) : « aujourd'hui »,
+ *  « hier », « il y a 5 jours », « il y a 3 mois », « dans 2 ans » — jours jusqu'à 30,
+ *  mois jusqu'à 12, puis années ; avec la date exacte de la culture. null : illisible. */
+export function relativeDate(value: string, culture: string, now: Date = new Date()): { text: string; exact: string } | null {
+  const date = dateOf(value)
+  if (!date) return null
+  const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((start(date) - start(now)) / DAY)
+  const format = new Intl.RelativeTimeFormat(culture, { numeric: 'auto' })
+  let text: string
+  if (Math.abs(days) <= 30) text = format.format(days, 'day')
+  else if (Math.abs(Math.round(days / 30.44)) <= 12) text = format.format(Math.round(days / 30.44), 'month')
+  else text = format.format(Math.round(days / 365.25), 'year')
+  const exact = DATE.test(value) ? formatDate(value, culture) : formatDateTime(value, culture)
+  return { text, exact: exact ?? value }
+}

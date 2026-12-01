@@ -4,7 +4,7 @@ import { type Control, type Schema, controlOf, controlTypeOf, enumLabel, enumOf,
 import { SVG_PATH_KIND } from './svgPathKind'
 import { GAUGE_KIND } from './gaugeKind'
 import { DISPLAY_KIND } from './display'
-import { formatDate, formatDateTime, formatNumber, withUnit } from '../format'
+import { formatDate, formatDateTime, formatNumber, relativeDate, withUnit } from '../format'
 import { URL_KIND, URL_TEMPLATE_KIND } from './linkKind'
 import { EMAIL_KIND } from './emailKind'
 
@@ -216,6 +216,21 @@ function ColorGrid({ value }: KindProps) {
   )
 }
 
+/** Une date en relatif (contrôle `date_relative`, ticket e16e6698) : la distance à
+ *  aujourd'hui dans la culture, la date exacte en infobulle et dans le nom accessible ;
+ *  identique en grille et en liste. Pas de couleur selon l'échéance (décision de Gael). */
+function RelativeDateView({ value }: KindProps) {
+  const { t, i18n } = useTranslation()
+  if (value === undefined || value === null || value === '') return null
+  const shown = relativeDate(String(value), i18n.language)
+  if (!shown) return <Unreadable text={String(value)} reason={t('pvDateInvalid')} />
+  return (
+    <time className="pv-relative-date" dateTime={String(value)} title={shown.exact} aria-label={`${shown.text} (${shown.exact})`}>
+      {shown.text}
+    </time>
+  )
+}
+
 function LongGrid({ value }: KindProps) {
   return <span className="pg-long">{String(value)}</span>
 }
@@ -258,5 +273,7 @@ registerKind('url', URL_KIND)
 registerKind('uri', URL_KIND)
 // Lien par gabarit (ticket 04b3b489) : `{$.chemin}` remplacé par les valeurs de l'objet.
 registerKind('url_gabarit', URL_TEMPLATE_KIND)
+// Date relative (ticket e16e6698) : réglée (`controle: date_relative`).
+registerKind('date_relative', { Grid: RelativeDateView, Compact: RelativeDateView })
 // E-mail en mailto (ticket 39c5e8f0) : réglé (`controle: email`) ou `format: email`.
 registerKind('email', EMAIL_KIND)

@@ -121,12 +121,14 @@ export function settingsSchema(type: string, settings: Settings, t: TFunction, e
 /** Les contrôles qu'on choisit dans l'Inspecteur, par type de propriété (epics
  *  « Property grid - … ») : « auto » est le contrôle déduit du schéma (aucune entrée
  *  dans le fichier d'extension). Jauge à traits (ticket 2cdb871a), lien (06e46d8b),
- *  e-mail (39c5e8f0), lien par gabarit (04b3b489). */
+ *  e-mail (39c5e8f0), lien par gabarit (04b3b489), date relative (e16e6698). */
 export const CONTROL_CHOICES: Record<string, string[]> = {
   integer: ['auto', GAUGE, 'url_gabarit'],
   number: ['auto', 'url_gabarit'],
-  string: ['auto', 'url', 'email', 'url_gabarit'],
+  string: ['auto', 'url', 'email', 'url_gabarit', 'date_relative'],
 }
+/** Les contrôles qui ne valent que pour certains formats (une date relative : une date). */
+const CONTROL_FORMATS: Record<string, string[]> = { date_relative: ['date', 'date-time'] }
 /** Les réglages propres à un contrôle, montrés sous lui quand il est choisi. */
 const CONTROL_FIELDS: Record<string, string[]> = {
   [GAUGE]: ['minimum', 'maximum', 'coloration'],
@@ -220,6 +222,7 @@ function controlEntry(next: Settings): Record<string, unknown> | undefined {
   if (next.control === GAUGE) return { type: GAUGE, coloration: next.coloration === 'amelioration' ? 'amelioration' : 'risque' }
   if (next.control === 'url') return { type: 'url', onglet: next.onglet === 'meme' ? 'meme' : 'nouveau' }
   if (next.control === 'email') return { type: 'email' }
+  if (next.control === 'date_relative') return { type: 'date_relative' }
   if (next.control === 'url_gabarit')
     return { type: 'url_gabarit', gabarit: typeof next.gabarit === 'string' ? next.gabarit : '', onglet: next.onglet === 'meme' ? 'meme' : 'nouveau' }
   return undefined
@@ -400,7 +403,14 @@ export function PropertyInspector({
   // Une propriété dont l'écran gère les réglages d'affichage : son contrôle se choisit
   // parmi ceux de son type (« Automatique », « Jauge à traits », « Lien (URL) »…).
   const propertyType = typeof current.type === 'string' ? current.type : ''
-  const choices = useMemo(() => (onExtension ? (CONTROL_CHOICES[propertyType] ?? []) : []), [onExtension, propertyType])
+  const propertyFormat = typeof schema.format === 'string' ? schema.format : ''
+  const choices = useMemo(
+    () =>
+      onExtension
+        ? (CONTROL_CHOICES[propertyType] ?? []).filter((c) => !CONTROL_FORMATS[c] || CONTROL_FORMATS[c].includes(propertyFormat))
+        : [],
+    [onExtension, propertyType, propertyFormat],
+  )
   const controllable = choices.length > 1
   // Une propriété numérique a une unité (ticket 8c442f92).
   const numeric = Boolean(onExtension) && (propertyType === 'integer' || propertyType === 'number')

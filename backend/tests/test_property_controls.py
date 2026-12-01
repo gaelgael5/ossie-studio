@@ -342,3 +342,13 @@ def test_unite() -> None:
     entry = {"p": {"unite": {"texte": "j"}, "categorie": "c"}}
     after = without_unfit_units(entry, integer, {"p": {"type": "string"}})
     assert after == {"p": {"categorie": "c"}}
+
+
+def test_date_relative() -> None:
+    """Ticket e16e6698 : date relative sur un texte au format date ou date-time."""
+    relative = {"controle": {"type": "date_relative"}}
+    check_controls({"p": {"type": "string", "format": "date"}}, {"p": relative})
+    check_controls({"p": {"type": "string", "format": "date-time"}}, {"p": relative})
+    with pytest.raises(ApiError) as exc:
+        check_controls({"p": {"type": "string"}}, {"p": relative})
+    assert exc.value.code == "property_relative_date_format"

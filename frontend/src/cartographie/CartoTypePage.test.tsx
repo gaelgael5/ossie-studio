@@ -1145,10 +1145,17 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     expect(row('title')).toHaveTextContent('Libellé affiché de la propriété.')
     expect(within(inspector()).queryByRole('searchbox')).not.toBeInTheDocument()
     expect(within(inspector()).queryByRole('button', { name: /Définition|Contraintes/ })).not.toBeInTheDocument()
-    // Le contrôle d'un texte se choisit (tickets 06e46d8b, 39c5e8f0) : automatique, lien
-    // ou e-mail, pas de jauge.
+    // Le contrôle d'un texte se choisit (tickets 06e46d8b, 39c5e8f0, 04b3b489) : automatique,
+    // lien, e-mail ou gabarit, pas de jauge.
     await userEvent.setup().click(within(inspector()).getByRole('button', { name: 'Modifier Contrôle de la fiche' }))
-    expect(within(row('control')).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Date (auto)', 'Lien (URL)', 'E-mail', 'Lien par gabarit'])
+    // Une date : la date relative en plus (ticket e16e6698), cinq choix dans une liste.
+    expect(within(row('control')).getAllByRole('option').map((o) => o.textContent).filter((t) => t !== '—')).toEqual([
+      'Date (auto)',
+      'Lien (URL)',
+      'E-mail',
+      'Lien par gabarit',
+      'Date relative',
+    ])
   })
 
   it('un nombre : pas de « Plusieurs lignes » ; une liste : pas de valeur par défaut (critère 2)', async () => {
