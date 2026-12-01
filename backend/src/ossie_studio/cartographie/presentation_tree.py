@@ -61,7 +61,7 @@ def _number(value: Any) -> float | None:
     return None
 
 
-def _related(
+def related(
     space: Cartographie, ref: str, relation_type: str, direction: str, objects: tuple[str, ...]
 ) -> list[tuple[str, str]]:
     """Les objets reliés à `ref` par un type de relation, dans un sens, selon un filtre
@@ -88,7 +88,7 @@ def children(space: Cartographie, ref: str, presentation: Presentation) -> list[
     valeurs en sont, sinon alphabétique ; sans valeur, à la fin ; à égalité, par nom).
     Rend des couples (référence de la relation, référence de l'objet relié)."""
     found: list[tuple[str, str, Any, str]] = []
-    for relation_ref, other_ref in _related(
+    for relation_ref, other_ref in related(
         space, ref, presentation.relation, presentation.direction, presentation.objects
     ):
         relation = space.objects[relation_ref][1]
@@ -151,9 +151,7 @@ def _tags(
     for label in labels:
         items = [
             _tag(space, other_ref, label)
-            for _r, other_ref in _related(
-                space, ref, label.relation, label.direction, label.objects
-            )
+            for _r, other_ref in related(space, ref, label.relation, label.direction, label.objects)
         ]
         groups.append(sorted(items, key=lambda i: (str(i["name"]).casefold(), i["ref"])))
     return groups
@@ -172,7 +170,7 @@ def node_size(space: Cartographie, ref: str, size: Size) -> float | None:
     """La taille d'un bloc de treemap : nombre d'objets reliés, ou valeur numérique
     positive ou nulle de la propriété (None sinon)."""
     if size.by == SIZE_COUNT:
-        return float(len(_related(space, ref, size.relation, size.direction, size.objects)))
+        return float(len(related(space, ref, size.relation, size.direction, size.objects)))
     value = _number(space.objects[ref][1].properties.get(size.property))
     return value if value is not None and value >= 0 else None
 

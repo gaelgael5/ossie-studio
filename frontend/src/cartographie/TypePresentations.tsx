@@ -484,7 +484,7 @@ function TreeLabelsEditor({
 }
 
 /** Le filtre sur les objets reliés : leurs types (ticket f827943f) ; aucun : tous. */
-function ObjectsFilter({
+export function ObjectsFilter({
   objectTypes,
   value,
   rank,

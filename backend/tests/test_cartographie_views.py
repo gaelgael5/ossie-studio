@@ -166,3 +166,126 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
         f"{base}/types/chaine/vues", json={"vues": [{"format": "radar"}]}
     )
     assert (refused.status_code, refused.json()["error"]) == (400, "carto_view_format_unknown")
+
+
+# --- Matrice, mode Couverture (ticket a6024b5f) ----------------------------------------------
+
+
+def _obj(type_slug: str, key: str, name: str, extra: str = "") -> tuple[str, str]:
+    return (
+        f"cartographie/objets/{type_slug}/{key.lower()}.yaml",
+        f"cle: {key}\ntype: {type_slug}\nnom: {name}\n{extra}",
+    )
+
+
+def _rel(type_slug: str, key: str, source: str, target: str, name: str = "") -> tuple[str, str]:
+    return _obj(type_slug, key, name or key, f"source: {source}\ncible: {target}\n")
+
+
+# La chaîne OOH se compose de deux étapes, qui se composent de sous-capacités ; des
+# applications les supportent (Paie deux fois Mesure) ; Archive ne supporte rien.
+MATRIX_FILES: dict[str, str] = {
+    **FILES,
+    **dict(
+        [
+            (
+                "cartographie/types/application.schema.yaml",
+                "title: Application\nx-archimate: ApplicationComponent\n",
+            ),
+            ("cartographie/types/supporte.schema.yaml", "title: Supporte\nx-archimate: Serving\n"),
+            _obj("etape", "E2", "Collecte"),
+            _obj("etape", "S1", "Mesure"),
+            _obj("etape", "S2", "Analyse"),
+            _obj("etape", "S3", "Tournées"),
+            _rel("compose", "C2", "chaine/OOH", "etape/E2"),
+            _rel("compose", "C11", "etape/E1", "etape/S1"),
+            _rel("compose", "C12", "etape/E1", "etape/S2"),
+            _rel("compose", "C21", "etape/E2", "etape/S3"),
+            _obj("application", "PAIE", "Paie"),
+            _obj("application", "CRM", "CRM"),
+            _obj("application", "ARCH", "Archive"),
+            _rel("supporte", "P1", "application/PAIE", "etape/S1", "calcul"),
+            _rel("supporte", "P2", "application/PAIE", "etape/S1", "contrôle"),
+            _rel("supporte", "P3", "application/CRM", "etape/S2"),
+            _rel("supporte", "P4", "application/CRM", "etape/S3"),
+        ]
+    ),
+}
+
+COVERAGE = {
+    "format": "matrice",
+    "titre": "Couverture applicative",
+    "mode": "couverture",
+    "lignes": {"relation": "compose", "sens": "sortantes", "profondeur": 2},
+    "colonnes": {"relation": "supporte", "sens": "entrantes", "objets": ["application"]},
+}
+
+
+def test_matrice_couverture_lignes_groupees_et_cases(tmp_path: Path) -> None:
+    """Critères 1 et 2 : sous-capacités groupées par étape en lignes (par nom), applications
+    en colonnes (par nom, seulement celles qui ont une case), une case par couple avec les
+    relations comptées."""
+    _write(tmp_path, MATRIX_FILES)
+    save_views(tmp_path, "chaine", [view_from_entry(COVERAGE)])
+    space = read_cartographie(tmp_path)
+    [view] = object_views(space, "chaine/OOH", "chaine")
+    matrix = view["matrice"]
+    assert [g["name"] for g in matrix["groupes"]] == ["Collecte", "Conception"]
+    assert [(r["name"], r["groupe"]) for r in matrix["lignes"]] == [
+        ("Tournées", 0),
+        ("Analyse", 1),
+        ("Mesure", 1),
+    ]
+    # Archive ne supporte aucune sous-capacité : pas de colonne.
+    assert [c["name"] for c in matrix["colonnes"]] == ["CRM", "Paie"]
+    cells = {(c["ligne"], c["colonne"]): c["relations"] for c in matrix["cases"]}
+    assert set(cells) == {(0, 0), (1, 0), (2, 1)}
+    assert [(r["ref"], r["label"]) for r in cells[(2, 1)]] == [
+        ("supporte/P1", "calcul"),
+        ("supporte/P2", "contrôle"),
+    ]
+    assert matrix["tronque"] is False
+    # Profondeur 1 : les étapes en lignes, aucune application ne les supporte directement.
+    flat = {**COVERAGE, "lignes": {**COVERAGE["lignes"], "profondeur": 1}}
+    save_views(tmp_path, "chaine", [view_from_entry(flat)])
+    [view] = object_views(read_cartographie(tmp_path), "chaine/OOH", "chaine")
+    assert [(r["name"], r["groupe"]) for r in view["matrice"]["lignes"]] == [
+        ("Collecte", None),
+        ("Conception", None),
+    ]
+    assert view["matrice"]["colonnes"] == [] and view["matrice"]["cases"] == []
+
+
+def test_matrice_tronquee_a_50(tmp_path: Path) -> None:
+    """Critère 4 : 60 lignes → les 50 premières, et la mention."""
+    many = dict(
+        [_obj("etape", f"X{i:02d}", f"Étape {i:02d}") for i in range(60)]
+        + [_rel("compose", f"CX{i:02d}", "chaine/OOH", f"etape/X{i:02d}") for i in range(60)]
+    )
+    _write(tmp_path, {**MATRIX_FILES, **many})
+    flat = {**COVERAGE, "lignes": {"relation": "compose", "sens": "sortantes", "profondeur": 1}}
+    save_views(tmp_path, "chaine", [view_from_entry(flat)])
+    [view] = object_views(read_cartographie(tmp_path), "chaine/OOH", "chaine")
+    assert len(view["matrice"]["lignes"]) == 50 and view["matrice"]["tronque"] is True
+
+
+@pytest.mark.parametrize(
+    ("patch", "code"),
+    [
+        ({"mode": "radar"}, "view_mode_unknown"),
+        ({"lignes": "compose"}, "view_entry_invalid"),
+        ({"lignes": {"relation": "inconnue"}}, "view_relation_unknown"),
+        ({"colonnes": {"relation": "supporte", "sens": "partout"}}, "view_direction_unknown"),
+        (
+            {"colonnes": {"relation": "supporte", "sens": "entrantes", "objets": ["inconnu"]}},
+            "view_object_type_unknown",
+        ),
+        ({"lignes": {"relation": "compose", "profondeur": 3}}, "view_depth_invalid"),
+    ],
+)
+def test_matrice_refus_nommes(tmp_path: Path, patch: dict[str, Any], code: str) -> None:
+    _write(tmp_path, MATRIX_FILES)
+    with pytest.raises(CartographieError) as exc:
+        save_views(tmp_path, "chaine", [view_from_entry({**COVERAGE, **patch})])
+    assert exc.value.code == code
+    assert exc.value.detail["rank"] == 1

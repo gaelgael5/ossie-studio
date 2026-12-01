@@ -2136,6 +2136,17 @@ export interface CartoPresentation {
   couleur_par?: string
 }
 
+/** Les données d'une vue « Matrice » (ticket a6024b5f), calculées par le serveur :
+ *  `lignes[i].groupe` est l'index de son parent dans `groupes` (profondeur 2) ; une case
+ *  porte les relations comptées. */
+export interface CartoMatrixData {
+  groupes: CartoTreeTag[]
+  lignes: (CartoTreeTag & { groupe: number | null })[]
+  colonnes: CartoTreeTag[]
+  cases: { ligne: number; colonne: number; relations: (CartoTreeTag & { label: string })[] }[]
+  tronque: boolean
+}
+
 /** Une vue des relations (ticket 9dcdab3d) : son format, son titre, puis les clés propres
  *  au format. */
 export interface CartoView {

@@ -6624,6 +6624,35 @@ body.split-dragging {
 /* Vues des relations (ticket 9dcdab3d) : une zone par vue, sur toute la largeur. */
 .carto-view-band { min-width: 0; }
 .carto-view-unknown { flex: 0 1 260px; }
+/* Matrice (ticket a6024b5f) : en-têtes de lignes et de colonnes fixes, défilement dans la
+   zone dans les deux sens ; paliers de couleur posés sur les cases. */
+.carto-matrix-editor { flex: 1 1 100%; gap: 6px; }
+.carto-matrix-editor > .select { width: 200px; }
+.carto-matrix-wrap { max-height: 480px; max-width: 100%; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.carto-matrix { border-collapse: separate; border-spacing: 0; font-size: 0.85rem; }
+.carto-matrix th, .carto-matrix td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 0; }
+.carto-matrix thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); vertical-align: bottom; }
+.carto-matrix tbody th { position: sticky; left: 0; z-index: 1; background: var(--panel); text-align: left; }
+.carto-matrix thead th.carto-matrix-corner { left: 0; z-index: 3; min-width: 180px; }
+.carto-matrix-head {
+  all: unset; box-sizing: border-box; cursor: pointer; display: block; padding: 6px 8px;
+  max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--primary); font-weight: 600;
+}
+.carto-matrix-colhead { max-width: 120px; }
+.carto-matrix-head:hover { text-decoration: underline; }
+.carto-matrix-head.active { background: var(--primary); color: var(--primary-fg); }
+.carto-matrix-head:focus-visible, .carto-matrix-cell:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.carto-matrix-group th { background: var(--muted-bg); }
+.carto-matrix-group td { background: var(--muted-bg); }
+.carto-matrix-grouphead { color: var(--text); text-transform: none; }
+.carto-matrix td { min-width: 44px; height: 32px; text-align: center; }
+.carto-matrix-empty { background: var(--panel); }
+.carto-matrix-cell { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; height: 100%; min-height: 32px; line-height: 32px; font-weight: 600; text-align: center; }
+.carto-matrix-cell.active { box-shadow: inset 0 0 0 2px var(--text); }
+.carto-matrix .carto-matrix-hl, .carto-matrix tr.carto-matrix-hl > th { box-shadow: inset 0 0 0 9999px rgba(11, 110, 106, 0.08); }
+.carto-matrix-legend { gap: 12px; }
+.carto-matrix-counted { border-top: 1px solid var(--border); padding-top: 10px; gap: 6px; }
+.carto-matrix-counted-list { list-style: none; margin: 0; padding: 0; gap: 4px; }
 /* Treemap (ticket faf9d73f) : une surface de hauteur fixe, des blocs positionnés en
    pixels ; un bloc du premier niveau a son nom en bandeau, ses blocs dedans. */
 .carto-treemap-band { min-width: 0; }

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.view_matrix import MATRIX, check_matrix
 
 VIEWS_KEY = "vues"
 # Au-delà, la fiche devient une pile de zones (Gael : 5, comme les présentations).
@@ -60,7 +61,7 @@ class ViewContext:
 
 
 # Le contrôle propre à chaque format livré : refus nommés avec le rang.
-VIEW_CHECKS: dict[str, Callable[[View, int, ViewContext], None]] = {}
+VIEW_CHECKS: dict[str, Callable[[View, int, ViewContext], None]] = {MATRIX: check_matrix}
 
 
 def view_formats() -> tuple[str, ...]:

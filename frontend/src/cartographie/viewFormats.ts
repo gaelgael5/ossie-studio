@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react'
 import type { CartoObjectDetail, CartoView } from '../apiClient'
+import { MATRIX_FORMAT } from './MatrixView'
 
 // Le registre des formats de vue des relations (ticket 9dcdab3d) : chaque format livré
 // (matrice, Sankey, voisinage) y déclare son nom, sa vue vierge, son éditeur de réglage
@@ -35,4 +36,7 @@ export interface ViewFormat {
   incomplete?: (view: CartoView) => boolean
 }
 
-export const VIEW_FORMATS: Record<string, ViewFormat> = {}
+export const VIEW_FORMATS: Record<string, ViewFormat> = {
+  // Matrice (ticket a6024b5f).
+  matrice: MATRIX_FORMAT,
+}

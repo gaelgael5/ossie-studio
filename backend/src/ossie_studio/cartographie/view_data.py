@@ -8,10 +8,14 @@ from collections.abc import Callable
 from typing import Any
 
 from ossie_studio.cartographie.space import Cartographie
+from ossie_studio.cartographie.view_matrix import MATRIX
+from ossie_studio.cartographie.view_matrix_data import build_matrix
 from ossie_studio.cartographie.views import View, view_formats
 
 # Les données propres à chaque format, calculées depuis l'objet de la fiche.
-VIEW_BUILDERS: dict[str, Callable[[Cartographie, str, View], dict[str, Any]]] = {}
+VIEW_BUILDERS: dict[str, Callable[[Cartographie, str, View], dict[str, Any]]] = {
+    MATRIX: build_matrix
+}
 
 
 def object_views(space: Cartographie, ref: str, type_slug: str) -> list[dict[str, Any]]:

@@ -38,10 +38,20 @@ describe('Bloc « Vues des relations » (ticket 9dcdab3d)', () => {
   })
 
   it('sans format livré : aucune vue, ajout désactivé avec une indication', () => {
+    const delivered = { ...VIEW_FORMATS }
+    for (const key of Object.keys(VIEW_FORMATS)) delete VIEW_FORMATS[key]
+    try {
+      block([])
+      expect(screen.getByRole('button', { name: '+ Ajouter une vue' })).toBeDisabled()
+      expect(screen.getByText('Aucun format de vue n’est encore disponible.')).toBeInTheDocument()
+    } finally {
+      Object.assign(VIEW_FORMATS, delivered)
+    }
+  })
+
+  it('sans vue : la phrase le dit', () => {
     block([])
     expect(screen.getByRole('region', { name: 'Vues des relations' })).toHaveTextContent('Aucune vue.')
-    expect(screen.getByRole('button', { name: '+ Ajouter une vue' })).toBeDisabled()
-    expect(screen.getByText('Aucun format de vue n’est encore disponible.')).toBeInTheDocument()
   })
 
   it('un format inconnu est montré, déplacé, et renvoyé tel quel (critère 2)', async () => {
@@ -76,9 +86,8 @@ describe('Bloc « Vues des relations » (ticket 9dcdab3d)', () => {
     }
     const calls: { method?: string; body?: string }[] = []
     stub(calls)
-    block([])
+    block([{ format: 'essai', relation: '' }])
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: '+ Ajouter une vue' }))
     expect(screen.getByRole('combobox', { name: 'Format de la vue 1' })).toHaveValue('essai')
     const save = screen.getByRole('button', { name: 'Enregistrer les vues' })
     expect(save).toBeDisabled()
