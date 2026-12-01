@@ -432,7 +432,7 @@ Code : `api/cartographie_processes.py` (routes sous
 
 ### L'éditeur d'un processus (feature 48335b93)
 
-Le composant `urban-bpmn` (paquet `urban-bpmn==0.1.1`) est servi par l'application sous
+Le composant `urban-bpmn` (paquet `urban-bpmn==0.1.2`) est servi par l'application sous
 `/api/bpmn` (`urban_bpmn.mount`). Code : `cartographie/process_tools.py`, routes dans
 `api/cartographie_processes.py`, front `CartoProcessPage.tsx`, `ProcessEditor.tsx`,
 `urbanBpmn.ts`.

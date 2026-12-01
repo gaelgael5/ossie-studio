@@ -42,26 +42,12 @@ export interface DmnElement extends HTMLElement {
   readonly lastError: string | undefined
 }
 
-/**
- * urban-dmn 0.1.0 garde dans son paquet des `process.env.NODE_ENV` que sa compilation
- * aurait dû remplacer : sans `process`, le module s'arrête au chargement. En attendant
- * une version corrigée du paquet, Ossie déclare le strict nécessaire, et seulement si
- * rien ne le déclare déjà. À retirer dès que le paquet ne s'en sert plus.
- */
-function declareProcessForUrbanDmn() {
-  const scope = globalThis as { process?: unknown }
-  if (scope.process === undefined) {
-    scope.process = { env: { NODE_ENV: 'production' }, versions: {}, platform: 'browser', cwd: () => '/' }
-  }
-}
-
 /** Chargé une fois pour toute la page. */
 let loading: Promise<void> | null = null
 
 export function loadUrbanDmn(): Promise<void> {
   if (customElements.get(DMN_TAG)) return Promise.resolve()
   if (loading === null) {
-    declareProcessForUrbanDmn()
     loading = new Promise<void>((resolve, reject) => {
       const script = document.createElement('script')
       script.type = 'module'
