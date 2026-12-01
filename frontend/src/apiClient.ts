@@ -2103,7 +2103,7 @@ export interface CartoPresentationColumn {
 }
 
 export interface CartoPresentation {
-  format: 'chevrons' | 'tableau' | 'arbre' | 'capacites'
+  format: 'chevrons' | 'tableau' | 'arbre' | 'capacites' | 'treemap'
   relation: string
   sens: 'sortantes' | 'entrantes'
   ordre?: string
@@ -2122,13 +2122,35 @@ export interface CartoPresentation {
   /** Texte d'une carte sans étiquette (format `capacites`, ticket 92014f4f) ; absent :
    *  « en amélioration continue ». */
   texte_sans_etiquette?: string
+  /** Treemap (ticket faf9d73f) : la taille d'un bloc du deuxième niveau ; absente : tous
+   *  égaux. */
+  taille?: CartoTreemapSize
+  /** Treemap : texte d'un bloc sans valeur ; absent : « en amélioration continue ». */
+  texte_sans_valeur?: string
 }
+
+/** La taille des blocs d'un treemap (ticket faf9d73f) : le nombre d'objets reliés par une
+ *  relation, ou la valeur d'une propriété numérique de l'objet. */
+export type CartoTreemapSize =
+  | { selon: 'nombre'; relation: string; sens: 'sortantes' | 'entrantes'; objets?: string[] }
+  | { selon: 'propriete'; propriete: string }
 
 /** Une relation d'étiquettes d'un arbre : type de relation, sens, filtre par type d'objet. */
 export interface CartoTreeLabelSpec {
   relation: string
   sens: 'sortantes' | 'entrantes'
   objets?: string[]
+  /** Carte de capacités (ticket 91a0bb9c) : la propriété des objets étiquetés qui
+   *  choisit la couleur de leur étiquette. */
+  couleur_par?: string
+}
+
+/** Les couleurs d'une relation d'étiquettes (ticket 91a0bb9c) : la propriété, son titre,
+ *  ses valeurs dans l'ordre des couleurs (celui de son `enum`, sinon alphabétique). */
+export interface CartoTagColorScale {
+  propriete: string
+  titre: string
+  valeurs: string[]
 }
 
 /** Un objet montré en étiquette sur un nœud d'arbre (ticket 1fb8fac3). */
@@ -2139,6 +2161,9 @@ export interface CartoTreeTag {
   type: string
   type_title: string
   documentation: string
+  /** La valeur de la propriété `couleur_par` de sa relation, en texte (ticket 91a0bb9c) ;
+   *  null : non renseignée ; absente : pas de couleur réglée. */
+  valeur?: string | null
 }
 
 /** Un nœud de l'arbre d'une présentation, construit par le serveur (ticket 1b8195c5). */
@@ -2156,6 +2181,9 @@ export interface CartoTreeNode {
   enfants: CartoTreeNode[]
   /** Par relation d'étiquettes réglée, ses objets rangés par nom (ticket 1fb8fac3). */
   etiquettes?: CartoTreeTag[][]
+  /** Treemap (ticket faf9d73f) : la taille du bloc, si un critère est réglé ; null : sans
+   *  valeur. */
+  taille?: number | null
 }
 
 export interface CartoObjectPresentation extends CartoPresentation {
@@ -2166,6 +2194,11 @@ export interface CartoObjectPresentation extends CartoPresentation {
   arbre?: { noeuds: CartoTreeNode[]; tronque: boolean }
   /** Le titre de chaque relation d'étiquettes, dans l'ordre du réglage. */
   tree_label_titles?: string[]
+  /** Les couleurs de chaque relation d'étiquettes, dans l'ordre du réglage ; null : sans
+   *  couleur (carte de capacités, ticket 91a0bb9c). */
+  tree_label_colors?: (CartoTagColorScale | null)[]
+  /** Treemap : le titre du critère de taille (relation ou propriété). */
+  size_title?: string
 }
 
 /** Une valeur de l'objet dans un référentiel lié : `empty` (rien à vérifier),

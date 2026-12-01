@@ -7,6 +7,7 @@ import '../i18n'
 import type { CartoObjectDetail, CartoObjectPresentation, CartoTreeNode, CartoTreeTag } from '../apiClient'
 import { RelationCapabilities } from './RelationCapabilities'
 import { TypePresentations } from './TypePresentations'
+import { TAG_NEUTRAL, TAG_PALETTE } from './tagPalette'
 
 // Le rendu Markdown réel (BlockNote) n'a pas sa place ici : le texte suffit.
 vi.mock('../components/MarkdownEditor', () => ({ default: ({ initial }: { initial: string }) => <div data-testid="markdown">{initial}</div> }))
@@ -161,5 +162,104 @@ describe('Objets reliés en carte de capacités (ticket 92014f4f)', () => {
         { format: 'capacites', relation: 'compose', sens: 'sortantes', etiquettes: [{ relation: 'supporte', sens: 'entrantes' }], texte_sans_etiquette: 'À couvrir' },
       ],
     })
+  })
+})
+
+// Ticket 91a0bb9c : la couleur des étiquettes « Supporte » selon la criticité des
+// applications (enum Gold, Silver, Bronze), avec sa légende.
+
+function rated(key: string, valeur: string | null): CartoTreeTag {
+  return { ...app(key), valeur }
+}
+
+const RATED = [
+  node('E1', 'Conception', [node('S1', 'Mesure', [], [rated('A', 'Gold'), rated('B', 'Bronze')]), node('S2', 'Analyse', [], [])]),
+  node('E2', 'Collecte', [node('S3', 'Retour', [], [rated('C', 'Silver'), rated('D', null)])]),
+]
+
+const COLORS = [{ propriete: 'criticite', titre: 'Criticité', valeurs: ['Gold', 'Silver', 'Bronze'] }]
+
+describe('Couleur des étiquettes selon une propriété (ticket 91a0bb9c)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('trois couleurs dans l’ordre de l’enum, légende Gold / Silver / Bronze (critère 1)', () => {
+    show(presentation(RATED, { tree_label_colors: COLORS }))
+    const gold = screen.getByRole('button', { name: 'Supporte : App A (Criticité : Gold)' })
+    const silver = screen.getByRole('button', { name: 'Supporte : App C (Criticité : Silver)' })
+    const bronze = screen.getByRole('button', { name: 'Supporte : App B (Criticité : Bronze)' })
+    expect(gold).toHaveStyle({ background: TAG_PALETTE[0].background })
+    expect(silver).toHaveStyle({ background: TAG_PALETTE[1].background })
+    expect(bronze).toHaveStyle({ background: TAG_PALETTE[2].background })
+    expect(gold).toHaveAttribute('title', 'Supporte · Criticité : Gold')
+    const legend = screen.getByRole('group', { name: 'Légende' })
+    expect(legend).toHaveTextContent('Supporte · Criticité')
+    expect(within(legend).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Gold', 'Silver', 'Bronze', 'Non renseigné'])
+  })
+
+  it('une application sans criticité : couleur neutre, « Non renseigné » (critère 2)', () => {
+    show(presentation(RATED, { tree_label_colors: COLORS }))
+    const none = screen.getByRole('button', { name: 'Supporte : App D (Criticité : Non renseigné)' })
+    expect(none).toHaveStyle({ background: TAG_NEUTRAL.background })
+  })
+
+  it('sans couleur réglée : pas de légende, étiquettes inchangées (critère 3)', () => {
+    show(presentation(RATED))
+    expect(screen.queryByRole('group', { name: 'Légende' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Supporte : App A' })).not.toHaveAttribute('style')
+  })
+
+  it('plus de valeurs que de couleurs : les suivantes en neutre, et la légende le dit', async () => {
+    const values = ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8']
+    const many = [node('E1', 'Conception', [node('S1', 'Mesure', [], values.map((v, i) => rated(`K${i}`, v)))])]
+    show(presentation(many, { tree_label_colors: [{ propriete: 'p', titre: 'Niveau', valeurs: values }] }))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Montrer les 4 autres « Supporte »' }))
+    expect(screen.getByRole('button', { name: /App K5/ })).toHaveStyle({ background: TAG_PALETTE[5].background })
+    expect(screen.getByRole('button', { name: /App K7/ })).toHaveStyle({ background: TAG_NEUTRAL.background })
+    const legend = screen.getByRole('group', { name: 'Légende' })
+    expect(legend).toHaveTextContent('Autres valeurs (2)')
+    expect(legend).not.toHaveTextContent('Non renseigné')
+  })
+
+  it('réglage : « Couleur selon » parmi les propriétés des types étiquetés', async () => {
+    const calls: { method?: string; path: string; body?: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        calls.push({ method: init?.method, path, body: init?.body as string | undefined })
+        let body: unknown = {}
+        if (init?.method === 'PUT') body = { ...JSON.parse(String(init.body)), revision: 'r1' }
+        else if (path.endsWith('/types/application'))
+          body = { slug: 'application', document: { properties: { criticite: { title: 'Criticité', enum: ['Gold', 'Silver', 'Bronze'] } } } }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    const relations = [{ slug: 'compose', title: 'Compose' }, { slug: 'supporte', title: 'Supporte' }]
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TypePresentations spaceId="S" branchId="B" slug="chaine" saved={[]} relationTypes={relations} objectTypes={[{ slug: 'application', title: 'Application' }]} readOnly={false} />
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '+ Ajouter une présentation' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Format de la présentation 1' }), 'capacites')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Relation de la présentation 1' }), 'compose')
+    await user.click(screen.getByRole('button', { name: '+ Étiquettes' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Relation des étiquettes 2 de la présentation 1' }), 'supporte')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Sens des étiquettes 2 de la présentation 1' }), 'entrantes')
+    const color = screen.getByRole('combobox', { name: 'Couleur des étiquettes 2 de la présentation 1' })
+    await within(color).findByRole('option', { name: 'Criticité (Application)' })
+    await user.selectOptions(color, 'criticite')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer la présentation' }))
+    const put = calls.filter((c) => c.method === 'PUT').at(-1)!
+    expect(JSON.parse(put.body!).presentations[0].etiquettes).toEqual([{ relation: 'supporte', sens: 'entrantes', couleur_par: 'criticite' }])
+  })
+
+  it('un arbre ne propose pas de couleur', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TypePresentations spaceId="S" branchId="B" slug="chaine" saved={[{ format: 'arbre', relation: 'compose', sens: 'sortantes', etiquettes: [{ relation: 'supporte', sens: 'entrantes' }] }]} relationTypes={[{ slug: 'compose', title: 'Compose' }, { slug: 'supporte', title: 'Supporte' }]} objectTypes={[]} readOnly={false} />
+      </QueryClientProvider>,
+    )
+    expect(screen.queryByRole('combobox', { name: /Couleur des étiquettes/ })).not.toBeInTheDocument()
   })
 })

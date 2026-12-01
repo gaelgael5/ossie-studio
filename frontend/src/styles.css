@@ -6611,6 +6611,16 @@ body.split-dragging {
 .carto-cap-card > .carto-tree-tags { margin-left: 0; justify-content: flex-start; }
 .carto-cap-none { margin: 0; padding: 8px 2px; }
 .carto-presentation-empty-text { width: 260px; flex: none; }
+/* Couleur des étiquettes selon une propriété (ticket 91a0bb9c) : couleurs posées sur
+   l'étiquette ; la légende au-dessus de la carte. */
+.carto-tree-tag.carto-tree-tag-colored { border-color: transparent; }
+.carto-tree-tag-2 .carto-tree-tag.carto-tree-tag-colored { border-color: currentColor; }
+.carto-tree-tag.carto-tree-tag-colored.active { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+.carto-cap-legend { gap: 4px; margin-bottom: 10px; }
+.carto-cap-legend-line { gap: 10px; flex-wrap: wrap; align-items: center; }
+.carto-cap-legend-values { list-style: none; margin: 0; padding: 0; gap: 12px; flex-wrap: wrap; font-size: 0.85rem; }
+.carto-cap-legend-values > li { gap: 5px; align-items: center; }
+.carto-cap-swatch { width: 12px; height: 12px; border-radius: 999px; border: 1px solid var(--border-strong); flex: none; }
 .carto-chevron-link:hover { text-decoration: underline; }
 .carto-chevron-order {
   font-family: var(--mono);

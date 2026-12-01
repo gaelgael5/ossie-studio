@@ -226,7 +226,52 @@ function ColumnsEditor({
 
 /** Les étiquettes d'un arbre (ticket 1fb8fac3) : une deuxième et une troisième relation,
  * chacune avec son sens et son filtre par type d'objet, montrées sur chaque nœud. */
+/** La couleur des étiquettes d'une carte de capacités (ticket 91a0bb9c) : une propriété
+ * des types d'objet étiquetés (ceux du filtre, sinon tous), ou aucune. */
+function ColorBySelect({
+  spaceId,
+  branchId,
+  objectTypes,
+  value,
+  n,
+  rank,
+  disabled,
+  onChange,
+}: {
+  spaceId: string
+  branchId: string
+  objectTypes: { slug: string; title: string }[]
+  value: string
+  n: number
+  rank: number
+  disabled: boolean
+  onChange: (value: string) => void
+}) {
+  const { t } = useTranslation()
+  const { objectProps } = usePropertyChoices(spaceId, branchId, '', objectTypes)
+  return (
+    <select
+      className="select"
+      aria-label={t('cartoTreeLabelColorOf', { n, rank })}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="">{t('cartoTreeLabelColorNone')}</option>
+      {[...objectProps].map(([name, label]) => (
+        <option key={name} value={name}>
+          {label}
+        </option>
+      ))}
+      {value && !objectProps.has(value) ? <option value={value}>{value}</option> : null}
+    </select>
+  )
+}
+
 function TreeLabelsEditor({
+  spaceId,
+  branchId,
+  colorable,
   relationTypes,
   objectTypes,
   value,
@@ -234,6 +279,10 @@ function TreeLabelsEditor({
   disabled,
   onChange,
 }: {
+  spaceId: string
+  branchId: string
+  /** Carte de capacités : chaque ligne choisit aussi la couleur de ses étiquettes. */
+  colorable: boolean
   relationTypes: { slug: string; title: string }[]
   objectTypes: { slug: string; title: string }[]
   value: CartoTreeLabelSpec[]
@@ -283,6 +332,18 @@ function TreeLabelsEditor({
               label={t('cartoTreeLabelObjectsOf', { n, rank })}
               onChange={(objets) => set(i, { objets })}
             />
+            {colorable ? (
+              <ColorBySelect
+                spaceId={spaceId}
+                branchId={branchId}
+                objectTypes={label.objets?.length ? objectTypes.filter((ot) => label.objets?.includes(ot.slug)) : objectTypes}
+                value={label.couleur_par ?? ''}
+                n={n}
+                rank={rank}
+                disabled={disabled}
+                onChange={(couleur_par) => set(i, { couleur_par: couleur_par || undefined })}
+              />
+            ) : null}
             {!disabled ? (
               <IconButton
                 icon="remove"
@@ -389,6 +450,7 @@ export function TypePresentations({
               relation: e.relation,
               sens: e.sens,
               ...(e.objets?.length ? { objets: e.objets } : {}),
+              ...(r.format === 'capacites' && e.couleur_par ? { couleur_par: e.couleur_par } : {}),
             })),
           }
         : {}),
@@ -500,6 +562,9 @@ export function TypePresentations({
               ) : null}
               {row.format === 'arbre' || row.format === 'capacites' ? (
                 <TreeLabelsEditor
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  colorable={row.format === 'capacites'}
                   relationTypes={relationTypes}
                   objectTypes={objectTypes}
                   value={row.etiquettes ?? []}
