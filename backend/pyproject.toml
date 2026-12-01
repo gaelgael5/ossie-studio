@@ -34,7 +34,7 @@ dependencies = [
     "snowflake-connector-python>=3.12",
     "urban-archimate==0.2.3",
     "urban-bpmn==0.1.2",
-    "urban-dmn==0.1.1",  # éditeur des décisions DMN, ticket 370d1409
+    "urban-dmn==0.2.0",  # éditeur des décisions DMN, ticket 370d1409
     "openpyxl==3.1.5",
     "lxml>=5.3",  # schéma BPMN 2.0 (XSD) et XPath sur un fichier gardé tel quel
     "graphql-core==3.2.6",  # lecture des contrats GraphQL (SDL et introspection), ticket e98c93a1
