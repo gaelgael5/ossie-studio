@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { PropertySettings } from '../propertyGrid/valueKinds'
 import type { FieldProblems } from '../referentiels/ValuePanel'
 import { PropertySheet } from '../propertyGrid/PropertySheet'
 import type { SheetVariant } from '../propertyGrid/PropertySheet'
@@ -49,6 +50,7 @@ export function FoldedProperties({
   variant,
   label,
   onErrors,
+  settings,
 }: {
   schema: Props
   values: Props
@@ -67,6 +69,8 @@ export function FoldedProperties({
   label?: string
   /** Les propriétés en erreur selon le schéma du type. */
   onErrors?: (paths: Set<string>) => void
+  /** Les réglages d'affichage des propriétés du type (contrôle, ticket 3d47f578). */
+  settings?: Record<string, PropertySettings>
 }) {
   const { t } = useTranslation()
   const all = propertyNames(schema)
@@ -109,6 +113,7 @@ export function FoldedProperties({
           label={label ?? t('cartoProperties')}
           onChange={onChange}
           onErrors={onErrors}
+          settings={settings}
         />
       ) : null}
       {folded.length > 0 ? (

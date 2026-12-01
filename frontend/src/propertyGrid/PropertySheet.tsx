@@ -214,7 +214,7 @@ function sheetAjv() {
 function ValueView({ schema, value, control, settings }: { schema: Schema; value: unknown; control: Control; settings?: PropertySettings }) {
   const { t } = useTranslation()
   const form = useContext(SheetContext).variant === 'form'
-  if (isEmpty(value)) {
+  if (isEmpty(value) && !kindOf(schema, settings).showsEmpty) {
     if (!form) return <span className="pg-empty">{EMPTY}</span>
     return <span className="pg-empty">{control === 'switch' ? t('pgNo') : t('pgFormEmpty')}</span>
   }
@@ -549,7 +549,7 @@ function SheetControl(props: ControlProps) {
       {open ? (
         <div className="pg-edit" onKeyDown={onKeyDown} onBlur={onBlur}>
           {KindEdit ? (
-            <KindEdit schema={schema as Schema} value={data} settings={settings} label={name} onChange={set} />
+            <KindEdit schema={schema as Schema} value={data} settings={settings} label={name} required={Boolean(required)} onChange={set} />
           ) : (
             <Editor
               control={control}

@@ -373,6 +373,7 @@ export function RelateDialog({
             {schema ? (
               <FoldedProperties
                 schema={schema}
+                settings={choice?.proprietes}
                 values={properties}
                 opened={opened}
                 readOnly={false}

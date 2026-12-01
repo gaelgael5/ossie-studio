@@ -2059,6 +2059,8 @@ export interface CartoRelationTypeChoice {
   /** Définition propre au type (ticket 46a0d9b1) ; vide : celle du concept ArchiMate. */
   definition?: string
   object_schema: Record<string, unknown>
+  /** Réglages d'affichage de ses propriétés (contrôle, ticket 3d47f578). */
+  proprietes?: Record<string, Record<string, unknown>>
   /** Le schéma du type (titre, `x-archimate`, propriétés ajoutées), pour le composant de diagramme. */
   type_schema: Record<string, unknown>
 }
@@ -2097,6 +2099,8 @@ export interface CartoObjectDetail {
   referentiel_links?: CartoObjectReferentielLink[]
   /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */
   categories?: CartoCategories
+  /** Les réglages d'affichage des propriétés de son type (contrôle, ticket 3d47f578). */
+  proprietes?: Record<string, Record<string, unknown>>
   /** Ses champs calculés (ticket 3846b80d) : « chaque_enregistrement » en lecture seule. */
   computed?: { property: string; mode: CartoComputed['mode'] }[]
   /** La présentation des objets reliés réglée dans son type (ticket 2db5c355). */

@@ -322,6 +322,9 @@ def _detail(
         "categories": cleaned(
             space.categories.get(obj.type, TypeCategories()), ctype.properties if ctype else {}
         ).payload(),
+        # Les réglages d'affichage des propriétés de son type (contrôle, ticket
+        # 3d47f578) : les grilles et les listes les rendent selon le registre.
+        "proprietes": space.settings.get(obj.type, {}),
         # Ses champs calculés (ticket 3846b80d) : « chaque_enregistrement » est en
         # lecture seule sur la fiche, « une_fois » se modifie après la création.
         # Pour une relation, celles de son couple de types l'emportent (ticket 692dcd89).
@@ -807,6 +810,8 @@ def relation_choices(space: Cartographie, source: str, cible: str) -> dict[str, 
                 # montre celle du concept ArchiMate.
                 "definition": space.definitions.get(t.slug, ""),
                 "object_schema": properties_schema(t, cat.get(t.archimate)),
+                # Réglages d'affichage de ses propriétés (contrôle, ticket 3d47f578).
+                "proprietes": space.settings.get(t.slug, {}),
                 # Le schéma du type, tel que le reçoit le composant de diagramme
                 # (délégué `allowedRelations` : grille de propriétés d'une relation).
                 "type_schema": space.component_type(t.slug),

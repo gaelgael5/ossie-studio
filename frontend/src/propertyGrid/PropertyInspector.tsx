@@ -3,10 +3,10 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { createAjv } from '@jsonforms/core'
 import { PropertySheet } from './PropertySheet'
-import { type Control, type Schema, controlOf } from './controls'
+import { type Control, type Schema, controlOf, controlTypeOf } from './controls'
 import { type Section, sheetUiSchema } from './uischema'
 import type { PropertySettings } from './valueKinds'
-import { COLORATIONS, GAUGE, GAUGE_MAX_STEPS, GaugePreview, colorationOf, controlTypeOf, scaleProblem } from './gauge'
+import { COLORATIONS, GAUGE, GAUGE_MAX_STEPS, GaugePreview, colorationOf, scaleProblem } from './gauge'
 import {
   EXTRA,
   INSPECTOR_KEYS,

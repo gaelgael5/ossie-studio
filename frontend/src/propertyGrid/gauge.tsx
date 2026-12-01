@@ -1,6 +1,7 @@
-import { type CSSProperties, type KeyboardEvent, useState } from 'react'
+import { type CSSProperties, type KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Schema } from './controls'
+import { controlTypeOf } from './controls'
 import type { PropertySettings } from './valueKinds'
 
 // La jauge à traits (epic « Property grid - Jauge à traits pour les propriétés
@@ -26,16 +27,6 @@ export interface GaugeScale {
   min: number
   max: number
   coloration: Coloration
-}
-
-/** Le contrôle réglé dans les réglages d'une propriété (`controle.type`), s'il y en a. */
-export function controlTypeOf(settings: PropertySettings | undefined): string | undefined {
-  const control = settings?.controle
-  if (typeof control === 'string') return control
-  if (control && typeof control === 'object' && typeof (control as Record<string, unknown>).type === 'string') {
-    return (control as Record<string, unknown>).type as string
-  }
-  return undefined
 }
 
 /** La coloration réglée (défaut : risque). */
@@ -160,6 +151,12 @@ export function GaugeEdit({
   const { t } = useTranslation()
   const [hover, setHover] = useState<number | null>(null)
   const current = inScale(value, scale) ? value : null
+  // `autoFocus` de React ne vaut que pour les champs de formulaire : le curseur reçoit
+  // le focus ici, pour que le clavier serve dès l'ouverture.
+  const slider = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (autoFocus) slider.current?.focus()
+  }, [autoFocus])
   const keys = (e: KeyboardEvent) => {
     const step: Record<string, number> = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }
     let next: number | null = null
@@ -186,7 +183,7 @@ export function GaugeEdit({
         aria-valuenow={current ?? undefined}
         aria-valuetext={current === null ? t('pvGaugeEmpty') : `${current}/${scale.max}`}
         className="pv-gauge-slider"
-        autoFocus={autoFocus}
+        ref={slider}
         onKeyDown={keys}
       >
         <Bars scale={scale} value={value} hover={hover} onPick={(n) => onChange(n)} onHover={setHover} />

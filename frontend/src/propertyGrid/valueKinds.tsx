@@ -1,8 +1,9 @@
 import type { ComponentType, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ValueIcon } from '../components/ValueIcon'
-import { type Control, type Schema, controlOf, enumLabel, enumOf, isEmpty, itemsOf, scaleOf } from './controls'
+import { type Control, type Schema, controlOf, controlTypeOf, enumLabel, enumOf, isEmpty, itemsOf, scaleOf } from './controls'
 import { SVG_PATH_KIND } from './svgPathKind'
+import { GAUGE_KIND } from './gaugeKind'
 
 // Le registre des rendus de valeurs (ticket 5b64404c, epic « Property grid - Socle des
 // affichages de propriété »). Gael (01/12/2026) : « c'est toute l'application », et
@@ -29,6 +30,8 @@ export interface KindProps {
 
 export interface KindEditProps extends KindProps {
   label: string
+  /** La propriété est obligatoire : pas de bouton pour effacer la valeur. */
+  required?: boolean
   onChange: (next: unknown) => void
 }
 
@@ -39,6 +42,12 @@ export interface ValueKind {
   Compact: ComponentType<KindProps>
   /** Le champ d'édition dans une property grid ; absent : celui du contrôle déduit. */
   Edit?: ComponentType<KindEditProps>
+  /** Le genre ne vaut que si ses réglages conviennent (une jauge demande une échelle) ;
+   *  sinon on passe au suivant (format, puis contrôle déduit). Absent : toujours. */
+  accepts?: (schema: Schema | undefined, settings: PropertySettings | undefined) => boolean
+  /** Le rendu grille montre lui-même une valeur vide (traits gris de la jauge) ;
+   *  absent : la grille affiche son tiret. */
+  showsEmpty?: boolean
 }
 
 const REGISTRY = new Map<string, ValueKind>()
@@ -53,13 +62,19 @@ export function unregisterKind(key: string): void {
   REGISTRY.delete(key)
 }
 
+function usable(key: unknown, schema: Schema | undefined, settings: PropertySettings | undefined): key is string {
+  if (typeof key !== 'string') return false
+  const kind = REGISTRY.get(key)
+  return kind !== undefined && (kind.accepts?.(schema, settings) ?? true)
+}
+
 /** Le genre d'une valeur : contrôle réglé, sinon format enregistré, sinon contrôle
  * déduit du schéma. */
 export function kindKeyOf(schema: Schema | undefined, settings?: PropertySettings): string {
-  const control = settings?.controle
-  if (typeof control === 'string' && REGISTRY.has(control)) return control
+  const control = controlTypeOf(settings)
+  if (usable(control, schema, settings)) return control
   const format = schema?.format
-  if (typeof format === 'string' && REGISTRY.has(format)) return format
+  if (usable(format, schema, settings)) return format
   return controlOf(schema)
 }
 
@@ -201,6 +216,9 @@ const BUILT_IN: [Control, ValueKind][] = [
 
 for (const [key, kind] of BUILT_IN) registerKind(key, kind)
 
+export { controlTypeOf }
+
 // Genres ajoutés par les epics « Property grid » : déclenchés par un `format` du schéma
 // ou un contrôle réglé dans le fichier d'extension.
 registerKind('svg-path', SVG_PATH_KIND)
+registerKind('jauge', GAUGE_KIND)

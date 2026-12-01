@@ -202,6 +202,9 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     assert (await api_space.client.get(f"{base}/types/app")).json()["proprietes"] == {
         "criticite": GAUGE
     }
+    # La fiche d'un objet rend les réglages de son type (ticket 3d47f578).
+    obj = (await api_space.client.get(f"{base}/objets/app/A1")).json()
+    assert obj["proprietes"] == {"criticite": GAUGE}
     refused = await api_space.client.put(
         f"{base}/types/app", json={"schema": detail["document"], "proprietes": {"code": GAUGE}}
     )

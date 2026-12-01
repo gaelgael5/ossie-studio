@@ -361,6 +361,7 @@ function ObjectSheets({
           label={t('pgSheetOf', { name: detail.key })}
           onErrors={setPropertyErrors}
           onChange={(next) => change({ ...current, properties: next })}
+          settings={detail.proprietes}
         />
       ) : null}
     </section>

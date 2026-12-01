@@ -569,6 +569,7 @@ function ObjectEditor({
             problems={fieldProblems}
             missing={missing}
             categories={(isNew ? typeDetail.data?.categories : detail.categories) ?? null}
+            settings={(isNew ? typeDetail.data?.proprietes : detail.proprietes) ?? undefined}
             categoriesPending={isNew && type !== '' && typeDetail.isPending}
             onErrors={setSheetErrors}
             onChange={setProperties}
@@ -800,6 +801,7 @@ function PropertiesSection({
   problems,
   missing,
   categories,
+  settings,
   categoriesPending,
   onErrors,
   onChange,
@@ -808,6 +810,8 @@ function PropertiesSection({
   spaceId: string
   branchId: string
   categories: CartoCategories | null
+  /** Les réglages d'affichage des propriétés du type (contrôle, ticket 3d47f578). */
+  settings?: Record<string, Record<string, unknown>>
   /** Les catégories du type ne sont pas encore lues : la fiche attend ses sections. */
   categoriesPending: boolean
   onErrors: (paths: Set<string>) => void
@@ -873,6 +877,7 @@ function PropertiesSection({
           readOnly={readOnly}
           problems={problems}
           categories={categories}
+          settings={settings}
           locked={computed ? [...computed] : undefined}
           marks={computed ? new Map([...computed].map((p) => [p, t('pgComputedBadge')])) : undefined}
           label={t('cartoPropertiesOf', { type: typeTitle || '—' })}
