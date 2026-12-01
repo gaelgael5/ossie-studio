@@ -1868,6 +1868,8 @@ export const fr = {
     cartoMatrixBothDirections: 'Les deux sens',
     cartoMatrixOnlyObject: 'Objets reliés à {{name}} seulement',
     cartoMatrixSourceTarget: 'Lignes : source · colonnes : cible',
+    cartoMatrixPresenceOf: 'Présence seule (coche au lieu du nombre), vue {{rank}}',
+    cartoMatrixLinked: '{{check}} relié',
     cartoMatrixRows: 'Lignes',
     cartoMatrixColumns: 'Colonnes',
     cartoMatrixRowsOf: 'Lignes de la vue {{rank}}',

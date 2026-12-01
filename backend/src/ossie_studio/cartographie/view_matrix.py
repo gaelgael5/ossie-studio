@@ -14,6 +14,9 @@ la fiche par cette relation ; lignes et colonnes = l'objet de la fiche puis ses 
 une case compte les relations `voisins.relation` dont la source est l'objet de la ligne et
 la cible celui de la colonne.
 
+Option `presence_seule` (ticket eebf3bda, les deux modes) : booléen, faux par défaut ;
+l'écran montre une coche au lieu du nombre. Les données ne changent pas.
+
 Ce module ne lit pas l'espace : `views` l'importe pour son registre de contrôles.
 """
 
@@ -96,6 +99,8 @@ def check_matrix(view: View, rank: int, context: ViewContext) -> None:
     mode = view.entry.get("mode")
     if mode not in MATRIX_MODES:
         raise CartographieError("view_mode_unknown", status=400, rank=rank, mode=str(mode))
+    if not isinstance(view.entry.get("presence_seule", False), bool):
+        raise CartographieError("view_entry_invalid", status=400, rank=rank, key="presence_seule")
     if mode == EXCHANGES:
         _check_axis(view.entry, "voisins", rank, context, False, NEIGHBOUR_DIRECTIONS)
         return

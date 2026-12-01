@@ -25,6 +25,9 @@ import type { ViewEditorProps, ViewFormat, ViewRenderProps } from './viewFormats
 // la ligne (source) vers la colonne (cible) ; diagonale hachurée, non cliquable. Option
 // « Objets reliés à <objet> seulement », cochée par défaut : seules la ligne et la colonne
 // de l'objet sont remplies ; décochée, les relations entre voisins comptent aussi.
+//
+// Présence seule (ticket eebf3bda, les deux modes) : une case non vide montre une coche
+// sur un fond unique, légende « ✓ relié » ; le nom accessible et le clic ne changent pas.
 
 /** Les paliers des cases non vides (1, 2, 3 et +) : fond et texte, contraste ≥ 4,5:1. */
 export const MATRIX_TIERS = [
@@ -34,6 +37,10 @@ export const MATRIX_TIERS = [
 ] as const
 
 const tierOf = (count: number) => MATRIX_TIERS[Math.min(count, MATRIX_TIERS.length) - 1]
+
+/** Présence seule : le fond unique d'une case reliée (celui du palier du milieu). */
+export const MATRIX_PRESENCE = MATRIX_TIERS[1]
+const CHECK = '✓'
 
 function itemOf(o: CartoTreeTag): RelatedItem {
   return { name: o.name, key: o.key, ref: o.ref, exists: true, documentation: o.documentation }
@@ -98,6 +105,18 @@ export function MatrixEditor({ view, rank, relationTypes, objectTypes, disabled,
         <option value="couverture">{t('cartoMatrixModeCoverage')}</option>
         <option value="echanges">{t('cartoMatrixModeExchanges')}</option>
       </select>
+      <label className="row carto-matrix-only">
+        <input
+          type="checkbox"
+          checked={view.presence_seule === true}
+          disabled={disabled}
+          onChange={(e) => {
+            const next = Object.fromEntries(Object.entries(view).filter(([k]) => k !== 'presence_seule')) as CartoView
+            onChange(e.target.checked ? { ...next, presence_seule: true } : next)
+          }}
+        />
+        {t('cartoMatrixPresenceOf', { rank })}
+      </label>
       {exchanges ? (
         <div className="row carto-tree-label-line" role="group" aria-label={t('cartoMatrixNeighboursOf', { rank })}>
           <span className="muted small">{t('cartoMatrixNeighbours')}</span>
@@ -162,6 +181,7 @@ export function MatrixRender({ detail, view }: ViewRenderProps) {
   const { t } = useTranslation()
   const data = view.matrice as CartoMatrixData | undefined
   const exchanges = view.mode === 'echanges'
+  const presence = view.presence_seule === true
   const [picked, setPicked] = useState<Picked | null>(null)
   const [hover, setHover] = useState<{ row: number | null; col: number | null }>({ row: null, col: null })
   // Mode Échanges : seules la ligne et la colonne de l'objet de la fiche (index 0).
@@ -238,7 +258,7 @@ export function MatrixRender({ detail, view }: ViewRenderProps) {
                       if (exchanges && i === j) return <td key={c.ref} className={`carto-matrix-diag${hl}`} aria-hidden="true" />
                       if (!relations) return <td key={c.ref} className={`carto-matrix-empty${hl}`} onMouseEnter={() => setHover({ row: i, col: j })} />
                       const active = cellPicked?.row === i && cellPicked.col === j
-                      const tier = tierOf(relations.length)
+                      const tier = presence ? MATRIX_PRESENCE : tierOf(relations.length)
                       return (
                         <td key={c.ref} className={hl.trim() || undefined} onMouseEnter={() => setHover({ row: i, col: j })}>
                           <button
@@ -249,7 +269,7 @@ export function MatrixRender({ detail, view }: ViewRenderProps) {
                             aria-label={t('cartoMatrixCell', { row: r.name, column: c.name, count: relations.length })}
                             onClick={() => pickCell(i, j)}
                           >
-                            {relations.length}
+                            {presence ? CHECK : relations.length}
                           </button>
                         </td>
                       )
@@ -262,12 +282,19 @@ export function MatrixRender({ detail, view }: ViewRenderProps) {
         </table>
       </div>
       <div className="row carto-cap-legend-values carto-matrix-legend" role="group" aria-label={t('cartoCapLegend')}>
-        {MATRIX_TIERS.map((tier, k) => (
-          <span key={k} className="row">
-            <span className="carto-cap-swatch" style={{ background: tier.background }} aria-hidden="true" />
-            {k === MATRIX_TIERS.length - 1 ? t('cartoMatrixTierMore', { count: k + 1 }) : String(k + 1)}
+        {presence ? (
+          <span className="row">
+            <span className="carto-cap-swatch" style={{ background: MATRIX_PRESENCE.background }} aria-hidden="true" />
+            {t('cartoMatrixLinked', { check: CHECK })}
           </span>
-        ))}
+        ) : (
+          MATRIX_TIERS.map((tier, k) => (
+            <span key={k} className="row">
+              <span className="carto-cap-swatch" style={{ background: tier.background }} aria-hidden="true" />
+              {k === MATRIX_TIERS.length - 1 ? t('cartoMatrixTierMore', { count: k + 1 }) : String(k + 1)}
+            </span>
+          ))
+        )}
         <span className="row">
           <span className="carto-cap-swatch carto-matrix-empty" aria-hidden="true" />
           {t('cartoMatrixTierEmpty')}

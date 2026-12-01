@@ -1863,6 +1863,8 @@ export const en = {
     cartoMatrixBothDirections: 'Both directions',
     cartoMatrixOnlyObject: 'Objects linked to {{name}} only',
     cartoMatrixSourceTarget: 'Rows: source · columns: target',
+    cartoMatrixPresenceOf: 'Presence only (tick instead of the number), view {{rank}}',
+    cartoMatrixLinked: '{{check}} linked',
     cartoMatrixRows: 'Rows',
     cartoMatrixColumns: 'Columns',
     cartoMatrixRowsOf: 'Rows of view {{rank}}',

@@ -382,3 +382,25 @@ def test_matrice_echanges_refus(tmp_path: Path) -> None:
         with pytest.raises(CartographieError) as exc:
             save_views(tmp_path, "application", [view_from_entry(bad)])
         assert exc.value.code == code
+
+
+# --- Matrice, présence seule (ticket eebf3bda) -----------------------------------------------
+
+
+def test_matrice_presence_seule(tmp_path: Path) -> None:
+    """Un booléen, écrit tel quel, dans les deux modes ; les cases gardent leurs relations
+    (l'écran montre une coche) ; une valeur non booléenne est refusée."""
+    _write(tmp_path, EXCHANGE_FILES)
+    entry = {**EXCHANGES, "presence_seule": True}
+    save_views(tmp_path, "application", [view_from_entry(entry)])
+    [view] = object_views(read_cartographie(tmp_path), "application/PORT", "application")
+    assert view["presence_seule"] is True
+    assert _cells(view)[(0, 3)] == 3
+    with pytest.raises(CartographieError) as exc:
+        save_views(tmp_path, "application", [view_from_entry({**entry, "presence_seule": "oui"})])
+    assert (exc.value.code, exc.value.detail) == (
+        "view_entry_invalid",
+        {"rank": 1, "key": "presence_seule"},
+    )
+    _write(tmp_path, MATRIX_FILES)
+    save_views(tmp_path, "chaine", [view_from_entry({**COVERAGE, "presence_seule": True})])

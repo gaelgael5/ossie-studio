@@ -255,3 +255,59 @@ describe('Vue « Matrice », mode Échanges (ticket 1581831e)', () => {
     expect(JSON.parse(put.body!)).toEqual({ vues: [{ format: 'matrice', mode: 'echanges', voisins: { relation: 'communique', sens: 'les_deux' } }] })
   })
 })
+
+// Ticket eebf3bda : présence seule, une coche au lieu du nombre.
+
+describe('Vue « Matrice », présence seule (ticket eebf3bda)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('les cases 1, 2 et 4 affichent toutes ✓ sur un fond identique ; le nom accessible garde le nombre (critère 1)', () => {
+    show({ ...VIEW, presence_seule: true })
+    const cells = [
+      screen.getByRole('button', { name: 'Tournées → CRM : 1 relation' }),
+      screen.getByRole('button', { name: 'Mesure → Paie : 2 relations' }),
+      screen.getByRole('button', { name: 'Mesure → ERP : 4 relations' }),
+    ]
+    for (const cell of cells) {
+      expect(cell).toHaveTextContent('✓')
+      expect(cell).toHaveStyle({ background: cells[0].style.background })
+    }
+    expect(screen.getByRole('group', { name: 'Légende' })).toHaveTextContent('✓ relié')
+    expect(screen.getByRole('group', { name: 'Légende' })).not.toHaveTextContent('3 et +')
+  })
+
+  it('clic sur une case ✓ : la liste des relations (critère 2) ; option absente : les nombres (critère 3)', async () => {
+    const { unmount } = show({ ...VIEW, presence_seule: true })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Mesure → Paie : 2 relations' }))
+    expect(within(screen.getByRole('region', { name: 'Relations comptées' })).getAllByRole('button')).toHaveLength(2)
+    unmount()
+    show()
+    expect(screen.getByRole('button', { name: 'Mesure → Paie : 2 relations' })).toHaveTextContent('2')
+  })
+
+  it('réglage : la case « Présence seule » ajoute la clé, décochée la retire', async () => {
+    const calls: { method?: string; body?: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_path: string, init?: RequestInit) => {
+        calls.push({ method: init?.method, body: init?.body as string | undefined })
+        const body = init?.method === 'PUT' ? { ...JSON.parse(String(init.body)), revision: 'r1' } : {}
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    const saved: CartoView = { format: 'matrice', mode: 'echanges', voisins: { relation: 'communique', sens: 'les_deux' } }
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TypeViews spaceId="S" branchId="B" slug="application" saved={[saved]} relationTypes={[{ slug: 'communique', title: 'Communique' }]} objectTypes={[]} readOnly={false} />
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    const box = screen.getByRole('checkbox', { name: 'Présence seule (coche au lieu du nombre), vue 1' })
+    expect(box).not.toBeChecked()
+    await user.click(box)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les vues' }))
+    const put = calls.filter((c) => c.method === 'PUT').at(-1)!
+    expect(JSON.parse(put.body!)).toEqual({ vues: [{ ...saved, presence_seule: true }] })
+  })
+})
