@@ -242,13 +242,103 @@ export function DisplayValue({ schema, value, display, compact }: { schema: Sche
   return <OneValue schema={schema} value={value} display={display} compact={compact} />
 }
 
+// --- Masque de bits (ticket 29918d9c) ---------------------------------------------------
+// Gael : « des valeurs par flag binaire » = un entier dont chaque bit est une valeur. Un
+// badge par bit allumé et déclaré, dans l'ordre réglé ; les bits allumés non déclarés en
+// un badge neutre « +N bits inconnus ». Calculs en arithmétique (pas d'opérateurs de bits,
+// limités à 31 bits signés en JavaScript).
+
+const POWERS = Array.from({ length: 32 }, (_, bit) => 2 ** bit)
+
+/** Le bit `bit` est-il allumé dans `value` (entier positif) ? */
+export function bitOn(value: number, bit: number): boolean {
+  return Math.floor(value / POWERS[bit]) % 2 === 1
+}
+
+/** Le nombre de bits allumés d'un entier positif. */
+function countBits(value: number): number {
+  let n = 0
+  for (let v = value; v > 0; v = Math.floor(v / 2)) n += v % 2
+  return n
+}
+
+/** Les bits déclarés allumés (dans l'ordre réglé) et le nombre de bits allumés inconnus. */
+export function decodeBits(value: number, bits: DisplayBit[]): { on: DisplayBit[]; unknown: number } {
+  const on = bits.filter((b) => b.bit >= 0 && b.bit < 32 && bitOn(value, b.bit))
+  const declared = on.reduce((sum, b) => sum + POWERS[b.bit], 0)
+  return { on, unknown: countBits(value - declared) }
+}
+
+/** La valeur après avoir coché ou décoché un bit ; les autres bits restent tels quels. */
+export function withBit(value: number, bit: number, on: boolean): number {
+  const was = bitOn(value, bit)
+  if (was === on) return value
+  return on ? value + POWERS[bit] : value - POWERS[bit]
+}
+
+function isMask(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < 2 ** 32
+}
+
+function BitsValue({ value, display, compact }: { value: unknown; display: DisplaySettings; compact?: boolean }) {
+  const { t } = useTranslation()
+  const icons = useDisplayIcons()
+  if (value === undefined || value === null || value === '') return null
+  if (!isMask(value)) {
+    // Valeur négative, non entière ou trop grande : la valeur brute, avec un avertissement.
+    return <Badge label={String(value)} warning={t('pvBitsInvalid')} compact={compact} />
+  }
+  if (value === 0) return <span className="pg-empty">—</span>
+  const { on, unknown } = decodeBits(value, display.bits ?? [])
+  const rendering = renderingOf(display)
+  return (
+    <span className={`pv-display-list${compact ? ' compact' : ''}`} title={compact ? on.map((b) => b.libelle).join(', ') : undefined}>
+      {on.map((b) => (
+        <Badge
+          key={b.bit}
+          label={b.libelle ?? String(b.bit)}
+          color={b.couleur}
+          icon={rendering === 'icone_badge' && b.icone ? icons[b.icone] : undefined}
+          compact={compact}
+        />
+      ))}
+      {unknown > 0 ? (
+        <span className={`pv-badge neutral${compact ? ' compact' : ''}`} title={t('pvBitsRaw', { value })}>
+          {t('pvBitsUnknown', { count: unknown })}
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
+function BitsEdit({ value, display, label, onChange }: { value: unknown; display: DisplaySettings; label: string; onChange: (next: unknown) => void }) {
+  const current = isMask(value) ? value : 0
+  return (
+    <div role="group" aria-label={label} className="pv-bits-edit">
+      {(display.bits ?? []).map((b, i) => (
+        <label key={b.bit} className="row pv-display-check">
+          <input
+            type="checkbox"
+            checked={bitOn(current, b.bit)}
+            autoFocus={i === 0}
+            onChange={(e) => onChange(withBit(current, b.bit, e.target.checked))}
+          />
+          <Badge label={b.libelle ?? String(b.bit)} color={b.couleur} compact />
+        </label>
+      ))}
+    </div>
+  )
+}
+
 function Grid({ schema, value, settings }: KindProps) {
   const display = displaySettingsOf(settings)
+  if (display?.mode === 'bits') return <BitsValue value={value} display={display} />
   return display ? <DisplayValue schema={schema} value={value} display={display} /> : <span>{String(value)}</span>
 }
 
 function Compact({ schema, value, settings }: KindProps) {
   const display = displaySettingsOf(settings)
+  if (display?.mode === 'bits') return <BitsValue value={value} display={display} compact />
   return display ? <DisplayValue schema={schema} value={value} display={display} compact /> : <>{String(value ?? '')}</>
 }
 
@@ -257,6 +347,7 @@ function Compact({ schema, value, settings }: KindProps) {
 function Edit({ schema, value, settings, label, required, onChange, onDone }: KindEditProps) {
   const { t } = useTranslation()
   const display = displaySettingsOf(settings) ?? {}
+  if (display.mode === 'bits') return <BitsEdit value={value} display={display} label={label} onChange={onChange} />
   if (schema?.type === 'boolean') {
     return (
       <label className="row pv-display-check">
@@ -316,15 +407,16 @@ function Edit({ schema, value, settings, label, required, onChange, onDone }: Ki
 }
 
 /** Le genre `affichage` du registre : il vaut dès qu'un affichage est réglé pour une
- *  propriété à valeurs connues (énumération, liste, booléen) ; sinon le rendu suivant
- *  reprend. */
+ *  propriété à valeurs connues (énumération, liste, booléen) ou pour un entier en masque
+ *  de bits ; sinon le rendu suivant reprend. */
 export const DISPLAY_KIND: ValueKind = {
   Grid,
   Compact,
   Edit,
   accepts: (schema, settings) => {
     const display = displaySettingsOf(settings)
-    if (!display || display.mode === 'bits') return false
+    if (!display) return false
+    if (display.mode === 'bits') return schema?.type === 'integer'
     return allowedValues(schema) !== null
   },
 }

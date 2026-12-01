@@ -8,7 +8,7 @@ import { type Section, sheetUiSchema } from './uischema'
 import type { PropertySettings } from './valueKinds'
 import { COLORATIONS, GAUGE, GAUGE_MAX_STEPS, GaugePreview, colorationOf, scaleProblem } from './gauge'
 import { type DisplaySettings, allowedValues, displaySettingsOf } from './display'
-import { type DisplaySource, DisplaySettingsDialog } from './DisplaySettingsDialog'
+import { BitsDisplayDialog, type DisplaySource, DisplaySettingsDialog } from './DisplaySettingsDialog'
 import { enumLabel, itemsOf } from './controls'
 import {
   EXTRA,
@@ -367,7 +367,9 @@ export function PropertyInspector({
         const label = enumLabel(schema.type === 'array' ? itemsOf(schema) : schema, value)
         return { value, hint: label !== value ? label : '' }
       })
-  const canDisplay = Boolean(onExtension && display && displayValues && Object.keys(before).length > 0)
+  // Un entier se règle en masque de bits (ticket 29918d9c).
+  const bits = schema.type === 'integer'
+  const canDisplay = Boolean(onExtension && display && (displayValues || bits) && Object.keys(before).length > 0)
   const applyDisplay = (next: DisplaySettings | undefined) => {
     if (!onExtension) return
     const entry: PropertySettings = { ...(extension ?? {}) }
@@ -392,7 +394,17 @@ export function PropertyInspector({
           </button>
         </div>
       ) : null}
-      {displayOpen && display && displayValues ? (
+      {displayOpen && display && bits ? (
+        <BitsDisplayDialog
+          title={t('cartoDisplayTitle', { name: titleText ?? name })}
+          display={displaySettingsOf(extension) ?? undefined}
+          source={display}
+          readOnly={readOnly}
+          onApply={applyDisplay}
+          onClose={() => setDisplayOpen(false)}
+        />
+      ) : null}
+      {displayOpen && display && displayValues && !bits ? (
         <DisplaySettingsDialog
           title={t('cartoDisplayTitle', { name: titleText ?? name })}
           hint={display.linked ? t('cartoDisplayHint', { referentiel: display.linked.referentiel }) : t('pgDisplayHint')}

@@ -6,7 +6,7 @@ import { ErrorList } from '../components/ErrorList'
 import { ValueIcon } from '../components/ValueIcon'
 import { Dialog } from '../cartographie/DialogParts'
 import { IconButton } from '../components/IconButton'
-import { type DisplayIcon, type DisplayRule, type DisplaySettings, DisplayIcons, DisplayValue, RENDERINGS, type Rendering, renderingOf } from './display'
+import { Badge, type DisplayIcon, type DisplayRule, type DisplaySettings, DisplayIcons, DisplayValue, RENDERINGS, type Rendering, renderingOf } from './display'
 import type { Schema } from './controls'
 
 // La fenêtre « Personnaliser l'affichage » (ticket 65cacaec, ouverte à toute propriété à
@@ -355,6 +355,184 @@ export function DisplaySettingsDialog({
       {!readOnly ? (
         <div className="row">
           <button type="button" className="btn btn-primary" disabled={!icons} onClick={apply}>
+            {t('pgDisplayApply')}
+          </button>
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancel')}
+          </button>
+        </div>
+      ) : null}
+    </Dialog>
+  )
+}
+
+// --- Masque de bits (ticket 29918d9c) ---------------------------------------------------
+// Gael : « des valeurs par flag binaire ». Une ligne par bit déclaré : position (0 à 31,
+// affichée aussi en valeur 1, 2, 4, 8…), libellé, icône facultative, couleur ; ajout,
+// suppression, ordre d'affichage. Les erreurs (bit hors de 0 à 31, bit en double,
+// libellé vide) se signalent sur place et bloquent « Appliquer », comme le serveur les
+// refuse.
+
+type BitRow = { id: number; bit: string; label: string; icon: string; color: string }
+
+const BIT_RENDERINGS: Rendering[] = ['badge', 'icone_badge']
+
+export function BitsDisplayDialog({
+  title,
+  display,
+  source,
+  readOnly,
+  onApply,
+  onClose,
+}: {
+  title: string
+  display: DisplaySettings | undefined
+  source: DisplaySource
+  readOnly: boolean
+  onApply: (next: DisplaySettings | undefined) => void
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const bits = display?.mode === 'bits' ? (display.bits ?? []) : []
+  const [rendering, setRendering] = useState<Rendering>(display?.mode === 'bits' && display.rendu === 'icone_badge' ? 'icone_badge' : 'badge')
+  const [nextId, setNextId] = useState(bits.length)
+  const [rows, setRows] = useState<BitRow[]>(() =>
+    bits.map((b, i) => ({ id: i, bit: String(b.bit), label: b.libelle ?? '', icon: b.icone ?? '', color: b.couleur ?? DEFAULT_COLOR })),
+  )
+  const icons = source.icons
+  const iconMap: Record<string, DisplayIcon> = Object.fromEntries((icons ?? []).map((i) => [i.code, { label: i.label, svg: i.svg }]))
+  const problemOf = (row: BitRow): string | null => {
+    const n = Number(row.bit)
+    if (row.bit.trim() === '' || !Number.isInteger(n) || n < 0 || n > 31) return t('pgBitsRange')
+    if (rows.some((r) => r.id !== row.id && Number(r.bit) === n && r.bit.trim() !== '')) return t('pgBitsDuplicate', { bit: n })
+    if (!row.label.trim()) return t('pgBitsLabel')
+    return null
+  }
+  const invalid = rows.some((r) => problemOf(r) !== null)
+  const patch = (id: number, change: Partial<BitRow>) => setRows((list) => list.map((r) => (r.id === id ? { ...r, ...change } : r)))
+  const move = (index: number, delta: number) =>
+    setRows((list) => {
+      const next = [...list]
+      const [row] = next.splice(index, 1)
+      next.splice(index + delta, 0, row)
+      return next
+    })
+  const add = () => {
+    const used = new Set(rows.map((r) => Number(r.bit)))
+    const free = Array.from({ length: 32 }, (_, i) => i).find((i) => !used.has(i)) ?? 0
+    setRows((list) => [...list, { id: nextId, bit: String(free), label: '', icon: '', color: DEFAULT_COLOR }])
+    setNextId((n) => n + 1)
+  }
+  const apply = () => {
+    if (rows.length === 0) onApply(undefined)
+    else
+      onApply({
+        mode: 'bits',
+        rendu: rendering,
+        bits: rows.map((r) => ({ bit: Number(r.bit), libelle: r.label.trim(), couleur: r.color, ...(r.icon ? { icone: r.icon } : {}) })),
+      })
+    onClose()
+  }
+  return (
+    <Dialog title={title} onClose={onClose}>
+      <ErrorList messages={source.error ? errorMessages(t, source.error) : []} />
+      <p className="muted">{t('pgBitsHint')}</p>
+      <div className="field">
+        <span className="field-label">{t('pgRendering')}</span>
+        <div role="radiogroup" aria-label={t('pgRendering')} className="pg-segmented">
+          {BIT_RENDERINGS.map((r) => (
+            <button key={r} type="button" role="radio" aria-checked={rendering === r} className={`pg-seg${rendering === r ? ' active' : ''}`} disabled={readOnly} onClick={() => setRendering(r)}>
+              {t(`pgRendering_${r}`)}
+            </button>
+          ))}
+        </div>
+      </div>
+      {rows.length === 0 ? <p className="empty-note">{t('pgBitsNone')}</p> : null}
+      {rows.length > 0 ? (
+        <div className="carto-exhaustive-table">
+          <table className="table carto-display-table">
+            <thead>
+              <tr>
+                <th>{t('pgBitsBit')}</th>
+                <th>{t('pgDisplayLabel')}</th>
+                <th>{t('cartoDisplayIcon')}</th>
+                <th>{t('cartoDisplayColor')}</th>
+                <th>{t('cartoDisplayPreview')}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, index) => {
+                const problem = problemOf(row)
+                const n = Number(row.bit)
+                return (
+                  <tr key={row.id}>
+                    <td>
+                      <span className="row pv-bits-bit">
+                        <input
+                          type="number"
+                          min={0}
+                          max={31}
+                          className="input"
+                          aria-label={t('pgBitsBitOf', { index: index + 1 })}
+                          value={row.bit}
+                          disabled={readOnly}
+                          onChange={(e) => patch(row.id, { bit: e.target.value })}
+                        />
+                        {Number.isInteger(n) && n >= 0 && n <= 31 && row.bit.trim() !== '' ? <span className="muted small mono">{`= ${2 ** n}`}</span> : null}
+                      </span>
+                      {problem ? <span className="field-error">{problem}</span> : null}
+                    </td>
+                    <td>
+                      <input className="input" aria-label={t('pgBitsLabelOf', { index: index + 1 })} value={row.label} disabled={readOnly} onChange={(e) => patch(row.id, { label: e.target.value })} />
+                    </td>
+                    <td>
+                      <IconPicker
+                        label={t('pgBitsIconOf', { index: index + 1 })}
+                        value={row.icon}
+                        icons={icons ?? []}
+                        color={row.color}
+                        disabled={readOnly || !icons}
+                        onChange={(code) => patch(row.id, { icon: code })}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="color"
+                        className="carto-display-color"
+                        aria-label={t('pgBitsColorOf', { index: index + 1 })}
+                        value={row.color}
+                        disabled={readOnly}
+                        onChange={(e) => patch(row.id, { color: e.target.value })}
+                      />
+                    </td>
+                    <td>
+                      <DisplayIcons icons={iconMap}>
+                        <Badge label={row.label || row.bit} color={row.color} icon={rendering === 'icone_badge' && row.icon ? iconMap[row.icon] : undefined} />
+                      </DisplayIcons>
+                    </td>
+                    <td>
+                      {!readOnly ? (
+                        <span className="row pv-bits-actions">
+                          <IconButton icon="up" label={t('pgBitsUp', { index: index + 1 })} disabled={index === 0} onClick={() => move(index, -1)} />
+                          <IconButton icon="down" label={t('pgBitsDown', { index: index + 1 })} disabled={index === rows.length - 1} onClick={() => move(index, 1)} />
+                          <IconButton icon="close" label={t('pgBitsRemove', { index: index + 1 })} onClick={() => setRows((list) => list.filter((r) => r.id !== row.id))} />
+                        </span>
+                      ) : null}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {!readOnly ? (
+        <div className="row">
+          <button type="button" className="btn btn-sm" disabled={rows.length >= 32} onClick={add}>
+            {t('pgBitsAdd')}
+          </button>
+          <button type="button" className="btn btn-primary" disabled={invalid} onClick={apply}>
             {t('pgDisplayApply')}
           </button>
           <button type="button" className="btn" onClick={onClose}>

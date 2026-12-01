@@ -6974,3 +6974,21 @@ body.split-dragging {
   gap: 8px;
   align-items: center;
 }
+/* Masque de bits (ticket 29918d9c). */
+.pv-bits-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pv-bits-bit {
+  gap: 6px;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+.pv-bits-bit .input {
+  width: 64px;
+}
+.pv-bits-actions {
+  gap: 2px;
+  flex-wrap: nowrap;
+}
