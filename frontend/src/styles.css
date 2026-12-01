@@ -6444,3 +6444,32 @@ body.split-dragging {
 .pg-enum-icon{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .pg-enum-icon > .select{flex:1}
 .pg-seg .carto-value-icon{margin-right:4px;vertical-align:-3px}
+
+/* Étiquettes des liens d'un type de relation (ticket 159bdc09). */
+.carto-labels { margin-bottom: 16px; }
+.carto-labels-list { list-style: none; margin: 0; padding: 0; }
+.carto-labels-row { flex-wrap: wrap; align-items: center; gap: 8px; }
+.carto-labels-row .select { min-width: 200px; }
+.carto-labels-color { gap: 4px; align-items: center; }
+.carto-labels-preview {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 24px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  align-self: flex-start;
+}
+.carto-labels-preview-line { width: 160px; border-top: 2px solid var(--muted); margin: 2px 0; }
+
+/* Liste des types regroupée par type ArchiMate (ticket eefff429). */
+.carto-type-group { margin-bottom: 20px; }
+.carto-type-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  margin: 0 0 10px;
+}

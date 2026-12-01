@@ -347,6 +347,24 @@ function TypesTab({
   })
   const toggle = (key: string) =>
     setLayers((current) => (current.includes(key) ? current.filter((k) => k !== key) : [...current, key]))
+  // Vue « en vrac » ou « par type ArchiMate » (ticket eefff429, Gael : « les regrouper
+  // par type ou en vrac ») : plusieurs types de l'espace reposent souvent sur le même
+  // type ArchiMate. Préférence de la personne, gardée dans son navigateur.
+  const [grouping, setGrouping] = useState<TypesGrouping>(readGrouping)
+  const chooseGrouping = (next: TypesGrouping) => {
+    setGrouping(next)
+    try {
+      localStorage.setItem(GROUPING_KEY, next)
+    } catch {
+      // Stockage indisponible (navigation privée) : la vue vaut pour cette visite.
+    }
+  }
+  const groups = grouping === 'archimate' ? groupByArchimate(shown, catalog, byName) : []
+  const addCard = editable ? (
+    <button type="button" className="carto-card carto-card-add" onClick={onAdd}>
+      {t('cartoAdd')}
+    </button>
+  ) : null
   return (
     <>
       {types.length > 0 ? (
@@ -384,22 +402,85 @@ function TypesTab({
               ))}
             </select>
           </label>
+          <div className="carto-filter-group" role="group" aria-label={t('cartoTypesView')}>
+            <span className="carto-filter-label">{t('cartoTypesView')}</span>
+            {(['flat', 'archimate'] as TypesGrouping[]).map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={`curation-chip${grouping === key ? ' active' : ''}`}
+                aria-pressed={grouping === key}
+                onClick={() => chooseGrouping(key)}
+              >
+                {t(`cartoTypesView_${key}`)}
+              </button>
+            ))}
+          </div>
         </div>
       ) : null}
       {types.length === 0 && !editable ? <p className="empty-note">{t('cartoEmpty')}</p> : null}
       {types.length > 0 && shown.length === 0 ? <p className="empty-note">{t('cartoFilterNone')}</p> : null}
-      <div className="carto-grid">
-        {shown.map((s) => (
-          <TypeCard key={s.slug} summary={s} info={byName.get(s.archimate)} />
-        ))}
-        {editable ? (
-          <button type="button" className="carto-card carto-card-add" onClick={onAdd}>
-            {t('cartoAdd')}
-          </button>
-        ) : null}
-      </div>
+      {grouping === 'archimate' ? (
+        <>
+          {groups.map((group) => (
+            <section key={group.name} className="carto-type-group" aria-label={group.label}>
+              <h2 className="carto-type-group-title">
+                {group.info ? <ArchimateIcon svg={group.info.icon} /> : null}
+                <span>{group.label}</span>
+                <span className="muted">({group.types.length})</span>
+              </h2>
+              <div className="carto-grid">
+                {group.types.map((s) => (
+                  <TypeCard key={s.slug} summary={s} info={group.info} />
+                ))}
+              </div>
+            </section>
+          ))}
+          {addCard ? <div className="carto-grid">{addCard}</div> : null}
+        </>
+      ) : (
+        <div className="carto-grid">
+          {shown.map((s) => (
+            <TypeCard key={s.slug} summary={s} info={byName.get(s.archimate)} />
+          ))}
+          {addCard}
+        </div>
+      )}
     </>
   )
+}
+
+type TypesGrouping = 'flat' | 'archimate'
+const GROUPING_KEY = 'ossie-carto-types-grouping'
+
+function readGrouping(): TypesGrouping {
+  try {
+    return localStorage.getItem(GROUPING_KEY) === 'archimate' ? 'archimate' : 'flat'
+  } catch {
+    return 'flat'
+  }
+}
+
+/** Les types affichés, un groupe par type ArchiMate : couches dans l'ordre du
+ * catalogue, relations en dernier, puis par libellé ; un groupe vide n'existe pas. */
+function groupByArchimate(
+  types: CartoTypeSummary[],
+  catalog: CartoCatalog,
+  byName: Map<string, ArchimateTypeInfo>,
+): { name: string; label: string; info: ArchimateTypeInfo | undefined; types: CartoTypeSummary[] }[] {
+  const order = [...catalog.layers.map((l) => l.key), RELATION_LAYER]
+  const rank = (info: ArchimateTypeInfo | undefined) => {
+    const at = order.indexOf(layerOf(info))
+    return at < 0 ? order.length : at
+  }
+  const groups = new Map<string, CartoTypeSummary[]>()
+  for (const s of types) groups.set(s.archimate, [...(groups.get(s.archimate) ?? []), s])
+  return [...groups.entries()]
+    .map(([name, list]) => {
+      const info = byName.get(name)
+      return { name, label: info?.label ?? name, info, types: list }
+    })
+    .sort((a, b) => rank(a.info) - rank(b.info) || a.label.localeCompare(b.label, 'fr'))
 }
 
 function TypeCard({ summary, info }: { summary: CartoTypeSummary; info: ArchimateTypeInfo | undefined }) {

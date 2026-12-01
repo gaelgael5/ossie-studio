@@ -32,6 +32,7 @@ from ossie_studio.cartographie.display import (
     read_icons,
 )
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
+from ossie_studio.cartographie.labels import MAX_LABELS, TypeLabel
 from ossie_studio.cartographie.referentiel_links import (
     KeyIndex,
     ReferentielInfo,
@@ -46,6 +47,7 @@ from ossie_studio.cartographie.space import (
     Cartographie,
     constraint_index,
     read_cartographie,
+    save_labels,
     save_links,
 )
 from ossie_studio.deps import ConnDep
@@ -513,6 +515,50 @@ async def save_display_route(
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     return {**payload, "revision": revision}
+
+
+class LabelBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    valeur: str = Field(max_length=500)
+    couleur: str = Field(default="", max_length=7)
+
+
+class LabelsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Le plafond métier (MAX_LABELS) est refusé avec un code nommé ; ici, une borne
+    # de sécurité seulement.
+    labels: list[LabelBody] = Field(default_factory=list, max_length=MAX_LABELS * 10)
+
+
+@router.put("/types/{slug}/etiquettes")
+async def save_labels_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: LabelsBody,
+) -> dict[str, object]:
+    """Remplace les étiquettes des liens d'un type de relation dans les diagrammes
+    ArchiMate (ticket 159bdc09), dans le brouillon. Liste vide : le nom de la relation."""
+    labels = [TypeLabel(b.valeur.strip(), b.couleur.strip().lower()) for b in body.labels]
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        _none, revision = await target.write(
+            f"étiquettes des liens du type {slug}",
+            lambda root: save_labels(root, slug, labels),
+        )
+        space = await target.cartographie()
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {
+        "labels": [label.payload() for label in space.labels.get(slug, [])],
+        "revision": revision,
+    }
 
 
 @router.post("/icones")

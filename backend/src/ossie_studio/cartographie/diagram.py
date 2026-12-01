@@ -90,7 +90,7 @@ CLEANED_ON_OPEN = frozenset({"model_document_unused"})
 
 # Ordre d'écriture des clés (celui du contrat).
 _NODE_GEOMETRY = ("x", "y", "relatif", "dx", "dy", "l", "h")
-_CONNECTION_GEOMETRY = ("ancre_source", "ancre_cible", "points", "libelle")
+_CONNECTION_GEOMETRY = ("ancre_source", "ancre_cible", "points", "libelle", "libelles")
 _LABEL = ("position", "dx", "dy")
 _BLOCK = ("type", "name", "documentation", "properties")
 
@@ -119,7 +119,25 @@ def is_warning(problem: Problem) -> bool:
 def contract_schema() -> dict[str, Any]:
     """Le JSON Schema du modèle hydraté livré avec `urban-archimate`."""
     data: dict[str, Any] = json.loads(CONTRACT_SCHEMA.read_text(encoding="utf-8"))
+    _declare_label_positions(data)
     return data
+
+
+def _declare_label_positions(schema: dict[str, Any]) -> None:
+    """urban-archimate 0.2.1 écrit la position des étiquettes de rang 1 et plus sous
+    `libelles` (ticket 159bdc09), mais le schéma livré avec le paquet ne la déclare pas
+    et refuse toute clé en trop : un modèle dont on a déplacé une 2e étiquette serait
+    refusé à l'enregistrement. Ossie la déclare ici en attendant le correctif du paquet
+    (ticket urban-archimate 7cbe2459) ; sans effet dès que le schéma la porte."""
+    connection = schema.get("$defs", {}).get("geometrieConnexion", {})
+    props = connection.get("properties")
+    if not isinstance(props, dict) or "libelles" in props or "libelle" not in props:
+        return
+    props["libelles"] = {
+        "type": "object",
+        "propertyNames": {"pattern": "^[1-9][0-9]*$"},
+        "additionalProperties": props["libelle"],
+    }
 
 
 def _validator(schema: dict[str, Any]) -> Draft202012Validator:
@@ -407,8 +425,17 @@ def _connection(geo: dict[str, Any]) -> dict[str, Any]:
     if "points" in out:
         out["points"] = [_Flow({k: _number(p[k]) for k in ("x", "y")}) for p in out["points"]]
     if "libelle" in out:
-        out["libelle"] = _Flow({k: _number(v) for k, v in _ordered(out["libelle"], _LABEL).items()})
+        out["libelle"] = _label_geometry(out["libelle"])
+    if "libelles" in out:
+        out["libelles"] = {
+            rank: _label_geometry(geo)
+            for rank, geo in sorted(out["libelles"].items(), key=lambda rg: int(rg[0]))
+        }
     return out
+
+
+def _label_geometry(geo: dict[str, Any]) -> _Flow:
+    return _Flow({k: _number(v) for k, v in _ordered(geo, _LABEL).items()})
 
 
 @dataclass
@@ -1207,7 +1234,10 @@ def drop(
     out: dict[str, Any] = {"objet": {"chemin": path, "data": model_document(space, obj)}}
     ctype = space.types.get(obj.type)
     if ctype is not None:
-        out["schemaType"] = {"chemin": type_path(ctype.slug), "data": ctype.document()}
+        out["schemaType"] = {
+            "chemin": type_path(ctype.slug),
+            "data": space.component_type(ctype.slug),
+        }
     block = rule_block(with_default(read.rules or Rules(), space, cat), obj, space, cat)
     if block is not None:
         out["regles"] = block
@@ -1276,7 +1306,7 @@ def connect_choices(
         "cible": _end_info(space, dst),
         "existantes": existing,
         "schemasType": [
-            {"chemin": type_path(slug), "data": space.types[slug].document()}
+            {"chemin": type_path(slug), "data": space.component_type(slug)}
             for slug in slugs
             if slug in space.types
         ],
@@ -1440,7 +1470,7 @@ def hydrate(read: DiagramRead, space: Cartographie) -> dict[str, Any]:
     out["regles"] = {"chemin": diagram.rules, "data": rules.document()}
     out["graphique"] = {"chemin": diagram.graphic, "data": read.graphic.document()}
     out["types"] = [
-        {"chemin": type_path(slug), "data": space.types[slug].document()}
+        {"chemin": type_path(slug), "data": space.component_type(slug)}
         for slug in used
         if slug in space.types
     ]

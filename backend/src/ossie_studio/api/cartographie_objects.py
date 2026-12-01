@@ -662,7 +662,7 @@ def relation_choices(space: Cartographie, source: str, cible: str) -> dict[str, 
                 "object_schema": properties_schema(t, cat.get(t.archimate)),
                 # Le schéma du type, tel que le reçoit le composant de diagramme
                 # (délégué `allowedRelations` : grille de propriétés d'une relation).
-                "type_schema": t.document(),
+                "type_schema": space.component_type(t.slug),
             }
             for t in types
         ],
