@@ -901,7 +901,7 @@ function relationLabel(r: CartoRelationSide, info: ArchimateTypeInfo | undefined
   return info?.verbs?.[direction] ?? ''
 }
 
-function RelationsSection({
+export function RelationsSection({
   catalog,
   detail,
   onRelate,
@@ -924,6 +924,25 @@ function RelationsSection({
   const closeDiagram = useCallback(() => setDiagram(null), [])
   const arrowLabel = (r: CartoRelationSide, direction: 'out' | 'in') =>
     r.name && r.name !== r.key ? r.name : relationLabel(r, catalog.types.find((ty) => ty.name === r.archimate), direction)
+  // Filtre texte et filtre par type de relation (ticket 14847b11, Gael : « un champ
+  // filtre sur le panneau des relations, et filtrer par type de relation »). Aucun type
+  // choisi : tous.
+  const [filter, setFilter] = useState('')
+  const [types, setTypes] = useState<Set<string>>(() => new Set())
+  const needle = asciiLower(filter.trim())
+  const keep = (r: CartoRelationSide) =>
+    (types.size === 0 || types.has(r.type)) &&
+    (!needle ||
+      asciiLower(`${r.name} ${r.key} ${r.type_title} ${r.other.name ?? ''} ${r.other.key ?? ''}`).includes(needle))
+  const shownOut = outgoing.filter(keep)
+  const shownIn = incoming.filter(keep)
+  const toggleType = (type: string) =>
+    setTypes((current) => {
+      const next = new Set(current)
+      if (next.has(type)) next.delete(type)
+      else next.add(type)
+      return next
+    })
   return (
     <section className="panel carto-section" aria-label={title}>
       <div className="row carto-section-head">
@@ -957,8 +976,38 @@ function RelationsSection({
         />
       ) : null}
       {outgoing.length + incoming.length === 0 ? <p className="muted">{t('cartoRelationsNone')}</p> : null}
+      {outgoing.length + incoming.length > 0 ? (
+        <div className="stack carto-relations-filters">
+          <input
+            type="search"
+            className="input"
+            aria-label={t('cartoRelationsFilter')}
+            placeholder={t('cartoRelationsFilter')}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {relationTypes.length > 1 ? (
+            <div className="row carto-filter-group" role="group" aria-label={t('cartoRelationsFilterTypes')}>
+              {relationTypes.map((rt) => (
+                <button
+                  key={rt.type}
+                  type="button"
+                  className={`curation-chip${types.has(rt.type) ? ' active' : ''}`}
+                  aria-pressed={types.has(rt.type)}
+                  onClick={() => toggleType(rt.type)}
+                >
+                  {rt.title} · {rt.outgoing.length + rt.incoming.length}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {outgoing.length + incoming.length > 0 && shownOut.length + shownIn.length === 0 ? (
+        <p className="muted">{t('cartoRelationsFilterNone')}</p>
+      ) : null}
       {(['out', 'in'] as const).map((direction) => {
-        const rows = direction === 'out' ? outgoing : incoming
+        const rows = direction === 'out' ? shownOut : shownIn
         if (rows.length === 0) return null
         return (
           <div key={direction} className="stack carto-relations">
