@@ -12,7 +12,7 @@ import { asciiLower } from '../slug'
 import { ArchimateIcon } from './ArchimateIcon'
 import { FoldedProperties, missingRequired } from './FoldedProperties'
 import type { Props } from './FoldedProperties'
-import { cartoObjectPath } from './ObjectsTab'
+import { NEW_OBJECT_PATH, cartoObjectPath } from './ObjectsTab'
 import { IconButton } from '../components/IconButton'
 
 // Fenêtre « Nouvelle relation » (ticket b58a0a13, maquette « popup Nouvelle
@@ -23,6 +23,10 @@ import { IconButton } from '../components/IconButton'
 // son propre fichier ; sa documentation se rédige ensuite dans sa fiche.
 // Depuis l'éditeur BPMN (« Créer la relation », ticket 48335b93) : la cible et le type
 // arrivent pré-remplis, et la fenêtre se ferme sans quitter l'éditeur (`onCreated`).
+// Gael, 01/12 : la liste des cibles ne propose que les objets des types reliables depuis
+// la source (règle effective : ArchiMate, moins les relations désactivées du type, plus
+// celles ajoutées) ; depuis la fiche d'un objet, une cible absente se crée à la volée :
+// « créez-la » mène à la création d'un objet, limitée à ces types, puis revient ici.
 
 const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
 const RESULTS = 8
@@ -40,6 +44,12 @@ export interface RelateSource {
 function stem(key: string): string {
   const parts = key.split('-')
   return parts.length > 1 ? parts.slice(1).join('-') : key
+}
+
+/** La création d'un objet à relier ensuite à `source` (`type/CLÉ`) : ses types sont ceux
+ * que la source peut relier, et l'objet créé revient à la source pour la relation. */
+export function relateNewObjectPath(source: string): string {
+  return `${NEW_OBJECT_PATH}?relier=${encodeURIComponent(source)}`
 }
 
 /** Une clé proposée à partir des deux clés, libre dans le type de la relation. */
@@ -100,10 +110,28 @@ export function RelateDialog({
     () => new Set(objects.filter((o) => (choice ? o.type === choice.slug : o.is_relation)).map((o) => o.key)),
     [objects, choice],
   )
+  // Seuls les objets des types reliables depuis la source sont proposés comme cibles.
+  const targets = useQuery({
+    queryKey: ['carto-relation-targets', spaceId, branchId, source.ref],
+    queryFn: () => api.listRelationTargets(spaceId, branchId, source.ref),
+  })
+  const reachable = useMemo(() => new Set(targets.data?.types ?? []), [targets.data])
   const needle = asciiLower(search.trim())
   const results = objects
-    .filter((o) => o.ref !== source.ref && (!needle || asciiLower(`${o.name} ${o.key}`).includes(needle)))
+    .filter(
+      (o) =>
+        o.ref !== source.ref &&
+        reachable.has(o.type) &&
+        (!needle || asciiLower(`${o.name} ${o.key}`).includes(needle)),
+    )
     .slice(0, RESULTS)
+  // Créer la cible à la volée : depuis la fiche d'un objet seulement (un éditeur qui
+  // ouvre cette fenêtre garde la main, `onCreated`).
+  const canCreate = !onCreated
+  const createTarget = () => {
+    onClose()
+    navigate(relateNewObjectPath(source.ref), { state: { from: { ref: source.ref, name: source.name } } })
+  }
   const allowed = useQuery({
     queryKey: ['carto-relation-types', spaceId, branchId, source.ref, target?.ref],
     queryFn: () => api.listRelationTypes(spaceId, branchId, source.ref, target!.ref),
@@ -222,13 +250,29 @@ export function RelateDialog({
               typeTitle={target.is_relation ? t('cartoRelationOf', { type: target.type_title }) : target.type_title}
               icon={byName.get(target.archimate)?.icon}
             />
+          ) : canCreate ? (
+            <div className="carto-end carto-end-empty muted">
+              <span>
+                {t('cartoRelateChooseTargetOr')}{' '}
+                <button type="button" className="btn-link" onClick={createTarget}>
+                  {t('cartoRelateCreateTarget')}
+                </button>
+              </span>
+            </div>
           ) : (
             <div className="carto-end carto-end-empty muted">{t('cartoRelateChooseTarget')}</div>
           )}
         </div>
         <div className="carto-add">
           <div className="stack">
-            <h3 className="carto-detail-title">{t('cartoRelateStepTarget')}</h3>
+            <div className="row carto-relate-target-head">
+              <h3 className="carto-detail-title">{t('cartoRelateStepTarget')}</h3>
+              {canCreate ? (
+                <button type="button" className="btn btn-sm" onClick={createTarget}>
+                  {t('cartoRelateCreateObject')}
+                </button>
+              ) : null}
+            </div>
             <input
               type="search"
               className="input"
@@ -238,7 +282,12 @@ export function RelateDialog({
               onChange={(e) => setSearch(e.target.value)}
             />
             <div className="carto-type-list" role="listbox" aria-label={t('cartoRelateStepTarget')}>
-              {results.length === 0 ? <p className="muted">{t('cartoObjectsNone')}</p> : null}
+              <ErrorList messages={targets.error ? errorMessages(t, targets.error) : []} />
+              {targets.isLoading ? <p className="muted">{t('loading')}</p> : null}
+              {targets.data && reachable.size === 0 ? (
+                <p className="muted">{t('cartoRelateNoTargetType', { name: source.name })}</p>
+              ) : null}
+              {targets.data && reachable.size > 0 && results.length === 0 ? <p className="muted">{t('cartoObjectsNone')}</p> : null}
               {results.map((o) => (
                 <button
                   key={o.ref}

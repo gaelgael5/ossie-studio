@@ -1,7 +1,7 @@
-import { Suspense, useCallback, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
 import type {
   ArchimateTypeInfo,
@@ -172,9 +172,30 @@ function ObjectEditor({
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   // D'où l'on vient (fiche d'un objet → fiche d'une relation) : le retour y ramène.
-  const from = (useLocation().state as { from?: { ref: string; name: string } } | null)?.from
+  const location = useLocation()
+  const navState = location.state as { from?: { ref: string; name: string }; relateTo?: string } | null
+  const from = navState?.from
   const [relating, setRelating] = useState(false)
   const isNew = detail === null
+  // Une cible créée à la volée depuis « Nouvelle relation » (Gael, 01/12) : la création
+  // ne propose que les types que la source peut relier (`relier`), puis revient à la
+  // source, où la fenêtre se rouvre avec l'objet créé pour cible (`relateTo`).
+  const [searchParams] = useSearchParams()
+  const relateFrom = isNew ? searchParams.get('relier') : null
+  const relateTargets = useQuery({
+    queryKey: ['carto-relation-targets', spaceId, branchId, relateFrom],
+    queryFn: () => api.listRelationTargets(spaceId, branchId, relateFrom!),
+    enabled: relateFrom !== null,
+  })
+  const [relateTarget, setRelateTarget] = useState<CartoObjectSummary | null>(null)
+  const pendingTarget = !isNew && navState?.relateTo ? objects.find((o) => o.ref === navState.relateTo) : undefined
+  useEffect(() => {
+    if (!pendingTarget) return
+    setRelateTarget(pendingTarget)
+    setRelating(true)
+    // Consommé une fois : la fiche rechargée ne rouvre pas la fenêtre.
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: from ? { from } : null })
+  }, [pendingTarget, navigate, location.pathname, location.search, from])
   // Ticket dc564209 (reprise du 30/11) : un objet existant s'ouvre en lecture ;
   // « Modifier l'objet » passe la fiche en édition. Un nouvel objet n'a rien à
   // lire : il est saisi tout de suite. `locked` en lecture vaut pour le nom, la
@@ -184,8 +205,10 @@ function ObjectEditor({
   const viewOnly = readOnly || !editing
   const isRelation = Boolean(detail?.ends)
   const relationArchimate = new Set(catalog.types.filter((ty) => ty.kind === 'relation').map((ty) => ty.name))
-  // Une relation se crée en reliant deux objets (ticket « Relations ») : pas ici.
-  const choosable = types.filter((ty) => !relationArchimate.has(ty.archimate))
+  // Une relation se crée en reliant deux objets (ticket « Relations ») : pas ici. Une
+  // cible créée à la volée : seuls les types que la source peut relier.
+  const reachable = relateTargets.data ? new Set(relateTargets.data.types) : null
+  const choosable = types.filter((ty) => !relationArchimate.has(ty.archimate) && (!reachable || reachable.has(ty.slug)))
   const [type, setType] = useState(detail?.type ?? '')
   // Une clé est unique dans son type (ticket 421832ee) : seules celles du type choisi sont prises.
   const takenKeys = new Set(objects.filter((o) => o.type === type).map((o) => o.key))
@@ -267,7 +290,10 @@ function ObjectEditor({
         // enregistrer » (elle relançait la création → objet en double), ni
         // attente des listes et du brouillon, rafraîchis en arrière-plan.
         release()
-        navigate(cartoObjectPath(saved.ref), { replace: true })
+        if (relateFrom) {
+          // Créé pour être relié : retour à la source, la relation s'y poursuit.
+          navigate(cartoObjectPath(relateFrom), { replace: true, state: { relateTo: saved.ref } })
+        } else navigate(cartoObjectPath(saved.ref), { replace: true })
         void invalidate()
         return
       }
@@ -471,6 +497,13 @@ function ObjectEditor({
                   <input id="carto-object-type" className="input" value={detail.type_title} disabled />
                 )}
                 <span className="field-hint">{t('cartoTypeHint')}</span>
+                {relateFrom ? (
+                  <span className="field-hint">
+                    {choosable.length === 0 && relateTargets.data
+                      ? t('cartoNewTargetNoType', { name: from?.name ?? relateFrom })
+                      : t('cartoNewTargetHint', { name: from?.name ?? relateFrom })}
+                  </span>
+                ) : null}
               </div>
             </div>
             <div className="field">
@@ -574,7 +607,11 @@ function ObjectEditor({
           catalog={catalog}
           source={relateSource(detail)}
           objects={objects}
-          onClose={() => setRelating(false)}
+          initialTarget={relateTarget}
+          onClose={() => {
+            setRelating(false)
+            setRelateTarget(null)
+          }}
         />
       ) : null}
       {writing ? (

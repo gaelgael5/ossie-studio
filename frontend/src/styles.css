@@ -4821,6 +4821,11 @@ urban-dmn {
   font-size: 11px;
   color: var(--primary);
 }
+/* « Nouvelle relation » : le titre de la liste des cibles et « + Créer un objet ». */
+.carto-relate-target-head {
+  justify-content: space-between;
+  align-items: center;
+}
 /* La fenêtre « Relier » du diagramme d'un modèle (ticket b7e31e48). */
 .carto-connect-list {
   list-style: none;
