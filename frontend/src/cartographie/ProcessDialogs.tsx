@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { CartoBpmnObject, CartoProcessCheck, CartoProcessSummary } from '../apiClient'
 import { errorMessages } from '../errors'
-import { asciiLower } from '../slug'
+import { asciiLower, slugify } from '../slug'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { Check, Dialog } from './DialogParts'
@@ -91,6 +91,12 @@ function DetailField({
   )
 }
 
+/** La clé proposée pour un processus : `PRC-<NOM>`. */
+function suggestedProcessKey(name: string): string {
+  const slug = slugify(name)
+  return slug ? `PRC-${slug.toUpperCase()}` : ''
+}
+
 export function NewProcessDialog({
   spaceId,
   branchId,
@@ -113,6 +119,10 @@ export function NewProcessDialog({
   const initialName = initial?.name
   const [key, setKey] = useState(initial ? `${initial.key}-DETAIL` : '')
   const [name, setName] = useState(initialName ? t('cartoProcessDetailName', { name: initialName }) : '')
+  // Règle commune des fenêtres de création (bug 49de2af3, Gael : « on saisit le label
+  // en premier et ça préremplit le slug que l'on peut remodifier ») : la clé suit le nom
+  // tant que la personne ne l'a pas saisie, comme pour une décision.
+  const [keyTyped, setKeyTyped] = useState(false)
   const [detail, setDetail] = useState(initialDetail)
   const ready = KEY_FORMAT.test(key) && !taken.has(key) && name.trim() !== ''
   const create = useMutation({
@@ -126,13 +136,28 @@ export function NewProcessDialog({
   return (
     <Dialog title={t('cartoNewProcessTitle')} onClose={onClose}>
       <ErrorList messages={create.error ? errorMessages(t, create.error) : []} />
-      <KeyField value={key} onChange={setKey} taken={taken} />
       <div className="field">
         <label className="field-label" htmlFor="carto-process-name">
           {t('cartoName')}
         </label>
-        <input id="carto-process-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
+        <input
+          id="carto-process-name"
+          className="input"
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value)
+            if (!keyTyped) setKey(suggestedProcessKey(e.target.value))
+          }}
+        />
       </div>
+      <KeyField
+        value={key}
+        onChange={(v) => {
+          setKeyTyped(true)
+          setKey(v)
+        }}
+        taken={taken}
+      />
       <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoProcessDetailHintNew')} />
       <div className="row modal-foot">
         <button type="button" className="btn" onClick={onClose}>

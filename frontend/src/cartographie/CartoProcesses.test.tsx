@@ -190,8 +190,11 @@ describe('Cartographie — écran Processus (ticket 7e061c3e)', () => {
     const user = userEvent.setup()
     await user.click(screen.getAllByRole('button', { name: '+ Nouveau processus' })[0])
     const dialog = screen.getByRole('dialog', { name: 'Nouveau processus' })
-    await user.type(within(dialog).getByLabelText('Clé'), 'prc-vente-detail')
+    // Le nom d'abord, la clé proposée depuis le nom (bug 49de2af3).
+    const fields = within(dialog).getAllByRole('textbox')
+    expect(fields[0]).toBe(within(dialog).getByLabelText('Nom'))
     await user.type(within(dialog).getByLabelText('Nom'), 'Vente — détail')
+    expect(within(dialog).getByLabelText('Clé')).toHaveValue('PRC-VENTE-DETAIL')
     await user.selectOptions(within(dialog).getByLabelText('Détail du processus métier'), 'processus-metier/PRC-PRISE-COMMANDE')
     await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/processus`)).toBe(true))
@@ -201,6 +204,19 @@ describe('Cartographie — écran Processus (ticket 7e061c3e)', () => {
       name: 'Vente — détail',
       detail_of: 'processus-metier/PRC-PRISE-COMMANDE',
     })
+  })
+
+  it('une clé saisie à la main n’est plus réécrite par le nom (bug 49de2af3)', async () => {
+    setup()
+    await screen.findByRole('link', { name: 'Prise de commande — détail' })
+    const user = userEvent.setup()
+    await user.click(screen.getAllByRole('button', { name: '+ Nouveau processus' })[0])
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau processus' })
+    await user.type(within(dialog).getByLabelText('Nom'), 'Vente')
+    await user.clear(within(dialog).getByLabelText('Clé'))
+    await user.type(within(dialog).getByLabelText('Clé'), 'PRC-A-MOI')
+    await user.type(within(dialog).getByLabelText('Nom'), ' en ligne')
+    expect(within(dialog).getByLabelText('Clé')).toHaveValue('PRC-A-MOI')
   })
 
   it('rattacher un processus importé', async () => {
