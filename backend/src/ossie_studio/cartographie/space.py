@@ -1307,5 +1307,8 @@ def save_presentations(
         for s, t in space.types.items()
         if (b := cat.get(t.archimate)) is not None and b.is_relation
     }
-    check_presentations(items, relation_properties)
+    object_properties = {
+        s: list(t.properties) for s, t in space.types.items() if s not in relation_properties
+    }
+    check_presentations(items, relation_properties, list(object_properties), object_properties)
     write_extend_sections(root, slug, {PRESENTATIONS_KEY: presentations_section(items)})

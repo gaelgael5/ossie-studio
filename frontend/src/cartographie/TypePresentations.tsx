@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../apiClient'
 import type { CartoPresentation } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -16,10 +16,20 @@ const MAX = 5
 
 type Row = CartoPresentation
 
+type PropertyMap = Record<string, { title?: string }>
+
+function propertiesOf(document: unknown): [string, { title?: string }][] {
+  return Object.entries(((document as { properties?: PropertyMap }) ?? {}).properties ?? {})
+}
+
+/** L'ordre : une propriété de la relation, ou de l'objet relié (Gael : « j'ai ajouté une
+ * propriété sortValue dans l'objet target mais on ne la voit pas en choix »). La valeur
+ * du choix est `relation:<nom>` ou `objet:<nom>`. */
 function OrderSelect({
   spaceId,
   branchId,
   relation,
+  objectTypes,
   value,
   rank,
   disabled,
@@ -28,36 +38,98 @@ function OrderSelect({
   spaceId: string
   branchId: string
   relation: string
+  /** Les types d'objet dont les propriétés peuvent ranger (ceux du filtre, sinon tous). */
+  objectTypes: { slug: string; title: string }[]
   value: string
   rank: number
   disabled: boolean
   onChange: (value: string) => void
 }) {
   const { t } = useTranslation()
-  // Les propriétés ajoutées du type de relation choisi : celles qui peuvent ordonner.
-  const type = useQuery({
-    queryKey: ['carto-type', spaceId, branchId, relation],
-    queryFn: () => api.getCartoType(spaceId, branchId, relation),
-    enabled: Boolean(relation),
+  const typeQuery = (slug: string) => ({
+    queryKey: ['carto-type', spaceId, branchId, slug],
+    queryFn: () => api.getCartoType(spaceId, branchId, slug),
+    enabled: Boolean(slug),
   })
-  const properties = Object.entries(((type.data?.document as { properties?: Record<string, { title?: string }> }) ?? {}).properties ?? {})
-  const known = !value || properties.some(([name]) => name === value)
+  const relationType = useQuery(typeQuery(relation))
+  const objects = useQueries({ queries: objectTypes.map((ot) => typeQuery(ot.slug)) })
+  const relationProps = propertiesOf(relationType.data?.document)
+  // Une propriété présente dans plusieurs types d'objet n'est proposée qu'une fois.
+  const objectProps = new Map<string, string>()
+  objects.forEach((q, i) => {
+    for (const [name, schema] of propertiesOf(q.data?.document)) {
+      if (!objectProps.has(name)) objectProps.set(name, `${schema?.title ?? name} (${objectTypes[i].title})`)
+    }
+  })
+  const known = !value || value === ':' || [...relationProps.map(([n]) => `relation:${n}`), ...[...objectProps.keys()].map((n) => `objet:${n}`)].includes(value)
   return (
     <select
       className="select"
       aria-label={t('cartoPresentationOrderOf', { rank })}
-      value={value}
+      value={value === ':' ? '' : value}
       disabled={disabled || !relation}
       onChange={(e) => onChange(e.target.value)}
     >
       <option value="">{t('cartoPresentationByName')}</option>
-      {properties.map(([name, schema]) => (
-        <option key={name} value={name}>
-          {schema?.title ?? name}
-        </option>
-      ))}
-      {!known ? <option value={value}>{value}</option> : null}
+      {relationProps.length > 0 ? (
+        <optgroup label={t('cartoPresentationOrderRelation')}>
+          {relationProps.map(([name, schema]) => (
+            <option key={name} value={`relation:${name}`}>
+              {schema?.title ?? name}
+            </option>
+          ))}
+        </optgroup>
+      ) : null}
+      {objectProps.size > 0 ? (
+        <optgroup label={t('cartoPresentationOrderObject')}>
+          {[...objectProps.entries()].map(([name, label]) => (
+            <option key={name} value={`objet:${name}`}>
+              {label}
+            </option>
+          ))}
+        </optgroup>
+      ) : null}
+      {!known ? <option value={value}>{value.split(':')[1]}</option> : null}
     </select>
+  )
+}
+
+/** Le filtre sur les objets reliés : leurs types (ticket f827943f) ; aucun : tous. */
+function ObjectsFilter({
+  objectTypes,
+  value,
+  rank,
+  disabled,
+  onChange,
+}: {
+  objectTypes: { slug: string; title: string }[]
+  value: string[]
+  rank: number
+  disabled: boolean
+  onChange: (value: string[]) => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <details className="carto-presentation-objects">
+      <summary aria-label={t('cartoPresentationObjectsOf', { rank })}>
+        {value.length === 0
+          ? t('cartoPresentationObjectsAll')
+          : value.map((v) => objectTypes.find((ot) => ot.slug === v)?.title ?? v).join(', ')}
+      </summary>
+      <div className="stack">
+        {objectTypes.map((ot) => (
+          <label key={ot.slug} className="row">
+            <input
+              type="checkbox"
+              checked={value.includes(ot.slug)}
+              disabled={disabled}
+              onChange={(e) => onChange(e.target.checked ? [...value, ot.slug] : value.filter((v) => v !== ot.slug))}
+            />
+            {ot.title}
+          </label>
+        ))}
+      </div>
+    </details>
   )
 }
 
@@ -67,6 +139,7 @@ export function TypePresentations({
   slug,
   saved,
   relationTypes,
+  objectTypes,
   readOnly,
 }: {
   spaceId: string
@@ -75,6 +148,8 @@ export function TypePresentations({
   saved: CartoPresentation[]
   /** Les types de relation de l'espace (slug, titre). */
   relationTypes: { slug: string; title: string }[]
+  /** Les types d'objet de l'espace (filtre `objets`, ordre sur l'objet relié). */
+  objectTypes: { slug: string; title: string }[]
   readOnly: boolean
 }) {
   const { t } = useTranslation()
@@ -86,7 +161,13 @@ export function TypePresentations({
     setRows(saved)
   }
   const clean = (list: Row[]) =>
-    list.map((r) => ({ format: r.format, relation: r.relation, sens: r.sens, ...(r.ordre ? { ordre: r.ordre } : {}) }))
+    list.map((r) => ({
+      format: r.format,
+      relation: r.relation,
+      sens: r.sens,
+      ...(r.ordre ? { ordre: r.ordre, ...(r.ordre_sur === 'objet' ? { ordre_sur: 'objet' as const } : {}) } : {}),
+      ...(r.objets?.length ? { objets: r.objets } : {}),
+    }))
   const dirty = JSON.stringify(clean(rows)) !== JSON.stringify(clean(saved))
   const save = useMutation({
     mutationFn: () => api.saveCartoPresentations(spaceId, branchId, slug, clean(rows)),
@@ -142,14 +223,25 @@ export function TypePresentations({
                 <option value="sortantes">{t('cartoPresentationOutgoing')}</option>
                 <option value="entrantes">{t('cartoPresentationIncoming')}</option>
               </select>
+              <ObjectsFilter
+                objectTypes={objectTypes}
+                value={row.objets ?? []}
+                rank={rank}
+                disabled={readOnly}
+                onChange={(objets) => update(index, { objets })}
+              />
               <OrderSelect
                 spaceId={spaceId}
                 branchId={branchId}
                 relation={row.relation}
-                value={row.ordre ?? ''}
+                objectTypes={row.objets?.length ? objectTypes.filter((ot) => row.objets!.includes(ot.slug)) : objectTypes}
+                value={row.ordre ? `${row.ordre_sur ?? 'relation'}:${row.ordre}` : ''}
                 rank={rank}
                 disabled={readOnly}
-                onChange={(ordre) => update(index, { ordre })}
+                onChange={(choice) => {
+                  const [on, name] = choice ? choice.split(':') : ['relation', '']
+                  update(index, { ordre: name, ordre_sur: on as Row['ordre_sur'] })
+                }}
               />
               {!readOnly ? (
                 <button
