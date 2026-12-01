@@ -6651,6 +6651,10 @@ body.split-dragging {
 .carto-matrix-cell.active { box-shadow: inset 0 0 0 2px var(--text); }
 .carto-matrix .carto-matrix-hl, .carto-matrix tr.carto-matrix-hl > th { box-shadow: inset 0 0 0 9999px rgba(11, 110, 106, 0.08); }
 .carto-matrix-legend { gap: 12px; }
+/* Mode Échanges (ticket 1581831e) : l'objet de la fiche mis en évidence, diagonale hachurée. */
+.carto-matrix tr.carto-matrix-self > th, .carto-matrix thead th.carto-matrix-self { background: var(--chip-bg); }
+.carto-matrix-diag { background: repeating-linear-gradient(45deg, var(--muted-bg) 0 4px, var(--panel) 4px 8px); }
+.carto-matrix-only { gap: 6px; align-items: center; font-size: 0.85rem; }
 .carto-matrix-counted { border-top: 1px solid var(--border); padding-top: 10px; gap: 6px; }
 .carto-matrix-counted-list { list-style: none; margin: 0; padding: 0; gap: 4px; }
 /* Treemap (ticket faf9d73f) : une surface de hauteur fixe, des blocs positionnés en

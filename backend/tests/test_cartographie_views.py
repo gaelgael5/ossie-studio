@@ -289,3 +289,96 @@ def test_matrice_refus_nommes(tmp_path: Path, patch: dict[str, Any], code: str) 
         save_views(tmp_path, "chaine", [view_from_entry({**COVERAGE, **patch})])
     assert exc.value.code == code
     assert exc.value.detail["rank"] == 1
+
+
+# --- Matrice, mode Échanges (ticket 1581831e) ------------------------------------------------
+
+# Le portail client communique avec le paiement (3 fois), qui lui répond (1) ; le CRM
+# appelle le portail et la facturation ; le portail alimente la facturation.
+EXCHANGE_FILES: dict[str, str] = {
+    **FILES,
+    **dict(
+        [
+            (
+                "cartographie/types/application.schema.yaml",
+                "title: Application\nx-archimate: ApplicationComponent\n",
+            ),
+            ("cartographie/types/communique.schema.yaml", "title: Communique\nx-archimate: Flow\n"),
+            _obj("application", "PORT", "Portail client"),
+            _obj("application", "PAY", "Paiement"),
+            _obj("application", "CRM", "CRM"),
+            _obj("application", "FACT", "Facturation"),
+            _rel("communique", "F1", "application/PORT", "application/PAY", "autorisation"),
+            _rel("communique", "F2", "application/PORT", "application/PAY", "capture"),
+            _rel("communique", "F3", "application/PORT", "application/PAY", "remboursement"),
+            _rel("communique", "F4", "application/PAY", "application/PORT", "statut"),
+            _rel("communique", "F5", "application/CRM", "application/PORT"),
+            _rel("communique", "F6", "application/PORT", "application/FACT"),
+            _rel("communique", "F7", "application/CRM", "application/FACT"),
+        ]
+    ),
+}
+
+EXCHANGES = {
+    "format": "matrice",
+    "mode": "echanges",
+    "voisins": {"relation": "communique"},
+}
+
+
+def _cells(view: dict[str, Any]) -> dict[tuple[int, int], int]:
+    return {(c["ligne"], c["colonne"]): len(c["relations"]) for c in view["matrice"]["cases"]}
+
+
+def test_matrice_echanges_objet_puis_voisins(tmp_path: Path) -> None:
+    """Critères 1 et 2 : l'objet en premier puis ses voisins (les deux sens par défaut),
+    par nom ; une case compte les relations de la source (ligne) vers la cible
+    (colonne), entre voisins comprises ; pas de diagonale."""
+    _write(tmp_path, EXCHANGE_FILES)
+    save_views(tmp_path, "application", [view_from_entry(EXCHANGES)])
+    [view] = object_views(read_cartographie(tmp_path), "application/PORT", "application")
+    names = [r["name"] for r in view["matrice"]["lignes"]]
+    assert names == ["Portail client", "CRM", "Facturation", "Paiement"]
+    assert [c["name"] for c in view["matrice"]["colonnes"]] == names
+    assert _cells(view) == {(0, 3): 3, (3, 0): 1, (1, 0): 1, (0, 2): 1, (1, 2): 1}
+    [cell] = [c for c in view["matrice"]["cases"] if (c["ligne"], c["colonne"]) == (0, 3)]
+    assert [r["label"] for r in cell["relations"]] == ["autorisation", "capture", "remboursement"]
+    # Un seul sens : les voisins vers qui le portail communique.
+    outgoing = {**EXCHANGES, "voisins": {"relation": "communique", "sens": "sortantes"}}
+    save_views(tmp_path, "application", [view_from_entry(outgoing)])
+    [view] = object_views(read_cartographie(tmp_path), "application/PORT", "application")
+    assert [r["name"] for r in view["matrice"]["lignes"]] == [
+        "Portail client",
+        "Facturation",
+        "Paiement",
+    ]
+
+
+def test_matrice_echanges_tronquee(tmp_path: Path) -> None:
+    """Critère 4 : 70 voisins → 50 objets en tout, et la mention."""
+    many = dict(
+        [_obj("application", f"N{i:02d}", f"Voisin {i:02d}") for i in range(70)]
+        + [
+            _rel("communique", f"G{i:02d}", "application/PORT", f"application/N{i:02d}")
+            for i in range(70)
+        ]
+    )
+    _write(tmp_path, {**EXCHANGE_FILES, **many})
+    save_views(tmp_path, "application", [view_from_entry(EXCHANGES)])
+    [view] = object_views(read_cartographie(tmp_path), "application/PORT", "application")
+    assert len(view["matrice"]["lignes"]) == 50 and view["matrice"]["tronque"] is True
+
+
+def test_matrice_echanges_refus(tmp_path: Path) -> None:
+    _write(tmp_path, EXCHANGE_FILES)
+    for bad, code in (
+        ({"format": "matrice", "mode": "echanges"}, "view_entry_invalid"),
+        (
+            {**EXCHANGES, "voisins": {"relation": "communique", "sens": "partout"}},
+            "view_direction_unknown",
+        ),
+        ({**EXCHANGES, "voisins": {"relation": "inconnue"}}, "view_relation_unknown"),
+    ):
+        with pytest.raises(CartographieError) as exc:
+            save_views(tmp_path, "application", [view_from_entry(bad)])
+        assert exc.value.code == code

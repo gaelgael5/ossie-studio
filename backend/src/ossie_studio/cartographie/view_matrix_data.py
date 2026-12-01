@@ -13,7 +13,7 @@ from typing import Any
 
 from ossie_studio.cartographie.presentation_tree import related
 from ossie_studio.cartographie.space import Cartographie
-from ossie_studio.cartographie.view_matrix import MAX_AXIS, axis
+from ossie_studio.cartographie.view_matrix import BOTH, EXCHANGES, MAX_AXIS, axis
 from ossie_studio.cartographie.views import View
 
 
@@ -39,10 +39,55 @@ def _by_name(space: Cartographie, refs: list[str]) -> list[str]:
     return sorted(dict.fromkeys(refs), key=name)
 
 
+def _relations(space: Cartographie, refs: list[str]) -> list[dict[str, Any]]:
+    """Les relations comptées d'une case, avec leur détail et leur libellé."""
+    return [{**_item(space, r), "label": space.objects[r][1].name or ""} for r in refs]
+
+
+def build_exchanges(space: Cartographie, ref: str, view: View) -> dict[str, Any]:
+    """Mode Échanges (ticket 1581831e) : lignes et colonnes = l'objet de la fiche (index
+    0) puis ses voisins par nom ; une case (source en ligne, cible en colonne) compte les
+    relations `voisins.relation`, entre voisins comprises (l'écran peut ne garder que
+    celles de l'objet) ; pas de diagonale. Au-delà de `MAX_AXIS` objets : les premiers."""
+    spec = axis(view.entry, "voisins")
+    directions = ("sortantes", "entrantes") if spec["sens"] == BOTH else (spec["sens"],)
+    found = [
+        other
+        for direction in directions
+        for _r, other in related(space, ref, spec["relation"], direction, spec["objets"])
+        if other != ref
+    ]
+    members = [ref, *_by_name(space, found)]
+    truncated = len(members) > MAX_AXIS
+    members = members[:MAX_AXIS]
+    position = {m: i for i, m in enumerate(members)}
+    links: dict[tuple[int, int], list[str]] = {}
+    for i, source in enumerate(members):
+        for relation_ref, target in related(space, source, spec["relation"], "sortantes", ()):
+            j = position.get(target)
+            if j is not None and j != i:
+                links.setdefault((i, j), []).append(relation_ref)
+    axis_items = [{**_item(space, m), "groupe": None} for m in members]
+    return {
+        "matrice": {
+            "groupes": [],
+            "lignes": axis_items,
+            "colonnes": [_item(space, m) for m in members],
+            "cases": [
+                {"ligne": i, "colonne": j, "relations": _relations(space, refs)}
+                for (i, j), refs in sorted(links.items())
+            ],
+            "tronque": truncated,
+        }
+    }
+
+
 def build_matrix(space: Cartographie, ref: str, view: View) -> dict[str, Any]:
     """`{matrice: {groupes, lignes, colonnes, cases, tronque}}` : `lignes[i].groupe` est
     l'index de son parent dans `groupes` (profondeur 2) ou None ; une case est
     `{ligne, colonne, relations}`."""
+    if view.entry.get("mode") == EXCHANGES:
+        return build_exchanges(space, ref, view)
     rows_spec = axis(view.entry, "lignes")
     cols_spec = axis(view.entry, "colonnes")
 
@@ -77,9 +122,7 @@ def build_matrix(space: Cartographie, ref: str, view: View) -> dict[str, Any]:
         {
             "ligne": index,
             "colonne": position[other],
-            "relations": [
-                {**_item(space, r), "label": space.objects[r][1].name or ""} for r in refs
-            ],
+            "relations": _relations(space, refs),
         }
         for (index, other), refs in sorted(
             links.items(), key=lambda kv: (kv[0][0], position.get(kv[0][1], -1))

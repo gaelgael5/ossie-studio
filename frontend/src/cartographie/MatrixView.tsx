@@ -19,6 +19,12 @@ import type { ViewEditorProps, ViewFormat, ViewRenderProps } from './viewFormats
 // 1, 2, 3 et +, texte contrasté) ; survol : ligne et colonne mises en évidence. Clic sur un
 // en-tête : sa documentation sous la zone ; clic sur une case : la liste des relations
 // comptées, chacune recliquable pour son détail ; recliquer la case referme.
+//
+// Mode Échanges (ticket 1581831e) : lignes et colonnes = l'objet de la fiche (en premier,
+// mis en évidence) puis ses voisins par une relation ; une case compte les relations de
+// la ligne (source) vers la colonne (cible) ; diagonale hachurée, non cliquable. Option
+// « Objets reliés à <objet> seulement », cochée par défaut : seules la ligne et la colonne
+// de l'objet sont remplies ; décochée, les relations entre voisins comptent aussi.
 
 /** Les paliers des cases non vides (1, 2, 3 et +) : fond et texte, contraste ≥ 4,5:1. */
 export const MATRIX_TIERS = [
@@ -33,9 +39,10 @@ function itemOf(o: CartoTreeTag): RelatedItem {
   return { name: o.name, key: o.key, ref: o.ref, exists: true, documentation: o.documentation }
 }
 
-type Axis = { relation?: string; sens?: 'sortantes' | 'entrantes'; objets?: string[]; profondeur?: number }
+type Axis = { relation?: string; sens?: 'sortantes' | 'entrantes' | 'les_deux'; objets?: string[]; profondeur?: number }
+type AxisKey = 'lignes' | 'colonnes' | 'voisins'
 
-function axisOf(view: CartoView, key: 'lignes' | 'colonnes'): Axis {
+function axisOf(view: CartoView, key: AxisKey): Axis {
   const raw = view[key]
   return raw && typeof raw === 'object' ? (raw as Axis) : {}
 }
@@ -44,8 +51,19 @@ export function MatrixEditor({ view, rank, relationTypes, objectTypes, disabled,
   const { t } = useTranslation()
   const rows = axisOf(view, 'lignes')
   const cols = axisOf(view, 'colonnes')
-  const set = (key: 'lignes' | 'colonnes', patch: Axis) => onChange({ ...view, [key]: { ...axisOf(view, key), ...patch } })
-  const relationSelect = (key: 'lignes' | 'colonnes', value: string | undefined, label: string) => (
+  const neighbours = axisOf(view, 'voisins')
+  const exchanges = view.mode === 'echanges'
+  const set = (key: AxisKey, patch: Axis) => onChange({ ...view, [key]: { ...axisOf(view, key), ...patch } })
+  // Changer de mode remplace les axes de l'ancien par ceux du nouveau.
+  const setMode = (mode: string) => {
+    const rest = Object.fromEntries(Object.entries(view).filter(([k]) => !['lignes', 'colonnes', 'voisins'].includes(k))) as CartoView
+    onChange(
+      mode === 'echanges'
+        ? { ...rest, mode, voisins: { relation: '', sens: 'les_deux' } }
+        : { ...rest, mode, lignes: { relation: '', sens: 'sortantes', profondeur: 1 }, colonnes: { relation: '', sens: 'entrantes' } },
+    )
+  }
+  const relationSelect = (key: AxisKey, value: string | undefined, label: string) => (
     <select className="select" aria-label={label} value={value ?? ''} disabled={disabled} onChange={(e) => set(key, { relation: e.target.value })}>
       <option value="">{t('cartoPresentationChooseRelation')}</option>
       {relationTypes.map((rt) => (
@@ -55,14 +73,15 @@ export function MatrixEditor({ view, rank, relationTypes, objectTypes, disabled,
       ))}
     </select>
   )
-  const directionSelect = (key: 'lignes' | 'colonnes', value: string | undefined, label: string) => (
+  const directionSelect = (key: AxisKey, value: string | undefined, label: string, both = false) => (
     <select
       className="select carto-presentation-direction"
       aria-label={label}
-      value={value ?? 'sortantes'}
+      value={value ?? (both ? 'les_deux' : 'sortantes')}
       disabled={disabled}
       onChange={(e) => set(key, { sens: e.target.value as Axis['sens'] })}
     >
+      {both ? <option value="les_deux">{t('cartoMatrixBothDirections')}</option> : null}
       <option value="sortantes">{t('cartoPresentationOutgoing')}</option>
       <option value="entrantes">{t('cartoPresentationIncoming')}</option>
     </select>
@@ -74,10 +93,27 @@ export function MatrixEditor({ view, rank, relationTypes, objectTypes, disabled,
         aria-label={t('cartoMatrixModeOf', { rank })}
         value={String(view.mode ?? 'couverture')}
         disabled={disabled}
-        onChange={(e) => onChange({ ...view, mode: e.target.value })}
+        onChange={(e) => setMode(e.target.value)}
       >
         <option value="couverture">{t('cartoMatrixModeCoverage')}</option>
+        <option value="echanges">{t('cartoMatrixModeExchanges')}</option>
       </select>
+      {exchanges ? (
+        <div className="row carto-tree-label-line" role="group" aria-label={t('cartoMatrixNeighboursOf', { rank })}>
+          <span className="muted small">{t('cartoMatrixNeighbours')}</span>
+          {relationSelect('voisins', neighbours.relation, t('cartoMatrixNeighboursRelationOf', { rank }))}
+          {directionSelect('voisins', neighbours.sens, t('cartoMatrixNeighboursDirectionOf', { rank }), true)}
+          <ObjectsFilter
+            objectTypes={objectTypes}
+            value={neighbours.objets ?? []}
+            rank={rank}
+            disabled={disabled}
+            label={t('cartoMatrixNeighboursObjectsOf', { rank })}
+            onChange={(objets) => set('voisins', { objets })}
+          />
+        </div>
+      ) : (
+        <>
       <div className="row carto-tree-label-line" role="group" aria-label={t('cartoMatrixRowsOf', { rank })}>
         <span className="muted small">{t('cartoMatrixRows')}</span>
         {relationSelect('lignes', rows.relation, t('cartoMatrixRowsRelationOf', { rank }))}
@@ -114,19 +150,25 @@ export function MatrixEditor({ view, rank, relationTypes, objectTypes, disabled,
           onChange={(objets) => set('colonnes', { objets })}
         />
       </div>
+        </>
+      )}
     </div>
   )
 }
 
 type Picked = { kind: 'item'; id: string; item: RelatedItem } | { kind: 'cell'; row: number; col: number; relation: string | null }
 
-export function MatrixRender({ view }: ViewRenderProps) {
+export function MatrixRender({ detail, view }: ViewRenderProps) {
   const { t } = useTranslation()
   const data = view.matrice as CartoMatrixData | undefined
+  const exchanges = view.mode === 'echanges'
   const [picked, setPicked] = useState<Picked | null>(null)
   const [hover, setHover] = useState<{ row: number | null; col: number | null }>({ row: null, col: null })
-  if (!data || data.lignes.length === 0) return <p className="muted">{t('cartoChevronsEmpty')}</p>
-  const cells = new Map(data.cases.map((c) => [`${c.ligne}:${c.colonne}`, c.relations]))
+  // Mode Échanges : seules la ligne et la colonne de l'objet de la fiche (index 0).
+  const [onlyObject, setOnlyObject] = useState(true)
+  if (!data || data.lignes.length === 0 || (exchanges && data.lignes.length < 2)) return <p className="muted">{t('cartoChevronsEmpty')}</p>
+  const kept = exchanges && onlyObject ? data.cases.filter((c) => c.ligne === 0 || c.colonne === 0) : data.cases
+  const cells = new Map(kept.map((c) => [`${c.ligne}:${c.colonne}`, c.relations]))
   const pickItem = (id: string, item: RelatedItem) => setPicked((p) => (p?.kind === 'item' && p.id === id ? null : { kind: 'item', id, item }))
   const pickCell = (row: number, col: number) =>
     setPicked((p) => (p?.kind === 'cell' && p.row === row && p.col === col ? null : { kind: 'cell', row, col, relation: null }))
@@ -144,8 +186,22 @@ export function MatrixRender({ view }: ViewRenderProps) {
       {o.name}
     </button>
   )
+  const self = (index: number) => (exchanges && index === 0 ? ' carto-matrix-self' : '')
   return (
     <div className="stack carto-matrix-zone">
+      {exchanges ? (
+        <label className="row carto-matrix-only">
+          <input
+            type="checkbox"
+            checked={onlyObject}
+            onChange={(e) => {
+              setOnlyObject(e.target.checked)
+              setPicked(null)
+            }}
+          />
+          {t('cartoMatrixOnlyObject', { name: detail.name || detail.key })}
+        </label>
+      ) : null}
       <div className="carto-matrix-wrap" onMouseLeave={() => setHover({ row: null, col: null })}>
         <table className="carto-matrix" aria-label={view.titre?.trim() || t('cartoViewMatrix')}>
           <thead>
@@ -154,7 +210,7 @@ export function MatrixRender({ view }: ViewRenderProps) {
                 <span className="sr-only">{t('cartoMatrixCorner')}</span>
               </th>
               {data.colonnes.map((c, j) => (
-                <th key={c.ref} scope="col" className={hover.col === j ? 'carto-matrix-hl' : undefined} onMouseEnter={() => setHover({ row: null, col: j })}>
+                <th key={c.ref} scope="col" className={`${hover.col === j ? 'carto-matrix-hl' : ''}${self(j)}`.trim() || undefined} onMouseEnter={() => setHover({ row: null, col: j })}>
                   {head(`c:${j}`, c, 'carto-matrix-colhead')}
                 </th>
               ))}
@@ -172,13 +228,14 @@ export function MatrixRender({ view }: ViewRenderProps) {
                       <td colSpan={data.colonnes.length} />
                     </tr>
                   ) : null}
-                  <tr className={hover.row === i ? 'carto-matrix-hl' : undefined}>
+                  <tr className={`${hover.row === i ? 'carto-matrix-hl' : ''}${self(i)}`.trim() || undefined}>
                     <th scope="row" onMouseEnter={() => setHover({ row: i, col: null })}>
                       {head(`r:${i}`, r, 'carto-matrix-rowhead')}
                     </th>
                     {data.colonnes.map((c, j) => {
                       const relations = cells.get(`${i}:${j}`)
                       const hl = hover.col === j ? ' carto-matrix-hl' : ''
+                      if (exchanges && i === j) return <td key={c.ref} className={`carto-matrix-diag${hl}`} aria-hidden="true" />
                       if (!relations) return <td key={c.ref} className={`carto-matrix-empty${hl}`} onMouseEnter={() => setHover({ row: i, col: j })} />
                       const active = cellPicked?.row === i && cellPicked.col === j
                       const tier = tierOf(relations.length)
@@ -215,6 +272,7 @@ export function MatrixRender({ view }: ViewRenderProps) {
           <span className="carto-cap-swatch carto-matrix-empty" aria-hidden="true" />
           {t('cartoMatrixTierEmpty')}
         </span>
+        {exchanges ? <span className="muted small">{t('cartoMatrixSourceTarget')}</span> : null}
       </div>
       {data.tronque ? <p className="info-note small">{t('cartoMatrixTruncated', { max: 50 })}</p> : null}
       {cellPicked ? (
@@ -257,5 +315,6 @@ export const MATRIX_FORMAT: ViewFormat = {
   }),
   Editor: MatrixEditor,
   Render: MatrixRender,
-  incomplete: (view) => !axisOf(view, 'lignes').relation || !axisOf(view, 'colonnes').relation,
+  incomplete: (view) =>
+    view.mode === 'echanges' ? !axisOf(view, 'voisins').relation : !axisOf(view, 'lignes').relation || !axisOf(view, 'colonnes').relation,
 }

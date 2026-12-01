@@ -159,3 +159,99 @@ describe('Vue « Matrice », mode Couverture (ticket a6024b5f)', () => {
     })
   })
 })
+
+// Ticket 1581831e : le portail client et ses voisins par « Communique ».
+
+const PORTAL = obj('application', 'PORT', 'Portail client')
+const AXIS = [PORTAL, obj('application', 'CRM', 'CRM'), obj('application', 'FACT', 'Facturation'), obj('application', 'PAY', 'Paiement')]
+const EXCHANGES: CartoView = {
+  format: 'matrice',
+  mode: 'echanges',
+  voisins: { relation: 'communique', sens: 'les_deux' },
+  matrice: {
+    groupes: [],
+    lignes: AXIS.map((o) => ({ ...o, groupe: null })),
+    colonnes: AXIS,
+    cases: [
+      { ligne: 0, colonne: 2, relations: [rel('F6')] },
+      { ligne: 0, colonne: 3, relations: [rel('F1', 'autorisation'), rel('F2', 'capture'), rel('F3', 'remboursement')] },
+      { ligne: 1, colonne: 0, relations: [rel('F5')] },
+      { ligne: 1, colonne: 2, relations: [rel('F7')] },
+      { ligne: 3, colonne: 0, relations: [rel('F4', 'statut')] },
+    ],
+    tronque: false,
+  },
+}
+
+function showExchanges(view: CartoView = EXCHANGES) {
+  const detail = { key: 'PORT', name: 'Portail client', vues: [view] } as unknown as CartoObjectDetail
+  return render(
+    <MemoryRouter>
+      <ObjectViews detail={detail} />
+    </MemoryRouter>,
+  )
+}
+
+describe('Vue « Matrice », mode Échanges (ticket 1581831e)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('l’objet en première ligne et colonne ; seules ses cases par défaut ; diagonale hachurée (critère 1)', () => {
+    showExchanges()
+    expect(screen.getByRole('rowheader', { name: 'Portail client' }).closest('tr')).toHaveClass('carto-matrix-self')
+    expect(screen.getAllByRole('columnheader')[1]).toHaveClass('carto-matrix-self')
+    expect(screen.getByRole('checkbox', { name: 'Objets reliés à Portail client seulement' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Portail client → Paiement : 3 relations' })).toHaveTextContent('3')
+    expect(screen.getByRole('button', { name: 'Paiement → Portail client : 1 relation' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /CRM → Facturation/ })).not.toBeInTheDocument()
+    expect(document.querySelectorAll('td.carto-matrix-diag')).toHaveLength(4)
+    expect(screen.getByText('Lignes : source · colonnes : cible')).toBeInTheDocument()
+  })
+
+  it('option décochée : les cases entre voisins se remplissent (critère 2)', async () => {
+    showExchanges()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('checkbox', { name: 'Objets reliés à Portail client seulement' }))
+    expect(screen.getByRole('button', { name: 'CRM → Facturation : 1 relation' })).toBeInTheDocument()
+  })
+
+  it('clic sur une case : les trois relations, chacune recliquable (critère 3)', async () => {
+    showExchanges()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Portail client → Paiement : 3 relations' }))
+    const counted = screen.getByRole('region', { name: 'Relations comptées' })
+    const items = within(counted).getAllByRole('button')
+    expect(items.map((b) => b.textContent)).toEqual([
+      'Portail client → Paiement · autorisation',
+      'Portail client → Paiement · capture',
+      'Portail client → Paiement · remboursement',
+    ])
+    await user.click(items[0])
+    expect(await within(counted).findByTestId('markdown')).toHaveTextContent('Doc **F1**')
+  })
+
+  it('réglage : le mode Échanges remplace les lignes et colonnes par les voisins (les deux sens par défaut)', async () => {
+    const calls: { method?: string; body?: string }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_path: string, init?: RequestInit) => {
+        calls.push({ method: init?.method, body: init?.body as string | undefined })
+        const body = init?.method === 'PUT' ? { ...JSON.parse(String(init.body)), revision: 'r1' } : {}
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TypeViews spaceId="S" branchId="B" slug="application" saved={[]} relationTypes={[{ slug: 'communique', title: 'Communique' }]} objectTypes={[]} readOnly={false} />
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '+ Ajouter une vue' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Mode de la vue 1' }), 'echanges')
+    expect(screen.queryByRole('combobox', { name: 'Relation des lignes de la vue 1' })).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Sens des voisins de la vue 1' })).toHaveValue('les_deux')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Relation des voisins de la vue 1' }), 'communique')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les vues' }))
+    const put = calls.filter((c) => c.method === 'PUT').at(-1)!
+    expect(JSON.parse(put.body!)).toEqual({ vues: [{ format: 'matrice', mode: 'echanges', voisins: { relation: 'communique', sens: 'les_deux' } }] })
+  })
+})
