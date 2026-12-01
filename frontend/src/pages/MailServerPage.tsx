@@ -160,37 +160,6 @@ export function MailServerPage() {
                   <Link to="/secrets">{t('mailSecretLink')}</Link>
                 </span>
               </div>
-              {showNewSecret ? (
-                <fieldset className="fieldset mail-new-secret">
-                  <legend>{t('newSecretTitle')}</legend>
-                  <LabelSlugFields idPrefix="ns" state={ns} labelText={t('colLabel')} slugText={t('slugLabel')} />
-                  <div className="field">
-                    <label className="field-label" htmlFor="ns-user">
-                      {t('secretApiUser')}
-                    </label>
-                    <input id="ns-user" className="input" autoComplete="off" value={nsUser} onChange={(e) => setNsUser(e.target.value)} />
-                    <span className="field-hint">{t('secretApiUserHint')}</span>
-                  </div>
-                  <div className="field">
-                    <label className="field-label" htmlFor="ns-token">
-                      {t('secretApiToken')}
-                    </label>
-                    <input id="ns-token" className="input" type="password" value={nsToken} onChange={(e) => setNsToken(e.target.value)} />
-                  </div>
-                  <div>
-                    <BusyButton
-                      type="button"
-                      className="btn"
-                      busy={createSecret.isPending}
-                      busyText={t('mailSaveBusy')}
-                      disabled={!ns.finalSlug || !nsUser.trim() || !nsToken}
-                      onClick={() => createSecret.mutate()}
-                    >
-                      {t('createAndSelect')}
-                    </BusyButton>
-                  </div>
-                </fieldset>
-              ) : null}
               <div className="field">
                 <label className="field-label" htmlFor="mail-from">
                   {t('mailFromEmail')}
@@ -218,6 +187,37 @@ export function MailServerPage() {
                 />
               </div>
             </div>
+            {showNewSecret ? (
+              <fieldset className="fieldset mail-new-secret">
+                <legend>{t('newSecretTitle')}</legend>
+                <LabelSlugFields idPrefix="ns" state={ns} labelText={t('colLabel')} slugText={t('slugLabel')} />
+                <div className="field">
+                  <label className="field-label" htmlFor="ns-user">
+                    {t('secretApiUser')}
+                  </label>
+                  <input id="ns-user" className="input" autoComplete="off" value={nsUser} onChange={(e) => setNsUser(e.target.value)} />
+                  <span className="field-hint">{t('secretApiUserHint')}</span>
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="ns-token">
+                    {t('secretApiToken')}
+                  </label>
+                  <input id="ns-token" className="input" type="password" value={nsToken} onChange={(e) => setNsToken(e.target.value)} />
+                </div>
+                <div>
+                  <BusyButton
+                    type="button"
+                    className="btn"
+                    busy={createSecret.isPending}
+                    busyText={t('mailSaveBusy')}
+                    disabled={!ns.finalSlug || !nsUser.trim() || !nsToken}
+                    onClick={() => createSecret.mutate()}
+                  >
+                    {t('createAndSelect')}
+                  </BusyButton>
+                </div>
+              </fieldset>
+            ) : null}
             {!readOnly ? (
               <div className="row">
                 <BusyButton
