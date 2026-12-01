@@ -27,6 +27,7 @@ ERROR_CODES: tuple[str, ...] = (
     "mail_secret_required",
     "mail_secret_invalid",
     "mail_url_required",
+    "signup_domain_invalid",
     "oidc_issuer_unreachable",
     "oidc_issuer_already_declared",
     "oidc_secret_invalid",
