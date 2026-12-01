@@ -18,7 +18,7 @@ import type { ConnectResult } from './urbanArchimate'
 // existante, avec une fenêtre de recherche »). urban-archimate 0.2.0 confie le geste à
 // Ossie (délégué `connect`) et n'ouvre plus son panneau : une seule grille de propriétés,
 // celle d'Ossie. Deux parties :
-// - les relations existantes entre les deux objets, dans les deux sens : on coche celles à
+// - les relations existantes de la source vers la cible (sens tiré seulement, bug b064d1cb) : on coche celles à
 //   afficher ; celles déjà posées dans la vue sont cochées et grisées ;
 // - une nouvelle relation : type permis, clé proposée, nom, propriétés. Rien n'est écrit
 //   ici : le composant la range dans `nouvellesRelations`, écrites à l'enregistrement.
