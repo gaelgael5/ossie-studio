@@ -1,4 +1,4 @@
-import { Suspense, lazy, useRef, useState } from 'react'
+import { Suspense, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -17,8 +17,9 @@ import { ContractReadableView } from '../pages/RawContractPage'
 import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
 import { CONTRATS_PATH } from './paths'
+import { lazyChunk } from '../lazyChunk'
 
-const MarkdownEditor = lazy(() => import('../components/MarkdownEditor'))
+const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 
 // Fiche d'un contrat (ticket 872a2cd7) : ses versions (déposées, ou marquées depuis raw
 // avec leur source et leur chemin), « Déposer une version » sur le modèle de l'onglet

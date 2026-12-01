@@ -1,14 +1,15 @@
 import { type JsonSchema, SchemaFieldsEditor, en, fr } from 'jsonjoy-builder'
 import 'jsonjoy-builder/styles.css'
-import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { SplitPane } from '../components/SplitPane'
 import { useTranslation } from 'react-i18next'
 
 import type { Parsed } from './modelRules'
 import { markPicked, pickedField } from './fieldPicker'
+import { lazyChunk } from '../lazyChunk'
 
 // Monaco ne se charge qu'à l'ouverture de l'onglet Modèle (comme dans Miles).
-const YamlEditor = lazy(async () => {
+const YamlEditor = lazyChunk(async () => {
   await import('./monaco')
   return import('./YamlEditor')
 })

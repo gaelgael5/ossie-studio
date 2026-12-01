@@ -1,13 +1,14 @@
-import { Suspense, lazy, useEffect, useRef } from 'react'
+import { Suspense, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconButton } from './IconButton'
 import type { MarkdownEditorHandle } from './MarkdownEditor'
+import { lazyChunk } from '../lazyChunk'
 
 // Un texte long (Markdown) lu ou rédigé dans une fenêtre (ticket ae88ff34, Gael : « quand
 // le champ est prévu multiligne, la sélection l'ouvre dans une popup avec le bon composant
 // de lecture pour du markdown »). Même éditeur visuel que la documentation d'un objet
 // (BlockNote), chargé à la demande ; en lecture seule, il ne fait que lire.
-const MarkdownEditor = lazy(() => import('./MarkdownEditor'))
+const MarkdownEditor = lazyChunk(() => import('./MarkdownEditor'))
 
 export function MarkdownDialog({
   title,
