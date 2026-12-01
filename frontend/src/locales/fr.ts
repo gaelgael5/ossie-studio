@@ -4607,6 +4607,7 @@ export const fr = {
       mail_template_missing: 'Le modèle « {{message}} » ({{language}}) n’est pas dans Listmonk : cliquez sur « Synchroniser les modèles ».',
       mail_listmonk_refused: 'Listmonk a refusé la demande ({{http_status}}) : {{reason}}',
       mail_listmonk_unreachable: 'Listmonk est injoignable à l’adresse {{url}}.',
+      mail_listmonk_redirect: 'Listmonk répond par une redirection vers {{location}} : saisissez cette adresse (souvent https:// au lieu de http://).',
       mail_secret_required: 'Choisissez l’identifiant d’API (un secret Listmonk).',
       mail_secret_invalid: 'L’identifiant d’API choisi n’existe plus ou n’est pas un secret Listmonk.',
       mail_url_required: 'Saisissez l’adresse de Listmonk.',

@@ -201,6 +201,13 @@ async def _call(
     except httpx.HTTPError as exc:
         log.warning("listmonk_unreachable", url=server.url, error=type(exc).__name__)
         raise MailError("listmonk_unreachable", status=502, url=server.url) from None
+    if 300 <= response.status_code < 400:
+        # Une redirection (typiquement http → https) n'est pas suivie : un POST redirigé
+        # en 301 devient un GET, et l'envoi échouerait. On dit l'adresse à utiliser.
+        location = response.headers.get("location", "")
+        log.warning("listmonk_redirect", status=response.status_code, location=location)
+        target = location.split("/api/")[0] if "/api/" in location else location
+        raise MailError("listmonk_redirect", status=502, location=target)
     if response.status_code >= 400:
         reason = _reason(response)
         log.warning("listmonk_refused", status=response.status_code, reason=reason, path=path)

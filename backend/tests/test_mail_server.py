@@ -154,3 +154,23 @@ async def test_sans_droit_de_modifier_lecture_seule(client: AsyncClient, app: Fa
     await create_plain_user(app, "lecteur@ossie.test", "motdepasse-solide-1")
     await login(client, "lecteur@ossie.test", "motdepasse-solide-1")
     assert (await client.put("/api/mail/server", json={"enabled": False})).status_code == 403
+
+
+async def test_redirection_http_vers_https_donne_la_bonne_adresse(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    """Listmonk servi en https, adresse saisie en http : 301 ; on dit l'adresse à prendre."""
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        target = str(request.url).replace("http://", "https://", 1)
+        return httpx.Response(301, headers={"Location": target})
+
+    transport = httpx.MockTransport(handler)
+    app.state.http_client_factory = lambda: AsyncClient(transport=transport)
+    await _secret(admin_client)
+    refused = await admin_client.post(
+        "/api/mail/server/test", json={"url": "http://notif.exemple.fr", "secret_slug": "listmonk"}
+    )
+    assert refused.json()["error"] == "mail_listmonk_redirect"
+    assert refused.json()["error_args"]["location"] == "https://notif.exemple.fr"

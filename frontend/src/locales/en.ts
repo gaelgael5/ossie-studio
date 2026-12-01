@@ -4601,6 +4601,7 @@ export const en = {
       mail_template_missing: 'Template “{{message}}” ({{language}}) is not in Listmonk: click “Sync templates”.',
       mail_listmonk_refused: 'Listmonk refused the request ({{http_status}}): {{reason}}',
       mail_listmonk_unreachable: 'Listmonk cannot be reached at {{url}}.',
+      mail_listmonk_redirect: 'Listmonk answers with a redirect to {{location}}: enter that address (often https:// instead of http://).',
       mail_secret_required: 'Choose the API credential (a Listmonk secret).',
       mail_secret_invalid: 'The chosen API credential no longer exists or is not a Listmonk secret.',
       mail_url_required: 'Enter the Listmonk address.',

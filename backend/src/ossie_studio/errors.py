@@ -24,6 +24,7 @@ ERROR_CODES: tuple[str, ...] = (
     "mail_template_missing",
     "mail_listmonk_refused",
     "mail_listmonk_unreachable",
+    "mail_listmonk_redirect",
     "mail_secret_required",
     "mail_secret_invalid",
     "mail_url_required",
