@@ -16,7 +16,8 @@ import { IconButton } from '../components/IconButton'
 // elles ne dépendent pas du reste du type en cours d'édition.
 // Fond et marges haute / basse en pixels (ticket bc74019b, Gael : « je veux pouvoir
 // choisir une couleur de fond. Je veux pouvoir mettre une marge en pixel soit sur le top
-// soit sur le bas »), dessinés par urban-archimate 0.2.3.
+// soit sur le bas »), dessinés par urban-archimate 0.2.3. Largeur (ticket 4500481f, Gael :
+// « j'aimerais bien pouvoir allonger les étiquettes »), dessinée par urban-archimate 0.2.4.
 
 const MAX_LABELS = 10
 const DEFAULT_COLOR = '#0b6e6a'
@@ -24,11 +25,15 @@ const DEFAULT_COLOR = '#0b6e6a'
 const DEFAULT_BACKGROUND = '#fff3b0'
 // Même borne que le serveur (MAX_MARGIN de cartographie/labels.py).
 const MAX_MARGIN = 200
+// Mêmes bornes que le serveur (MIN_WIDTH / MAX_WIDTH) et le composant ; 90 px sans réglage.
+const MIN_WIDTH = 40
+const MAX_WIDTH = 600
+const DEFAULT_WIDTH = 90
 const NAME = '$.nom'
 const KEY = '$.cle'
 const TEXT = 'texte'
 
-type Row = { source: string; text: string; color: string; background: string; top: string; bottom: string }
+type Row = { source: string; text: string; color: string; background: string; top: string; bottom: string; width: string }
 
 function rowOf(label: CartoTypeLabel): Row {
   const isPath = label.valeur.startsWith('$')
@@ -39,6 +44,7 @@ function rowOf(label: CartoTypeLabel): Row {
     background: label.fond ?? '',
     top: label.marge_haute ? String(label.marge_haute) : '',
     bottom: label.marge_basse ? String(label.marge_basse) : '',
+    width: label.largeur ? String(label.largeur) : '',
   }
 }
 
@@ -58,6 +64,7 @@ function labelOf(row: Row): CartoTypeLabel {
   if (row.background) label.fond = row.background
   if (marginOf(row.top)) label.marge_haute = marginOf(row.top)
   if (marginOf(row.bottom)) label.marge_basse = marginOf(row.bottom)
+  if (marginOf(row.width)) label.largeur = marginOf(row.width)
   return label
 }
 
@@ -68,6 +75,8 @@ function previewStyle(row: Row) {
     backgroundColor: row.background || undefined,
     marginTop: marginOf(row.top) ? `${marginOf(row.top)}px` : undefined,
     marginBottom: marginOf(row.bottom) ? `${marginOf(row.bottom)}px` : undefined,
+    // La largeur réelle de l'étiquette, comme dans le diagramme (90 px sans réglage).
+    width: `${marginOf(row.width) || DEFAULT_WIDTH}px`,
   }
 }
 
@@ -231,6 +240,21 @@ export function RelationLabels({
                   onChange={(e) => update(index, { bottom: e.target.value })}
                 />
               </label>
+              <label className="row carto-labels-margin">
+                {t('cartoLabelsWidth')}
+                <input
+                  type="number"
+                  className="input"
+                  min={MIN_WIDTH}
+                  max={MAX_WIDTH}
+                  step={10}
+                  placeholder={String(DEFAULT_WIDTH)}
+                  aria-label={t('cartoLabelsWidthOf', { rank })}
+                  value={row.width}
+                  disabled={readOnly}
+                  onChange={(e) => update(index, { width: e.target.value })}
+                />
+              </label>
               {!readOnly ? (
                 <span className="row">
                   <IconButton
@@ -281,7 +305,7 @@ export function RelationLabels({
             onClick={() =>
               setRows((list) => [
                 ...list,
-                { source: list.length === 0 ? NAME : TEXT, text: '', color: '', background: '', top: '', bottom: '' },
+                { source: list.length === 0 ? NAME : TEXT, text: '', color: '', background: '', top: '', bottom: '', width: '' },
               ])
             }
           >

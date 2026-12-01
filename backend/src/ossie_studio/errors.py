@@ -232,6 +232,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_label_color_invalid",
     "carto_label_background_invalid",
     "carto_label_margin_invalid",
+    "carto_label_width_invalid",
     "carto_label_path_invalid",
     "carto_label_property_unknown",
     "carto_label_not_relation",

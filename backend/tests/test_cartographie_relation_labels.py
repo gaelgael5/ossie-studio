@@ -71,6 +71,8 @@ def test_les_etiquettes_vont_au_composant_pas_dans_le_schema(root: Path) -> None
         ("interface", [TypeLabel("$.nom", background="jaune")], "label_background_invalid"),
         ("interface", [TypeLabel("$.nom", margin_top=201)], "label_margin_invalid"),
         ("interface", [TypeLabel("$.nom", margin_bottom=-1)], "label_margin_invalid"),
+        ("interface", [TypeLabel("$.nom", width=39)], "label_width_invalid"),
+        ("interface", [TypeLabel("$.nom", width=601)], "label_width_invalid"),
     ],
 )
 def test_refus_nommes(root: Path, slug: str, labels: list[TypeLabel], code: str) -> None:
@@ -122,6 +124,20 @@ def test_fond_et_marges_vont_au_composant(root: Path) -> None:
         parse_labels({"etiquettes": [{"valeur": "$.nom", "marge_haute": "beaucoup"}]})
 
 
+def test_largeur_va_au_composant(root: Path) -> None:
+    """Ticket 4500481f (Gael : « j'aimerais bien pouvoir allonger les étiquettes ») :
+    `largeur` (40 à 600 px) rangée avec l'étiquette et transmise telle quelle à
+    urban-archimate 0.2.4 ; absente, elle n'est pas écrite (90 px du composant)."""
+    labels = [TypeLabel("$.nom", width=250), TypeLabel("$.cle")]
+    save_labels(root, "interface", labels)
+    space = read_cartographie(root)
+    assert space.labels["interface"] == labels
+    assert space.component_type("interface")["x-etiquettes"] == [
+        {"valeur": "$.nom", "largeur": 250},
+        {"valeur": "$.cle"},
+    ]
+
+
 def test_le_graphique_garde_la_position_des_etiquettes_suivantes() -> None:
     """Le schéma livré avec urban-archimate 0.2.1 oublie `libelles` (ticket
     urban-archimate 7cbe2459) : Ossie l'accepte et le réécrit, rangs dans l'ordre."""
@@ -139,6 +155,21 @@ def test_le_graphique_garde_la_position_des_etiquettes_suivantes() -> None:
     assert again["libelles"]["1"] == {"position": 0.3, "dy": 14}
     with pytest.raises(CartographieError):
         parse_graphic(text.replace("'2':", "'0':"))
+
+
+def test_le_graphique_garde_la_largeur_posee_a_la_souris() -> None:
+    """urban-archimate 0.2.4 range la largeur d'une étiquette élargie à la souris avec sa
+    position (ticket 4500481f) : relue, réécrite, dans l'ordre du contrat."""
+    text = (
+        "vues:\n  V1:\n    connexions:\n      c1:\n"
+        "        libelle: {largeur: 260, position: 0.5, dy: -12}\n"
+        "        libelles:\n"
+        "          '1': {largeur: 180}\n"
+    )
+    again = parse_graphic(dump_graphic(parse_graphic(text))).views["V1"].connections["c1"]
+    assert again["libelle"] == {"position": 0.5, "dy": -12, "largeur": 260}
+    assert list(again["libelle"]) == ["position", "dy", "largeur"]
+    assert again["libelles"]["1"] == {"largeur": 180}
 
 
 @pytest.fixture

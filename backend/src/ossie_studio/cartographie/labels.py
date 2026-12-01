@@ -18,6 +18,11 @@ Je veux pouvoir mettre une marge en pixel soit sur le top soit sur le bas ») : 
 quels par urban-archimate 0.2.3. Une marge nulle n'est pas écrite : le fichier d'un
 type réglé avant ce ticket reste identique.
 
+Largeur (ticket 4500481f, Gael : « j'aimerais bien pouvoir allonger les étiquettes ») :
+`largeur`, en pixels (MIN_WIDTH à MAX_WIDTH, les bornes d'urban-archimate 0.2.4), remplace
+les 90 px par défaut du composant pour ce rang. Une largeur posée à la souris dans le
+diagramme l'emporte ; elle est rangée dans le graphique, pas ici.
+
 Chemins acceptés : `$.nom`, `$.cle` et `$.proprietes.<propriété ajoutée du type>`.
 Les autres chemins `$.…` sont refusés plutôt que transmis : le composant ne saurait
 pas les résoudre et l'étiquette resterait vide sans qu'on comprenne pourquoi.
@@ -40,6 +45,10 @@ COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 BASE_PATHS = ("$.nom", "$.cle")
 # Au-delà, l'étiquette quitte le voisinage du trait et ne se rattache plus à lui.
 MAX_MARGIN = 200
+# Les bornes du composant (urban-archimate 0.2.4 ramène toute largeur dans [40, 600]) :
+# refusées ici plutôt que corrigées en silence.
+MIN_WIDTH = 40
+MAX_WIDTH = 600
 PROPERTY_PATH = re.compile(r"^\$\.proprietes\.([A-Za-z0-9_]+)$")
 
 
@@ -50,6 +59,7 @@ class TypeLabel:
     background: str = ""
     margin_top: int = 0
     margin_bottom: int = 0
+    width: int = 0  # 0 : la largeur par défaut du composant
 
     def payload(self) -> dict[str, str | int]:
         """La forme du composant (et de l'API) : chaque réglage absent s'il n'est pas
@@ -63,6 +73,8 @@ class TypeLabel:
             out["marge_haute"] = self.margin_top
         if self.margin_bottom:
             out["marge_basse"] = self.margin_bottom
+        if self.width:
+            out["largeur"] = self.width
         return out
 
 
@@ -89,14 +101,17 @@ def parse_labels(data: Mapping[str, Any]) -> list[TypeLabel]:
         background = entry.get("fond", "")
         top = entry.get("marge_haute", 0)
         bottom = entry.get("marge_basse", 0)
+        width = entry.get("largeur", 0)
         # bool est un int pour Python : `marge_haute: true` serait lu 1, on le refuse.
-        margins_ok = all(isinstance(m, int) and not isinstance(m, bool) for m in (top, bottom))
+        margins_ok = all(
+            isinstance(m, int) and not isinstance(m, bool) for m in (top, bottom, width)
+        )
         texts_ok = isinstance(value, str) and isinstance(color, str) and isinstance(background, str)
         if not isinstance(value, str) or not texts_ok or not margins_ok:
             raise CartographieError(
                 "type_extend_unreadable", detail=f"{LABELS_KEY}[{index}] illisible"
             )
-        out.append(TypeLabel(value, color, background, top, bottom))
+        out.append(TypeLabel(value, color, background, top, bottom, width))
     return out
 
 
@@ -124,6 +139,10 @@ def check_labels(labels: list[TypeLabel], properties: Iterable[str]) -> None:
                 raise CartographieError(
                     "label_margin_invalid", status=400, rank=rank, max=MAX_MARGIN
                 )
+        if label.width and not MIN_WIDTH <= label.width <= MAX_WIDTH:
+            raise CartographieError(
+                "label_width_invalid", status=400, rank=rank, min=MIN_WIDTH, max=MAX_WIDTH
+            )
         if not label.value.startswith("$") or label.value in BASE_PATHS:
             continue
         prop = property_of(label.value)
