@@ -42,9 +42,9 @@ from ossie_studio.referentiels.repo import (
     REFERENTIELS_DIR,
     Referentiel,
     delete_referentiel,
-    follow_model_change,
     is_internal,
     model_path,
+    model_settings_after,
     read_model_settings,
     read_referentiel,
     referentiel_dir,
@@ -368,14 +368,13 @@ async def save_model(
         flag = body.model.get("x-interne") is True
         if flag != model_internal(current.model) and not rights.write:
             raise ReferentielError("referentiel_internal_forbidden", 403, name=name)
+        # Réglages d'affichage (ticket 675c2a5a) : ceux envoyés avec le modèle, sinon
+        # ceux du fichier, qui suivent les renommages et retraits de propriétés ; un
+        # contrôle mal réglé (ticket 2cdb871a) est refusé avant toute écriture.
+        settings = model_settings_after(root, name, current.model, body.model, body.proprietes)
         values, _removed = adapt_values(body.model, current.values)
         saved = write_referentiel(root, name, body.model, values, create=False)
-        # Réglages d'affichage (ticket 675c2a5a) : ceux envoyés avec le modèle, sinon
-        # ceux du fichier, qui suivent les renommages et retraits de propriétés.
-        if body.proprietes is not None:
-            write_model_settings(root, name, saved.model, body.proprietes)
-        else:
-            follow_model_change(root, name, current.model, saved.model)
+        write_model_settings(root, name, settings)
         return saved, read_model_settings(root, name)
 
     (ref, settings), revision = await write_in(target, f"modèle de {name}", write)

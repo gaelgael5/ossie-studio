@@ -17,8 +17,8 @@ from ossie_studio.cartographie.space import read_cartographie, save_type
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.repo import (
-    follow_model_change,
     model_path,
+    model_settings_after,
     read_model_settings,
     values_path,
     write_model_settings,
@@ -63,6 +63,16 @@ def _icons(root: Path) -> Path:
             values_path("icones"): dump_values(ICONS, ICON_VALUES),
         },
     )
+
+
+def _save_settings(
+    root: Path,
+    before: dict[str, Any],
+    after: dict[str, Any],
+    sent: dict[str, dict[str, Any]] | None = None,
+) -> None:
+    """Ce que fait l'enregistrement du modèle pour ses réglages (route `save_model`)."""
+    write_model_settings(root, "icones", model_settings_after(root, "icones", before, after, sent))
 
 
 # --- Le service commun --------------------------------------------------------------------
@@ -125,9 +135,7 @@ def test_referentiel_reglage_cree_le_fichier_sans_toucher_au_schema(tmp_path: Pa
     root = _icons(tmp_path)
     before = (root / model_path("icones")).read_bytes()
     assert read_model_settings(root, "icones") == {}
-    write_model_settings(
-        root, "icones", ICONS, {"svg": {"controle": "icone"}, "absente": {"aide": "x"}}
-    )
+    _save_settings(root, ICONS, ICONS, {"svg": {"controle": "icone"}, "absente": {"aide": "x"}})
     assert (root / model_path("icones")).read_bytes() == before
     assert read_model_settings(root, "icones") == {"svg": {"controle": "icone"}}
     assert (root / ICONS_EXTEND).is_file()
@@ -137,12 +145,12 @@ def test_referentiel_renommage_et_retrait(tmp_path: Path) -> None:
     """Critère 2 : renommer `svg` dans le modèle : le réglage suit ; le retirer : il
     disparaît (et le fichier avec lui)."""
     root = _icons(tmp_path)
-    write_model_settings(root, "icones", ICONS, {"svg": {"controle": "icone", "inconnue": 3}})
+    _save_settings(root, ICONS, ICONS, {"svg": {"controle": "icone", "inconnue": 3}})
     renamed = {**ICONS, "properties": {"code": {"type": "string"}, "trace": {"type": "string"}}}
-    follow_model_change(root, "icones", ICONS, renamed)
+    _save_settings(root, ICONS, renamed)
     assert read_model_settings(root, "icones") == {"trace": {"controle": "icone", "inconnue": 3}}
     removed = {**ICONS, "properties": {"code": {"type": "string"}}}
-    follow_model_change(root, "icones", renamed, removed)
+    _save_settings(root, renamed, removed)
     assert read_model_settings(root, "icones") == {}
     assert not (root / ICONS_EXTEND).exists()
 

@@ -44,7 +44,7 @@ est taguée avant, et la personne décide).
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -165,6 +165,7 @@ from ossie_studio.cartographie.views import (
     parse_views,
     views_section,
 )
+from ossie_studio.property_controls import check_controls, without_unfit_controls
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.roundtrip import write_document
 from ossie_studio.schema_extend import (
@@ -210,6 +211,9 @@ class Cartographie:
     views: dict[str, list[View]] = field(default_factory=dict)
     # Propriétés masquées dans les grilles des objets (ticket cfb749d4), par type.
     hidden: dict[str, list[str]] = field(default_factory=dict)
+    # Réglages d'affichage par propriété (section `proprietes` du fichier d'extension,
+    # toutes clés comprises : catégorie, contrôle…), par type (tickets 675c2a5a, 2cdb871a).
+    settings: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
     # Définition propre au type (ticket 46a0d9b1), à la place de celle d'ArchiMate dans
     # les fenêtres « Relier ».
     definitions: dict[str, str] = field(default_factory=dict)
@@ -541,6 +545,7 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             presentations = parse_presentations(data)
             views = parse_views(data)
             hidden = parse_hidden(data)
+            settings = property_settings(data)
             definition = parse_definition(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
@@ -558,6 +563,8 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             space.views[slug] = views
         if hidden:
             space.hidden[slug] = hidden
+        if settings:
+            space.settings[slug] = settings
         if definition:
             space.definitions[slug] = definition
         if object_computed:
@@ -760,6 +767,7 @@ def save_type(
     relation_computed: list[RelationComputed] | None = None,
     drop_removed: bool = False,
     hidden: list[str] | None = None,
+    settings: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> CartoType:
     """Crée ou modifie un type de l'espace. Le slug et `x-archimate` d'un type
     existant sont figés ; seuls le libellé et les propriétés ajoutées changent.
@@ -772,7 +780,12 @@ def save_type(
     `categories` (ticket fc3d76ee) : les catégories envoyées par l'écran, qui
     remplacent celles du fichier d'extension ; None les garde. Dans les deux cas,
     une propriété renommée garde sa catégorie et l'entrée d'une propriété retirée
-    (ou d'une catégorie inconnue) disparaît."""
+    (ou d'une catégorie inconnue) disparaît.
+
+    `settings` (ticket 2cdb871a) : les réglages par propriété envoyés par l'écran
+    (section `proprietes` du fichier d'extension, hors catégorie), qui remplacent ceux
+    du fichier ; None les garde. Ils suivent les renommages et retraits ; un contrôle
+    mal réglé est refusé avant toute écriture."""
     cat = cat or catalog()
     space = read_cartographie(root, cat)
     current = space.types.get(ctype.slug)
@@ -893,6 +906,20 @@ def save_type(
         _refuse_invalid_constraints(
             root, space, ctype, links, renames, after_links, after_constraints, cat
         )
+    # Réglages par propriété (tickets 675c2a5a, 2cdb871a) : ceux d'une propriété renommée
+    # la suivent, ceux d'une propriété retirée disparaissent, une propriété qui change de
+    # type perd un contrôle qui ne lui convient plus ; la catégorie y est une clé parmi
+    # d'autres. Un contrôle mal réglé est refusé ici, avant toute écriture.
+    before_settings = _property_settings(root, ctype.slug)
+    # Ce qu'il y avait, sous les noms d'après : seul ce que l'enregistrement change est
+    # revérifié.
+    renamed_settings = followed(before_settings, renames, ctype.properties)
+    renamed_props = {renames.get(k, k): v for k, v in current.properties.items()} if current else {}
+    after_settings = followed(
+        before_settings if settings is None else settings, renames, ctype.properties
+    )
+    after_settings = without_unfit_controls(after_settings, renamed_props, ctype.properties)
+    check_controls(ctype.properties, after_settings, renamed_props, renamed_settings)
     # Aller-retour (14bb8eb8) : sur un fichier existant, seules les lignes
     # changées bougent ; commentaires et mise en forme restent.
     write_document(root / type_path(ctype.slug), ctype.document(), dump_model)
@@ -900,11 +927,7 @@ def save_type(
         write_document(root / path, obj.document(), dump_model)
     if after_links != links:
         write_links(root, ctype.slug, after_links)
-    # Réglages par propriété (ticket 675c2a5a) : ceux d'une propriété renommée la
-    # suivent, ceux d'une propriété retirée disparaissent ; la catégorie y est une clé
-    # parmi d'autres, les autres sont gardées telles quelles.
-    before_settings = _property_settings(root, ctype.slug)
-    sections = categories_sections(after_cats, followed(before_settings, renames, ctype.properties))
+    sections = categories_sections(after_cats, after_settings)
     if after_cats != before_cats or sections[CAT_PROPERTIES_KEY] != properties_section(
         before_settings
     ):

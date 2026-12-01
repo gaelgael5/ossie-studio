@@ -1852,6 +1852,9 @@ export interface CartoTypeDetail {
   vues?: CartoView[]
   /** Propriétés masquées dans les grilles des objets (ticket cfb749d4). */
   hidden?: string[]
+  /** Réglages d'affichage par propriété (section `proprietes` du fichier d'extension :
+   *  catégorie, contrôle…, ticket 2cdb871a). */
+  proprietes?: Record<string, Record<string, unknown>>
   /** Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate. */
   definition?: string
 }
@@ -3487,6 +3490,8 @@ export const api = {
     dropRemoved?: boolean,
     // Ticket cfb749d4 : absentes, celles du fichier restent ; présentes, elles le remplacent.
     hidden?: string[],
+    // Ticket 2cdb871a : réglages par propriété (contrôle…) ; absents, ceux du fichier restent.
+    proprietes?: Record<string, Record<string, unknown>>,
   ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
@@ -3502,6 +3507,7 @@ export const api = {
           ...(relationComputed ? { relation_computed: relationComputed } : {}),
           ...(dropRemoved ? { drop_removed: true } : {}),
           ...(hidden ? { hidden } : {}),
+          ...(proprietes ? { proprietes } : {}),
         }),
       },
     ),
@@ -3926,10 +3932,18 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}`,
       { method: 'DELETE' },
     ),
-  saveReferentielModel: (spaceId: string, branchId: string, name: string, model: Record<string, unknown>) =>
+  saveReferentielModel: (
+    spaceId: string,
+    branchId: string,
+    name: string,
+    model: Record<string, unknown>,
+    // Ticket 2cdb871a : absents, les réglages du fichier d'extension suivent le modèle ;
+    // présents, ils les remplacent.
+    proprietes?: Record<string, Record<string, unknown>>,
+  ) =>
     apiFetch<ReferentielDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/modele`,
-      { method: 'PUT', body: JSON.stringify({ model }) },
+      { method: 'PUT', body: JSON.stringify({ model, ...(proprietes ? { proprietes } : {}) }) },
     ),
   getReferentielValues: (spaceId: string, branchId: string, name: string) =>
     apiFetch<{ values: Record<string, unknown>[]; count: number }>(

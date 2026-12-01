@@ -8,7 +8,8 @@ import { BASE_FIELDS, ComputedField } from './ComputedField'
 import type { RefModel } from '../referentiels/modelRules'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { type Schema, requiredOf } from '../propertyGrid/controls'
-import { PropertyInspector, rawSettings } from '../propertyGrid/PropertyInspector'
+import { PropertyInspector, rawSettings, withEntry } from '../propertyGrid/PropertyInspector'
+import type { PropertySettings } from '../propertyGrid/valueKinds'
 import { type Settings, applySettings, settingsOf } from './propertySettings'
 
 // L'Inspecteur de l'onglet Propriétés d'un type (epic « Property grid », ticket
@@ -61,6 +62,9 @@ export function TypeInspector({
   hidden = [],
   savedHidden = [],
   onHidden,
+  settings,
+  savedSettings,
+  onSettings,
 }: {
   model: RefModel
   /** Le type enregistré : un réglage qui en diffère porte le trait « modifié ». */
@@ -96,6 +100,11 @@ export function TypeInspector({
   savedHidden?: string[]
   /** Absent : pas de case « Masquer dans les fiches ». */
   onHidden?: (property: string, hidden: boolean) => void
+  /** Réglages par propriété du fichier d'extension (contrôle, ticket 2cdb871a). */
+  settings?: Record<string, PropertySettings>
+  savedSettings?: Record<string, PropertySettings>
+  /** Absent : le contrôle reste déduit (affiché seulement). */
+  onSettings?: (next: Record<string, PropertySettings>) => void
 }) {
   const { t } = useTranslation()
   // Une autre propriété choisie remonte le panneau (saisie refusée abandonnée, état
@@ -158,6 +167,9 @@ export function TypeInspector({
       onConstraint={onConstraint}
       computedField={computedField(name)}
       exhaustive={exhaustive}
+      extension={settings?.[name]}
+      savedExtension={savedSettings?.[name]}
+      onExtension={onSettings ? (entry) => onSettings(withEntry(settings ?? {}, name, entry)) : undefined}
     />
     {onHidden ? (
       // Ticket cfb749d4 (Gael : « cacher le champ dans les propertyGrid ») : la valeur
@@ -293,6 +305,9 @@ function CartoPropertyInspector({
   onConstraint,
   computedField,
   exhaustive,
+  extension,
+  savedExtension,
+  onExtension,
 }: {
   model: RefModel
   saved: RefModel
@@ -310,6 +325,9 @@ function CartoPropertyInspector({
   onConstraint?: (property: string, next: CartoConstraint | null) => void
   computedField?: ReactNode
   exhaustive?: Exhaustive
+  extension?: PropertySettings
+  savedExtension?: PropertySettings
+  onExtension?: (next: PropertySettings) => void
 }) {
   const { t } = useTranslation()
   const [showValues, setShowValues] = useState(false)
@@ -356,6 +374,9 @@ function CartoPropertyInspector({
       onApply={(value) => onApply(applySettings(model, cats, name, value))}
       onInvalid={onInvalid}
       extraSchema={extraSchema}
+      extension={extension}
+      savedExtension={savedExtension}
+      onExtension={onExtension}
       actions={
         <>
           {/* Ticket f16cdab5 : seulement pour une propriété déjà enregistrée dans le type,

@@ -73,6 +73,13 @@
   --warn-bg: #fdf6e3;
   --warn-fg: #7b6115;
   --warn-border: #f0e2bb;
+  /* Jauge à traits (ticket 2cdb871a) : vert → ambre → rouge selon la position de la
+     valeur sur l'échelle (`--gauge-t`, de 0 à 1, posée sur la jauge). */
+  --gauge-green: #2f9e44;
+  --gauge-amber: #f08c00;
+  --gauge-red: #e03131;
+  --gauge-off: #d3dde3;
+  --gauge-t: 0;
 
   --chip-bg: #dcf1ee;
   --chip-fg: #0a5a56;
@@ -6788,7 +6795,7 @@ body.split-dragging {
 .pv-svg-invalid svg { outline: 1px dashed var(--border-strong); outline-offset: -1px; border-radius: 3px; }
 .pv-svg-warning {
   position: absolute; right: -4px; bottom: -4px; width: 12px; height: 12px; border-radius: 999px;
-  background: var(--danger-fg); color: #fff; font-size: 9px; font-weight: 700; line-height: 12px; text-align: center;
+  background: var(--danger-fg); color: var(--primary-fg); font-size: 9px; font-weight: 700; line-height: 12px; text-align: center;
 }
 .pv-svg-grid { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .pv-svg-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--muted); font-size: 0.8rem; }
@@ -6800,4 +6807,87 @@ body.split-dragging {
   border: 1px solid var(--border);
   justify-content: space-between;
   gap: 12px;
+}
+
+/* Jauge à traits (epic « Property grid - Jauge à traits », tickets 2cdb871a et 3d47f578). */
+.pv-gauge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.pv-gauge-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.pv-gauge-bar {
+  display: block;
+  width: 18px;
+  height: 6px;
+  border-radius: 2px;
+  background-color: var(--gauge-off);
+}
+.pv-gauge-bars.compact {
+  gap: 2px;
+}
+.pv-gauge-bars.compact .pv-gauge-bar {
+  width: 10px;
+  height: 4px;
+}
+.pv-gauge-bar.on {
+  /* `background-color` seul : le raccourci remettrait `background-clip` de la zone de clic. */
+  background-color: color-mix(
+    in oklch,
+    var(--gauge-red) calc(max(var(--gauge-t) - 0.5, 0) * 200%),
+    color-mix(in oklch, var(--gauge-amber) calc(min(var(--gauge-t), 0.5) * 200%), var(--gauge-green))
+  );
+}
+.pv-gauge-bars.previewing .pv-gauge-bar.on {
+  opacity: 0.6;
+}
+/* Zone de clic plus haute que le trait. */
+.pv-gauge-hit {
+  height: 18px;
+  padding: 6px 0;
+  background-clip: content-box;
+  cursor: pointer;
+}
+.pv-gauge-slider {
+  display: inline-flex;
+  border-radius: var(--radius-sm);
+}
+.pv-gauge-slider:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.pv-gauge-value {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pv-gauge-out {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pv-gauge-warning {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: var(--primary-fg);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+.pv-gauge-clear {
+  padding: 0 6px;
+  line-height: 1.4;
+}
+.pg-gauge-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px 14px;
+  border-top: 1px dashed var(--border);
 }

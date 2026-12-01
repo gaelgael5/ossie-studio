@@ -693,16 +693,27 @@ function ModelTab({
   const [text, setText] = useState(detail.model_yaml)
   const [violation, setViolation] = useState<KeyViolation | null>(null)
   const parsed = useMemo(() => parseModel(text), [text])
-  const dirty = parsed.ok ? !sameModel(parsed.model, saved) : text !== detail.model_yaml
+  const modelDirty = parsed.ok ? !sameModel(parsed.model, saved) : text !== detail.model_yaml
   const [preview, setPreview] = useState<ReferentielModelPreview | null>(null)
   // Inspecteur commun (ticket 2795a926) : le champ choisi dans l'éditeur visuel, et un
   // réglage refusé qui fait attendre l'enregistrement.
   const [picked, setPicked] = useState<string | null>(null)
   const [inspectorInvalid, setInspectorInvalid] = useState(false)
+  // Réglages par propriété du fichier d'extension (contrôle, ticket 2cdb871a) : en
+  // mémoire, enregistrés avec le modèle ; relus quand l'enregistré change.
+  const savedSettings = useMemo(() => detail.proprietes ?? {}, [detail.proprietes])
+  const [settings, setSettings] = useState(savedSettings)
+  const [shownSettings, setShownSettings] = useState(savedSettings)
+  if (JSON.stringify(shownSettings) !== JSON.stringify(savedSettings)) {
+    setShownSettings(savedSettings)
+    setSettings(savedSettings)
+  }
+  const settingsDirty = JSON.stringify(settings) !== JSON.stringify(savedSettings)
+  const dirty = modelDirty || settingsDirty
 
   // Aperçu de l'effet sur les valeurs existantes, à chaque modification lisible.
   useEffect(() => {
-    if (!parsed.ok || !dirty || violation) {
+    if (!parsed.ok || !modelDirty || violation) {
       setPreview(null)
       return
     }
@@ -713,7 +724,7 @@ function ModelTab({
         .catch(() => setPreview(null))
     }, 400)
     return () => clearTimeout(handle)
-  }, [parsed, dirty, violation, spaceId, branchId, detail.name])
+  }, [parsed, modelDirty, violation, spaceId, branchId, detail.name])
 
   const apply = (next: RefModel, key: string[]) => {
     const found = keyViolation(next, key)
@@ -734,7 +745,8 @@ function ModelTab({
     setViolation(read.ok ? keyViolation(read.model, modelKey(read.model)) : null)
   }
   const save = useMutation({
-    mutationFn: (model: RefModel) => api.saveReferentielModel(spaceId, branchId, detail.name, model),
+    mutationFn: (model: RefModel) =>
+      api.saveReferentielModel(spaceId, branchId, detail.name, model, settingsDirty ? settings : undefined),
     onSuccess: async () => {
       await Promise.all(
         ['referentiel', 'referentiels', 'draft', 'draftChanges'].map((k) =>
@@ -751,6 +763,7 @@ function ModelTab({
     () => {
       setText(detail.model_yaml)
       setViolation(null)
+      setSettings(savedSettings)
     },
   )
   return (
@@ -794,6 +807,9 @@ function ModelTab({
             readOnly={readOnly || !parsed.ok}
             onApply={(next) => apply(next, modelKey(next))}
             onInvalid={setInspectorInvalid}
+            settings={settings}
+            savedSettings={savedSettings}
+            onSettings={setSettings}
           />
         }
       />
@@ -808,6 +824,7 @@ function ModelTab({
             onClick={() => {
               setText(detail.model_yaml)
               setViolation(null)
+              setSettings(savedSettings)
             }}
           >
             {t('refCancel')}

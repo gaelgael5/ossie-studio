@@ -12,6 +12,8 @@ import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import SchemaEditor from '../referentiels/SchemaEditor'
 import { technicalNames } from './propertySettings'
+import { renamedEntry } from '../propertyGrid/PropertyInspector'
+import type { PropertySettings } from '../propertyGrid/valueKinds'
 import { fromVisual, modelText, parseModel } from '../referentiels/modelRules'
 import type { RefModel } from '../referentiels/modelRules'
 import { UnsavedProvider, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
@@ -240,6 +242,15 @@ function TypeEditor({
     setShownHidden(savedHidden)
     setHidden(savedHidden)
   }
+  // Réglages par propriété du fichier d'extension (contrôle, ticket 2cdb871a) : même
+  // règle, enregistrés avec le type. La catégorie y figure aussi mais se règle par `cats`.
+  const savedSettings = useMemo(() => detail.proprietes ?? {}, [detail.proprietes])
+  const [settings, setSettings] = useState<Record<string, PropertySettings>>(savedSettings)
+  const [shownSettings, setShownSettings] = useState(savedSettings)
+  if (JSON.stringify(shownSettings) !== JSON.stringify(savedSettings)) {
+    setShownSettings(savedSettings)
+    setSettings(savedSettings)
+  }
   // Règles par couple de la page Relations (ticket 692dcd89) : même règle.
   const savedRelationComputed = useMemo(() => detail.relation_computed ?? [], [detail.relation_computed])
   const [relationComputed, setRelationComputed] = useState<CartoRelationComputed[]>(savedRelationComputed)
@@ -280,8 +291,9 @@ function TypeEditor({
   const computedDirty = !sameComputed(computed, savedComputed)
   const relationComputedDirty = !sameRelationComputed(relationComputed, savedRelationComputed)
   const hiddenDirty = JSON.stringify([...hidden].sort()) !== JSON.stringify([...savedHidden].sort())
+  const settingsDirty = JSON.stringify(settings) !== JSON.stringify(savedSettings)
   const dirty =
-    (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty || constraintsDirty || computedDirty || relationComputedDirty || hiddenDirty
+    (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty || constraintsDirty || computedDirty || relationComputedDirty || hiddenDirty || settingsDirty
   const added = parsed.ok && parsed.model.properties ? Object.keys(parsed.model.properties) : []
   const guard = parsed.ok ? guardOf(parsed.model, detail) : null
   const title = parsed.ok && typeof parsed.model.title === 'string' ? parsed.model.title : detail.title
@@ -316,6 +328,7 @@ function TypeEditor({
         relationComputedDirty ? relationComputed : undefined,
         dropConfirmed.current,
         hiddenDirty ? hidden : undefined,
+        settingsDirty ? settings : undefined,
       ),
     onSuccess: () => {
       dropConfirmed.current = false
@@ -386,6 +399,7 @@ function TypeEditor({
       setComputed(savedComputed)
       setRelationComputed(savedRelationComputed)
       setHidden(savedHidden)
+      setSettings(savedSettings)
       // Un réglage refusé en attente dans l'Inspecteur est abandonné aussi.
       setResetId((n) => n + 1)
     },
@@ -424,6 +438,13 @@ function TypeEditor({
     setCats(followProperties(cats, added, after))
     setConstraints(followConstraints(constraints, added, after))
     setComputed(followComputed(computed, added, after))
+    // … et ses réglages d'affichage (contrôle, ticket 2cdb871a).
+    const followed = followProperties(
+      { categories: [], properties: Object.fromEntries(Object.keys(settings).map((k) => [k, k])) },
+      added,
+      after,
+    ).properties
+    setSettings(Object.fromEntries(Object.entries(followed).map(([name, old]) => [name, settings[old]])))
     // Même règle pour la propriété montrée dans l'Inspecteur.
     if (picked !== null && !after.includes(picked)) {
       const moved = Object.keys(followProperties({ categories: [], properties: { [picked]: '_' } }, added, after).properties)
@@ -756,8 +777,13 @@ function TypeEditor({
                 if (picked && next.name !== picked && hidden.includes(picked)) {
                   setHidden(hidden.map((h) => (h === picked ? next.name : h)))
                 }
+                // … et ses réglages d'affichage.
+                if (picked) setSettings((current) => renamedEntry(current, picked, next.name))
                 setPicked(next.name)
               }}
+              settings={settings}
+              savedSettings={savedSettings}
+              onSettings={setSettings}
               hidden={hidden}
               savedHidden={savedHidden}
               onHidden={(property, on) =>

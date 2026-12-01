@@ -2,7 +2,8 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CartoCategories } from '../apiClient'
 import { type Schema, requiredOf } from '../propertyGrid/controls'
-import { PropertyInspector } from '../propertyGrid/PropertyInspector'
+import { PropertyInspector, withEntry } from '../propertyGrid/PropertyInspector'
+import type { PropertySettings } from '../propertyGrid/valueKinds'
 import { applySettings, settingsOf } from '../cartographie/propertySettings'
 import type { RefModel } from './modelRules'
 
@@ -11,7 +12,9 @@ import type { RefModel } from './modelRules'
 // s'appliquent aux référentiels y paraissent (libellé, valeur par défaut, plusieurs
 // lignes, contrôle déduit, mots-clés du YAML) ; la catégorie et « Masquer dans les
 // fiches », propres aux types de la cartographie, n'y sont pas. Un réglage s'applique au
-// modèle en mémoire ; il s'enregistre avec le modèle (bouton existant).
+// modèle en mémoire ; il s'enregistre avec le modèle (bouton existant). Le contrôle d'une
+// propriété entière (jauge à traits, ticket 2cdb871a) va dans le fichier d'extension du
+// modèle, enregistré avec lui.
 
 const NO_CATEGORIES: CartoCategories = { categories: [], properties: {} }
 
@@ -22,6 +25,9 @@ export function ModelInspector({
   readOnly,
   onApply,
   onInvalid,
+  settings,
+  savedSettings,
+  onSettings,
 }: {
   model: RefModel
   /** Le modèle enregistré : un réglage qui en diffère porte le trait « modifié ». */
@@ -31,6 +37,11 @@ export function ModelInspector({
   readOnly: boolean
   onApply: (next: RefModel) => void
   onInvalid: (invalid: boolean) => void
+  /** Les réglages par propriété du fichier d'extension, en mémoire et enregistrés. */
+  settings?: Record<string, PropertySettings>
+  savedSettings?: Record<string, PropertySettings>
+  /** Absent : le contrôle reste déduit (affiché seulement). */
+  onSettings?: (next: Record<string, PropertySettings>) => void
 }) {
   const { t } = useTranslation()
   const props = (model.properties ?? {}) as Record<string, Schema>
@@ -56,6 +67,9 @@ export function ModelInspector({
       readOnly={readOnly}
       onApply={(value) => onApply(applySettings(model, NO_CATEGORIES, name, value).model)}
       onInvalid={onInvalid}
+      extension={settings?.[name]}
+      savedExtension={savedSettings?.[name]}
+      onExtension={onSettings ? (entry) => onSettings(withEntry(settings ?? {}, name, entry)) : undefined}
     />
   )
 }

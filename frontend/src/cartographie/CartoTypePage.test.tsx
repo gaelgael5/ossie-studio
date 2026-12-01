@@ -965,6 +965,24 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     expect(JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!).hidden).toEqual(['canal'])
   })
 
+  it('« Jauge à traits » : échelle complétée dans l’Inspecteur, puis contrôle envoyé avec le type (ticket 2cdb871a)', async () => {
+    const calls = await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier Contrôle de la fiche' }))
+    await user.click(within(inspector()).getByRole('radio', { name: 'Jauge à traits' }))
+    // Minimum seul : le maximum manque, la saisie reste dans le panneau.
+    expect(within(inspector()).getByText('Une jauge demande un minimum et un maximum entiers.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier Maximum' }))
+    await user.type(within(inspector()).getByRole('spinbutton', { name: 'Maximum' }), '5{Enter}')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const sent = JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!)
+    expect(sent.schema.properties.niveau).toEqual({ type: 'integer', minimum: 1, maximum: 5 })
+    expect(sent.proprietes).toEqual({ niveau: { controle: { type: 'jauge', coloration: 'risque' } } })
+  })
+
   it('« Contrainte » : un type de la cartographie, puis un référentiel en deux listes ; envoyée avec le type (ticket 1a0b1abb)', async () => {
     const calls = await open({
       detail: { ...detailOf({ properties: PROPS, categories: CATS }), constraints: [{ property: 'niveau', kind: 'referentiel', target: 'a+b', editable: false }] },

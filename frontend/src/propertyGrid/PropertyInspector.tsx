@@ -5,6 +5,8 @@ import { createAjv } from '@jsonforms/core'
 import { PropertySheet } from './PropertySheet'
 import { type Control, type Schema, controlOf } from './controls'
 import { type Section, sheetUiSchema } from './uischema'
+import type { PropertySettings } from './valueKinds'
+import { COLORATIONS, GAUGE, GAUGE_MAX_STEPS, GaugePreview, colorationOf, controlTypeOf, scaleProblem } from './gauge'
 import {
   EXTRA,
   INSPECTOR_KEYS,
@@ -112,6 +114,61 @@ export function settingsSchema(type: string, settings: Settings, t: TFunction, e
   return { type: 'object', required: ['name', 'type'], properties: props }
 }
 
+/** Le contrôle d'une propriété entière se choisit (ticket 2cdb871a) : « Automatique »
+ *  (le contrôle déduit, aucune entrée dans le fichier d'extension) ou « Jauge à traits »,
+ *  qui fait paraître l'échelle (`minimum` / `maximum` du schéma) et la coloration. */
+function withGaugeSettings(meta: Schema, settings: Settings, deduced: Control, t: TFunction): Schema {
+  const props = { ...(meta.properties as Record<string, Schema>) }
+  props.control = {
+    type: 'string',
+    enum: ['auto', GAUGE],
+    'x-labels': { auto: t('pgControlAuto', { control: t(`pgControl_${deduced}`) }), [GAUGE]: t('pgControl_jauge') },
+    description: t('pgInspHint_controlChoice'),
+  }
+  if (settings.control === GAUGE) {
+    props.minimum = { type: 'integer', description: t('pgInspHint_gaugeMinimum') }
+    props.maximum = { type: 'integer', description: t('pgInspHint_gaugeMaximum') }
+    props.coloration = {
+      type: 'string',
+      enum: [...COLORATIONS],
+      'x-labels': Object.fromEntries(COLORATIONS.map((c) => [c, t(`pgColoration_${c}`)])),
+      description: t('pgInspHint_coloration'),
+    }
+  }
+  return { ...meta, properties: props }
+}
+
+/** Les réglages par propriété où `name` prend `entry` (vide : elle disparaît). */
+export function withEntry(
+  settings: Record<string, PropertySettings>,
+  name: string,
+  entry: PropertySettings,
+): Record<string, PropertySettings> {
+  const next = { ...settings }
+  if (Object.keys(entry).length > 0) next[name] = entry
+  else delete next[name]
+  return next
+}
+
+/** Les réglages par propriété après le renommage de `from` en `to` (inchangés sinon). */
+export function renamedEntry(
+  settings: Record<string, PropertySettings>,
+  from: string,
+  to: string,
+): Record<string, PropertySettings> {
+  if (from === to || !(from in settings)) return settings
+  return Object.fromEntries(Object.entries(settings).map(([key, value]) => [key === from ? to : key, value]))
+}
+
+/** Les réglages affichés d'une propriété entière dont le contrôle se choisit. */
+function withControl(base: Settings, extension: PropertySettings | undefined): Settings {
+  const gauge = controlTypeOf(extension) === GAUGE
+  const out: Settings = { ...base, control: gauge ? GAUGE : 'auto' }
+  if (gauge) out.coloration = colorationOf(extension)
+  else delete out.coloration
+  return out
+}
+
 /** Ce que l'Inspecteur affiche d'un réglage : le contrôle déduit et le nombre de
  *  sous-propriétés d'un objet sont rédigés. */
 export function shownSettings(settings: Settings, t: TFunction): Settings {
@@ -176,6 +233,9 @@ export function PropertyInspector({
   fields,
   actions,
   notice,
+  extension,
+  savedExtension,
+  onExtension,
 }: {
   kind: SchemaKind
   name: string
@@ -197,21 +257,52 @@ export function PropertyInspector({
   actions?: ReactNode
   /** Un avis au-dessus du formulaire (refus du dernier enregistrement). */
   notice?: ReactNode
+  /** Les réglages d'affichage de la propriété (section `proprietes` du fichier
+   *  d'extension), en mémoire et enregistrés (ticket 2cdb871a). */
+  extension?: PropertySettings
+  savedExtension?: PropertySettings
+  /** Les réglages d'affichage modifiés ; absent : le contrôle reste déduit (affiché). */
+  onExtension?: (next: PropertySettings) => void
 }) {
   const { t } = useTranslation()
-  const shownBefore = useMemo(() => shownSettings(before, t), [before, t])
+  // Une propriété entière dont l'écran gère les réglages d'affichage : son contrôle se
+  // choisit (« Automatique » ou « Jauge à traits »).
+  const gaugeable = Boolean(onExtension) && current.type === 'integer'
+  const shownBefore = useMemo(
+    () => (gaugeable ? withControl(before, savedExtension) : shownSettings(before, t)),
+    [gaugeable, before, savedExtension, t],
+  )
   // La saisie refusée, gardée tant qu'elle n'est pas corrigée.
   const [draft, setDraft] = useState<{ settings: Settings; problems: Map<string, string[]> } | null>(null)
   useEffect(() => {
     onInvalid(draft !== null)
   }, [draft, onInvalid])
   useEffect(() => () => onInvalid(false), [onInvalid])
-  const settings = draft?.settings ?? current
+  const shownCurrent = useMemo(() => (gaugeable ? withControl(current, extension) : current), [gaugeable, current, extension])
+  const settings = draft?.settings ?? shownCurrent
   const type = typeof settings.type === 'string' ? settings.type : ''
-  const meta = useMemo(() => settingsSchema(type, settings, t, extraSchema), [type, settings, t, extraSchema])
+  const deduced: Control = controlOf(schema)
+  const meta = useMemo(() => {
+    const base = settingsSchema(type, settings, t, extraSchema)
+    return gaugeable ? withGaugeSettings(base, settings, deduced, t) : base
+  }, [type, settings, t, extraSchema, gaugeable, deduced])
   const apply = (next: Settings) => {
     const value = rawSettings(next, current)
+    delete value.coloration
     const problems = new Map<string, string[]>()
+    const gauge = gaugeable && next.control === GAUGE
+    if (gauge && settings.control !== GAUGE && value.minimum === undefined && value.maximum === undefined) {
+      // Jauge choisie sans échelle : 1 à 5 proposés, à ajuster.
+      value.minimum = 1
+      value.maximum = 5
+    }
+    if (gauge) {
+      const problem = scaleProblem(value.minimum, value.maximum)
+      if (problem) {
+        const at = problem === 'bounds' && !Number.isInteger(value.minimum) ? 'minimum' : 'maximum'
+        problems.set(at, [t(`pgGauge_${problem}`, { max: GAUGE_MAX_STEPS })])
+      }
+    }
     const target = propertySchemaOf(schema, value)
     if (!defaultFits(target, target.default)) problems.set('default', [t('pgInspDefault')])
     // Le contrôle déduit et le compte des sous-propriétés ne se saisissent pas.
@@ -219,18 +310,26 @@ export function PropertyInspector({
     delete typed.control
     delete typed.properties
     const valid = fits(settingsSchema(typeof value.type === 'string' ? value.type : '', value, t, extraSchema), typed)
+    const shown = gaugeable ? { ...value, control: gauge ? GAUGE : 'auto', ...(gauge ? { coloration: next.coloration ?? 'risque' } : {}) } : value
     if (!valid || problems.size > 0) {
-      setDraft({ settings: value, problems })
+      setDraft({ settings: shown, problems })
       return
     }
     setDraft(null)
     onApply(value)
+    if (gaugeable && onExtension) {
+      const entry: PropertySettings = { ...(extension ?? {}) }
+      if (gauge) entry.controle = { type: GAUGE, coloration: next.coloration === 'amelioration' ? 'amelioration' : 'risque' }
+      else delete entry.controle
+      if (JSON.stringify(entry) !== JSON.stringify(extension ?? {})) onExtension(entry)
+    }
   }
   // Seuls les réglages que la gauche ne gère pas, ceux qu'a ce type de propriété et qui
   // s'appliquent à ce genre de schéma ; les mots-clés écrits à la main dans le YAML, à part.
   const keys = Object.keys(meta.properties as Record<string, Schema>)
   const allowed = settingsFor(kind)
   const main = INSPECTOR_KEYS.filter((key) => keys.includes(key) && allowed.includes(key))
+  if (gaugeable && settings.control === GAUGE) main.push('minimum', 'maximum', 'coloration')
   const extras = keys.filter((key) => key.startsWith(EXTRA))
   const sections: Section[] = [
     { label: null, names: main },
@@ -239,7 +338,16 @@ export function PropertyInspector({
   const label = (key: string) => (key.startsWith(EXTRA) ? extraKeyword(key) : t(`pgInspLabel_${key}`))
   const control: Control = controlOf(propertySchemaOf(schema, rawSettings(settings, current)))
   const titleText = typeof settings.title === 'string' && settings.title ? settings.title : null
-  const slot: InspectorSlot = { settings: shownSettings({ ...settings, control }, t), before: shownBefore, control, apply }
+  const slot: InspectorSlot = {
+    settings: gaugeable ? settings : shownSettings({ ...settings, control }, t),
+    before: shownBefore,
+    control,
+    apply,
+  }
+  const scale =
+    gaugeable && settings.control === GAUGE && scaleProblem(settings.minimum, settings.maximum) === null
+      ? { min: settings.minimum as number, max: settings.maximum as number, coloration: settings.coloration === 'amelioration' ? ('amelioration' as const) : ('risque' as const) }
+      : null
   return (
     <section className="stack pg-inspector-panel" aria-label={t('pgInspOf', { name })}>
       <div className="pg-head">
@@ -260,12 +368,13 @@ export function PropertyInspector({
           saved={shownBefore}
           readOnly={readOnly}
           problems={draft?.problems}
-          locked={['control', ...extras]}
+          locked={gaugeable ? extras : ['control', ...extras]}
           marks={new Map(extras.map((key) => [key, t('pgMarkYaml')]))}
           variant="form"
           label={t('pgInspOf', { name })}
           onChange={apply}
         />
+        {scale ? <GaugePreview key={`${scale.min}-${scale.max}`} scale={scale} /> : null}
       </div>
     </section>
   )

@@ -17,6 +17,7 @@ from typing import Any
 from ossie_studio.imports import files
 from ossie_studio.imports.declaration import Import, ImportDeclaration
 from ossie_studio.imports.errors import ImportsError
+from ossie_studio.property_controls import check_controls, without_unfit_controls
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import (
     dump_model,
@@ -35,7 +36,6 @@ from ossie_studio.referentiels.values import (
 from ossie_studio.roundtrip import write_document
 from ossie_studio.schema_extend import (
     ExtendUnreadable,
-    follow_schema_change,
     followed,
     property_renames,
     property_settings,
@@ -144,31 +144,39 @@ def read_model_settings(root: Path, name: str) -> dict[str, dict[str, Any]]:
         raise ReferentielError("extend_unreadable", name=name, detail=exc.detail) from None
 
 
-def write_model_settings(
-    root: Path, name: str, model: Mapping[str, Any], settings: Mapping[str, Mapping[str, Any]]
-) -> None:
-    """Remplace les réglages par propriété ; ceux d'une propriété absente du modèle
-    sont ignorés. Le fichier n'est créé qu'avec un premier réglage."""
+def _properties(model: Mapping[str, Any]) -> dict[str, Any]:
     props = model.get("properties")
-    kept = followed(settings, {}, props if isinstance(props, dict) else {})
-    try:
-        if kept != read_model_settings(root, name):
-            write_property_settings(root, model_path(name), kept)
-    except ExtendUnreadable as exc:
-        raise ReferentielError("extend_unreadable", name=name, detail=exc.detail) from None
+    return props if isinstance(props, dict) else {}
 
 
-def follow_model_change(
-    root: Path, name: str, before: Mapping[str, Any], after: Mapping[str, Any]
-) -> None:
-    """Les réglages suivent une propriété renommée dans le modèle et disparaissent avec
-    une propriété retirée (même règle que les types de la cartographie)."""
-    old = before.get("properties")
-    new = after.get("properties")
-    old = old if isinstance(old, dict) else {}
-    new = new if isinstance(new, dict) else {}
+def model_settings_after(
+    root: Path,
+    name: str,
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+    sent: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Les réglages par propriété du modèle `after` : ceux envoyés par l'écran (`sent`),
+    sinon ceux du fichier. Ils suivent une propriété renommée et disparaissent avec une
+    propriété retirée (même règle que les types de la cartographie) ; une propriété qui
+    change de type perd un contrôle qui ne lui convient plus. Un contrôle mal réglé est
+    refusé (ticket 2cdb871a), avant toute écriture."""
+    old, new = _properties(before), _properties(after)
+    renames = property_renames(old, new)
+    stored = read_model_settings(root, name)
+    settings = followed(stored if sent is None else sent, renames, new)
+    renamed_props = {renames.get(k, k): v for k, v in old.items()}
+    settings = without_unfit_controls(settings, renamed_props, new)
+    check_controls(new, settings, renamed_props, followed(stored, renames, new))
+    return settings
+
+
+def write_model_settings(root: Path, name: str, settings: Mapping[str, Mapping[str, Any]]) -> None:
+    """Remplace les réglages par propriété (rien n'est écrit s'ils ne changent pas). Le
+    fichier n'est créé qu'avec un premier réglage, et disparaît avec le dernier."""
     try:
-        follow_schema_change(root, model_path(name), property_renames(old, new), new)
+        if dict(settings) != read_model_settings(root, name):
+            write_property_settings(root, model_path(name), settings)
     except ExtendUnreadable as exc:
         raise ReferentielError("extend_unreadable", name=name, detail=exc.detail) from None
 

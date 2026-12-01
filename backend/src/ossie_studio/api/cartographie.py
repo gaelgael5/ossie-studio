@@ -147,6 +147,10 @@ class SchemaBody(BaseModel):
     drop_removed: bool = False
     # Ticket cfb749d4 : absentes, les propriétés masquées du fichier sont gardées.
     hidden: list[str] | None = Field(default=None, max_length=500)
+    # Ticket 2cdb871a : les réglages par propriété (section `proprietes` du fichier
+    # d'extension : contrôle…), qui remplacent ceux du fichier ; absents, ils sont gardés
+    # (et suivent les renommages). La catégorie se règle par `categories`.
+    proprietes: dict[str, dict[str, Any]] | None = Field(default=None, max_length=500)
 
 
 def api_error(exc: CartographieError) -> ApiError:
@@ -454,6 +458,8 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         "vues": [v.payload() for v in space.views.get(slug, [])],
         # Propriétés masquées dans les grilles des objets (ticket cfb749d4).
         "hidden": space.hidden.get(slug, []),
+        # Réglages d'affichage par propriété (ticket 2cdb871a) : contrôle, catégorie…
+        "proprietes": space.settings.get(slug, {}),
         # Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate.
         "definition": space.definitions.get(slug, ""),
         # Champs calculés (ticket 3846b80d), tels que l'Inspecteur les règle.
@@ -520,6 +526,7 @@ def _save_type_following(
     relation_computed: list[RelationComputed] | None = None,
     drop_removed: bool = False,
     hidden: list[str] | None = None,
+    settings: dict[str, dict[str, Any]] | None = None,
 ) -> CartoType:
     """Enregistre le type ; une propriété renommée l'est aussi dans ses objets
     (save_type) et ses imports, dans le même commit du brouillon (ticket 859579bb)."""
@@ -534,6 +541,7 @@ def _save_type_following(
         relation_computed=relation_computed,
         drop_removed=drop_removed,
         hidden=hidden,
+        settings=settings,
     )
     if before is not None:
         follow_type_renames(root, before, saved)
@@ -587,6 +595,7 @@ async def save_type_route(
                 relation_computed,
                 body.drop_removed,
                 body.hidden,
+                body.proprietes,
             ),
         )
         space = await target.cartographie()
