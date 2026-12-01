@@ -131,10 +131,12 @@ describe('Cartographie — types en vignettes (ticket e7521e80)', () => {
     expect(screen.queryByRole('link', { name: 'Client' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Application' }))
     await user.type(screen.getByRole('searchbox', { name: 'Filtrer par nom…' }), 'interne')
-    expect(screen.getAllByRole('link').map((a) => a.getAttribute('aria-label'))).toEqual(['Service interne'])
+    // Le lien « Aide » de l'en-tête (ticket ba275df4) n'est pas une vignette.
+    const tiles = () => screen.getAllByRole('link').filter((a) => a.textContent !== 'Aide')
+    expect(tiles().map((a) => a.getAttribute('aria-label'))).toEqual(['Service interne'])
     await user.clear(screen.getByRole('searchbox', { name: 'Filtrer par nom…' }))
     await user.selectOptions(screen.getByRole('combobox'), 'BusinessActor')
-    expect(screen.getAllByRole('link').map((a) => a.getAttribute('aria-label'))).toEqual(['Client', 'Service interne'])
+    expect(tiles().map((a) => a.getAttribute('aria-label'))).toEqual(['Client', 'Service interne'])
   })
 
   it('vue par type ArchiMate ou en vrac, filtres compris, gardée au rechargement (ticket eefff429)', async () => {

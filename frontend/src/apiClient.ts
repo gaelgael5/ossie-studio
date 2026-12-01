@@ -1790,7 +1790,8 @@ export interface CartoCatalog {
   base: { name: string; type: string; required: boolean }[]
   types: ArchimateTypeInfo[]
   /** Les points de vue ArchiMate (identifiant d'Archi, libellé français). */
-  viewpoints?: { id: string; label: string }[]
+  /** `purpose` : la raison du point de vue, montrée au survol (ticket 773a9504). */
+  viewpoints?: { id: string; label: string; purpose?: string }[]
 }
 
 /** Standard du document qui détaille les objets d'un type (ticket 2b16e67b). */

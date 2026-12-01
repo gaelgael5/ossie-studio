@@ -19,6 +19,8 @@ import { ProcessesTab, PROCESSES_TAB_PATH } from '../cartographie/ProcessesTab'
 import { AttachProcessDialog, ImportProcessDialog, NewProcessDialog } from '../cartographie/ProcessDialogs'
 import { DecisionsTab, DECISIONS_TAB_PATH } from '../cartographie/DecisionsTab'
 import { AttachDecisionDialog, ImportDecisionDialog, NewDecisionDialog } from '../cartographie/DecisionDialogs'
+import { WikiHelp } from '../components/WikiHelp'
+import type { WikiTopic } from '../components/WikiHelp'
 
 // Écrans de la cartographie (epic « Cartographie — types et objets ») : Types
 // (ticket e7521e80, /cartographie/types), Objets (ticket 6f71bcba,
@@ -60,6 +62,15 @@ export const OBJECTS_TAB_PATH = '/cartographie/objets'
 export const TYPES_PATH = '/cartographie/types'
 
 type Screen = 'types' | 'objects' | 'models' | 'processes' | 'decisions'
+
+// La page d'aide du wiki de chaque liste (ticket ba275df4).
+const LIST_HELP: Record<Screen, WikiTopic> = {
+  types: 'cartoTypes',
+  objects: 'cartoObjects',
+  models: 'cartoModels',
+  processes: 'cartoProcesses',
+  decisions: 'cartoDecisions',
+}
 
 
 function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
@@ -157,6 +168,8 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           <h1 className="page-title">{t(title)}</h1>
           <p className="page-sub">{t(subtitle)}</p>
         </div>
+        {/* L'aide de la liste affichée (ticket ba275df4). */}
+        <WikiHelp topic={LIST_HELP[tab]} />
         {editable && objectsTab ? (
           <Link to={NEW_OBJECT_PATH} className="btn btn-primary">
             {t('cartoNewObject')}

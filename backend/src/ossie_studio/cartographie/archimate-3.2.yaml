@@ -27,6 +27,9 @@
 #   L'icône d'un type est `icons/<type>.svg` (pictogramme d'un trait, sans couleur).
 # viewpoints   points de vue : identifiant → libellé français ; l'identifiant est
 #              celui d'Archi, avec des tirets au lieu des soulignés.
+# viewpoint_purposes  raison de chaque point de vue, en français : à quoi il sert et
+#              pour qui (montrée au survol dans la fenêtre « Nouveau modèle », ticket
+#              773a9504). Reformulée depuis la spécification ArchiMate 3.2, section C.
 version: 1
 archimate: "3.2"
 
@@ -467,3 +470,100 @@ viewpoints:
   migration: Migration
   implementation-migration: Mise en œuvre et migration
   layered: En couches
+
+viewpoint_purposes:
+  organization: >-
+    Montrer la structure de l'entreprise : qui sont les acteurs, les rôles, les
+    équipes et les organisations, et comment ils se rattachent les uns aux autres.
+    Pour répondre à « qui est responsable de quoi ? ».
+  business-process-cooperation: >-
+    Montrer comment les processus métier s'enchaînent et collaborent entre eux, et
+    avec leur environnement (événements, informations échangées, applications qui
+    les servent). Pour comprendre les dépendances entre activités.
+  product: >-
+    Décrire ce qu'un produit offre au client : les services métier et applicatifs
+    qui le composent, le contrat et la valeur apportée. Pour le marketing, la
+    vente ou la conception d'une offre.
+  application-cooperation: >-
+    Montrer comment les applications collaborent : leurs flux d'information, leurs
+    interfaces et les services qu'elles se rendent. Pour cartographier les
+    échanges entre applications et repérer les dépendances.
+  application-structure: >-
+    Décrire la structure interne d'une ou de plusieurs applications : leurs
+    composants, leurs interfaces et les données qu'elles manipulent. Pour les
+    architectes et les concepteurs d'une application.
+  application-usage: >-
+    Montrer comment le métier utilise les applications : quels processus ou rôles
+    s'appuient sur quels services applicatifs. Pour mesurer l'impact d'un
+    changement applicatif sur le métier.
+  implementation-deployment: >-
+    Montrer comment les applications sont déployées sur la technique : quels
+    composants tournent sur quels nœuds, serveurs ou plateformes. Pour l'exploitation
+    et la mise en production.
+  technology: >-
+    Décrire l'infrastructure technique : nœuds, équipements, logiciels système,
+    réseaux et leurs services. Pour les architectes d'infrastructure et
+    l'exploitation.
+  technology-usage: >-
+    Montrer comment les applications s'appuient sur l'infrastructure : quels
+    services techniques elles consomment. Pour évaluer l'effet d'un changement
+    technique sur les applications.
+  information-structure: >-
+    Décrire la structure des informations : objets métier, objets de données et
+    leurs liens. Pour concevoir ou comprendre un modèle de données et ce que
+    chaque donnée représente pour le métier.
+  service-realization: >-
+    Montrer comment chaque service est rendu : quels processus, applications ou
+    composants le réalisent. Pour relier ce qui est offert à ce qui le produit.
+  physical: >-
+    Décrire le monde physique : équipements, installations, matériaux et réseaux de
+    distribution. Pour les activités qui manipulent des choses réelles (logistique,
+    production, sites).
+  stakeholder: >-
+    Montrer les parties prenantes, ce qui les motive (moteurs) et les objectifs qui
+    en découlent. Pour le début d'une démarche : qui compte, et que veut-on.
+  goal-realization: >-
+    Décliner des objectifs de haut niveau en objectifs plus concrets, jusqu'aux
+    principes et exigences qui les réalisent. Pour vérifier que chaque exigence
+    sert un objectif.
+  requirements-realization: >-
+    Montrer quels éléments de l'architecture (processus, applications, services)
+    réalisent quelles exigences. Pour la traçabilité des exigences.
+  motivation: >-
+    Vue d'ensemble de la motivation : parties prenantes, moteurs, évaluations,
+    objectifs, principes, exigences et contraintes. Pour expliquer le pourquoi
+    d'une architecture.
+  strategy: >-
+    Vue de haut niveau de la stratégie : capacités, flux de valeur, ressources et
+    les orientations qu'ils servent. Pour la direction et la planification
+    stratégique.
+  capability: >-
+    Cartographier les capacités de l'entreprise (ce qu'elle sait faire), leur
+    découpage et leur niveau. Pour repérer les forces, les manques et les
+    investissements à prévoir.
+  value-stream: >-
+    Montrer la chaîne de valeur : les étapes successives qui créent de la valeur
+    pour un client, et les capacités qui les portent. Pour comprendre comment
+    l'entreprise produit ce qu'elle délivre.
+  outcome-realization: >-
+    Montrer comment les capacités et les ressources produisent les résultats
+    attendus (outcomes) et servent les objectifs. Pour relier la stratégie aux
+    bénéfices concrets.
+  resource: >-
+    Cartographier les ressources de l'entreprise (personnes, actifs, savoir-faire,
+    finances) et les capacités qu'elles permettent. Pour la gestion et l'allocation
+    des moyens.
+  project: >-
+    Décrire un projet ou un programme : ses lots de travail, ses livrables et les
+    résultats attendus. Pour le pilotage des projets de transformation.
+  migration: >-
+    Montrer le passage d'une architecture à une autre : situation actuelle,
+    états intermédiaires (plateaux), situation cible et écarts. Pour planifier une
+    transformation par étapes.
+  implementation-migration: >-
+    Relier la migration aux projets : quels lots de travail font passer d'un
+    plateau à l'autre et quels livrables ils produisent. Pour la feuille de route.
+  layered: >-
+    Vue en couches qui traverse toute l'architecture : métier, application,
+    technique, motivation, stratégie. Pour une vue d'ensemble d'un sujet, de bout
+    en bout.

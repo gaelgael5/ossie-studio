@@ -10,6 +10,8 @@ import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { cartoModelPath } from './ModelsTab'
 import { IconButton } from '../components/IconButton'
+import { WikiHelp } from '../components/WikiHelp'
+import { ViewpointPicker } from './ViewpointPicker'
 
 // Fenêtre « Nouveau modèle » (ticket 5a05c7bb, maquette validée par Gael) : libellé et
 // slug (comme la création d'un référentiel), description, fichier de règles
@@ -75,6 +77,8 @@ export function NewModelDialog({ spaceId, branchId, catalog, rules, taken, onClo
       >
         <div className="row dialog-head">
           <h2>{t('cartoNewModelTitle')}</h2>
+          {/* Ticket 773a9504 : l'aide de la création d'un modèle, dans le wiki. */}
+          <WikiHelp topic="cartoModels" anchor="créer-un-modèle" className="btn btn-sm dialog-head-help" />
           <IconButton icon="close" label={t('close')} onClick={onClose} />
         </div>
         <ErrorList messages={create.error ? errorMessages(t, create.error) : []} />
@@ -123,22 +127,10 @@ export function NewModelDialog({ spaceId, branchId, catalog, rules, taken, onClo
               {t('cartoModelFirstView')}
             </label>
             <input id="carto-model-view" className="input" value={view} onChange={(e) => setView(e.target.value)} />
-            <label className="field-hint carto-model-viewpoint">
-              {t('cartoModelViewpoint')}
-              <select
-                className="select"
-                aria-label={t('cartoModelViewpoint')}
-                value={viewpoint}
-                onChange={(e) => setViewpoint(e.target.value)}
-              >
-                <option value="">{t('cartoModelViewpointNone')}</option>
-                {(catalog.viewpoints ?? []).map((vp) => (
-                  <option key={vp.id} value={vp.id}>
-                    {vp.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="field-hint carto-model-viewpoint">
+              <span>{t('cartoModelViewpoint')}</span>
+              <ViewpointPicker value={viewpoint} options={catalog.viewpoints ?? []} onChange={setViewpoint} />
+            </div>
           </div>
         </div>
         {files.length > 0 ? (
