@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.presentation_tree import build_tree
+from ossie_studio.cartographie.presentation_tree import build_tree, color_scales
 from ossie_studio.cartographie.presentations import (
     Column,
     Presentation,
@@ -502,4 +502,158 @@ def test_capacites_reglage(root: Path) -> None:
     assert (exc.value.code, exc.value.detail) == (
         "presentation_empty_text_too_long",
         {"rank": 1, "max": 80},
+    )
+
+
+# --- Couleur des étiquettes selon une propriété (ticket 91a0bb9c) -----------------------------
+
+# Les applications qui supportent l'analyse (S2) ont une criticité (enum Gold, Silver,
+# Bronze) et un éditeur (sans enum) ; Appli D n'a ni l'une ni l'autre, Appli E a une
+# criticité hors de l'enum.
+_CRITICITY = {"A": "Gold", "B": "Silver", "C": "Bronze", "E": "Platinum"}
+_EDITOR = {"A": "zeta", "B": "Alpha", "C": "alpha"}
+COLOR_FILES: dict[str, str] = {
+    **TREE_FILES,
+    **dict(
+        [
+            _type(
+                "application",
+                "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
+                "properties:\n"
+                "  criticite:\n    type: string\n    title: Criticité\n"
+                "    enum: [Gold, Silver, Bronze]\n"
+                "  editeur:\n    type: string\n",
+            ),
+            *[
+                _object(
+                    "application",
+                    f"A{i}",
+                    f"Appli {chr(72 - i)}",
+                    "proprietes:\n"
+                    + (
+                        f"  criticite: {_CRITICITY[c]}\n"
+                        if (c := chr(72 - i)) in _CRITICITY
+                        else ""
+                    )
+                    + (f"  editeur: {_EDITOR[c]}\n" if c in _EDITOR else "")
+                    + "  note: 1\n",
+                )
+                for i in range(1, 8)
+            ],
+        ]
+    ),
+}
+
+
+@pytest.fixture
+def color_space(tmp_path: Path) -> Any:
+    for path, text in COLOR_FILES.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    return read_cartographie(tmp_path)
+
+
+def test_capacites_couleur_par_propriete(color_space: Any) -> None:
+    """Critères 1 et 2 : chaque étiquette porte la valeur de la propriété (None sans
+    valeur) ; les valeurs dans l'ordre de l'enum, puis celles hors de l'enum."""
+    supports = TreeLabel("supporte", "entrantes", ("application",), "criticite")
+    item = Presentation("capacites", "compose", order="ordre", tree_labels=(supports,))
+    tree = build_tree(color_space, "chaine/OOH", item)
+    analyse = tree["noeuds"][0]["enfants"][0]
+    values = {t["name"]: t["valeur"] for t in analyse["etiquettes"][0]}
+    assert values["Appli A"] == "Gold" and values["Appli B"] == "Silver"
+    assert values["Appli D"] is None and values["Appli E"] == "Platinum"
+    assert color_scales(color_space, item, tree) == [
+        {
+            "propriete": "criticite",
+            "titre": "Criticité",
+            "valeurs": ["Gold", "Silver", "Bronze", "Platinum"],
+        }
+    ]
+    # Sans enum : les valeurs présentes, par ordre alphabétique (sans casse) ; sans titre,
+    # le nom de la propriété.
+    editor = TreeLabel("supporte", "entrantes", ("application",), "editeur")
+    by_editor = Presentation("capacites", "compose", tree_labels=(editor,))
+    [scale] = color_scales(color_space, by_editor, build_tree(color_space, "chaine/OOH", by_editor))
+    assert scale == {
+        "propriete": "editeur",
+        "titre": "editeur",
+        "valeurs": ["Alpha", "alpha", "zeta"],
+    }
+    # Critère 3 : sans couleur réglée, ni valeur ni couleurs.
+    plain = Presentation(
+        "capacites", "compose", order="ordre", tree_labels=(TreeLabel("supporte", "entrantes"),)
+    )
+    plain_tree = build_tree(color_space, "chaine/OOH", plain)
+    assert "valeur" not in plain_tree["noeuds"][0]["enfants"][0]["etiquettes"][0][0]
+    assert color_scales(color_space, plain, plain_tree) == [None]
+
+
+def test_capacites_couleur_reglage(root: Path) -> None:
+    """Critère 4 : `couleur_par` écrite et relue ; une propriété qu'aucun type étiqueté ne
+    porte (ceux du filtre, sinon tous) est refusée, avec le rang."""
+    labels = (TreeLabel("compose", "entrantes", color_by="sortValue"),)
+    item = Presentation("capacites", "compose", tree_labels=labels)
+    save_presentations(root, "chaine", [item])
+    assert read_cartographie(root).presentations["chaine"] == [item]
+    assert item.payload()["etiquettes"] == [
+        {"relation": "compose", "sens": "entrantes", "couleur_par": "sortValue"}
+    ]
+    refused = [
+        TreeLabel("compose", color_by="inconnue"),
+        # `sortValue` est une propriété des étapes, pas des chaînes.
+        TreeLabel("compose", objects=("chaine",), color_by="sortValue"),
+    ]
+    for bad in refused:
+        with pytest.raises(CartographieError) as exc:
+            save_presentations(
+                root, "chaine", [Presentation("capacites", "compose", tree_labels=(bad,))]
+            )
+        assert (exc.value.code, exc.value.detail) == (
+            "presentation_color_by_unknown",
+            {"rank": 1, "property": bad.color_by},
+        )
+    with pytest.raises(CartographieError):
+        parse_presentations(
+            {
+                "presentations": [
+                    {
+                        "format": "capacites",
+                        "relation": "compose",
+                        "etiquettes": [{"relation": "compose", "couleur_par": 3}],
+                    }
+                ]
+            }
+        )
+
+
+async def test_capacites_couleur_par_l_api(api_space: ApiSpace) -> None:
+    """La couleur des étiquettes se règle par l'API ; la fiche reçoit les couleurs et la
+    valeur de chaque étiquette ; une propriété inconnue est refusée."""
+    base = f"{api_space.base}/cartographie"
+    colored = {
+        "format": "capacites",
+        "relation": "compose",
+        "etiquettes": [{"relation": "compose", "sens": "entrantes", "couleur_par": "sortValue"}],
+    }
+    saved = await api_space.client.put(
+        f"{base}/types/chaine/presentations", json={"presentations": [colored]}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["presentations"][0]["etiquettes"][0]["couleur_par"] == "sortValue"
+    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    [presentation] = detail["presentations"]
+    assert presentation["tree_label_colors"] == [
+        {"propriete": "sortValue", "titre": "sortValue", "valeurs": []}
+    ]
+    # Les étapes sont composées par la chaîne, qui n'a pas de `sortValue`.
+    [[tag]] = presentation["arbre"]["noeuds"][0]["etiquettes"]
+    assert (tag["ref"], tag["valeur"]) == ("chaine/OOH", None)
+    colored["etiquettes"][0]["couleur_par"] = "inconnue"
+    refused = await api_space.client.put(
+        f"{base}/types/chaine/presentations", json={"presentations": [colored]}
+    )
+    assert (refused.status_code, refused.json()["error"]) == (
+        400,
+        "carto_presentation_color_by_unknown",
     )

@@ -615,6 +615,7 @@ class TreeLabelBody(BaseModel):
     relation: str = Field(max_length=200)
     sens: str = Field(default="sortantes", max_length=20)
     objets: list[str] = Field(default_factory=list, max_length=200)
+    couleur_par: str = Field(default="", max_length=200)
 
 
 class PresentationBody(BaseModel):
@@ -674,6 +675,7 @@ async def save_presentations_route(
                     e.relation.strip(),
                     e.sens.strip() or "sortantes",
                     tuple(dict.fromkeys(o.strip() for o in e.objets if o.strip())),
+                    e.couleur_par.strip(),
                 )
                 for e in b.etiquettes
             ),

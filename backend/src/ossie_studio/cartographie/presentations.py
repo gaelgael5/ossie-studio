@@ -73,16 +73,21 @@ MAX_TREE_LABELS = 2
 
 @dataclass(frozen=True)
 class TreeLabel:
-    """Une relation montrée en étiquettes sur chaque nœud d'un arbre."""
+    """Une relation montrée en étiquettes sur chaque nœud d'un arbre. `color_by` (carte
+    de capacités, ticket 91a0bb9c) : la propriété des objets étiquetés qui choisit la
+    couleur de leur étiquette."""
 
     relation: str
     direction: str = "sortantes"
     objects: tuple[str, ...] = ()
+    color_by: str = ""
 
     def payload(self) -> dict[str, Any]:
         out: dict[str, Any] = {"relation": self.relation, "sens": self.direction}
         if self.objects:
             out["objets"] = list(self.objects)
+        if self.color_by:
+            out["couleur_par"] = self.color_by
         return out
 
 
@@ -213,14 +218,16 @@ def _parse_tree_labels(raw: Any) -> tuple[TreeLabel, ...] | None:
         relation = entry.get("relation")
         direction = entry.get("sens", "sortantes")
         objects = entry.get("objets") or []
+        color_by = entry.get("couleur_par") or ""
         if not (
             isinstance(relation, str)
             and isinstance(direction, str)
             and isinstance(objects, list)
             and all(isinstance(o, str) for o in objects)
+            and isinstance(color_by, str)
         ):
             return None
-        labels.append(TreeLabel(relation, direction, tuple(objects)))
+        labels.append(TreeLabel(relation, direction, tuple(objects), color_by))
     return tuple(labels)
 
 
@@ -314,7 +321,9 @@ def check_presentations(
                 "presentation_depth_invalid", status=400, rank=rank, min=1, max=MAX_DEPTH
             )
         if item.format in TREE_FORMATS:
-            _check_tree_labels(item, rank, relation_properties, known_objects)
+            _check_tree_labels(
+                item, rank, relation_properties, known_objects, object_properties or {}
+            )
         if len(item.empty_text) > MAX_EMPTY_TEXT:
             raise CartographieError(
                 "presentation_empty_text_too_long", status=400, rank=rank, max=MAX_EMPTY_TEXT
@@ -326,9 +335,12 @@ def _check_tree_labels(
     rank: int,
     relation_properties: Mapping[str, Iterable[str]],
     known_objects: set[str],
+    object_properties: Mapping[str, Iterable[str]],
 ) -> None:
     """Les étiquettes d'un arbre : au plus deux, chacune un type de relation de l'espace,
-    un sens connu, des types d'objet connus (mêmes codes que la présentation)."""
+    un sens connu, des types d'objet connus (mêmes codes que la présentation) ; la
+    propriété de couleur, s'il y en a une, portée par l'un des types étiquetés (ceux du
+    filtre, sinon tous)."""
     if len(item.tree_labels) > MAX_TREE_LABELS:
         raise CartographieError(
             "presentation_tree_labels_too_many", status=400, rank=rank, max=MAX_TREE_LABELS
@@ -349,6 +361,15 @@ def _check_tree_labels(
             if object_type not in known_objects:
                 raise CartographieError(
                     "presentation_object_type_unknown", status=400, rank=rank, type=object_type
+                )
+        if label.color_by:
+            shown = label.objects or tuple(object_properties)
+            if not any(label.color_by in object_properties.get(t, ()) for t in shown):
+                raise CartographieError(
+                    "presentation_color_by_unknown",
+                    status=400,
+                    rank=rank,
+                    property=label.color_by,
                 )
 
 

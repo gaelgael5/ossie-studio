@@ -50,8 +50,13 @@ from ossie_studio.cartographie.model import (
     properties_schema,
     split_ref,
 )
-from ossie_studio.cartographie.presentation_tree import build_tree
-from ossie_studio.cartographie.presentations import TABLE, TREE_FORMATS, Presentation
+from ossie_studio.cartographie.presentation_tree import build_tree, color_scales
+from ossie_studio.cartographie.presentations import (
+    CAPABILITIES,
+    TABLE,
+    TREE_FORMATS,
+    Presentation,
+)
 from ossie_studio.cartographie.process import processes_detailing
 from ossie_studio.cartographie.referentiel_links import object_links
 from ossie_studio.cartographie.service import CartographieTarget
@@ -317,25 +322,30 @@ def _detail(
         # relation qui n'existe plus est ignorée. L'écran range les objets lui-même :
         # les relations ci-dessus portent leurs propriétés.
         "presentations": [
-            {
-                **p.payload(),
-                "relation_title": space.types[p.relation].title,
-                # En-têtes des colonnes d'un tableau (ticket af5d4f3e).
-                **({"column_titles": _column_titles(space, p)} if p.format == TABLE else {}),
-                # L'arbre, niveau par niveau, depuis l'objet (ticket 1b8195c5).
-                # Arbre et carte de capacités (ticket 92014f4f) : la même construction.
-                **({"arbre": build_tree(space, ref, p)} if p.format in TREE_FORMATS else {}),
-                # Le titre de chaque relation d'étiquettes, pour les distinguer (1fb8fac3).
-                **(
-                    {"tree_label_titles": [_type_title(space, e.relation) for e in p.tree_labels]}
-                    if p.format in TREE_FORMATS and p.tree_labels
-                    else {}
-                ),
-            }
+            _presentation_payload(space, ref, p)
             for p in space.presentations.get(obj.type, [])
             if p.relation in space.types
         ],
     }
+
+
+def _presentation_payload(space: Cartographie, ref: str, p: Presentation) -> dict[str, Any]:
+    """Une présentation réglée dans le type, avec ce que la fiche en montre."""
+    out: dict[str, Any] = {**p.payload(), "relation_title": space.types[p.relation].title}
+    # En-têtes des colonnes d'un tableau (ticket af5d4f3e).
+    if p.format == TABLE:
+        out["column_titles"] = _column_titles(space, p)
+    if p.format in TREE_FORMATS:
+        # L'arbre, niveau par niveau, depuis l'objet (ticket 1b8195c5). Arbre et carte
+        # de capacités (ticket 92014f4f) : la même construction.
+        out["arbre"] = build_tree(space, ref, p)
+        # Le titre de chaque relation d'étiquettes, pour les distinguer (1fb8fac3).
+        if p.tree_labels:
+            out["tree_label_titles"] = [_type_title(space, e.relation) for e in p.tree_labels]
+        # Les couleurs des étiquettes d'une carte de capacités (ticket 91a0bb9c).
+        if p.format == CAPABILITIES and any(e.color_by for e in p.tree_labels):
+            out["tree_label_colors"] = color_scales(space, p, out["arbre"])
+    return out
 
 
 def _type_title(space: Cartographie, slug: str) -> str:

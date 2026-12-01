@@ -15,6 +15,11 @@ que la fiche lit déjà : rien n'est relu.
 Étiquettes (ticket 1fb8fac3) : chaque nœud (pas la racine) porte, pour chaque relation
 d'étiquettes réglée, les objets qui lui sont reliés par elle, rangés par nom, avec le
 même détail que les nœuds.
+
+Couleur selon une propriété (ticket 91a0bb9c) : une relation d'étiquettes qui la règle
+donne à chaque étiquette sa `valeur` (en texte, None sans valeur), et `color_scales` les
+valeurs dans l'ordre des couleurs : celui de l'`enum` de la propriété, sinon
+alphabétique.
 """
 
 from __future__ import annotations
@@ -109,6 +114,24 @@ def _item(space: Cartographie, ref: str) -> dict[str, Any]:
     }
 
 
+def _text(value: Any) -> str | None:
+    """Une valeur de propriété en texte de légende ; absente ou vide : None."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return ", ".join(t for v in value if (t := _text(v))) or None
+    return str(value)
+
+
+def _tag(space: Cartographie, ref: str, label: TreeLabel) -> dict[str, Any]:
+    item = _item(space, ref)
+    if label.color_by:
+        item["valeur"] = _text(space.objects[ref][1].properties.get(label.color_by))
+    return item
+
+
 def _tags(
     space: Cartographie, ref: str, labels: tuple[TreeLabel, ...]
 ) -> list[list[dict[str, Any]]]:
@@ -116,7 +139,7 @@ def _tags(
     groups = []
     for label in labels:
         items = [
-            _item(space, other_ref)
+            _tag(space, other_ref, label)
             for _r, other_ref in _related(
                 space, ref, label.relation, label.direction, label.objects
             )
@@ -162,3 +185,53 @@ def build_tree(
             if level < depth:
                 queue.append((other_ref, node["enfants"], level + 1))
     return {"noeuds": roots, "tronque": truncated}
+
+
+def _schema_of(space: Cartographie, label: TreeLabel) -> dict[str, Any]:
+    """Le schéma de la propriété de couleur dans le premier type étiqueté qui la porte
+    (ceux du filtre, sinon tous) ; vide à défaut."""
+    for slug in label.objects or tuple(space.types):
+        ctype = space.types.get(slug)
+        schema = ctype.properties.get(label.color_by) if ctype else None
+        if isinstance(schema, dict):
+            return schema
+    return {}
+
+
+def _present(nodes: list[dict[str, Any]], index: int) -> set[str]:
+    """Les valeurs portées par les étiquettes d'une relation, dans tout l'arbre."""
+    found: set[str] = set()
+    for node in nodes:
+        groups = node.get("etiquettes") or []
+        if index < len(groups):
+            found.update(v for t in groups[index] if (v := t.get("valeur")))
+        found |= _present(node["enfants"], index)
+    return found
+
+
+def color_scales(
+    space: Cartographie, presentation: Presentation, tree: dict[str, Any]
+) -> list[dict[str, Any] | None]:
+    """Pour chaque relation d'étiquettes, ses couleurs (None sans `couleur_par`) : la
+    propriété, son titre, et les valeurs dans l'ordre des couleurs. Avec un `enum`, ses
+    valeurs dans son ordre (une couleur stable par valeur), puis les valeurs présentes
+    hors de l'`enum` ; sinon les valeurs présentes, par ordre alphabétique."""
+    scales: list[dict[str, Any] | None] = []
+    for index, label in enumerate(presentation.tree_labels):
+        if not label.color_by:
+            scales.append(None)
+            continue
+        schema = _schema_of(space, label)
+        enum = schema.get("enum")
+        ordered = [t for v in enum if (t := _text(v))] if isinstance(enum, list) else []
+        present = _present(tree["noeuds"], index)
+        extra = sorted(present - set(ordered), key=lambda v: (v.casefold(), v))
+        title = schema.get("title")
+        scales.append(
+            {
+                "propriete": label.color_by,
+                "titre": title if isinstance(title, str) and title else label.color_by,
+                "valeurs": list(dict.fromkeys(ordered)) + extra,
+            }
+        )
+    return scales
