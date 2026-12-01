@@ -3068,6 +3068,17 @@ export const api = {
   saveSignupSettings: (body: SignupSettingsBody) =>
     apiFetch<SignupSettings>('/api/signup/settings', { method: 'PUT', body: JSON.stringify(body) }),
   getSignupOptions: () => apiFetch<{ inscription: boolean; mot_de_passe_oublie: boolean }>('/api/auth/signup-options'),
+  // Écrans publics de l'epic Inscription (tickets e932a493 et cdd479c6).
+  signup: (body: { email: string; display_name: string; password: string; language: string }) =>
+    apiFetch<{ ok: boolean }>('/api/auth/signup', { method: 'POST', body: JSON.stringify(body) }),
+  confirmSignup: (token: string) =>
+    apiFetch<{ ok: boolean; email: string }>('/api/auth/signup/confirm', { method: 'POST', body: JSON.stringify({ token }) }),
+  forgotPassword: (email: string) =>
+    apiFetch<{ ok: boolean }>('/api/auth/password/forgot', { method: 'POST', body: JSON.stringify({ email }) }),
+  checkResetToken: (token: string) =>
+    apiFetch<{ valid: boolean }>('/api/auth/password/check', { method: 'POST', body: JSON.stringify({ token }) }),
+  resetPassword: (token: string, password: string) =>
+    apiFetch<{ ok: boolean }>('/api/auth/password/reset', { method: 'POST', body: JSON.stringify({ token, password }) }),
   listSecrets: (category?: string) =>
     apiFetch<{
       secrets: {

@@ -22,6 +22,9 @@ class User:
     display_name: str = ""
     last_login_at: datetime | None = None
     language: str = ""
+    # Révocation des sessions (ticket cdd479c6) : une session ouverte avant n'est plus
+    # reconnue.
+    sessions_valid_after: datetime | None = None
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> User:
@@ -36,6 +39,9 @@ class User:
             display_name=row["display_name"] if "display_name" in row else "",
             last_login_at=row["last_login_at"] if "last_login_at" in row else None,
             language=(row["language"] or "") if "language" in row else "",
+            sessions_valid_after=(
+                row["sessions_valid_after"] if "sessions_valid_after" in row else None
+            ),
         )
 
 

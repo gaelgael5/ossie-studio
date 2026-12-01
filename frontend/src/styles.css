@@ -6808,3 +6808,6 @@ body.split-dragging {
 .mail-test-to { max-width: 320px; }
 
 .signup-minutes { max-width: 140px; }
+
+/* Liens « Créer un compte » / « Mot de passe oublié ? » (epic Inscription). */
+.login-extra { margin: 0; text-align: center; color: var(--muted); }

@@ -6,8 +6,9 @@ from __future__ import annotations
 
 import uuid
 from typing import Any
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.common import SettingsRead, SettingsWrite
@@ -55,8 +56,20 @@ async def get_settings(conn: ConnDep, _user: SettingsRead) -> dict[str, Any]:
     return await _payload(conn, await service.db_get(conn))
 
 
+def _app_url(request: Request) -> str:
+    """L'adresse de l'application telle que la voit l'administrateur (connecté) :
+    l'origine de sa page, à défaut celle de la page d'où vient la requête."""
+    for header in ("origin", "referer"):
+        parts = urlsplit(request.headers.get(header, ""))
+        if parts.scheme in ("http", "https") and parts.netloc:
+            return f"{parts.scheme}://{parts.netloc}"
+    return ""
+
+
 @router.put("/signup/settings")
-async def save_settings(conn: ConnDep, user: SettingsWrite, body: SettingsBody) -> dict[str, Any]:
+async def save_settings(
+    request: Request, conn: ConnDep, user: SettingsWrite, body: SettingsBody
+) -> dict[str, Any]:
     domains, refused = service.normalized_domains(body.allowed_domains)
     if refused:
         raise ApiError("signup_domain_invalid", status_code=400, domain=refused[0])
@@ -79,7 +92,7 @@ async def save_settings(conn: ConnDep, user: SettingsWrite, body: SettingsBody) 
     async with audited(
         conn, user, UPDATED, "signup_settings", "inscriptions", "Inscriptions", detail
     ):
-        await service.db_save(conn, wanted, user.id)
+        await service.db_save(conn, wanted, user.id, _app_url(request))
     return await _payload(conn, wanted)
 
 

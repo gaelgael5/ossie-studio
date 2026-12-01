@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { LoginConnector } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
@@ -74,6 +74,10 @@ export function LoginPage() {
   }, [leaving, step])
   // Où revenir une fois connecté (ex. l'écran de consentement d'un client MCP).
   const next = safeNext(searchParams.get('next'))
+  // « Créer un compte » et « Mot de passe oublié ? » (epic Inscription) : proposés
+  // seulement si le paramétrage les accepte ; la page n'en sait pas plus (deux booléens).
+  const options = useQuery({ queryKey: ['signup-options'], queryFn: api.getSignupOptions, retry: false, staleTime: 60_000 })
+  const resetDone = searchParams.get('reinitialise') === '1'
 
   const goTo = (target: Step, outgoing: ReactNode) => {
     setLeaving(outgoing)
@@ -187,7 +191,16 @@ export function LoginPage() {
 
   let current: ReactNode
   if (step.kind === 'email') {
-    current = emailForm()
+    current = (
+      <>
+        {emailForm()}
+        {options.data?.inscription ? (
+          <p className="login-extra small">
+            {t('loginNoAccount')} <Link to="/inscription">{t('loginSignup')}</Link>
+          </p>
+        ) : null}
+      </>
+    )
   } else if (step.kind === 'choose') {
     current = (
       <div className="stack">
@@ -231,6 +244,11 @@ export function LoginPage() {
             {t('loginSubmit')}
           </button>
         </form>
+        {options.data?.mot_de_passe_oublie ? (
+          <p className="login-extra small">
+            <Link to={`/mot-de-passe/oublie?email=${encodeURIComponent(email.trim())}`}>{t('loginForgot')}</Link>
+          </p>
+        ) : null}
         {step.connectors.length > 0 ? (
           <>
             <p className="auth-divider">{t('orSeparator')}</p>
@@ -256,6 +274,7 @@ export function LoginPage() {
         className={`panel auth-card stack ${arrival}`}
       >
         <h1 className="page-title">{t('loginTitle')}</h1>
+        {resetDone && messages.length === 0 ? <p role="status" className="info-note">{t('loginResetDone')}</p> : null}
         <ErrorList messages={[...messages, ...oidcMessages]} />
         {current}
       </main>

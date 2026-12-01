@@ -7,6 +7,7 @@ import { useSession } from './hooks'
 import { sessionCapabilities } from './apiClient'
 import { SetupPage } from './pages/SetupPage'
 import { LoginPage } from './pages/LoginPage'
+import { ForgotPasswordPage, ResetPasswordPage, SignupConfirmPage, SignupPage } from './pages/AccountPages'
 import { HomePage } from './pages/HomePage'
 import { SecretsPage } from './pages/SecretsPage'
 import { MailServerPage } from './pages/MailServerPage'
@@ -115,6 +116,11 @@ function AppRoutes() {
     <Layout>
       <Routes>
         <Route path="/status" element={<StatusPage />} />
+        {/* Écrans d'avant la connexion (epic Inscription) : ouverts sans session. */}
+        <Route path="/inscription" element={<SignupPage />} />
+        <Route path="/inscription/confirmer" element={<SignupConfirmPage />} />
+        <Route path="/mot-de-passe/oublie" element={<ForgotPasswordPage />} />
+        <Route path="/mot-de-passe/nouveau" element={<ResetPasswordPage />} />
         <Route
           path="/setup"
           element={bootstrap_required ? <SetupPage /> : <Navigate to="/" replace />}

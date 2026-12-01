@@ -109,19 +109,25 @@ async def check(
     return errors
 
 
-async def db_save(conn: asyncpg.Connection, settings: SignupSettings, user_id: uuid.UUID) -> None:
+async def db_save(
+    conn: asyncpg.Connection, settings: SignupSettings, user_id: uuid.UUID, app_url: str
+) -> None:
+    """`app_url` : l'adresse de l'application vue par l'administrateur qui enregistre,
+    pour les liens envoyés par mail quand `public_base_url` n'est pas configurée."""
     await conn.execute(
         "INSERT INTO signup_settings (id, signup_enabled, allowed_domains, profile_id, "
-        "reset_enabled, link_minutes, updated_by, updated_at) "
-        "VALUES (1, $1, $2, $3, $4, $5, $6, now()) ON CONFLICT (id) DO UPDATE SET "
+        "reset_enabled, link_minutes, updated_by, updated_at, app_url) "
+        "VALUES (1, $1, $2, $3, $4, $5, $6, now(), $7) ON CONFLICT (id) DO UPDATE SET "
         "signup_enabled = $1, allowed_domains = $2, profile_id = $3, reset_enabled = $4, "
-        "link_minutes = $5, updated_by = $6, updated_at = now()",
+        "link_minutes = $5, updated_by = $6, updated_at = now(), "
+        "app_url = COALESCE(NULLIF($7, ''), signup_settings.app_url)",
         settings.signup_enabled,
         settings.allowed_domains,
         settings.profile_id,
         settings.reset_enabled,
         settings.link_minutes,
         user_id,
+        app_url,
     )
 
 

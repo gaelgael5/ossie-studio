@@ -34,3 +34,14 @@ def parse_credentials(email: str, password: str) -> CredentialsForm:
     elif len(password) > MAX_PASSWORD_LENGTH:
         errors.append("password_too_long")
     return CredentialsForm(email=email, password=password, errors=errors)
+
+
+def parse_email(email: str) -> tuple[str, list[str]]:
+    """L'adresse seule (mot de passe oublié, ticket cdd479c6) : normalisée, ou ses codes."""
+    form = parse_credentials(email, "x" * MIN_PASSWORD_LENGTH)
+    return form.email, form.errors
+
+
+def parse_password(password: str) -> list[str]:
+    """Le mot de passe seul (nouveau mot de passe, ticket cdd479c6) : ses codes."""
+    return parse_credentials("compte@exemple.fr", password).errors

@@ -7,11 +7,16 @@ import { LoginPage } from './LoginPage'
 
 const PICKUP = { id: 'c1', label: 'Pickup', prompt: 'Continuez avec Pickup' }
 
-function setup(analyze: unknown, initial = '/login') {
+function setup(analyze: unknown, initial = '/login', signupOptions = { inscription: false, mot_de_passe_oublie: false }) {
   const calls: { path: string; body: string }[] = []
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
+      // Les options d'inscription (epic Inscription) ne comptent pas parmi les appels
+      // de la connexion que ces tests surveillent.
+      if (path === '/api/auth/signup-options') {
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(signupOptions)) })
+      }
       calls.push({ path, body: String(init?.body ?? '') })
       const body = path === '/api/auth/login/analyze' ? analyze : { user: {} }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
@@ -109,5 +114,25 @@ describe('LoginPage — connexion en deux temps (ticket 145b1414)', () => {
   it("affiche l'erreur rapportée par le retour OIDC", () => {
     setup({ next: 'password', connectors: [] }, '/login?error=oidc_email_unverified')
     expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+})
+
+describe('LoginPage — liens de l’epic Inscription', () => {
+  it('« Créer un compte » et « Mot de passe oublié ? » ne paraissent que s’ils sont proposés', async () => {
+    setup({ next: 'password', connectors: [] }, '/login', { inscription: true, mot_de_passe_oublie: true })
+    expect(await screen.findByRole('link', { name: 'Créer un compte' })).toHaveAttribute('href', '/inscription')
+    await typeEmail('lea@exemple.fr')
+    expect(await screen.findByRole('link', { name: 'Mot de passe oublié ?' })).toHaveAttribute(
+      'href',
+      '/mot-de-passe/oublie?email=lea%40exemple.fr',
+    )
+  })
+
+  it('rien de proposé : aucun des deux liens', async () => {
+    setup({ next: 'password', connectors: [] })
+    await typeEmail('lea@exemple.fr')
+    await screen.findByLabelText('Mot de passe')
+    expect(screen.queryByRole('link', { name: 'Mot de passe oublié ?' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Créer un compte' })).not.toBeInTheDocument()
   })
 })
