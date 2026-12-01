@@ -33,6 +33,7 @@ from ossie_studio.cartographie.display import (
 )
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.labels import MAX_LABELS, TypeLabel
+from ossie_studio.cartographie.presentations import MAX_PRESENTATIONS, Presentation
 from ossie_studio.cartographie.referentiel_links import (
     KeyIndex,
     ReferentielInfo,
@@ -49,6 +50,7 @@ from ossie_studio.cartographie.space import (
     read_cartographie,
     save_labels,
     save_links,
+    save_presentations,
 )
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
@@ -557,6 +559,56 @@ async def save_labels_route(
         raise ApiError(exc.code, status_code=502) from None
     return {
         "labels": [label.payload() for label in space.labels.get(slug, [])],
+        "revision": revision,
+    }
+
+
+class PresentationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    format: str = Field(max_length=40)
+    relation: str = Field(max_length=200)
+    sens: str = Field(default="sortantes", max_length=20)
+    ordre: str = Field(default="", max_length=200)
+
+
+class PresentationsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Le plafond métier est refusé avec un code nommé ; ici, une borne de sécurité.
+    presentations: list[PresentationBody] = Field(
+        default_factory=list, max_length=MAX_PRESENTATIONS * 10
+    )
+
+
+@router.put("/types/{slug}/presentations")
+async def save_presentations_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: PresentationsBody,
+) -> dict[str, object]:
+    """Remplace la présentation des objets reliés dans la fiche des objets du type
+    (ticket 2db5c355), dans le brouillon."""
+    items = [
+        Presentation(b.format.strip(), b.relation.strip(), b.sens.strip(), b.ordre.strip())
+        for b in body.presentations
+    ]
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        _none, revision = await target.write(
+            f"présentation des relations dans les fiches du type {slug}",
+            lambda root: save_presentations(root, slug, items),
+        )
+        space = await target.cartographie()
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {
+        "presentations": [p.payload() for p in space.presentations.get(slug, [])],
         "revision": revision,
     }
 

@@ -130,6 +130,13 @@ from ossie_studio.cartographie.model import (
     split_ref,
     type_path,
 )
+from ossie_studio.cartographie.presentations import (
+    PRESENTATIONS_KEY,
+    Presentation,
+    check_presentations,
+    parse_presentations,
+    presentations_section,
+)
 from ossie_studio.cartographie.referentiel_links import (
     EXTEND_SUFFIX,
     KeyIndex,
@@ -178,6 +185,8 @@ class Cartographie:
     display: dict[str, list[DisplayRule]] = field(default_factory=dict)
     # Étiquettes des liens d'un type de relation dans les diagrammes (ticket 159bdc09).
     labels: dict[str, list[TypeLabel]] = field(default_factory=dict)
+    # Présentation des objets reliés dans la fiche d'un objet (ticket 2db5c355).
+    presentations: dict[str, list[Presentation]] = field(default_factory=dict)
     # La vue porte le repère de format (ticket 2b16e67b) : seul `x-details` dit le
     # standard de détail d'un type ; sans repère, `BusinessProcess` vaut `bpmn`.
     migrated: bool = False
@@ -503,6 +512,7 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             object_computed = parse_object_computed(data)
             display = parse_display(data)
             labels = parse_labels(data)
+            presentations = parse_presentations(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
             space.problems.append(Problem(rel, "type_extend_unreadable", str(exc)))
@@ -513,6 +523,8 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             space.display[slug] = display
         if labels:
             space.labels[slug] = labels
+        if presentations:
+            space.presentations[slug] = presentations
         if object_computed:
             space.object_computed[slug] = object_computed
             computable = set(space.type_properties(slug, cat)) | set(BASE_FIELDS)
@@ -1274,3 +1286,26 @@ def relation_types_between(
     « + Relier… » et le délégué des relations permises du diagramme."""
     cat = cat or catalog()
     return read_cartographie(root, cat).relation_types(source_key, target_key, cat)
+
+
+def save_presentations(
+    root: Path, slug: str, items: list[Presentation], cat: Catalog | None = None
+) -> None:
+    """Remplace la présentation des objets reliés dans la fiche des objets d'un type
+    d'élément (liste vide : retirée, la fiche revient à la liste des relations seule).
+    Refus nommés."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    ctype = space.types.get(slug)
+    if ctype is None:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    base = cat.get(ctype.archimate)
+    if base is not None and base.is_relation:
+        raise CartographieError("presentation_on_relation", status=400, slug=slug)
+    relation_properties = {
+        s: list(t.properties)
+        for s, t in space.types.items()
+        if (b := cat.get(t.archimate)) is not None and b.is_relation
+    }
+    check_presentations(items, relation_properties)
+    write_extend_sections(root, slug, {PRESENTATIONS_KEY: presentations_section(items)})

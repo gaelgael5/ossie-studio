@@ -211,7 +211,7 @@ export function RelationLabels({
             disabled={!dirty}
             onClick={() => save.mutate()}
           >
-            {t('save')}
+            {t('cartoLabelsSave')}
           </BusyButton>
           {dirty ? (
             <button type="button" className="btn btn-sm" onClick={() => setRows(saved.map(rowOf))}>

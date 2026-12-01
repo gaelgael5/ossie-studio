@@ -445,6 +445,8 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         "constraints": _constraints_payload(space, slug),
         # Étiquettes des liens dans les diagrammes (ticket 159bdc09) : types de relation.
         "labels": [label.payload() for label in space.labels.get(slug, [])],
+        # Présentation des objets reliés dans la fiche des objets (ticket 2db5c355).
+        "presentations": [p.payload() for p in space.presentations.get(slug, [])],
         # Champs calculés (ticket 3846b80d), tels que l'Inspecteur les règle.
         "computed": [c.payload() for c in space.computed.get(slug, [])],
         # Règles par couple de la page Relations (ticket 692dcd89).

@@ -1846,6 +1846,8 @@ export interface CartoTypeDetail {
   relation_computed?: CartoRelationComputed[]
   /** Étiquettes des liens dans les diagrammes (types de relation, ticket 159bdc09). */
   labels?: CartoTypeLabel[]
+  /** Présentation des objets reliés dans la fiche des objets (ticket 2db5c355). */
+  presentations?: CartoPresentation[]
 }
 
 /** Une étiquette des liens d'un type de relation (`x-etiquettes` d'urban-archimate) :
@@ -2078,6 +2080,21 @@ export interface CartoObjectDetail {
   categories?: CartoCategories
   /** Ses champs calculés (ticket 3846b80d) : « chaque_enregistrement » en lecture seule. */
   computed?: { property: string; mode: CartoComputed['mode'] }[]
+  /** La présentation des objets reliés réglée dans son type (ticket 2db5c355). */
+  presentations?: CartoObjectPresentation[]
+}
+
+/** Une présentation des objets reliés (section `presentations` du type) : format,
+ *  type de relation, sens, propriété d'ordre de la relation (vide : par nom). */
+export interface CartoPresentation {
+  format: 'chevrons'
+  relation: string
+  sens: 'sortantes' | 'entrantes'
+  ordre?: string
+}
+
+export interface CartoObjectPresentation extends CartoPresentation {
+  relation_title: string
 }
 
 /** Une valeur de l'objet dans un référentiel lié : `empty` (rien à vérifier),
@@ -3313,6 +3330,11 @@ export const api = {
     apiFetch<CartoDisplay & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/affichage/${encodeURIComponent(property)}`,
       { method: 'PUT', body: JSON.stringify({ rules }) },
+    ),
+  saveCartoPresentations: (spaceId: string, branchId: string, slug: string, presentations: CartoPresentation[]) =>
+    apiFetch<{ presentations: CartoPresentation[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/presentations`,
+      { method: 'PUT', body: JSON.stringify({ presentations }) },
     ),
   saveCartoTypeLabels: (spaceId: string, branchId: string, slug: string, labels: CartoTypeLabel[]) =>
     apiFetch<{ labels: CartoTypeLabel[]; revision: string | null }>(

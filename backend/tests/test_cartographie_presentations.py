@@ -1,0 +1,144 @@
+"""Présentation des objets reliés en chevrons dans la fiche d'un objet (ticket docflow
+2db5c355) : réglée dans le fichier d'extension du type, rendue avec la fiche."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from httpx import AsyncClient
+
+from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.presentations import Presentation, parse_presentations
+from ossie_studio.cartographie.space import read_cartographie, save_presentations
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+
+
+def _type(slug: str, text: str) -> tuple[str, str]:
+    return f"cartographie/types/{slug}.schema.yaml", text
+
+
+def _object(type_slug: str, key: str, name: str, extra: str = "") -> tuple[str, str]:
+    return (
+        f"cartographie/objets/{type_slug}/{key.lower()}.yaml",
+        f"cle: {key}\ntype: {type_slug}\nnom: {name}\n{extra}",
+    )
+
+
+def _link(target: str, order: int) -> str:
+    return f"source: chaine/OOH\ncible: etape/{target}\nproprietes:\n  ordre: {order}\n"
+
+
+# Une chaîne de valeur « se compose de » ses étapes, rangées par `ordre`.
+FILES: dict[str, str] = dict(
+    [
+        _type("chaine", "title: Chaîne de valeur\nx-archimate: ValueStream\ntype: object\n"),
+        _type("etape", "title: Étape\nx-archimate: ValueStream\ntype: object\n"),
+        _type(
+            "compose",
+            "title: Compose\nx-archimate: Composition\ntype: object\n"
+            "properties:\n  ordre:\n    type: integer\n",
+        ),
+        _object("chaine", "OOH", "Hors domicile"),
+        _object("etape", "E1", "Conception"),
+        _object("etape", "E2", "Collecte"),
+        _object(
+            "compose",
+            "C2",
+            "Collecte",
+            "source: chaine/OOH\ncible: etape/E2\nproprietes:\n  ordre: 2\n",
+        ),
+        _object(
+            "compose",
+            "C1",
+            "Conception",
+            "source: chaine/OOH\ncible: etape/E1\nproprietes:\n  ordre: 1\n",
+        ),
+    ]
+)
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    for path, text in FILES.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def test_reglage_ecrit_et_relu(root: Path) -> None:
+    items = [Presentation("chevrons", "compose", "sortantes", "ordre")]
+    save_presentations(root, "chaine", items)
+    assert read_cartographie(root).presentations["chaine"] == items
+    text = (root / "cartographie/types/chaine.extend.yaml").read_text(encoding="utf-8")
+    assert "presentations" in text and "ordre: ordre" in text
+    save_presentations(root, "chaine", [])
+    assert "chaine" not in read_cartographie(root).presentations
+
+
+@pytest.mark.parametrize(
+    ("slug", "item", "code"),
+    [
+        ("compose", Presentation("chevrons", "compose"), "presentation_on_relation"),
+        ("chaine", Presentation("tableau", "compose"), "presentation_format_unknown"),
+        ("chaine", Presentation("chevrons", "etape"), "presentation_relation_unknown"),
+        (
+            "chaine",
+            Presentation("chevrons", "compose", "partout"),
+            "presentation_direction_unknown",
+        ),
+        (
+            "chaine",
+            Presentation("chevrons", "compose", "sortantes", "rang"),
+            "presentation_order_unknown",
+        ),
+    ],
+)
+def test_refus_nommes(root: Path, slug: str, item: Presentation, code: str) -> None:
+    with pytest.raises(CartographieError) as exc:
+        save_presentations(root, slug, [item])
+    assert exc.value.code == code
+
+
+def test_trop_de_presentations_et_section_illisible(root: Path) -> None:
+    with pytest.raises(CartographieError) as exc:
+        save_presentations(root, "chaine", [Presentation("chevrons", "compose")] * 6)
+    assert exc.value.code == "presentation_too_many"
+    with pytest.raises(CartographieError):
+        parse_presentations({"presentations": [{"format": "chevrons"}]})
+
+
+@pytest.fixture
+async def api_space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+    space = await make_api_space(client, app, tmp_path)
+    forge_edit(space, FILES)
+    return space
+
+
+async def test_par_l_api(api_space: ApiSpace) -> None:
+    """Le réglage se relit dans le type et arrive avec la fiche d'un objet, avec les
+    relations qui portent l'ordre."""
+    base = f"{api_space.base}/cartographie"
+    saved = await api_space.client.put(
+        f"{base}/types/chaine/presentations",
+        json={"presentations": [{"format": "chevrons", "relation": "compose", "ordre": "ordre"}]},
+    )
+    assert saved.status_code == 200, saved.text
+    expected = [
+        {"format": "chevrons", "relation": "compose", "sens": "sortantes", "ordre": "ordre"}
+    ]
+    assert saved.json()["presentations"] == expected
+    assert (await api_space.client.get(f"{base}/types/chaine")).json()["presentations"] == expected
+    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    assert detail["presentations"] == [{**expected[0], "relation_title": "Compose"}]
+    orders = {s["other"]["key"]: s["properties"]["ordre"] for s in detail["relations"]["outgoing"]}
+    assert orders == {"E1": 1, "E2": 2}
+    refused = await api_space.client.put(
+        f"{base}/types/chaine/presentations",
+        json={"presentations": [{"format": "chevrons", "relation": "compose", "ordre": "rang"}]},
+    )
+    assert (refused.status_code, refused.json()["error"]) == (
+        400,
+        "carto_presentation_order_unknown",
+    )

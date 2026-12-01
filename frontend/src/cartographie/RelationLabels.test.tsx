@@ -46,7 +46,7 @@ describe('Étiquettes dans les diagrammes', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Valeur de l’étiquette 2' }), 'Protocole')
     await user.click(screen.getAllByRole('checkbox', { name: 'Couleur' })[1])
     expect(screen.getByLabelText('Aperçu')).toHaveTextContent('Nom de la relation‹Protocole›')
-    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les étiquettes' }))
     const put = calls.find((c) => c.method === 'PUT')!
     expect(put.path).toBe('/api/spaces/S/branches/B/cartographie/types/interface/etiquettes')
     expect(JSON.parse(put.body!)).toEqual({
@@ -60,14 +60,14 @@ describe('Étiquettes dans les diagrammes', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Monter l’étiquette 2' }))
     await user.click(screen.getByRole('button', { name: 'Retirer l’étiquette 2' }))
-    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les étiquettes' }))
     expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)).toEqual({ labels: [{ valeur: 'API' }] })
   })
 
   it('sans le droit de modifier : consultation seule', () => {
     setup([{ valeur: '$.nom', couleur: '#aa0000' }], true)
     expect(screen.getByRole('combobox', { name: 'Valeur de l’étiquette 1' })).toBeDisabled()
-    expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Enregistrer les étiquettes' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Ajouter une étiquette' })).not.toBeInTheDocument()
   })
 })

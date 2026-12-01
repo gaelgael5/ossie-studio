@@ -290,6 +290,14 @@ def _detail(
         # lecture seule sur la fiche, « une_fois » se modifie après la création.
         # Pour une relation, celles de son couple de types l'emportent (ticket 692dcd89).
         "computed": [{"property": c.property, "mode": c.mode} for c in rules_for(space, obj)],
+        # Présentation des objets reliés réglée dans son type (ticket 2db5c355) ; une
+        # relation qui n'existe plus est ignorée. L'écran range les objets lui-même :
+        # les relations ci-dessus portent leurs propriétés.
+        "presentations": [
+            {**p.payload(), "relation_title": space.types[p.relation].title}
+            for p in space.presentations.get(obj.type, [])
+            if p.relation in space.types
+        ],
     }
 
 

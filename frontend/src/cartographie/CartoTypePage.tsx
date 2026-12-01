@@ -17,6 +17,7 @@ import type { RefModel } from '../referentiels/modelRules'
 import { UnsavedProvider, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import { ImportsTab } from '../imports/ImportsTab'
 import { RelationLabels } from './RelationLabels'
+import { TypePresentations } from './TypePresentations'
 import { ArchimateIcon } from './ArchimateIcon'
 import { TypeObjects } from './TypeObjects'
 import { followConstraints, sameConstraints } from './ConstraintField'
@@ -616,6 +617,18 @@ function TypeEditor({
           <ArchimateBand info={info} archimate={detail.archimate} title={title} />
           <TypeObjects spaceId={spaceId} branchId={branchId} slug={detail.slug} readOnly={readOnly} categories={cats} />
         </>
+      ) : null}
+      {tab === 'relations' && info?.kind !== 'relation' ? (
+        <TypePresentations
+          spaceId={spaceId}
+          branchId={branchId}
+          slug={detail.slug}
+          saved={detail.presentations ?? []}
+          relationTypes={detail.space_types
+            .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind === 'relation')
+            .map((st) => ({ slug: st.slug, title: st.title }))}
+          readOnly={readOnly}
+        />
       ) : null}
       {tab === 'relations' && info?.kind === 'relation' ? (
         <RelationLabels

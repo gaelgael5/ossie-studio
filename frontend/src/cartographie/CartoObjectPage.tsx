@@ -41,6 +41,7 @@ import { RelationTypeDiagram, relationTypesOf } from './RelationTypeDiagram'
 import { RelateDialog } from './RelateDialog'
 import type { RelateSource } from './RelateDialog'
 import { IconButton } from '../components/IconButton'
+import { RelationChevrons, withoutPresented } from './RelationChevrons'
 import { objectColor } from '../propertyGrid/controls'
 import { lazyChunk } from '../lazyChunk'
 
@@ -447,8 +448,9 @@ function ObjectEditor({
       {detail && detail.problems.length > 0 ? (
         <ErrorList messages={detail.problems.map((p) => t('cartoFileProblem', { code: p.code, field: p.field || p.detail }))} />
       ) : null}
-      <div className="carto-object-layout">
-        <div className="stack">
+      {(() => {
+        const identityBlock = (
+          <>
           <section className="panel carto-section" aria-label={t('cartoIdentity')}>
             <h2 className="carto-detail-title">{t('cartoIdentity')}</h2>
             {/* Le nom d'abord : la clé s'en déduit (ticket 62a8c315). */}
@@ -543,6 +545,9 @@ function ObjectEditor({
               ) : null}
             </div>
           </section>
+          </>
+        )
+        const propertiesBlock = (
           <PropertiesSection
             spaceId={spaceId}
             branchId={branchId}
@@ -563,17 +568,22 @@ function ObjectEditor({
             onChange={setProperties}
             onOpen={(p) => setOpened((list) => [...list, p])}
           />
-        </div>
-        <div className="stack">
+        )
+        const relationsBlock = (
+          <>
           {detail ? (
             <RelationsSection
               catalog={catalog}
-              detail={detail}
+              detail={withoutPresented(detail)}
               onRelate={readOnly ? null : () => setRelating(true)}
               picked={pickedRelation}
               onPick={setPickedRelation}
             />
           ) : null}
+          </>
+        )
+        const sideBlocks = (
+          <>
           {detail && pickedRelation ? (
             (() => {
               const side = [...detail.relations.outgoing, ...detail.relations.incoming].find((r) => r.ref === pickedRelation)
@@ -607,8 +617,36 @@ function ObjectEditor({
           {detail && (detail.models?.length ?? 0) > 0 ? <ModelsSection models={detail.models} /> : null}
           {isRelation && detail ? <RuleSection catalog={catalog} detail={detail} /> : null}
           <FileSection detail={detail} typeSlug={type} keyValue={key} />
-        </div>
-      </div>
+          </>
+        )
+        // Présentations réglées dans le type (ticket 2db5c355) : un bandeau sous
+        // l'identité, sur toute la largeur (Gael : « peut aller jusqu'au bout à droite »).
+        const bands = detail?.presentations ?? []
+        return bands.length > 0 && detail ? (
+          <div className="carto-object-layout">
+            <div className="stack">{identityBlock}</div>
+            <div className="stack">{relationsBlock}</div>
+            <div className="stack carto-object-band">
+              {bands.map((p) => (
+                <RelationChevrons key={`${p.relation}-${p.sens}`} detail={detail} presentation={p} />
+              ))}
+            </div>
+            <div className="stack">{propertiesBlock}</div>
+            <div className="stack">{sideBlocks}</div>
+          </div>
+        ) : (
+          <div className="carto-object-layout">
+            <div className="stack">
+              {identityBlock}
+              {propertiesBlock}
+            </div>
+            <div className="stack">
+              {relationsBlock}
+              {sideBlocks}
+            </div>
+          </div>
+        )
+      })()}
       {relating && detail ? (
         <RelateDialog
           spaceId={spaceId}
