@@ -50,6 +50,7 @@ import { ObjectViews } from './TypeViews'
 import { VIEW_FORMATS } from './viewFormats'
 import { objectColor } from '../propertyGrid/controls'
 import { lazyChunk } from '../lazyChunk'
+import { WikiHelp } from '../components/WikiHelp'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
 // (/cartographie/objets/<clé>) ou à créer (/cartographie/objets/nouveau) :
@@ -381,6 +382,8 @@ function ObjectEditor({
                 {info ? <span className="muted">{t('cartoTypeBasedOn', { type: info.label })}</span> : null}
                 {detail?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
                 {detail?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
+                {/* Ticket ba275df4 : l'aide de la fiche, visible aussi en lecture seule. */}
+                <WikiHelp topic="cartoObject" className="btn btn-sm" />
               </div>
             </div>
           </div>

@@ -32,6 +32,8 @@ import { TypeInspector } from './TypeInspector'
 import type { SaveProblem } from './TypeInspector'
 import { ProblemSummary } from './ProblemSummary'
 import { RelationRepair, isRepairable } from './RelationRepair'
+import { WikiHelp } from '../components/WikiHelp'
+import type { WikiTopic } from '../components/WikiHelp'
 
 // Fenêtre d'édition d'un type de cartographie (ticket 5c39d4df), sur le modèle de
 // l'onglet Modèle des Référentiels : propriétés de base ArchiMate en lecture
@@ -49,6 +51,14 @@ const ARCHIMATE = 'x-archimate'
 // enregistrer depuis son écran (bug 62320c92).
 const TYPE_KEYS = new Set(['$schema', 'title', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details'])
 type Tab = 'summary' | 'properties' | 'relations' | 'imports'
+
+// La page d'aide du wiki de chaque onglet (ticket ba275df4).
+const TAB_HELP: Record<Tab, WikiTopic> = {
+  summary: 'cartoTypeSummary',
+  properties: 'cartoTypeProperties',
+  relations: 'cartoTypeRelations',
+  imports: 'cartoTypeImports',
+}
 
 
 export function CartoTypePage() {
@@ -538,6 +548,8 @@ function TypeEditor({
               </>
             )}
             {layer ? <span className="carto-layer-chip">{layer}</span> : null}
+            {/* L'aide suit l'onglet ouvert (ticket ba275df4). */}
+            <WikiHelp topic={TAB_HELP[tab]} className="btn btn-sm" />
           </div>
           {!readOnly ? (
             <div className="page-actions">

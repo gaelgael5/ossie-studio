@@ -79,7 +79,9 @@ function DetailField({
         {t('cartoProcessDetailField')}
       </label>
       <select id="carto-process-detail" className="select" value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">{t('cartoProcessChooseDetail')}</option>
+        {/* Aucun objet détaillable : le dire plutôt que « aucun pour l'instant »
+            (Gael, 01/12), pour qu'on comprenne qu'il faut d'abord un tel objet. */}
+        <option value="">{choices.length === 0 ? t('cartoProcessNoDetail') : t('cartoProcessChooseDetail')}</option>
         {choices.map((c) => (
           <option key={c.ref} value={c.ref}>
             {`${c.name} (${c.key})`}
