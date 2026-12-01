@@ -390,6 +390,11 @@ function ObjectEditor({
                 </span>
               ) : null}
               {!isNew && !editing ? (
+                // Le crayon « Modifier l'objet » en tête, à côté de Supprimer (Gael, 01/12) :
+                // dans le bloc Propriétés, on ne le trouvait pas.
+                <IconButton icon="edit" label={t('cartoEditObject')} onClick={() => setEditing(true)} />
+              ) : null}
+              {!isNew && !editing ? (
                 <DeleteObject
                   used={used.length + (detail.models?.length ?? 0)}
                   busy={remove.isPending}
@@ -550,9 +555,6 @@ function ObjectEditor({
             saved={detail?.properties ?? {}}
             opened={opened}
             readOnly={viewOnly}
-            canWrite={!readOnly}
-            editing={editing}
-            onEdit={() => setEditing(true)}
             problems={fieldProblems}
             missing={missing}
             categories={(isNew ? typeDetail.data?.categories : detail.categories) ?? null}
@@ -735,9 +737,6 @@ function PropertiesSection({
   saved,
   opened,
   readOnly,
-  canWrite,
-  editing,
-  onEdit,
   problems,
   missing,
   categories,
@@ -763,9 +762,6 @@ function PropertiesSection({
   opened: string[]
   /** La propertyGrid en lecture : pas le droit d'écrire, ou fiche pas encore en édition. */
   readOnly: boolean
-  canWrite: boolean
-  editing: boolean
-  onEdit: () => void
   problems: FieldProblems
   missing: string[]
   onChange: (next: Props) => void
@@ -791,10 +787,6 @@ function PropertiesSection({
             <Link to={`/cartographie/types/${encodeURIComponent(typeSlug)}`} className="link-strong small">
               {t('cartoEditType')}
             </Link>
-          ) : null}
-          {canWrite && !editing ? (
-            // Un crayon plutôt qu'un libellé (Gael, 30/11) ; le libellé reste en infobulle et pour les lecteurs d'écran.
-            <IconButton icon="edit" label={t('cartoEditObject')} onClick={onEdit} />
           ) : null}
         </div>
       </div>

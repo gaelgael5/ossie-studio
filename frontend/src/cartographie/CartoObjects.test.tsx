@@ -239,8 +239,12 @@ describe('Cartographie — « Modifier l’objet » et « Modifier le type » (t
     expect(within(sheet).queryByRole('button', { name: /^Modifier / })).toBeNull()
     expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).toBeNull()
+    // Le crayon est en tête, à côté de Supprimer, plus dans le bloc Propriétés (Gael, 01/12).
+    const edit = screen.getByRole('button', { name: 'Modifier l’objet' })
+    expect(sheet).not.toContainElement(edit)
+    expect(edit.closest('.page-actions')).toContainElement(screen.getByRole('button', { name: /Supprimer/ }))
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Modifier l’objet' }))
+    await user.click(edit)
     expect(within(sheet).getByRole('button', { name: 'Modifier criticite' })).toBeInTheDocument()
     expect(screen.getByLabelText(/^Nom/)).not.toHaveAttribute('readonly')
     expect(screen.queryByRole('button', { name: 'Modifier l’objet' })).toBeNull()
