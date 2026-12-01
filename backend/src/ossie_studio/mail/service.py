@@ -22,6 +22,7 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from email.utils import formataddr
 from pathlib import Path
 from typing import Any
 
@@ -75,8 +76,11 @@ class MailServer:
     from_name: str = ""
 
     def sender(self) -> str:
-        """L'expéditeur au format attendu par Listmonk : « Nom <adresse> »."""
-        return f"{self.from_name} <{self.from_email}>" if self.from_name else self.from_email
+        """L'expéditeur au format attendu par Listmonk : « Nom <adresse> ». Le nom passe
+        par `formataddr`, qui le met entre guillemets s'il le faut : des parenthèses
+        nues seraient lues comme un commentaire et retirées (« Ossie (test) » arrivait
+        « Ossie »)."""
+        return formataddr((self.from_name, self.from_email)) if self.from_name else self.from_email
 
 
 # --- Réglage -------------------------------------------------------------------------------
