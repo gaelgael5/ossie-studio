@@ -27,8 +27,16 @@ const DEFAULT_WIDTH = 960
 const HEAD = 24
 /** Marge intérieure d'un bloc du premier niveau. */
 const PAD = 3
-/** Part minimale d'un bloc dans son parent : un bloc sans valeur reste lisible. */
-const MIN_SHARE = 0.06
+/** Bordure d'un bloc du premier niveau (la même qu'en CSS) : ses blocs sont placés dedans. */
+const BORDER = 2
+/** Part minimale d'un bloc dans son parent, et surface minimale en pixels (environ
+ * 120 × 60) : un bloc sans valeur reste lisible. */
+const MIN_SHARE = 0.12
+const MIN_AREA = 120 * 60
+/** Pour un bloc du premier niveau : une part plus faible, pour ne pas fausser les
+ * proportions entre étapes, et la place d'un bandeau et d'un bloc. */
+const GROUP_MIN_SHARE = 0.05
+const GROUP_MIN_AREA = 140 * 90
 
 function nodeItem(node: CartoTreeNode): RelatedItem {
   return { name: node.name, key: node.key, ref: node.ref, exists: true, documentation: node.documentation }
@@ -40,11 +48,14 @@ function sizeOf(node: CartoTreeNode, sized: boolean): number {
   return typeof node.taille === 'number' && node.taille > 0 ? node.taille : 0
 }
 
-/** Les surfaces de découpage : la valeur, ou la part minimale du total. */
-function weights(values: number[]): number[] {
+/** Les surfaces de découpage dans un rectangle de surface `area` : la valeur, ou la part
+ * minimale lisible (sans dépasser une part égale à celle de chacun). */
+function weights(values: number[], area: number, share = MIN_SHARE, minArea = MIN_AREA): number[] {
   const total = values.reduce((a, b) => a + b, 0)
   if (total <= 0) return values.map(() => 1)
-  return values.map((v) => Math.max(v, total * MIN_SHARE))
+  const readable = area > 0 ? (total * minArea) / area : 0
+  const floor = Math.min(Math.max(total * share, readable), total / values.length)
+  return values.map((v) => Math.max(v, floor))
 }
 
 /** Un nombre lisible : entier tel quel, sinon deux décimales au plus. */
@@ -88,7 +99,7 @@ export function RelationTreemap({ presentation }: { presentation: CartoObjectPre
       : t('cartoTreemapSizeProperty', { property: presentation.size_title ?? size.propriete })
   const valueText = (value: number) => (sized ? format(value) : '')
   const sums = groups.map((g) => g.enfants.reduce((a, c) => a + sizeOf(c, sized), 0))
-  const outer = squarify(weights(sums), { x: 0, y: 0, w: width, h: HEIGHT })
+  const outer = squarify(weights(sums, width * HEIGHT, GROUP_MIN_SHARE, GROUP_MIN_AREA), { x: 0, y: 0, w: width, h: HEIGHT })
   return (
     <section className="panel carto-section carto-treemap-band" aria-label={title}>
       <h2 className="carto-detail-title">
@@ -102,11 +113,17 @@ export function RelationTreemap({ presentation }: { presentation: CartoObjectPre
           <div ref={surface} className="carto-treemap" style={{ height: `${HEIGHT}px` }} role="list" aria-label={t('cartoTreemapList', { relation: presentation.relation_title })}>
             {groups.map((group, i) => {
               const rect = outer[i]
-              const inner = { x: PAD, y: HEAD, w: Math.max(rect.w - 2 * PAD, 0), h: Math.max(rect.h - HEAD - PAD, 0) }
+              // Les blocs se placent dans le bloc, bordure déduite, sous le bandeau.
+              const inner = {
+                x: PAD,
+                y: HEAD,
+                w: Math.max(rect.w - 2 * BORDER - 2 * PAD, 0),
+                h: Math.max(rect.h - 2 * BORDER - HEAD - PAD, 0),
+              }
               const values = group.enfants.map((c) => sizeOf(c, sized))
-              const cells = squarify(weights(values), inner)
+              const cells = squarify(weights(values, inner.w * inner.h), inner)
               const groupId = `g:${i}`
-              const groupLabel = sized ? `${group.name} : ${format(sums[i])}` : group.name
+              const groupLabel = sized ? t('cartoTreemapBlock', { name: group.name, value: format(sums[i]) }) : group.name
               return (
                 <div key={`${i}-${group.ref}`} role="listitem" className={`carto-treemap-group${group.enfants.length === 0 ? ' carto-treemap-empty' : ''}`} style={box(rect)}>
                   <button
@@ -125,7 +142,11 @@ export function RelationTreemap({ presentation }: { presentation: CartoObjectPre
                     const id = `c:${i}:${j}`
                     const value = values[j]
                     const empty = sized && value <= 0
-                    const label = empty ? `${cell.name} : ${emptyText}` : sized ? `${cell.name} : ${valueText(value)}` : cell.name
+                    const label = empty
+                      ? t('cartoTreemapBlock', { name: cell.name, value: emptyText })
+                      : sized
+                        ? t('cartoTreemapBlock', { name: cell.name, value: valueText(value) })
+                        : cell.name
                     return (
                       <button
                         key={`${j}-${cell.ref}`}

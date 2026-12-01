@@ -16,6 +16,10 @@ que la fiche lit déjà : rien n'est relu.
 d'étiquettes réglée, les objets qui lui sont reliés par elle, rangés par nom, avec le
 même détail que les nœuds.
 
+Treemap (ticket faf9d73f) : avec un critère de taille, chaque nœud du deuxième niveau
+porte sa `taille` : le nombre d'objets qui lui sont reliés par la relation réglée, ou la
+valeur de la propriété réglée (None si elle manque, n'est pas un nombre ou est négative).
+
 Couleur selon une propriété (ticket 91a0bb9c) : une relation d'étiquettes qui la règle
 donne à chaque étiquette sa `valeur` (en texte, None sans valeur), et `color_scales` les
 valeurs dans l'ordre des couleurs : celui de l'`enum` de la propriété, sinon
@@ -28,7 +32,13 @@ import math
 from collections import deque
 from typing import Any
 
-from ossie_studio.cartographie.presentations import Presentation, TreeLabel
+from ossie_studio.cartographie.presentations import (
+    SIZE_COUNT,
+    TREEMAP,
+    Presentation,
+    Size,
+    TreeLabel,
+)
 from ossie_studio.cartographie.space import Cartographie
 
 # Au-delà, l'arbre ne se lit plus dans une fiche (et la réponse grossit trop).
@@ -157,6 +167,15 @@ def _node(
     return node
 
 
+def node_size(space: Cartographie, ref: str, size: Size) -> float | None:
+    """La taille d'un bloc de treemap : nombre d'objets reliés, ou valeur numérique
+    positive ou nulle de la propriété (None sinon)."""
+    if size.by == SIZE_COUNT:
+        return float(len(_related(space, ref, size.relation, size.direction, size.objects)))
+    value = _number(space.objects[ref][1].properties.get(size.property))
+    return value if value is not None and value >= 0 else None
+
+
 def build_tree(
     space: Cartographie, root_ref: str, presentation: Presentation, max_nodes: int = MAX_NODES
 ) -> dict[str, Any]:
@@ -176,6 +195,8 @@ def build_tree(
                 queue.clear()
                 break
             node = _node(space, other_ref, relation_ref, presentation.tree_labels)
+            if presentation.format == TREEMAP and presentation.size and level == 2:
+                node["taille"] = node_size(space, other_ref, presentation.size)
             count += 1
             siblings.append(node)
             if other_ref in seen:

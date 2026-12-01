@@ -15,6 +15,7 @@ from ossie_studio.cartographie.presentation_tree import build_tree, color_scales
 from ossie_studio.cartographie.presentations import (
     Column,
     Presentation,
+    Size,
     TreeLabel,
     parse_presentations,
 )
@@ -656,4 +657,147 @@ async def test_capacites_couleur_par_l_api(api_space: ApiSpace) -> None:
     assert (refused.status_code, refused.json()["error"]) == (
         400,
         "carto_presentation_color_by_unknown",
+    )
+
+
+# --- Treemap (ticket faf9d73f) ---------------------------------------------------------------
+
+# Mêmes objets que l'arbre ; les sous-étapes portent un `sortValue` (12, « 3.5 », -4) pour
+# la taille selon une propriété ; l'analyse (S2) est supportée par 7 applications.
+SIZE_FILES: dict[str, str] = {
+    **TREE_FILES,
+    **dict(
+        [
+            _object("etape", "S1", "Mesure", "proprietes:\n  sortValue: 12\n"),
+            _object("etape", "S2", "Analyse", "proprietes:\n  sortValue: '3.5'\n"),
+            _object("etape", "S3", "Pilotage", "proprietes:\n  sortValue: -4\n"),
+        ]
+    ),
+}
+
+
+@pytest.fixture
+def size_space(tmp_path: Path) -> Any:
+    for path, text in SIZE_FILES.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    return read_cartographie(tmp_path)
+
+
+def _sizes(node: dict[str, Any]) -> dict[str, Any]:
+    return {child["key"]: child.get("taille", "absente") for child in node["enfants"]}
+
+
+def test_treemap_taille_selon_le_nombre_d_objets_relies(size_space: Any) -> None:
+    """Critère 1 : deux niveaux ; la taille d'un bloc du deuxième niveau est le nombre
+    d'objets qui lui sont reliés par la relation réglée ; le premier niveau n'en porte
+    pas (l'écran fait la somme)."""
+    size = Size("nombre", "supporte", "entrantes", ("application",))
+    item = Presentation("treemap", "compose", order="ordre", size=size)
+    assert item.tree_depth == 2
+    tree = build_tree(size_space, "chaine/OOH", item)
+    conception = tree["noeuds"][0]
+    assert "taille" not in conception
+    assert _sizes(conception) == {"S2": 7.0, "S3": 0.0, "S1": 0.0}
+    assert all(c["enfants"] == [] for c in conception["enfants"])
+
+
+def test_treemap_taille_selon_une_propriete(size_space: Any) -> None:
+    """Critère 2 et valeurs invalides : la valeur numérique de la propriété (un texte qui
+    est un nombre compte) ; négative, absente ou non numérique : sans valeur (None)."""
+    item = Presentation(
+        "treemap", "compose", order="ordre", size=Size("propriete", property="sortValue")
+    )
+    tree = build_tree(size_space, "chaine/OOH", item)
+    assert _sizes(tree["noeuds"][0]) == {"S2": 3.5, "S3": None, "S1": 12.0}
+    assert _sizes(tree["noeuds"][1]) == {"X": None, "S4": None}
+    # Critère 3 : sans critère de taille, aucune taille (blocs égaux à l'écran).
+    plain = build_tree(size_space, "chaine/OOH", Presentation("treemap", "compose"))
+    assert set(_sizes(plain["noeuds"][0]).values()) == {"absente"}
+
+
+def test_treemap_reglage(root: Path) -> None:
+    """Réglage et contrôles (critère 6) : taille écrite et relue, texte d'un bloc sans
+    valeur ; critère inconnu, relation, sens, type inconnus ; propriété absente des types
+    montrés ou non numérique dans leur schéma."""
+    count = Presentation(
+        "treemap",
+        "compose",
+        size=Size("nombre", "compose", "entrantes", ("chaine",)),
+        empty_text="À outiller",
+    )
+    save_presentations(root, "chaine", [count])
+    assert read_cartographie(root).presentations["chaine"] == [count]
+    assert count.payload()["taille"] == {
+        "selon": "nombre",
+        "relation": "compose",
+        "sens": "entrantes",
+        "objets": ["chaine"],
+    }
+    assert count.payload()["texte_sans_valeur"] == "À outiller"
+    assert "profondeur" not in count.payload() and "texte_sans_etiquette" not in count.payload()
+    by_property = Presentation("treemap", "compose", size=Size("propriete", property="sortValue"))
+    save_presentations(root, "chaine", [by_property])
+    assert read_cartographie(root).presentations["chaine"] == [by_property]
+    assert by_property.payload()["taille"] == {"selon": "propriete", "propriete": "sortValue"}
+    assert "taille" not in Presentation("chevrons", "compose", size=count.size).payload()
+    # Une propriété texte des étapes, pour le refus « non numérique ».
+    (root / "cartographie/types/etape.schema.yaml").write_text(
+        "title: Étape\nx-archimate: ValueStream\ntype: object\n"
+        "properties:\n  sortValue:\n    type: integer\n  libelle:\n    type: string\n",
+        encoding="utf-8",
+    )
+    refused = [
+        (Size("poids"), "presentation_size_unknown"),
+        (Size("nombre", "inconnue"), "presentation_relation_unknown"),
+        (Size("nombre", "compose", "partout"), "presentation_direction_unknown"),
+        (Size("nombre", "compose", objects=("inconnu",)), "presentation_object_type_unknown"),
+        (Size("propriete", property="inconnue"), "presentation_size_property_unknown"),
+        (Size("propriete", property="libelle"), "presentation_size_property_not_numeric"),
+    ]
+    for bad, code in refused:
+        with pytest.raises(CartographieError) as exc:
+            save_presentations(root, "chaine", [Presentation("treemap", "compose", size=bad)])
+        assert exc.value.code == code
+        assert exc.value.detail["rank"] == 1
+    with pytest.raises(CartographieError) as exc:
+        save_presentations(
+            root, "chaine", [Presentation("treemap", "compose", empty_text="x" * 81)]
+        )
+    assert exc.value.code == "presentation_empty_text_too_long"
+    with pytest.raises(CartographieError):
+        parse_presentations(
+            {"presentations": [{"format": "treemap", "relation": "compose", "taille": "nombre"}]}
+        )
+
+
+async def test_treemap_par_l_api(api_space: ApiSpace) -> None:
+    """La taille se règle par l'API ; la fiche reçoit l'arbre avec les tailles et le
+    critère en clair."""
+    base = f"{api_space.base}/cartographie"
+    treemap = {
+        "format": "treemap",
+        "relation": "compose",
+        "taille": {"selon": "nombre", "relation": "compose", "sens": "entrantes"},
+        "texte_sans_valeur": "  À outiller ",
+    }
+    saved = await api_space.client.put(
+        f"{base}/types/chaine/presentations", json={"presentations": [treemap]}
+    )
+    assert saved.status_code == 200, saved.text
+    [stored] = saved.json()["presentations"]
+    assert stored["taille"] == {"selon": "nombre", "relation": "compose", "sens": "entrantes"}
+    assert stored["texte_sans_valeur"] == "À outiller"
+    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    [presentation] = detail["presentations"]
+    assert presentation["size_title"] == "Compose"
+    # Les étapes n'ont pas de sous-étapes ici : pas de deuxième niveau.
+    assert [n["key"] for n in presentation["arbre"]["noeuds"]] == ["E2", "E1"]
+    treemap["taille"] = {"selon": "propriete", "propriete": "inconnue"}
+    refused = await api_space.client.put(
+        f"{base}/types/chaine/presentations", json={"presentations": [treemap]}
+    )
+    assert (refused.status_code, refused.json()["error"]) == (
+        400,
+        "carto_presentation_size_property_unknown",
     )

@@ -45,6 +45,7 @@ import { RelationChevrons, withoutPresented } from './RelationChevrons'
 import { RelationTable } from './RelationTable'
 import { RelationTree } from './RelationTree'
 import { RelationCapabilities } from './RelationCapabilities'
+import { RelationTreemap } from './RelationTreemap'
 import { objectColor } from '../propertyGrid/controls'
 import { lazyChunk } from '../lazyChunk'
 
@@ -639,6 +640,8 @@ function ObjectEditor({
                   <RelationTree key={`${i}-${p.relation}-${p.sens}`} detail={detail} presentation={p} />
                 ) : p.format === 'capacites' ? (
                   <RelationCapabilities key={`${i}-${p.relation}-${p.sens}`} detail={detail} presentation={p} />
+                ) : p.format === 'treemap' ? (
+                  <RelationTreemap key={`${i}-${p.relation}-${p.sens}`} presentation={p} />
                 ) : (
                   <RelationChevrons key={`${i}-${p.relation}-${p.sens}`} detail={detail} presentation={p} />
                 ),

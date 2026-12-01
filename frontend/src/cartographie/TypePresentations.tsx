@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../apiClient'
-import type { CartoPresentation, CartoPresentationColumn, CartoTreeLabelSpec } from '../apiClient'
+import type { CartoPresentation, CartoPresentationColumn, CartoTreeLabelSpec, CartoTreemapSize } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -29,10 +29,16 @@ const MAX_EMPTY_TEXT = 80
 
 type Row = CartoPresentation
 
-type PropertyMap = Record<string, { title?: string }>
+type PropertyMap = Record<string, { title?: string; type?: unknown }>
 
-function propertiesOf(document: unknown): [string, { title?: string }][] {
+function propertiesOf(document: unknown): [string, { title?: string; type?: unknown }][] {
   return Object.entries(((document as { properties?: PropertyMap }) ?? {}).properties ?? {})
+}
+
+/** Une propriété est-elle un nombre dans son schéma (taille d'un treemap) ? */
+function isNumeric(schema: { type?: unknown } | undefined): boolean {
+  const kinds = Array.isArray(schema?.type) ? schema.type : [schema?.type]
+  return kinds.some((k) => k === 'integer' || k === 'number')
 }
 
 /** Les propriétés qu'une présentation peut utiliser (ordre, colonnes d'un tableau) :
@@ -53,12 +59,15 @@ function usePropertyChoices(
   const objects = useQueries({ queries: objectTypes.map((ot) => typeQuery(ot.slug)) })
   const relationProps = propertiesOf(relationType.data?.document)
   const objectProps = new Map<string, string>()
+  const numericProps = new Map<string, string>()
   objects.forEach((q, i) => {
     for (const [name, schema] of propertiesOf(q.data?.document)) {
-      if (!objectProps.has(name)) objectProps.set(name, `${schema?.title ?? name} (${objectTypes[i].title})`)
+      const label = `${schema?.title ?? name} (${objectTypes[i].title})`
+      if (!objectProps.has(name)) objectProps.set(name, label)
+      if (isNumeric(schema) && !numericProps.has(name)) numericProps.set(name, label)
     }
   })
-  return { relationProps, objectProps }
+  return { relationProps, objectProps, numericProps }
 }
 
 /** L'ordre : une propriété de la relation, ou de l'objet relié (Gael : « j'ai ajouté une
@@ -226,6 +235,117 @@ function ColumnsEditor({
 
 /** Les étiquettes d'un arbre (ticket 1fb8fac3) : une deuxième et une troisième relation,
  * chacune avec son sens et son filtre par type d'objet, montrées sur chaque nœud. */
+/** Une taille de treemap sans sa relation ou sa propriété ne s'enregistre pas. */
+function sizeIncomplete(row: CartoPresentation): boolean {
+  if (row.format !== 'treemap' || !row.taille) return false
+  return row.taille.selon === 'nombre' ? !row.taille.relation : !row.taille.propriete
+}
+
+/** La taille des blocs d'un treemap (ticket faf9d73f) : identique, nombre d'objets reliés
+ * par une relation (sens, objets comptés), ou une propriété numérique des objets montrés. */
+function SizeEditor({
+  spaceId,
+  branchId,
+  relationTypes,
+  objectTypes,
+  shownTypes,
+  value,
+  rank,
+  disabled,
+  onChange,
+}: {
+  spaceId: string
+  branchId: string
+  relationTypes: { slug: string; title: string }[]
+  objectTypes: { slug: string; title: string }[]
+  /** Les types d'objet montrés (ceux du filtre, sinon tous) : leurs propriétés numériques. */
+  shownTypes: { slug: string; title: string }[]
+  value: CartoTreemapSize | undefined
+  rank: number
+  disabled: boolean
+  onChange: (value: CartoTreemapSize | undefined) => void
+}) {
+  const { t } = useTranslation()
+  const { numericProps } = usePropertyChoices(spaceId, branchId, '', shownTypes)
+  const by = value?.selon ?? ''
+  return (
+    <div className="row carto-tree-label-line carto-treemap-size" role="group" aria-label={t('cartoTreemapSizeOf', { rank })}>
+      <select
+        className="select"
+        aria-label={t('cartoTreemapSizeByOf', { rank })}
+        value={by}
+        disabled={disabled}
+        onChange={(e) =>
+          onChange(
+            e.target.value === 'nombre'
+              ? { selon: 'nombre', relation: '', sens: 'sortantes' }
+              : e.target.value === 'propriete'
+                ? { selon: 'propriete', propriete: '' }
+                : undefined,
+          )
+        }
+      >
+        <option value="">{t('cartoTreemapSizeBySame')}</option>
+        <option value="nombre">{t('cartoTreemapSizeByCount')}</option>
+        <option value="propriete">{t('cartoTreemapSizeByProperty')}</option>
+      </select>
+      {value?.selon === 'nombre' ? (
+        <>
+          <select
+            className="select"
+            aria-label={t('cartoTreemapSizeRelationOf', { rank })}
+            value={value.relation}
+            disabled={disabled}
+            onChange={(e) => onChange({ ...value, relation: e.target.value })}
+          >
+            <option value="">{t('cartoPresentationChooseRelation')}</option>
+            {relationTypes.map((rt) => (
+              <option key={rt.slug} value={rt.slug}>
+                {rt.title}
+              </option>
+            ))}
+          </select>
+          <select
+            className="select carto-presentation-direction"
+            aria-label={t('cartoTreemapSizeDirectionOf', { rank })}
+            value={value.sens}
+            disabled={disabled}
+            onChange={(e) => onChange({ ...value, sens: e.target.value as 'sortantes' | 'entrantes' })}
+          >
+            <option value="sortantes">{t('cartoPresentationOutgoing')}</option>
+            <option value="entrantes">{t('cartoPresentationIncoming')}</option>
+          </select>
+          <ObjectsFilter
+            objectTypes={objectTypes}
+            value={value.objets ?? []}
+            rank={rank}
+            disabled={disabled}
+            label={t('cartoTreemapSizeObjectsOf', { rank })}
+            onChange={(objets) => onChange({ ...value, objets })}
+          />
+        </>
+      ) : null}
+      {value?.selon === 'propriete' ? (
+        <select
+          className="select"
+          aria-label={t('cartoTreemapSizePropertyOf', { rank })}
+          value={value.propriete}
+          disabled={disabled}
+          onChange={(e) => onChange({ ...value, propriete: e.target.value })}
+        >
+          <option value="">{t('cartoTreemapSizeChooseProperty')}</option>
+          {[...numericProps].map(([name, label]) => (
+            <option key={name} value={name}>
+              {label}
+            </option>
+          ))}
+          {value.propriete && !numericProps.has(value.propriete) ? <option value={value.propriete}>{value.propriete}</option> : null}
+        </select>
+      ) : null}
+    </div>
+  )
+}
+
 /** La couleur des étiquettes d'une carte de capacités (ticket 91a0bb9c) : une propriété
  * des types d'objet étiquetés (ceux du filtre, sinon tous), ou aucune. */
 function ColorBySelect({
@@ -455,6 +575,15 @@ export function TypePresentations({
           }
         : {}),
       ...(r.format === 'capacites' && r.texte_sans_etiquette?.trim() ? { texte_sans_etiquette: r.texte_sans_etiquette.trim() } : {}),
+      ...(r.format === 'treemap' && r.taille
+        ? {
+            taille:
+              r.taille.selon === 'nombre'
+                ? { selon: 'nombre' as const, relation: r.taille.relation, sens: r.taille.sens, ...(r.taille.objets?.length ? { objets: r.taille.objets } : {}) }
+                : { selon: 'propriete' as const, propriete: r.taille.propriete },
+          }
+        : {}),
+      ...(r.format === 'treemap' && r.texte_sans_valeur?.trim() ? { texte_sans_valeur: r.texte_sans_valeur.trim() } : {}),
     }))
   const dirty = JSON.stringify(clean(rows)) !== JSON.stringify(clean(saved))
   const save = useMutation({
@@ -489,6 +618,7 @@ export function TypePresentations({
                 <option value="tableau">{t('cartoPresentationTable')}</option>
                 <option value="arbre">{t('cartoPresentationTree')}</option>
                 <option value="capacites">{t('cartoPresentationCapabilities')}</option>
+                <option value="treemap">{t('cartoPresentationTreemap')}</option>
               </select>
               <select
                 className="select"
@@ -560,6 +690,30 @@ export function TypePresentations({
                   onChange={(e) => update(index, { texte_sans_etiquette: e.target.value })}
                 />
               ) : null}
+              {row.format === 'treemap' ? (
+                <>
+                  <input
+                    className="input carto-presentation-empty-text"
+                    aria-label={t('cartoTreemapEmptyTextOf', { rank })}
+                    placeholder={t('cartoCapEmptyDefault')}
+                    maxLength={MAX_EMPTY_TEXT}
+                    value={row.texte_sans_valeur ?? ''}
+                    disabled={readOnly}
+                    onChange={(e) => update(index, { texte_sans_valeur: e.target.value })}
+                  />
+                  <SizeEditor
+                    spaceId={spaceId}
+                    branchId={branchId}
+                    relationTypes={relationTypes}
+                    objectTypes={objectTypes}
+                    shownTypes={row.objets?.length ? objectTypes.filter((ot) => row.objets!.includes(ot.slug)) : objectTypes}
+                    value={row.taille}
+                    rank={rank}
+                    disabled={readOnly}
+                    onChange={(taille) => update(index, { taille })}
+                  />
+                </>
+              ) : null}
               {row.format === 'arbre' || row.format === 'capacites' ? (
                 <TreeLabelsEditor
                   spaceId={spaceId}
@@ -621,7 +775,7 @@ export function TypePresentations({
             className="btn btn-primary btn-sm"
             busy={save.isPending}
             busyText={t('cartoLabelsSaveBusy')}
-            disabled={!dirty || rows.some((r) => !r.relation || (r.etiquettes ?? []).some((e) => !e.relation))}
+            disabled={!dirty || rows.some((r) => !r.relation || (r.etiquettes ?? []).some((e) => !e.relation) || sizeIncomplete(r))}
             onClick={() => save.mutate()}
           >
             {t('cartoPresentationsSave')}

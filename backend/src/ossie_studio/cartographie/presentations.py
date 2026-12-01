@@ -49,13 +49,25 @@ CHEVRONS = "chevrons"
 TABLE = "tableau"
 TREE = "arbre"
 CAPABILITIES = "capacites"
-FORMATS = (CHEVRONS, TABLE, TREE, CAPABILITIES)
-# Les formats construits en arbre par le serveur, et qui portent des étiquettes.
+TREEMAP = "treemap"
+FORMATS = (CHEVRONS, TABLE, TREE, CAPABILITIES, TREEMAP)
+# Les formats qui portent des étiquettes (construits en arbre par le serveur).
 TREE_FORMATS = (TREE, CAPABILITIES)
-# La carte de capacités : colonnes (niveau 1) et cartes (niveau 2).
+# Les formats construits en arbre par le serveur.
+BUILT_FORMATS = (TREE, CAPABILITIES, TREEMAP)
+# La carte de capacités (colonnes, cartes) et le treemap (blocs, blocs imbriqués) : deux
+# niveaux.
+TWO_LEVELS = (CAPABILITIES, TREEMAP)
 CAPABILITIES_DEPTH = 2
-# Le texte d'une carte sans étiquette tient sur une ligne de carte.
+# Le texte d'un élément vide (carte sans étiquette, bloc sans valeur), par format : il
+# tient sur une ligne de carte ou de bloc.
+EMPTY_TEXT_KEYS = {CAPABILITIES: "texte_sans_etiquette", TREEMAP: "texte_sans_valeur"}
 MAX_EMPTY_TEXT = 80
+# La taille des blocs d'un treemap : le nombre d'objets reliés, ou une propriété.
+SIZE_COUNT = "nombre"
+SIZE_PROPERTY = "propriete"
+SIZE_SOURCES = (SIZE_COUNT, SIZE_PROPERTY)
+NUMERIC_TYPES = ("integer", "number")
 DIRECTIONS = ("sortantes", "entrantes")
 ORDER_SOURCES = ("relation", "objet")
 # Au-delà, la fiche devient une pile de bandeaux.
@@ -103,6 +115,27 @@ class Column:
 
 
 @dataclass(frozen=True)
+class Size:
+    """La taille d'un bloc du deuxième niveau d'un treemap (ticket faf9d73f) : le nombre
+    d'objets qui lui sont reliés par une relation (mêmes règles qu'une entrée
+    d'`etiquettes`), ou la valeur d'une propriété numérique de l'objet."""
+
+    by: str
+    relation: str = ""
+    direction: str = "sortantes"
+    objects: tuple[str, ...] = ()
+    property: str = ""
+
+    def payload(self) -> dict[str, Any]:
+        if self.by == SIZE_PROPERTY:
+            return {"selon": self.by, "propriete": self.property}
+        out: dict[str, Any] = {"selon": self.by, "relation": self.relation, "sens": self.direction}
+        if self.objects:
+            out["objets"] = list(self.objects)
+        return out
+
+
+@dataclass(frozen=True)
 class Presentation:
     format: str
     relation: str
@@ -114,13 +147,15 @@ class Presentation:
     columns: tuple[Column, ...] = ()
     depth: int | None = None
     tree_labels: tuple[TreeLabel, ...] = ()
+    # Carte de capacités : `texte_sans_etiquette` ; treemap : `texte_sans_valeur`.
     empty_text: str = ""
+    size: Size | None = None
 
     @property
     def tree_depth(self) -> int:
         """La profondeur effective : celle réglée d'un arbre (sinon `DEFAULT_DEPTH`) ;
-        deux niveaux pour une carte de capacités."""
-        if self.format == CAPABILITIES:
+        deux niveaux pour une carte de capacités et un treemap."""
+        if self.format in TWO_LEVELS:
             return CAPABILITIES_DEPTH
         return self.depth if self.depth is not None else DEFAULT_DEPTH
 
@@ -144,8 +179,10 @@ class Presentation:
             out["profondeur"] = self.depth
         if self.format in TREE_FORMATS and self.tree_labels:
             out["etiquettes"] = [label.payload() for label in self.tree_labels]
-        if self.format == CAPABILITIES and self.empty_text:
-            out["texte_sans_etiquette"] = self.empty_text
+        if self.format == TREEMAP and self.size is not None:
+            out["taille"] = self.size.payload()
+        if self.format in EMPTY_TEXT_KEYS and self.empty_text:
+            out[EMPTY_TEXT_KEYS[self.format]] = self.empty_text
         return out
 
 
@@ -174,9 +211,12 @@ def parse_presentations(data: Mapping[str, Any]) -> list[Presentation]:
         depth = entry.get("profondeur") if isinstance(entry, dict) else None
         depth_ok = depth is None or (isinstance(depth, int) and not isinstance(depth, bool))
         labels = _parse_tree_labels(entry.get("etiquettes") if isinstance(entry, dict) else None)
-        empty_text = entry.get("texte_sans_etiquette", "") if isinstance(entry, dict) else None
+        key = EMPTY_TEXT_KEYS.get(str(fields[0]), "")
+        empty_text = entry.get(key, "") if isinstance(entry, dict) and key else ""
+        size = _parse_size(entry.get("taille") if isinstance(entry, dict) else None)
         if (
             columns is None
+            or size is False
             or not isinstance(empty_text, str)
             or labels is None
             or not depth_ok
@@ -199,10 +239,39 @@ def parse_presentations(data: Mapping[str, Any]) -> list[Presentation]:
                 columns if fmt == TABLE else (),
                 depth if fmt == TREE else None,
                 labels if fmt in TREE_FORMATS else (),
-                str(empty_text) if fmt == CAPABILITIES else "",
+                str(empty_text),
+                size if fmt == TREEMAP and isinstance(size, Size) else None,
             )
         )
     return out
+
+
+def is_numeric_schema(schema: Any) -> bool:
+    """Une propriété est-elle un nombre dans son schéma (`integer`, `number`, seuls ou
+    avec `null`) ?"""
+    kind = schema.get("type") if isinstance(schema, dict) else None
+    kinds = kind if isinstance(kind, list) else [kind]
+    return any(k in NUMERIC_TYPES for k in kinds)
+
+
+def _parse_size(raw: Any) -> Size | bool | None:
+    """La taille d'un treemap (absente : None) ; False si illisible."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        return False
+    by = raw.get("selon")
+    relation = raw.get("relation", "")
+    direction = raw.get("sens", "sortantes")
+    objects = raw.get("objets") or []
+    prop = raw.get("propriete", "")
+    if not (
+        all(isinstance(v, str) for v in (by, relation, direction, prop))
+        and isinstance(objects, list)
+        and all(isinstance(o, str) for o in objects)
+    ):
+        return False
+    return Size(str(by), str(relation), str(direction), tuple(objects), str(prop))
 
 
 def _parse_tree_labels(raw: Any) -> tuple[TreeLabel, ...] | None:
@@ -257,11 +326,13 @@ def check_presentations(
     relation_properties: Mapping[str, Iterable[str]],
     object_types: Iterable[str] = (),
     object_properties: Mapping[str, Iterable[str]] | None = None,
+    numeric_properties: Mapping[str, Iterable[str]] | None = None,
 ) -> None:
     """Refus nommés, sur la première entrée fautive. `relation_properties` : pour chaque
     type de relation de l'espace, ses propriétés ajoutées ; `object_types` : les types
     d'objet de l'espace (filtre `objets`) ; `object_properties` : pour chaque type
-    d'objet, ses propriétés ajoutées (ordre pris sur l'objet relié)."""
+    d'objet, ses propriétés ajoutées (ordre pris sur l'objet relié) ;
+    `numeric_properties` : celles qui sont des nombres (taille d'un treemap)."""
     known_objects = set(object_types)
     if len(items) > MAX_PRESENTATIONS:
         raise CartographieError("presentation_too_many", status=400, max=MAX_PRESENTATIONS)
@@ -324,6 +395,15 @@ def check_presentations(
             _check_tree_labels(
                 item, rank, relation_properties, known_objects, object_properties or {}
             )
+        if item.format == TREEMAP and item.size is not None:
+            _check_size(
+                item,
+                rank,
+                relation_properties,
+                known_objects,
+                object_properties or {},
+                numeric_properties or {},
+            )
         if len(item.empty_text) > MAX_EMPTY_TEXT:
             raise CartographieError(
                 "presentation_empty_text_too_long", status=400, rank=rank, max=MAX_EMPTY_TEXT
@@ -371,6 +451,51 @@ def _check_tree_labels(
                     rank=rank,
                     property=label.color_by,
                 )
+
+
+def _check_size(
+    item: Presentation,
+    rank: int,
+    relation_properties: Mapping[str, Iterable[str]],
+    known_objects: set[str],
+    object_properties: Mapping[str, Iterable[str]],
+    numeric_properties: Mapping[str, Iterable[str]],
+) -> None:
+    """La taille d'un treemap : un critère connu ; pour un nombre d'objets reliés, une
+    relation, un sens et des types connus (mêmes codes que la présentation) ; pour une
+    propriété, portée par l'un des types montrés (ceux du filtre, sinon tous) et
+    numérique dans leur schéma."""
+    size = item.size
+    assert size is not None
+    if size.by not in SIZE_SOURCES:
+        raise CartographieError("presentation_size_unknown", status=400, rank=rank, by=size.by)
+    if size.by == SIZE_COUNT:
+        if size.relation not in relation_properties:
+            raise CartographieError(
+                "presentation_relation_unknown", status=400, rank=rank, relation=size.relation
+            )
+        if size.direction not in DIRECTIONS:
+            raise CartographieError(
+                "presentation_direction_unknown", status=400, rank=rank, direction=size.direction
+            )
+        for object_type in size.objects:
+            if object_type not in known_objects:
+                raise CartographieError(
+                    "presentation_object_type_unknown", status=400, rank=rank, type=object_type
+                )
+        return
+    shown = item.objects or tuple(object_properties)
+    if not any(size.property in object_properties.get(t, ()) for t in shown):
+        raise CartographieError(
+            "presentation_size_property_unknown", status=400, rank=rank, property=size.property
+        )
+    if not any(size.property in numeric_properties.get(t, ()) for t in shown):
+        raise CartographieError(
+            "presentation_size_property_not_numeric",
+            status=400,
+            rank=rank,
+            property=size.property,
+        )
 
 
 def _check_columns(

@@ -37,8 +37,10 @@ from ossie_studio.cartographie.presentations import (
     MAX_COLUMNS,
     MAX_PRESENTATIONS,
     MAX_TREE_LABELS,
+    TREEMAP,
     Column,
     Presentation,
+    Size,
     TreeLabel,
 )
 from ossie_studio.cartographie.referentiel_links import (
@@ -618,6 +620,17 @@ class TreeLabelBody(BaseModel):
     couleur_par: str = Field(default="", max_length=200)
 
 
+class SizeBody(BaseModel):
+    """La taille des blocs d'un treemap (ticket faf9d73f)."""
+
+    model_config = ConfigDict(extra="forbid")
+    selon: str = Field(max_length=40)
+    relation: str = Field(default="", max_length=200)
+    sens: str = Field(default="sortantes", max_length=20)
+    objets: list[str] = Field(default_factory=list, max_length=200)
+    propriete: str = Field(default="", max_length=200)
+
+
 class PresentationBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     format: str = Field(max_length=40)
@@ -636,6 +649,10 @@ class PresentationBody(BaseModel):
     etiquettes: list[TreeLabelBody] = Field(default_factory=list, max_length=MAX_TREE_LABELS * 10)
     # Texte d'une carte sans étiquette (ticket 92014f4f) ; au-delà de 80, refus nommé.
     texte_sans_etiquette: str = Field(default="", max_length=1000)
+    # Treemap (ticket faf9d73f) : taille des blocs (absente : tous égaux) et texte d'un
+    # bloc sans valeur (au-delà de 80, refus nommé).
+    taille: SizeBody | None = None
+    texte_sans_valeur: str = Field(default="", max_length=1000)
 
 
 class PresentationsBody(BaseModel):
@@ -679,7 +696,18 @@ async def save_presentations_route(
                 )
                 for e in b.etiquettes
             ),
-            b.texte_sans_etiquette.strip(),
+            (
+                b.texte_sans_valeur if b.format.strip() == TREEMAP else b.texte_sans_etiquette
+            ).strip(),
+            Size(
+                b.taille.selon.strip(),
+                b.taille.relation.strip(),
+                b.taille.sens.strip() or "sortantes",
+                tuple(dict.fromkeys(o.strip() for o in b.taille.objets if o.strip())),
+                b.taille.propriete.strip(),
+            )
+            if b.taille is not None
+            else None,
         )
         for b in body.presentations
     ]

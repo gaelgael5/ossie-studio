@@ -6621,6 +6621,39 @@ body.split-dragging {
 .carto-cap-legend-values { list-style: none; margin: 0; padding: 0; gap: 12px; flex-wrap: wrap; font-size: 0.85rem; }
 .carto-cap-legend-values > li { gap: 5px; align-items: center; }
 .carto-cap-swatch { width: 12px; height: 12px; border-radius: 999px; border: 1px solid var(--border-strong); flex: none; }
+/* Treemap (ticket faf9d73f) : une surface de hauteur fixe, des blocs positionnés en
+   pixels ; un bloc du premier niveau a son nom en bandeau, ses blocs dedans. */
+.carto-treemap-band { min-width: 0; }
+.carto-treemap-criterion { margin: 0 0 8px; }
+.carto-treemap { position: relative; width: 100%; overflow: hidden; border-radius: var(--radius); }
+.carto-treemap-group {
+  position: absolute; box-sizing: border-box; border: 2px solid var(--panel);
+  background: var(--chip-bg); border-radius: var(--radius-sm); overflow: hidden;
+}
+.carto-treemap-group:nth-child(even) { background: var(--muted-bg); }
+.carto-treemap-head {
+  all: unset; box-sizing: border-box; cursor: pointer; display: flex; gap: 6px; align-items: center;
+  height: 24px; width: 100%; padding: 0 6px; font-weight: 600; color: var(--chip-fg);
+}
+.carto-treemap-head:hover .carto-treemap-name { text-decoration: underline; }
+.carto-treemap-head.active { background: var(--primary); color: var(--primary-fg); }
+.carto-treemap-head:focus-visible, .carto-treemap-cell:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.carto-treemap-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.carto-treemap-value { font-family: var(--mono); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.carto-treemap-cell {
+  all: unset; position: absolute; box-sizing: border-box; cursor: pointer; overflow: hidden;
+  display: flex; flex-direction: column; gap: 2px; padding: 4px 6px;
+  background: var(--panel); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  font-size: 0.85rem; color: var(--text);
+}
+.carto-treemap-cell .carto-treemap-name { font-weight: 600; color: var(--primary); }
+.carto-treemap-cell .carto-treemap-value { color: var(--muted); }
+.carto-treemap-cell:hover { border-color: var(--primary); }
+.carto-treemap-cell.active { border-color: var(--primary); box-shadow: inset 0 0 0 2px var(--primary); }
+.carto-treemap-cell-empty { border-style: dashed; background: transparent; }
+.carto-treemap-cell-empty .carto-treemap-value { font-family: inherit; font-size: 0.78rem; white-space: normal; }
+.carto-treemap-none { display: block; padding: 4px 6px; }
+.carto-treemap-empty { border-style: dashed; border-color: var(--border-strong); }
 .carto-chevron-link:hover { text-decoration: underline; }
 .carto-chevron-order {
   font-family: var(--mono);

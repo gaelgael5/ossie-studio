@@ -134,6 +134,7 @@ from ossie_studio.cartographie.presentations import (
     PRESENTATIONS_KEY,
     Presentation,
     check_presentations,
+    is_numeric_schema,
     parse_presentations,
     presentations_section,
 )
@@ -1334,7 +1335,17 @@ def save_presentations(
     object_properties = {
         s: list(t.properties) for s, t in space.types.items() if s not in relation_properties
     }
-    check_presentations(items, relation_properties, list(object_properties), object_properties)
+    numeric_properties = {
+        s: [name for name, schema in space.types[s].properties.items() if is_numeric_schema(schema)]
+        for s in object_properties
+    }
+    check_presentations(
+        items,
+        relation_properties,
+        list(object_properties),
+        object_properties,
+        numeric_properties,
+    )
     write_extend_sections(root, slug, {PRESENTATIONS_KEY: presentations_section(items)})
 
 

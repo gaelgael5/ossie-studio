@@ -52,9 +52,12 @@ from ossie_studio.cartographie.model import (
 )
 from ossie_studio.cartographie.presentation_tree import build_tree, color_scales
 from ossie_studio.cartographie.presentations import (
+    BUILT_FORMATS,
     CAPABILITIES,
+    SIZE_COUNT,
     TABLE,
     TREE_FORMATS,
+    TREEMAP,
     Presentation,
 )
 from ossie_studio.cartographie.process import processes_detailing
@@ -335,10 +338,18 @@ def _presentation_payload(space: Cartographie, ref: str, p: Presentation) -> dic
     # En-têtes des colonnes d'un tableau (ticket af5d4f3e).
     if p.format == TABLE:
         out["column_titles"] = _column_titles(space, p)
-    if p.format in TREE_FORMATS:
-        # L'arbre, niveau par niveau, depuis l'objet (ticket 1b8195c5). Arbre et carte
-        # de capacités (ticket 92014f4f) : la même construction.
+    if p.format in BUILT_FORMATS:
+        # L'arbre, niveau par niveau, depuis l'objet (ticket 1b8195c5). Arbre, carte de
+        # capacités (ticket 92014f4f) et treemap (ticket faf9d73f) : la même construction.
         out["arbre"] = build_tree(space, ref, p)
+    # Le critère de taille d'un treemap, en clair (ticket faf9d73f).
+    if p.format == TREEMAP and p.size is not None:
+        out["size_title"] = (
+            _type_title(space, p.size.relation)
+            if p.size.by == SIZE_COUNT
+            else _object_property_title(space, p.objects, p.size.property)
+        )
+    if p.format in TREE_FORMATS:
         # Le titre de chaque relation d'étiquettes, pour les distinguer (1fb8fac3).
         if p.tree_labels:
             out["tree_label_titles"] = [_type_title(space, e.relation) for e in p.tree_labels]
@@ -351,6 +362,18 @@ def _presentation_payload(space: Cartographie, ref: str, p: Presentation) -> dic
 def _type_title(space: Cartographie, slug: str) -> str:
     ctype = space.types.get(slug)
     return ctype.title if ctype else slug
+
+
+def _object_property_title(space: Cartographie, types: tuple[str, ...], name: str) -> str:
+    """Le titre d'une propriété dans le premier type d'objet qui la porte (ceux donnés,
+    sinon tous) ; à défaut, son nom."""
+    for slug in types or tuple(space.types):
+        ctype = space.types.get(slug)
+        schema = ctype.properties.get(name) if ctype else None
+        title = schema.get("title") if isinstance(schema, dict) else None
+        if isinstance(title, str) and title:
+            return title
+    return name
 
 
 def _column_titles(space: Cartographie, presentation: Presentation) -> list[str]:
@@ -367,11 +390,9 @@ def _column_titles(space: Cartographie, presentation: Presentation) -> list[str]
     titles = []
     for column in presentation.columns:
         if column.on == "relation":
-            found = title_in(presentation.relation, column.property)
+            titles.append(title_in(presentation.relation, column.property) or column.property)
         else:
-            types = presentation.objects or tuple(space.types)
-            found = next((t for s in types if (t := title_in(s, column.property))), None)
-        titles.append(found or column.property)
+            titles.append(_object_property_title(space, presentation.objects, column.property))
     return titles
 
 
