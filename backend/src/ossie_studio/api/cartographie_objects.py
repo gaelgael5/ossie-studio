@@ -637,13 +637,20 @@ async def allowed_relation_types(
     source = object_ref(type_slug, key)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
-        space = await target.cartographie()
-        archimate = space.allowed(source, cible)
-        types = space.relation_types(source, cible)
+        return relation_choices(await target.cartographie(), source, cible)
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
+
+
+def relation_choices(space: Cartographie, source: str, cible: str) -> dict[str, object]:
+    """Les types de relation ArchiMate permis de `source` vers `cible`, et les types de
+    relation de l'espace qui reposent sur eux. Partagé avec la fenêtre « Relier » du
+    diagramme, qui les reçoit dans sa propre réponse (ticket 520e0dd8) : un seul appel,
+    une seule lecture de la cartographie, au lieu de deux."""
+    archimate = space.allowed(source, cible)
+    types = space.relation_types(source, cible)
     cat = catalog()
     return {
         "archimate": archimate,

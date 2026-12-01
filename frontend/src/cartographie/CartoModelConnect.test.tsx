@@ -81,6 +81,10 @@ const CONNECT = {
   schemasType: [FLUX_SCHEMA],
   regles: [{ type: 'flux', name: '$.nom' }],
   cles: { flux: ['REL-PARCEL-PUDO', 'REL-PUDO-PARCEL'] },
+  permises: {
+    archimate: ['Flow'],
+    types: [{ slug: 'flux', title: 'Flux', archimate: 'Flow', object_schema: { type: 'object' }, type_schema: FLUX_SCHEMA.data }],
+  },
 }
 
 function setup() {
@@ -98,11 +102,6 @@ function setup() {
       else if (p === `${BASE}/modeles/flux/relier`) body = CONNECT
       else if (p === `${BASE}/catalogue`) {
         body = { archimate: '3.2', layers: [], base: [], types: [{ name: 'Flow', kind: 'relation', label: 'Flux', layer: '', icon: '', attributes: [], verbs: { out: 'transmet à', in: 'reçoit de' } }] }
-      } else if (path.includes('/relations-permises')) {
-        body = {
-          archimate: ['Flow'],
-          types: [{ slug: 'flux', title: 'Flux', archimate: 'Flow', object_schema: { type: 'object' }, type_schema: FLUX_SCHEMA.data }],
-        }
       }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -156,11 +155,14 @@ describe('Diagramme d’un modèle avec urban-archimate 0.2.0', () => {
   })
 
   it('relier : les relations existantes, celle déjà posée cochée et grisée ; « Afficher dans le diagramme » rend les cochées (b7e31e48)', async () => {
-    setup()
+    const calls = setup()
     const diagram = await element()
     const { answer } = await connect(diagram)
     const dialog = screen.getByRole('dialog', { name: 'Relier' })
     expect(await within(dialog).findByRole('heading', { name: 'Relier AMS PUDO et Parcel21' })).toBeInTheDocument()
+    // Un seul appel pour la fenêtre : les types permis viennent avec `relier` (520e0dd8).
+    expect(await within(dialog).findByRole('radio', { name: /Flux/ })).toBeInTheDocument()
+    expect(calls.some((c) => c.includes('/relations-permises'))).toBe(false)
     const placed = within(dialog).getByRole('checkbox', { name: /Communique les colis/ })
     expect(placed).toBeChecked()
     expect(placed).toBeDisabled()

@@ -197,3 +197,47 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
         f"{base}/relier", params={"source": "APP-AMS-PUDO", "cible": "APP-ABSENT"}
     )
     assert (absent.status_code, absent.json()["error"]) == (404, "carto_object_not_found")
+
+
+# --- 520e0dd8 : la fenêtre « Relier » en un appel, la cartographie gardée en mémoire -------
+
+
+async def test_relier_rend_les_types_permis_et_ne_relit_pas_la_cartographie(
+    api_space: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Les types de relation permis viennent avec la réponse (la fenêtre ne fait plus
+    l'appel `relations-permises`) ; deux ouvertures sans modification ne relisent la
+    cartographie qu'une fois ; un objet créé entre-temps est vu (l'empreinte change)."""
+    from ossie_studio.api import cartographie_models
+
+    reads: list[Path] = []
+    real = cartographie_models.read_cartographie
+
+    def counting(root: Path, *args: Any, **kwargs: Any) -> Cartographie:
+        reads.append(root)
+        return real(root, *args, **kwargs)
+
+    monkeypatch.setattr(cartographie_models, "read_cartographie", counting)
+    base = f"{api_space.base}/cartographie/modeles/boutique-applicatif"
+    params = {"source": "APP-AMS-PUDO", "cible": "APP-TRANSPORTEUR"}
+    first = await api_space.client.get(f"{base}/relier", params=params)
+    assert first.status_code == 200, first.text
+    permises = first.json()["permises"]
+    assert "Flow" in permises["archimate"]
+    by_slug = {t["slug"]: t for t in permises["types"]}
+    assert {"flux", "service"} <= set(by_slug)
+    assert by_slug["flux"]["type_schema"]["title"] == "Flux"
+    again = await api_space.client.get(f"{base}/relier", params=params)
+    tools = await api_space.client.get(f"{base}/outils", params={"elements": ["APP-AMS-PUDO"]})
+    assert (again.json(), tools.status_code) == (first.json(), 200)
+    assert len(reads) == 1
+
+    created = await api_space.client.post(
+        f"{api_space.base}/cartographie/objets",
+        json={"key": "APP-NOUVELLE", "type": "application", "name": "Nouvelle"},
+    )
+    assert created.status_code in (200, 201), created.text
+    tools = await api_space.client.get(f"{base}/outils")
+    apps = next(g for g in tools.json()["groupes"] if g["id"] == "application")
+    assert "application/APP-NOUVELLE" in [t["cle"] for t in apps["outils"]]
+    assert len(reads) == 2

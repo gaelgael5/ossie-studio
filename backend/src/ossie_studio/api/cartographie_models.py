@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import WorkdirDep
 from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
-from ossie_studio.api.cartographie_objects import carto_history, dates_payload
+from ossie_studio.api.cartographie_objects import carto_history, dates_payload, relation_choices
 from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
@@ -396,13 +396,12 @@ async def model_toolbox(
     les éléments du modèle (`elements`), moins celles déjà posées dans la vue (`posees`)
     — ticket da6d73de."""
 
-    def read(root: Path) -> dict[str, Any]:
-        read_diagram(root, slug)  # le modèle doit exister
-        space = read_cartographie(root)
+    def read(root: Path, space: Cartographie) -> dict[str, Any]:
+        read_diagram(root, slug, space)  # le modèle doit exister
         groups = toolbox(space, point_de_vue, elements=elements or [], placed=posees or [])
         return {"groupes": groups}
 
-    return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+    return await _read_with_space(conn, crypto, workdir, space_id, branch_id, user, read)
 
 
 @router.get("/{slug}/relier")
@@ -421,11 +420,14 @@ async def model_connect(
     existantes entre les deux objets, dans les deux sens, et ce qu'il faut pour en
     créer une. Rien n'est écrit."""
 
-    def read(root: Path) -> dict[str, Any]:
-        space = read_cartographie(root)
-        return connect_choices(read_diagram(root, slug, space), space, source, cible)
+    def read(root: Path, space: Cartographie) -> dict[str, Any]:
+        choices = connect_choices(read_diagram(root, slug, space), space, source, cible)
+        # Les types de relation permis viennent avec (ticket 520e0dd8) : la fenêtre ne
+        # fait plus l'appel `relations-permises`, qui relisait toute la cartographie.
+        src, dst = choices["source"]["ref"], choices["cible"]["ref"]
+        return {**choices, "permises": relation_choices(space, src, dst)}
 
-    return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+    return await _read_with_space(conn, crypto, workdir, space_id, branch_id, user, read)
 
 
 @router.get("/{slug}/pose/{key:path}")
@@ -447,6 +449,48 @@ async def model_drop(
         return drop(read_diagram(root, slug, space), space, key)
 
     return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+
+
+# La cartographie lue, par vue et par empreinte de `cartographie/` (ticket 520e0dd8,
+# Gael : « la fenêtre qui affiche les flux existants est un peu longue à s'afficher »).
+# Relire et valider tous les objets coûte près d'une seconde sur un millier d'objets, et
+# la boîte à outils la relit à chaque objet posé. Seules les lectures du diagramme
+# (`outils`, `relier`) s'en servent, et ne la modifient pas ; les écritures relisent
+# le dépôt. Peu d'entrées : un espace garde des milliers d'objets en mémoire.
+_SPACES: ListIndex[Cartographie] = ListIndex(max_entries=16)
+
+
+async def _read_with_space(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    user: CartographieRead,
+    fn: Callable[[Path, Cartographie], dict[str, Any]],
+) -> dict[str, Any]:
+    """Comme `_read`, avec la cartographie de la vue, reprise du cache si l'empreinte
+    de `cartographie/` n'a pas changé depuis sa lecture. L'empreinte est prise avant
+    la lecture : une écriture survenue entre les deux change l'empreinte suivante, la
+    lecture d'après relit donc le dépôt."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    key = (space_id, branch_id, workdir.user_id, workdir.published_only)
+    try:
+        signature, _paths = await target.signature(f"{CARTO_DIR}/")
+        cached = _SPACES.get(key, signature)
+
+        def read(root: Path) -> tuple[Cartographie, dict[str, Any]]:
+            space = cached if cached is not None else read_cartographie(root)
+            return space, fn(root, space)
+
+        space, result = await target.read(read)
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    if cached is None:
+        _SPACES.put(key, signature, space)
+    return result
 
 
 async def _read(

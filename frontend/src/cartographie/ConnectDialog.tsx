@@ -69,10 +69,6 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
     queryKey: ['carto-model-connect', spaceId, branchId, slug, source, target],
     queryFn: () => api.getCartoModelConnect(spaceId, branchId, slug, source, target),
   })
-  const allowed = useQuery({
-    queryKey: ['carto-relation-types', spaceId, branchId, source, target],
-    queryFn: () => api.listRelationTypes(spaceId, branchId, source, target),
-  })
   const catalog = useQuery({
     queryKey: ['carto-catalog'],
     queryFn: () => api.getCartoCatalog(spaceId, branchId),
@@ -194,10 +190,11 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
             </section>
             <section className="stack" aria-label={t('cartoConnectNew')}>
               <h3 className="carto-detail-title">{t('cartoConnectNew')}</h3>
-              <ErrorList messages={allowed.error ? errorMessages(t, allowed.error) : []} />
-              {allowed.data && allowed.data.types.length === 0 ? <p className="empty-note">{t('cartoRelateNone')}</p> : null}
+              {/* Les types permis viennent avec la réponse de `relier` (ticket 520e0dd8) :
+                  un seul appel, une seule lecture de la cartographie côté serveur. */}
+              {choices && choices.permises.types.length === 0 ? <p className="empty-note">{t('cartoRelateNone')}</p> : null}
               <div className="stack" role="radiogroup" aria-label={t('cartoRelateStepType')}>
-                {(allowed.data?.types ?? []).map((ty) => (
+                {(choices?.permises.types ?? []).map((ty) => (
                   <label key={ty.slug} className={`carto-choice${choice?.slug === ty.slug ? ' active' : ''}`}>
                     <input
                       type="radio"

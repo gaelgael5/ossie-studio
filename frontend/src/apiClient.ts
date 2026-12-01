@@ -2019,6 +2019,9 @@ export interface CartoConnectChoices {
   regles: Record<string, unknown>[]
   /** Les clés déjà prises, par type de relation. */
   cles: Record<string, string[]>
+  /** Les types de relation permis de la source vers la cible, comme `listRelationTypes`
+   *  (ticket 520e0dd8 : un seul appel pour toute la fenêtre). */
+  permises: { archimate: string[]; types: CartoRelationTypeChoice[] }
 }
 
 export interface CartoRelationTypeChoice {
