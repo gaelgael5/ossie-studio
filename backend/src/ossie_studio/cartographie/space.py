@@ -312,6 +312,14 @@ class Cartographie:
                 out.append(slug)
         return out
 
+    def target_types(self, source_slug: str, cat: Catalog | None = None) -> list[str]:
+        """Les types (d'objet ou de relation) vers lesquels un objet du type
+        `source_slug` peut être relié par au moins un type de relation de l'espace,
+        selon la règle effective : la liste des cibles de « + Relier… » et les types
+        qu'on peut créer à la volée depuis cette fenêtre (Gael, 01/12)."""
+        cat = cat or catalog()
+        return [slug for slug in self.types if self.effective(source_slug, slug, cat)]
+
     def _ends(self, source: str, target: str) -> tuple[str, str]:
         found = []
         for value in (source, target):

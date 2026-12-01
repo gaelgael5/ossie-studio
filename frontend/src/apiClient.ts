@@ -3350,6 +3350,12 @@ export const api = {
     apiFetch<CartoObjectDetail>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`),
   // « + Relier… » : types ArchiMate permis de `source` vers `target` (`type/CLÉ`), et types de
   // relation de l'espace qui reposent sur eux (ticket b58a0a13).
+  /** Les types vers lesquels l'objet peut être relié (règle effective) : les cibles que
+   * propose « + Relier… » et les types d'une cible créée à la volée (Gael, 01/12). */
+  listRelationTargets: (spaceId: string, branchId: string, source: CartoRef) =>
+    apiFetch<{ types: string[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(source)}/cibles-permises`,
+    ),
   listRelationTypes: (spaceId: string, branchId: string, source: CartoRef, target: CartoRef) =>
     apiFetch<{ archimate: string[]; types: CartoRelationTypeChoice[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(source)}/relations-permises?cible=${encodeURIComponent(target)}`,

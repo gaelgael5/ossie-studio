@@ -618,6 +618,36 @@ async def delete_objects_route(
     }
 
 
+@router.get("/{type_slug}/{key}/cibles-permises")
+async def allowed_target_types(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    type_slug: str,
+    key: str,
+) -> dict[str, object]:
+    """Les types vers lesquels l'objet `type_slug/key` peut être relié (règle effective :
+    ArchiMate, moins les couples désactivés du type, plus ceux qu'il ajoute). « + Relier… »
+    ne propose que les objets de ces types comme cibles, et la création d'une cible à la
+    volée que ces types (Gael, 01/12)."""
+    source = object_ref(type_slug, key)
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        space = await target.cartographie()
+        found = space.find(source)
+        if found is None:
+            raise CartographieError("object_not_found", status=404, key=source)
+        types = space.target_types(found[1].type)
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {"types": types}
+
+
 @router.get("/{type_slug}/{key}/relations-permises")
 async def allowed_relation_types(
     conn: ConnDep,
