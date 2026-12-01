@@ -718,6 +718,9 @@ def relation_choices(space: Cartographie, source: str, cible: str) -> dict[str, 
                 "slug": t.slug,
                 "title": t.title,
                 "archimate": t.archimate,
+                # Définition propre au type (ticket 46a0d9b1) ; vide : la fenêtre
+                # montre celle du concept ArchiMate.
+                "definition": space.definitions.get(t.slug, ""),
                 "object_schema": properties_schema(t, cat.get(t.archimate)),
                 # Le schéma du type, tel que le reçoit le composant de diagramme
                 # (délégué `allowedRelations` : grille de propriétés d'une relation).

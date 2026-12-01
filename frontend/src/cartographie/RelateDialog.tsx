@@ -325,7 +325,7 @@ export function RelateDialog({
                       <strong>{ty.title}</strong>
                       <span className="muted small carto-choice-def">
                         {byName.get(source.archimate)?.label ?? source.archimate} → {byName.get(target?.archimate ?? '')?.label ?? target?.archimate} :{' '}
-                        {info?.definition}
+                        {ty.definition || info?.definition}
                       </span>
                     </span>
                   </label>

@@ -1003,7 +1003,7 @@ test('menu : « Référentiels » juste après « Espaces » (epic Référentiel
   expect(labels).toContain('Gouvernance')
 })
 
-test('menu : « Cartographie » juste après « Modèles », avant « Gouvernance »', async () => {
+test('menu : « Cartographie » juste après « Référentiels » (Gael, 01/12/2026)', async () => {
   await i18n.changeLanguage('fr')
   mockFetch({
     '/api/session': {
@@ -1011,7 +1011,7 @@ test('menu : « Cartographie » juste après « Modèles », avant « Gouvernanc
         bootstrap_required: false,
         authenticated: true,
         user: { email: 'gael@example.org', role: 'admin' },
-        capabilities: [...ADMIN_CAPS, 'curation:read', 'cartographie:read'],
+        capabilities: [...ADMIN_CAPS, 'curation:read', 'cartographie:read', 'referentiels:read'],
       },
     },
   })
@@ -1020,8 +1020,8 @@ test('menu : « Cartographie » juste après « Modèles », avant « Gouvernanc
   const carto = await within(nav).findByRole('button', { name: /^Cartographie/ })
   const labels = [...nav.querySelectorAll('.topnav-menu > .topnav-item, .topnav-menu > .topnav-dropdown > .topnav-item')]
     .map((el) => (el.textContent ?? '').replace(' ▾', ''))
-    .filter((text) => ['Modèles', 'Cartographie', 'Gouvernance'].includes(text))
-  expect(labels).toEqual(['Modèles', 'Cartographie', 'Gouvernance'])
+    .filter((text) => ['Espaces', 'Référentiels', 'Cartographie', 'Modèles'].includes(text))
+  expect(labels).toEqual(['Espaces', 'Référentiels', 'Cartographie', 'Modèles'])
   // Ticket 1bea81d8 : des écrans indépendants sous « Cartographie ▾ » ; les processus
   // BPMN y ont le leur (epic « Cartographie — processus BPMN »).
   await userEvent.setup().click(carto)

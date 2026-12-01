@@ -17,6 +17,7 @@ import type { RefModel } from '../referentiels/modelRules'
 import { UnsavedProvider, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import { ImportsTab } from '../imports/ImportsTab'
 import { RelationLabels } from './RelationLabels'
+import { TypeDefinition } from './TypeDefinition'
 import { TypePresentations } from './TypePresentations'
 import { ArchimateIcon } from './ArchimateIcon'
 import { TypeObjects } from './TypeObjects'
@@ -641,6 +642,16 @@ function TypeEditor({
           objectTypes={detail.space_types
             .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind !== 'relation')
             .map((st) => ({ slug: st.slug, title: st.title }))}
+          readOnly={readOnly}
+        />
+      ) : null}
+      {tab === 'relations' && info?.kind === 'relation' ? (
+        <TypeDefinition
+          spaceId={spaceId}
+          branchId={branchId}
+          slug={detail.slug}
+          saved={detail.definition ?? ''}
+          archimateDefinition={info?.definition ?? ''}
           readOnly={readOnly}
         />
       ) : null}
