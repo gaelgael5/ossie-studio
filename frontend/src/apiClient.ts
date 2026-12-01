@@ -2100,6 +2100,8 @@ export interface CartoPresentation {
   ordre_sur?: 'relation' | 'objet'
   /** Types des objets reliés à montrer (ticket f827943f) ; absent : tous. */
   objets?: string[]
+  /** Titre du bloc dans la fiche (ticket 99ea4fc6) ; absent : le titre du type de relation. */
+  titre?: string
 }
 
 export interface CartoObjectPresentation extends CartoPresentation {

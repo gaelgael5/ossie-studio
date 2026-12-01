@@ -571,6 +571,8 @@ class PresentationBody(BaseModel):
     ordre: str = Field(default="", max_length=200)
     objets: list[str] = Field(default_factory=list, max_length=200)
     ordre_sur: str = Field(default="relation", max_length=20)
+    # Le plafond métier (80) est refusé avec un code nommé ; ici, une borne de sécurité.
+    titre: str = Field(default="", max_length=1000)
 
 
 class PresentationsBody(BaseModel):
@@ -602,6 +604,7 @@ async def save_presentations_route(
             b.ordre.strip(),
             tuple(dict.fromkeys(o.strip() for o in b.objets if o.strip())),
             b.ordre_sur.strip() or "relation",
+            b.titre.strip(),
         )
         for b in body.presentations
     ]

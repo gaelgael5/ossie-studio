@@ -6,13 +6,17 @@ import type { CartoPresentation } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { IconButton } from '../components/IconButton'
 
 // Présentation des objets reliés dans la fiche des objets d'un type (ticket 2db5c355,
 // Gael : « ajouter une personnalisation d'affichage, choisir Chevron, choisir la
 // relation et choisir la propriété qui les ordonne »). Enregistrée par son propre
 // bouton (fichier d'extension du type), comme les étiquettes d'un type de relation.
+// Chaque présentation peut porter un titre de bloc (ticket 99ea4fc6) ; vide, la fiche
+// garde le titre du type de relation.
 
 const MAX = 5
+const MAX_TITLE = 80
 
 type Row = CartoPresentation
 
@@ -167,6 +171,7 @@ export function TypePresentations({
       sens: r.sens,
       ...(r.ordre ? { ordre: r.ordre, ...(r.ordre_sur === 'objet' ? { ordre_sur: 'objet' as const } : {}) } : {}),
       ...(r.objets?.length ? { objets: r.objets } : {}),
+      ...(r.titre?.trim() ? { titre: r.titre.trim() } : {}),
     }))
   const dirty = JSON.stringify(clean(rows)) !== JSON.stringify(clean(saved))
   const save = useMutation({
@@ -243,15 +248,21 @@ export function TypePresentations({
                   update(index, { ordre: name, ordre_sur: on as Row['ordre_sur'] })
                 }}
               />
+              <input
+                className="input carto-presentation-title"
+                aria-label={t('cartoPresentationTitleOf', { rank })}
+                placeholder={relationTypes.find((rt) => rt.slug === row.relation)?.title ?? t('cartoPresentationTitlePlaceholder')}
+                maxLength={MAX_TITLE}
+                value={row.titre ?? ''}
+                disabled={readOnly}
+                onChange={(e) => update(index, { titre: e.target.value })}
+              />
               {!readOnly ? (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  aria-label={t('cartoPresentationRemove', { rank })}
+                <IconButton
+                  icon="remove"
+                  label={t('cartoPresentationRemove', { rank })}
                   onClick={() => setRows((list) => list.filter((_r, i) => i !== index))}
-                >
-                  ✕
-                </button>
+                />
               ) : null}
             </li>
           )

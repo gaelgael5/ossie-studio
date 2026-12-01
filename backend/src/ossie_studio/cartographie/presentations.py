@@ -16,7 +16,9 @@ les objets reliés par un type de relation :
   `objet` (une propriété de l'objet relié, Gael : « j'ai ajouté une propriété sortValue
   dans l'objet target ») ;
 - `objets` : types des objets reliés à montrer (ticket f827943f, Gael : « un filtre sur
-  les objets en plus du type de relation ») ; absente ou vide : tous.
+  les objets en plus du type de relation ») ; absente ou vide : tous ;
+- `titre` : titre du bloc dans la fiche (ticket 99ea4fc6, Gael : « la possibilité de
+  mettre un titre au bloc ») ; absent : le titre du type de relation.
 
 L'écran calcule l'affichage à partir des relations de la fiche (elles portent déjà
 leurs propriétés) : rien n'est calculé ici, seul le réglage est lu, contrôlé et écrit.
@@ -36,6 +38,8 @@ DIRECTIONS = ("sortantes", "entrantes")
 ORDER_SOURCES = ("relation", "objet")
 # Au-delà, la fiche devient une pile de bandeaux.
 MAX_PRESENTATIONS = 5
+# Le titre tient sur la ligne d'en-tête du bloc.
+MAX_TITLE = 80
 
 
 @dataclass(frozen=True)
@@ -46,6 +50,7 @@ class Presentation:
     order: str = ""
     objects: tuple[str, ...] = ()
     order_on: str = "relation"
+    title: str = ""
 
     def payload(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -59,6 +64,8 @@ class Presentation:
                 out["ordre_sur"] = self.order_on
         if self.objects:
             out["objets"] = list(self.objects)
+        if self.title:
+            out["titre"] = self.title
         return out
 
 
@@ -82,14 +89,17 @@ def parse_presentations(data: Mapping[str, Any]) -> list[Presentation]:
         )  # fmt: skip
         objects = entry.get("objets") or [] if isinstance(entry, dict) else []
         order_on = entry.get("ordre_sur", "relation") if isinstance(entry, dict) else None
-        if not all(isinstance(f, str) for f in [*fields, order_on]) or not (
+        title = entry.get("titre", "") if isinstance(entry, dict) else None
+        if not all(isinstance(f, str) for f in [*fields, order_on, title]) or not (
             isinstance(objects, list) and all(isinstance(o, str) for o in objects)
         ):
             raise CartographieError(
                 "type_extend_unreadable", detail=f"{PRESENTATIONS_KEY}[{index}] illisible"
             )
         fmt, relation, direction, order = (str(f) for f in fields)
-        out.append(Presentation(fmt, relation, direction, order, tuple(objects), str(order_on)))
+        out.append(
+            Presentation(fmt, relation, direction, order, tuple(objects), str(order_on), str(title))
+        )
     return out
 
 
@@ -123,6 +133,10 @@ def check_presentations(
         if item.relation not in relation_properties:
             raise CartographieError(
                 "presentation_relation_unknown", status=400, rank=rank, relation=item.relation
+            )
+        if len(item.title) > MAX_TITLE:
+            raise CartographieError(
+                "presentation_title_too_long", status=400, rank=rank, max=MAX_TITLE
             )
         if item.order_on not in ORDER_SOURCES:
             raise CartographieError(

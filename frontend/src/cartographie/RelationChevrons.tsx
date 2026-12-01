@@ -73,10 +73,12 @@ export function RelationChevrons({ detail, presentation }: { detail: CartoObject
   // Gael : « sur la partie basse afficher la documentation en mode markdown »).
   const [picked, setPicked] = useState<string | null>(null)
   const chosen = sides.find((s) => s.ref === picked)
+  // Le titre réglé dans le type (ticket 99ea4fc6), sinon celui du type de relation.
+  const title = presentation.titre?.trim() || presentation.relation_title
   return (
-    <section className="panel carto-section carto-chevrons-band" aria-label={presentation.relation_title}>
+    <section className="panel carto-section carto-chevrons-band" aria-label={title}>
       <h2 className="carto-detail-title">
-        {presentation.relation_title} · {sides.length}
+        {title} · {sides.length}
       </h2>
       {sides.length === 0 ? (
         <p className="muted">{t('cartoChevronsEmpty')}</p>

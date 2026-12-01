@@ -88,6 +88,17 @@ describe('Objets reliés en chevrons', () => {
     expect(withoutPresented(detail).relations.outgoing.map((s) => s.other.key)).toEqual(['A'])
   })
 
+  it('le titre réglé remplace celui du type de relation, le nombre reste (ticket 99ea4fc6)', () => {
+    const titled = { ...PRESENTATION, titre: 'Étapes de la chaîne' }
+    render(
+      <MemoryRouter>
+        <RelationChevrons detail={detailWith([side('E1', 'Conception', 'compose', 1)])} presentation={titled} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('region', { name: 'Étapes de la chaîne' })).toBeInTheDocument()
+    expect(screen.getAllByRole('heading')[0]).toHaveTextContent('Étapes de la chaîne · 1')
+  })
+
   it('les relations présentées sortent de la liste des relations', () => {
     const detail = detailWith([side('E1', 'Conception', 'compose', 1), side('X', 'Autre', 'flux')])
     expect(withoutPresented(detail).relations.outgoing.map((s) => s.type)).toEqual(['flux'])
@@ -135,5 +146,14 @@ describe('Réglage dans le type', () => {
     expect(JSON.parse(last.body!)).toEqual({
       presentations: [{ format: 'chevrons', relation: 'compose', sens: 'sortantes', ordre: 'sortValue', ordre_sur: 'objet', objets: ['etape'] }],
     })
+
+    // Titre du bloc (ticket 99ea4fc6) : vide, il montre en indication le titre du type de
+    // relation ; réglé, il part sans les espaces autour.
+    const title = screen.getByRole('textbox', { name: 'Titre du bloc de la présentation 1' })
+    expect(title).toHaveAttribute('placeholder', 'Compose')
+    await user.type(title, '  Étapes  ')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer la présentation' }))
+    const titled = calls.filter((c) => c.method === 'PUT').at(-1)!
+    expect(JSON.parse(titled.body!).presentations[0].titre).toBe('Étapes')
   })
 })

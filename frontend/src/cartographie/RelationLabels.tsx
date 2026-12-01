@@ -6,6 +6,7 @@ import type { CartoTypeLabel } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { IconButton } from '../components/IconButton'
 
 // Étiquettes des liens d'un type de relation dans les diagrammes ArchiMate (ticket
 // 159bdc09, Gael : « dans la construction d'un type de relation je puisse définir les
@@ -145,32 +146,23 @@ export function RelationLabels({
               ) : null}
               {!readOnly ? (
                 <span className="row">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    aria-label={t('cartoLabelsUp', { rank })}
+                  <IconButton
+                    icon="up"
+                    label={t('cartoLabelsUp', { rank })}
                     disabled={index === 0}
                     onClick={() => move(index, -1)}
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    aria-label={t('cartoLabelsDown', { rank })}
+                  />
+                  <IconButton
+                    icon="down"
+                    label={t('cartoLabelsDown', { rank })}
                     disabled={index === rows.length - 1}
                     onClick={() => move(index, 1)}
-                  >
-                    ↓
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    aria-label={t('cartoLabelsRemove', { rank })}
+                  />
+                  <IconButton
+                    icon="remove"
+                    label={t('cartoLabelsRemove', { rank })}
                     onClick={() => setRows((list) => list.filter((_r, i) => i !== index))}
-                  >
-                    ✕
-                  </button>
+                  />
                 </span>
               ) : null}
             </li>
