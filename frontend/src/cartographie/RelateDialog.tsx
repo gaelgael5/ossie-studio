@@ -166,6 +166,13 @@ export function RelateDialog({
       latestChoose.current(found)
     }
   }, [allowed.data, initialArchimate])
+  // Un seul type de relation permis vers la cible : coché d'office (Gael, 01/12 : « quand
+  // une seule relation est possible, il faut la cocher par défaut ») ; le nom et la clé
+  // proposés suivent. Rejoué à chaque cible (les types permis changent avec elle).
+  useEffect(() => {
+    const types = allowed.data?.types ?? []
+    if (target && !choice && types.length === 1) latestChoose.current(types[0])
+  }, [allowed.data, target, choice])
 
   // La clé suit le nom tant qu'elle n'a pas été saisie (le nom proposé l'entraîne aussi).
   const key = keyTouched ? typedKey : keyFromName(name, taken)

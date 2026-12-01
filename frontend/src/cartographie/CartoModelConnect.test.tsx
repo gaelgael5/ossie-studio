@@ -192,8 +192,9 @@ describe('Diagramme d’un modèle avec urban-archimate 0.2.0', () => {
     const { answer } = await connect(diagram)
     const dialog = screen.getByRole('dialog', { name: 'Relier' })
     const user = userEvent.setup()
-    expect(within(dialog).getByRole('button', { name: 'Créer la relation' })).toBeDisabled()
-    await user.click(await within(dialog).findByRole('radio', { name: /Flux/ }))
+    // Un seul type permis (Flux) : coché d'office (Gael, 01/12).
+    expect(await within(dialog).findByRole('radio', { name: /Flux/ })).toBeChecked()
+    expect(user).toBeDefined()
     // Le nom d'abord ; la clé vient du nom (bug 59039146).
     const fields = within(dialog).getAllByRole('textbox').filter((f) => /connect-(name|key)/.test(f.id))
     expect(fields.map((f) => f.id)).toEqual(['carto-connect-name', 'carto-connect-key'])

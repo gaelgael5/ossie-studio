@@ -164,6 +164,8 @@ describe('Cartographie — relations (ticket b58a0a13)', () => {
     await user.click(within(dialog).getByRole('option', { name: /Transmet au paiement/ }))
     const radios = await within(dialog).findAllByRole('radio')
     expect(radios.map((r) => r.closest('label')?.querySelector('strong')?.textContent)).toEqual(['Association'])
+    // Seul type permis : coché d'office, nom et clé proposés (Gael, 01/12).
+    await waitFor(() => expect(radios[0]).toBeChecked())
   })
 
   it('accès : le sens est demandé et écrit avec sa valeur ArchiMate (critères 3 et 6)', async () => {
