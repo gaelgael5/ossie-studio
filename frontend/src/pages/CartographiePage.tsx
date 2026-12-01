@@ -423,8 +423,8 @@ function TypesTab({
       {grouping === 'archimate' ? (
         <>
           {groups.map((group) => (
-            <section key={group.name} className="carto-type-group" aria-label={group.label}>
-              <h2 className="carto-type-group-title">
+            <section key={group.name} className="carto-types-section" aria-label={group.label}>
+              <h2 className="carto-types-section-title">
                 {group.info ? <ArchimateIcon svg={group.info.icon} /> : null}
                 <span>{group.label}</span>
                 <span className="muted">({group.types.length})</span>

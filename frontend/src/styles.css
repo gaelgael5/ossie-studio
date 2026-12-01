@@ -6449,7 +6449,9 @@ body.split-dragging {
 .carto-labels { margin-bottom: 16px; }
 .carto-labels-list { list-style: none; margin: 0; padding: 0; }
 .carto-labels-row { flex-wrap: wrap; align-items: center; gap: 8px; }
-.carto-labels-row .select { min-width: 200px; }
+.carto-labels-row > .select { width: 260px; flex: none; }
+.carto-labels-row > .input { width: auto; flex: 1 1 200px; max-width: 360px; }
+.carto-labels-row { display: flex; }
 .carto-labels-color { gap: 4px; align-items: center; }
 .carto-labels-preview {
   display: inline-flex;
@@ -6465,8 +6467,8 @@ body.split-dragging {
 .carto-labels-preview-line { width: 160px; border-top: 2px solid var(--muted); margin: 2px 0; }
 
 /* Liste des types regroupée par type ArchiMate (ticket eefff429). */
-.carto-type-group { margin-bottom: 20px; }
-.carto-type-group-title {
+.carto-types-section { margin-bottom: 20px; }
+.carto-types-section-title {
   display: flex;
   align-items: center;
   gap: 8px;
