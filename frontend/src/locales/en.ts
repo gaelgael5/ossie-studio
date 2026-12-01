@@ -130,6 +130,8 @@ export const en = {
     pgConditionHiddenResult: 'Hidden',
     pgConditionStale: 'Some conditions cite a property that no longer exists (a renamed property is not rewritten in expressions):',
     pgConditionStaleItem: '“{{property}}” cites {{fields}}',
+    pgConditionFailed: 'Display condition failed: {{message}}',
+    pgConditionUnavailable: 'Display conditions unavailable: the sheet may not follow your input.',
     pvDateInvalid: 'Unreadable date: the value is shown as is.',
     pgControl_url_gabarit: 'Template link',
     pgInspLabel_gabarit: 'Template',

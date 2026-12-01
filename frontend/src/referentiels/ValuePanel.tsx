@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { RefModel } from './modelRules'
 import { type Value, keyLabel } from './valueRules'
@@ -7,6 +7,8 @@ import { PropertySheet } from '../propertyGrid/PropertySheet'
 import type { PropertySettings } from '../propertyGrid/valueKinds'
 import { propertiesOf, sameValue } from '../propertyGrid/controls'
 import { sheetUiSchema } from '../propertyGrid/uischema'
+import type { ConditionState } from '../apiClient'
+import { type Visibility, useConditions } from '../propertyGrid/conditions'
 
 /** Problèmes de la valeur ouverte : chemin du champ → codes (« » : la valeur entière). */
 export type FieldProblems = Map<string, string[]>
@@ -55,6 +57,8 @@ export function ValuePanel({
   onCancel,
   onDelete,
   settings,
+  conditions,
+  onVisibility,
 }: {
   model: RefModel
   draft: Value
@@ -69,9 +73,20 @@ export function ValuePanel({
   onDelete: () => void
   /** Les réglages d'affichage par propriété (fichier d'extension du modèle, ticket 675c2a5a). */
   settings?: Record<string, PropertySettings>
+  /** Les propriétés cachées par leur condition d'affichage pour la valeur ouverte
+   *  (ticket b808461a) ; absent (nouvelle valeur) : évaluées dès l'ouverture. */
+  conditions?: ConditionState | null
+  /** La visibilité courante, que la liste reprend quand la valeur est appliquée. */
+  onVisibility?: (visibility: Visibility) => void
 }) {
   const { t } = useTranslation()
   const [sheetErrors, setSheetErrors] = useState<Set<string>>(new Set())
+  // Conditions d'affichage (ticket b808461a) : réévaluées en direct pendant la saisie.
+  const visibility = useConditions(settings, draft, conditions)
+  const visibilityKey = JSON.stringify(visibility)
+  useEffect(() => {
+    onVisibility?.(JSON.parse(visibilityKey) as Visibility)
+  }, [visibilityKey, onVisibility])
   const key = Array.isArray(model['x-key']) ? (model['x-key'] as string[]) : []
   const schema = model as Record<string, unknown>
   const uischema = useMemo(
@@ -115,6 +130,7 @@ export function ValuePanel({
         onChange={onChange}
         onErrors={setSheetErrors}
         settings={settings}
+        visibility={visibility}
       />
       {!readOnly ? (
         <div className="row modal-foot">

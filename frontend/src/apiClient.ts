@@ -2074,7 +2074,16 @@ export interface CartoRelationTypeChoice {
   type_schema: Record<string, unknown>
 }
 
+/** Les propriétés cachées par leur condition d'affichage pour un objet, et les
+ *  conditions en erreur (propriété → message ; elle reste affichée), ticket b808461a. */
+export interface ConditionState {
+  cachees: string[]
+  erreurs: Record<string, string>
+}
+
 export interface CartoObjectDetail {
+  /** Les propriétés cachées par leur condition d'affichage (ticket b808461a). */
+  conditions?: ConditionState
   /** Relation : ses deux extrémités, et les types ArchiMate permis entre elles. */
   ends?: { source: CartoEnd; target: CartoEnd }
   rule?: string[]
@@ -4008,13 +4017,16 @@ export const api = {
     ),
   // « Tester sur » d'une condition d'affichage (ticket 10b654fa) : l'objet tel que le
   // voit la grille ; « affichée », « cachée », ou l'erreur du moteur.
+  // L'évaluation en direct d'une grille en édition (ticket b808461a).
+  evaluateConditions: (conditions: Record<string, string>, objet: Record<string, unknown>) =>
+    apiFetch<ConditionState>('/api/jslt-conditions', { method: 'POST', body: JSON.stringify({ conditions, objet }) }),
   testCondition: (expression: string, objet: Record<string, unknown>) =>
     apiFetch<{ affichee: boolean | null; erreur: string | null }>('/api/jslt-condition', {
       method: 'POST',
       body: JSON.stringify({ expression, objet }),
     }),
   getReferentielValues: (spaceId: string, branchId: string, name: string) =>
-    apiFetch<{ values: Record<string, unknown>[]; count: number }>(
+    apiFetch<{ values: Record<string, unknown>[]; count: number; conditions?: ConditionState[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/valeurs`,
     ),
   verifyReferentielValues: (spaceId: string, branchId: string, name: string, values: Record<string, unknown>[]) =>

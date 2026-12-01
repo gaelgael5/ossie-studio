@@ -25,12 +25,14 @@ condition sur une propriété obligatoire (même règle que `property_hidden_req
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from functools import lru_cache
 from typing import Any
 
 from ossie_studio.cartographie.computed import BASE_FIELDS, template_problem
 from ossie_studio.errors import ApiError
 from ossie_studio.imports.jslt_engine import (
     EvaluationError,
+    Template,
     TemplateSyntaxError,
     UnknownFunctionError,
     UnsupportedConstructError,
@@ -49,6 +51,13 @@ class ConditionError(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
+
+
+@lru_cache(maxsize=512)
+def _compiled(source: str) -> Template:
+    """L'expression compilée, gardée : une liste de valeurs évalue la même condition
+    sur chaque ligne."""
+    return compile_template(source)
 
 
 def condition_of(entry: Mapping[str, Any] | None) -> str | None:
@@ -72,7 +81,7 @@ def evaluate_condition(source: str, record: Mapping[str, Any]) -> bool:
     """La propriété est-elle affichée pour cet objet ? Lève `ConditionError` si
     l'expression ne se compile pas, échoue, ou ne rend ni vrai, ni faux, ni rien."""
     try:
-        template = compile_template(source)
+        template = _compiled(source)
     except (TemplateSyntaxError, UnknownFunctionError, UnsupportedConstructError):
         raise ConditionError(template_problem(source) or "expression illisible") from None
     try:
@@ -103,6 +112,20 @@ def hidden_by_conditions(
         except ConditionError as exc:
             errors[name] = exc.message
     return sorted(hidden), errors
+
+
+def conditions_of(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
+    """Les conditions d'un schéma : propriété → expression."""
+    return {name: source for name, entry in settings.items() if (source := condition_of(entry))}
+
+
+def conditions_payload(
+    settings: Mapping[str, Mapping[str, Any]], record: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Ce que reçoit une grille (ticket b808461a) : les propriétés cachées par leur
+    condition et les conditions en erreur (affichées, avec leur message)."""
+    hidden, errors = hidden_by_conditions(settings, record)
+    return {"cachees": hidden, "erreurs": errors}
 
 
 def check_conditions(

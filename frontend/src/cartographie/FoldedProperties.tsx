@@ -6,6 +6,8 @@ import type { FieldProblems } from '../referentiels/ValuePanel'
 import { PropertySheet } from '../propertyGrid/PropertySheet'
 import type { SheetVariant } from '../propertyGrid/PropertySheet'
 import { type Categories, sectionsOf, sheetUiSchema } from '../propertyGrid/uischema'
+import type { ConditionState } from '../apiClient'
+import { useConditions } from '../propertyGrid/conditions'
 
 // Les propriétés d'un objet de cartographie tirées du schéma de son type (ticket
 // 6f71bcba) : les obligatoires, les attributs ArchiMate et les renseignées sont
@@ -54,6 +56,7 @@ export function FoldedProperties({
   settings,
   icons,
   base,
+  conditions,
 }: {
   schema: Props
   values: Props
@@ -78,9 +81,15 @@ export function FoldedProperties({
   icons?: Record<string, DisplayIcon>
   /** La clé, le nom et la documentation de l'objet, pour un gabarit de lien (04b3b489). */
   base?: Record<string, unknown>
+  /** Les propriétés cachées par leur condition d'affichage, transmises avec l'objet
+   *  (ticket b808461a) ; absent (création) : évaluées dès l'ouverture. */
+  conditions?: ConditionState | null
 }) {
   const { t } = useTranslation()
-  const all = propertyNames(schema)
+  // Conditions d'affichage (ticket b808461a) : réévaluées en direct pendant la saisie ;
+  // une propriété cachée ne se montre ni dans la fiche, ni parmi les non renseignées.
+  const visibility = useConditions(settings, { ...(base ?? {}), ...values }, conditions)
+  const all = propertyNames(schema).filter((p) => !visibility.hidden.includes(p))
   const required = requiredOf(schema)
   // Les attributs propres au type ArchiMate (sens d'un accès…) ne se replient pas.
   const archimate = (p: string) => Boolean(((schema.properties ?? {}) as Record<string, Props>)[p]?.['x-archimate'])
@@ -123,6 +132,7 @@ export function FoldedProperties({
           onErrors={onErrors}
           settings={settings}
           base={base}
+          visibility={visibility}
         />
         </DisplayIcons>
       ) : null}

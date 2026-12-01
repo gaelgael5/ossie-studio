@@ -10,7 +10,8 @@ import { COLORATIONS, GAUGE, GAUGE_MAX_STEPS, GaugePreview, colorationOf, scaleP
 import { type DisplaySettings, allowedValues, displaySettingsOf } from './display'
 import { BitsDisplayDialog, type DisplaySource, DisplaySettingsDialog } from './DisplaySettingsDialog'
 import { resolveTemplate, templateOf, templatePaths } from './linkKind'
-import { ConditionField, type ConditionTargets, conditionOf, staleCitations } from './ConditionField'
+import { ConditionField, type ConditionTargets, staleCitations } from './ConditionField'
+import { conditionOf } from './conditions'
 import { enumLabel, itemsOf } from './controls'
 import {
   EXTRA,

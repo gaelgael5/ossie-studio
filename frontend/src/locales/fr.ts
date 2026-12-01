@@ -130,6 +130,8 @@ export const fr = {
     pgConditionHiddenResult: 'Cachée',
     pgConditionStale: 'Des conditions citent une propriété qui n’existe plus (une propriété renommée n’est pas réécrite dans les expressions) :',
     pgConditionStaleItem: '« {{property}} » cite {{fields}}',
+    pgConditionFailed: 'Condition d’affichage en erreur : {{message}}',
+    pgConditionUnavailable: 'Conditions d’affichage indisponibles : l’affichage peut ne pas suivre la saisie.',
     pvDateInvalid: 'Date illisible : la valeur est montrée telle quelle.',
     pgControl_url_gabarit: 'Lien par gabarit',
     pgInspLabel_gabarit: 'Gabarit',

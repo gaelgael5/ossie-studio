@@ -34,6 +34,7 @@ from ossie_studio.errors import ApiError
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.property_conditions import conditions_of, conditions_payload
 from ossie_studio.property_display import needs_icons, used_icons
 from ossie_studio.referentiels import published
 from ossie_studio.referentiels.errors import ReferentielError
@@ -427,10 +428,20 @@ async def get_values(
     branch_id: uuid.UUID,
     name: str,
 ) -> dict[str, object]:
-    """Les valeurs (vue de la personne), triées par clé."""
+    """Les valeurs (vue de la personne), triées par clé ; avec des conditions
+    d'affichage dans le modèle, `conditions` donne pour chacune les propriétés qu'elles
+    cachent (ticket b808461a : une cellule vide dans la liste)."""
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
-    ref: Referentiel = await read_in(target, lambda root: read_referentiel(root, name))
-    return {"values": sorted_values(ref.model, ref.values), "count": len(ref.values)}
+    ref: Referentiel
+    settings: dict[str, Any]
+    ref, settings = await read_in(
+        target, lambda root: (read_referentiel(root, name), read_model_settings(root, name))
+    )
+    values = sorted_values(ref.model, ref.values)
+    out: dict[str, object] = {"values": values, "count": len(ref.values)}
+    if conditions_of(settings):
+        out["conditions"] = [conditions_payload(settings, value) for value in values]
+    return out
 
 
 @router.post("/{name}/valeurs/verification")

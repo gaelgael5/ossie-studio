@@ -6188,6 +6188,17 @@ body.split-dragging {
   margin: 4px 0 0;
   padding-left: 18px;
 }
+/* Condition d'affichage en erreur (ticket b808461a) : la propriété reste affichée. */
+.pg-condition-warning {
+  flex: 0 0 auto;
+  color: var(--warn-fg);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: help;
+}
+.pg-condition-unavailable {
+  margin: 0 0 4px;
+}
 .th-with-help {
   white-space: nowrap;
 }

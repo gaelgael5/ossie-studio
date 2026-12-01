@@ -73,6 +73,23 @@ export function sheetUiSchema(sections: Section[], labels?: (name: string) => st
   return { type: 'VerticalLayout', elements }
 }
 
+/** La mise en page sans les propriétés de premier niveau `hidden` (cachées par leur
+ *  condition d'affichage, ticket b808461a) ; une section vidée disparaît. */
+export function withoutProperties(layout: UISchemaElement, hidden: string[]): UISchemaElement {
+  if (hidden.length === 0) return layout
+  const scopes = new Set(hidden.map(scopeOf))
+  const keep = (elements: UISchemaElement[]): UISchemaElement[] =>
+    elements.flatMap((element) => {
+      if (element.type === 'Control') return scopes.has((element as ControlElement).scope) ? [] : [element]
+      const children = (element as GroupLayout).elements
+      if (!Array.isArray(children)) return [element]
+      const kept = keep(children)
+      return kept.length > 0 ? [{ ...element, elements: kept } as UISchemaElement] : []
+    })
+  const elements = (layout as VerticalLayout).elements
+  return Array.isArray(elements) ? ({ ...layout, elements: keep(elements) } as UISchemaElement) : layout
+}
+
 /** Les propriétés d'un objet imbriqué, sans section, dans l'ordre de son schéma. */
 export function objectUiSchema(schema: Schema | undefined): VerticalLayout {
   return { type: 'VerticalLayout', elements: propertiesOf(schema).map(([name]) => control(name)) }

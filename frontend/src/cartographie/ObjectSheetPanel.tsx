@@ -179,6 +179,7 @@ function ObjectSheet({
           categories={detail.categories ?? categories}
           settings={detail.proprietes}
           base={{ cle: detail.key, nom: detail.name, documentation: detail.documentation }}
+          conditions={detail.conditions ?? null}
           icons={detail.icones}
           locked={linked}
           marks={marks}

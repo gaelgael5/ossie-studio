@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useUnsaved } from './unsaved'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
-import type { ReferentielProblem } from '../apiClient'
+import type { ConditionState, ReferentielProblem } from '../apiClient'
+import type { Visibility } from '../propertyGrid/conditions'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -35,6 +36,9 @@ interface Row {
   origin: number | null
   modified: boolean
   deleted: boolean
+  /** Les propriétés cachées par leur condition d'affichage (ticket b808461a) : une
+   *  cellule vide dans la liste. */
+  conditions?: ConditionState
 }
 
 interface Panel {
@@ -42,8 +46,8 @@ interface Panel {
   draft: Value
 }
 
-function rowsOf(values: Value[]): Row[] {
-  return values.map((value, i) => ({ uid: `o${i}`, value, origin: i, modified: false, deleted: false }))
+function rowsOf(values: Value[], conditions?: ConditionState[]): Row[] {
+  return values.map((value, i) => ({ uid: `o${i}`, value, origin: i, modified: false, deleted: false, conditions: conditions?.[i] }))
 }
 
 export function ValuesTab({
@@ -92,8 +96,13 @@ export function ValuesTab({
   const counter = useRef(0)
 
   useEffect(() => {
-    if (loaded.data) setRows(rowsOf(loaded.data.values))
+    if (loaded.data) setRows(rowsOf(loaded.data.values, loaded.data.conditions))
   }, [loaded.data])
+  // La visibilité de la valeur ouverte, reprise par sa ligne quand elle est appliquée.
+  const panelVisibility = useRef<ConditionState | undefined>(undefined)
+  const onVisibility = useCallback((v: Visibility) => {
+    panelVisibility.current = { cachees: v.hidden, erreurs: v.errors }
+  }, [])
 
   // La liste vérifiée : les valeurs non supprimées, la valeur ouverte à sa place.
   const checked = useMemo(() => {
@@ -179,10 +188,12 @@ export function ValuesTab({
       counter.current += 1
       setRows((prev) => [
         ...prev,
-        { uid: `n${counter.current}`, value: panel.draft, origin: null, modified: true, deleted: false },
+        { uid: `n${counter.current}`, value: panel.draft, origin: null, modified: true, deleted: false, conditions: panelVisibility.current },
       ])
     } else {
-      setRows((prev) => prev.map((r) => (r.uid === panel.uid ? { ...r, value: panel.draft, modified: true } : r)))
+      setRows((prev) =>
+        prev.map((r) => (r.uid === panel.uid ? { ...r, value: panel.draft, modified: true, conditions: panelVisibility.current ?? r.conditions } : r)),
+      )
     }
     setPanel(null)
   }
@@ -236,14 +247,18 @@ export function ValuesTab({
                   onClick={() => !row.deleted && setPanel({ uid: row.uid, draft: row.value })}
                 >
                   {/* Rendu compact du genre de la valeur (registre des rendus, ticket 5b64404c). */}
+                  {/* Une propriété cachée par sa condition sur cette ligne : cellule vide
+                      (ticket b808461a) ; la colonne reste. */}
                   {columns.map(([c, s]) => (
                     <td key={c} className={errors?.has(c) ? 'cell-error' : undefined}>
-                      <CompactValue schema={s} value={row.value[c]} settings={settings?.[c]} record={row.value} />
+                      {row.conditions?.cachees.includes(c) ? null : (
+                        <CompactValue schema={s} value={row.value[c]} settings={settings?.[c]} record={row.value} />
+                      )}
                     </td>
                   ))}
                   {complex.map(([c, s]) => (
                     <td key={c} className="muted">
-                      {summary(row.value[c], kindOf(s))}
+                      {row.conditions?.cachees.includes(c) ? null : summary(row.value[c], kindOf(s))}
                     </td>
                   ))}
                   <td>
@@ -326,6 +341,8 @@ export function ValuesTab({
               onCancel={() => setPanel(null)}
               onDelete={remove}
               settings={settings}
+              conditions={rows.find((r) => r.uid === panel.uid)?.conditions ?? null}
+              onVisibility={onVisibility}
             />
           }
         />
@@ -352,7 +369,7 @@ export function ValuesTab({
             className="btn"
             disabled={!dirty}
             onClick={() => {
-              setRows(rowsOf(loaded.data?.values ?? []))
+              setRows(rowsOf(loaded.data?.values ?? [], loaded.data?.conditions))
               setPanel(null)
             }}
           >

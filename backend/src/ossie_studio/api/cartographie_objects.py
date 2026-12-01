@@ -76,6 +76,7 @@ from ossie_studio.cartographie.space import (
 from ossie_studio.cartographie.view_data import object_views
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
+from ossie_studio.property_conditions import conditions_payload, record_of
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
 
@@ -327,6 +328,15 @@ def _detail(
         "proprietes": space.effective_settings(obj.type),
         # Les icônes qu'emploient ses affichages par valeur (ticket 1341837e).
         "icones": space.display_icons(obj.type),
+        # Les propriétés cachées par leur condition d'affichage (ticket b808461a) :
+        # leur valeur reste dans `properties`, la grille ne les montre pas.
+        "conditions": conditions_payload(
+            space.effective_settings(obj.type),
+            record_of(
+                obj.properties,
+                {"cle": obj.key, "nom": obj.name, "documentation": obj.documentation},
+            ),
+        ),
         # Ses champs calculés (ticket 3846b80d) : « chaque_enregistrement » est en
         # lecture seule sur la fiche, « une_fois » se modifie après la création.
         # Pour une relation, celles de son couple de types l'emportent (ticket 692dcd89).

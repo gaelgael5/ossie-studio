@@ -4,6 +4,7 @@ import { api } from '../apiClient'
 import { errorMessages } from '../errors'
 import { lazyChunk } from '../lazyChunk'
 import type { PropertySettings } from './valueKinds'
+import { conditionOf } from './conditions'
 
 // La condition d'affichage d'une propriété (epic « Property grid - Affichage conditionnel
 // d'une propriété », ticket 10b654fa). Gael (01/12/2026) : « une expression JSLT qui
@@ -23,12 +24,6 @@ const JsltEditor = lazyChunk(() => import('../imports/JsltEditor'))
 export interface ConditionTargets {
   options: { id: string; label: string }[] | undefined
   recordOf: (id: string) => Promise<Record<string, unknown>>
-}
-
-/** L'expression d'une entrée de réglages ('' : aucune). */
-export function conditionOf(entry: PropertySettings | undefined): string {
-  const value = entry?.condition
-  return typeof value === 'string' ? value : ''
 }
 
 /** Les champs qu'une expression cite : la racine de chacun de ses chemins `$.champ`. */

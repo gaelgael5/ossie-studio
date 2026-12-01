@@ -40,7 +40,8 @@ import {
   scaleOf,
 } from './controls'
 import { HelpIcon, helpOf } from './HelpIcon'
-import { objectUiSchema } from './uischema'
+import { objectUiSchema, withoutProperties } from './uischema'
+import type { Visibility } from './conditions'
 import { GridValue, type PropertySettings, kindOf } from './valueKinds'
 
 // La fiche d'un objet typé par un schéma (epic « Property grid », ticket 83c2cf15) :
@@ -83,6 +84,8 @@ interface SheetContextValue {
   settings: Record<string, PropertySettings>
   /** Les champs de base de l'objet hors propriétés (clé, nom…), pour un gabarit de lien. */
   base: Record<string, unknown>
+  /** Les conditions d'affichage en erreur : propriété → message (ticket b808461a). */
+  conditionErrors: Map<string, string>
 }
 
 const SheetContext = createContext<SheetContextValue>({
@@ -102,6 +105,7 @@ const SheetContext = createContext<SheetContextValue>({
   toggleFold: () => undefined,
   settings: {},
   base: {},
+  conditionErrors: new Map(),
 })
 
 /** Un chemin de champ du serveur (« paliers[2] › delai ») en chemin JSON Forms (« paliers.2.delai »). */
@@ -471,6 +475,21 @@ function hintOf(schema: Schema | undefined, name: string): string {
   return description || (title && title !== name ? title : '')
 }
 
+/** Le signe d'une condition d'affichage en erreur (U+26A0). */
+const WARNING = '\u26a0'
+
+/** Une condition d'affichage qui échoue : la propriété reste affichée, le message du
+ *  moteur en infobulle et dans le nom accessible. */
+function ConditionWarning({ message }: { message: string }) {
+  const { t } = useTranslation()
+  const text = t('pgConditionFailed', { message })
+  return (
+    <span className="pg-condition-warning" role="img" aria-label={text} title={text}>
+      {WARNING}
+    </span>
+  )
+}
+
 /** Une ligne de la fiche : nom de la propriété, valeur, trait si modifiée, erreur dessous. */
 function Row({
   path,
@@ -496,20 +515,25 @@ function Row({
   children: ReactNode
 }) {
   // En formulaire, l'aide se lit sous le libellé plutôt qu'au survol.
-  const form = useContext(SheetContext).variant === 'form'
+  const sheet = useContext(SheetContext)
+  const form = sheet.variant === 'form'
+  // Une condition d'affichage en erreur : la propriété reste affichée, marquée (ticket
+  // b808461a).
+  const conditionError = sheet.conditionErrors.get(path)
   // En formulaire, l'aide est déjà en clair : pas d'icône.
   const showHelp = !form && Boolean(help)
   return (
     <div className={`pg-row${modified ? ' modified' : ''}${messages.length > 0 ? ' invalid' : ''}`} data-testid={`pg-row-${path}`}>
-      {showHelp && help ? (
-        // Le nom se coupe en points de suspension, l'icône reste visible.
+      {(showHelp && help) || conditionError ? (
+        // Le nom se coupe en points de suspension, les icônes restent visibles.
         <span className="pg-name has-help">
           <span className="pg-name-text" title={label}>
             {label}
             {required ? <span className="pg-required">{' *'}</span> : null}
             {mark ? <span className="pg-mark">{mark}</span> : null}
           </span>
-          <HelpIcon name={label} text={help} />
+          {conditionError ? <ConditionWarning message={conditionError} /> : null}
+          {showHelp && help ? <HelpIcon name={label} text={help} /> : null}
         </span>
       ) : (
         <span className="pg-name" title={hint || label}>
@@ -881,6 +905,9 @@ export interface PropertySheetProps {
   /** Les champs de base de l'objet hors propriétés (`cle`, `nom`, `documentation` d'un
    *  objet de carto), qu'un gabarit de lien peut employer (ticket 04b3b489). */
   base?: Record<string, unknown>
+  /** Ce que les conditions d'affichage cachent, ou signalent en erreur (ticket
+   *  b808461a, `useConditions`) ; absent : tout est affiché. */
+  visibility?: Visibility
 }
 
 export function PropertySheet({
@@ -900,6 +927,7 @@ export function PropertySheet({
   onErrors,
   settings,
   base,
+  visibility,
 }: PropertySheetProps) {
   const { t, i18n } = useTranslation()
   const [editing, setEditing] = useState<string | null>(null)
@@ -933,6 +961,7 @@ export function PropertySheet({
       folded,
       settings: settings ?? {},
       base: base ?? {},
+      conditionErrors: new Map(Object.entries(visibility?.errors ?? {})),
       toggleFold: (name: string) =>
         setFolded((current) => {
           const next = new Set(current)
@@ -941,14 +970,22 @@ export function PropertySheet({
           return next
         }),
     }),
-    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded, settings, base],
+    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded, settings, base, visibility?.errors],
   )
+  // Une propriété cachée par sa condition n'est pas rendue ; sa valeur reste dans l'objet.
+  const hiddenKey = (visibility?.hidden ?? []).join('\u0000')
+  const shownUi = useMemo(() => withoutProperties(uischema, hiddenKey ? hiddenKey.split('\u0000') : []), [uischema, hiddenKey])
   return (
     <SheetContext.Provider value={value}>
       <div className={`pg-sheet pg-${variant}`} role="group" aria-label={label}>
+        {visibility?.unavailable ? (
+          <p className="pg-condition-unavailable small muted" role="status">
+            {t('pgConditionUnavailable')}
+          </p>
+        ) : null}
         <JsonForms
           schema={sheetSchema}
-          uischema={uischema}
+          uischema={shownUi}
           data={data}
           renderers={SHEET_RENDERERS}
           cells={[]}

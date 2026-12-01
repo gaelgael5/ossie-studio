@@ -188,3 +188,62 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     )
     assert model.status_code == 200, model.text
     assert model.json()["proprietes"] == {"fin": COND}
+
+
+# --- Évaluation dans les grilles (ticket b808461a) ----------------------------------------
+
+OBJECTS = {
+    "cartographie/objets/app/a1.yaml": "cle: A1\ntype: app\nnom: Boutique\nproprietes:\n"
+    "  statut: actif\n  date_decommissionnement: '2027-01-01'\n",
+    "cartographie/objets/app/a2.yaml": "cle: A2\ntype: app\nnom: Vieux CRM\nproprietes:\n"
+    "  statut: obsolete\n",
+    "cartographie/types/app.extend.yaml": "proprietes:\n  date_decommissionnement:\n"
+    "    condition: '$.statut == \"obsolete\"'\n  documentation_x:\n    condition: '$.nom'\n",
+    "referentiels/notes/modele.extend.yaml": "proprietes:\n  fin:\n"
+    "    condition: '$.statut == \"obsolete\"'\n",
+}
+
+
+@pytest.fixture
+async def grid_space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+    space = await make_api_space(client, app, tmp_path)
+    notes = dump_values(
+        NOTES, [{"code": "a", "statut": "actif", "fin": "x"}, {"code": "b", "statut": "obsolete"}]
+    )
+    forge_edit(space, {type_path("app"): APP, **REF_FILES, values_path("notes"): notes, **OBJECTS})
+    return space
+
+
+async def test_au_chargement(grid_space: ApiSpace) -> None:
+    """Critère 1 : objet `actif` : `date_decommissionnement` cachée, sa valeur reste ;
+    `obsolete` : affichée. Une condition en erreur est rendue avec son message. Dans
+    une liste de valeurs : les propriétés cachées par ligne."""
+    client = grid_space.client
+    base = f"{grid_space.base}/cartographie/objets/app"
+    a1 = (await client.get(f"{base}/A1")).json()
+    assert a1["conditions"]["cachees"] == ["date_decommissionnement"]
+    assert a1["properties"]["date_decommissionnement"] == "2027-01-01"
+    assert "vrai ou faux" in a1["conditions"]["erreurs"]["documentation_x"]
+    a2 = (await client.get(f"{base}/A2")).json()
+    assert a2["conditions"]["cachees"] == []
+    refs = f"{grid_space.base}/referentiels"
+    values = (await client.get(f"{refs}/notes/valeurs")).json()
+    assert [v["code"] for v in values["values"]] == ["a", "b"]
+    assert values["conditions"] == [
+        {"cachees": ["fin"], "erreurs": {}},
+        {"cachees": [], "erreurs": {}},
+    ]
+
+
+async def test_en_direct(grid_space: ApiSpace) -> None:
+    """Critère 2 : l'objet en cours de saisie, évalué sans rien enregistrer."""
+    conditions = {"date_decommissionnement": OBSOLETE, "note": "$.statut"}
+    shown = await grid_space.client.post(
+        "/api/jslt-conditions", json={"conditions": conditions, "objet": {"statut": "obsolete"}}
+    )
+    assert shown.json()["cachees"] == []
+    assert list(shown.json()["erreurs"]) == ["note"]
+    hidden = await grid_space.client.post(
+        "/api/jslt-conditions", json={"conditions": conditions, "objet": {"statut": "actif"}}
+    )
+    assert hidden.json()["cachees"] == ["date_decommissionnement"]
