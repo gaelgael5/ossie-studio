@@ -6699,6 +6699,12 @@ body.split-dragging {
 .carto-neighbour-node:focus { outline: none; }
 .carto-neighbour-node:focus-visible circle { stroke: var(--text); stroke-width: 3; }
 .carto-neighbour-sample { stroke: var(--muted); stroke-width: 2; }
+/* Simulation d'indisponibilité (ticket 6ed7b6f2) : bordure pleine épaisse (direct) ou en
+   pointillé (indirect), pas seulement une couleur. */
+.carto-neighbour-impact-direct circle, .carto-neighbour-sample-direct { stroke: var(--danger-fg); stroke-width: 3.5; fill: var(--danger-bg); }
+.carto-neighbour-impact-indirect circle, .carto-neighbour-sample-indirect { stroke: var(--danger-fg); stroke-width: 2; stroke-dasharray: 3 2; fill: var(--panel); }
+.carto-neighbour-impacts { border-top: 1px solid var(--border); padding-top: 10px; gap: 6px; }
+.carto-neighbour-impact-list { list-style: none; margin: 0; padding: 0; gap: 4px 14px; flex-wrap: wrap; }
 .carto-neighbour-editor { flex: 1 1 100%; }
 /* Treemap (ticket faf9d73f) : une surface de hauteur fixe, des blocs positionnés en
    pixels ; un bloc du premier niveau a son nom en bandeau, ses blocs dedans. */

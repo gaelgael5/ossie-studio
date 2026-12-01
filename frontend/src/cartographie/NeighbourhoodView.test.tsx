@@ -175,3 +175,72 @@ describe('Vue « Voisinage » (ticket f0ac44f6)', () => {
     expect(JSON.parse(put.body!)).toEqual({ vues: [{ format: 'voisinage', relations: ['communique', 'supporte'], profondeur: 3 }] })
   })
 })
+
+// Ticket 6ed7b6f2 : simulation d'indisponibilité, 6 voisins directs et 6 au second cercle.
+
+const RING: CartoNeighbourhoodData = {
+  noeuds: [
+    n('C', 'Centre', 0),
+    ...Array.from({ length: 6 }, (_, i) => n(`D${i}`, `Direct ${i + 1}`, 1)),
+    ...Array.from({ length: 6 }, (_, i) => n(`I${i}`, `Indirect ${i + 1}`, 2)),
+  ],
+  aretes: [
+    ...Array.from({ length: 6 }, (_, i) => e(`A${i}`, 'communique', 'application/C', `application/D${i}`)),
+    ...Array.from({ length: 6 }, (_, i) => e(`B${i}`, 'communique', `application/D${i}`, `application/I${i}`)),
+  ],
+  relations: [{ slug: 'communique', title: 'Communique' }],
+  tronque_niveau: null,
+}
+
+function showRing(profondeur = 2) {
+  const view: CartoView = { format: 'voisinage', relations: ['communique'], profondeur, voisinage: RING }
+  const detail = { key: 'C', name: 'Centre', vues: [view] } as unknown as CartoObjectDetail
+  return render(
+    <MemoryRouter>
+      <ObjectViews detail={detail} />
+    </MemoryRouter>,
+  )
+}
+
+describe('Vue « Voisinage » : simulation d’indisponibilité (ticket 6ed7b6f2)', () => {
+  it('case cochée, profondeur 2 : 6 directs, 6 indirects, compteurs 6 / 6, légende (critère 1)', async () => {
+    showRing()
+    const user = userEvent.setup()
+    const box = screen.getByRole('checkbox', { name: 'Simuler l’indisponibilité de Centre' })
+    expect(box).not.toBeChecked()
+    await user.click(box)
+    expect(document.querySelectorAll('.carto-neighbour-impact-direct')).toHaveLength(6)
+    expect(document.querySelectorAll('.carto-neighbour-impact-indirect')).toHaveLength(6)
+    expect(screen.getByRole('button', { name: 'Direct 1, niveau 1, impact direct' })).toBeInTheDocument()
+    const panel = screen.getByRole('region', { name: 'Impacts' })
+    expect(panel).toHaveTextContent('Impacts directs : 6 · impacts indirects : 6')
+    expect(panel).toHaveTextContent('Distance 1')
+    expect(panel).toHaveTextContent('Distance 2')
+    const legend = screen.getByRole('group', { name: 'Légende' })
+    expect(legend).toHaveTextContent('Impact direct')
+    expect(legend).toHaveTextContent('Impact indirect')
+  })
+
+  it('profondeur 1 : aucun impact indirect (critère 2)', async () => {
+    showRing()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('checkbox', { name: 'Simuler l’indisponibilité de Centre' }))
+    await user.click(screen.getByRole('button', { name: 'Profondeur 1' }))
+    expect(document.querySelectorAll('.carto-neighbour-impact-indirect')).toHaveLength(0)
+    expect(screen.getByRole('region', { name: 'Impacts' })).toHaveTextContent('Impacts directs : 6 · impacts indirects : 0')
+  })
+
+  it('clic sur un objet de la liste : son détail (critère 3)', async () => {
+    showRing()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('checkbox', { name: 'Simuler l’indisponibilité de Centre' }))
+    await user.click(within(screen.getByRole('region', { name: 'Impacts' })).getByRole('button', { name: 'Indirect 3' }))
+    expect(await within(screen.getByRole('region', { name: /Indirect 3/ })).findByTestId('markdown')).toHaveTextContent('Doc **Indirect 3**')
+  })
+
+  it('case décochée : le graphe sans marque d’impact (critère 4)', () => {
+    showRing()
+    expect(document.querySelectorAll('[class*="carto-neighbour-impact-"]')).toHaveLength(0)
+    expect(screen.queryByRole('region', { name: 'Impacts' })).not.toBeInTheDocument()
+  })
+})

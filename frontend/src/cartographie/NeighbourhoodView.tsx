@@ -20,6 +20,13 @@ import type { ViewEditorProps, ViewFormat, ViewRenderProps } from './viewFormats
 // objet : ses arêtes et ses voisins directs en évidence. Clic sur un objet : sa
 // documentation ; sur une arête : la relation et son détail. Objets au clavier, du centre
 // vers l'extérieur.
+//
+// Simulation d'indisponibilité (ticket 6ed7b6f2) : une case « Simuler l'indisponibilité
+// de <objet> », décochée à l'ouverture. Cochée, l'impact se propage depuis l'objet par les
+// arêtes affichées : à distance 1, « impact direct » (bordure pleine épaisse), au-delà,
+// « impact indirect » (bordure en pointillé) — pas seulement une couleur ; un panneau
+// compte les impacts et les liste par distance, chaque objet cliquable. Changer la
+// profondeur met la simulation à jour.
 
 const DEFAULT_WIDTH = 900
 const HEIGHT = 460
@@ -73,6 +80,32 @@ export function radialLayout(nodes: CartoNeighbourNode[], edges: CartoNeighbourE
   return pos
 }
 
+/** La distance d'impact de chaque objet atteint depuis `center` en suivant les arêtes
+ * (dans les deux sens), de proche en proche ; l'objet lui-même à 0. */
+export function impactLevels(center: string, edges: CartoNeighbourEdge[]): Map<string, number> {
+  const next = new Map<string, string[]>()
+  const link = (from: string, to: string) => next.set(from, [...(next.get(from) ?? []), to])
+  for (const e of edges) {
+    link(e.source, e.cible)
+    link(e.cible, e.source)
+  }
+  const level = new Map<string, number>([[center, 0]])
+  let frontier = [center]
+  while (frontier.length > 0) {
+    const reached: string[] = []
+    for (const node of frontier) {
+      for (const other of next.get(node) ?? []) {
+        if (!level.has(other)) {
+          level.set(other, (level.get(node) ?? 0) + 1)
+          reached.push(other)
+        }
+      }
+    }
+    frontier = reached
+  }
+  return level
+}
+
 const activate = (event: KeyboardEvent, action: () => void) => {
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
@@ -89,6 +122,7 @@ export function NeighbourhoodRender({ view }: ViewRenderProps) {
   const [depth, setDepth] = useState(configured)
   const [hover, setHover] = useState<string | null>(null)
   const [picked, setPicked] = useState<Picked | null>(null)
+  const [simulate, setSimulate] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const width = useElementWidth(box, DEFAULT_WIDTH)
   if (!data) return null
@@ -110,8 +144,30 @@ export function NeighbourhoodRender({ view }: ViewRenderProps) {
   const pickNode = (n: CartoNeighbourNode) => setPicked((p) => (p?.kind === 'node' && p.ref === n.ref ? null : { kind: 'node', ref: n.ref, item: itemOf(n) }))
   const pickEdge = (e: CartoNeighbourEdge) => setPicked((p) => (p?.kind === 'edge' && p.ref === e.ref ? null : { kind: 'edge', ref: e.ref, edge: e }))
   const truncated = data.tronque_niveau !== null && depth >= data.tronque_niveau
+  // Simulation : la distance d'impact de chaque objet affiché (0 : l'objet de la fiche).
+  const center = nodes.find((x) => x.niveau === 0)
+  const impact = simulate && center ? impactLevels(center.ref, edges) : new Map<string, number>()
+  const impactOf = (ref: string) => {
+    const d = impact.get(ref)
+    return d === undefined || d === 0 ? null : d === 1 ? 'direct' : 'indirect'
+  }
+  const impacted = nodes.filter((x) => impactOf(x.ref) !== null)
+  const byDistance = [...new Set(impacted.map((x) => impact.get(x.ref) ?? 0))].sort((a, b) => a - b)
   return (
     <div className="stack carto-neighbour-zone">
+      {center ? (
+        <label className="row carto-matrix-only">
+          <input
+            type="checkbox"
+            checked={simulate}
+            onChange={(ev) => {
+              setSimulate(ev.target.checked)
+              setPicked(null)
+            }}
+          />
+          {t('cartoNeighbourSimulate', { name: center.name })}
+        </label>
+      ) : null}
       <div className="row carto-neighbour-depth" role="group" aria-label={t('cartoNeighbourDepth')}>
         <span className="muted small">{t('cartoNeighbourDepth')}</span>
         {[1, 2, 3].map((d) => (
@@ -158,11 +214,11 @@ export function NeighbourhoodRender({ view }: ViewRenderProps) {
               return (
                 <g
                   key={n.ref}
-                  className={`carto-neighbour-node carto-neighbour-level-${n.niveau}${nodeLit(n.ref) ? '' : ' dim'}${active ? ' active' : ''}`}
+                  className={`carto-neighbour-node carto-neighbour-level-${n.niveau}${impactOf(n.ref) ? ` carto-neighbour-impact-${impactOf(n.ref)}` : ''}${nodeLit(n.ref) ? '' : ' dim'}${active ? ' active' : ''}`}
                   style={{ opacity: nodeLit(n.ref) ? OPACITY[Math.min(n.niveau, OPACITY.length - 1)] : undefined }}
                   role="button"
                   tabIndex={0}
-                  aria-label={name}
+                  aria-label={impactOf(n.ref) ? t(impactOf(n.ref) === 'direct' ? 'cartoNeighbourNodeDirect' : 'cartoNeighbourNodeIndirect', { node: name }) : name}
                   aria-pressed={active}
                   data-level={n.niveau}
                   onClick={() => pickNode(n)}
@@ -191,7 +247,55 @@ export function NeighbourhoodRender({ view }: ViewRenderProps) {
             {r.title}
           </span>
         ))}
+        {simulate ? (
+          <>
+            <span className="row">
+              <svg width="16" height="16" aria-hidden="true">
+                <circle cx="8" cy="8" r="6" className="carto-neighbour-sample-direct" />
+              </svg>
+              {t('cartoNeighbourImpactDirect')}
+            </span>
+            <span className="row">
+              <svg width="16" height="16" aria-hidden="true">
+                <circle cx="8" cy="8" r="6" className="carto-neighbour-sample-indirect" />
+              </svg>
+              {t('cartoNeighbourImpactIndirect')}
+            </span>
+          </>
+        ) : null}
       </div>
+      {simulate ? (
+        <div className="stack carto-neighbour-impacts" role="region" aria-label={t('cartoNeighbourImpacts')}>
+          <div className="carto-detail-title">{t('cartoNeighbourImpacts')}</div>
+          <p className="small">
+            {t('cartoNeighbourImpactCounts', {
+              direct: impacted.filter((x) => impactOf(x.ref) === 'direct').length,
+              indirect: impacted.filter((x) => impactOf(x.ref) === 'indirect').length,
+            })}
+          </p>
+          {byDistance.map((d) => (
+            <div key={d} className="stack carto-neighbour-impact-group">
+              <span className="muted small">{t('cartoNeighbourImpactLevel', { level: d })}</span>
+              <ul className="row carto-neighbour-impact-list">
+                {impacted
+                  .filter((x) => impact.get(x.ref) === d)
+                  .map((x) => (
+                    <li key={x.ref}>
+                      <button
+                        type="button"
+                        className={`btn-link${picked?.kind === 'node' && picked.ref === x.ref ? ' active' : ''}`}
+                        aria-pressed={picked?.kind === 'node' && picked.ref === x.ref}
+                        onClick={() => pickNode(x)}
+                      >
+                        {x.name}
+                      </button>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      ) : null}
       {truncated ? <p className="info-note small">{t('cartoNeighbourTruncated', { max: 60 })}</p> : null}
       {picked?.kind === 'edge' ? (
         <div className="stack carto-matrix-counted" role="region" aria-label={t('cartoNeighbourRelation')}>
