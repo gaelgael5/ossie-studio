@@ -6256,6 +6256,57 @@ body.split-dragging {
 .carto-history-author {
   font-weight: 600;
 }
+/* Bloc « Historique » de la fiche d'un objet (ticket be3eddbc). */
+.carto-history-toggle {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.carto-history-commits {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.carto-history-commits > li {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.carto-history-commits > li:first-child {
+  border-top: 0;
+}
+.carto-history-head {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+.carto-history-message {
+  color: var(--muted);
+}
+.carto-history-changes {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+.carto-history-changes li:has(> .carto-history-long) {
+  list-style: none;
+}
+.carto-history-text {
+  max-height: 160px;
+  overflow: auto;
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
 .th-with-help {
   white-space: nowrap;
 }

@@ -154,7 +154,11 @@ export function PropertyHistoryButton({
                       <EntryLine entry={entry}>
                         {entry.changements.map((change) => (
                           <span key={change.chemin} className="carto-history-change">
-                            {change.chemin !== name ? <span className="mono small">{`${change.chemin.slice(name.length + 1)} : `}</span> : null}
+                            {change.chemin !== name ? (
+                              // Un sous-chemin (`contact.equipe` sous `contact`) : sa fin ;
+                              // sinon le chemin entier.
+                              <span className="mono small">{`${change.chemin.startsWith(`${name}.`) ? change.chemin.slice(name.length + 1) : change.chemin} : `}</span>
+                            ) : null}
                             <ChangeValues change={change} schema={change.chemin === name ? schema : undefined} settings={change.chemin === name ? settings : undefined} />
                           </span>
                         ))}
@@ -190,5 +194,126 @@ function EntryLine({ entry, children }: { entry: HistoryEntry; children: ReactNo
       <span aria-hidden="true">{' · '}</span>
       {children}
     </span>
+  )
+}
+
+const BLOCK_PAGE = 20
+/** Un texte long (au-delà d'une ligne) : « modifiée », l'avant et l'après dépliables. */
+const LONG_TEXT = 80
+
+function isLong(value: unknown): boolean {
+  return typeof value === 'string' && (value.length > LONG_TEXT || value.includes('\n'))
+}
+
+/** Un changement du bloc : « criticite : 3 → 4 », ou « description : modifiée » pour un
+ *  texte long, avec l'ancien et le nouveau texte dépliables. */
+function BlockChange({ change, schema, settings }: { change: ValueChange; schema?: Schema; settings?: PropertySettings }) {
+  const { t } = useTranslation()
+  if (isLong(change.avant) || isLong(change.apres)) {
+    return (
+      <details className="carto-history-long">
+        <summary>
+          <span className="mono small">{change.chemin}</span>
+          {' : '}
+          {t('cartoHistoryLongChanged')}
+        </summary>
+        <div className="carto-history-texts">
+          <p className="small muted">{t('cartoHistoryBefore')}</p>
+          <pre className="carto-history-text">{typeof change.avant === 'string' ? change.avant : '—'}</pre>
+          <p className="small muted">{t('cartoHistoryAfter')}</p>
+          <pre className="carto-history-text">{typeof change.apres === 'string' ? change.apres : '—'}</pre>
+        </div>
+      </details>
+    )
+  }
+  return (
+    <span className="carto-history-change">
+      <span className="mono small">{change.chemin}</span>
+      {' : '}
+      <ChangeValues change={change} schema={schema} settings={settings} />
+    </span>
+  )
+}
+
+/** Le bloc « Historique » de la fiche d'un objet (ticket be3eddbc) : replié par défaut,
+ *  chargé au dépliage seulement ; une entrée par commit, du plus récent au plus ancien
+ *  (date, auteur, message, propriétés changées), « Non commitée » en tête ; 20 commits,
+ *  puis « Voir plus ». */
+export function HistoryBlock({
+  source,
+  schema,
+  settings,
+}: {
+  source: HistorySource
+  /** Le schéma des propriétés du type : une valeur est rendue comme dans la grille. */
+  schema?: Schema | null
+  settings?: Record<string, PropertySettings>
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [shown, setShown] = useState(BLOCK_PAGE)
+  const history = useHistory(source, null, open)
+  const entries = history.data?.pages.flatMap((p) => p.entrees) ?? []
+  const props = ((schema?.properties ?? {}) as Record<string, Schema>)
+  const more = () => {
+    const next = shown + BLOCK_PAGE
+    setShown(next)
+    if (next > entries.length && history.hasNextPage) void history.fetchNextPage()
+  }
+  return (
+    <section className="panel carto-section carto-history-block" aria-label={t('cartoHistoryTitle')}>
+      <h2 className="carto-detail-title">
+        <button type="button" className="carto-history-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+          {t('cartoHistoryTitle')}
+        </button>
+      </h2>
+      {open ? (
+        <>
+          {history.isPending ? <p className="muted small">{t('loading')}</p> : null}
+          {history.error ? <p className="text-danger small">{errorMessages(t, history.error).join(' ')}</p> : null}
+          {history.data && entries.length === 0 ? <p className="muted small">{t('cartoHistoryEmpty')}</p> : null}
+          {entries.length > 0 ? (
+            <ol className="carto-history-commits">
+              {entries.slice(0, shown).map((entry, i) => (
+                <li key={entry.commit ?? `pending-${i}`}>
+                  <p className="carto-history-head">
+                    <HistoryWhen entry={entry} />
+                    {entry.auteur ? (
+                      <>
+                        <span aria-hidden="true">{' · '}</span>
+                        <span className="carto-history-author">{entry.auteur}</span>
+                      </>
+                    ) : null}
+                    {entry.message ? (
+                      <>
+                        <span aria-hidden="true">{' · '}</span>
+                        <span className="carto-history-message">{entry.message}</span>
+                      </>
+                    ) : null}
+                  </p>
+                  {entry.illisible ? (
+                    <p className="small text-warn">{t('cartoHistoryIllegible')}</p>
+                  ) : (
+                    <ul className="carto-history-changes">
+                      {entry.changements.map((change) => (
+                        <li key={change.chemin}>
+                          <BlockChange change={change} schema={props[change.chemin]} settings={settings?.[change.chemin]} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ol>
+          ) : null}
+          {entries.length > shown || history.hasNextPage ? (
+            <button type="button" className="btn btn-sm" disabled={history.isFetchingNextPage} onClick={more}>
+              {t('cartoHistoryMore')}
+            </button>
+          ) : null}
+        </>
+      ) : null}
+    </section>
   )
 }

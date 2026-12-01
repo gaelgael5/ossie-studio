@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
 import type { ConditionState } from '../apiClient'
-import type { HistorySource } from './ValueHistory'
+import { type HistorySource, HistoryBlock } from './ValueHistory'
 import type {
   ArchimateTypeInfo,
   CartoCatalog,
@@ -586,6 +586,16 @@ function ObjectEditor({
             onOpen={(p) => setOpened((list) => [...list, p])}
           />
         )
+        // L'historique des valeurs (ticket be3eddbc) : sous les propriétés (et sous les
+        // présentations et vues des relations), replié, chargé au dépliage.
+        const historyBlock =
+          !isNew && detail ? (
+            <HistoryBlock
+              source={{ spaceId, branchId, ref: detail.ref }}
+              schema={schema}
+              settings={detail.proprietes ?? undefined}
+            />
+          ) : null
         const relationsBlock = (
           <>
           {detail ? (
@@ -664,7 +674,10 @@ function ObjectEditor({
               )}
               <ObjectViews detail={detail} />
             </div>
-            <div className="stack">{propertiesBlock}</div>
+            <div className="stack">
+              {propertiesBlock}
+              {historyBlock}
+            </div>
             <div className="stack">{sideBlocks}</div>
           </div>
         ) : (
@@ -672,6 +685,7 @@ function ObjectEditor({
             <div className="stack">
               {identityBlock}
               {propertiesBlock}
+              {historyBlock}
             </div>
             <div className="stack">
               {relationsBlock}
