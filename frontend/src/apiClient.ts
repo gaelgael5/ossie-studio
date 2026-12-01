@@ -2432,6 +2432,25 @@ export interface CartoModelBody {
 // --- Processus BPMN de la cartographie (epic « Cartographie — processus BPMN », 7e061c3e) ---
 
 /** Un objet de la cartographie tel que le voit l'éditeur BPMN (`ReferencedObject`). */
+/** Le serveur de mail Listmonk (ticket 97b00ec2) : jamais la valeur du secret. */
+export interface MailServer {
+  enabled: boolean
+  url: string
+  secret_slug: string | null
+  from_email: string
+  from_name: string
+  secrets: { slug: string; label: string }[]
+  templates: { expected: number; synced: { message: string; language: string; synced_at: string }[] }
+}
+
+export interface MailServerBody {
+  enabled: boolean
+  url: string
+  secret_slug: string | null
+  from_email: string
+  from_name: string
+}
+
 export interface CartoBpmnObject {
   cle: string
   nom: string
@@ -3015,6 +3034,16 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ email }) },
     ),
 
+  // Serveur de mail Listmonk (epic Inscription, ticket 97b00ec2).
+  getMailServer: () => apiFetch<MailServer>('/api/mail/server'),
+  saveMailServer: (body: MailServerBody) =>
+    apiFetch<MailServer>('/api/mail/server', { method: 'PUT', body: JSON.stringify(body) }),
+  testMailServer: (body: MailServerBody) =>
+    apiFetch<{ ok: boolean }>('/api/mail/server/test', { method: 'POST', body: JSON.stringify(body) }),
+  syncMailTemplates: () =>
+    apiFetch<MailServer & { created: number; updated: number }>('/api/mail/templates/sync', { method: 'POST' }),
+  sendTestMail: (to: string) =>
+    apiFetch<{ ok: boolean }>('/api/mail/test', { method: 'POST', body: JSON.stringify({ to }) }),
   listSecrets: (category?: string) =>
     apiFetch<{
       secrets: {

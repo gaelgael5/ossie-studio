@@ -6802,3 +6802,7 @@ body.split-dragging {
 .viewpoint-picker-purpose p { margin: 6px 0 0; white-space: normal; line-height: 1.45; }
 .viewpoint-picker-chosen { white-space: normal; }
 .dialog-head-help { margin-left: auto; }
+
+/* Page « Serveur de mail » (ticket 97b00ec2). */
+.mail-enabled { gap: 8px; align-items: center; font-weight: 600; }
+.mail-test-to { max-width: 320px; }

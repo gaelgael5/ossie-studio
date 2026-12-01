@@ -28,6 +28,8 @@ SECRET_USAGES: tuple[SecretUsage, ...] = (
     SecretUsage("connections", "secret_slug", "connection", "label"),
     SecretUsage("oidc_connectors", "client_secret_slug", "oidc_connector", "label"),
     SecretUsage("db_connections", "secret_slug", "db_connection", "label"),
+    # Le serveur de mail Listmonk (ticket 97b00ec2) : une seule ligne, libellée par son URL.
+    SecretUsage("mail_server", "secret_slug", "mail_server", "url"),
 )
 
 # État que prend un usager éprouvé quand la valeur de son secret change : le
