@@ -226,21 +226,6 @@ export function RelationLabels({
                 />
               </label>
               <label className="row carto-labels-margin">
-                {t('cartoLabelsWidth')}
-                <input
-                  type="number"
-                  className="input"
-                  min={MIN_WIDTH}
-                  max={MAX_WIDTH}
-                  step={10}
-                  placeholder={String(DEFAULT_WIDTH)}
-                  aria-label={t('cartoLabelsWidthOf', { rank })}
-                  value={row.width}
-                  disabled={readOnly}
-                  onChange={(e) => update(index, { width: e.target.value })}
-                />
-              </label>
-              <label className="row carto-labels-margin">
                 {t('cartoLabelsMarginBottom')}
                 <input
                   type="number"
@@ -253,6 +238,21 @@ export function RelationLabels({
                   value={row.bottom}
                   disabled={readOnly}
                   onChange={(e) => update(index, { bottom: e.target.value })}
+                />
+              </label>
+              <label className="row carto-labels-margin">
+                {t('cartoLabelsWidth')}
+                <input
+                  type="number"
+                  className="input"
+                  min={MIN_WIDTH}
+                  max={MAX_WIDTH}
+                  step={10}
+                  placeholder={String(DEFAULT_WIDTH)}
+                  aria-label={t('cartoLabelsWidthOf', { rank })}
+                  value={row.width}
+                  disabled={readOnly}
+                  onChange={(e) => update(index, { width: e.target.value })}
                 />
               </label>
               {!readOnly ? (
