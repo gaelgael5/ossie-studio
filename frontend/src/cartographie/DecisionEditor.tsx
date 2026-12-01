@@ -2,14 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CartoDmnObject } from '../apiClient'
 import { ErrorList } from '../components/ErrorList'
-import { DMN_CHANGE_EVENT, DMN_TAG, loadUrbanDmn } from './urbanDmn'
-import type { DmnElement } from './urbanDmn'
+import { DMN_CHANGE_EVENT, DMN_TAG, DMN_VIEW_EVENT, loadUrbanDmn } from './urbanDmn'
+import type { DmnElement, DmnViewDetail } from './urbanDmn'
 
 // L'éditeur d'une décision (ticket 370d1409) : l'élément `<urban-dmn>`, qui reçoit le
 // XML tel quel et les objets référencés avec leur nom à jour (il les applique). Son thème
 // suit celui d'Ossie par le raccord `--urban-dmn-*` de styles.css. Le composant montre
 // soit le schéma, soit la table d'une décision (pas les deux côte à côte) : `view` passe
-// de l'un à l'autre. Sans le droit d'écrire, il s'ouvre en lecture seule (urban-dmn 0.1.1,
+// de l'un à l'autre. Le composant prévient de chaque changement de vue, même venu d'un
+// geste dans l'éditeur (« Back to Diagram », table ouverte depuis le schéma) : `onViewChange`
+// garde le sélecteur de la page d'accord (ticket 4087580f). Sans le droit d'écrire, il s'ouvre en lecture seule (urban-dmn 0.1.1,
 // ticket 9bdd5298) : on navigue, on ouvre la table, rien ne se modifie.
 
 export type DecisionView = 'schema' | 'table'
@@ -22,19 +24,21 @@ interface Props {
   readOnly?: boolean
   /** À chaque modification du modèle (indicateur « modifié »). */
   onChanged?: () => void
+  /** À chaque changement de la vue affichée, quelle qu'en soit l'origine. */
+  onViewChange?: (view: DecisionView) => void
   /** Une fois la décision ouverte : l'élément, pour la pose et l'enregistrement. */
   onReady?: (element: DmnElement) => void
 }
 
-export function DecisionEditor({ xml, references, view, readOnly = false, onChanged, onReady }: Props) {
+export function DecisionEditor({ xml, references, view, readOnly = false, onChanged, onViewChange, onReady }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const element = useRef<DmnElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [opened, setOpened] = useState(0)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ references, onChanged, onReady })
-  latest.current = { references, onChanged, onReady }
+  const latest = useRef({ references, onChanged, onViewChange, onReady })
+  latest.current = { references, onChanged, onViewChange, onReady }
 
   useEffect(() => {
     let cancelled = false
@@ -49,6 +53,10 @@ export function DecisionEditor({ xml, references, view, readOnly = false, onChan
           resolveObjectName: (ref) => latest.current.references.find((r) => r.cle === ref.cle)?.nom,
         }
         created.addEventListener(DMN_CHANGE_EVENT, () => latest.current.onChanged?.())
+        created.addEventListener(DMN_VIEW_EVENT, (event) => {
+          const detail = (event as CustomEvent<DmnViewDetail>).detail
+          if (detail?.vue === 'schema' || detail?.vue === 'table') latest.current.onViewChange?.(detail.vue)
+        })
         container.replaceChildren(created)
         created.setXml(xml, { referencedObjects: references })
         if (created.lastError) {
@@ -69,12 +77,14 @@ export function DecisionEditor({ xml, references, view, readOnly = false, onChan
     }
   }, [xml, references, readOnly])
 
+  // N'agit que si la vue demandée n'est pas déjà celle affichée : une table ouverte par un
+  // geste dans l'éditeur remonte par `onViewChange`, sans rouvrir la première décision.
   useEffect(() => {
     const current = element.current
     if (!current || opened === 0) return
-    if (view === 'table') {
+    if (view === 'table' && current.openedDecisionId === undefined) {
       current.openDecisionTable().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-    } else if (current.openedDecisionId !== undefined) {
+    } else if (view === 'schema' && current.openedDecisionId !== undefined) {
       current.closeDecisionTable()
     }
   }, [view, opened])

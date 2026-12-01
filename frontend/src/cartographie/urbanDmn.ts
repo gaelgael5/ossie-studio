@@ -11,6 +11,13 @@ export const DMN_ASSETS = '/api/dmn'
 export const DMN_TAG = 'urban-dmn'
 /** L'événement émis après chaque modification du modèle (`CHANGE_EVENT`). */
 export const DMN_CHANGE_EVENT = 'urban-dmn-change'
+/** L'événement émis à chaque changement de la vue affichée, quelle qu'en soit l'origine
+ * (méthode de l'hôte ou geste dans l'éditeur, « Back to Diagram »…) : `VIEW_EVENT` (0.1.1).
+ * Il n'émet jamais `urban-dmn-change`. */
+export const DMN_VIEW_EVENT = 'urban-dmn-view'
+
+/** Le contenu de `urban-dmn-view` (`ViewDetail`). */
+export type DmnViewDetail = { vue: 'schema' } | { vue: 'table'; decisionId: string }
 
 export interface DmnObjectRef {
   cle: string

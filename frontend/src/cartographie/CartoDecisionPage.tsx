@@ -82,8 +82,10 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const data = decision.data
   const detail = data?.detail_of ?? null
   const asking = canWrite && data !== undefined && !detail && !continued
-  // L'éditeur s'ouvre pour tous ; il ne modifie que pour qui a le droit d'écrire.
-  const showEditor = data !== undefined && !asking
+  // L'éditeur s'ouvre pour tous ; il ne modifie que pour qui a le droit d'écrire. Le droit
+  // n'est connu qu'avec la session : sans l'attendre, l'éditeur serait monté en lecture
+  // seule, puis recréé.
+  const showEditor = session.data !== undefined && data !== undefined && !asking
   const editing = canWrite && showEditor
   const content = useQuery({
     queryKey: [...summaryKey, 'contenu'],
@@ -280,6 +282,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                 view={view}
                 readOnly={!editing}
                 onChanged={editing ? () => setDirty(true) : undefined}
+                onViewChange={setView}
                 onReady={(opened) => {
                   element.current = opened
                   setReady(true)
