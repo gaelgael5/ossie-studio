@@ -66,7 +66,7 @@ describe('SecretsPage — secret Listmonk (ticket 5d38be0c)', () => {
     const bodies: unknown[] = []
     vi.stubGlobal(
       'fetch',
-      vi.fn((path: string, init?: RequestInit) => {
+      vi.fn((_path: string, init?: RequestInit) => {
         if (init?.method === 'POST') bodies.push(JSON.parse(String(init.body)))
         const body =
           (init?.method ?? 'GET') === 'GET'
