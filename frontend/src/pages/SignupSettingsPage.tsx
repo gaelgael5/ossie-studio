@@ -17,6 +17,7 @@ import { useSession } from '../hooks'
 // booléens, jamais les domaines. Lecture : settings:read ; modification : settings:write.
 
 type Form = {
+  public_url: string
   signup_enabled: boolean
   domains: string
   profile_id: string
@@ -26,6 +27,7 @@ type Form = {
 
 function formOf(s: SignupSettings): Form {
   return {
+    public_url: s.public_url,
     signup_enabled: s.signup_enabled,
     domains: s.allowed_domains.join('\n'),
     profile_id: s.profile_id ?? '',
@@ -51,6 +53,7 @@ export function SignupSettingsPage() {
   const save = useMutation({
     mutationFn: () =>
       api.saveSignupSettings({
+        public_url: form!.public_url.trim(),
         signup_enabled: form!.signup_enabled,
         // Une ligne ou une virgule par domaine ; le serveur range en minuscules sans doublon.
         allowed_domains: form!.domains.split(/[\n,;]/).map((d) => d.trim()).filter(Boolean),
@@ -143,6 +146,27 @@ export function SignupSettingsPage() {
           </section>
           <section className="panel stack" aria-label={t('signupLinks')}>
             <h2 className="carto-detail-title">{t('signupLinks')}</h2>
+            {/* Ticket 8d42cd94 (Gael : « le paramétrage du domaine ») : rangée en base,
+                prioritaire sur PUBLIC_BASE_URL, effet immédiat (mails, retour OIDC). */}
+            <div className="field">
+              <label className="field-label" htmlFor="signup-public-url">
+                {t('signupPublicUrl')}
+              </label>
+              <input
+                id="signup-public-url"
+                className="input signup-public-url"
+                placeholder={data.public_url_configured || 'https://studio.exemple.fr'}
+                value={form.public_url}
+                disabled={readOnly}
+                onChange={(e) => update({ public_url: e.target.value })}
+              />
+              <span className="field-hint">
+                {t('signupPublicUrlHint')}{' '}
+                {data.public_url_effective
+                  ? t(`signupPublicUrlUsed_${data.public_url_source}`, { url: data.public_url_effective })
+                  : t('signupPublicUrlUsed_none')}
+              </span>
+            </div>
             <div className="field">
               <label className="field-label" htmlFor="signup-minutes">
                 {t('signupMinutes')}

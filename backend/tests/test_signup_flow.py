@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from tests.conftest import bootstrap_admin, db_fetchval
+from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD, bootstrap_admin, db_fetchval, login
 from tests.fake_listmonk import FakeListmonk, configure
 
 PASSWORD = "un-mot-de-passe-solide"
@@ -46,6 +46,10 @@ def _token(mail: dict[str, object]) -> str:
     link = str(mail["data"]["lien"])  # type: ignore[index]
     assert link.startswith(APP), link
     return parse_qs(urlsplit(link).query)["jeton"][0]
+
+
+async def login_admin(client: AsyncClient) -> None:
+    await login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
 
 
 async def _visitor(app: FastAPI) -> AsyncClient:
@@ -297,3 +301,38 @@ async def test_mot_de_passe_oublie_desactive(
     await db_fetchval(app, "UPDATE signup_settings SET reset_enabled = false RETURNING 1")
     refused = await client.post("/api/auth/password/forgot", json={"email": "a@exemple.fr"})
     assert refused.json()["error"] == "signup_disabled"
+
+
+async def test_adresse_publique_de_la_page_prioritaire_et_sans_redemarrage(
+    client: AsyncClient, app: FastAPI, ready: FakeListmonk
+) -> None:
+    """Ticket 8d42cd94 : l'adresse réglée sur la page sert aussitôt aux liens des mails et
+    à l'URL de retour OIDC ; vidée, la configuration (PUBLIC_BASE_URL) reprend."""
+    from ossie_studio.signup import public_url
+
+    await login_admin(client)
+    current = (await client.get("/api/signup/settings")).json()
+    fields = ("signup_enabled", "allowed_domains", "profile_id", "reset_enabled", "link_minutes")
+    body = {k: current[k] for k in fields}
+    bad = await client.put(
+        "/api/signup/settings", json={**body, "public_url": "https://x.fr/chemin"}
+    )
+    assert "signup_public_url_invalid" in bad.json()["error_args"]["fields"]
+    saved = await client.put(
+        "/api/signup/settings", json={**body, "public_url": "https://ossie.exemple.org/"}
+    )
+    assert saved.json()["public_url"] == "https://ossie.exemple.org"
+    assert saved.json()["public_url_source"] == "page"
+    assert app.state.settings.public_base_url == "https://ossie.exemple.org"
+    await client.post("/api/logout")
+    await client.post(
+        "/api/auth/signup",
+        json={"email": "url@exemple.fr", "display_name": "U", "password": PASSWORD},
+    )
+    link = str(ready.last_to("url@exemple.fr")["data"]["lien"])
+    assert link.startswith("https://ossie.exemple.org/inscription/confirmer?jeton=")
+    # Vidée : la configuration reprend (ici vide), puis l'adresse relevée.
+    await login_admin(client)
+    cleared = await client.put("/api/signup/settings", json={**body, "public_url": ""})
+    assert cleared.json()["public_url_source"] == "relevee"
+    assert app.state.settings.public_base_url == public_url.configured(app) == ""

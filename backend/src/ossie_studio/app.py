@@ -97,6 +97,7 @@ from ossie_studio.mcp_surface.server import build_session_manager
 from ossie_studio.oauth.routes import OAuthEndpoints
 from ossie_studio.oauth.service import db_purge_oauth, resolve_oauth_token
 from ossie_studio.oidc.login_routes import router as oidc_login_router
+from ossie_studio.signup import public_url
 from ossie_studio.sources.collect import SourceCollector
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.jobs import CollectJobs
@@ -159,6 +160,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Serveur d'autorisation de la surface MCP (a besoin du pool).
         app.state.oauth_endpoints = OAuthEndpoints(pool, app.state.crypto)
         await run_migrations(pool)
+        # Adresse publique réglée sur la page Inscriptions (ticket 8d42cd94) : prioritaire
+        # sur PUBLIC_BASE_URL.
+        async with pool.acquire() as conn:
+            await public_url.load(app, conn)
         # Espaces de travail temporaires (enabler 7111d6f7) : verrou PostgreSQL par branche
         # de base ; ce qu'un arrêt brutal a laissé est supprimé au démarrage.
         app.state.worktrees = TempWorkspaces(

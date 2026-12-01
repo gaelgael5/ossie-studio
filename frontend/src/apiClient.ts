@@ -2501,11 +2501,17 @@ export interface SignupSettings {
   profile_id: string | null
   reset_enabled: boolean
   link_minutes: number
+  /** Adresse publique réglée sur la page (ticket 8d42cd94) ; vide : la configuration. */
+  public_url: string
+  public_url_configured: string
+  public_url_effective: string
+  public_url_source: 'page' | 'config' | 'relevee' | 'none'
   profiles: { id: string; name: string }[]
   offered: { signup: boolean; reset: boolean; suspended: 'mail' | 'profile' | 'url' | null }
 }
 
 export interface SignupSettingsBody {
+  public_url: string
   signup_enabled: boolean
   allowed_domains: string[]
   profile_id: string | null

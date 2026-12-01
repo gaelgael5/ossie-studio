@@ -7287,3 +7287,4 @@ body.split-dragging {
 /* Liens « Créer un compte » / « Mot de passe oublié ? » (epic Inscription). */
 .login-extra { margin: 0; text-align: center; color: var(--muted); }
 .mail-new-secret { max-width: 640px; }
+.signup-public-url { max-width: 480px; }

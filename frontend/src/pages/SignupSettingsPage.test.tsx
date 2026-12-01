@@ -14,6 +14,10 @@ const SETTINGS = {
   profile_id: null,
   reset_enabled: false,
   link_minutes: 60,
+  public_url: '',
+  public_url_configured: '',
+  public_url_effective: 'http://192.168.10.243:8083',
+  public_url_source: 'relevee',
   profiles: [{ id: 'p1', name: 'Lecteur' }],
   offered: { signup: false, reset: false, suspended: null },
 }
@@ -55,9 +59,12 @@ describe('Inscriptions', () => {
     const minutes = screen.getByLabelText('Durée de validité des liens (minutes)')
     await user.clear(minutes)
     await user.type(minutes, '30')
+    expect(screen.getByText(/relevée chez l’administrateur : http:\/\/192.168.10.243:8083/)).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Adresse publique de l’application'), 'https://studio.exemple.fr')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0]).toEqual({
+      public_url: 'https://studio.exemple.fr',
       signup_enabled: true,
       allowed_domains: ['Exemple.fr', 'filiale.exemple.fr'],
       profile_id: 'p1',

@@ -39,12 +39,14 @@ class SignupSettings:
     link_minutes: int = DEFAULT_MINUTES
     # L'adresse de l'application vue par l'administrateur (liens des mails).
     app_url: str = ""
+    # L'adresse publique réglée sur la page (ticket 8d42cd94) ; vide : la configuration.
+    public_url: str = ""
 
 
 async def db_get(conn: asyncpg.Connection) -> SignupSettings:
     row = await conn.fetchrow(
         "SELECT signup_enabled, allowed_domains, profile_id, reset_enabled, link_minutes, "
-        "app_url FROM signup_settings WHERE id = 1"
+        "app_url, public_url FROM signup_settings WHERE id = 1"
     )
     if row is None:
         return SignupSettings()
@@ -55,6 +57,7 @@ async def db_get(conn: asyncpg.Connection) -> SignupSettings:
         reset_enabled=row["reset_enabled"],
         link_minutes=row["link_minutes"],
         app_url=row["app_url"],
+        public_url=row["public_url"],
     )
 
 
@@ -119,10 +122,10 @@ async def db_save(
     pour les liens envoyés par mail quand `public_base_url` n'est pas configurée."""
     await conn.execute(
         "INSERT INTO signup_settings (id, signup_enabled, allowed_domains, profile_id, "
-        "reset_enabled, link_minutes, updated_by, updated_at, app_url) "
-        "VALUES (1, $1, $2, $3, $4, $5, $6, now(), $7) ON CONFLICT (id) DO UPDATE SET "
+        "reset_enabled, link_minutes, updated_by, updated_at, app_url, public_url) "
+        "VALUES (1, $1, $2, $3, $4, $5, $6, now(), $7, $8) ON CONFLICT (id) DO UPDATE SET "
         "signup_enabled = $1, allowed_domains = $2, profile_id = $3, reset_enabled = $4, "
-        "link_minutes = $5, updated_by = $6, updated_at = now(), "
+        "link_minutes = $5, updated_by = $6, updated_at = now(), public_url = $8, "
         "app_url = COALESCE(NULLIF($7, ''), signup_settings.app_url)",
         settings.signup_enabled,
         settings.allowed_domains,
@@ -131,6 +134,7 @@ async def db_save(
         settings.link_minutes,
         user_id,
         app_url,
+        settings.public_url,
     )
 
 
