@@ -6891,3 +6891,8 @@ body.split-dragging {
   padding: 10px 16px 14px;
   border-top: 1px dashed var(--border);
 }
+
+/* Fenêtre « Rattacher » : objets rangés par type admis (ticket 3a4044cb). */
+.carto-attach-groups { max-height: 50vh; overflow-y: auto; gap: 12px; }
+.carto-attach-group .carto-detail-title { margin-bottom: 4px; }
+.carto-attach-new { border-top: 1px solid var(--border); padding-top: 12px; }

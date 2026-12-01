@@ -27,7 +27,7 @@ from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.decision import ATTACHABLE
-from ossie_studio.cartographie.process_tools import related
+from ossie_studio.cartographie.process_tools import admitted_types, related
 from ossie_studio.cartographie.space import Cartographie
 
 INPUT_DATA = "inputData"
@@ -160,6 +160,14 @@ _ATTACHABLE_BY_ELEMENT: dict[str, tuple[str, ...]] = {
     INPUT_DATA: ATTACHABLE["input_data"],
     KNOWLEDGE_SOURCE: ATTACHABLE["knowledge_source"],
 }
+
+
+def decision_attach_types(
+    space: Cartographie, element: str, cat: Catalog | None = None
+) -> dict[str, list[dict[str, str]]]:
+    """Les types admis par un élément du dessin DMN (ticket 3a4044cb), pour que la
+    fenêtre « Rattacher » montre aussi les types sans objet."""
+    return admitted_types(space, _ATTACHABLE_BY_ELEMENT.get(element, ()), cat)
 
 
 def decision_attach_choices(

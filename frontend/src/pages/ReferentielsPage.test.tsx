@@ -429,3 +429,19 @@ describe('Référentiels — supprimer un référentiel (ticket e2518639)', () =
     expect(screen.queryByRole('button', { name: 'Supprimer le référentiel' })).toBeNull()
   })
 })
+
+describe('Référentiels — bouton Aide (ticket 2557e78c)', () => {
+  it('liste seule : l’aide de la liste ; un référentiel ouvert : l’aide de sa fiche', async () => {
+    setup('/referentiels')
+    const listHelp = await screen.findByRole('link', { name: 'Aide' })
+    expect(listHelp).toHaveAttribute('href', 'https://github.com/gaelgael5/ossie-studio/wiki/R%C3%A9f%C3%A9rentiels')
+  })
+
+  it('dans la fiche d’un référentiel, une seule aide : celle de la fiche', async () => {
+    setup('/referentiels/delais')
+    await screen.findByRole('heading', { name: 'Délais' })
+    const links = screen.getAllByRole('link', { name: 'Aide' })
+    expect(links).toHaveLength(1)
+    expect(links[0]).toHaveAttribute('href', 'https://github.com/gaelgael5/ossie-studio/wiki/Fiche-r%C3%A9f%C3%A9rentiel')
+  })
+})

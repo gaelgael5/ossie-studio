@@ -2442,6 +2442,13 @@ export interface CartoBpmnObject {
   type: string
 }
 
+/** Ce qu'un élément d'un diagramme BPMN ou DMN admet au rattachement (ticket 3a4044cb) :
+ *  les types ArchiMate attendus et les types de l'espace bâtis dessus, même sans objet. */
+export interface CartoAttachAdmitted {
+  archimate: { name: string; label: string }[]
+  types: { slug: string; title: string; archimate: string }[]
+}
+
 /** La relation qui manque à un objet posé (l'écran en fait la phrase et l'action). */
 export interface CartoBpmnMissing {
   code: 'process_drop_not_linked'
@@ -3784,7 +3791,7 @@ export const api = {
   /** Les objets qu'un élément existant d'une décision peut désigner (rattachement après
    *  coup, ticket 1112c0c0) : même forme qu'un outil, triés par nom. */
   listCartoDecisionAttachable: (spaceId: string, branchId: string, key: string, element: string) =>
-    apiFetch<{ element: string; objets: CartoDmnTool[] }>(
+    apiFetch<{ element: string; objets: CartoDmnTool[] } & CartoAttachAdmitted>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/rattachables?element=${encodeURIComponent(element)}`,
     ),
   saveCartoDecision: (spaceId: string, branchId: string, key: string, content: string) =>
@@ -3912,7 +3919,7 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/pose/${cartoRefPath(objectKey)}?collaboration=${encodeURIComponent(collaboration)}`,
     ),
   listCartoProcessAttachable: (spaceId: string, branchId: string, key: string, element: string) =>
-    apiFetch<{ element: string; objets: CartoBpmnObject[] }>(
+    apiFetch<{ element: string; objets: CartoBpmnObject[] } & CartoAttachAdmitted>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/rattachables?element=${encodeURIComponent(element)}`,
     ),
   saveCartoProcess: (spaceId: string, branchId: string, key: string, content: string) =>

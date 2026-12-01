@@ -21,6 +21,7 @@ from ossie_studio.cartographie.process import (
 )
 from ossie_studio.cartographie.process_tools import (
     attach_choices,
+    attach_types,
     members,
     process_drop,
     process_toolbox,
@@ -211,6 +212,25 @@ def test_objets_rattachables_par_element(carto: Cartographie) -> None:
     assert attach_choices(carto, "bpmn:Task") == []
 
 
+def test_types_admis_par_element(carto: Cartographie) -> None:
+    """Ticket 3a4044cb (Gael : « une fenêtre dans laquelle on voit la liste de rôle et de
+    type spécialisé et constater qu'elle est vide ») : ce que l'élément attend (type
+    ArchiMate et son libellé), et les types de l'espace bâtis dessus, même sans objet."""
+    lanes = attach_types(carto, "bpmn:Lane")
+    assert lanes == {
+        "archimate": [{"name": "BusinessRole", "label": "Rôle métier"}],
+        "types": [{"slug": "role", "title": "Rôle", "archimate": "BusinessRole"}],
+    }
+    # Un type bâti sur le type attendu compte même sans objet ; un autre jamais.
+    external = replace(carto.types["role"], slug="role-externe", title="Rôle externe")
+    carto.types["role-externe"] = external
+    slugs = [t["slug"] for t in attach_types(carto, "bpmn:Lane")["types"]]
+    assert slugs == ["role", "role-externe"]
+    # Le diagramme entier : seuls les types qui se détaillent en BPMN.
+    assert [t["slug"] for t in attach_types(carto, "bpmn:Process")["types"]] == ["processus-metier"]
+    assert attach_types(carto, "bpmn:Task") == {"archimate": [], "types": []}
+
+
 # --- Par l'API -----------------------------------------------------------------------------
 
 
@@ -261,6 +281,8 @@ async def test_api_processus_non_rattache_et_rattachables(space: ApiSpace) -> No
         _url(space, "/PRC-RETOURS/rattachables"), params={"element": "bpmn:Lane"}
     )
     assert [o["cle"] for o in lanes.json()["objets"]] == ["ROL-LIVREUR", "ROL-VENDEUR"]
+    assert lanes.json()["archimate"] == [{"name": "BusinessRole", "label": "Rôle métier"}]
+    assert [t["slug"] for t in lanes.json()["types"]] == ["role"]
 
 
 async def test_api_enregistrer_le_xml_du_composant(space: ApiSpace) -> None:

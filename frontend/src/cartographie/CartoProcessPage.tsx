@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { CartoBpmnObject, CartoObjectSummary } from '../apiClient'
+import type { CartoAttachAdmitted, CartoBpmnObject, CartoObjectSummary } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -12,11 +12,13 @@ import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { cartoObjectPath } from './ObjectsTab'
-import { AttachProcessDialog, AttachPrompt, ObjectPickerDialog } from './ProcessDialogs'
+import { AttachProcessDialog, AttachPrompt } from './ProcessDialogs'
+import { AttachDialog } from './AttachDialog'
 import { ProcessEditor } from './ProcessEditor'
 import { PROCESSES_TAB_PATH } from './ProcessesTab'
 import { RelateDialog } from './RelateDialog'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
+import { WikiHelp } from '../components/WikiHelp'
 
 // Page d'un processus BPMN de la cartographie (on y arrive par « Ouvrir », par l'import
 // ou par la fiche d'un processus métier ; ticket 7e061c3e) : l'éditeur urban-bpmn y
@@ -57,7 +59,13 @@ export function CartoProcessPage() {
 }
 
 type Relating = { source: CartoObjectSummary; target: CartoObjectSummary; archimate: string }
-type Picking = { choices: CartoBpmnObject[]; current?: string; resolve: (chosen: CartoBpmnObject | null) => void }
+type Picking = {
+  choices: CartoBpmnObject[]
+  admitted: CartoAttachAdmitted
+  element: string
+  current?: string
+  resolve: (chosen: CartoBpmnObject | null) => void
+}
 
 function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; branchId: string; processKey: string }) {
   const { t } = useTranslation()
@@ -132,7 +140,8 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
       attach: async (context) => {
         const answer = await api.listCartoProcessAttachable(spaceId, branchId, processKey, context.type)
         return new Promise<CartoBpmnObject | null>((resolve) =>
-          setPicking({ choices: answer.objets, current: context.cle, resolve }),
+          setPicking({ choices: answer.objets, admitted: { archimate: answer.archimate ?? [], types: answer.types ?? [] },
+          element: context.type, current: context.cle, resolve }),
         )
       },
     }),
@@ -189,6 +198,7 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
         </div>
         <div className="page-actions">
           {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
+          <WikiHelp topic="bpmn" />
           <Link to={PROCESSES_TAB_PATH} className="btn">
             {t('cartoBackToProcesses')}
           </Link>
@@ -278,9 +288,14 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
         />
       ) : null}
       {picking ? (
-        <ObjectPickerDialog
+        <AttachDialog
+          spaceId={spaceId}
+          branchId={branchId}
           choices={picking.choices}
+          admitted={picking.admitted}
           current={picking.current}
+          canCreate={canWrite}
+          reload={async () => (await api.listCartoProcessAttachable(spaceId, branchId, processKey, picking.element)).objets}
           onChoose={(chosen) => {
             picking.resolve(chosen)
             setPicking(null)
