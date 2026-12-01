@@ -395,6 +395,7 @@ function ReferentielView({
           readOnly={readOnly}
           onErrorCount={setValueErrors}
           initialQuery={valueQuery}
+          settings={data.proprietes}
         />
       ) : null}
       {data && settings && opened.has('model') ? (

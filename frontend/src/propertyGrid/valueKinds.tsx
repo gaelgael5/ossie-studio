@@ -1,0 +1,201 @@
+import type { ComponentType, ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import { ValueIcon } from '../components/ValueIcon'
+import { type Control, type Schema, controlOf, enumLabel, enumOf, isEmpty, itemsOf, scaleOf } from './controls'
+
+// Le registre des rendus de valeurs (ticket 5b64404c, epic « Property grid - Socle des
+// affichages de propriété »). Gael (01/12/2026) : « c'est toute l'application », et
+// « l'affichage de la liste ne se fait pas dans une propertygrid mais dans une liste ».
+// Un même genre de valeur s'affiche de façon cohérente partout.
+//
+// Le genre d'une valeur se détermine dans cet ordre : le contrôle réglé dans le fichier
+// d'extension du schéma (`proprietes.<nom>.controle`), sinon le `format` du JSON Schema
+// (s'il est enregistré), sinon le contrôle déduit du schéma (type, énumération, bornes).
+// Chaque genre a deux rendus : « grille » (property grids : fiche d'un objet, inspecteur,
+// panneau de valeur d'un référentiel) et « compact » (listes et tableaux : une ligne,
+// hauteur fixe, détail en infobulle) ; il peut fournir son propre champ d'édition.
+// Les contrôles à venir (jauge, badges, liens, unités, dates…) s'enregistrent ici au lieu
+// d'écrire un rendu propre à un écran. Genre inconnu : le texte, sans erreur.
+
+/** Les réglages d'affichage d'une propriété (section `proprietes` du fichier d'extension). */
+export type PropertySettings = Record<string, unknown>
+
+export interface KindProps {
+  schema: Schema
+  value: unknown
+  settings?: PropertySettings
+}
+
+export interface KindEditProps extends KindProps {
+  label: string
+  onChange: (next: unknown) => void
+}
+
+export interface ValueKind {
+  /** Le rendu dans une property grid (valeur non vide). */
+  Grid: ComponentType<KindProps>
+  /** Le rendu dans une liste ou un tableau : une ligne, détail en infobulle. */
+  Compact: ComponentType<KindProps>
+  /** Le champ d'édition dans une property grid ; absent : celui du contrôle déduit. */
+  Edit?: ComponentType<KindEditProps>
+}
+
+const REGISTRY = new Map<string, ValueKind>()
+
+/** Enregistre (ou remplace) le rendu d'un genre. */
+export function registerKind(key: string, kind: ValueKind): void {
+  REGISTRY.set(key, kind)
+}
+
+/** Retire un genre (tests). */
+export function unregisterKind(key: string): void {
+  REGISTRY.delete(key)
+}
+
+/** Le genre d'une valeur : contrôle réglé, sinon format enregistré, sinon contrôle
+ * déduit du schéma. */
+export function kindKeyOf(schema: Schema | undefined, settings?: PropertySettings): string {
+  const control = settings?.controle
+  if (typeof control === 'string' && REGISTRY.has(control)) return control
+  const format = schema?.format
+  if (typeof format === 'string' && REGISTRY.has(format)) return format
+  return controlOf(schema)
+}
+
+/** Le rendu d'un genre ; inconnu : le texte. */
+export function kindOf(schema: Schema | undefined, settings?: PropertySettings): ValueKind {
+  return REGISTRY.get(kindKeyOf(schema, settings)) ?? TEXT
+}
+
+/** La valeur dans une property grid, selon son genre. */
+export function GridValue({ schema, value, settings }: KindProps) {
+  const Kind = kindOf(schema, settings).Grid
+  return <Kind schema={schema} value={value} settings={settings} />
+}
+
+/** La valeur dans une liste ou un tableau, selon son genre. */
+export function CompactValue({ schema, value, settings }: KindProps) {
+  const Kind = kindOf(schema, settings).Compact
+  return <Kind schema={schema} value={value} settings={settings} />
+}
+
+// --- Genres de départ : les rendus d'avant le registre, à l'identique -------------------
+
+/** Le texte d'une valeur dans une liste (rendu compact des genres de départ). */
+export function plainText(value: unknown): string {
+  if (value === undefined || value === null) return ''
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  return String(value)
+}
+
+function PlainCompact({ value }: KindProps) {
+  return <>{plainText(value)}</>
+}
+
+function shortDate(value: string, lang: string): string {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`) : null
+  if (!date || Number.isNaN(date.getTime())) return value
+  return date.toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+/** L'icône réglée pour une valeur d'énumération (`x-icons`, valeur → tracé, couleur,
+ *  libellé) : l'affichage personnalisé d'une propriété contrainte (tickets 65cacaec et
+ *  10283112). */
+export function enumIcon(schema: Schema, value: unknown): ReactNode {
+  const icons = (schema['x-icons'] ?? {}) as Record<string, { svg?: unknown; color?: unknown; label?: unknown }>
+  const icon = isEmpty(value) ? undefined : icons[String(value)]
+  if (!icon || typeof icon.svg !== 'string' || typeof icon.color !== 'string') return null
+  return <ValueIcon svg={icon.svg} color={icon.color} label={typeof icon.label === 'string' ? icon.label : String(value)} size={16} />
+}
+
+function SwitchGrid({ value }: KindProps) {
+  const { t } = useTranslation()
+  return value ? <span>{t('pgYes')}</span> : <span className="pg-empty">{t('pgNo')}</span>
+}
+
+function EnumGrid({ schema, value }: KindProps) {
+  const icon = enumIcon(schema, value)
+  return icon ? (
+    <span className="pg-enum-icon">
+      {icon}
+      {enumLabel(schema, value)}
+    </span>
+  ) : (
+    <span>{enumLabel(schema, value)}</span>
+  )
+}
+
+function ScaleGrid({ schema, value }: KindProps) {
+  const range = scaleOf(schema)
+  const n = Number(value)
+  return (
+    <span className="pg-scale-view">
+      <span className="pg-scale" aria-hidden="true">
+        {range
+          ? Array.from({ length: range.max - range.min + 1 }, (_, i) => (
+              <span key={i} className={`pg-scale-step${range.min + i <= n ? ' filled' : ''}`} />
+            ))
+          : null}
+      </span>
+      <span>{`${n} / ${range?.max ?? n}`}</span>
+    </span>
+  )
+}
+
+function ChipsGrid({ schema, value }: KindProps) {
+  const list = Array.isArray(value) ? value : []
+  const items = itemsOf(schema)
+  return (
+    <span className="pg-chips">
+      {list.map((item, i) => (
+        <span key={i} className="pg-tag">
+          {enumOf(items) ? enumLabel(items, item) : String(item)}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+function ColorGrid({ value }: KindProps) {
+  return (
+    <span className="pg-color-view">
+      <span className="pg-swatch" style={{ background: String(value) }} />
+      <span className="mono">{String(value)}</span>
+    </span>
+  )
+}
+
+function DateGrid({ value }: KindProps) {
+  const { i18n } = useTranslation()
+  return <span>{shortDate(String(value), i18n.language)}</span>
+}
+
+function LongGrid({ value }: KindProps) {
+  return <span className="pg-long">{String(value)}</span>
+}
+
+function TextGrid({ value }: KindProps) {
+  if (typeof value === 'object') return <span className="mono">{JSON.stringify(value)}</span>
+  return <span>{String(value)}</span>
+}
+
+const TEXT: ValueKind = { Grid: TextGrid, Compact: PlainCompact }
+
+const BUILT_IN: [Control, ValueKind][] = [
+  ['switch', { Grid: SwitchGrid, Compact: PlainCompact }],
+  ['segmented', { Grid: EnumGrid, Compact: PlainCompact }],
+  ['select', { Grid: EnumGrid, Compact: PlainCompact }],
+  ['scale', { Grid: ScaleGrid, Compact: PlainCompact }],
+  ['chips', { Grid: ChipsGrid, Compact: PlainCompact }],
+  ['color', { Grid: ColorGrid, Compact: PlainCompact }],
+  ['date', { Grid: DateGrid, Compact: PlainCompact }],
+  ['datetime', TEXT],
+  ['textarea', { Grid: LongGrid, Compact: PlainCompact }],
+  ['number', TEXT],
+  ['text', TEXT],
+  ['object', TEXT],
+  ['objectList', TEXT],
+  ['unknown', TEXT],
+]
+
+for (const [key, kind] of BUILT_IN) registerKind(key, kind)

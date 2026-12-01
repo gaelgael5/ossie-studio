@@ -22,7 +22,6 @@ import type {
 } from '@jsonforms/core'
 import { JsonForms, JsonFormsDispatch, withJsonFormsControlProps, withJsonFormsLayoutProps } from '@jsonforms/react'
 import { IconButton } from '../components/IconButton'
-import { ValueIcon } from '../components/ValueIcon'
 import { MarkdownDialog } from '../components/MarkdownDialog'
 import { FlowContractsEditor } from '../contrats/FlowContractsControl'
 import {
@@ -40,6 +39,7 @@ import {
   scaleOf,
 } from './controls'
 import { objectUiSchema } from './uischema'
+import { GridValue, type PropertySettings, enumIcon, kindOf } from './valueKinds'
 
 // La fiche d'un objet typé par un schéma (epic « Property grid », ticket 83c2cf15) :
 // JSON Forms porte les données, la validation (celle du schéma) et la mise en page ;
@@ -77,6 +77,8 @@ interface SheetContextValue {
   foldable: boolean
   folded: Set<string>
   toggleFold: (label: string) => void
+  /** Les réglages d'affichage par propriété (fichier d'extension du schéma). */
+  settings: Record<string, PropertySettings>
 }
 
 const SheetContext = createContext<SheetContextValue>({
@@ -94,6 +96,7 @@ const SheetContext = createContext<SheetContextValue>({
   foldable: false,
   folded: new Set(),
   toggleFold: () => undefined,
+  settings: {},
 })
 
 /** Un chemin de champ du serveur (« paliers[2] › delai ») en chemin JSON Forms (« paliers.2.delai »). */
@@ -205,86 +208,17 @@ function sheetAjv() {
   return ajv
 }
 
-function shortDate(value: string, lang: string): string {
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`) : null
-  if (!date || Number.isNaN(date.getTime())) return value
-  return date.toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric' })
-}
-
-/** L'icône réglée pour une valeur d'énumération (`x-icons`, valeur → tracé, couleur,
- *  libellé) : l'affichage personnalisé d'une propriété contrainte (tickets 65cacaec et
- *  10283112). */
-function enumIcon(schema: Schema, value: unknown): ReactNode {
-  const icons = (schema['x-icons'] ?? {}) as Record<string, { svg?: unknown; color?: unknown; label?: unknown }>
-  const icon = isEmpty(value) ? undefined : icons[String(value)]
-  if (!icon || typeof icon.svg !== 'string' || typeof icon.color !== 'string') return null
-  return <ValueIcon svg={icon.svg} color={icon.color} label={typeof icon.label === 'string' ? icon.label : String(value)} size={16} />
-}
-
-/** La valeur en lecture : texte normal, tiret atténué si vide (en formulaire : « Non
- *  renseigné », ou « Non » pour un interrupteur). */
-function ValueView({ schema, value, control }: { schema: Schema; value: unknown; control: Control }) {
-  const { t, i18n } = useTranslation()
+/** La valeur en lecture : tiret atténué si vide (en formulaire : « Non renseigné », ou
+ *  « Non » pour un interrupteur) ; sinon le rendu « grille » de son genre, pris dans le
+ *  registre des rendus (ticket 5b64404c). */
+function ValueView({ schema, value, control, settings }: { schema: Schema; value: unknown; control: Control; settings?: PropertySettings }) {
+  const { t } = useTranslation()
   const form = useContext(SheetContext).variant === 'form'
   if (isEmpty(value)) {
     if (!form) return <span className="pg-empty">{EMPTY}</span>
     return <span className="pg-empty">{control === 'switch' ? t('pgNo') : t('pgFormEmpty')}</span>
   }
-  if (control === 'switch') {
-    return value ? <span>{t('pgYes')}</span> : <span className="pg-empty">{t('pgNo')}</span>
-  }
-  if (control === 'segmented' || control === 'select') {
-    const icon = enumIcon(schema, value)
-    return icon ? (
-      <span className="pg-enum-icon">
-        {icon}
-        {enumLabel(schema, value)}
-      </span>
-    ) : (
-      <span>{enumLabel(schema, value)}</span>
-    )
-  }
-  if (control === 'scale') {
-    const range = scaleOf(schema)
-    const n = Number(value)
-    return (
-      <span className="pg-scale-view">
-        <span className="pg-scale" aria-hidden="true">
-          {range
-            ? Array.from({ length: range.max - range.min + 1 }, (_, i) => (
-                <span key={i} className={`pg-scale-step${range.min + i <= n ? ' filled' : ''}`} />
-              ))
-            : null}
-        </span>
-        <span>{`${n} / ${range?.max ?? n}`}</span>
-      </span>
-    )
-  }
-  if (control === 'chips') {
-    const list = Array.isArray(value) ? value : []
-    const items = itemsOf(schema)
-    return (
-      <span className="pg-chips">
-        {list.map((item, i) => (
-          <span key={i} className="pg-tag">
-            {enumOf(items) ? enumLabel(items, item) : String(item)}
-          </span>
-        ))}
-      </span>
-    )
-  }
-  if (control === 'color') {
-    return (
-      <span className="pg-color-view">
-        <span className="pg-swatch" style={{ background: String(value) }} />
-        <span className="mono">{String(value)}</span>
-      </span>
-    )
-  }
-  if (control === 'date') return <span>{shortDate(String(value), i18n.language)}</span>
-  if (control === 'textarea') return <span className="pg-long">{String(value)}</span>
-  if (typeof value === 'object') return <span className="mono">{JSON.stringify(value)}</span>
-  return <span>{String(value)}</span>
+  return <GridValue schema={schema} value={value} settings={settings} />
 }
 
 /** Les contrôles qui valident leur choix d'un geste (la ligne se referme aussitôt). */
@@ -543,6 +477,9 @@ function SheetControl(props: ControlProps) {
   const { ctx, modified, messages, editable, mark, starred } = useRowState(path, data, enabled, errors)
   const change = useChange(handleChange)
   const control = controlOf(schema as Schema)
+  // Le genre de la valeur (registre des rendus) : son rendu, et son champ s'il en a un.
+  const settings = ctx.settings[path]
+  const KindEdit = kindOf(schema as Schema, settings).Edit
   const open = editable && ctx.editing === path
   const initial = useRef<unknown>(undefined)
   const valueButton = useRef<HTMLButtonElement>(null)
@@ -585,11 +522,11 @@ function SheetControl(props: ControlProps) {
             aria-label={t(editable ? 'pgEditValue' : 'pgReadValue', { name })}
             onClick={() => setLong(true)}
           >
-            <ValueView schema={schema as Schema} value={data} control={control} />
+            <ValueView schema={schema as Schema} value={data} control={control} settings={settings} />
           </button>
         ) : (
           <span className="pg-value pg-value-static">
-            <ValueView schema={schema as Schema} value={data} control={control} />
+            <ValueView schema={schema as Schema} value={data} control={control} settings={settings} />
           </span>
         )}
         {long ? (
@@ -611,15 +548,19 @@ function SheetControl(props: ControlProps) {
     <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hint}>
       {open ? (
         <div className="pg-edit" onKeyDown={onKeyDown} onBlur={onBlur}>
-          <Editor
-            control={control}
-            schema={schema as Schema}
-            value={data}
-            label={name}
-            required={Boolean(required)}
-            onChange={set}
-            onDone={DISCRETE.has(control) ? close : () => undefined}
-          />
+          {KindEdit ? (
+            <KindEdit schema={schema as Schema} value={data} settings={settings} label={name} onChange={set} />
+          ) : (
+            <Editor
+              control={control}
+              schema={schema as Schema}
+              value={data}
+              label={name}
+              required={Boolean(required)}
+              onChange={set}
+              onDone={DISCRETE.has(control) ? close : () => undefined}
+            />
+          )}
           {hint ? <span className="field-hint pg-hint">{hint}</span> : null}
         </div>
       ) : editable ? (
@@ -633,11 +574,11 @@ function SheetControl(props: ControlProps) {
             ctx.setEditing(path)
           }}
         >
-          <ValueView schema={schema as Schema} value={data} control={control} />
+          <ValueView schema={schema as Schema} value={data} control={control} settings={settings} />
         </button>
       ) : (
         <span className="pg-value pg-value-static">
-          <ValueView schema={schema as Schema} value={data} control={control} />
+          <ValueView schema={schema as Schema} value={data} control={control} settings={settings} />
         </span>
       )}
     </Row>
@@ -844,6 +785,9 @@ export interface PropertySheetProps {
   onChange: (next: Record<string, unknown>) => void
   /** Les champs en erreur selon le schéma (chemins JSON Forms). */
   onErrors?: (paths: Set<string>) => void
+  /** Les réglages d'affichage par propriété (section `proprietes` du fichier
+   *  d'extension du schéma, ticket 675c2a5a) : le contrôle réglé choisit le rendu. */
+  settings?: Record<string, PropertySettings>
 }
 
 export function PropertySheet({
@@ -861,6 +805,7 @@ export function PropertySheet({
   label,
   onChange,
   onErrors,
+  settings,
 }: PropertySheetProps) {
   const { t, i18n } = useTranslation()
   const [editing, setEditing] = useState<string | null>(null)
@@ -892,6 +837,7 @@ export function PropertySheet({
       variant,
       foldable,
       folded,
+      settings: settings ?? {},
       toggleFold: (name: string) =>
         setFolded((current) => {
           const next = new Set(current)
@@ -900,7 +846,7 @@ export function PropertySheet({
           return next
         }),
     }),
-    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded],
+    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded, settings],
   )
   return (
     <SheetContext.Provider value={value}>

@@ -10,6 +10,7 @@ import { ErrorList } from '../components/ErrorList'
 import type { RefModel } from './modelRules'
 import { type FieldProblems, ValuePanel } from './ValuePanel'
 import { SplitPane } from '../components/SplitPane'
+import { CompactValue, type PropertySettings } from '../propertyGrid/valueKinds'
 import {
   type Value,
   compareByKey,
@@ -18,7 +19,6 @@ import {
   matchesFilter,
   matchesSearch,
   propertiesOf,
-  shown,
 } from './valueRules'
 
 // Onglet Valeurs (ticket fbe04555). Les valeurs appliquées s'accumulent jusqu'à
@@ -52,6 +52,7 @@ export function ValuesTab({
   readOnly,
   onErrorCount,
   initialQuery = '',
+  settings,
 }: {
   spaceId: string
   branchId: string
@@ -62,6 +63,9 @@ export function ValuesTab({
   /** La recherche de départ : le lien « Voir dans le référentiel » d'une fiche
    * de cartographie y met la valeur (ticket 43478978). */
   initialQuery?: string
+  /** Les réglages d'affichage par propriété (fichier d'extension du modèle, ticket
+   *  675c2a5a) : le contrôle réglé choisit le rendu des cellules. */
+  settings?: Record<string, PropertySettings>
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -223,9 +227,10 @@ export function ValuesTab({
                   className={`row-clickable${row.deleted ? ' row-deleted' : ''}${errors ? ' row-error' : ''}`}
                   onClick={() => !row.deleted && setPanel({ uid: row.uid, draft: row.value })}
                 >
-                  {columns.map(([c]) => (
+                  {/* Rendu compact du genre de la valeur (registre des rendus, ticket 5b64404c). */}
+                  {columns.map(([c, s]) => (
                     <td key={c} className={errors?.has(c) ? 'cell-error' : undefined}>
-                      {shown(row.value[c])}
+                      <CompactValue schema={s} value={row.value[c]} settings={settings?.[c]} />
                     </td>
                   ))}
                   {complex.map(([c, s]) => (
@@ -312,6 +317,7 @@ export function ValuesTab({
               onApply={apply}
               onCancel={() => setPanel(null)}
               onDelete={remove}
+              settings={settings}
             />
           }
         />

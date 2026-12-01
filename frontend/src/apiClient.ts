@@ -2730,6 +2730,9 @@ export interface ReferentielDetail {
   unpublished: boolean
   readonly: boolean
   revision?: string | null
+  /** Réglages d'affichage par propriété, toutes clés comprises (fichier d'extension du
+   *  modèle, ticket 675c2a5a). */
+  proprietes?: Record<string, Record<string, unknown>>
 }
 
 export interface ReferentielProblem {

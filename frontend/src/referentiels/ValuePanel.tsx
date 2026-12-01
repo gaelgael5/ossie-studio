@@ -4,6 +4,7 @@ import type { RefModel } from './modelRules'
 import { type Value, keyLabel } from './valueRules'
 import { IconButton } from '../components/IconButton'
 import { PropertySheet } from '../propertyGrid/PropertySheet'
+import type { PropertySettings } from '../propertyGrid/valueKinds'
 import { propertiesOf, sameValue } from '../propertyGrid/controls'
 import { sheetUiSchema } from '../propertyGrid/uischema'
 
@@ -53,6 +54,7 @@ export function ValuePanel({
   onApply,
   onCancel,
   onDelete,
+  settings,
 }: {
   model: RefModel
   draft: Value
@@ -65,6 +67,8 @@ export function ValuePanel({
   onApply: () => void
   onCancel: () => void
   onDelete: () => void
+  /** Les réglages d'affichage par propriété (fichier d'extension du modèle, ticket 675c2a5a). */
+  settings?: Record<string, PropertySettings>
 }) {
   const { t } = useTranslation()
   const [sheetErrors, setSheetErrors] = useState<Set<string>>(new Set())
@@ -110,6 +114,7 @@ export function ValuePanel({
         label={title}
         onChange={onChange}
         onErrors={setSheetErrors}
+        settings={settings}
       />
       {!readOnly ? (
         <div className="row modal-foot">
