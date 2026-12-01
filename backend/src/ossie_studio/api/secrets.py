@@ -20,12 +20,13 @@ from ossie_studio.secretstore.categories import (
     SECRET_CATEGORY_INPUTS,
     is_known_category,
 )
-from ossie_studio.secretstore.forms import validate_new_secret, validate_value
+from ossie_studio.secretstore.forms import combined_value, validate_new_secret, validate_value
 from ossie_studio.secretstore.service import (
     SecretNotFoundError,
     SecretSlugTakenError,
     db_create_secret,
     db_delete_secret,
+    db_get_secret,
     db_list_secrets,
     db_list_secrets_by_category,
     db_replace_secret_value,
@@ -79,6 +80,9 @@ class SecretCreate(BaseModel):
     # Sans fichier, `value` (mot de passe ou jeton) est stockée à la place.
     key_file: str = ""
     passphrase: str = ""
+    # Catégories « user_token » (Listmonk, ticket 5d38be0c) : l'utilisateur d'API ;
+    # `value` porte alors le jeton.
+    username: str = ""
     # Facultatif : éprouver une connexion avec ce secret avant de l'enregistrer.
     # En échec, rien n'est stocké — un secret faux ne doit pas survivre au test.
     verify: SecretVerify | None = None
@@ -116,6 +120,8 @@ class SecretVerify(BaseModel):
 class SecretValueBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     value: str = ""
+    # Catégories « user_token » : l'utilisateur d'API, redemandé avec le jeton.
+    username: str = ""
 
 
 class SecretLabelBody(BaseModel):
@@ -161,7 +167,9 @@ async def create_secret(
         value = _opened_key_value(body)
     else:
         value = body.value
-    errors = validate_new_secret(slug, body.label, body.category, value)
+    value, pair_errors = combined_value(body.category, body.username, value)
+    # Un champ de la paire manquant : son code, pas « valeur obligatoire » en double.
+    errors = pair_errors or validate_new_secret(slug, body.label, body.category, value)
     if errors:
         raise ApiError("invalid_request", status_code=400, fields=errors)
     verified: dict[str, str] = {}
@@ -185,7 +193,11 @@ async def create_secret(
 async def replace_value(
     conn: ConnDep, crypto: CryptoDep, user: SecretsWrite, slug: str, body: SecretValueBody
 ) -> dict[str, object]:
-    errors = validate_value(body.value)
+    current = await db_get_secret(conn, slug)
+    if current is None:
+        raise ApiError("secret_not_found", status_code=404, slug=slug)
+    value, errors = combined_value(current.category, body.username, body.value)
+    errors = errors or validate_value(value)
     if errors:
         raise ApiError("invalid_request", status_code=400, fields=errors)
     try:
@@ -193,7 +205,7 @@ async def replace_value(
             conn, user, UPDATED, "secret", slug, detail={"change": "value_replaced"}
         ) as entry:
             secret = await db_replace_secret_value(
-                conn, slug, crypto.encrypt(SecretValue(body.value))
+                conn, slug, crypto.encrypt(SecretValue(value))
             )
             reset = await db_reset_status_for_secret(conn, slug)
             entry.object_label = secret.label

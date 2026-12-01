@@ -3034,16 +3034,18 @@ export const api = {
     value?: string
     key_file?: string
     passphrase?: string
+    /** Catégories « user_token » (Listmonk) : l'utilisateur d'API ; `value` porte le jeton. */
+    username?: string
     verify?: { engine: string; params: Record<string, string> }
   }) =>
     apiFetch<{ slug: string; identity?: string; server_version?: string }>('/api/secrets', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  replaceSecretValue: (slug: string, value: string) =>
+  replaceSecretValue: (slug: string, value: string, username?: string) =>
     apiFetch(`/api/secrets/${encodeURIComponent(slug)}/value`, {
       method: 'PUT',
-      body: JSON.stringify({ value }),
+      body: JSON.stringify(username === undefined ? { value } : { value, username }),
     }),
   updateSecretLabel: (slug: string, label: string) =>
     apiFetch(`/api/secrets/${encodeURIComponent(slug)}/label`, {

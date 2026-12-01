@@ -16,20 +16,28 @@ type SecretItem = {
   used_by: number
 }
 
+// Secret Listmonk (ticket 5d38be0c) : un utilisateur d'API et un jeton, saisis à part,
+// que le serveur range ensemble.
+const USER_TOKEN = 'user_token'
+
 function SecretRow({
   secret,
   categoryName,
+  pair,
   invalidate,
   onError,
 }: {
   secret: SecretItem
   categoryName: string
+  /** La catégorie se saisit en deux champs (utilisateur d'API et jeton). */
+  pair: boolean
   invalidate: () => void
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
   const [label, setLabel] = useState(secret.label)
   const [newValue, setNewValue] = useState('')
+  const [newUser, setNewUser] = useState('')
   // Suppression irréversible (la valeur chiffrée est perdue) : confirmée en ligne.
   const [confirming, setConfirming] = useState(false)
 
@@ -39,9 +47,10 @@ function SecretRow({
     onError,
   })
   const replaceValue = useMutation({
-    mutationFn: () => api.replaceSecretValue(secret.slug, newValue),
+    mutationFn: () => api.replaceSecretValue(secret.slug, newValue, pair ? newUser : undefined),
     onSuccess: () => {
       setNewValue('')
+      setNewUser('')
       invalidate()
     },
     onError,
@@ -84,10 +93,19 @@ function SecretRow({
       <td>
         {/* Un champ et ses boutons : alignés sur le champ, comme la colonne du libellé. */}
         <div className="field-inline">
+          {pair ? (
+            <input
+              className="input"
+              aria-label={t('secretApiUser')}
+              placeholder={t('secretApiUser')}
+              value={newUser}
+              onChange={(e) => setNewUser(e.target.value)}
+            />
+          ) : null}
           <input
             type="password"
             className="input"
-            aria-label={t('newValuePlaceholder')}
+            aria-label={pair ? t('secretApiToken') : t('newValuePlaceholder')}
             placeholder={t('newValuePlaceholder')}
             value={newValue}
             onChange={(e) => setNewValue(e.target.value)}
@@ -95,7 +113,7 @@ function SecretRow({
           <button
             type="button"
             className="btn btn-sm"
-            disabled={replaceValue.isPending || !newValue}
+            disabled={replaceValue.isPending || !newValue || (pair && !newUser.trim())}
             onClick={() => replaceValue.mutate()}
           >
             {t('replace')}
@@ -142,8 +160,10 @@ export function SecretsPage() {
     setCreating(false)
     pair.reset()
     setValue('')
+    setApiUser('')
   }
   const pair = useLabelSlug()
+  const [apiUser, setApiUser] = useState('')
   const [category, setCategory] = useState('')
   const [value, setValue] = useState('')
 
@@ -153,12 +173,20 @@ export function SecretsPage() {
 
   const categories = list.data?.categories ?? {}
   const defaultCategory = category || Object.keys(categories)[0] || ''
+  const inputs = list.data?.category_inputs ?? {}
+  const isPair = inputs[defaultCategory] === USER_TOKEN
 
   const create = useMutation({
     // La catégorie AFFICHÉE (la première par défaut) : sans toucher la liste,
     // `category` est vide et le serveur refuserait.
     mutationFn: () =>
-      api.createSecret({ slug: pair.finalSlug, label: pair.label, category: defaultCategory, value }),
+      api.createSecret({
+        slug: pair.finalSlug,
+        label: pair.label,
+        category: defaultCategory,
+        value,
+        ...(isPair ? { username: apiUser } : {}),
+      }),
     onSuccess: async () => {
       closeCreate()
       await invalidate()
@@ -209,9 +237,18 @@ export function SecretsPage() {
                   ))}
                 </select>
               </div>
+              {isPair ? (
+                <div className="field">
+                  <label className="field-label" htmlFor="api-user">
+                    {t('secretApiUser')}
+                  </label>
+                  <input id="api-user" className="input" autoComplete="off" value={apiUser} onChange={(e) => setApiUser(e.target.value)} />
+                  <span className="field-hint">{t('secretApiUserHint')}</span>
+                </div>
+              ) : null}
               <div className="field">
                 <label className="field-label" htmlFor="value">
-                  {t('valueLabel')}
+                  {isPair ? t('secretApiToken') : t('valueLabel')}
                 </label>
                 <input
                   id="value"
@@ -250,6 +287,7 @@ export function SecretsPage() {
                     key={s.slug}
                     secret={s}
                     categoryName={categories[s.category] ?? s.category}
+                    pair={inputs[s.category] === USER_TOKEN}
                     invalidate={invalidate}
                     onError={(err) => {
                       setMessages([])

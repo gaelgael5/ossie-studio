@@ -60,3 +60,31 @@ describe('SecretsPage — suppression', () => {
     await waitFor(() => expect(calls).toContain('DELETE /api/secrets/gh-ci'))
   })
 })
+
+describe('SecretsPage — secret Listmonk (ticket 5d38be0c)', () => {
+  it('la catégorie Listmonk demande un utilisateur d’API et un jeton, envoyés à part', async () => {
+    const bodies: unknown[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        if (init?.method === 'POST') bodies.push(JSON.parse(String(init.body)))
+        const body =
+          (init?.method ?? 'GET') === 'GET'
+            ? { secrets: [], categories: { github: 'GitHub', listmonk: 'Listmonk' }, category_inputs: { github: 'masked', listmonk: 'user_token' } }
+            : {}
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: /Nouveau secret/ }))
+    expect(screen.queryByLabelText('Utilisateur d’API')).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Catégorie'), 'listmonk')
+    await user.type(screen.getByLabelText('Libellé'), 'Listmonk prod')
+    await user.type(screen.getByLabelText('Utilisateur d’API'), 'ossie-api')
+    await user.type(screen.getByLabelText('Jeton'), 'le-jeton')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toMatchObject({ category: 'listmonk', username: 'ossie-api', value: 'le-jeton' })
+  })
+})
