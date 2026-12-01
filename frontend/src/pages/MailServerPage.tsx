@@ -8,13 +8,16 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { useSession } from '../hooks'
 
 // Page « Serveur de mail » (epic Inscription, ticket 97b00ec2, Gael : « il faut une page
 // pour paramétrer un serveur de mail de type listmonk »). Ossie envoie ses mails
 // (inscription, mot de passe oublié) par Listmonk. L'identifiant d'API se CHOISIT parmi
 // les secrets Listmonk, jamais tapé ici ; on éprouve le réglage saisi avant de
-// l'enregistrer. Lecture : settings:read ; le reste : settings:write.
+// l'enregistrer. Lecture : settings:read ; le reste : settings:write. Le bouton « + » à
+// droite du secret le crée sur place et le choisit, comme sur l'écran des forges (Gael :
+// « tu n'as pas repris la stratégie de gestion des secrets des autres écrans »).
 
 type Form = Pick<MailServer, 'enabled' | 'url' | 'secret_slug' | 'from_email' | 'from_name'>
 
@@ -27,14 +30,24 @@ export function MailServerPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('settings:write')
+  const capabilities = sessionCapabilities(session.data)
+  const canWrite = capabilities.includes('settings:write')
+  const canCreateSecret = capabilities.includes('secrets:write')
+  const [showNewSecret, setShowNewSecret] = useState(false)
+  const ns = useLabelSlug()
+  const [nsUser, setNsUser] = useState('')
+  const [nsToken, setNsToken] = useState('')
   const server = useQuery({ queryKey: ['mail-server'], queryFn: api.getMailServer })
   const [form, setForm] = useState<Form | null>(null)
   const [shown, setShown] = useState<MailServer | null>(null)
   // Relu après un enregistrement : la saisie reprend la valeur enregistrée.
   if (server.data && server.data !== shown) {
+    // Relu (enregistrement, nouveau secret) : la saisie ne reprend la valeur enregistrée
+    // que si celle-ci a changé ; sinon on perdrait le secret qu'on vient de
+    // créer et de choisir.
+    const savedChanged = !shown || JSON.stringify(formOf(shown)) !== JSON.stringify(formOf(server.data))
     setShown(server.data)
-    setForm(formOf(server.data))
+    if (savedChanged) setForm(formOf(server.data))
   }
   const [testTo, setTestTo] = useState('')
   const [notice, setNotice] = useState('')
@@ -59,7 +72,20 @@ export function MailServerPage() {
     mutationFn: () => api.sendTestMail(testTo.trim()),
     onSuccess: () => setNotice(t('mailTestSent', { to: testTo.trim() })),
   })
-  const failure = [save, check, sync, sendTest].find((m) => m.error)?.error
+  const createSecret = useMutation({
+    mutationFn: () =>
+      api.createSecret({ slug: ns.finalSlug, label: ns.label, category: 'listmonk', username: nsUser.trim(), value: nsToken }),
+    onSuccess: async () => {
+      update({ secret_slug: ns.finalSlug })
+      setShowNewSecret(false)
+      ns.reset()
+      setNsUser('')
+      setNsToken('')
+      await queryClient.invalidateQueries({ queryKey: ['mail-server'] })
+      await queryClient.invalidateQueries({ queryKey: ['secrets'] })
+    },
+  })
+  const failure = [save, check, sync, sendTest, createSecret].find((m) => m.error)?.error
   const data = server.data
   const dirty = Boolean(form && data && JSON.stringify(form) !== JSON.stringify(formOf(data)))
   const synced = data?.templates.synced.length ?? 0
@@ -102,25 +128,69 @@ export function MailServerPage() {
                 <label className="field-label" htmlFor="mail-secret">
                   {t('mailSecret')}
                 </label>
-                <select
-                  id="mail-secret"
-                  className="select"
-                  value={form.secret_slug ?? ''}
-                  disabled={readOnly}
-                  onChange={(e) => update({ secret_slug: e.target.value })}
-                >
-                  <option value="">{t('mailSecretNone')}</option>
-                  {data.secrets.map((s) => (
-                    <option key={s.slug} value={s.slug}>
-                      {`${s.label} (${s.slug})`}
-                    </option>
-                  ))}
-                </select>
+                <div className="field-inline">
+                  <select
+                    id="mail-secret"
+                    className="select"
+                    value={form.secret_slug ?? ''}
+                    disabled={readOnly}
+                    onChange={(e) => update({ secret_slug: e.target.value })}
+                  >
+                    <option value="">{t('mailSecretNone')}</option>
+                    {data.secrets.map((s) => (
+                      <option key={s.slug} value={s.slug}>
+                        {`${s.label} (${s.slug})`}
+                      </option>
+                    ))}
+                  </select>
+                  {!readOnly && canCreateSecret ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-label={t('newSecretTitle')}
+                      title={t('newSecretTitle')}
+                      onClick={() => setShowNewSecret((v) => !v)}
+                    >
+                      +
+                    </button>
+                  ) : null}
+                </div>
                 <span className="field-hint">
                   {data.secrets.length === 0 ? t('mailSecretEmpty') : t('mailSecretHint')}{' '}
                   <Link to="/secrets">{t('mailSecretLink')}</Link>
                 </span>
               </div>
+              {showNewSecret ? (
+                <fieldset className="fieldset mail-new-secret">
+                  <legend>{t('newSecretTitle')}</legend>
+                  <LabelSlugFields idPrefix="ns" state={ns} labelText={t('colLabel')} slugText={t('slugLabel')} />
+                  <div className="field">
+                    <label className="field-label" htmlFor="ns-user">
+                      {t('secretApiUser')}
+                    </label>
+                    <input id="ns-user" className="input" autoComplete="off" value={nsUser} onChange={(e) => setNsUser(e.target.value)} />
+                    <span className="field-hint">{t('secretApiUserHint')}</span>
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="ns-token">
+                      {t('secretApiToken')}
+                    </label>
+                    <input id="ns-token" className="input" type="password" value={nsToken} onChange={(e) => setNsToken(e.target.value)} />
+                  </div>
+                  <div>
+                    <BusyButton
+                      type="button"
+                      className="btn"
+                      busy={createSecret.isPending}
+                      busyText={t('mailSaveBusy')}
+                      disabled={!ns.finalSlug || !nsUser.trim() || !nsToken}
+                      onClick={() => createSecret.mutate()}
+                    >
+                      {t('createAndSelect')}
+                    </BusyButton>
+                  </div>
+                </fieldset>
+              ) : null}
               <div className="field">
                 <label className="field-label" htmlFor="mail-from">
                   {t('mailFromEmail')}
