@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { CartoTagColorScale } from '../apiClient'
-import { TAG_NEUTRAL, TAG_PALETTE, tagColor } from './tagPalette'
+import { TAG_NEUTRAL, coloredValues, scaleColor } from './tagPalette'
 
 // La légende des couleurs selon une propriété (carte de capacités, ticket 91a0bb9c ;
 // treemap, ticket 9c0553e1) : par ligne, une pastille par valeur présente (dans l'ordre
@@ -25,7 +25,7 @@ export function ColorLegend({ lines }: { lines: LegendLine[] }) {
       {lines.map(({ key, label, scale, values }) => {
         const present = new Set(values.filter((v): v is string => Boolean(v)))
         const missing = values.some((v) => !v)
-        const colored = scale.valeurs.slice(0, TAG_PALETTE.length).filter((v) => present.has(v))
+        const colored = coloredValues(scale).filter((v) => present.has(v))
         const others = [...present].filter((v) => !colored.includes(v)).length
         return (
           <div key={key} className="row carto-cap-legend-line">
@@ -33,7 +33,7 @@ export function ColorLegend({ lines }: { lines: LegendLine[] }) {
             <ul className="row carto-cap-legend-values">
               {colored.map((value) => (
                 <li key={value} className="row">
-                  {swatch(tagColor(scale.valeurs, value).background)}
+                  {swatch(scaleColor(scale, value).background)}
                   {value}
                 </li>
               ))}

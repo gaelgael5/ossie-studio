@@ -6,7 +6,7 @@ import type { RelatedItem } from './RelationChevrons'
 import { ColorLegend } from './ColorLegend'
 import { squarify } from './squarify'
 import type { Rect } from './squarify'
-import { tagColor } from './tagPalette'
+import { scaleColor } from './tagPalette'
 import { useElementWidth } from './useElementWidth'
 
 // Les objets reliés en treemap dans la fiche d'un objet (ticket faf9d73f, epic « Mise en
@@ -147,7 +147,7 @@ export function RelationTreemap({ presentation }: { presentation: CartoObjectPre
                         ? t('cartoTreemapBlock', { name: cell.name, value: valueText(value) })
                         : cell.name
                     const label = scale ? t('cartoTreemapBlockColored', { block: base, property: scale.titre, value: cell.valeur || noValue }) : base
-                    const color = scale ? tagColor(scale.valeurs, cell.valeur) : null
+                    const color = scale ? scaleColor(scale, cell.valeur) : null
                     return (
                       <button
                         key={`${j}-${cell.ref}`}

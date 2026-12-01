@@ -2219,6 +2219,9 @@ export interface CartoTagColorScale {
   propriete: string
   titre: string
   valeurs: string[]
+  /** Propriété à valeurs ordonnées (un `enum`) : le nombre de ses valeurs, en tête de
+   *  `valeurs`, colorées en dégradé. */
+  ordinal?: number
 }
 
 /** Un objet montré en étiquette sur un nœud d'arbre (ticket 1fb8fac3). */

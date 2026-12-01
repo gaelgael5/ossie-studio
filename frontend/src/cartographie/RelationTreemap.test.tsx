@@ -7,7 +7,7 @@ import '../i18n'
 import type { CartoObjectPresentation, CartoTreeNode } from '../apiClient'
 import { RelationTreemap } from './RelationTreemap'
 import { TypePresentations } from './TypePresentations'
-import { TAG_NEUTRAL, TAG_PALETTE } from './tagPalette'
+import { TAG_NEUTRAL, TAG_ORDINAL, TAG_PALETTE } from './tagPalette'
 
 // Le rendu Markdown réel (BlockNote) n'a pas sa place ici : le texte suffit.
 vi.mock('../components/MarkdownEditor', () => ({ default: ({ initial }: { initial: string }) => <div data-testid="markdown">{initial}</div> }))
@@ -219,6 +219,12 @@ describe('Couleur des blocs du treemap selon une propriété (ticket 9c0553e1)',
     const head = screen.getByRole('button', { name: 'Conception : 5' })
     expect(head.getAttribute('style')).toBeNull()
     expect((head.closest('[role=listitem]') as HTMLElement).style.background).toBe('')
+  })
+
+  it('propriété à valeurs ordonnées : les blocs en dégradé, dans l’ordre de l’enum', () => {
+    show(presentation(RATED, { couleur_par: 'criticite', node_colors: { ...COLORS, ordinal: 3 } }))
+    expect(screen.getByRole('button', { name: 'Mesure : 2 (Criticité : Gold)' })).toHaveStyle({ background: TAG_ORDINAL[0].background })
+    expect(screen.getByRole('button', { name: 'Analyse : 3 (Criticité : Bronze)' })).toHaveStyle({ background: TAG_ORDINAL[5].background })
   })
 
   it('sans couleur réglée : rendu sans couleur ni légende (critère 2)', () => {

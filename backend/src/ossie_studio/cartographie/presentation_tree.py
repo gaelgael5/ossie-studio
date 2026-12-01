@@ -228,18 +228,24 @@ def _scale(
 ) -> dict[str, Any]:
     """Les couleurs d'une propriété : son nom, son titre, et les valeurs dans l'ordre des
     couleurs. Avec un `enum`, ses valeurs dans son ordre (une couleur stable par valeur),
-    puis les valeurs présentes hors de l'`enum` ; sinon les valeurs présentes, par ordre
-    alphabétique."""
+    puis les valeurs présentes hors de l'`enum`, et `ordinal` : le nombre de valeurs de
+    l'`enum`, que l'écran colore en dégradé (Gael : une palette ordinale pour ces
+    propriétés) ; sinon les valeurs présentes, par ordre alphabétique (palette de
+    teintes distinctes)."""
     schema = _schema_of(space, types, name)
     enum = schema.get("enum")
     ordered = [t for v in enum if (t := _text(v))] if isinstance(enum, list) else []
     extra = sorted(present - set(ordered), key=lambda v: (v.casefold(), v))
     title = schema.get("title")
-    return {
+    values = list(dict.fromkeys(ordered))
+    scale: dict[str, Any] = {
         "propriete": name,
         "titre": title if isinstance(title, str) and title else name,
-        "valeurs": list(dict.fromkeys(ordered)) + extra,
+        "valeurs": values + extra,
     }
+    if values:
+        scale["ordinal"] = len(values)
+    return scale
 
 
 def _present(nodes: list[dict[str, Any]], index: int) -> set[str]:

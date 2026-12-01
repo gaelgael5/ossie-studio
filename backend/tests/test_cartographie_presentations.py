@@ -573,6 +573,7 @@ def test_capacites_couleur_par_propriete(color_space: Any) -> None:
             "propriete": "criticite",
             "titre": "Criticité",
             "valeurs": ["Gold", "Silver", "Bronze", "Platinum"],
+            "ordinal": 3,
         }
     ]
     # Sans enum : les valeurs présentes, par ordre alphabétique (sans casse) ; sans titre,
@@ -841,6 +842,7 @@ def test_treemap_couleur_des_blocs(size_space: Any, tmp_path: Path) -> None:
         "propriete": "criticite",
         "titre": "Criticité",
         "valeurs": ["Gold", "Silver", "Bronze", "Platine"],
+        "ordinal": 3,
     }
     # Critère 2 : sans couleur réglée, pas de valeur.
     plain = build_tree(space, "chaine/OOH", Presentation("treemap", "compose"))

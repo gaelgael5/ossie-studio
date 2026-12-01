@@ -7,7 +7,7 @@ import '../i18n'
 import type { CartoObjectDetail, CartoObjectPresentation, CartoTreeNode, CartoTreeTag } from '../apiClient'
 import { RelationCapabilities } from './RelationCapabilities'
 import { TypePresentations } from './TypePresentations'
-import { TAG_NEUTRAL, TAG_PALETTE } from './tagPalette'
+import { TAG_NEUTRAL, TAG_ORDINAL, TAG_PALETTE } from './tagPalette'
 
 // Le rendu Markdown réel (BlockNote) n'a pas sa place ici : le texte suffit.
 vi.mock('../components/MarkdownEditor', () => ({ default: ({ initial }: { initial: string }) => <div data-testid="markdown">{initial}</div> }))
@@ -200,6 +200,14 @@ describe('Couleur des étiquettes selon une propriété (ticket 91a0bb9c)', () =
     show(presentation(RATED, { tree_label_colors: COLORS }))
     const none = screen.getByRole('button', { name: 'Supporte : App D (Criticité : Non renseigné)' })
     expect(none).toHaveStyle({ background: TAG_NEUTRAL.background })
+  })
+
+  it('propriété à valeurs ordonnées : un dégradé, Gold le plus soutenu, Bronze le plus clair', () => {
+    show(presentation(RATED, { tree_label_colors: [{ ...COLORS[0], ordinal: 3 }] }))
+    expect(screen.getByRole('button', { name: 'Supporte : App A (Criticité : Gold)' })).toHaveStyle({ background: TAG_ORDINAL[0].background })
+    expect(screen.getByRole('button', { name: 'Supporte : App C (Criticité : Silver)' })).toHaveStyle({ background: TAG_ORDINAL[3].background })
+    expect(screen.getByRole('button', { name: 'Supporte : App B (Criticité : Bronze)' })).toHaveStyle({ background: TAG_ORDINAL[5].background })
+    expect(within(screen.getByRole('group', { name: 'Légende' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Gold', 'Silver', 'Bronze', 'Non renseigné'])
   })
 
   it('sans couleur réglée : pas de légende, étiquettes inchangées (critère 3)', () => {

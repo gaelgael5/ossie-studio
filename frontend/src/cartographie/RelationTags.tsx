@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CartoTagColorScale, CartoTreeTag } from '../apiClient'
 import type { RelatedItem } from './RelationChevrons'
-import { tagColor } from './tagPalette'
+import { scaleColor } from './tagPalette'
 
 // Les étiquettes d'un nœud (arbre, ticket 1fb8fac3 ; carte de capacités, ticket 92014f4f) :
 // les objets reliés par une deuxième puis une troisième relation, par nom. Les deux
@@ -54,7 +54,7 @@ export function RelationTags({
             {shown.map((tag) => {
               const id = `tag:${idPrefix}:${g}:${tag.ref}`
               const value = scale ? tag.valeur || t('cartoCapNoValue') : ''
-              const color = scale ? tagColor(scale.valeurs, tag.valeur) : null
+              const color = scale ? scaleColor(scale, tag.valeur) : null
               return (
                 <button
                   key={tag.ref}

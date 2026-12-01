@@ -4,6 +4,12 @@
 // par leur teinte ; chaque couleur porte la couleur de son texte, d'un contraste d'au
 // moins 4,5:1 (vérifié par test). Au-delà de six valeurs, les suivantes partagent la
 // couleur neutre, comme les étiquettes sans valeur.
+//
+// Propriété à valeurs ordonnées (un `enum`, ex. Gold, Silver, Bronze) : un dégradé d'une
+// seule teinte, de la plus soutenue (première valeur) à la plus claire (Gael : une
+// palette ordinale pour ces propriétés) ; la couleur suit alors le sens de l'ordre.
+
+import type { CartoTagColorScale } from '../apiClient'
 
 export interface TagColor {
   background: string
@@ -17,6 +23,17 @@ export const TAG_PALETTE: readonly TagColor[] = [
   { background: '#9ed6da', color: '#0d1c26' },
   { background: '#a3401c', color: '#ffffff' },
   { background: '#c9e8b2', color: '#0d1c26' },
+]
+
+/** Le dégradé des valeurs ordonnées, de la plus soutenue à la plus claire ; chaque pas
+ * diffère du suivant par sa clarté, le plus clair reste distinct du neutre (tests). */
+export const TAG_ORDINAL: readonly TagColor[] = [
+  { background: '#042f2d', color: '#ffffff' },
+  { background: '#08514d', color: '#ffffff' },
+  { background: '#0d7069', color: '#ffffff' },
+  { background: '#3f9a92', color: '#0d1c26' },
+  { background: '#7cc1ba', color: '#0d1c26' },
+  { background: '#b4dcd7', color: '#0d1c26' },
 ]
 
 /** Sans valeur, ou au-delà de la palette. */
@@ -43,4 +60,24 @@ export function tagColor(values: readonly string[], value: string | null | undef
   if (value === null || value === undefined || value === '') return TAG_NEUTRAL
   const rank = values.indexOf(value)
   return rank >= 0 && rank < TAG_PALETTE.length ? TAG_PALETTE[rank] : TAG_NEUTRAL
+}
+
+/** Les valeurs qui ont une couleur, dans l'ordre : les `ordinal` premières (six au plus)
+ * pour une propriété ordonnée, sinon les six premières. */
+export function coloredValues(scale: CartoTagColorScale): string[] {
+  const count = scale.ordinal ? Math.min(scale.ordinal, TAG_ORDINAL.length) : TAG_PALETTE.length
+  return scale.valeurs.slice(0, count)
+}
+
+/** La couleur d'une valeur selon les couleurs de sa propriété : un pas du dégradé, réparti
+ * sur toute sa longueur, pour une propriété ordonnée ; une teinte de la palette sinon ;
+ * sans valeur ou au-delà : neutre. */
+export function scaleColor(scale: CartoTagColorScale, value: string | null | undefined): TagColor {
+  if (!scale.ordinal) return tagColor(scale.valeurs, value)
+  if (value === null || value === undefined || value === '') return TAG_NEUTRAL
+  const colored = coloredValues(scale)
+  const rank = colored.indexOf(value)
+  if (rank < 0) return TAG_NEUTRAL
+  const step = colored.length > 1 ? Math.round((rank * (TAG_ORDINAL.length - 1)) / (colored.length - 1)) : 0
+  return TAG_ORDINAL[step]
 }
