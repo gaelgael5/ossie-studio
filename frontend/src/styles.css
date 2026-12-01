@@ -6199,6 +6199,63 @@ body.split-dragging {
 .pg-condition-unavailable {
   margin: 0 0 4px;
 }
+/* Historique d'une propriété (ticket 81d9e8be) : une horloge au bout de la ligne,
+   visible au survol et au focus de la ligne ; la fenêtre de ses changements. */
+.pg-sheet.has-row-actions .pg-row {
+  grid-template-columns: minmax(150px, 36%) 1fr 26px;
+}
+.pg-row-action {
+  display: flex;
+  justify-content: center;
+  padding-top: 3px;
+  opacity: 0;
+}
+.pg-row:hover .pg-row-action,
+.pg-row:focus-within .pg-row-action,
+.pg-row-action:has([aria-expanded='true']) {
+  opacity: 1;
+}
+.carto-history-popover {
+  position: fixed;
+  z-index: 1000;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+}
+.carto-history-title {
+  margin: 0 0 6px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.carto-history-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.carto-history-list li {
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+}
+.carto-history-list li:first-child {
+  border-top: 0;
+}
+.carto-history-line,
+.carto-history-change,
+.carto-history-values {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+.carto-history-uncommitted {
+  color: var(--warn-fg);
+  font-weight: 600;
+}
+.carto-history-author {
+  font-weight: 600;
+}
 .th-with-help {
   white-space: nowrap;
 }

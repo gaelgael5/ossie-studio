@@ -820,6 +820,9 @@ describe('Cartographie — fiche en lecture d’abord (epic « Property grid »,
     const user = userEvent.setup()
     const first = screen.getByRole('button', { name: 'Modifier criticite' })
     first.focus()
+    // Entre deux valeurs, l'horloge de l'historique de la ligne (ticket 81d9e8be).
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Historique de criticite' })).toHaveFocus()
     await user.tab()
     expect(screen.getByRole('button', { name: 'Modifier perimetres' })).toHaveFocus()
     await user.keyboard('{Enter}')

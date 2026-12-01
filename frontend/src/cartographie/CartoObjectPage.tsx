@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
 import type { ConditionState } from '../apiClient'
+import type { HistorySource } from './ValueHistory'
 import type {
   ArchimateTypeInfo,
   CartoCatalog,
@@ -578,6 +579,7 @@ function ObjectEditor({
             icons={(isNew ? typeDetail.data?.icones : detail.icones) ?? undefined}
             base={{ cle: key, nom: name, documentation }}
             conditions={isNew ? null : (detail?.conditions ?? null)}
+            history={!isNew && detail ? { spaceId, branchId, ref: detail.ref } : undefined}
             categoriesPending={isNew && type !== '' && typeDetail.isPending}
             onErrors={setSheetErrors}
             onChange={setProperties}
@@ -813,6 +815,7 @@ function PropertiesSection({
   icons,
   base,
   conditions,
+  history,
   categoriesPending,
   onErrors,
   onChange,
@@ -829,6 +832,8 @@ function PropertiesSection({
   base?: Record<string, unknown>
   /** Les propriétés cachées par leur condition d'affichage (ticket b808461a). */
   conditions?: ConditionState | null
+  /** L'objet enregistré : l'horloge de chaque ligne montre son historique (81d9e8be). */
+  history?: HistorySource
   /** Les catégories du type ne sont pas encore lues : la fiche attend ses sections. */
   categoriesPending: boolean
   onErrors: (paths: Set<string>) => void
@@ -901,6 +906,7 @@ function PropertiesSection({
           icons={icons}
           base={base}
           conditions={conditions}
+          history={history}
           locked={computed ? [...computed] : undefined}
           marks={computed ? new Map([...computed].map((p) => [p, t('pgComputedBadge')])) : undefined}
           label={t('cartoPropertiesOf', { type: typeTitle || '—' })}

@@ -2074,6 +2074,33 @@ export interface CartoRelationTypeChoice {
   type_schema: Record<string, unknown>
 }
 
+/** Un changement de valeur : le chemin de la propriété (`contact.equipe`), l'ancienne
+ *  valeur (absente : ajout) et la nouvelle (absente : retrait). */
+export interface ValueChange {
+  chemin: string
+  avant?: unknown
+  apres?: unknown
+}
+
+/** Une entrée de l'historique d'un objet (ticket 173425d1) : un commit publié, ou ce
+ *  que le brouillon change encore (`non_commitee`). */
+export interface HistoryEntry {
+  commit?: string
+  date?: string
+  auteur?: string
+  message?: string
+  changements: ValueChange[]
+  non_commitee?: boolean
+  illisible?: boolean
+}
+
+export interface CartoObjectHistory {
+  ref: string
+  entrees: HistoryEntry[]
+  /** Le curseur de la page suivante ; null : fin. */
+  suivant: number | null
+}
+
 /** Les propriétés cachées par leur condition d'affichage pour un objet, et les
  *  conditions en erreur (propriété → message ; elle reste affichée), ticket b808461a. */
 export interface ConditionState {
@@ -3695,6 +3722,15 @@ export const api = {
     apiFetch<{ readonly: boolean; objects: CartoObjectSummary[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets`,
     ),
+  // L'historique des valeurs d'un objet (ticket 173425d1) : `propriete` restreint aux
+  // commits qui la touchent ; `curseur` : la page suivante.
+  getCartoObjectHistory: (spaceId: string, branchId: string, ref: CartoRef, options: { propriete?: string; curseur?: number } = {}) => {
+    const query = new URLSearchParams()
+    if (options.propriete) query.set('propriete', options.propriete)
+    if (options.curseur) query.set('curseur', String(options.curseur))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return apiFetch<CartoObjectHistory>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/historique${suffix}`)
+  },
   getCartoObject: (spaceId: string, branchId: string, ref: CartoRef) =>
     apiFetch<CartoObjectDetail>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`),
   // « + Relier… » : types ArchiMate permis de `source` vers `target` (`type/CLÉ`), et types de

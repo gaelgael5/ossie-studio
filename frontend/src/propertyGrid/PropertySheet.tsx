@@ -86,6 +86,9 @@ interface SheetContextValue {
   base: Record<string, unknown>
   /** Les conditions d'affichage en erreur : propriété → message (ticket b808461a). */
   conditionErrors: Map<string, string>
+  /** Une action au bout de chaque ligne de premier niveau (historique d'une
+   *  propriété, ticket 81d9e8be). */
+  rowAction?: (name: string, label: string) => ReactNode
 }
 
 const SheetContext = createContext<SheetContextValue>({
@@ -520,6 +523,8 @@ function Row({
   // Une condition d'affichage en erreur : la propriété reste affichée, marquée (ticket
   // b808461a).
   const conditionError = sheet.conditionErrors.get(path)
+  // L'action de la ligne (historique…) : propriétés de premier niveau seulement.
+  const action = sheet.rowAction && !path.includes('.') ? sheet.rowAction(path, label) : null
   // En formulaire, l'aide est déjà en clair : pas d'icône.
   const showHelp = !form && Boolean(help)
   return (
@@ -547,6 +552,7 @@ function Row({
         {children}
         {messages.length > 0 ? <span className="pg-error">{messages.join(' · ')}</span> : null}
       </div>
+      {sheet.rowAction ? <span className="pg-row-action">{action}</span> : null}
     </div>
   )
 }
@@ -908,6 +914,9 @@ export interface PropertySheetProps {
   /** Ce que les conditions d'affichage cachent, ou signalent en erreur (ticket
    *  b808461a, `useConditions`) ; absent : tout est affiché. */
   visibility?: Visibility
+  /** Une action au bout de chaque ligne de premier niveau, visible au survol et au
+   *  focus de la ligne (historique d'une propriété, ticket 81d9e8be). */
+  rowAction?: (name: string, label: string) => ReactNode
 }
 
 export function PropertySheet({
@@ -928,6 +937,7 @@ export function PropertySheet({
   settings,
   base,
   visibility,
+  rowAction,
 }: PropertySheetProps) {
   const { t, i18n } = useTranslation()
   const [editing, setEditing] = useState<string | null>(null)
@@ -962,6 +972,7 @@ export function PropertySheet({
       settings: settings ?? {},
       base: base ?? {},
       conditionErrors: new Map(Object.entries(visibility?.errors ?? {})),
+      rowAction,
       toggleFold: (name: string) =>
         setFolded((current) => {
           const next = new Set(current)
@@ -970,14 +981,14 @@ export function PropertySheet({
           return next
         }),
     }),
-    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded, settings, base, visibility?.errors],
+    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded, settings, base, visibility?.errors, rowAction],
   )
   // Une propriété cachée par sa condition n'est pas rendue ; sa valeur reste dans l'objet.
   const hiddenKey = (visibility?.hidden ?? []).join('\u0000')
   const shownUi = useMemo(() => withoutProperties(uischema, hiddenKey ? hiddenKey.split('\u0000') : []), [uischema, hiddenKey])
   return (
     <SheetContext.Provider value={value}>
-      <div className={`pg-sheet pg-${variant}`} role="group" aria-label={label}>
+      <div className={`pg-sheet pg-${variant}${rowAction ? ' has-row-actions' : ''}`} role="group" aria-label={label}>
         {visibility?.unavailable ? (
           <p className="pg-condition-unavailable small muted" role="status">
             {t('pgConditionUnavailable')}

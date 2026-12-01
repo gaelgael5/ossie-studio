@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PropertySettings } from '../propertyGrid/valueKinds'
 import { type DisplayIcon, DisplayIcons } from '../propertyGrid/display'
@@ -8,6 +8,8 @@ import type { SheetVariant } from '../propertyGrid/PropertySheet'
 import { type Categories, sectionsOf, sheetUiSchema } from '../propertyGrid/uischema'
 import type { ConditionState } from '../apiClient'
 import { useConditions } from '../propertyGrid/conditions'
+import type { Schema } from '../propertyGrid/controls'
+import { type HistorySource, PropertyHistoryButton } from './ValueHistory'
 
 // Les propriétés d'un objet de cartographie tirées du schéma de son type (ticket
 // 6f71bcba) : les obligatoires, les attributs ArchiMate et les renseignées sont
@@ -57,6 +59,7 @@ export function FoldedProperties({
   icons,
   base,
   conditions,
+  history,
 }: {
   schema: Props
   values: Props
@@ -84,6 +87,9 @@ export function FoldedProperties({
   /** Les propriétés cachées par leur condition d'affichage, transmises avec l'objet
    *  (ticket b808461a) ; absent (création) : évaluées dès l'ouverture. */
   conditions?: ConditionState | null
+  /** L'objet enregistré dont chaque ligne montre l'historique (horloge, ticket
+   *  81d9e8be) ; absent (création) : pas d'horloge. */
+  history?: HistorySource
 }) {
   const { t } = useTranslation()
   // Conditions d'affichage (ticket b808461a) : réévaluées en direct pendant la saisie ;
@@ -101,6 +107,21 @@ export function FoldedProperties({
   const uischema = useMemo(
     () => sheetUiSchema(sectionsOf(schema, categories, visibleKey.split('\u0000'), t('pgNoCategory'), t('pgArchimate'))),
     [schema, categories, visibleKey, t],
+  )
+  // L'horloge d'une ligne : l'historique de la propriété (ticket 81d9e8be).
+  const [historySpace, historyBranch, historyRef] = [history?.spaceId, history?.branchId, history?.ref]
+  const rowAction = useCallback(
+    (name: string, label: string) =>
+      historySpace && historyBranch && historyRef ? (
+        <PropertyHistoryButton
+          source={{ spaceId: historySpace, branchId: historyBranch, ref: historyRef }}
+          name={name}
+          label={label}
+          schema={((schema.properties ?? {}) as Record<string, Schema>)[name]}
+          settings={settings?.[name]}
+        />
+      ) : null,
+    [historySpace, historyBranch, historyRef, schema, settings],
   )
   // Les problèmes de l'écran (codes) deviennent les messages affichés sous les champs.
   const messages = useMemo(
@@ -133,6 +154,7 @@ export function FoldedProperties({
           settings={settings}
           base={base}
           visibility={visibility}
+          rowAction={history ? rowAction : undefined}
         />
         </DisplayIcons>
       ) : null}
