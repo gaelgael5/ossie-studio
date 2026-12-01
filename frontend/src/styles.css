@@ -6552,6 +6552,22 @@ body.split-dragging {
 .carto-table-row:hover > * { background: var(--muted-bg); }
 .carto-table-row.active > * { background: var(--muted-bg); box-shadow: inset 3px 0 0 var(--primary); }
 .carto-presentation-columns { flex: 1 1 100%; }
+.carto-presentation-depth { gap: 6px; align-items: center; }
+.carto-labels-row > .carto-presentation-depth > .input { width: 70px; flex: none; }
+/* Objets reliés en arbre (ticket 1b8195c5). */
+.carto-tree, .carto-tree-group { list-style: none; margin: 0; padding: 0; }
+.carto-tree-item:focus { outline: none; }
+.carto-tree-item:focus-visible > .carto-tree-row { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: var(--radius); }
+.carto-tree-row { gap: 6px; align-items: center; padding-top: 4px; padding-bottom: 4px; border-radius: var(--radius); }
+.carto-tree-row:hover { background: var(--muted-bg); }
+.carto-tree-row.active { background: var(--muted-bg); box-shadow: inset 3px 0 0 var(--primary); }
+.carto-tree-toggle { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--muted); flex: none; }
+.carto-tree-toggle .icon { width: 13px; height: 13px; }
+.carto-tree-leaf { cursor: default; }
+.carto-tree-label { cursor: pointer; font-weight: 600; color: var(--primary); }
+.carto-tree-label:hover { text-decoration: underline; }
+.carto-tree-repeat > .carto-tree-row .carto-tree-label { color: var(--muted); font-weight: 400; }
+.carto-tree-actions { gap: 6px; margin-left: auto; }
 .carto-presentation-columns-list { flex-wrap: wrap; gap: 6px; align-items: center; }
 .carto-chevron-link:hover { text-decoration: underline; }
 .carto-chevron-order {

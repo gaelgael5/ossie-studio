@@ -19,6 +19,9 @@ const MAX = 5
 const MAX_TITLE = 80
 // Colonnes d'un tableau, après celle du nom (ticket af5d4f3e).
 const MAX_COLUMNS = 10
+// Profondeur d'un arbre (ticket 1b8195c5) : 3 niveaux par défaut, 5 au plus.
+const DEFAULT_DEPTH = 3
+const MAX_DEPTH = 5
 
 type Row = CartoPresentation
 
@@ -292,6 +295,7 @@ export function TypePresentations({
       ...(r.objets?.length ? { objets: r.objets } : {}),
       ...(r.titre?.trim() ? { titre: r.titre.trim() } : {}),
       ...(r.format === 'tableau' && r.colonnes?.length ? { colonnes: r.colonnes } : {}),
+      ...(r.format === 'arbre' ? { profondeur: r.profondeur ?? DEFAULT_DEPTH } : {}),
     }))
   const dirty = JSON.stringify(clean(rows)) !== JSON.stringify(clean(saved))
   const save = useMutation({
@@ -324,6 +328,7 @@ export function TypePresentations({
               >
                 <option value="chevrons">{t('cartoPresentationChevrons')}</option>
                 <option value="tableau">{t('cartoPresentationTable')}</option>
+                <option value="arbre">{t('cartoPresentationTree')}</option>
               </select>
               <select
                 className="select"
@@ -369,6 +374,21 @@ export function TypePresentations({
                   update(index, { ordre: name, ordre_sur: on as Row['ordre_sur'] })
                 }}
               />
+              {row.format === 'arbre' ? (
+                <label className="row carto-presentation-depth">
+                  <span className="muted small">{t('cartoPresentationDepth')}</span>
+                  <input
+                    type="number"
+                    className="input"
+                    aria-label={t('cartoPresentationDepthOf', { rank })}
+                    min={1}
+                    max={MAX_DEPTH}
+                    value={row.profondeur ?? DEFAULT_DEPTH}
+                    disabled={readOnly}
+                    onChange={(e) => update(index, { profondeur: Number(e.target.value) })}
+                  />
+                </label>
+              ) : null}
               {row.format === 'tableau' ? (
                 <ColumnsEditor
                   spaceId={spaceId}

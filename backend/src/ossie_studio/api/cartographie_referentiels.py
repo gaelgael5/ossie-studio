@@ -586,6 +586,8 @@ class PresentationBody(BaseModel):
     titre: str = Field(default="", max_length=1000)
     # Colonnes d'un tableau (ticket af5d4f3e) ; le plafond métier est refusé avec un code.
     colonnes: list[ColumnBody] = Field(default_factory=list, max_length=MAX_COLUMNS * 10)
+    # Profondeur d'un arbre (ticket 1b8195c5) ; hors de 1 à 5, refus nommé.
+    profondeur: int | None = None
 
 
 class PresentationsBody(BaseModel):
@@ -619,6 +621,7 @@ async def save_presentations_route(
             b.ordre_sur.strip() or "relation",
             b.titre.strip(),
             tuple(Column(c.sur.strip(), c.propriete.strip()) for c in b.colonnes),
+            b.profondeur,
         )
         for b in body.presentations
     ]

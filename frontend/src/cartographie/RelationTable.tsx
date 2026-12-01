@@ -164,7 +164,7 @@ export function RelationTable({ detail, presentation }: { detail: CartoObjectDet
           </table>
         </div>
       )}
-      {chosen ? <RelatedDoc side={chosen} /> : null}
+      {chosen ? <RelatedDoc item={chosen.other} /> : null}
     </section>
   )
 }

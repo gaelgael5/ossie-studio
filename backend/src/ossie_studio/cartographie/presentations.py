@@ -22,7 +22,9 @@ les objets reliés par un type de relation :
 - `colonnes` (format `tableau` seulement, ticket af5d4f3e) : liste ordonnée de
   `{sur: relation|objet, propriete}` ; le nom de l'objet relié est toujours la première
   colonne et n'y figure pas. Sur une présentation `chevrons`, elle est ignorée à la
-  lecture et jamais écrite.
+  lecture et jamais écrite ;
+- `profondeur` (format `arbre` seulement, ticket 1b8195c5) : nombre de niveaux suivis
+  depuis l'objet de la fiche, de 1 à 5, 3 si absente. Ignorée sur les autres formats.
 
 L'écran calcule l'affichage à partir des relations de la fiche (elles portent déjà
 leurs propriétés) : rien n'est calculé ici, seul le réglage est lu, contrôlé et écrit.
@@ -39,7 +41,8 @@ from ossie_studio.cartographie.errors import CartographieError
 PRESENTATIONS_KEY = "presentations"
 CHEVRONS = "chevrons"
 TABLE = "tableau"
-FORMATS = (CHEVRONS, TABLE)
+TREE = "arbre"
+FORMATS = (CHEVRONS, TABLE, TREE)
 DIRECTIONS = ("sortantes", "entrantes")
 ORDER_SOURCES = ("relation", "objet")
 # Au-delà, la fiche devient une pile de bandeaux.
@@ -48,6 +51,9 @@ MAX_PRESENTATIONS = 5
 MAX_TITLE = 80
 # Au-delà, le tableau ne se lit plus dans la largeur d'une fiche.
 MAX_COLUMNS = 10
+# Profondeur d'un arbre : 3 niveaux si elle n'est pas réglée, 5 au plus (Gael).
+DEFAULT_DEPTH = 3
+MAX_DEPTH = 5
 
 
 @dataclass(frozen=True)
@@ -71,6 +77,12 @@ class Presentation:
     order_on: str = "relation"
     title: str = ""
     columns: tuple[Column, ...] = ()
+    depth: int | None = None
+
+    @property
+    def tree_depth(self) -> int:
+        """La profondeur effective d'un arbre (réglée, sinon `DEFAULT_DEPTH`)."""
+        return self.depth if self.depth is not None else DEFAULT_DEPTH
 
     def payload(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -88,6 +100,8 @@ class Presentation:
             out["titre"] = self.title
         if self.format == TABLE and self.columns:
             out["colonnes"] = [column.payload() for column in self.columns]
+        if self.format == TREE and self.depth is not None:
+            out["profondeur"] = self.depth
         return out
 
 
@@ -113,8 +127,11 @@ def parse_presentations(data: Mapping[str, Any]) -> list[Presentation]:
         order_on = entry.get("ordre_sur", "relation") if isinstance(entry, dict) else None
         title = entry.get("titre", "") if isinstance(entry, dict) else None
         columns = _parse_columns(entry.get("colonnes") if isinstance(entry, dict) else None)
+        depth = entry.get("profondeur") if isinstance(entry, dict) else None
+        depth_ok = depth is None or (isinstance(depth, int) and not isinstance(depth, bool))
         if (
             columns is None
+            or not depth_ok
             or not all(isinstance(f, str) for f in [*fields, order_on, title])
             or not (isinstance(objects, list) and all(isinstance(o, str) for o in objects))
         ):
@@ -132,6 +149,7 @@ def parse_presentations(data: Mapping[str, Any]) -> list[Presentation]:
                 str(order_on),
                 str(title),
                 columns if fmt == TABLE else (),
+                depth if fmt == TREE else None,
             )
         )
     return out
@@ -222,6 +240,10 @@ def check_presentations(
                 )
         if item.format == TABLE:
             _check_columns(item, rank, relation_properties, object_properties or {})
+        if item.format == TREE and not 1 <= item.tree_depth <= MAX_DEPTH:
+            raise CartographieError(
+                "presentation_depth_invalid", status=400, rank=rank, min=1, max=MAX_DEPTH
+            )
 
 
 def _check_columns(

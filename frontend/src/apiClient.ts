@@ -2099,7 +2099,7 @@ export interface CartoPresentationColumn {
 }
 
 export interface CartoPresentation {
-  format: 'chevrons' | 'tableau'
+  format: 'chevrons' | 'tableau' | 'arbre'
   relation: string
   sens: 'sortantes' | 'entrantes'
   ordre?: string
@@ -2111,12 +2111,31 @@ export interface CartoPresentation {
   titre?: string
   /** Colonnes du tableau, après celle du nom (format `tableau`, ticket af5d4f3e). */
   colonnes?: CartoPresentationColumn[]
+  /** Niveaux suivis par un arbre, de 1 à 5 ; absent : 3 (format `arbre`, ticket 1b8195c5). */
+  profondeur?: number
+}
+
+/** Un nœud de l'arbre d'une présentation, construit par le serveur (ticket 1b8195c5). */
+export interface CartoTreeNode {
+  ref: CartoRef
+  key: string
+  name: string
+  type: string
+  type_title: string
+  documentation: string
+  /** La relation qui le relie à son parent. */
+  relation: CartoRef
+  /** Déjà présent plus haut : montré, mais pas déplié. */
+  deja_present: boolean
+  enfants: CartoTreeNode[]
 }
 
 export interface CartoObjectPresentation extends CartoPresentation {
   relation_title: string
   /** En-têtes des colonnes du tableau, dans leur ordre : titre de la propriété. */
   column_titles?: string[]
+  /** L'arbre (format `arbre`) : premier niveau, chaque nœud avec ses enfants. */
+  arbre?: { noeuds: CartoTreeNode[]; tronque: boolean }
 }
 
 /** Une valeur de l'objet dans un référentiel lié : `empty` (rien à vérifier),

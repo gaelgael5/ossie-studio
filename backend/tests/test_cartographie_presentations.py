@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.presentation_tree import build_tree
 from ossie_studio.cartographie.presentations import Column, Presentation, parse_presentations
 from ossie_studio.cartographie.space import read_cartographie, save_presentations
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
@@ -257,6 +259,15 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     assert table.json()["presentations"][0]["colonnes"] == columns
     detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
     assert detail["presentations"][0]["column_titles"] == ["Ordre", "sortValue"]
+    # Un arbre (ticket 1b8195c5) arrive avec la fiche, construit par le serveur.
+    tree = await api_space.client.put(
+        f"{base}/types/chaine/presentations",
+        json={"presentations": [{"format": "arbre", "relation": "compose", "profondeur": 2}]},
+    )
+    assert tree.json()["presentations"][0]["profondeur"] == 2
+    detail = (await api_space.client.get(f"{base}/objets/chaine/OOH")).json()
+    # Sans ordre réglé : par nom (Collecte, Conception).
+    assert [n["key"] for n in detail["presentations"][0]["arbre"]["noeuds"]] == ["E2", "E1"]
     # Le titre du bloc (ticket 99ea4fc6), sans les espaces autour, arrive avec la fiche.
     titled = await api_space.client.put(
         f"{base}/types/chaine/presentations",
@@ -276,3 +287,104 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
         400,
         "carto_presentation_order_unknown",
     )
+
+
+# --- Arbre (ticket 1b8195c5) -----------------------------------------------------------------
+
+
+def _compose(key: str, source: str, target: str, order: int | None = None) -> tuple[str, str]:
+    extra = f"source: {source}\ncible: {target}\n"
+    if order is not None:
+        extra += f"proprietes:\n  ordre: {order}\n"
+    return _object("compose", key, key, extra)
+
+
+# La chaîne OOH se compose de E1 et E2 ; E1 de trois sous-étapes (rangées par `ordre`),
+# E2 d'une sous-étape S4, qui compose à son tour E2 (boucle) ; X est une chaîne, pas une
+# étape (filtre `objets`).
+TREE_FILES: dict[str, str] = {
+    **FILES,
+    **dict(
+        [
+            _object("etape", "S1", "Mesure"),
+            _object("etape", "S2", "Analyse"),
+            _object("etape", "S3", "Pilotage"),
+            _object("etape", "S4", "Retour"),
+            _object("chaine", "X", "Autre chaîne"),
+            _compose("C11", "etape/E1", "etape/S1", 3),
+            _compose("C12", "etape/E1", "etape/S2", 1),
+            _compose("C13", "etape/E1", "etape/S3", 2),
+            _compose("C21", "etape/E2", "etape/S4"),
+            _compose("C22", "etape/S4", "etape/E2"),
+            _compose("C23", "etape/E2", "chaine/X"),
+        ]
+    ),
+}
+
+
+@pytest.fixture
+def tree_space(tmp_path: Path) -> Any:
+    for path, text in TREE_FILES.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    space = read_cartographie(tmp_path)
+    return space
+
+
+def _names(nodes: list[dict[str, Any]]) -> list[str]:
+    return [n["name"] for n in nodes]
+
+
+def test_arbre_niveaux_ordre_et_boucle(tree_space: Any) -> None:
+    """Critères 1, 4 et 5 : la même relation suivie de niveau en niveau, rangée par
+    `ordre` à chaque niveau ; un objet déjà présent plus haut est marqué, sans enfants."""
+    tree = build_tree(tree_space, "chaine/OOH", Presentation("arbre", "compose", order="ordre"))
+    assert tree["tronque"] is False
+    level1 = tree["noeuds"]
+    assert _names(level1) == ["Conception", "Collecte"]
+    assert _names(level1[0]["enfants"]) == ["Analyse", "Pilotage", "Mesure"]
+    first = level1[0]["enfants"][0]
+    assert (first["ref"], first["type_title"], first["deja_present"]) == (
+        "etape/S2",
+        "Étape",
+        False,
+    )
+    # Sans valeur d'ordre : par nom.
+    autre, retour = level1[1]["enfants"]
+    assert (autre["name"], retour["name"]) == ("Autre chaîne", "Retour")
+    # S4 compose E2, déjà présent plus haut : marqué, pas déplié (pas de boucle).
+    [back] = retour["enfants"]
+    assert (back["ref"], back["deja_present"], back["enfants"]) == ("etape/E2", True, [])
+
+
+def test_arbre_profondeur_filtre_et_troncature(tree_space: Any) -> None:
+    """Critères 3 et 5, troncature : profondeur 1, filtre à chaque niveau, 500 au plus."""
+    flat = build_tree(tree_space, "chaine/OOH", Presentation("arbre", "compose", depth=1))
+    assert all(n["enfants"] == [] for n in flat["noeuds"])
+    only_steps = build_tree(
+        tree_space, "chaine/OOH", Presentation("arbre", "compose", objects=("etape",))
+    )
+    # Par nom : Collecte (E2) d'abord ; « Autre chaîne » (une chaîne) est filtrée.
+    assert _names(only_steps["noeuds"][0]["enfants"]) == ["Retour"]
+    cut = build_tree(tree_space, "chaine/OOH", Presentation("arbre", "compose"), max_nodes=3)
+    assert cut["tronque"] is True
+    assert len(cut["noeuds"]) + sum(len(n["enfants"]) for n in cut["noeuds"]) == 3
+
+
+def test_arbre_reglage(root: Path) -> None:
+    """Critère 7 : profondeur de 1 à 5 (3 si absente), écrite pour un arbre seulement."""
+    item = Presentation("arbre", "compose", depth=4)
+    save_presentations(root, "chaine", [item])
+    assert read_cartographie(root).presentations["chaine"] == [item]
+    assert item.payload()["profondeur"] == 4
+    assert Presentation("arbre", "compose").tree_depth == 3
+    assert "profondeur" not in Presentation("chevrons", "compose", depth=4).payload()
+    for bad in (0, 6):
+        with pytest.raises(CartographieError) as exc:
+            save_presentations(root, "chaine", [Presentation("arbre", "compose", depth=bad)])
+        assert exc.value.code == "presentation_depth_invalid"
+        assert exc.value.detail == {"rank": 1, "min": 1, "max": 5}
+    with pytest.raises(CartographieError):
+        parse_presentations(
+            {"presentations": [{"format": "arbre", "relation": "compose", "profondeur": "3"}]}
+        )
