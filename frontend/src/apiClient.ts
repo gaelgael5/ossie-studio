@@ -1861,6 +1861,11 @@ export interface CartoTypeDetail {
 export interface CartoTypeLabel {
   valeur: string
   couleur?: string
+  /** Couleur de fond, #rrggbb (ticket bc74019b, urban-archimate 0.2.3). */
+  fond?: string
+  /** Marges en pixels au-dessus et au-dessous de l'étiquette ; absentes = 0. */
+  marge_haute?: number
+  marge_basse?: number
 }
 
 /** Un champ calculé d'une propriété du type de relation, pour un couple (relation, cible). */

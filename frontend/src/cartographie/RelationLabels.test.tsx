@@ -64,6 +64,28 @@ describe('Étiquettes dans les diagrammes', () => {
     expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)).toEqual({ labels: [{ valeur: 'API' }] })
   })
 
+  it('fond et marges haute / basse en pixels (ticket bc74019b), montrés dans l’aperçu', async () => {
+    const calls = setup([{ valeur: '$.nom' }, { valeur: '$.cle', fond: '#112233', marge_basse: 5 }])
+    // Relues telles qu'enregistrées : rien à enregistrer.
+    expect(screen.getByRole('button', { name: 'Enregistrer les étiquettes' })).toBeDisabled()
+    expect(screen.getByRole('spinbutton', { name: 'Marge basse de l’étiquette 2 (px)' })).toHaveValue(5)
+    const user = userEvent.setup()
+    await user.click(screen.getAllByRole('checkbox', { name: 'Fond' })[0])
+    const top = screen.getByRole('spinbutton', { name: 'Marge haute de l’étiquette 1 (px)' })
+    await user.clear(top)
+    await user.type(top, '8')
+    const first = screen.getByLabelText('Aperçu').querySelector('.carto-labels-preview-text') as HTMLElement
+    expect(first.style.backgroundColor).not.toBe('')
+    expect(first.style.marginTop).toBe('8px')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les étiquettes' }))
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)).toEqual({
+      labels: [
+        { valeur: '$.nom', fond: '#fff3b0', marge_haute: 8 },
+        { valeur: '$.cle', fond: '#112233', marge_basse: 5 },
+      ],
+    })
+  })
+
   it('sans le droit de modifier : consultation seule', () => {
     setup([{ valeur: '$.nom', couleur: '#aa0000' }], true)
     expect(screen.getByRole('combobox', { name: 'Valeur de l’étiquette 1' })).toBeDisabled()

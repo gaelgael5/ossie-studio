@@ -6462,6 +6462,9 @@ body.split-dragging {
 .carto-labels-row > .input { width: auto; flex: 1 1 200px; max-width: 360px; }
 .carto-labels-row { display: flex; }
 .carto-labels-color { gap: 4px; align-items: center; }
+.carto-labels-margin { gap: 4px; align-items: center; white-space: nowrap; }
+.carto-labels-margin > .input { width: 70px; flex: none; }
+.carto-labels-preview-text { padding: 0 4px; border-radius: 2px; }
 .carto-labels-preview {
   display: inline-flex;
   flex-direction: column;

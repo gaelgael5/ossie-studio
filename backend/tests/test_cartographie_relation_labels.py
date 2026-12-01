@@ -68,6 +68,9 @@ def test_les_etiquettes_vont_au_composant_pas_dans_le_schema(root: Path) -> None
         ("interface", [TypeLabel("  ")], "label_value_empty"),
         ("interface", [TypeLabel("$.nom", "rouge")], "label_color_invalid"),
         ("interface", [TypeLabel("$.nom")] * 11, "label_too_many"),
+        ("interface", [TypeLabel("$.nom", background="jaune")], "label_background_invalid"),
+        ("interface", [TypeLabel("$.nom", margin_top=201)], "label_margin_invalid"),
+        ("interface", [TypeLabel("$.nom", margin_bottom=-1)], "label_margin_invalid"),
     ],
 )
 def test_refus_nommes(root: Path, slug: str, labels: list[TypeLabel], code: str) -> None:
@@ -92,6 +95,31 @@ def test_une_propriete_renommee_garde_ses_etiquettes() -> None:
     ]
     with pytest.raises(CartographieError):
         parse_labels({"etiquettes": [{"couleur": "#000000"}]})
+
+
+def test_fond_et_marges_vont_au_composant(root: Path) -> None:
+    """Ticket bc74019b (Gael : « je veux pouvoir choisir une couleur de fond … mettre
+    une marge en pixel soit sur le top soit sur le bas ») : `fond`, `marge_haute`,
+    `marge_basse` sont rangés avec l'étiquette et transmis tels quels à urban-archimate
+    0.2.3 ; une marge nulle n'est pas écrite. Ils suivent la propriété renommée."""
+    labels = [
+        TypeLabel("$.nom", "#112233", background="#ffee00", margin_top=4),
+        TypeLabel("$.proprietes.protocole", margin_bottom=12),
+        TypeLabel("$.cle", margin_top=0),
+    ]
+    save_labels(root, "interface", labels)
+    space = read_cartographie(root)
+    assert space.labels["interface"] == labels
+    assert space.component_type("interface")["x-etiquettes"] == [
+        {"valeur": "$.nom", "couleur": "#112233", "fond": "#ffee00", "marge_haute": 4},
+        {"valeur": "$.proprietes.protocole", "marge_basse": 12},
+        {"valeur": "$.cle"},
+    ]
+    assert kept_labels(labels[1:2], {"protocole": "canal"}, {"canal"}) == [
+        TypeLabel("$.proprietes.canal", margin_bottom=12)
+    ]
+    with pytest.raises(CartographieError):
+        parse_labels({"etiquettes": [{"valeur": "$.nom", "marge_haute": "beaucoup"}]})
 
 
 def test_le_graphique_garde_la_position_des_etiquettes_suivantes() -> None:
@@ -126,10 +154,18 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     base = f"{api_space.base}/cartographie"
     saved = await api_space.client.put(
         f"{base}/types/flux/etiquettes",
-        json={"labels": [{"valeur": "$.nom"}, {"valeur": "$.cle", "couleur": "#AA0000"}]},
+        json={
+            "labels": [
+                {"valeur": "$.nom", "fond": "#FFEE00", "marge_basse": 6},
+                {"valeur": "$.cle", "couleur": "#AA0000", "marge_haute": 3},
+            ]
+        },
     )
     assert saved.status_code == 200, saved.text
-    expected = [{"valeur": "$.nom"}, {"valeur": "$.cle", "couleur": "#aa0000"}]
+    expected = [
+        {"valeur": "$.nom", "fond": "#ffee00", "marge_basse": 6},
+        {"valeur": "$.cle", "couleur": "#aa0000", "marge_haute": 3},
+    ]
     assert saved.json()["labels"] == expected
     detail = await api_space.client.get(f"{base}/types/flux")
     assert detail.json()["labels"] == saved.json()["labels"]
