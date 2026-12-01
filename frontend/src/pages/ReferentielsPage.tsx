@@ -14,6 +14,7 @@ import { useWorkspace } from '../workspace'
 import { asciiLower } from '../slug'
 import { UnsavedProvider, useDirty, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import SchemaEditor from '../referentiels/SchemaEditor'
+import { ModelInspector } from '../referentiels/ModelInspector'
 import { ValuesTab } from '../referentiels/ValuesTab'
 import { ImportsTab } from '../imports/ImportsTab'
 import {
@@ -682,6 +683,10 @@ function ModelTab({
   const parsed = useMemo(() => parseModel(text), [text])
   const dirty = parsed.ok ? !sameModel(parsed.model, saved) : text !== detail.model_yaml
   const [preview, setPreview] = useState<ReferentielModelPreview | null>(null)
+  // Inspecteur commun (ticket 2795a926) : le champ choisi dans l'éditeur visuel, et un
+  // réglage refusé qui fait attendre l'enregistrement.
+  const [picked, setPicked] = useState<string | null>(null)
+  const [inspectorInvalid, setInspectorInvalid] = useState(false)
 
   // Aperçu de l'effet sur les valeurs existantes, à chaque modification lisible.
   useEffect(() => {
@@ -757,6 +762,18 @@ function ModelTab({
         readOnly={readOnly}
         onVisual={onVisual}
         onYaml={onYaml}
+        picked={picked}
+        onPick={setPicked}
+        inspector={
+          <ModelInspector
+            model={model}
+            saved={saved}
+            name={picked}
+            readOnly={readOnly || !parsed.ok}
+            onApply={(next) => apply(next, modelKey(next))}
+            onInvalid={setInspectorInvalid}
+          />
+        }
       />
       {preview ? <PreviewNotice preview={preview} /> : null}
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
@@ -778,7 +795,7 @@ function ModelTab({
             className="btn btn-primary"
             busy={save.isPending}
             busyText={t('refSaveBusy')}
-            disabled={!dirty || !parsed.ok || violation !== null}
+            disabled={!dirty || !parsed.ok || violation !== null || inspectorInvalid}
             onClick={() => parsed.ok && save.mutate(parsed.model)}
           >
             {t('refSave')}
