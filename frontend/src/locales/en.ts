@@ -1814,6 +1814,8 @@ export const en = {
     cartoHideProperty: 'Hide in object sheets',
     cartoHidePropertyHint: 'Object property grids no longer show this field; its values stay in the objects.',
     cartoHidePropertyRequired: 'A required property cannot be hidden: it could no longer be filled in.',
+    cartoChevronDocOf: 'Documentation of {{name}}',
+    cartoChevronOpen: 'Open the sheet ↗',
     cartoWrite: '✎ Write',
     cartoWriteHint: 'Opens the writing editor (BlockNote), as for the description of an asset in Curation.',
     cartoWriteTitle: 'Documentation of {{name}}',

@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import type { CartoObjectDetail, CartoObjectPresentation, CartoPresentation, CartoRelationSide } from '../apiClient'
 import { cartoObjectPath } from './ObjectsTab'
+import { MarkdownView } from '../components/MarkdownView'
 
 // Présentation des objets reliés en chevrons dans la fiche d'un objet (ticket 2db5c355,
 // Gael : « dans une chaîne de valeur je voudrais pouvoir voir les étapes de la chaîne de
@@ -67,6 +69,10 @@ export function RelationChevrons({ detail, presentation }: { detail: CartoObject
   const { t } = useTranslation()
   const on = presentation.ordre_sur ?? 'relation'
   const sides = orderedSides(presentedSides(detail, presentation), presentation.ordre, on)
+  // Le chevron choisi : sa documentation s'affiche sous la rangée (ticket f5b0963c,
+  // Gael : « sur la partie basse afficher la documentation en mode markdown »).
+  const [picked, setPicked] = useState<string | null>(null)
+  const chosen = sides.find((s) => s.ref === picked)
   return (
     <section className="panel carto-section carto-chevrons-band" aria-label={presentation.relation_title}>
       <h2 className="carto-detail-title">
@@ -82,15 +88,18 @@ export function RelationChevrons({ detail, presentation }: { detail: CartoObject
             const order = presentation.ordre
               ? (on === 'objet' ? s.other.properties : s.properties)?.[presentation.ordre]
               : undefined
+            const active = s.ref === picked
             return (
-              <li key={s.ref} className={`carto-chevron${i === 0 ? ' carto-chevron-first' : ''}`}>
-                {s.other.exists && s.other.ref ? (
-                  <Link to={cartoObjectPath(s.other.ref)} className="carto-chevron-link" title={s.other.key ?? undefined}>
-                    {label}
-                  </Link>
-                ) : (
-                  <span className="carto-chevron-link muted">{label}</span>
-                )}
+              <li key={s.ref} className={`carto-chevron${i === 0 ? ' carto-chevron-first' : ''}${active ? ' active' : ''}`}>
+                <button
+                  type="button"
+                  className="carto-chevron-link"
+                  aria-pressed={active}
+                  title={s.other.key ?? undefined}
+                  onClick={() => setPicked(active ? null : s.ref)}
+                >
+                  {label}
+                </button>
                 {order !== undefined && order !== null && order !== '' ? (
                   <span className="carto-chevron-order">{String(order)}</span>
                 ) : null}
@@ -99,6 +108,23 @@ export function RelationChevrons({ detail, presentation }: { detail: CartoObject
           })}
         </ol>
       )}
+      {chosen ? (
+        <div className="carto-chevron-doc" role="region" aria-label={t('cartoChevronDocOf', { name: chosen.other.name ?? chosen.other.key ?? '' })}>
+          <div className="row carto-section-head">
+            <strong>{chosen.other.name ?? chosen.other.key}</strong>
+            {chosen.other.exists && chosen.other.ref ? (
+              <Link to={cartoObjectPath(chosen.other.ref)} className="link-strong small">
+                {t('cartoChevronOpen')}
+              </Link>
+            ) : null}
+          </div>
+          {chosen.other.documentation?.trim() ? (
+            <MarkdownView markdown={chosen.other.documentation} label={t('cartoDocumentation')} />
+          ) : (
+            <p className="muted">{t('cartoDocEmpty')}</p>
+          )}
+        </div>
+      ) : null}
     </section>
   )
 }

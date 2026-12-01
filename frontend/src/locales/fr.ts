@@ -1819,6 +1819,8 @@ export const fr = {
     cartoHideProperty: 'Masquer dans les fiches',
     cartoHidePropertyHint: 'Les grilles de propriétés des objets ne montrent plus ce champ ; ses valeurs restent dans les objets.',
     cartoHidePropertyRequired: 'Une propriété obligatoire ne peut pas être masquée : elle serait impossible à renseigner.',
+    cartoChevronDocOf: 'Documentation de {{name}}',
+    cartoChevronOpen: 'Ouvrir la fiche ↗',
     cartoWrite: '✎ Rédiger',
     cartoWriteHint: 'Ouvre l’éditeur de rédaction (BlockNote), comme pour la description d’un asset en Curation.',
     cartoWriteTitle: 'Documentation de {{name}}',
