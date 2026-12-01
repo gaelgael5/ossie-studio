@@ -174,6 +174,9 @@ export function TypeInspector({
   computedProblems = [],
   onComputed,
   exhaustive,
+  hidden = [],
+  savedHidden = [],
+  onHidden,
 }: {
   model: RefModel
   /** Le type enregistré : un réglage qui en diffère porte le trait « modifié ». */
@@ -204,6 +207,11 @@ export function TypeInspector({
   onComputed?: (property: string, next: CartoComputed | null) => void
   /** Absent : pas de bouton « Voir l'exhaustivité » (ticket f16cdab5). */
   exhaustive?: Exhaustive
+  /** Propriétés masquées dans les grilles des objets (ticket cfb749d4). */
+  hidden?: string[]
+  savedHidden?: string[]
+  /** Absent : pas de case « Masquer dans les fiches ». */
+  onHidden?: (property: string, hidden: boolean) => void
 }) {
   const { t } = useTranslation()
   // Une autre propriété choisie remonte le panneau (saisie refusée abandonnée, état
@@ -241,7 +249,10 @@ export function TypeInspector({
   if (name === null || !schema || typeof schema !== 'object') {
     return <p className="empty-note">{t('pgInspPick')}</p>
   }
+  const required = Array.isArray(model.required) && (model.required as string[]).includes(name)
+  const isHidden = hidden.includes(name)
   return (
+    <>
     <PropertyInspector
       key={session.id}
       model={model}
@@ -264,6 +275,23 @@ export function TypeInspector({
       computedField={computedField(name)}
       exhaustive={exhaustive}
     />
+    {onHidden ? (
+      // Ticket cfb749d4 (Gael : « cacher le champ dans les propertyGrid ») : la valeur
+      // reste dans les objets ; seule la grille des fiches ne la montre plus.
+      <div className={`field carto-hidden-field${isHidden !== savedHidden.includes(name) ? ' pg-changed' : ''}`}>
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={isHidden}
+            disabled={readOnly || (required && !isHidden)}
+            onChange={(e) => onHidden(name, e.target.checked)}
+          />
+          {t('cartoHideProperty')}
+        </label>
+        <span className="field-hint">{required && !isHidden ? t('cartoHidePropertyRequired') : t('cartoHidePropertyHint')}</span>
+      </div>
+    ) : null}
+    </>
   )
 }
 

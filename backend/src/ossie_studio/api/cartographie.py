@@ -145,6 +145,8 @@ class SchemaBody(BaseModel):
     # Bug dbbb3d31 : vrai, une propriété retirée perd ses valeurs dans les objets
     # (confirmé à l'écran) ; faux (défaut), elle est refusée tant qu'un objet l'utilise.
     drop_removed: bool = False
+    # Ticket cfb749d4 : absentes, les propriétés masquées du fichier sont gardées.
+    hidden: list[str] | None = Field(default=None, max_length=500)
 
 
 def api_error(exc: CartographieError) -> ApiError:
@@ -447,6 +449,8 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         "labels": [label.payload() for label in space.labels.get(slug, [])],
         # Présentation des objets reliés dans la fiche des objets (ticket 2db5c355).
         "presentations": [p.payload() for p in space.presentations.get(slug, [])],
+        # Propriétés masquées dans les grilles des objets (ticket cfb749d4).
+        "hidden": space.hidden.get(slug, []),
         # Champs calculés (ticket 3846b80d), tels que l'Inspecteur les règle.
         "computed": [c.payload() for c in space.computed.get(slug, [])],
         # Règles par couple de la page Relations (ticket 692dcd89).
@@ -510,6 +514,7 @@ def _save_type_following(
     computed: list[Computed] | None = None,
     relation_computed: list[RelationComputed] | None = None,
     drop_removed: bool = False,
+    hidden: list[str] | None = None,
 ) -> CartoType:
     """Enregistre le type ; une propriété renommée l'est aussi dans ses objets
     (save_type) et ses imports, dans le même commit du brouillon (ticket 859579bb)."""
@@ -523,6 +528,7 @@ def _save_type_following(
         computed=computed,
         relation_computed=relation_computed,
         drop_removed=drop_removed,
+        hidden=hidden,
     )
     if before is not None:
         follow_type_renames(root, before, saved)
@@ -568,7 +574,14 @@ async def save_type_route(
         _saved, revision = await target.write(
             f"modifie le type {slug}",
             lambda root: _save_type_following(
-                root, ctype, categories, constraints, computed, relation_computed, body.drop_removed
+                root,
+                ctype,
+                categories,
+                constraints,
+                computed,
+                relation_computed,
+                body.drop_removed,
+                body.hidden,
             ),
         )
         space = await target.cartographie()

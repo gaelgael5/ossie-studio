@@ -1848,6 +1848,8 @@ export interface CartoTypeDetail {
   labels?: CartoTypeLabel[]
   /** Présentation des objets reliés dans la fiche des objets (ticket 2db5c355). */
   presentations?: CartoPresentation[]
+  /** Propriétés masquées dans les grilles des objets (ticket cfb749d4). */
+  hidden?: string[]
 }
 
 /** Une étiquette des liens d'un type de relation (`x-etiquettes` d'urban-archimate) :
@@ -3301,6 +3303,8 @@ export const api = {
     relationComputed?: CartoRelationComputed[],
     // Bug dbbb3d31 : vrai, une propriété retirée perd ses valeurs (confirmé à l'écran).
     dropRemoved?: boolean,
+    // Ticket cfb749d4 : absentes, celles du fichier restent ; présentes, elles le remplacent.
+    hidden?: string[],
   ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
@@ -3315,6 +3319,7 @@ export const api = {
           ...(computed ? { computed } : {}),
           ...(relationComputed ? { relation_computed: relationComputed } : {}),
           ...(dropRemoved ? { drop_removed: true } : {}),
+          ...(hidden ? { hidden } : {}),
         }),
       },
     ),

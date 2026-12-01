@@ -187,6 +187,8 @@ class Cartographie:
     labels: dict[str, list[TypeLabel]] = field(default_factory=dict)
     # Présentation des objets reliés dans la fiche d'un objet (ticket 2db5c355).
     presentations: dict[str, list[Presentation]] = field(default_factory=dict)
+    # Propriétés masquées dans les grilles des objets (ticket cfb749d4), par type.
+    hidden: dict[str, list[str]] = field(default_factory=dict)
     # La vue porte le repère de format (ticket 2b16e67b) : seul `x-details` dit le
     # standard de détail d'un type ; sans repère, `BusinessProcess` vaut `bpmn`.
     migrated: bool = False
@@ -513,6 +515,7 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             display = parse_display(data)
             labels = parse_labels(data)
             presentations = parse_presentations(data)
+            hidden = parse_hidden(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
             space.problems.append(Problem(rel, "type_extend_unreadable", str(exc)))
@@ -525,6 +528,8 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             space.labels[slug] = labels
         if presentations:
             space.presentations[slug] = presentations
+        if hidden:
+            space.hidden[slug] = hidden
         if object_computed:
             space.object_computed[slug] = object_computed
             computable = set(space.type_properties(slug, cat)) | set(BASE_FIELDS)
@@ -724,6 +729,7 @@ def save_type(
     computed: list[Computed] | None = None,
     relation_computed: list[RelationComputed] | None = None,
     drop_removed: bool = False,
+    hidden: list[str] | None = None,
 ) -> CartoType:
     """Crée ou modifie un type de l'espace. Le slug et `x-archimate` d'un type
     existant sont figés ; seuls le libellé et les propriétés ajoutées changent.
@@ -885,6 +891,18 @@ def save_type(
             ctype.slug,
             {RELATION_COMPUTED_KEY: relation_computed_section(after_relation_computed)},
         )
+    # Propriétés masquées dans les grilles (ticket cfb749d4) : celles de l'écran
+    # remplacent celles du fichier ; sans elles, le masquage suit le renommage et
+    # disparaît avec la propriété.
+    before_hidden = space.hidden.get(ctype.slug, [])
+    wanted = hidden if hidden is not None else [renames.get(h, h) for h in before_hidden]
+    after_hidden = [h for h in dict.fromkeys(wanted) if h in ctype.properties]
+    for name in after_hidden:
+        if name in ctype.required:
+            # Masquée, une propriété obligatoire ne pourrait plus être renseignée.
+            raise CartographieError("property_hidden_required", status=400, property=name)
+    if after_hidden != before_hidden:
+        write_extend_sections(root, ctype.slug, {HIDDEN_KEY: after_hidden or None})
     # Étiquettes des liens (ticket 159bdc09) : suivent la propriété renommée,
     # disparaissent avec la propriété retirée.
     before_labels = space.labels.get(ctype.slug, [])
@@ -1312,3 +1330,18 @@ def save_presentations(
     }
     check_presentations(items, relation_properties, list(object_properties), object_properties)
     write_extend_sections(root, slug, {PRESENTATIONS_KEY: presentations_section(items)})
+
+
+# Section du fichier d'extension : les propriétés masquées dans les grilles des objets
+# (ticket cfb749d4, Gael : « cacher le champ dans les propertyGrid »).
+HIDDEN_KEY = "masquees"
+
+
+def parse_hidden(data: dict[str, Any]) -> list[str]:
+    """La section `masquees` (déjà lue). Illisible : « type_extend_unreadable »."""
+    raw = data.get(HIDDEN_KEY)
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(h, str) for h in raw):
+        raise CartographieError("type_extend_unreadable", detail=f"{HIDDEN_KEY} : liste de noms")
+    return list(raw)

@@ -230,6 +230,14 @@ function TypeEditor({
   const savedComputed = useMemo(() => detail.computed ?? [], [detail.computed])
   const [computed, setComputed] = useState<CartoComputed[]>(savedComputed)
   const [shownComputed, setShownComputed] = useState(savedComputed)
+  // Propriétés masquées dans les grilles (ticket cfb749d4) : même règle, enregistrées avec le type.
+  const savedHidden = useMemo(() => detail.hidden ?? [], [detail.hidden])
+  const [hidden, setHidden] = useState<string[]>(savedHidden)
+  const [shownHidden, setShownHidden] = useState(savedHidden)
+  if (JSON.stringify(shownHidden) !== JSON.stringify(savedHidden)) {
+    setShownHidden(savedHidden)
+    setHidden(savedHidden)
+  }
   // Règles par couple de la page Relations (ticket 692dcd89) : même règle.
   const savedRelationComputed = useMemo(() => detail.relation_computed ?? [], [detail.relation_computed])
   const [relationComputed, setRelationComputed] = useState<CartoRelationComputed[]>(savedRelationComputed)
@@ -269,8 +277,9 @@ function TypeEditor({
   const constraintsDirty = !sameConstraints(constraints, savedConstraints)
   const computedDirty = !sameComputed(computed, savedComputed)
   const relationComputedDirty = !sameRelationComputed(relationComputed, savedRelationComputed)
+  const hiddenDirty = JSON.stringify([...hidden].sort()) !== JSON.stringify([...savedHidden].sort())
   const dirty =
-    (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty || constraintsDirty || computedDirty || relationComputedDirty
+    (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty || constraintsDirty || computedDirty || relationComputedDirty || hiddenDirty
   const added = parsed.ok && parsed.model.properties ? Object.keys(parsed.model.properties) : []
   const guard = parsed.ok ? guardOf(parsed.model, detail) : null
   const title = parsed.ok && typeof parsed.model.title === 'string' ? parsed.model.title : detail.title
@@ -304,6 +313,7 @@ function TypeEditor({
         computedDirty ? computed : undefined,
         relationComputedDirty ? relationComputed : undefined,
         dropConfirmed.current,
+        hiddenDirty ? hidden : undefined,
       ),
     onSuccess: () => {
       dropConfirmed.current = false
@@ -373,6 +383,7 @@ function TypeEditor({
       setConstraints(savedConstraints)
       setComputed(savedComputed)
       setRelationComputed(savedRelationComputed)
+      setHidden(savedHidden)
       // Un réglage refusé en attente dans l'Inspecteur est abandonné aussi.
       setResetId((n) => n + 1)
     },
@@ -714,8 +725,17 @@ function TypeEditor({
               onApply={(next) => {
                 setText(modelText(next.model))
                 setCats(next.cats)
+                // Une propriété renommée dans l'Inspecteur garde son masquage.
+                if (picked && next.name !== picked && hidden.includes(picked)) {
+                  setHidden(hidden.map((h) => (h === picked ? next.name : h)))
+                }
                 setPicked(next.name)
               }}
+              hidden={hidden}
+              savedHidden={savedHidden}
+              onHidden={(property, on) =>
+                setHidden(on ? [...hidden.filter((h) => h !== property), property] : hidden.filter((h) => h !== property))
+              }
               onInvalid={setInspectorInvalid}
               constraints={constraints}
               savedConstraints={savedConstraints}
