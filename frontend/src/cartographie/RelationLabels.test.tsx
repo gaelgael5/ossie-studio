@@ -86,6 +86,18 @@ describe('Étiquettes dans les diagrammes', () => {
     })
   })
 
+  it('largeur en pixels (ticket 4500481f) : rangée, et montrée dans l’aperçu', async () => {
+    const calls = setup([{ valeur: '$.nom' }])
+    const user = userEvent.setup()
+    const width = screen.getByRole('spinbutton', { name: 'Largeur de l’étiquette 1 (px, 90 par défaut)' })
+    const preview = () => screen.getByLabelText('Aperçu').querySelector('.carto-labels-preview-text') as HTMLElement
+    expect(preview().style.width).toBe('90px')
+    await user.type(width, '250')
+    expect(preview().style.width).toBe('250px')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les étiquettes' }))
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)).toEqual({ labels: [{ valeur: '$.nom', largeur: 250 }] })
+  })
+
   it('sans le droit de modifier : consultation seule', () => {
     setup([{ valeur: '$.nom', couleur: '#aa0000' }], true)
     expect(screen.getByRole('combobox', { name: 'Valeur de l’étiquette 1' })).toBeDisabled()

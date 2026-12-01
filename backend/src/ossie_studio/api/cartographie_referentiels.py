@@ -539,6 +539,7 @@ class LabelBody(BaseModel):
     # Bornes métier (0 à MAX_MARGIN) refusées avec un code nommé par `check_labels`.
     marge_haute: int = 0
     marge_basse: int = 0
+    largeur: int = 0  # 0 : la largeur par défaut du composant (ticket 4500481f)
 
 
 class LabelsBody(BaseModel):
@@ -568,6 +569,7 @@ async def save_labels_route(
             b.fond.strip().lower(),
             b.marge_haute,
             b.marge_basse,
+            b.largeur,
         )
         for b in body.labels
     ]

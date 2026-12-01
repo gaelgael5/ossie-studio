@@ -1867,6 +1867,8 @@ export interface CartoTypeLabel {
   /** Marges en pixels au-dessus et au-dessous de l'étiquette ; absentes = 0. */
   marge_haute?: number
   marge_basse?: number
+  /** Largeur en pixels (40 à 600) ; absente : 90 px, celle du composant (ticket 4500481f). */
+  largeur?: number
 }
 
 /** Un champ calculé d'une propriété du type de relation, pour un couple (relation, cible). */
