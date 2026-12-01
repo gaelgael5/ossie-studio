@@ -14,14 +14,16 @@ comprise), sinon refus avec les problèmes. L'aperçu le dit avant d'enregistrer
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import WorkdirDep, space_credentials
-from ossie_studio.api.common import ReferentielsRead, ReferentielsWrite
+from ossie_studio.api.common import ReferentielsRead, ReferentielsWrite, require_capability
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
 from ossie_studio.cartographie.space import read_cartographie
@@ -31,14 +33,16 @@ from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.models import User
+from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.referentiels import published
 from ossie_studio.referentiels.errors import ReferentielError
-from ossie_studio.referentiels.model import dump_model
+from ossie_studio.referentiels.model import dump_model, model_internal
 from ossie_studio.referentiels.model_change import adapt_values, preview
 from ossie_studio.referentiels.repo import (
     REFERENTIELS_DIR,
     Referentiel,
     delete_referentiel,
+    is_internal,
     model_path,
     read_referentiel,
     referentiel_dir,
@@ -139,6 +143,72 @@ async def write_in[T](target: ReferentielTarget, intent: str, fn: Any) -> tuple[
     return result
 
 
+# --- Référentiels à usage interne (ticket 46a4c5cb) --------------------------------------
+# Gael : « quand le paramètre est à usage interne, les droits pour le voir sont à usage
+# restreint et pour le modifier encore plus ». Deux capacités en plus de read/write.
+# Sans `internal_read`, le référentiel n'existe pas pour la personne (404 : on ne révèle
+# pas son existence) ; sans `internal_write`, il se lit sans se modifier (403). Seules
+# les routes de l'écran et l'API publiée sont gardées : l'application elle-même (les
+# icônes de la cartographie…) continue de le lire, c'est le sens d'« usage interne ».
+INTERNAL_READ = "referentiels:internal_read"
+INTERNAL_WRITE = "referentiels:internal_write"
+
+
+@dataclass(frozen=True)
+class InternalRights:
+    read: bool
+    write: bool
+
+
+async def internal_rights(conn: ConnDep, user: User, space_id: uuid.UUID) -> InternalRights:
+    caps = await load_capabilities(conn, user, space_id)
+    return InternalRights(INTERNAL_READ in caps, INTERNAL_WRITE in caps)
+
+
+def guard_internal(name: str, internal: bool, rights: InternalRights, *, write: bool) -> None:
+    if not internal:
+        return
+    if not rights.read:
+        raise ApiError("referentiel_not_found", status_code=404, name=name)
+    if write and not rights.write:
+        raise ApiError("referentiel_internal_forbidden", status_code=403, name=name)
+
+
+def referentiel_access(write: bool) -> Callable[..., Awaitable[User]]:
+    """Garde des routes d'un référentiel (`{name}` dans le chemin), imports compris :
+    la capacité de base, puis celle d'un référentiel interne. Une dépendance plutôt
+    qu'un test dans chaque route : les routes communes d'import la reçoivent telle
+    quelle (`ImportAdapter`), sans connaître la règle."""
+    base = require_capability("referentiels:write" if write else "referentiels:read")
+
+    async def dependency(
+        request: Request,
+        conn: ConnDep,
+        crypto: CryptoDep,
+        workdir: DraftWorkdirDep,
+        space_id: uuid.UUID,
+        branch_id: uuid.UUID,
+        name: str,
+    ) -> User:
+        user = await base(request, conn)
+        rights = await internal_rights(conn, user, space_id)
+        if rights.read and (rights.write or not write):
+            return user  # rien à lire : la personne a tous les droits utiles
+        target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
+        try:
+            internal: bool = await target.read(lambda root: is_internal(root, name))
+        except WorkdirError as exc:
+            raise ApiError(exc.code, status_code=502) from None
+        guard_internal(name, internal, rights, write=write)
+        return user
+
+    return dependency
+
+
+ReferentielRead = Annotated[User, Depends(referentiel_access(write=False))]
+ReferentielWrite = Annotated[User, Depends(referentiel_access(write=True))]
+
+
 def _detail(ref: Referentiel, unpublished: bool, readonly: bool) -> dict[str, object]:
     return {
         "name": ref.name,
@@ -147,6 +217,7 @@ def _detail(ref: Referentiel, unpublished: bool, readonly: bool) -> dict[str, ob
         "model_yaml": dump_model(ref.model),
         "model_path": model_path(ref.name),
         "count": len(ref.values),
+        "internal": model_internal(ref.model),
         "unpublished": unpublished,
         "readonly": readonly,
     }
@@ -186,9 +257,15 @@ async def list_referentiels(
     else:
         items = cached
     touched = _touched(draft_paths)
+    # Un référentiel interne n'est listé qu'avec `internal_read` (ticket 46a4c5cb).
+    rights = await internal_rights(conn, user, space_id)
     return {
         "readonly": False,
-        "referentiels": [{**item, "unpublished": item["name"] in touched} for item in items],
+        "referentiels": [
+            {**item, "unpublished": item["name"] in touched}
+            for item in items
+            if rights.read or not item.get("internal")
+        ],
     }
 
 
@@ -224,7 +301,7 @@ async def create_referentiel(
 async def get_referentiel(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ReferentielsRead,
+    user: ReferentielRead,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -240,7 +317,7 @@ async def get_referentiel(
 async def preview_model(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ReferentielsRead,
+    user: ReferentielRead,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -257,7 +334,7 @@ async def preview_model(
 async def save_model(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ReferentielsWrite,
+    user: ReferentielWrite,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -267,9 +344,15 @@ async def save_model(
     """Enregistre le modèle dans le brouillon ; les propriétés retirées le sont
     aussi des valeurs, qui doivent rester valides (clé unique comprise)."""
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
+    rights = await internal_rights(conn, user, space_id)
 
     def write(root: Path) -> Referentiel:
         current = read_referentiel(root, name)
+        # Poser ou retirer « usage interne » demande `internal_write` (ticket 46a4c5cb) :
+        # sans cela, on pourrait retirer le référentiel à soi-même ou aux autres.
+        flag = body.model.get("x-interne") is True
+        if flag != model_internal(current.model) and not rights.write:
+            raise ReferentielError("referentiel_internal_forbidden", 403, name=name)
         values, _removed = adapt_values(body.model, current.values)
         return write_referentiel(root, name, body.model, values, create=False)
 
@@ -282,7 +365,7 @@ async def save_model(
 async def get_values(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ReferentielsRead,
+    user: ReferentielRead,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -298,7 +381,7 @@ async def get_values(
 async def verify_values(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ReferentielsRead,
+    user: ReferentielRead,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -317,7 +400,7 @@ async def verify_values(
 async def save_values(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ReferentielsWrite,
+    user: ReferentielWrite,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -341,7 +424,7 @@ async def save_values(
 async def delete_referentiel_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    user: ReferentielsWrite,
+    user: ReferentielWrite,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -377,7 +460,7 @@ async def delete_referentiel_route(
 async def referentiel_history(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: ReferentielsRead,
+    _: ReferentielRead,
     manager: WorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,

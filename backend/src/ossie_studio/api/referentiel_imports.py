@@ -14,9 +14,13 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from ossie_studio.api.common import require_capability
 from ossie_studio.api.import_routes import ImportAdapter, Skeleton, import_router
-from ossie_studio.api.referentiels import read_in, referentiel_target, write_in
+from ossie_studio.api.referentiels import (
+    read_in,
+    referentiel_access,
+    referentiel_target,
+    write_in,
+)
 from ossie_studio.imports.target import ImportTarget
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.import_target import JOURNAL_TYPE, ReferentielImportTarget
@@ -88,8 +92,9 @@ def _kind(schema: Any) -> str | None:
 
 ADAPTER = ImportAdapter(
     journal_type=JOURNAL_TYPE,
-    read_dependency=require_capability("referentiels:read"),
-    write_dependency=require_capability("referentiels:write"),
+    # La garde d'un référentiel interne (ticket 46a4c5cb) vaut aussi pour ses imports.
+    read_dependency=referentiel_access(write=False),
+    write_dependency=referentiel_access(write=True),
     open=_open,
     folder=imports_dir,
     require=require_referentiel,

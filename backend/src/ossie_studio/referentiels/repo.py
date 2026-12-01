@@ -18,7 +18,13 @@ from ossie_studio.imports import files
 from ossie_studio.imports.declaration import Import, ImportDeclaration
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.referentiels.errors import ReferentielError
-from ossie_studio.referentiels.model import dump_model, load_model, model_key, validate_model
+from ossie_studio.referentiels.model import (
+    dump_model,
+    load_model,
+    model_internal,
+    model_key,
+    validate_model,
+)
 from ossie_studio.referentiels.values import (
     dump_values,
     key_of,
@@ -113,6 +119,24 @@ def read_referentiel(root: Path, name: str) -> Referentiel:
     if not isinstance(values, list):
         raise ReferentielError("values_unreadable", name=name)
     return Referentiel(name, model, values, read_imports(root, name))
+
+
+def is_internal(root: Path, name: str) -> bool:
+    """Le référentiel est-il à usage interne (`x-interne`, ticket 46a4c5cb) ? Ne lit
+    que le modèle : la garde des routes le demande à chaque requête, et les valeurs
+    d'un gros référentiel coûtent cher. Absent, mal nommé ou illisible : faux (la
+    route refuse ensuite avec son propre code)."""
+    try:
+        path = root / model_path(name)
+    except ReferentielError:
+        return False
+    if not path.is_file():
+        return False
+    try:
+        model = load_model(path.read_text(encoding="utf-8"))
+    except (ReferentielError, UnicodeDecodeError):
+        return False
+    return isinstance(model, dict) and model_internal(model)
 
 
 # --- Écriture -----------------------------------------------------------------------------

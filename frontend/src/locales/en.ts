@@ -1189,6 +1189,8 @@ export const en = {
       curation_review: 'Approve a review',
       curation_rules: 'Sorting rules',
       parsing_manage: 'Manage parameters',
+      referentiels_internal_read: 'View internal reference data',
+      referentiels_internal_write: 'Change internal reference data',
     },
     capDomain: {
       settings: 'Settings',
@@ -2070,6 +2072,10 @@ export const en = {
     refTagNew: 'New tag',
     refTagAdd: 'Add',
     refTagRemove: 'Remove tag {{tag}}',
+    refInternal: 'Internal use of the application',
+    refInternalBadge: 'internal',
+    refInternalHelp:
+      'Reference data the application itself relies on (the cartography icons, for example). Viewing it requires the “View internal reference data” right, changing it the “Change internal reference data” right; so does this setting.',
     refTagsHelp: 'Free labels to classify the reference data (for example “company” or “constraint”); saved with the model.',
     refTagProblem_empty: 'The tag is empty.',
     refTagProblem_too_long: 'A tag is at most 40 characters.',
@@ -3951,6 +3957,7 @@ export const en = {
       merge_not_needed: 'This object has not changed on the published side: nothing to merge.',
       merge_pointer_not_found: 'A choice targets a property that is not in conflict.',
       referentiel_not_found: 'This reference data set does not exist (or is not published).',
+      referentiel_internal_forbidden: 'This reference data set is for the application’s internal use: changing it, or this setting, requires the “Change internal reference data” right.',
       referentiel_unreadable: 'This published reference data set is unreadable (model or values).',
       referentiel_filter_unknown: 'The filter targets an unknown or non-simple property.',
       referentiel_key_incomplete: 'The key is incomplete: give every key property.',

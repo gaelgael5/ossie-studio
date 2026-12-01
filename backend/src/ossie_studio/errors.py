@@ -191,6 +191,7 @@ ERROR_CODES: tuple[str, ...] = (
     "merge_not_needed",
     "merge_pointer_not_found",
     "referentiel_not_found",
+    "referentiel_internal_forbidden",
     "referentiel_unreadable",
     "referentiel_filter_unknown",
     "referentiel_key_incomplete",

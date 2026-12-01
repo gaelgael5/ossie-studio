@@ -1193,6 +1193,8 @@ export const fr = {
       curation_review: 'Valider une revue',
       curation_rules: 'Règles de tri',
       parsing_manage: 'Gérer les paramètres',
+      referentiels_internal_read: 'Consulter les référentiels internes',
+      referentiels_internal_write: 'Modifier les référentiels internes',
     },
     capDomain: {
       settings: 'Paramètres',
@@ -2075,6 +2077,10 @@ export const fr = {
     refTagNew: 'Nouveau tag',
     refTagAdd: 'Ajouter',
     refTagRemove: 'Retirer le tag {{tag}}',
+    refInternal: 'Usage interne de l’application',
+    refInternalBadge: 'interne',
+    refInternalHelp:
+      'Un référentiel dont l’application se sert elle-même (les icônes de la cartographie, par exemple). Le voir demande le droit « Consulter les référentiels internes », le modifier celui de « Modifier les référentiels internes » ; ce réglage aussi.',
     refTagsHelp: 'Des étiquettes libres pour classer le référentiel (par exemple « entreprise » ou « contrainte ») ; enregistrées avec le modèle.',
     refTagProblem_empty: 'Le tag est vide.',
     refTagProblem_too_long: 'Un tag fait au plus 40 caractères.',
@@ -3957,6 +3963,7 @@ export const fr = {
       merge_not_needed: 'Cet objet n’a pas changé côté publié : rien à fusionner.',
       merge_pointer_not_found: 'Un choix porte sur une propriété qui n’est pas en conflit.',
       referentiel_not_found: 'Ce référentiel n’existe pas (ou n’est pas publié).',
+      referentiel_internal_forbidden: 'Ce référentiel est à usage interne de l’application : le modifier, ou poser ce réglage, demande le droit « Modifier les référentiels internes ».',
       referentiel_unreadable: 'Ce référentiel publié est illisible (modèle ou valeurs).',
       referentiel_filter_unknown: 'Le filtre porte sur une propriété inconnue ou non simple.',
       referentiel_key_incomplete: 'La clé est incomplète : donnez chaque propriété de la clé.',
