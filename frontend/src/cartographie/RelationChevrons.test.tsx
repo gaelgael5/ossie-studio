@@ -50,6 +50,23 @@ describe('Objets reliés en chevrons', () => {
     expect(screen.getByRole('heading')).toHaveTextContent('Compose · 4')
   })
 
+  it('filtre sur le type d’objet et ordre sur une propriété de l’objet relié (ticket f827943f)', () => {
+    const withObject = (key: string, name: string, type: string, sortValue?: number) => {
+      const s = side(key, name, 'compose')
+      return { ...s, other: { ...s.other, type, properties: sortValue === undefined ? {} : { sortValue } } }
+    }
+    const p: CartoObjectPresentation = { ...PRESENTATION, ordre: 'sortValue', ordre_sur: 'objet', objets: ['etape'] }
+    const detail = { relations: { outgoing: [withObject('E2', 'Collecte', 'etape', 2), withObject('A', 'Appli', 'app', 1), withObject('E1', 'Conception', 'etape', 1)], incoming: [] }, presentations: [p] } as unknown as CartoObjectDetail
+    render(
+      <MemoryRouter>
+        <RelationChevrons detail={detail} presentation={p} />
+      </MemoryRouter>,
+    )
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Conception1', 'Collecte2'])
+    // Seules les relations montrées sortent de la liste : celle vers l'application reste.
+    expect(withoutPresented(detail).relations.outgoing.map((s) => s.other.key)).toEqual(['A'])
+  })
+
   it('les relations présentées sortent de la liste des relations', () => {
     const detail = detailWith([side('E1', 'Conception', 'compose', 1), side('X', 'Autre', 'flux')])
     expect(withoutPresented(detail).relations.outgoing.map((s) => s.type)).toEqual(['flux'])
@@ -68,13 +85,14 @@ describe('Réglage dans le type', () => {
         calls.push({ path, method: init?.method, body: init?.body as string | undefined })
         let body: unknown = {}
         if (path.endsWith('/types/compose')) body = { document: { properties: { ordre: { type: 'integer', title: 'Ordre' } } } }
+        if (path.endsWith('/types/etape')) body = { document: { properties: { sortValue: { type: 'integer', title: 'sortValue' } } } }
         if (init?.method === 'PUT') body = { ...JSON.parse(String(init.body)), revision: 'r1' }
         return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
       }),
     )
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <TypePresentations spaceId="S" branchId="B" slug="chaine" saved={[]} relationTypes={[{ slug: 'compose', title: 'Compose' }]} readOnly={false} />
+        <TypePresentations spaceId="S" branchId="B" slug="chaine" saved={[]} relationTypes={[{ slug: 'compose', title: 'Compose' }]} objectTypes={[{ slug: 'etape', title: 'Étape' }, { slug: 'app', title: 'Application' }]} readOnly={false} />
       </QueryClientProvider>,
     )
     const user = userEvent.setup()
@@ -87,5 +105,14 @@ describe('Réglage dans le type', () => {
     const put = calls.find((c) => c.method === 'PUT')!
     expect(put.path).toBe('/api/spaces/S/branches/B/cartographie/types/chaine/presentations')
     expect(JSON.parse(put.body!)).toEqual({ presentations: [{ format: 'chevrons', relation: 'compose', sens: 'sortantes', ordre: 'ordre' }] })
+    // Ordre sur une propriété de l'objet relié, et filtre sur le type d'objet (ticket f827943f).
+    await user.click(screen.getByLabelText('Objets montrés par la présentation 1'))
+    await user.click(screen.getByRole('checkbox', { name: 'Étape' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Propriété d’ordre de la présentation 1' }), 'sortValue (Étape)')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer la présentation' }))
+    const last = calls.filter((c) => c.method === 'PUT').at(-1)!
+    expect(JSON.parse(last.body!)).toEqual({
+      presentations: [{ format: 'chevrons', relation: 'compose', sens: 'sortantes', ordre: 'sortValue', ordre_sur: 'objet', objets: ['etape'] }],
+    })
   })
 })

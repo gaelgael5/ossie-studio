@@ -34,7 +34,11 @@ def _link(target: str, order: int) -> str:
 FILES: dict[str, str] = dict(
     [
         _type("chaine", "title: Chaîne de valeur\nx-archimate: ValueStream\ntype: object\n"),
-        _type("etape", "title: Étape\nx-archimate: ValueStream\ntype: object\n"),
+        _type(
+            "etape",
+            "title: Étape\nx-archimate: ValueStream\ntype: object\n"
+            "properties:\n  sortValue:\n    type: integer\n",
+        ),
         _type(
             "compose",
             "title: Compose\nx-archimate: Composition\ntype: object\n"
@@ -101,6 +105,27 @@ def test_refus_nommes(root: Path, slug: str, item: Presentation, code: str) -> N
     assert exc.value.code == code
 
 
+def test_filtre_par_type_d_objet_et_ordre_sur_l_objet(root: Path) -> None:
+    """Ticket f827943f : `objets` filtre les types d'objet reliés ; l'ordre peut venir
+    d'une propriété de l'objet relié (`ordre_sur: objet`)."""
+    item = Presentation("chevrons", "compose", "sortantes", "sortValue", ("etape",), "objet")
+    save_presentations(root, "chaine", [item])
+    assert read_cartographie(root).presentations["chaine"] == [item]
+    assert item.payload()["ordre_sur"] == "objet" and item.payload()["objets"] == ["etape"]
+    unknown_type = Presentation("chevrons", "compose", objects=("inconnu",))
+    unknown_order = Presentation("chevrons", "compose", "sortantes", "rang", (), "objet")
+    unknown_source = Presentation("chevrons", "compose", "sortantes", "x", (), "ailleurs")
+    refused = [
+        (unknown_type, "presentation_object_type_unknown"),
+        (unknown_order, "presentation_order_unknown"),
+        (unknown_source, "presentation_order_source_unknown"),
+    ]
+    for bad, code in refused:
+        with pytest.raises(CartographieError) as exc:
+            save_presentations(root, "chaine", [bad])
+        assert exc.value.code == code
+
+
 def test_trop_de_presentations_et_section_illisible(root: Path) -> None:
     with pytest.raises(CartographieError) as exc:
         save_presentations(root, "chaine", [Presentation("chevrons", "compose")] * 6)
@@ -134,6 +159,8 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     assert detail["presentations"] == [{**expected[0], "relation_title": "Compose"}]
     orders = {s["other"]["key"]: s["properties"]["ordre"] for s in detail["relations"]["outgoing"]}
     assert orders == {"E1": 1, "E2": 2}
+    # L'objet relié vient avec son type et ses propriétés (filtre, ordre sur l'objet).
+    assert {s["other"]["type"] for s in detail["relations"]["outgoing"]} == {"etape"}
     refused = await api_space.client.put(
         f"{base}/types/chaine/presentations",
         json={"presentations": [{"format": "chevrons", "relation": "compose", "ordre": "rang"}]},

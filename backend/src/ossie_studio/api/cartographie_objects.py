@@ -198,6 +198,12 @@ def _side(space: Cartographie, relation_ref: str, other_value: str | None) -> di
             # Ticket 710c0d8c : l'œil de la ligne déplie cette description sans
             # appel de plus (une fiche a rarement plus de quelques dizaines de relations).
             "documentation": (other[1].documentation or "") if other else "",
+            # Son type et ses propriétés : présentation en chevrons filtrée par type
+            # d'objet et rangée par une propriété de l'objet relié (tickets f827943f,
+            # 2db5c355 ; Gael : « j'ai ajouté une propriété sortValue dans l'objet
+            # target »).
+            "type": other[1].type if other else None,
+            "properties": other[1].properties if other else {},
         },
     }
 

@@ -1985,6 +1985,9 @@ export interface CartoRelationSide {
     exists: boolean
     /** La description de l'objet lié : panneau du diagramme par type (ticket 7f35a574). */
     documentation?: string
+    /** Son type et ses propriétés (présentation en chevrons, tickets f827943f, 2db5c355). */
+    type?: string | null
+    properties?: Record<string, unknown>
   }
 }
 
@@ -2091,6 +2094,10 @@ export interface CartoPresentation {
   relation: string
   sens: 'sortantes' | 'entrantes'
   ordre?: string
+  /** D'où vient la propriété d'ordre : la relation (défaut) ou l'objet relié. */
+  ordre_sur?: 'relation' | 'objet'
+  /** Types des objets reliés à montrer (ticket f827943f) ; absent : tous. */
+  objets?: string[]
 }
 
 export interface CartoObjectPresentation extends CartoPresentation {

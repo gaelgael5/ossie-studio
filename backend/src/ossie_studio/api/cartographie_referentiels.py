@@ -569,6 +569,8 @@ class PresentationBody(BaseModel):
     relation: str = Field(max_length=200)
     sens: str = Field(default="sortantes", max_length=20)
     ordre: str = Field(default="", max_length=200)
+    objets: list[str] = Field(default_factory=list, max_length=200)
+    ordre_sur: str = Field(default="relation", max_length=20)
 
 
 class PresentationsBody(BaseModel):
@@ -593,7 +595,14 @@ async def save_presentations_route(
     """Remplace la présentation des objets reliés dans la fiche des objets du type
     (ticket 2db5c355), dans le brouillon."""
     items = [
-        Presentation(b.format.strip(), b.relation.strip(), b.sens.strip(), b.ordre.strip())
+        Presentation(
+            b.format.strip(),
+            b.relation.strip(),
+            b.sens.strip(),
+            b.ordre.strip(),
+            tuple(dict.fromkeys(o.strip() for o in b.objets if o.strip())),
+            b.ordre_sur.strip() or "relation",
+        )
         for b in body.presentations
     ]
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)

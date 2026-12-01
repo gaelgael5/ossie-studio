@@ -6523,3 +6523,25 @@ body.split-dragging {
   background: var(--panel);
   color: var(--muted);
 }
+/* Filtre « Objets » d'une présentation (ticket f827943f) : liste dépliable de types. */
+.carto-presentation-objects { position: relative; }
+.carto-presentation-objects > summary {
+  cursor: pointer;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+.carto-presentation-objects[open] > .stack {
+  position: absolute;
+  z-index: 5;
+  margin-top: 4px;
+  padding: 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  max-height: 260px;
+  overflow: auto;
+  min-width: 220px;
+}

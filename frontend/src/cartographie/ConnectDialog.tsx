@@ -75,6 +75,12 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
     staleTime: Infinity,
   })
   const choices = choicesQuery.data
+  // Un seul type de relation permis : coché d'office (Gael, 01/12), une fois.
+  const [defaulted, setDefaulted] = useState(false)
+  if (!defaulted && !choice && choices && choices.permises.types.length === 1) {
+    setDefaulted(true)
+    setChoice(choices.permises.types[0])
+  }
   const byName = useMemo(() => new Map((catalog.data?.types ?? []).map((ty) => [ty.name, ty])), [catalog.data])
   const taken = useMemo(() => {
     const keys = new Set(pending)

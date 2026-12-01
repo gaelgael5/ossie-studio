@@ -627,6 +627,9 @@ function TypeEditor({
           relationTypes={detail.space_types
             .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind === 'relation')
             .map((st) => ({ slug: st.slug, title: st.title }))}
+          objectTypes={detail.space_types
+            .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind !== 'relation')
+            .map((st) => ({ slug: st.slug, title: st.title }))}
           readOnly={readOnly}
         />
       ) : null}
