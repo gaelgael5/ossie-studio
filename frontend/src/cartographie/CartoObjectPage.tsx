@@ -30,6 +30,7 @@ import { FoldedProperties, isEmpty, missingRequired, propertyNames } from './Fol
 import type { Props } from './FoldedProperties'
 import { ReferentielFields, linkedProperties, useLinkChoices } from './ReferentielFields'
 import { useCartoDisplay } from './ValueDisplay'
+import { DisplayIcons } from '../propertyGrid/display'
 import { longDate } from './dates'
 import { cartoModelPath } from './ModelsTab'
 import { NewDecisionDialog } from './DecisionDialogs'
@@ -861,15 +862,18 @@ function PropertiesSection({
       {!schema ? <p className="muted">{t('cartoChooseTypeFirst')}</p> : null}
       {schema && all.length === 0 ? <p className="muted">{t('cartoNoProperties')}</p> : null}
       {schema ? (
+        <DisplayIcons icons={icons}>
         <ReferentielFields
           choices={choices}
           display={display}
+          settings={settings}
           values={properties}
           saved={saved}
           detailLinks={detailLinks}
           readOnly={readOnly}
           onChange={onChange}
         />
+        </DisplayIcons>
       ) : null}
       {shown && categoriesPending ? <p className="muted">{t('loading')}</p> : null}
       {shown && !categoriesPending ? (

@@ -6,6 +6,7 @@ import type { CartoDisplay, CartoLinkChoices, CartoObjectReferentielLink } from 
 import type { Props } from './FoldedProperties'
 import { cartoObjectPath } from './ObjectsTab'
 import { ValueIcon, displayOf } from './ValueDisplay'
+import { DisplayValue, displaySettingsOf } from '../propertyGrid/display'
 
 // Les propriétés liées à un référentiel sur la fiche d'un objet (ticket 43478978) :
 // une liste des valeurs du référentiel (une clé composée se choisit d'un coup),
@@ -54,6 +55,7 @@ export function ReferentielFields({
   readOnly,
   onChange,
   display,
+  settings,
 }: {
   choices: CartoLinkChoices | undefined
   values: Props
@@ -63,6 +65,8 @@ export function ReferentielFields({
   onChange: (next: Props) => void
   /** Affichage par valeur du type (ticket 65cacaec) : l'icône en couleur devant la valeur. */
   display?: CartoDisplay
+  /** Réglages d'affichage des propriétés du type : le rendu réglé (badge…, ticket 6baab99c). */
+  settings?: Record<string, Record<string, unknown>>
 }) {
   const { t } = useTranslation()
   const links = choices?.links ?? []
@@ -77,6 +81,9 @@ export function ReferentielFields({
         const first = link.properties.map((p) => values[p]).find((v) => !blank(v))
         // Une icône seulement pour un lien à clé simple dont la valeur est connue.
         const shown = link.properties.length === 1 && choice !== 'absent' ? displayOf(display, link.properties[0], first) : null
+        // Un rendu en badge réglé pour la propriété (clé simple) : il remplace l'icône.
+        const affichage = link.properties.length === 1 ? displaySettingsOf(settings?.[link.properties[0]]) : null
+        const rendered = affichage && affichage.rendu && affichage.rendu !== 'icone_texte' ? affichage : null
         const id = `carto-ref-${link.referentiel}-${link.properties.join('-')}`
         return (
           <div key={id} className="field">
@@ -86,7 +93,12 @@ export function ReferentielFields({
             </label>
             {/* Ticket 65cacaec (Gael : « L'affichage est double ») : en lecture, la valeur
                 avec son icône remplace la liste ; en édition, l'icône se met devant la liste. */}
-            {shown && readOnly ? (
+            {readOnly && rendered && !blank(first) && choice !== 'absent' ? (
+              // Ticket 6baab99c : le rendu réglé (badge, icône dans un badge).
+              <span data-testid={`carto-value-display-${link.properties[0]}`}>
+                <DisplayValue schema={{ type: 'string' }} value={first} display={rendered} />
+              </span>
+            ) : shown && readOnly ? (
               <span className="carto-value-shown" data-testid={`carto-value-icon-${link.properties[0]}`}>
                 <ValueIcon svg={shown.svg} color={shown.color} label={shown.label} />
                 <span>{String(first)}</span>

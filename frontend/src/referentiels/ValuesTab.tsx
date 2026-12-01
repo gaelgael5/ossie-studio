@@ -10,7 +10,8 @@ import { ErrorList } from '../components/ErrorList'
 import type { RefModel } from './modelRules'
 import { type FieldProblems, ValuePanel } from './ValuePanel'
 import { SplitPane } from '../components/SplitPane'
-import { CompactValue, type PropertySettings } from '../propertyGrid/valueKinds'
+import { CompactValue, type PropertySettings, kindKeyOf } from '../propertyGrid/valueKinds'
+import type { Schema } from '../propertyGrid/controls'
 import {
   type Value,
   compareByKey,
@@ -70,8 +71,11 @@ export function ValuesTab({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const key = Array.isArray(model['x-key']) ? model['x-key'] : []
-  const columns = propertiesOf(model).filter(([, s]) => isSimple(s))
-  const complex = propertiesOf(model).filter(([, s]) => !isSimple(s))
+  // Une liste réglée en affichage par valeur (badges, ticket 6baab99c) tient sur une ligne :
+  // elle a sa colonne, au rendu compact.
+  const inColumn = ([name, s]: [string, Schema]) => isSimple(s) || kindKeyOf(s, settings?.[name]) === 'affichage'
+  const columns = propertiesOf(model).filter(inColumn)
+  const complex = propertiesOf(model).filter((entry) => !inColumn(entry))
   const loaded = useQuery({
     queryKey: ['referentielValues', spaceId, branchId, name],
     queryFn: () => api.getReferentielValues(spaceId, branchId, name),

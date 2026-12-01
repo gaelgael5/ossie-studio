@@ -5,7 +5,9 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { ValueIcon } from '../components/ValueIcon'
 import { Dialog } from '../cartographie/DialogParts'
-import type { DisplayRule, DisplaySettings } from './display'
+import { IconButton } from '../components/IconButton'
+import { type DisplayIcon, type DisplayRule, type DisplaySettings, DisplayIcons, DisplayValue, RENDERINGS, type Rendering, renderingOf } from './display'
+import type { Schema } from './controls'
 
 // La fenêtre « Personnaliser l'affichage » (ticket 65cacaec, ouverte à toute propriété à
 // valeurs connues par le ticket 1341837e) : une ligne par valeur, avec son icône (prise
@@ -125,12 +127,15 @@ export function DisplaySettingsDialog({
   values,
   display,
   source,
+  schema,
   readOnly,
   onApply,
   onClose,
 }: {
   title: string
   hint: string
+  /** Le schéma de la propriété (libellés et liste de l'aperçu). */
+  schema?: Schema
   /** Les valeurs réglables, dans l'ordre (énumération ou valeurs du référentiel). */
   values: { value: string; hint: string }[]
   display: DisplaySettings | undefined
@@ -142,13 +147,15 @@ export function DisplaySettingsDialog({
 }) {
   const { t } = useTranslation()
   const saved = display?.valeurs ?? {}
+  // Ticket 6baab99c : le rendu de la propriété ; en badge, l'icône d'une valeur est facultative.
+  const [rendering, setRendering] = useState<Rendering>(renderingOf(display))
   const [rows, setRows] = useState<Record<string, Row | null>>(() =>
     Object.fromEntries(
-      Object.entries(saved).flatMap(([value, rule]) =>
-        rule.icone && rule.couleur ? [[value, { icon: rule.icone, color: rule.couleur }]] : [],
-      ),
+      Object.entries(saved).flatMap(([value, rule]) => (rule.couleur ? [[value, { icon: rule.icone ?? '', color: rule.couleur }]] : [])),
     ),
   )
+  const badge = rendering !== 'icone_texte'
+  const iconMap: Record<string, DisplayIcon> = Object.fromEntries((source.icons ?? []).map((i) => [i.code, { label: i.label, svg: i.svg }]))
   // Les valeurs réglables, puis celles qui ont une règle sans y figurer (encore).
   const shown = [...values, ...Object.keys(rows).filter((v) => !values.some((x) => x.value === v)).map((value) => ({ value, hint: '' }))]
   const icons = source.icons
@@ -156,10 +163,17 @@ export function DisplaySettingsDialog({
     const valeurs: Record<string, DisplayRule> = {}
     for (const { value } of shown) {
       const row = rows[value]
-      if (row) valeurs[value] = { ...(saved[value] ?? {}), icone: row.icon, couleur: row.color }
+      // En « icône + texte », une règle sans icône n'affiche rien de plus : elle part.
+      if (!row || (!badge && !row.icon)) continue
+      const rule: DisplayRule = { ...(saved[value] ?? {}), couleur: row.color }
+      if (row.icon) rule.icone = row.icon
+      else delete rule.icone
+      valeurs[value] = rule
     }
     const next: DisplaySettings = { ...(display ?? {}) }
     delete next.valeurs
+    delete next.rendu
+    if (rendering !== 'icone_texte') next.rendu = rendering
     if (Object.keys(valeurs).length > 0) next.valeurs = valeurs
     onApply(Object.keys(next).length > 0 ? next : undefined)
     onClose()
@@ -169,6 +183,24 @@ export function DisplaySettingsDialog({
       <ErrorList messages={source.error ? errorMessages(t, source.error) : []} />
       {icons === undefined && !source.error ? <p className="muted">{t('loading')}</p> : null}
       <p className="muted">{hint}</p>
+      <div className="field">
+        <span className="field-label">{t('pgRendering')}</span>
+        <div role="radiogroup" aria-label={t('pgRendering')} className="pg-segmented">
+          {RENDERINGS.map((r) => (
+            <button
+              key={r}
+              type="button"
+              role="radio"
+              aria-checked={rendering === r}
+              className={`pg-seg${rendering === r ? ' active' : ''}`}
+              disabled={readOnly}
+              onClick={() => setRendering(r)}
+            >
+              {t(`pgRendering_${r}`)}
+            </button>
+          ))}
+        </div>
+      </div>
       {icons === null ? (
         <div className="notice stack">
           <span>{t('cartoDisplayNoIcons')}</span>
@@ -221,27 +253,45 @@ export function DisplaySettingsDialog({
                         icons={icons ?? []}
                         color={row?.color ?? DEFAULT_COLOR}
                         disabled={disabled}
-                        onChange={(code) => setRows((s) => ({ ...s, [value]: code ? { icon: code, color: row?.color ?? DEFAULT_COLOR } : null }))}
+                        onChange={(code) =>
+                          setRows((s) => ({
+                            ...s,
+                            [value]: code ? { icon: code, color: row?.color ?? DEFAULT_COLOR } : badge && row ? { ...row, icon: '' } : null,
+                          }))
+                        }
                       />
                     </td>
                     <td>
-                      <input
-                        type="color"
-                        className="carto-display-color"
-                        aria-label={t('cartoDisplayColorOf', { value })}
-                        value={row?.color ?? DEFAULT_COLOR}
-                        disabled={disabled || !row}
-                        onChange={(e) => row && setRows((s) => ({ ...s, [value]: { ...row, color: e.target.value } }))}
-                      />
+                      <span className="row pv-display-color">
+                        <input
+                          type="color"
+                          className="carto-display-color"
+                          aria-label={t('cartoDisplayColorOf', { value })}
+                          value={row?.color ?? DEFAULT_COLOR}
+                          disabled={disabled || (!row && !badge)}
+                          onChange={(e) => setRows((s) => ({ ...s, [value]: { icon: row?.icon ?? '', color: e.target.value } }))}
+                        />
+                        {row && !disabled ? (
+                          <IconButton icon="close" label={t('pgDisplayRemove', { value })} onClick={() => setRows((s) => ({ ...s, [value]: null }))} />
+                        ) : null}
+                      </span>
                     </td>
                     <td>
-                      {icon && row ? (
+                      {rendering === 'icone_texte' && !(icon && row) ? (
+                        <span className="muted">{value}</span>
+                      ) : rendering === 'icone_texte' && icon && row ? (
                         <span className="carto-value-shown">
                           <ValueIcon svg={icon.svg} color={row.color} label={icon.label} />
                           {value}
                         </span>
                       ) : (
-                        <span className="muted">{value}</span>
+                        <DisplayIcons icons={iconMap}>
+                          <DisplayValue
+                            schema={schema?.type === 'array' ? undefined : schema}
+                            value={value}
+                            display={{ rendu: rendering, valeurs: row ? { [value]: { couleur: row.color, ...(row.icon ? { icone: row.icon } : {}) } } : {} }}
+                          />
+                        </DisplayIcons>
                       )}
                     </td>
                   </tr>

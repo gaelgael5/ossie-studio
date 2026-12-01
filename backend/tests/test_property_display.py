@@ -62,6 +62,8 @@ def test_regles() -> None:
     plain = {"obsolete": {"couleur": "#c62828"}}
     assert _code(STATUT, {"valeurs": plain}) == "property_display_icon"
     check_one("statut", STATUT, False, {"rendu": "badge", "valeurs": plain}, ICONS)
+    check_one("statut", STATUT, False, {"rendu": "icone_badge", "valeurs": RED}, ICONS)
+    check_one("statut", STATUT, False, {"rendu": "icone_badge", "valeurs": plain}, ICONS)
     assert _code(STATUT, {"rendu": "arc", "valeurs": {}}) == "property_display_rendering"
     # Texte sans énumération ni référentiel : pas d'affichage ; lié : toute valeur.
     assert _code({"type": "string"}, {"valeurs": RED}) == "property_display_unsupported"

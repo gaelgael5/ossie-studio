@@ -79,6 +79,8 @@
   --gauge-amber: #f08c00;
   --gauge-red: #e03131;
   --gauge-off: #d3dde3;
+  /* Texte d'un badge de couleur moyenne (ticket 6baab99c) : noir pur pour 4,5:1. */
+  --badge-black: #000000;
   --gauge-t: 0;
 
   --chip-bg: #dcf1ee;
@@ -6896,3 +6898,84 @@ body.split-dragging {
 .carto-attach-groups { max-height: 50vh; overflow-y: auto; gap: 12px; }
 .carto-attach-group .carto-detail-title { margin-bottom: 4px; }
 .carto-attach-new { border-top: 1px solid var(--border); padding-top: 12px; }
+
+/* Affichage par valeur en badge (ticket 6baab99c) : pastille de la couleur réglée, texte
+   clair ou foncé selon la couleur (contraste d'au moins 4,5:1), ou pastille neutre. */
+.pv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.pv-badge.compact {
+  padding: 0 6px;
+  font-size: 0.72rem;
+}
+.pv-badge.text-light {
+  color: var(--primary-fg);
+}
+.pv-badge.text-dark {
+  color: var(--text);
+}
+.pv-badge.text-black {
+  color: var(--badge-black);
+}
+.pv-badge.neutral {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.pv-badge-warning {
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: var(--primary-fg);
+  font-size: 0.65rem;
+}
+.pv-display-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.pv-display-list.compact {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  max-width: 100%;
+}
+.pv-display-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pv-display-option {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 3px 6px;
+  cursor: pointer;
+}
+.pv-display-option.active {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.pv-display-option:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.pv-display-color {
+  gap: 4px;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+.pv-display-check {
+  gap: 8px;
+  align-items: center;
+}

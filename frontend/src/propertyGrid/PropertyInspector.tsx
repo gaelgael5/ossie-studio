@@ -398,6 +398,7 @@ export function PropertyInspector({
           values={displayValues}
           display={displaySettingsOf(extension) ?? undefined}
           source={display}
+          schema={schema}
           readOnly={readOnly}
           onApply={applyDisplay}
           onClose={() => setDisplayOpen(false)}
