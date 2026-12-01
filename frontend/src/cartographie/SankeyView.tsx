@@ -19,6 +19,11 @@ import type { ViewEditorProps, ViewFormat, ViewRenderProps } from './viewFormats
 // d'un nœud : ses rubans en évidence, les autres atténués. Nœuds et rubans sont des
 // boutons (clavier, nom accessible « source → cible : valeur ») ; un nœud montre sa
 // documentation, un ruban la liste de ses relations, chacune recliquable.
+//
+// Regroupement (ticket 9e530c39) : de chaque côté, au-delà de 12 voisins, les 11 plus
+// grands restent et les autres forment un nœud « Autres (n) », en bas, en pointillé, dont
+// le ruban porte la somme ; un clic sur lui liste les objets regroupés (chacun
+// recliquable), un clic sur son ruban liste toutes leurs relations.
 
 /** Largeur supposée avant la première mesure (et dans les tests). */
 const DEFAULT_WIDTH = 900
@@ -35,6 +40,37 @@ const LABEL_SLOT = 18
 const TOP = 26
 const BOTTOM = 10
 const MAX_LABEL = 28
+/** Voisins montrés d'un côté avant le regroupement en « Autres (n) ». */
+const MAX_SIDE = 12
+const OTHERS_REF = 'autres'
+
+/** Un voisin montré : un voisin, ou le regroupement « Autres » (ses voisins, et chacune
+ * de ses relations avec le nom de son voisin). */
+type ShownNode = Omit<CartoSankeyNode, 'relations'> & {
+  relations: (CartoSankeyNode['relations'][number] & { voisin?: string })[]
+  autres?: CartoSankeyNode[]
+}
+
+/** Au-delà de `MAX_SIDE` voisins : les plus grands, puis « Autres (n) » (somme). */
+function grouped(nodes: CartoSankeyNode[], othersName: (count: number) => string): ShownNode[] {
+  if (nodes.length <= MAX_SIDE) return nodes
+  const kept = nodes.slice(0, MAX_SIDE - 1)
+  const rest = nodes.slice(MAX_SIDE - 1)
+  return [
+    ...kept,
+    {
+      ref: OTHERS_REF,
+      key: '',
+      name: othersName(rest.length),
+      type: '',
+      type_title: '',
+      documentation: '',
+      valeur: rest.reduce((a, n) => a + n.valeur, 0),
+      relations: rest.flatMap((n) => n.relations.map((r) => ({ ...r, voisin: n.name }))),
+      autres: rest,
+    },
+  ]
+}
 
 function itemOf(o: Omit<CartoTreeTag, 'valeur'>): RelatedItem {
   return { name: o.name, key: o.key, ref: o.ref, exists: true, documentation: o.documentation }
@@ -47,16 +83,16 @@ export function formatValue(value: number): string {
 
 const short = (name: string) => (name.length > MAX_LABEL ? `${name.slice(0, MAX_LABEL - 1)}…` : name)
 
-type Placed = { node: CartoSankeyNode; side: 'l' | 'r'; index: number; y: number; h: number; band: number }
+type Placed = { node: ShownNode; side: 'l' | 'r'; index: number; y: number; h: number; band: number }
 
 /** La hauteur occupée par un côté à une échelle donnée (place minimale par voisin). */
-function sideHeight(nodes: CartoSankeyNode[], scale: number): number {
+function sideHeight(nodes: ShownNode[], scale: number): number {
   return nodes.reduce((a, n) => a + Math.max(n.valeur * scale, LABEL_SLOT), 0) + GAP * Math.max(nodes.length - 1, 0)
 }
 
 /** L'échelle la plus grande pour qu'un côté tienne dans `room` : les petits voisins
  * prennent leur place minimale, les autres se partagent le reste. */
-function fitScale(nodes: CartoSankeyNode[], room: number): number {
+function fitScale(nodes: ShownNode[], room: number): number {
   const total = nodes.reduce((a, n) => a + n.valeur, 0)
   if (total <= 0) return Infinity
   let scale = (room - GAP * Math.max(nodes.length - 1, 0)) / total
@@ -71,7 +107,7 @@ function fitScale(nodes: CartoSankeyNode[], room: number): number {
 
 /** Les nœuds d'un côté, empilés et centrés verticalement ; une barre plus fine que sa
  * place y est centrée. */
-function stack(nodes: CartoSankeyNode[], side: 'l' | 'r', scale: number, height: number): Placed[] {
+function stack(nodes: ShownNode[], side: 'l' | 'r', scale: number, height: number): Placed[] {
   let y = TOP + Math.max((height - TOP - BOTTOM - sideHeight(nodes, scale)) / 2, 0)
   return nodes.map((node, index) => {
     const band = node.valeur * scale
@@ -102,7 +138,10 @@ const activate = (event: KeyboardEvent, action: () => void) => {
   }
 }
 
-type Picked = { kind: 'node'; id: string; item: RelatedItem } | { kind: 'ribbon'; id: string; node: CartoSankeyNode; side: 'l' | 'r'; relation: string | null }
+type Picked =
+  | { kind: 'node'; id: string; item: RelatedItem }
+  | { kind: 'others'; id: string; node: ShownNode; item: RelatedItem | null }
+  | { kind: 'ribbon'; id: string; node: ShownNode; side: 'l' | 'r'; relation: string | null }
 
 export function SankeyRender({ view }: ViewRenderProps) {
   const { t } = useTranslation()
@@ -112,11 +151,12 @@ export function SankeyRender({ view }: ViewRenderProps) {
   const [hover, setHover] = useState<string | null>(null)
   const [picked, setPicked] = useState<Picked | null>(null)
   if (!data) return null
-  const left = data.entrants
-  const right = data.sortants
-  if (left.length === 0 && right.length === 0) {
+  if (data.entrants.length === 0 && data.sortants.length === 0) {
     return <p className="muted">{t('cartoSankeyEmpty', { relation: data.relation_title })}</p>
   }
+  const othersName = (count: number) => t('cartoSankeyOthers', { count })
+  const left = grouped(data.entrants, othersName)
+  const right = grouped(data.sortants, othersName)
   const label = Math.min(Math.max(width * 0.26, 120), 260)
   const leftX = label
   const rightX = width - label - NODE_W
@@ -135,7 +175,9 @@ export function SankeyRender({ view }: ViewRenderProps) {
   const centerY = TOP + (height - TOP - BOTTOM - centerH) / 2
   const centerName = data.centre.name
   const pickNode = (id: string, item: RelatedItem) => setPicked((p) => (p?.kind === 'node' && p.id === id ? null : { kind: 'node', id, item }))
-  const pickRibbon = (id: string, node: CartoSankeyNode, side: 'l' | 'r') =>
+  const pickOthers = (id: string, node: ShownNode) =>
+    setPicked((p) => (p?.kind === 'others' && p.id === id ? null : { kind: 'others', id, node, item: null }))
+  const pickRibbon = (id: string, node: ShownNode, side: 'l' | 'r') =>
     setPicked((p) => (p?.kind === 'ribbon' && p.id === id ? null : { kind: 'ribbon', id, node, side, relation: null }))
   const lit = (id: string) => hover === null || hover === 'c' || hover === id
   // Les rubans, avec leur point d'arrivée sur le centre (empilés dans l'ordre).
@@ -185,18 +227,22 @@ export function SankeyRender({ view }: ViewRenderProps) {
           {[...placedLeft, ...placedRight].map((p) => {
             const id = `${p.side}:${p.index}`
             const x = p.side === 'l' ? leftX : rightX
-            const name = t('cartoSankeyNode', { name: p.node.name, value: formatValue(p.node.valeur) })
-            const active = picked?.kind === 'node' && picked.id === id
+            const others = p.node.autres
+            const name = others
+              ? t('cartoSankeyOthersNode', { count: others.length, value: formatValue(p.node.valeur) })
+              : t('cartoSankeyNode', { name: p.node.name, value: formatValue(p.node.valeur) })
+            const active = (picked?.kind === 'node' || picked?.kind === 'others') && picked.id === id
+            const open = () => (others ? pickOthers(id, p.node) : pickNode(id, itemOf(p.node)))
             return (
               <g
                 key={`node-${id}`}
-                className={`carto-sankey-node${lit(id) ? '' : ' dim'}${active ? ' active' : ''}`}
+                className={`carto-sankey-node${others ? ' carto-sankey-others' : ''}${lit(id) ? '' : ' dim'}${active ? ' active' : ''}`}
                 role="button"
                 tabIndex={0}
                 aria-label={name}
                 aria-pressed={active}
-                onClick={() => pickNode(id, itemOf(p.node))}
-                onKeyDown={(e) => activate(e, () => pickNode(id, itemOf(p.node)))}
+                onClick={open}
+                onKeyDown={(e) => activate(e, open)}
                 onMouseEnter={() => setHover(id)}
               >
                 <title>{name}</title>
@@ -253,7 +299,8 @@ export function SankeyRender({ view }: ViewRenderProps) {
           <div className="carto-detail-title">{t('cartoSankeyRibbonRelations')}</div>
           <ul className="stack carto-matrix-counted-list">
             {ribbonPicked.node.relations.map((rel) => {
-              const [source, target] = ribbonPicked.side === 'l' ? [ribbonPicked.node.name, centerName] : [centerName, ribbonPicked.node.name]
+              const neighbour = rel.voisin ?? ribbonPicked.node.name
+              const [source, target] = ribbonPicked.side === 'l' ? [neighbour, centerName] : [centerName, neighbour]
               const base = t('cartoMatrixRelation', { row: source, column: target })
               const labelled = rel.label && rel.label !== rel.key ? `${base} · ${rel.label}` : base
               const text = data.critere ? `${labelled} : ${rel.valeur === null ? t('cartoCapNoValue') : formatValue(rel.valeur)}` : labelled
@@ -272,6 +319,26 @@ export function SankeyRender({ view }: ViewRenderProps) {
             })}
           </ul>
           {shownRelation ? <RelatedDoc item={itemOf(shownRelation)} /> : null}
+        </div>
+      ) : null}
+      {picked?.kind === 'others' ? (
+        <div className="stack carto-matrix-counted" role="region" aria-label={t('cartoSankeyGrouped')}>
+          <div className="carto-detail-title">{t('cartoSankeyGrouped')}</div>
+          <ul className="stack carto-matrix-counted-list">
+            {(picked.node.autres ?? []).map((n) => (
+              <li key={n.ref}>
+                <button
+                  type="button"
+                  className={`btn-link${picked.item?.ref === n.ref ? ' active' : ''}`}
+                  aria-pressed={picked.item?.ref === n.ref}
+                  onClick={() => setPicked({ ...picked, item: picked.item?.ref === n.ref ? null : itemOf(n) })}
+                >
+                  {t('cartoSankeyNode', { name: n.name, value: formatValue(n.valeur) })}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {picked.item ? <RelatedDoc item={picked.item} /> : null}
         </div>
       ) : null}
       {picked?.kind === 'node' ? <RelatedDoc item={picked.item} /> : null}

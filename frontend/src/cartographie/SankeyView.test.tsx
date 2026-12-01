@@ -154,3 +154,50 @@ describe('Vue « Sankey » (ticket f92a7f94)', () => {
     expect(JSON.parse(put.body!)).toEqual({ vues: [{ format: 'sankey', relation: 'communique', epaisseur: { selon: 'propriete', propriete: 'volume' } }] })
   })
 })
+
+// Ticket 9e530c39 : au-delà de 12 voisins d'un côté, « Autres (n) ».
+
+function many(count: number): CartoSankeyNode[] {
+  return Array.from({ length: count }, (_, i) => node(`N${i}`, `Voisin ${String(i + 1).padStart(2, '0')}`, count - i, [rel(`R${i}`, `flux ${i + 1}`, count - i)]))
+}
+
+describe('Vue « Sankey » : regroupement en « Autres (n) » (ticket 9e530c39)', () => {
+  it('20 voisins sortants : 11 nœuds puis « Autres (9) », dont le ruban porte la somme des 9 (critère 1)', () => {
+    show({ ...COUNT, sortants: many(20) })
+    const outgoing = screen.getAllByRole('button').filter((b) => /^Voisin \d+ : /.test(b.getAttribute('aria-label') ?? ''))
+    expect(outgoing).toHaveLength(11)
+    // Les 9 plus petits valent 9 + 8 + … + 1 = 45.
+    const others = screen.getByRole('button', { name: 'Autres (9) : 45' })
+    expect(others).toHaveClass('carto-sankey-others')
+    expect(screen.getByRole('button', { name: 'Portail client → Autres (9) : 45' })).toBeInTheDocument()
+    // Côté entrant, 2 voisins : pas de regroupement.
+    expect(screen.getByRole('button', { name: 'CRM : 1' })).toBeInTheDocument()
+  })
+
+  it('12 voisins exactement : pas de regroupement (critère 2)', () => {
+    show({ ...COUNT, sortants: many(12) })
+    expect(screen.queryByRole('button', { name: /^Autres/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Voisin 12 : 1' })).toBeInTheDocument()
+  })
+
+  it('clic sur « Autres (9) » : les 9 objets listés, chacun ouvre son détail (critère 3)', async () => {
+    show({ ...COUNT, sortants: many(20) })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Autres (9) : 45' }))
+    const list = screen.getByRole('region', { name: 'Objets regroupés' })
+    const items = within(list).getAllByRole('button')
+    expect(items).toHaveLength(9)
+    expect(items[0]).toHaveTextContent('Voisin 12 : 9')
+    await user.click(items[0])
+    expect(await within(list).findByTestId('markdown')).toHaveTextContent('Doc **Voisin 12**')
+  })
+
+  it('clic sur le ruban de « Autres » : toutes les relations regroupées, avec leur voisin', async () => {
+    show({ ...COUNT, sortants: many(20) })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Portail client → Autres (9) : 45' }))
+    const items = within(screen.getByRole('region', { name: 'Relations du ruban' })).getAllByRole('button')
+    expect(items).toHaveLength(9)
+    expect(items[0]).toHaveTextContent('Portail client → Voisin 12 · flux 12')
+  })
+})

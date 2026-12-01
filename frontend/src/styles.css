@@ -6673,6 +6673,8 @@ body.split-dragging {
 .carto-sankey-node.dim { opacity: 0.35; }
 .carto-sankey-node.active rect { fill: var(--text); }
 .carto-sankey-center rect { fill: var(--text); }
+/* « Autres (n) » (ticket 9e530c39) : barre en pointillé. */
+.carto-sankey-others rect { fill: var(--panel); stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 3 2; }
 .carto-sankey-node text { font-size: 12px; fill: var(--text); }
 .carto-sankey-label { font-weight: 600; fill: var(--primary); }
 .carto-sankey-value { font-family: var(--mono); fill: var(--muted); }
