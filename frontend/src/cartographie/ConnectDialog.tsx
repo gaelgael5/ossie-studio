@@ -216,7 +216,7 @@ export function ConnectDialog({ spaceId, branchId, slug, source, target, placed,
                     />
                     <span>
                       <strong>{ty.title}</strong>
-                      <span className="muted small carto-choice-def">{byName.get(ty.archimate)?.definition}</span>
+                      <span className="muted small carto-choice-def">{ty.definition || byName.get(ty.archimate)?.definition}</span>
                     </span>
                   </label>
                 ))}

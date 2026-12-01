@@ -177,6 +177,7 @@
   "carto_label_property_unknown",
   "carto_label_not_relation",
   "carto_presentation_too_many",
+  "carto_type_definition_too_long",
   "carto_presentation_format_unknown",
   "carto_presentation_direction_unknown",
   "carto_presentation_relation_unknown",

@@ -1850,6 +1850,8 @@ export interface CartoTypeDetail {
   presentations?: CartoPresentation[]
   /** Propriétés masquées dans les grilles des objets (ticket cfb749d4). */
   hidden?: string[]
+  /** Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate. */
+  definition?: string
 }
 
 /** Une étiquette des liens d'un type de relation (`x-etiquettes` d'urban-archimate) :
@@ -2044,6 +2046,8 @@ export interface CartoRelationTypeChoice {
   slug: string
   title: string
   archimate: string
+  /** Définition propre au type (ticket 46a0d9b1) ; vide : celle du concept ArchiMate. */
+  definition?: string
   object_schema: Record<string, unknown>
   /** Le schéma du type (titre, `x-archimate`, propriétés ajoutées), pour le composant de diagramme. */
   type_schema: Record<string, unknown>
@@ -3402,6 +3406,11 @@ export const api = {
     apiFetch<{ presentations: CartoPresentation[]; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/presentations`,
       { method: 'PUT', body: JSON.stringify({ presentations }) },
+    ),
+  saveCartoTypeDefinition: (spaceId: string, branchId: string, slug: string, definition: string) =>
+    apiFetch<{ definition: string; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/definition`,
+      { method: 'PUT', body: JSON.stringify({ definition }) },
     ),
   saveCartoTypeLabels: (spaceId: string, branchId: string, slug: string, labels: CartoTypeLabel[]) =>
     apiFetch<{ labels: CartoTypeLabel[]; revision: string | null }>(

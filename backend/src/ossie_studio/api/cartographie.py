@@ -451,6 +451,8 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         "presentations": [p.payload() for p in space.presentations.get(slug, [])],
         # Propriétés masquées dans les grilles des objets (ticket cfb749d4).
         "hidden": space.hidden.get(slug, []),
+        # Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate.
+        "definition": space.definitions.get(slug, ""),
         # Champs calculés (ticket 3846b80d), tels que l'Inspecteur les règle.
         "computed": [c.payload() for c in space.computed.get(slug, [])],
         # Règles par couple de la page Relations (ticket 692dcd89).

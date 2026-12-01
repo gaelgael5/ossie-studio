@@ -189,6 +189,9 @@ class Cartographie:
     presentations: dict[str, list[Presentation]] = field(default_factory=dict)
     # Propriétés masquées dans les grilles des objets (ticket cfb749d4), par type.
     hidden: dict[str, list[str]] = field(default_factory=dict)
+    # Définition propre au type (ticket 46a0d9b1), à la place de celle d'ArchiMate dans
+    # les fenêtres « Relier ».
+    definitions: dict[str, str] = field(default_factory=dict)
     # La vue porte le repère de format (ticket 2b16e67b) : seul `x-details` dit le
     # standard de détail d'un type ; sans repère, `BusinessProcess` vaut `bpmn`.
     migrated: bool = False
@@ -516,6 +519,7 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             labels = parse_labels(data)
             presentations = parse_presentations(data)
             hidden = parse_hidden(data)
+            definition = parse_definition(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
             space.problems.append(Problem(rel, "type_extend_unreadable", str(exc)))
@@ -530,6 +534,8 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             space.presentations[slug] = presentations
         if hidden:
             space.hidden[slug] = hidden
+        if definition:
+            space.definitions[slug] = definition
         if object_computed:
             space.object_computed[slug] = object_computed
             computable = set(space.type_properties(slug, cat)) | set(BASE_FIELDS)
@@ -1345,3 +1351,32 @@ def parse_hidden(data: dict[str, Any]) -> list[str]:
     if not isinstance(raw, list) or not all(isinstance(h, str) for h in raw):
         raise CartographieError("type_extend_unreadable", detail=f"{HIDDEN_KEY} : liste de noms")
     return list(raw)
+
+
+# Section du fichier d'extension : la définition propre au type (ticket 46a0d9b1, Gael :
+# « je veux pouvoir personnaliser le message dans le paramétrage de la relation »).
+# Sans elle, les fenêtres « Relier » montrent la définition du concept ArchiMate.
+DEFINITION_KEY = "definition"
+MAX_DEFINITION = 500
+
+
+def parse_definition(data: dict[str, Any]) -> str:
+    """La section `definition` (déjà lue) ; absente : chaîne vide."""
+    raw = data.get(DEFINITION_KEY)
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise CartographieError("type_extend_unreadable", detail=f"{DEFINITION_KEY} : un texte")
+    return raw.strip()
+
+
+def save_definition(root: Path, slug: str, text: str, cat: Catalog | None = None) -> None:
+    """Remplace la définition propre au type ; vide : retirée (retour à celle d'ArchiMate)."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    if slug not in space.types:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    text = text.strip()
+    if len(text) > MAX_DEFINITION:
+        raise CartographieError("type_definition_too_long", status=400, max=MAX_DEFINITION)
+    write_extend_sections(root, slug, {DEFINITION_KEY: text or None})

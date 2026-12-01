@@ -55,6 +55,7 @@ from ossie_studio.cartographie.space import (
     Cartographie,
     constraint_index,
     read_cartographie,
+    save_definition,
     save_labels,
     save_links,
     save_presentations,
@@ -568,6 +569,39 @@ async def save_labels_route(
         "labels": [label.payload() for label in space.labels.get(slug, [])],
         "revision": revision,
     }
+
+
+class DefinitionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Le plafond métier (500) est refusé avec un code nommé ; ici, une borne de sécurité.
+    definition: str = Field(default="", max_length=5000)
+
+
+@router.put("/types/{slug}/definition")
+async def save_definition_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: DefinitionBody,
+) -> dict[str, object]:
+    """Remplace la définition propre au type (ticket 46a0d9b1), dans le brouillon.
+    Vide : les fenêtres « Relier » reviennent à la définition d'ArchiMate."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        _none, revision = await target.write(
+            f"définition du type {slug}",
+            lambda root: save_definition(root, slug, body.definition),
+        )
+        space = await target.cartographie()
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {"definition": space.definitions.get(slug, ""), "revision": revision}
 
 
 class ColumnBody(BaseModel):
