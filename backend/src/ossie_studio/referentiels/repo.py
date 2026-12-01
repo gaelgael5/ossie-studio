@@ -8,7 +8,7 @@ personne passe par `service.py`.
 from __future__ import annotations
 
 import shutil
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +33,15 @@ from ossie_studio.referentiels.values import (
     validate_values,
 )
 from ossie_studio.roundtrip import write_document
+from ossie_studio.schema_extend import (
+    ExtendUnreadable,
+    follow_schema_change,
+    followed,
+    property_renames,
+    property_settings,
+    read_extend,
+    write_property_settings,
+)
 from ossie_studio.slugs import is_valid_slug
 
 REFERENTIELS_DIR = "referentiels"
@@ -119,6 +128,49 @@ def read_referentiel(root: Path, name: str) -> Referentiel:
     if not isinstance(values, list):
         raise ReferentielError("values_unreadable", name=name)
     return Referentiel(name, model, values, read_imports(root, name))
+
+
+# --- Réglages d'affichage des propriétés (ticket 675c2a5a) ------------------------------
+# Dans le fichier d'extension du modèle, `referentiels/<nom>/modele.extend.yaml`, par le
+# service commun à tous les schémas ; un fichier illisible se lit comme un référentiel
+# illisible.
+
+
+def read_model_settings(root: Path, name: str) -> dict[str, dict[str, Any]]:
+    """Les réglages par propriété du modèle (toutes clés comprises ; {} sans fichier)."""
+    try:
+        return property_settings(read_extend(root, model_path(name)))
+    except ExtendUnreadable as exc:
+        raise ReferentielError("extend_unreadable", name=name, detail=exc.detail) from None
+
+
+def write_model_settings(
+    root: Path, name: str, model: Mapping[str, Any], settings: Mapping[str, Mapping[str, Any]]
+) -> None:
+    """Remplace les réglages par propriété ; ceux d'une propriété absente du modèle
+    sont ignorés. Le fichier n'est créé qu'avec un premier réglage."""
+    props = model.get("properties")
+    kept = followed(settings, {}, props if isinstance(props, dict) else {})
+    try:
+        if kept != read_model_settings(root, name):
+            write_property_settings(root, model_path(name), kept)
+    except ExtendUnreadable as exc:
+        raise ReferentielError("extend_unreadable", name=name, detail=exc.detail) from None
+
+
+def follow_model_change(
+    root: Path, name: str, before: Mapping[str, Any], after: Mapping[str, Any]
+) -> None:
+    """Les réglages suivent une propriété renommée dans le modèle et disparaissent avec
+    une propriété retirée (même règle que les types de la cartographie)."""
+    old = before.get("properties")
+    new = after.get("properties")
+    old = old if isinstance(old, dict) else {}
+    new = new if isinstance(new, dict) else {}
+    try:
+        follow_schema_change(root, model_path(name), property_renames(old, new), new)
+    except ExtendUnreadable as exc:
+        raise ReferentielError("extend_unreadable", name=name, detail=exc.detail) from None
 
 
 def is_internal(root: Path, name: str) -> bool:

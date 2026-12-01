@@ -42,7 +42,7 @@ from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import dump_model, model_key, model_tags
 from ossie_studio.referentiels.repo import list_referentiels, read_referentiel
 from ossie_studio.referentiels.values import key_of
-from ossie_studio.roundtrip import write_document
+from ossie_studio.schema_extend import ExtendUnreadable, read_extend, schema_path, write_sections
 
 EXTEND_SUFFIX = ".extend.yaml"
 LINKS_KEY = "referentiels"
@@ -117,44 +117,24 @@ def read_links(root: Path, slug: str) -> list[ReferentielLink]:
 
 def read_extend_data(root: Path, slug: str) -> dict[str, Any]:
     """Le contenu brut du fichier d'extension ({} s'il est absent). Illisible :
-    CartographieError « type_extend_unreadable »."""
-    file = root / extend_path(slug)
-    if not file.is_file():
-        return {}
+    CartographieError « type_extend_unreadable ». Le service est commun à tous les
+    schémas de l'application (ticket 675c2a5a)."""
     try:
-        data = load_schema(file.read_text(encoding="utf-8"))
-    except (SchemaReadError, UnicodeDecodeError) as exc:
-        raise CartographieError("type_extend_unreadable", detail=str(exc)) from None
-    if data is None:
-        return {}
-    if not isinstance(data, dict):
-        raise CartographieError("type_extend_unreadable", detail="not a mapping")
-    return data
-
-
-# Ordre des sections d'un fichier neuf : catégories (ticket fc3d76ee), réglages par
-# propriété, puis liens vers les référentiels (ticket 43478978).
-_SECTION_ORDER = ("categories", "proprietes", LINKS_KEY)
+        return read_extend(root, schema_path("carto_type", slug))
+    except ExtendUnreadable as exc:
+        raise CartographieError("type_extend_unreadable", detail=exc.detail) from None
 
 
 def write_extend_sections(root: Path, slug: str, sections: Mapping[str, Any]) -> None:
     """Remplace des sections du fichier d'extension en gardant les autres : les
-    liens et les catégories y cohabitent, chacun n'écrit que les siennes. Une
-    section à None est retirée ; un fichier sans section disparaît."""
-    file = root / extend_path(slug)
-    data = read_extend_data(root, slug)
-    for key, value in sections.items():
-        if value is None:
-            data.pop(key, None)
-        else:
-            data[key] = value
-    if not data:
-        file.unlink(missing_ok=True)
-        return
-    ordered = {k: data[k] for k in _SECTION_ORDER if k in data}
-    ordered.update({k: v for k, v in data.items() if k not in ordered})
-    # Aller-retour (14bb8eb8) : un fichier existant ne change que sur les lignes modifiées.
-    write_document(file, ordered, dump_model)
+    liens, les catégories et les autres réglages y cohabitent, chacun n'écrit que les
+    siens. Une section à None est retirée ; un fichier sans section disparaît.
+    Ordre d'un fichier neuf : catégories (ticket fc3d76ee), réglages par propriété,
+    liens vers les référentiels (ticket 43478978)."""
+    try:
+        write_sections(root, schema_path("carto_type", slug), sections)
+    except ExtendUnreadable as exc:
+        raise CartographieError("type_extend_unreadable", detail=exc.detail) from None
 
 
 def write_links(root: Path, slug: str, links: list[ReferentielLink]) -> None:

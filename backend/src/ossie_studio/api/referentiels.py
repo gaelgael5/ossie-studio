@@ -42,11 +42,14 @@ from ossie_studio.referentiels.repo import (
     REFERENTIELS_DIR,
     Referentiel,
     delete_referentiel,
+    follow_model_change,
     is_internal,
     model_path,
+    read_model_settings,
     read_referentiel,
     referentiel_dir,
     require_referentiel,
+    write_model_settings,
     write_referentiel,
 )
 from ossie_studio.referentiels.service import ReferentielTarget
@@ -60,7 +63,7 @@ router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/referenti
 HISTORY_LIMIT = 50
 
 # Refus de lecture d'un référentiel illisible : un seul code pour l'écran.
-_UNREADABLE = {"model_unreadable", "values_unreadable", "import_unreadable"}
+_UNREADABLE = {"model_unreadable", "values_unreadable", "import_unreadable", "extend_unreadable"}
 
 
 class CreateBody(BaseModel):
@@ -72,6 +75,9 @@ class CreateBody(BaseModel):
 class ModelBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: dict[str, Any]
+    # Réglages d'affichage par propriété (fichier d'extension du modèle, ticket
+    # 675c2a5a) ; absents : ceux du fichier suivent les renommages du modèle.
+    proprietes: dict[str, dict[str, Any]] | None = None
 
 
 class ValuesBody(BaseModel):
@@ -209,7 +215,12 @@ ReferentielRead = Annotated[User, Depends(referentiel_access(write=False))]
 ReferentielWrite = Annotated[User, Depends(referentiel_access(write=True))]
 
 
-def _detail(ref: Referentiel, unpublished: bool, readonly: bool) -> dict[str, object]:
+def _detail(
+    ref: Referentiel,
+    unpublished: bool,
+    readonly: bool,
+    settings: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, object]:
     return {
         "name": ref.name,
         "title": str(ref.model.get("title") or ref.name),
@@ -220,6 +231,8 @@ def _detail(ref: Referentiel, unpublished: bool, readonly: bool) -> dict[str, ob
         "internal": model_internal(ref.model),
         "unpublished": unpublished,
         "readonly": readonly,
+        # Réglages d'affichage par propriété, toutes clés comprises (ticket 675c2a5a).
+        "proprietes": settings or {},
     }
 
 
@@ -308,9 +321,11 @@ async def get_referentiel(
     name: str,
 ) -> dict[str, object]:
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
-    ref: Referentiel = await read_in(target, lambda root: read_referentiel(root, name))
+    ref, settings = await read_in(
+        target, lambda root: (read_referentiel(root, name), read_model_settings(root, name))
+    )
     touched = await _unpublished(conn, workdir, branch_id)
-    return _detail(ref, name in touched, False)
+    return _detail(ref, name in touched, False, settings)
 
 
 @router.post("/{name}/modele/apercu")
@@ -354,11 +369,17 @@ async def save_model(
         if flag != model_internal(current.model) and not rights.write:
             raise ReferentielError("referentiel_internal_forbidden", 403, name=name)
         values, _removed = adapt_values(body.model, current.values)
-        return write_referentiel(root, name, body.model, values, create=False)
+        saved = write_referentiel(root, name, body.model, values, create=False)
+        # Réglages d'affichage (ticket 675c2a5a) : ceux envoyés avec le modèle, sinon
+        # ceux du fichier, qui suivent les renommages et retraits de propriétés.
+        if body.proprietes is not None:
+            write_model_settings(root, name, saved.model, body.proprietes)
+        else:
+            follow_model_change(root, name, current.model, saved.model)
+        return saved, read_model_settings(root, name)
 
-    ref: Referentiel
-    ref, revision = await write_in(target, f"modèle de {name}", write)
-    return {**_detail(ref, True, False), "revision": revision}
+    (ref, settings), revision = await write_in(target, f"modèle de {name}", write)
+    return {**_detail(ref, True, False, settings), "revision": revision}
 
 
 @router.get("/{name}/valeurs")

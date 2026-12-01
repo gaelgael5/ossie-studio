@@ -51,6 +51,9 @@ from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.categories import (
+    PROPERTIES_KEY as CAT_PROPERTIES_KEY,
+)
+from ossie_studio.cartographie.categories import (
     TypeCategories,
     categories_sections,
     check_categories,
@@ -164,6 +167,12 @@ from ossie_studio.cartographie.views import (
 )
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.roundtrip import write_document
+from ossie_studio.schema_extend import (
+    ExtendUnreadable,
+    followed,
+    properties_section,
+    property_settings,
+)
 
 
 @dataclass
@@ -891,8 +900,15 @@ def save_type(
         write_document(root / path, obj.document(), dump_model)
     if after_links != links:
         write_links(root, ctype.slug, after_links)
-    if after_cats != before_cats:
-        write_extend_sections(root, ctype.slug, categories_sections(after_cats))
+    # Réglages par propriété (ticket 675c2a5a) : ceux d'une propriété renommée la
+    # suivent, ceux d'une propriété retirée disparaissent ; la catégorie y est une clé
+    # parmi d'autres, les autres sont gardées telles quelles.
+    before_settings = _property_settings(root, ctype.slug)
+    sections = categories_sections(after_cats, followed(before_settings, renames, ctype.properties))
+    if after_cats != before_cats or sections[CAT_PROPERTIES_KEY] != properties_section(
+        before_settings
+    ):
+        write_extend_sections(root, ctype.slug, sections)
     if after_constraints != before_constraints:
         write_extend_sections(
             root, ctype.slug, {CONSTRAINTS_KEY: constraints_section(after_constraints)}
@@ -1325,6 +1341,15 @@ def relation_types_between(
     « + Relier… » et le délégué des relations permises du diagramme."""
     cat = cat or catalog()
     return read_cartographie(root, cat).relation_types(source_key, target_key, cat)
+
+
+def _property_settings(root: Path, slug: str) -> dict[str, dict[str, Any]]:
+    """Les réglages par propriété du fichier d'extension d'un type, toutes clés
+    comprises (ticket 675c2a5a)."""
+    try:
+        return property_settings(read_extend_data(root, slug))
+    except ExtendUnreadable as exc:
+        raise CartographieError("type_extend_unreadable", detail=exc.detail) from None
 
 
 def save_presentations(
