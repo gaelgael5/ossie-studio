@@ -17,7 +17,11 @@ from typing import Any
 from ossie_studio.imports import files
 from ossie_studio.imports.declaration import Import, ImportDeclaration
 from ossie_studio.imports.errors import ImportsError
-from ossie_studio.property_controls import check_controls, without_unfit_controls
+from ossie_studio.property_controls import (
+    check_controls,
+    with_renamed_templates,
+    without_unfit_controls,
+)
 from ossie_studio.property_display import check_display, needs_icons, without_stale_display
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import (
@@ -190,11 +194,14 @@ def model_settings_after(
     old, new = _properties(before), _properties(after)
     renames = property_renames(old, new)
     stored = read_model_settings(root, name)
-    settings = followed(stored if sent is None else sent, renames, new)
+    # Un gabarit de lien suit le renommage des propriétés qu'il emploie (ticket 04b3b489).
+    settings = with_renamed_templates(
+        followed(stored if sent is None else sent, renames, new), renames
+    )
     renamed_props = {renames.get(k, k): v for k, v in old.items()}
     settings = without_unfit_controls(settings, renamed_props, new)
     settings = without_stale_display(settings, renamed_props, new)
-    before = followed(stored, renames, new)
+    before = with_renamed_templates(followed(stored, renames, new), renames)
     check_controls(new, settings, renamed_props, before)
     # Affichage par valeur (ticket 1341837e) : icônes connues, couleurs, valeurs de
     # l'énumération ; les icônes ne se lisent que s'il y en a un.

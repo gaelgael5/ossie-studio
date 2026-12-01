@@ -406,6 +406,7 @@ function CartoPropertyInspector({
       savedExtension={savedExtension}
       onExtension={onExtension}
       display={display}
+      templateFields={[...Object.keys((model.properties ?? {}) as Record<string, unknown>), ...BASE_FIELDS]}
       actions={
         <>
           {/* Ticket f16cdab5 : seulement pour une propriété déjà enregistrée dans le type,

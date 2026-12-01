@@ -166,7 +166,11 @@ from ossie_studio.cartographie.views import (
     parse_views,
     views_section,
 )
-from ossie_studio.property_controls import check_controls, without_unfit_controls
+from ossie_studio.property_controls import (
+    check_controls,
+    with_renamed_templates,
+    without_unfit_controls,
+)
 from ossie_studio.property_display import DISPLAY_KEY as SETTINGS_DISPLAY_KEY
 from ossie_studio.property_display import (
     check_display,
@@ -945,18 +949,22 @@ def save_type(
     single_after = {p for link in after_links if len(link.properties) == 1 for p in link.properties}
     # Ce qu'il y avait, sous les noms d'après (l'ancienne section `affichage` comprise) :
     # seul ce que l'enregistrement change est revérifié.
-    renamed_settings = followed(
-        with_legacy(before_settings, before_display), renames, ctype.properties
+    renamed_settings = with_renamed_templates(
+        followed(with_legacy(before_settings, before_display), renames, ctype.properties),
+        renames,
     )
     renamed_props = {renames.get(k, k): v for k, v in current.properties.items()} if current else {}
-    after_settings = followed(
-        before_settings if settings is None else settings, renames, ctype.properties
+    # Un gabarit de lien suit le renommage des propriétés qu'il emploie (ticket 04b3b489).
+    after_settings = with_renamed_templates(
+        followed(before_settings if settings is None else settings, renames, ctype.properties),
+        renames,
     )
     after_settings = without_unfit_controls(after_settings, renamed_props, ctype.properties)
     after_settings = without_stale_display(
         after_settings, renamed_props, ctype.properties, single_before, single_after
     )
-    check_controls(ctype.properties, after_settings, renamed_props, renamed_settings)
+    # Un gabarit de lien peut employer la clé, le nom et la documentation de l'objet.
+    check_controls(ctype.properties, after_settings, renamed_props, renamed_settings, BASE_FIELDS)
     # Affichage par valeur (ticket 1341837e) : icônes connues, couleurs, valeurs de
     # l'énumération ; les icônes ne se lisent que s'il y en a un.
     if needs_icons(after_settings):

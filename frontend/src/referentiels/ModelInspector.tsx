@@ -75,6 +75,7 @@ export function ModelInspector({
       savedExtension={savedSettings?.[name]}
       onExtension={onSettings ? (entry) => onSettings(withEntry(settings ?? {}, name, entry)) : undefined}
       display={display}
+      templateFields={Object.keys(props)}
     />
   )
 }

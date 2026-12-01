@@ -178,6 +178,7 @@ function ObjectSheet({
           problems={problems}
           categories={detail.categories ?? categories}
           settings={detail.proprietes}
+          base={{ cle: detail.key, nom: detail.name, documentation: detail.documentation }}
           icons={detail.icones}
           locked={linked}
           marks={marks}

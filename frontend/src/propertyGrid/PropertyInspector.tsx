@@ -9,6 +9,7 @@ import type { PropertySettings } from './valueKinds'
 import { COLORATIONS, GAUGE, GAUGE_MAX_STEPS, GaugePreview, colorationOf, scaleProblem } from './gauge'
 import { type DisplaySettings, allowedValues, displaySettingsOf } from './display'
 import { BitsDisplayDialog, type DisplaySource, DisplaySettingsDialog } from './DisplaySettingsDialog'
+import { resolveTemplate, templateOf, templatePaths } from './linkKind'
 import { enumLabel, itemsOf } from './controls'
 import {
   EXTRA,
@@ -120,18 +121,20 @@ export function settingsSchema(type: string, settings: Settings, t: TFunction, e
 /** Les contrôles qu'on choisit dans l'Inspecteur, par type de propriété (epics
  *  « Property grid - … ») : « auto » est le contrôle déduit du schéma (aucune entrée
  *  dans le fichier d'extension). Jauge à traits (ticket 2cdb871a), lien (06e46d8b),
- *  e-mail (39c5e8f0). */
+ *  e-mail (39c5e8f0), lien par gabarit (04b3b489). */
 export const CONTROL_CHOICES: Record<string, string[]> = {
-  integer: ['auto', GAUGE],
-  string: ['auto', 'url', 'email'],
+  integer: ['auto', GAUGE, 'url_gabarit'],
+  number: ['auto', 'url_gabarit'],
+  string: ['auto', 'url', 'email', 'url_gabarit'],
 }
 /** Les réglages propres à un contrôle, montrés sous lui quand il est choisi. */
 const CONTROL_FIELDS: Record<string, string[]> = {
   [GAUGE]: ['minimum', 'maximum', 'coloration'],
   url: ['onglet'],
+  url_gabarit: ['gabarit', 'onglet'],
 }
 /** Les réglages de contrôle qui ne sont pas des mots-clés du schéma. */
-const CONTROL_KEYS = ['coloration', 'onglet']
+const CONTROL_KEYS = ['coloration', 'onglet', 'gabarit']
 export const TABS = ['nouveau', 'meme'] as const
 
 function tabOf(extension: PropertySettings | undefined): string {
@@ -162,7 +165,10 @@ function withControlSettings(meta: Schema, settings: Settings, deduced: Control,
       description: t('pgInspHint_coloration'),
     }
   }
-  if (settings.control === 'url') {
+  if (settings.control === 'url_gabarit') {
+    props.gabarit = { type: 'string', description: t('pgInspHint_gabarit') }
+  }
+  if (settings.control === 'url' || settings.control === 'url_gabarit') {
     props.onglet = {
       type: 'string',
       enum: [...TABS],
@@ -181,7 +187,42 @@ function controlEntry(next: Settings): Record<string, unknown> | undefined {
   if (next.control === GAUGE) return { type: GAUGE, coloration: next.coloration === 'amelioration' ? 'amelioration' : 'risque' }
   if (next.control === 'url') return { type: 'url', onglet: next.onglet === 'meme' ? 'meme' : 'nouveau' }
   if (next.control === 'email') return { type: 'email' }
+  if (next.control === 'url_gabarit')
+    return { type: 'url_gabarit', gabarit: typeof next.gabarit === 'string' ? next.gabarit : '', onglet: next.onglet === 'meme' ? 'meme' : 'nouveau' }
   return undefined
+}
+
+/** Pourquoi un gabarit de lien est refusé (mêmes règles que le serveur) ; null : il
+ *  convient. `fields` : les champs qu'il peut employer (absents : pas de vérification). */
+function templateProblem(template: string, fields: string[] | undefined): { code: string; path?: string } | null {
+  if (!template.trim()) return { code: 'empty' }
+  if (!/^https?:\/\//i.test(template.trim())) return { code: 'scheme' }
+  const paths = templatePaths(template)
+  if (paths === null) return { code: 'syntax' }
+  const unknown = fields ? paths.find((p) => !fields.includes(p.split('.')[0])) : undefined
+  return unknown ? { code: 'path', path: `$.${unknown}` } : null
+}
+
+/** L'aperçu d'un gabarit : chaque emplacement remplacé par le nom de son champ, en
+ *  guise de valeur d'exemple. */
+function TemplatePreview({ template }: { template: string }) {
+  const { t } = useTranslation()
+  const example = Object.fromEntries((templatePaths(template) ?? []).map((p) => [p.split('.')[0], exampleOf(p)]))
+  const resolved = resolveTemplate(template, example)
+  return (
+    <div className="pg-gauge-preview pg-template-preview">
+      <span className="pg-name">{t('pgTemplatePreview')}</span>
+      <span className="mono small">{'url' in resolved ? resolved.url : template}</span>
+    </div>
+  )
+}
+
+/** Une valeur d'exemple pour un chemin : le nom de son dernier champ, à sa place. */
+function exampleOf(path: string): unknown {
+  const parts = path.split('.')
+  let value: unknown = parts[parts.length - 1]
+  for (const part of parts.slice(1).reverse()) value = { [part]: value }
+  return value
 }
 
 /** Les réglages par propriété où `name` prend `entry` (vide : elle disparaît). */
@@ -213,7 +254,8 @@ function withControl(base: Settings, extension: PropertySettings | undefined, ch
   const out: Settings = { ...base, control: chosen }
   for (const key of CONTROL_KEYS) delete out[key]
   if (chosen === GAUGE) out.coloration = colorationOf(extension)
-  if (chosen === 'url') out.onglet = tabOf(extension)
+  if (chosen === 'url' || chosen === 'url_gabarit') out.onglet = tabOf(extension)
+  if (chosen === 'url_gabarit') out.gabarit = templateOf(extension) ?? ''
   return out
 }
 
@@ -285,6 +327,7 @@ export function PropertyInspector({
   savedExtension,
   onExtension,
   display,
+  templateFields,
 }: {
   kind: SchemaKind
   name: string
@@ -315,6 +358,9 @@ export function PropertyInspector({
   /** De quoi personnaliser l'affichage par valeur (icônes, valeurs d'un référentiel lié,
    *  ticket 1341837e) ; absent : pas de bouton. */
   display?: DisplaySource
+  /** Les champs qu'un gabarit de lien peut employer : les propriétés du schéma, et dans
+   *  la carto la clé, le nom, la documentation (ticket 04b3b489). */
+  templateFields?: string[]
 }) {
   const { t } = useTranslation()
   const [displayOpen, setDisplayOpen] = useState(false)
@@ -360,6 +406,10 @@ export function PropertyInspector({
         const at = problem === 'bounds' && !Number.isInteger(value.minimum) ? 'minimum' : 'maximum'
         problems.set(at, [t(`pgGauge_${problem}`, { max: GAUGE_MAX_STEPS })])
       }
+    }
+    if (controllable && next.control === 'url_gabarit') {
+      const problem = templateProblem(typeof next.gabarit === 'string' ? next.gabarit : '', templateFields)
+      if (problem) problems.set('gabarit', [t(`pgLinkTemplate_${problem.code}`, { path: problem.path })])
     }
     const target = propertySchemaOf(schema, value)
     if (!defaultFits(target, target.default)) problems.set('default', [t('pgInspDefault')])
@@ -487,6 +537,9 @@ export function PropertyInspector({
           onChange={apply}
         />
         {scale ? <GaugePreview key={`${scale.min}-${scale.max}`} scale={scale} /> : null}
+        {controllable && settings.control === 'url_gabarit' && typeof settings.gabarit === 'string' && templatePaths(settings.gabarit) ? (
+          <TemplatePreview template={settings.gabarit} />
+        ) : null}
       </div>
     </section>
   )

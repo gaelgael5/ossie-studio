@@ -356,6 +356,7 @@ function ObjectSheets({
           onErrors={setPropertyErrors}
           onChange={(next) => change({ ...current, properties: next })}
           settings={detail.proprietes}
+          base={{ cle: detail.key, nom: current.name, documentation: current.documentation }}
         />
         </DisplayIcons>
       ) : null}

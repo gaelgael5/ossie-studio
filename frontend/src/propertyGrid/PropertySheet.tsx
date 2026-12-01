@@ -79,6 +79,8 @@ interface SheetContextValue {
   toggleFold: (label: string) => void
   /** Les réglages d'affichage par propriété (fichier d'extension du schéma). */
   settings: Record<string, PropertySettings>
+  /** Les champs de base de l'objet hors propriétés (clé, nom…), pour un gabarit de lien. */
+  base: Record<string, unknown>
 }
 
 const SheetContext = createContext<SheetContextValue>({
@@ -97,6 +99,7 @@ const SheetContext = createContext<SheetContextValue>({
   folded: new Set(),
   toggleFold: () => undefined,
   settings: {},
+  base: {},
 })
 
 /** Un chemin de champ du serveur (« paliers[2] › delai ») en chemin JSON Forms (« paliers.2.delai »). */
@@ -213,12 +216,15 @@ function sheetAjv() {
  *  registre des rendus (ticket 5b64404c). */
 function ValueView({ schema, value, control, settings }: { schema: Schema; value: unknown; control: Control; settings?: PropertySettings }) {
   const { t } = useTranslation()
-  const form = useContext(SheetContext).variant === 'form'
+  const ctx = useContext(SheetContext)
+  const form = ctx.variant === 'form'
+  // L'objet entier (ses champs de base puis ses propriétés), pour un gabarit de lien.
+  const record = { ...ctx.base, ...((ctx.data as Record<string, unknown> | undefined) ?? {}) }
   if (isEmpty(value) && !kindOf(schema, settings).showsEmpty) {
     if (!form) return <span className="pg-empty">{EMPTY}</span>
     return <span className="pg-empty">{control === 'switch' ? t('pgNo') : t('pgFormEmpty')}</span>
   }
-  return <GridValue schema={schema} value={value} settings={settings} />
+  return <GridValue schema={schema} value={value} settings={settings} record={record} />
 }
 
 /** Les contrôles qui valident leur choix d'un geste (la ligne se referme aussitôt). */
@@ -794,6 +800,9 @@ export interface PropertySheetProps {
   /** Les réglages d'affichage par propriété (section `proprietes` du fichier
    *  d'extension du schéma, ticket 675c2a5a) : le contrôle réglé choisit le rendu. */
   settings?: Record<string, PropertySettings>
+  /** Les champs de base de l'objet hors propriétés (`cle`, `nom`, `documentation` d'un
+   *  objet de carto), qu'un gabarit de lien peut employer (ticket 04b3b489). */
+  base?: Record<string, unknown>
 }
 
 export function PropertySheet({
@@ -812,6 +821,7 @@ export function PropertySheet({
   onChange,
   onErrors,
   settings,
+  base,
 }: PropertySheetProps) {
   const { t, i18n } = useTranslation()
   const [editing, setEditing] = useState<string | null>(null)
@@ -844,6 +854,7 @@ export function PropertySheet({
       foldable,
       folded,
       settings: settings ?? {},
+      base: base ?? {},
       toggleFold: (name: string) =>
         setFolded((current) => {
           const next = new Set(current)
@@ -852,7 +863,7 @@ export function PropertySheet({
           return next
         }),
     }),
-    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded, settings],
+    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded, settings, base],
   )
   return (
     <SheetContext.Provider value={value}>

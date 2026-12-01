@@ -100,3 +100,80 @@ function Edit({ value, label, onChange }: KindEditProps) {
 }
 
 export const URL_KIND: ValueKind = { Grid, Compact, Edit, interactive: true }
+
+// --- Lien par gabarit (ticket 04b3b489) --------------------------------------------------
+// Gael : « un template d'URL de type `https://host.com/path1/{value}/page` », « toute
+// valeur de l'objet `{$.field}` », chemins imbriqués possibles. Réglage
+// `controle: {type: url_gabarit, gabarit, onglet}`. La valeur de la propriété reste
+// affichée, suivie du lien ; chaque valeur insérée est encodée (composant d'URL). Un
+// emplacement vide ou absent (ou une valeur qui n'est pas simple) : la valeur en texte,
+// non cliquable, avec la raison en infobulle.
+
+const PLACEHOLDER = /\{\$\.([^{}]*)\}/g
+const PATH = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/
+
+/** Les chemins des emplacements d'un gabarit ; null : syntaxe invalide (même règle que
+ *  le serveur). */
+export function templatePaths(template: string): string[] | null {
+  const paths = [...template.matchAll(PLACEHOLDER)].map((m) => m[1])
+  if (paths.some((p) => !PATH.test(p))) return null
+  const rest = template.replace(PLACEHOLDER, '')
+  return rest.includes('{') || rest.includes('}') ? null : paths
+}
+
+export type Resolved = { url: string } | { missing: string; complex: boolean }
+
+/** L'adresse d'un gabarit pour un objet : chaque `{$.chemin}` remplacé par sa valeur
+ *  encodée ; sinon le premier chemin qui manque (ou qui n'est pas une valeur simple). */
+export function resolveTemplate(template: string, record: Record<string, unknown>): Resolved {
+  let missing: { missing: string; complex: boolean } | null = null
+  const url = template.replace(PLACEHOLDER, (_whole, path: string) => {
+    let value: unknown = record
+    for (const part of path.split('.')) value = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>)[part] : undefined
+    if (value === undefined || value === null || value === '') {
+      missing ??= { missing: `$.${path}`, complex: false }
+      return ''
+    }
+    if (typeof value === 'object') {
+      missing ??= { missing: `$.${path}`, complex: true }
+      return ''
+    }
+    return encodeURIComponent(String(value))
+  })
+  return missing ?? { url }
+}
+
+export function templateOf(settings: PropertySettings | undefined): string | null {
+  const control = settings?.controle
+  const template = control && typeof control === 'object' ? (control as Record<string, unknown>).gabarit : undefined
+  return typeof template === 'string' && template.trim() ? template : null
+}
+
+function TemplateLink({ value, settings, record, compact }: KindProps & { compact?: boolean }) {
+  const { t } = useTranslation()
+  if (value === undefined || value === null || value === '') return null
+  const text = String(value)
+  const template = templateOf(settings)
+  const resolved = template ? resolveTemplate(template, record ?? {}) : null
+  if (!resolved || !('url' in resolved) || !isWebUrl(resolved.url)) {
+    const reason = resolved && 'missing' in resolved ? t(resolved.complex ? 'pvLinkComplex' : 'pvLinkIncomplete', { path: resolved.missing }) : t('pvLinkInvalid')
+    return (
+      <span className="pv-link-incomplete" title={reason}>
+        {text}
+      </span>
+    )
+  }
+  return (
+    <span className="pv-link-template">
+      <span>{text}</span>
+      <OpenLink url={resolved.url} newTab={opensNewTab(settings)} compact={compact} />
+    </span>
+  )
+}
+
+export const URL_TEMPLATE_KIND: ValueKind = {
+  Grid: (props) => <TemplateLink {...props} />,
+  Compact: (props) => <TemplateLink {...props} compact />,
+  interactive: true,
+  accepts: (_schema, settings) => templateOf(settings) !== null,
+}

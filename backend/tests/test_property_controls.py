@@ -16,7 +16,11 @@ from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import parse_type, type_path
 from ossie_studio.cartographie.space import read_cartographie, save_type
 from ossie_studio.errors import ApiError
-from ossie_studio.property_controls import check_controls, without_unfit_controls
+from ossie_studio.property_controls import (
+    check_controls,
+    with_renamed_templates,
+    without_unfit_controls,
+)
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.repo import (
     model_path,
@@ -91,6 +95,53 @@ def test_email() -> None:
     """Ticket 39c5e8f0 : e-mail sur un texte seulement."""
     check_controls({"p": {"type": "string"}}, {"p": {"controle": {"type": "email"}}})
     assert _code({"type": "integer"}, {"type": "email"}) == "property_link_type"
+
+
+TEMPLATE = "https://outil.exemple/{$.espace}/browse/{$.ticket}"
+
+
+def test_lien_par_gabarit() -> None:
+    """Ticket 04b3b489 : propriété scalaire, gabarit http(s), emplacements connus."""
+    props = {
+        "ticket": {"type": "string"},
+        "espace": {"type": "string"},
+        "contact": {"type": "object", "properties": {"equipe": {"type": "string"}}},
+    }
+    ok = {"type": "url_gabarit", "gabarit": TEMPLATE}
+    check_controls(props, {"ticket": {"controle": ok}})
+    nested = {"type": "url_gabarit", "gabarit": "https://x/{$.contact.equipe}"}
+    check_controls(props, {"ticket": {"controle": nested}})
+    key = {"type": "url_gabarit", "gabarit": "https://x/{$.cle}"}
+    check_controls(props, {"ticket": {"controle": key}}, roots=("cle",))
+
+    def code(control: dict[str, Any]) -> str:
+        with pytest.raises(ApiError) as exc:
+            check_controls(props, {"ticket": {"controle": control}})
+        return exc.value.code
+
+    assert code({**ok, "gabarit": " "}) == "property_link_template_empty"
+    assert code({**ok, "gabarit": "ftp://x/{$.ticket}"}) == "property_link_template_scheme"
+    assert code({**ok, "gabarit": "https://x/{$.ticket"}) == "property_link_template_syntax"
+    assert code({**ok, "gabarit": "https://x/{$.9a}"}) == "property_link_template_syntax"
+    assert code({**ok, "gabarit": "https://x/{$.inconnu}"}) == "property_link_template_path"
+    assert code({**ok, "gabarit": "https://x/{$.contact.nom}"}) == "property_link_template_path"
+    with pytest.raises(ApiError) as exc:
+        check_controls({"p": {"type": "boolean"}}, {"p": {"controle": ok}})
+    assert exc.value.code == "property_link_template_type"
+
+
+def test_gabarit_suit_le_renommage_et_bloque_le_retrait() -> None:
+    settings = {"ticket": {"controle": {"type": "url_gabarit", "gabarit": TEMPLATE}}}
+    moved = with_renamed_templates(settings, {"espace": "projet"})
+    assert moved["ticket"]["controle"]["gabarit"] == (
+        "https://outil.exemple/{$.projet}/browse/{$.ticket}"
+    )
+    before = {"ticket": {"type": "string"}, "espace": {"type": "string"}}
+    after = {"ticket": {"type": "string"}}
+    with pytest.raises(ApiError) as exc:
+        check_controls(after, settings, before, settings)
+    assert exc.value.code == "property_link_template_removed"
+    assert exc.value.args_dict == {"property": "espace", "template_property": "ticket"}
 
 
 def test_seul_ce_que_l_enregistrement_change_est_verifie() -> None:
@@ -242,3 +293,30 @@ async def test_par_l_api(api_space: ApiSpace) -> None:
     refused = await api_space.client.put(f"{refs}/notes/modele", json={"model": wide})
     assert refused.status_code == 400
     assert refused.json()["error"] == "property_gauge_bounds"
+
+
+TICKETS = (
+    "title: Ticket\nx-archimate: WorkPackage\ntype: object\n"
+    "properties:\n  ticket:\n    type: string\n  espace:\n    type: string\n"
+)
+
+
+def test_gabarit_dans_un_type_de_carto(tmp_path: Path) -> None:
+    """Critères 4 et 5 (ticket 04b3b489) : un gabarit `ftp://` est refusé ; renommer
+    `espace` en `projet` réécrit le gabarit ; retirer une propriété employée est refusé."""
+    (tmp_path / type_path("tickets")).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / type_path("tickets")).write_text(TICKETS, encoding="utf-8")
+    link = {"ticket": {"controle": {"type": "url_gabarit", "gabarit": TEMPLATE}}}
+    with pytest.raises(ApiError) as exc:
+        bad = {"ticket": {"controle": {"type": "url_gabarit", "gabarit": "ftp://x/{$.ticket}"}}}
+        save_type(tmp_path, parse_type("tickets", TICKETS), create=False, settings=bad)
+    assert exc.value.code == "property_link_template_scheme"
+    save_type(tmp_path, parse_type("tickets", TICKETS), create=False, settings=link)
+    renamed = TICKETS.replace("espace", "projet")
+    save_type(tmp_path, parse_type("tickets", renamed), create=False)
+    gabarit = read_cartographie(tmp_path).settings["tickets"]["ticket"]["controle"]["gabarit"]
+    assert gabarit == "https://outil.exemple/{$.projet}/browse/{$.ticket}"
+    without = renamed.replace("  projet:\n    type: string\n", "")
+    with pytest.raises(ApiError) as exc:
+        save_type(tmp_path, parse_type("tickets", without), create=False)
+    assert exc.value.code == "property_link_template_removed"

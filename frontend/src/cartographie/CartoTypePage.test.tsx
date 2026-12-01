@@ -1148,7 +1148,7 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     // Le contrôle d'un texte se choisit (tickets 06e46d8b, 39c5e8f0) : automatique, lien
     // ou e-mail, pas de jauge.
     await userEvent.setup().click(within(inspector()).getByRole('button', { name: 'Modifier Contrôle de la fiche' }))
-    expect(within(row('control')).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Date (auto)', 'Lien (URL)', 'E-mail'])
+    expect(within(row('control')).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Date (auto)', 'Lien (URL)', 'E-mail', 'Lien par gabarit'])
   })
 
   it('un nombre : pas de « Plusieurs lignes » ; une liste : pas de valeur par défaut (critère 2)', async () => {

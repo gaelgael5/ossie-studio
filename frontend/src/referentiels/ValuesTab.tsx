@@ -234,7 +234,7 @@ export function ValuesTab({
                   {/* Rendu compact du genre de la valeur (registre des rendus, ticket 5b64404c). */}
                   {columns.map(([c, s]) => (
                     <td key={c} className={errors?.has(c) ? 'cell-error' : undefined}>
-                      <CompactValue schema={s} value={row.value[c]} settings={settings?.[c]} />
+                      <CompactValue schema={s} value={row.value[c]} settings={settings?.[c]} record={row.value} />
                     </td>
                   ))}
                   {complex.map(([c, s]) => (

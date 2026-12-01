@@ -53,6 +53,7 @@ export function FoldedProperties({
   onErrors,
   settings,
   icons,
+  base,
 }: {
   schema: Props
   values: Props
@@ -75,6 +76,8 @@ export function FoldedProperties({
   settings?: Record<string, PropertySettings>
   /** Les icônes qu'emploient ses affichages par valeur (ticket 1341837e). */
   icons?: Record<string, DisplayIcon>
+  /** La clé, le nom et la documentation de l'objet, pour un gabarit de lien (04b3b489). */
+  base?: Record<string, unknown>
 }) {
   const { t } = useTranslation()
   const all = propertyNames(schema)
@@ -119,6 +122,7 @@ export function FoldedProperties({
           onChange={onChange}
           onErrors={onErrors}
           settings={settings}
+          base={base}
         />
         </DisplayIcons>
       ) : null}

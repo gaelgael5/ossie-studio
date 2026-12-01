@@ -15,7 +15,9 @@ contrôles à venir (badges, liens, unités…) ajoutent leur vérification à `
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 from ossie_studio.errors import ApiError
@@ -31,15 +33,36 @@ GAUGE_MAX_STEPS = 10
 
 URL = "url"
 EMAIL = "email"
+# Lien construit sur un gabarit d'URL (ticket 04b3b489) : `{$.chemin}` désigne une valeur
+# de l'objet, chemins imbriqués possibles.
+URL_TEMPLATE = "url_gabarit"
 # Où s'ouvre un lien : nouvel onglet (défaut) ou le même (ticket 06e46d8b).
 TABS = ("nouveau", "meme")
+
+PLACEHOLDER = re.compile(r"\{\$\.([^{}]*)\}")
+PATH = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
+WEB = re.compile(r"^https?://", re.IGNORECASE)
+SCALAR_TYPES = frozenset({"string", "integer", "number"})
+
+
+@dataclass(frozen=True)
+class Context:
+    """Ce qu'une vérification voit du schéma : toutes ses propriétés (après
+    l'enregistrement), les champs de base de l'objet hors propriétés (une clé, un nom…),
+    et les propriétés d'avant, sous leur nom d'après."""
+
+    properties: Mapping[str, Any] = field(default_factory=dict)
+    roots: frozenset[str] = frozenset()
+    before: Mapping[str, Any] | None = None
 
 
 def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _check_gauge(name: str, schema: Mapping[str, Any], control: Mapping[str, Any]) -> None:
+def _check_gauge(
+    name: str, schema: Mapping[str, Any], control: Mapping[str, Any], _ctx: Context
+) -> None:
     kind = schema.get("type")
     if kind != "integer":
         raise ApiError("property_gauge_type", property=name, type=str(kind or ""))
@@ -56,32 +79,103 @@ def _check_gauge(name: str, schema: Mapping[str, Any], control: Mapping[str, Any
         raise ApiError("property_gauge_coloration", property=name, coloration=str(coloration))
 
 
-def _check_url(name: str, schema: Mapping[str, Any], control: Mapping[str, Any]) -> None:
-    """Lien (URL) : une propriété texte ; ouverture dans un nouvel onglet ou le même."""
-    kind = schema.get("type")
-    if kind != "string":
-        raise ApiError("property_link_type", property=name, type=str(kind or ""))
+def _check_tab(name: str, control: Mapping[str, Any]) -> None:
     tab = control.get("onglet", TABS[0])
     if tab not in TABS:
         raise ApiError("property_link_tab", property=name, onglet=str(tab))
 
 
-def _check_email(name: str, schema: Mapping[str, Any], _control: Mapping[str, Any]) -> None:
+def _check_url(
+    name: str, schema: Mapping[str, Any], control: Mapping[str, Any], _ctx: Context
+) -> None:
+    """Lien (URL) : une propriété texte ; ouverture dans un nouvel onglet ou le même."""
+    kind = schema.get("type")
+    if kind != "string":
+        raise ApiError("property_link_type", property=name, type=str(kind or ""))
+    _check_tab(name, control)
+
+
+def _check_email(
+    name: str, schema: Mapping[str, Any], _control: Mapping[str, Any], _ctx: Context
+) -> None:
     """E-mail en mailto (ticket 39c5e8f0) : une propriété texte."""
     kind = schema.get("type")
     if kind != "string":
         raise ApiError("property_link_type", property=name, type=str(kind or ""))
 
 
+def template_paths(template: str) -> list[str] | None:
+    """Les chemins des emplacements `{$.chemin}` d'un gabarit ; None : syntaxe invalide
+    (accolade isolée, chemin mal formé)."""
+    paths = PLACEHOLDER.findall(template)
+    if any(not PATH.match(p) for p in paths):
+        return None
+    if "{" in PLACEHOLDER.sub("", template) or "}" in PLACEHOLDER.sub("", template):
+        return None
+    return paths
+
+
+def _path_known(path: str, ctx: Context) -> bool:
+    """Le chemin désigne-t-il une valeur que le schéma connaît ? Une propriété (ou un
+    champ de base), puis, tant que le schéma décrit un objet, ses sous-propriétés."""
+    root, *rest = path.split(".")
+    if root in ctx.roots:
+        return not rest
+    schema = ctx.properties.get(root)
+    for part in rest:
+        props = schema.get("properties") if isinstance(schema, Mapping) else None
+        if not isinstance(props, Mapping):
+            return True  # objet sans sous-propriétés décrites : rien à vérifier plus loin
+        schema = props.get(part)
+        if schema is None:
+            return False
+    return root in ctx.properties
+
+
+def _check_template(
+    name: str, schema: Mapping[str, Any], control: Mapping[str, Any], ctx: Context
+) -> None:
+    """Lien par gabarit (ticket 04b3b489) : une propriété scalaire ; un gabarit http(s)
+    dont chaque emplacement désigne une valeur connue de l'objet."""
+    kind = schema.get("type")
+    if kind not in SCALAR_TYPES:
+        raise ApiError("property_link_template_type", property=name, type=str(kind or ""))
+    _check_tab(name, control)
+    template = control.get("gabarit")
+    if not isinstance(template, str) or not template.strip():
+        raise ApiError("property_link_template_empty", property=name)
+    if not WEB.match(template.strip()):
+        raise ApiError("property_link_template_scheme", property=name, template=template)
+    paths = template_paths(template)
+    if paths is None:
+        raise ApiError("property_link_template_syntax", property=name, template=template)
+    for path in paths:
+        if _path_known(path, ctx):
+            continue
+        root = path.split(".")[0]
+        if ctx.before is not None and root in ctx.before and root not in ctx.properties:
+            # Une propriété retirée qu'un gabarit emploie : le message nomme les deux.
+            raise ApiError("property_link_template_removed", property=root, template_property=name)
+        raise ApiError("property_link_template_path", property=name, path=f"$.{path}")
+
+
+Check = Callable[[str, Mapping[str, Any], Mapping[str, Any], Context], None]
+
 # Les contrôles connus et la vérification de chacun (schéma de la propriété, réglage).
-CHECKS: dict[str, Callable[[str, Mapping[str, Any], Mapping[str, Any]], None]] = {
+CHECKS: dict[str, Check] = {
     GAUGE: _check_gauge,
     URL: _check_url,
     EMAIL: _check_email,
+    URL_TEMPLATE: _check_template,
 }
-# Le type JSON Schema que chaque contrôle demande : une propriété qui en change perd son
+# Les types JSON Schema que chaque contrôle accepte : une propriété qui en sort perd son
 # contrôle (le service du fichier d'extension s'en charge, ticket 2cdb871a).
-REQUIRED_TYPE: dict[str, str] = {GAUGE: "integer", URL: "string", EMAIL: "string"}
+REQUIRED_TYPE: dict[str, frozenset[str]] = {
+    GAUGE: frozenset({"integer"}),
+    URL: frozenset({"string"}),
+    EMAIL: frozenset({"string"}),
+    URL_TEMPLATE: SCALAR_TYPES,
+}
 
 
 def control_type(entry: Mapping[str, Any]) -> str | None:
@@ -93,33 +187,69 @@ def control_type(entry: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _template_roots(control: Mapping[str, Any]) -> set[str]:
+    template = control.get("gabarit")
+    paths = template_paths(template) if isinstance(template, str) else None
+    return {p.split(".")[0] for p in paths or []}
+
+
 def check_controls(
     properties: Mapping[str, Any],
     settings: Mapping[str, Mapping[str, Any]],
     before_properties: Mapping[str, Any] | None = None,
     before_settings: Mapping[str, Mapping[str, Any]] | None = None,
+    roots: Iterable[str] = (),
 ) -> None:
     """Refuse un contrôle mal réglé pour sa propriété (`properties` : les schémas des
-    propriétés après l'enregistrement). Seul ce que l'enregistrement introduit ou casse
-    est refusé : une propriété dont le contrôle et le schéma sont ceux d'avant
-    (`before_*`, sous leur nom d'après) n'est pas revérifiée, pour qu'un réglage écrit à
-    la main ne bloque pas un enregistrement sans rapport. Un contrôle inconnu (écrit par
-    une version à venir) est gardé tel quel, comme toute clé inconnue du fichier."""
+    propriétés après l'enregistrement ; `roots` : les champs de base de l'objet qu'un
+    gabarit peut employer). Seul ce que l'enregistrement introduit ou casse est refusé :
+    une propriété dont le contrôle et le schéma sont ceux d'avant (`before_*`, sous leur
+    nom d'après) n'est pas revérifiée, sauf si un gabarit perd une valeur qu'il emploie,
+    pour qu'un réglage écrit à la main ne bloque pas un enregistrement sans rapport. Un
+    contrôle inconnu (écrit par une version à venir) est gardé tel quel, comme toute clé
+    inconnue du fichier."""
+    ctx = Context(properties, frozenset(roots), before_properties)
     for name, entry in settings.items():
         if CONTROL_KEY not in entry:
             continue
-        check = CHECKS.get(control_type(entry) or "")
+        kind = control_type(entry)
+        check = CHECKS.get(kind or "")
         if check is None:
             continue
+        control = entry[CONTROL_KEY]
         schema = properties.get(name)
-        if (
+        unchanged = (
             before_settings is not None
             and before_properties is not None
-            and before_settings.get(name, {}).get(CONTROL_KEY) == entry[CONTROL_KEY]
+            and before_settings.get(name, {}).get(CONTROL_KEY) == control
             and before_properties.get(name) == schema
-        ):
+        )
+        if unchanged and kind == URL_TEMPLATE:
+            unchanged = _template_roots(control) <= set(properties) | ctx.roots
+        if unchanged:
             continue
-        check(name, schema if isinstance(schema, Mapping) else {}, entry[CONTROL_KEY])
+        check(name, schema if isinstance(schema, Mapping) else {}, control, ctx)
+
+
+def with_renamed_templates(
+    settings: Mapping[str, Mapping[str, Any]], renames: Mapping[str, str]
+) -> dict[str, dict[str, Any]]:
+    """Les réglages où un gabarit suit le renommage d'une propriété qu'il emploie
+    (`{$.espace}` → `{$.projet}`, ticket 04b3b489)."""
+    out = {name: dict(entry) for name, entry in settings.items()}
+    if not renames:
+        return out
+    pattern = re.compile(r"\{\$\.([A-Za-z_][A-Za-z0-9_]*)(?=[.}])")
+    for entry in out.values():
+        control = entry.get(CONTROL_KEY)
+        if control_type(entry) != URL_TEMPLATE or not isinstance(control, Mapping):
+            continue
+        template = control.get("gabarit")
+        if isinstance(template, str):
+            moved = pattern.sub(lambda m: "{$." + renames.get(m.group(1), m.group(1)), template)
+            if moved != template:
+                entry[CONTROL_KEY] = {**control, "gabarit": moved}
+    return out
 
 
 def without_unfit_controls(
@@ -140,7 +270,7 @@ def without_unfit_controls(
         old, new = before.get(name), after.get(name)
         old_type = old.get("type") if isinstance(old, Mapping) else None
         new_type = new.get("type") if isinstance(new, Mapping) else None
-        if wanted is not None and old_type == wanted and new_type != wanted:
+        if wanted is not None and old_type in wanted and new_type not in wanted:
             kept.pop(CONTROL_KEY, None)
         if kept:
             out[name] = kept

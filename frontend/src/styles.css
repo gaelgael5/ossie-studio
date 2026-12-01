@@ -7051,3 +7051,17 @@ body.split-dragging {
 .pv-email {
   overflow-wrap: anywhere;
 }
+/* Lien par gabarit (ticket 04b3b489). */
+.pv-link-template {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.pv-link-incomplete {
+  text-decoration: underline dotted var(--muted);
+  cursor: help;
+}
+.pg-template-preview .mono {
+  overflow-wrap: anywhere;
+}

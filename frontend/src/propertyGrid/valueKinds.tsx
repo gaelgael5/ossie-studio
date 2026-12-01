@@ -4,7 +4,7 @@ import { type Control, type Schema, controlOf, controlTypeOf, enumLabel, enumOf,
 import { SVG_PATH_KIND } from './svgPathKind'
 import { GAUGE_KIND } from './gaugeKind'
 import { DISPLAY_KIND } from './display'
-import { URL_KIND } from './linkKind'
+import { URL_KIND, URL_TEMPLATE_KIND } from './linkKind'
 import { EMAIL_KIND } from './emailKind'
 
 // Le registre des rendus de valeurs (ticket 5b64404c, epic « Property grid - Socle des
@@ -29,6 +29,9 @@ export interface KindProps {
   schema: Schema
   value: unknown
   settings?: PropertySettings
+  /** L'objet entier (ses propriétés, et dans la carto sa clé, son nom…), pour un rendu qui
+   *  emploie d'autres valeurs que la sienne (gabarit de lien, ticket 04b3b489). */
+  record?: Record<string, unknown>
 }
 
 export interface KindEditProps extends KindProps {
@@ -95,15 +98,15 @@ export function kindOf(schema: Schema | undefined, settings?: PropertySettings):
 }
 
 /** La valeur dans une property grid, selon son genre. */
-export function GridValue({ schema, value, settings }: KindProps) {
+export function GridValue({ schema, value, settings, record }: KindProps) {
   const Kind = kindOf(schema, settings).Grid
-  return <Kind schema={schema} value={value} settings={settings} />
+  return <Kind schema={schema} value={value} settings={settings} record={record} />
 }
 
 /** La valeur dans une liste ou un tableau, selon son genre. */
-export function CompactValue({ schema, value, settings }: KindProps) {
+export function CompactValue({ schema, value, settings, record }: KindProps) {
   const Kind = kindOf(schema, settings).Compact
-  return <Kind schema={schema} value={value} settings={settings} />
+  return <Kind schema={schema} value={value} settings={settings} record={record} />
 }
 
 // --- Genres de départ : les rendus d'avant le registre, à l'identique -------------------
@@ -219,5 +222,7 @@ registerKind(DISPLAY, DISPLAY_KIND)
 // Lien cliquable (ticket 06e46d8b) : réglé (`controle: url`) ou `format: uri` standard.
 registerKind('url', URL_KIND)
 registerKind('uri', URL_KIND)
+// Lien par gabarit (ticket 04b3b489) : `{$.chemin}` remplacé par les valeurs de l'objet.
+registerKind('url_gabarit', URL_TEMPLATE_KIND)
 // E-mail en mailto (ticket 39c5e8f0) : réglé (`controle: email`) ou `format: email`.
 registerKind('email', EMAIL_KIND)
