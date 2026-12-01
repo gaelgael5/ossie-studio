@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
+from ossie_studio.cartographie.decision import DECISIONS_DIR, decision_path
 from ossie_studio.cartographie.diagram import (
     MODELS_DIR,
     RULES_DIR,
@@ -43,6 +44,7 @@ from ossie_studio.cartographie.diagram import (
 from ossie_studio.cartographie.model import is_valid_key, object_path, type_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
 from ossie_studio.cartographie.space import read_cartographie
+from ossie_studio.contrats.format import CONTRATS_DIR
 from ossie_studio.domains.documents import DOMAINS_DIR
 from ossie_studio.governance import classification_rules as classification_rule_service
 from ossie_studio.governance import tag_rules as tag_rule_service
@@ -57,6 +59,7 @@ from ossie_studio.governance.repo import (
     scheme_path,
     tag_path,
 )
+from ossie_studio.mcp_surface import contrat_documents
 from ossie_studio.mcp_surface import document_type_domains as domains
 from ossie_studio.mcp_surface import document_type_lists as lists
 from ossie_studio.mcp_surface import document_type_stores as stores
@@ -71,18 +74,15 @@ from ossie_studio.mcp_surface.document_type_base import (
     Store,
 )
 from ossie_studio.parsers.application import extend_file, key_of, view_file
-from ossie_studio.parsers.openapi import is_valid_version_name
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import load_model, model_key
 from ossie_studio.referentiels.repo import REFERENTIELS_DIR, model_path, values_path
 from ossie_studio.slugs import is_valid_slug
 from ossie_studio.sources.asset_files import is_extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
-from ossie_studio.sources.contracts import read_contracts_view
 from ossie_studio.sources.curation import is_schema_file
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
-    CONTRATS_DIR,
     MANIFEST_FILENAME,
     SOURCES_DIR,
     is_valid_source_slug,
@@ -275,6 +275,12 @@ def _processus(root: Path | None, identity: Mapping[str, Any]) -> Location:
     )
 
 
+def _decision(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    return Location(
+        "decision", _ids(identity, "key"), decision_path(_key("decision", "key", identity))
+    )
+
+
 def _referentiel(doc_type: str, identity: Mapping[str, Any]) -> str:
     name = identity["referentiel"]
     try:
@@ -372,21 +378,6 @@ def _source(root: Path | None, identity: Mapping[str, Any]) -> Location:
     if not isinstance(source, str) or not is_valid_source_slug(source):
         raise _bad("source", "source", source, "le slug d'une source (list_documents)")
     return Location("source", {"source": source}, f"{source_rel_dir(source)}/{MANIFEST_FILENAME}")
-
-
-def _contract(root: Path | None, identity: Mapping[str, Any]) -> Location:
-    """Un contrat OpenAPI déposé : le fichier que l'index `contrats.yaml` de la source
-    range pour cette version (aucun si la version n'y est pas)."""
-    source = identity["source"]
-    if not isinstance(source, str) or not is_valid_source_slug(source):
-        raise _bad("contrat", "source", source, "le slug d'une source (list_documents)")
-    version = identity["version"]
-    if not isinstance(version, str) or not is_valid_version_name(version):
-        raise _bad("contrat", "version", version, "une version déposée (ex. « v1 »)")
-    views = read_contracts_view(root, source) if root else []
-    found = next((v.entry for v in views if v.entry.version == version), None)
-    path = f"{source_rel_dir(source)}/{CONTRATS_DIR}/{found.file}" if found else None
-    return Location("contrat", {"source": source, "version": version}, path)
 
 
 def _raw_extension(root: Path | None, identity: Mapping[str, Any]) -> Location:
@@ -561,7 +552,8 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     ),
     DocumentType(
         name="carto_modele",
-        validation=(_READABLE, _REFERENCES),
+        # `carto` : les contrôles du modèle dans la publication (ticket 8b97e443).
+        validation=(_READABLE, _CARTO, _REFERENCES),
         description="A model of the map: the objects it keeps and its views.",
         label="modèle de cartographie",
         identity=(IdentityField("slug", "Slug of the model.", _SLUG),),
@@ -580,7 +572,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     ),
     DocumentType(
         name="carto_graphique",
-        validation=(_READABLE,),
+        validation=(_READABLE, _CARTO),
         description="The drawing of a model: positions and sizes per view.",
         label="graphique d'un modèle",
         identity=(IdentityField("slug", "Slug of the model.", _SLUG),),
@@ -596,7 +588,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     ),
     DocumentType(
         name="carto_regles",
-        validation=(_READABLE,),
+        validation=(_READABLE, _CARTO),
         description="A rules file: how the types of the space translate to ArchiMate.",
         label="règles de cartographie",
         identity=(IdentityField("slug", "Slug of the rules file.", f"{_SLUG}, e.g. 'standard'"),),
@@ -612,7 +604,7 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     ),
     DocumentType(
         name="processus",
-        validation=(_REFERENCES,),
+        validation=(_CARTO, _REFERENCES),
         description=(
             "A BPMN 2.0 process (XML, diagram included) detailing a business process of the map."
         ),
@@ -632,6 +624,26 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         index_lister=lists.processes_indexed,
         index_facts=f"{PROCESSES_DIR}/",
         list_filters=(lists.DETAIL_OF,),
+    ),
+    DocumentType(
+        name="decision",
+        validation=(_CARTO, _REFERENCES),
+        description=(
+            "A DMN decision (XML, DMNDI diagram included) detailing an object of the map whose "
+            "type is detailed in DMN."
+        ),
+        label="décision DMN",
+        identity=(IdentityField("key", "Key of the DMN decision.", f"{_KEY}, e.g. 'DMN-REMISE'"),),
+        standard="dmn",
+        syntax="xpath",
+        capability="cartographie:write",
+        read_capability="cartographie:read",
+        locator=_decision,
+        store=stores.DecisionStore(),
+        lister=lists.decisions,
+        index_lister=lists.decisions_indexed,
+        index_facts=f"{DECISIONS_DIR}/",
+        list_filters=(lists.DECISION_DETAIL_OF,),
     ),
     DocumentType(
         name="referentiel_modele",
@@ -960,6 +972,27 @@ DOCUMENT_TYPES = (
         identity_paths=("$.name",),
         content_schema=domains.reference_schema,
     ),
+    DocumentType(
+        name="metrique_dataset",
+        validation=(_READABLE, _DOMAIN, _REFERENCES),
+        description=(
+            "A model metric of a domain (Ossie SemanticModel.metrics: name, SQL expression, "
+            "description); the datasets it is computed on and its type are an extension."
+        ),
+        label="métrique de modèle",
+        identity=(_DOMAIN_FIELD, _MEMBER_NAME),
+        standard="metrique-dataset",
+        syntax="jsonpath",
+        capability="curation:write",
+        read_capability="curation:read",
+        locator=domains.locate_metric,
+        store=domains.MetricStore(),
+        lister=domains.metric_items,
+        index_lister=domains.metric_items_indexed,
+        index_facts=f"{DOMAINS_DIR}/",
+        identity_paths=("$.ossie.name",),
+        content_schema=domains.metric_schema,
+    ),
 )
 
 # Les sources et leurs schémas, en lecture seule (tickets 56f3784a et 88fd2cc5).
@@ -968,7 +1001,6 @@ _SCHEMA_NAME = IdentityField(
     "name", "Name of the schema file, as list_documents gives it.", "the listed file name"
 )
 _SOURCE_ACTIONS = ("declare_source", "update_source", "delete_source")
-_CONTRACT_ACTIONS = ("deposit_contract", "remove_contract")
 DOCUMENT_TYPES = (
     *DOCUMENT_TYPES,
     DocumentType(
@@ -995,29 +1027,84 @@ DOCUMENT_TYPES = (
         writable=False,
         produced_by=_SOURCE_ACTIONS,
     ),
+    # L'espace Contrats (tickets e3ea0336, 118300dc) : Gael, « les MCP restent, juste ça
+    # bouge l'endroit où ça les stocke ». Même validateur que l'écran (`contrats.format`).
     DocumentType(
         name="contrat",
         validation=(_READABLE,),
         description=(
-            "An OpenAPI contract deposited on an OpenAPI source, one per version: its content "
-            "as deposited. Read-only: produced by deposit_contract and remove_contract."
+            "A contract of the Contracts space (an API and its versions, one format: openapi, "
+            "graphql or wsdl): its manifest — name, format, versions (deposited file, or a "
+            "contract found in a Git source: 'source' + 'chemin', nothing is copied) and the "
+            "list of its documents (key, subject, optional version; written here, or a "
+            "collected markdown: 'source' + 'chemin'). A file is deposited with the document "
+            "type 'contrat_version' or deposit_contract; a document is written with "
+            "'contrat_document'."
         ),
         label="contrat",
+        identity=(IdentityField("key", "Key of the contract.", f"{_KEY}, e.g. 'CTR-COMMANDES'"),),
+        identity_paths=("$.cle",),
+        frozen=("$.format",),
+        standard="contrat",
+        syntax="jsonpath",
+        capability="contrats:write",
+        read_capability="contrats:read",
+        locator=contrat_documents.locate_contrat,
+        store=contrat_documents.ContratStore(),
+        lister=contrat_documents.contrats,
+        # La recherche passe par l'index (ticket 050b96ea) : nom, sujets et texte des
+        # documents rédigés ; un contrat déposé n'est pas collecté dans raw.
+        index_lister=contrat_documents.contrats_indexed,
+        index_facts=f"{CONTRATS_DIR}/",
+        list_filters=(contrat_documents.FORMAT,),
+    ),
+    DocumentType(
+        name="contrat_version",
+        validation=(_READABLE,),
+        description=(
+            "A version of a contract: the file as it is (deposited in the contract, or the copy "
+            "the collection keeps in raw for a version exposed from a Git source). Writing "
+            "deposits a file in the contract's format (same analysis and refusals as the "
+            "screen; nothing is written to raw); a version exposed from raw is not replaced. "
+            "Deleting removes the version (raw is untouched)."
+        ),
+        label="version de contrat",
         identity=(
-            _SOURCE_FIELD,
-            IdentityField("version", "Version name the contract was deposited under.", "e.g. 'v1'"),
+            IdentityField("key", "Key of the contract.", f"{_KEY}, e.g. 'CTR-COMMANDES'"),
+            IdentityField("version", "Version name.", "lowercase, digits, dots, hyphens: 'v1'"),
         ),
         standard="contrat",
         syntax="jsonpath",
-        capability="sources:declare",
-        read_capability="sources:read",
-        locator=_contract,
-        store=stores.ReadOnlyStore("contrat", _CONTRACT_ACTIONS),
-        lister=lists.contracts,
-        index_lister=lists.contracts_indexed,
-        index_facts=f"{SOURCES_DIR}/",
-        writable=False,
-        produced_by=_CONTRACT_ACTIONS,
+        capability="contrats:write",
+        read_capability="contrats:read",
+        locator=contrat_documents.locate_version,
+        store=contrat_documents.ContratVersionStore(),
+        lister=contrat_documents.contrat_versions,
+    ),
+    DocumentType(
+        name="contrat_document",
+        validation=(_READABLE,),
+        description=(
+            "A document of a contract (markdown). A written document must first be listed in "
+            "the contract's manifest (document type 'contrat'); a document marked from raw is "
+            "read here but not written."
+        ),
+        label="document de contrat",
+        identity=(
+            IdentityField("key", "Key of the contract.", f"{_KEY}, e.g. 'CTR-COMMANDES'"),
+            IdentityField("document", "Key of the document.", "lowercase, digits, hyphens"),
+        ),
+        standard="contrat",
+        syntax="jsonpath",
+        capability="contrats:write",
+        read_capability="contrats:read",
+        locator=contrat_documents.locate_document,
+        store=contrat_documents.ContratDocumentStore(),
+        lister=contrat_documents.contrat_documents,
+        # Par l'index aussi (ticket 050b96ea) ; les sources pour la copie d'un document
+        # marqué depuis raw.
+        index_lister=contrat_documents.contrat_documents_indexed,
+        index_facts=(f"{CONTRATS_DIR}/", f"{SOURCES_DIR}/"),
     ),
     DocumentType(
         name="schema_raw",
@@ -1146,6 +1233,8 @@ DOCUMENT_TYPES = (
             _READABLE,
             RuleDeclaration("broken_ref", "cross_file"),
             RuleDeclaration("orphan_asset", "cross_file", "warning"),
+            # Classifications invalides, liens de référentiel cassés (ticket 108a4a81).
+            RuleDeclaration("asset_checks", "cross_file", "warning"),
         ),
         description=(
             "The schema of an asset retained from a raw object for the semantic layer. "

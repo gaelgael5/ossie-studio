@@ -17,6 +17,7 @@ def test_usage_par_type_de_source() -> None:
     usage = plugin_usage(
         [
             ("app", "App", "git", ["csharp", "markdown", "inconnu"]),
+            # Une source `openapi` d'avant le ticket e3ea0336 : type inconnu, aucun plugin.
             ("contrats", "Contrats", "openapi", None),
             ("base", "Base", "sqlserver", None),
             ("tout", "Tout", "git", None),
@@ -25,7 +26,7 @@ def test_usage_par_type_de_source() -> None:
     # Parseur inconnu ignoré ; source base de données : extracteur SQL, aucun plugin.
     assert usage["csharp"] == ["app", "tout"]
     assert usage["markdown"] == ["app", "tout"]
-    assert usage["openapi"] == ["contrats", "tout"]
+    assert usage["openapi"] == ["tout"]
     assert "inconnu" not in usage
     # Source Git sans parseur nommé : tous les parseurs de code (ce que lance la collecte).
     assert {pid for pid, s in usage.items() if "tout" in s} == {p.id for p in code_plugins()}
@@ -52,7 +53,9 @@ async def test_api_plugins_utilises_et_non_utilises(sp: ApiSpace) -> None:
                 branch="main",
                 parsers=["csharp", "markdown"],
             ),
-            "sources/paiement/manifest.yaml": _manifest("paiement", "openapi"),
+            "sources/paiement/manifest.yaml": _manifest(
+                "paiement", repository="o/paiement", branch="main", parsers=["openapi"]
+            ),
         },
     )
     body = (await sp.client.get(f"{sp.base}/plugins")).json()

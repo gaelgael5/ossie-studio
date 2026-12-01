@@ -43,11 +43,18 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
         // Avant l'ajout au document : le mode est lu à la création de l'éditeur.
         element.readOnly = readOnly
         element.noProperties = true
+        // Gael : « dans la boîte à outils les catégories toujours collapsées ; si j'en ouvre
+        // une la précédente se collapse » (ticket 8a216933, urban-archimate 0.2.2).
+        element.toolboxAccordeon = true
         element.delegates = {
           toolbox: (context) => latest.current.delegates.toolbox?.(context) ?? Promise.resolve([]),
           drop: (cle) => latest.current.delegates.drop!(cle),
           allowedRelations: (source, target) =>
             latest.current.delegates.allowedRelations?.(source, target) ?? Promise.resolve([]),
+          // Le geste « relier » confié à Ossie (urban-archimate 0.2.0, ticket b7e31e48).
+          ...(latest.current.delegates.connect
+            ? { connect: (source: string, target: string) => latest.current.delegates.connect!(source, target) }
+            : {}),
         }
         element.addEventListener('changed', () => latest.current.onChanged?.())
         element.addEventListener('selection', (event) =>

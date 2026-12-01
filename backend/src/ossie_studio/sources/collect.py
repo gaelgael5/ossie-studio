@@ -16,6 +16,7 @@ from ossie_studio.parsers.base import (
     STATUT_IGNORE,
     FileRow,
     OutputAction,
+    ParseNote,
     Plugin,
     PluginContext,
     PluginError,
@@ -23,8 +24,10 @@ from ossie_studio.parsers.base import (
     RawAccess,
     matches_globs,
 )
+from ossie_studio.parsers.graphql import inspect_contract as inspect_graphql
 from ossie_studio.parsers.openapi import FoundContract, inspect_contract
-from ossie_studio.parsers.registry import openapi_plugin, select_code_plugins
+from ossie_studio.parsers.registry import contract_plugins, select_code_plugins
+from ossie_studio.parsers.wsdl import inspect_contract as inspect_wsdl
 from ossie_studio.sources.collect_core import RAW_DIR, checksum
 from ossie_studio.sources.contract_links import sync_contract_links
 from ossie_studio.sources.csharp_modules import csharp_module_actions
@@ -33,7 +36,7 @@ from ossie_studio.sources.jvm_modules import jvm_module_actions, read_jvm_projec
 from ossie_studio.sources.module_functions import sync_module_functions
 from ossie_studio.sources.module_views import sync_module_views
 from ossie_studio.sources.npm_modules import npm_module_actions, read_npm_projects
-from ossie_studio.sources.paths import CONTRATS_DIR, CONTRATS_INDEX, SOURCES_DIR
+from ossie_studio.sources.paths import SOURCES_DIR
 from ossie_studio.sources.progress import CollectProgress
 from ossie_studio.sources.python_modules import python_module_actions, read_python_projects
 from ossie_studio.sources.schema_resolve import (
@@ -83,6 +86,8 @@ class CollectReport:
     duration_ms: int
     resolved: int = 0
     files: list[FileStatus] = field(default_factory=list)
+    # Avertissements : fichiers traités, avec un import ou un type non suivi.
+    notes: list[ParseNote] = field(default_factory=list)
 
 
 # Dossiers exclus du scan par défaut (surchargeables dans le manifeste).
@@ -161,18 +166,6 @@ def _read_source_files(
     return files
 
 
-def _read_contrats(work_copy: Path, source_slug: str) -> dict[str, bytes]:
-    """Les contrats déposés d'une source OpenAPI (hors fichier d'index), nom de
-    fichier → octets. Ce sont les « fichiers source » d'une collecte OpenAPI."""
-    base = work_copy / SOURCES_DIR / source_slug / CONTRATS_DIR
-    files: dict[str, bytes] = {}
-    if base.is_dir():
-        for path in sorted(base.iterdir()):
-            if path.is_file() and path.name != CONTRATS_INDEX:
-                files[path.name] = path.read_bytes()
-    return files
-
-
 def _raw_dir(work_copy: Path, source_slug: str) -> Path:
     return work_copy / SOURCES_DIR / source_slug / RAW_DIR
 
@@ -231,6 +224,7 @@ class _Aggregate:
     writes: list[OutputAction] = field(default_factory=list)
     deletes: list[str] = field(default_factory=list)
     errors: list[PluginError] = field(default_factory=list)
+    notes: list[ParseNote] = field(default_factory=list)
     added: int = 0
     modified: int = 0
     deleted: int = 0
@@ -242,6 +236,7 @@ class _Aggregate:
         self.writes += result.writes
         self.deletes += result.deletes
         self.errors += result.errors
+        self.notes += result.notes
         self.added += result.added
         self.modified += result.modified
         self.deleted += result.deleted
@@ -409,9 +404,7 @@ class SourceCollector:
         writes, deletes = await asyncio.to_thread(sync_module_views, raw_files, writes, deletes)
 
         # 5. Écriture unique + commit local unique.
-        descripteur = commit_descriptor or (
-            f" {source_commit[:7]}" if source_commit else " (contrats)"
-        )
+        descripteur = commit_descriptor or (f" {source_commit[:7]}" if source_commit else "")
         message = (
             f"collecte {source_slug}{descripteur} : +{agg.added} ~{agg.modified} -{agg.deleted}"
         )
@@ -465,6 +458,7 @@ class SourceCollector:
             duration_ms=int((time.monotonic() - start) * 1000),
             resolved=resolved,
             files=files,
+            notes=agg.notes,
         )
 
     async def collect(
@@ -547,7 +541,8 @@ class SourceCollector:
         exclusions: list[str] | None = None,
     ) -> list[FoundContract]:
         """« Rechercher les contrats » (ticket 56be38c6) : descend le dépôt comme
-        la collecte, puis liste les contrats OpenAPI trouvés — sans rien écrire
+        la collecte, puis liste les contrats OpenAPI, GraphQL et WSDL trouvés (ticket
+        e98c93a1) — sans rien écrire
         dans le brouillon. Mêmes sous-répertoires et exclusions que la collecte,
         pour montrer exactement ce qu'elle prendrait."""
         try:
@@ -562,73 +557,26 @@ class SourceCollector:
         except SourceDownloadError as exc:
             raise CollectionError(exc.code) from None
         source_dir = self._downloader.source_path(space.id, source_slug)
-        repo_plugin = next(p for p in select_code_plugins(["openapi"]))
+        # OpenAPI, GraphQL et WSDL (ticket e98c93a1) : tous les motifs des contrats.
+        patterns = sorted({g for p in contract_plugins() for g in p.globs()})
         files = await asyncio.to_thread(
             _read_source_files,
             source_dir,
             directories=directories,
             exclusions=exclusions,
-            patterns=repo_plugin.globs(),
+            patterns=patterns,
         )
+        inspectors = (inspect_contract, inspect_graphql, inspect_wsdl)
 
         def inspect_all() -> list[FoundContract]:
-            found = (inspect_contract(path, data) for path, data in sorted(files.items()))
+            found = (
+                inspect(path, data)
+                for path, data in sorted(files.items())
+                for inspect in inspectors
+            )
             return [c for c in found if c is not None]
 
         return await asyncio.to_thread(inspect_all)
-
-    async def collect_openapi(
-        self,
-        *,
-        workdir: DraftWorkdir,
-        space: GitSpace,
-        branch_slug: str,
-        branch_label: str,
-        space_username: str,
-        space_token: str | None,
-        source_slug: str,
-        author_name: str,
-        author_email: str,
-        force: bool,
-        plugin_params: dict[str, dict[str, str]] | None = None,
-        progress: CollectProgress | None = None,
-    ) -> CollectReport:
-        """Collecte une source `openapi` : pas de descente (les contrats sont déjà
-        versionnés dans `contrats/`), `source_commit` vide."""
-        key = f"{space.id}/{branch_slug}/{source_slug}"
-        async with self._lock(key):
-            start = time.monotonic()
-            progress = progress or CollectProgress()
-            progress.enter("scan")
-            try:
-                contrats = await workdir.read_branch(
-                    space.id,
-                    branch_slug,
-                    space.repo_url,
-                    space_username,
-                    space_token,
-                    lambda wc: _read_contrats(wc, source_slug),
-                )
-            except WorkdirError as exc:
-                raise CollectionError(exc.code) from None
-            return await self._run(
-                workdir=workdir,
-                space=space,
-                branch_slug=branch_slug,
-                branch_label=branch_label,
-                space_username=space_username,
-                space_token=space_token,
-                source_slug=source_slug,
-                source_files=contrats,
-                plugins=[openapi_plugin()],
-                author_name=author_name,
-                author_email=author_email,
-                force=force,
-                source_commit="",
-                start=start,
-                plugin_params=plugin_params or {},
-                progress=progress,
-            )
 
     async def collect_sql(
         self,

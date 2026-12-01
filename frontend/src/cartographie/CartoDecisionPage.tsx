@@ -1,0 +1,408 @@
+import { useCallback, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { Link, useParams } from 'react-router-dom'
+import { api, sessionCapabilities } from '../apiClient'
+import type { CartoAttachAdmitted, CartoDmnMissing, CartoDmnTool, CartoObjectSummary, CartoProblem } from '../apiClient'
+import { ApiRequestError, errorMessages } from '../errors'
+import { BusyButton } from '../components/BusyButton'
+import { ErrorList } from '../components/ErrorList'
+import { IconButton } from '../components/IconButton'
+import { NoBranchNote } from '../components/NoBranchNote'
+import { useSession } from '../hooks'
+import { useWorkspace } from '../workspace'
+import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
+import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
+import { AttachDialog } from './AttachDialog'
+import { DecisionEditor } from './DecisionEditor'
+import type { DecisionView } from './DecisionEditor'
+import { DecisionToolbox } from './DecisionToolbox'
+import { DECISIONS_TAB_PATH } from './DecisionsTab'
+import { cartoObjectPath } from './ObjectsTab'
+import { RelateDialog } from './RelateDialog'
+import { freePosition } from './urbanDmn'
+import type { DmnAttachContext, DmnElement, DmnHostObject } from './urbanDmn'
+import { WikiHelp } from '../components/WikiHelp'
+
+// Page d'une décision DMN (on y arrive par « Ouvrir », par l'import ou par « Ouvrir le
+// détail DMN » de la fiche d'un objet ; ticket c5a78542). L'éditeur urban-dmn s'y installe
+// (ticket 370d1409), sur le modèle de celui des processus : Ossie lit le fichier et le
+// passe tel quel, avec les objets référencés et leur nom à jour ; la boîte à outils
+// (« Liés à la décision » d'abord) est affichée par Ossie à côté de l'éditeur, un clic pose
+// l'objet ; un objet non relié à l'objet détaillé est posé quand même, avec un
+// avertissement et « Créer la relation » pré-remplie. Une décision non rattachée demande
+// d'abord son objet détaillé (« Continuer sans » reste possible). Enregistrer contrôle le
+// XML rendu par le composant (comme tout fichier DMN) avant de l'écrire ; Ctrl+S, et une
+// garde en quittant l'écran. Sans le droit « Cartographie : modifier » : le même éditeur,
+// en lecture seule (urban-dmn 0.1.1, ticket 9bdd5298), sans boîte à outils, sans
+// enregistrement ni rattachement ; le sélecteur « Schéma / Table » reste. La commande
+// « Rattacher » de l'éditeur (une donnée d'entrée ou une source de connaissance déjà dans
+// le dessin, ticket 1112c0c0) ouvre la fenêtre de choix d'Ossie ; un objet non relié à
+// l'objet détaillé amène le même avertissement qu'à la pose. Rien n'est créé d'office.
+
+const EDITOR_ID = 'carto-decision'
+const KNOWN_RELATIONS = ['Access', 'Association']
+
+export function CartoDecisionPage() {
+  const { t } = useTranslation()
+  const ws = useWorkspace()
+  const { key = '' } = useParams()
+  if (!ws.spaceId || !ws.branchId) {
+    return (
+      <main>
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+      </main>
+    )
+  }
+  return (
+    <UnsavedProvider>
+      <DecisionScreen key={key} spaceId={ws.spaceId} branchId={ws.branchId} decisionKey={key} />
+    </UnsavedProvider>
+  )
+}
+
+/** Un objet posé qui n'est pas relié à l'objet détaillé. */
+type Warning = { ref: string; missing: CartoDmnMissing }
+type Relating = { ref: string; source: CartoObjectSummary; target: CartoObjectSummary; archimate: string }
+type Picking = {
+  choices: CartoDmnTool[]
+  admitted: CartoAttachAdmitted
+  element: string
+  current?: string
+  resolve: (chosen: CartoDmnTool | null) => void
+}
+
+function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; branchId: string; decisionKey: string }) {
+  const { t } = useTranslation()
+  const session = useSession()
+  const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  const queryClient = useQueryClient()
+  const element = useRef<DmnElement | null>(null)
+  const [dirty, setDirty] = useState(false)
+  const [continued, setContinued] = useState(false)
+  const [attaching, setAttaching] = useState(false)
+  const [view, setView] = useState<DecisionView>('schema')
+  const [warnings, setWarnings] = useState<Warning[]>([])
+  const [relating, setRelating] = useState<Relating | null>(null)
+  const [picking, setPicking] = useState<Picking | null>(null)
+  // L'éditeur est ouvert (la boîte à outils pose dedans).
+  const [ready, setReady] = useState(false)
+  const summaryKey = ['carto-decision', spaceId, branchId, decisionKey]
+  const decision = useQuery({
+    queryKey: summaryKey,
+    queryFn: () => api.getCartoDecision(spaceId, branchId, decisionKey),
+  })
+  const data = decision.data
+  const detail = data?.detail_of ?? null
+  const asking = canWrite && data !== undefined && !detail && !continued
+  // L'éditeur s'ouvre pour tous ; il ne modifie que pour qui a le droit d'écrire. Le droit
+  // n'est connu qu'avec la session : sans l'attendre, l'éditeur serait monté en lecture
+  // seule, puis recréé.
+  const showEditor = session.data !== undefined && data !== undefined && !asking
+  const editing = canWrite && showEditor
+  const content = useQuery({
+    queryKey: [...summaryKey, 'contenu'],
+    queryFn: () => api.getCartoDecisionContent(spaceId, branchId, decisionKey),
+    enabled: showEditor,
+    // L'éditeur garde le modèle en cours : on ne le recharge pas dans son dos.
+    refetchOnWindowFocus: false,
+  })
+  const toolbox = useQuery({
+    queryKey: [...summaryKey, 'outils'],
+    queryFn: () => api.getCartoDecisionToolbox(spaceId, branchId, decisionKey),
+    enabled: editing,
+  })
+  const objects = useQuery({
+    queryKey: ['carto-objects', spaceId, branchId],
+    queryFn: () => api.listCartoObjects(spaceId, branchId),
+    enabled: canWrite,
+  })
+  const catalog = useQuery({
+    queryKey: ['carto-catalog'],
+    queryFn: () => api.getCartoCatalog(spaceId, branchId),
+    staleTime: Infinity,
+    enabled: canWrite,
+  })
+  const summaries = objects.data?.objects
+  const choices = (summaries ?? [])
+    .filter((o) => o.details === 'dmn')
+    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
+
+  const save = useMutation({
+    mutationFn: () => {
+      if (!element.current) throw new Error('éditeur absent')
+      return api.saveCartoDecision(spaceId, branchId, decisionKey, element.current.getXml())
+    },
+    onSuccess: async () => {
+      setDirty(false)
+      // Le contenu n'est pas relu : l'éditeur garde le modèle enregistré.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: summaryKey, exact: true }),
+        queryClient.invalidateQueries({ queryKey: [...summaryKey, 'outils'] }),
+        ...['carto-decisions', 'carto-object', 'draft', 'draftChanges'].map((k) =>
+          queryClient.invalidateQueries({ queryKey: [k] }),
+        ),
+      ])
+    },
+  })
+  useUnsaved(EDITOR_ID, { label: data?.name ?? decisionKey, dirty: canWrite && dirty, saveable: true }, () =>
+    save.mutateAsync(),
+  )
+  useSaveShortcut(() => EDITOR_ID)
+
+  const place = (tool: CartoDmnTool) => {
+    const editor = element.current
+    if (!editor) return
+    setView('schema')
+    let position: { x: number; y: number } | undefined
+    try {
+      position = freePosition(editor.getXml())
+    } catch {
+      position = undefined
+    }
+    editor.addReferencedNode({ cle: tool.cle, type: tool.type, kind: tool.element, nom: tool.nom, position })
+    setDirty(true)
+    warnIfMissing(tool)
+  }
+  // Un objet choisi (posé ou rattaché après coup) qui n'est pas relié à l'objet détaillé.
+  const warnIfMissing = (tool: CartoDmnTool) => {
+    const missing = tool.relation_manquante
+    if (missing) setWarnings((current) => [...current.filter((w) => w.ref !== tool.ref), { ref: tool.ref, missing }])
+  }
+  // Délégué « attach » du composant : il pose la référence et le nom de l'objet rendu.
+  const attach = useCallback(
+    async (context: DmnAttachContext): Promise<DmnHostObject | null> => {
+      const answer = await api.listCartoDecisionAttachable(spaceId, branchId, decisionKey, context.kind)
+      const chosen = await new Promise<CartoDmnTool | null>((resolve) =>
+        setPicking({ choices: answer.objets, admitted: { archimate: answer.archimate ?? [], types: answer.types ?? [] },
+          element: context.kind, current: context.reference?.cle, resolve }),
+      )
+      if (!chosen) return null
+      setDirty(true)
+      warnIfMissing(chosen)
+      return { cle: chosen.cle, type: chosen.type, nom: chosen.nom }
+    },
+    [spaceId, branchId, decisionKey],
+  )
+  const relate = (warning: Warning) => {
+    // La relation qui manque désigne ses extrémités par `type/CLÉ` (ticket 421832ee).
+    const found = (ref: string) => summaries?.find((o) => o.ref === ref)
+    const source = found(warning.missing.source)
+    const target = found(warning.missing.target)
+    if (source && target) setRelating({ ref: warning.ref, source, target, archimate: warning.missing.relation })
+  }
+  const saveProblems = problemsOf(save.error)
+  return (
+    <main className="carto-model-page carto-decision-page">
+      <div className="breadcrumb">
+        {t('cartoTitle')} › <Link to={DECISIONS_TAB_PATH}>{t('cartoTabDecisions')}</Link> › {data?.name ?? decisionKey}
+      </div>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">{data?.name ?? decisionKey}</h1>
+          <div className="carto-type-head">
+            <span className="pill carto-key">{decisionKey}</span>
+            {data?.version ? <span className="muted small">{`DMN ${data.version}`}</span> : null}
+            {data?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
+            {data?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
+            {!canWrite ? <span className="badge badge-muted">{t('cartoReadOnly')}</span> : null}
+            {data ? (
+              detail ? (
+                <span className="carto-process-detail">
+                  {t('cartoDecisionDetailOf')} <Link to={cartoObjectPath(detail.ref)}>{detail.name ?? detail.key}</Link>
+                </span>
+              ) : (
+                <span className="carto-model-warn carto-process-unattached">{t('cartoDecisionUnattached')}</span>
+              )
+            ) : null}
+          </div>
+        </div>
+        <div className="page-actions">
+          {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
+          <WikiHelp topic="dmn" />
+          <Link to={DECISIONS_TAB_PATH} className="btn">
+            {t('cartoBackToDecisions')}
+          </Link>
+          {canWrite && data && !asking ? (
+            <button
+              type="button"
+              className="btn"
+              disabled={dirty}
+              title={dirty ? t('cartoProcessSaveFirst') : undefined}
+              onClick={() => setAttaching(true)}
+            >
+              {detail ? t('cartoDecisionChangeDetail') : t('cartoProcessAttach')}
+            </button>
+          ) : null}
+          {editing ? (
+            <BusyButton
+              type="button"
+              className="btn btn-primary"
+              busy={save.isPending}
+              busyText={t('cartoModelSaveBusy')}
+              disabled={!dirty}
+              onClick={() => save.mutate()}
+            >
+              {t('cartoModelSave')}
+            </BusyButton>
+          ) : null}
+        </div>
+      </div>
+      <ErrorList messages={decision.error ? errorMessages(t, decision.error) : []} />
+      <ErrorList messages={content.error ? errorMessages(t, content.error) : []} />
+      <ErrorList
+        messages={
+          save.error
+            ? [
+                ...errorMessages(t, save.error),
+                ...saveProblems.map((p) => t(`cartoProblem_${p.code}`, { detail: p.detail, defaultValue: p.code })),
+              ]
+            : []
+        }
+      />
+      {decision.isLoading ? <p className="muted">{t('loading')}</p> : null}
+      {data && data.problems.length > 0 ? <Problems problems={data.problems} /> : null}
+      {asking && data ? (
+        <AttachDecisionPrompt
+          spaceId={spaceId}
+          branchId={branchId}
+          decision={data}
+          choices={choices}
+          onContinue={() => setContinued(true)}
+        />
+      ) : null}
+      {showEditor ? (
+        <>
+          <div className="carto-dmn-bar">
+            <div className="curation-filters" role="group" aria-label={t('cartoDmnView')}>
+              {(['schema', 'table'] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  className={`curation-chip${view === v ? ' active' : ''}`}
+                  aria-pressed={view === v}
+                  onClick={() => setView(v)}
+                >
+                  {t(`cartoDmnView_${v}`)}
+                </button>
+              ))}
+            </div>
+            {editing && data?.version && data.version !== '1.6' ? (
+              <span className="muted small">{t('cartoDmnSavedAs16', { version: data.version })}</span>
+            ) : null}
+          </div>
+          {warnings.map((w) => (
+            <div key={w.ref} className="carto-model-warn carto-dmn-warning" role="status">
+              <span>{missingMessage(t, w.missing)}</span>
+              <button type="button" className="btn btn-sm" disabled={!summaries || !catalog.data} onClick={() => relate(w)}>
+                {t('cartoBpmnCreateRelation')}
+              </button>
+              <IconButton
+                icon="close"
+                plain
+                label={t('cartoDmnDismiss')}
+                onClick={() => setWarnings((current) => current.filter((x) => x.ref !== w.ref))}
+              />
+            </div>
+          ))}
+          <div className={`carto-dmn-layout${editing ? '' : ' carto-dmn-layout-readonly'}`}>
+            {editing ? <DecisionToolbox groups={toolbox.data?.groupes ?? []} disabled={!ready} onPick={place} /> : null}
+            {content.isLoading ? <p className="muted">{t('loading')}</p> : null}
+            {content.data ? (
+              <DecisionEditor
+                xml={content.data.content}
+                references={content.data.references}
+                view={view}
+                readOnly={!editing}
+                onChanged={editing ? () => setDirty(true) : undefined}
+                onViewChange={setView}
+                attach={editing ? attach : undefined}
+                onReady={(opened) => {
+                  element.current = opened
+                  setReady(true)
+                  setDirty(false)
+                  setWarnings([])
+                }}
+              />
+            ) : null}
+          </div>
+        </>
+      ) : null}
+      {attaching && data ? (
+        <AttachDecisionDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          decision={data}
+          choices={choices}
+          onClose={() => setAttaching(false)}
+        />
+      ) : null}
+      {picking ? (
+        <AttachDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          choices={picking.choices}
+          admitted={picking.admitted}
+          current={picking.current}
+          canCreate={canWrite}
+          reload={async () => (await api.listCartoDecisionAttachable(spaceId, branchId, decisionKey, picking.element)).objets}
+          onChoose={(chosen) => {
+            picking.resolve(chosen)
+            setPicking(null)
+          }}
+          onCancel={() => {
+            picking.resolve(null)
+            setPicking(null)
+          }}
+        />
+      ) : null}
+      {relating && catalog.data && summaries ? (
+        <RelateDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          catalog={catalog.data}
+          source={relating.source}
+          objects={summaries}
+          initialTarget={relating.target}
+          initialArchimate={relating.archimate}
+          onCreated={() => {
+            setWarnings((current) => current.filter((w) => w.ref !== relating.ref))
+            void queryClient.invalidateQueries({ queryKey: [...summaryKey, 'outils'] })
+          }}
+          onClose={() => setRelating(null)}
+        />
+      ) : null}
+    </main>
+  )
+}
+
+function missingMessage(t: (key: string, options?: Record<string, unknown>) => string, missing: CartoDmnMissing) {
+  const relation = KNOWN_RELATIONS.includes(missing.relation) ? missing.relation : 'other'
+  return t(`cartoDmnMissing_${relation}`, { source: missing.source_name, target: missing.target_name })
+}
+
+function Problems({ problems }: { problems: CartoProblem[] }) {
+  const { t } = useTranslation()
+  return (
+    <section className="panel carto-section" aria-label={t('cartoDecisionProblems')}>
+      <h2 className="carto-detail-title">{t('cartoDecisionProblems')}</h2>
+      <ul className="carto-problems">
+        {problems.map((p) => (
+          <li key={`${p.code}-${p.field}-${p.detail}`}>
+            {t(`cartoProblem_${p.code}`, { detail: p.detail, defaultValue: p.code })}
+            {p.field ? <span className="mono muted small">{` · ${p.field}`}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+type Problem = { code: string; detail: string; field: string }
+
+/** Les problèmes nommés d'un refus de l'API (référence inconnue…). */
+function problemsOf(error: unknown): Problem[] {
+  return error instanceof ApiRequestError && Array.isArray(error.body.error_args?.problems)
+    ? (error.body.error_args.problems as Problem[])
+    : []
+}

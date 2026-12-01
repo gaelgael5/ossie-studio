@@ -89,14 +89,14 @@ components:
 
 
 def test_un_seul_contrat_dans_le_dossier_prend_le_nom_en_dur() -> None:
-    assert copy_names(["api/OAS/geo/Geo.yaml"], repository=True) == {
+    assert copy_names(["api/OAS/geo/Geo.yaml"]) == {
         "api/OAS/geo/Geo.yaml": f"api/OAS/geo/{FULL_CONTRACT_NAME}"
     }
 
 
 def test_plusieurs_contrats_dans_un_dossier_gardent_le_suffixe() -> None:
     names = copy_names(
-        ["api/send-event/AMS.yaml", "api/send-event/PSSA.yaml", "openapi.json"], repository=True
+        ["api/send-event/AMS.yaml", "api/send-event/PSSA.yaml", "openapi.json"]
     )
     assert names == {
         "api/send-event/AMS.yaml": f"api/send-event/AMS.{FULL_CONTRACT_NAME}",
@@ -105,19 +105,14 @@ def test_plusieurs_contrats_dans_un_dossier_gardent_le_suffixe() -> None:
     }
 
 
-def test_contrat_depose_range_sa_copie_sous_son_nom_de_fichier() -> None:
-    # Source de contrats déposés : l'arbre range les schémas sous le fichier.
-    assert copy_names(["v1.yaml"], repository=False) == {"v1.yaml": f"v1.yaml/{FULL_CONTRACT_NAME}"}
-
-
 def test_copie_disparue_supprimee_et_index_vide_reecrit() -> None:
     previous = yaml.safe_dump({"contracts": [{"path": f"a/{FULL_CONTRACT_NAME}", "source": "a/x"}]})
-    writes, deletes = full_contract_actions({}, previous, repository=True)
+    writes, deletes = full_contract_actions({}, previous)
     assert deletes == [f"contracts/a/{FULL_CONTRACT_NAME}"]
     assert [w.path for w in writes] == [CONTRACTS_INDEX]
     assert parse_contracts_index(writes[0].content) == {}
     # Ni contrat ni index précédent : rien à écrire.
-    assert full_contract_actions({}, None, repository=True) == ([], [])
+    assert full_contract_actions({}, None) == ([], [])
 
 
 # --- vue lisible ----------------------------------------------------------------

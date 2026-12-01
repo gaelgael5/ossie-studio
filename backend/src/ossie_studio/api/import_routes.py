@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, Protocol
 
 from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.deps import ConnDep
@@ -48,16 +48,19 @@ from ossie_studio.imports.columns import (
     resolve_template,
 )
 from ossie_studio.imports.declaration import (
+    CREATED,
     TABULAR,
     Import,
     ImportDeclaration,
-    example_name,
+    original_name,
+    shown_example_name,
 )
 from ossie_studio.imports.engine import (
     DELETION_LABELS,
     Absent,
     Example,
     ExampleError,
+    Transformed,
     check_template,
     created_after,
     deletion_plan,
@@ -285,7 +288,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         return {
             **_summary(imp, last),
             "template": imp.template,
-            "example_name": example_name(imp.slug, imp.declaration.format),
+            "example_name": shown_example_name(imp.declaration),
             "example_size": len(imp.example),
             "paths": files.import_paths(folder(owner), imp.declaration),
         }
@@ -440,10 +443,15 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         raw = await file.read(MAX_EXAMPLE_BYTES + 1)
         if len(raw) > MAX_EXAMPLE_BYTES:
             raise ApiError("import_example_too_large", status_code=413, limit=MAX_EXAMPLE_BYTES)
+        name = original_name(file.filename)
+
+        def deposit(imp: Import) -> tuple[ImportDeclaration, str, bytes]:
+            # Le nom d'origine reste dans la déclaration (bug 41550d7b).
+            return replace(_detected(imp.declaration, raw), example_file=name), imp.template, raw
+
         return await update(
             request, conn, crypto, workdir, space_id, branch_id, user, slug,
-            "exemple de l'import",
-            lambda imp: (_detected(imp.declaration, raw), imp.template, raw),
+            "exemple de l'import", deposit,
         )  # fmt: skip
 
     @router.delete("/{slug}/exemple")
@@ -463,7 +471,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         return await update(
             request, conn, crypto, workdir, space_id, branch_id, user, slug,
             "retire l'exemple de l'import",
-            lambda imp: (imp.declaration, imp.template, b""),
+            lambda imp: (replace(imp.declaration, example_file=""), imp.template, b""),
         )  # fmt: skip
 
     @router.put("/{slug}/lecture")
@@ -827,6 +835,9 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         file: UploadFile | None = None,
         reviewed: Annotated[bool, Form()] = False,
         refuse: Annotated[list[str] | None, Form()] = None,
+        template: Annotated[str | None, Form(max_length=MAX_TEMPLATE_LENGTH)] = None,
+        deletion: Annotated[Deletion | None, Form()] = None,
+        reading: Annotated[str | None, Form()] = None,
     ) -> dict[str, object]:
         """Importer : applique l'import (template enregistré, réglages de lecture,
         stratégie de suppression) à un fichier déposé — ou, sans fichier, au fichier
@@ -849,8 +860,18 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
           `import_refused`, compte rendu joint) et rien n'est écrit ;
         - un fichier sans changement n'écrit rien (`revision` nulle) ;
         - chaque import, refusé compris, est journalisé (auteur, fichier, stratégie,
-          compte rendu, éléments gardés car utilisés : `run_id`)."""
+          compte rendu, éléments gardés car utilisés : `run_id`) ;
+        - **contenu affiché** (ticket c8cdafe4) : `template`, `deletion` et `reading`
+          (JSON des réglages de lecture), en option, remplacent ceux enregistrés pour
+          cet import seulement — l'écran importe ce qu'il montre sans enregistrer ;
+          rien de la déclaration n'est écrit. Le journal le signale (`unsaved`)."""
         owner = owner_of(request)
+        shown_reading: ReadingBody | None = None
+        if reading is not None:
+            try:
+                shown_reading = ReadingBody.model_validate_json(reading)
+            except ValidationError:
+                raise ApiError("validation_failed", status_code=422, field="reading") from None
         raw: bytes | None = None
         file_name = ""
         if file is not None:
@@ -865,15 +886,23 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             return target, current, read_one(owner, slug)(root)
 
         target, current, imp = await handle.read(read)
-        deletion = imp.declaration.deletion
+        unsaved = (
+            (template is not None and template != imp.template)
+            or (deletion is not None and deletion != imp.declaration.deletion)
+            or shown_reading is not None
+        )
+        applied = template if template is not None else imp.template
+        strategy: str = deletion or imp.declaration.deletion
         if raw is None:
-            raw, file_name = imp.example, example_name(slug, imp.declaration.format)
-        example = _example_of(imp, None, raw)
+            raw, file_name = imp.example, shown_example_name(imp.declaration)
+        example = _example_of(imp, shown_reading, raw)
         if not example.records:
             raise ApiError("import_file_empty", status_code=400)
         # Le calcul (une évaluation du template par ligne) ne bloque pas le serveur.
-        done = await asyncio.to_thread(transform, target, imp.template, example)
-        journal: dict[str, Any] = {"file": file_name, "deletion": deletion}
+        done = await asyncio.to_thread(transform, target, applied, example)
+        journal: dict[str, Any] = {"file": file_name, "deletion": strategy}
+        if unsaved:
+            journal["unsaved"] = True
         if not done.writable:
             refused = report(target, current, done)
             await record_import(
@@ -897,7 +926,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             # les éléments du moment, et sur ce que l'import a créé jusqu'ici.
             now_target, now = adapter.current(root, owner)
             created = read_created(root, folder(owner), slug)
-            plan = deletion_plan(now_target, now, done, deletion, created)
+            plan = deletion_plan(now_target, now, done, strategy, created)
             items = imported_items(now_target, now, done, plan, rejected)
             assert items is not None  # done.writable
             adapter.write_items(root, owner, now_target, now, items)
@@ -920,12 +949,60 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         last = (await last_of(conn, branch_id, owner)).get(slug)
         return {
             **result,
-            "deletion": deletion,
+            "deletion": strategy,
             "file": file_name,
             "revision": revision,
             "run_id": run_id,
             "last_import": last.at if last else None,
         }
+
+    @router.delete("/{slug}/elements-crees")
+    async def delete_created(
+        request: Request,
+        conn: ConnDep,
+        crypto: CryptoDep,
+        user: Writer,
+        workdir: DraftWorkdirDep,
+        space_id: uuid.UUID,
+        branch_id: uuid.UUID,
+        slug: str,
+    ) -> dict[str, object]:
+        """Supprime les éléments que cet import a créés (ticket e962319e, Gael :
+        « supprimer les objets qui ont été importés par le processus »). Même calcul
+        qu'un import d'un fichier vide avec la stratégie « On supprime les éléments
+        absents que cet import a créés » : rien d'autre n'est touché (un élément créé
+        à la main ou par un autre import reste), un élément encore utilisé est gardé
+        (`kept_in_use`, page des gardés par `run_id`), la provenance suit. Journalisé
+        comme une exécution ; rejouer sans rien à supprimer n'écrit rien."""
+        owner = owner_of(request)
+        handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
+        await handle.read(read_one(owner, slug))  # import inconnu : 404 nommé
+        nothing = Transformed(template_problems=[])
+
+        def write(root: Path) -> tuple[dict[str, Any], list[Absent]]:
+            now_target, now = adapter.current(root, owner)
+            created = read_created(root, folder(owner), slug)
+            plan = deletion_plan(now_target, now, nothing, CREATED, created)
+            items = imported_items(now_target, now, nothing, plan)
+            assert items is not None  # un fichier vide sans erreur reste écrivable
+            if plan.deleted_keys:
+                adapter.write_items(root, owner, now_target, now, items)
+            after = created_after(now_target, now, items, created)
+            if after != created:
+                write_created(root, folder(owner), slug, after)
+            return report(now_target, now, nothing, plan), plan.in_use
+
+        (result, kept), revision = await handle.write(
+            f"supprime les éléments créés par l'import {slug} {adapter.into(owner)}", write
+        )
+        run_id = await record_import(
+            conn, adapter.journal_type, user, branch_id, owner, slug,
+            outcome=IMPORTED if revision else UNCHANGED, result=result, revision=revision,
+            kept_in_use=[_kept_payload(a) for a in kept], file="", deletion=CREATED,
+        )  # fmt: skip
+        if revision:
+            await request_pass(conn, ViewKey(space_id, branch_id, workdir.user_id), IMPORT)
+        return {**result, "deletion": CREATED, "file": "", "revision": revision, "run_id": run_id}
 
     @router.get("/{slug}/executions/{run_id}")
     async def get_run(

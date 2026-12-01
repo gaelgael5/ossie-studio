@@ -191,3 +191,76 @@ async def test_ecarts_invalides_refuses(space: ApiSpace) -> None:
     shape = await _save(space, {"ajoutees": "flux"})
     assert shape.status_code == 400
     assert shape.json()["error_args"]["fields"] == ["schema_relations"]
+
+
+async def test_correction_des_ecarts_caducs(space: ApiSpace) -> None:
+    """Ticket 18f04aa8 : un type cite une relation supprimée de l'espace (et une cible
+    supprimée) ; « Corriger » retire ces entrées et garde l'écart valide, puis
+    l'enregistrement du type redevient possible. Rejouer ne change rien."""
+    forge_edit(
+        space,
+        {
+            "cartographie/types/application.schema.yaml": (
+                "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
+                "x-relations:\n"
+                "  desactivees:\n"
+                "  - relation: absente\n    cibles: [processus]\n"
+                "  - relation: flux\n    cibles: [application, disparu]\n"
+            )
+        },
+    )
+    before = await _detail(space)
+    assert {p["code"] for p in before["problems"]} >= {
+        "relations_relation_unknown",
+        "relations_target_unknown",
+    }
+    refused = await _save(space, before["document"].get("x-relations"))
+    assert refused.status_code == 400
+    answer = await space.client.post(_types(space, "/application/relations/correction"))
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert sorted(p["field"] for p in body["fixed"]) == [
+        "x-relations/desactivees/absente",
+        "x-relations/desactivees/flux/disparu",
+    ]
+    assert not [p for p in body["problems"] if p["code"].startswith("relations_")]
+    text = await _file(space)
+    assert "absente" not in text and "disparu" not in text and "application" in text
+    assert (
+        await _save(space, (await _detail(space))["document"]["x-relations"])
+    ).status_code == 200
+    again = await space.client.post(_types(space, "/application/relations/correction"))
+    assert again.status_code == 200 and again.json()["fixed"] == []
+
+
+async def test_les_cibles_permises_suivent_la_regle_effective(space: ApiSpace) -> None:
+    """« + Relier… » ne propose comme cibles que les objets des types reliables (Gael,
+    01/12 : « j'ai désactivé beaucoup de relations, pourtant il y a beaucoup de monde
+    dans la liste ») : toutes les relations désactivées, plus aucun type."""
+    url = f"{space.base}/cartographie/objets/{REFS['APP-A']}/cibles-permises"
+    before = await space.client.get(url)
+    assert before.status_code == 200, before.text
+    assert {"application", "processus"} <= set(before.json()["types"])
+    relations = (await _detail(space))["relations"]
+    everything = [
+        {"relation": r["relation"], "cibles": r["archimate_targets"]}
+        for r in relations
+        if r["archimate_targets"]
+    ]
+    answer = await _save(space, {"desactivees": everything})
+    assert answer.status_code == 200, answer.text
+    assert (await space.client.get(url)).json()["types"] == []
+    # Un couple ajouté hors ArchiMate rend le type cible proposable.
+    added = await _save(
+        space,
+        {
+            "desactivees": everything,
+            "ajoutees": [{"relation": "composition", "cibles": ["processus"]}],
+        },
+    )
+    assert added.status_code == 200, added.text
+    assert (await space.client.get(url)).json()["types"] == ["processus"]
+    absent = await space.client.get(
+        f"{space.base}/cartographie/objets/application/APP-ABSENT/cibles-permises"
+    )
+    assert (absent.status_code, absent.json()["error"]) == (404, "carto_object_not_found")

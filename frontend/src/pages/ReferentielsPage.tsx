@@ -28,9 +28,12 @@ import {
   simpleProperties,
   tagProblem,
   withKey,
+  withInternal,
   withTags,
+  modelInternal,
 } from '../referentiels/modelRules'
 import { IconButton, IconLink } from '../components/IconButton'
+import { WikiHelp } from '../components/WikiHelp'
 
 // Référentiels (epic dc0bba30, ticket 829a86a7). Gael : « La partie modélisation
 // doit pouvoir gérer un objet JSON avec plusieurs propriétés » ; l'éditeur du modèle
@@ -78,6 +81,8 @@ function ReferentielsScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   const [tag, setTag] = useState('')
   const session = useSession()
   const canWrite = sessionCapabilities(session.data).includes('referentiels:write')
+  // Un référentiel interne ne se modifie qu'avec ce droit en plus (ticket 46a4c5cb).
+  const canInternal = sessionCapabilities(session.data).includes('referentiels:internal_write')
   const [creating, setCreating] = useState(false)
   // Emplacement de la liste des imports, sous la liste des référentiels (ticket 645e7995).
   const [importsHost, setImportsHost] = useState<HTMLDivElement | null>(null)
@@ -104,6 +109,9 @@ function ReferentielsScreen({ spaceId, branchId }: { spaceId: string; branchId: 
         <aside className="panel ref-list" aria-label={t('refTitle')}>
           <div className="row ref-list-head">
             <h1 className="page-title">{t('refTitle')}</h1>
+            {/* Ticket 2557e78c : l'aide suit la page — la liste seule tant qu'aucun
+                référentiel n'est ouvert ; la fiche ouverte a la sienne dans son en-tête. */}
+            {!name ? <WikiHelp topic="referentiels" className="btn btn-sm" /> : null}
           </div>
           {editable ? (
             <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
@@ -158,6 +166,7 @@ function ReferentielsScreen({ spaceId, branchId }: { spaceId: string; branchId: 
                 <div className="muted small">
                   {r.error ? t(`errors.${r.error}`, { defaultValue: r.error }) : t('refValuesCount', { count: r.count ?? 0 })}
                   {r.unpublished ? <span className="badge badge-warn">{t('refUnpublished')}</span> : null}
+                  {r.internal ? <span className="badge badge-muted">{t('refInternalBadge')}</span> : null}
                 </div>
               </li>
             ))}
@@ -178,6 +187,7 @@ function ReferentielsScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             branchId={branchId}
             name={name}
             canWrite={canWrite}
+            canInternal={canInternal}
             settings={settings}
             importsHost={importsHost}
           />
@@ -249,6 +259,7 @@ function ReferentielView({
   branchId,
   name,
   canWrite,
+  canInternal,
   settings,
   importsHost = null,
 }: {
@@ -256,6 +267,7 @@ function ReferentielView({
   branchId: string
   name: string
   canWrite: boolean
+  canInternal: boolean
   settings: boolean
   /** Où poser la liste des imports (colonne de gauche de l'écran). */
   importsHost?: HTMLElement | null
@@ -279,7 +291,8 @@ function ReferentielView({
   const importsSave = useSaveDirty(['import'])
   const dirtyTab = {
     model: useDirty('model').length > 0,
-    imports: useDirty('import:').length > 0,
+    // `import` et non `import:` : les correspondances (`import-mapping:`) comptent aussi.
+    imports: useDirty('import').length > 0,
     history: false,
   }
   // Imports lit le modèle enregistré : y aller avec un modèle modifié le demande
@@ -291,7 +304,8 @@ function ReferentielView({
     queryFn: () => api.getReferentiel(spaceId, branchId, name),
   })
   const data = detail.data
-  const readOnly = !data || data.readonly || !canWrite
+  // Interne sans le droit de le modifier : consultable seulement (ticket 46a4c5cb).
+  const readOnly = !data || data.readonly || !canWrite || (Boolean(data.internal) && !canInternal)
   return (
     <div className="stack">
       <div>
@@ -301,6 +315,7 @@ function ReferentielView({
         </div>
         <div className="row ref-view-head">
           <h2 className="page-title">{data?.title ?? name}</h2>
+          <WikiHelp topic="referentiel" className="btn btn-sm" />
           {settings ? (
             <Link to={refPath(name)} className="btn btn-sm">
               {t('refBackToValues')}
@@ -309,6 +324,11 @@ function ReferentielView({
             <Link to={refPath(name, true)} className="btn btn-sm">
               {t('refSettingsOpen')}
             </Link>
+          ) : null}
+          {/* Ticket e2518639 : la suppression vit dans le paramétrage, comme le
+              modèle — un geste rare, loin de la saisie des valeurs. */}
+          {settings && !readOnly ? (
+            <DeleteReferentiel spaceId={spaceId} branchId={branchId} name={name} title={data?.title ?? name} />
           ) : null}
           {settings && tab === 'imports' && !readOnly ? (
             <div className="page-actions ref-head-actions">
@@ -336,6 +356,7 @@ function ReferentielView({
             {t('refModelPath', { path: data.model_path })}
             {data.unpublished ? <span className="badge badge-warn">{t('refUnpublished')}</span> : null}
             {data.readonly ? <span className="badge badge-muted">{t('refReadonly')}</span> : null}
+            {data.internal ? <span className="badge badge-muted">{t('refInternalBadge')}</span> : null}
           </p>
         ) : null}
       </div>
@@ -389,6 +410,7 @@ function ReferentielView({
             branchId={branchId}
             detail={data}
             readOnly={readOnly}
+            canInternal={canInternal}
           />
         </div>
       ) : null}
@@ -405,6 +427,53 @@ function ReferentielView({
         </div>
       ) : null}
       {settings && tab === 'history' ? <HistoryTab spaceId={spaceId} branchId={branchId} name={name} /> : null}
+    </div>
+  )
+}
+
+/** « Supprimer le référentiel » avec confirmation sur place (ticket e2518639). Le
+ *  serveur refuse tant qu'un type de la cartographie y lie une propriété ; le refus
+ *  s'affiche sous le bouton. */
+function DeleteReferentiel({ spaceId, branchId, name, title }: { spaceId: string; branchId: string; name: string; title: string }) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const [confirming, setConfirming] = useState(false)
+  const remove = useMutation({
+    mutationFn: () => api.deleteReferentiel(spaceId, branchId, name),
+    onSuccess: async () => {
+      queryClient.removeQueries({ queryKey: ['referentiel', spaceId, branchId, name] })
+      navigate('/referentiels')
+      await Promise.all(
+        ['referentiels', 'carto-constraint-targets', 'draft', 'draftChanges'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })),
+      )
+    },
+  })
+  return (
+    <div className="stack ref-delete">
+      {confirming ? (
+        <div className="row">
+          <span className="small">{t('refDeleteConfirm', { name: title })}</span>
+          <BusyButton type="button" className="btn btn-danger" busy={remove.isPending} busyText={t('refDeleteBusy')} onClick={() => remove.mutate()}>
+            {t('refDeleteYes')}
+          </BusyButton>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setConfirming(false)
+              remove.reset()
+            }}
+          >
+            {t('cancelEdit')}
+          </button>
+        </div>
+      ) : (
+        <button type="button" className="btn btn-sm" onClick={() => setConfirming(true)}>
+          {t('refDelete')}
+        </button>
+      )}
+      <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
     </div>
   )
 }
@@ -550,6 +619,23 @@ function TagsBar({ model, readOnly, onTags }: { model: RefModel; readOnly: boole
   )
 }
 
+// L'usage interne de l'application (ticket 46a4c5cb, Gael : « quand le paramètre est à
+// usage interne, les droits pour le voir sont à usage restreint et pour le modifier
+// encore plus »). Enregistré avec le modèle (`x-interne`) ; ne se coche ou décoche
+// qu'avec le droit « Modifier les référentiels internes » (le serveur le refuse sinon).
+function InternalBar({ model, readOnly, onInternal }: { model: RefModel; readOnly: boolean; onInternal: (internal: boolean) => void }) {
+  const { t } = useTranslation()
+  return (
+    <section className="panel ref-key-bar" aria-label={t('refInternal')}>
+      <label className="row">
+        <input type="checkbox" checked={modelInternal(model)} disabled={readOnly} onChange={(e) => onInternal(e.target.checked)} />
+        <strong>{t('refInternal')}</strong>
+      </label>
+      <p className="field-hint">{t('refInternalHelp')}</p>
+    </section>
+  )
+}
+
 function PreviewNotice({ preview }: { preview: ReferentielModelPreview }) {
   const { t } = useTranslation()
   if (preview.model_problems.length > 0) {
@@ -584,11 +670,13 @@ function ModelTab({
   branchId,
   detail,
   readOnly,
+  canInternal,
 }: {
   spaceId: string
   branchId: string
   detail: ReferentielDetail
   readOnly: boolean
+  canInternal: boolean
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -656,6 +744,11 @@ function ModelTab({
     <div className="stack">
       <KeyBar model={model} readOnly={readOnly || !parsed.ok} onKey={(key) => apply(withKey(model, key), key)} />
       <TagsBar model={model} readOnly={readOnly || !parsed.ok} onTags={(tags) => apply(withTags(model, tags), modelKey(model))} />
+      <InternalBar
+        model={model}
+        readOnly={readOnly || !parsed.ok || !canInternal}
+        onInternal={(internal) => apply(withInternal(model, internal), modelKey(model))}
+      />
       {violation ? (
         <p className="empty-note text-danger" role="alert">
           {t(`refGuard_${violation.kind}`, { property: violation.property })}

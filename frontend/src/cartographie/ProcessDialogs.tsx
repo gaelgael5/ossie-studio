@@ -3,11 +3,12 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoBpmnObject, CartoProcessCheck, CartoProcessSummary } from '../apiClient'
+import type { CartoProcessCheck, CartoProcessSummary } from '../apiClient'
 import { errorMessages } from '../errors'
-import { asciiLower } from '../slug'
+import { slugify } from '../slug'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { Check, Dialog } from './DialogParts'
 import { ProcessPreview } from './ProcessPreview'
 import { cartoProcessPath } from './ProcessesTab'
 import { IconButton } from '../components/IconButton'
@@ -78,7 +79,9 @@ function DetailField({
         {t('cartoProcessDetailField')}
       </label>
       <select id="carto-process-detail" className="select" value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">{t('cartoProcessChooseDetail')}</option>
+        {/* Aucun objet détaillable : le dire plutôt que « aucun pour l'instant »
+            (Gael, 01/12), pour qu'on comprenne qu'il faut d'abord un tel objet. */}
+        <option value="">{choices.length === 0 ? t('cartoProcessNoDetail') : t('cartoProcessChooseDetail')}</option>
         {choices.map((c) => (
           <option key={c.ref} value={c.ref}>
             {`${c.name} (${c.key})`}
@@ -90,19 +93,10 @@ function DetailField({
   )
 }
 
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  const { t } = useTranslation()
-  return (
-    <div role="dialog" aria-label={title} className="dialog-backdrop">
-      <div className="panel dialog-panel stack">
-        <div className="row dialog-head">
-          <h2>{title}</h2>
-          <IconButton icon="close" label={t('close')} onClick={onClose} />
-        </div>
-        {children}
-      </div>
-    </div>
-  )
+/** La clé proposée pour un processus : `PRC-<NOM>`. */
+function suggestedProcessKey(name: string): string {
+  const slug = slugify(name)
+  return slug ? `PRC-${slug.toUpperCase()}` : ''
 }
 
 export function NewProcessDialog({
@@ -127,6 +121,10 @@ export function NewProcessDialog({
   const initialName = initial?.name
   const [key, setKey] = useState(initial ? `${initial.key}-DETAIL` : '')
   const [name, setName] = useState(initialName ? t('cartoProcessDetailName', { name: initialName }) : '')
+  // Règle commune des fenêtres de création (bug 49de2af3, Gael : « on saisit le label
+  // en premier et ça préremplit le slug que l'on peut remodifier ») : la clé suit le nom
+  // tant que la personne ne l'a pas saisie, comme pour une décision.
+  const [keyTyped, setKeyTyped] = useState(false)
   const [detail, setDetail] = useState(initialDetail)
   const ready = KEY_FORMAT.test(key) && !taken.has(key) && name.trim() !== ''
   const create = useMutation({
@@ -140,13 +138,28 @@ export function NewProcessDialog({
   return (
     <Dialog title={t('cartoNewProcessTitle')} onClose={onClose}>
       <ErrorList messages={create.error ? errorMessages(t, create.error) : []} />
-      <KeyField value={key} onChange={setKey} taken={taken} />
       <div className="field">
         <label className="field-label" htmlFor="carto-process-name">
           {t('cartoName')}
         </label>
-        <input id="carto-process-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
+        <input
+          id="carto-process-name"
+          className="input"
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value)
+            if (!keyTyped) setKey(suggestedProcessKey(e.target.value))
+          }}
+        />
       </div>
+      <KeyField
+        value={key}
+        onChange={(v) => {
+          setKeyTyped(true)
+          setKey(v)
+        }}
+        taken={taken}
+      />
       <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoProcessDetailHintNew')} />
       <div className="row modal-foot">
         <button type="button" className="btn" onClick={onClose}>
@@ -164,18 +177,6 @@ export function NewProcessDialog({
         </BusyButton>
       </div>
     </Dialog>
-  )
-}
-
-function Check({ state, children }: { state: 'ok' | 'warn' | 'ko'; children: React.ReactNode }) {
-  const mark = { ok: '✓', warn: '!', ko: '✗' }[state]
-  return (
-    <li className={`carto-check carto-check-${state}`}>
-      <span className="carto-check-mark" aria-hidden="true">
-        {mark}
-      </span>
-      {children}
-    </li>
   )
 }
 
@@ -439,63 +440,3 @@ export function AttachPrompt({
 /** Le choix de l'objet qu'un élément du dessin désigne (délégué « attach » de
  * l'éditeur) : participant → acteurs, couloir → rôles, objet de données → objets métier,
  * stockage → applications. */
-export function ObjectPickerDialog({
-  choices,
-  current,
-  onChoose,
-  onCancel,
-}: {
-  choices: CartoBpmnObject[]
-  current?: string
-  onChoose: (chosen: CartoBpmnObject) => void
-  onCancel: () => void
-}) {
-  const { t } = useTranslation()
-  const [search, setSearch] = useState('')
-  const [chosen, setChosen] = useState(current ?? '')
-  const needle = asciiLower(search.trim())
-  const shown = choices.filter((c) => !needle || asciiLower(`${c.nom} ${c.cle}`).includes(needle))
-  const picked = choices.find((c) => c.cle === chosen)
-  return (
-    <Dialog title={t('cartoBpmnAttachTitle')} onClose={onCancel}>
-      {choices.length === 0 ? (
-        <p className="muted">{t('cartoBpmnAttachNone')}</p>
-      ) : (
-        <>
-          <input
-            type="search"
-            className="input"
-            aria-label={t('cartoObjectSearch')}
-            placeholder={t('cartoObjectSearch')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <ul className="carto-pick-list" role="listbox" aria-label={t('cartoBpmnAttachTitle')}>
-            {shown.map((c) => (
-              <li key={c.cle}>
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={c.cle === chosen}
-                  className={`carto-pick${c.cle === chosen ? ' active' : ''}`}
-                  onClick={() => setChosen(c.cle)}
-                >
-                  <span>{c.nom}</span>
-                  <span className="mono muted small">{c.cle}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      <div className="row modal-foot">
-        <button type="button" className="btn" onClick={onCancel}>
-          {t('cancelEdit')}
-        </button>
-        <button type="button" className="btn btn-primary" disabled={!picked} onClick={() => picked && onChoose(picked)}>
-          {t('cartoProcessAttachConfirm')}
-        </button>
-      </div>
-    </Dialog>
-  )
-}

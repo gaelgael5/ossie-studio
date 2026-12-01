@@ -1,0 +1,312 @@
+"""Ouvrir et enregistrer une décision dans l'éditeur urban-dmn (ticket docflow 370d1409,
+epic « Cartographie — décisions DMN ») : boîte à outils (« Liés à la décision » d'abord,
+avec l'élément DMN à créer et la relation qui manque), contenu avec les noms à jour,
+enregistrement contrôlé du XML du composant (DMN 1.6), droits."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+
+from ossie_studio.cartographie.decision import new_decision_xml, parse_decision, with_detail
+from ossie_studio.cartographie.decision_tools import (
+    decision_attach_choices,
+    decision_attach_types,
+    decision_toolbox,
+)
+from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.mcp_surface.doc_paths import Operation, apply_xml
+from tests.conftest import create_plain_user, login
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+
+PASSWORD = "motdepasse-solide"
+# Ce que rend urban-dmn 0.1.0 après deux poses (une donnée d'entrée rattachée à
+# OBJ-CLIENT, une source de connaissance rattachée à PRI-REGLE) : DMN 1.6, dessin DMNDI 1.5.
+SAVED = (Path(__file__).parent / "fixtures" / "dmn" / "urban-dmn-enregistre.dmn").read_text(
+    encoding="utf-8"
+)
+
+
+def _type(slug: str, title: str, archimate: str, extra: str = "") -> tuple[str, str]:
+    return (
+        f"cartographie/types/{slug}.schema.yaml",
+        f"title: {title}\nx-archimate: {archimate}\n{extra}type: object\n",
+    )
+
+
+def _object(
+    type_slug: str, key: str, name: str, source: str = "", target: str = ""
+) -> tuple[str, str]:
+    text = f"cle: {key}\ntype: {type_slug}\nnom: {name}\n"
+    if source:
+        text += f"source: {source}\ncible: {target}\n"
+    return f"cartographie/objets/{type_slug}/{key.lower()}.yaml", text
+
+
+# L'espace des critères : la décision « Remise accordée » accède à Client, influence la
+# Règle tarifaire (seul sens qu'ArchiMate permet), le Plafond de remise lui est associé ;
+# Panier, Grille tarifaire et Règle de fidélité ne lui sont pas reliés.
+FILES: dict[str, str] = dict(
+    [
+        _type("decision", "Décision", "BusinessProcess", "x-details: dmn\n"),
+        _type("document-metier", "Document métier", "BusinessObject"),
+        _type("objet-donnees", "Objet de données", "DataObject"),
+        _type("principe", "Principe", "Principle"),
+        _type("contrainte", "Contrainte", "Constraint"),
+        _type("acteur", "Acteur", "BusinessActor"),
+        _type("acces", "Accès", "Access"),
+        _type("influence", "Influence", "Influence"),
+        _type("association", "Association", "Association"),
+        _object("decision", "DEC-REMISE", "Remise accordée"),
+        _object("document-metier", "OBJ-CLIENT", "Client"),
+        _object("document-metier", "OBJ-PANIER", "Panier"),
+        _object("objet-donnees", "DAT-TARIF", "Grille tarifaire"),
+        _object("principe", "PRI-REGLE", "Règle tarifaire"),
+        _object("principe", "PRI-FIDELITE", "Règle de fidélité"),
+        _object("contrainte", "CTR-PLAFOND", "Plafond de remise"),
+        _object("acteur", "ACT-VENDEUR", "Vendeur"),
+        _object("acces", "REL-REMISE-CLIENT", "Lit", "DEC-REMISE", "OBJ-CLIENT"),
+        _object("influence", "REL-REMISE-REGLE", "Applique", "DEC-REMISE", "PRI-REGLE"),
+        _object("association", "REL-REMISE-PLAFOND", "Borne", "DEC-REMISE", "CTR-PLAFOND"),
+    ]
+)
+
+
+@pytest.fixture
+def carto(tmp_path: Path) -> Cartographie:
+    for path, text in FILES.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    space = read_cartographie(tmp_path)
+    assert not space.problems, space.problems
+    return space
+
+
+def _tools(group: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {tool["cle"]: tool for tool in group["outils"]}
+
+
+# --- Boîte à outils ------------------------------------------------------------------------
+
+
+def test_boite_a_outils_liee_a_la_decision_d_abord(carto: Cartographie) -> None:
+    """Critère 1 : « Client » (accédé) dans « Liés à la décision », posé en Input Data et
+    sans avertissement ; la Règle tarifaire (influence) et le Plafond (association) aussi,
+    posés en Knowledge Source. Ni acteur ni relation."""
+    linked, others = decision_toolbox(carto, "decision/DEC-REMISE")
+    assert (linked["id"], others["id"]) == ("lies", "autres")
+    assert list(_tools(linked)) == ["OBJ-CLIENT", "CTR-PLAFOND", "PRI-REGLE"]
+    assert list(_tools(others)) == ["OBJ-PANIER", "DAT-TARIF", "PRI-FIDELITE"]
+    client = _tools(linked)["OBJ-CLIENT"]
+    assert client["element"] == "inputData" and "relation_manquante" not in client
+    assert (client["nom"], client["type"], client["ref"]) == (
+        "Client",
+        "document-metier",
+        "document-metier/OBJ-CLIENT",
+    )
+    assert client["description"] == "OBJ-CLIENT · Document métier"
+    assert client["icone"].startswith("<svg")
+    assert _tools(linked)["PRI-REGLE"]["element"] == "knowledgeSource"
+    assert _tools(others)["DAT-TARIF"]["element"] == "inputData"
+
+
+def test_un_objet_non_relie_nomme_la_relation_qui_manque(carto: Cartographie) -> None:
+    """Critère 2 : Accès (la décision accède à l'objet) pour une Input Data ; Association
+    pour une Knowledge Source — ArchiMate ne permet pas d'Influence d'un principe vers un
+    processus métier."""
+    _linked, others = decision_toolbox(carto, "DEC-REMISE")
+    assert _tools(others)["OBJ-PANIER"]["relation_manquante"] == {
+        "relation": "Access",
+        "source": "decision/DEC-REMISE",
+        "source_name": "Remise accordée",
+        "target": "document-metier/OBJ-PANIER",
+        "target_name": "Panier",
+    }
+    fidelite = _tools(others)["PRI-FIDELITE"]["relation_manquante"]
+    assert (fidelite["relation"], fidelite["source"], fidelite["target"]) == (
+        "Association",
+        "decision/DEC-REMISE",
+        "principe/PRI-FIDELITE",
+    )
+
+
+def test_sans_objet_detaille_toute_la_boite_sans_avertissement(carto: Cartographie) -> None:
+    """Décision non rattachée (« Continuer sans ») : tout l'espace, un seul groupe."""
+    [group] = decision_toolbox(carto, None)
+    assert group["id"] == "objets" and len(group["outils"]) == 6
+    assert all("relation_manquante" not in tool for tool in group["outils"])
+    assert decision_toolbox(carto, "decision/DEC-DISPARUE") == [group]
+
+
+# --- Rattacher après coup (ticket 1112c0c0) --------------------------------------------------
+
+
+def test_rattachables_d_une_donnee_d_entree(carto: Cartographie) -> None:
+    """Critère 1 : objets métier et objets de données seulement, triés par nom ; chacun
+    dit, s'il n'est pas relié à l'objet détaillé, la relation qui manque (Accès)."""
+    choices = decision_attach_choices(carto, "decision/DEC-REMISE", "inputData")
+    assert [c["nom"] for c in choices] == ["Client", "Grille tarifaire", "Panier"]
+    by_key = {c["cle"]: c for c in choices}
+    assert "relation_manquante" not in by_key["OBJ-CLIENT"]
+    assert by_key["OBJ-PANIER"]["relation_manquante"]["relation"] == "Access"
+    assert (by_key["DAT-TARIF"]["type"], by_key["DAT-TARIF"]["ref"]) == (
+        "objet-donnees",
+        "objet-donnees/DAT-TARIF",
+    )
+
+
+def test_rattachables_d_une_source_de_connaissance(carto: Cartographie) -> None:
+    """Critère 3 : contraintes, principes et représentations seulement ; Association quand
+    l'objet n'est pas relié."""
+    choices = decision_attach_choices(carto, "decision/DEC-REMISE", "knowledgeSource")
+    assert [c["cle"] for c in choices] == ["CTR-PLAFOND", "PRI-FIDELITE", "PRI-REGLE"]
+    by_key = {c["cle"]: c for c in choices}
+    assert by_key["PRI-FIDELITE"]["relation_manquante"]["relation"] == "Association"
+    assert "relation_manquante" not in by_key["PRI-REGLE"]
+
+
+def test_rattachables_sans_objet_detaille_ni_element_connu(carto: Cartographie) -> None:
+    """Décision non rattachée : les mêmes objets, sans avertissement. Élément inconnu
+    (décision, BKM…) : rien à proposer."""
+    choices = decision_attach_choices(carto, None, "inputData")
+    assert len(choices) == 3 and all("relation_manquante" not in c for c in choices)
+    assert decision_attach_choices(carto, "decision/DEC-REMISE", "decision") == []
+
+
+def test_types_admis_d_une_donnee_d_entree(carto: Cartographie) -> None:
+    """Ticket 3a4044cb : les types ArchiMate attendus et les types de l'espace bâtis
+    dessus, pour que la fenêtre montre aussi les types vides."""
+    admitted = decision_attach_types(carto, "inputData")
+    assert [a["name"] for a in admitted["archimate"]] == ["BusinessObject", "DataObject"]
+    assert {t["archimate"] for t in admitted["types"]} <= {"BusinessObject", "DataObject"}
+    assert "objet-donnees" in [t["slug"] for t in admitted["types"]]
+    assert decision_attach_types(carto, "decision") == {"archimate": [], "types": []}
+
+
+def test_le_xml_du_composant_est_du_dmn_1_6_lisible() -> None:
+    """urban-dmn enregistre en DMN 1.6 (dessin DMNDI 1.5) : lu comme les autres
+    versions, et les préfixes `dmn:` / `dmndi:` d'une modification XPath le désignent."""
+    decision = parse_decision(SAVED)
+    assert (decision.version, decision.has_diagram) == ("1.6", True)
+    assert {(r.kind, r.key) for r in decision.references} == {
+        ("definitions", "DEC-REMISE"),
+        ("input_data", "OBJ-CLIENT"),
+        ("knowledge_source", "PRI-REGLE"),
+    }
+    path = "/dmn:definitions/dmndi:DMNDI/dmndi:DMNDiagram/@name"
+    patched = apply_xml(SAVED, [Operation("set", path, "Vue principale")])
+    assert 'name="Vue principale"' in patched
+
+
+# --- Par l'API -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+    space = await make_api_space(client, app, tmp_path)
+    forge_edit(space, FILES)
+    return space
+
+
+def _url(space: ApiSpace, rest: str = "") -> str:
+    return f"{space.base}/cartographie/decisions{rest}"
+
+
+async def _create(space: ApiSpace, key: str, detail: str | None) -> None:
+    body = {"key": key, "name": "Remise accordée", "detail_of": detail}
+    answer = await space.client.post(_url(space), json=body)
+    assert answer.status_code == 201, answer.text
+
+
+async def test_api_boite_a_outils(space: ApiSpace) -> None:
+    await _create(space, "DMN-REMISE", "decision/DEC-REMISE")
+    tools = (await space.client.get(_url(space, "/DMN-REMISE/outils"))).json()
+    assert tools["detail_of"] == "DEC-REMISE"
+    assert [g["id"] for g in tools["groupes"]] == ["lies", "autres"]
+    assert tools["groupes"][0]["outils"][0]["cle"] == "OBJ-CLIENT"
+    absent = await space.client.get(_url(space, "/DMN-ABSENTE/outils"))
+    assert (absent.status_code, absent.json()["error"]) == (404, "carto_decision_not_found")
+
+
+async def test_api_rattachables(space: ApiSpace) -> None:
+    await _create(space, "DMN-REMISE", "decision/DEC-REMISE")
+    answer = await space.client.get(_url(space, "/DMN-REMISE/rattachables?element=inputData"))
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["element"] == "inputData"
+    assert [o["cle"] for o in body["objets"]] == ["OBJ-CLIENT", "DAT-TARIF", "OBJ-PANIER"]
+    absent = await space.client.get(_url(space, "/DMN-ABSENTE/rattachables?element=inputData"))
+    assert (absent.status_code, absent.json()["error"]) == (404, "carto_decision_not_found")
+
+
+async def test_api_enregistrer_le_xml_reel_du_composant(space: ApiSpace) -> None:
+    """Critères 3 et 4 : le XML rendu par urban-dmn s'enregistre tel quel (commit local
+    dans le brouillon) ; rouvert, il vient avec les noms à jour des objets rattachés."""
+    await _create(space, "DMN-REMISE", "decision/DEC-REMISE")
+    saved = await space.client.put(_url(space, "/DMN-REMISE"), json={"content": SAVED})
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert (body["version"], body["errors"], body["inputs"], body["sources"]) == ("1.6", 0, 1, 1)
+    assert body["state"] == "created"
+    content = (await space.client.get(_url(space, "/DMN-REMISE/contenu"))).json()
+    assert content["content"] == SAVED
+    # OBJ-CLIENT renommé : la décision rouverte reçoit le nouveau nom.
+    forge_edit(space, dict([_object("document-metier", "OBJ-CLIENT", "Client final")]))
+    reopened = (await space.client.get(_url(space, "/DMN-REMISE/contenu"))).json()
+    names = {r["cle"]: r["nom"] for r in reopened["references"]}
+    assert names == {
+        "DEC-REMISE": "Remise accordée",
+        "OBJ-CLIENT": "Client final",
+        "PRI-REGLE": "Règle tarifaire",
+    }
+
+
+async def test_api_enregistrer_refuse_et_n_ecrit_rien(space: ApiSpace) -> None:
+    """Critère 4 : contrôlé comme tout fichier DMN ; refusé sinon, rien n'est écrit."""
+    await _create(space, "DMN-REMISE", None)
+    before = (await space.client.get(_url(space, "/DMN-REMISE/contenu"))).json()["content"]
+    unknown = with_detail(new_decision_xml("DMN-REMISE", "Remise"), "DEC-ABSENTE", "decision")
+    refused = await space.client.put(_url(space, "/DMN-REMISE"), json={"content": unknown})
+    assert refused.json()["error"] == "carto_decision_invalid"
+    assert {p["code"] for p in refused.json()["error_args"]["problems"]} == {
+        "decision_reference_unknown"
+    }
+    unreadable = await space.client.put(_url(space, "/DMN-REMISE"), json={"content": "<pas du dmn"})
+    assert unreadable.json()["error"] == "carto_decision_unreadable"
+    after = (await space.client.get(_url(space, "/DMN-REMISE/contenu"))).json()["content"]
+    assert after == before
+    absent = await space.client.put(_url(space, "/DMN-ABSENTE"), json={"content": SAVED})
+    assert absent.json()["error"] == "carto_decision_not_found"
+
+
+async def test_api_droits(app: FastAPI, space: ApiSpace) -> None:
+    """Critère 5 : sans « Cartographie : modifier », lecture (contenu, boîte à outils)
+    mais pas d'enregistrement."""
+    forge_edit(space, {"cartographie/decisions/dmn-lu.dmn": new_decision_xml("DMN-LU", "Lu")})
+    await create_plain_user(app, "ana@example.org", PASSWORD)
+    async with app.state.pool.acquire() as conn:
+        user_id = await conn.fetchval("SELECT id FROM users WHERE email = 'ana@example.org'")
+        reader = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) "
+            "VALUES ('lecteur-carto', '{spaces:read,cartographie:read}') RETURNING id"
+        )
+        await conn.execute("UPDATE users SET profile_id = $2 WHERE id = $1", user_id, reader)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ana:
+        await login(ana, "ana@example.org", PASSWORD)
+        assert (await ana.get(_url(space, "/DMN-LU/contenu"))).status_code == 200
+        assert (await ana.get(_url(space, "/DMN-LU/outils"))).status_code == 200
+        refused = await ana.put(
+            _url(space, "/DMN-LU"), json={"content": new_decision_xml("DMN-LU", "Lu")}
+        )
+        assert refused.status_code == 403
+
+
+async def test_le_composant_est_servi_par_l_application(client: AsyncClient) -> None:
+    """Le paquet urban-dmn est servi sous /api/dmn, jamais par un CDN."""
+    script = await client.get("/api/dmn/urban-dmn.js")
+    assert script.status_code == 200 and "urban-dmn" in script.text[:200_000]
+    assert (await client.get("/api/dmn/urban-dmn.css")).status_code == 200

@@ -88,8 +88,9 @@ _KNOWN_KEYS = {
 # Types de source qu'une règle peut viser (ticket 39e009e0) : ceux que le
 # serveur collecte (sources/manifest.py). Un objet de catalogue SQL n'a pas
 # d'extension de fichier : `files` ne permettait pas de le viser sans attraper
-# aussi le code.
-SOURCE_TYPES: tuple[str, ...] = ("git", "openapi", "postgres", "sqlserver", "snowflake")
+# aussi le code. Le type `openapi` (dépôt de contrats) a quitté les Sources pour
+# l'espace Contrats (ticket e3ea0336).
+SOURCE_TYPES: tuple[str, ...] = ("git", "postgres", "sqlserver", "snowflake")
 
 
 @dataclass(frozen=True)

@@ -42,6 +42,14 @@ OBJECTS_DIR = f"{CARTO_DIR}/objets"
 TYPE_SUFFIX = ".schema.yaml"
 OBJECT_SUFFIX = ".yaml"
 ARCHIMATE_KEY = "x-archimate"
+# Le standard du document qui détaille les objets du type (ticket 2b16e67b, epic DMN) :
+# liste fermée ; absente, le type n'a pas de document de détail. Seuls les types qui
+# reposent sur `BusinessProcess` peuvent la porter, et elle est figée à la création
+# (la changer rendrait orphelins les fichiers de détail existants).
+DETAILS_KEY = "x-details"
+BPMN, DMN = "bpmn", "dmn"
+DETAIL_STANDARDS = (BPMN, DMN)
+DETAILED_ARCHIMATE = "BusinessProcess"
 # Écarts aux relations permises par ArchiMate, côté type source (ticket 2643fd8f) :
 # `desactivees` et `ajoutees`, chacune une liste de { relation, cibles }.
 RELATIONS_KEY = "x-relations"
@@ -142,9 +150,14 @@ class CartoType:
     # touchés.
     disabled: dict[str, list[str]] = field(default_factory=dict)
     added: dict[str, list[str]] = field(default_factory=dict)
+    # `x-details` tel qu'écrit (« » : absent) ; une valeur hors liste est signalée.
+    details: str = ""
 
     def document(self) -> dict[str, Any]:
-        doc: dict[str, Any] = {"title": self.title, ARCHIMATE_KEY: self.archimate, "type": "object"}
+        doc: dict[str, Any] = {"title": self.title, ARCHIMATE_KEY: self.archimate}
+        if self.details:
+            doc[DETAILS_KEY] = self.details
+        doc["type"] = "object"
         if self.properties:
             doc["properties"] = self.properties
         if self.required:
@@ -226,7 +239,14 @@ def parse_type(slug: str, text: str) -> CartoType:
         required=[str(r) for r in required] if isinstance(required, list) else [],
         disabled=disabled,
         added=added,
+        details=_text_value(data.get(DETAILS_KEY)),
     )
+
+
+def _text_value(value: Any) -> str:
+    """Une valeur écrite à la main, gardée telle quelle pour être signalée si elle
+    n'est pas attendue (jamais devinée)."""
+    return "" if value is None else str(value)
 
 
 def dump_type(ctype: CartoType) -> str:
@@ -257,13 +277,50 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
     for name in ctype.required:
         if name not in ctype.properties:
             problems.append(Problem(where, "required_unknown", field=name))
+    if ctype.details and ctype.details not in DETAIL_STANDARDS:
+        problems.append(Problem(where, "type_details_unknown", ctype.details, field=DETAILS_KEY))
+    elif ctype.details and ctype.archimate != DETAILED_ARCHIMATE:
+        problems.append(
+            Problem(where, "type_details_not_allowed", ctype.archimate, field=DETAILS_KEY)
+        )
     return problems
+
+
+# Relation Flux → contrats (ticket 38b57b11, epic « Contrats ») : toute relation dont le
+# type repose sur ArchiMate `Flow` reçoit la propriété de base `contrats`, une liste de
+# { contrat, operation facultative }. Gael : « c'est un array » ; « le contrat +
+# commande optionnelle ».
+FLOW_ARCHIMATE = "Flow"
+FLOW_CONTRACTS = "contrats"
+
+
+def flow_contracts_schema() -> dict[str, Any]:
+    """Le schéma de la propriété de base `contrats` d'une relation Flux. `x-flow-contracts`
+    sert à l'écran (choix du contrat, puis de l'opération) ; la validation l'ignore."""
+    return {
+        "type": "array",
+        "title": "Contrats",
+        "x-archimate": True,
+        "x-flow-contracts": True,
+        "items": {
+            "type": "object",
+            "properties": {
+                "contrat": {"type": "string", "title": "Contrat", "pattern": _KEY.pattern},
+                "operation": {"type": "string", "title": "Opération", "minLength": 1},
+            },
+            "required": ["contrat"],
+            "additionalProperties": False,
+        },
+    }
 
 
 def properties_schema(ctype: CartoType, base: ArchimateType | None) -> dict[str, Any]:
     """Le schéma des `proprietes` d'un objet de ce type : attributs propres au type
-    ArchiMate, puis propriétés ajoutées ; rien d'autre n'est accepté."""
+    ArchiMate (et `contrats` pour un Flux), puis propriétés ajoutées ; rien d'autre
+    n'est accepté."""
     properties: dict[str, Any] = {a.name: a.schema() for a in (base.attributes if base else ())}
+    if base is not None and base.name == FLOW_ARCHIMATE:
+        properties[FLOW_CONTRACTS] = flow_contracts_schema()
     properties.update(ctype.properties)
     schema: dict[str, Any] = {
         "type": "object",

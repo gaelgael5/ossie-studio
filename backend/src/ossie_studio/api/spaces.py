@@ -269,8 +269,14 @@ async def get_railmap(
     start = max(0, offset)
     try:
         rm = await workdir.railmap(
-            space_id, space.repo_url, username, token, branches, viewed_slug,
-            offset=start, limit=window,
+            space_id,
+            space.repo_url,
+            username,
+            token,
+            branches,
+            viewed_slug,
+            offset=start,
+            limit=window,
         )
     except WorkdirError as exc:
         status = 503 if exc.code == "repo_access_lost" else 502

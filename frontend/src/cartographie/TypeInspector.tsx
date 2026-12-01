@@ -1,35 +1,45 @@
-import { useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { createAjv } from '@jsonforms/core'
-import type { CartoCategories } from '../apiClient'
+import type { CartoCategories, CartoComputed, CartoConstraint, CartoConstraintTargets } from '../apiClient'
+import { ConstraintField } from './ConstraintField'
+import { PropertyValuesDialog } from './PropertyValuesDialog'
+import { DisplayDialog } from './ValueDisplay'
+import { BASE_FIELDS, ComputedField } from './ComputedField'
 import type { RefModel } from '../referentiels/modelRules'
+import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { PropertySheet } from '../propertyGrid/PropertySheet'
 import { type Control, type Schema, controlOf, requiredOf } from '../propertyGrid/controls'
-import { type Categories, sectionsOf, sheetUiSchema } from '../propertyGrid/uischema'
+import { type Section, sheetUiSchema } from '../propertyGrid/uischema'
 import {
   EXTRA,
+  INSPECTOR_KEYS,
   ITEM_TYPES,
   PROPERTY_NAME,
   PROPERTY_TYPES,
-  SECTION_KEYS,
   STRING_FORMATS,
   type Settings,
   applySettings,
+  extraKeyword,
   propertySchemaOf,
-  settingLabel,
   settingsOf,
 } from './propertySettings'
 
 // L'Inspecteur de l'onglet Propriétés d'un type (epic « Property grid », ticket
-// 053d7451) : les réglages de la propriété choisie dans la liste de gauche, en grille
-// compacte (variante « inspector » de la fiche commune), rangés en quatre sections
-// repliables. Il travaille sur le même document en mémoire que la liste et le YAML :
-// un réglage valide s'y écrit aussitôt ; un réglage refusé (mauvais type, minimum
-// au-dessus du maximum…) reste dans l'Inspecteur, signalé sous son champ, et bloque
-// l'enregistrement tant qu'il n'est pas corrigé ou abandonné.
+// 053d7451). Ticket cfb09a1b, décision de Gael : « certaines propriétés sont définies
+// sur la gauche, je n'ai pas besoin qu'elles s'affichent à droite » ; il ne montre que
+// ce que l'éditeur de gauche ne gère pas — la catégorie en tête (avec « Nouvelle
+// catégorie… »), le libellé, la valeur par défaut, « plusieurs lignes », le contrôle
+// déduit, et les mots-clés écrits à la main dans le YAML — en formulaire aéré
+// (variante « form » de la fiche commune). Il travaille sur le même document en mémoire
+// que la liste et le YAML : un réglage valide s'y écrit aussitôt ; un réglage refusé
+// (valeur par défaut hors des règles de la propriété…) reste dans l'Inspecteur,
+// signalé sous son champ, et bloque l'enregistrement tant qu'il n'est pas corrigé.
 
-const SECTIONS = ['definition', 'constraints', 'display', 'documentation'] as const
+import { ProblemSummary } from './ProblemSummary'
+
+const NEW_CATEGORY = '__new__'
 
 /** Un refus du serveur à l'enregistrement (objets que le changement rendrait invalides). */
 export interface SaveProblem {
@@ -123,32 +133,6 @@ function raw(next: Settings, base: Settings): Settings {
   return out
 }
 
-/** Les refus propres à l'Inspecteur (au-delà du schéma des réglages), par réglage. */
-function checks(next: Settings, name: string, others: string[], t: TFunction): Map<string, string[]> {
-  const out = new Map<string, string[]>()
-  const add = (key: string, message: string) => out.set(key, [...(out.get(key) ?? []), message])
-  const target = typeof next.name === 'string' ? next.name : ''
-  if (target && target !== name && others.includes(target)) add('name', t('pgInspDuplicate'))
-  const pairs: [string, string][] = [
-    ['minLength', 'maxLength'],
-    ['minimum', 'maximum'],
-    ['minItems', 'maxItems'],
-  ]
-  for (const [low, high] of pairs) {
-    const a = next[low]
-    const b = next[high]
-    if (typeof a === 'number' && typeof b === 'number' && a > b) add(high, t('pgInspRange', { low, high }))
-  }
-  if (typeof next.pattern === 'string' && next.pattern) {
-    try {
-      new RegExp(next.pattern, 'u')
-    } catch {
-      add('pattern', t('pgInspPattern'))
-    }
-  }
-  return out
-}
-
 const ajv = createAjv({ allErrors: true })
 ajv.addFormat('textarea', true)
 
@@ -181,6 +165,18 @@ export function TypeInspector({
   refused,
   onApply,
   onInvalid,
+  constraints = [],
+  savedConstraints = [],
+  targets,
+  onConstraint,
+  computed = [],
+  savedComputed = [],
+  computedProblems = [],
+  onComputed,
+  exhaustive,
+  hidden = [],
+  savedHidden = [],
+  onHidden,
 }: {
   model: RefModel
   /** Le type enregistré : un réglage qui en diffère porte le trait « modifié ». */
@@ -195,6 +191,27 @@ export function TypeInspector({
   onApply: (next: { model: RefModel; cats: CartoCategories; name: string }) => void
   /** Un réglage refusé reste dans l'Inspecteur : l'enregistrement attend. */
   onInvalid: (invalid: boolean) => void
+  /** Contraintes du type (ticket 1a0b1abb), en mémoire et enregistrées. */
+  constraints?: CartoConstraint[]
+  savedConstraints?: CartoConstraint[]
+  /** Ce que le champ « Contrainte » propose ; absent : en cours de lecture. */
+  targets?: CartoConstraintTargets
+  /** Absent : pas de champ « Contrainte » (écran qui ne les gère pas). */
+  onConstraint?: (property: string, next: CartoConstraint | null) => void
+  /** Champs calculés du type (ticket 3846b80d), en mémoire et enregistrés. */
+  computed?: CartoComputed[]
+  savedComputed?: CartoComputed[]
+  /** Refus du serveur sur un calcul (`computed_template`…), par propriété. */
+  computedProblems?: { field: string; detail: string }[]
+  /** Absent : pas de champ « Champ calculé ». */
+  onComputed?: (property: string, next: CartoComputed | null) => void
+  /** Absent : pas de bouton « Voir l'exhaustivité » (ticket f16cdab5). */
+  exhaustive?: Exhaustive
+  /** Propriétés masquées dans les grilles des objets (ticket cfb749d4). */
+  hidden?: string[]
+  savedHidden?: string[]
+  /** Absent : pas de case « Masquer dans les fiches ». */
+  onHidden?: (property: string, hidden: boolean) => void
 }) {
   const { t } = useTranslation()
   // Une autre propriété choisie remonte le panneau (saisie refusée abandonnée, état
@@ -205,10 +222,37 @@ export function TypeInspector({
   if (name !== session.name) setSession({ name, id: name !== null && name === renamed ? session.id : session.id + 1 })
   const props = (model.properties ?? {}) as Record<string, Schema>
   const schema = name !== null ? props[name] : undefined
+  const computedField = (property: string) =>
+    onComputed ? (
+      <ComputedField
+        key={`computed-${property}`}
+        property={property}
+        value={computed.find((c) => c.property === property)}
+        saved={savedComputed.find((c) => c.property === property)}
+        readOnly={readOnly}
+        problem={computedProblems.find((p) => p.field === property)?.detail}
+        onChange={(next) => onComputed(property, next)}
+      />
+    ) : null
+  // Une propriété de base (`cle`, `nom`, `documentation`) : figée par ArchiMate, seul
+  // son calcul se règle (ticket 3846b80d, « même les propriétés de base »).
+  if (name !== null && BASE_FIELDS.includes(name) && !schema) {
+    return (
+      <div className="stack">
+        <div className="pg-insp-head">
+          <strong>{name}</strong> <span className="muted">{t('pgComputedBase')}</span>
+        </div>
+        <div className="pg-sheet pg-form">{computedField(name)}</div>
+      </div>
+    )
+  }
   if (name === null || !schema || typeof schema !== 'object') {
     return <p className="empty-note">{t('pgInspPick')}</p>
   }
+  const required = Array.isArray(model.required) && (model.required as string[]).includes(name)
+  const isHidden = hidden.includes(name)
   return (
+    <>
     <PropertyInspector
       key={session.id}
       model={model}
@@ -224,7 +268,127 @@ export function TypeInspector({
         onApply(next)
       }}
       onInvalid={onInvalid}
+      constraint={constraints.find((c) => c.property === name)}
+      savedConstraint={savedConstraints.find((c) => c.property === name)}
+      targets={targets}
+      onConstraint={onConstraint}
+      computedField={computedField(name)}
+      exhaustive={exhaustive}
     />
+    {onHidden ? (
+      // Ticket cfb749d4 (Gael : « cacher le champ dans les propertyGrid ») : la valeur
+      // reste dans les objets ; seule la grille des fiches ne la montre plus.
+      <div className={`field carto-hidden-field${isHidden !== savedHidden.includes(name) ? ' pg-changed' : ''}`}>
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={isHidden}
+            disabled={readOnly || (required && !isHidden)}
+            onChange={(e) => onHidden(name, e.target.checked)}
+          />
+          {t('cartoHideProperty')}
+        </label>
+        <span className="field-hint">{required && !isHidden ? t('cartoHidePropertyRequired') : t('cartoHidePropertyHint')}</span>
+      </div>
+    ) : null}
+    </>
+  )
+}
+
+/** De quoi lire les valeurs saisies d'une propriété et en créer un référentiel. */
+export interface Exhaustive {
+  spaceId: string
+  branchId: string
+  typeSlug: string
+  canCreate: boolean
+}
+
+/** Le champ « Catégorie » : liste des catégories du type, « Sans catégorie » et
+ *  « Nouvelle catégorie… », qui crée la catégorie sur place et y range la propriété
+ *  (même création que le panneau des catégories sous la liste). */
+function CategoryField({
+  value,
+  saved,
+  cats,
+  readOnly,
+  onPick,
+  onCreate,
+}: {
+  value: string | undefined
+  saved: string | undefined
+  cats: CartoCategories
+  readOnly: boolean
+  onPick: (slug: string | undefined) => void
+  onCreate: (category: { slug: string; label: string }) => void
+}) {
+  const { t } = useTranslation()
+  const pair = useLabelSlug()
+  const [adding, setAdding] = useState(false)
+  const taken = cats.categories.some((c) => c.slug === pair.finalSlug)
+  const canAdd = pair.label.trim() !== '' && pair.finalSlug !== '' && !taken
+  const close = () => {
+    pair.reset()
+    setAdding(false)
+  }
+  const create = () => {
+    if (!canAdd) return
+    onCreate({ slug: pair.finalSlug, label: pair.label.trim() })
+    close()
+  }
+  return (
+    <div className={`pg-row${(value ?? '') !== (saved ?? '') ? ' modified' : ''}`} data-testid="pg-row-category">
+      <label className="pg-name" htmlFor="pg-insp-category">
+        {t('pgInspLabel_category')}
+      </label>
+      <span className="pg-help">{t('pgInspHint_category')}</span>
+      <div className="pg-cell">
+        <select
+          id="pg-insp-category"
+          className="select"
+          value={adding ? NEW_CATEGORY : (value ?? '')}
+          disabled={readOnly}
+          onChange={(e) => {
+            if (e.target.value === NEW_CATEGORY) setAdding(true)
+            else onPick(e.target.value || undefined)
+          }}
+        >
+          <option value="">{t('pgNoCategory')}</option>
+          {cats.categories.map((c) => (
+            <option key={c.slug} value={c.slug}>
+              {c.label}
+            </option>
+          ))}
+          {!readOnly ? <option value={NEW_CATEGORY}>{t('cartoCategoryNew')}</option> : null}
+        </select>
+        {adding ? (
+          <div
+            className="pg-new-category"
+            role="group"
+            aria-label={t('pgInspNewCategory')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') create()
+              if (e.key === 'Escape') close()
+            }}
+          >
+            <LabelSlugFields
+              idPrefix="pg-insp-category"
+              state={pair}
+              labelText={t('cartoCategoryLabel')}
+              slugText={t('cartoCategorySlug')}
+            />
+            {taken ? <span className="pg-error">{t('cartoCategoryTaken', { slug: pair.finalSlug })}</span> : null}
+            <div className="row">
+              <button type="button" className="btn btn-primary btn-sm" disabled={!canAdd} onClick={create}>
+                {t('cartoCategoryCreate')}
+              </button>
+              <button type="button" className="btn btn-sm" onClick={close}>
+                {t('cancelEdit')}
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </div>
   )
 }
 
@@ -239,6 +403,12 @@ function PropertyInspector({
   refused,
   onApply,
   onInvalid,
+  constraint,
+  savedConstraint,
+  targets,
+  onConstraint,
+  computedField,
+  exhaustive,
 }: {
   model: RefModel
   saved: RefModel
@@ -250,22 +420,27 @@ function PropertyInspector({
   refused: SaveProblem[]
   onApply: (next: { model: RefModel; cats: CartoCategories; name: string }) => void
   onInvalid: (invalid: boolean) => void
+  constraint: CartoConstraint | undefined
+  savedConstraint: CartoConstraint | undefined
+  targets: CartoConstraintTargets | undefined
+  onConstraint?: (property: string, next: CartoConstraint | null) => void
+  computedField?: ReactNode
+  exhaustive?: Exhaustive
 }) {
   const { t } = useTranslation()
+  const [showValues, setShowValues] = useState(false)
+  const [showDisplay, setShowDisplay] = useState(false)
   const current = useMemo(
     () => settingsOf(name, schema, requiredOf(model).includes(name), cats.properties[name]),
     [name, schema, model, cats],
   )
-  // Le nom à l'ouverture : renommée ici, la propriété se compare toujours à son état
-  // enregistré.
-  const [origin] = useState(name)
-  const savedSchema = ((saved.properties ?? {}) as Record<string, Schema>)[origin]
+  const savedSchema = ((saved.properties ?? {}) as Record<string, Schema>)[name]
   const before = useMemo(
     () =>
       savedSchema
-        ? shown(settingsOf(origin, savedSchema, requiredOf(saved).includes(origin), savedCats.properties[origin]), t)
+        ? shown(settingsOf(name, savedSchema, requiredOf(saved).includes(name), savedCats.properties[name]), t)
         : {},
-    [origin, savedSchema, saved, savedCats, t],
+    [name, savedSchema, saved, savedCats, t],
   )
   // La saisie refusée, gardée tant qu'elle n'est pas corrigée.
   const [draft, setDraft] = useState<{ settings: Settings; problems: Map<string, string[]> } | null>(null)
@@ -273,14 +448,12 @@ function PropertyInspector({
     onInvalid(draft !== null)
   }, [draft, onInvalid])
   useEffect(() => () => onInvalid(false), [onInvalid])
-  const [search, setSearch] = useState('')
   const settings = draft?.settings ?? current
   const type = typeof settings.type === 'string' ? settings.type : ''
   const meta = useMemo(() => settingsSchema(type, settings, cats, t), [type, settings, cats, t])
-  const others = Object.keys(model.properties ?? {}).filter((key) => key !== name)
   const apply = (next: Settings) => {
     const value = raw(next, current)
-    const problems = checks(value, name, others, t)
+    const problems = new Map<string, string[]>()
     const target = propertySchemaOf(schema, value)
     if (!defaultFits(target, target.default)) problems.set('default', [t('pgInspDefault')])
     // Le contrôle déduit et le compte des sous-propriétés ne se saisissent pas.
@@ -295,84 +468,122 @@ function PropertyInspector({
     setDraft(null)
     onApply(applySettings(model, cats, name, value))
   }
-  // La recherche filtre les réglages sur leur nom et sur leur description.
-  const needle = search.trim().toLowerCase()
+  const createCategory = (category: { slug: string; label: string }) => {
+    const nextCats: CartoCategories = { ...cats, categories: [...cats.categories, category] }
+    setDraft(null)
+    onApply(applySettings(model, nextCats, name, { ...raw(settings, current), category: category.slug }))
+  }
+  // Seuls les réglages que la gauche ne gère pas, et ceux qu'a ce type de propriété ;
+  // les mots-clés écrits à la main dans le YAML, à part.
   const keys = Object.keys(meta.properties as Record<string, Schema>)
-  const visible = keys.filter((key) => {
-    if (!needle) return true
-    const description = String(((meta.properties as Record<string, Schema>)[key]?.description as string | undefined) ?? '')
-    return `${settingLabel(key)} ${description}`.toLowerCase().includes(needle)
-  })
-  const sectionOf = (key: string) =>
-    key.startsWith(EXTRA) ? 'constraints' : (SECTIONS.find((s) => SECTION_KEYS[s].includes(key)) ?? 'constraints')
-  const ordered = (list: string[]) =>
-    [...list].sort((a, b) => {
-      const order = (key: string) => {
-        const section = SECTION_KEYS[sectionOf(key)]
-        const at = section.indexOf(key)
-        return at >= 0 ? at : section.length
-      }
-      return order(a) - order(b)
-    })
-  const categories: Categories = {
-    categories: SECTIONS.map((slug) => ({ slug, label: t(`pgInspSection_${slug}`) })),
-    properties: Object.fromEntries(keys.map((key) => [key, sectionOf(key)])),
-  }
-  const orderedMeta: Schema = {
-    ...meta,
-    properties: Object.fromEntries(ordered(keys).map((key) => [key, (meta.properties as Record<string, Schema>)[key]])),
-  }
-  const sections = sectionsOf(orderedMeta, categories, visible, t('pgNoCategory'))
+  const main = INSPECTOR_KEYS.filter((key) => keys.includes(key))
   const extras = keys.filter((key) => key.startsWith(EXTRA))
-  const locked = ['control', 'properties', ...extras, ...(cats.categories.length === 0 ? ['category'] : [])]
-  const marks = new Map(extras.map((key) => [key, t('pgMarkYaml')]))
+  const sections: Section[] = [
+    { label: null, names: main },
+    ...(extras.length > 0 ? [{ label: t('pgInspOther'), names: extras }] : []),
+  ]
+  const label = (key: string) => (key.startsWith(EXTRA) ? extraKeyword(key) : t(`pgInspLabel_${key}`))
   const refusals = refused.filter((p) => p.field === name || p.field.startsWith(`${name}/`))
   const control: Control = controlOf(propertySchemaOf(schema, raw(settings, current)))
+  const titleText = typeof settings.title === 'string' && settings.title ? settings.title : null
   return (
     <section className="stack pg-inspector-panel" aria-label={t('pgInspOf', { name })}>
       <div className="pg-head">
         <h3 className="pg-head-title">
-          <span className="mono">{name}</span>
-          <span className="pg-head-key">{type || '?'}</span>
+          <span>{name}</span>
+          <span className="pg-type-badge">{t(`pgInspType_${type}`, { defaultValue: type || '?' })}</span>
         </h3>
+        {titleText ? <p className="pg-head-doc">{titleText}</p> : null}
       </div>
-      <input
-        type="search"
-        className="input pg-search"
-        aria-label={t('pgInspSearch')}
-        placeholder={t('pgInspSearch')}
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
+      {/* Ticket f16cdab5 : seulement pour une propriété déjà enregistrée dans le type,
+          la seule que des objets peuvent porter. */}
+      {exhaustive && savedSchema ? (
+        <div className="row">
+          <button type="button" className="btn btn-sm" onClick={() => setShowValues(true)}>
+            {t('cartoExhaustiveButton')}
+          </button>
+          {/* Ticket 65cacaec : seulement une fois la contrainte « Référentiel » enregistrée
+              (à clé simple) ; l'affichage se règle sur les valeurs de ce référentiel. */}
+          {savedConstraint?.kind === 'referentiel' && savedConstraint.editable !== false ? (
+            <button type="button" className="btn btn-sm" onClick={() => setShowDisplay(true)}>
+              {t('cartoDisplayButton')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {showDisplay && exhaustive ? (
+        <DisplayDialog
+          spaceId={exhaustive.spaceId}
+          branchId={exhaustive.branchId}
+          typeSlug={exhaustive.typeSlug}
+          property={name}
+          propertyTitle={titleText ?? name}
+          readOnly={readOnly}
+          canCreateIcons={exhaustive.canCreate}
+          onClose={() => setShowDisplay(false)}
+        />
+      ) : null}
+      {showValues && exhaustive ? (
+        <PropertyValuesDialog
+          spaceId={exhaustive.spaceId}
+          branchId={exhaustive.branchId}
+          typeSlug={exhaustive.typeSlug}
+          property={name}
+          propertyTitle={titleText ?? name}
+          propertyType={type === 'array' ? (typeof settings.itemType === 'string' ? settings.itemType : 'string') : type}
+          canCreate={exhaustive.canCreate && !readOnly && Boolean(onConstraint)}
+          onClose={() => setShowValues(false)}
+          onCreated={(referentiel) => {
+            setShowValues(false)
+            // « pour après spécifier la contrainte » : pré-remplie, à enregistrer avec le type.
+            onConstraint?.(name, { property: name, kind: 'referentiel', target: referentiel })
+          }}
+        />
+      ) : null}
       {refusals.length > 0 ? (
         <div className="notice pg-refused" role="alert">
           <span>{t('pgInspRefused')}</span>
-          <ul>
-            {refusals.map((p, i) => (
-              <li key={i} className="small">
-                <span className="mono">{p.path.split('/').pop()?.replace(/\.ya?ml$/, '')}</span>
-                {' · '}
-                {t(`cartoProblem_${p.code}`, { defaultValue: p.code })}
-              </li>
-            ))}
-          </ul>
+          <ProblemSummary problems={refusals} showField={false} />
         </div>
       ) : null}
-      {visible.length === 0 ? <p className="muted small">{t('pgInspNoMatch')}</p> : null}
-      <PropertySheet
-        schema={orderedMeta}
-        uischema={sheetUiSchema(sections, settingLabel)}
+      <div className="pg-form-card">
+        <div className="pg-sheet pg-form">
+          <CategoryField
+          value={typeof settings.category === 'string' ? settings.category : undefined}
+          saved={typeof before.category === 'string' ? before.category : undefined}
+          cats={cats}
+          readOnly={readOnly}
+          onPick={(slug) => apply({ ...shown({ ...settings, control }, t), category: slug })}
+          onCreate={createCategory}
+        />
+          {onConstraint ? (
+            <ConstraintField
+              key={name}
+              property={name}
+              propertyType={type}
+              value={constraint}
+              saved={savedConstraint}
+              targets={targets}
+              readOnly={readOnly}
+              onChange={(next) => onConstraint(name, next)}
+            />
+          ) : null}
+          {computedField}
+        </div>
+        <PropertySheet
+        schema={meta}
+        uischema={sheetUiSchema(sections, label)}
         data={shown({ ...settings, control }, t)}
         saved={before}
         readOnly={readOnly}
         problems={draft?.problems}
-        locked={locked}
-        marks={marks}
-        variant="inspector"
-        foldable
+        locked={['control', ...extras]}
+        marks={new Map(extras.map((key) => [key, t('pgMarkYaml')]))}
+        variant="form"
         label={t('pgInspOf', { name })}
         onChange={apply}
       />
+      </div>
     </section>
   )
 }

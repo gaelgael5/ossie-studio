@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ossie_studio.mcp_surface import (
+    contrat_writes,
     document_reads,
     document_writes,
     reads,
@@ -78,9 +79,9 @@ IMPLEMENTATIONS: Mapping[str, Implementation] = {
     "collect_source": Implementation(source_writes.CollectSourceArgs, source_writes.collect_source),
     "get_collect_status": Implementation(writes.SourceWriteArgs, source_writes.get_collect_status),
     "deposit_contract": Implementation(
-        source_writes.DepositContractArgs, source_writes.deposit_contract
+        contrat_writes.DepositContractArgs, contrat_writes.deposit_contract
     ),
     "remove_contract": Implementation(
-        source_writes.ContractVersionArgs, source_writes.remove_contract
+        contrat_writes.ContractVersionArgs, contrat_writes.remove_contract
     ),
 }

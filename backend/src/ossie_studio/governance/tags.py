@@ -32,9 +32,7 @@ def tag_prefixes(tag_id: str) -> list[str]:
     return ["/".join(parts[: i + 1]) for i in range(len(parts))]
 
 
-def validate_tag_fields(
-    tag_id: str, links: object, properties: object
-) -> list[str]:
+def validate_tag_fields(tag_id: str, links: object, properties: object) -> list[str]:
     errors: list[str] = []
     if not tag_id:
         errors.append("tag_id_required")

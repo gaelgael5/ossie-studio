@@ -2,7 +2,7 @@ import { useDeferredValue, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
-import type { ArchimateTypeInfo, CartoCatalog } from '../apiClient'
+import type { ArchimateTypeInfo, CartoCatalog, CartoDetails } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -17,6 +17,12 @@ import { IconButton } from '../components/IconButton'
 // que l'on obtient (définition, structure de données, relations permises, fichier).
 // Nom par défaut : choisir un type ArchiMate remplit le libellé avec son nom tant
 // que la personne n'a rien saisi ; une fois saisi, il n'est plus écrasé.
+// Document de détail (`x-details`, ticket 2b16e67b) : proposé seulement pour un type
+// sur Processus métier (Aucun / BPMN / DMN, BPMN par défaut), figé à la création.
+
+/** Le seul type ArchiMate dont les objets peuvent avoir un document de détail. */
+const DETAILED_ARCHIMATE = 'BusinessProcess'
+const DETAIL_CHOICES: CartoDetails[] = ['', 'bpmn', 'dmn']
 
 interface Props {
   spaceId: string
@@ -34,6 +40,7 @@ export function AddTypeDialog({ spaceId, branchId, catalog, taken, onClose }: Pr
   const [selected, setSelected] = useState<string | null>(null)
   const pair = useLabelSlug()
   const [typed, setTyped] = useState(false)
+  const [detailChoice, setDetailChoice] = useState<CartoDetails>('bpmn')
   // Ce que la personne saisit dans le libellé « l'emporte » sur le nom par défaut.
   const fields: LabelSlug = {
     ...pair,
@@ -48,12 +55,14 @@ export function AddTypeDialog({ spaceId, branchId, catalog, taken, onClose }: Pr
     setSelected(ty.name)
     if (!typed) pair.setLabel(ty.label)
   }
+  const details: CartoDetails = selected === DETAILED_ARCHIMATE ? detailChoice : ''
   const label = pair.label.trim()
   const slug = pair.finalSlug
   const slugTaken = slug !== '' && taken.has(slug)
   const ready = Boolean(info && label && slug && !slugTaken)
   const create = useMutation({
-    mutationFn: () => api.createCartoType(spaceId, branchId, { label, slug, archimate: selected ?? '' }),
+    mutationFn: () =>
+      api.createCartoType(spaceId, branchId, { label, slug, archimate: selected ?? '', ...(details ? { details } : {}) }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['carto-types'] })
       await queryClient.invalidateQueries({ queryKey: ['draft'] })
@@ -91,6 +100,26 @@ export function AddTypeDialog({ spaceId, branchId, catalog, taken, onClose }: Pr
             <div className="form-grid">
               <LabelSlugFields idPrefix="carto-add" state={fields} labelText={t('fieldLabel')} slugText={t('fieldSlug')} />
             </div>
+            {selected === DETAILED_ARCHIMATE ? (
+              <div className="field">
+                <label className="field-label" htmlFor="carto-add-details">
+                  {t('cartoDetailsLabel')}
+                </label>
+                <select
+                  id="carto-add-details"
+                  className="input"
+                  value={detailChoice}
+                  onChange={(e) => setDetailChoice(e.target.value as CartoDetails)}
+                >
+                  {DETAIL_CHOICES.map((d) => (
+                    <option key={d} value={d}>
+                      {t(`cartoDetails_${d || 'none'}`)}
+                    </option>
+                  ))}
+                </select>
+                <p className="field-hint">{t('cartoDetailsHint')}</p>
+              </div>
+            ) : null}
             {slugTaken ? <p className="field-error">{t('cartoSlugTaken')}</p> : null}
             <p className="field-hint">{t('cartoSlugFixed')}</p>
           </div>
@@ -103,6 +132,7 @@ export function AddTypeDialog({ spaceId, branchId, catalog, taken, onClose }: Pr
                 info={info}
                 label={label}
                 slug={slug}
+                details={details}
               />
             ) : (
               <p className="empty-note">{t('cartoChooseType')}</p>
@@ -185,6 +215,7 @@ function TypeDetails({
   info,
   label,
   slug,
+  details,
 }: {
   spaceId: string
   branchId: string
@@ -192,12 +223,13 @@ function TypeDetails({
   info: ArchimateTypeInfo
   label: string
   slug: string
+  details: CartoDetails
 }) {
   const { t } = useTranslation()
   const relationLabels = new Map(catalog.types.filter((ty) => ty.kind === 'relation').map((ty) => [ty.name, ty.label]))
   // Le fichier exact vient du serveur (même écrivain que l'ajout) ; à la frappe,
   // la demande suit la saisie sans la précéder.
-  const request = useDeferredValue({ label, slug, archimate: info.name })
+  const request = useDeferredValue({ label, slug, archimate: info.name, ...(details ? { details } : {}) })
   const preview = useQuery({
     queryKey: ['carto-type-preview', spaceId, branchId, request],
     queryFn: () => api.previewCartoType(spaceId, branchId, request),

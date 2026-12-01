@@ -39,6 +39,7 @@ export function documentPath(documentType: string | null, identity: Record<strin
       return text('name') ? `/domaines/${text('name')}` : null
     case 'dataset':
     case 'relation_dataset':
+    case 'metrique_dataset':
     case 'reference_dataset':
       return text('domain') ? `/domaines/${text('domain')}` : null
     case 'source':
@@ -68,7 +69,8 @@ function cartoTypePath(file: PublicationFile): string | null {
 
 export function problemMessage(t: Translate, p: PublicationProblem): string {
   if (p.rule === 'carto') {
-    const what = t(`cartoProblem_${p.message_code}`, { defaultValue: p.message_code })
+    // Le détail (valeur en cause) sert aux messages des modèles et processus (8b97e443).
+    const what = t(`cartoProblem_${p.message_code}`, { detail: p.args.detail ?? '', defaultValue: p.message_code })
     return p.args.field ? `${p.args.field} · ${what}` : what
   }
   return t(`validation_${p.message_code}`, { ...p.args, defaultValue: p.message_code })

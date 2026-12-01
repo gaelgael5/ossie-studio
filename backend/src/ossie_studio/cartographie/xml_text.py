@@ -1,0 +1,178 @@
+"""Retouches ciblées du texte d'un fichier XML de la cartographie (BPMN, DMN).
+
+Ossie garde ces fichiers **tels quels** : il n'y change que ce qui doit l'être (l'`id`
+du document, une référence `urban:reference` vers un objet), par des retouches du
+texte. Un fichier venu d'un autre outil garde ses préfixes, ses extensions, ses
+commentaires et son dessin (enabler 1d35290d pour le BPMN, c68594d6 pour le DMN).
+
+La référence est l'extension des composants `urban-bpmn` et `urban-dmn`, même balise
+et même espace de noms : `<urban:reference cle="…" type="…"/>` dans
+`extensionElements`, ignorée par les autres outils.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+
+from ossie_studio.cartographie.errors import CartographieError
+
+URBAN_NS = "https://github.com/gaelgael5/urban-bpmn/schema/1.0"
+
+_START_TAG = r"<(?:(?P<prefix>[A-Za-z_][\w.-]*):)?{name}(?=[\s/>])[^>]*>"
+_ID_ATTR = re.compile(r"""(\sid\s*=\s*)(["'])(.*?)\2""", re.DOTALL)
+_NAME_ATTR = re.compile(r"""(\sname\s*=\s*)(["'])(.*?)\2""", re.DOTALL)
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def start_tag(text: str, name: str, start: int = 0) -> re.Match[str] | None:
+    """La première balise ouvrante `<x:name …>` (ou sans préfixe) à partir de `start`,
+    hors commentaires et instructions."""
+    pattern = re.compile(_START_TAG.format(name=re.escape(name)), re.DOTALL)
+    position = start
+    while True:
+        found = pattern.search(text, position)
+        if found is None:
+            return None
+        before = text[: found.start()]
+        if before.rfind("<!--") > before.rfind("-->"):  # dans un commentaire
+            position = found.end()
+            continue
+        return found
+
+
+def escape_attr(value: str) -> str:
+    """Une valeur d'attribut XML (entre guillemets doubles)."""
+    return (
+        value.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+    )
+
+
+def reference_xml(key: str, type_slug: str) -> str:
+    """La référence vers un objet, l'espace de noms déclaré sur elle."""
+    type_attr = f' type="{type_slug}"' if type_slug else ""
+    return f'<urban:reference xmlns:urban="{URBAN_NS}" cle="{key}"{type_attr}/>'
+
+
+def without_urban_references(text: str, inner: str) -> str:
+    """`inner` sans ses références `urban:reference`, quel que soit leur préfixe : celui
+    déclaré en tête du fichier (bpmn.io) ou sur la balise elle-même (Ossie)."""
+    declared = re.findall(r"xmlns:([A-Za-z_][\w.-]*)\s*=\s*[\"']" + re.escape(URBAN_NS), text)
+    for prefix in set(declared):
+        name = re.escape(prefix) + r":reference"
+        inner = re.sub(rf"<{name}\b[^>]*/>", "", inner)
+        inner = re.sub(rf"<{name}\b[^>]*>.*?</{name}\s*>", "", inner, flags=re.DOTALL)
+    return inner
+
+
+def direct_child(text: str, start: int, position: int) -> bool:
+    """Vrai si la balise en `position` est un enfant direct de l'élément ouvert juste
+    avant `start` : seul du blanc ou des commentaires les séparent."""
+    return _COMMENT.sub("", text[start:position]).strip() == ""
+
+
+def with_id(text: str, element: str, key: str, missing: str) -> str:
+    """Le même texte, l'`id` du premier `element` remplacé par la clé (ajouté s'il
+    manque). Rien d'autre ne change. Sans `element` : CartographieError `missing`."""
+    tag = start_tag(text, element)
+    if tag is None:
+        raise CartographieError(missing)
+    original = tag.group(0)
+    found = _ID_ATTR.search(original)
+    if found:
+        changed = original[: found.start(3)] + key + original[found.end(3) :]
+    else:
+        name_end = len(tag.group("prefix") or "") + (2 if tag.group("prefix") else 1)
+        name_end += len(element)
+        changed = f'{original[:name_end]} id="{key}"{original[name_end:]}'
+    return text[: tag.start()] + changed + text[tag.end() :]
+
+
+def with_name(text: str, element: str, name: str, missing: str) -> str:
+    """Le même texte, le nom du premier `element` remplacé (ajouté s'il manque)."""
+    tag = start_tag(text, element)
+    if tag is None:
+        raise CartographieError(missing)
+    original = tag.group(0)
+    value = escape_attr(name)
+    found = _NAME_ATTR.search(original)
+    if found:
+        changed = original[: found.start(3)] + value + original[found.end(3) :]
+    else:
+        name_end = len(f"{tag.group('prefix')}:" if tag.group("prefix") else "") + len(element) + 1
+        changed = f'{original[:name_end]} name="{value}"{original[name_end:]}'
+    return text[: tag.start()] + changed + text[tag.end() :]
+
+
+def _after_leading(text: str, position: int, leading: Iterable[str]) -> int:
+    """La position après les premiers enfants directs nommés dans `leading` (par
+    exemple `documentation` en BPMN, `description` en DMN, qui précèdent
+    `extensionElements` dans les schémas)."""
+    names = tuple(leading)
+    while names:
+        rest = text[position:]
+        stripped = _COMMENT.sub(lambda m: " " * len(m.group(0)), rest)
+        offset = len(stripped) - len(stripped.lstrip())
+        found = re.match(r"<(?:(?P<prefix>[A-Za-z_][\w.-]*):)?(?P<name>[\w.-]+)", stripped[offset:])
+        if found is None or found.group("name") not in names:
+            return position
+        prefix = f"{found.group('prefix')}:" if found.group("prefix") else ""
+        open_end = text.find(">", position + offset)
+        if text[open_end - 1] == "/":  # enfant vide, écrit en une balise
+            position = open_end + 1
+            continue
+        closing = f"</{prefix}{found.group('name')}>"
+        close = text.find(closing, open_end)
+        if close == -1:
+            return position
+        position = close + len(closing)
+    return position
+
+
+def with_reference(
+    text: str,
+    element: str,
+    key: str | None,
+    type_slug: str,
+    *,
+    missing: str,
+    leading: Iterable[str] = (),
+) -> str:
+    """Le même texte, le premier `element` rattaché à l'objet `key` (None : rattachement
+    retiré). Seule la référence change, dans son `extensionElements` (créé au besoin,
+    après les enfants `leading`, retiré s'il ne reste rien) ; le reste est intact."""
+    tag = start_tag(text, element)
+    if tag is None:
+        raise CartographieError(missing)
+    prefix = f"{tag.group('prefix')}:" if tag.group("prefix") else ""
+    opening = tag.group(0)
+    reference = reference_xml(key, type_slug) if key is not None else ""
+    if opening.endswith("/>"):  # élément vide, écrit en une balise
+        if key is None:
+            return text
+        body = f"<{prefix}extensionElements>{reference}</{prefix}extensionElements>"
+        return (
+            text[: tag.start()] + opening[:-2].rstrip() + ">" + body + f"</{prefix}{element}>"
+            + text[tag.end() :]
+        )  # fmt: skip
+    after = _after_leading(text, tag.end(), leading)
+    close = text.find(f"</{prefix}{element}>", tag.end())
+    ext = start_tag(text, "extensionElements", after)
+    direct = ext is not None and close != -1 and ext.start() < close
+    if ext is not None and direct and direct_child(text, after, ext.start()):
+        ext_prefix = f"{ext.group('prefix')}:" if ext.group("prefix") else ""
+        if ext.group(0).endswith("/>"):  # conteneur vide, écrit en une balise
+            if key is None:
+                return text[: ext.start()] + text[ext.end() :]
+            body = f"<{ext_prefix}extensionElements>{reference}</{ext_prefix}extensionElements>"
+            return text[: ext.start()] + body + text[ext.end() :]
+        ext_close = text.find(f"</{ext_prefix}extensionElements>", ext.end())
+        inner = without_urban_references(text, text[ext.end() : ext_close])
+        if not reference and not inner.strip():  # plus rien : le conteneur part aussi
+            end = ext_close + len(f"</{ext_prefix}extensionElements>")
+            return text[: ext.start()] + text[end:]
+        return text[: ext.end()] + reference + inner + text[ext_close:]
+    if key is None:
+        return text
+    body = f"<{prefix}extensionElements>{reference}</{prefix}extensionElements>"
+    return text[:after] + body + text[after:]

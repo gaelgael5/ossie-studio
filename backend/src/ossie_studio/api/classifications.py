@@ -15,6 +15,7 @@ from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.governance import actions
 from ossie_studio.governance.repo import Level, Scheme, new_id, read_schemes
+from ossie_studio.governance.usage import classification_usages
 from ossie_studio.governance.yaml_io import (
     SchemeImportError,
     export_scheme_yaml,
@@ -108,7 +109,21 @@ async def list_schemes(
     branch_id: uuid.UUID,
 ) -> dict[str, object]:
     ctx = await gov_ctx(conn, crypto, workdir, space_id, branch_id)
-    return {"schemes": [_scheme_payload(s) for s in await ctx.read(read_schemes)]}
+    schemes, usages = await ctx.read(lambda root: (read_schemes(root), classification_usages(root)))
+    # « Utilisé par : n assets · n champs » sur chaque niveau et sur le schéma, annoncé
+    # avant un renommage ou une suppression (ticket 71b8151e).
+    out = []
+    for scheme in schemes:
+        payload = _scheme_payload(scheme)
+        used = usages.schemes.get(scheme.id)
+        payload["used_assets"] = used.assets if used else 0
+        payload["used_fields"] = used.fields if used else 0
+        for level in payload["levels"]:  # type: ignore[union-attr]
+            usage = usages.levels.get((scheme.id, str(level["name"])))  # type: ignore[index]
+            level["used_assets"] = usage.assets if usage else 0  # type: ignore[index]
+            level["used_fields"] = usage.fields if usage else 0  # type: ignore[index]
+        out.append(payload)
+    return {"schemes": out}
 
 
 @router.get("/invalid-values")

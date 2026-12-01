@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
@@ -90,7 +90,7 @@ CLEANED_ON_OPEN = frozenset({"model_document_unused"})
 
 # Ordre d'écriture des clés (celui du contrat).
 _NODE_GEOMETRY = ("x", "y", "relatif", "dx", "dy", "l", "h")
-_CONNECTION_GEOMETRY = ("ancre_source", "ancre_cible", "points", "libelle")
+_CONNECTION_GEOMETRY = ("ancre_source", "ancre_cible", "points", "libelle", "libelles")
 _LABEL = ("position", "dx", "dy")
 _BLOCK = ("type", "name", "documentation", "properties")
 
@@ -119,7 +119,25 @@ def is_warning(problem: Problem) -> bool:
 def contract_schema() -> dict[str, Any]:
     """Le JSON Schema du modèle hydraté livré avec `urban-archimate`."""
     data: dict[str, Any] = json.loads(CONTRACT_SCHEMA.read_text(encoding="utf-8"))
+    _declare_label_positions(data)
     return data
+
+
+def _declare_label_positions(schema: dict[str, Any]) -> None:
+    """urban-archimate 0.2.1 écrit la position des étiquettes de rang 1 et plus sous
+    `libelles` (ticket 159bdc09), mais le schéma livré avec le paquet ne la déclare pas
+    et refuse toute clé en trop : un modèle dont on a déplacé une 2e étiquette serait
+    refusé à l'enregistrement. Ossie la déclare ici en attendant le correctif du paquet
+    (ticket urban-archimate 7cbe2459) ; sans effet dès que le schéma la porte."""
+    connection = schema.get("$defs", {}).get("geometrieConnexion", {})
+    props = connection.get("properties")
+    if not isinstance(props, dict) or "libelles" in props or "libelle" not in props:
+        return
+    props["libelles"] = {
+        "type": "object",
+        "propertyNames": {"pattern": "^[1-9][0-9]*$"},
+        "additionalProperties": props["libelle"],
+    }
 
 
 def _validator(schema: dict[str, Any]) -> Draft202012Validator:
@@ -407,8 +425,17 @@ def _connection(geo: dict[str, Any]) -> dict[str, Any]:
     if "points" in out:
         out["points"] = [_Flow({k: _number(p[k]) for k in ("x", "y")}) for p in out["points"]]
     if "libelle" in out:
-        out["libelle"] = _Flow({k: _number(v) for k, v in _ordered(out["libelle"], _LABEL).items()})
+        out["libelle"] = _label_geometry(out["libelle"])
+    if "libelles" in out:
+        out["libelles"] = {
+            rank: _label_geometry(geo)
+            for rank, geo in sorted(out["libelles"].items(), key=lambda rg: int(rg[0]))
+        }
     return out
+
+
+def _label_geometry(geo: dict[str, Any]) -> _Flow:
+    return _Flow({k: _number(v) for k, v in _ordered(geo, _LABEL).items()})
 
 
 @dataclass
@@ -599,13 +626,20 @@ def rule_block(
     """Le bloc de règles d'un objet : celui de son type de l'espace, sinon celui du
     type ArchiMate sur lequel ce type repose, sinon le bloc par défaut (None : aucun)."""
     cat = cat or catalog()
-    section = rules.relationships if _is_relation(space, cat, obj) else rules.elements
+    return _type_block(rules, obj.type, _is_relation(space, cat, obj), space) or rules.default
+
+
+def _type_block(
+    rules: Rules, type_slug: str, is_relation: bool, space: Cartographie
+) -> dict[str, Any] | None:
+    """Le bloc propre à un type de l'espace, ou à son type ArchiMate (None : aucun)."""
+    section = rules.relationships if is_relation else rules.elements
     by_type = {str(b.get("type")): b for b in section}
-    ctype = space.types.get(obj.type)
-    for candidate in (obj.type, ctype.archimate if ctype else None):
+    ctype = space.types.get(type_slug)
+    for candidate in (type_slug, ctype.archimate if ctype else None):
         if candidate is not None and candidate in by_type:
             return by_type[candidate]
-    return rules.default
+    return None
 
 
 def check_rules(rules: Rules, path: str, space: MapView, cat: Catalog) -> list[Problem]:
@@ -1121,15 +1155,31 @@ RELATIONS_GROUP = "relations"
 
 
 def toolbox(
-    space: Cartographie, viewpoint: str = "", cat: Catalog | None = None
+    space: Cartographie,
+    viewpoint: str = "",
+    cat: Catalog | None = None,
+    elements: Iterable[str] = (),
+    placed: Iterable[str] = (),
 ) -> list[dict[str, Any]]:
     """La boîte à outils d'une vue : un outil (libellé, pictogramme, identifiant
     `type/CLÉ`, que le composant rend tel quel au délégué de pose) par objet existant
     de l'espace, rangé par type, puis les relations existantes. Le point de vue de la
     vue (s'il en a un) filtre les types. Aucun outil de création d'objet (Gael :
-    « juste ceux qui existent déjà ») ; notes et cadres viennent du composant."""
+    « juste ceux qui existent déjà ») ; notes et cadres viennent du composant.
+
+    Relations existantes (ticket da6d73de, Gael : « que celles existantes par rapport
+    aux éléments qui sont dans le diagramme ») : seulement celles dont la source et la
+    cible sont toutes deux parmi les éléments du modèle (`elements`, `type/CLÉ` ou clé
+    seule), moins celles déjà posées dans la vue (`placed`). L'écran y passe les
+    éléments posés sur la vue courante, pas tous ceux du modèle (Gael : « les relations
+    possibles par rapport aux objets sur la zone de travail »). Moins de deux éléments
+    distincts, pas de groupe des relations (Gael : « moins de deux objets la liste des
+    relations est vide ») : une relation d'un objet vers lui-même n'est pas proposée seule."""
     cat = cat or catalog()
     vp = viewpoints().get(viewpoint) if viewpoint else None
+    wanted = {space.resolve(e) or e for e in elements}
+    relatable = len(wanted) >= 2
+    shown = {space.resolve(p) or p for p in placed}
     groups: list[dict[str, Any]] = []
     relations: list[dict[str, Any]] = []
     for ctype in sorted(space.types.values(), key=lambda t: (t.title.casefold(), t.slug)):
@@ -1140,7 +1190,13 @@ def toolbox(
             space.objects_of(ctype.slug), key=lambda po: (po[1].name.casefold(), po[1].key)
         )
         if base.is_relation:
-            relations += [_relation_tool(space, obj, base.icon()) for _path, obj in objects]
+            if not relatable:
+                continue
+            relations += [
+                _relation_tool(space, obj, base.icon())
+                for _path, obj in objects
+                if obj.ref not in shown and set(space.ends(obj)) <= wanted
+            ]
         elif objects:
             tools = [
                 {"cle": o.ref, "libelle": o.name or o.key, "icone": base.icon()}
@@ -1178,11 +1234,89 @@ def drop(
     out: dict[str, Any] = {"objet": {"chemin": path, "data": model_document(space, obj)}}
     ctype = space.types.get(obj.type)
     if ctype is not None:
-        out["schemaType"] = {"chemin": type_path(ctype.slug), "data": ctype.document()}
+        out["schemaType"] = {
+            "chemin": type_path(ctype.slug),
+            "data": space.component_type(ctype.slug),
+        }
     block = rule_block(with_default(read.rules or Rules(), space, cat), obj, space, cat)
     if block is not None:
         out["regles"] = block
     return out
+
+
+def _end_info(space: Cartographie, ref: str) -> dict[str, Any]:
+    obj = space.objects[ref][1]
+    ctype = space.types.get(obj.type)
+    return {
+        "ref": ref,
+        "cle": obj.key,
+        "nom": obj.name or obj.key,
+        "type_title": ctype.title if ctype else obj.type,
+        "archimate": space.archimate(ref),
+    }
+
+
+def connect_choices(
+    read: DiagramRead, space: Cartographie, source: str, target: str, cat: Catalog | None = None
+) -> dict[str, Any]:
+    """Ce que montre la fenêtre « Relier » (délégué `connect` d'urban-archimate, ticket
+    b7e31e48), quand on relie deux objets du diagramme (`type/CLÉ` ou clé seule) :
+
+    - les relations existantes de la source vers la cible, avec leur document tel que
+      le reçoit le composant (extrémités en clé seule). Seulement dans le sens tiré
+      (bug b064d1cb, Gael : « la fenêtre affiche également des flux qui vont dans
+      l'autre sens, c'est un bug ») : celles de la cible vers la source se retrouvent
+      en tirant la liaison dans l'autre sens. `sens` reste dans la réponse (toujours
+      « direct ») pour ne pas rompre le contrat du composant ;
+    - les schémas et blocs de règles propres des types de relation en jeu (ceux des
+      relations existantes et ceux que l'on peut créer de la source vers la cible) ;
+    - les clés déjà prises dans chacun de ces types (clé proposée d'une nouvelle).
+
+    Rien n'est écrit : une relation nouvelle est écrite à l'enregistrement du modèle.
+    Refus nommé si l'un des deux objets n'existe pas."""
+    cat = cat or catalog()
+    ends: list[str] = []
+    for given in (source, target):
+        found = space.resolve(given)
+        if found is None:
+            raise CartographieError("object_not_found", status=404, key=given)
+        ends.append(found)
+    src, dst = ends
+    existing = []
+    for ref, (path, obj) in space.objects.items():
+        between = space.ends(obj)
+        if obj.source is None or between != (src, dst):
+            continue
+        ctype = space.types.get(obj.type)
+        existing.append(
+            {
+                "ref": ref,
+                "cle": obj.key,
+                "nom": obj.name or obj.key,
+                "type": obj.type,
+                "type_title": ctype.title if ctype else obj.type,
+                "archimate": space.archimate(ref),
+                "sens": "direct",
+                "objet": {"chemin": path, "data": model_document(space, obj)},
+            }
+        )
+    existing.sort(key=lambda e: (str(e["nom"]).casefold(), str(e["ref"])))
+    creatable = [t.slug for t in space.relation_types(src, dst, cat)]
+    slugs = [s for s in dict.fromkeys([str(e["type"]) for e in existing] + creatable)]
+    rules = with_default(read.rules or Rules(), space, cat)
+    blocks = [_type_block(rules, slug, True, space) for slug in slugs]
+    return {
+        "source": _end_info(space, src),
+        "cible": _end_info(space, dst),
+        "existantes": existing,
+        "schemasType": [
+            {"chemin": type_path(slug), "data": space.component_type(slug)}
+            for slug in slugs
+            if slug in space.types
+        ],
+        "regles": [b for b in dict((id(b), b) for b in blocks if b is not None).values()],
+        "cles": {slug: sorted(o.key for _p, o in space.objects_of(slug)) for slug in slugs},
+    }
 
 
 # --- Enregistrer depuis le composant (ticket c3dd045c) ------------------------------------
@@ -1340,7 +1474,7 @@ def hydrate(read: DiagramRead, space: Cartographie) -> dict[str, Any]:
     out["regles"] = {"chemin": diagram.rules, "data": rules.document()}
     out["graphique"] = {"chemin": diagram.graphic, "data": read.graphic.document()}
     out["types"] = [
-        {"chemin": type_path(slug), "data": space.types[slug].document()}
+        {"chemin": type_path(slug), "data": space.component_type(slug)}
         for slug in used
         if slug in space.types
     ]

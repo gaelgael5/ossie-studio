@@ -48,9 +48,7 @@ def _plugin_payload(plugin: Plugin, stored: dict[str, str]) -> dict[str, object]
 async def list_code_plugins(_: SourcesRead) -> dict[str, object]:
     """Les parseurs de code choisissables sur une source Git (pour l'écran de
     déclaration). Accessible dès qu'on peut voir les sources."""
-    return {
-        "plugins": [{"id": p.id, "label": p.label, "globs": p.globs()} for p in code_plugins()]
-    }
+    return {"plugins": [{"id": p.id, "label": p.label, "globs": p.globs()} for p in code_plugins()]}
 
 
 @router.get("/plugins")

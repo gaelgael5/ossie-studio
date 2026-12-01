@@ -96,6 +96,7 @@ async def test_ajouter_atelier_sur_interaction_metier(space: ApiSpace) -> None:
         "slug": "atelier",
         "title": "Atelier",
         "archimate": "BusinessInteraction",
+        "details": "",
         "path": "cartographie/types/atelier.schema.yaml",
         "properties": 0,
         "objects": 0,
@@ -314,6 +315,16 @@ async def test_retirer_une_propriete_utilisee_refuse(space: ApiSpace) -> None:
     assert broken.status_code == 409
     assert broken.json()["error"] == "carto_type_objects_invalid"
     assert broken.json()["error_args"]["objects"] == 1
+
+    # Bug dbbb3d31 : retrait confirmé à l'écran (`drop_removed`) → type et objets écrits.
+    dropped = await space.client.put(
+        _url(space, "/types/processus-de-vente"),
+        json={"schema": {**detail["document"], "properties": {}}, "drop_removed": True},
+    )
+    assert dropped.status_code == 200, dropped.text
+    assert dropped.json()["usage"] == {}
+    obj = (await space.client.get(_url(space, "/objets/processus-de-vente/PRC-1"))).json()
+    assert "canal" not in obj["properties"]
 
 
 async def test_supprimer_un_type(space: ApiSpace) -> None:

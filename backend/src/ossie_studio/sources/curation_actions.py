@@ -8,23 +8,31 @@ révision du brouillon (None si rien n'a changé) et les chemins touchés.
 Mode strict (agent) : un champ inconnu est refusé (`UnknownFieldsError`) au
 lieu d'être ignoré, comme l'écran le fait. Un agent qui se trompe de nom de
 champ doit le savoir.
+
+Chaque geste qui écrit un asset fait suivre leurs assets aux datasets dérivés des
+domaines, dans le même enregistrement (`domains.follow`, ticket f4cf2f77) : les
+effets à signaler et les fichiers de domaine touchés sont rendus à part des
+chemins d'assets.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ossie_studio.domains.follow import Change, Followed, follow_source
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.governance.classification_resolve import check_declaration
-from ossie_studio.governance.repo import Scheme, read_schemes
+from ossie_studio.governance.repo import Scheme, read_certs, read_schemes
+from ossie_studio.governance.tags import normalize_tag_id
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers.conventions import load_schema
-from ossie_studio.sources.asset_files import extend_name
+from ossie_studio.sources.asset_files import extend_name, load_asset, write_asset
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import (
+    AssetNotRetainedError,
     ReviewDecisions,
     ReviewResult,
     apply_review_fn,
@@ -105,16 +113,48 @@ class CurationTarget:
 class WriteResult:
     # Repère de révision du brouillon (`draft:<n>`), None si rien n'a changé.
     revision: str | None
-    # Chemins du dépôt touchés dans le brouillon (vide si rien n'a changé).
+    # Chemins d'assets touchés dans le brouillon (vide si rien n'a changé).
     paths: list[str] = field(default_factory=list)
+    # Effets sur les datasets dérivés des domaines, à signaler (ticket f4cf2f77).
+    domain_changes: list[Change] = field(default_factory=list)
+    # Fichiers de domaine touchés par ce suivi (chemins du dépôt).
+    domain_paths: list[str] = field(default_factory=list)
+
+
+def domain_changes(result: WriteResult) -> dict[str, Any]:
+    """Les effets sur les domaines, pour une réponse (écran ou agent)."""
+    return {"domain_changes": [asdict(c) for c in result.domain_changes]}
 
 
 def asset_repo_path(slug: str, path: str) -> str:
     return f"{source_rel_dir(slug)}/{ASSETS_DIR}/{path}"
 
 
-def _result(revision: str | None, slug: str, paths: list[str]) -> WriteResult:
-    return WriteResult(revision, [asset_repo_path(slug, p) for p in paths] if revision else [])
+def _following(
+    slug: str, inner: Callable[[Path], None], followed: Followed
+) -> Callable[[Path], None]:
+    """`inner`, puis le suivi des datasets dérivés des assets de la source."""
+
+    def write(root: Path) -> None:
+        inner(root)
+        result = follow_source(root, slug)
+        followed.changes[:] = result.changes
+        followed.paths[:] = result.paths
+
+    return write
+
+
+def _result(
+    revision: str | None, slug: str, paths: list[str], followed: Followed | None = None
+) -> WriteResult:
+    if not revision:
+        return WriteResult(revision)
+    return WriteResult(
+        revision,
+        [asset_repo_path(slug, p) for p in paths],
+        list(followed.changes) if followed else [],
+        list(followed.paths) if followed else [],
+    )
 
 
 def _touched_files(assets: Path, path: str, inner: Callable[[Path], None], root: Path) -> list[str]:
@@ -165,8 +205,11 @@ async def retain(
             _check_fields(safe_source_path(root, slug) / RAW_DIR / path, fields)
         inner(root)
 
-    revision = await target.write(f"curation {slug} : retenir {path}", write)
-    return _result(revision, slug, [path])
+    followed = Followed()
+    revision = await target.write(
+        f"curation {slug} : retenir {path}", _following(slug, write, followed)
+    )
+    return _result(revision, slug, [path], followed)
 
 
 async def retain_many(target: CurationTarget, slug: str, paths: list[str]) -> WriteResult:
@@ -184,8 +227,11 @@ async def retain_many(target: CurationTarget, slug: str, paths: list[str]) -> Wr
             retain_asset_fn(slug, path, None)(root)
             written.append(path)
 
-    revision = await target.write(f"curation {slug} : retenir {len(unique)} objet(s)", write)
-    return _result(revision, slug, written)
+    followed = Followed()
+    revision = await target.write(
+        f"curation {slug} : retenir {len(unique)} objet(s)", _following(slug, write, followed)
+    )
+    return _result(revision, slug, written, followed)
 
 
 async def remove(target: CurationTarget, slug: str, path: str) -> WriteResult:
@@ -196,8 +242,11 @@ async def remove(target: CurationTarget, slug: str, path: str) -> WriteResult:
     def write(root: Path) -> None:
         touched[:] = _touched_files(safe_assets_path(root, slug), path, inner, root)
 
-    revision = await target.write(f"curation {slug} : retirer {path}", write)
-    return _result(revision, slug, touched)
+    followed = Followed()
+    revision = await target.write(
+        f"curation {slug} : retirer {path}", _following(slug, write, followed)
+    )
+    return _result(revision, slug, touched, followed)
 
 
 async def enrich(
@@ -210,16 +259,103 @@ async def enrich(
     """Poser ou retirer l'enrichissement de l'objet et de ses champs. Seules les
     clés données changent (une valeur vide retire la clé). Lève
     AssetNotRetainedError si l'asset n'existe pas."""
-    inner = enrich_asset_fn(slug, path, object_values, field_values)
     touched: list[str] = []
 
     def write(root: Path) -> None:
         if target.strict:
             _check_fields(safe_assets_path(root, slug) / path, list(field_values))
+        values = _keep_certification(root, slug, path, object_values)
+        inner = enrich_asset_fn(slug, path, values, field_values)
         touched[:] = _touched_files(safe_assets_path(root, slug), path, inner, root)
 
-    revision = await target.write(f"curation {slug} : enrichir {path}", write)
-    return _result(revision, slug, touched)
+    followed = Followed()
+    revision = await target.write(
+        f"curation {slug} : enrichir {path}", _following(slug, write, followed)
+    )
+    return _result(revision, slug, touched, followed)
+
+
+def _cert_tags(root: Path) -> set[str]:
+    return {normalize_tag_id(c.tag) for c in read_certs(root) if c.tag}
+
+
+def _keep_certification(
+    root: Path, slug: str, path: str, object_values: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Les tags d'un asset donnés à l'enrichissement sont ses tags **ordinaires** : le
+    tag de sa certification ne s'y montre pas (ticket bee7bfb1), il est donc repris de
+    l'asset tel quel, jamais perdu."""
+    if object_values is None or "tags" not in object_values:
+        return object_values
+    asset_file = safe_assets_path(root, slug) / path
+    if not asset_file.is_file():
+        return object_values
+    cert_tags = _cert_tags(root)
+    current = load_asset(asset_file).get("x-tags")
+    kept = (
+        [t for t in current if normalize_tag_id(str(t)) in cert_tags]
+        if isinstance(current, list)
+        else []
+    )
+    given = [t for t in object_values["tags"] or [] if normalize_tag_id(str(t)) not in cert_tags]
+    return {**object_values, "tags": given + kept}
+
+
+class CertificationRefusedError(Exception):
+    """Niveau introuvable, ou restreint sans la capacité « Gouvernance : certifier »."""
+
+    def __init__(self, code: str, status: int, certification: str) -> None:
+        super().__init__(code)
+        self.code = code
+        self.status = status
+        self.certification = certification
+
+
+async def certify(
+    target: CurationTarget, slug: str, path: str, certification: str, *, can_certify: bool
+) -> WriteResult:
+    """Assigner un niveau de certification à un asset (ticket bee7bfb1) : son tag est
+    écrit dans `x-tags`, à la place de tout autre tag de certification (un seul niveau
+    par asset). `certification` vide retire le niveau. Un niveau restreint demande la
+    capacité « Gouvernance : certifier » (`can_certify`). Lève AssetNotRetainedError
+    ou CertificationRefusedError."""
+    touched: list[str] = []
+
+    def change(root: Path) -> None:
+        asset_file = safe_assets_path(root, slug) / path
+        if not asset_file.is_file():
+            raise AssetNotRetainedError(path)
+        certs = read_certs(root)
+        chosen = None
+        if certification:
+            chosen = next((c for c in certs if c.id == certification), None)
+            if chosen is None or not chosen.tag:
+                raise CertificationRefusedError("certification_not_found", 404, certification)
+            if chosen.restricted and not can_certify:
+                raise CertificationRefusedError("certification_restricted", 403, certification)
+        cert_tags = {normalize_tag_id(c.tag) for c in certs if c.tag}
+        asset = load_asset(asset_file)
+        current = asset.get("x-tags")
+        tags = [
+            t
+            for t in (current if isinstance(current, list) else [])
+            if normalize_tag_id(str(t)) not in cert_tags
+        ]
+        if chosen is not None:
+            tags.append(normalize_tag_id(chosen.tag))
+        if tags:
+            asset["x-tags"] = tags
+        else:
+            asset.pop("x-tags", None)
+        write_asset(asset_file, asset)
+
+    def write(root: Path) -> None:
+        touched[:] = _touched_files(safe_assets_path(root, slug), path, change, root)
+
+    followed = Followed()
+    intent = f"curation {slug} : certifier {path} ({certification or 'aucun niveau'})"
+    revision = await target.write(intent, _following(slug, write, followed))
+    return _result(revision, slug, touched, followed)
 
 
 class ClassificationRefusedError(Exception):
@@ -277,8 +413,11 @@ async def classify(
         inner = classify_asset_fn(slug, path, obj, per_field)
         touched[:] = _touched_files(safe_assets_path(root, slug), path, inner, root)
 
-    revision = await target.write(f"curation {slug} : classer {path}", write)
-    return _result(revision, slug, touched)
+    followed = Followed()
+    revision = await target.write(
+        f"curation {slug} : classer {path}", _following(slug, write, followed)
+    )
+    return _result(revision, slug, touched, followed)
 
 
 async def refresh(target: CurationTarget, slug: str, paths: list[str] | None) -> WriteResult:
@@ -295,8 +434,11 @@ async def refresh(target: CurationTarget, slug: str, paths: list[str] | None) ->
     if not changed:
         return WriteResult(None)
     intent = f"curation {slug} : rafraîchir {len(changed)} asset(s) : {', '.join(changed)}"
-    revision = await target.write(intent, refresh_assets_fn(slug, changed))
-    return _result(revision, slug, changed)
+    followed = Followed()
+    revision = await target.write(
+        intent, _following(slug, refresh_assets_fn(slug, changed), followed)
+    )
+    return _result(revision, slug, changed, followed)
 
 
 # --- Règles de tri ------------------------------------------------------------------------
@@ -399,10 +541,14 @@ async def apply_review(
     WorkdirError « review_stale » avant toute écriture : les décisions visaient
     une comparaison qui n'est plus la bonne. Un changement non décidé est laissé
     tel quel. Plus de point de reprise (ticket docflow aad1d3c6)."""
+    followed = Followed()
     revision = await target.write(
         f"curation {slug} : décisions de revue appliquées",
-        apply_review_fn(slug, decisions),
+        _following(slug, apply_review_fn(slug, decisions), followed),
         expect_head=head_sha,
     )
-    paths = review_paths(slug, decisions) if revision else []
-    return WriteResult(revision, paths)
+    if not revision:
+        return WriteResult(revision)
+    return WriteResult(
+        revision, review_paths(slug, decisions), list(followed.changes), list(followed.paths)
+    )

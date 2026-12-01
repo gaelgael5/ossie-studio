@@ -48,6 +48,13 @@ FIXTURE: dict[str, str] = {
     "cartographie/objets/document-metier/obj-commande.yaml": (
         "cle: OBJ-COMMANDE\ntype: document-metier\nnom: Commande\n"
     ),
+    # Une décision et son type `x-details: dmn`, pour le standard DMN (ticket 970e183d).
+    "cartographie/types/decision.schema.yaml": (
+        "title: Décision\nx-archimate: BusinessProcess\nx-details: dmn\ntype: object\n"
+    ),
+    "cartographie/objets/decision/dec-remise.yaml": (
+        "cle: DEC-REMISE\ntype: decision\nnom: Remise client\n"
+    ),
     "cartographie/regles/standard.rules.yaml": "lang: fr\n",
     # Une source, pour les règles de tri (ticket 71347227).
     "sources/ventes/manifest.yaml": dump_manifest(

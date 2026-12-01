@@ -68,7 +68,7 @@ class Impact:
     """Un lien du domaine touché par la modification : `follows` (renommage
     suivi) ou `removed` (le champ ou le dataset qu'il utilise disparaît)."""
 
-    kind: str  # relationship | reference
+    kind: str  # relationship | reference | metric
     name: str
     effect: str  # follows | removed
 
@@ -190,6 +190,13 @@ def _apply(
             impacts.append(Impact("reference", ref.name, "follows"))
         kept_refs.append(ref)
     domain.references = kept_refs
+
+    # Une métrique de modèle (ticket 68acadff) suit le renommage de ses datasets ; son
+    # expression, saisie à la main, n'est pas réécrite.
+    for m in domain.metrics:
+        if ds_renamed and old_name in m.datasets:
+            m.datasets = [new.name if d == old_name else d for d in m.datasets]
+            impacts.append(Impact("metric", m.name, "follows"))
     return impacts
 
 

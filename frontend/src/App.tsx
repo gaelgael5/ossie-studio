@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { type ReactElement, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
 import { Layout } from './components/Layout'
@@ -30,6 +30,9 @@ import { CartographiePage } from './pages/CartographiePage'
 import { CartoTypePage } from './cartographie/CartoTypePage'
 import { CartoObjectPage } from './cartographie/CartoObjectPage'
 import { CartoModelPage } from './cartographie/CartoModelPage'
+import { CartoDecisionPage } from './cartographie/CartoDecisionPage'
+import { ContratPage } from './contrats/ContratPage'
+import { ContratsPage } from './contrats/ContratsPage'
 import { CartoProcessPage } from './cartographie/CartoProcessPage'
 import { CartoImportRunPage, ReferentielImportRunPage } from './imports/ImportRunPage'
 import { ReferentielsPage } from './pages/ReferentielsPage'
@@ -59,7 +62,7 @@ function AfterLogin() {
 }
 
 /** Page réservée aux personnes connectées, qui y revient après la connexion. */
-function RequireLogin({ authenticated, children }: { authenticated: boolean; children: JSX.Element }) {
+function RequireLogin({ authenticated, children }: { authenticated: boolean; children: ReactElement }) {
   const location = useLocation()
   return authenticated ? children : <Navigate to={loginWithNext(location.pathname + location.search)} replace />
 }
@@ -103,7 +106,7 @@ function AppRoutes() {
   const caps = sessionCapabilities(session.data)
   // Un utilisateur authentifié mais sans la capacité est renvoyé à l'accueil ;
   // la vraie protection est côté serveur (403). Le routage ne fait que masquer.
-  const gate = (capability: string, element: JSX.Element) =>
+  const gate = (capability: string, element: ReactElement) =>
     !authenticated ? <Navigate to="/login" replace /> : caps.includes(capability) ? element : <Navigate to="/" replace />
 
   return (
@@ -164,6 +167,11 @@ function AppRoutes() {
         <Route path="/cartographie/modeles/:slug" element={gate('cartographie:read', <CartoModelPage />)} />
         <Route path="/cartographie/processus" element={gate('cartographie:read', <CartographiePage />)} />
         <Route path="/cartographie/processus/:key" element={gate('cartographie:read', <CartoProcessPage />)} />
+        <Route path="/cartographie/decisions" element={gate('cartographie:read', <CartographiePage />)} />
+        <Route path="/cartographie/decisions/:key" element={gate('cartographie:read', <CartoDecisionPage />)} />
+        {/* Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e). */}
+        <Route path="/contrats" element={gate('contrats:read', <ContratsPage />)} />
+        <Route path="/contrats/:key" element={gate('contrats:read', <ContratPage />)} />
         <Route path="/domaines" element={gate('curation:read', <DomainsPage />)} />
         <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
         <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />

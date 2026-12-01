@@ -2,8 +2,10 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoLinkChoices, CartoObjectReferentielLink } from '../apiClient'
+import type { CartoDisplay, CartoLinkChoices, CartoObjectReferentielLink } from '../apiClient'
 import type { Props } from './FoldedProperties'
+import { cartoObjectPath } from './ObjectsTab'
+import { ValueIcon, displayOf } from './ValueDisplay'
 
 // Les propriétés liées à un référentiel sur la fiche d'un objet (ticket 43478978) :
 // une liste des valeurs du référentiel (une clé composée se choisit d'un coup),
@@ -51,6 +53,7 @@ export function ReferentielFields({
   detailLinks,
   readOnly,
   onChange,
+  display,
 }: {
   choices: CartoLinkChoices | undefined
   values: Props
@@ -58,6 +61,8 @@ export function ReferentielFields({
   detailLinks: CartoObjectReferentielLink[]
   readOnly: boolean
   onChange: (next: Props) => void
+  /** Affichage par valeur du type (ticket 65cacaec) : l'icône en couleur devant la valeur. */
+  display?: CartoDisplay
 }) {
   const { t } = useTranslation()
   const links = choices?.links ?? []
@@ -70,50 +75,76 @@ export function ReferentielFields({
         const unchanged = link.properties.every((p) => same(values[p], saved[p]) || (blank(values[p]) && blank(saved[p])))
         const status = unchanged ? detailLinks.find((d) => d.referentiel === link.referentiel)?.status : undefined
         const first = link.properties.map((p) => values[p]).find((v) => !blank(v))
+        // Une icône seulement pour un lien à clé simple dont la valeur est connue.
+        const shown = link.properties.length === 1 && choice !== 'absent' ? displayOf(display, link.properties[0], first) : null
         const id = `carto-ref-${link.referentiel}-${link.properties.join('-')}`
         return (
           <div key={id} className="field">
             <label className="field-label" htmlFor={id}>
               {link.properties.join(' + ')}
+              {link.kind ? <span className="muted small"> · {link.title ?? link.referentiel}</span> : null}
             </label>
-            <select
-              id={id}
-              className="select"
-              value={String(choice)}
-              disabled={readOnly}
-              onChange={(e) => {
-                const next: Props = { ...values }
-                if (e.target.value === '') {
-                  for (const p of link.properties) delete next[p]
-                } else if (e.target.value !== 'absent') {
-                  const picked = link.choices[Number(e.target.value)]
-                  for (const p of link.properties) next[p] = picked.value[p]
-                }
-                onChange(next)
-              }}
-            >
-              <option value="">{t('cartoRefChoose')}</option>
-              {choice === 'absent' ? (
-                <option value="absent">{t('cartoRefAbsentOption', { value: currentLabel(link, values) })}</option>
-              ) : null}
-              {link.choices.map((c, i) => (
-                <option key={c.label} value={String(i)}>
-                  {c.hint ? `${c.label} — ${c.hint}` : c.label}
-                </option>
-              ))}
-            </select>
+            {/* Ticket 65cacaec (Gael : « L'affichage est double ») : en lecture, la valeur
+                avec son icône remplace la liste ; en édition, l'icône se met devant la liste. */}
+            {shown && readOnly ? (
+              <span className="carto-value-shown" data-testid={`carto-value-icon-${link.properties[0]}`}>
+                <ValueIcon svg={shown.svg} color={shown.color} label={shown.label} />
+                <span>{String(first)}</span>
+              </span>
+            ) : (
+              <div className="carto-value-select">
+                {shown ? (
+                  <span data-testid={`carto-value-icon-${link.properties[0]}`}>
+                    <ValueIcon svg={shown.svg} color={shown.color} label={shown.label} />
+                  </span>
+                ) : null}
+              <select
+                id={id}
+                className="select"
+                value={String(choice)}
+                disabled={readOnly}
+                onChange={(e) => {
+                  const next: Props = { ...values }
+                  if (e.target.value === '') {
+                    for (const p of link.properties) delete next[p]
+                  } else if (e.target.value !== 'absent') {
+                    const picked = link.choices[Number(e.target.value)]
+                    for (const p of link.properties) next[p] = picked.value[p]
+                  }
+                  onChange(next)
+                }}
+              >
+                <option value="">{t('cartoRefChoose')}</option>
+                {choice === 'absent' ? (
+                  <option value="absent">{t('cartoRefAbsentOption', { value: currentLabel(link, values) })}</option>
+                ) : null}
+                {link.choices.map((c, i) => (
+                  <option key={c.label} value={String(i)}>
+                    {c.hint ? `${c.label} — ${c.hint}` : c.label}
+                  </option>
+                ))}
+              </select>
+              </div>
+            )}
             {link.truncated ? <span className="field-hint">{t('cartoRefTruncated', { count: link.choices.length })}</span> : null}
             {choice === 'absent' ? (
-              <span className="field-error">{t('cartoRefValueStatus_absent')}</span>
+              <span className="field-error">{t(link.kind ? 'cartoConstraintValueAbsent' : 'cartoRefValueStatus_absent')}</span>
             ) : status && status !== 'empty' ? (
               <span className={status === 'found' ? 'field-hint' : 'field-error'}>{t(`cartoRefValueStatus_${status}`)}</span>
             ) : null}
-            {!blank(first) && choice !== 'absent' ? (
+            {/* Le lien suit la cible : la valeur dans son référentiel, l'objet visé (ticket
+                1a0b1abb) ; un dataset de domaine n'a pas de page à lui. */}
+            {!blank(first) && choice !== 'absent' && link.kind === undefined ? (
               <Link
                 className="small"
                 to={`/referentiels/${encodeURIComponent(link.referentiel)}?valeur=${encodeURIComponent(String(first))}`}
               >
                 {t('cartoRefValueSee')}
+              </Link>
+            ) : null}
+            {!blank(first) && choice !== 'absent' && link.kind === 'type' ? (
+              <Link className="small" to={cartoObjectPath(`${link.referentiel}/${String(first)}`)}>
+                {t('cartoConstraintObjectSee')}
               </Link>
             ) : null}
           </div>

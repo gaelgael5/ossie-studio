@@ -15,27 +15,20 @@ from httpx import AsyncClient
 
 from ossie_studio.mcp_surface import document_reads, document_type_lists
 from ossie_studio.mcp_surface.caller import McpCaller
-from ossie_studio.sources.collect_core import (
-    TechEntry,
-    TechManifest,
-    checksum,
-    dump_tech_manifest,
-)
-from ossie_studio.sources.contracts import OPENAPI_INDEX, ContractEntry, dump_index
+from ossie_studio.sources import source_actions
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from tests.mcp_helpers import call_tool
 from tests.space_fixture import ApiSpace, draft_write, forge_edit, make_api_space
 
 KEY = "src-index-key"
 AGENT = "src-index-agent"
-CONTRACT = b"openapi: 3.0.0\ninfo: {title: Api, version: '1'}\npaths: {}\n"
 
 
 def _manifest(slug: str, type_: str = "git", triage: list[Any] | None = None) -> str:
     parameters: dict[str, Any] = (
         {"repository": "o/r", "branch": "main", "parsers": ["csharp"]}
         if type_ == "git"
-        else {"url": "https://exemple.org/openapi.yaml"}
+        else {"database": "ventes"}
     )
     return dump_manifest(
         SourceManifest(
@@ -49,10 +42,6 @@ def _manifest(slug: str, type_: str = "git", triage: list[Any] | None = None) ->
     )
 
 
-def _entry(version: str, file: str) -> ContractEntry:
-    return ContractEntry(version, file, f"{version}.yaml", "3.0.0", "1", 0, 0, "2026-11-28", "gael")
-
-
 @pytest.fixture
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     api_space = await make_api_space(client, app, tmp_path)
@@ -61,19 +50,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
         api_space,
         {
             "sources/boutique/manifest.yaml": _manifest("boutique", triage=[rule]),
-            "sources/api/manifest.yaml": _manifest("api", "openapi"),
-            "sources/api/contrats/contrats.yaml": dump_index(
-                [_entry("v1", "v1.yaml"), _entry("v2", "v2.yaml")]
-            ),
-            "sources/api/contrats/v1.yaml": CONTRACT.decode(),
-            "sources/api/contrats/v2.yaml": CONTRACT.decode() + "# v2\n",
-            f"sources/api/raw/{OPENAPI_INDEX}": dump_tech_manifest(
-                TechManifest(
-                    entries={
-                        "v1.yaml": TechEntry(checksum(CONTRACT), ["a.schema.yaml"], "", "openapi")
-                    }
-                )
-            ),
+            "sources/api/manifest.yaml": _manifest("api", "postgres"),
             "sources/cassee/manifest.yaml": "slug: [ouvert\n",
             "sources/autre/manifest.yaml": _manifest("pas-autre"),
             "sources/sans/README.md": "rien\n",
@@ -132,19 +109,17 @@ def _no_source_file_read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(Path, "read_text", read_text)
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
-    for name in ("read_sources_tree", "read_contracts_view", "read_tri_rules_raw"):
-        monkeypatch.setattr(document_type_lists, name, forbidden)
+    monkeypatch.setattr(document_type_lists, "read_tri_rules_raw", forbidden)
+    # Les sources se lisent par le service commun (ticket 29e685a2).
+    monkeypatch.setattr(source_actions, "read_entries", forbidden)
     return seen
 
 
 CASES: list[tuple[str, dict[str, Any]]] = [
     ("source", {}),
-    ("source", {"filters": {"type": "openapi"}}),
+    ("source", {"filters": {"type": "postgres"}}),
     ("source", {"identity": {"source": "boutique"}}),
-    ("source", {"search": "openapi"}),
-    ("contrat", {}),
-    ("contrat", {"identity": {"source": "api"}}),
-    ("contrat", {"identity": {"source": "inconnue"}}),
+    ("source", {"search": "postgres"}),
     ("regles_tri", {}),
     ("regles_tri", {"identity": {"source": "boutique"}}),
 ]
@@ -172,7 +147,7 @@ async def test_meme_liste_sans_lire_les_fichiers(
 
 
 async def test_les_listes_rendent_ce_qu_on_attend(app: FastAPI, space: ApiSpace) -> None:
-    """La comparaison porte sur des listes non vides : erreurs de manifeste, collecte."""
+    """La comparaison porte sur des listes non vides : erreurs de manifeste."""
     ids = {"space_id": space.space_id, "branch_id": space.branch_id}
     error, sources = await _call(app, KEY, {**ids, "document_type": "source"})
     assert not error
@@ -181,9 +156,6 @@ async def test_les_listes_rendent_ce_qu_on_attend(app: FastAPI, space: ApiSpace)
     assert by_slug["autre"]["error"] == "slug_mismatch"
     assert by_slug["cassee"]["ok"] is False
     assert by_slug["boutique"]["ok"] is True and by_slug["boutique"]["version"]
-    error, contracts = await _call(app, KEY, {**ids, "document_type": "contrat"})
-    collected = {d["identity"]["version"]: d["collected"] for d in contracts["documents"]}
-    assert collected == {"v1": True, "v2": False}
     error, rules = await _call(app, KEY, {**ids, "document_type": "regles_tri"})
     assert {d["identity"]["source"]: d["rules"] for d in rules["documents"]}["boutique"] == 1
 

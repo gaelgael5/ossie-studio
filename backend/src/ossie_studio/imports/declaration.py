@@ -6,7 +6,8 @@ trois fichiers, dans le dossier d'imports que fixe sa cible (pour un référenti
                                   réglages de lecture (séparateur, encodage,
                                   ligne d'en-tête, pour le CSV ; feuille du
                                   classeur ; correspondances colonne → propriété),
-                                  stratégie de suppression
+                                  stratégie de suppression, nom d'origine du
+                                  fichier d'exemple
     <slug>.jslt                   le template JSLT
     <slug>.exemple.csv | .json    le fichier d'exemple (octets tels quels)
 
@@ -61,6 +62,10 @@ class ImportDeclaration:
     mapping: dict[str, str] = field(default_factory=dict)
     # Stratégie de suppression des éléments absents du fichier (ticket 6d36073b).
     deletion: str = KEEP
+    # Le nom d'origine du fichier d'exemple déposé (bug 41550d7b) : le fichier est rangé
+    # sous `example_name`, ce nom-ci est celui que la personne reconnaît. Vide : inconnu
+    # (déposé avant la correction, ou pas de fichier d'exemple).
+    example_file: str = ""
 
 
 @dataclass(frozen=True)
@@ -76,6 +81,24 @@ class Import:
 
 def example_name(slug: str, fmt: ImportFormat) -> str:
     return f"{slug}.exemple.{fmt}"
+
+
+# Longueur gardée d'un nom de fichier d'origine.
+_MAX_FILE_NAME = 200
+
+
+def original_name(file_name: str | None) -> str:
+    """Le nom d'origine d'un fichier déposé, sans chemin (le navigateur peut en
+    envoyer un, à barres obliques ou inverses) ni caractère de contrôle."""
+    name = (file_name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(ch for ch in name if ch.isprintable()).strip()
+    return "" if name in (".", "..") else name[:_MAX_FILE_NAME]
+
+
+def shown_example_name(decl: ImportDeclaration) -> str:
+    """Le nom du fichier d'exemple tel que la page et le journal le montrent : son
+    nom d'origine s'il est connu, son nom de rangement sinon."""
+    return decl.example_file or example_name(decl.slug, decl.format)
 
 
 def _known_encoding(name: str) -> bool:
@@ -120,6 +143,8 @@ def declaration_document(decl: ImportDeclaration) -> dict[str, Any]:
         data["mapping"] = dict(decl.mapping)
     if decl.deletion != KEEP:
         data["deletion"] = decl.deletion
+    if decl.example_file:
+        data["example_file"] = decl.example_file
     return data
 
 
@@ -150,4 +175,5 @@ def parse_declaration(slug: str, text: str) -> ImportDeclaration:
         mapping=mapping,
         # Un import enregistré en remplacement garde son comportement (ticket 6d36073b).
         deletion=str(data.get("deletion") or (ALL if data.get("mode") == "replace" else KEEP)),
+        example_file=str(data.get("example_file") or ""),
     )

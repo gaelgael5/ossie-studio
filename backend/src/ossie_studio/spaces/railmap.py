@@ -171,9 +171,7 @@ def build_railmap(
         is_merge = len(known_parents) >= 2
         first_parent = c.parents[0] if c.parents else None
         is_switch = bool(
-            first_parent is not None
-            and first_parent in owner
-            and owner[first_parent] != lane
+            first_parent is not None and first_parent in owner and owner[first_parent] != lane
         )
         version = versions_by_sha.get(sha)
         if sha in unpub:

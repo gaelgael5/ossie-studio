@@ -636,3 +636,184 @@ async def test_compte_rendu_des_erreurs_en_csv(space: ApiSpace) -> None:
         csv.reader(io.StringIO(broken.content.decode("utf-8").removeprefix("﻿")), delimiter=";")
     )
     assert rows[1][0].startswith("template")
+
+
+async def test_importer_avec_le_contenu_affiche_non_enregistre(space: ApiSpace) -> None:
+    """Ticket c8cdafe4 : template, stratégie et lecture de la page, sans les
+    enregistrer ; ce qui est enregistré ne change pas."""
+    await _declare(space, "application", APP_TEMPLATE)
+    shown = '{"cle": $.cle, "nom": "Affiché " + $.nom}'
+    answer = await space.client.post(
+        _url(space, "application", "/fichier/import"),
+        data={
+            "template": shown,
+            "deletion": "all",
+            "reading": '{"separator": ",", "encoding": "utf-8", "header": true}',
+        },
+        files={"file": ("f.csv", b"cle,nom\nAPP-01,Un\n", "text/csv")},
+    )
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert (body["new"], body["deletion"]) == (1, "all")
+    app_01 = await _object(space, "application/APP-01") or {}
+    assert app_01["name"] == "Affiché Un"
+    assert await _object(space, "application/APP-OLD") is None  # stratégie « all » appliquée
+    saved = (await space.client.get(_url(space, "application", "/fichier"))).json()
+    assert (saved["template"], saved["deletion"], saved["separator"]) == (APP_TEMPLATE, "keep", ";")
+    bad = await space.client.post(
+        _url(space, "application", "/fichier/import"),
+        data={"reading": "{pas du json"},
+        files={"file": ("f.csv", b"cle;nom\nAPP-02;Deux\n", "text/csv")},
+    )
+    assert bad.status_code == 422
+
+
+async def _relation(space: ApiSpace, key: str, source: str, target: str) -> None:
+    created = await space.client.post(
+        f"{space.base}/cartographie/objets",
+        json={"key": key, "type": "acces", "name": key, "source": source, "target": target},
+    )
+    assert created.status_code == 201, created.text
+
+
+async def test_supprimer_les_elements_crees_par_l_import(space: ApiSpace) -> None:
+    """Ticket e962319e : seuls les éléments créés par cet import partent ; un élément
+    encore utilisé est gardé ; rejouer ne change rien."""
+    await _declare(space, "processus", '{"cle": $.cle, "nom": $.nom}')
+    done = await _import(space, "processus", b"cle;nom\nPRC-A;A\nPRC-B;B\nPRC-C;C\n")
+    assert done.json()["new"] == 3
+    await _relation(space, "REL-1", "processus/PRC-A", "document/DOC-Y")
+    purge = await space.client.delete(_url(space, "processus", "/fichier/elements-crees"))
+    assert purge.status_code == 200, purge.text
+    body = purge.json()
+    assert (body["deleted"], body["kept_in_use"]) == (2, 1)
+    assert body["revision"]
+    assert await _object(space, "processus/PRC-B") is None
+    assert await _object(space, "processus/PRC-A") is not None  # relié : gardé
+    assert await _object(space, "processus/PRC-X") is not None  # pas créé par l'import
+    again = (await space.client.delete(_url(space, "processus", "/fichier/elements-crees"))).json()
+    assert (again["deleted"], again["revision"]) == (0, None)
+
+
+async def test_suppression_en_masse_des_objets(space: ApiSpace) -> None:
+    """Ticket b37d0fbe : un seul enregistrement ; un objet relié ou introuvable est
+    gardé avec sa raison ; une relation supprimée dans le même lot ne retient rien."""
+    await _relation(space, "REL-1", "processus/PRC-X", "document/DOC-Y")
+    url = f"{space.base}/cartographie/objets/suppression"
+    first = await space.client.post(
+        url, json={"refs": ["document/DOC-Y", "application/APP-OLD", "application/ABSENT"]}
+    )
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["deleted"] == ["application/APP-OLD"]
+    kept = {k["ref"]: k for k in body["kept"]}
+    assert kept["document/DOC-Y"]["reason"] == "in_use"
+    assert kept["document/DOC-Y"]["by"] == ["acces/REL-1"]
+    assert kept["application/ABSENT"]["reason"] == "not_found"
+    assert await _object(space, "application/APP-OLD") is None
+    second = (await space.client.post(url, json={"refs": ["acces/REL-1", "document/DOC-Y"]})).json()
+    assert sorted(second["deleted"]) == ["acces/REL-1", "document/DOC-Y"]
+    assert second["kept"] == []
+
+
+# --- Contraintes d'une propriété (ticket 1a0b1abb) -------------------------------------------
+
+APP_WITH_REF = {
+    "title": "Application",
+    "x-archimate": "ApplicationComponent",
+    "type": "object",
+    "properties": {
+        "criticite": {"type": "string", "enum": ["haute", "basse"]},
+        "processus_ref": {"type": "string"},
+    },
+}
+
+
+async def _constrain(space: ApiSpace, constraints: list[dict[str, str]]) -> Any:
+    return await space.client.put(
+        f"{space.base}/cartographie/types/application",
+        json={"schema": APP_WITH_REF, "constraints": constraints},
+    )
+
+
+async def test_contrainte_vers_un_type_de_la_cartographie(space: ApiSpace) -> None:
+    """Réglée avec le type ; la fiche propose les objets du type ; une clé inconnue est
+    refusée à l'écriture et taguée à l'import ; un nombre se compare en texte."""
+    saved = await _constrain(
+        space, [{"property": "processus_ref", "kind": "type", "target": "processus"}]
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["constraints"] == [
+        {"property": "processus_ref", "kind": "type", "target": "processus", "editable": True}
+    ]
+    choices = (
+        await space.client.get(f"{space.base}/cartographie/types/application/referentiels/valeurs")
+    ).json()["links"]
+    [entry] = [c for c in choices if c.get("kind") == "type"]
+    assert (entry["properties"], entry["title"]) == (["processus_ref"], "Processus")
+    assert [c["label"] for c in entry["choices"]] == ["PRC-X"]
+    url = f"{space.base}/cartographie/objets"
+    bad = await space.client.post(
+        url,
+        json={
+            "key": "APP-1",
+            "type": "application",
+            "name": "A",
+            "properties": {"processus_ref": "PRC-NON"},
+        },
+    )
+    assert bad.status_code == 400, bad.text
+    [problem] = bad.json()["error_args"]["problems"]
+    assert (problem["code"], problem["field"]) == ("property_constraint_unknown", "processus_ref")
+    good = await space.client.post(
+        url,
+        json={
+            "key": "APP-1",
+            "type": "application",
+            "name": "A",
+            "properties": {"processus_ref": "PRC-X"},
+        },
+    )
+    assert good.status_code == 201, good.text
+    await _declare(
+        space, "application", '{"cle": $.cle, "nom": $.nom, "proprietes": {"processus_ref": $.p}}'
+    )
+    tagged = await _import(space, "application", b"cle;nom;p\nAPP-2;B;PRC-X\nAPP-3;C;INCONNU\n")
+    assert tagged.status_code == 409, tagged.text
+    [line] = tagged.json()["error_args"]["report"]["tagged_lines"]
+    assert line["key"] == "APP-3"
+    assert line["tags"][0]["code"] == "property_constraint_unknown"
+
+
+async def test_contrainte_invalide_refusee_et_lien_compose_garde(space: ApiSpace) -> None:
+    """Un type inconnu ou une propriété absente : refus nommé ; enlever la contrainte
+    retire la section du fichier d'extension."""
+    unknown = await _constrain(
+        space, [{"property": "processus_ref", "kind": "type", "target": "inexistant"}]
+    )
+    assert unknown.status_code == 400, unknown.text
+    codes = {p["code"] for p in unknown.json()["error_args"]["problems"]}
+    assert "constraint_type_unknown" in codes
+    missing = await _constrain(
+        space, [{"property": "absente", "kind": "type", "target": "processus"}]
+    )
+    assert missing.status_code == 400
+    await _constrain(space, [{"property": "processus_ref", "kind": "type", "target": "processus"}])
+    cleared = await _constrain(space, [])
+    assert cleared.json()["constraints"] == []
+
+
+def test_contrainte_vers_un_domaine_compare_les_noms_de_datasets(tmp_path: Path) -> None:
+    """Domaine : la valeur doit être le nom d'un dataset ; un nombre se compare en texte."""
+    from ossie_studio.cartographie.constraints import (
+        Constraint,
+        ConstraintIndex,
+        absent_constraint_values,
+    )
+
+    index = ConstraintIndex(tmp_path, lambda slug: {"99"} if slug == "processus" else set())
+    index._cache[("domaine", "ventes")] = {"commandes", "clients"}
+    constraints = [Constraint("ds", "domaine", "ventes"), Constraint("p", "type", "processus")]
+    absent = absent_constraint_values({"ds": "factures", "p": 99.0}, constraints, index)
+    assert absent == [(constraints[0], "factures")]
+    assert absent_constraint_values({"ds": "clients", "p": 99}, constraints, index) == []

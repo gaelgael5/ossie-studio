@@ -22,6 +22,9 @@ import type {
 } from '@jsonforms/core'
 import { JsonForms, JsonFormsDispatch, withJsonFormsControlProps, withJsonFormsLayoutProps } from '@jsonforms/react'
 import { IconButton } from '../components/IconButton'
+import { ValueIcon } from '../components/ValueIcon'
+import { MarkdownDialog } from '../components/MarkdownDialog'
+import { FlowContractsEditor } from '../contrats/FlowContractsControl'
 import {
   type Control,
   type Schema,
@@ -45,15 +48,16 @@ import { objectUiSchema } from './uischema'
 // un clic sur la valeur ouvre le champ sur cette ligne seulement. Une valeur modifiée
 // porte un trait de la couleur primaire ; une erreur s'affiche sous le champ.
 //
-// Deux variantes partagent ces rendus : « inline » (édition en place, lignes de 28 px)
-// et « inspector » (grille compacte, lignes de 24 px).
+// Trois variantes partagent ces rendus : « inline » (édition en place, lignes de 28 px),
+// « inspector » (grille compacte, lignes de 24 px) et « form » (libellé au-dessus du
+// champ, aide dessous, valeur dans un cadre : Inspecteur d'un type, ticket cfb09a1b).
 
 const EMPTY = '—'
 
 /** Une erreur de validation telle que JSON Forms la rend (AJV, version de JSON Forms). */
 type ErrorObject = Parameters<NonNullable<JsonFormsI18nState['translateError']>>[0]
 
-export type SheetVariant = 'inline' | 'inspector'
+export type SheetVariant = 'inline' | 'inspector' | 'form'
 
 interface SheetContextValue {
   /** Les données de la fiche et leur remontée immédiate (JSON Forms ne remonte ses
@@ -68,6 +72,7 @@ interface SheetContextValue {
   readOnly: boolean
   editing: string | null
   setEditing: (path: string | null) => void
+  variant: SheetVariant
   /** Sections repliables (Inspecteur) : les titres repliés. */
   foldable: boolean
   folded: Set<string>
@@ -85,6 +90,7 @@ const SheetContext = createContext<SheetContextValue>({
   readOnly: true,
   editing: null,
   setEditing: () => undefined,
+  variant: 'inline',
   foldable: false,
   folded: new Set(),
   toggleFold: () => undefined,
@@ -205,14 +211,39 @@ function shortDate(value: string, lang: string): string {
   return date.toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-/** La valeur en lecture : texte normal, tiret atténué si vide. */
+/** L'icône réglée pour une valeur d'énumération (`x-icons`, valeur → tracé, couleur,
+ *  libellé) : l'affichage personnalisé d'une propriété contrainte (tickets 65cacaec et
+ *  10283112). */
+function enumIcon(schema: Schema, value: unknown): ReactNode {
+  const icons = (schema['x-icons'] ?? {}) as Record<string, { svg?: unknown; color?: unknown; label?: unknown }>
+  const icon = isEmpty(value) ? undefined : icons[String(value)]
+  if (!icon || typeof icon.svg !== 'string' || typeof icon.color !== 'string') return null
+  return <ValueIcon svg={icon.svg} color={icon.color} label={typeof icon.label === 'string' ? icon.label : String(value)} size={16} />
+}
+
+/** La valeur en lecture : texte normal, tiret atténué si vide (en formulaire : « Non
+ *  renseigné », ou « Non » pour un interrupteur). */
 function ValueView({ schema, value, control }: { schema: Schema; value: unknown; control: Control }) {
   const { t, i18n } = useTranslation()
-  if (isEmpty(value)) return <span className="pg-empty">{EMPTY}</span>
+  const form = useContext(SheetContext).variant === 'form'
+  if (isEmpty(value)) {
+    if (!form) return <span className="pg-empty">{EMPTY}</span>
+    return <span className="pg-empty">{control === 'switch' ? t('pgNo') : t('pgFormEmpty')}</span>
+  }
   if (control === 'switch') {
     return value ? <span>{t('pgYes')}</span> : <span className="pg-empty">{t('pgNo')}</span>
   }
-  if (control === 'segmented' || control === 'select') return <span>{enumLabel(schema, value)}</span>
+  if (control === 'segmented' || control === 'select') {
+    const icon = enumIcon(schema, value)
+    return icon ? (
+      <span className="pg-enum-icon">
+        {icon}
+        {enumLabel(schema, value)}
+      </span>
+    ) : (
+      <span>{enumLabel(schema, value)}</span>
+    )
+  }
   if (control === 'scale') {
     const range = scaleOf(schema)
     const n = Number(value)
@@ -301,6 +332,7 @@ function Editor({
             className={`pg-seg${value === option ? ' active' : ''}`}
             onClick={() => choose(option)}
           >
+            {enumIcon(schema, option)}
             {enumLabel(schema, option)}
           </button>
         ))}
@@ -309,7 +341,8 @@ function Editor({
   }
   if (control === 'select') {
     const unset = typeof schema['x-unset'] === 'string' ? (schema['x-unset'] as string) : t('refPanelEmptyOption')
-    return (
+    const icon = enumIcon(schema, value)
+    const select = (
       <select autoFocus aria-label={label} className="select pg-input" value={isEmpty(value) ? '' : String(value)} onChange={(e) => choose(enumValue(schema, e.target.value))}>
         <option value="">{unset}</option>
         {(enumOf(schema) ?? []).map((option) => (
@@ -318,6 +351,15 @@ function Editor({
           </option>
         ))}
       </select>
+    )
+    // Une liste native ne montre que du texte : l'icône de la valeur choisie à côté.
+    return icon ? (
+      <span className="pg-enum-icon">
+        {icon}
+        {select}
+      </span>
+    ) : (
+      select
     )
   }
   if (control === 'switch') {
@@ -461,6 +503,8 @@ function Row({
   hint?: string
   children: ReactNode
 }) {
+  // En formulaire, l'aide se lit sous le libellé plutôt qu'au survol.
+  const form = useContext(SheetContext).variant === 'form'
   return (
     <div className={`pg-row${modified ? ' modified' : ''}${messages.length > 0 ? ' invalid' : ''}`} data-testid={`pg-row-${path}`}>
       <span className="pg-name" title={hint || label}>
@@ -468,6 +512,7 @@ function Row({
         {required ? <span className="pg-required">{' *'}</span> : null}
         {mark ? <span className="pg-mark">{mark}</span> : null}
       </span>
+      {form && hint ? <span className="pg-help">{hint}</span> : null}
       <div className="pg-cell">
         {children}
         {messages.length > 0 ? <span className="pg-error">{messages.join(' · ')}</span> : null}
@@ -502,6 +547,8 @@ function SheetControl(props: ControlProps) {
   const initial = useRef<unknown>(undefined)
   const valueButton = useRef<HTMLButtonElement>(null)
   const wasOpen = useRef(false)
+  // Ticket ae88ff34 : un champ multiligne se lit et se rédige dans une fenêtre, en Markdown.
+  const [long, setLong] = useState(false)
   useEffect(() => {
     // Ligne refermée : le focus revient sur sa valeur (Tab reprend de là).
     if (wasOpen.current && !open) valueButton.current?.focus()
@@ -525,6 +572,40 @@ function SheetControl(props: ControlProps) {
   }
   const onBlur = (e: FocusEvent<HTMLDivElement>) => {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) close()
+  }
+  if (control === 'textarea') {
+    const text = isEmpty(data) ? '' : String(data)
+    return (
+      <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hint}>
+        {editable || text ? (
+          <button
+            ref={valueButton}
+            type="button"
+            className="pg-value"
+            aria-label={t(editable ? 'pgEditValue' : 'pgReadValue', { name })}
+            onClick={() => setLong(true)}
+          >
+            <ValueView schema={schema as Schema} value={data} control={control} />
+          </button>
+        ) : (
+          <span className="pg-value pg-value-static">
+            <ValueView schema={schema as Schema} value={data} control={control} />
+          </span>
+        )}
+        {long ? (
+          <MarkdownDialog
+            title={name}
+            initial={text}
+            readOnly={!editable}
+            onApply={(next) => {
+              set(next.trim() === '' ? undefined : next.replace(/\n+$/, ''))
+              setLong(false)
+            }}
+            onClose={() => setLong(false)}
+          />
+        ) : null}
+      </Row>
+    )
   }
   return (
     <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hint}>
@@ -712,7 +793,25 @@ const controlIs = (control: Control) => and(isControl, schemaMatches((s) => cont
 const SIMPLE_CONTROLS: Control[] = ['segmented', 'select', 'scale', 'number', 'switch', 'chips', 'date', 'datetime', 'color', 'textarea', 'text']
 const sheetControl = withJsonFormsControlProps(SheetControl)
 
+/** Relation Flux → contrats (ticket 38b57b11) : la propriété de base `contrats` d'un
+ *  Flux se saisit en choisissant un contrat, puis une opération parmi les siennes. */
+function SheetFlowContracts(props: ControlProps) {
+  const { data, path, schema, label, required, errors, enabled, visible, handleChange } = props
+  const { modified, messages, editable, mark, starred } = useRowState(path, data, enabled, errors)
+  const change = useChange(handleChange)
+  if (!visible) return null
+  const name = label || path
+  return (
+    <Row path={path} label={name} required={Boolean(required) || starred} modified={modified} messages={messages} mark={mark} hint={hintOf(schema as Schema, name)}>
+      <FlowContractsEditor value={data} editable={editable} onChange={(next) => change(path, next)} />
+    </Row>
+  )
+}
+
+const isFlowContracts = and(isControl, schemaMatches((s) => Boolean((s as Record<string, unknown>)['x-flow-contracts'])))
+
 export const SHEET_RENDERERS: JsonFormsRendererRegistryEntry[] = [
+  { tester: rankWith(5, isFlowContracts), renderer: withJsonFormsControlProps(SheetFlowContracts) },
   { tester: rankWith(1, uiTypeIs('VerticalLayout')), renderer: withJsonFormsLayoutProps(SheetVertical) },
   { tester: rankWith(1, uiTypeIs('Group')), renderer: withJsonFormsLayoutProps(SheetGroup) },
   // Repli : un schéma sans type connu s'affiche en lecture, comme un texte.
@@ -790,6 +889,7 @@ export function PropertySheet({
       readOnly,
       editing,
       setEditing,
+      variant,
       foldable,
       folded,
       toggleFold: (name: string) =>
@@ -800,7 +900,7 @@ export function PropertySheet({
           return next
         }),
     }),
-    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, foldable, folded],
+    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded],
   )
   return (
     <SheetContext.Provider value={value}>

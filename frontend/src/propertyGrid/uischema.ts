@@ -29,7 +29,10 @@ export function sectionsOf(
   archimate?: string,
 ): Section[] {
   const props = Object.fromEntries(propertiesOf(schema))
+  // `x-masquee` : propriété masquée dans les grilles des objets, réglée dans son type
+  // (ticket cfb749d4) ; elle reste dans le schéma, donc validée, et dans l'objet.
   const all = propertiesOf(schema)
+    .filter(([, prop]) => !prop?.['x-masquee'])
     .map(([name]) => name)
     .filter((name) => !visible || visible.includes(name))
   const attributes = archimate ? all.filter((name) => Boolean(props[name]?.['x-archimate'])) : []

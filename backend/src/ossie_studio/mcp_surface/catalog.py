@@ -316,8 +316,9 @@ CATALOG: tuple[Primitive, ...] = (
         access="write",
         capability="sources:declare",
         description=(
-            "Declare a data source on a branch: Git repository, database, or OpenAPI (contracts "
-            "deposited later). Same checks as the screen. Written to the user's draft."
+            "Declare a data source on a branch: Git repository or database (contracts are "
+            "deposited in the Contracts space, deposit_contract). Same checks as the screen. "
+            "Written to the user's draft."
         ),
         person_only=True,
     ),
@@ -357,25 +358,30 @@ CATALOG: tuple[Primitive, ...] = (
         ),
         person_only=True,
     ),
+    # Déposer et retirer une version d'un contrat de l'espace Contrats (tickets e3ea0336,
+    # 118300dc) : Gael, « les MCP restent, juste ça bouge l'endroit où ça les stocke ».
     Primitive(
         id="deposit_contract",
-        domain="sources",
+        domain="contrats",
         access="write",
-        capability="sources:declare",
+        capability="contrats:write",
         description=(
-            "Deposit an OpenAPI contract (YAML or JSON text) on an OpenAPI source, under a "
-            "version name. Never replaces an existing version: remove it first. Written to "
-            "the user's draft."
+            "Deposit a file as a new version of a contract of the Contracts space, in the "
+            "contract's format (OpenAPI 3.x, GraphQL or WSDL 1.1); a file of another format is "
+            "refused. Never replaces an existing version: remove it first. Nothing is written "
+            "to raw. Written to the user's draft."
         ),
         person_only=True,
     ),
     Primitive(
         id="remove_contract",
-        domain="sources",
+        domain="contrats",
         access="write",
-        capability="sources:declare",
+        capability="contrats:write",
         description=(
-            "Remove a contract version from an OpenAPI source. Written to the user's draft."
+            "Remove a version from a contract of the Contracts space: a deposited file is "
+            "deleted, a version exposed from raw only leaves the contract (raw is untouched). "
+            "Written to the user's draft."
         ),
         person_only=True,
         destructive=True,
@@ -389,7 +395,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="spaces:read",
         description=(
             "Write a list of documents of any writable document type (map types, objects and "
-            "relationships, models, BPMN processes, reference-list models and values, "
+            "relationships, models, BPMN processes, DMN decisions, reference-list models and "
+            "values, "
             "governance, tag / classification / sorting rules, domains and their datasets, "
             "relationships and references) to the user's draft, all together or not at "
             "all (one draft change, never published). Each entry gives its document_type and "
@@ -420,7 +427,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="spaces:read",
         description=(
             "List the documents of one document type (list_document_types): map types, objects and "
-            "relationships, models, BPMN processes, reference lists, governance, rules, "
+            "relationships, models, BPMN processes, DMN decisions, reference lists, governance, "
+            "rules, "
             "domains and datasets, raw and asset schemas. Filters: identity fields as "
             "partial filters "
             "(e.g. identity={type: 'application'} for carto_objet, {referentiel: 'pays'} for "
@@ -464,7 +472,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="spaces:read",
         description=(
             "List every document type (map types, objects and relationships, models, "
-            "BPMN processes, reference lists, governance, rules, domains and datasets; raw "
+            "BPMN processes, DMN decisions, reference lists, governance, rules, domains and "
+            "datasets; raw "
             "and asset schemas, read-only): for each, whether it is writable (or the action "
             "that produces it), its identity fields and their "
             "format, the path rule (the system computes the path), the standard of its "
@@ -497,8 +506,9 @@ CATALOG: tuple[Primitive, ...] = (
             "Modify one document of the user's draft, given its document_type, identity and "
             "version "
             "(read_document), by operations set / add / remove. Paths are JSONPath (RFC 9535 "
-            "singular query, e.g. '$.proprietes.volume_jour') or, for a BPMN process, XPath "
-            "with the bpmn:, bpmndi:, dc:, di: and urban: prefixes; each path designates "
+            "singular query, e.g. '$.proprietes.volume_jour') or, for a BPMN process or a DMN "
+            "decision, XPath with the bpmn:, bpmndi:, dmn:, dmndi:, dc:, di: and urban: prefixes; "
+            "each path designates "
             "exactly one node. Frozen identity fields cannot change. The modified document is "
             "checked whole like the screen before writing; on refusal nothing is written and "
             "every error is returned with its path ($.operations[i].path for a malformed "

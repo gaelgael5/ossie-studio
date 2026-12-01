@@ -17,13 +17,14 @@ from pathlib import Path
 
 import yaml
 
-from ossie_studio.parsers.markdown import DOCS_DIR, DOCS_INDEX, dump_docs_index, parse_docs_index
-from ossie_studio.parsers.openapi_full import (
+from ossie_studio.parsers.contract_copies import (
     CONTRACTS_DIR,
-    CONTRACTS_INDEX,
+    COPY_KINDS,
+    CopyKind,
     dump_contracts_index,
     parse_contracts_index,
 )
+from ossie_studio.parsers.markdown import DOCS_DIR, DOCS_INDEX, dump_docs_index, parse_docs_index
 from ossie_studio.sources.collect import is_excluded
 from ossie_studio.sources.collect_core import (
     RAW_DIR,
@@ -66,7 +67,8 @@ def prune_excluded_raw(workdir: Path, slug: str, exclusions: list[str]) -> list[
     for index_file, tech in manifests.items():
         index_file.write_text(dump_tech_manifest(tech), encoding="utf-8")
     removed.extend(_prune_docs(raw_dir, exclusions))
-    removed.extend(_prune_contracts(raw_dir, exclusions))
+    for kind in COPY_KINDS.values():
+        removed.extend(_prune_contracts(raw_dir, exclusions, kind))
     return removed
 
 
@@ -91,14 +93,14 @@ def _prune_docs(raw_dir: Path, exclusions: list[str]) -> list[str]:
     return removed
 
 
-def _prune_contracts(raw_dir: Path, exclusions: list[str]) -> list[str]:
-    """Copies intégrales des contrats exclus (ticket e79d008f), d'après le
-    contrat d'origine porté par `contracts-index.yaml`."""
-    index_file = raw_dir / CONTRACTS_INDEX
+def _prune_contracts(raw_dir: Path, exclusions: list[str], kind: CopyKind) -> list[str]:
+    """Copies intégrales des contrats exclus (ticket e79d008f ; tous les formats
+    depuis c6725ef9), d'après le contrat d'origine porté par l'index du format."""
+    index_file = raw_dir / kind.index
     if not index_file.is_file():
         return []
     try:
-        entries = parse_contracts_index(index_file.read_text(encoding="utf-8"))
+        entries = parse_contracts_index(index_file.read_text(encoding="utf-8"), kind.format)
     except OSError:
         return []
     dropped = [path for path, e in entries.items() if is_excluded(e.source, exclusions)]

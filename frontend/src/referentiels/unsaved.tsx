@@ -40,6 +40,16 @@ interface Registry {
 
 const UnsavedContext = createContext<Registry | null>(null)
 
+// Les registres qui portent au moins une modification non enregistrée, tous écrans
+// confondus : lu hors de React, par le rechargement automatique après un
+// redéploiement (bug 77d48dad), qui ne doit pas déclencher la mire de sortie.
+const dirtyRegistries = new Set<object>()
+
+/** Vrai si un écran a des modifications non enregistrées. */
+export function hasUnsavedChanges(): boolean {
+  return dirtyRegistries.size > 0
+}
+
 export function UnsavedProvider({ children }: { children: ReactNode }) {
   const [entries, setEntries] = useState<Record<string, UnsavedState>>({})
   const live = useRef<Record<string, UnsavedState>>({})
@@ -58,8 +68,11 @@ export function UnsavedProvider({ children }: { children: ReactNode }) {
       next = { ...prev, [id]: state }
     }
     live.current = next
+    if (Object.values(next).some((s) => s.dirty)) dirtyRegistries.add(live)
+    else dirtyRegistries.delete(live)
     setEntries(next)
   }, [])
+  useEffect(() => () => void dirtyRegistries.delete(live), [])
   const value = useMemo(() => ({ entries, live, set, saves, discards }), [entries, set])
   // La garde de navigation a besoin d'un routeur de données (useBlocker) ; sous
   // un MemoryRouter (tests), seule l'alerte du navigateur reste.
@@ -165,7 +178,12 @@ export function useSaveDirty(prefixes: string[]): {
       if (!registry) return
       setBusy(true)
       try {
-        await Promise.all(pick(registry.live.current).map(([id]) => registry.saves.current[id]?.().catch(() => undefined)))
+        // L'un après l'autre, pas en parallèle (ticket 2c181a9d) : l'import et ses
+        // correspondances écrivent la même déclaration, deux écritures concurrentes
+        // du brouillon risquaient de s'écraser.
+        for (const [id] of pick(registry.live.current)) {
+          await registry.saves.current[id]?.().catch(() => undefined)
+        }
       } finally {
         setBusy(false)
       }

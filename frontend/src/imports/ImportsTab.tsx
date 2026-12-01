@@ -103,9 +103,9 @@ interface MappingState {
   save: { mutate: () => void; reset: () => void; isPending: boolean; error: unknown }
 }
 
-// Les choix de propriété des colonnes (ticket 47716786) restent en attente jusqu'à
-// « Enregistrer les correspondances » (Gael : le choix doit se voir comme une
-// modification à enregistrer) ; tenus par l'import, ils survivent au passage sur
+// Les choix de propriété des colonnes (ticket 47716786) restent en attente jusqu'au
+// bouton « Enregistrer » de l'en-tête (ticket 2c181a9d : plus de bouton propre sous
+// le tableau ; Gael : le choix doit se voir comme une modification à enregistrer) ; tenus par l'import, ils survivent au passage sur
 // l'onglet JSLT, et quitter l'écran avec des choix en attente le demande.
 function useMapping(imports: ImportsApi, slug: string, label: string, preview: ImportPreview | undefined, readOnly: boolean): MappingState {
   const { t } = useTranslation()
@@ -234,7 +234,7 @@ function ExampleTab({
   // dans la déclaration, reprise par « Résoudre le template ».
   const comparison = preview?.comparison ?? []
   const properties = preview?.properties ?? []
-  const { pending, setPending, dirty: mappingDirty, save: setMapping } = mapping
+  const { pending, setPending, save: setMapping } = mapping
   return (
     <div className="stack">
       <ErrorList
@@ -451,30 +451,6 @@ function ExampleTab({
               ))}
             </tbody>
           </table>
-          {mappingDirty ? (
-            <div className="row">
-              <BusyButton
-                type="button"
-                className="btn btn-primary btn-sm"
-                busy={setMapping.isPending}
-                busyText={t('refSaveBusy')}
-                onClick={() => setMapping.mutate()}
-              >
-                {t('refImportMappingSave')}
-              </BusyButton>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={setMapping.isPending}
-                onClick={() => {
-                  setPending({})
-                  setMapping.reset()
-                }}
-              >
-                {t('refCancel')}
-              </button>
-            </div>
-          ) : null}
         </div>
       ) : null}
     </div>
@@ -935,8 +911,19 @@ function ImportView({
             <ImportRunPanel
               imports={imports}
               detail={data}
-              // L'import lit ce qui est enregistré : tout doit l'être (ticket c7610715).
-              templateSaved={!dirty}
+              // L'import applique le contenu affiché, sans l'enregistrer (ticket
+              // c8cdafe4, Gael : « il faut le faire par rapport au contenu de la page
+              // pas encore enregistré ») ; plus de blocage « enregistrez d'abord ».
+              shown={
+                readOnly
+                  ? undefined
+                  : {
+                      template: templateDirty ? template ?? '' : undefined,
+                      deletion: deletionDirty ? pendingDeletion ?? undefined : undefined,
+                      reading: (readingDirty || pendingFile) && reading ? reading : undefined,
+                      example: pendingFile?.file,
+                    }
+              }
               readOnly={readOnly}
               toolbarHost={toolbarHost}
               leading={

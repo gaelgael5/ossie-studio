@@ -16,6 +16,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.cartographie.display import display_section, kept_display, parse_display
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import CartoObject, CartoType
 from ossie_studio.cartographie.referentiel_links import (
@@ -446,3 +447,107 @@ async def test_agent_refuse_une_valeur_absente(app: FastAPI, space: ApiSpace) ->
     assert not error, schema
     pays = schema["schema"]["properties"]["proprietes"]["properties"]["pays"]
     assert pays["x-referentiel"] == {"referentiel": "pays", "propriete": "code"}
+
+
+# --- Exhaustivité d'une propriété (ticket f16cdab5) ---------------------------------------
+
+
+async def test_exhaustivite_d_une_propriete(space: ApiSpace) -> None:
+    forge_edit(
+        space,
+        {
+            "cartographie/objets/application/app-03.yaml": (
+                "cle: APP-03\ntype: application\nnom: Sans pays\n"
+            ),
+            "cartographie/objets/application/app-04.yaml": (
+                "cle: APP-04\ntype: application\nnom: Encore\nproprietes:\n  pays: FR\n"
+            ),
+        },
+    )
+    answer = await space.client.get(_carto(space, "/types/application/proprietes/pays/valeurs"))
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert (body["objects"], body["empty"], body["other"]) == (4, 1, 0)
+    assert body["values"] == [{"value": "FR", "count": 2}, {"value": "IT", "count": 1}]
+    missing = await space.client.get(_carto(space, "/types/inconnu/proprietes/pays/valeurs"))
+    assert missing.status_code == 404
+
+
+# --- Supprimer un référentiel (ticket e2518639) --------------------------------------------
+
+
+async def test_supprimer_un_referentiel(space: ApiSpace) -> None:
+    refused = await space.client.delete(f"{space.base}/referentiels/pays")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"] == "referentiel_in_use"
+    assert refused.json()["error_args"]["types"] == "Application"
+    assert (await space.client.get(f"{space.base}/referentiels/pays")).status_code == 200
+    deleted = await space.client.delete(f"{space.base}/referentiels/sites")
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["deleted"] == "sites"
+    assert (await space.client.get(f"{space.base}/referentiels/sites")).status_code == 404
+    listed = (await space.client.get(f"{space.base}/referentiels")).json()["referentiels"]
+    names = [r["name"] for r in listed]
+    assert names == ["pays"]
+    assert (await space.client.delete(f"{space.base}/referentiels/inconnu")).status_code == 404
+
+
+# --- Affichage par valeur et référentiel d'icônes (ticket 65cacaec) -----------------------
+
+
+async def test_affichage_par_valeur_et_referentiel_d_icones(space: ApiSpace) -> None:
+    display = _carto(space, "/types/application/affichage")
+    body = (await space.client.get(display)).json()
+    assert body["icons"] is None
+    assert body["rules"] == []
+    assert body["properties"] == [
+        {
+            "property": "pays",
+            "referentiel": "pays",
+            "values": [
+                {"value": "DE", "hint": "Allemagne"},
+                {"value": "FR", "hint": "France"},
+            ],
+        }
+    ]
+    rule = {"value": "FR", "icon": "valide", "color": "#2E7D32"}
+    no_icons = await space.client.put(f"{display}/pays", json={"rules": [rule]})
+    assert no_icons.status_code == 400
+    assert no_icons.json()["error"] == "carto_display_icon_unknown"
+
+    created = await space.client.post(_carto(space, "/icones"))
+    assert created.status_code == 200, created.text
+    assert created.json()["created"] is True
+    again = await space.client.post(_carto(space, "/icones"))
+    assert again.json()["created"] is False
+
+    bad = await space.client.put(f"{display}/pays", json={"rules": [{**rule, "color": "vert"}]})
+    assert bad.status_code == 400
+    assert bad.json()["error"] == "carto_display_color_invalid"
+    twice = await space.client.put(f"{display}/pays", json={"rules": [rule, rule]})
+    assert twice.json()["error"] == "carto_display_value_invalid"
+    unlinked = await space.client.put(f"{display}/nom", json={"rules": [rule]})
+    assert unlinked.json()["error"] == "carto_display_not_referentiel"
+
+    saved = await space.client.put(f"{display}/pays", json={"rules": [rule]})
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert body["rules"] == [
+        {"property": "pays", "value": "FR", "icon": "valide", "color": "#2e7d32"}
+    ]
+    codes = [i["code"] for i in body["icons"]]
+    assert {"valide", "medaille"} <= set(codes) and codes == sorted(codes)
+    cleared = await space.client.put(f"{display}/pays", json={"rules": []})
+    assert cleared.json()["rules"] == []
+
+
+def test_affichage_suit_le_renommage_et_disparait_avec_le_lien() -> None:
+    rules = parse_display(
+        {"affichage": {"pays": {"FR": {"icone": "valide", "couleur": "#00aa00"}}}}
+    )
+    assert display_section(rules) == {"pays": {"FR": {"icone": "valide", "couleur": "#00aa00"}}}
+    renamed = kept_display(rules, {"pays": "pays_livraison"}, {"pays_livraison"})
+    assert [r.property for r in renamed] == ["pays_livraison"]
+    assert kept_display(rules, {}, set()) == []
+    with pytest.raises(CartographieError):
+        parse_display({"affichage": {"pays": {"FR": "valide"}}})

@@ -20,6 +20,7 @@ from typing import Any
 
 import asyncpg
 
+from ossie_studio.cartographie.format import FORMAT_PATH, effective_details
 from ossie_studio.cartographie.model import object_ref, split_ref
 from ossie_studio.doc_index import search
 from ossie_studio.doc_index.extract import ANY_TYPE, doc_key
@@ -30,6 +31,7 @@ from ossie_studio.repo_files import decoded_text, text_facts
 CARTO_TYPES = ("carto_type", "carto_objet")
 TEXT_FACT = "carto_text"
 PROCESS_FACT = "process"
+DECISION_FACT = "decision"
 
 
 def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
@@ -38,7 +40,13 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
 
     - un modèle, son graphique, un fichier de règles : leur texte (`carto_text`). Leurs
       problèmes dépendent de toute la cartographie : ils se calculent à la lecture ;
-    - un processus BPMN : ce que sa liste en montre (`process`, `process_summary`)."""
+    - un processus BPMN : ce que sa liste en montre (`process`, `process_summary`) ;
+    - une décision DMN : de même (`decision`, `decision_summary`, ticket 970e183d)."""
+    from ossie_studio.cartographie.decision import (
+        DECISION_SUFFIX,
+        DECISIONS_DIR,
+        decision_summary,
+    )
     from ossie_studio.cartographie.diagram import (
         GRAPHIC_SUFFIX,
         MODEL_SUFFIX,
@@ -59,6 +67,13 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
         except UnicodeDecodeError:
             return {PROCESS_FACT: {"readable": False}}
         return {PROCESS_FACT: process_summary(text)}
+    # Une décision DMN (ticket 970e183d) : ce que sa liste en montre.
+    if folder == DECISIONS_DIR and name.endswith(DECISION_SUFFIX):
+        try:
+            text = decoded_text(data)
+        except UnicodeDecodeError:
+            return {DECISION_FACT: {"readable": False}}
+        return {DECISION_FACT: decision_summary(text)}
     return None
 
 
@@ -107,7 +122,9 @@ def indexed_object(doc: IndexedDoc) -> IndexedObject | None:
 class IndexedCartographie:
     """Les types et objets lisibles d'une vue, rangés comme `Cartographie`."""
 
-    def __init__(self, snap: Snapshot) -> None:
+    def __init__(self, snap: Snapshot, *, migrated: bool = False) -> None:
+        # La vue porte le repère de format (ticket 2b16e67b), comme `Cartographie`.
+        self.migrated = migrated
         self.types: dict[str, dict[str, Any]] = {}
         # La version (empreinte Git) du fichier de chaque type.
         self.type_versions: dict[str, str] = {}
@@ -148,6 +165,14 @@ class IndexedCartographie:
         fields = self.types.get(type_slug)
         return str(fields.get("archimate") or "") if fields is not None else None
 
+    def details_of(self, type_slug: str) -> str:
+        """Comme `Cartographie.details_of`."""
+        fields = self.types.get(type_slug)
+        if fields is None:
+            return ""
+        archimate, declared = str(fields.get("archimate") or ""), str(fields.get("details") or "")
+        return effective_details(archimate, declared, self.migrated)
+
     def by_path(self) -> dict[str, IndexedObject]:
         """Comme `Cartographie.by_path`."""
         return {obj.path: obj for obj in self.objects.values()}
@@ -183,7 +208,8 @@ class IndexedCartographie:
 
 
 async def load(conn: asyncpg.Connection, key: ViewKey) -> IndexedCartographie:
-    return IndexedCartographie(await search.snapshot(conn, key, CARTO_TYPES))
+    snap = await search.snapshot(conn, key, CARTO_TYPES)
+    return IndexedCartographie(snap, migrated=await search.has_file(conn, key, FORMAT_PATH))
 
 
 async def users_from_index(conn: asyncpg.Connection, key: ViewKey, ref: str) -> list[str]:

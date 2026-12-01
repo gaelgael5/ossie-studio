@@ -24,8 +24,7 @@ from collections.abc import Mapping
 from dataclasses import asdict
 from typing import Any
 
-import yaml
-
+from ossie_studio.parsers.contract_copies import COPY_KINDS
 from ossie_studio.parsers.conventions import (
     SCHEMA_SUFFIX,
     SchemaReadError,
@@ -33,14 +32,7 @@ from ossie_studio.parsers.conventions import (
     load_schema,
 )
 from ossie_studio.parsers.markdown import DOCS_INDEX
-from ossie_studio.parsers.openapi_full import CONTRACTS_INDEX
-from ossie_studio.sources.collect_core import RAW_DIR, TechEntry, TechManifest, checksum
-from ossie_studio.sources.contracts import (
-    OPENAPI_INDEX,
-    ContractEntry,
-    ContractView,
-    parse_index,
-)
+from ossie_studio.sources.collect_core import RAW_DIR, TechEntry, TechManifest
 from ossie_studio.sources.curation import CurationObject, curation_objects
 from ossie_studio.sources.explorer import (
     ExplorerContract,
@@ -66,12 +58,10 @@ from ossie_studio.sources.explorer import (
 from ossie_studio.sources.manifest import ManifestError, SourceManifest, parse_manifest
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
-    CONTRATS_DIR,
-    CONTRATS_INDEX,
     MANIFEST_FILENAME,
     SOURCES_DIR,
 )
-from ossie_studio.sources.service import SourceEntry
+from ossie_studio.sources.service import SourceEntry, entry_of
 from ossie_studio.sources.tri import TriRule, compile_rules
 
 EXTEND_SUFFIX = ".extend.yaml"
@@ -253,16 +243,6 @@ def _manifest_json(text: str | None) -> dict[str, Any]:
     }
 
 
-def _contracts_index_json(text: str | None) -> list[dict[str, Any]] | None:
-    """Les contrats déposés (`contrats.yaml`) ; None s'il est illisible."""
-    if text is None:
-        return None
-    try:
-        return [e.to_mapping() for e in parse_index(text)]
-    except (yaml.YAMLError, KeyError, TypeError, ValueError, AttributeError):
-        return None
-
-
 def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
     """Les faits d'un fichier de `sources/<source>/` que l'index garde ; None pour les
     autres fichiers. Plusieurs rôles possibles pour un même fichier (un schéma nommé
@@ -276,11 +256,6 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
     if rel == MANIFEST_FILENAME:
         out["source_manifest"] = _source_meta_json(_text(data))
         out["manifest"] = _manifest_json(_text(data))
-    elif folder == CONTRATS_DIR and name:
-        if name == CONTRATS_INDEX:
-            out["contracts_index"] = _contracts_index_json(_text(data))
-        else:
-            out["contract_checksum"] = checksum(data)
     elif folder == RAW_DIR and name and "/" not in name:
         if is_schema_name(name):
             out["raw_schema"] = {
@@ -306,10 +281,14 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
                 if text is not None
                 else []
             )
-        if name == CONTRACTS_INDEX:
+        kind = next((k for k in COPY_KINDS.values() if k.index == name), None)
+        if kind is not None:
             text = _text(data)
             out["contracts"] = (
-                [[c.path, c.source, c.title, c.version, c.operations] for c in contracts_of(text)]
+                [
+                    [c.path, c.source, c.title, c.version, c.operations, c.format]
+                    for c in contracts_of(text, kind.format)
+                ]
                 if text is not None
                 else []
             )
@@ -406,10 +385,16 @@ class IndexedSource:
                 ExplorerDocument(d[0], d[1], int(d[2]), tuple(d[3]))
                 for d in facts(DOCS_INDEX, "docs") or []
             ],
-            contracts=[
-                ExplorerContract(c[0], c[1], c[2], c[3], int(c[4]))
-                for c in facts(CONTRACTS_INDEX, "contracts") or []
-            ],
+            contracts=sorted(
+                (
+                    ExplorerContract(
+                        c[0], c[1], c[2], c[3], int(c[4]), str(c[5]) if len(c) > 5 else kind.format
+                    )
+                    for kind in COPY_KINDS.values()
+                    for c in facts(kind.index, "contracts") or []
+                ),
+                key=lambda c: c.path,
+            ),
         )
 
     def entries(self, base_blobs: dict[str, str] | None = None) -> SourceEntries:
@@ -447,43 +432,17 @@ class IndexedSource:
         )
 
     def entry(self) -> SourceEntry:
-        """Comme une entrée de `read_sources_tree`."""
+        """Comme une entrée de `read_sources_tree`, par la même règle (`entry_of`)."""
         if MANIFEST_FILENAME not in self.files:
-            return SourceEntry(self.slug, None, "manifest_missing")
+            return entry_of(self.slug, None, "manifest_missing")
         facts = self._facts(MANIFEST_FILENAME, "manifest") or {}
-        if not facts.get("ok"):
-            return SourceEntry(self.slug, None, str(facts.get("reason") or "manifest_invalid"))
-        manifest = self.manifest()
-        assert manifest is not None
-        if manifest.slug != self.slug:
-            return SourceEntry(self.slug, None, "slug_mismatch")
-        return SourceEntry(self.slug, manifest, None)
+        reason = None if facts.get("ok") else str(facts.get("reason") or "manifest_invalid")
+        return entry_of(self.slug, self.manifest(), reason)
 
     def tri_rules_raw(self) -> list[dict[str, Any]]:
         """Comme `read_tri_rules_raw` : la section `triage` d'un manifeste conforme."""
         manifest = self.manifest()
         return list(manifest.triage) if manifest is not None else []
-
-    def contracts_view(self) -> list[ContractView]:
-        """Comme `read_contracts_view(workdir, slug)`."""
-        index = self._facts(f"{CONTRATS_DIR}/{CONTRATS_INDEX}", "contracts_index")
-        entries = [ContractEntry(**row) for row in index or []]
-        tech_rel = f"{RAW_DIR}/{OPENAPI_INDEX}"
-        tech = (
-            _tech_from_json(self._facts(tech_rel, "tech_manifest"))
-            if tech_rel in self.files
-            else None
-        )
-        views = []
-        for entry in entries:
-            collected = False
-            contract_rel = f"{CONTRATS_DIR}/{entry.file}"
-            if tech is not None and contract_rel in self.files:
-                found = tech.entries.get(entry.file)
-                checksum_now = self._facts(contract_rel, "contract_checksum")
-                collected = found is not None and found.checksum == checksum_now
-            views.append(ContractView(entry, collected))
-        return views
 
     def tri_rules(self) -> list[TriRule]:
         """Comme `read_tri_rules` : les règles d'un manifeste conforme (un manifeste

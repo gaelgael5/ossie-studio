@@ -15,7 +15,10 @@ def _put(view: Path, rel: str, text: str) -> None:
     target.write_text(text)
 
 
-MANIFEST = "version: 2\nslug: s\nlabel: S\ntype: openapi\nconnection: ''\nparameters: {}\n"
+MANIFEST = (
+    "version: 2\nslug: s\nlabel: S\ntype: postgres\nconnection: pg\n"
+    "parameters: {database: ventes}\n"
+)
 
 
 def test_yaml_illisible_erreur(tmp_path: Path) -> None:
@@ -27,7 +30,7 @@ def test_yaml_illisible_erreur(tmp_path: Path) -> None:
 
 
 def test_manifeste_invalide_erreur(tmp_path: Path) -> None:
-    _put(tmp_path, "sources/s/manifest.yaml", "version: 1\nslug: s\ntype: openapi\n")
+    _put(tmp_path, "sources/s/manifest.yaml", "version: 1\nslug: s\ntype: postgres\n")
     findings = run_rules(tmp_path)
     assert [(f.rule, f.message_code) for f in findings] == [("source_manifest", "manifest_invalid")]
     assert "label_required" in findings[0].args["fields"]

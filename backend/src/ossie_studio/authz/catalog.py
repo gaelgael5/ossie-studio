@@ -43,9 +43,25 @@ CATALOG: tuple[Domain, ...] = (
         ),
     ),
     # Référentiels : données de référence tenues dans l'espace (epic « Référentiels »).
-    Domain("referentiels", ("referentiels:read", "referentiels:write")),
+    # `internal_read` / `internal_write` (ticket 46a4c5cb) : voir, puis modifier, un
+    # référentiel marqué « usage interne de l'application » (`x-interne`). Elles
+    # s'ajoutent à `read` / `write` ; Gael : « les droits pour le voir sont à usage
+    # restreint et pour le modifier encore plus ».
+    Domain(
+        "referentiels",
+        (
+            "referentiels:read",
+            "referentiels:write",
+            "referentiels:internal_read",
+            "referentiels:internal_write",
+        ),
+    ),
     # Cartographie : types et objets ArchiMate tenus dans l'espace (epic « Cartographie »).
     Domain("cartographie", ("cartographie:read", "cartographie:write")),
+    # Contrats : l'espace Contrats, API et leurs versions (epic « Contrats », ticket
+    # 68127c0e). `read` voit l'espace et les badges « Exposé » de l'explorateur raw ;
+    # `write` crée, dépose, rédige, expose.
+    Domain("contrats", ("contrats:read", "contrats:write")),
     Domain("governance", ("governance:read", "governance:write", "governance:certify")),
     Domain("sources", ("sources:read", "sources:declare", "sources:collect")),
     Domain("parsing", ("parsing:read", "parsing:manage")),
@@ -70,7 +86,7 @@ ALL_CAPABILITIES: frozenset[str] = frozenset(
 # Capacités « déclinables par espace » : une équipe rattachée à un espace peut
 # les donner sur cet espace seulement. Ce sont les gestes faits DANS un espace
 # (sa lecture, ses branches, sa publication, ses versions, et le travail qu'il
-# porte : référentiels, cartographie, sources, curation, gouvernance). Toutes
+# porte : référentiels, cartographie, contrats, sources, curation, gouvernance). Toutes
 # les autres sont globales : administration (secrets, connexions, OIDC, profils,
 # utilisateurs, parseurs, profils agents, clés d'API, connexions d'agents) et
 # création d'un espace, qui ne se fait pas depuis l'intérieur d'un espace.
@@ -87,7 +103,8 @@ SPACE_SCOPED: frozenset[str] = frozenset(
     | {
         cap
         for domain in CATALOG
-        if domain.key in ("referentiels", "cartographie", "sources", "curation", "governance")
+        if domain.key
+        in ("referentiels", "cartographie", "contrats", "sources", "curation", "governance")
         for cap in domain.capabilities
     }
 )

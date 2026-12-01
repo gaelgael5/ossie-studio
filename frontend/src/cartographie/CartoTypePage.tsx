@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, cartoImports, sessionCapabilities } from '../apiClient'
-import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoTypeDetail } from '../apiClient'
+import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoComputed, CartoConstraint, CartoRelationComputed, CartoTypeDetail } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -11,19 +11,29 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import SchemaEditor from '../referentiels/SchemaEditor'
+import { technicalNames } from './propertySettings'
 import { fromVisual, modelText, parseModel } from '../referentiels/modelRules'
 import type { RefModel } from '../referentiels/modelRules'
 import { UnsavedProvider, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import { ImportsTab } from '../imports/ImportsTab'
+import { RelationLabels } from './RelationLabels'
+import { TypeDefinition } from './TypeDefinition'
+import { TypePresentations } from './TypePresentations'
+import { TypeViews } from './TypeViews'
 import { ArchimateIcon } from './ArchimateIcon'
 import { TypeObjects } from './TypeObjects'
-import { TypeReferentielLinks } from './TypeReferentielLinks'
+import { followConstraints, sameConstraints } from './ConstraintField'
+import { BASE_FIELDS, followComputed, sameComputed, sameRelationComputed } from './ComputedField'
 import { followProperties, PropertyCategories, sameCategories } from './PropertyCategories'
 import { RELATIONS, TypeRelations, readDeviations, writeDeviations } from './TypeRelations'
 import type { Deviations } from './TypeRelations'
 import { IconButton } from '../components/IconButton'
 import { TypeInspector } from './TypeInspector'
 import type { SaveProblem } from './TypeInspector'
+import { ProblemSummary } from './ProblemSummary'
+import { RelationRepair, isRepairable } from './RelationRepair'
+import { WikiHelp } from '../components/WikiHelp'
+import type { WikiTopic } from '../components/WikiHelp'
 
 // Fenêtre d'édition d'un type de cartographie (ticket 5c39d4df), sur le modèle de
 // l'onglet Modèle des Référentiels : propriétés de base ArchiMate en lecture
@@ -36,8 +46,19 @@ const EDITOR_ID = 'carto-type'
 const ARCHIMATE = 'x-archimate'
 // Ce que le fichier d'un type garde (format f8167ae1) : le reste serait perdu,
 // le serveur le refuse ; on le dit avant l'envoi.
-const TYPE_KEYS = new Set(['$schema', 'title', ARCHIMATE, 'type', 'properties', 'required', RELATIONS])
+// `x-details` : le document de détail d'un processus ou d'une décision (ticket 2b16e67b),
+// contrôlé par le serveur. Absent d'ici, il rendait tout type BPMN/DMN impossible à
+// enregistrer depuis son écran (bug 62320c92).
+const TYPE_KEYS = new Set(['$schema', 'title', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details'])
 type Tab = 'summary' | 'properties' | 'relations' | 'imports'
+
+// La page d'aide du wiki de chaque onglet (ticket ba275df4).
+const TAB_HELP: Record<Tab, WikiTopic> = {
+  summary: 'cartoTypeSummary',
+  properties: 'cartoTypeProperties',
+  relations: 'cartoTypeRelations',
+  imports: 'cartoTypeImports',
+}
 
 
 export function CartoTypePage() {
@@ -98,23 +119,85 @@ function CartoTypeScreen({ spaceId, branchId, slug }: { spaceId: string; branchI
   )
 }
 
+/**
+ * La fenêtre « Modifier le type » de la fiche d'un objet (ticket dc564209, Gael :
+ * « ça fait l'édition directement dans la fenêtre sans rebondir dans la gestion des
+ * types ») : l'onglet Propriétés du type, tel quel, par-dessus la fiche. Elle
+ * s'inscrit au registre des modifications de la fiche (pas de second fournisseur :
+ * la garde de navigation n'en supporte qu'un).
+ */
+export function TypeEditDialog({
+  spaceId,
+  branchId,
+  slug,
+  onClose,
+}: {
+  spaceId: string
+  branchId: string
+  slug: string
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const catalog = useQuery({
+    queryKey: ['carto-catalog'],
+    queryFn: () => api.getCartoCatalog(spaceId, branchId),
+    staleTime: Infinity,
+  })
+  const detail = useQuery({
+    queryKey: ['carto-type', spaceId, branchId, slug],
+    queryFn: () => api.getCartoType(spaceId, branchId, slug),
+  })
+  const errors = [
+    ...(catalog.error ? errorMessages(t, catalog.error) : []),
+    ...(detail.error ? errorMessages(t, detail.error) : []),
+  ]
+  return (
+    <div className="modal-backdrop">
+      <div role="dialog" aria-modal="true" aria-label={t('cartoEditTypeTitle', { type: detail.data?.title ?? slug })} className="panel modal-panel carto-type-dialog stack">
+        <ErrorList messages={errors} />
+        {detail.isLoading || catalog.isLoading ? <p className="muted">{t('loading')}</p> : null}
+        {errors.length > 0 ? (
+          <button type="button" className="btn btn-sm" onClick={onClose}>
+            {t('close')}
+          </button>
+        ) : null}
+        {detail.data && catalog.data ? (
+          <TypeEditor
+            key={detail.data.slug}
+            spaceId={spaceId}
+            branchId={branchId}
+            detail={detail.data}
+            catalog={catalog.data}
+            readOnly={false}
+            embedded={{ onClose }}
+          />
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
 /** Ce qui empêche d'enregistrer le document tel qu'il est, avant l'envoi. */
 type Guard =
   | { kind: 'keys'; keys: string }
   | { kind: 'archimate' }
   | { kind: 'title' }
-  | { kind: 'in_use'; property: string; count: number }
 
 function guardOf(model: RefModel, detail: CartoTypeDetail): Guard | null {
   const unsupported = Object.keys(model).filter((k) => !TYPE_KEYS.has(k))
   if (unsupported.length > 0) return { kind: 'keys', keys: unsupported.join(', ') }
   if (model[ARCHIMATE] !== detail.archimate) return { kind: 'archimate' }
   if (typeof model.title !== 'string' || !model.title.trim()) return { kind: 'title' }
-  const kept = model.properties ?? {}
-  for (const [property, count] of Object.entries(detail.usage)) {
-    if (count > 0 && !(property in kept)) return { kind: 'in_use', property, count }
-  }
   return null
+}
+
+/** Les propriétés retirées que des objets renseignent (bug dbbb3d31) : elles ne
+ *  bloquent plus l'enregistrement, une confirmation dit combien de valeurs partent. */
+function removedInUse(model: RefModel, detail: CartoTypeDetail): { property: string; count: number }[] {
+  const kept = model.properties ?? {}
+  return Object.entries(detail.usage)
+    .filter(([property, count]) => count > 0 && !(property in kept))
+    .map(([property, count]) => ({ property, count }))
 }
 
 function TypeEditor({
@@ -123,16 +206,22 @@ function TypeEditor({
   detail,
   catalog,
   readOnly,
+  embedded,
 }: {
   spaceId: string
   branchId: string
   detail: CartoTypeDetail
   catalog: CartoCatalog
   readOnly: boolean
+  /** Dans la fenêtre « Modifier le type » de la fiche d'un objet (ticket dc564209) :
+   * l'onglet Propriétés seul, ses propres Annuler / Enregistrer / Fermer. */
+  embedded?: { onClose: () => void }
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  // Créer un référentiel depuis l'exhaustivité d'une propriété (ticket f16cdab5).
+  const canWriteReferentiels = sessionCapabilities(useSession().data).includes('referentiels:write')
   const info = catalog.types.find((ty) => ty.name === detail.archimate)
   const layer = catalog.layers.find((l) => l.key === info?.layer)?.label ?? (info?.kind === 'relation' ? t('cartoLayerRelations') : '')
   const [text, setText] = useState(detail.yaml)
@@ -145,13 +234,48 @@ function TypeEditor({
   // elles remplacent celles en mémoire.
   const [cats, setCats] = useState<CartoCategories>(detail.categories)
   const [shownCats, setShownCats] = useState(detail.categories)
-  if (shown !== detail.yaml || !sameCategories(shownCats, detail.categories)) {
+  // Contraintes des propriétés (ticket 1a0b1abb) : même règle, enregistrées avec le type.
+  const savedConstraints = useMemo(() => detail.constraints ?? [], [detail.constraints])
+  const [constraints, setConstraints] = useState<CartoConstraint[]>(savedConstraints)
+  const [shownConstraints, setShownConstraints] = useState(savedConstraints)
+  // Champs calculés (ticket 3846b80d) : même règle, enregistrés avec le type.
+  const savedComputed = useMemo(() => detail.computed ?? [], [detail.computed])
+  const [computed, setComputed] = useState<CartoComputed[]>(savedComputed)
+  const [shownComputed, setShownComputed] = useState(savedComputed)
+  // Propriétés masquées dans les grilles (ticket cfb749d4) : même règle, enregistrées avec le type.
+  const savedHidden = useMemo(() => detail.hidden ?? [], [detail.hidden])
+  const [hidden, setHidden] = useState<string[]>(savedHidden)
+  const [shownHidden, setShownHidden] = useState(savedHidden)
+  if (JSON.stringify(shownHidden) !== JSON.stringify(savedHidden)) {
+    setShownHidden(savedHidden)
+    setHidden(savedHidden)
+  }
+  // Règles par couple de la page Relations (ticket 692dcd89) : même règle.
+  const savedRelationComputed = useMemo(() => detail.relation_computed ?? [], [detail.relation_computed])
+  const [relationComputed, setRelationComputed] = useState<CartoRelationComputed[]>(savedRelationComputed)
+  const [shownRelationComputed, setShownRelationComputed] = useState(savedRelationComputed)
+  if (
+    JSON.stringify(shownRelationComputed) !== JSON.stringify(savedRelationComputed)
+  ) {
+    setShownRelationComputed(savedRelationComputed)
+    setRelationComputed(savedRelationComputed)
+  }
+  if (
+    shown !== detail.yaml ||
+    !sameCategories(shownCats, detail.categories) ||
+    !sameConstraints(shownConstraints, savedConstraints) ||
+    !sameComputed(shownComputed, savedComputed)
+  ) {
+    setShownComputed(savedComputed)
+    setComputed(savedComputed)
     setShown(detail.yaml)
     setText(detail.yaml)
     setShownCats(detail.categories)
     setCats(detail.categories)
+    setShownConstraints(savedConstraints)
+    setConstraints(savedConstraints)
   }
-  const [tab, setTab] = useState<Tab>('summary')
+  const [tab, setTab] = useState<Tab>(embedded ? 'properties' : 'summary')
   // La propriété choisie dans la liste de gauche, que l'Inspecteur montre (ticket
   // 053d7451). `resetId` remonte l'Inspecteur après « Annuler ».
   const [picked, setPicked] = useState<string | null>(null)
@@ -162,7 +286,12 @@ function TypeEditor({
   const parsed = useMemo(() => parseModel(text), [text])
   const saved = detail.document as RefModel
   const catsDirty = !sameCategories(cats, detail.categories)
-  const dirty = (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty
+  const constraintsDirty = !sameConstraints(constraints, savedConstraints)
+  const computedDirty = !sameComputed(computed, savedComputed)
+  const relationComputedDirty = !sameRelationComputed(relationComputed, savedRelationComputed)
+  const hiddenDirty = JSON.stringify([...hidden].sort()) !== JSON.stringify([...savedHidden].sort())
+  const dirty =
+    (parsed.ok ? JSON.stringify(parsed.model) !== JSON.stringify(saved) : text !== detail.yaml) || catsDirty || constraintsDirty || computedDirty || relationComputedDirty || hiddenDirty
   const added = parsed.ok && parsed.model.properties ? Object.keys(parsed.model.properties) : []
   const guard = parsed.ok ? guardOf(parsed.model, detail) : null
   const title = parsed.ok && typeof parsed.model.title === 'string' ? parsed.model.title : detail.title
@@ -170,13 +299,76 @@ function TypeEditor({
     Promise.all(
       // Les imports aussi : une propriété renommée l'est dans leurs correspondances
       // et leur template (ticket 859579bb).
-      ['carto-types', 'carto-type', 'draft', 'draftChanges', 'referentielImport', 'referentielImportPreview'].map((k) =>
+      // La fiche d'un objet aussi : elle lit le schéma de son type (ticket dc564209).
+      // Les valeurs proposées sur la fiche d'un objet suivent les contraintes (ticket 1a0b1abb).
+      ['carto-types', 'carto-type', 'carto-object', 'carto-link-choices', 'draft', 'draftChanges', 'referentielImport', 'referentielImportPreview'].map((k) =>
         queryClient.invalidateQueries({ queryKey: [k] }),
       ),
     )
+  // Bug dbbb3d31 (Gael : « Retirer aussi les valeurs ») : une propriété retirée encore
+  // renseignée demande une confirmation sur place ; confirmée, ses valeurs partent des
+  // objets dans le même enregistrement. Une ref, lue au moment de l'envoi.
+  const dropping = parsed.ok ? removedInUse(parsed.model, detail) : []
+  const [confirmDrop, setConfirmDrop] = useState(false)
+  const dropConfirmed = useRef(false)
   const save = useMutation({
     // Les catégories partent avec le type : un seul « Enregistrer », un seul commit.
-    mutationFn: (model: RefModel) => api.saveCartoType(spaceId, branchId, detail.slug, model, cats),
+    // Les contraintes ne partent que modifiées : un agent qui n'en envoie pas garde celles du fichier.
+    mutationFn: (model: RefModel) =>
+      api.saveCartoType(
+        spaceId,
+        branchId,
+        detail.slug,
+        model,
+        cats,
+        constraintsDirty ? constraints : undefined,
+        computedDirty ? computed : undefined,
+        relationComputedDirty ? relationComputed : undefined,
+        dropConfirmed.current,
+        hiddenDirty ? hidden : undefined,
+      ),
+    onSuccess: () => {
+      dropConfirmed.current = false
+      setConfirmDrop(false)
+      return invalidate()
+    },
+  })
+  /** « Enregistrer » : d'abord la confirmation si des valeurs vont partir. */
+  const requestSave = (run: () => void) => {
+    if (dropping.length > 0 && !dropConfirmed.current) setConfirmDrop(true)
+    else run()
+  }
+  const dropConfirmation =
+    confirmDrop && dropping.length > 0 ? (
+      <div className="carto-drop-confirm" role="group" aria-label={t('cartoDropTitle')}>
+        <ul className="stack">
+          {dropping.map((d) => (
+            <li key={d.property}>{t('cartoDropLine', { property: d.property, count: d.count })}</li>
+          ))}
+        </ul>
+        <div className="row">
+          <button type="button" className="btn btn-sm" onClick={() => setConfirmDrop(false)}>
+            {t('refCancel')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              dropConfirmed.current = true
+              setConfirmDrop(false)
+              if (embedded) {
+                if (parsed.ok) save.mutate(parsed.model, { onSuccess: () => embedded.onClose() })
+              } else void all.save()
+            }}
+          >
+            {t('cartoDropConfirm')}
+          </button>
+        </div>
+      </div>
+    ) : null
+  // Écarts `x-relations` caducs retirés du fichier (ticket 18f04aa8).
+  const repair = useMutation({
+    mutationFn: () => api.repairCartoTypeRelations(spaceId, branchId, detail.slug),
     onSuccess: invalidate,
   })
   const remove = useMutation({
@@ -186,6 +378,12 @@ function TypeEditor({
       navigate('/cartographie/types')
     },
   })
+  // Ce que propose le champ « Contrainte » de l'Inspecteur, lu à l'ouverture de l'onglet.
+  const targets = useQuery({
+    queryKey: ['carto-constraint-targets', spaceId, branchId, detail.slug],
+    queryFn: () => api.getCartoConstraintTargets(spaceId, branchId, detail.slug),
+    enabled: tab === 'properties' && !readOnly,
+  })
   const saveable = parsed.ok && guard === null && !inspectorInvalid
   useUnsaved(
     EDITOR_ID,
@@ -194,16 +392,22 @@ function TypeEditor({
     () => {
       setText(detail.yaml)
       setCats(detail.categories)
+      setConstraints(savedConstraints)
+      setComputed(savedComputed)
+      setRelationComputed(savedRelationComputed)
+      setHidden(savedHidden)
       // Un réglage refusé en attente dans l'Inspecteur est abandonné aussi.
       setResetId((n) => n + 1)
     },
   )
   // Le bouton « Enregistrer » du haut enregistre aussi le template et les réglages
   // de l'import ouvert (ticket 91ce0a65 : plus de bouton « Enregistrer le template »).
-  const all = useSaveDirty([EDITOR_ID, 'import'])
+  const all = useSaveDirty(embedded ? [EDITOR_ID] : [EDITOR_ID, 'import'])
   const tabRef = useRef<Tab>('summary')
   tabRef.current = tab
-  useSaveShortcut(() => (tabRef.current === 'imports' ? 'import' : EDITOR_ID))
+  // Dans la fenêtre, Ctrl+S reste celui de la fiche de l'objet : le préfixe ne
+  // désigne rien ici, le type s'enregistre par le bouton de la fenêtre.
+  useSaveShortcut(() => (embedded ? '\u0000' : tabRef.current === 'imports' ? 'import' : EDITOR_ID))
   // Changer d'onglet (bug 9cf80cdb) : Résumé, Propriétés et Relations partagent le
   // texte en mémoire, rien à demander entre eux. Imports lit le type enregistré :
   // y aller avec un type modifié le demande. En sortir démonte l'import ouvert :
@@ -221,11 +425,15 @@ function TypeEditor({
     if (!parsed.ok) return
     // L'éditeur visuel ne connaît que les propriétés : le libellé et le type
     // ArchiMate du document courant sont gardés.
-    const next = fromVisual(parsed.model, schema)
+    // Un nom saisi hors règle (« Process ») prend sa forme technique, le nom saisi
+    // devient le libellé (bug 95ff4e41).
+    const next = technicalNames(fromVisual(parsed.model, schema))
     next[ARCHIMATE] = parsed.model[ARCHIMATE]
     // Une propriété renommée garde sa catégorie, une propriété retirée la perd.
     const after = Object.keys(next.properties ?? {})
     setCats(followProperties(cats, added, after))
+    setConstraints(followConstraints(constraints, added, after))
+    setComputed(followComputed(computed, added, after))
     // Même règle pour la propriété montrée dans l'Inspecteur.
     if (picked !== null && !after.includes(picked)) {
       const moved = Object.keys(followProperties({ categories: [], properties: { [picked]: '_' } }, added, after).properties)
@@ -265,6 +473,42 @@ function TypeEditor({
       : []
   return (
     <>
+      {embedded ? (
+        <div className="row modal-head carto-type-dialog-head">
+          <h2>{t('cartoEditTypeTitle', { type: title || detail.slug })}</h2>
+          <div className="page-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={!all.dirty}
+              onClick={() => {
+                all.discard()
+                save.reset()
+              }}
+            >
+              {t('refCancel')}
+            </button>
+            <BusyButton
+              type="button"
+              className="btn btn-primary"
+              busy={save.isPending || all.busy}
+              busyText={t('refSaveBusy')}
+              disabled={!all.dirty || !all.saveable}
+              onClick={() =>
+                requestSave(() => {
+                  // Enregistré sans refus : la fenêtre se ferme sur la fiche relue.
+                  if (parsed.ok) save.mutate(parsed.model, { onSuccess: () => embedded.onClose() })
+                })
+              }
+            >
+              {t('refSave')}
+            </BusyButton>
+            <button type="button" className="btn" onClick={() => guardSwitch([EDITOR_ID], embedded.onClose)}>
+              {t('close')}
+            </button>
+          </div>
+        </div>
+      ) : (
       <div>
         <div className="breadcrumb">
           {t('cartoTitle')} › <Link to="/cartographie/types">{t('cartoTabTypes')}</Link> › {detail.slug}
@@ -304,6 +548,8 @@ function TypeEditor({
               </>
             )}
             {layer ? <span className="carto-layer-chip">{layer}</span> : null}
+            {/* L'aide suit l'onglet ouvert (ticket ba275df4). */}
+            <WikiHelp topic={TAB_HELP[tab]} className="btn btn-sm" />
           </div>
           {!readOnly ? (
             <div className="page-actions">
@@ -324,7 +570,7 @@ function TypeEditor({
                 busy={save.isPending || all.busy}
                 busyText={t('refSaveBusy')}
                 disabled={!all.dirty || !all.saveable}
-                onClick={() => void all.save()}
+                onClick={() => requestSave(() => void all.save())}
               >
                 {t('refSave')}
               </BusyButton>
@@ -344,9 +590,20 @@ function TypeEditor({
           {t('cartoBackToTypes')}
         </Link>
       </div>
-      <ErrorList messages={detail.problems.map((p) => t('cartoFileProblem', { code: p.code, field: p.field || p.detail }))} />
+      )}
+      <ErrorList
+        messages={detail.problems.filter((p) => !isRepairable(p)).map((p) => t('cartoFileProblem', { code: p.code, field: p.field || p.detail }))}
+      />
+      <RelationRepair
+        problems={detail.problems.filter(isRepairable)}
+        readOnly={readOnly}
+        busy={repair.isPending}
+        error={repair.error}
+        onRepair={() => repair.mutate()}
+      />
       {/* Sous l'en-tête et non sous les éditeurs : un enregistrement refusé (nom de
           propriété invalide…) passait inaperçu en bas de page (ticket 859579bb). */}
+      {dropConfirmation}
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
       {save.error instanceof ApiRequestError && Array.isArray(save.error.body.error_args?.relations) ? (
         <ul className="carto-problems">
@@ -357,19 +614,11 @@ function TypeEditor({
           ))}
         </ul>
       ) : null}
-      {saveProblems.length > 0 ? (
-        <ul className="carto-problems">
-          {saveProblems.map((p, i) => (
-            <li key={i} className="mono small">
-              {p.field ? `${p.field} · ` : ''}
-              {t(`cartoProblem_${p.code}`, { defaultValue: p.code })}
-              {p.detail && p.code.startsWith('relations_') ? ` : ${p.detail}` : ''}
-              {p.path !== detail.path ? ` (${p.path})` : ''}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {/* Regroupés par propriété et par cause (bug af5b30cf) : une ligne par objet
+          rendait la page illisible sur un type de quelques dizaines d'objets. */}
+      {saveProblems.length > 0 ? <ProblemSummary problems={saveProblems} typePath={detail.path} /> : null}
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+      {embedded ? null : (
       <div className="tabs" role="tablist">
         {(['summary', 'properties', 'relations', 'imports'] as Tab[]).map((key) => (
           <button
@@ -384,6 +633,7 @@ function TypeEditor({
           </button>
         ))}
       </div>
+      )}
       {switchDialog}
       {/* Le bandeau ArchiMate vit dans l'onglet « Résumé », ouvert en premier
           (ticket e2b9d7de). */}
@@ -393,6 +643,59 @@ function TypeEditor({
           <TypeObjects spaceId={spaceId} branchId={branchId} slug={detail.slug} readOnly={readOnly} categories={cats} />
         </>
       ) : null}
+      {tab === 'relations' && info?.kind !== 'relation' ? (
+        <>
+          <TypePresentations
+            spaceId={spaceId}
+            branchId={branchId}
+            slug={detail.slug}
+            saved={detail.presentations ?? []}
+            relationTypes={detail.space_types
+              .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind === 'relation')
+              .map((st) => ({ slug: st.slug, title: st.title }))}
+            objectTypes={detail.space_types
+              .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind !== 'relation')
+              .map((st) => ({ slug: st.slug, title: st.title }))}
+            readOnly={readOnly}
+          />
+          <TypeViews
+            spaceId={spaceId}
+            branchId={branchId}
+            slug={detail.slug}
+            saved={detail.vues ?? []}
+            relationTypes={detail.space_types
+              .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind === 'relation')
+              .map((st) => ({ slug: st.slug, title: st.title }))}
+            objectTypes={detail.space_types
+              .filter((st) => catalog.types.find((ty) => ty.name === st.archimate)?.kind !== 'relation')
+              .map((st) => ({ slug: st.slug, title: st.title }))}
+            readOnly={readOnly}
+          />
+        </>
+      ) : null}
+      {tab === 'relations' && info?.kind === 'relation' ? (
+        <TypeDefinition
+          spaceId={spaceId}
+          branchId={branchId}
+          slug={detail.slug}
+          saved={detail.definition ?? ''}
+          archimateDefinition={info?.definition ?? ''}
+          readOnly={readOnly}
+        />
+      ) : null}
+      {tab === 'relations' && info?.kind === 'relation' ? (
+        <RelationLabels
+          spaceId={spaceId}
+          branchId={branchId}
+          slug={detail.slug}
+          saved={detail.labels ?? []}
+          properties={Object.entries((detail.document as RefModel).properties ?? {}).map(([name, schema]) => ({
+            name,
+            title: typeof (schema as { title?: unknown }).title === 'string' ? (schema as { title: string }).title : name,
+          }))}
+          readOnly={readOnly}
+        />
+      ) : null}
       {tab === 'relations' ? (
         parsed.ok ? (
           <TypeRelations
@@ -401,6 +704,14 @@ function TypeEditor({
             deviations={readDeviations(parsed.model)}
             readOnly={readOnly}
             onChange={onRelations}
+            computed={{
+              spaceId,
+              branchId,
+              rules: relationComputed,
+              saved: savedRelationComputed,
+              problems: [...(detail.computed_problems ?? []), ...saveProblems.filter((p) => p.code.startsWith('computed_')).map((p) => ({ field: p.field, detail: p.detail ?? '' }))],
+              onChange: setRelationComputed,
+            }}
           />
         ) : (
           <p className="empty-note text-danger">{t('cartoRelationsUnreadable')}</p>
@@ -417,11 +728,11 @@ function TypeEditor({
           readOnly={readOnly}
         />
       ) : null}
-      {tab === 'properties' && guard ? (
+      {/* Le motif d'un enregistrement bloqué, quel que soit l'onglet : depuis
+          « Relations », le bouton grisé restait sans explication (bug 62320c92). */}
+      {guard ? (
         <p className="empty-note text-danger" role="alert">
-          {guard.kind === 'in_use'
-            ? t('cartoGuard_in_use', { property: guard.property, count: guard.count })
-            : guard.kind === 'keys'
+          {guard.kind === 'keys'
               ? t('cartoGuard_keys', { keys: guard.keys })
               : t(`cartoGuard_${guard.kind}`)}
         </p>
@@ -453,9 +764,34 @@ function TypeEditor({
               onApply={(next) => {
                 setText(modelText(next.model))
                 setCats(next.cats)
+                // Une propriété renommée dans l'Inspecteur garde son masquage.
+                if (picked && next.name !== picked && hidden.includes(picked)) {
+                  setHidden(hidden.map((h) => (h === picked ? next.name : h)))
+                }
                 setPicked(next.name)
               }}
+              hidden={hidden}
+              savedHidden={savedHidden}
+              onHidden={(property, on) =>
+                setHidden(on ? [...hidden.filter((h) => h !== property), property] : hidden.filter((h) => h !== property))
+              }
               onInvalid={setInspectorInvalid}
+              constraints={constraints}
+              savedConstraints={savedConstraints}
+              targets={targets.data}
+              onConstraint={(property, next) =>
+                setConstraints([...constraints.filter((c) => c.property !== property), ...(next ? [next] : [])])
+              }
+              computed={computed}
+              savedComputed={savedComputed}
+              computedProblems={[
+                ...(detail.computed_problems ?? []),
+                ...saveProblems.filter((p) => p.code.startsWith('computed_')).map((p) => ({ field: p.field, detail: p.detail ?? '' })),
+              ]}
+              onComputed={(property, next) =>
+                setComputed([...computed.filter((c) => c.property !== property), ...(next ? [next] : [])])
+              }
+              exhaustive={{ spaceId, branchId, typeSlug: detail.slug, canCreate: canWriteReferentiels }}
             />
           ) : (
             <p className="empty-note text-danger">{t('pgInspUnreadable')}</p>
@@ -469,7 +805,13 @@ function TypeEditor({
             {/* Sous les propriétés ajoutées, seules rangeables ; les propriétés
                 de base ArchiMate, en dessous, n'ont pas de catégorie. */}
             <PropertyCategories value={cats} properties={added} readOnly={readOnly} onChange={setCats} />
-            <BaseProperties catalog={catalog} info={info} />
+            <BaseProperties
+              catalog={catalog}
+              info={info}
+              picked={picked}
+              computed={computed}
+              onPick={pick}
+            />
           </>
         }
         yamlActions={
@@ -485,11 +827,8 @@ function TypeEditor({
         }
       />
       ) : null}
-      {tab === 'properties' ? (
-        // Les liens vers les référentiels (ticket 43478978) : fichier d'extension du
-        // type, enregistré à chaque ajout ou retrait, sur le type enregistré.
-        <TypeReferentielLinks spaceId={spaceId} branchId={branchId} slug={detail.slug} readOnly={readOnly} />
-      ) : null}
+      {/* Plus de bloc « Liens vers les référentiels » (ticket 1a0b1abb) : la contrainte
+          d'une propriété se règle dans l'Inspecteur, avec le type. */}
     </>
   )
 }
@@ -510,7 +849,19 @@ function ArchimateBand({ info, archimate, title }: { info: ArchimateTypeInfo | u
   )
 }
 
-function BaseProperties({ catalog, info }: { catalog: CartoCatalog; info: ArchimateTypeInfo | undefined }) {
+function BaseProperties({
+  catalog,
+  info,
+  picked,
+  computed,
+  onPick,
+}: {
+  catalog: CartoCatalog
+  info: ArchimateTypeInfo | undefined
+  picked: string | null
+  computed: CartoComputed[]
+  onPick: (name: string) => void
+}) {
   const { t } = useTranslation()
   // Une relation porte aussi ses deux extrémités, `source` et `cible`, champs de
   // chaque objet comme `cle` et `nom` (bug c5cf543c : un type Flow ne les montrait
@@ -525,20 +876,35 @@ function BaseProperties({ catalog, info }: { catalog: CartoCatalog; info: Archim
         <div className="carto-detail-title">{t('cartoBaseTitle')}</div>
         <table className="table">
           <tbody>
-            {base.map((b) => (
-              <tr key={b.name}>
+            {base.map((b) => {
+              // `cle`, `nom`, `documentation` : la ligne ouvre leur calcul dans
+              // l'Inspecteur (ticket 3846b80d) ; `source` et `cible` restent figées.
+              const pickable = BASE_FIELDS.includes(b.name)
+              return (
+              <tr
+                key={b.name}
+                className={`${pickable ? 'row-clickable' : ''}${picked === b.name ? ' selected' : ''}`}
+                tabIndex={pickable ? 0 : undefined}
+                onClick={pickable ? () => onPick(b.name) : undefined}
+                onKeyDown={pickable ? (e) => e.key === 'Enter' && onPick(b.name) : undefined}
+                aria-selected={pickable ? picked === b.name : undefined}
+              >
                 <td className="mono">
                   <span aria-label={t('cartoLocked')} title={t('cartoLocked')}>
                     {'🔒'}
                   </span>{' '}
                   {b.name}
+                  {computed.some((c) => c.property === b.name) ? (
+                    <span className="pill carto-computed-badge">{t('pgComputedBadge')}</span>
+                  ) : null}
                 </td>
                 <td>
                   <span className="pill">{b.type}</span>
                 </td>
                 <td className="muted">{t(`cartoBaseRole_${b.name}`)}</td>
               </tr>
-            ))}
+              )
+            })}
             {(info?.attributes ?? []).map((a) => (
               <tr key={a.name}>
                 <td className="mono">

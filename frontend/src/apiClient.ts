@@ -502,6 +502,9 @@ export interface CollectReport {
   duration_ms: number
   /** `cause` : code stable traduit par l'interface ; `detail` : précision technique. */
   errors: { source: string; cause: string; detail?: string }[]
+  /** Avertissements qui n'empêchent pas la lecture du fichier (import externe non
+   * suivi, type introuvable…), même forme que les erreurs (ticket e98c93a1). */
+  notes?: { source: string; cause: string; detail?: string }[]
 }
 /** Un commit publié qui a touché la source (l'historique est porté par Git). */
 export interface CollectionRun {
@@ -509,34 +512,6 @@ export interface CollectionRun {
   author: string
   date: string
   message: string
-}
-
-export interface ContractAnalysis {
-  openapi: string
-  title: string
-  declared_version: string
-  schema_count: number
-  operation_count: number
-  external_refs: string[]
-  proposed_version: string
-}
-export interface ContractItem {
-  version: string
-  file: string
-  original_file: string
-  openapi: string
-  declared_version: string
-  schema_count: number
-  operation_count: number
-  uploaded_at: string
-  author: string
-  collected: boolean
-}
-export interface ContractDeposit {
-  filename: string
-  content: string
-  version: string
-  replace: boolean
 }
 
 export interface PluginParamItem {
@@ -716,6 +691,8 @@ export interface RawContractItem {
   title: string
   version: string
   operations: number
+  /** openapi | graphql | wsdl : le format de la copie (ticket 072448de). */
+  format: ContratFormat
 }
 
 /** Ce que transporte un schéma, mis en mots par l'écran. */
@@ -1044,6 +1021,28 @@ export interface CurationAssetSummary {
   class_levels: string[]
   /** Liens de référentiel partiels ou cassés (ticket 8269c642). */
   referentiel_issues?: number
+  /** Niveau de certification (ticket bee7bfb1), null sans niveau. */
+  certification?: AssetCertification | null
+}
+
+/** Niveau de certification d'un asset : celui de plus bas rang ; `conflict` s'il en porte plusieurs. */
+export interface AssetCertification {
+  id: string
+  name: string
+  rank: number
+  icon: string
+  tag: string
+  conflict: boolean
+}
+/** Un niveau proposé à l'assignation (ticket bee7bfb1). */
+export interface CertificationChoice {
+  id: string
+  name: string
+  rank: number
+  icon: string
+  tag: string
+  restricted: boolean
+  description: string
 }
 
 // Classification (ticket 5e8680d7).
@@ -1107,6 +1106,19 @@ export interface CurationAssetProperty {
   referentiel?: ReferentielLink | null
   /** Description venue de la source (f578d601), affichée si rien n'est rédigé. */
   source_description?: string
+  /** Valeurs déclarées dans raw comparées au référentiel lié (ticket 4cbb5f50). */
+  referentiel_values?: ReferentielValuesCheck | null
+}
+
+/** Écart entre les valeurs que raw déclare et celles du référentiel lié (ticket 4cbb5f50). */
+export interface ReferentielValuesCheck {
+  referentiel: string
+  property: string
+  declared: string[]
+  /** Déclarées dans raw, absentes du référentiel (avertissement). */
+  missing: string[]
+  /** Du référentiel, jamais déclarées par l'application (information). */
+  unused: string[]
 }
 
 /** Lien d'une propriété d'asset vers une propriété de référentiel (ticket 8269c642). */
@@ -1134,6 +1146,8 @@ export interface LinkTarget {
 }
 
 export interface CurationAssetDetail extends CurationAssetSummary {
+  /** Niveaux de certification de la branche, pour le choix (ticket bee7bfb1). */
+  certifications?: CertificationChoice[]
   description: string
   source_description?: string
   business_name: string
@@ -1354,8 +1368,18 @@ export interface GovernedTag {
   // Faux : tag posé par une règle active, pas encore enregistré dans le
   // vocabulaire (bug 44931826). `rules` : noms des règles actives qui le posent.
   stored?: boolean
+  /** Nombre d'assets de la vue qui portent le tag (ticket db130ab5). */
+  assets?: number
   rules?: string[]
 }
+/** Un asset qui porte un tag (ticket db130ab5). */
+export interface TaggedAsset {
+  source: string
+  path: string
+  title: string
+  tags: string[]
+}
+
 export interface GovernedTagInput {
   id?: string
   owner: string
@@ -1376,6 +1400,8 @@ export interface Certification {
   restricted: boolean
   created_at: string
   updated_at: string
+  /** Nombre d'assets qui portent le niveau (ticket bee7bfb1). */
+  assets?: number
 }
 export interface CertificationInput {
   name: string
@@ -1445,6 +1471,9 @@ export interface ClassificationLevel {
   color: string
   icon: string
   position: number
+  // Déclarations du niveau dans la vue (ticket 71b8151e) : sur l'objet d'un asset, sur un champ.
+  used_assets?: number
+  used_fields?: number
 }
 export interface ClassificationScheme {
   id: string
@@ -1455,6 +1484,9 @@ export interface ClassificationScheme {
   is_primary: boolean
   display_order: number
   levels: ClassificationLevel[]
+  // Assets et champs qui déclarent une valeur de ce schéma (ticket 71b8151e).
+  used_assets?: number
+  used_fields?: number
 }
 export interface SchemeInput {
   id?: string
@@ -1558,12 +1590,14 @@ export type AgentProfileBody = {
 
 export type FoundContract = {
   path: string
-  /** supported | unsupported (Swagger 2.0) | invalid (mal formé) */
+  /** supported | unsupported (Swagger 2.0, WSDL 2.0) | invalid (mal formé) */
   status: 'supported' | 'unsupported' | 'invalid'
   title: string
   version: string
   openapi: string
   error: string
+  /** openapi | graphql | wsdl : l'id du parseur qui le prendrait (ticket e98c93a1). */
+  format: string
 }
 
 // Domaines (tickets a7baaaa3, 36d35a88) : un domaine = un modèle Ossie.
@@ -1591,6 +1625,26 @@ export interface DomainDataset {
   fields: DomainField[]
   primary_key: string[]
   unique_keys: string[][]
+  /** Dataset dérivé (ticket f4cf2f77) : `orphan` l'objet raw de l'asset a disparu,
+   * `missing` l'asset n'est plus retenu ; null pour un dataset manuel. */
+  asset_state?: 'ok' | 'orphan' | 'missing' | null
+  /** Propriétés de l'asset que le dataset ne reprend pas : proposées, jamais ajoutées seules. */
+  available_fields?: { name: string; datatype: string }[]
+}
+/** Effet d'une écriture d'asset sur un dataset dérivé d'un domaine (ticket f4cf2f77). */
+export interface DomainChange {
+  domain: string
+  dataset: string
+  kind:
+    | 'datatype'
+    | 'field_removed'
+    | 'relationship_removed'
+    | 'reference_removed'
+    | 'primary_key_removed'
+    | 'unique_key_removed'
+  name: string
+  before: string
+  after: string
 }
 // Dataset manuel (ticket 1c68a20a).
 export interface ManualFieldBody {
@@ -1613,7 +1667,8 @@ export interface ManualDatasetBody {
   confirm?: boolean
 }
 export interface DomainImpact {
-  kind: 'relationship' | 'reference'
+  /** `metric` : une métrique de modèle suit le renommage du dataset (ticket 68acadff). */
+  kind: 'relationship' | 'reference' | 'metric'
   name: string
   effect: 'follows' | 'removed'
 }
@@ -1643,10 +1698,20 @@ export interface DomainReference {
   kind: string
   cardinality: string
 }
+/** Métrique de modèle (ticket 68acadff) : écrite dans le document Ossie de ses datasets. */
+export interface DomainMetric {
+  name: string
+  expression: string
+  datasets: string[]
+  datatype: string
+  description: string
+  consultable?: boolean
+}
 export interface DomainDetail extends DomainSummary {
   datasets: DomainDataset[]
   relationships: DomainRelationship[]
   references: DomainReference[]
+  metrics?: DomainMetric[]
   /** Types de champ proposés (liste d'Ossie 0.3), servis par le serveur. */
   datatypes: string[]
 }
@@ -1725,13 +1790,19 @@ export interface CartoCatalog {
   base: { name: string; type: string; required: boolean }[]
   types: ArchimateTypeInfo[]
   /** Les points de vue ArchiMate (identifiant d'Archi, libellé français). */
-  viewpoints?: { id: string; label: string }[]
+  /** `purpose` : la raison du point de vue, montrée au survol (ticket 773a9504). */
+  viewpoints?: { id: string; label: string; purpose?: string }[]
 }
+
+/** Standard du document qui détaille les objets d'un type (ticket 2b16e67b). */
+export type CartoDetails = 'bpmn' | 'dmn' | ''
 
 export interface CartoTypeSummary {
   slug: string
   title: string
   archimate: string
+  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  details?: CartoDetails
   path: string
   properties: number
   objects: number
@@ -1743,6 +1814,8 @@ export interface CartoTypeDetail {
   slug: string
   title: string
   archimate: string
+  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  details?: CartoDetails
   path: string
   /** Le document du type (title, x-archimate, type, properties, required). */
   document: Record<string, unknown>
@@ -1762,6 +1835,95 @@ export interface CartoTypeDetail {
   categories: CartoCategories
   /** `cartographie/types/<slug>.extend.yaml`. */
   extend_path: string
+  /** Contraintes des propriétés (ticket 1a0b1abb) ; `editable` faux : lien à clé composée. */
+  constraints?: CartoConstraint[]
+  /** Problèmes des contraintes (cible disparue, propriété inconnue…). */
+  constraint_problems?: { path: string; code: string; detail: string; field: string }[]
+  /** Champs calculés (ticket 3846b80d), propriétés de base comprises. */
+  computed?: CartoComputed[]
+  /** Problèmes des calculs (propriété inconnue, template illisible). */
+  computed_problems?: { path: string; code: string; detail: string; field: string }[]
+  /** Règles par couple de la page Relations (ticket 692dcd89). */
+  relation_computed?: CartoRelationComputed[]
+  /** Étiquettes des liens dans les diagrammes (types de relation, ticket 159bdc09). */
+  labels?: CartoTypeLabel[]
+  /** Présentation des objets reliés dans la fiche des objets (ticket 2db5c355). */
+  presentations?: CartoPresentation[]
+  /** Vues des relations (ticket 9dcdab3d), formats inconnus compris. */
+  vues?: CartoView[]
+  /** Propriétés masquées dans les grilles des objets (ticket cfb749d4). */
+  hidden?: string[]
+  /** Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate. */
+  definition?: string
+}
+
+/** Une étiquette des liens d'un type de relation (`x-etiquettes` d'urban-archimate) :
+ *  chemin (`$.nom`, `$.cle`, `$.proprietes.<nom>`) ou texte fixe, couleur facultative. */
+export interface CartoTypeLabel {
+  valeur: string
+  couleur?: string
+  /** Couleur de fond, #rrggbb (ticket bc74019b, urban-archimate 0.2.3). */
+  fond?: string
+  /** Marges en pixels au-dessus et au-dessous de l'étiquette ; absentes = 0. */
+  marge_haute?: number
+  marge_basse?: number
+}
+
+/** Un champ calculé d'une propriété du type de relation, pour un couple (relation, cible). */
+export interface CartoRelationComputed extends CartoComputed {
+  relation: string
+  target: string
+}
+
+/** Un champ calculé : template JSLT, recalculé à chaque enregistrement ou une seule fois. */
+export interface CartoComputed {
+  property: string
+  template: string
+  mode: 'chaque_enregistrement' | 'une_fois'
+}
+
+/** Une contrainte d'une propriété : référentiel, type de la cartographie ou domaine. */
+export interface CartoConstraint {
+  property: string
+  kind: 'referentiel' | 'type' | 'domaine'
+  target: string
+  editable?: boolean
+}
+
+/** Exhaustivité d'une propriété (ticket f16cdab5) : ses valeurs distinctes et le nombre d'objets de chacune. */
+/** Affichage par valeur d'un type (ticket 65cacaec) : une icône en couleur devant une
+ *  valeur d'une propriété liée à un référentiel à clé simple. */
+export interface CartoDisplayRule {
+  property: string
+  value: string
+  icon: string
+  color: string
+}
+
+export interface CartoDisplay {
+  slug: string
+  rules: CartoDisplayRule[]
+  /** Le référentiel `icones` ; null : il n'existe pas encore. */
+  icons: { code: string; label: string; svg: string }[] | null
+  /** Les propriétés qui peuvent avoir un affichage, avec les valeurs de leur référentiel. */
+  properties: { property: string; referentiel: string; values: { value: string; hint: string }[] }[]
+}
+
+export interface CartoPropertyValues {
+  property: string
+  objects: number
+  /** Objets sans valeur. */
+  empty: number
+  /** Objets dont la valeur n'est pas simple (objet) : non listée. */
+  other: number
+  values: { value: string | number | boolean; count: number }[]
+}
+
+/** Ce que le champ « Contrainte » de l'Inspecteur propose (ticket 1a0b1abb). */
+export interface CartoConstraintTargets {
+  referentiels: { name: string; title: string; key: { name: string; type: string; title: string }[]; error: string | null }[]
+  types: { slug: string; title: string }[]
+  domains: { name: string; label: string }[]
 }
 
 /** Les catégories d'un type, dans l'ordre, et la catégorie de chaque propriété rangée. */
@@ -1792,6 +1954,8 @@ export interface CartoObjectSummary {
   ref: CartoRef
   type_title: string
   archimate: string
+  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  details?: CartoDetails
   name: string
   excerpt: string
   /** Les premières propriétés renseignées, pour la vignette. */
@@ -1807,6 +1971,14 @@ export interface CartoObjectSummary {
   state: 'created' | 'modified' | null
 }
 
+/** Les champs calculés d'une relation précise (ticket 12892431) : propriétés et règle
+ *  qui s'applique à chacune, avec son origine. */
+export interface CartoObjectRules {
+  ref: CartoRef
+  properties: string[]
+  rules: (CartoComputed & { origin: 'type' | 'couple' | 'relation' })[]
+}
+
 export interface CartoRelationSide {
   key: string
   ref: CartoRef
@@ -1815,7 +1987,20 @@ export interface CartoRelationSide {
   type_title: string
   archimate: string
   properties: Record<string, unknown>
-  other: { key: string | null; ref: CartoRef | null; name: string | null; type_title: string | null; exists: boolean }
+  /** La description de la relation elle-même (ticket 710c0d8c). */
+  documentation?: string
+  other: {
+    key: string | null
+    ref: CartoRef | null
+    name: string | null
+    type_title: string | null
+    exists: boolean
+    /** La description de l'objet lié : panneau du diagramme par type (ticket 7f35a574). */
+    documentation?: string
+    /** Son type et ses propriétés (présentation en chevrons, tickets f827943f, 2db5c355). */
+    type?: string | null
+    properties?: Record<string, unknown>
+  }
 }
 
 export interface CartoEnd {
@@ -1824,14 +2009,53 @@ export interface CartoEnd {
   name: string | null
   type_title: string | null
   archimate: string | null
+  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  details?: CartoDetails
   is_relation: boolean
   exists: boolean
+}
+
+/** Une extrémité de la fenêtre « Relier ». */
+export interface CartoConnectEnd {
+  ref: CartoRef
+  cle: string
+  nom: string
+  type_title: string
+  archimate: string | null
+}
+
+/** Une relation existante entre les deux objets reliés (ticket b7e31e48). */
+export interface CartoConnectExisting {
+  ref: CartoRef
+  cle: string
+  nom: string
+  type: string
+  type_title: string
+  archimate: string | null
+  sens: 'direct' | 'inverse'
+  /** Le document tel que le reçoit le composant (extrémités en clé seule). */
+  objet: { chemin: string; data: Record<string, unknown> }
+}
+
+export interface CartoConnectChoices {
+  source: CartoConnectEnd
+  cible: CartoConnectEnd
+  existantes: CartoConnectExisting[]
+  schemasType: { chemin: string; data: Record<string, unknown> }[]
+  regles: Record<string, unknown>[]
+  /** Les clés déjà prises, par type de relation. */
+  cles: Record<string, string[]>
+  /** Les types de relation permis de la source vers la cible, comme `listRelationTypes`
+   *  (ticket 520e0dd8 : un seul appel pour toute la fenêtre). */
+  permises: { archimate: string[]; types: CartoRelationTypeChoice[] }
 }
 
 export interface CartoRelationTypeChoice {
   slug: string
   title: string
   archimate: string
+  /** Définition propre au type (ticket 46a0d9b1) ; vide : celle du concept ArchiMate. */
+  definition?: string
   object_schema: Record<string, unknown>
   /** Le schéma du type (titre, `x-archimate`, propriétés ajoutées), pour le composant de diagramme. */
   type_schema: Record<string, unknown>
@@ -1846,6 +2070,8 @@ export interface CartoObjectDetail {
   ref: CartoRef
   type_title: string
   archimate: string
+  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  details?: CartoDetails
   name: string
   documentation: string
   properties: Record<string, unknown>
@@ -1863,10 +2089,197 @@ export interface CartoObjectDetail {
   models: { slug: string; name: string }[]
   /** Les processus BPMN qui le détaillent (epic « Cartographie — processus BPMN »). */
   processes?: string[]
+  /** Les décisions DMN qui détaillent l'objet (ticket c5a78542). */
+  decisions?: string[]
   /** Ses valeurs dans les référentiels liés à son type (ticket 43478978). */
   referentiel_links?: CartoObjectReferentielLink[]
   /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */
   categories?: CartoCategories
+  /** Ses champs calculés (ticket 3846b80d) : « chaque_enregistrement » en lecture seule. */
+  computed?: { property: string; mode: CartoComputed['mode'] }[]
+  /** La présentation des objets reliés réglée dans son type (ticket 2db5c355). */
+  presentations?: CartoObjectPresentation[]
+  /** Vues des relations réglées dans le type, formats livrés seulement (ticket 9dcdab3d). */
+  vues?: CartoView[]
+}
+
+/** Une présentation des objets reliés (section `presentations` du type) : format,
+ *  type de relation, sens, propriété d'ordre de la relation (vide : par nom). */
+/** Une colonne d'un tableau (ticket af5d4f3e) : une propriété de la relation ou de
+ *  l'objet relié. */
+export interface CartoPresentationColumn {
+  sur: 'relation' | 'objet'
+  propriete: string
+}
+
+export interface CartoPresentation {
+  format: 'chevrons' | 'tableau' | 'arbre' | 'capacites' | 'treemap'
+  relation: string
+  sens: 'sortantes' | 'entrantes'
+  ordre?: string
+  /** D'où vient la propriété d'ordre : la relation (défaut) ou l'objet relié. */
+  ordre_sur?: 'relation' | 'objet'
+  /** Types des objets reliés à montrer (ticket f827943f) ; absent : tous. */
+  objets?: string[]
+  /** Titre du bloc dans la fiche (ticket 99ea4fc6) ; absent : le titre du type de relation. */
+  titre?: string
+  /** Colonnes du tableau, après celle du nom (format `tableau`, ticket af5d4f3e). */
+  colonnes?: CartoPresentationColumn[]
+  /** Niveaux suivis par un arbre, de 1 à 5 ; absent : 3 (format `arbre`, ticket 1b8195c5). */
+  profondeur?: number
+  /** Relations montrées en étiquettes sur chaque nœud d'un arbre, 2 au plus (ticket 1fb8fac3). */
+  etiquettes?: CartoTreeLabelSpec[]
+  /** Texte d'une carte sans étiquette (format `capacites`, ticket 92014f4f) ; absent :
+   *  « en amélioration continue ». */
+  texte_sans_etiquette?: string
+  /** Treemap (ticket faf9d73f) : la taille d'un bloc du deuxième niveau ; absente : tous
+   *  égaux. */
+  taille?: CartoTreemapSize
+  /** Treemap : texte d'un bloc sans valeur ; absent : « en amélioration continue ». */
+  texte_sans_valeur?: string
+  /** Treemap (ticket 9c0553e1) : la propriété des objets du deuxième niveau qui choisit
+   *  la couleur de leur bloc. */
+  couleur_par?: string
+}
+
+/** Les données d'une vue « Matrice » (ticket a6024b5f), calculées par le serveur :
+ *  `lignes[i].groupe` est l'index de son parent dans `groupes` (profondeur 2) ; une case
+ *  porte les relations comptées. */
+export interface CartoMatrixData {
+  groupes: CartoTreeTag[]
+  lignes: (CartoTreeTag & { groupe: number | null })[]
+  colonnes: CartoTreeTag[]
+  cases: { ligne: number; colonne: number; relations: (CartoTreeTag & { label: string })[] }[]
+  tronque: boolean
+}
+
+/** Un voisin d'une vue « Sankey » (ticket f92a7f94) : sa valeur (nombre de relations ou
+ *  somme d'une propriété) et ses relations, chacune avec sa valeur (null : sans valeur). */
+export interface CartoSankeyNode extends Omit<CartoTreeTag, 'valeur'> {
+  valeur: number
+  relations: (Omit<CartoTreeTag, 'valeur'> & { label: string; valeur: number | null })[]
+}
+
+/** Les données d'une vue « Sankey », calculées par le serveur : voisins entrants et
+ *  sortants par valeur décroissante ; `critere` : titre de la propriété d'épaisseur (null :
+ *  nombre de relations). */
+export interface CartoSankeyData {
+  centre: CartoTreeTag
+  entrants: CartoSankeyNode[]
+  sortants: CartoSankeyNode[]
+  sans_valeur: number
+  critere: string | null
+  relation_title: string
+}
+
+/** Un objet d'une vue « Voisinage » (ticket f0ac44f6) : son niveau (0 : l'objet de la
+ *  fiche). */
+export interface CartoNeighbourNode extends Omit<CartoTreeTag, 'valeur'> {
+  niveau: number
+}
+
+/** Une arête d'une vue « Voisinage » : la relation, son type, sa source et sa cible. */
+export interface CartoNeighbourEdge extends Omit<CartoTreeTag, 'valeur'> {
+  relation: string
+  source: string
+  cible: string
+  label: string
+}
+
+/** Les données d'une vue « Voisinage », calculées par le serveur jusqu'à 3 niveaux ;
+ *  `tronque_niveau` : le premier niveau amputé par la troncature à 60 (null : aucun). */
+export interface CartoNeighbourhoodData {
+  noeuds: CartoNeighbourNode[]
+  aretes: CartoNeighbourEdge[]
+  relations: { slug: string; title: string }[]
+  tronque_niveau: number | null
+}
+
+/** Une vue des relations (ticket 9dcdab3d) : son format, son titre, puis les clés propres
+ *  au format. */
+export interface CartoView {
+  format: string
+  titre?: string
+  [key: string]: unknown
+}
+
+/** La taille des blocs d'un treemap (ticket faf9d73f) : le nombre d'objets reliés par une
+ *  relation, ou la valeur d'une propriété numérique de l'objet. */
+export type CartoTreemapSize =
+  | { selon: 'nombre'; relation: string; sens: 'sortantes' | 'entrantes'; objets?: string[] }
+  | { selon: 'propriete'; propriete: string }
+
+/** Une relation d'étiquettes d'un arbre : type de relation, sens, filtre par type d'objet. */
+export interface CartoTreeLabelSpec {
+  relation: string
+  sens: 'sortantes' | 'entrantes'
+  objets?: string[]
+  /** Carte de capacités (ticket 91a0bb9c) : la propriété des objets étiquetés qui
+   *  choisit la couleur de leur étiquette. */
+  couleur_par?: string
+}
+
+/** Les couleurs d'une relation d'étiquettes (ticket 91a0bb9c) : la propriété, son titre,
+ *  ses valeurs dans l'ordre des couleurs (celui de son `enum`, sinon alphabétique). */
+export interface CartoTagColorScale {
+  propriete: string
+  titre: string
+  valeurs: string[]
+  /** Propriété à valeurs ordonnées (un `enum`) : le nombre de ses valeurs, en tête de
+   *  `valeurs`, colorées en dégradé. */
+  ordinal?: number
+}
+
+/** Un objet montré en étiquette sur un nœud d'arbre (ticket 1fb8fac3). */
+export interface CartoTreeTag {
+  ref: CartoRef
+  key: string
+  name: string
+  type: string
+  type_title: string
+  documentation: string
+  /** La valeur de la propriété `couleur_par` de sa relation, en texte (ticket 91a0bb9c) ;
+   *  null : non renseignée ; absente : pas de couleur réglée. */
+  valeur?: string | null
+}
+
+/** Un nœud de l'arbre d'une présentation, construit par le serveur (ticket 1b8195c5). */
+export interface CartoTreeNode {
+  ref: CartoRef
+  key: string
+  name: string
+  type: string
+  type_title: string
+  documentation: string
+  /** La relation qui le relie à son parent. */
+  relation: CartoRef
+  /** Déjà présent plus haut : montré, mais pas déplié. */
+  deja_present: boolean
+  enfants: CartoTreeNode[]
+  /** Par relation d'étiquettes réglée, ses objets rangés par nom (ticket 1fb8fac3). */
+  etiquettes?: CartoTreeTag[][]
+  /** Treemap (ticket faf9d73f) : la taille du bloc, si un critère est réglé ; null : sans
+   *  valeur. */
+  taille?: number | null
+  /** Treemap (ticket 9c0553e1) : la valeur de `couleur_par`, en texte ; null : sans valeur. */
+  valeur?: string | null
+}
+
+export interface CartoObjectPresentation extends CartoPresentation {
+  relation_title: string
+  /** En-têtes des colonnes du tableau, dans leur ordre : titre de la propriété. */
+  column_titles?: string[]
+  /** L'arbre (format `arbre`) : premier niveau, chaque nœud avec ses enfants. */
+  arbre?: { noeuds: CartoTreeNode[]; tronque: boolean }
+  /** Le titre de chaque relation d'étiquettes, dans l'ordre du réglage. */
+  tree_label_titles?: string[]
+  /** Les couleurs de chaque relation d'étiquettes, dans l'ordre du réglage ; null : sans
+   *  couleur (carte de capacités, ticket 91a0bb9c). */
+  tree_label_colors?: (CartoTagColorScale | null)[]
+  /** Treemap : le titre du critère de taille (relation ou propriété). */
+  size_title?: string
+  /** Treemap : les couleurs des blocs du deuxième niveau (ticket 9c0553e1). */
+  node_colors?: CartoTagColorScale
 }
 
 /** Une valeur de l'objet dans un référentiel lié : `empty` (rien à vérifier),
@@ -1926,6 +2339,10 @@ export interface CartoLinkChoices {
     /** Les propriétés du type, dans l'ordre de la clé du référentiel. */
     properties: string[]
     readable: boolean
+    /** Ticket 1a0b1abb : contrainte vers un type de la cartographie ou un domaine
+     * (`referentiel` porte alors la cible) ; absent : un référentiel. */
+    kind?: 'type' | 'domaine'
+    title?: string
     choices: CartoLinkChoice[]
     truncated: boolean
   }[]
@@ -2019,6 +2436,13 @@ export interface CartoBpmnObject {
   type: string
 }
 
+/** Ce qu'un élément d'un diagramme BPMN ou DMN admet au rattachement (ticket 3a4044cb) :
+ *  les types ArchiMate attendus et les types de l'espace bâtis dessus, même sans objet. */
+export interface CartoAttachAdmitted {
+  archimate: { name: string; label: string }[]
+  types: { slug: string; title: string; archimate: string }[]
+}
+
 /** La relation qui manque à un objet posé (l'écran en fait la phrase et l'action). */
 export interface CartoBpmnMissing {
   code: 'process_drop_not_linked'
@@ -2083,6 +2507,214 @@ export interface CartoProcessBody {
   detail_of: string | null
 }
 
+// --- Décisions DMN (epic « Cartographie — décisions DMN », ticket c5a78542) ------------------
+
+/** L'aperçu du dessin d'une décision : formes (nature simplifiée) et liens (points). */
+export interface CartoDecisionPreview {
+  boxes: {
+    x: number
+    y: number
+    l: number
+    h: number
+    kind: 'decision' | 'input' | 'source' | 'knowledge' | 'service' | 'annotation' | 'other'
+    label: string
+  }[]
+  links: { points: number[][] }[]
+}
+
+// Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses
+// versions, déposées ou marquées depuis raw, et ses documents.
+export type ContratFormat = 'openapi' | 'graphql' | 'wsdl'
+
+export interface ContratProblem {
+  path: string
+  code: string
+  detail: string
+  index?: number
+  field?: string
+}
+
+export interface ContratSummary {
+  key: string
+  name: string
+  format: ContratFormat
+  path: string
+  versions_deposited: number
+  versions_raw: number
+  versions_signaled: number
+  documents: number
+  problems: ContratProblem[]
+  state: 'created' | 'modified' | null
+  /** Nombre de relations Flux qui le citent (ticket 38b57b11). */
+  flow_count?: number
+}
+
+/** Une relation Flux qui cite un contrat (ticket 38b57b11). */
+export interface ContratFlowUse {
+  ref: string
+  name: string
+  path: string
+  /** Vide : le contrat entier. */
+  operation: string
+  /** flow_contract_unknown | flow_operation_unknown, vide si la référence tient. */
+  broken: string
+}
+
+export interface ContratVersionItem {
+  name: string
+  origin: 'deposited' | 'raw'
+  file: string
+  source: string
+  path: string
+  available: boolean
+  problems: ContratProblem[]
+}
+
+export interface ContratDocumentItem {
+  key: string
+  subject: string
+  version: string
+  origin: 'written' | 'raw'
+  source: string
+  path: string
+  available: boolean
+  problems: ContratProblem[]
+}
+
+export interface ContratDetail extends ContratSummary {
+  versions: ContratVersionItem[]
+  document_list: ContratDocumentItem[]
+  /** Les opérations du contrat, toutes versions confondues (ticket 38b57b11). */
+  operations: string[]
+  flows: ContratFlowUse[]
+  revision?: string | null
+}
+
+export interface ContratVersionAnalysis {
+  valid: boolean
+  error: { code: string; detail: string } | null
+  format: ContratFormat
+  detected_format: ContratFormat | null
+  suggested_name: string
+  replaces: boolean
+  taken_by_raw: boolean
+  title?: string
+  declared_version?: string
+  openapi?: string
+  operations?: number
+  schemas?: number
+}
+
+export interface ContratVersionContent {
+  name: string
+  format: ContratFormat
+  file: string
+  text: string
+  readable: RawContractDetail['readable']
+}
+
+/** Un contrat ou un document de raw exposé dans un contrat (ticket 072448de). */
+export interface ContratExposure {
+  source: string
+  path: string
+  kind: 'version' | 'document'
+  contract_key: string
+  contract_name: string
+  format: ContratFormat
+  item: string
+}
+
+export interface ContratDocumentContent {
+  key: string
+  subject: string
+  version: string
+  origin: 'written' | 'raw'
+  source: string
+  path: string
+  editable: boolean
+  available: boolean
+  text: string | null
+}
+
+export interface CartoDecisionSummary {
+  key: string
+  name: string
+  path: string
+  errors: number
+  readable: boolean
+  /** DMN 1.2 à 1.6 ; null pour un fichier illisible. */
+  version: string | null
+  /** L'objet détaillé ; null : non rattachée. */
+  detail_of: { key: string; ref: CartoRef; name: string | null; exists: boolean } | null
+  decisions: number
+  inputs: number
+  sources: number
+  knowledge_models: number
+  tables: number
+  /** Données d'entrée qui ne désignent aucun objet de la cartographie. */
+  unattached_inputs: number
+  preview: CartoDecisionPreview
+  dates: CartoDates | null
+  state: 'created' | 'modified' | null
+}
+
+export interface CartoDecisionCheck {
+  valid: boolean
+  error: { code: string; detail?: string } | null
+  version?: string
+  has_diagram?: boolean
+  decisions?: number
+  inputs?: number
+  sources?: number
+  knowledge_models?: number
+  tables?: number
+  unattached_inputs?: number
+  attached?: number
+  name?: string
+  suggested_key?: string
+  preview?: CartoDecisionPreview
+}
+
+export interface CartoDecisionBody {
+  key: string
+  name: string
+  detail_of: string | null
+}
+
+/** Un objet de la cartographie référencé par une décision, nom à jour (`HostObject`
+ * du contrat d'urban-dmn). */
+export interface CartoDmnObject {
+  cle: string
+  nom: string
+  type: string
+}
+
+/** La relation qui manque entre un objet posé et l'objet détaillé (ticket 370d1409). */
+export interface CartoDmnMissing {
+  relation: string
+  source: CartoRef
+  source_name: string
+  target: CartoRef
+  target_name: string
+}
+
+/** Un outil de la boîte à outils d'une décision : ce qu'il faut pour le poser. */
+export interface CartoDmnTool {
+  cle: string
+  nom: string
+  type: string
+  ref: CartoRef
+  element: 'inputData' | 'knowledgeSource'
+  icone: string
+  description: string
+  relation_manquante?: CartoDmnMissing
+}
+
+export interface CartoDmnToolGroup {
+  id: 'lies' | 'autres' | 'objets'
+  outils: CartoDmnTool[]
+}
+
 // --- Référentiels (epic « Référentiels », ticket 829a86a7) ---------------------------------
 
 export interface ReferentielSummary {
@@ -2092,6 +2724,8 @@ export interface ReferentielSummary {
   key?: string[]
   /** Tags libres du référentiel (`x-tags`, ticket 43478978). */
   tags?: string[]
+  /** À usage interne de l'application (`x-interne`, ticket 46a4c5cb). */
+  internal?: boolean
   count?: number
   unpublished: boolean
   error?: string
@@ -2104,6 +2738,8 @@ export interface ReferentielDetail {
   model_yaml: string
   model_path: string
   count: number
+  /** À usage interne de l'application (`x-interne`, ticket 46a4c5cb). */
+  internal?: boolean
   unpublished: boolean
   readonly: boolean
   revision?: string | null
@@ -2291,6 +2927,23 @@ export interface ImportTaggedLine {
 }
 
 /** La décision de la personne sur les lignes taguées : vues, et celles refusées. */
+/** Ce que la page montre sans l'avoir enregistré (ticket c8cdafe4) : chaque champ
+ * absent laisse l'import lire la valeur enregistrée. `example` : le fichier d'exemple
+ * choisi mais pas encore déposé. */
+/** Réponse de la suppression en masse d'objets (ticket b37d0fbe). */
+export interface CartoBulkDelete {
+  deleted: string[]
+  kept: { ref: string; reason: 'not_found' | 'in_model' | 'in_use'; by: string[] }[]
+  revision: string | null
+}
+
+export interface ImportShown {
+  template?: string
+  deletion?: ImportDeletion
+  reading?: ImportReading
+  example?: File
+}
+
 export interface ImportReview {
   refuse: string[]
 }
@@ -2529,33 +3182,6 @@ export const api = {
     apiFetch<{ collections: CollectionRun[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/collections`,
     ),
-  listContracts: (spaceId: string, branchId: string, slug: string) =>
-    apiFetch<{ contracts: ContractItem[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/contracts`,
-    ),
-  analyzeContract: (
-    spaceId: string,
-    branchId: string,
-    slug: string,
-    filename: string,
-    content: string,
-  ) =>
-    apiFetch<ContractAnalysis>(
-      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/contracts/analyze`,
-      { method: 'POST', body: JSON.stringify({ filename, content }) },
-    ),
-  depositContract: (spaceId: string, branchId: string, slug: string, body: ContractDeposit) =>
-    apiFetch<ContractAnalysis>(
-      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/contracts`,
-      { method: 'POST', body: JSON.stringify(body) },
-    ),
-  removeContract: (spaceId: string, branchId: string, slug: string, version: string) =>
-    apiFetch(
-      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/contracts/${encodeURIComponent(version)}`,
-      { method: 'DELETE' },
-    ),
-  contractDownloadUrl: (spaceId: string, branchId: string, slug: string, version: string) =>
-    `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/contracts/${encodeURIComponent(version)}/download`,
   listSourceScan: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<{ fichiers: ScanFileItem[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/scan`,
@@ -2682,7 +3308,14 @@ export const api = {
       sources: { slug: string; label: string }[]
       assets: CurationAssetSummary[]
       schemes: ClassScheme[]
+      certifications?: CertificationChoice[]
     }>(`/api/spaces/${spaceId}/branches/${branchId}/curation-assets`),
+  /** Assigne (ou retire, vide) le niveau de certification d'un asset (ticket bee7bfb1). */
+  certifyAsset: (spaceId: string, branchId: string, slug: string, path: string, certification: string) =>
+    apiFetch<{ ok: boolean; commit: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/certification`,
+      { method: 'PUT', body: JSON.stringify({ path, certification }) },
+    ),
   /** Déclare (ou retire, liste vide) la classification de l'asset et de ses champs. */
   classifyAsset: (
     spaceId: string,
@@ -2762,12 +3395,12 @@ export const api = {
     path: string,
     fields: string[] | null,
   ) =>
-    apiFetch<{ ok: boolean; commit: string | null }>(
+    apiFetch<{ ok: boolean; commit: string | null; domain_changes?: DomainChange[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/retain`,
       { method: 'POST', body: JSON.stringify({ path, fields }) },
     ),
   retainAssets: (spaceId: string, branchId: string, slug: string, paths: string[]) =>
-    apiFetch<{ ok: boolean; commit: string | null; retained: string[] }>(
+    apiFetch<{ ok: boolean; commit: string | null; retained: string[]; domain_changes?: DomainChange[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/retain-many`,
       { method: 'POST', body: JSON.stringify({ paths }) },
     ),
@@ -2788,7 +3421,7 @@ export const api = {
     slug: string,
     paths: string[] | null,
   ) =>
-    apiFetch<{ ok: boolean; commit: string | null; refreshed: string[] }>(
+    apiFetch<{ ok: boolean; commit: string | null; refreshed: string[]; domain_changes?: DomainChange[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/refresh`,
       { method: 'POST', body: JSON.stringify({ paths }) },
     ),
@@ -2797,7 +3430,7 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/review`,
     ),
   applyReview: (spaceId: string, branchId: string, slug: string, body: ReviewApplyBody) =>
-    apiFetch<{ ok: boolean; commit: string | null }>(
+    apiFetch<{ ok: boolean; commit: string | null; domain_changes?: DomainChange[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}/curation/review/apply`,
       { method: 'POST', body: JSON.stringify(body) },
     ),
@@ -2833,7 +3466,7 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types`,
     ),
   // Le fichier que créerait l'ajout (chemin et contenu exacts) ; rien n'est écrit.
-  previewCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string }) =>
+  previewCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails }) =>
     apiFetch<CartoTypePreview>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/apercu`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -2848,10 +3481,89 @@ export const api = {
     slug: string,
     schema: Record<string, unknown>,
     categories?: CartoCategories,
+    // Ticket 1a0b1abb : absentes, celles du fichier restent ; présentes, elles le
+    // remplacent (un lien à clé composée, non éditable, est gardé par le serveur).
+    constraints?: CartoConstraint[],
+    // Ticket 3846b80d : absents, ceux du fichier restent ; présents, ils le remplacent.
+    computed?: CartoComputed[],
+    // Ticket 692dcd89 : absentes, celles du fichier restent ; présentes, elles le remplacent.
+    relationComputed?: CartoRelationComputed[],
+    // Bug dbbb3d31 : vrai, une propriété retirée perd ses valeurs (confirmé à l'écran).
+    dropRemoved?: boolean,
+    // Ticket cfb749d4 : absentes, celles du fichier restent ; présentes, elles le remplacent.
+    hidden?: string[],
   ) =>
     apiFetch<CartoTypeDetail & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}`,
-      { method: 'PUT', body: JSON.stringify(categories ? { schema, categories } : { schema }) },
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          schema,
+          ...(categories ? { categories } : {}),
+          ...(constraints
+            ? { constraints: constraints.filter((c) => c.editable !== false).map(({ property, kind, target }) => ({ property, kind, target })) }
+            : {}),
+          ...(computed ? { computed } : {}),
+          ...(relationComputed ? { relation_computed: relationComputed } : {}),
+          ...(dropRemoved ? { drop_removed: true } : {}),
+          ...(hidden ? { hidden } : {}),
+        }),
+      },
+    ),
+  // Ticket f16cdab5 : les valeurs saisies d'une propriété dans les objets du type.
+  getCartoPropertyValues: (spaceId: string, branchId: string, slug: string, property: string) =>
+    apiFetch<CartoPropertyValues>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/proprietes/${encodeURIComponent(property)}/valeurs`,
+    ),
+  getCartoDisplay: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<CartoDisplay>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/affichage`,
+    ),
+  saveCartoDisplay: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    property: string,
+    rules: { value: string; icon: string; color: string }[],
+  ) =>
+    apiFetch<CartoDisplay & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/affichage/${encodeURIComponent(property)}`,
+      { method: 'PUT', body: JSON.stringify({ rules }) },
+    ),
+  saveCartoViews: (spaceId: string, branchId: string, slug: string, vues: CartoView[]) =>
+    apiFetch<{ vues: CartoView[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/vues`,
+      { method: 'PUT', body: JSON.stringify({ vues }) },
+    ),
+  saveCartoPresentations: (spaceId: string, branchId: string, slug: string, presentations: CartoPresentation[]) =>
+    apiFetch<{ presentations: CartoPresentation[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/presentations`,
+      { method: 'PUT', body: JSON.stringify({ presentations }) },
+    ),
+  saveCartoTypeDefinition: (spaceId: string, branchId: string, slug: string, definition: string) =>
+    apiFetch<{ definition: string; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/definition`,
+      { method: 'PUT', body: JSON.stringify({ definition }) },
+    ),
+  saveCartoTypeLabels: (spaceId: string, branchId: string, slug: string, labels: CartoTypeLabel[]) =>
+    apiFetch<{ labels: CartoTypeLabel[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/etiquettes`,
+      { method: 'PUT', body: JSON.stringify({ labels }) },
+    ),
+  createCartoIcons: (spaceId: string, branchId: string) =>
+    apiFetch<{ created: boolean; referentiel: string; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/icones`,
+      { method: 'POST' },
+    ),
+  getCartoConstraintTargets: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<CartoConstraintTargets>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/contraintes/cibles`,
+    ),
+  // Ticket 18f04aa8 : retire du fichier du type les écarts `x-relations` caducs.
+  repairCartoTypeRelations: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<CartoTypeDetail & { fixed: CartoProblem[]; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/relations/correction`,
+      { method: 'POST' },
     ),
   deleteCartoType: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<{ deleted: string; revision: string | null }>(
@@ -2886,6 +3598,12 @@ export const api = {
     apiFetch<CartoObjectDetail>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`),
   // « + Relier… » : types ArchiMate permis de `source` vers `target` (`type/CLÉ`), et types de
   // relation de l'espace qui reposent sur eux (ticket b58a0a13).
+  /** Les types vers lesquels l'objet peut être relié (règle effective) : les cibles que
+   * propose « + Relier… » et les types d'une cible créée à la volée (Gael, 01/12). */
+  listRelationTargets: (spaceId: string, branchId: string, source: CartoRef) =>
+    apiFetch<{ types: string[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(source)}/cibles-permises`,
+    ),
   listRelationTypes: (spaceId: string, branchId: string, source: CartoRef, target: CartoRef) =>
     apiFetch<{ archimate: string[]; types: CartoRelationTypeChoice[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(source)}/relations-permises?cible=${encodeURIComponent(target)}`,
@@ -2905,11 +3623,26 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`,
       { method: 'PUT', body: JSON.stringify(body) },
     ),
+  // Ticket 12892431 : la règle propre d'une relation et ce qui s'applique déjà.
+  getCartoObjectRules: (spaceId: string, branchId: string, ref: CartoRef) =>
+    apiFetch<CartoObjectRules>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/calculs`),
+  saveCartoObjectRules: (spaceId: string, branchId: string, ref: CartoRef, computed: CartoComputed[]) =>
+    apiFetch<CartoObjectDetail & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/calculs`,
+      { method: 'PUT', body: JSON.stringify({ computed }) },
+    ),
   deleteCartoObject: (spaceId: string, branchId: string, ref: CartoRef) =>
     apiFetch<{ deleted: string; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`,
       { method: 'DELETE' },
     ),
+  /** Suppression en masse (ticket b37d0fbe) : ce qui peut partir part, en un seul
+   * enregistrement ; le reste est rendu avec sa raison et ce qui le retient. */
+  deleteCartoObjects: (spaceId: string, branchId: string, refs: CartoRef[]) =>
+    apiFetch<CartoBulkDelete>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/suppression`, {
+      method: 'POST',
+      body: JSON.stringify({ refs }),
+    }),
   listCartoModels: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; models: CartoModelSummary[]; rules: string[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles`,
@@ -2923,9 +3656,28 @@ export const api = {
     apiFetch<Record<string, unknown>>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/hydrate`,
     ),
-  getCartoModelToolbox: (spaceId: string, branchId: string, slug: string, viewpoint: string) =>
-    apiFetch<{ groupes: CartoToolGroup[] }>(
-      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/outils?point_de_vue=${encodeURIComponent(viewpoint)}`,
+  /** La boîte à outils d'une vue ; les relations proposées sont celles entre les éléments
+   * du modèle (`elements`), moins celles déjà posées dans la vue (`placed`), ticket da6d73de. */
+  getCartoModelToolbox: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    viewpoint: string,
+    elements: CartoRef[] = [],
+    placed: CartoRef[] = [],
+  ) => {
+    const query = new URLSearchParams({ point_de_vue: viewpoint })
+    for (const e of elements) query.append('elements', e)
+    for (const p of placed) query.append('posees', p)
+    return apiFetch<{ groupes: CartoToolGroup[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/outils?${query.toString()}`,
+    )
+  },
+  /** La fenêtre « Relier » (délégué `connect`, ticket b7e31e48) : relations existantes
+   * entre les deux objets, et ce qu'il faut pour en créer une. Rien n'est écrit. */
+  getCartoModelConnect: (spaceId: string, branchId: string, slug: string, source: CartoRef, target: CartoRef) =>
+    apiFetch<CartoConnectChoices>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/relier?source=${encodeURIComponent(source)}&cible=${encodeURIComponent(target)}`,
     ),
   dropCartoModelObject: (spaceId: string, branchId: string, slug: string, key: string) =>
     apiFetch<CartoDropResult>(
@@ -2988,6 +3740,163 @@ export const api = {
     apiFetch<{ deleted: string; revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}`, {
       method: 'DELETE',
     }),
+  listCartoDecisions: (spaceId: string, branchId: string) =>
+    apiFetch<{ decisions: CartoDecisionSummary[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions`),
+  /** Une décision : sa vignette, ses problèmes et le fichier tel qu'il est rangé. */
+  getCartoDecision: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<CartoDecisionSummary & { problems: CartoProblem[]; content: string }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
+    ),
+  createCartoDecision: (spaceId: string, branchId: string, body: CartoDecisionBody) =>
+    apiFetch<CartoDecisionSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  checkCartoDecisionImport: (spaceId: string, branchId: string, body: { content: string; filename: string }) =>
+    apiFetch<CartoDecisionCheck>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/verifier`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  importCartoDecision: (spaceId: string, branchId: string, body: CartoDecisionBody & { content: string }) =>
+    apiFetch<CartoDecisionSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/importer`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  attachCartoDecision: (spaceId: string, branchId: string, key: string, detailOf: string | null) =>
+    apiFetch<CartoDecisionSummary & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/rattacher`,
+      { method: 'POST', body: JSON.stringify({ detail_of: detailOf }) },
+    ),
+  /** Le fichier DMN tel quel et les objets référencés (noms à jour), pour le composant. */
+  getCartoDecisionContent: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<{ key: string; content: string; references: CartoDmnObject[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/contenu`,
+    ),
+  getCartoDecisionToolbox: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<{ detail_of: string | null; groupes: CartoDmnToolGroup[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/outils`,
+    ),
+  /** Les objets qu'un élément existant d'une décision peut désigner (rattachement après
+   *  coup, ticket 1112c0c0) : même forme qu'un outil, triés par nom. */
+  listCartoDecisionAttachable: (spaceId: string, branchId: string, key: string, element: string) =>
+    apiFetch<{ element: string; objets: CartoDmnTool[] } & CartoAttachAdmitted>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/rattachables?element=${encodeURIComponent(element)}`,
+    ),
+  saveCartoDecision: (spaceId: string, branchId: string, key: string, content: string) =>
+    apiFetch<CartoDecisionSummary & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
+      { method: 'PUT', body: JSON.stringify({ content }) },
+    ),
+  // --- Espace Contrats -------------------------------------------------------
+  listContratExposures: (spaceId: string, branchId: string, source: string) =>
+    apiFetch<{ exposures: ContratExposure[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/expositions?source=${encodeURIComponent(source)}`,
+    ),
+  suggestExposedVersionName: (spaceId: string, branchId: string, key: string, source: string, path: string) =>
+    apiFetch<{ name: string; format: ContratFormat }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer/nom-propose?${new URLSearchParams({ key, source, path })}`,
+    ),
+  exposeContratVersion: (
+    spaceId: string,
+    branchId: string,
+    body: { key: string; name: string; create: boolean; version: string; source: string; path: string },
+  ) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/exposer`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listContrats: (spaceId: string, branchId: string) =>
+    apiFetch<{ contracts: ContratSummary[]; problems: ContratProblem[]; formats: ContratFormat[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats`,
+    ),
+  createContrat: (spaceId: string, branchId: string, body: { key: string; name: string; format: string }) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getContrat: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`),
+  renameContrat: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    }),
+  deleteContrat: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+    }),
+  analyzeContratVersion: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    body: { filename: string; content: string },
+  ) =>
+    apiFetch<ContratVersionAnalysis>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/analyser`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  depositContratVersion: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    name: string,
+    body: { filename: string; content: string; replace: boolean },
+  ) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  removeContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+    ),
+  getContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<ContratVersionContent>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
+    ),
+  contratVersionDownloadUrl: (spaceId: string, branchId: string, key: string, name: string) =>
+    `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/telecharger`,
+  addContratDocument: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    body: { key: string; subject: string; version: string; source?: string; path?: string },
+  ) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  updateContratDocument: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    documentKey: string,
+    body: { subject: string; version: string },
+  ) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+    ),
+  getContratDocument: (spaceId: string, branchId: string, key: string, documentKey: string) =>
+    apiFetch<ContratDocumentContent>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}`,
+    ),
+  writeContratDocument: (spaceId: string, branchId: string, key: string, documentKey: string, text: string) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}/texte`,
+      { method: 'PUT', body: JSON.stringify({ text }) },
+    ),
+  removeContratDocument: (spaceId: string, branchId: string, key: string, documentKey: string) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}`,
+      { method: 'DELETE' },
+    ),
+  deleteCartoDecision: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<{ deleted: string; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+    ),
   /** La boîte à outils de l'éditeur BPMN : « Liés au processus », puis les autres. */
   getCartoProcessToolbox: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ detail_of: string | null; groupes: CartoToolGroup[] }>(
@@ -2998,7 +3907,7 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/pose/${cartoRefPath(objectKey)}?collaboration=${encodeURIComponent(collaboration)}`,
     ),
   listCartoProcessAttachable: (spaceId: string, branchId: string, key: string, element: string) =>
-    apiFetch<{ element: string; objets: CartoBpmnObject[] }>(
+    apiFetch<{ element: string; objets: CartoBpmnObject[] } & CartoAttachAdmitted>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/processus/${encodeURIComponent(key)}/rattachables?element=${encodeURIComponent(element)}`,
     ),
   saveCartoProcess: (spaceId: string, branchId: string, key: string, content: string) =>
@@ -3006,7 +3915,7 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ content }),
     }),
-  createCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string }) =>
+  createCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails }) =>
     apiFetch<{ type: CartoTypeSummary; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types`,
       { method: 'POST', body: JSON.stringify(body) },
@@ -3015,6 +3924,12 @@ export const api = {
     apiFetch<ReferentielModelPreview>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}/modele/apercu`,
       { method: 'POST', body: JSON.stringify({ model }) },
+    ),
+  // Ticket e2518639 : supprime le référentiel dans le brouillon (refus `referentiel_in_use`).
+  deleteReferentiel: (spaceId: string, branchId: string, name: string) =>
+    apiFetch<{ deleted: string; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/referentiels/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
     ),
   saveReferentielModel: (spaceId: string, branchId: string, name: string, model: Record<string, unknown>) =>
     apiFetch<ReferentielDetail>(
@@ -3085,6 +4000,34 @@ export const api = {
     apiFetch<DomainDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/references/${encodeURIComponent(reference)}`,
       { method: 'DELETE' },
+    ),
+  // Métriques de modèle (ticket 68acadff).
+  createDomainMetric: (spaceId: string, branchId: string, name: string, body: DomainMetric) =>
+    apiFetch<DomainDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/metrics`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  saveDomainMetric: (spaceId: string, branchId: string, name: string, metric: string, body: DomainMetric) =>
+    apiFetch<DomainDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/metrics/${encodeURIComponent(metric)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  deleteDomainMetric: (spaceId: string, branchId: string, name: string, metric: string) =>
+    apiFetch<DomainDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/metrics/${encodeURIComponent(metric)}`,
+      { method: 'DELETE' },
+    ),
+  // Reprendre des champs disponibles de l'asset dans un dataset dérivé (ticket f4cf2f77).
+  addDomainDatasetFields: (
+    spaceId: string,
+    branchId: string,
+    name: string,
+    dataset: string,
+    fields: string[],
+  ) =>
+    apiFetch<{ ok: boolean; fields: string[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/datasets/${encodeURIComponent(dataset)}/fields`,
+      { method: 'POST', body: JSON.stringify({ fields }) },
     ),
   removeDomainDataset: (spaceId: string, branchId: string, name: string, dataset: string) =>
     apiFetch<void>(
@@ -3277,7 +4220,10 @@ export const api = {
     apiFetch<{ ok: boolean }>(`/api/spaces/${id}/probe`, { method: 'POST' }),
   deleteSpace: (id: string) => apiFetch(`/api/spaces/${id}`, { method: 'DELETE' }),
 
-  listGovernedTags: () => apiFetch<{ tags: GovernedTag[] }>('/api/governance/tags'),
+  listGovernedTags: () =>
+    apiFetch<{ tags: GovernedTag[]; unmanaged?: { id: string; assets: number }[] }>('/api/governance/tags'),
+  // Les assets qui portent chaque tag, dans la vue (ticket db130ab5).
+  governedTagUsages: () => apiFetch<{ usages: Record<string, TaggedAsset[]> }>('/api/governance/tags/usages'),
   createGovernedTag: (body: GovernedTagInput) =>
     apiFetch<GovernedTag>('/api/governance/tags', { method: 'POST', body: JSON.stringify(body) }),
   updateGovernedTag: (id: string, body: GovernedTagInput) =>
@@ -3638,13 +4584,17 @@ export interface ImportsApi {
   uploadExample: (slug: string, file: File) => Promise<ReferentielImportDetail>
   /** « Nettoyer » : retire le fichier d'exemple (ticket 34fa9248). */
   clearExample: (slug: string) => Promise<ReferentielImportDetail>
+  /** Supprime les éléments créés par cet import (ticket e962319e) ; compte rendu d'import. */
+  deleteCreated: (slug: string) => Promise<ImportRunResult>
   setReading: (slug: string, reading: ImportReading) => Promise<ReferentielImportDetail>
   /** `example` : le fichier d'exemple en attente, en base64 (ticket c7610715). */
   preview: (slug: string, reading?: ImportReading, filter?: ImportPreviewFilter, example?: string) => Promise<ImportPreview>
   /** L'essai, avec la stratégie de suppression donnée (sinon celle enregistrée). */
   trial: (slug: string, template: string, deletion?: ImportDeletion, pending?: { example: string; reading: ImportReading }) => Promise<ImportTrial>
   /** `review` : les lignes taguées ont été vues, celles de `refuse` ne sont pas écrites. */
-  run: (slug: string, file?: File, review?: ImportReview) => Promise<ImportRunResult>
+  /** `shown` : le contenu affiché, non enregistré, à appliquer à cet import seulement
+   * (ticket c8cdafe4) ; absent : ce qui est enregistré. */
+  run: (slug: string, file?: File, review?: ImportReview, shown?: ImportShown) => Promise<ImportRunResult>
   setDeletion: (slug: string, deletion: ImportDeletion) => Promise<ReferentielImportDetail>
   getRun: (slug: string, runId: number) => Promise<ImportRun>
   saveTemplate: (slug: string, template: string) => Promise<ReferentielImportDetail>
@@ -3674,6 +4624,7 @@ export function importsApi(
       return apiUpload(one(slug, '/exemple'), form)
     },
     clearExample: (slug) => apiFetch(one(slug, '/exemple'), { method: 'DELETE' }),
+    deleteCreated: (slug) => apiFetch(one(slug, '/elements-crees'), { method: 'DELETE' }),
     setReading: (slug, reading) => apiFetch(one(slug, '/lecture'), { method: 'PUT', body: JSON.stringify(reading) }),
     preview: (slug, reading, filter, example) =>
       apiFetch(one(slug, '/apercu') + previewQuery(filter), {
@@ -3695,13 +4646,16 @@ export function importsApi(
       if (options.file) form.append('file', options.file)
       return apiDownload(one(slug, '/erreurs.csv'), form)
     },
-    run: (slug, file, review) => {
+    run: (slug, file, review, shown) => {
       const form = new FormData()
       if (file) form.append('file', file)
       if (review) {
         form.append('reviewed', 'true')
         for (const where of review.refuse) form.append('refuse', where)
       }
+      if (shown?.template !== undefined) form.append('template', shown.template)
+      if (shown?.deletion) form.append('deletion', shown.deletion)
+      if (shown?.reading) form.append('reading', JSON.stringify(shown.reading))
       return apiUpload(one(slug, '/import'), form, 'POST')
     },
     setDeletion: (slug, deletion) =>

@@ -45,7 +45,7 @@ function setup() {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
-        <ImportRunPanel imports={imports} detail={detail} templateSaved />
+        <ImportRunPanel imports={imports} detail={detail} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -65,7 +65,7 @@ describe('Importer — lignes taguées (ticket 43478978)', () => {
     await user.click(within(review).getByRole('checkbox', { name: 'Refuser la ligne 3 (APP-02)' }))
     await user.click(within(review).getByRole('button', { name: 'Importer (1 ligne refusée)' }))
     await waitFor(() => expect(run).toHaveBeenCalledTimes(2))
-    expect(run).toHaveBeenLastCalledWith('fichier', undefined, { refuse: ['ligne 3'] })
+    expect(run).toHaveBeenLastCalledWith('fichier', undefined, { refuse: ['ligne 3'] }, undefined)
     expect(await screen.findByText('1 refusée(s)')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Lignes taguées à vérifier' })).not.toBeInTheDocument()
   })
@@ -96,7 +96,7 @@ describe('Importer — import partiel (ticket e55c6b19)', () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <MemoryRouter>
-          <ImportRunPanel imports={imports} detail={detail} templateSaved />
+          <ImportRunPanel imports={imports} detail={detail} />
         </MemoryRouter>
       </QueryClientProvider>,
     )
@@ -105,5 +105,57 @@ describe('Importer — import partiel (ticket e55c6b19)', () => {
     expect(await screen.findByText(/1 ligne en erreur n’a pas été importée|1 ligne en erreur n'a pas été importée/)).toBeInTheDocument()
     expect(screen.getByText(/Import de f\.csv enregistré/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Télécharger les erreurs/ })).toBeInTheDocument()
+  })
+})
+
+describe('Supprimer les éléments créés par cet import (ticket e962319e)', () => {
+  it('confirmé sur place, appelle le serveur, compte rendu « n supprimés » et gardés', async () => {
+    const deleteCreated = vi.fn().mockResolvedValue({
+      ...REVIEW,
+      tagged: 0,
+      tagged_lines: [],
+      new: 0,
+      modified: 0,
+      unchanged: 0,
+      lines: 0,
+      deleted: 2,
+      kept: 1,
+      kept_in_use: 1,
+      deletion: 'created',
+      file: '',
+      revision: 'draft:3',
+      run_id: 9,
+      last_import: null,
+    })
+    const imports = { base: '/x', invalidates: [], runPath: () => '/run', run: vi.fn(), deleteCreated } as unknown as ImportsApi
+    const detail = { slug: 'fichier', example_size: 10, example_name: 'exemple.csv', deletion: 'keep', format: 'csv', template: '' } as unknown as ReferentielImportDetail
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ImportRunPanel imports={imports} detail={detail} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Supprimer les éléments créés par cet import' }))
+    expect(deleteCreated).not.toHaveBeenCalled()
+    const confirm = screen.getByRole('group', { name: 'Supprimer les éléments créés par cet import' })
+    await user.click(within(confirm).getByRole('button', { name: 'Supprimer' }))
+    await waitFor(() => expect(deleteCreated).toHaveBeenCalledWith('fichier'))
+    expect(await screen.findByText(/2 éléments créés par cet import supprimés/)).toBeInTheDocument()
+    expect(screen.getAllByText(/gardé/).length).toBeGreaterThan(0)
+  })
+
+  it('sans le droit de modifier : pas d’icône', () => {
+    const imports = { base: '/x', invalidates: [], runPath: () => '/run' } as unknown as ImportsApi
+    const detail = { slug: 'fichier', example_size: 10, example_name: 'exemple.csv', deletion: 'keep', format: 'csv', template: '' } as unknown as ReferentielImportDetail
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ImportRunPanel imports={imports} detail={detail} readOnly />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.queryByRole('button', { name: 'Supprimer les éléments créés par cet import' })).not.toBeInTheDocument()
   })
 })

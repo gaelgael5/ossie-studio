@@ -1,5 +1,6 @@
 import type { CartoCategories } from '../apiClient'
 import type { RefModel } from '../referentiels/modelRules'
+import { asciiLower } from '../slug'
 import { type Schema, controlOf, isEmpty, itemsOf } from '../propertyGrid/controls'
 
 // Les réglages d'une propriété ajoutée d'un type de cartographie, tels que l'Inspecteur
@@ -20,6 +21,51 @@ export const STRING_FORMATS = ['date', 'date-time']
 /** Nom d'une propriété (`_PROPERTY_NAME` côté serveur). */
 export const PROPERTY_NAME = '^[a-z][a-z0-9_]*$'
 
+/** La forme technique d'un nom saisi : « Date de début » → `date_de_debut` ; vide si
+ *  rien n'en reste qui commence par une lettre (« 123 »). */
+export function technicalName(label: string): string {
+  return asciiLower(label)
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^[^a-z]+/, '')
+    .replace(/_+$/, '')
+}
+
+/**
+ * Les propriétés dont le nom sort de la règle du serveur (`PROPERTY_NAME`) reçoivent
+ * leur forme technique, et le nom saisi devient leur libellé s'il n'en ont pas (bug
+ * 95ff4e41, Gael : « tu copies le nom dans le libellé puis tu le slugify »). Fait ici,
+ * au retour de l'éditeur visuel, parce que son formulaire d'ajout (jsonjoy-builder)
+ * n'est pas à nous. Forme vide ou déjà prise : le nom reste, le serveur le refusera
+ * avec son message plutôt que d'écraser une autre propriété. `required` suit ; l'ordre
+ * des propriétés est gardé. Rend le modèle lui-même quand rien ne change.
+ */
+export function technicalNames(model: RefModel): RefModel {
+  const props = model.properties as Record<string, Schema> | undefined
+  if (!props) return model
+  const valid = new RegExp(PROPERTY_NAME)
+  const renamed: Record<string, string> = {}
+  const taken = new Set(Object.keys(props))
+  for (const name of Object.keys(props)) {
+    if (valid.test(name)) continue
+    const target = technicalName(name)
+    if (!target || taken.has(target)) continue
+    renamed[name] = target
+    taken.add(target)
+  }
+  if (Object.keys(renamed).length === 0) return model
+  const properties = Object.fromEntries(
+    Object.entries(props).map(([name, schema]) => {
+      const to = renamed[name]
+      if (!to) return [name, schema]
+      const keep = typeof schema === 'object' && schema !== null && typeof schema.title === 'string' && schema.title.trim()
+      return [to, keep ? schema : { ...schema, title: name }]
+    }),
+  )
+  const next: RefModel = { ...model, properties }
+  if (Array.isArray(model.required)) next.required = model.required.map((n) => renamed[n] ?? n)
+  return next
+}
+
 const NUMERIC = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'enum', 'default']
 /** Les mots-clés du schéma qu'un type de propriété gère, hors `type`, `title`, `description`. */
 const MANAGED: Record<string, string[]> = {
@@ -32,41 +78,17 @@ const MANAGED: Record<string, string[]> = {
 }
 const COMMON = ['type', 'title', 'description']
 
-/** Les sections de l'Inspecteur et les réglages qu'elles rangent, dans l'ordre affiché. */
-export const SECTION_KEYS: Record<string, string[]> = {
-  definition: ['name', 'title', 'type', 'required'],
-  constraints: [
-    'minLength',
-    'maxLength',
-    'pattern',
-    'format',
-    'minimum',
-    'maximum',
-    'exclusiveMinimum',
-    'exclusiveMaximum',
-    'multipleOf',
-    'itemType',
-    'itemEnum',
-    'minItems',
-    'maxItems',
-    'uniqueItems',
-    'properties',
-    'enum',
-    'default',
-  ],
-  display: ['category', 'control', 'x-multiline'],
-  documentation: ['description'],
-}
+/** Les réglages que l'Inspecteur montre, dans l'ordre (ticket cfb09a1b) : ceux que
+ *  l'éditeur de gauche ne gère pas. La catégorie, montrée en tête, a son propre champ.
+ *  Nom, type, caractère requis, description et contraintes se règlent à gauche. */
+export const INSPECTOR_KEYS = ['title', 'default', 'x-multiline', 'control']
 
 /** Le préfixe d'un réglage non géré (lecture seule) : `extra:<mot-clé>`. */
 export const EXTRA = 'extra:'
 
-/** Le libellé affiché d'un réglage : le mot-clé du schéma qu'il porte. */
-export function settingLabel(key: string): string {
-  if (key.startsWith(EXTRA)) return key.slice(EXTRA.length)
-  if (key === 'itemType') return 'items.type'
-  if (key === 'itemEnum') return 'items.enum'
-  return key
+/** Le mot-clé du schéma d'un réglage non géré. */
+export function extraKeyword(key: string): string {
+  return key.startsWith(EXTRA) ? key.slice(EXTRA.length) : key
 }
 
 function typeOf(schema: Schema | undefined): string {

@@ -15,7 +15,9 @@ import { ModelInspector } from './ModelInspector'
 import type { DiagramSelection, ObjectEdit, ObjectRefusal } from './ModelInspector'
 import { SplitPane } from '../components/SplitPane'
 import { MODELS_TAB_PATH } from './ModelsTab'
-import type { ArchimateDelegates, ArchimateElement } from './urbanArchimate'
+import type { ArchimateDelegates, ArchimateElement, ConnectResult } from './urbanArchimate'
+import { ConnectDialog } from './ConnectDialog'
+import { WikiHelp } from '../components/WikiHelp'
 
 // Page d'un modèle de la cartographie (on y arrive par « Ouvrir », ticket 5a05c7bb) :
 // le diagramme occupe la page (ticket f5421cc7). Ossie lit le modèle et le passe
@@ -26,6 +28,10 @@ import type { ArchimateDelegates, ArchimateElement } from './urbanArchimate'
 // nouvelles relations) en un seul enregistrement du brouillon, puis recharge le modèle.
 // Ticket 5468fbed : à droite du diagramme, l'inspecteur de l'élément sélectionné ; les
 // objets qu'on y modifie partent avec le modèle, dans le même enregistrement.
+// urban-archimate 0.2.0 : la boîte à outils ne propose que les relations entre les
+// objets posés sur la vue courante, moins celles déjà posées (ticket da6d73de) ; relier deux
+// objets ouvre la fenêtre « Relier » d'Ossie, qui propose de reprendre des relations
+// existantes ou d'en créer une (délégué `connect`, ticket b7e31e48).
 
 /** Le groupe des relations existantes de la boîte à outils (son libellé est traduit ici). */
 const RELATIONS_GROUP = 'relations'
@@ -63,6 +69,17 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   const [invalid, setInvalid] = useState<Set<string>>(() => new Set())
   // Le nombre d'éléments et de relations montré quand rien n'est sélectionné.
   const [counts, setCounts] = useState<{ elements: number; relationships: number } | null>(null)
+  // Le geste « relier » en cours : la fenêtre « Relier » rend sa réponse au composant.
+  const [connecting, setConnecting] = useState<{
+    source: string
+    target: string
+    resolve: (result: ConnectResult | null) => void
+  } | null>(null)
+  // La vue courante, que donne le contexte de la boîte à outils.
+  const currentView = useRef<string | undefined>(undefined)
+  // Une relation posée (outil ou fenêtre « Relier ») ne change pas les éléments du modèle :
+  // le composant ne redemande pas la boîte, Ossie le fait à la modification qui suit.
+  const refreshOnChange = useRef(false)
   const onEdit = useCallback((ref: string, edit: ObjectEdit | null) => {
     setEdits((current) => {
       const next = new Map(current)
@@ -98,13 +115,45 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   for (const d of documents) {
     if (d.data?.cle && d.data.type) refs.current.set(d.data.cle, `${d.data.type}/${d.data.cle}`)
   }
+  // Les relations posées dans une vue : celles du dessin en cours (le composant), sinon
+  // celles du modèle tel qu'il a été ouvert. Vue encore inconnue : toutes celles du modèle.
+  const placedIn = useCallback(
+    (vueId: string | undefined): string[] => {
+      type View = { id?: string; connexions?: { relationship?: string }[] }
+      type Drawn = { vues?: View[]; relationships?: string[] }
+      let drawn: Drawn | undefined
+      try {
+        drawn = element.current?.save().modele as Drawn | undefined
+      } catch {
+        drawn = undefined
+      }
+      drawn ??= hydrated.data as Drawn | undefined
+      if (vueId === undefined) return drawn?.relationships ?? []
+      const view = drawn?.vues?.find((v) => v.id === vueId)
+      return (view?.connexions ?? []).map((c) => c.relationship).filter((k): k is string => Boolean(k))
+    },
+    [hydrated.data],
+  )
   const delegates = useMemo<ArchimateDelegates>(
     () => ({
-      toolbox: async ({ pointDeVue }) => {
-        const answer = await api.getCartoModelToolbox(spaceId, branchId, slug, pointDeVue ?? '')
+      // Les relations proposées sont celles entre les objets posés sur la vue courante
+      // (`elementsVue`), pas tous ceux du modèle (Gael : « par rapport aux objets sur la
+      // zone de travail », ticket da6d73de) ; le serveur n'en propose aucune sous deux objets.
+      toolbox: async ({ pointDeVue, vueId, elements, elementsVue }) => {
+        currentView.current = vueId
+        const ref = (key: string) => refs.current.get(key) ?? key
+        const answer = await api.getCartoModelToolbox(
+          spaceId,
+          branchId,
+          slug,
+          pointDeVue ?? '',
+          (elementsVue ?? elements ?? []).map(ref),
+          placedIn(vueId).map(ref),
+        )
         return answer.groupes.map((g) => (g.id === RELATIONS_GROUP ? { ...g, libelle: t('cartoToolboxRelations') } : g))
       },
       drop: async (cle) => {
+        refreshOnChange.current = true
         const dropped = await api.dropCartoModelObject(spaceId, branchId, slug, cle)
         const data = dropped.objet.data as { cle?: string; type?: string }
         if (data.cle && data.type) refs.current.set(data.cle, `${data.type}/${data.cle}`)
@@ -115,8 +164,14 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         const answer = await api.listRelationTypes(spaceId, branchId, ref(source), ref(target))
         return answer.types.map((ty) => ({ type: ty.slug, archimate: ty.archimate, libelle: ty.title, schema: ty.type_schema }))
       },
+      connect: (source, target) => {
+        const ref = (key: string) => refs.current.get(key) ?? key
+        return new Promise<ConnectResult | null>((resolve) =>
+          setConnecting({ source: ref(source), target: ref(target), resolve }),
+        )
+      },
     }),
-    [spaceId, branchId, slug, t],
+    [spaceId, branchId, slug, t, placedIn],
   )
   const save = useMutation({
     mutationFn: () => {
@@ -172,12 +227,13 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
             ) : null}
             {data?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
             {data?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
-            {!canWrite ? <span className="badge">{t('cartoReadOnly')}</span> : null}
+            {!canWrite ? <span className="badge badge-muted">{t('cartoReadOnly')}</span> : null}
           </div>
           {data?.description ? <p className="page-sub">{data.description}</p> : null}
         </div>
         <div className="page-actions">
           {changed ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
+          <WikiHelp topic="archimate" />
           <Link to={MODELS_TAB_PATH} className="btn">
             {t('cartoBackToModels')}
           </Link>
@@ -217,15 +273,27 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       />
       {hydrated.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {hydrated.data ? (
+        // Ticket 98d1dddd (Gael : « la partie propertygrid est beaucoup trop large, étends
+        // plus le diagramme ») : le diagramme prend 82 % au départ (reprise : « réduis la
+        // propertyGrid de droite de 10 % », 80 % avant). Nouvel identifiant à chaque
+        // changement : une largeur retenue avec l'ancien partage n'est pas reprise.
         <SplitPane
-          id="carto-model-inspector"
-          defaultRatio={0.7}
+          id="carto-model-inspector-3"
+          defaultRatio={0.82}
           left={
             <ModelDiagram
               hydrated={hydrated.data}
               delegates={delegates}
               readOnly={!canWrite}
-              onChanged={() => setDirty(true)}
+              onChanged={() => {
+                setDirty(true)
+                if (refreshOnChange.current) {
+                  refreshOnChange.current = false
+                  // Le composant signale la modification avant d'avoir rangé la connexion
+                  // dans la vue : la boîte est redemandée au tour suivant.
+                  window.setTimeout(() => void element.current?.refreshToolbox?.(), 0)
+                }
+              }}
               onReady={(ready) => {
                 element.current = ready
                 setDirty(false)
@@ -260,8 +328,38 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           }
         />
       ) : null}
+      {connecting ? (
+        <ConnectDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          slug={slug}
+          source={connecting.source}
+          target={connecting.target}
+          placed={new Set(placedIn(currentView.current))}
+          pending={new Set(pendingKeys(element.current))}
+          onResolve={(result) => {
+            // Les relations reprises sont désormais connues du modèle : leur type aussi.
+            for (const r of result?.relations ?? []) {
+              const data = r.data as { cle?: string; type?: string }
+              if (r.chemin && data.cle && data.type) refs.current.set(data.cle, `${data.type}/${data.cle}`)
+            }
+            if (result?.relations.length) refreshOnChange.current = true
+            connecting.resolve(result)
+            setConnecting(null)
+          }}
+        />
+      ) : null}
     </main>
   )
+}
+
+/** Les clés des relations nouvelles pas encore enregistrées (le composant les garde). */
+function pendingKeys(element: ArchimateElement | null): string[] {
+  try {
+    return (element?.save().nouvellesRelations ?? []).map((r) => String((r as { cle?: string }).cle ?? ''))
+  } catch {
+    return []
+  }
 }
 
 type Problem = { code: string; detail: string; field: string }

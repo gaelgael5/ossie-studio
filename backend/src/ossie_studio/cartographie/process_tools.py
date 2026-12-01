@@ -21,7 +21,7 @@ from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.model import CartoObject
+from ossie_studio.cartographie.model import BPMN, DETAILED_ARCHIMATE, CartoObject
 from ossie_studio.cartographie.space import Cartographie
 
 ACTOR = "BusinessActor"
@@ -29,7 +29,7 @@ ROLE = "BusinessRole"
 COLLABORATION = "BusinessCollaboration"
 BUSINESS_OBJECT = "BusinessObject"
 APPLICATION = "ApplicationComponent"
-BUSINESS_PROCESS = "BusinessProcess"
+BUSINESS_PROCESS = DETAILED_ARCHIMATE
 
 # Le genre d'élément BPMN que crée la pose d'un objet, par type ArchiMate.
 GENRES: dict[str, str] = {
@@ -81,7 +81,7 @@ LINKS: dict[str, Link] = {
 MEMBERSHIP = ("Aggregation", "Composition")
 
 
-def _related(space: Cartographie, source: str, target: str, kinds: tuple[str, ...]) -> bool:
+def related(space: Cartographie, source: str, target: str, kinds: tuple[str, ...]) -> bool:
     """Une relation de l'un de ces types ArchiMate va-t-elle de `source` à `target`
     (identifiants `type/CLÉ`) ?"""
     for ref, (_path, obj) in space.objects.items():
@@ -104,7 +104,7 @@ def is_linked(space: Cartographie, detail_of: str, key: str) -> bool:
     if link is None or detail is None or ref is None:
         return False
     source, target = (ref, detail) if link.object_is_source else (detail, ref)
-    return _related(space, source, target, (link.archimate,))
+    return related(space, source, target, (link.archimate,))
 
 
 def members(space: Cartographie, collaboration: str) -> list[dict[str, Any]]:
@@ -232,7 +232,7 @@ def _warning(
     """La relation qui manque, nommée (l'écran en fait la phrase et l'action)."""
     detail = space.resolve(detail_of)
     collab = space.resolve(collaboration)
-    if archimate == ACTOR and collab and _related(space, collab, ref, MEMBERSHIP):
+    if archimate == ACTOR and collab and related(space, collab, ref, MEMBERSHIP):
         return None  # membre de la collaboration rattachée : relié
     if detail is not None:
         if is_linked(space, detail, ref):
@@ -256,6 +256,35 @@ def _missing(space: Cartographie, archimate: str, source: str, target: str) -> d
     }
 
 
+def admitted_types(
+    space: Cartographie, kinds: tuple[str, ...], cat: Catalog | None = None, details: str = ""
+) -> dict[str, list[dict[str, str]]]:
+    """Ce qu'un élément attend, pour la fenêtre « Rattacher » (ticket 3a4044cb, Gael :
+    « on voit la liste de rôle et de type spécialisé et constater qu'elle est vide ») :
+    les types ArchiMate admis (libellé du catalogue) et les types de l'espace bâtis
+    dessus, même sans objet, dans l'ordre des types admis puis par titre. `details` :
+    seulement les types qui se détaillent dans ce standard (le processus d'un diagramme)."""
+    cat = cat or catalog()
+    archimate = [
+        {"name": name, "label": found.label if (found := cat.get(name)) else name} for name in kinds
+    ]
+    types = [
+        {"slug": t.slug, "title": t.title, "archimate": t.archimate}
+        for t in space.types.values()
+        if t.archimate in kinds and (not details or space.details_of(t.slug) == details)
+    ]
+    types.sort(key=lambda t: (kinds.index(t["archimate"]), t["title"].casefold(), t["slug"]))
+    return {"archimate": archimate, "types": types}
+
+
+def attach_types(
+    space: Cartographie, bpmn_type: str, cat: Catalog | None = None
+) -> dict[str, list[dict[str, str]]]:
+    """Les types admis par un élément du dessin BPMN (voir `admitted_types`)."""
+    kinds = ATTACHABLE.get(bpmn_type, ())
+    return admitted_types(space, kinds, cat, BPMN if kinds == (BUSINESS_PROCESS,) else "")
+
+
 def attach_choices(space: Cartographie, bpmn_type: str) -> list[dict[str, Any]]:
     """Les objets qu'un élément du dessin peut désigner (participant → acteurs, couloir →
     rôles, …), par nom ; aucun pour un autre élément."""
@@ -264,5 +293,8 @@ def attach_choices(space: Cartographie, bpmn_type: str) -> list[dict[str, Any]]:
         {"cle": obj.key, "nom": obj.name or obj.key, "type": obj.type}
         for ref, (_path, obj) in space.objects.items()
         if space.archimate(ref) in kinds
+        # Un processus BPMN ne détaille qu'un objet dont le type se détaille en BPMN
+        # (ticket 2b16e67b) : pas une décision, qui repose aussi sur BusinessProcess.
+        and (kinds != (BUSINESS_PROCESS,) or space.details(ref) == BPMN)
     ]
     return sorted(found, key=lambda o: (o["nom"].casefold(), o["cle"]))

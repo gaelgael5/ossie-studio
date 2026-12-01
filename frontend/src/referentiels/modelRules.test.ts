@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   fromVisual,
   keyViolation,
+  modelInternal,
   modelKey,
   modelTags,
   modelText,
   parseModel,
   simpleProperties,
   tagProblem,
+  withInternal,
   withKey,
   withTags,
   type RefModel,
@@ -110,5 +112,18 @@ describe('tags du modèle (ticket 43478978)', () => {
     expect(tagProblem(['Entreprise'], 'entreprise')).toBe('duplicate')
     expect(tagProblem([], 'x'.repeat(41))).toBe('too_long')
     expect(tagProblem([], 'contrainte')).toBeNull()
+  })
+})
+
+// Ticket 46a4c5cb : l'usage interne, réglé dans son bandeau, survit à l'éditeur visuel.
+describe('usage interne', () => {
+  it('se pose, se retire du fichier, et survit à l’éditeur visuel', () => {
+    const internal = withInternal(MODEL, true)
+    expect(modelInternal(internal)).toBe(true)
+    expect(internal['x-interne']).toBe(true)
+    expect('x-interne' in withInternal(internal, false)).toBe(false)
+    const visual = { type: 'object', required: MODEL.required, properties: MODEL.properties }
+    expect(modelInternal(fromVisual(internal, visual))).toBe(true)
+    expect(modelInternal(MODEL)).toBe(false)
   })
 })

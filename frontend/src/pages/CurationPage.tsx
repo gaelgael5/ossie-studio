@@ -1,4 +1,4 @@
-import { Suspense, lazy, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -13,6 +13,7 @@ import type {
   CurationAssetSummary,
 } from '../apiClient'
 import { ClassBadges } from '../components/ClassBadges'
+import { CertificationBadge, CertificationPanel } from '../curation/Certification'
 import { REMOVAL_REFRESH, useCanRemoveClasses } from '../components/FieldRuleClasses'
 import { AddToDomainDialog } from '../components/AddToDomainDialog'
 import { errorMessages } from '../errors'
@@ -22,7 +23,9 @@ import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
 import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { LinkReferentielDialog, ReferentielLinkCell, useLinkTargets } from '../curation/ReferentielLink'
+import { ReferentielValuesNote } from '../curation/ReferentielValuesNote'
 import { IconButton } from '../components/IconButton'
+import { lazyChunk } from '../lazyChunk'
 
 // Page « Curation » (ticket docflow aeb2e429) : les assets RETENUS de toutes les
 // sources, pour les consulter et rédiger leurs descriptions. Rien à voir avec
@@ -33,7 +36,7 @@ import { IconButton } from '../components/IconButton'
 // n'envoyant que la description (le nom métier et les tags restent).
 
 // L'éditeur (BlockNote + Mantine) pèse lourd : chargé à l'ouverture de la fenêtre.
-const MarkdownEditor = lazy(() => import('../components/MarkdownEditor'))
+const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 
 // « orphan » : l'objet raw de l'asset a disparu (ticket ce21a9e8, Gael : « si je
 // supprime les raws, je dois voir les orphelins sur les assets »).
@@ -128,6 +131,8 @@ function CurationScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
   // Domaines (ticket 36d35a88) : appartenance de chaque asset, filtre, et
   // sélection pour « Ajouter à un domaine… ».
   const domainFilter = params.get('domain') ?? ''
+  // Filtre par niveau de certification (ticket bee7bfb1).
+  const certFilter = params.get('cert') ?? ''
   const domainList = useQuery({
     queryKey: ['domains', spaceId, branchId],
     queryFn: () => api.listDomains(spaceId, branchId),
@@ -184,6 +189,7 @@ function CurationScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
       matches(a, filter) &&
       (!level || a.class_levels.includes(level)) &&
       (!domainFilter || (memberOf.get(`${a.source}/${a.path}`) ?? []).includes(domainFilter)) &&
+      (!certFilter || a.certification?.id === certFilter) &&
       (!q ||
         a.title.toLowerCase().includes(q) ||
         a.path.toLowerCase().includes(q) ||
@@ -256,6 +262,21 @@ function CurationScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
                   </option>
                 ))}
               </optgroup>
+            ))}
+          </select>
+        ) : null}
+        {(listing.data?.certifications ?? []).length > 0 ? (
+          <select
+            className="select"
+            aria-label={t('certFilterLabel')}
+            value={certFilter}
+            onChange={(e) => update({ cert: e.target.value || null })}
+          >
+            <option value="">{t('certFilterAll')}</option>
+            {(listing.data?.certifications ?? []).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
             ))}
           </select>
         ) : null}
@@ -365,6 +386,7 @@ function CurationScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
                           {t('curationOrphanBadge')}
                         </span>
                       ) : null}
+                      {a.certification ? <CertificationBadge certification={a.certification} link={false} /> : null}
                       {a.classification.slice(0, 1).map((b) => (
                         <ClassBadges
                           key={b.scheme}
@@ -481,6 +503,9 @@ function AssetPanel({
         <div className="curation-head-text">
           <div className="row">
             <h1 className="page-title">{data?.business_name || summary.title}</h1>
+            {(data?.certification ?? summary.certification) ? (
+              <CertificationBadge certification={(data?.certification ?? summary.certification)!} />
+            ) : null}
             {summary.classification.map((b) => (
               <ClassBadges
                 key={b.scheme}
@@ -559,15 +584,18 @@ function AssetPanel({
           onWrite={(p) => setWriting({ field: p.name, label: p.business_name || p.name })}
           onOpen={onOpen}
           linkCell={(p) => (
-            <ReferentielLinkCell
-              spaceId={spaceId}
-              branchId={branchId}
-              source={summary.source}
-              path={summary.path}
-              property={p}
-              canWrite={canLink}
-              onLink={(prop) => setLinking(prop.name)}
-            />
+            <div className="stack stack-tight">
+              <ReferentielLinkCell
+                spaceId={spaceId}
+                branchId={branchId}
+                source={summary.source}
+                path={summary.path}
+                property={p}
+                canWrite={canLink}
+                onLink={(prop) => setLinking(prop.name)}
+              />
+              {p.referentiel_values ? <ReferentielValuesNote check={p.referentiel_values} /> : null}
+            </div>
           )}
         />
       ) : null}
@@ -790,6 +818,8 @@ function GovernanceTab({
   explorerHref: string
 }) {
   const { t } = useTranslation()
+  const session = useSession()
+  const canCertify = sessionCapabilities(session.data).includes('governance:certify')
   const view = useQuery({
     queryKey: ['enrichment', spaceId, branchId, summary.source, summary.path],
     queryFn: () => api.getEnrichment(spaceId, branchId, summary.source, summary.path),
@@ -837,6 +867,16 @@ function GovernanceTab({
           {t('curationGovEdit')} <Link to={`${explorerHref}`}>{t('curationSeeInExplorer')}</Link>
         </p>
       </div>
+      <CertificationPanel
+        spaceId={spaceId}
+        branchId={branchId}
+        source={summary.source}
+        path={summary.path}
+        current={detail.certification}
+        choices={detail.certifications ?? []}
+        canWrite={canWrite}
+        canCertify={canCertify}
+      />
       <ClassificationPanel
         spaceId={spaceId}
         branchId={branchId}

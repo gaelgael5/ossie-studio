@@ -13,8 +13,10 @@ portée, niveau). Ce module les applique :
   de l'index) existe dans la vue ;
 - **entre fichiers** : les règles de la publication d'avant, lancées sur la vue
   (`drafts.validation.run_rules` : manifestes, `$ref` des schémas, assets orphelins,
-  gouvernance, domaines), plus la cartographie (`CartoRule`) et les référentiels
-  (`ReferentielRule`), rangées par type de document.
+  gouvernance, domaines), plus la cartographie (`CartoRule`), les référentiels
+  (`ReferentielRule`), les imports (`imports.rules.ImportRule`) et les
+  avertissements sur les assets (`sources.asset_rules.AssetChecksRule`, ticket
+  108a4a81), rangées par type de document.
 
 **Niveau** (`level_for`) : le niveau déclaré pour le type du fichier est le plus haut
 que la règle peut donner. Un fichier raw (`sources/<source>/raw/…`) n'a jamais de
@@ -35,6 +37,11 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from ossie_studio.cartographie.decision import list_decisions, read_decision
+from ossie_studio.cartographie.diagram import CLEANED_ON_OPEN, list_diagrams, read_diagram
+from ossie_studio.cartographie.diagram import WARNINGS as DIAGRAM_WARNINGS
+from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.cartographie.process import list_processes, read_process
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.doc_index.extract import ANY_TYPE
 from ossie_studio.doc_index.store import IndexedRow
@@ -45,6 +52,7 @@ from ossie_studio.drafts.validation import (
     ParseableRule,
     _digest,
 )
+from ossie_studio.imports.rules import ImportRule
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import check_model
@@ -55,6 +63,7 @@ from ossie_studio.referentiels.repo import (
     values_path,
 )
 from ossie_studio.referentiels.values import check_values
+from ossie_studio.sources.asset_rules import AssetChecksRule
 
 # Version des règles du document seul : la changer revalide tous les contenus.
 RULES_VERSION = 2
@@ -187,25 +196,69 @@ def reference_findings(files: Mapping[str, IndexedRow]) -> list[Finding]:
 
 # Ce que la cartographie signale sans bloquer : une valeur absente du référentiel lié
 # (ticket 43478978 : « seulement signalé »), un lien cassé vers un référentiel.
-_CARTO_WARNINGS = ("property_referentiel_unknown", "type_extend_orphan")
+# Une relation Flux qui cite un contrat inconnu ou une opération absente (ticket
+# 38b57b11) : signalée, la publication avertit sans bloquer.
+_CARTO_WARNINGS = (
+    "property_referentiel_unknown",
+    "type_extend_orphan",
+    "flow_contract_unknown",
+    "flow_operation_unknown",
+)
 _CARTO_WARNING_PREFIXES = ("referentiel_link_",)
-# Une extrémité introuvable est déjà une référence cassée (`references`).
-_CARTO_SKIPPED = ("relation_endpoint_unknown",)
+# Déjà une référence cassée (`references`, références sortantes de l'index) : une
+# extrémité de relation, un document, des règles ou un graphique cités par un modèle,
+# un objet cité par un processus ou une décision DMN, introuvables.
+_CARTO_SKIPPED = (
+    "relation_endpoint_unknown",
+    "model_document_missing",
+    "rules_missing",
+    "graphic_missing",
+    "process_reference_unknown",
+    "decision_reference_unknown",
+)
+# Ce qu'un modèle signale sans bloquer (ticket 8b97e443) : une entrée du graphique qui
+# ne correspond à rien (ignorée), un document gardé que plus rien n'affiche (retiré à
+# l'ouverture).
+_MODEL_WARNINGS = DIAGRAM_WARNINGS | CLEANED_ON_OPEN
+_ALL_CARTO_WARNINGS = frozenset(_CARTO_WARNINGS) | _MODEL_WARNINGS
 
 
 class CartoRule:
-    """Le validateur de la cartographie (types, objets, relations) : schéma du type,
-    relation permise par les règles effectives du type source, clés en double…"""
+    """Le validateur de la cartographie : types et objets (schéma du type, relation
+    permise par les règles effectives du type source, clés en double…), puis, avec le
+    même espace lu, les modèles (fichier, règles, graphique), les processus BPMN
+    (ticket 8b97e443 ; sans le contrôle XSD, trop lourd pour chaque passe) et les
+    décisions DMN (ticket c68594d6). Un fichier
+    de règles partagé par plusieurs modèles ne donne qu'une ligne par problème."""
 
     name = "carto"
 
     def check(self, view: Path) -> list[Finding]:
         space = read_cartographie(view)
-        out = []
-        for p in space.problems:
-            if p.code in _CARTO_SKIPPED:
+        problems = list(space.problems)
+        for slug in list_diagrams(view):
+            try:
+                problems += read_diagram(view, slug, space=space).problems
+            except CartographieError:
+                continue  # slug hors règle : le fichier n'est pas un modèle lisible
+        for key in list_processes(view):
+            try:
+                problems += read_process(view, key, space=space).problems
+            except CartographieError:
                 continue
-            warning = p.code in _CARTO_WARNINGS or p.code.startswith(_CARTO_WARNING_PREFIXES)
+        # Les décisions DMN (ticket c68594d6), lues comme les processus.
+        for key in list_decisions(view):
+            try:
+                problems += read_decision(view, key, space=space).problems
+            except CartographieError:
+                continue
+        out: list[Finding] = []
+        seen: set[tuple[str, str, str, str]] = set()
+        for p in problems:
+            if p.code in _CARTO_SKIPPED or (p.path, p.code, p.detail, p.field) in seen:
+                continue
+            seen.add((p.path, p.code, p.detail, p.field))
+            warning = p.code in _ALL_CARTO_WARNINGS or p.code.startswith(_CARTO_WARNING_PREFIXES)
             args = {k: v for k, v in (("detail", p.detail), ("field", p.field)) if v}
             out.append(
                 Finding(WARNING if warning else ERROR, p.path, self.name, p.code, args,
@@ -244,9 +297,9 @@ class ReferentielRule:
 
 
 def register() -> None:
-    """Ajoute les règles de la cartographie et des référentiels aux règles lancées
-    sur la vue (idempotent)."""
-    for rule in (CartoRule(), ReferentielRule()):
+    """Ajoute les règles de la cartographie, des référentiels, des imports et des
+    assets aux règles lancées sur la vue (idempotent)."""
+    for rule in (CartoRule(), ReferentielRule(), ImportRule(), AssetChecksRule()):
         if not any(r.name == rule.name for r in VALIDATION_RULES):
             VALIDATION_RULES.append(rule)
 

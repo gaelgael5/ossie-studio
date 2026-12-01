@@ -12,12 +12,14 @@ from ossie_studio.parsers.base import (
     STATUT_INCHANGE,
     STATUT_TRAITE,
     OutputAction,
+    ParseNote,
     Parser,
     ParserError,
     PluginContext,
     PluginError,
     PluginResult,
     claims,
+    parse_with_notes,
 )
 from ossie_studio.parsers.conventions import (
     ConventionError,
@@ -117,6 +119,8 @@ class CollectionPlan:
     read: int = 0
     errors: list[CollectError] = field(default_factory=list)
     statuses: dict[str, str] = field(default_factory=dict)
+    # Avertissements des fichiers lus (traités quand même), ticket e98c93a1.
+    notes: list[ParseNote] = field(default_factory=list)
 
 
 def _destination_name(key: str) -> str:
@@ -211,7 +215,7 @@ def run_collection(
         parser = handled[next(iter(group))]
         files = {s: source_files[s] for s in sorted(group)}
         try:
-            objects = parser.parse(files)
+            objects, notes = parse_with_notes(parser, files)
         except ParserError as exc:
             for source in sorted(group):
                 plan.errors.append(CollectError(source=source, cause=exc.code, detail=exc.detail))
@@ -238,6 +242,7 @@ def run_collection(
                 )
                 plan.statuses[source] = STATUT_ERREUR
             continue
+        plan.notes.extend(notes)
         by_source: dict[str, list[str]] = {s: [] for s in group}
         for obj in objects:
             dest = _destination_name(obj.key)
@@ -342,4 +347,5 @@ def schema_plugin_run(
         unchanged=plan.unchanged,
         read=plan.read,
         retained=plan.retained,
+        notes=list(plan.notes),
     )

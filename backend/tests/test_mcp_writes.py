@@ -421,10 +421,11 @@ async def test_routes_de_l_ecran_inchangees(
     )
     assert enriched.status_code == 200 and enriched.json()["commit"]
     refreshed = await client.post(f"{base}/refresh", json={})
-    assert refreshed.json() == {"ok": True, "commit": None, "refreshed": []}
+    # `domain_changes` (ticket f4cf2f77) : effets sur les datasets dérivés, ici aucun.
+    assert refreshed.json() == {"ok": True, "commit": None, "refreshed": [], "domain_changes": []}
     removed = await client.post(f"{base}/remove", json={"path": "order.schema.yaml"})
     assert removed.json()["commit"]
     again = await client.post(f"{base}/remove", json={"path": "order.schema.yaml"})
-    assert again.json() == {"ok": True, "commit": None}
+    assert again.json() == {"ok": True, "commit": None, "domain_changes": []}
     missing = await client.post(f"{base}/retain", json={"path": "absent.schema.yaml"})
     assert missing.status_code == 404 and missing.json()["error"] == "asset_origin_missing"

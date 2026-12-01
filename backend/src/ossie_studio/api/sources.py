@@ -12,7 +12,6 @@ from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.api.common import SourcesCollect, SourcesDeclare, SourcesRead
-from ossie_studio.config import Settings
 from ossie_studio.connections.service import (
     db_get_connection_by_slug,
     resolve_connection_token,
@@ -23,7 +22,6 @@ from ossie_studio.deps import (
     get_crypto,
     get_draft_workdir,
     get_http_client_factory,
-    get_settings,
     get_source_collector,
     get_source_downloader,
 )
@@ -32,14 +30,6 @@ from ossie_studio.errors import ApiError
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.sources import source_actions as actions
 from ossie_studio.sources.collect import CollectionError, SourceCollector
-from ossie_studio.sources.contracts import (
-    ContractExistsError,
-    ContractNotFoundError,
-    deposit_contract_fn,
-    read_contract_bytes,
-    read_contracts_view,
-    remove_contract_fn,
-)
 from ossie_studio.sources.curation_assets import source_classifications
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.explorer import DEFAULT_MODE
@@ -59,7 +49,6 @@ from ossie_studio.sources.service import (
     SourceNotFoundError,
     declare_source,
     delete_source,
-    list_sources,
     update_source,
 )
 from ossie_studio.sources.source_error import SourceError
@@ -84,7 +73,6 @@ WorkdirDep = Annotated[DraftWorkdir, Depends(get_draft_workdir)]
 DownloaderDep = Annotated[SourceDownloader, Depends(get_source_downloader)]
 CollectorDep = Annotated[SourceCollector, Depends(get_source_collector)]
 HttpFactoryDep = Annotated[Callable[[], httpx.AsyncClient], Depends(get_http_client_factory)]
-SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
 class SourceBody(BaseModel):
@@ -101,20 +89,6 @@ class SourceUpdateBody(BaseModel):
     label: str = ""
     connection: str = ""
     parameters: dict[str, Any] = {}
-
-
-class AnalyzeBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    filename: str = ""
-    content: str = ""  # contenu texte du contrat (YAML ou JSON)
-
-
-class DepositBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    filename: str = ""
-    content: str = ""
-    version: str = ""
-    replace: bool = False
 
 
 def _workdir_http_error(exc: WorkdirError) -> ApiError:
@@ -140,7 +114,10 @@ async def list_branch_sources(
     slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
-        entries = await list_sources(workdir, space, slug, username, token)
+        # La même lecture que le type de document « source » de l'agent (29e685a2).
+        entries = await workdir.read_branch(
+            space.id, slug, space.repo_url, username, token, actions.read_entries
+        )
         # Niveau de classification de chaque source, dérivé de ses assets
         # (ticket 5e8680d7, critère 9), valeurs posées par règle comprises
         # (ticket 568a0547) : lues dans l'index de l'explorateur, à jour.
@@ -369,6 +346,7 @@ async def search_branch_source_contracts(
                 "version": c.version,
                 "openapi": c.openapi,
                 "error": c.error,
+                "format": c.format,
             }
             for c in found
         ]
@@ -436,154 +414,3 @@ async def list_source_scan(
         conn, space_id=space_id, branch_slug=branch.git_ref, source_slug=slug
     )
     return {"fichiers": [_scan_payload(f) for f in files]}
-
-
-# --- Contrats OpenAPI déposés ------------------------------------------------
-
-
-@router.post("/{slug}/contracts/analyze")
-async def analyze_branch_contract(
-    _: SourcesDeclare,
-    settings: SettingsDep,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    slug: str,
-    body: AnalyzeBody,
-) -> dict[str, object]:
-    """Analyse un fichier déposé sans rien écrire : l'interface montre l'analyse
-    avant l'enregistrement."""
-    return actions.analysis_payload(actions.analyze(body.content.encode("utf-8"), settings))
-
-
-@router.get("/{slug}/contracts")
-async def list_branch_contracts(
-    conn: ConnDep,
-    crypto: CryptoDep,
-    _: SourcesRead,
-    workdir: WorkdirDep,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    slug: str,
-) -> dict[str, object]:
-    branch_slug = await _branch_slug(conn, space_id, branch_id)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    try:
-        views = await workdir.read_branch(
-            space.id,
-            branch_slug,
-            space.repo_url,
-            username,
-            token,
-            lambda wc: read_contracts_view(wc, slug),
-        )
-    except WorkdirError as exc:
-        raise _workdir_http_error(exc) from None
-    return {"contracts": [actions.contract_payload(v) for v in views]}
-
-
-@router.post("/{slug}/contracts", status_code=201)
-async def deposit_branch_contract(
-    conn: ConnDep,
-    crypto: CryptoDep,
-    user: SourcesDeclare,
-    workdir: WorkdirDep,
-    settings: SettingsDep,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    slug: str,
-    body: DepositBody,
-) -> dict[str, object]:
-    branch_slug = await _branch_slug(conn, space_id, branch_id)
-    await actions.require_openapi_source(conn, crypto, workdir, space_id, branch_slug, slug)
-    raw = body.content.encode("utf-8")
-    version = body.version.strip()
-    entry, analysis = actions.prepare_deposit(raw, version, body.filename, user.email, settings)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    try:
-        await workdir.commit_to_branch(
-            space.id,
-            branch_slug,
-            space.repo_url,
-            username,
-            token,
-            user.email,
-            user.email,
-            f"dépose le contrat {slug} {version}",
-            deposit_contract_fn(slug, entry, raw, replace=body.replace),
-        )
-    except ContractExistsError:
-        raise ApiError("contract_version_taken", status_code=409, version=version) from None
-    except WorkdirError as exc:
-        raise _workdir_http_error(exc) from None
-    return actions.analysis_payload(analysis)
-
-
-@router.delete("/{slug}/contracts/{version}", status_code=204)
-async def remove_branch_contract(
-    conn: ConnDep,
-    crypto: CryptoDep,
-    user: SourcesDeclare,
-    workdir: WorkdirDep,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    slug: str,
-    version: str,
-) -> None:
-    branch_slug = await _branch_slug(conn, space_id, branch_id)
-    await actions.require_openapi_source(conn, crypto, workdir, space_id, branch_slug, slug)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    try:
-        await workdir.commit_to_branch(
-            space.id,
-            branch_slug,
-            space.repo_url,
-            username,
-            token,
-            user.email,
-            user.email,
-            f"retire le contrat {slug} {version}",
-            remove_contract_fn(slug, version),
-        )
-    except ContractNotFoundError:
-        raise ApiError("contract_not_found", status_code=404, version=version) from None
-    except WorkdirError as exc:
-        raise _workdir_http_error(exc) from None
-
-
-@router.get("/{slug}/contracts/{version}/download")
-async def download_branch_contract(
-    conn: ConnDep,
-    crypto: CryptoDep,
-    _: SourcesRead,
-    workdir: WorkdirDep,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    slug: str,
-    version: str,
-) -> Response:
-    branch_slug = await _branch_slug(conn, space_id, branch_id)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-
-    def read(wc: Any) -> tuple[bytes, str] | None:
-        content = read_contract_bytes(wc, slug, version)
-        if content is None:
-            return None
-        view = next((v for v in read_contracts_view(wc, slug) if v.entry.version == version), None)
-        name = view.entry.original_file if view is not None else f"{version}.yaml"
-        return content, name
-
-    try:
-        result = await workdir.read_branch(
-            space.id, branch_slug, space.repo_url, username, token, read
-        )
-    except WorkdirError as exc:
-        raise _workdir_http_error(exc) from None
-    if result is None:
-        raise ApiError("contract_not_found", status_code=404, version=version)
-    content, name = result
-    safe_name = name.replace('"', "").replace("\n", "").replace("\r", "")
-    return Response(
-        content=content,
-        media_type="application/yaml",
-        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
-    )

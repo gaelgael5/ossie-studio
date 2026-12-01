@@ -8,6 +8,8 @@ import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { useWorkspace } from '../workspace'
 import { ItemLink, UsageLine, shownDate } from './ImportReport'
+import { WikiHelp } from '../components/WikiHelp'
+import type { WikiTopic } from '../components/WikiHelp'
 
 // Page « Éléments gardés car utilisés » d'une exécution d'import (ticket 6d36073b) :
 // la stratégie de suppression prévoyait de supprimer ces éléments, absents du fichier,
@@ -15,16 +17,30 @@ import { ItemLink, UsageLine, shownDate } from './ImportReport'
 // sa fiche), pourquoi il aurait dû être supprimé, pourquoi il a été gardé, chaque
 // utilisation avec ses liens, et ce qu'on peut faire.
 
-function RunScreen({ imports, slug, runId, back }: { imports: ImportsApi; slug: string; runId: number; back: string }) {
+function RunScreen({
+  imports,
+  slug,
+  runId,
+  back,
+  help,
+}: {
+  imports: ImportsApi
+  slug: string
+  runId: number
+  back: string
+  /** La page d'aide du wiki (ticket ba275df4) ; aucune pour un référentiel. */
+  help?: WikiTopic
+}) {
   const { t, i18n } = useTranslation()
   const run = useQuery({ queryKey: ['importRun', imports.base, slug, runId], queryFn: () => imports.getRun(slug, runId) })
   const data = run.data
   return (
     <main className="stack">
-      <div>
+      <div className="row">
         <Link to={back} className="btn btn-sm">
           {t('refImportRunBack')}
         </Link>
+        {help ? <WikiHelp topic={help} className="btn btn-sm" /> : null}
       </div>
       <ErrorList messages={run.error ? errorMessages(t, run.error) : []} />
       {!data && !run.error ? <p className="muted">{t('loading')}</p> : null}
@@ -84,7 +100,7 @@ export function CartoImportRunPage() {
   const { slug = '', importSlug = '', runId = '' } = useParams()
   if (!ws.spaceId || !ws.branchId) return ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : null
   const imports = cartoImports(ws.spaceId, ws.branchId, slug)
-  return <RunScreen imports={imports} slug={importSlug} runId={Number(runId)} back={`/cartographie/types/${encodeURIComponent(slug)}`} />
+  return <RunScreen imports={imports} slug={importSlug} runId={Number(runId)} back={`/cartographie/types/${encodeURIComponent(slug)}`} help="cartoImportRun" />
 }
 
 /** La page, sous l'écran d'un référentiel. */

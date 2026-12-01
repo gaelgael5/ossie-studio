@@ -291,7 +291,12 @@ async def test_modele_incoherent_refuse_a_l_ouverture(space: ApiSpace) -> None:
 
 
 async def test_boite_a_outils_objets_existants_par_type(space: ApiSpace) -> None:
-    answer = await space.client.get(_url(space, "/boutique-applicatif/outils"))
+    # Les relations proposées sont celles entre les éléments du modèle (ticket da6d73de,
+    # voir test_cartographie_model_connect.py) : ici, les deux éléments de la relation.
+    answer = await space.client.get(
+        _url(space, "/boutique-applicatif/outils"),
+        params={"elements": ["APP-BOUTIQUE", "OBJ-COMMANDE"]},
+    )
     assert answer.status_code == 200, answer.text
     groups = answer.json()["groupes"]
     assert [(g["id"], g["libelle"]) for g in groups] == [
@@ -315,7 +320,8 @@ async def test_boite_a_outils_objets_existants_par_type(space: ApiSpace) -> None
     ]
     # Le point de vue de la vue filtre : « organisation » n'a ni application ni document.
     organization = await space.client.get(
-        _url(space, "/boutique-applicatif/outils?point_de_vue=organization")
+        _url(space, "/boutique-applicatif/outils"),
+        params={"point_de_vue": "organization", "elements": ["APP-BOUTIQUE", "OBJ-COMMANDE"]},
     )
     assert [g["id"] for g in organization.json()["groupes"]] == ["relations"]
 

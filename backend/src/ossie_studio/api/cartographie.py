@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,13 +24,16 @@ from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.catalog import ArchimateType, catalog
 from ossie_studio.cartographie.categories import Category, TypeCategories, cleaned
+from ossie_studio.cartographie.computed import Computed, RelationComputed
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
+from ossie_studio.cartographie.format import effective_details
 from ossie_studio.cartographie.indexed import IndexedCartographie
 from ossie_studio.cartographie.indexed import load as indexed_load
 from ossie_studio.cartographie.model import (
     ARCHIMATE_KEY,
     BASE_PROPERTIES,
     CARTO_DIR,
+    DETAILS_KEY,
     RELATIONS_KEY,
     CartoType,
     check_type,
@@ -43,7 +46,13 @@ from ossie_studio.cartographie.referentiel_links import extend_path
 from ossie_studio.cartographie.renames import follow_type_renames
 from ossie_studio.cartographie.rules import involved_relations
 from ossie_studio.cartographie.service import CartographieTarget
-from ossie_studio.cartographie.space import Cartographie, delete_type, read_cartographie, save_type
+from ossie_studio.cartographie.space import (
+    Cartographie,
+    delete_type,
+    read_cartographie,
+    repair_relations,
+    save_type,
+)
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.drafts.workdir import DraftWorkdir
@@ -58,14 +67,19 @@ from ossie_studio.spaces.workdir import WorkdirError
 ARCHIMATE_EDITOR_PATH = "/api/archimate"
 # Et ceux de l'éditeur de processus BPMN `urban-bpmn` (ticket 48335b93).
 BPMN_EDITOR_PATH = "/api/bpmn"
+# L'éditeur des décisions DMN (urban-dmn, ticket 370d1409), même principe.
+DMN_EDITOR_PATH = "/api/dmn"
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie")
+
 
 class TypeBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = ""
     slug: str = ""
     archimate: str = ""
+    # Document de détail (`x-details`, ticket 2b16e67b) : « », `bpmn` ou `dmn`.
+    details: str = ""
 
 
 class CategoryBody(BaseModel):
@@ -88,11 +102,51 @@ class CategoriesBody(BaseModel):
         )
 
 
+class ConstraintBody(BaseModel):
+    """Une contrainte réglée dans l'Inspecteur (ticket 1a0b1abb) : la propriété, le
+    genre de cible (`referentiel`, `type` de la cartographie, `domaine`) et la cible."""
+
+    model_config = ConfigDict(extra="forbid")
+    property: str = Field(min_length=1, max_length=200)
+    kind: Literal["referentiel", "type", "domaine"]
+    target: str = Field(min_length=1, max_length=200)
+
+
+class ComputedBody(BaseModel):
+    """Un champ calculé réglé dans l'Inspecteur (ticket 3846b80d) : la propriété (de
+    base comprise), le template JSLT et le mode de recalcul."""
+
+    model_config = ConfigDict(extra="forbid")
+    property: str = Field(min_length=1, max_length=200)
+    template: str = Field(min_length=1, max_length=20_000)
+    mode: Literal["chaque_enregistrement", "une_fois"] = "chaque_enregistrement"
+
+
+class RelationComputedBody(ComputedBody):
+    """Une règle par couple de la page Relations (ticket 692dcd89) : type de relation,
+    type cible, propriété du type de relation, template et mode."""
+
+    relation: str = Field(min_length=1, max_length=200)
+    target: str = Field(min_length=1, max_length=200)
+
+
 class SchemaBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_: dict[str, Any] = Field(alias="schema")
     # Absent : les catégories du fichier d'extension sont gardées (agents, anciens écrans).
     categories: CategoriesBody | None = None
+    # Absent : contraintes et liens vers les référentiels gardés (suivent les renommages).
+    # Présent : ils remplacent ceux du fichier, sauf un lien à clé composée, gardé.
+    constraints: list[ConstraintBody] | None = Field(default=None, max_length=500)
+    # Absent : les champs calculés du fichier sont gardés ; présent : ils le remplacent.
+    computed: list[ComputedBody] | None = Field(default=None, max_length=500)
+    # Absent : les règles par couple du fichier sont gardées ; présent : elles le remplacent.
+    relation_computed: list[RelationComputedBody] | None = Field(default=None, max_length=2000)
+    # Bug dbbb3d31 : vrai, une propriété retirée perd ses valeurs dans les objets
+    # (confirmé à l'écran) ; faux (défaut), elle est refusée tant qu'un objet l'utilise.
+    drop_removed: bool = False
+    # Ticket cfb749d4 : absentes, les propriétés masquées du fichier sont gardées.
+    hidden: list[str] | None = Field(default=None, max_length=500)
 
 
 def api_error(exc: CartographieError) -> ApiError:
@@ -165,7 +219,11 @@ def _catalog_payload() -> dict[str, object]:
         "layers": [{"key": k, "label": label} for k, label in cat.layers.items()],
         "base": [{"name": n, "type": t, "required": r} for n, t, r in BASE_PROPERTIES],
         "types": [_archimate_type(t) for t in cat.types.values()],
-        "viewpoints": [{"id": k, "label": label} for k, label in cat.viewpoints.items()],
+        # La raison de chaque point de vue, montrée au survol (ticket 773a9504).
+        "viewpoints": [
+            {"id": k, "label": label, "purpose": cat.viewpoint_purposes.get(k, "")}
+            for k, label in cat.viewpoints.items()
+        ],
     }
 
 
@@ -184,6 +242,7 @@ def _summaries(space: IndexedCartographie) -> list[dict[str, Any]]:
             "slug": slug,
             "title": str(fields.get("title") or ""),
             "archimate": str(fields.get("archimate") or ""),
+            "details": space.details_of(slug),
             "path": type_path(slug),
             "properties": int(fields.get("properties") or 0),
             "objects": counts.get(slug, 0),
@@ -238,7 +297,7 @@ def _candidate(body: TypeBody) -> CartoType:
     ]
     if fields:
         raise ApiError("invalid_request", status_code=400, fields=fields)
-    return CartoType(slug=slug, title=label, archimate=archimate)
+    return CartoType(slug=slug, title=label, archimate=archimate, details=body.details.strip())
 
 
 @router.post("/types/apercu")
@@ -282,6 +341,8 @@ async def create_type(
         "slug": created.slug,
         "title": created.title,
         "archimate": created.archimate,
+        # Un type créé suit toujours `x-details` (le repère est posé s'il le faut).
+        "details": effective_details(created.archimate, created.details, migrated=True),
         "path": type_path(created.slug),
         "properties": len(created.properties),
         "objects": 0,
@@ -294,7 +355,16 @@ async def create_type(
 
 # Clés de premier niveau d'un type que l'on accepte : le reste serait perdu à
 # l'écriture, il est refusé plutôt que d'être effacé en silence.
-_TYPE_KEYS = {"$schema", "title", ARCHIMATE_KEY, "type", "properties", "required", RELATIONS_KEY}
+_TYPE_KEYS = {
+    "$schema",
+    "title",
+    ARCHIMATE_KEY,
+    DETAILS_KEY,
+    "type",
+    "properties",
+    "required",
+    RELATIONS_KEY,
+}
 
 
 def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
@@ -322,7 +392,25 @@ def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
         required=[str(r) for r in required],
         disabled=disabled,
         added=added,
+        details="" if schema.get(DETAILS_KEY) is None else str(schema[DETAILS_KEY]),
     )
+
+
+def _constraints_payload(space: Cartographie, slug: str) -> list[dict[str, object]]:
+    out: list[dict[str, object]] = []
+    for link in space.links.get(slug, []):
+        editable = len(link.properties) == 1
+        for prop in link.properties:
+            out.append(
+                {
+                    "property": prop,
+                    "kind": "referentiel",
+                    "target": link.referentiel,
+                    "editable": editable,
+                }
+            )
+    out.extend({**c.payload(), "editable": True} for c in space.constraints.get(slug, []))
+    return sorted(out, key=lambda c: str(c["property"]))
 
 
 def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str, object]:
@@ -338,6 +426,8 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         "slug": slug,
         "title": ctype.title,
         "archimate": ctype.archimate,
+        # Le document de détail effectif (ticket 2b16e67b) : `bpmn`, `dmn` ou « ».
+        "details": space.details_of(slug),
         "path": path,
         "document": ctype.document(),
         "yaml": dump_type(ctype),
@@ -356,6 +446,34 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         # `problems`, retirée au prochain enregistrement).
         "categories": cleaned(cats, ctype.properties).payload(),
         "extend_path": extend,
+        # Contraintes des propriétés (ticket 1a0b1abb), telles que l'Inspecteur les
+        # règle ; `editable` faux : lien à clé composée, réglé par l'API des liens.
+        "constraints": _constraints_payload(space, slug),
+        # Étiquettes des liens dans les diagrammes (ticket 159bdc09) : types de relation.
+        "labels": [label.payload() for label in space.labels.get(slug, [])],
+        # Présentation des objets reliés dans la fiche des objets (ticket 2db5c355).
+        "presentations": [p.payload() for p in space.presentations.get(slug, [])],
+        # Vues des relations (ticket 9dcdab3d), formats inconnus compris : l'écran les
+        # renvoie telles quelles pour les conserver.
+        "vues": [v.payload() for v in space.views.get(slug, [])],
+        # Propriétés masquées dans les grilles des objets (ticket cfb749d4).
+        "hidden": space.hidden.get(slug, []),
+        # Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate.
+        "definition": space.definitions.get(slug, ""),
+        # Champs calculés (ticket 3846b80d), tels que l'Inspecteur les règle.
+        "computed": [c.payload() for c in space.computed.get(slug, [])],
+        # Règles par couple de la page Relations (ticket 692dcd89).
+        "relation_computed": [r.payload() for r in space.relation_computed.get(slug, [])],
+        "computed_problems": [
+            problem_payload(p)
+            for p in space.problems
+            if p.path == extend and p.code.startswith("computed_")
+        ],
+        "constraint_problems": [
+            problem_payload(p)
+            for p in space.problems
+            if p.path == extend and p.code.startswith(("constraint_", "referentiel_link_"))
+        ],
         # Onglet « Relations » (ticket 2643fd8f) : pour chaque type de relation de
         # l'espace, les cibles qu'ArchiMate permet depuis ce type ; les écarts sont
         # dans `document` (`x-relations`). La règle effective reste calculée par le
@@ -398,12 +516,29 @@ async def get_type(
 
 
 def _save_type_following(
-    root: Path, ctype: CartoType, categories: TypeCategories | None = None
+    root: Path,
+    ctype: CartoType,
+    categories: TypeCategories | None = None,
+    constraints: list[tuple[str, str, str]] | None = None,
+    computed: list[Computed] | None = None,
+    relation_computed: list[RelationComputed] | None = None,
+    drop_removed: bool = False,
+    hidden: list[str] | None = None,
 ) -> CartoType:
     """Enregistre le type ; une propriété renommée l'est aussi dans ses objets
     (save_type) et ses imports, dans le même commit du brouillon (ticket 859579bb)."""
     before = read_cartographie(root).types.get(ctype.slug)
-    saved = save_type(root, ctype, create=False, categories=categories)
+    saved = save_type(
+        root,
+        ctype,
+        create=False,
+        categories=categories,
+        constraints=constraints,
+        computed=computed,
+        relation_computed=relation_computed,
+        drop_removed=drop_removed,
+        hidden=hidden,
+    )
     if before is not None:
         follow_type_renames(root, before, saved)
     return saved
@@ -425,11 +560,38 @@ async def save_type_route(
     objets, ou rendre des objets invalides, est refusé."""
     ctype = _from_schema(slug, body.schema_)
     categories = body.categories.value() if body.categories is not None else None
+    constraints: list[tuple[str, str, str]] | None = (
+        [(c.property, str(c.kind), c.target) for c in body.constraints]
+        if body.constraints is not None
+        else None
+    )
+    computed = (
+        [Computed(c.property, c.template, c.mode) for c in body.computed]
+        if body.computed is not None
+        else None
+    )
+    relation_computed = (
+        [
+            RelationComputed(r.relation, r.target, r.property, r.template, r.mode)
+            for r in body.relation_computed
+        ]
+        if body.relation_computed is not None
+        else None
+    )
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         _saved, revision = await target.write(
             f"modifie le type {slug}",
-            lambda root: _save_type_following(root, ctype, categories),
+            lambda root: _save_type_following(
+                root,
+                ctype,
+                categories,
+                constraints,
+                computed,
+                relation_computed,
+                body.drop_removed,
+                body.hidden,
+            ),
         )
         space = await target.cartographie()
     except CartographieError as exc:
@@ -438,6 +600,37 @@ async def save_type_route(
         raise ApiError(exc.code, status_code=502) from None
     states = await draft_states(conn, workdir, branch_id)
     return {**_detail(space, slug, states), "revision": revision}
+
+
+@router.post("/types/{slug}/relations/correction")
+async def repair_type_relations(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+) -> dict[str, object]:
+    """Retire du fichier du type les écarts `x-relations` devenus caducs (relation ou
+    cible supprimée, cible sans effet — ticket 18f04aa8) ; rend le détail à jour et les
+    problèmes corrigés."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        fixed, revision = await target.write(
+            f"corrige les relations du type {slug}", lambda root: repair_relations(root, slug)
+        )
+        space = await target.cartographie()
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    states = await draft_states(conn, workdir, branch_id)
+    return {
+        **_detail(space, slug, states),
+        "fixed": [problem_payload(p) for p in fixed],
+        "revision": revision,
+    }
 
 
 @router.delete("/types/{slug}")

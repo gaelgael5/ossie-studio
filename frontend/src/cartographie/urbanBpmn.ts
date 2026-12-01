@@ -5,6 +5,7 @@
 // (`src/contract/types.ts` du dépôt urban-bpmn).
 
 import type { CartoBpmnObject, CartoToolGroup } from '../apiClient'
+import { withBuild } from '../assetBuild'
 
 export const BPMN_ASSETS = '/api/bpmn'
 export const BPMN_TAG = 'urban-bpmn'
@@ -43,7 +44,7 @@ export function loadUrbanBpmn(): Promise<void> {
     loading = new Promise<void>((resolve, reject) => {
       const script = document.createElement('script')
       script.type = 'module'
-      script.src = `${BPMN_ASSETS}/urban-bpmn.js`
+      script.src = withBuild(`${BPMN_ASSETS}/urban-bpmn.js`)
       script.addEventListener('load', () => resolve())
       script.addEventListener('error', () => {
         loading = null

@@ -57,7 +57,7 @@ const EMPTY_FORM: FormState = {
 }
 
 // Types de source qu'une règle peut viser (governance/tag_rules.SOURCE_TYPES).
-const SOURCE_TYPES = ['git', 'openapi', 'postgres', 'sqlserver', 'snowflake']
+const SOURCE_TYPES = ['git', 'postgres', 'sqlserver', 'snowflake']
 
 /** « a, b ; c » → [a, b, c] : virgules, points-virgules ou retours à la ligne.
  *  Une expression régulière `/…/` reste entière même si elle contient une

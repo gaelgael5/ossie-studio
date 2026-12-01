@@ -363,29 +363,45 @@ class SnowflakeEngine(DatabaseEngine):
                     )
                 ]
                 pks = [
-                    {"schema": r.get("schema_name"), "table": r.get("table_name"),
-                     "column": r.get("column_name"), "seq": r.get("key_sequence", 0),
-                     "constraint": r.get("constraint_name")}
+                    {
+                        "schema": r.get("schema_name"),
+                        "table": r.get("table_name"),
+                        "column": r.get("column_name"),
+                        "seq": r.get("key_sequence", 0),
+                        "constraint": r.get("constraint_name"),
+                    }
                     for r in safe("SHOW PRIMARY KEYS IN DATABASE", "primary_keys")
                 ]
                 uqs = [
-                    {"schema": r.get("schema_name"), "table": r.get("table_name"),
-                     "column": r.get("column_name"), "seq": r.get("key_sequence", 0),
-                     "constraint": r.get("constraint_name")}
+                    {
+                        "schema": r.get("schema_name"),
+                        "table": r.get("table_name"),
+                        "column": r.get("column_name"),
+                        "seq": r.get("key_sequence", 0),
+                        "constraint": r.get("constraint_name"),
+                    }
                     for r in safe("SHOW UNIQUE KEYS IN DATABASE", "unique_keys")
                 ]
                 fks = [
-                    {"schema": r.get("fk_schema_name"), "table": r.get("fk_table_name"),
-                     "column": r.get("fk_column_name"), "ref_schema": r.get("pk_schema_name"),
-                     "ref_table": r.get("pk_table_name"), "ref_column": r.get("pk_column_name"),
-                     "seq": r.get("key_sequence", 0), "fk_name": r.get("fk_name")}
+                    {
+                        "schema": r.get("fk_schema_name"),
+                        "table": r.get("fk_table_name"),
+                        "column": r.get("fk_column_name"),
+                        "ref_schema": r.get("pk_schema_name"),
+                        "ref_table": r.get("pk_table_name"),
+                        "ref_column": r.get("pk_column_name"),
+                        "seq": r.get("key_sequence", 0),
+                        "fk_name": r.get("fk_name"),
+                    }
                     for r in safe("SHOW IMPORTED KEYS IN DATABASE", "foreign_keys")
                 ]
                 deps = [
-                    {"schema": r.get("referencing_schema_name"),
-                     "name": r.get("referencing_object_name"),
-                     "ref_schema": r.get("referenced_schema_name"),
-                     "ref_name": r.get("referenced_object_name")}
+                    {
+                        "schema": r.get("referencing_schema_name"),
+                        "name": r.get("referencing_object_name"),
+                        "ref_schema": r.get("referenced_schema_name"),
+                        "ref_name": r.get("referenced_object_name"),
+                    }
                     for r in safe(
                         "SELECT referencing_schema_name, referencing_object_name, "
                         "referenced_schema_name, referenced_object_name "
@@ -415,10 +431,17 @@ class SnowflakeEngine(DatabaseEngine):
             finally:
                 cn.close()
             return build_catalog(
-                tables=tables, columns=columns, primary_keys=pks, unique_keys=uqs,
-                foreign_keys=fks, dependencies=deps, tags=tags, schemas=schemas,
+                tables=tables,
+                columns=columns,
+                primary_keys=pks,
+                unique_keys=uqs,
+                foreign_keys=fks,
+                dependencies=deps,
+                tags=tags,
+                schemas=schemas,
                 exclusions=exclusions,
-                queries=queries, errors=errors,
+                queries=queries,
+                errors=errors,
             )
 
         return await asyncio.to_thread(_work)

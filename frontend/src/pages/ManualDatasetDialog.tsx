@@ -321,7 +321,13 @@ export function ManualDatasetDialog({
               {impacts.map((i) => (
                 <li key={`${i.kind}-${i.name}`}>
                   {t(i.effect === 'follows' ? 'manualImpactFollows' : 'manualImpactRemoved', {
-                    kind: t(i.kind === 'relationship' ? 'manualKindRelationship' : 'manualKindReference'),
+                    kind: t(
+                      i.kind === 'relationship'
+                        ? 'manualKindRelationship'
+                        : i.kind === 'metric'
+                          ? 'manualKindMetric'
+                          : 'manualKindReference',
+                    ),
                     name: i.name,
                   })}
                 </li>

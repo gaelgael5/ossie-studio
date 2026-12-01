@@ -79,6 +79,8 @@ class Catalog:
     types: dict[str, ArchimateType]
     layers: dict[str, str] = field(default_factory=dict)  # couche → libellé, dans l'ordre
     viewpoints: dict[str, str] = field(default_factory=dict)  # point de vue → libellé
+    # Point de vue → sa raison, montrée au survol (ticket 773a9504).
+    viewpoint_purposes: dict[str, str] = field(default_factory=dict)
 
     def get(self, name: str) -> ArchimateType | None:
         return self.types.get(name)
@@ -130,6 +132,9 @@ def parse_catalog(text: str) -> Catalog:
         types=types,
         layers={str(k): str(v) for k, v in (data.get("layers") or {}).items()},
         viewpoints={str(k): str(v) for k, v in (data.get("viewpoints") or {}).items()},
+        viewpoint_purposes={
+            str(k): str(v) for k, v in (data.get("viewpoint_purposes") or {}).items()
+        },
     )
 
 

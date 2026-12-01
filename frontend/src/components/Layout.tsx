@@ -33,16 +33,8 @@ const MAIN_NAV: NavEntry[] = [
   { key: 'navSpaces', to: '/spaces', capability: 'spaces:read', prefix: '/spaces' },
   // Juste après « Espaces » (Gael, epic « Référentiels »).
   { key: 'navReferentiels', to: '/referentiels', capability: 'referentiels:read', prefix: '/referentiels' },
-  // Bloc « Collecte » : les sources et leur curation (Gael).
-  {
-    key: 'navCollectGroup',
-    items: [
-      { key: 'navSources', to: '/sources', capability: 'sources:read', prefix: '/sources' },
-      { key: 'navCuration', to: '/curation', capability: 'curation:read', prefix: '/curation' },
-    ],
-  },
-  { key: 'navDomains', to: '/domaines', capability: 'curation:read', prefix: '/domaines' },
-  // Juste après « Modèles », avant « Gouvernance » (Gael, epic « Cartographie »).
+  // Juste après « Référentiels » (Gael, 01/12/2026 : « passe le menu cartographie après
+  // le menu Référentiels »).
   // Des écrans indépendants sous « Cartographie ▾ » (ticket 1bea81d8, Gael).
   {
     key: 'navCartographie',
@@ -52,8 +44,22 @@ const MAIN_NAV: NavEntry[] = [
       { key: 'cartoTabModels', to: '/cartographie/modeles', capability: 'cartographie:read', prefix: '/cartographie/modeles' },
       // Les processus BPMN (epic « Cartographie — processus BPMN », Gael).
       { key: 'cartoTabProcesses', to: '/cartographie/processus', capability: 'cartographie:read', prefix: '/cartographie/processus' },
+      // Les décisions DMN, après les processus (epic « Cartographie — décisions DMN »).
+      { key: 'cartoTabDecisions', to: '/cartographie/decisions', capability: 'cartographie:read', prefix: '/cartographie/decisions' },
     ],
   },
+  // Bloc « Collecte » : les sources et leur curation (Gael).
+  {
+    key: 'navCollectGroup',
+    items: [
+      { key: 'navSources', to: '/sources', capability: 'sources:read', prefix: '/sources' },
+      { key: 'navCuration', to: '/curation', capability: 'curation:read', prefix: '/curation' },
+    ],
+  },
+  { key: 'navDomains', to: '/domaines', capability: 'curation:read', prefix: '/domaines' },
+  // Espace Contrats (epic « Contrats », ticket 872a2cd7) : après les Modèles
+  // (la Cartographie est remontée après les Référentiels le 01/12/2026).
+  { key: 'navContrats', to: '/contrats', capability: 'contrats:read', prefix: '/contrats' },
   { key: 'navGovernance', to: '/governance/tags', capability: 'governance:read', prefix: '/governance' },
 ]
 

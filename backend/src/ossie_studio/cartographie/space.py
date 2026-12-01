@@ -44,8 +44,10 @@ est taguée avant, et la personne décide).
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.categories import (
@@ -56,10 +58,60 @@ from ossie_studio.cartographie.categories import (
     parse_categories,
     refuse_invalid,
 )
+from ossie_studio.cartographie.computed import (
+    BASE_FIELDS,
+    COMPUTED_KEY,
+    OBJECT_COMPUTED_KEY,
+    RELATION_COMPUTED_KEY,
+    Computed,
+    RelationComputed,
+    apply_computed,
+    check_computed,
+    check_relation_computed,
+    computed_section,
+    forget_object_rules,
+    object_computed_section,
+    parse_computed,
+    parse_object_computed,
+    parse_relation_computed,
+    relation_computed_section,
+    renamed_computed,
+    rules_for,
+)
+from ossie_studio.cartographie.constraints import (
+    CONSTRAINTS_KEY,
+    DOMAIN,
+    Constraint,
+    ConstraintIndex,
+    absent_constraint_problems,
+    check_constraints,
+    constraints_section,
+    parse_constraints,
+    renamed_constraints,
+)
+from ossie_studio.cartographie.display import (
+    DISPLAY_KEY,
+    DisplayRule,
+    display_section,
+    kept_display,
+    parse_display,
+)
 from ossie_studio.cartographie.errors import CartographieError, Problem
+from ossie_studio.cartographie.format import effective_details, is_migrated
+from ossie_studio.cartographie.labels import (
+    COMPONENT_KEY,
+    LABELS_KEY,
+    TypeLabel,
+    check_labels,
+    kept_labels,
+    labels_section,
+    parse_labels,
+)
 from ossie_studio.cartographie.model import (
     ADDED,
     DISABLED,
+    FLOW_ARCHIMATE,
+    FLOW_CONTRACTS,
     OBJECTS_DIR,
     RELATIONS_KEY,
     TYPE_SUFFIX,
@@ -78,6 +130,14 @@ from ossie_studio.cartographie.model import (
     split_ref,
     type_path,
 )
+from ossie_studio.cartographie.presentations import (
+    PRESENTATIONS_KEY,
+    Presentation,
+    check_presentations,
+    is_numeric_schema,
+    parse_presentations,
+    presentations_section,
+)
 from ossie_studio.cartographie.referentiel_links import (
     EXTEND_SUFFIX,
     KeyIndex,
@@ -94,6 +154,14 @@ from ossie_studio.cartographie.referentiel_links import (
     write_links,
 )
 from ossie_studio.cartographie.rules import allowed_relations
+from ossie_studio.cartographie.views import (
+    VIEWS_KEY,
+    View,
+    ViewContext,
+    check_views,
+    parse_views,
+    views_section,
+)
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.roundtrip import write_document
 
@@ -113,6 +181,32 @@ class Cartographie:
     referentiels: dict[str, ReferentielInfo] = field(default_factory=dict)
     # Catégories des propriétés, par slug de type (même fichier, ticket fc3d76ee).
     categories: dict[str, TypeCategories] = field(default_factory=dict)
+    # Contraintes vers un type de la cartographie ou un domaine (même fichier,
+    # ticket 1a0b1abb), par slug de type.
+    constraints: dict[str, list[Constraint]] = field(default_factory=dict)
+    # Champs calculés (même fichier, ticket 3846b80d), par slug de type.
+    computed: dict[str, list[Computed]] = field(default_factory=dict)
+    # Champs calculés des relations par couple, par slug du type source (ticket 692dcd89).
+    relation_computed: dict[str, list[RelationComputed]] = field(default_factory=dict)
+    # Règles propres à une relation, par slug de type puis clé (ticket 12892431).
+    object_computed: dict[str, dict[str, list[Computed]]] = field(default_factory=dict)
+    # Affichage par valeur des propriétés liées à un référentiel (ticket 65cacaec).
+    display: dict[str, list[DisplayRule]] = field(default_factory=dict)
+    # Étiquettes des liens d'un type de relation dans les diagrammes (ticket 159bdc09).
+    labels: dict[str, list[TypeLabel]] = field(default_factory=dict)
+    # Présentation des objets reliés dans la fiche d'un objet (ticket 2db5c355).
+    presentations: dict[str, list[Presentation]] = field(default_factory=dict)
+    # Vues des relations dans la fiche d'un objet (ticket 9dcdab3d), formats inconnus
+    # compris (conservés à l'écriture).
+    views: dict[str, list[View]] = field(default_factory=dict)
+    # Propriétés masquées dans les grilles des objets (ticket cfb749d4), par type.
+    hidden: dict[str, list[str]] = field(default_factory=dict)
+    # Définition propre au type (ticket 46a0d9b1), à la place de celle d'ArchiMate dans
+    # les fenêtres « Relier ».
+    definitions: dict[str, str] = field(default_factory=dict)
+    # La vue porte le repère de format (ticket 2b16e67b) : seul `x-details` dit le
+    # standard de détail d'un type ; sans repère, `BusinessProcess` vaut `bpmn`.
+    migrated: bool = False
     # Clé seule -> identifiants `type/CLÉ` qui la portent (pour lire une clé seule).
     _keys: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
     # Identifiant -> relations qui le désignent (calculé à la demande).
@@ -150,6 +244,18 @@ class Cartographie:
         """Le type ArchiMate d'un type de l'espace ; None s'il n'existe pas."""
         ctype = self.types.get(type_slug)
         return ctype.archimate if ctype is not None else None
+
+    def details_of(self, type_slug: str) -> str:
+        """Le standard de détail effectif d'un type (`bpmn`, `dmn`, ou « »)."""
+        ctype = self.types.get(type_slug)
+        if ctype is None:
+            return ""
+        return effective_details(ctype.archimate, ctype.details, self.migrated)
+
+    def details(self, ref: str | None) -> str:
+        """Le standard de détail effectif du type de l'objet `ref` (« » : inconnu)."""
+        found = self.find(ref)
+        return self.details_of(found[1].type) if found is not None else ""
 
     def by_path(self) -> dict[str, CartoObject]:
         """Les objets, par chemin de leur fichier."""
@@ -244,6 +350,14 @@ class Cartographie:
                 out.append(slug)
         return out
 
+    def target_types(self, source_slug: str, cat: Catalog | None = None) -> list[str]:
+        """Les types (d'objet ou de relation) vers lesquels un objet du type
+        `source_slug` peut être relié par au moins un type de relation de l'espace,
+        selon la règle effective : la liste des cibles de « + Relier… » et les types
+        qu'on peut créer à la volée depuis cette fenêtre (Gael, 01/12)."""
+        cat = cat or catalog()
+        return [slug for slug in self.types if self.effective(source_slug, slug, cat)]
+
     def _ends(self, source: str, target: str) -> tuple[str, str]:
         found = []
         for value in (source, target):
@@ -276,6 +390,16 @@ class Cartographie:
         libellé, selon la règle effective."""
         source_type, target_type = self._ends(source_key, target_key)
         return [self.types[s] for s in self.effective(source_type, target_type, cat)]
+
+    def component_type(self, slug: str) -> dict[str, Any]:
+        """Le schéma d'un type tel que le reçoit urban-archimate : son document, plus
+        les étiquettes de ses liens (`x-etiquettes`, ticket 159bdc09), qui vivent dans
+        le fichier d'extension et non dans le schéma écrit."""
+        doc = self.types[slug].document()
+        labels = self.labels.get(slug)
+        if labels:
+            doc[COMPONENT_KEY] = [label.payload() for label in labels]
+        return doc
 
     def archimate(self, key: str | None) -> str | None:
         """Le type ArchiMate d'un objet (celui de son type) ; None s'il est inconnu."""
@@ -332,9 +456,49 @@ def check_relations(space: Cartographie, ctype: CartoType, cat: Catalog) -> list
     return problems
 
 
+# Les écarts `x-relations` qu'on retire sans changer la règle effective (ticket
+# 18f04aa8) : une relation ou une cible supprimée de l'espace (typiquement un type de
+# relation supprimé alors qu'un type le citait encore) et une cible sans effet. Tant
+# qu'ils restent, `save_type` refuse tout enregistrement du type.
+REPAIRABLE_RELATION_CODES = frozenset(
+    {"relations_relation_unknown", "relations_target_unknown", "relations_no_effect"}
+)
+
+
+def repair_relations(root: Path, slug: str, cat: Catalog | None = None) -> list[Problem]:
+    """Retire du fichier du type les écarts `x-relations` caducs et rend les problèmes
+    corrigés ; rien à corriger : aucune écriture (rejouable)."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    ctype = space.types.get(slug)
+    if ctype is None:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    fixed = [p for p in check_relations(space, ctype, cat) if p.code in REPAIRABLE_RELATION_CODES]
+    if not fixed:
+        return []
+    drop = {p.field for p in fixed}
+
+    def kept(kind: str, couples: dict[str, list[str]]) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for relation, targets in couples.items():
+            base = f"{RELATIONS_KEY}/{kind}/{relation}"
+            if base in drop:
+                continue
+            left = [t for t in targets if f"{base}/{t}" not in drop]
+            if left:
+                out[relation] = left
+        return out
+
+    repaired = replace(
+        ctype, disabled=kept(DISABLED, ctype.disabled), added=kept(ADDED, ctype.added)
+    )
+    write_document(root / type_path(slug), repaired.document(), dump_model)
+    return fixed
+
+
 def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
     cat = cat or catalog()
-    space = Cartographie()
+    space = Cartographie(migrated=is_migrated(root))
     types_dir = root / TYPES_DIR
     for file in sorted(types_dir.glob(f"*{TYPE_SUFFIX}")) if types_dir.is_dir() else []:
         rel = file.relative_to(root).as_posix()
@@ -357,11 +521,54 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
         try:
             text = file.read_text(encoding="utf-8")
             space.links[slug] = parse_extend(text)
-            cats = parse_categories(read_extend_data(root, slug))
+            data = read_extend_data(root, slug)
+            cats = parse_categories(data)
+            constraints = parse_constraints(data)
+            computed = parse_computed(data)
+            relation_computed = parse_relation_computed(data)
+            object_computed = parse_object_computed(data)
+            display = parse_display(data)
+            labels = parse_labels(data)
+            presentations = parse_presentations(data)
+            views = parse_views(data)
+            hidden = parse_hidden(data)
+            definition = parse_definition(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
             space.problems.append(Problem(rel, "type_extend_unreadable", str(exc)))
             continue
+        if constraints:
+            space.constraints[slug] = constraints
+        if display:
+            space.display[slug] = display
+        if labels:
+            space.labels[slug] = labels
+        if presentations:
+            space.presentations[slug] = presentations
+        if views:
+            space.views[slug] = views
+        if hidden:
+            space.hidden[slug] = hidden
+        if definition:
+            space.definitions[slug] = definition
+        if object_computed:
+            space.object_computed[slug] = object_computed
+            computable = set(space.type_properties(slug, cat)) | set(BASE_FIELDS)
+            for key, rules in object_computed.items():
+                space.problems.extend(
+                    replace(p, field=f"{key}/{p.field}")
+                    for p in check_computed(rel, computable, rules)
+                )
+        if relation_computed:
+            space.relation_computed[slug] = relation_computed
+            space.problems.extend(
+                check_relation_computed(
+                    rel, relation_computed, relation_properties(space, cat), space.types
+                )
+            )
+        if computed:
+            space.computed[slug] = computed
+            space.problems.extend(check_computed(rel, space.type_properties(slug, cat), computed))
         if cats:
             space.categories[slug] = cats
             # Une propriété ou une catégorie inconnue est signalée ici, ignorée à
@@ -375,6 +582,20 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
     for slug, links in space.links.items():
         props = space.type_properties(slug, cat)
         space.problems.extend(check_links(slug, props, links, space.referentiels))
+    if space.constraints:
+        domains = _domain_names(root) if _uses_domains(space.constraints.values()) else None
+        for slug, constraints in space.constraints.items():
+            taken = [p for link in space.links.get(slug, []) for p in link.properties]
+            space.problems.extend(
+                check_constraints(
+                    extend_path(slug),
+                    space.type_properties(slug, cat),
+                    constraints,
+                    space.types,
+                    domains,
+                    taken,
+                )
+            )
 
     seen: dict[str, list[str]] = {}
     objects_dir = root / OBJECTS_DIR
@@ -422,8 +643,94 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             linked = space.links.get(obj.type)
             if linked:
                 space.problems.extend(absent_problems(obj, rel, linked, index))
+    if space.constraints:
+        cindex = constraint_index(root, space)
+        for _ref, (rel, obj) in space.objects.items():
+            constrained = space.constraints.get(obj.type)
+            if constrained:
+                space.problems.extend(absent_constraint_problems(obj, rel, constrained, cindex))
+    space.problems.extend(_flow_contract_problems(root, space))
     space.problems = sorted(set(space.problems))
     return space
+
+
+def _flow_contract_problems(root: Path, space: Cartographie) -> list[Problem]:
+    """Relation Flux → contrats (ticket 38b57b11) : une référence vers un contrat
+    inconnu, ou une opération absente de toutes ses versions, est **signalée** (jamais
+    refusée) — à la lecture, donc sur la fiche, quand un contrat change et à la
+    publication."""
+    flows = [
+        (rel, obj)
+        for _ref, (rel, obj) in space.objects.items()
+        if obj.properties.get(FLOW_CONTRACTS) and space.archimate_of(obj.type) == FLOW_ARCHIMATE
+    ]
+    if not flows:
+        return []
+    # Import tardif : l'espace Contrats lit la cartographie (clés), pas l'inverse.
+    from ossie_studio.contrats.operations import ContractIndex, flow_refs
+
+    index = ContractIndex(root)
+    out: list[Problem] = []
+    for rel, obj in flows:
+        for broken in index.broken(flow_refs(obj.properties.get(FLOW_CONTRACTS))):
+            detail = (
+                f"{broken.contract} · {broken.operation}" if broken.operation else broken.contract
+            )
+            out.append(Problem(rel, broken.code, detail, field=FLOW_CONTRACTS))
+    return out
+
+
+def _uses_domains(groups: Iterable[list[Constraint]]) -> bool:
+    return any(c.kind == DOMAIN for group in groups for c in group)
+
+
+def _domain_names(root: Path) -> list[str]:
+    # Import tardif : le module des domaines dépend de modules qui lisent la cartographie.
+    from ossie_studio.domains.documents import list_domain_names
+
+    return list_domain_names(root)
+
+
+def save_object_rules(
+    root: Path, ref: str, rules: list[Computed], cat: Catalog | None = None
+) -> CartoObject:
+    """Remplace la règle propre d'une relation (ticket 12892431) puis la réécrit, pour
+    que ses valeurs suivent aussitôt. Refus : objet introuvable, objet qui n'est pas une
+    relation, propriété inconnue ou template illisible."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    found = space.objects.get(ref)
+    if found is None:
+        raise CartographieError("object_not_found", status=404, key=ref)
+    obj = found[1]
+    if not obj.is_relation:
+        raise CartographieError("computed_not_relation", status=400, key=ref)
+    props = set(space.type_properties(obj.type, cat)) | set(BASE_FIELDS)
+    problems = check_computed(extend_path(obj.type), props, rules)
+    if problems:
+        raise CartographieError("type_invalid", problems=problems)
+    current = dict(space.object_computed.get(obj.type, {}))
+    current[obj.key] = sorted(rules)
+    write_extend_sections(root, obj.type, {OBJECT_COMPUTED_KEY: object_computed_section(current)})
+    return save_object(root, obj, create=False, cat=cat)
+
+
+def relation_properties(space: Cartographie, cat: Catalog) -> dict[str, set[str]]:
+    """Les propriétés calculables de chaque type de relation de l'espace (ticket
+    692dcd89) : ses propriétés et attributs ArchiMate, plus les propriétés de base."""
+    return {
+        slug: set(space.type_properties(slug, cat)) | set(BASE_FIELDS)
+        for slug in space.relation_type_slugs(cat)
+    }
+
+
+def constraint_index(root: Path, space: Cartographie) -> ConstraintIndex:
+    """Les valeurs admises par les contraintes (ticket 1a0b1abb) : clés des objets
+    d'un type, lues dans la cartographie déjà lue ; datasets d'un domaine, à la demande."""
+    keys: dict[str, set[str]] = {}
+    for _p, obj in space.objects.values():
+        keys.setdefault(obj.type, set()).add(obj.key)
+    return ConstraintIndex(root, lambda slug: keys.get(slug, set()))
 
 
 def _refuse_duplicates(space: Cartographie) -> None:
@@ -439,6 +746,11 @@ def save_type(
     create: bool,
     cat: Catalog | None = None,
     categories: TypeCategories | None = None,
+    constraints: list[tuple[str, str, str]] | None = None,
+    computed: list[Computed] | None = None,
+    relation_computed: list[RelationComputed] | None = None,
+    drop_removed: bool = False,
+    hidden: list[str] | None = None,
 ) -> CartoType:
     """Crée ou modifie un type de l'espace. Le slug et `x-archimate` d'un type
     existant sont figés ; seuls le libellé et les propriétés ajoutées changent.
@@ -461,30 +773,103 @@ def save_type(
         raise CartographieError("type_not_found", status=404, slug=ctype.slug)
     if current is not None and current.archimate != ctype.archimate:
         raise CartographieError("type_archimate_frozen", status=409, slug=ctype.slug)
+    # `x-details` est figé comme `x-archimate` (ticket 2b16e67b) : le changer rendrait
+    # orphelins les fichiers de détail existants. L'omettre garde la valeur actuelle
+    # (un document lu avant la migration du brouillon n'a pas la clé).
+    if current is not None and not ctype.details:
+        ctype = replace(ctype, details=current.details)
+    if current is not None and current.details != ctype.details:
+        raise CartographieError("type_details_frozen", status=409, slug=ctype.slug)
     links = space.links.get(ctype.slug, [])
     before_cats = space.categories.get(ctype.slug, TypeCategories())
     # Une propriété renommée l'est aussi dans les objets du type (ticket
     # 859579bb) : sa valeur passe sous le nouveau nom, au lieu du refus
     # « property_in_use » d'une propriété retirée.
     renames = property_renames(current, ctype) if current is not None else {}
+    # Bug dbbb3d31 (Gael, 30/11 : « Retirer aussi les valeurs ») : une propriété retirée
+    # sur demande (`drop_removed`, après confirmation à l'écran) perd ses valeurs dans
+    # les objets, dans le même commit ; sans la demande, le refus « property_in_use »
+    # reste (un agent ne perd jamais de valeurs sans l'avoir demandé).
+    removed = (
+        set(current.properties) - set(ctype.properties) - set(renames)
+        if drop_removed and current is not None
+        else set()
+    )
     moved: dict[str, CartoObject] = {}
-    if renames:
+    if renames or removed:
         for path, obj in space.objects_of(ctype.slug):
-            if any(k in renames for k in obj.properties):
-                props = {renames.get(k, k): v for k, v in obj.properties.items()}
+            if any(k in renames or k in removed for k in obj.properties):
+                props = {
+                    renames.get(k, k): v for k, v in obj.properties.items() if k not in removed
+                }
                 moved[path] = replace(obj, properties=props)
-        space = Cartographie(
-            types=space.types,
+        # `replace` garde le reste de la cartographie lue (contraintes, calculs, repère
+        # de format) : une reconstruction les perdait.
+        space = replace(
+            space,
             objects={
                 **space.objects,
                 **{k: (p, moved[p]) for k, (p, _o) in space.objects.items() if p in moved},
             },
         )
-    changed = Cartographie(types={**space.types, ctype.slug: ctype}, objects=space.objects)
+    changed = replace(space, types={**space.types, ctype.slug: ctype})
     problems = check_type(ctype, cat) + check_relations(changed, ctype, cat)
     if problems:
         raise CartographieError("type_invalid", problems=problems)
     after_links = renamed(links, renames)
+    before_constraints = space.constraints.get(ctype.slug, [])
+    # Les contraintes réglées dans l'Inspecteur (ticket 1a0b1abb) remplacent celles du
+    # fichier : liens à clé simple vers un référentiel et contraintes type/domaine ;
+    # un lien à clé composée n'y est pas éditable, il est gardé. Sans elles (autres
+    # écrivains), une contrainte suit le renommage et disparaît avec sa propriété.
+    if constraints is not None:
+        after_links, after_constraints = _from_inspector(root, constraints, after_links)
+    else:
+        after_constraints = [
+            c
+            for c in renamed_constraints(before_constraints, renames)
+            if c.property in ctype.properties
+        ]
+    # Champs calculés (ticket 3846b80d) : ceux de l'Inspecteur remplacent ceux du
+    # fichier ; sans eux, un calcul suit le renommage et disparaît avec sa propriété.
+    before_computed = space.computed.get(ctype.slug, [])
+    # Propriétés ajoutées et attributs ArchiMate du type, plus les propriétés de base.
+    computable = set(properties_schema(ctype, cat.get(ctype.archimate))["properties"])
+    computable.update(BASE_FIELDS)
+    after_computed = [
+        c
+        for c in (computed if computed is not None else renamed_computed(before_computed, renames))
+        if c.property in computable
+    ]
+    if computed is not None:
+        computed_problems = check_computed(extend_path(ctype.slug), computable, computed)
+        if computed_problems:
+            raise CartographieError("type_invalid", problems=computed_problems)
+    # Règles par couple (ticket 692dcd89) : celles de la page Relations remplacent
+    # celles du fichier ; sans elles, celles du fichier restent.
+    before_relation_computed = space.relation_computed.get(ctype.slug, [])
+    # Une règle dont le type de relation ou le type cible a disparu de l'espace
+    # disparaît avec lui (critère du ticket) : retirée ici, jamais un refus.
+    couple_props = relation_properties(space, cat)
+    after_relation_computed = [
+        r
+        for r in (before_relation_computed if relation_computed is None else relation_computed)
+        if r.relation in couple_props and r.target in space.types
+    ]
+    after_relation_computed.sort()
+    if relation_computed is not None:
+        couple_problems = check_relation_computed(
+            extend_path(ctype.slug), after_relation_computed, couple_props, space.types
+        )
+        if couple_problems:
+            raise CartographieError("type_invalid", problems=couple_problems)
+    # Une cible ou une relation retirée du type emporte sa règle (critère 3) : seule
+    # reste la règle d'un couple que la règle effective du type modifié permet encore.
+    after_relation_computed = [
+        r
+        for r in after_relation_computed
+        if r.relation in changed.effective(ctype.slug, r.target, cat)
+    ]
     if categories is not None:
         refuse_invalid(extend_path(ctype.slug), ctype.properties, categories)
     after_cats = cleaned(
@@ -493,7 +878,12 @@ def save_type(
     if current is not None:
         _refuse_breaking_objects(space, current, ctype, cat)
         _refuse_breaking_relations(space, changed, ctype.slug, cat)
-        _refuse_breaking_links(root, space, ctype, links, renames, cat)
+        if constraints is None:
+            _refuse_breaking_links(root, space, ctype, links, renames, cat)
+    if constraints is not None:
+        _refuse_invalid_constraints(
+            root, space, ctype, links, renames, after_links, after_constraints, cat
+        )
     # Aller-retour (14bb8eb8) : sur un fichier existant, seules les lignes
     # changées bougent ; commentaires et mise en forme restent.
     write_document(root / type_path(ctype.slug), ctype.document(), dump_model)
@@ -503,7 +893,109 @@ def save_type(
         write_links(root, ctype.slug, after_links)
     if after_cats != before_cats:
         write_extend_sections(root, ctype.slug, categories_sections(after_cats))
+    if after_constraints != before_constraints:
+        write_extend_sections(
+            root, ctype.slug, {CONSTRAINTS_KEY: constraints_section(after_constraints)}
+        )
+    if after_computed != before_computed:
+        write_extend_sections(root, ctype.slug, {COMPUTED_KEY: computed_section(after_computed)})
+    # Affichage par valeur (ticket 65cacaec) : suit le renommage, disparaît avec la
+    # propriété ou avec son lien à clé simple vers un référentiel.
+    before_display = space.display.get(ctype.slug, [])
+    single = {p for link in after_links if len(link.properties) == 1 for p in link.properties}
+    after_display = kept_display(before_display, renames, single & computable)
+    if after_display != before_display:
+        write_extend_sections(root, ctype.slug, {DISPLAY_KEY: display_section(after_display)})
+    if after_relation_computed != before_relation_computed:
+        write_extend_sections(
+            root,
+            ctype.slug,
+            {RELATION_COMPUTED_KEY: relation_computed_section(after_relation_computed)},
+        )
+    # Propriétés masquées dans les grilles (ticket cfb749d4) : celles de l'écran
+    # remplacent celles du fichier ; sans elles, le masquage suit le renommage et
+    # disparaît avec la propriété.
+    before_hidden = space.hidden.get(ctype.slug, [])
+    wanted = hidden if hidden is not None else [renames.get(h, h) for h in before_hidden]
+    after_hidden = [h for h in dict.fromkeys(wanted) if h in ctype.properties]
+    for name in after_hidden:
+        if name in ctype.required:
+            # Masquée, une propriété obligatoire ne pourrait plus être renseignée.
+            raise CartographieError("property_hidden_required", status=400, property=name)
+    if after_hidden != before_hidden:
+        write_extend_sections(root, ctype.slug, {HIDDEN_KEY: after_hidden or None})
+    # Étiquettes des liens (ticket 159bdc09) : suivent la propriété renommée,
+    # disparaissent avec la propriété retirée.
+    before_labels = space.labels.get(ctype.slug, [])
+    after_labels = kept_labels(before_labels, renames, ctype.properties)
+    if after_labels != before_labels:
+        write_extend_sections(root, ctype.slug, {LABELS_KEY: labels_section(after_labels)})
     return ctype
+
+
+def save_labels(root: Path, slug: str, labels: list[TypeLabel], cat: Catalog | None = None) -> None:
+    """Remplace les étiquettes des liens d'un type de relation (liste vide : retirées,
+    le composant revient au nom de la relation). Refus nommés."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    ctype = space.types.get(slug)
+    if ctype is None:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    base = cat.get(ctype.archimate)
+    if base is None or not base.is_relation:
+        raise CartographieError("label_not_relation", status=400, slug=slug)
+    check_labels(labels, ctype.properties)
+    write_extend_sections(root, slug, {LABELS_KEY: labels_section(labels)})
+
+
+def _from_inspector(
+    root: Path, payload: list[tuple[str, str, str]], links: list[ReferentielLink]
+) -> tuple[list[ReferentielLink], list[Constraint]]:
+    """(propriété, genre, cible) → liens vers les référentiels et contraintes. Un lien
+    à clé simple vise la clé du référentiel ; un référentiel à clé composée ou illisible
+    donne un lien que `check_links` refusera, nommé."""
+    composite = [link for link in links if len(link.properties) > 1]
+    singles: list[ReferentielLink] = []
+    others: list[Constraint] = []
+    for prop, kind, target in payload:
+        if kind == "referentiel":
+            key = read_info(root, target).key
+            singles.append(
+                ReferentielLink(target, {prop: key[0] if len(key) == 1 else "+".join(key)})
+            )
+        else:
+            others.append(Constraint(prop, kind, target))
+    return composite + singles, sorted(others)
+
+
+def _refuse_invalid_constraints(
+    root: Path,
+    space: Cartographie,
+    ctype: CartoType,
+    links: list[ReferentielLink],
+    renames: dict[str, str],
+    after_links: list[ReferentielLink],
+    after_constraints: list[Constraint],
+    cat: Catalog,
+) -> None:
+    """Refus nommé (« type_invalid », problèmes sous le fichier d'extension) d'une
+    contrainte de l'Inspecteur qui ne tient pas. Un problème qu'un lien à clé composée
+    avait déjà (référentiel disparu…) ne bloque pas : il reste signalé."""
+    new_props = properties_schema(ctype, cat.get(ctype.archimate))["properties"]
+    infos = {link.referentiel: read_info(root, link.referentiel) for link in [*links, *after_links]}
+    old = check_links(ctype.slug, space.type_properties(ctype.slug, cat), links, infos)
+    seen = {(p.code, renames.get(p.field, p.field)) for p in old}
+    linked = [p for link in after_links for p in link.properties]
+    domains = _domain_names(root) if _uses_domains([after_constraints]) else None
+    problems = [
+        p
+        for p in check_links(ctype.slug, new_props, after_links, infos)
+        if (p.code, p.field) not in seen
+    ] + check_constraints(
+        extend_path(ctype.slug), new_props, after_constraints, space.types, domains, linked
+    )
+    if problems:
+        raise CartographieError("type_invalid", problems=problems)
 
 
 def _refuse_breaking_links(
@@ -650,13 +1142,20 @@ def save_object(
     cat = cat or catalog()
     space = read_cartographie(root, cat)
     _refuse_duplicates(space)
+    # Champs calculés (ticket 3846b80d) : avant tout le reste, la clé peut en être un.
+    rules = rules_for(space, obj)
+    computed_problems: list[Problem] = []
+    if rules:
+        obj, computed_problems = apply_computed(
+            space, obj, rules, create=create, path=object_path(obj.type, obj.key)
+        )
     path = object_path(obj.type, obj.key)
     existing = space.objects.get(obj.ref)
     if create and (existing is not None or (root / path).exists()):
         raise CartographieError("object_key_taken", status=409, key=obj.key, type=obj.type)
     if not create and existing is None:
         raise CartographieError("object_not_found", status=404, key=obj.ref)
-    problems = check_object(obj, path, space.types.get(obj.type), cat)
+    problems = computed_problems + check_object(obj, path, space.types.get(obj.type), cat)
     obj, end_problems = _canonical_ends(space, obj, path)
     problems += end_problems
     refused = _relation_not_allowed(space, obj, path, cat)
@@ -668,6 +1167,12 @@ def save_object(
     if links:
         before = existing[1] if existing is not None else None
         problems += absent_problems(obj, path, links, KeyIndex(root), before)
+    constrained = space.constraints.get(obj.type)
+    if constrained:
+        before = existing[1] if existing is not None else None
+        problems += absent_constraint_problems(
+            obj, path, constrained, constraint_index(root, space), before
+        )
     if problems:
         raise CartographieError("object_invalid", problems=problems)
     target = root / path
@@ -723,8 +1228,22 @@ def _check_batch(
 ) -> tuple[list[Problem], list[CartoObject]]:
     """`check_batch`, et les objets tels qu'ils s'écrivent (extrémités en `type/CLÉ`)."""
     cat = cat or catalog()
-    merged = Cartographie(types=space.types, objects=dict(space.objects))
+    merged = Cartographie(types=space.types, objects=dict(space.objects), migrated=space.migrated)
     problems: list[Problem] = []
+    # Champs calculés (ticket 3846b80d) : un objet absent de l'espace est une création.
+    if space.computed or space.relation_computed:
+        objects = list(objects)
+        for index, obj in enumerate(objects):
+            rules = rules_for(space, obj)
+            if rules:
+                objects[index], found = apply_computed(
+                    space,
+                    obj,
+                    rules,
+                    create=obj.ref not in space.objects,
+                    path=object_path(obj.type, obj.key),
+                )
+                problems.extend(replace(p, index=index) for p in found)
     first: dict[str, int] = {}
     for index, obj in enumerate(objects):
         if obj.ref in first:
@@ -765,6 +1284,7 @@ def delete_object(root: Path, ref: str, cat: Catalog | None = None) -> None:
     if users:
         raise CartographieError("object_in_use", status=409, key=ref, relations=users)
     (root / found[0]).unlink()
+    forget_object_rules(root, found[1].type, found[1].key)
 
 
 def delete_objects(root: Path, refs: list[str], cat: Catalog | None = None) -> None:
@@ -783,6 +1303,8 @@ def delete_objects(root: Path, refs: list[str], cat: Catalog | None = None) -> N
             raise CartographieError("object_in_use", status=409, key=ref, relations=users)
     for ref in refs:
         (root / space.objects[ref][0]).unlink()
+        obj = space.objects[ref][1]
+        forget_object_rules(root, obj.type, obj.key)
 
 
 def allowed_between(
@@ -803,3 +1325,113 @@ def relation_types_between(
     « + Relier… » et le délégué des relations permises du diagramme."""
     cat = cat or catalog()
     return read_cartographie(root, cat).relation_types(source_key, target_key, cat)
+
+
+def save_presentations(
+    root: Path, slug: str, items: list[Presentation], cat: Catalog | None = None
+) -> None:
+    """Remplace la présentation des objets reliés dans la fiche des objets d'un type
+    d'élément (liste vide : retirée, la fiche revient à la liste des relations seule).
+    Refus nommés."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    ctype = space.types.get(slug)
+    if ctype is None:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    base = cat.get(ctype.archimate)
+    if base is not None and base.is_relation:
+        raise CartographieError("presentation_on_relation", status=400, slug=slug)
+    relation_properties = {
+        s: list(t.properties)
+        for s, t in space.types.items()
+        if (b := cat.get(t.archimate)) is not None and b.is_relation
+    }
+    object_properties = {
+        s: list(t.properties) for s, t in space.types.items() if s not in relation_properties
+    }
+    numeric_properties = {
+        s: [name for name, schema in space.types[s].properties.items() if is_numeric_schema(schema)]
+        for s in object_properties
+    }
+    check_presentations(
+        items,
+        relation_properties,
+        list(object_properties),
+        object_properties,
+        numeric_properties,
+    )
+    write_extend_sections(root, slug, {PRESENTATIONS_KEY: presentations_section(items)})
+
+
+def save_views(root: Path, slug: str, items: list[View], cat: Catalog | None = None) -> None:
+    """Remplace les vues des relations dans la fiche des objets d'un type d'élément
+    (ticket 9dcdab3d ; liste vide : section retirée). Une entrée d'un format inconnu est
+    conservée si elle est identique à celle du fichier. Refus nommés."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    ctype = space.types.get(slug)
+    if ctype is None:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    base = cat.get(ctype.archimate)
+    if base is not None and base.is_relation:
+        raise CartographieError("view_on_relation", status=400, slug=slug)
+    relations = {
+        s
+        for s, t in space.types.items()
+        if (b := cat.get(t.archimate)) is not None and b.is_relation
+    }
+    context = ViewContext(
+        relation_types=frozenset(relations),
+        object_types=frozenset(s for s in space.types if s not in relations),
+        properties={s: list(t.properties) for s, t in space.types.items()},
+        numeric={
+            s: [n for n, schema in t.properties.items() if is_numeric_schema(schema)]
+            for s, t in space.types.items()
+        },
+    )
+    check_views(items, space.views.get(slug, []), context)
+    write_extend_sections(root, slug, {VIEWS_KEY: views_section(items)})
+
+
+# Section du fichier d'extension : les propriétés masquées dans les grilles des objets
+# (ticket cfb749d4, Gael : « cacher le champ dans les propertyGrid »).
+HIDDEN_KEY = "masquees"
+
+
+def parse_hidden(data: dict[str, Any]) -> list[str]:
+    """La section `masquees` (déjà lue). Illisible : « type_extend_unreadable »."""
+    raw = data.get(HIDDEN_KEY)
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(h, str) for h in raw):
+        raise CartographieError("type_extend_unreadable", detail=f"{HIDDEN_KEY} : liste de noms")
+    return list(raw)
+
+
+# Section du fichier d'extension : la définition propre au type (ticket 46a0d9b1, Gael :
+# « je veux pouvoir personnaliser le message dans le paramétrage de la relation »).
+# Sans elle, les fenêtres « Relier » montrent la définition du concept ArchiMate.
+DEFINITION_KEY = "definition"
+MAX_DEFINITION = 500
+
+
+def parse_definition(data: dict[str, Any]) -> str:
+    """La section `definition` (déjà lue) ; absente : chaîne vide."""
+    raw = data.get(DEFINITION_KEY)
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise CartographieError("type_extend_unreadable", detail=f"{DEFINITION_KEY} : un texte")
+    return raw.strip()
+
+
+def save_definition(root: Path, slug: str, text: str, cat: Catalog | None = None) -> None:
+    """Remplace la définition propre au type ; vide : retirée (retour à celle d'ArchiMate)."""
+    cat = cat or catalog()
+    space = read_cartographie(root, cat)
+    if slug not in space.types:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    text = text.strip()
+    if len(text) > MAX_DEFINITION:
+        raise CartographieError("type_definition_too_long", status=400, max=MAX_DEFINITION)
+    write_extend_sections(root, slug, {DEFINITION_KEY: text or None})

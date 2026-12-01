@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -7,6 +7,12 @@ import { stringify } from 'yaml'
 import { CartoTypePage } from './CartoTypePage'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+// L'éditeur JSLT (Web Component) : un simple champ de saisie (ticket 3846b80d).
+vi.mock('../imports/JsltEditor', () => ({
+  default: ({ value, onChange, ariaLabel, readOnly }: { value: string; onChange: (v: string) => void; ariaLabel: string; readOnly: boolean }) => (
+    <textarea aria-label={ariaLabel} value={value} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />
+  ),
+}))
 
 // L'éditeur visuel (JSONJoy) et Monaco sont remplacés par un double, comme dans
 // les tests des Référentiels : un champ pour le YAML et un bouton qui simule une
@@ -95,7 +101,7 @@ function detailOf(
     objects: options.objects ?? 23,
     usage: options.usage ?? {},
     state: null,
-    problems: [],
+    problems: [] as { path: string; code: string; detail: string; field: string }[],
     relations: [
       { relation: 'flux', title: 'Flux', archimate: 'Flow', archimate_targets: ['processus-de-vente', 'application'] },
       { relation: 'composition', title: 'Composition', archimate: 'Composition', archimate_targets: [] },
@@ -143,7 +149,7 @@ const OBJECT_A = {
 function setup(
   options: {
     capabilities?: string[]
-    detail?: ReturnType<typeof detailOf>
+    detail?: ReturnType<typeof detailOf> & { constraints?: { property: string; kind: string; target: string; editable?: boolean }[] }
     object?: Record<string, unknown>
     /** Refus du serveur à l'enregistrement du type. */
     putError?: Record<string, unknown>
@@ -152,6 +158,9 @@ function setup(
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
   const detail = options.detail ?? detailOf()
+  // Ticket 18f04aa8 : après « Corriger », le type relu n'a plus ses écarts caducs.
+  let repaired = false
+  let iconsCreated = false
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -160,7 +169,11 @@ function setup(
       let body: unknown = {}
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/catalogue`) body = CATALOG
-      else if (path === `${BASE}/types/processus-de-vente` && method === 'GET') body = detail
+      else if (path === `${BASE}/types/processus-de-vente` && method === 'GET') body = repaired ? { ...detail, problems: [] } : detail
+      else if (path === `${BASE}/types/processus-de-vente/relations/correction` && method === 'POST') {
+        repaired = true
+        body = { ...detail, problems: [], fixed: detail.problems, revision: 'draft:6' }
+      }
       else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT' && options.putError)
         return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(JSON.stringify(options.putError)) })
       else if (path === `${BASE}/types/processus-de-vente` && method === 'PUT') {
@@ -168,6 +181,36 @@ function setup(
         const schema = sent.schema
         body = { ...detail, document: schema, yaml: stringify(schema), categories: sent.categories ?? detail.categories, revision: 'draft:2' }
       } else if (path === `${BASE}/types/processus-de-vente` && method === 'DELETE') body = { deleted: 'processus-de-vente', revision: 'draft:3' }
+      else if (path === `${BASE}/types/processus-de-vente/contraintes/cibles`)
+        body = {
+          referentiels: [
+            { name: 'pays', title: 'Pays', key: [{ name: 'code', type: 'string', title: 'Code' }], error: null },
+            { name: 'niveaux', title: 'Niveaux', key: [{ name: 'n', type: 'integer', title: 'N' }], error: null },
+          ],
+          types: [
+            { slug: 'application', title: 'Application' },
+            { slug: 'processus-de-vente', title: 'Processus de vente' },
+          ],
+          domains: [{ name: 'ventes', label: 'Ventes' }],
+        }
+      // Affichage par valeur et référentiel d'icônes (ticket 65cacaec).
+      else if (path === `${BASE}/types/processus-de-vente/affichage` && method === 'GET')
+        body = {
+          slug: 'processus-de-vente',
+          rules: [{ property: 'canal', value: 'web', icon: 'valide', color: '#2e7d32' }],
+          icons: iconsCreated ? [{ code: 'valide', label: 'Validé', svg: 'M5 12l5 5 9-10' }, { code: 'refus', label: 'Refus', svg: 'M6 6l12 12' }] : null,
+          properties: [{ property: 'canal', referentiel: 'canaux', values: [{ value: 'boutique', hint: 'Boutique' }, { value: 'web', hint: 'Site' }] }],
+        }
+      else if (path === `${BASE}/icones` && method === 'POST') {
+        iconsCreated = true
+        body = { created: true, referentiel: 'icones', revision: 'draft:8' }
+      } else if (path === `${BASE}/types/processus-de-vente/affichage/canal` && method === 'PUT') body = { slug: 'processus-de-vente', rules: [], icons: [], properties: [], revision: 'draft:9' }
+      // Exhaustivité d'une propriété et création d'un référentiel (ticket f16cdab5).
+      else if (path === `${BASE}/types/processus-de-vente/proprietes/canal/valeurs`)
+        body = { property: 'canal', objects: 4, empty: 1, other: 0, values: [{ value: 'web', count: 2 }, { value: 'boutique', count: 1 }] }
+      else if (path === BASE.replace('/cartographie', '/referentiels') && method === 'POST')
+        body = { name: 'canaux', title: 'Canaux', model: { title: 'Canaux', type: 'object', 'x-key': ['code'], required: ['code'], properties: { code: { type: 'string' } } } }
+      else if (path === BASE.replace('/cartographie', '/referentiels/canaux/valeurs') && method === 'PUT') body = { values: [], count: 1, revision: 'draft:7' }
       else if (path === `${BASE}/types`) body = { readonly: false, types: [] }
       else if (path === `${BASE}/types/processus-de-vente/imports`) body = { imports: [] }
       else if (path === `${BASE}/objets`)
@@ -180,6 +223,15 @@ function setup(
           ],
         }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-A` && method === 'DELETE') body = { deleted: 'PRC-A', revision: 'draft:4' }
+      else if (path === `${BASE}/objets/suppression` && method === 'POST') {
+        // Ticket b37d0fbe : PRC-B est relié, il reste.
+        const refs = (JSON.parse(String(init?.body)) as { refs: string[] }).refs
+        body = {
+          deleted: refs.filter((r) => r !== 'processus-de-vente/PRC-B'),
+          kept: refs.includes('processus-de-vente/PRC-B') ? [{ ref: 'processus-de-vente/PRC-B', reason: 'in_use', by: ['flux/F-1'] }] : [],
+          revision: 'draft:5',
+        }
+      }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-B` && method === 'DELETE')
         return Promise.resolve({
           ok: false,
@@ -322,16 +374,25 @@ describe('Cartographie — personnaliser un type (ticket 5c39d4df)', () => {
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
   })
 
-  it('retirer canal utilisé par 23 objets : refusé avant l’envoi (critère 4)', async () => {
+  it('retirer canal utilisé par 23 objets : confirmation sur place, puis valeurs retirées (bug dbbb3d31)', async () => {
     const calls = setup({ detail: detailOf({ properties: { canal: CANAL }, usage: { canal: 23 } }) })
     await screen.findByRole('heading', { name: 'Processus de vente' })
     await openProperties()
     visualChange.current = (m) => ({ ...m, properties: {} })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'visuel' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('Retirer canal : refusé tant que 23 objets l’utilisent.')
-    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    // Enregistrer reste actif ; il demande d'abord la confirmation.
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    const confirm = screen.getByRole('group', { name: 'Retirer des propriétés renseignées' })
+    expect(confirm).toHaveTextContent('La propriété canal est renseignée dans 23 objets : leurs valeurs seront retirées.')
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+    // Annuler : rien n'est envoyé.
+    await user.click(within(confirm).getByRole('button', { name: 'Annuler' }))
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await user.click(screen.getByRole('button', { name: 'Retirer les valeurs et enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!).drop_removed).toBe(true)
   })
 
   it('changer x-archimate dans le YAML : refusé avant l’envoi', async () => {
@@ -457,6 +518,51 @@ describe('Cartographie — relations permises d’un type (ticket 2643fd8f)', ()
     expect(lastPut(calls)!['x-relations']).toEqual({ desactivees: [{ relation: 'flux', cibles: ['application'] }] })
   })
 
+  it('un type avec un document de détail (x-details) s’enregistre depuis « Relations » (bug 62320c92)', async () => {
+    const base = detailOf()
+    const document = { ...base.document, 'x-details': 'bpmn' }
+    const calls = setup({ detail: { ...base, document, yaml: stringify(document) } })
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: 'Relations' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Flux vers Application' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)!['x-details']).toBe('bpmn')
+  })
+
+  it('une clé inconnue bloque l’enregistrement, et le motif se voit depuis « Relations » (bug 62320c92)', async () => {
+    const base = detailOf()
+    const document = { ...base.document, 'x-inconnue': 1 }
+    setup({ detail: { ...base, document, yaml: stringify(document) } })
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: 'Relations' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Flux vers Application' }))
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('x-inconnue')
+  })
+
+  it('cliquer une cible ouvre ses champs calculés ; la règle du couple part avec le type (ticket 692dcd89)', async () => {
+    const calls = setup()
+    await screen.findByRole('heading', { name: 'Processus de vente' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: 'Relations' }))
+    await user.click(screen.getByRole('button', { name: 'Champs calculés de Flux vers Application' }))
+    const panel = await screen.findByRole('complementary', { name: 'Champs calculés : Flux → Application' })
+    // Le clic n'a pas décoché la cible.
+    expect(screen.getByRole('checkbox', { name: 'Flux vers Application' })).toBeChecked()
+    await user.click(await within(panel).findByRole('checkbox', { name: 'Calculer nom' }))
+    await user.type(await within(panel).findByRole('textbox', { name: 'Template JSLT de nom' }), '$.cible.nom')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!)
+    expect(put.relation_computed).toEqual([
+      { relation: 'flux', target: 'application', property: 'nom', template: '$.cible.nom', mode: 'chaque_enregistrement' },
+    ])
+  })
+
   it('ajouter une relation et une cible hors ArchiMate', async () => {
     const calls = setup()
     await screen.findByRole('heading', { name: 'Processus de vente' })
@@ -506,7 +612,7 @@ describe('Cartographie — imports d’un type (ticket 49952be0)', () => {
     setup()
     const table = await screen.findByRole('table', { name: 'Objets de ce type' })
     const rows = within(table).getAllByRole('row').slice(1)
-    expect(rows.map((r) => [...r.querySelectorAll('td')].slice(0, 2).map((c) => c.textContent).join(' '))).toEqual([
+    expect(rows.map((r) => [...r.querySelectorAll('td:not(.carto-check)')].slice(0, 2).map((c) => c.textContent).join(' '))).toEqual([
       'PRC-A Vente A',
       'PRC-B Vente B',
     ])
@@ -524,7 +630,7 @@ describe('Cartographie — imports d’un type (ticket 49952be0)', () => {
     const table = await screen.findByRole('table', { name: 'Objets de ce type' })
     const user = userEvent.setup()
     const search = screen.getByRole('searchbox', { name: 'Rechercher par nom ou par clé…' })
-    const keys = () => within(table).queryAllByRole('row').slice(1).map((r) => r.querySelector('td')?.textContent)
+    const keys = () => within(table).queryAllByRole('row').slice(1).map((r) => r.querySelector('td:not(.carto-check)')?.textContent)
     await user.type(search, 'prc-b')
     expect(keys()).toEqual(['PRC-B'])
     expect(screen.getByRole('heading', { name: '1 objet sur 2' })).toBeInTheDocument()
@@ -571,11 +677,42 @@ describe('Cartographie — imports d’un type (ticket 49952be0)', () => {
     expect(screen.getByRole('table', { name: 'Objets de ce type' })).toBeInTheDocument()
   })
 
+  it('« Résumé » : cases, « Tout sélectionner » sur les lignes affichées, suppression en masse (ticket b37d0fbe)', async () => {
+    const calls = setup()
+    const user = userEvent.setup()
+    const table = await screen.findByRole('table', { name: 'Objets de ce type' })
+    const bulk = () => screen.getByRole('button', { name: /^Supprimer \(\d+\)$/ })
+    expect(bulk()).toBeDisabled()
+    // Le filtre ne garde que PRC-A : « Tout sélectionner » ne coche que lui.
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher par nom ou par clé…' }), 'prc-a')
+    await user.click(within(table).getByRole('checkbox', { name: 'Tout sélectionner' }))
+    expect(bulk()).toHaveTextContent('Supprimer (1)')
+    await user.clear(screen.getByRole('searchbox', { name: 'Rechercher par nom ou par clé…' }))
+    const all = within(table).getByRole('checkbox', { name: 'Tout sélectionner' }) as HTMLInputElement
+    expect(all.indeterminate).toBe(true)
+    await user.click(within(table).getByRole('checkbox', { name: 'Sélectionner PRC-B' }))
+    expect(all).toBeChecked()
+    // Cocher ne choisit pas la fiche de droite.
+    expect(screen.getByText('Cliquez sur une ligne pour afficher l’objet.')).toBeInTheDocument()
+    await user.click(bulk())
+    expect(calls.some((c) => c.path === `${BASE}/objets/suppression`)).toBe(false)
+    await user.click(within(screen.getByRole('group', { name: 'Supprimer (2)' })).getByRole('button', { name: 'Confirmer la suppression' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/objets/suppression`)).toBe(true))
+    const sent = JSON.parse(String(calls.find((c) => c.path === `${BASE}/objets/suppression`)!.body))
+    expect(sent.refs.sort()).toEqual(['processus-de-vente/PRC-A', 'processus-de-vente/PRC-B'])
+    expect(await screen.findByText(/1 objet supprimé/)).toBeInTheDocument()
+    expect(screen.getByText(/1 objet gardé/)).toBeInTheDocument()
+    expect(screen.getByText(/utilisé par une relation : flux\/F-1/)).toBeInTheDocument()
+  })
+
   it('en lecture seule : le crayon, pas de corbeille (ticket 61a24b85)', async () => {
     setup({ capabilities: ['cartographie:read'] })
     await screen.findByRole('table', { name: 'Objets de ce type' })
     expect(screen.getByRole('link', { name: 'Ouvrir la fiche de PRC-A' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Supprimer PRC-A' })).not.toBeInTheDocument()
+    // Ticket b37d0fbe : ni cases ni suppression en masse.
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Supprimer \(/ })).not.toBeInTheDocument()
   })
 
 })
@@ -590,19 +727,24 @@ describe('Cartographie — catégories des propriétés d’un type (ticket fc3d
     properties: { criticite: 'classification', cout: 'classification', referent: 'responsables' },
   }
 
-  it('« Nouvelle catégorie… » depuis une propriété : créée, la propriété y est rangée, envoyée avec le type (critère 1)', async () => {
+  it('catégorie créée dans l’encart, rangée depuis l’Inspecteur, envoyée avec le type (critère 1 ; ticket 539b65b0)', async () => {
     const calls = setup({ detail: detailOf({ properties: PROPS }) })
     await screen.findByRole('heading', { name: 'Processus de vente' })
     await openProperties()
     const user = userEvent.setup()
     const panel = screen.getByRole('region', { name: 'Catégories' })
     expect(within(panel).getByText('Aucune catégorie.')).toBeInTheDocument()
-    await user.selectOptions(within(panel).getByLabelText('Catégorie de criticite'), '+ Nouvelle catégorie…')
+    // Ticket 539b65b0 : plus de liste par propriété dans l'encart, l'Inspecteur range.
+    expect(within(panel).queryByLabelText('Catégorie de criticite')).not.toBeInTheDocument()
+    expect(within(panel).queryByRole('combobox')).not.toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: '+ Nouvelle catégorie' }))
     await user.type(within(panel).getByLabelText('Libellé'), 'Classification')
     expect(within(panel).getByLabelText('Slug')).toHaveValue('classification')
     await user.click(within(panel).getByRole('button', { name: 'Créer' }))
-    expect(within(panel).getByLabelText('Catégorie de criticite')).toHaveValue('classification')
-    expect(within(panel).getByLabelText('Catégorie de referent')).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: 'choisir criticite' }))
+    const inspector = screen.getByTestId('inspecteur')
+    await user.selectOptions(within(inspector).getByRole('combobox', { name: 'Catégorie' }), 'Classification')
+    expect(within(panel).getByTestId('carto-category-classification')).toHaveTextContent('1 propriété')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(lastCategories(calls)).not.toBeNull())
     expect(lastCategories(calls)).toEqual({
@@ -628,7 +770,7 @@ describe('Cartographie — catégories des propriétés d’un type (ticket fc3d
     await user.click(within(panel).getByRole('button', { name: 'Supprimer « Responsables »' }))
     expect(within(panel).getByText('Supprimer « Responsables » ? Sa propriété passera « Sans catégorie ».')).toBeInTheDocument()
     await user.click(within(panel).getByRole('button', { name: 'Supprimer' }))
-    expect(within(panel).getByLabelText('Catégorie de referent')).toHaveValue('')
+    expect(within(panel).queryByTestId('carto-category-responsables')).not.toBeInTheDocument()
     await user.click(within(panel).getByRole('button', { name: 'Supprimer « Classement »' }))
     expect(within(panel).getByText('Supprimer « Classement » ? Ses 2 propriétés passeront « Sans catégorie ».')).toBeInTheDocument()
     await user.click(within(panel).getByRole('button', { name: 'Annuler' }))
@@ -647,7 +789,8 @@ describe('Cartographie — catégories des propriétés d’un type (ticket fc3d
     const user = userEvent.setup()
     visualChange.current = (m) => ({ ...m, properties: { niveau: { type: 'string' }, referent: { type: 'string' }, cout: { type: 'integer' } } })
     await user.click(screen.getByRole('button', { name: 'visuel' }))
-    expect(screen.getByLabelText('Catégorie de niveau')).toHaveValue('classification')
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    expect(within(screen.getByTestId('inspecteur')).getByRole('combobox', { name: 'Catégorie' })).toHaveValue('classification')
     visualChange.current = (m) => ({ ...m, properties: { niveau: { type: 'string' }, referent: { type: 'string' } } })
     await user.click(screen.getByRole('button', { name: 'visuel' }))
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
@@ -660,10 +803,14 @@ describe('Cartographie — catégories des propriétés d’un type (ticket fc3d
     await screen.findByRole('heading', { name: 'Processus de vente' })
     await openProperties()
     const user = userEvent.setup()
-    await user.selectOptions(screen.getByLabelText('Catégorie de referent'), 'Sans catégorie')
+    await user.click(screen.getByRole('button', { name: 'choisir referent' }))
+    const category = () => within(screen.getByTestId('inspecteur')).getByRole('combobox', { name: 'Catégorie' })
+    await user.selectOptions(category(), 'Sans catégorie')
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled()
     await user.click(screen.getAllByRole('button', { name: 'Annuler' })[0])
-    expect(screen.getByLabelText('Catégorie de referent')).toHaveValue('responsables')
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'choisir referent' }))
+    expect(category()).toHaveValue('responsables')
   })
 
   it('sans le droit de modifier : catégories visibles, non modifiables (critère 9)', async () => {
@@ -777,10 +924,10 @@ describe('Cartographie — fiche d’un objet, onglet Résumé (ticket 83c2cf15,
   })
 })
 
-describe('Cartographie — Inspecteur de l’onglet Propriétés (ticket 053d7451)', () => {
+describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d7451, cfb09a1b)', () => {
   const PROPS = {
     date_de_debut: { type: 'string', format: 'date', description: 'Début du processus' },
-    niveau: { type: 'integer' },
+    niveau: { type: 'integer', minimum: 1 },
     canal: { type: 'string', enum: ['site', 'magasin', 'telephone'] },
   }
   const CATS: Cats = {
@@ -792,7 +939,10 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (ticket 053d745
   }
   const inspector = () => screen.getByTestId('inspecteur')
   const row = (key: string) => within(inspector()).getByTestId(`pg-row-${key}`)
-  const section = (label: string) => within(inspector()).getByRole('region', { name: label })
+  const rows = () =>
+    within(inspector())
+      .queryAllByTestId(/^pg-row-/)
+      .map((el) => el.getAttribute('data-testid')!.replace('pg-row-', ''))
 
   async function open(options: Parameters<typeof setup>[0] = {}) {
     const calls = setup({ detail: detailOf({ properties: PROPS, categories: CATS }), ...options })
@@ -801,111 +951,278 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (ticket 053d745
     return calls
   }
 
+  it('« Masquer dans les fiches » : coché puis envoyé avec le type ; une propriété obligatoire ne se masque pas (ticket cfb749d4)', async () => {
+    const base = detailOf({ properties: PROPS, categories: CATS })
+    const document = { ...base.document, required: ['niveau'] }
+    const calls = await open({ detail: { ...base, document, yaml: stringify(document) } })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    expect(within(inspector()).getByRole('checkbox', { name: 'Masquer dans les fiches' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(within(inspector()).getByRole('checkbox', { name: 'Masquer dans les fiches' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!).hidden).toEqual(['canal'])
+  })
+
+  it('« Contrainte » : un type de la cartographie, puis un référentiel en deux listes ; envoyée avec le type (ticket 1a0b1abb)', async () => {
+    const calls = await open({
+      detail: { ...detailOf({ properties: PROPS, categories: CATS }), constraints: [{ property: 'niveau', kind: 'referentiel', target: 'a+b', editable: false }] },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    const first = await within(inspector()).findByRole('combobox', { name: 'Contrainte' })
+    await waitFor(() => expect(first).toBeEnabled())
+    await user.selectOptions(first, 'Application')
+    expect(row('constraint')).toHaveClass('modified')
+    expect(within(inspector()).getByText('La valeur est la clé d’un objet de ce type.')).toBeInTheDocument()
+    // Référentiel : la deuxième liste, une clé d'un autre type désactivée.
+    await user.selectOptions(first, 'Référentiel…')
+    const second = within(inspector()).getByRole('combobox', { name: 'Référentiel de la contrainte' })
+    expect(within(second).getByRole('option', { name: /Niveaux/ })).toBeDisabled()
+    await user.selectOptions(second, 'Pays')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!)
+    // Le lien à clé composée n'est pas envoyé : le serveur le garde.
+    expect(put.constraints).toEqual([{ property: 'canal', kind: 'referentiel', target: 'pays' }])
+    // Lien à clé composée : montré en lecture.
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    expect(within(inspector()).getByText(/Lien à clé composée vers « a\+b »/)).toBeInTheDocument()
+  })
+
+  it('« Voir l’exhaustivité » : valeurs saisies, cases, création d’un référentiel et contrainte pré-remplie (ticket f16cdab5)', async () => {
+    const calls = await open({ capabilities: ['cartographie:read', 'cartographie:write', 'referentiels:write'] })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(await within(inspector()).findByRole('button', { name: 'Voir l’exhaustivité de la propriété' }))
+    const dialog = await screen.findByRole('dialog', { name: /Exhaustivité de/ })
+    expect(await within(dialog).findByText(/4 objets du type · 2 valeur\(s\) distincte\(s\) · 1 objet sans valeur/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('row', { name: /web 2/ })).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Retenir boutique' }))
+    const label = within(dialog).getByLabelText('Libellé du référentiel')
+    await user.clear(label)
+    await user.type(label, 'Canaux')
+    await user.click(within(dialog).getByRole('button', { name: 'Créer le référentiel (1 valeur)' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Exhaustivité de/ })).not.toBeInTheDocument())
+    const created = calls.find((c) => c.method === 'POST' && c.path.endsWith('/referentiels'))!
+    expect(JSON.parse(created.body!)).toEqual({ label: 'Canaux', slug: 'canaux' })
+    const values = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/referentiels/canaux/valeurs'))!
+    expect(JSON.parse(values.body!)).toEqual({ values: [{ code: 'web' }] })
+    expect(row('constraint')).toHaveClass('modified')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/types/processus-de-vente'))).toBe(true))
+    const put = JSON.parse(calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/types/processus-de-vente')).at(-1)!.body!)
+    expect(put.constraints).toEqual([{ property: 'canal', kind: 'referentiel', target: 'canaux' }])
+  })
+
+  it('exhaustivité sans le droit d’écrire les référentiels : la synthèse se lit, pas de création (ticket f16cdab5)', async () => {
+    await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(await within(inspector()).findByRole('button', { name: 'Voir l’exhaustivité de la propriété' }))
+    const dialog = await screen.findByRole('dialog', { name: /Exhaustivité de/ })
+    expect(await within(dialog).findByRole('row', { name: /boutique 1/ })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: /Créer le référentiel/ })).toBeNull()
+  })
+
+  it('« Personnaliser l’affichage » : création du référentiel d’icônes, puis une icône et une couleur par valeur (ticket 65cacaec)', async () => {
+    const calls = await open({
+      capabilities: ['cartographie:read', 'cartographie:write', 'referentiels:write'],
+      detail: { ...detailOf({ properties: PROPS, categories: CATS }), constraints: [{ property: 'canal', kind: 'referentiel', target: 'canaux', editable: true }] },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(await within(inspector()).findByRole('button', { name: 'Personnaliser l’affichage' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Affichage de « canal »' })
+    expect(await within(dialog).findByText('Le référentiel d’icônes n’existe pas encore dans cet espace.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Icône de web' })).toBeDisabled()
+    await user.click(within(dialog).getByRole('button', { name: 'Créer le référentiel d’icônes' }))
+    const icon = await within(dialog).findByRole('button', { name: 'Icône de boutique' })
+    await waitFor(() => expect(icon).toBeEnabled())
+    expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/cartographie/icones'))).toBe(true)
+    // La règle enregistrée se retrouve ; on en ajoute une sur « boutique ».
+    expect(within(dialog).getByRole('button', { name: 'Icône de web' })).toHaveTextContent('Validé')
+    // Le menu montre les icônes dessinées (Gael : « Il faut les icones dans le menu »).
+    await user.click(icon)
+    const menu = within(dialog).getByRole('listbox', { name: 'Icône de boutique' })
+    expect(within(menu).getByRole('option', { name: 'Refus' }).querySelector('svg path')).toHaveAttribute('d', 'M6 6l12 12')
+    await user.click(within(menu).getByRole('option', { name: 'Refus' }))
+    expect(within(dialog).queryByRole('listbox')).toBeNull()
+    fireEvent.input(within(dialog).getByLabelText('Couleur de boutique'), { target: { value: '#c62828' } })
+    expect(within(dialog).getAllByRole('img', { name: 'Refus' })[0]).toHaveAttribute('fill', '#c62828')
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Affichage de « canal »' })).not.toBeInTheDocument())
+    const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/affichage/canal'))!
+    expect(JSON.parse(put.body!)).toEqual({
+      rules: [
+        { value: 'boutique', icon: 'refus', color: '#c62828' },
+        { value: 'web', icon: 'valide', color: '#2e7d32' },
+      ],
+    })
+  })
+
+  it('« Personnaliser l’affichage » absent tant que la propriété n’a pas de contrainte « Référentiel » enregistrée (ticket 65cacaec)', async () => {
+    await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await within(inspector()).findByRole('button', { name: 'Voir l’exhaustivité de la propriété' })
+    expect(within(inspector()).queryByRole('button', { name: 'Personnaliser l’affichage' })).toBeNull()
+  })
+
+  it('« Champ calculé » : case, template JSLT et mode ; envoyé avec le type ; aussi sur « nom » (ticket 3846b80d)', async () => {
+    const calls = await open({ detail: { ...detailOf({ properties: PROPS, categories: CATS }) } })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(await within(inspector()).findByRole('checkbox', { name: 'Calculer cette valeur' }))
+    const editor = await within(inspector()).findByRole('textbox', { name: 'Template JSLT du champ calculé' })
+    await user.type(editor, '$.nom')
+    await user.selectOptions(within(inspector()).getByRole('combobox', { name: 'Recalcul' }), 'une_fois')
+    expect(row('computed')).toHaveClass('modified')
+    // Propriété de base : la ligne « nom » ouvre son seul calcul.
+    await user.click(screen.getByText('nom', { selector: 'td' }))
+    await user.click(await within(inspector()).findByRole('checkbox', { name: 'Calculer cette valeur' }))
+    await user.type(within(inspector()).getByRole('textbox', { name: 'Template JSLT du champ calculé' }), '$.cle')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!)
+    expect(put.computed).toEqual(
+      expect.arrayContaining([
+        { property: 'canal', template: '$.nom', mode: 'une_fois' },
+        { property: 'nom', template: '$.cle', mode: 'chaque_enregistrement' },
+      ]),
+    )
+  })
+
   it('sans propriété choisie : un message invite à en choisir une', async () => {
     await open()
     expect(within(inspector()).getByText('Choisissez une propriété dans la liste pour voir ses réglages.')).toBeInTheDocument()
   })
 
-  it('date_de_debut : Définition (string), Contraintes (format date), Affichage (catégorie, « Date (auto) ») (critère 2)', async () => {
+  it('un texte : seulement catégorie, libellé, valeur par défaut, plusieurs lignes et contrôle (critère 1)', async () => {
     await open()
     await userEvent.setup().click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
-    expect(within(inspector()).getByRole('heading', { name: /date_de_debut/ })).toHaveTextContent('string')
-    expect(within(section('Définition')).getByTestId('pg-row-type')).toHaveTextContent('string')
-    expect(within(section('Contraintes')).getByTestId('pg-row-format')).toHaveTextContent('date')
-    expect(within(section('Affichage')).getByTestId('pg-row-category')).toHaveTextContent('Planning')
-    expect(within(section('Affichage')).getByTestId('pg-row-control')).toHaveTextContent('Date (auto)')
-    expect(within(section('Documentation')).getByTestId('pg-row-description')).toHaveTextContent('Début du processus')
-    // Sections repliables avec le nombre de réglages ; le contrôle déduit ne s'ouvre pas.
-    const toggle = within(section('Affichage')).getByRole('button', { name: /Affichage/ })
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(within(section('Affichage')).queryByRole('button', { name: 'Modifier control' })).not.toBeInTheDocument()
-    await userEvent.setup().click(toggle)
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(within(section('Affichage')).queryByTestId('pg-row-category')).not.toBeInTheDocument()
+    expect(within(inspector()).getByRole('heading', { name: /date_de_debut/ })).toHaveTextContent('Texte')
+    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'default', 'x-multiline', 'control'])
+    expect(within(inspector()).getByRole('combobox', { name: 'Catégorie' })).toHaveValue('planning')
+    expect(row('control')).toHaveTextContent('Date (auto)')
+    // Libellés en français, aide sous le libellé ; ni recherche, ni sections repliables.
+    expect(row('title')).toHaveTextContent('Libellé affiché de la propriété.')
+    expect(within(inspector()).queryByRole('searchbox')).not.toBeInTheDocument()
+    expect(within(inspector()).queryByRole('button', { name: /Définition|Contraintes/ })).not.toBeInTheDocument()
+    expect(within(inspector()).queryByRole('button', { name: 'Modifier Contrôle de la fiche' })).not.toBeInTheDocument()
   })
 
-  it('la recherche filtre les réglages', async () => {
-    await open()
+  it('un nombre : pas de « Plusieurs lignes » ; une liste : pas de valeur par défaut (critère 2)', async () => {
+    const props = { ...PROPS, mots: { type: 'array', items: { type: 'string' } } }
+    await open({ detail: detailOf({ properties: props, categories: CATS }) })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
-    await user.type(within(inspector()).getByRole('searchbox', { name: 'Rechercher un réglage' }), 'maxi')
-    expect(row('maximum')).toBeInTheDocument()
-    expect(row('exclusiveMaximum')).toBeInTheDocument()
-    expect(within(inspector()).queryByTestId('pg-row-minimum')).not.toBeInTheDocument()
-    expect(within(inspector()).queryByRole('region', { name: 'Documentation' })).not.toBeInTheDocument()
+    expect(within(inspector()).getByRole('heading', { name: /niveau/ })).toHaveTextContent('Nombre entier')
+    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'default', 'control'])
+    await user.click(screen.getByRole('button', { name: 'choisir mots' }))
+    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'control'])
   })
 
-  it('minimum 1 et maximum 5 sur un entier : le YAML les montre aussitôt, Enregistrer les envoie (critère 3)', async () => {
-    const calls = await open()
-    const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier minimum' }))
-    await user.type(within(inspector()).getByRole('spinbutton', { name: 'minimum' }), '1{Enter}')
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier maximum' }))
-    await user.type(within(inspector()).getByRole('spinbutton', { name: 'maximum' }), '5{Enter}')
-    const yaml = (screen.getByLabelText('YAML') as HTMLTextAreaElement).value
-    expect(yaml).toContain('minimum: 1')
-    expect(yaml).toContain('maximum: 5')
-    expect(row('minimum').className).toContain('modified')
-    expect(row('control')).toHaveTextContent('Échelle (auto)')
-    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
-    expect((lastPut(calls)!.properties as Record<string, unknown>).niveau).toEqual({ type: 'integer', minimum: 1, maximum: 5 })
-  })
-
-  it('minimum au-dessus du maximum : message sous le champ, rien n’est écrit, Enregistrer refusé', async () => {
-    await open({ detail: detailOf({ properties: { niveau: { type: 'integer', maximum: 5 } }, categories: CATS }) })
-    const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier minimum' }))
-    await user.type(within(inspector()).getByRole('spinbutton', { name: 'minimum' }), '9{Enter}')
-    expect(row('maximum')).toHaveTextContent('minimum dépasse maximum.')
-    expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).not.toContain('minimum')
-    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
-  })
-
-  it('changer la catégorie : seul le fichier d’extension change, pas le schéma (critère 4)', async () => {
+  it('choisir une catégorie, puis « Sans catégorie » : seul le fichier d’extension change (critère 3)', async () => {
     const calls = await open()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir canal' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier category' }))
-    await user.click(within(inspector()).getByRole('radio', { name: 'Vente' }))
-    expect(row('category')).toHaveTextContent('Vente')
+    await user.selectOptions(within(inspector()).getByRole('combobox', { name: 'Catégorie' }), 'Vente')
+    expect(row('category').className).toContain('modified')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(lastPut(calls)).not.toBeNull())
     expect(lastPut(calls)).toEqual(documentOf(PROPS))
     expect(lastCategories(calls)?.properties).toEqual({ date_de_debut: 'planning', canal: 'vente' })
+    await user.click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
+    await user.selectOptions(within(inspector()).getByRole('combobox', { name: 'Catégorie' }), 'Sans catégorie')
+    expect(within(inspector()).getByRole('combobox', { name: 'Catégorie' })).toHaveValue('')
   })
 
-  it('modifier le YAML à la main : l’Inspecteur suit (critère 5)', async () => {
+  it('« Nouvelle catégorie… » : créée, la propriété y est rangée ; un identifiant pris est refusé (critère 4)', async () => {
+    const calls = await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.selectOptions(within(inspector()).getByRole('combobox', { name: 'Catégorie' }), '+ Nouvelle catégorie…')
+    const form = within(inspector()).getByRole('group', { name: 'Nouvelle catégorie' })
+    await user.type(within(form).getByLabelText('Libellé'), 'Planning')
+    expect(form).toHaveTextContent('Une catégorie porte déjà le slug « planning ».')
+    expect(within(form).getByRole('button', { name: 'Créer' })).toBeDisabled()
+    await user.clear(within(form).getByLabelText('Libellé'))
+    await user.type(within(form).getByLabelText('Libellé'), 'Canaux')
+    await user.click(within(form).getByRole('button', { name: 'Créer' }))
+    expect(within(inspector()).getByRole('combobox', { name: 'Catégorie' })).toHaveValue('canaux')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastCategories(calls)).not.toBeNull())
+    expect(lastCategories(calls)?.categories).toEqual([...CATS.categories, { slug: 'canaux', label: 'Canaux' }])
+    expect(lastCategories(calls)?.properties).toEqual({ date_de_debut: 'planning', canal: 'canaux' })
+  })
+
+  it('libellé et valeur par défaut : le YAML les montre aussitôt, trait « modifié », Enregistrer les envoie (critère 5)', async () => {
+    const calls = await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier Libellé' }))
+    await user.type(within(inspector()).getByRole('textbox', { name: 'Libellé' }), 'Niveau de priorité{Enter}')
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier Valeur par défaut' }))
+    await user.type(within(inspector()).getByRole('spinbutton', { name: 'Valeur par défaut' }), '3{Enter}')
+    const yaml = (screen.getByLabelText('YAML') as HTMLTextAreaElement).value
+    expect(yaml).toContain('title: Niveau de priorité')
+    expect(yaml).toContain('default: 3')
+    expect(row('title').className).toContain('modified')
+    expect(within(inspector()).getByText('Niveau de priorité', { selector: '.pg-head-doc' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect((lastPut(calls)!.properties as Record<string, unknown>).niveau).toEqual({
+      type: 'integer',
+      minimum: 1,
+      title: 'Niveau de priorité',
+      default: 3,
+    })
+  })
+
+  it('une valeur par défaut hors des règles : refusée sous le champ, rien n’est écrit, Enregistrer refusé (critère 5)', async () => {
+    await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier Valeur par défaut' }))
+    await user.type(within(inspector()).getByRole('spinbutton', { name: 'Valeur par défaut' }), '0{Enter}')
+    expect(row('default')).toHaveTextContent('Valeur par défaut hors des règles de la propriété.')
+    expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).not.toContain('default')
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+  })
+
+  it('un mot-clé écrit à la main : « Autres réglages », en lecture seule, gardé à l’enregistrement (critère 6)', async () => {
+    const props = { ...PROPS, canal: { ...PROPS.canal, examples: ['site'] } }
+    const calls = await open({ detail: detailOf({ properties: props, categories: CATS }) })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    const other = within(inspector()).getByRole('region', { name: 'Autres réglages, à modifier dans le YAML' })
+    expect(within(other).getByTestId('pg-row-extra:examples')).toHaveTextContent('examples')
+    expect(within(other).queryByRole('button', { name: /^Modifier / })).not.toBeInTheDocument()
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier Libellé' }))
+    await user.type(within(inspector()).getByRole('textbox', { name: 'Libellé' }), 'Canal{Enter}')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect((lastPut(calls)!.properties as Record<string, unknown>).canal).toEqual({
+      ...props.canal,
+      title: 'Canal',
+    })
+  })
+
+  it('modifier le YAML à la main : l’Inspecteur suit', async () => {
     await open()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir canal' }))
-    const edited = documentOf({ ...PROPS, canal: { ...PROPS.canal, maxLength: 12 } })
+    const edited = documentOf({ ...PROPS, canal: { ...PROPS.canal, title: 'Canal de vente' } })
     const textarea = screen.getByLabelText('YAML')
     await user.clear(textarea)
     await user.click(textarea)
     await user.paste(stringify(edited))
-    expect(row('maxLength')).toHaveTextContent('12')
+    expect(row('title')).toHaveTextContent('Canal de vente')
   })
 
-  it('renommer dans l’Inspecteur : la place, la catégorie et le caractère requis suivent', async () => {
-    const calls = await open()
-    const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier required' }))
-    await user.click(within(inspector()).getByRole('switch', { name: 'required' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier name' }))
-    await user.type(within(inspector()).getByRole('textbox', { name: 'name' }), '_x{Enter}')
-    expect(within(inspector()).getByRole('heading', { name: /date_de_debut_x/ })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
-    expect(Object.keys(lastPut(calls)!.properties as Record<string, unknown>)).toEqual(['date_de_debut_x', 'niveau', 'canal'])
-    expect(lastPut(calls)!.required).toEqual(['date_de_debut_x'])
-    expect(lastCategories(calls)?.properties).toEqual({ date_de_debut_x: 'planning' })
-  })
-
-  it('retirer une valeur d’énumération utilisée : refus du serveur affiché dans l’Inspecteur (critère 6)', async () => {
+  it('une valeur d’énumération retirée à gauche et utilisée : refus du serveur affiché dans l’Inspecteur', async () => {
     await open({
       putError: {
         error: 'carto_type_objects_invalid',
@@ -917,9 +1234,11 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (ticket 053d745
     })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir canal' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Modifier enum' }))
-    await user.click(within(inspector()).getByRole('button', { name: 'Retirer telephone' }))
-    await user.keyboard('{Escape}')
+    visualChange.current = (m) => {
+      const props = m.properties as Record<string, unknown>
+      return { ...m, properties: { ...props, canal: { type: 'string', enum: ['site', 'magasin'] } } }
+    }
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     const alert = await within(inspector()).findByRole('alert')
     expect(alert).toHaveTextContent('PRC-A')
@@ -941,7 +1260,27 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (ticket 053d745
   it('sans le droit « Cartographie : modifier » : Inspecteur en lecture (critère 7)', async () => {
     await open({ capabilities: ['cartographie:read'] })
     await userEvent.setup().click(screen.getByRole('button', { name: 'choisir niveau' }))
-    expect(row('type')).toHaveTextContent('integer')
+    expect(within(inspector()).getByRole('combobox', { name: 'Catégorie' })).toBeDisabled()
     expect(within(inspector()).queryByRole('button', { name: /^Modifier / })).not.toBeInTheDocument()
+    expect(within(inspector()).queryByRole('option', { name: '+ Nouvelle catégorie…' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Cartographie — écarts de relations caducs (ticket 18f04aa8)', () => {
+  const stale = { path: 'cartographie/types/processus-de-vente.schema.yaml', code: 'relations_relation_unknown', detail: 'composition', field: 'x-relations/desactivees/composition' }
+
+  it('le message devient un bouton « Corriger » ; le clic corrige le fichier et le message disparaît', async () => {
+    const calls = setup({ detail: { ...detailOf(), problems: [stale] } })
+    const user = userEvent.setup()
+    expect(await screen.findByText(/type de relation absent de l’espace — « composition »/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Corriger : retirer cet écart du fichier du type' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/relations/correction'))).toBe(true))
+    await waitFor(() => expect(screen.queryByText(/« composition »/)).not.toBeInTheDocument())
+  })
+
+  it('sans le droit de modifier : le message seul, sans bouton', async () => {
+    setup({ capabilities: ['cartographie:read'], detail: { ...detailOf(), problems: [stale] } })
+    expect(await screen.findByText(/« composition »/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Corriger/ })).not.toBeInTheDocument()
   })
 })

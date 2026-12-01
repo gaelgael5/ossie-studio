@@ -12,6 +12,7 @@ from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import CartoObject, CartoType
 from ossie_studio.cartographie.process import (
     URBAN_NS,
+    check_bpmn_schema,
     delete_process,
     list_processes,
     new_process_xml,
@@ -150,7 +151,7 @@ def test_controles_des_types_et_de_la_collaboration(root: Path) -> None:
     path.parent.mkdir(parents=True)
     path.write_text(wrong.replace(f'id="{KEY}"', 'id="AUTRE"'), encoding="utf-8")
     assert _codes(root) == {
-        ("process_detail_not_business_process", "ACT-CLIENT", "Process_1"),
+        ("process_detail_not_bpmn", "ACT-CLIENT", "Process_1"),
         ("process_collaboration_not_business_collaboration", "ROL-VENDEUR", "Collab_1"),
         ("process_collaboration_multiple", "COL-VENTE-EN-LIGNE", "Collab_2"),
         ("process_id_mismatch", "AUTRE", "definitions"),
@@ -240,7 +241,6 @@ def test_un_processus_neuf(root: Path) -> None:
 def test_conformite_au_schema_bpmn_20(tmp_path: Path) -> None:
     """Décision de Gael (27 novembre) : un fichier non conforme au schéma BPMN 2.0 est
     refusé par le service, pour tout écrivain ; le motif nomme la ligne."""
-    from ossie_studio.cartographie.process import check_bpmn_schema
 
     good = new_process_xml("PRC-A", "A")
     check_bpmn_schema(good)  # conforme
@@ -251,3 +251,17 @@ def test_conformite_au_schema_bpmn_20(tmp_path: Path) -> None:
     assert "inconnu" in str(refused.value.detail["detail"])
     assert isinstance(refused.value.detail["line"], int)
     assert not (tmp_path / "cartographie/processus/prc-a.bpmn").exists()
+
+
+def test_rattacher_apres_la_documentation_du_processus() -> None:
+    """Le conteneur `extensionElements` créé suit la `documentation` du processus (ordre
+    du schéma BPMN 2.0, ticket c68594d6 qui partage ces retouches avec le DMN)."""
+    text = new_process_xml("PRC-DOC", "Doc").replace(
+        '<bpmn:startEvent id="StartEvent_1" />',
+        "<bpmn:documentation>Pourquoi ce processus</bpmn:documentation>\n"
+        '    <bpmn:startEvent id="StartEvent_1" />',
+    )
+    attached = with_detail(text, "PRC-VENTE", "processus")
+    assert attached.index("</bpmn:documentation>") < attached.index("<bpmn:extensionElements>")
+    check_bpmn_schema(attached)  # conforme au schéma
+    assert with_detail(attached, None) == text

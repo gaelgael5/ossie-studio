@@ -20,15 +20,23 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import WorkdirDep, space_credentials
-from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
+from ossie_studio.api.cartographie import (
+    ComputedBody,
+    api_error,
+    cartographie_target,
+    draft_states,
+)
 from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
+from ossie_studio.cartographie.bulk import delete_where_possible
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.categories import TypeCategories, cleaned
+from ossie_studio.cartographie.computed import BASE_FIELDS, Computed, rule_origins, rules_for
+from ossie_studio.cartographie.decision import decisions_detailing
 from ossie_studio.cartographie.diagram import delete_object, models_retaining
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates, file_dates
@@ -42,10 +50,30 @@ from ossie_studio.cartographie.model import (
     properties_schema,
     split_ref,
 )
+from ossie_studio.cartographie.presentation_tree import (
+    build_tree,
+    color_scales,
+    node_color_scale,
+)
+from ossie_studio.cartographie.presentations import (
+    BUILT_FORMATS,
+    CAPABILITIES,
+    SIZE_COUNT,
+    TABLE,
+    TREE_FORMATS,
+    TREEMAP,
+    Presentation,
+)
 from ossie_studio.cartographie.process import processes_detailing
 from ossie_studio.cartographie.referentiel_links import object_links
 from ossie_studio.cartographie.service import CartographieTarget
-from ossie_studio.cartographie.space import Cartographie, read_cartographie, save_object
+from ossie_studio.cartographie.space import (
+    Cartographie,
+    read_cartographie,
+    save_object,
+    save_object_rules,
+)
+from ossie_studio.cartographie.view_data import object_views
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.spaces.branch_service import db_get_branch
@@ -58,6 +86,10 @@ router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartograp
 HISTORY_LIMIT = 2000
 
 _OBJECTS_INDEX: ListIndex[list[dict[str, Any]]] = ListIndex()
+
+
+# Un lot de l'onglet Résumé : tous les objets d'un type (quelques centaines au plus).
+MAX_BULK_DELETE = 5000
 
 
 class ObjectBody(BaseModel):
@@ -126,6 +158,7 @@ def _summary(
         "ref": obj.ref,
         "type_title": str(ctype.get("title") or "") if ctype is not None else obj.type,
         "archimate": str(ctype.get("archimate") or "") if ctype is not None else "",
+        "details": space.details_of(obj.type),
         "name": obj.name,
         "excerpt": obj.excerpt,
         "properties": list(obj.properties),
@@ -168,12 +201,24 @@ def _side(space: Cartographie, relation_ref: str, other_value: str | None) -> di
         "type_title": rtype.title if rtype else relation.type,
         "archimate": rtype.archimate if rtype else "",
         "properties": relation.properties,
+        # Ticket 710c0d8c (correction du 30/11) : l'œil de la ligne montre la description
+        # de la relation elle-même, pas celle de l'objet lié.
+        "documentation": relation.documentation or "",
         "other": {
             "key": _key_of(space, other_value),
             "ref": _canonical(space, other_value),
             "name": other[1].name if other else None,
             "type_title": other_type.title if other_type else None,
             "exists": other is not None,
+            # Ticket 710c0d8c : l'œil de la ligne déplie cette description sans
+            # appel de plus (une fiche a rarement plus de quelques dizaines de relations).
+            "documentation": (other[1].documentation or "") if other else "",
+            # Son type et ses propriétés : présentation en chevrons filtrée par type
+            # d'objet et rangée par une propriété de l'objet relié (tickets f827943f,
+            # 2db5c355 ; Gael : « j'ai ajouté une propriété sortValue dans l'objet
+            # target »).
+            "type": other[1].type if other else None,
+            "properties": other[1].properties if other else {},
         },
     }
 
@@ -188,6 +233,7 @@ def _end(space: Cartographie, value: str | None) -> dict[str, Any]:
         "name": found[1].name if found else None,
         "type_title": ctype.title if ctype else None,
         "archimate": ctype.archimate if ctype else None,
+        "details": space.details_of(found[1].type) if found else "",
         "is_relation": found[1].is_relation if found else False,
         "exists": found is not None,
     }
@@ -204,6 +250,19 @@ def _relation_parts(space: Cartographie, obj: CartoObject) -> dict[str, Any]:
     return {"ends": ends, "rule": allowed}
 
 
+def _with_hidden(schema: dict[str, Any], hidden: list[str]) -> dict[str, Any]:
+    """Le schéma des propriétés, une propriété masquée marquée `x-masquee` (ticket
+    cfb749d4) : les grilles ne la montrent pas, mais elle reste dans le schéma, donc
+    validée, et sa valeur reste dans l'objet (rien n'est retiré ni réécrit)."""
+    if not hidden:
+        return schema
+    props = dict(schema.get("properties") or {})
+    for name in hidden:
+        if name in props:
+            props[name] = {**props[name], "x-masquee": True}
+    return {**schema, "properties": props}
+
+
 def _detail(
     space: Cartographie,
     ref: str,
@@ -211,6 +270,7 @@ def _detail(
     states: dict[str, str],
     models: list[tuple[str, str]],
     processes: list[str] | None = None,
+    decisions: list[str] | None = None,
 ) -> dict[str, Any]:
     found = space.objects.get(ref)
     if found is None:
@@ -229,13 +289,17 @@ def _detail(
         "ref": obj.ref,
         "type_title": ctype.title if ctype else obj.type,
         "archimate": ctype.archimate if ctype else "",
+        # Le document de détail effectif de son type (ticket 2b16e67b).
+        "details": space.details_of(obj.type),
         "name": obj.name,
         "documentation": obj.documentation,
         "properties": obj.properties,
         "source": _canonical(space, obj.source),
         "target": _canonical(space, obj.target),
         "path": path,
-        "schema": properties_schema(ctype, base) if ctype else None,
+        "schema": _with_hidden(properties_schema(ctype, base), space.hidden.get(obj.type, []))
+        if ctype
+        else None,
         "relations": {
             "outgoing": [_side(space, k, space.objects[k][1].target) for k in outgoing],
             "incoming": [_side(space, k, space.objects[k][1].source) for k in incoming],
@@ -247,6 +311,8 @@ def _detail(
         "models": [{"slug": slug, "name": name} for slug, name in models],
         # Les processus BPMN qui le détaillent (epic « Cartographie — processus BPMN »).
         "processes": processes or [],
+        # Les décisions DMN qui le détaillent (epic « Cartographie — décisions DMN »).
+        "decisions": decisions or [],
         # Ses valeurs dans les référentiels liés à son type (ticket 43478978).
         "referentiel_links": object_links(
             obj, path, space.links.get(obj.type, []), space.referentiels, space.problems
@@ -256,7 +322,89 @@ def _detail(
         "categories": cleaned(
             space.categories.get(obj.type, TypeCategories()), ctype.properties if ctype else {}
         ).payload(),
+        # Ses champs calculés (ticket 3846b80d) : « chaque_enregistrement » est en
+        # lecture seule sur la fiche, « une_fois » se modifie après la création.
+        # Pour une relation, celles de son couple de types l'emportent (ticket 692dcd89).
+        "computed": [{"property": c.property, "mode": c.mode} for c in rules_for(space, obj)],
+        # Présentation des objets reliés réglée dans son type (ticket 2db5c355) ; une
+        # relation qui n'existe plus est ignorée. L'écran range les objets lui-même :
+        # les relations ci-dessus portent leurs propriétés.
+        "presentations": [
+            _presentation_payload(space, ref, p)
+            for p in space.presentations.get(obj.type, [])
+            if p.relation in space.types
+        ],
+        # Vues des relations réglées dans son type (ticket 9dcdab3d), formats livrés
+        # seulement ; les relations qu'elles montrent restent dans la liste.
+        "vues": object_views(space, ref, obj.type),
     }
+
+
+def _presentation_payload(space: Cartographie, ref: str, p: Presentation) -> dict[str, Any]:
+    """Une présentation réglée dans le type, avec ce que la fiche en montre."""
+    out: dict[str, Any] = {**p.payload(), "relation_title": space.types[p.relation].title}
+    # En-têtes des colonnes d'un tableau (ticket af5d4f3e).
+    if p.format == TABLE:
+        out["column_titles"] = _column_titles(space, p)
+    if p.format in BUILT_FORMATS:
+        # L'arbre, niveau par niveau, depuis l'objet (ticket 1b8195c5). Arbre, carte de
+        # capacités (ticket 92014f4f) et treemap (ticket faf9d73f) : la même construction.
+        out["arbre"] = build_tree(space, ref, p)
+    # Le critère de taille d'un treemap, en clair (ticket faf9d73f).
+    if p.format == TREEMAP and p.size is not None:
+        out["size_title"] = (
+            _type_title(space, p.size.relation)
+            if p.size.by == SIZE_COUNT
+            else _object_property_title(space, p.objects, p.size.property)
+        )
+    # Les couleurs des blocs d'un treemap (ticket 9c0553e1).
+    if p.format == TREEMAP and p.color_by:
+        out["node_colors"] = node_color_scale(space, p, out["arbre"])
+    if p.format in TREE_FORMATS:
+        # Le titre de chaque relation d'étiquettes, pour les distinguer (1fb8fac3).
+        if p.tree_labels:
+            out["tree_label_titles"] = [_type_title(space, e.relation) for e in p.tree_labels]
+        # Les couleurs des étiquettes d'une carte de capacités (ticket 91a0bb9c).
+        if p.format == CAPABILITIES and any(e.color_by for e in p.tree_labels):
+            out["tree_label_colors"] = color_scales(space, p, out["arbre"])
+    return out
+
+
+def _type_title(space: Cartographie, slug: str) -> str:
+    ctype = space.types.get(slug)
+    return ctype.title if ctype else slug
+
+
+def _object_property_title(space: Cartographie, types: tuple[str, ...], name: str) -> str:
+    """Le titre d'une propriété dans le premier type d'objet qui la porte (ceux donnés,
+    sinon tous) ; à défaut, son nom."""
+    for slug in types or tuple(space.types):
+        ctype = space.types.get(slug)
+        schema = ctype.properties.get(name) if ctype else None
+        title = schema.get("title") if isinstance(schema, dict) else None
+        if isinstance(title, str) and title:
+            return title
+    return name
+
+
+def _column_titles(space: Cartographie, presentation: Presentation) -> list[str]:
+    """Les en-têtes des colonnes d'un tableau (ticket af5d4f3e) : le titre de la propriété
+    dans le type de relation, ou dans le premier type d'objet montré qui la porte (tous
+    les types s'il n'y a pas de filtre) ; à défaut, son nom."""
+
+    def title_in(type_slug: str, name: str) -> str | None:
+        ctype = space.types.get(type_slug)
+        schema = ctype.properties.get(name) if ctype else None
+        title = schema.get("title") if isinstance(schema, dict) else None
+        return title if isinstance(title, str) and title else None
+
+    titles = []
+    for column in presentation.columns:
+        if column.on == "relation":
+            titles.append(title_in(presentation.relation, column.property) or column.property)
+        else:
+            titles.append(_object_property_title(space, presentation.objects, column.property))
+    return titles
 
 
 @router.get("")
@@ -313,6 +461,7 @@ async def get_object(
         space = await target.cartographie()
         models = await target.read(lambda root: models_retaining(root, ref))
         processes = await target.read(lambda root: processes_detailing(root, ref))
+        decisions = await target.read(lambda root: decisions_detailing(root, ref))
         found = space.objects.get(ref)
         # Le fichier tel qu'il est stocké (ticket 7dc220a4 : l'onglet Résumé d'un type
         # affiche « pour le moment l'objet yaml »), pas une resérialisation.
@@ -325,7 +474,7 @@ async def get_object(
         raise ApiError(exc.code, status_code=502) from None
     dates = await carto_history(conn, crypto, manager, space_id, branch_id)
     states = await draft_states(conn, workdir, branch_id)
-    return {**_detail(space, ref, dates, states, models, processes), "yaml": text}
+    return {**_detail(space, ref, dates, states, models, processes, decisions), "yaml": text}
 
 
 def _stored_text(root: Path, path: str) -> str | None:
@@ -346,7 +495,10 @@ async def _write_and_read(
 ) -> dict[str, Any]:
     """Écrit dans le brouillon, puis rend la fiche relue (dates, état, relations)."""
     try:
-        _result, revision = await target.write(intent, fn)
+        result, revision = await target.write(intent, fn)
+        # La clé d'un objet créé peut être calculée (ticket 3846b80d) : la fiche relue
+        # est celle de l'objet écrit, pas forcément celle de la clé envoyée.
+        ref = result.ref
         space = await target.cartographie()
         models = await target.read(lambda root: models_retaining(root, ref))
     except CartographieError as exc:
@@ -393,6 +545,79 @@ async def create_object(
         intent,
         obj.ref,
         lambda root: save_object(root, obj, create=True),
+    )
+
+
+class ObjectRulesBody(BaseModel):
+    """La règle propre d'une relation (ticket 12892431) : ses champs calculés."""
+
+    model_config = ConfigDict(extra="forbid")
+    computed: list[ComputedBody] = Field(default_factory=list, max_length=500)
+
+
+@router.get("/{type_slug}/{key}/calculs")
+async def get_object_rules(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    type_slug: str,
+    key: str,
+) -> dict[str, object]:
+    """Ce que montre le panneau d'une relation (ticket 12892431) : ses propriétés
+    calculables (base comprise) et, par propriété, la règle qui s'applique avec son
+    origine (`type` de relation, `couple` de types, `relation` elle-même)."""
+    ref = object_ref(type_slug, key)
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        space = await target.cartographie()
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    found = space.objects.get(ref)
+    if found is None:
+        raise ApiError("carto_object_not_found", status_code=404, key=ref)
+    obj = found[1]
+    props = [p for p in space.type_properties(obj.type) if p not in BASE_FIELDS]
+    return {
+        "ref": ref,
+        "properties": [*BASE_FIELDS, *props],
+        "rules": [
+            {**rule.payload(), "origin": origin}
+            for origin, rule in sorted(rule_origins(space, obj).values(), key=lambda x: x[1])
+        ],
+    }
+
+
+@router.put("/{type_slug}/{key}/calculs")
+async def save_object_rules_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    type_slug: str,
+    key: str,
+    body: ObjectRulesBody,
+) -> dict[str, object]:
+    """Remplace la règle propre d'une relation et la réécrit aussitôt (ses valeurs
+    suivent) ; rend sa fiche relue."""
+    ref = object_ref(type_slug, key)
+    rules = [Computed(c.property, c.template, c.mode) for c in body.computed]
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    return await _write_and_read(
+        conn,
+        crypto,
+        target,
+        manager,
+        space_id,
+        branch_id,
+        f"règle des champs calculés de {ref}",
+        ref,
+        lambda root: save_object_rules(root, ref, rules),
     )
 
 
@@ -468,6 +693,75 @@ async def delete_object_route(
     return {"deleted": ref, "revision": revision}
 
 
+class BulkDeleteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    refs: list[str] = Field(min_length=1, max_length=MAX_BULK_DELETE)
+
+
+@router.post("/suppression")
+async def delete_objects_route(
+    body: BulkDeleteBody,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """Suppression en masse (ticket b37d0fbe, onglet Résumé d'un type) : en un seul
+    enregistrement, les objets `type/CLÉ` qui peuvent partir ; ceux retenus par un
+    modèle (`in_model`), utilisés par une relation qui reste (`in_use`) ou
+    introuvables (`not_found`) restent et sont rendus avec ce qui les retient (`by`).
+    Une relation supprimée dans le même lot ne retient rien."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        result, revision = await target.write(
+            f"supprime {len(body.refs)} objet(s)",
+            lambda root: delete_where_possible(root, body.refs),
+        )
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {
+        "deleted": result.deleted,
+        "kept": [
+            {"ref": ref, "reason": reason, "by": by} for ref, (reason, by) in result.kept.items()
+        ],
+        "revision": revision,
+    }
+
+
+@router.get("/{type_slug}/{key}/cibles-permises")
+async def allowed_target_types(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    type_slug: str,
+    key: str,
+) -> dict[str, object]:
+    """Les types vers lesquels l'objet `type_slug/key` peut être relié (règle effective :
+    ArchiMate, moins les couples désactivés du type, plus ceux qu'il ajoute). « + Relier… »
+    ne propose que les objets de ces types comme cibles, et la création d'une cible à la
+    volée que ces types (Gael, 01/12)."""
+    source = object_ref(type_slug, key)
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        space = await target.cartographie()
+        found = space.find(source)
+        if found is None:
+            raise CartographieError("object_not_found", status=404, key=source)
+        types = space.target_types(found[1].type)
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {"types": types}
+
+
 @router.get("/{type_slug}/{key}/relations-permises")
 async def allowed_relation_types(
     conn: ConnDep,
@@ -487,13 +781,20 @@ async def allowed_relation_types(
     source = object_ref(type_slug, key)
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
-        space = await target.cartographie()
-        archimate = space.allowed(source, cible)
-        types = space.relation_types(source, cible)
+        return relation_choices(await target.cartographie(), source, cible)
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
+
+
+def relation_choices(space: Cartographie, source: str, cible: str) -> dict[str, object]:
+    """Les types de relation ArchiMate permis de `source` vers `cible`, et les types de
+    relation de l'espace qui reposent sur eux. Partagé avec la fenêtre « Relier » du
+    diagramme, qui les reçoit dans sa propre réponse (ticket 520e0dd8) : un seul appel,
+    une seule lecture de la cartographie, au lieu de deux."""
+    archimate = space.allowed(source, cible)
+    types = space.relation_types(source, cible)
     cat = catalog()
     return {
         "archimate": archimate,
@@ -502,10 +803,13 @@ async def allowed_relation_types(
                 "slug": t.slug,
                 "title": t.title,
                 "archimate": t.archimate,
+                # Définition propre au type (ticket 46a0d9b1) ; vide : la fenêtre
+                # montre celle du concept ArchiMate.
+                "definition": space.definitions.get(t.slug, ""),
                 "object_schema": properties_schema(t, cat.get(t.archimate)),
                 # Le schéma du type, tel que le reçoit le composant de diagramme
                 # (délégué `allowedRelations` : grille de propriétés d'une relation).
-                "type_schema": t.document(),
+                "type_schema": space.component_type(t.slug),
             }
             for t in types
         ],

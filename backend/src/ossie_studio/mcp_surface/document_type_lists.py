@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ossie_studio.cartographie.catalog import ArchimateType, catalog
+from ossie_studio.cartographie.decision import decision_keys, decision_path, decision_summary
 from ossie_studio.cartographie.diagram import (
     MapView,
     diagram_path,
@@ -29,7 +30,7 @@ from ossie_studio.cartographie.diagram import (
     rule_slugs,
     rules_path,
 )
-from ossie_studio.cartographie.indexed import PROCESS_FACT, IndexedCartographie
+from ossie_studio.cartographie.indexed import DECISION_FACT, PROCESS_FACT, IndexedCartographie
 from ossie_studio.cartographie.indexed import TEXT_FACT as CARTO_TEXT_FACT
 from ossie_studio.cartographie.model import object_path, split_ref, type_path
 from ossie_studio.cartographie.process import process_keys, process_path, process_summary
@@ -82,9 +83,9 @@ from ossie_studio.referentiels.repo import (
 )
 from ossie_studio.referentiels.values import key_of
 from ossie_studio.repo_files import DiskFiles, IndexTexts, RepoFiles
+from ossie_studio.sources import source_actions
 from ossie_studio.sources.asset_files import extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
-from ossie_studio.sources.contracts import ContractView, read_contracts_view
 from ossie_studio.sources.curation import (
     CurationObject,
     list_curation,
@@ -99,14 +100,13 @@ from ossie_studio.sources.explorer_application import (
 )
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
-    CONTRATS_DIR,
     MANIFEST_FILENAME,
     SOURCES_DIR,
     is_valid_source_slug,
     source_rel_dir,
 )
 from ossie_studio.sources.raw_facts import IndexedSource, IndexedSources
-from ossie_studio.sources.service import SourceEntry, read_sources_tree
+from ossie_studio.sources.service import SourceEntry
 from ossie_studio.sources.tri import TriRule
 
 # --- Les filtres déclarés -----------------------------------------------------------------
@@ -130,7 +130,10 @@ CONTAINS = ListFilter(
 DETAIL_OF = ListFilter(
     "detail_of", "Key of a business process of the map: the BPMN processes that detail it."
 )
-SOURCE_TYPE = ListFilter("type", "Type of the source, e.g. 'git', 'snowflake', 'openapi'.")
+DECISION_DETAIL_OF = ListFilter(
+    "detail_of", "Key of an object whose type is detailed in DMN: the decisions that detail it."
+)
+SOURCE_TYPE = ListFilter("type", "Type of the source, e.g. 'git', 'snowflake'.")
 RAW_KIND = ListFilter(
     "kind", "Nature of the raw object (its x-kind), e.g. 'module', 'class', 'table', 'view'."
 )
@@ -339,6 +342,13 @@ class _FileCarto:
             return {"readable": False}
         return process_summary(text)
 
+    def decision(self, path: str) -> dict[str, Any]:
+        try:
+            text = (self.root / path).read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return {"readable": False}
+        return decision_summary(text)
+
     def version(self, path: str) -> str | None:
         return None  # celle du fichier, calculée par la liste
 
@@ -363,6 +373,15 @@ class _IndexCarto:
         summary = (found[1] or {}).get(PROCESS_FACT)
         if not isinstance(summary, dict):
             raise LookupError(f"{path} : processus non gardé par l'index")
+        return summary
+
+    def decision(self, path: str) -> dict[str, Any]:
+        found = self._snap.files.get(path)
+        if found is None:
+            raise FileNotFoundError(path)
+        summary = (found[1] or {}).get(DECISION_FACT)
+        if not isinstance(summary, dict):
+            raise LookupError(f"{path} : décision non gardée par l'index")
         return summary
 
     def version(self, path: str) -> str | None:
@@ -459,6 +478,32 @@ def _processes(provider: _Carto, query: ListQuery) -> list[Item]:
     return out
 
 
+def _decisions(provider: _Carto, query: ListQuery) -> list[Item]:
+    """Les décisions DMN (ticket 970e183d), comme les processus."""
+    wanted = _given(query, "detail_of")
+    out = []
+    for key in decision_keys(provider.files):
+        path = decision_path(key)
+        found = provider.decision(path)
+        version = provider.version(path)
+        if not found.get("readable"):
+            if not wanted:
+                out.append(Item({"key": key}, key, path, {"readable": False}, version=version))
+            continue
+        if wanted and found.get("detail_of") != wanted:
+            continue
+        summary = {
+            "readable": True,
+            "version": found.get("version"),
+            "detail_of": found.get("detail_of"),
+            "has_diagram": found.get("has_diagram"),
+            "decisions": found.get("decisions"),
+            "inputs": found.get("inputs"),
+        }
+        out.append(Item({"key": key}, found.get("name") or key, path, summary, version=version))
+    return out
+
+
 def _carto_on_files(
     build: Callable[[_Carto, ListQuery], list[Item]],
 ) -> Callable[[Path, ListQuery], list[Item]]:
@@ -485,6 +530,8 @@ carto_rules = _carto_on_files(_carto_rules)
 carto_rules_indexed = _carto_on_index(_carto_rules)
 processes = _carto_on_files(_processes)
 processes_indexed = _carto_on_index(_processes)
+decisions = _carto_on_files(_decisions)
+decisions_indexed = _carto_on_index(_decisions)
 
 
 # --- Référentiels -------------------------------------------------------------------------
@@ -659,41 +706,6 @@ def _sources_list(provider: _Provider, query: ListQuery) -> list[Item]:
     return out
 
 
-def contracts(root: Path, query: ListQuery) -> list[Item]:
-    """Ce que rendait `list_contracts` : chaque version déposée d'un contrat OpenAPI,
-    ses faits de dépôt (index `contrats.yaml`) et si la collecte l'a pris."""
-    return _contracts(_FileSources(root), query)
-
-
-def contracts_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
-    """`contracts`, tirée de l'index des documents (ticket 3492625e)."""
-    return _contracts(_IndexSources(snap), query)
-
-
-def _contracts(provider: _Provider, query: ListQuery) -> list[Item]:
-    out = []
-    for source in _sources(provider, query):
-        base = f"{source_rel_dir(source)}/{CONTRATS_DIR}"
-        for view in provider.contracts_view(source):
-            entry = view.entry
-            out.append(
-                Item(
-                    {"source": source, "version": entry.version},
-                    f"{source} {entry.version}",
-                    f"{base}/{entry.file}",
-                    # La version déposée est dans l'identité : « version » reste celle du
-                    # document (à donner telle quelle à une écriture).
-                    {
-                        **{k: v for k, v in entry.to_mapping().items() if k != "version"},
-                        "collected": view.collected,
-                    },
-                    text=f"{entry.original_file} {entry.declared_version}",
-                    version=provider.version(f"{base}/{entry.file}"),
-                )
-            )
-    return out
-
-
 # --- Schémas raw et d'assets, en lecture seule (ticket 56f3784a) --------------------------
 
 
@@ -703,14 +715,12 @@ class _FileSources:
     def __init__(self, root: Path) -> None:
         self.root = root
 
+    # Les lectures du service commun des sources, comme l'écran (ticket 29e685a2).
     def slugs(self) -> list[str]:
-        return [entry.slug for entry in read_sources_tree(self.root)]
+        return [entry.slug for entry in source_actions.read_entries(self.root)]
 
     def tree(self) -> list[SourceEntry]:
-        return read_sources_tree(self.root)
-
-    def contracts_view(self, source: str) -> list[ContractView]:
-        return read_contracts_view(self.root, source)
+        return source_actions.read_entries(self.root)
 
     def tri_rules_raw(self, source: str) -> list[dict[str, Any]]:
         return read_tri_rules_raw(self.root, source)
@@ -745,9 +755,6 @@ class _IndexSources:
 
     def tree(self) -> list[SourceEntry]:
         return self.sources.tree()
-
-    def contracts_view(self, source: str) -> list[ContractView]:
-        return self.sources.source(source).contracts_view()
 
     def tri_rules_raw(self, source: str) -> list[dict[str, Any]]:
         return self.sources.source(source).tri_rules_raw()

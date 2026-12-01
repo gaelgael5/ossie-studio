@@ -11,7 +11,8 @@ Identity: `source` (the slug of the source, e.g. `crm`). Ossie computes where it
 
 Content — the manifest as stored:
 
-- `slug`, `label`, `type` (`git`, a database engine such as `snowflake`, or `openapi`);
+- `slug`, `label`, `type` (`git`, or a database engine such as `snowflake`); contracts are
+  deposited in the Contracts space (standard `contrat`), not on a source;
 - `connection`: the **name** of a connection of the space (never a secret: credentials stay
   in the encrypted store and are never returned);
 - `parameters`: what the type needs (repository branch and parsers, schemas of a database…);

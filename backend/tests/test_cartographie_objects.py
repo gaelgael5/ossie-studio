@@ -138,12 +138,18 @@ async def test_fiche_avec_relations(space: ApiSpace) -> None:
         "Access",
         {"acces": "Write"},
     )
+    # Les descriptions de la relation et de l'objet lié viennent avec la ligne (710c0d8c, 7f35a574).
+    assert isinstance(out["documentation"], str)
+    assert isinstance(out["other"].pop("documentation"), str)
     assert out["other"] == {
         "key": "OBJ-COMMANDE",
         "ref": "document-metier/OBJ-COMMANDE",
         "name": "Commande",
         "type_title": "Document métier",
         "exists": True,
+        # Son type et ses propriétés : présentation en chevrons (tickets f827943f, 2db5c355).
+        "type": "document-metier",
+        "properties": {},
     }
     target = (await space.client.get(_url(space, "/document-metier/OBJ-COMMANDE"))).json()
     assert [r["key"] for r in target["relations"]["incoming"]] == ["REL-ECRIT-COMMANDE"]

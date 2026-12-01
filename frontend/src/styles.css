@@ -1944,6 +1944,17 @@ td .raw-ref-menu {
   background: var(--danger-bg);
   border-color: transparent;
 }
+/* Contrat ou document exposé dans l'espace Contrats (ticket 072448de). */
+.raw-badge-exposed {
+  color: var(--success);
+  background: var(--success-bg);
+  border-color: transparent;
+  text-decoration: none;
+}
+.exposure-panel {
+  margin: 8px 0;
+  flex-wrap: wrap;
+}
 .raw-tag {
   font-size: 0.68rem;
   font-weight: 600;
@@ -2537,6 +2548,15 @@ td .raw-ref-menu {
 .modal-head h2 {
   margin: 0;
 }
+/* « Modifier le type » depuis la fiche d'un objet (ticket dc564209) : l'onglet
+   Propriétés entier (éditeur, Inspecteur, YAML) demande toute la largeur. */
+.carto-type-dialog {
+  width: min(1600px, 100%);
+}
+.carto-type-dialog-head {
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .modal-foot {
   justify-content: flex-end;
   gap: 8px;
@@ -2693,6 +2713,15 @@ td .raw-ref-menu {
 .raw-glyph-oas {
   color: #5b21b6;
   background: #ede9fe;
+}
+/* GraphQL et WSDL (ticket 072448de) : même forme, autre teinte. */
+.raw-glyph-graphql {
+  color: #9d174d;
+  background: #fce7f3;
+}
+.raw-glyph-wsdl {
+  color: #1e40af;
+  background: #dbeafe;
 }
 .oas-head {
   display: flex;
@@ -2902,7 +2931,7 @@ td .raw-ref-menu {
 /* --- Référentiels (epic « Référentiels ») ------------------------------------ */
 .ref-layout {
   display: grid;
-  grid-template-columns: minmax(220px, 280px) 1fr;
+  grid-template-columns: minmax(240px, 300px) 1fr;
   gap: 16px;
   align-items: start;
 }
@@ -3814,6 +3843,16 @@ td.cell-error {
   margin: 0;
   padding-left: 20px;
 }
+/* La liste complète des objets d'un groupe de refus, repliée (bug af5b30cf). */
+.carto-problem-more summary {
+  cursor: pointer;
+  color: var(--muted, #5b6b73);
+}
+.carto-problem-more > span {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
 /* « Supprimer le type » dans les actions du haut, à droite d'« Enregistrer »
    (ticket e2b9d7de). */
 .carto-delete {
@@ -3975,6 +4014,11 @@ td.cell-error {
   justify-content: space-between;
   align-items: center;
 }
+/* Le lien du type et le crayon de l'objet, groupés à droite du titre. */
+.carto-section-actions {
+  align-items: center;
+  gap: 12px;
+}
 .carto-doc-head {
   justify-content: space-between;
 }
@@ -4004,7 +4048,7 @@ td.cell-error {
 }
 .carto-relation-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto auto;
   gap: 12px;
   align-items: center;
   border: 1px solid var(--border);
@@ -4015,6 +4059,101 @@ td.cell-error {
 .carto-relation-row:hover,
 .carto-relation-row:focus-visible {
   border-color: var(--primary);
+}
+/* Ticket 710c0d8c : la description dépliée colle à sa ligne. */
+.carto-rel-eye {
+  padding: 2px 6px;
+  color: var(--muted, inherit);
+}
+.carto-rel-eye.active {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.carto-rel-doc {
+  border: 1px solid var(--border);
+  border-top: none;
+  border-radius: 0 0 var(--radius) var(--radius);
+  padding: 8px 12px;
+  margin-top: -4px;
+}
+/* Ticket 7f35a574 : les boutons des diagrammes par type, et la fenêtre large. */
+.carto-rel-diagrams {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* Reprise du 30/11 : centrée, environ 80 % de l'écran ; le diagramme à gauche, la
+   description de l'objet choisi à droite. */
+.modal-backdrop:has(> .carto-rel-diagram) {
+  align-items: center;
+}
+.modal-panel.carto-rel-diagram {
+  width: 80vw;
+  height: 80vh;
+  max-width: none;
+  margin-top: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carto-rel-diagram-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(220px, 18%) minmax(0, 1fr) minmax(260px, 26%);
+  gap: 12px;
+}
+.carto-rel-diagram-body .raw-graph-canvas {
+  min-height: 0;
+  display: flex;
+}
+/* Le dessin occupe la largeur de sa zone, centré en hauteur ; `margin: auto` (et non
+   align-items: center) pour qu'un diagramme plus haut que la zone défile sans être
+   coupé en haut. */
+.carto-rel-diagram-body .raw-graph-canvas svg {
+  width: 100%;
+  height: auto;
+  margin: auto;
+}
+.carto-rel-diagram-side {
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  align-content: start;
+}
+.carto-rel-diagram-side .btn {
+  align-self: flex-start;
+  justify-self: start;
+}
+.carto-rel-edge {
+  cursor: pointer;
+}
+.raw-graph-edge path.carto-rel-hit {
+  stroke: transparent;
+  stroke-width: 14;
+}
+.carto-rel-edge:hover path:not(.carto-rel-hit),
+.carto-rel-edge.selected path:not(.carto-rel-hit) {
+  stroke: var(--primary);
+}
+.carto-rel-edge.selected path:not(.carto-rel-hit) {
+  stroke-width: 2.5;
+}
+.carto-rel-edge.selected text {
+  fill: var(--primary);
+  font-weight: 600;
+}
+.raw-graph-node.selected rect {
+  stroke: var(--primary);
+  stroke-width: 2.5;
+}
+@media (max-width: 800px) {
+  .modal-panel.carto-rel-diagram {
+    width: calc(100vw - 32px);
+  }
+  .carto-rel-diagram-body {
+    grid-template-columns: 1fr;
+  }
 }
 .carto-in-use {
   margin: 0;
@@ -4285,9 +4424,55 @@ td.cell-error {
   padding-left: 18px;
 }
 
-/* Page d'un modèle (ticket f5421cc7) : le diagramme occupe la page. */
+/* Page d'un modèle (ticket f5421cc7) : le diagramme occupe la page. Ticket 98d1dddd
+   (Gael : « sur la gauche, bas et droite tu laisses juste 10 pixels de marge ») : la page
+   d'un modèle quitte les marges de 2,5 cm des autres écrans. */
+/* La page d'un modèle remplit la fenêtre en hauteur : l'éditeur s'arrête à 10 px du bas
+   quelle que soit la hauteur de l'en-tête (barre du brouillon comprise). */
+.app-shell:has(.carto-model-page) {
+  height: 100vh;
+}
+.page:has(.carto-model-page) {
+  padding: 16px 10px 10px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carto-model-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carto-model-page > .split-pane {
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+  /* La rangée prend la hauteur donnée, jamais celle du contenu : un inspecteur long
+     défile au lieu d'allonger la page sous le bas de la fenêtre. */
+  grid-template-rows: minmax(0, 1fr);
+}
+.carto-model-page > .split-pane > .split-pane-side {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carto-model-page > .split-pane .carto-model-canvas {
+  flex: 1;
+  height: auto;
+  /* Une fenêtre basse garde ses 10 px en bas : plancher plus bas que les 480 px d'origine. */
+  min-height: 320px;
+}
+.carto-model-page > .split-pane .carto-model-inspector {
+  flex: 1;
+  max-height: none;
+  min-height: 0;
+}
 .carto-model-canvas {
-  height: calc(100vh - 290px);
+  /* Les calques du composant (menu contextuel d'un nœud…) restent sous les fenêtres
+     d'Ossie, comme l'éditeur BPMN : la fenêtre « Relier » passe devant (b7e31e48). */
+  isolation: isolate;
+  height: calc(100vh - 230px);
   min-height: 480px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -4356,6 +4541,24 @@ urban-archimate {
 .carto-bpmn-label {
   font-family: var(--font-ui);
   fill: var(--text);
+}
+/* Aperçu d'une décision DMN (ticket c5a78542) : mêmes traits que l'aperçu BPMN. */
+.carto-dmn-shape {
+  fill: var(--panel);
+  stroke: var(--primary);
+  stroke-width: 1;
+}
+.carto-dmn-annotation {
+  fill: none;
+}
+.carto-dmn-knowledge,
+.carto-dmn-source {
+  stroke-dasharray: 3 2;
+}
+/* Une donnée d'entrée DMN non rattachée, sur la vignette d'une décision. */
+.carto-chip-warn {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 .carto-process-detail {
   margin: 0;
@@ -4478,6 +4681,168 @@ urban-bpmn {
   --ub-fond: var(--bg);
   --ub-bordure: var(--border);
   --ub-accent: var(--primary);
+}
+/* L'éditeur d'une décision (ticket 370d1409) : la boîte à outils d'Ossie à gauche, le
+   composant urban-dmn à droite. */
+.carto-dmn-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) 1fr;
+  gap: 12px;
+  align-items: start;
+  margin-top: 8px;
+}
+@media (max-width: 900px) {
+  .carto-dmn-layout {
+    grid-template-columns: 1fr;
+  }
+}
+/* Lecture seule : pas de boîte à outils, l'éditeur prend toute la largeur. */
+.carto-dmn-layout.carto-dmn-layout-readonly {
+  grid-template-columns: 1fr;
+}
+.carto-decision-editor {
+  isolation: isolate;
+  height: calc(100vh - 300px);
+  min-height: 480px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+.carto-decision-editor urban-dmn {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* Raccord du composant urban-dmn (son contrat : variables --urban-dmn-*). Posées aussi
+   sur la racine : ses fenêtres flottantes sont rendues hors de l'élément. */
+:root,
+urban-dmn {
+  --urban-dmn-font-family: var(--font-ui);
+  --urban-dmn-font-family-mono: var(--mono);
+  --urban-dmn-accent: var(--primary);
+  --urban-dmn-background: var(--bg);
+  --urban-dmn-surface: var(--panel);
+  --urban-dmn-text: var(--text);
+  --urban-dmn-border: var(--border);
+}
+/* La page d'une décision (Gael, 30/11 : « des marges de 10 pixels sur la gauche, bas,
+   droite ») : les marges de 10 px et la hauteur de la fenêtre viennent des règles de la
+   page d'un modèle (`.carto-model-page`, ticket 98d1dddd) ; ici, la boîte à outils et
+   l'éditeur prennent la hauteur restante. */
+.carto-decision-page .carto-dmn-layout {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+}
+.carto-decision-page .carto-decision-editor {
+  height: auto;
+  /* Une fenêtre basse garde ses 10 px en bas (comme le modèle). */
+  min-height: 320px;
+}
+.carto-decision-page .carto-dmn-toolbox {
+  max-height: none;
+  min-height: 0;
+}
+@media (max-width: 900px) {
+  .carto-decision-page .carto-dmn-layout {
+    grid-template-rows: none;
+  }
+  .carto-decision-page .carto-decision-editor {
+    height: 70vh;
+  }
+}
+.carto-dmn-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.carto-dmn-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 6px 10px;
+}
+.carto-dmn-toolbox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: calc(100vh - 300px);
+  overflow: auto;
+}
+.carto-dmn-tool-group-title {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.carto-dmn-tools {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.carto-dmn-tool {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.carto-dmn-tool:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+.carto-dmn-tool:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.carto-dmn-tool-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.carto-dmn-tool-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.carto-dmn-tool-element {
+  font-size: 11px;
+  color: var(--primary);
+}
+/* « Nouvelle relation » : le titre de la liste des cibles et « + Créer un objet ». */
+.carto-relate-target-head {
+  justify-content: space-between;
+  align-items: center;
+}
+/* La fenêtre « Relier » du diagramme d'un modèle (ticket b7e31e48). */
+.carto-connect-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow: auto;
+}
+.carto-choice.disabled {
+  opacity: 0.6;
 }
 .carto-attach-prompt {
   max-width: 640px;
@@ -4702,6 +5067,19 @@ body.split-dragging {
 }
 .carto-type-objects-search {
   max-width: 420px;
+}
+/* Le filtre et, au bout, « Supprimer (n) » pour les objets cochés (ticket b37d0fbe). */
+.carto-type-objects-bar {
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.carto-type-objects-bar .carto-type-objects-search {
+  flex: 1 1 260px;
+}
+.carto-check {
+  width: 32px;
+  text-align: center;
 }
 .carto-type-objects-list {
   max-height: 70vh;
@@ -5311,9 +5689,6 @@ body.split-dragging {
   justify-content: space-between;
   align-items: center;
 }
-.carto-categories-sub {
-  margin-top: 12px;
-}
 .carto-category-list {
   list-style: none;
   margin: 0 0 8px;
@@ -5346,19 +5721,6 @@ body.split-dragging {
 }
 /* La colonne de l'éditeur visuel peut descendre à 260 px (barre de séparation) :
    le choix de catégorie tient dans sa cellule au lieu de déborder du panneau. */
-.carto-category-table {
-  width: 100%;
-  table-layout: fixed;
-}
-.carto-category-table td:first-child {
-  width: 45%;
-  overflow-wrap: anywhere;
-}
-.carto-category-table select {
-  width: 100%;
-  min-width: 0;
-  max-width: 260px;
-}
 .carto-category-item {
   flex-wrap: wrap;
 }
@@ -5697,6 +6059,102 @@ body.split-dragging {
   min-height: 22px;
   padding: 2px 6px;
 }
+/* Formulaire aéré (Inspecteur d'un type, ticket cfb09a1b) : libellé au-dessus du
+   champ, aide courte dessous, valeur dans un cadre de champ ; le trait d'une valeur
+   modifiée reste à gauche. */
+.pg-form {
+  gap: 4px;
+}
+.pg-form-card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.pg-form .pg-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: 0;
+}
+.pg-form-card > .pg-form:first-child .pg-row:first-child {
+  border-top: 0;
+}
+.pg-form .pg-row:hover {
+  background: none;
+}
+.pg-form .pg-name {
+  padding: 0;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: normal;
+}
+.pg-help {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.pg-form .pg-cell .select {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.pg-form .pg-cell {
+  width: 100%;
+}
+.pg-form .pg-value {
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+}
+.pg-form .pg-empty {
+  font-style: italic;
+}
+.pg-form .pg-value:hover {
+  border-color: var(--border-strong);
+}
+.pg-form .pg-value-static {
+  border-style: dashed;
+  background: var(--surface-muted);
+}
+.pg-form .pg-section {
+  margin-top: 14px;
+}
+.pg-form .pg-section-title {
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.pg-new-category {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+/* Badge du type d'une propriété, avec les mots de l'éditeur de gauche. */
+.pg-type-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--chip-fg);
+}
 /* En-tête d'une fiche : pastille de couleur de l'objet, nom, clé, documentation. */
 .pg-head {
   display: flex;
@@ -5801,7 +6259,7 @@ body.split-dragging {
 /* Inspecteur du diagramme d'un modèle (ticket 5468fbed) : à la hauteur du diagramme,
  * défilant seul. */
 .carto-model-inspector {
-  max-height: calc(100vh - 290px);
+  max-height: calc(100vh - 230px);
   min-height: 480px;
   overflow: auto;
   padding: 2px 4px 8px 0;
@@ -5879,3 +6337,468 @@ body.split-dragging {
   align-self: flex-start;
   width: auto;
 }
+/* Écarts `x-relations` caducs et leur bouton « Corriger » (ticket 18f04aa8). */
+.carto-relation-repair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.carto-relation-repair .error-list {
+  margin: 0;
+}
+/* Champ calculé de l'Inspecteur (ticket 3846b80d) : l'éditeur JSLT sur trois lignes. */
+.carto-computed-editor {
+  min-height: calc(3 * 1.5em + 12px);
+  max-height: calc(3 * 1.5em + 12px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.carto-computed-badge {
+  margin-left: 8px;
+}
+.pg-cell .carto-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+/* Onglet Relations : le panneau des champs calculés d'un couple à droite (ticket 692dcd89). */
+.carto-relations-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 440px);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .carto-relations-layout {
+    grid-template-columns: 1fr;
+  }
+}
+.carto-rel-pick {
+  text-align: left;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: inherit;
+}
+.carto-rel-pick:hover strong,
+.carto-rel-pick.selected strong {
+  text-decoration: underline;
+}
+/* Confirmation du retrait de propriétés renseignées (bug dbbb3d31). */
+.carto-drop-confirm {
+  border: 1px solid var(--danger-fg);
+  border-radius: 8px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--danger-fg);
+}
+/* Vue Objets : liste et sections par type (ticket 4a168989). */
+.carto-object-group + .carto-object-group {
+  margin-top: 20px;
+}
+.carto-list-type {
+  gap: 6px;
+  align-items: center;
+}
+.carto-object-table td .badge {
+  margin-left: 8px;
+}
+
+/* Exhaustivité d'une propriété (ticket f16cdab5) : la liste défile, la création reste visible. */
+.carto-exhaustive-table {
+  max-height: 50vh;
+  overflow: auto;
+}
+.carto-exhaustive-check {
+  width: 2rem;
+}
+.carto-exhaustive-create {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+/* Affichage par valeur (ticket 65cacaec) : l'icône en couleur devant la valeur. */
+.carto-value-shown{display:inline-flex;align-items:center;gap:6px;font-weight:500}
+.carto-value-icon{flex:none;vertical-align:middle}
+.carto-display-table td{vertical-align:middle}
+.carto-display-color{width:40px;height:28px;padding:0;border:1px solid var(--border);border-radius:4px;background:none}
+/* Choix d'une icône : la grille des icônes dessinées (ticket 65cacaec, reprise). */
+.carto-icon-picker{display:flex;flex-direction:column;gap:6px;min-width:200px}
+.carto-icon-picker-button{text-align:left;cursor:pointer}
+.carto-icon-picker-menu{display:grid;grid-template-columns:repeat(auto-fill,minmax(36px,1fr));gap:4px;padding:6px;border:1px solid var(--border);border-radius:6px;background:var(--panel)}
+.carto-icon-picker-none{grid-column:1/-1;text-align:left;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:none;cursor:pointer}
+.carto-icon-picker-option{display:flex;align-items:center;justify-content:center;height:36px;border:1px solid transparent;border-radius:4px;background:none;cursor:pointer}
+.carto-icon-picker-option:hover,.carto-icon-picker-none:hover{border-color:var(--border);background:var(--surface-muted)}
+.carto-icon-picker-option[aria-selected="true"],.carto-icon-picker-none[aria-selected="true"]{border-color:currentColor;background:var(--surface-muted)}
+.carto-value-select{display:flex;align-items:center;gap:8px}
+.carto-value-select > .select{flex:1}
+
+/* Troisième reprise de 7f35a574 : « Relations affichées », sources et cibles à cocher. */
+.carto-rel-diagram-filter{min-height:0;overflow:auto;border:1px solid var(--border);border-radius:var(--radius);padding:12px;align-content:start}
+.carto-rel-filter-head{justify-content:space-between;align-items:baseline}
+.carto-rel-filter-actions{gap:6px;flex-wrap:wrap}
+.carto-rel-filter-list,.carto-rel-filter-sub{list-style:none;margin:0;padding:0}
+.carto-rel-filter-sub{padding-left:22px}
+.carto-rel-filter-row{display:flex;align-items:center;gap:6px;padding:2px 0;min-width:0}
+.carto-rel-filter-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.carto-rel-filter-fold{border:none;background:none;cursor:pointer;color:var(--muted);font-size:12px;white-space:nowrap}
+
+/* Ticket 10283112 : l'icône d'une valeur contrainte dans la property grid. */
+.pg-enum-icon{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.pg-enum-icon > .select{flex:1}
+.pg-seg .carto-value-icon{margin-right:4px;vertical-align:-3px}
+
+/* Étiquettes des liens d'un type de relation (ticket 159bdc09). */
+.carto-labels { margin-bottom: 16px; }
+.carto-labels-list { list-style: none; margin: 0; padding: 0; }
+.carto-labels-row { flex-wrap: wrap; align-items: center; gap: 8px; }
+.carto-labels-row > .select { width: 260px; flex: none; }
+.carto-labels-row > .input { width: auto; flex: 1 1 200px; max-width: 360px; }
+.carto-labels-row { display: flex; }
+.carto-labels-color { gap: 4px; align-items: center; }
+.carto-labels-margin { gap: 4px; align-items: center; white-space: nowrap; }
+.carto-labels-margin > .input { width: 70px; flex: none; }
+.carto-labels-preview-text { padding: 0 4px; border-radius: 2px; }
+.carto-labels-preview {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 24px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  align-self: flex-start;
+}
+.carto-labels-preview-line { width: 160px; border-top: 2px solid var(--muted); margin: 2px 0; }
+
+/* Liste des types regroupée par type ArchiMate (ticket eefff429). */
+.carto-types-section { margin-bottom: 20px; }
+.carto-types-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  margin: 0 0 10px;
+}
+
+/* Objets reliés en chevrons dans la fiche d'un objet (ticket 2db5c355) : le bandeau
+   occupe toute la largeur de la fiche, la rangée défile si elle déborde. */
+.carto-object-band { grid-column: 1 / -1; }
+.carto-chevrons {
+  display: flex;
+  list-style: none;
+  margin: 0;
+  padding: 4px 0 8px;
+  overflow-x: auto;
+}
+.carto-chevron {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 8px 28px 8px 30px;
+  margin-right: -10px;
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 50%, calc(100% - 16px) 100%, 0 100%, 16px 50%);
+}
+.carto-chevron-first {
+  padding-left: 18px;
+  clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 50%, calc(100% - 16px) 100%, 0 100%);
+}
+.carto-chevron:nth-child(even) { background: var(--muted-bg); color: var(--chip-fg); }
+.carto-chevron-link {
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.carto-chevron.active { background: var(--primary); color: var(--primary-fg); }
+.carto-chevron-doc { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+/* Objets reliés en tableau (ticket af5d4f3e) : au-delà d'une dizaine de lignes, le
+   tableau défile dans le bloc, en-tête fixe ; trop de colonnes, il défile en largeur. */
+.carto-relation-table-wrap { max-height: 440px; max-width: 100%; overflow: auto; }
+/* Une case de grille s'élargit à son contenu par défaut : le bloc reste à la largeur de
+   la fiche, c'est le tableau qui défile. */
+.carto-object-band, .carto-table-band { min-width: 0; }
+.carto-relation-table thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); white-space: nowrap; }
+.carto-relation-table tbody th {
+  text-transform: none; letter-spacing: normal; font-family: inherit; font-size: inherit;
+  color: var(--text); padding: 10px; vertical-align: baseline; white-space: nowrap;
+}
+.carto-relation-table td { white-space: nowrap; }
+.carto-relation-table tbody tr:last-child th { border-bottom: none; }
+.carto-table-row { cursor: pointer; }
+/* Tri par en-tête et filtre texte (ticket d687d59d). */
+.carto-table-sort {
+  all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit;
+}
+.carto-table-sort:hover { color: var(--text); }
+.carto-table-sort:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.carto-table-sort .icon { width: 12px; height: 12px; }
+.carto-table-filter { gap: 10px; align-items: center; margin-bottom: 8px; }
+.carto-table-filter > .input { max-width: 320px; }
+.carto-table-row:hover > * { background: var(--muted-bg); }
+.carto-table-row.active > * { background: var(--muted-bg); box-shadow: inset 3px 0 0 var(--primary); }
+.carto-presentation-columns { flex: 1 1 100%; }
+.carto-presentation-depth { gap: 6px; align-items: center; }
+.carto-labels-row > .carto-presentation-depth > .input { width: 70px; flex: none; }
+/* Objets reliés en arbre (ticket 1b8195c5). */
+.carto-tree, .carto-tree-group { list-style: none; margin: 0; padding: 0; }
+.carto-tree-item:focus { outline: none; }
+.carto-tree-item:focus-visible > .carto-tree-row { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: var(--radius); }
+.carto-tree-row { gap: 6px; align-items: center; padding-top: 4px; padding-bottom: 4px; border-radius: var(--radius); }
+.carto-tree-row:hover { background: var(--muted-bg); }
+.carto-tree-row.active { background: var(--muted-bg); box-shadow: inset 3px 0 0 var(--primary); }
+.carto-tree-toggle { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--muted); flex: none; }
+.carto-tree-toggle .icon { width: 13px; height: 13px; }
+.carto-tree-leaf { cursor: default; }
+.carto-tree-label { cursor: pointer; font-weight: 600; color: var(--primary); }
+.carto-tree-label:hover { text-decoration: underline; }
+.carto-tree-repeat > .carto-tree-row .carto-tree-label { color: var(--muted); font-weight: 400; }
+.carto-tree-actions { gap: 6px; margin-left: auto; }
+/* Étiquettes des nœuds (ticket 1fb8fac3) : à droite ; la deuxième relation en pastilles
+   pleines, la troisième en pastilles cerclées (pas seulement la couleur). */
+.carto-tree-tags { margin-left: auto; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.carto-tree-tag-group { gap: 4px; flex-wrap: wrap; }
+.carto-tree-tag {
+  border: 1px solid var(--border-strong); border-radius: 999px; padding: 1px 8px;
+  font: inherit; font-size: 0.78rem; cursor: pointer; background: var(--muted-bg); color: var(--text);
+}
+.carto-tree-tag-2 .carto-tree-tag { background: transparent; border-style: dashed; }
+.carto-tree-tag:hover { border-color: var(--primary); }
+.carto-tree-tag.active { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.carto-tree-tag-more { background: transparent; color: var(--muted); }
+.carto-tree-labels { flex: 1 1 100%; }
+.carto-tree-label-line { gap: 8px; flex-wrap: wrap; align-items: center; }
+.carto-tree-label-line > .select { width: 220px; flex: none; }
+.carto-presentation-columns-list { flex-wrap: wrap; gap: 6px; align-items: center; }
+/* Carte de capacités (ticket 92014f4f) : une rangée de chevrons, sous chacun une colonne
+   de cartes ; colonnes de largeur égale (réglée sur la grille), le bloc défile en largeur
+   au-delà de 6, pas la page. Les chevrons se chevauchent comme dans la rangée simple. */
+.carto-cap-band { min-width: 0; }
+.carto-cap-wrap { max-width: 100%; overflow-x: auto; padding-bottom: 6px; }
+.carto-cap-columns { display: grid; column-gap: 12px; list-style: none; margin: 0; padding: 4px 0 0; }
+.carto-cap-column { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.carto-cap-chevron { margin-right: -22px; min-width: 0; }
+.carto-cap-column:last-child > .carto-cap-chevron { margin-right: 0; }
+.carto-cap-chevron > .carto-chevron-link { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.carto-cap-column:nth-child(even) > .carto-cap-chevron { background: var(--muted-bg); }
+.carto-cap-column > .carto-cap-chevron.active { background: var(--primary); color: var(--primary-fg); }
+.carto-cap-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.carto-cap-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--panel);
+}
+.carto-cap-card-empty { border-style: dashed; }
+.carto-cap-card.active { border-color: var(--primary); box-shadow: inset 3px 0 0 var(--primary); }
+.carto-cap-card-name {
+  all: unset; cursor: pointer; font-weight: 600; color: var(--primary); overflow-wrap: anywhere;
+}
+.carto-cap-card-name:hover { text-decoration: underline; }
+.carto-cap-card-name:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.carto-cap-card > .carto-tree-tags { margin-left: 0; justify-content: flex-start; }
+.carto-cap-none { margin: 0; padding: 8px 2px; }
+.carto-presentation-empty-text { width: 260px; flex: none; }
+/* Couleur des étiquettes selon une propriété (ticket 91a0bb9c) : couleurs posées sur
+   l'étiquette ; la légende au-dessus de la carte. */
+.carto-tree-tag.carto-tree-tag-colored { border-color: transparent; }
+.carto-tree-tag-2 .carto-tree-tag.carto-tree-tag-colored { border-color: currentColor; }
+.carto-tree-tag.carto-tree-tag-colored.active { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+.carto-cap-legend { gap: 4px; margin-bottom: 10px; }
+.carto-cap-legend-line { gap: 10px; flex-wrap: wrap; align-items: center; }
+.carto-cap-legend-values { list-style: none; margin: 0; padding: 0; gap: 12px; flex-wrap: wrap; font-size: 0.85rem; }
+.carto-cap-legend-values > li { gap: 5px; align-items: center; }
+.carto-cap-swatch { width: 12px; height: 12px; border-radius: 999px; border: 1px solid var(--border-strong); flex: none; }
+/* Vues des relations (ticket 9dcdab3d) : une zone par vue, sur toute la largeur. */
+.carto-view-band { min-width: 0; }
+.carto-view-unknown { flex: 0 1 260px; }
+/* Matrice (ticket a6024b5f) : en-têtes de lignes et de colonnes fixes, défilement dans la
+   zone dans les deux sens ; paliers de couleur posés sur les cases. */
+.carto-matrix-editor { flex: 1 1 100%; gap: 6px; }
+.carto-matrix-editor > .select { width: 200px; }
+.carto-matrix-wrap { max-height: 480px; max-width: 100%; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.carto-matrix { border-collapse: separate; border-spacing: 0; font-size: 0.85rem; }
+.carto-matrix th, .carto-matrix td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 0; }
+.carto-matrix thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); vertical-align: bottom; }
+.carto-matrix tbody th { position: sticky; left: 0; z-index: 1; background: var(--panel); text-align: left; }
+.carto-matrix thead th.carto-matrix-corner { left: 0; z-index: 3; min-width: 180px; }
+.carto-matrix-head {
+  all: unset; box-sizing: border-box; cursor: pointer; display: block; padding: 6px 8px;
+  max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--primary); font-weight: 600;
+}
+.carto-matrix-colhead { max-width: 120px; }
+.carto-matrix-head:hover { text-decoration: underline; }
+.carto-matrix-head.active { background: var(--primary); color: var(--primary-fg); }
+.carto-matrix-head:focus-visible, .carto-matrix-cell:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.carto-matrix-group th { background: var(--muted-bg); }
+.carto-matrix-group td { background: var(--muted-bg); }
+.carto-matrix-grouphead { color: var(--text); text-transform: none; }
+.carto-matrix td { min-width: 44px; height: 32px; text-align: center; }
+.carto-matrix-empty { background: var(--panel); }
+.carto-matrix-cell { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; height: 100%; min-height: 32px; line-height: 32px; font-weight: 600; text-align: center; }
+.carto-matrix-cell.active { box-shadow: inset 0 0 0 2px var(--text); }
+.carto-matrix .carto-matrix-hl, .carto-matrix tr.carto-matrix-hl > th { box-shadow: inset 0 0 0 9999px rgba(11, 110, 106, 0.08); }
+.carto-matrix-legend { gap: 12px; }
+/* Mode Échanges (ticket 1581831e) : l'objet de la fiche mis en évidence, diagonale hachurée. */
+.carto-matrix tr.carto-matrix-self > th, .carto-matrix thead th.carto-matrix-self { background: var(--chip-bg); }
+.carto-matrix-diag { background: repeating-linear-gradient(45deg, var(--muted-bg) 0 4px, var(--panel) 4px 8px); }
+.carto-matrix-only { gap: 6px; align-items: center; font-size: 0.85rem; }
+.carto-matrix-counted { border-top: 1px solid var(--border); padding-top: 10px; gap: 6px; }
+.carto-matrix-counted-list { list-style: none; margin: 0; padding: 0; gap: 4px; }
+/* Sankey (ticket f92a7f94) : rubans translucides, nœuds en barres ; survol : les rubans
+   du nœud en évidence, les autres atténués ; ruban nul : trait en pointillé. */
+.carto-sankey { width: 100%; min-width: 0; overflow: hidden; }
+.carto-sankey svg { display: block; }
+.carto-sankey-ribbon { fill: var(--primary); fill-opacity: 0.28; cursor: pointer; transition: fill-opacity 0.15s; }
+.carto-sankey-ribbon.lit { fill-opacity: 0.55; }
+.carto-sankey-ribbon.dim { fill-opacity: 0.08; }
+.carto-sankey-zero { fill: none; stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 4 3; stroke-opacity: 0.7; }
+.carto-sankey-zero.dim { stroke-opacity: 0.2; }
+.carto-sankey-ribbon:focus, .carto-sankey-node:focus { outline: none; }
+.carto-sankey-ribbon:focus-visible, .carto-sankey-node:focus-visible { stroke: var(--text); stroke-width: 2; }
+.carto-sankey-node { cursor: pointer; }
+.carto-sankey-node rect { fill: var(--primary); }
+.carto-sankey-node.dim { opacity: 0.35; }
+.carto-sankey-node.active rect { fill: var(--text); }
+.carto-sankey-center rect { fill: var(--text); }
+/* « Autres (n) » (ticket 9e530c39) : barre en pointillé. */
+.carto-sankey-others rect { fill: var(--panel); stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 3 2; }
+.carto-sankey-node text { font-size: 12px; fill: var(--text); }
+.carto-sankey-label { font-weight: 600; fill: var(--primary); }
+.carto-sankey-value { font-family: var(--mono); fill: var(--muted); }
+.carto-sankey-criterion { margin: 0; }
+.carto-sankey-editor { flex: 1 1 100%; }
+/* Voisinage (ticket f0ac44f6) : cercles concentriques ; un style de trait par relation ;
+   survol : l'objet, ses arêtes et ses voisins directs, le reste atténué. */
+.carto-neighbour { width: 100%; min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); }
+.carto-neighbour svg { display: block; }
+.carto-neighbour-depth { gap: 6px; align-items: center; }
+.carto-neighbour-edge line { stroke: var(--muted); stroke-width: 1.4; }
+.carto-neighbour-edge .carto-neighbour-hit { stroke: transparent; stroke-width: 10; cursor: pointer; }
+.carto-neighbour-edge.lit line:not(.carto-neighbour-hit) { stroke: var(--primary); stroke-width: 2.2; }
+.carto-neighbour-edge.dim line:not(.carto-neighbour-hit) { stroke-opacity: 0.18; }
+.carto-neighbour-node { cursor: pointer; }
+.carto-neighbour-node circle { fill: var(--panel); stroke: var(--primary); stroke-width: 2; }
+.carto-neighbour-level-0 circle { fill: var(--primary); }
+.carto-neighbour-node text { font-size: 11px; fill: var(--text); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
+.carto-neighbour-level-0 text { font-size: 13px; font-weight: 600; }
+.carto-neighbour-node.dim { opacity: 0.25; }
+.carto-neighbour-node.active circle { stroke: var(--text); stroke-width: 3; }
+.carto-neighbour-node:focus { outline: none; }
+.carto-neighbour-node:focus-visible circle { stroke: var(--text); stroke-width: 3; }
+.carto-neighbour-sample { stroke: var(--muted); stroke-width: 2; }
+/* Simulation d'indisponibilité (ticket 6ed7b6f2) : bordure pleine épaisse (direct) ou en
+   pointillé (indirect), pas seulement une couleur. */
+.carto-neighbour-impact-direct circle, .carto-neighbour-sample-direct { stroke: var(--danger-fg); stroke-width: 3.5; fill: var(--danger-bg); }
+.carto-neighbour-impact-indirect circle, .carto-neighbour-sample-indirect { stroke: var(--danger-fg); stroke-width: 2; stroke-dasharray: 3 2; fill: var(--panel); }
+.carto-neighbour-impacts { border-top: 1px solid var(--border); padding-top: 10px; gap: 6px; }
+.carto-neighbour-impact-list { list-style: none; margin: 0; padding: 0; gap: 4px 14px; flex-wrap: wrap; }
+.carto-neighbour-editor { flex: 1 1 100%; }
+/* Treemap (ticket faf9d73f) : une surface de hauteur fixe, des blocs positionnés en
+   pixels ; un bloc du premier niveau a son nom en bandeau, ses blocs dedans. */
+.carto-treemap-band { min-width: 0; }
+.carto-treemap-criterion { margin: 0 0 8px; }
+.carto-treemap { position: relative; width: 100%; overflow: hidden; border-radius: var(--radius); }
+.carto-treemap-group {
+  position: absolute; box-sizing: border-box; border: 2px solid var(--panel);
+  background: var(--chip-bg); border-radius: var(--radius-sm); overflow: hidden;
+}
+.carto-treemap-group:nth-child(even) { background: var(--muted-bg); }
+.carto-treemap-head {
+  all: unset; box-sizing: border-box; cursor: pointer; display: flex; gap: 6px; align-items: center;
+  height: 24px; width: 100%; padding: 0 6px; font-weight: 600; color: var(--chip-fg);
+}
+.carto-treemap-head:hover .carto-treemap-name { text-decoration: underline; }
+.carto-treemap-head.active { background: var(--primary); color: var(--primary-fg); }
+.carto-treemap-head:focus-visible, .carto-treemap-cell:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.carto-treemap-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.carto-treemap-value { font-family: var(--mono); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.carto-treemap-cell {
+  all: unset; position: absolute; box-sizing: border-box; cursor: pointer; overflow: hidden;
+  display: flex; flex-direction: column; gap: 2px; padding: 4px 6px;
+  background: var(--panel); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  font-size: 0.85rem; color: var(--text);
+}
+.carto-treemap-cell .carto-treemap-name { font-weight: 600; color: var(--primary); }
+.carto-treemap-cell .carto-treemap-value { color: var(--muted); }
+.carto-treemap-cell:hover { border-color: var(--primary); }
+.carto-treemap-cell.active { border-color: var(--primary); box-shadow: inset 0 0 0 2px var(--primary); }
+.carto-treemap-cell-empty { border-style: dashed; background: transparent; }
+.carto-treemap-cell-empty .carto-treemap-value { font-family: inherit; font-size: 0.78rem; white-space: normal; }
+.carto-treemap-none { display: block; padding: 4px 6px; }
+.carto-treemap-empty { border-style: dashed; border-color: var(--border-strong); }
+/* Couleur des blocs selon une propriété (ticket 9c0553e1) : le texte suit la couleur. */
+.carto-treemap-cell-colored { border-color: var(--panel); }
+.carto-treemap-cell-colored .carto-treemap-name,
+.carto-treemap-cell-colored .carto-treemap-value { color: inherit; }
+.carto-treemap-cell-colored.carto-treemap-cell-empty { border-color: currentColor; }
+.carto-treemap-cell-colored.active { border-color: var(--text); box-shadow: inset 0 0 0 2px var(--text); }
+.carto-chevron-link:hover { text-decoration: underline; }
+.carto-chevron-order {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--muted);
+}
+/* Filtre « Objets » d'une présentation (ticket f827943f) : liste dépliable de types. */
+.carto-presentation-objects { position: relative; }
+.carto-presentation-objects > summary {
+  cursor: pointer;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+.carto-presentation-objects[open] > .stack {
+  position: absolute;
+  z-index: 5;
+  margin-top: 4px;
+  padding: 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  max-height: 260px;
+  overflow: auto;
+  min-width: 220px;
+}
+
+/* Fenêtre « Rattacher » : objets rangés par type admis (ticket 3a4044cb). */
+.carto-attach-groups { max-height: 50vh; overflow-y: auto; gap: 12px; }
+.carto-attach-group .carto-detail-title { margin-bottom: 4px; }
+.carto-attach-new { border-top: 1px solid var(--border); padding-top: 12px; }
+
+/* Choix du point de vue avec sa raison au survol (ticket 773a9504). */
+.viewpoint-picker { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.viewpoint-picker-button { text-align: left; cursor: pointer; }
+.viewpoint-picker-pop {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 30;
+  display: flex; align-items: flex-start; gap: 0;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.viewpoint-picker-list { list-style: none; margin: 0; padding: 4px 0; max-height: 360px; overflow-y: auto; min-width: 230px; }
+.viewpoint-picker-option { padding: 4px 12px; cursor: pointer; white-space: nowrap; color: var(--text); }
+.viewpoint-picker-option.active { background: var(--surface-muted); }
+.viewpoint-picker-option.chosen { font-weight: 600; }
+.viewpoint-picker-purpose { width: 300px; padding: 10px 14px; border-left: 1px solid var(--border); font-size: 13px; color: var(--text); }
+.viewpoint-picker-purpose p { margin: 6px 0 0; white-space: normal; line-height: 1.45; }
+.viewpoint-picker-chosen { white-space: normal; }
+.dialog-head-help { margin-left: auto; }

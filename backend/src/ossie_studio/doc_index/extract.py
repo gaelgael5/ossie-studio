@@ -32,6 +32,8 @@ Pour un domaine (ticket fc5bb3b4) : ses documents lus (`domains/indexed.py`). Po
 gouvernance (ticket bb279dd6) : le texte de ses fichiers (`governance/files.py`). Pour
 les modèles de la cartographie (ticket 3ad04bfc) : le texte des modèles, graphiques et
 règles, et ce que la liste des processus montre d'un BPMN (`cartographie/indexed.py`).
+Pour l'espace Contrats (ticket 050b96ea) : le texte des manifestes et des documents
+rédigés (`contrats/indexed.py`).
 
 **Cartographie** (ticket 06171fd3, la recherche passe par l'index) : un type et un objet
 sont aussi lus par le service de la cartographie (`parse_type`, `parse_object`), aux
@@ -54,7 +56,7 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 11
+INDEXER_VERSION = 17  # 17 : espace Contrats (ticket 050b96ea)
 
 ANY_TYPE = "*"
 
@@ -153,6 +155,8 @@ def _carto_type(m: re.Match[str], data: bytes) -> IndexedFile:
             title=ctype.title,
             archimate=ctype.archimate,
             properties=len(ctype.properties),
+            # `x-details` tel qu'écrit (ticket 2b16e67b) ; l'effectif dépend du repère.
+            details=ctype.details,
         )
     document = IndexedDocument(
         "carto_type", {"slug": slug}, _text(doc.get("title")) or slug, fields
@@ -255,6 +259,26 @@ def _processus(m: re.Match[str], data: bytes) -> IndexedFile:
     return IndexedFile([document], [doc_key("processus", key)], refs)
 
 
+def _decision(m: re.Match[str], data: bytes) -> IndexedFile:
+    """Une décision DMN (ticket 970e183d) : elle cite les objets de la cartographie
+    auxquels ses éléments sont rattachés, dont l'objet qu'elle détaille ; son nom est
+    celui du `dmn:definitions` (la recherche la retrouve par son nom)."""
+    from ossie_studio.cartographie.decision import parse_decision
+    from ossie_studio.cartographie.errors import CartographieError
+
+    key = m["stem"].upper()
+    try:
+        decision = parse_decision(data.decode("utf-8"))
+    except (CartographieError, UnicodeDecodeError):
+        return IndexedFile(
+            [IndexedDocument("decision", {"key": key}, key)], [doc_key("decision", key)]
+        )
+    refs = [ref for r in decision.references if (ref := carto_ref(r.designation))]
+    fields = {"detail_of": decision.detail_of, "version": decision.version}
+    document = IndexedDocument("decision", {"key": key}, decision.name or key, fields)
+    return IndexedFile([document], [doc_key("decision", key)], refs)
+
+
 def _referentiel_modele(m: re.Match[str], data: bytes) -> IndexedFile:
     name = m["name"]
     doc = _mapping(_yaml(data))
@@ -338,8 +362,10 @@ def _certification(m: re.Match[str], data: bytes) -> IndexedFile:
 
 
 def _domaine(m: re.Match[str], data: bytes) -> IndexedFile:
-    """Le fichier d'extension d'un domaine : le domaine, et ses références entre
-    datasets (`references`, chacune citant ses deux datasets)."""
+    """Le fichier d'extension d'un domaine : le domaine, ses références entre datasets
+    (`references`, chacune citant ses deux datasets), et les datasets sur lesquels
+    portent ses métriques (`metrics`, ticket 82701310 : la métrique elle-même est
+    indexée depuis le document Ossie, où elle vit)."""
     domain = m["name"]
     doc = _mapping(_yaml(data))
     documents = [IndexedDocument("domaine", {"name": domain}, _text(doc.get("label")) or domain)]
@@ -358,12 +384,18 @@ def _domaine(m: re.Match[str], data: bytes) -> IndexedFile:
         refs += [
             doc_key("dataset", domain, entry[s]) for s in ("from", "to") if _text(entry.get(s))
         ]
+    metrics = _mapping(doc.get("metrics"))
+    for entry in metrics.values():
+        datasets = _mapping(entry).get("datasets")
+        for name in datasets if isinstance(datasets, list) else []:
+            if _text(name):
+                refs.append(doc_key("dataset", domain, _text(name)))
     return IndexedFile(documents, keys, refs)
 
 
 def _domain_datasets(m: re.Match[str], data: bytes) -> IndexedFile:
-    """Le document Ossie d'un domaine (consultable ou virtuel) : ses datasets et ses
-    relations (chacune citant ses deux datasets)."""
+    """Le document Ossie d'un domaine (consultable ou virtuel) : ses datasets, ses
+    relations (chacune citant ses deux datasets) et ses métriques (ticket 82701310)."""
     domain = m["name"]
     doc = _mapping(_yaml(data))
     documents: list[IndexedDocument] = []
@@ -391,6 +423,14 @@ def _domain_datasets(m: re.Match[str], data: bytes) -> IndexedFile:
             refs += [
                 doc_key("dataset", domain, entry[s]) for s in ("from", "to") if _text(entry.get(s))
             ]
+        metrics = model.get("metrics")
+        for item in metrics if isinstance(metrics, list) else []:
+            name = _text(_mapping(item).get("name"))
+            if name:
+                documents.append(
+                    IndexedDocument("metrique_dataset", {"domain": domain, "name": name}, name)
+                )
+                keys.append(doc_key("metrique_dataset", domain, name))
     return IndexedFile(documents, keys, refs)
 
 
@@ -414,6 +454,7 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
         _single("carto_regles", "slug", "slug"),
     ),
     (re.compile(r"^cartographie/processus/(?P<stem>[a-z0-9-]+)\.bpmn$"), _processus),
+    (re.compile(r"^cartographie/decisions/(?P<stem>[a-z0-9-]+)\.dmn$"), _decision),
     (
         re.compile(rf"^referentiels/(?P<name>{_SLUG})/modele\.schema\.yaml$"),
         _referentiel_modele,
@@ -481,6 +522,7 @@ def index_file(path: str, data: bytes) -> IndexedFile:
     # Import local : les faits viennent des services des sources, qui importent
     # eux-mêmes des modules proches de l'index.
     from ossie_studio.cartographie.indexed import file_facts as carto_facts
+    from ossie_studio.contrats.indexed import file_facts as contract_facts
     from ossie_studio.domains.indexed import file_facts as domain_facts
     from ossie_studio.governance.files import file_facts as governance_facts
     from ossie_studio.referentiels.indexed import file_facts as referentiel_facts
@@ -492,5 +534,6 @@ def index_file(path: str, data: bytes) -> IndexedFile:
         or domain_facts(path, data)
         or governance_facts(path, data)
         or carto_facts(path, data)
+        or contract_facts(path, data)
     )
     return IndexedFile(found.documents, list(dict.fromkeys(keys)), refs, facts)

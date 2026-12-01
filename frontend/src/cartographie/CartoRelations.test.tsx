@@ -59,8 +59,11 @@ const ECRIT_ROW = { key: 'REL-ECRIT', ref: 'acces/REL-ECRIT', name: 'Écrit la c
 
 type Call = { method: string; path: string; body?: string }
 
-function setup(url: string) {
+// Les types vers lesquels la source peut être reliée (`cibles-permises`, Gael 01/12) ;
+// par défaut, tous.
+function setup(url: string, options: { reachable?: string[] } = {}) {
   const calls: Call[] = []
+  const created: ReturnType<typeof summary>[] = []
   let ecrit: Record<string, unknown> = {
     ...objectDetail('REL-ECRIT', 'Écrit la commande', 'acces', 'Accès', 'Access', {
       outgoing: [],
@@ -85,16 +88,19 @@ function setup(url: string) {
       calls.push({ method, path: raw, body: init?.body as string | undefined })
       let body: unknown = {}
       const permitted = /\/objets\/([^/]+\/[^/]+)\/relations-permises$/.exec(path)
+      const reachable = /\/objets\/[^/]+\/[^/]+\/cibles-permises$/.test(path)
       if (path === '/api/session') body = { authenticated: true, capabilities: ['cartographie:read', 'cartographie:write'] }
       else if (path === `${BASE}/catalogue`) body = CATALOG
       else if (path === `${BASE}/types`) body = { readonly: false, types: TYPES }
+      else if (reachable) body = { types: options.reachable ?? TYPES.map((t) => t.slug) }
       else if (permitted) body = PERMITTED[`${decodeURIComponent(permitted[1])}>${new URLSearchParams(query).get('cible')}`] ?? { archimate: [], types: [] }
-      else if (path === `${BASE}/objets` && method === 'GET') body = { readonly: false, objects: OBJECTS }
+      else if (path === `${BASE}/objets` && method === 'GET') body = { readonly: false, objects: [...OBJECTS, ...created] }
       else if (path === `${BASE}/modeles`) body = { readonly: false, models: [], rules: [] }
       else if (path === `${BASE}/processus`) body = { readonly: false, processes: [] }
       else if (path === `${BASE}/objets` && method === 'POST') {
         const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
         body = { ...objectDetail(String(sent.key), String(sent.name), String(sent.type), 'Accès', 'Access'), revision: 'draft:1' }
+        if (!sent.source) created.push(summary(String(sent.key), String(sent.type), 'Document métier', 'BusinessObject', String(sent.name)))
       } else if (path === `${BASE}/objets/acces/REL-ECRIT` && method === 'PUT') {
         const sent = JSON.parse(String(init?.body)) as { properties: Record<string, unknown> }
         ecrit = { ...ecrit, properties: sent.properties }
@@ -116,6 +122,7 @@ function setup(url: string) {
       <MemoryRouter initialEntries={[url]}>
         <Routes>
           <Route path="/cartographie/objets" element={<CartographiePage />} />
+          <Route path="/cartographie/objets/nouveau" element={<CartoObjectPage />} />
           <Route path="/cartographie/objets/:type/:key" element={<CartoObjectPage />} />
         </Routes>
       </MemoryRouter>
@@ -133,6 +140,11 @@ async function openRelate(user: ReturnType<typeof userEvent.setup>, heading: str
 afterEach(() => {
   vi.unstubAllGlobals()
 })
+
+/** Ticket dc564209 (reprise du 30/11) : la fiche d'un objet s'ouvre en lecture ; « Modifier l'objet » la passe en édition. */
+async function startEditing() {
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Modifier l’objet' }))
+}
 
 describe('Cartographie — relations (ticket b58a0a13)', () => {
   it('d’un acteur vers un processus : affectation proposée, composition absente (critère 1)', async () => {
@@ -152,6 +164,8 @@ describe('Cartographie — relations (ticket b58a0a13)', () => {
     await user.click(within(dialog).getByRole('option', { name: /Transmet au paiement/ }))
     const radios = await within(dialog).findAllByRole('radio')
     expect(radios.map((r) => r.closest('label')?.querySelector('strong')?.textContent)).toEqual(['Association'])
+    // Seul type permis : coché d'office, nom et clé proposés (Gael, 01/12).
+    await waitFor(() => expect(radios[0]).toBeChecked())
   })
 
   it('accès : le sens est demandé et écrit avec sa valeur ArchiMate (critères 3 et 6)', async () => {
@@ -160,16 +174,17 @@ describe('Cartographie — relations (ticket b58a0a13)', () => {
     const dialog = await openRelate(user, 'Prise de commande')
     await user.click(within(dialog).getByRole('option', { name: /Commande OBJ-COMMANDE/ }))
     await user.click(await within(dialog).findByRole('radio', { name: /Accès/ }))
-    expect(within(dialog).getByLabelText(/^Clé/)).toHaveValue('REL-PRISE-COMMANDE-COMMANDE')
+    // La clé vient du nom proposé (bug 59039146).
+    expect(within(dialog).getByLabelText(/^Clé/)).toHaveValue('ACCEDE-A-COMMANDE')
     expect(within(dialog).getByLabelText(/^Nom/)).toHaveValue('Accède à Commande')
     await user.click(within(dialog).getByRole('button', { name: 'Modifier acces' }))
     await user.click(within(dialog).getByRole('radio', { name: 'écriture' }))
     await waitFor(() => expect(within(dialog).getByText('Accès · écriture')).toBeInTheDocument())
-    expect(within(dialog).getByText('cartographie/objets/acces/rel-prise-commande-commande.yaml')).toBeInTheDocument()
+    expect(within(dialog).getByText('cartographie/objets/acces/accede-a-commande.yaml')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Créer la relation' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!)).toEqual({
-      key: 'REL-PRISE-COMMANDE-COMMANDE',
+      key: 'ACCEDE-A-COMMANDE',
       type: 'acces',
       name: 'Accède à Commande',
       documentation: '',
@@ -179,11 +194,27 @@ describe('Cartographie — relations (ticket b58a0a13)', () => {
     })
   })
 
+  it('le nom saisi refait la clé ; une clé saisie n’est plus réécrite (bug 59039146)', async () => {
+    setup('/cartographie/objets/processus/PRC-PRISE-COMMANDE')
+    const user = userEvent.setup()
+    const dialog = await openRelate(user, 'Prise de commande')
+    await user.click(within(dialog).getByRole('option', { name: /Commande OBJ-COMMANDE/ }))
+    await user.click(await within(dialog).findByRole('radio', { name: /Accès/ }))
+    await user.clear(within(dialog).getByLabelText(/^Nom/))
+    await user.type(within(dialog).getByLabelText(/^Nom/), 'Lit la commande')
+    expect(within(dialog).getByLabelText(/^Clé/)).toHaveValue('LIT-LA-COMMANDE')
+    await user.clear(within(dialog).getByLabelText(/^Clé/))
+    await user.type(within(dialog).getByLabelText(/^Clé/), 'REL-A-MOI')
+    await user.type(within(dialog).getByLabelText(/^Nom/), ' client')
+    expect(within(dialog).getByLabelText(/^Clé/)).toHaveValue('REL-A-MOI')
+  })
+
   it('fiche de la relation : passer à « lecture », le retour ramène à l’objet (critère 4)', async () => {
     const calls = setup('/cartographie/objets/processus/PRC-PRISE-COMMANDE')
     const user = userEvent.setup()
     await user.click(await screen.findByRole('link', { name: 'Accès Commande' }))
     expect(await screen.findByRole('heading', { name: 'Écrit la commande' })).toBeInTheDocument()
+    await startEditing()
     const band = screen.getByRole('region', { name: 'Source et cible' })
     expect(within(band).getByRole('link', { name: 'Prise de commande' })).toBeInTheDocument()
     expect(within(band).getByText('écriture')).toBeInTheDocument()
@@ -214,5 +245,66 @@ describe('Cartographie — relations (ticket b58a0a13)', () => {
     await user.click(screen.getAllByRole('button', { name: 'Relier…' })[0])
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle relation' })
     expect(within(dialog).getByText('Client')).toBeInTheDocument()
+  })
+})
+
+describe('Nouvelle relation : cibles reliables et cible créée à la volée (Gael, 01/12)', () => {
+  it('la liste ne propose que les objets des types reliables depuis la source', async () => {
+    setup('/cartographie/objets/acteur/ACT-CLIENT', { reachable: ['processus'] })
+    const user = userEvent.setup()
+    const dialog = await openRelate(user, 'Client')
+    expect(await within(dialog).findByRole('option', { name: /Prise de commande/ })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('option', { name: /Commande OBJ-COMMANDE/ })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('option', { name: /Transmet au paiement/ })).not.toBeInTheDocument()
+  })
+
+  it('aucun type reliable : la liste le dit', async () => {
+    setup('/cartographie/objets/acteur/ACT-CLIENT', { reachable: [] })
+    const dialog = await openRelate(userEvent.setup(), 'Client')
+    expect(await within(dialog).findByText(/Aucun type ne peut être relié depuis « Client »/)).toBeInTheDocument()
+    expect(within(dialog).queryAllByRole('option')).toEqual([])
+  })
+
+  it('« créez-la » mène à la création, limitée aux types reliables, puis revient poursuivre la relation', async () => {
+    const calls = setup('/cartographie/objets/acteur/ACT-CLIENT', { reachable: ['processus', 'document', 'flux'] })
+    const user = userEvent.setup()
+    const dialog = await openRelate(user, 'Client')
+    expect(within(dialog).getByText('Choisissez la cible dans la liste ou')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'créez-la' }))
+    expect(await screen.findByRole('heading', { name: 'Nouvel objet' })).toBeInTheDocument()
+    // Seuls les types d'objet reliables (une relation se crée en reliant, pas ici).
+    const select = screen.getByLabelText(/Type d’objet|Type/)
+    const offered = within(select).getAllByRole('option').map((o) => o.textContent)
+    expect(offered).toEqual(['Choisir un type…', 'Processus de vente', 'Document métier'])
+    expect(screen.getByText(/Pour relier à « Client »/)).toBeInTheDocument()
+    await user.selectOptions(select, 'document')
+    await user.type(screen.getByLabelText(/^Nom/), 'Bon de livraison')
+    await user.click(screen.getByRole('button', { name: 'Créer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    // Retour à la source : la fenêtre se rouvre avec l'objet créé pour cible.
+    const reopened = await screen.findByRole('dialog', { name: 'Nouvelle relation' })
+    expect(await within(reopened).findByRole('option', { name: /Bon de livraison/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('heading', { name: 'Client' })).toBeInTheDocument()
+  })
+
+  it('un seul type reliable : il est choisi d’office à la création (bug 59039146)', async () => {
+    setup('/cartographie/objets/acteur/ACT-CLIENT', { reachable: ['document', 'flux'] })
+    const user = userEvent.setup()
+    const dialog = await openRelate(user, 'Client')
+    await user.click(within(dialog).getByRole('button', { name: 'créez-la' }))
+    expect(await screen.findByRole('heading', { name: 'Nouvel objet' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText(/Type d’objet|Type/)).toHaveValue('document'))
+    // On peut toujours revenir au choix vide.
+    await user.selectOptions(screen.getByLabelText(/Type d’objet|Type/), '')
+    expect(screen.getByLabelText(/Type d’objet|Type/)).toHaveValue('')
+  })
+
+  it('le bouton « + Créer un objet » mène aussi à la création', async () => {
+    setup('/cartographie/objets/acteur/ACT-CLIENT')
+    const user = userEvent.setup()
+    const dialog = await openRelate(user, 'Client')
+    await user.click(within(dialog).getByRole('button', { name: '+ Créer un objet' }))
+    expect(await screen.findByRole('heading', { name: 'Nouvel objet' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '← Client' })).toHaveAttribute('href', '/cartographie/objets/acteur/ACT-CLIENT')
   })
 })

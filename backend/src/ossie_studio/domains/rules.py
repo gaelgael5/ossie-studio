@@ -13,7 +13,13 @@ l'écriture d'un domaine ; ils passent dans le journal de validation :
 - entrée orpheline du `.extend.yaml` : **avertissement** ;
 - asset référencé par un dataset et absent de `sources/<source>/assets/` :
   **avertissement**, jamais un blocage — choix de Gael (bug 206d434c : « seulement
-  le dire »). Le message dit comment résoudre.
+  le dire »). Le message dit comment résoudre ;
+- asset présent mais dont l'objet raw a disparu (orphelin) : **avertissement**, les
+  datasets nommés (ticket 108a4a81, suite de f4cf2f77 : le dataset est gardé tel
+  quel) ;
+- lien de référentiel cassé ou partiel sur un champ d'un dataset **manuel** :
+  **avertissement** (ticket 108a4a81). Celui d'un dataset dérivé vient de son
+  asset et est signalé sur l'asset.
 
 Une ligne par domaine et par nature : les éléments en cause sont listés dans les
 arguments. Le niveau suit les types `domaine`, `dataset`, `relation_dataset` et
@@ -32,12 +38,15 @@ from ossie_studio.domains.documents import (
     check_domain,
     list_domains,
 )
+from ossie_studio.domains.links import field_link_views
 from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, _digest
+from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR
+from ossie_studio.sources.referentiel_links import OK, read_targets
 
 # Préfixes des avertissements de lecture (`Domain.warnings`) qui sont des
 # entrées orphelines du `.extend.yaml`, et non une invalidité du document.
-_ORPHANS = ("extend_orphan_dataset", "extend_orphan_reference")
+_ORPHANS = ("extend_orphan_dataset", "extend_orphan_reference", "extend_orphan_metric")
 
 
 class DomainRule:
@@ -45,6 +54,7 @@ class DomainRule:
 
     def check(self, view: Path) -> list[Finding]:
         out: list[Finding] = []
+        targets = read_targets(view)
         for domain in list_domains(view):
             rel = f"{DOMAINS_DIR}/{domain.name}{EXTEND_SUFFIX}"
             digest = _digest(view / rel)
@@ -88,6 +98,36 @@ class DomainRule:
                     Finding("warning", rel, self.name, "domain_assets_missing",
                             {"domain": domain.label or domain.name, "count": str(len(missing)),
                              "assets": ", ".join(missing)}, fingerprint)
+                )  # fmt: skip
+            orphans = sorted(
+                ds.name
+                for ds in domain.datasets
+                if ds.asset is not None
+                and (assets / ds.asset.source / ASSETS_DIR / ds.asset.path).is_file()
+                and not (assets / ds.asset.source / RAW_DIR / ds.asset.path).is_file()
+            )
+            if orphans:
+                listed = ", ".join(orphans)
+                fingerprint = hashlib.sha256(f"{digest}\norphans\n{listed}".encode()).hexdigest()
+                out.append(
+                    Finding("warning", rel, self.name, "domain_assets_orphan",
+                            {"domain": domain.label or domain.name, "count": str(len(orphans)),
+                             "datasets": listed}, fingerprint)
+                )  # fmt: skip
+            links = sorted(
+                f"{ds.name}.{name}"
+                for ds in domain.datasets
+                if not ds.derived
+                for name, view_ in field_link_views(ds, targets).items()
+                if view_.status != OK
+            )
+            if links:
+                listed = ", ".join(links)
+                fingerprint = hashlib.sha256(f"{digest}\nlinks\n{listed}".encode()).hexdigest()
+                out.append(
+                    Finding("warning", rel, self.name, "domain_referentiel_links",
+                            {"domain": domain.label or domain.name, "count": str(len(links)),
+                             "fields": listed}, fingerprint)
                 )  # fmt: skip
         return out
 

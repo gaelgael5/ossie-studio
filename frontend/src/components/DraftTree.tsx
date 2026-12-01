@@ -169,6 +169,7 @@ function Summary({ files, conflicts }: { files: readonly DraftFile[]; conflicts:
 // collapsé »), d'après le premier répertoire du chemin.
 const BLOCKS: readonly { key: string; dir: string | null }[] = [
   { key: 'cartographie', dir: 'cartographie' },
+  { key: 'contrats', dir: 'contrats' },
   { key: 'domaines', dir: 'domaines' },
   { key: 'governance', dir: 'governance' },
   { key: 'referentiels', dir: 'referentiels' },

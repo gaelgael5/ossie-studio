@@ -26,6 +26,7 @@ from ossie_studio.imports.engine import (
     KEPT_STRATEGY,
     created_after,
     deletion_plan,
+    detect_paths,
     imported_items,
     read_example,
     report,
@@ -396,3 +397,11 @@ def test_cascade_une_ligne_qui_visait_une_ligne_ecartee_l_est_aussi() -> None:
         ("ligne 4", "cible_absente"),
     ]
     assert [v["code"] for _i, v in done.valid()] == ["A", "D"]
+
+
+def test_une_colonne_accentuee_est_proposee_entre_crochets() -> None:
+    """Bug c4fe7e41 : l'éditeur JSLT n'accepte après le point que l'ASCII ; `$.Libellé`
+    y était rejeté et disparaissait de l'auto-complétion."""
+    raw = "Nom;Libellé;Date de début;Fréquence\nA;x;2026;mensuelle\n".encode()
+    paths = [p["path"] for p in detect_paths(read_example(DECL, raw))]
+    assert paths == ["$.Nom", '$["Libellé"]', '$["Date de début"]', '$["Fréquence"]']

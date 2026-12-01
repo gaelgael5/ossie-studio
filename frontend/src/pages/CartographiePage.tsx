@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { ArchimateTypeInfo, CartoCatalog, CartoProcessSummary, CartoTypeSummary } from '../apiClient'
+import type { ArchimateTypeInfo, CartoCatalog, CartoDecisionSummary, CartoProcessSummary, CartoTypeSummary } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
@@ -17,6 +17,10 @@ import { ModelsTab, MODELS_TAB_PATH } from '../cartographie/ModelsTab'
 import { NewModelDialog } from '../cartographie/NewModelDialog'
 import { ProcessesTab, PROCESSES_TAB_PATH } from '../cartographie/ProcessesTab'
 import { AttachProcessDialog, ImportProcessDialog, NewProcessDialog } from '../cartographie/ProcessDialogs'
+import { DecisionsTab, DECISIONS_TAB_PATH } from '../cartographie/DecisionsTab'
+import { AttachDecisionDialog, ImportDecisionDialog, NewDecisionDialog } from '../cartographie/DecisionDialogs'
+import { WikiHelp } from '../components/WikiHelp'
+import type { WikiTopic } from '../components/WikiHelp'
 
 // Écrans de la cartographie (epic « Cartographie — types et objets ») : Types
 // (ticket e7521e80, /cartographie/types), Objets (ticket 6f71bcba,
@@ -57,7 +61,16 @@ export function CartographiePage() {
 export const OBJECTS_TAB_PATH = '/cartographie/objets'
 export const TYPES_PATH = '/cartographie/types'
 
-type Screen = 'types' | 'objects' | 'models' | 'processes'
+type Screen = 'types' | 'objects' | 'models' | 'processes' | 'decisions'
+
+// La page d'aide du wiki de chaque liste (ticket ba275df4).
+const LIST_HELP: Record<Screen, WikiTopic> = {
+  types: 'cartoTypes',
+  objects: 'cartoObjects',
+  models: 'cartoModels',
+  processes: 'cartoProcesses',
+  decisions: 'cartoDecisions',
+}
 
 
 function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: string }) {
@@ -68,6 +81,8 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   const [newModel, setNewModel] = useState(false)
   const [processDialog, setProcessDialog] = useState<'new' | 'import' | null>(null)
   const [attaching, setAttaching] = useState<CartoProcessSummary | null>(null)
+  const [decisionDialog, setDecisionDialog] = useState<'new' | 'import' | null>(null)
+  const [attachingDecision, setAttachingDecision] = useState<CartoDecisionSummary | null>(null)
   const pathname = useLocation().pathname
   // /cartographie (ancien écran à onglets) ouvre les Objets.
   const tab: Screen = pathname.startsWith(TYPES_PATH)
@@ -76,7 +91,9 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
       ? 'models'
       : pathname.startsWith(PROCESSES_TAB_PATH)
         ? 'processes'
-        : 'objects'
+        : pathname.startsWith(DECISIONS_TAB_PATH)
+          ? 'decisions'
+          : 'objects'
   const objectsTab = tab === 'objects'
   // Chaque écran ne charge que ce qu'il affiche (le catalogue, petit, sert partout).
   const catalog = useQuery({
@@ -104,11 +121,16 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
     queryFn: () => api.listCartoProcesses(spaceId, branchId),
     enabled: tab === 'processes',
   })
+  const decisions = useQuery({
+    queryKey: ['carto-decisions', spaceId, branchId],
+    queryFn: () => api.listCartoDecisions(spaceId, branchId),
+    enabled: tab === 'decisions',
+  })
   const editable =
     canWrite &&
     !(list.data?.readonly ?? objects.data?.readonly ?? models.data?.readonly ?? processes.data?.readonly ?? false)
   const types = list.data?.types ?? []
-  const errors = [catalog.error, list.error, objects.error, models.error, processes.error].flatMap((e) =>
+  const errors = [catalog.error, list.error, objects.error, models.error, processes.error, decisions.error].flatMap((e) =>
     e ? errorMessages(t, e) : [],
   )
   const subtitle = {
@@ -116,14 +138,28 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
     objects: 'cartoObjectsSubtitle',
     models: 'cartoModelsSubtitle',
     processes: 'cartoProcessesSubtitle',
+    decisions: 'cartoDecisionsSubtitle',
   }[tab]
-  const title = { types: 'cartoTabTypes', objects: 'cartoTabObjects', models: 'cartoTabModels', processes: 'cartoTabProcesses' }[tab]
-  // Les processus métier de l'espace : ce qu'un processus BPMN peut détailler.
+  const title = {
+    types: 'cartoTabTypes',
+    objects: 'cartoTabObjects',
+    models: 'cartoTabModels',
+    processes: 'cartoTabProcesses',
+    decisions: 'cartoTabDecisions',
+  }[tab]
+  // Ce qu'un processus BPMN peut détailler : les objets dont le type se détaille en BPMN
+  // (`x-details`, ticket 2b16e67b), pas une décision.
   const businessProcesses = (objects.data?.objects ?? [])
-    .filter((o) => o.archimate === 'BusinessProcess')
+    .filter((o) => o.details === 'bpmn')
     .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
     .sort((a, b) => a.name.localeCompare(b.name))
   const processKeys = new Set((processes.data?.processes ?? []).map((p) => p.key))
+  // Ce qu'une décision DMN peut détailler : les objets dont le type porte `x-details: dmn`.
+  const detailedByDmn = (objects.data?.objects ?? [])
+    .filter((o) => o.details === 'dmn')
+    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+  const decisionKeys = new Set((decisions.data?.decisions ?? []).map((d) => d.key))
   return (
     <main>
       <div className="breadcrumb">{t('cartoTitle')}</div>
@@ -132,6 +168,8 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           <h1 className="page-title">{t(title)}</h1>
           <p className="page-sub">{t(subtitle)}</p>
         </div>
+        {/* L'aide de la liste affichée (ticket ba275df4). */}
+        <WikiHelp topic={LIST_HELP[tab]} />
         {editable && objectsTab ? (
           <Link to={NEW_OBJECT_PATH} className="btn btn-primary">
             {t('cartoNewObject')}
@@ -147,6 +185,16 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             </button>
           </div>
         ) : null}
+        {editable && tab === 'decisions' ? (
+          <div className="page-actions">
+            <button type="button" className="btn" onClick={() => setDecisionDialog('import')}>
+              {t('cartoImportDecision')}
+            </button>
+            <button type="button" className="btn btn-primary" onClick={() => setDecisionDialog('new')}>
+              {t('cartoNewDecision')}
+            </button>
+          </div>
+        ) : null}
         {editable && tab === 'models' ? (
           <button type="button" className="btn btn-primary" onClick={() => setNewModel(true)}>
             {t('cartoNewModel')}
@@ -159,7 +207,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
         ) : null}
       </div>
       <ErrorList messages={errors} />
-      {list.isLoading || catalog.isLoading || objects.isLoading || models.isLoading || processes.isLoading ? (
+      {list.isLoading || catalog.isLoading || objects.isLoading || models.isLoading || processes.isLoading || decisions.isLoading ? (
         <p className="muted">{t('loading')}</p>
       ) : null}
       {catalog.data && list.data && tab === 'types' ? (
@@ -194,6 +242,44 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           onNew={() => setProcessDialog('new')}
           onImport={() => setProcessDialog('import')}
           onAttach={setAttaching}
+        />
+      ) : null}
+      {decisions.data && tab === 'decisions' ? (
+        <DecisionsTab
+          spaceId={spaceId}
+          branchId={branchId}
+          decisions={decisions.data.decisions}
+          editable={editable}
+          onNew={() => setDecisionDialog('new')}
+          onImport={() => setDecisionDialog('import')}
+          onAttach={setAttachingDecision}
+        />
+      ) : null}
+      {decisionDialog === 'new' ? (
+        <NewDecisionDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          choices={detailedByDmn}
+          taken={decisionKeys}
+          onClose={() => setDecisionDialog(null)}
+        />
+      ) : null}
+      {decisionDialog === 'import' ? (
+        <ImportDecisionDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          choices={detailedByDmn}
+          taken={decisionKeys}
+          onClose={() => setDecisionDialog(null)}
+        />
+      ) : null}
+      {attachingDecision ? (
+        <AttachDecisionDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          decision={attachingDecision}
+          choices={detailedByDmn}
+          onClose={() => setAttachingDecision(null)}
         />
       ) : null}
       {processDialog === 'new' ? (
@@ -274,6 +360,24 @@ function TypesTab({
   })
   const toggle = (key: string) =>
     setLayers((current) => (current.includes(key) ? current.filter((k) => k !== key) : [...current, key]))
+  // Vue « en vrac » ou « par type ArchiMate » (ticket eefff429, Gael : « les regrouper
+  // par type ou en vrac ») : plusieurs types de l'espace reposent souvent sur le même
+  // type ArchiMate. Préférence de la personne, gardée dans son navigateur.
+  const [grouping, setGrouping] = useState<TypesGrouping>(readGrouping)
+  const chooseGrouping = (next: TypesGrouping) => {
+    setGrouping(next)
+    try {
+      localStorage.setItem(GROUPING_KEY, next)
+    } catch {
+      // Stockage indisponible (navigation privée) : la vue vaut pour cette visite.
+    }
+  }
+  const groups = grouping === 'archimate' ? groupByArchimate(shown, catalog, byName) : []
+  const addCard = editable ? (
+    <button type="button" className="carto-card carto-card-add" onClick={onAdd}>
+      {t('cartoAdd')}
+    </button>
+  ) : null
   return (
     <>
       {types.length > 0 ? (
@@ -311,22 +415,85 @@ function TypesTab({
               ))}
             </select>
           </label>
+          <div className="carto-filter-group" role="group" aria-label={t('cartoTypesView')}>
+            <span className="carto-filter-label">{t('cartoTypesView')}</span>
+            {(['flat', 'archimate'] as TypesGrouping[]).map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={`curation-chip${grouping === key ? ' active' : ''}`}
+                aria-pressed={grouping === key}
+                onClick={() => chooseGrouping(key)}
+              >
+                {t(`cartoTypesView_${key}`)}
+              </button>
+            ))}
+          </div>
         </div>
       ) : null}
       {types.length === 0 && !editable ? <p className="empty-note">{t('cartoEmpty')}</p> : null}
       {types.length > 0 && shown.length === 0 ? <p className="empty-note">{t('cartoFilterNone')}</p> : null}
-      <div className="carto-grid">
-        {shown.map((s) => (
-          <TypeCard key={s.slug} summary={s} info={byName.get(s.archimate)} />
-        ))}
-        {editable ? (
-          <button type="button" className="carto-card carto-card-add" onClick={onAdd}>
-            {t('cartoAdd')}
-          </button>
-        ) : null}
-      </div>
+      {grouping === 'archimate' ? (
+        <>
+          {groups.map((group) => (
+            <section key={group.name} className="carto-types-section" aria-label={group.label}>
+              <h2 className="carto-types-section-title">
+                {group.info ? <ArchimateIcon svg={group.info.icon} /> : null}
+                <span>{group.label}</span>
+                <span className="muted">({group.types.length})</span>
+              </h2>
+              <div className="carto-grid">
+                {group.types.map((s) => (
+                  <TypeCard key={s.slug} summary={s} info={group.info} />
+                ))}
+              </div>
+            </section>
+          ))}
+          {addCard ? <div className="carto-grid">{addCard}</div> : null}
+        </>
+      ) : (
+        <div className="carto-grid">
+          {shown.map((s) => (
+            <TypeCard key={s.slug} summary={s} info={byName.get(s.archimate)} />
+          ))}
+          {addCard}
+        </div>
+      )}
     </>
   )
+}
+
+type TypesGrouping = 'flat' | 'archimate'
+const GROUPING_KEY = 'ossie-carto-types-grouping'
+
+function readGrouping(): TypesGrouping {
+  try {
+    return localStorage.getItem(GROUPING_KEY) === 'archimate' ? 'archimate' : 'flat'
+  } catch {
+    return 'flat'
+  }
+}
+
+/** Les types affichés, un groupe par type ArchiMate : couches dans l'ordre du
+ * catalogue, relations en dernier, puis par libellé ; un groupe vide n'existe pas. */
+function groupByArchimate(
+  types: CartoTypeSummary[],
+  catalog: CartoCatalog,
+  byName: Map<string, ArchimateTypeInfo>,
+): { name: string; label: string; info: ArchimateTypeInfo | undefined; types: CartoTypeSummary[] }[] {
+  const order = [...catalog.layers.map((l) => l.key), RELATION_LAYER]
+  const rank = (info: ArchimateTypeInfo | undefined) => {
+    const at = order.indexOf(layerOf(info))
+    return at < 0 ? order.length : at
+  }
+  const groups = new Map<string, CartoTypeSummary[]>()
+  for (const s of types) groups.set(s.archimate, [...(groups.get(s.archimate) ?? []), s])
+  return [...groups.entries()]
+    .map(([name, list]) => {
+      const info = byName.get(name)
+      return { name, label: info?.label ?? name, info, types: list }
+    })
+    .sort((a, b) => rank(a.info) - rank(b.info) || a.label.localeCompare(b.label, 'fr'))
 }
 
 function TypeCard({ summary, info }: { summary: CartoTypeSummary; info: ArchimateTypeInfo | undefined }) {

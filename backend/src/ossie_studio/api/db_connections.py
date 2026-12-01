@@ -178,7 +178,10 @@ _SYSTEM_SCHEMAS = {"information_schema", "pg_catalog", "pg_toast", "sys", "guest
 
 @router.get("/{connection_id}/schemas")
 async def list_db_schemas(
-    conn: ConnDep, crypto: CryptoDep, _: ConnectionsRead, connection_id: uuid.UUID,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: ConnectionsRead,
+    connection_id: uuid.UUID,
     database: str = "",
 ) -> dict[str, object]:
     """Schémas visibles d'une connexion, pour la liste à cocher d'une source

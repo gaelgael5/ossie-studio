@@ -285,5 +285,3 @@ async def get_validation_queue(
         assert isinstance(view, dict)
         view["index"] = summary.payload() if summary else None
     return out
-
-

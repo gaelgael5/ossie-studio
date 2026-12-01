@@ -113,7 +113,10 @@ async def db_list_teams_detail(conn: asyncpg.Connection) -> list[dict[str, str |
     )
     return [
         {
-            "id": str(r["id"]), "name": r["name"], "slug": r["slug"], "origin": r["origin"],
+            "id": str(r["id"]),
+            "name": r["name"],
+            "slug": r["slug"],
+            "origin": r["origin"],
             "profile_id": str(r["profile_id"]) if r["profile_id"] else None,
             "profile_name": r["profile_name"],
         }

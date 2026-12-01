@@ -150,7 +150,7 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     await user.click(await screen.findByRole('button', { name: 'Retirer Customer du domaine' }))
     // Customer a des liens : l'écran le dit et demande de confirmer (ticket 4e856094).
     const confirm = await screen.findByRole('alertdialog', { name: 'Retirer Customer du domaine' })
-    expect(confirm).toHaveTextContent('retire aussi ses 1 relation(s) et référence(s)')
+    expect(confirm).toHaveTextContent('retire aussi ses 1 relation(s), référence(s) et métrique(s)')
     await user.click(within(confirm).getByRole('button', { name: 'Retirer' }))
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/expedition/datasets/Customer`)).toBe(true),
@@ -181,6 +181,66 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     expect(screen.getAllByText('hérité de l’asset')).toHaveLength(2)
     // Lecture seule : aucun bouton pour lier ou délier sur un dataset dérivé.
     expect(screen.queryByRole('button', { name: /Lier/ })).not.toBeInTheDocument()
+  })
+
+  it('dataset dérivé qui suit son asset : orphelin signalé, champ disponible ajouté à la demande (ticket f4cf2f77)', async () => {
+    const order = {
+      ...DETAIL.datasets[0],
+      asset_state: 'orphan',
+      available_fields: [
+        { name: 'date', datatype: 'Date' },
+        { name: 'total', datatype: 'Decimal' },
+      ],
+    }
+    const customer = { ...DETAIL.datasets[1], asset_state: 'missing', available_fields: [] }
+    const calls = setup('/domaines/expedition', [], { detail: { ...DETAIL, datasets: [order, customer] } })
+    expect(
+      await screen.findByText('1 dataset dont l’objet raw a disparu : Order. Rien n’est supprimé.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('1 dataset dont l’asset n’est plus dans la Curation : Customer. Rien n’est supprimé.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Objet raw disparu')).toBeInTheDocument()
+    expect(screen.getByText('Asset absent')).toBeInTheDocument()
+    expect(screen.getByText('2 champs disponibles')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Champs de Order' }))
+    const available = screen.getByRole('region', { name: 'Champs disponibles de Order' })
+    const add = within(available).getByRole('button', { name: 'Ajouter au dataset' })
+    // Rien n'est ajouté seul : il faut cocher.
+    expect(add).toBeDisabled()
+    await user.click(within(available).getByRole('checkbox', { name: /total/ }))
+    await user.click(add)
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/expedition/datasets/Order/fields`)).toBe(true),
+    )
+    const sent = calls.find((c) => c.path === `${BASE}/expedition/datasets/Order/fields`)!
+    expect(JSON.parse(sent.body!)).toEqual({ fields: ['total'] })
+  })
+
+  it('métriques de modèle : liste, création sur un dataset dérivé (ticket 68acadff)', async () => {
+    const metrics = [{ name: 'nb_commandes', expression: 'COUNT(*)', datasets: ['Order'], datatype: 'Integer', description: '' }]
+    const calls = setup('/domaines/expedition', [], { detail: { ...DETAIL, metrics } })
+    const panel = await screen.findByRole('region', { name: 'Métriques (1)' })
+    expect(panel).toHaveTextContent('nb_commandes')
+    expect(panel).toHaveTextContent('sur Order')
+    const user = userEvent.setup()
+    await user.click(within(panel).getByRole('button', { name: '+ Nouvelle métrique' }))
+    const form = screen.getByRole('form', { name: '+ Nouvelle métrique' })
+    await user.type(within(form).getByLabelText('Nom'), 'ca')
+    await user.click(within(form).getByRole('checkbox', { name: 'Customer' }))
+    await user.type(within(form).getByLabelText('Expression SQL'), 'SUM(montant)')
+    await user.selectOptions(within(form).getByLabelText('Type'), 'Decimal')
+    await user.click(within(form).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/expedition/metrics`)).toBe(true))
+    const sent = calls.find((c) => c.path === `${BASE}/expedition/metrics`)!
+    expect(JSON.parse(sent.body!)).toEqual({
+      name: 'ca',
+      expression: 'SUM(montant)',
+      datasets: ['Order', 'Customer'],
+      datatype: 'Decimal',
+      description: '',
+    })
   })
 
   it('dataset manuel : lier un champ avec la popup de la Curation, délier (ticket 80bb56af)', async () => {

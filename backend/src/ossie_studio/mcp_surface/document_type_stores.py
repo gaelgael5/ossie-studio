@@ -25,6 +25,7 @@ from typing import Any
 import yaml
 
 from ossie_studio.cartographie import diagram as carto_diagram
+from ossie_studio.cartographie.decision import delete_decision, save_decision
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import CartoObject, object_ref, parse_type
 from ossie_studio.cartographie.process import (
@@ -346,6 +347,29 @@ class ProcessStore:
 
     def delete(self, root: Path, location: Location) -> None:
         delete_process(root, location.identity["key"])
+
+
+class DecisionStore:
+    """Une décision DMN (ticket 970e183d) : le XML tel quel, écrit par le même validateur
+    que l'écran (`save_decision`). Un fichier peut rester non rattaché, comme à
+    l'import (le ticket ne demande pas d'objet détaillé obligatoire)."""
+
+    def read(self, root: Path, location: Location) -> Document | None:
+        return _file_document(root, location.path, _text)
+
+    def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        if not isinstance(content, str):
+            raise DocumentError(
+                "write_content_invalid",
+                "$",
+                "Le contenu d'une décision DMN est le XML, en texte.",
+                received=type(content).__name__,
+            )
+        save_decision(root, location.identity["key"], content, create=create)
+        return []
+
+    def delete(self, root: Path, location: Location) -> None:
+        delete_decision(root, location.identity["key"])
 
 
 def _soft_warnings(root: Path, process: Process, attached: list[Any]) -> list[str]:

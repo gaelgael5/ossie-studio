@@ -8,6 +8,7 @@ import httpx
 import structlog
 import urban_archimate
 import urban_bpmn
+import urban_dmn
 import urban_json_editor
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -19,8 +20,13 @@ from ossie_studio.api.api_keys import router as api_api_keys_router
 from ossie_studio.api.app_settings import router as api_settings_router
 from ossie_studio.api.audit import router as api_audit_router
 from ossie_studio.api.branches import router as api_branches_router
-from ossie_studio.api.cartographie import ARCHIMATE_EDITOR_PATH, BPMN_EDITOR_PATH
+from ossie_studio.api.cartographie import (
+    ARCHIMATE_EDITOR_PATH,
+    BPMN_EDITOR_PATH,
+    DMN_EDITOR_PATH,
+)
 from ossie_studio.api.cartographie import router as api_cartographie_router
+from ossie_studio.api.cartographie_decisions import router as api_cartographie_decisions_router
 from ossie_studio.api.cartographie_imports import router as api_cartographie_imports_router
 from ossie_studio.api.cartographie_models import router as api_cartographie_models_router
 from ossie_studio.api.cartographie_objects import router as api_cartographie_objects_router
@@ -34,6 +40,7 @@ from ossie_studio.api.classification_rules import (
 from ossie_studio.api.classification_rules import router as api_classification_rules_router
 from ossie_studio.api.classifications import router as api_classifications_router
 from ossie_studio.api.connections import router as api_connections_router
+from ossie_studio.api.contrats import router as api_contrats_router
 from ossie_studio.api.credentials import router as api_credentials_router
 from ossie_studio.api.curation import router as api_curation_router
 from ossie_studio.api.curation_assets import router as api_curation_assets_router
@@ -69,12 +76,14 @@ from ossie_studio.api.tag_rules import router as api_tag_rules_router
 from ossie_studio.api.teams import router as api_teams_router
 from ossie_studio.api.users import router as api_users_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
+from ossie_studio.cartographie import format as _carto_format  # noqa: F401 — migration au brouillon
 from ossie_studio.config import Settings
 from ossie_studio.crypto import CryptoService
 from ossie_studio.db import create_pool
 from ossie_studio.db.migrate import run_migrations
 from ossie_studio.doc_index.passes import Validation
 from ossie_studio.domains import rules as _domain_rules  # noqa: F401 — règle de publication des domaines
+from ossie_studio.editor_assets import NoCacheAssets
 from ossie_studio.errors import ApiError, api_error_handler
 from ossie_studio.governance import rules as _governance_rules  # noqa: F401 — enregistre les règles
 from ossie_studio.health import resolve_health
@@ -227,6 +236,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_referentiels_router)
     app.include_router(api_cartographie_models_router)
     app.include_router(api_cartographie_processes_router)
+    app.include_router(api_cartographie_decisions_router)
+    app.include_router(api_contrats_router)
     app.include_router(api_referentiel_imports_router)
     app.include_router(api_cartographie_imports_router)
     # Éditeur de template JSLT (urban-json-editor, comme Miles) : ses assets sous /api,
@@ -237,6 +248,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     urban_archimate.mount(app, ARCHIMATE_EDITOR_PATH)
     # Et celui des processus BPMN (urban-bpmn), même principe.
     urban_bpmn.mount(app, BPMN_EDITOR_PATH)
+    # Et celui des décisions DMN (urban-dmn, ticket 370d1409).
+    urban_dmn.mount(app, DMN_EDITOR_PATH)
     app.include_router(api_sources_router)
     app.include_router(api_space_plugins_router)
     app.include_router(api_parsing_router)
@@ -270,6 +283,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_agent_connections_router)
     # Flux OIDC : navigations du navigateur (redirections), pas de l'API JSON.
     app.include_router(oidc_login_router)
+    # Bug 926b3dc1 : les composants d'édition sont revalidés à chaque chargement, pour
+    # qu'une montée de version soit vue sans vider le cache du navigateur.
+    app.add_middleware(
+        NoCacheAssets,
+        prefixes=[JSLT_EDITOR_PATH, ARCHIMATE_EDITOR_PATH, BPMN_EDITOR_PATH, DMN_EDITOR_PATH],
+    )
     # Ajouté en dernier, donc le plus à l'extérieur : `/mcp` est aiguillé avant
     # la session et le routeur de l'IHM (voir mcp_surface/guard.py).
     app.add_middleware(McpSurfaceMiddleware)

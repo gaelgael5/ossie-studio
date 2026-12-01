@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from ossie_studio.mcp_surface import document_reads, document_type_lists
 from ossie_studio.parsers.application import module_key
 from ossie_studio.parsers.conventions import dump_schema
+from ossie_studio.sources import source_actions
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from tests.mcp_helpers import call_tool
 from tests.space_fixture import ApiSpace, draft_write, forge_edit
@@ -111,8 +112,10 @@ def _no_source_file_read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(Path, "read_text", read_text)
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
-    for name in ("list_curation", "collect_source_entries", "read_sources_tree", "read_tri_rules"):
+    for name in ("list_curation", "collect_source_entries", "read_tri_rules"):
         monkeypatch.setattr(document_type_lists, name, forbidden)
+    # Les sources se lisent par le service commun (ticket 29e685a2).
+    monkeypatch.setattr(source_actions, "read_entries", forbidden)
     return seen
 
 

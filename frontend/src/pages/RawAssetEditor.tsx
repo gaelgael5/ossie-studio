@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api, sessionCapabilities } from '../apiClient'
-import type { DomainAssetRef, RawObjectDetail } from '../apiClient'
+import type { DomainAssetRef, DomainChange, RawObjectDetail } from '../apiClient'
 import { AddToDomainDialog } from '../components/AddToDomainDialog'
+import { DomainChangesNotice } from '../components/DomainChangesNotice'
 import { errorMessages } from '../errors'
 import { EnrichPanel } from '../components/EnrichPanel'
 import { ErrorList } from '../components/ErrorList'
@@ -60,10 +61,13 @@ export function AssetEditorProvider({
   const [confirming, setConfirming] = useState<'asset' | 'lastField' | null>(null)
   const [family, setFamily] = useState<DomainAssetRef[] | null>(null)
   const [grouping, setGrouping] = useState(false)
-  const refresh = async () => {
+  // Ce que l'écriture a fait suivre aux datasets dérivés des domaines (ticket f4cf2f77).
+  const [domainChanges, setDomainChanges] = useState<DomainChange[]>([])
+  const refresh = async (result?: { domain_changes?: DomainChange[] }) => {
     setMessages([])
+    setDomainChanges(result?.domain_changes ?? [])
     await Promise.all(
-      ['rawObject', 'rawFolder', 'rawSearch', 'curation'].map((key) =>
+      ['rawObject', 'rawFolder', 'rawSearch', 'curation', 'domain', 'domains'].map((key) =>
         queryClient.invalidateQueries({ queryKey: [key] }),
       ),
     )
@@ -93,11 +97,14 @@ export function AssetEditorProvider({
       for (const child of pendingChildren) {
         bySlug.set(child.slug, [...(bySlug.get(child.slug) ?? []), child.file])
       }
+      const changes: DomainChange[] = []
       for (const [source, paths] of bySlug) {
-        await api.retainAssets(spaceId, branchId, source, paths)
+        const result = await api.retainAssets(spaceId, branchId, source, paths)
+        changes.push(...(result.domain_changes ?? []))
       }
+      return { domain_changes: changes }
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       // Ticket 36d35a88 : la famille retenue se regroupe ensuite d'un clic
       // dans un domaine (« Regrouper ces N assets dans un domaine »).
       setFamily([
@@ -105,13 +112,13 @@ export function AssetEditorProvider({
         ...pendingChildren.map((c) => ({ source: c.slug, path: c.file })),
       ])
       await queryClient.invalidateQueries({ queryKey: ['rawDescendants'] })
-      await refresh()
+      await refresh(result)
     },
     onError,
   })
   const drop = useMutation({
     mutationFn: () => api.removeAsset(spaceId, branchId, slug, detail.file),
-    onSuccess: refresh,
+    onSuccess: () => refresh(),
     onError,
   })
   const exposed = detail.fields.filter((f) => f.exposed).map((f) => f.name)
@@ -147,6 +154,7 @@ export function AssetEditorProvider({
   return (
     <AssetEditorContext.Provider value={editor}>
       <ErrorList messages={messages} />
+      <DomainChangesNotice changes={domainChanges} />
       {family ? (
         <div className="banner row" role="status">
           <span>{t('domainAddIntro', { count: family.length })}</span>

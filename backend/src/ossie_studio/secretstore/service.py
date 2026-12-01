@@ -29,9 +29,7 @@ async def db_list_secrets(conn: asyncpg.Connection) -> list[Secret]:
 
 
 async def db_list_secrets_by_category(conn: asyncpg.Connection, category: str) -> list[Secret]:
-    rows = await conn.fetch(
-        "SELECT * FROM secrets WHERE category = $1 ORDER BY slug", category
-    )
+    rows = await conn.fetch("SELECT * FROM secrets WHERE category = $1 ORDER BY slug", category)
     return [Secret.from_row(row) for row in rows]
 
 

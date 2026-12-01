@@ -87,8 +87,19 @@ _PRIMITIVES: dict[str, dict[str, Any]] = {
 # Types **valeur** (obligatoires s'ils ne sont pas annotés nullable). `string` et
 # `object` sont des types référence.
 _VALUE_TYPES = frozenset(_PRIMITIVES) - {"string", "object"}
-_LIST_TYPES = frozenset({"List", "IList", "IEnumerable", "ICollection", "IReadOnlyList",
-                         "IReadOnlyCollection", "HashSet", "ISet", "Collection"})
+_LIST_TYPES = frozenset(
+    {
+        "List",
+        "IList",
+        "IEnumerable",
+        "ICollection",
+        "IReadOnlyList",
+        "IReadOnlyCollection",
+        "HashSet",
+        "ISet",
+        "Collection",
+    }
+)
 _DICT_TYPES = frozenset({"Dictionary", "IDictionary", "IReadOnlyDictionary", "SortedDictionary"})
 _KINDS = {
     "class_declaration": "class",
