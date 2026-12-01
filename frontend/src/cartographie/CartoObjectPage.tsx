@@ -44,6 +44,7 @@ import { IconButton } from '../components/IconButton'
 import { RelationChevrons, withoutPresented } from './RelationChevrons'
 import { RelationTable } from './RelationTable'
 import { RelationTree } from './RelationTree'
+import { RelationCapabilities } from './RelationCapabilities'
 import { objectColor } from '../propertyGrid/controls'
 import { lazyChunk } from '../lazyChunk'
 
@@ -636,6 +637,8 @@ function ObjectEditor({
                   <RelationTable key={`${i}-${p.relation}-${p.sens}`} detail={detail} presentation={p} />
                 ) : p.format === 'arbre' ? (
                   <RelationTree key={`${i}-${p.relation}-${p.sens}`} detail={detail} presentation={p} />
+                ) : p.format === 'capacites' ? (
+                  <RelationCapabilities key={`${i}-${p.relation}-${p.sens}`} detail={detail} presentation={p} />
                 ) : (
                   <RelationChevrons key={`${i}-${p.relation}-${p.sens}`} detail={detail} presentation={p} />
                 ),

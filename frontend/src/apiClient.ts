@@ -2103,7 +2103,7 @@ export interface CartoPresentationColumn {
 }
 
 export interface CartoPresentation {
-  format: 'chevrons' | 'tableau' | 'arbre'
+  format: 'chevrons' | 'tableau' | 'arbre' | 'capacites'
   relation: string
   sens: 'sortantes' | 'entrantes'
   ordre?: string
@@ -2119,6 +2119,9 @@ export interface CartoPresentation {
   profondeur?: number
   /** Relations montrées en étiquettes sur chaque nœud d'un arbre, 2 au plus (ticket 1fb8fac3). */
   etiquettes?: CartoTreeLabelSpec[]
+  /** Texte d'une carte sans étiquette (format `capacites`, ticket 92014f4f) ; absent :
+   *  « en amélioration continue ». */
+  texte_sans_etiquette?: string
 }
 
 /** Une relation d'étiquettes d'un arbre : type de relation, sens, filtre par type d'objet. */

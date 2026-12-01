@@ -25,9 +25,12 @@ les objets reliés par un type de relation :
   lecture et jamais écrite ;
 - `profondeur` (format `arbre` seulement, ticket 1b8195c5) : nombre de niveaux suivis
   depuis l'objet de la fiche, de 1 à 5, 3 si absente. Ignorée sur les autres formats ;
-- `etiquettes` (format `arbre` seulement, ticket 1fb8fac3) : 0 à 2 entrées
+- `etiquettes` (formats `arbre` et `capacites`, ticket 1fb8fac3) : 0 à 2 entrées
   `{relation, sens, objets}`, une deuxième et une troisième relation montrées en
-  étiquettes sur chaque nœud (« les applications qui supportent une sous-capacité »).
+  étiquettes sur chaque nœud (« les applications qui supportent une sous-capacité ») ;
+- `texte_sans_etiquette` (format `capacites` seulement, ticket 92014f4f) : le texte
+  d'une carte sans étiquette, 80 caractères au plus ; absent : « en amélioration
+  continue » (texte de l'écran). La carte de capacités suit toujours deux niveaux.
 
 L'écran calcule l'affichage à partir des relations de la fiche (elles portent déjà
 leurs propriétés) : rien n'est calculé ici, seul le réglage est lu, contrôlé et écrit.
@@ -45,7 +48,14 @@ PRESENTATIONS_KEY = "presentations"
 CHEVRONS = "chevrons"
 TABLE = "tableau"
 TREE = "arbre"
-FORMATS = (CHEVRONS, TABLE, TREE)
+CAPABILITIES = "capacites"
+FORMATS = (CHEVRONS, TABLE, TREE, CAPABILITIES)
+# Les formats construits en arbre par le serveur, et qui portent des étiquettes.
+TREE_FORMATS = (TREE, CAPABILITIES)
+# La carte de capacités : colonnes (niveau 1) et cartes (niveau 2).
+CAPABILITIES_DEPTH = 2
+# Le texte d'une carte sans étiquette tient sur une ligne de carte.
+MAX_EMPTY_TEXT = 80
 DIRECTIONS = ("sortantes", "entrantes")
 ORDER_SOURCES = ("relation", "objet")
 # Au-delà, la fiche devient une pile de bandeaux.
@@ -99,10 +109,14 @@ class Presentation:
     columns: tuple[Column, ...] = ()
     depth: int | None = None
     tree_labels: tuple[TreeLabel, ...] = ()
+    empty_text: str = ""
 
     @property
     def tree_depth(self) -> int:
-        """La profondeur effective d'un arbre (réglée, sinon `DEFAULT_DEPTH`)."""
+        """La profondeur effective : celle réglée d'un arbre (sinon `DEFAULT_DEPTH`) ;
+        deux niveaux pour une carte de capacités."""
+        if self.format == CAPABILITIES:
+            return CAPABILITIES_DEPTH
         return self.depth if self.depth is not None else DEFAULT_DEPTH
 
     def payload(self) -> dict[str, Any]:
@@ -123,8 +137,10 @@ class Presentation:
             out["colonnes"] = [column.payload() for column in self.columns]
         if self.format == TREE and self.depth is not None:
             out["profondeur"] = self.depth
-        if self.format == TREE and self.tree_labels:
+        if self.format in TREE_FORMATS and self.tree_labels:
             out["etiquettes"] = [label.payload() for label in self.tree_labels]
+        if self.format == CAPABILITIES and self.empty_text:
+            out["texte_sans_etiquette"] = self.empty_text
         return out
 
 
@@ -153,8 +169,10 @@ def parse_presentations(data: Mapping[str, Any]) -> list[Presentation]:
         depth = entry.get("profondeur") if isinstance(entry, dict) else None
         depth_ok = depth is None or (isinstance(depth, int) and not isinstance(depth, bool))
         labels = _parse_tree_labels(entry.get("etiquettes") if isinstance(entry, dict) else None)
+        empty_text = entry.get("texte_sans_etiquette", "") if isinstance(entry, dict) else None
         if (
             columns is None
+            or not isinstance(empty_text, str)
             or labels is None
             or not depth_ok
             or not all(isinstance(f, str) for f in [*fields, order_on, title])
@@ -175,7 +193,8 @@ def parse_presentations(data: Mapping[str, Any]) -> list[Presentation]:
                 str(title),
                 columns if fmt == TABLE else (),
                 depth if fmt == TREE else None,
-                labels if fmt == TREE else (),
+                labels if fmt in TREE_FORMATS else (),
+                str(empty_text) if fmt == CAPABILITIES else "",
             )
         )
     return out
@@ -294,8 +313,12 @@ def check_presentations(
             raise CartographieError(
                 "presentation_depth_invalid", status=400, rank=rank, min=1, max=MAX_DEPTH
             )
-        if item.format == TREE:
+        if item.format in TREE_FORMATS:
             _check_tree_labels(item, rank, relation_properties, known_objects)
+        if len(item.empty_text) > MAX_EMPTY_TEXT:
+            raise CartographieError(
+                "presentation_empty_text_too_long", status=400, rank=rank, max=MAX_EMPTY_TEXT
+            )
 
 
 def _check_tree_labels(

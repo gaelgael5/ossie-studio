@@ -462,3 +462,44 @@ def test_arbre_etiquettes_reglage(root: Path) -> None:
         parse_presentations(
             {"presentations": [{"format": "arbre", "relation": "compose", "etiquettes": "x"}]}
         )
+
+
+# --- Carte de capacités (ticket 92014f4f) ------------------------------------------------------
+
+
+def test_capacites_deux_niveaux_et_etiquettes(tree_space: Any) -> None:
+    """Critère 1 : colonnes (niveau 1) et cartes (niveau 2) par la même construction que
+    l'arbre, toujours deux niveaux, avec les étiquettes réglées."""
+    supports = TreeLabel("supporte", "entrantes", ("application",))
+    item = Presentation("capacites", "compose", order="ordre", tree_labels=(supports,))
+    assert item.tree_depth == 2
+    tree = build_tree(tree_space, "chaine/OOH", item)
+    # Rangées par `ordre` : Conception (1), puis Collecte (2).
+    conception = tree["noeuds"][0]
+    assert [c["name"] for c in conception["enfants"]] == ["Analyse", "Pilotage", "Mesure"]
+    assert all(c["enfants"] == [] for c in conception["enfants"])
+    analyse = conception["enfants"][0]
+    assert len(analyse["etiquettes"][0]) == 7
+    assert conception["enfants"][1]["etiquettes"] == [[]]
+
+
+def test_capacites_reglage(root: Path) -> None:
+    """Critère 3 et contrôle : le texte d'une carte sans étiquette, 80 caractères au plus,
+    écrit pour une carte de capacités seulement ; `etiquettes` admises, pas `profondeur`."""
+    labels = (TreeLabel("compose", "entrantes"),)
+    item = Presentation("capacites", "compose", tree_labels=labels, empty_text="À couvrir")
+    save_presentations(root, "chaine", [item])
+    assert read_cartographie(root).presentations["chaine"] == [item]
+    payload = item.payload()
+    assert payload["texte_sans_etiquette"] == "À couvrir" and "profondeur" not in payload
+    assert payload["etiquettes"] == [{"relation": "compose", "sens": "entrantes"}]
+    assert "texte_sans_etiquette" not in Presentation("capacites", "compose").payload()
+    assert "texte_sans_etiquette" not in Presentation("arbre", "compose", empty_text="x").payload()
+    with pytest.raises(CartographieError) as exc:
+        save_presentations(
+            root, "chaine", [Presentation("capacites", "compose", empty_text="x" * 81)]
+        )
+    assert (exc.value.code, exc.value.detail) == (
+        "presentation_empty_text_too_long",
+        {"rank": 1, "max": 80},
+    )

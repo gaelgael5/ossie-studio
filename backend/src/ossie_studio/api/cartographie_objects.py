@@ -51,7 +51,7 @@ from ossie_studio.cartographie.model import (
     split_ref,
 )
 from ossie_studio.cartographie.presentation_tree import build_tree
-from ossie_studio.cartographie.presentations import TABLE, TREE, Presentation
+from ossie_studio.cartographie.presentations import TABLE, TREE_FORMATS, Presentation
 from ossie_studio.cartographie.process import processes_detailing
 from ossie_studio.cartographie.referentiel_links import object_links
 from ossie_studio.cartographie.service import CartographieTarget
@@ -323,11 +323,12 @@ def _detail(
                 # En-têtes des colonnes d'un tableau (ticket af5d4f3e).
                 **({"column_titles": _column_titles(space, p)} if p.format == TABLE else {}),
                 # L'arbre, niveau par niveau, depuis l'objet (ticket 1b8195c5).
-                **({"arbre": build_tree(space, ref, p)} if p.format == TREE else {}),
+                # Arbre et carte de capacités (ticket 92014f4f) : la même construction.
+                **({"arbre": build_tree(space, ref, p)} if p.format in TREE_FORMATS else {}),
                 # Le titre de chaque relation d'étiquettes, pour les distinguer (1fb8fac3).
                 **(
                     {"tree_label_titles": [_type_title(space, e.relation) for e in p.tree_labels]}
-                    if p.format == TREE and p.tree_labels
+                    if p.format in TREE_FORMATS and p.tree_labels
                     else {}
                 ),
             }

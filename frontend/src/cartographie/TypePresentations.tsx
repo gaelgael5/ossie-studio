@@ -24,6 +24,8 @@ const DEFAULT_DEPTH = 3
 const MAX_DEPTH = 5
 // Relations montrées en étiquettes sur les nœuds d'un arbre (ticket 1fb8fac3).
 const MAX_TREE_LABELS = 2
+// Texte d'une carte de capacités sans étiquette (ticket 92014f4f).
+const MAX_EMPTY_TEXT = 80
 
 type Row = CartoPresentation
 
@@ -381,7 +383,7 @@ export function TypePresentations({
       ...(r.titre?.trim() ? { titre: r.titre.trim() } : {}),
       ...(r.format === 'tableau' && r.colonnes?.length ? { colonnes: r.colonnes } : {}),
       ...(r.format === 'arbre' ? { profondeur: r.profondeur ?? DEFAULT_DEPTH } : {}),
-      ...(r.format === 'arbre' && r.etiquettes?.length
+      ...((r.format === 'arbre' || r.format === 'capacites') && r.etiquettes?.length
         ? {
             etiquettes: r.etiquettes.map((e) => ({
               relation: e.relation,
@@ -390,6 +392,7 @@ export function TypePresentations({
             })),
           }
         : {}),
+      ...(r.format === 'capacites' && r.texte_sans_etiquette?.trim() ? { texte_sans_etiquette: r.texte_sans_etiquette.trim() } : {}),
     }))
   const dirty = JSON.stringify(clean(rows)) !== JSON.stringify(clean(saved))
   const save = useMutation({
@@ -423,6 +426,7 @@ export function TypePresentations({
                 <option value="chevrons">{t('cartoPresentationChevrons')}</option>
                 <option value="tableau">{t('cartoPresentationTable')}</option>
                 <option value="arbre">{t('cartoPresentationTree')}</option>
+                <option value="capacites">{t('cartoPresentationCapabilities')}</option>
               </select>
               <select
                 className="select"
@@ -483,7 +487,18 @@ export function TypePresentations({
                   />
                 </label>
               ) : null}
-              {row.format === 'arbre' ? (
+              {row.format === 'capacites' ? (
+                <input
+                  className="input carto-presentation-empty-text"
+                  aria-label={t('cartoPresentationEmptyTextOf', { rank })}
+                  placeholder={t('cartoCapEmptyDefault')}
+                  maxLength={MAX_EMPTY_TEXT}
+                  value={row.texte_sans_etiquette ?? ''}
+                  disabled={readOnly}
+                  onChange={(e) => update(index, { texte_sans_etiquette: e.target.value })}
+                />
+              ) : null}
+              {row.format === 'arbre' || row.format === 'capacites' ? (
                 <TreeLabelsEditor
                   relationTypes={relationTypes}
                   objectTypes={objectTypes}

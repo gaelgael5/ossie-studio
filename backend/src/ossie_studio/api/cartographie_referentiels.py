@@ -633,6 +633,8 @@ class PresentationBody(BaseModel):
     profondeur: int | None = None
     # Étiquettes d'un arbre (ticket 1fb8fac3) ; au-delà de 2, refus nommé.
     etiquettes: list[TreeLabelBody] = Field(default_factory=list, max_length=MAX_TREE_LABELS * 10)
+    # Texte d'une carte sans étiquette (ticket 92014f4f) ; au-delà de 80, refus nommé.
+    texte_sans_etiquette: str = Field(default="", max_length=1000)
 
 
 class PresentationsBody(BaseModel):
@@ -675,6 +677,7 @@ async def save_presentations_route(
                 )
                 for e in b.etiquettes
             ),
+            b.texte_sans_etiquette.strip(),
         )
         for b in body.presentations
     ]

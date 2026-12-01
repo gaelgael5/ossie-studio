@@ -6584,6 +6584,33 @@ body.split-dragging {
 .carto-tree-label-line { gap: 8px; flex-wrap: wrap; align-items: center; }
 .carto-tree-label-line > .select { width: 220px; flex: none; }
 .carto-presentation-columns-list { flex-wrap: wrap; gap: 6px; align-items: center; }
+/* Carte de capacités (ticket 92014f4f) : une rangée de chevrons, sous chacun une colonne
+   de cartes ; colonnes de largeur égale (réglée sur la grille), le bloc défile en largeur
+   au-delà de 6, pas la page. Les chevrons se chevauchent comme dans la rangée simple. */
+.carto-cap-band { min-width: 0; }
+.carto-cap-wrap { max-width: 100%; overflow-x: auto; padding-bottom: 6px; }
+.carto-cap-columns { display: grid; column-gap: 12px; list-style: none; margin: 0; padding: 4px 0 0; }
+.carto-cap-column { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.carto-cap-chevron { margin-right: -22px; min-width: 0; }
+.carto-cap-column:last-child > .carto-cap-chevron { margin-right: 0; }
+.carto-cap-chevron > .carto-chevron-link { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.carto-cap-column:nth-child(even) > .carto-cap-chevron { background: var(--muted-bg); }
+.carto-cap-column > .carto-cap-chevron.active { background: var(--primary); color: var(--primary-fg); }
+.carto-cap-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.carto-cap-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--panel);
+}
+.carto-cap-card-empty { border-style: dashed; }
+.carto-cap-card.active { border-color: var(--primary); box-shadow: inset 3px 0 0 var(--primary); }
+.carto-cap-card-name {
+  all: unset; cursor: pointer; font-weight: 600; color: var(--primary); overflow-wrap: anywhere;
+}
+.carto-cap-card-name:hover { text-decoration: underline; }
+.carto-cap-card-name:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.carto-cap-card > .carto-tree-tags { margin-left: 0; justify-content: flex-start; }
+.carto-cap-none { margin: 0; padding: 8px 2px; }
+.carto-presentation-empty-text { width: 260px; flex: none; }
 .carto-chevron-link:hover { text-decoration: underline; }
 .carto-chevron-order {
   font-family: var(--mono);
