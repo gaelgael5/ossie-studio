@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.cartographie.decision import new_decision_xml, parse_decision, with_detail
-from ossie_studio.cartographie.decision_tools import decision_toolbox
+from ossie_studio.cartographie.decision_tools import decision_attach_choices, decision_toolbox
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.mcp_surface.doc_paths import Operation, apply_xml
 from tests.conftest import create_plain_user, login
@@ -138,6 +138,41 @@ def test_sans_objet_detaille_toute_la_boite_sans_avertissement(carto: Cartograph
     assert decision_toolbox(carto, "decision/DEC-DISPARUE") == [group]
 
 
+# --- Rattacher après coup (ticket 1112c0c0) --------------------------------------------------
+
+
+def test_rattachables_d_une_donnee_d_entree(carto: Cartographie) -> None:
+    """Critère 1 : objets métier et objets de données seulement, triés par nom ; chacun
+    dit, s'il n'est pas relié à l'objet détaillé, la relation qui manque (Accès)."""
+    choices = decision_attach_choices(carto, "decision/DEC-REMISE", "inputData")
+    assert [c["nom"] for c in choices] == ["Client", "Grille tarifaire", "Panier"]
+    by_key = {c["cle"]: c for c in choices}
+    assert "relation_manquante" not in by_key["OBJ-CLIENT"]
+    assert by_key["OBJ-PANIER"]["relation_manquante"]["relation"] == "Access"
+    assert (by_key["DAT-TARIF"]["type"], by_key["DAT-TARIF"]["ref"]) == (
+        "objet-donnees",
+        "objet-donnees/DAT-TARIF",
+    )
+
+
+def test_rattachables_d_une_source_de_connaissance(carto: Cartographie) -> None:
+    """Critère 3 : contraintes, principes et représentations seulement ; Association quand
+    l'objet n'est pas relié."""
+    choices = decision_attach_choices(carto, "decision/DEC-REMISE", "knowledgeSource")
+    assert [c["cle"] for c in choices] == ["CTR-PLAFOND", "PRI-FIDELITE", "PRI-REGLE"]
+    by_key = {c["cle"]: c for c in choices}
+    assert by_key["PRI-FIDELITE"]["relation_manquante"]["relation"] == "Association"
+    assert "relation_manquante" not in by_key["PRI-REGLE"]
+
+
+def test_rattachables_sans_objet_detaille_ni_element_connu(carto: Cartographie) -> None:
+    """Décision non rattachée : les mêmes objets, sans avertissement. Élément inconnu
+    (décision, BKM…) : rien à proposer."""
+    choices = decision_attach_choices(carto, None, "inputData")
+    assert len(choices) == 3 and all("relation_manquante" not in c for c in choices)
+    assert decision_attach_choices(carto, "decision/DEC-REMISE", "decision") == []
+
+
 def test_le_xml_du_composant_est_du_dmn_1_6_lisible() -> None:
     """urban-dmn enregistre en DMN 1.6 (dessin DMNDI 1.5) : lu comme les autres
     versions, et les préfixes `dmn:` / `dmndi:` d'une modification XPath le désignent."""
@@ -180,6 +215,17 @@ async def test_api_boite_a_outils(space: ApiSpace) -> None:
     assert [g["id"] for g in tools["groupes"]] == ["lies", "autres"]
     assert tools["groupes"][0]["outils"][0]["cle"] == "OBJ-CLIENT"
     absent = await space.client.get(_url(space, "/DMN-ABSENTE/outils"))
+    assert (absent.status_code, absent.json()["error"]) == (404, "carto_decision_not_found")
+
+
+async def test_api_rattachables(space: ApiSpace) -> None:
+    await _create(space, "DMN-REMISE", "decision/DEC-REMISE")
+    answer = await space.client.get(_url(space, "/DMN-REMISE/rattachables?element=inputData"))
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["element"] == "inputData"
+    assert [o["cle"] for o in body["objets"]] == ["OBJ-CLIENT", "DAT-TARIF", "OBJ-PANIER"]
+    absent = await space.client.get(_url(space, "/DMN-ABSENTE/rattachables?element=inputData"))
     assert (absent.status_code, absent.json()["error"]) == (404, "carto_decision_not_found")
 
 

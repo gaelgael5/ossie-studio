@@ -172,6 +172,11 @@ function setup(options: { capabilities?: string[]; detail?: boolean; saveRefused
       } else if (p === `${BASE}/decisions/DMN-REMISE`) body = summary(detail)
       else if (p === `${BASE}/decisions/DMN-REMISE/contenu`) body = { key: 'DMN-REMISE', content: XML, references: REFERENCES }
       else if (p === `${BASE}/decisions/DMN-REMISE/outils`) body = detail ? TOOLS : { detail_of: null, groupes: [] }
+      else if (p === `${BASE}/decisions/DMN-REMISE/rattachables`) {
+        // Triés par nom, comme le serveur ; Panier n'est pas relié à l'objet détaillé.
+        const tools = [...TOOLS.groupes[0].outils, ...TOOLS.groupes[1].outils]
+        body = { element: 'inputData', objets: detail ? tools : tools.map((t) => ({ ...t, relation_manquante: undefined })) }
+      }
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -349,6 +354,80 @@ describe('Cartographie — sélecteur « Schéma / Table » d’accord avec l’
     await user.click(await screen.findByRole('button', { name: 'Poser Client (Donnée d’entrée)' }))
     await waitFor(() => expect(pressed('Schéma')).toBe('true'))
     expect(element.openedDecisionId).toBeUndefined()
+  })
+})
+
+describe('Cartographie — rattacher après coup un élément de la décision (ticket 1112c0c0)', () => {
+  type Attach = (context: { elementId: string; kind: string; reference?: { cle: string } }) => Promise<unknown>
+  const attachOf = (element: FakeDmn) => element.delegates.attach as Attach | undefined
+
+  it('la commande ouvre la fenêtre de choix des objets proposés, triés par nom (critère 1)', async () => {
+    const calls = setup()
+    const element = await readyEditor()
+    const attach = attachOf(element)
+    expect(attach).toBeDefined()
+    void attach!({ elementId: 'InputData_1', kind: 'inputData' })
+    const dialog = await screen.findByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    expect(within(dialog).getAllByRole('option').map((o) => o.textContent)).toEqual(['ClientOBJ-CLIENT', 'PanierOBJ-PANIER'])
+    expect(calls.some((c) => c.path.endsWith('/rattachables?element=inputData'))).toBe(true)
+  })
+
+  it('choisir « Client » : le composant reçoit la référence et le nom ; « modifié », sans avertissement (critères 2 et 5)', async () => {
+    setup()
+    const element = await readyEditor()
+    const answer = attachOf(element)!({ elementId: 'InputData_1', kind: 'inputData' })
+    const dialog = await screen.findByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    const user = userEvent.setup()
+    await user.click(within(dialog).getByRole('option', { name: /Client/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Rattacher' }))
+    await expect(answer).resolves.toEqual({ cle: 'OBJ-CLIENT', type: 'document-metier', nom: 'Client' })
+    expect(await screen.findByText('modifié, non enregistré')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Créer la relation' })).not.toBeInTheDocument()
+  })
+
+  it('l’objet actuel est indiqué ; annuler ne change rien (critère 4)', async () => {
+    setup()
+    const element = await readyEditor()
+    const answer = attachOf(element)!({ elementId: 'InputData_1', kind: 'inputData', reference: { cle: 'OBJ-PANIER' } })
+    const dialog = await screen.findByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    expect(within(dialog).getByRole('option', { name: /Panier/ })).toHaveAttribute('aria-selected', 'true')
+    const user = userEvent.setup()
+    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    await expect(answer).resolves.toBeNull()
+    expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument()
+  })
+
+  it('objet non relié à l’objet détaillé : avertissement et « Créer la relation » pré-remplie (critère 5)', async () => {
+    setup()
+    const element = await readyEditor()
+    void attachOf(element)!({ elementId: 'InputData_1', kind: 'inputData' })
+    const dialog = await screen.findByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    const user = userEvent.setup()
+    await user.click(within(dialog).getByRole('option', { name: /Panier/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Rattacher' }))
+    const warning = await screen.findByRole('status')
+    expect(warning).toHaveTextContent('Panier')
+    expect(within(warning).getByRole('button', { name: 'Créer la relation' })).toBeInTheDocument()
+  })
+
+  it('décision non rattachée (« Continuer sans ») : pas d’avertissement (critère 5)', async () => {
+    setup({ detail: false })
+    const prompt = await screen.findByRole('region', { name: 'Rattacher cette décision à un objet de la cartographie' })
+    const user = userEvent.setup()
+    await user.click(within(prompt).getByRole('button', { name: 'Continuer sans' }))
+    const element = await editor()
+    void attachOf(element)!({ elementId: 'InputData_1', kind: 'inputData' })
+    const dialog = await screen.findByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    await user.click(within(dialog).getByRole('option', { name: /Panier/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Rattacher' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Rattacher l’élément à un objet' })).not.toBeInTheDocument())
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('sans le droit d’écrire : pas de délégué, donc pas de commande « Rattacher » (critère 6)', async () => {
+    setup({ capabilities: ['cartographie:read'] })
+    const element = await editor()
+    expect(attachOf(element)).toBeUndefined()
   })
 })
 

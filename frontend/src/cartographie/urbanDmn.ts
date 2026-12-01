@@ -30,6 +30,20 @@ export interface DmnAddOptions extends DmnObjectRef {
   position?: { x: number; y: number }
 }
 
+/** Ce que reçoit le délégué « attach » (`AttachContext`, 0.1.1) : la commande
+ * « Rattacher » du composant, sur une Input Data ou une Knowledge Source existante. */
+export interface DmnAttachContext {
+  elementId: string
+  kind: 'inputData' | 'knowledgeSource'
+  /** La référence actuelle de l'élément, s'il en a une. */
+  reference?: DmnObjectRef
+}
+
+/** Un objet choisi : le composant pose la référence et renomme l'élément. */
+export interface DmnHostObject extends DmnObjectRef {
+  nom: string
+}
+
 export interface DmnReference extends DmnObjectRef {
   elementId: string
   nom: string
@@ -38,7 +52,11 @@ export interface DmnReference extends DmnObjectRef {
 export interface DmnElement extends HTMLElement {
   /** Lecture seule (0.1.1) : le même éditeur, verrouillé ; posé avant l'ajout à la page. */
   readOnly: boolean
-  delegates: { resolveObjectName?: (ref: DmnObjectRef) => string | undefined }
+  delegates: {
+    resolveObjectName?: (ref: DmnObjectRef) => string | undefined
+    /** Absent : pas de commande « Rattacher » (jamais en lecture seule). */
+    attach?: (context: DmnAttachContext) => Promise<DmnHostObject | null>
+  }
   setXml: (xml: string, options?: { referencedObjects?: ReadonlyArray<CartoDmnObject> }) => void
   getXml: () => string
   addReferencedNode: (options: DmnAddOptions) => string

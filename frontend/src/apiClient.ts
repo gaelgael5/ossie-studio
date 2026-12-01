@@ -3567,6 +3567,12 @@ export const api = {
     apiFetch<{ detail_of: string | null; groupes: CartoDmnToolGroup[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/outils`,
     ),
+  /** Les objets qu'un élément existant d'une décision peut désigner (rattachement après
+   *  coup, ticket 1112c0c0) : même forme qu'un outil, triés par nom. */
+  listCartoDecisionAttachable: (spaceId: string, branchId: string, key: string, element: string) =>
+    apiFetch<{ element: string; objets: CartoDmnTool[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}/rattachables?element=${encodeURIComponent(element)}`,
+    ),
   saveCartoDecision: (spaceId: string, branchId: string, key: string, content: string) =>
     apiFetch<CartoDecisionSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,

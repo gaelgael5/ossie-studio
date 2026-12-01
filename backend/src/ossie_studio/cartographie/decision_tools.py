@@ -153,3 +153,32 @@ def decision_toolbox(
         if chosen:
             groups.append({"id": group, "outils": [_tool(space, r, detail, cat) for r in chosen]})
     return groups
+
+
+# Ce qu'un élément du dessin peut désigner, par élément DMN (table `decision.ATTACHABLE`).
+_ATTACHABLE_BY_ELEMENT: dict[str, tuple[str, ...]] = {
+    INPUT_DATA: ATTACHABLE["input_data"],
+    KNOWLEDGE_SOURCE: ATTACHABLE["knowledge_source"],
+}
+
+
+def decision_attach_choices(
+    space: Cartographie, detail_of: str | None, element: str, cat: Catalog | None = None
+) -> list[dict[str, Any]]:
+    """Les objets qu'un élément existant du dessin peut désigner (rattachement après coup,
+    délégué « attach » d'urban-dmn, ticket 1112c0c0) : objets métier et objets de données
+    pour une Input Data ; contraintes, principes et représentations pour une Knowledge
+    Source. Triés par nom. Chacun a la forme d'un outil : s'il n'est pas relié à l'objet
+    détaillé, la relation qui manque (même règle qu'à la pose). Élément inconnu : aucun."""
+    allowed = _ATTACHABLE_BY_ELEMENT.get(element)
+    if allowed is None:
+        return []
+    cat = cat or catalog()
+    detail = space.resolve(detail_of)
+    refs = [r for r in space.objects if (space.archimate(r) or "") in allowed]
+
+    def name(ref: str) -> tuple[str, str]:
+        obj = space.objects[ref][1]
+        return ((obj.name or obj.key).casefold(), obj.key)
+
+    return [_tool(space, r, detail, cat) for r in sorted(refs, key=name)]

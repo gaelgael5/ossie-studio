@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
@@ -13,6 +13,7 @@ import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
+import { ObjectPickerDialog } from './ProcessDialogs'
 import { DecisionEditor } from './DecisionEditor'
 import type { DecisionView } from './DecisionEditor'
 import { DecisionToolbox } from './DecisionToolbox'
@@ -20,7 +21,7 @@ import { DECISIONS_TAB_PATH } from './DecisionsTab'
 import { cartoObjectPath } from './ObjectsTab'
 import { RelateDialog } from './RelateDialog'
 import { freePosition } from './urbanDmn'
-import type { DmnElement } from './urbanDmn'
+import type { DmnAttachContext, DmnElement, DmnHostObject } from './urbanDmn'
 
 // Page d'une décision DMN (on y arrive par « Ouvrir », par l'import ou par « Ouvrir le
 // détail DMN » de la fiche d'un objet ; ticket c5a78542). L'éditeur urban-dmn s'y installe
@@ -33,7 +34,10 @@ import type { DmnElement } from './urbanDmn'
 // XML rendu par le composant (comme tout fichier DMN) avant de l'écrire ; Ctrl+S, et une
 // garde en quittant l'écran. Sans le droit « Cartographie : modifier » : le même éditeur,
 // en lecture seule (urban-dmn 0.1.1, ticket 9bdd5298), sans boîte à outils, sans
-// enregistrement ni rattachement ; le sélecteur « Schéma / Table » reste.
+// enregistrement ni rattachement ; le sélecteur « Schéma / Table » reste. La commande
+// « Rattacher » de l'éditeur (une donnée d'entrée ou une source de connaissance déjà dans
+// le dessin, ticket 1112c0c0) ouvre la fenêtre de choix d'Ossie ; un objet non relié à
+// l'objet détaillé amène le même avertissement qu'à la pose. Rien n'est créé d'office.
 
 const EDITOR_ID = 'carto-decision'
 const KNOWN_RELATIONS = ['Access', 'Association']
@@ -59,6 +63,7 @@ export function CartoDecisionPage() {
 /** Un objet posé qui n'est pas relié à l'objet détaillé. */
 type Warning = { ref: string; missing: CartoDmnMissing }
 type Relating = { ref: string; source: CartoObjectSummary; target: CartoObjectSummary; archimate: string }
+type Picking = { choices: CartoDmnTool[]; current?: string; resolve: (chosen: CartoDmnTool | null) => void }
 
 function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; branchId: string; decisionKey: string }) {
   const { t } = useTranslation()
@@ -72,6 +77,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const [view, setView] = useState<DecisionView>('schema')
   const [warnings, setWarnings] = useState<Warning[]>([])
   const [relating, setRelating] = useState<Relating | null>(null)
+  const [picking, setPicking] = useState<Picking | null>(null)
   // L'éditeur est ouvert (la boîte à outils pose dedans).
   const [ready, setReady] = useState(false)
   const summaryKey = ['carto-decision', spaceId, branchId, decisionKey]
@@ -149,9 +155,27 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
     }
     editor.addReferencedNode({ cle: tool.cle, type: tool.type, kind: tool.element, nom: tool.nom, position })
     setDirty(true)
+    warnIfMissing(tool)
+  }
+  // Un objet choisi (posé ou rattaché après coup) qui n'est pas relié à l'objet détaillé.
+  const warnIfMissing = (tool: CartoDmnTool) => {
     const missing = tool.relation_manquante
     if (missing) setWarnings((current) => [...current.filter((w) => w.ref !== tool.ref), { ref: tool.ref, missing }])
   }
+  // Délégué « attach » du composant : il pose la référence et le nom de l'objet rendu.
+  const attach = useCallback(
+    async (context: DmnAttachContext): Promise<DmnHostObject | null> => {
+      const answer = await api.listCartoDecisionAttachable(spaceId, branchId, decisionKey, context.kind)
+      const chosen = await new Promise<CartoDmnTool | null>((resolve) =>
+        setPicking({ choices: answer.objets, current: context.reference?.cle, resolve }),
+      )
+      if (!chosen) return null
+      setDirty(true)
+      warnIfMissing(chosen)
+      return { cle: chosen.cle, type: chosen.type, nom: chosen.nom }
+    },
+    [spaceId, branchId, decisionKey],
+  )
   const relate = (warning: Warning) => {
     // La relation qui manque désigne ses extrémités par `type/CLÉ` (ticket 421832ee).
     const found = (ref: string) => summaries?.find((o) => o.ref === ref)
@@ -283,6 +307,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                 readOnly={!editing}
                 onChanged={editing ? () => setDirty(true) : undefined}
                 onViewChange={setView}
+                attach={editing ? attach : undefined}
                 onReady={(opened) => {
                   element.current = opened
                   setReady(true)
@@ -301,6 +326,20 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
           decision={data}
           choices={choices}
           onClose={() => setAttaching(false)}
+        />
+      ) : null}
+      {picking ? (
+        <ObjectPickerDialog
+          choices={picking.choices}
+          current={picking.current}
+          onChoose={(chosen) => {
+            picking.resolve(picking.choices.find((c) => c.cle === chosen.cle) ?? null)
+            setPicking(null)
+          }}
+          onCancel={() => {
+            picking.resolve(null)
+            setPicking(null)
+          }}
         />
       ) : null}
       {relating && catalog.data && summaries ? (
