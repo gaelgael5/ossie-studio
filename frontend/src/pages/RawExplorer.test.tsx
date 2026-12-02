@@ -173,8 +173,13 @@ function searchBody(u: URL) {
         counts[key] = (counts[key] ?? 0) + 1
       }
     }
+  // Contrats complets : trouvés par chaque mot du texte dans leur nom d'origine ou leur titre.
+  const words = q.split(/\s+/).filter(Boolean)
+  const haystack = `${PICKUP_CONTRACT.source} ${PICKUP_CONTRACT.title}`.toLowerCase()
+  const contracts = words.length && words.every((w) => haystack.includes(w)) ? [PICKUP_CONTRACT] : []
   return {
     results,
+    contracts,
     tree_counts,
     truncated: false,
     facets: {
@@ -184,6 +189,16 @@ function searchBody(u: URL) {
       badges: uniq(scope.flatMap((o) => o.badges)),
     },
   }
+}
+
+const PICKUP_CONTRACT = {
+  path: 'api/openapi_pickup_modules_ingress_v0.3.contrat.full.openapi.yaml',
+  source: 'docs/specs/openapi_pickup_modules_ingress_v0.3.yaml',
+  title: 'Pickup modules inbound events API',
+  version: '0.3',
+  operations: 4,
+  format: 'openapi',
+  in_source: 'crm',
 }
 
 const DECLARED = {
@@ -505,6 +520,18 @@ describe('RawExplorer', () => {
     expect(screen.getByText(/1 objet\(s\) trouvé\(s\)/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Effacer les critères' }))
     expect(await screen.findByText('Status')).toBeInTheDocument()
+  })
+
+  it('la recherche trouve un contrat complet par les mots de son nom d’origine et l’ouvre dans sa source', async () => {
+    mockApi({ sources: [...SOURCES.sources, { ...SOURCES.sources[0], slug: 'crm', label: 'CRM' }] })
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app')
+    await user.type(await screen.findByLabelText('Rechercher un objet'), 'pickup ingress')
+    expect(await screen.findByText('Pickup modules inbound events API · 0.3')).toBeInTheDocument()
+    await user.click(screen.getByText('Pickup modules inbound events API · 0.3'))
+    const loc = screen.getByTestId('loc').textContent ?? ''
+    expect(loc).toContain('source=crm')
+    expect(loc).toContain('open=api%2Fopenapi_pickup_modules_ingress_v0.3.contrat.full.openapi.yaml')
   })
 
   it('filtre par nature dans le dossier courant', async () => {

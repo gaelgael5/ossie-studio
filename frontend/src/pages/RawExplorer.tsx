@@ -571,8 +571,10 @@ export function RawExplorer({
     searching || (familyFilter && familyFilter !== 'markdown') ? [] : (folder.data?.documents ?? [])
   // Contrat complet (ticket e79d008f) : de la famille de son format (OpenAPI, GraphQL,
   // WSDL ; ticket 072448de).
+  // Pendant une recherche, ceux que le texte trouve (Gael, 02/12/2026 : rechercher sur
+  // les noms des contrats d'origine) ; le serveur applique déjà la famille.
   const shownContracts = searching
-    ? []
+    ? (results.data?.contracts ?? [])
     : (folder.data?.contracts ?? []).filter((c) => !familyFilter || (c.format ?? 'openapi') === familyFilter)
   const hasContent = searching ? !!results.data : !!folder.data
 
@@ -1093,7 +1095,9 @@ export function RawExplorer({
               folderLabel={folderLabel}
               onOpenFolder={(p) => go({ path: p, sel: null })}
               onSelect={selectObject}
-              onOpenItem={(file) => go({ open: file, sel: file })}
+              onOpenItem={(file, inSource) =>
+                go({ ...(inSource && inSource !== sourceSlug ? { source: inSource } : {}), open: file, sel: file })
+              }
               excludedBy={excludedBy}
               exposedBy={exposedBy}
               refMenu={(o) => (
@@ -1123,7 +1127,9 @@ export function RawExplorer({
               folderLabel={folderLabel}
               onOpenFolder={(p) => go({ path: p, sel: null })}
               onSelect={selectObject}
-              onOpenItem={(file) => go({ open: file, sel: file })}
+              onOpenItem={(file, inSource) =>
+                go({ ...(inSource && inSource !== sourceSlug ? { source: inSource } : {}), open: file, sel: file })
+              }
               exposedBy={exposedBy}
               refMenu={(o) => (
                 <RefMenu
@@ -1395,7 +1401,8 @@ interface ContentProps {
   onSelect: (file: string, source?: string) => void
   excludedBy?: (path: string) => string | null
   /** Double-clic : vue exclusive d'un objet, ou document en pleine page. */
-  onOpenItem?: (file: string) => void
+  /** `inSource` : la source qui porte l'élément, quand elle n'est pas la source ouverte. */
+  onOpenItem?: (file: string, inSource?: string) => void
   /** Compteur « référencé par » d'un objet, avec son menu déroulant. */
   refMenu?: (obj: RawObjectItem) => ReactNode
   /** Ce que l'espace Contrats expose d'un chemin d'origine (ticket 072448de). */
@@ -1461,7 +1468,7 @@ function Tiles({
                 key={c.path}
                 type="button"
                 className="raw-tile raw-tile-contract"
-                onClick={() => onOpenItem?.(c.path)}
+                onClick={() => onOpenItem?.(c.path, c.in_source)}
               >
                 <span className={`raw-glyph raw-glyph-oas raw-glyph-${format}`}>{CONTRACT_GLYPHS[format]}</span>
                 {/* Le nom en dur est le repère (Gael : « pour comprendre que c'est
@@ -1687,7 +1694,7 @@ function ListView({
             <tr
               key={`oas:${c.path}`}
               className="row-clickable"
-              onClick={() => onOpenItem?.(c.path)}
+              onClick={() => onOpenItem?.(c.path, c.in_source)}
             >
               <td>
                 <span className={`raw-glyph-sm raw-glyph-oas raw-glyph-${c.format ?? 'openapi'}`}>

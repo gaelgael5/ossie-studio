@@ -703,6 +703,8 @@ export interface RawContractItem {
   operations: number
   /** openapi | graphql | wsdl : le format de la copie (ticket 072448de). */
   format: ContratFormat
+  /** Recherche seulement : la source qui le porte (`source` est le contrat d'origine). */
+  in_source?: string
 }
 
 /** Ce que transporte un schéma, mis en mots par l'écran. */
@@ -965,6 +967,8 @@ export interface RawSearchCriteria {
 
 export interface RawSearchResponse {
   results: RawSearchResult[]
+  /** Contrats complets trouvés par le texte (nom d'origine, titre, version, chemin). */
+  contracts?: RawContractItem[]
   truncated: boolean
   /** Par source cherchée : objets correspondants par dossier (sous-dossiers compris, « » = source). */
   tree_counts: Record<string, Record<string, number>>
