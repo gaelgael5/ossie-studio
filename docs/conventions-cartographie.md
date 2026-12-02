@@ -532,7 +532,7 @@ de document, rattachement écrit dans le document, import possible non rattaché
 
 ### L'éditeur d'une séquence
 
-Le composant `urban-sequence` (paquet `urban-sequence==0.1.0`) est servi par l'application
+Le composant `urban-sequence` (paquet `urban-sequence==0.1.1`) est servi par l'application
 sous `/api/sequence` (`urban_sequence.mount`, sans cache comme les autres éditeurs). Routes
 sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartographie_sequences.py`) :
 
