@@ -42,6 +42,7 @@ from ossie_studio.cartographie.diagram import CLEANED_ON_OPEN, list_diagrams, re
 from ossie_studio.cartographie.diagram import WARNINGS as DIAGRAM_WARNINGS
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.process import list_processes, read_process
+from ossie_studio.cartographie.sequence import list_sequences, read_sequence
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.doc_index.extract import ANY_TYPE
 from ossie_studio.doc_index.store import IndexedRow
@@ -228,7 +229,9 @@ class CartoRule:
     permise par les règles effectives du type source, clés en double…), puis, avec le
     même espace lu, les modèles (fichier, règles, graphique), les processus BPMN
     (ticket 8b97e443 ; sans le contrôle XSD, trop lourd pour chaque passe) et les
-    décisions DMN (ticket c68594d6). Un fichier
+    décisions DMN (ticket c68594d6), puis les diagrammes de séquence (ticket 587af259 :
+    l'en-tête Mermaid et les références de l'annexe ; la lecture complète du Mermaid
+    attend le parseur du paquet urban-sequence). Un fichier
     de règles partagé par plusieurs modèles ne donne qu'une ligne par problème."""
 
     name = "carto"
@@ -250,6 +253,12 @@ class CartoRule:
         for key in list_decisions(view):
             try:
                 problems += read_decision(view, key, space=space).problems
+            except CartographieError:
+                continue
+        # Les diagrammes de séquence (epic « Cartographie — diagrammes de séquence »).
+        for key in list_sequences(view):
+            try:
+                problems += read_sequence(view, key, space=space).problems
             except CartographieError:
                 continue
         out: list[Finding] = []

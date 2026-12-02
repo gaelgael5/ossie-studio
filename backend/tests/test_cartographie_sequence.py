@@ -288,3 +288,15 @@ def test_parse_sequence_ne_lit_que_l_annexe() -> None:
     demande le parseur du paquet urban-sequence (ticket « Parseur Python en lecture »)."""
     sequence = parse_sequence(CONTRACT, "items:\n  Z:\n    objet: application/APP-ERP\n")
     assert [(lk.item, lk.kind) for lk in sequence.links] == [("Z", "objet")]
+
+
+def test_la_validation_avant_publication_voit_les_sequences(root: Path) -> None:
+    """La règle « carto » de la publication remonte les signalements des séquences :
+    une référence cassée bloque, une séquence correcte ne dit rien."""
+    from ossie_studio.doc_index.rules import CartoRule
+
+    _put(root, "SEQ-COMMANDE", CONTRACT, ANNEX)
+    assert [f for f in CartoRule().check(root) if "sequences/" in f.path] == []
+    _put(root, "SEQ-CASSEE", CONTRACT, "items:\n  m-7f3a:\n    flux: flux/FLX-ABSENT\n")
+    found = [(f.level, f.message_code) for f in CartoRule().check(root) if "sequences/" in f.path]
+    assert found == [("error", "sequence_flow_unknown")]

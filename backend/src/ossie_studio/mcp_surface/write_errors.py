@@ -65,6 +65,10 @@ _FORMAT_CODES = frozenset(
         "carto_decision_unreadable",
         "carto_decision_not_dmn",
         "carto_decision_invalid",
+        "carto_sequence_not_mermaid",
+        "carto_sequence_annex_unreadable",
+        "carto_sequence_invalid",
+        "carto_sequence_key_invalid",
         # L'espace Contrats (ticket 118300dc) : refus de forme du manifeste, d'un dépôt
         # ou d'un document → le standard « contrat ».
         "contract_key_invalid",

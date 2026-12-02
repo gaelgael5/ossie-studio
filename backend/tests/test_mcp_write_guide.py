@@ -55,6 +55,27 @@ FIXTURE: dict[str, str] = {
     "cartographie/objets/decision/dec-remise.yaml": (
         "cle: DEC-REMISE\ntype: decision\nnom: Remise client\n"
     ),
+    # Une interaction détaillée en séquence, deux applications et un flux, pour le
+    # standard des diagrammes de séquence.
+    "cartographie/types/interaction-applicative.schema.yaml": (
+        "title: Interaction applicative\nx-archimate: ApplicationInteraction\n"
+        "x-details: sequence\ntype: object\n"
+    ),
+    "cartographie/types/application.schema.yaml": (
+        "title: Application\nx-archimate: ApplicationComponent\ntype: object\n"
+    ),
+    "cartographie/types/flux.schema.yaml": "title: Flux\nx-archimate: Flow\ntype: object\n",
+    "cartographie/objets/interaction-applicative/int-commande.yaml": (
+        "cle: INT-COMMANDE\ntype: interaction-applicative\nnom: Commande\n"
+    ),
+    "cartographie/objets/application/app-boutique.yaml": (
+        "cle: APP-BOUTIQUE\ntype: application\nnom: Boutique\n"
+    ),
+    "cartographie/objets/application/app-erp.yaml": "cle: APP-ERP\ntype: application\nnom: ERP\n",
+    "cartographie/objets/flux/flx-commande.yaml": (
+        "cle: FLX-COMMANDE\ntype: flux\nsource: application/APP-BOUTIQUE\n"
+        "cible: application/APP-ERP\nnom: Commande\n"
+    ),
     "cartographie/regles/standard.rules.yaml": "lang: fr\n",
     # Une source, pour les règles de tri (ticket 71347227).
     "sources/ventes/manifest.yaml": dump_manifest(
