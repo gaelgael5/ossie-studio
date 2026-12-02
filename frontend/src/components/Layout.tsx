@@ -9,6 +9,9 @@ import { useWorkspace } from '../workspace'
 import { DraftBar, DraftViewSelect, draftQuery } from './DraftBar'
 import { useBranchHead } from '../useBranchHead'
 import { Brand } from './Brand'
+import { CompanionDock } from '../companion/CompanionDock'
+import { CompanionToggle } from '../companion/CompanionToggle'
+import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
 
 /** Un item du menu principal. `to` absent = module pas encore construit. */
 interface NavItem {
@@ -108,14 +111,24 @@ export function Layout({ children }: { children: ReactNode }) {
   const can = (capability?: string) => !capability || caps.includes(capability)
 
   return (
-    <div className="app-shell">
-      <AppNav userEmail={user.email} can={can} />
-      <div className="page">
-        <BranchDraftBar />
-        {children}
-      </div>
-    </div>
+    <CompanionProvider email={user.email}>
+      <AppShell>
+        <AppNav userEmail={user.email} can={can} />
+        <CompanionDock>
+          <div className="page">
+            <BranchDraftBar />
+            {children}
+          </div>
+        </CompanionDock>
+      </AppShell>
+    </CompanionProvider>
   )
+}
+
+/** Volet du compagnon ouvert : la fenêtre se partage, chaque côté défile seul. */
+function AppShell({ children }: { children: ReactNode }) {
+  const companion = useCompanion()
+  return <div className={`app-shell${companion?.open ? ' app-shell-docked' : ''}`}>{children}</div>
 }
 
 // Pages sans rapport avec le contenu d'une branche : les Réglages (globaux) et
@@ -287,6 +300,7 @@ function AppNav({
       </div>
       <div className="topnav-right">
         <WorkspaceChips />
+        <CompanionToggle />
         {branchDraft.shown ? (
           <DraftViewSelect spaceId={branchDraft.spaceId as string} branchId={branchDraft.branchId as string} />
         ) : null}

@@ -56,6 +56,8 @@ class _Live:
     mcp_token: SecretValue = field(repr=False)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     last_used: float = field(default_factory=time.monotonic)
+    # Session neuve : le moteur ne connaît pas encore la conversation stockée.
+    fresh: bool = True
 
 
 class CompanionSessions:
@@ -75,16 +77,22 @@ class CompanionSessions:
         self._opening: dict[SessionKey, asyncio.Lock] = {}
 
     async def stream(
-        self, user_id: uuid.UUID, companion_id: str, prompt: str, mcp_url: str
+        self,
+        user_id: uuid.UUID,
+        companion_id: str,
+        prompt: str,
+        mcp_url: str,
+        replay: str = "",
     ) -> AsyncIterator[CompanionEvent]:
         """Prépare le tour — les refus (compagnon inconnu, non accepté, jeton,
         licence, tour en cours) sont levés ici, avant toute réponse — puis rend
-        le générateur de la réponse."""
+        le générateur de la réponse. `replay` (les échanges stockés) n'est envoyé
+        qu'au premier tour d'une session neuve, par exemple après un redémarrage."""
         live = await self._prepare(user_id, companion_id, mcp_url)
-        return self._turn(live, user_id, companion_id, prompt)
+        return self._turn(live, user_id, companion_id, prompt, replay)
 
     async def _turn(
-        self, live: _Live, user_id: uuid.UUID, companion_id: str, prompt: str
+        self, live: _Live, user_id: uuid.UUID, companion_id: str, prompt: str, replay: str
     ) -> AsyncIterator[CompanionEvent]:
         # Verrou pris dans le générateur, non dans `stream` : un flux jamais
         # parcouru (navigateur parti avant la première ligne) ne le garde pas.
@@ -93,6 +101,9 @@ class CompanionSessions:
             yield CompanionEvent(type="done")
             return
         async with live.lock:
+            if live.fresh:
+                prompt = replay + prompt
+                live.fresh = False
             try:
                 async for event in live.session.send(prompt):
                     yield event

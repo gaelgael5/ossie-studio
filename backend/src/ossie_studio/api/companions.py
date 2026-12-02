@@ -13,6 +13,7 @@ jeton, licence…) sont des réponses d'erreur ordinaires, avec leur code.
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -22,7 +23,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.common import CurrentUser
 from ossie_studio.companions import errors as companion_errors
-from ossie_studio.companions.catalog import CATALOG
+from ossie_studio.companions.catalog import BY_ID, CATALOG
+from ossie_studio.companions.conversation import (
+    ReplyRecorder,
+    db_add_message,
+    db_clear_messages,
+    db_list_messages,
+    replay_prefix,
+)
 from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.runtime import CompanionEvent
 from ossie_studio.companions.sessions import CompanionSessions
@@ -50,9 +58,26 @@ _STATUS = {
 }
 
 
+class ContextObject(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: str = Field(max_length=100)
+    key: str = Field(max_length=500)
+
+
+class MessageContext(BaseModel):
+    """Ce que la personne regarde quand elle écrit : l'écran (chemin de l'IHM) et,
+    s'il y en a un, l'objet sélectionné (type, clé ou chemin)."""
+
+    model_config = ConfigDict(extra="forbid")
+    screen: str = Field(max_length=500)
+    object: ContextObject | None = None
+
+
 class MessageIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    text: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
+    # Bornes vérifiées dans la route, pour un refus nommé (jamais une troncature).
+    text: str
+    context: MessageContext | None = None
 
 
 def _sessions(request: Request) -> CompanionSessions:
@@ -60,9 +85,45 @@ def _sessions(request: Request) -> CompanionSessions:
     return sessions
 
 
-async def _sse(events: AsyncIterator[CompanionEvent]) -> AsyncIterator[str]:
-    async for event in events:
-        yield f"data: {json.dumps(event.payload(), ensure_ascii=False)}\n\n"
+def _companion_or_404(companion_id: str) -> None:
+    if companion_id not in BY_ID:
+        raise ApiError(companion_errors.COMPANION_UNKNOWN, status_code=404)
+
+
+def _prompt(body: MessageIn) -> str:
+    """Le message tel que le compagnon le reçoit : précédé du contexte d'écran."""
+    if body.context is None:
+        return body.text
+    where = f"screen {body.context.screen}"
+    if body.context.object is not None:
+        where += f"; selected {body.context.object.type} {body.context.object.key}"
+    return f"[Ossie-studio context: {where}]\n\n{body.text}"
+
+
+async def _relay(
+    request: Request,
+    user_id: uuid.UUID,
+    companion_id: str,
+    events: AsyncIterator[CompanionEvent],
+) -> AsyncIterator[str]:
+    """Relaie la réponse en SSE et la stocke à la fin du tour, même interrompu."""
+    recorder = ReplyRecorder()
+    try:
+        async for event in events:
+            recorder.add(event)
+            yield f"data: {json.dumps(event.payload(), ensure_ascii=False)}\n\n"
+    finally:
+        if recorder.content or recorder.tools or recorder.error:
+            async with request.app.state.pool.acquire() as conn:
+                await db_add_message(
+                    conn,
+                    user_id,
+                    companion_id,
+                    "assistant",
+                    recorder.content,
+                    recorder.tools,
+                    recorder.error,
+                )
 
 
 @router.get("")
@@ -79,24 +140,49 @@ async def list_available(conn: ConnDep, user: CurrentUser) -> list[dict[str, Any
         )
     }
     return [
-        {"id": c.id, "label": c.label, "linked": c.id in linked}
+        {"id": c.id, "label": c.label, "linked": c.id in linked, "max_chars": MAX_PROMPT_CHARS}
         for c in CATALOG
         if c.id in accepted
     ]
 
 
+@router.get("/{companion_id}/conversation")
+async def get_conversation(companion_id: str, conn: ConnDep, user: CurrentUser) -> dict[str, Any]:
+    _companion_or_404(companion_id)
+    messages = await db_list_messages(conn, user.id, companion_id)
+    return {"messages": [m.payload() for m in messages]}
+
+
+@router.delete("/{companion_id}/conversation", status_code=204)
+async def clear_conversation(
+    companion_id: str, conn: ConnDep, request: Request, user: CurrentUser
+) -> None:
+    """« Nouvelle conversation » : vidée en base, et la session du moteur fermée pour
+    que la suivante reparte sans les échanges précédents."""
+    _companion_or_404(companion_id)
+    await db_clear_messages(conn, user.id, companion_id)
+    await _sessions(request).reset(user.id, companion_id)
+
+
 @router.post("/{companion_id}/messages")
 async def send_message(
-    companion_id: str, body: MessageIn, request: Request, user: CurrentUser
+    companion_id: str, body: MessageIn, conn: ConnDep, request: Request, user: CurrentUser
 ) -> StreamingResponse:
+    if not body.text.strip():
+        raise ApiError("invalid_request", status_code=400, fields=["companion_message_empty"])
+    if len(body.text) > MAX_PROMPT_CHARS:
+        raise ApiError("invalid_request", status_code=400, fields=["companion_message_too_long"])
+    history = await db_list_messages(conn, user.id, companion_id)
     try:
         events = await _sessions(request).stream(
-            user.id, companion_id, body.text, resource_url(request)
+            user.id, companion_id, _prompt(body), resource_url(request), replay_prefix(history)
         )
     except CompanionError as exc:
         raise ApiError(exc.code, status_code=_STATUS[exc.code]) from exc
+    # Stocké tel que tapé (sans le contexte), une fois le tour accepté.
+    await db_add_message(conn, user.id, companion_id, "user", body.text)
     return StreamingResponse(
-        _sse(events),
+        _relay(request, user.id, companion_id, events),
         media_type="text/event-stream",
         # Pas de mise en tampon par un relais : chaque fragment part aussitôt.
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

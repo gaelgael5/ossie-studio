@@ -2532,6 +2532,68 @@ export interface CompanionAvailable {
   id: string
   label: string
   linked: boolean
+  /** Longueur maximale d'un message : au-delà, refusé (jamais tronqué). */
+  max_chars: number
+}
+
+/** Un message de la conversation stockée (ticket 39c6c26c). */
+export interface CompanionMessage {
+  id: number
+  role: 'user' | 'assistant'
+  content: string
+  tools: { tool: string; success: boolean }[]
+  error: string | null
+  created_at: string
+}
+
+/** Un fragment de la réponse, reçu au fil de l'eau (SSE). */
+export interface CompanionEvent {
+  type: 'delta' | 'message' | 'tool_start' | 'tool_end' | 'error' | 'done'
+  text?: string
+  tool?: string
+  tool_call_id?: string
+  success?: boolean
+  code?: string
+}
+
+/** Ce que la personne regarde quand elle écrit : l'écran, et l'objet sélectionné s'il y en a un. */
+export interface CompanionContext {
+  screen: string
+  object?: { type: string; key: string }
+}
+
+/** Envoie un message et rend la réponse fragment par fragment. Un refus avant la
+ * réponse (compte non relié, compagnon refusé…) lève `ApiRequestError` comme
+ * `apiFetch`. Hors TanStack Query par nature (flux) : appelé depuis une mutation. */
+async function streamCompanionMessage(
+  id: string,
+  body: { text: string; context?: CompanionContext },
+  onEvent: (event: CompanionEvent) => void,
+): Promise<void> {
+  const response = await fetch(`/api/companions/${encodeURIComponent(id)}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const text = await response.text()
+    throw new ApiRequestError((text ? JSON.parse(text) : {}) as ApiErrorBody, response.status)
+  }
+  if (!response.body) return
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += value
+    let cut = buffer.indexOf('\n\n')
+    while (cut >= 0) {
+      const line = buffer.slice(0, cut).trim()
+      buffer = buffer.slice(cut + 2)
+      if (line.startsWith('data: ')) onEvent(JSON.parse(line.slice(6)) as CompanionEvent)
+      cut = buffer.indexOf('\n\n')
+    }
+  }
 }
 
 /** Le paramétrage des inscriptions (ticket 1061cd69). */
@@ -3287,6 +3349,11 @@ export const api = {
       body: JSON.stringify({ accepted }),
     }),
   getCompanions: () => apiFetch<CompanionAvailable[]>('/api/companions'),
+  getCompanionConversation: (id: string) =>
+    apiFetch<{ messages: CompanionMessage[] }>(`/api/companions/${encodeURIComponent(id)}/conversation`),
+  clearCompanionConversation: (id: string) =>
+    apiFetch<void>(`/api/companions/${encodeURIComponent(id)}/conversation`, { method: 'DELETE' }),
+  streamCompanionMessage,
   // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
   getSignupSettings: () => apiFetch<SignupSettings>('/api/signup/settings'),
   saveSignupSettings: (body: SignupSettingsBody) =>

@@ -56,6 +56,7 @@ import { VIEW_FORMATS } from './viewFormats'
 import { objectColor } from '../propertyGrid/controls'
 import { lazyChunk } from '../lazyChunk'
 import { WikiHelp } from '../components/WikiHelp'
+import { useCompanionSelection } from '../companion/CompanionProvider'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
 // (/cartographie/objets/<clé>) ou à créer (/cartographie/objets/nouveau) :
@@ -99,6 +100,8 @@ export function CartoObjectPage() {
   // La fiche d'un objet : son type et sa clé (ticket 421832ee, une clé n'est unique que
   // dans son type) ; sans eux, un nouvel objet.
   const { type = '', key = '' } = useParams()
+  // L'objet affiché accompagne les messages au compagnon (volet, ticket 39c6c26c).
+  useCompanionSelection(type && key ? { type, key } : null)
   const objectRef = type && key ? `${type}/${key}` : ''
   if (!ws.spaceId || !ws.branchId) {
     return (

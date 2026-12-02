@@ -120,7 +120,7 @@ async def test_reglage_complet_accepte_et_visible_pour_les_utilisateurs(
 
     ana = await _ready(app, "ana@example.org", ["spaces:read"])
     assert (await ana.get("/api/companions")).json() == [
-        {"id": GITHUB_COPILOT, "label": "GitHub Copilot", "linked": True}
+        {"id": GITHUB_COPILOT, "label": "GitHub Copilot", "linked": True, "max_chars": 20_000}
     ]
 
 
