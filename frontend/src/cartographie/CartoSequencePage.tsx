@@ -1,27 +1,48 @@
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { CartoProblem, CartoSequenceDetail } from '../apiClient'
-import { errorMessages } from '../errors'
+import type { CartoProblem, CartoSequenceDetail, CartoSequenceObjectTool } from '../apiClient'
+import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { WikiHelp } from '../components/WikiHelp'
 import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
+import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { longDate } from './dates'
 import { cartoObjectPath } from './ObjectsTab'
 import { AttachSequenceDialog } from './SequenceDialogs'
+import { SequenceEditor } from './SequenceEditor'
+import type { SequenceView } from './SequenceEditor'
+import { SequenceInspector } from './SequenceInspector'
+import { SequenceToolbox } from './SequenceToolbox'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
+import { participantAlias, sequenceErrorOf } from './urbanSequence'
+import type { SequenceBlockType, SequenceElement, SequenceItem, SequenceModel, SequencePatch } from './urbanSequence'
 
 // Page d'un diagramme de séquence (on y arrive par « Ouvrir », par la création, par
 // l'import ou par « Ouvrir le détail séquence » de la fiche d'un objet ; epic
-// « Cartographie — diagrammes de séquence »), reprise de celle d'une décision : en-tête
-// (nom, clé, objet détaillé, état), rattacher / détacher, supprimer, problèmes trouvés à la
-// lecture. L'éditeur graphique viendra avec le composant urban-sequence : en attendant, le
-// Mermaid et l'annexe sont montrés tels qu'ils sont rangés, en lecture seule. Sans le droit
-// « Cartographie : modifier », aucune action d'écriture n'est proposée.
+// « Cartographie — diagrammes de séquence »), sur le modèle de celle d'une décision :
+// en-tête (nom, clé, objet détaillé, état), rattacher / détacher, supprimer, problèmes
+// trouvés à la lecture, puis l'éditeur `urban-sequence` en pleine fenêtre. À gauche la
+// boîte à outils d'Ossie (celle du composant est masquée) : participants, messages, notes,
+// blocs autour de la sélection, et tous les objets de l'espace (un clic ajoute un
+// participant qui représente l'objet). À droite le panneau de propriétés d'Ossie (la
+// fenêtre intégrée du composant est empêchée) : l'élément sélectionné dans la property
+// grid, ses modifications renvoyées au composant ; sans sélection, la séquence et ses
+// fichiers. « Enregistrer » (et Ctrl+S) envoie ce que rend le composant (`getSource()`) ;
+// le serveur contrôle la séquence avant de l'écrire ; une garde en quittant l'écran. Sans
+// le droit « Cartographie : modifier » : le même éditeur en lecture seule, sans boîte à
+// outils, sans enregistrement ni action d'écriture.
+
+const EDITOR_ID = 'carto-sequence'
+// Clés de la racine de l'annexe propres à Ossie, écrites par la création, l'import et le
+// rattachement : elles ne partent pas avec l'enregistrement de l'éditeur, le serveur garde
+// celles de l'annexe actuelle (un rattachement fait pendant l'édition n'est pas défait).
+const SERVER_KEYS = ['nom', 'detaille']
 
 export function CartoSequencePage() {
   const { t } = useTranslation()
@@ -34,8 +55,14 @@ export function CartoSequencePage() {
       </main>
     )
   }
-  return <SequenceScreen key={key} spaceId={ws.spaceId} branchId={ws.branchId} sequenceKey={key} />
+  return (
+    <UnsavedProvider>
+      <SequenceScreen key={key} spaceId={ws.spaceId} branchId={ws.branchId} sequenceKey={key} />
+    </UnsavedProvider>
+  )
 }
+
+const EMPTY_MODEL: SequenceModel = { autonumber: false, participants: [], items: [] }
 
 function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; branchId: string; sequenceKey: string }) {
   const { t } = useTranslation()
@@ -43,19 +70,48 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const element = useRef<SequenceElement | null>(null)
+  // La modification renvoyée au composant : `apply` de la dernière sélection.
+  const applyRef = useRef<((id: string, patch: SequencePatch) => void) | null>(null)
   const [attaching, setAttaching] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const [view, setView] = useState<SequenceView>('diagram')
+  const [selection, setSelection] = useState<SequenceItem[]>([])
+  const [model, setModel] = useState<SequenceModel>(EMPTY_MODEL)
+  const [actionError, setActionError] = useState<string | null>(null)
+  // L'éditeur est ouvert (la boîte à outils agit dedans).
+  const [ready, setReady] = useState(false)
   const summaryKey = ['carto-sequence', spaceId, branchId, sequenceKey]
   const sequence = useQuery({
     queryKey: summaryKey,
     queryFn: () => api.getCartoSequence(spaceId, branchId, sequenceKey),
+  })
+  const data = sequence.data
+  const detail = data?.detail_of ?? null
+  // L'éditeur s'ouvre pour tous ; il ne modifie que pour qui a le droit d'écrire. Le droit
+  // n'est connu qu'avec la session : sans l'attendre, l'éditeur serait monté en lecture
+  // seule, puis recréé.
+  const showEditor = session.data !== undefined && data !== undefined
+  const editing = canWrite && showEditor
+  const content = useQuery({
+    // Hors de la clé de la séquence : un rattachement ou un enregistrement ne recharge pas
+    // l'éditeur dans le dos de la personne (il garde le modèle en cours).
+    queryKey: ['carto-sequence-contenu', spaceId, branchId, sequenceKey],
+    queryFn: () => api.cartoSequenceContent(spaceId, branchId, sequenceKey),
+    enabled: showEditor,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  const tools = useQuery({
+    queryKey: [...summaryKey, 'outils'],
+    queryFn: () => api.getCartoSequenceToolbox(spaceId, branchId, sequenceKey),
+    enabled: editing,
   })
   const objects = useQuery({
     queryKey: ['carto-objects', spaceId, branchId],
     queryFn: () => api.listCartoObjects(spaceId, branchId),
     enabled: canWrite,
   })
-  const data = sequence.data
-  const detail = data?.detail_of ?? null
   // Une séquence ne détaille qu'un objet dont le type se détaille en séquence.
   const choices = (objects.data?.objects ?? [])
     .filter((o) => o.details === 'sequence')
@@ -67,10 +123,34 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     mutationFn: () => api.attachCartoSequence(spaceId, branchId, sequenceKey, null),
     onSuccess: () => invalidate(),
   })
+  const save = useMutation({
+    mutationFn: () => {
+      if (!element.current) throw new Error('éditeur absent')
+      const source = element.current.getSource()
+      const extend: Record<string, unknown> = { ...source.extend }
+      for (const kept of SERVER_KEYS) delete extend[kept]
+      return api.saveCartoSequence(spaceId, branchId, sequenceKey, { mermaid: source.mermaid, extend })
+    },
+    onSuccess: async () => {
+      setDirty(false)
+      // Le contenu n'est pas relu : l'éditeur garde le modèle enregistré.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: summaryKey, exact: true }),
+        ...['carto-sequences', 'carto-object', 'draft', 'draftChanges'].map((k) =>
+          queryClient.invalidateQueries({ queryKey: [k] }),
+        ),
+      ])
+    },
+  })
+  const name = data?.name ?? sequenceKey
+  const release = useUnsaved(EDITOR_ID, { label: name, dirty: editing && dirty, saveable: true }, () => save.mutateAsync())
+  useSaveShortcut(() => EDITOR_ID)
   const remove = useMutation({
     mutationFn: () => api.deleteCartoSequence(spaceId, branchId, sequenceKey),
     onSuccess: async () => {
       // La séquence n'existe plus : on ne la relit pas, on revient à la liste.
+      setDirty(false)
+      release()
       queryClient.removeQueries({ queryKey: summaryKey })
       await Promise.all(
         ['carto-sequences', 'carto-object', 'draft', 'draftChanges'].map((k) =>
@@ -80,11 +160,102 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
       navigate(SEQUENCES_TAB_PATH)
     },
   })
-  const name = data?.name ?? sequenceKey
+
+  // Le modèle et la sélection relus dans le composant (après une modification, quelle
+  // qu'en soit l'origine : boîte à outils, panneau, dessin, texte Mermaid).
+  const refresh = useCallback(() => {
+    const editor = element.current
+    if (!editor) return
+    setModel(editor.getModel())
+    setSelection(editor.getSelection())
+  }, [])
+  const apply = useCallback(
+    (id: string, patch: SequencePatch) => {
+      setActionError(null)
+      try {
+        if (applyRef.current) applyRef.current(id, patch)
+        else element.current?.update(id, patch)
+      } catch (e) {
+        setActionError(actionMessage(t, e))
+      }
+    },
+    [t],
+  )
+  /** Une action de la boîte à outils ou du panneau, sur le dessin. */
+  const act = (run: (editor: SequenceElement) => void) => {
+    const editor = element.current
+    if (!editor) return
+    setActionError(null)
+    try {
+      // Le dessin d'abord : un texte Mermaid en cours de saisie est pris en compte avant.
+      if (editor.view !== 'diagram') editor.view = 'diagram'
+      setView('diagram')
+      run(editor)
+    } catch (e) {
+      setActionError(actionMessage(t, e))
+    }
+    refresh()
+  }
+  const taken = (editor: SequenceElement) => {
+    const current = editor.getModel()
+    return new Set([...current.participants.map((p) => p.id), ...current.items.map((i) => i.id)])
+  }
+  const addObject = (tool: CartoSequenceObjectTool) =>
+    act((editor) => {
+      const alias = participantAlias(tool.key, taken(editor))
+      editor.insertParticipant({ id: alias, label: tool.name, type: 'participant' })
+      editor.update(alias, { extend: { objet: tool.ref } })
+    })
+  const addParticipant = (type: 'participant' | 'actor') =>
+    act((editor) => {
+      const used = taken(editor)
+      let n = 1
+      while (used.has(`P${n}`)) n += 1
+      const label = t(type === 'actor' ? 'cartoSeqNewActor' : 'cartoSeqNewParticipant', { n })
+      editor.insertParticipant({ id: `P${n}`, label, type })
+    })
+  // Un message ou une note se place après l'élément sélectionné (sinon à la fin).
+  const after = (editor: SequenceElement) => {
+    const ids = new Set(editor.getModel().items.map((i) => i.id))
+    return [...selection].reverse().find((i) => i.kind !== 'participant' && ids.has(i.id))?.id
+  }
+  const addMessage = (from: string, to: string) =>
+    act((editor) =>
+      editor.insertMessage({ from, to, label: t('cartoSeqNewMessage'), arrow: 'solid-arrow', after: after(editor) }),
+    )
+  const addNote = () =>
+    act((editor) => {
+      const current = editor.getModel()
+      const picked = selection.filter((i) => i.kind === 'participant').map((i) => i.id).slice(0, 2)
+      const message = selection.find((i) => i.kind === 'message')
+      const over = picked.length > 0 ? picked : message?.kind === 'message' ? [message.from] : [current.participants[0]?.id]
+      const participants = over.filter((id): id is string => Boolean(id))
+      if (participants.length === 0) return
+      editor.insertNote({
+        position: participants.length > 1 ? 'over' : 'right',
+        participants,
+        text: t('cartoSeqNewNote'),
+        after: after(editor),
+      })
+    })
+  const wrap = (type: SequenceBlockType) =>
+    act((editor) => {
+      // Dans l'ordre du diagramme : le composant n'encadre qu'une suite continue.
+      const order = editor.getModel().items.map((i) => i.id)
+      const ids = selection
+        .filter((i) => i.kind !== 'participant')
+        .map((i) => i.id)
+        .sort((a, b) => order.indexOf(a) - order.indexOf(b))
+      if (ids.length > 0) editor.wrap(ids, type, '')
+    })
+
+  const saveProblems = problemsOf(save.error)
+  const placed = new Set(
+    model.participants.map((p) => p.extend?.objet).filter((ref): ref is string => typeof ref === 'string' && ref !== ''),
+  )
+  const messagesCount = model.items.filter((i) => i.kind === 'message').length
   return (
-    // Pas encore d'éditeur : une page ordinaire (marges et défilement des autres écrans),
-    // pas la pleine fenêtre des pages d'un modèle, d'un processus ou d'une décision.
-    <main className="stack carto-sequence-page">
+    <main className="carto-model-page carto-sequence-page">
       <div className="breadcrumb">
         {t('cartoTitle')} › <Link to={SEQUENCES_TAB_PATH}>{t('cartoTabSequences')}</Link> › {name}
       </div>
@@ -108,6 +279,8 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
           </div>
         </div>
         <div className="page-actions">
+          {editing && dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
+          <WikiHelp topic="cartoSequences" />
           <Link to={SEQUENCES_TAB_PATH} className="btn">
             {t('cartoBackToSequences')}
           </Link>
@@ -130,14 +303,117 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
               <DeleteSequence busy={remove.isPending} onDelete={() => remove.mutate()} />
             </>
           ) : null}
+          {editing ? (
+            <BusyButton
+              type="button"
+              className="btn btn-primary"
+              busy={save.isPending}
+              busyText={t('cartoModelSaveBusy')}
+              disabled={!dirty}
+              onClick={() => save.mutate()}
+            >
+              {t('cartoModelSave')}
+            </BusyButton>
+          ) : null}
         </div>
       </div>
       <ErrorList
-        messages={[sequence.error, detach.error, remove.error].flatMap((e) => (e ? errorMessages(t, e) : []))}
+        messages={[sequence.error, content.error, detach.error, remove.error].flatMap((e) => (e ? errorMessages(t, e) : []))}
       />
+      <ErrorList
+        messages={
+          save.error
+            ? [
+                ...errorMessages(t, save.error),
+                ...saveProblems.map((p) => t(`cartoProblem_${p.code}`, { detail: p.detail, defaultValue: p.code })),
+              ]
+            : []
+        }
+      />
+      <ErrorList messages={actionError ? [actionError] : []} />
       {sequence.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {data && data.problems.length > 0 ? <Problems problems={data.problems} /> : null}
-      {data ? <SequenceFiles sequence={data} /> : null}
+      {showEditor ? (
+        <>
+          <div className="carto-dmn-bar">
+            <div className="curation-filters" role="group" aria-label={t('cartoSeqView')}>
+              {(['diagram', 'source'] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  className={`curation-chip${view === v ? ' active' : ''}`}
+                  aria-pressed={view === v}
+                  onClick={() => setView(v)}
+                >
+                  {t(`cartoSeqView_${v}`)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className={`carto-seq-layout${editing ? '' : ' carto-seq-layout-readonly'}`}>
+            {editing ? (
+              <SequenceToolbox
+                objects={tools.data?.objets ?? []}
+                participants={model.participants}
+                selection={selection}
+                placed={placed}
+                disabled={!ready}
+                onAddObject={addObject}
+                onAddParticipant={addParticipant}
+                onAddMessage={addMessage}
+                onAddNote={addNote}
+                onWrap={wrap}
+              />
+            ) : null}
+            <div className="carto-seq-main">
+              {content.isLoading ? <p className="muted">{t('loading')}</p> : null}
+              {content.data ? (
+                <SequenceEditor
+                  mermaid={content.data.mermaid}
+                  extend={content.data.extend}
+                  view={view}
+                  readOnly={!editing}
+                  onChanged={() => {
+                    if (editing) setDirty(true)
+                    refresh()
+                  }}
+                  onSelect={(selected) => {
+                    applyRef.current = selected.apply
+                    setSelection(selected.items)
+                    if (element.current) setModel(element.current.getModel())
+                  }}
+                  onReady={(opened) => {
+                    element.current = opened
+                    applyRef.current = null
+                    setReady(true)
+                    setDirty(false)
+                    setSelection([])
+                    setModel(opened.getModel())
+                  }}
+                />
+              ) : null}
+            </div>
+            <aside className="carto-seq-inspector" aria-label={t('cartoSeqInspector')}>
+              <SequenceInspector
+                selection={selection}
+                participants={model.participants}
+                tools={tools.data}
+                references={content.data?.references ?? []}
+                readOnly={!editing}
+                summary={
+                  data ? (
+                    <SequenceSummary sequence={data} participants={model.participants.length} messages={messagesCount} />
+                  ) : null
+                }
+                onApply={apply}
+                onAddBranch={(id) => act((editor) => editor.addBranch(id, ''))}
+                onUnwrap={(id) => act((editor) => editor.unwrap(id))}
+                onRemove={(id) => act((editor) => editor.remove([id]))}
+              />
+            </aside>
+          </div>
+        </>
+      ) : null}
       {attaching && data ? (
         <AttachSequenceDialog
           spaceId={spaceId}
@@ -149,6 +425,12 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
       ) : null}
     </main>
   )
+}
+
+/** Le message d'une action refusée par le composant (sélection non continue…). */
+function actionMessage(t: (key: string, options?: Record<string, unknown>) => string, error: unknown): string {
+  const { code, message } = sequenceErrorOf(error)
+  return t(`cartoSeqActionError_${code || 'other'}`, { defaultValue: t('cartoSeqActionError', { message }) })
 }
 
 function DeleteSequence({ busy, onDelete }: { busy: boolean; onDelete: () => void }) {
@@ -173,53 +455,44 @@ function DeleteSequence({ busy, onDelete }: { busy: boolean; onDelete: () => voi
   )
 }
 
-/** En attendant l'éditeur urban-sequence : le Mermaid et l'annexe tels qu'ils sont rangés,
- * puis les chemins des deux fichiers et les dates de publication. */
-function SequenceFiles({ sequence }: { sequence: CartoSequenceDetail }) {
+/** Sans sélection, le panneau montre la séquence : ce qu'elle compte, ses deux fichiers
+ * et les dates de publication. */
+function SequenceSummary({ sequence, participants, messages }: { sequence: CartoSequenceDetail; participants: number; messages: number }) {
   const { t, i18n } = useTranslation()
   const dates = sequence.dates
   return (
-    <>
-      <section className="panel carto-section" aria-label={t('cartoSequenceMermaid')}>
-        <h2 className="carto-detail-title">{t('cartoSequenceMermaid')}</h2>
-        <p className="info-note small">{t('cartoSequenceEditorSoon')}</p>
-        <pre className="carto-file" aria-label={sequence.path}>
-          {sequence.content}
-        </pre>
-      </section>
-      <section className="panel carto-section" aria-label={t('cartoSequenceAnnex')}>
-        <h2 className="carto-detail-title">{t('cartoSequenceAnnex')}</h2>
-        {sequence.annex !== null ? (
-          <pre className="carto-file" aria-label={sequence.annex_path}>
-            {sequence.annex}
-          </pre>
+    <section className="stack pg-inspector-panel" aria-label={t('cartoSeqSummary')}>
+      <div className="pg-head">
+        <h3 className="pg-head-title">{t('cartoSeqSummary')}</h3>
+        <p className="pg-head-doc">{t('cartoSeqNothing')}</p>
+      </div>
+      <div className="carto-chips">
+        <span className="carto-prop-chip">{t('cartoSequenceParticipantsCount', { count: participants })}</span>
+        <span className="carto-prop-chip">{t('cartoSequenceMessagesCount', { count: messages })}</span>
+      </div>
+      <dl className="carto-file-list">
+        <dt>{t('cartoFile')}</dt>
+        <dd className="mono">{sequence.path}</dd>
+        <dt>{t('cartoSequenceAnnex')}</dt>
+        <dd className="mono">
+          {sequence.annex_path}
+          {sequence.annex === null ? <span className="muted small">{` · ${t('cartoSequenceAnnexNone')}`}</span> : null}
+        </dd>
+        {dates ? (
+          <>
+            <dt>{t('cartoCreated')}</dt>
+            <dd>{t('cartoDateBy', { date: longDate(dates.created_at, i18n.resolvedLanguage), author: dates.created_by })}</dd>
+            <dt>{t('cartoModified')}</dt>
+            <dd>{t('cartoDateBy', { date: longDate(dates.updated_at, i18n.resolvedLanguage), author: dates.updated_by })}</dd>
+          </>
         ) : (
-          <p className="muted small">{t('cartoSequenceAnnexNone')}</p>
+          <>
+            <dt>{t('cartoCreated')}</dt>
+            <dd className="muted">{t('cartoNotPublished')}</dd>
+          </>
         )}
-      </section>
-      <section className="panel carto-section" aria-label={t('cartoFile')}>
-        <h2 className="carto-detail-title">{t('cartoFile')}</h2>
-        <dl className="carto-file-list">
-          <dt>{t('cartoFile')}</dt>
-          <dd className="mono">{sequence.path}</dd>
-          <dt>{t('cartoSequenceAnnex')}</dt>
-          <dd className="mono">{sequence.annex_path}</dd>
-          {dates ? (
-            <>
-              <dt>{t('cartoCreated')}</dt>
-              <dd>{t('cartoDateBy', { date: longDate(dates.created_at, i18n.resolvedLanguage), author: dates.created_by })}</dd>
-              <dt>{t('cartoModified')}</dt>
-              <dd>{t('cartoDateBy', { date: longDate(dates.updated_at, i18n.resolvedLanguage), author: dates.updated_by })}</dd>
-            </>
-          ) : (
-            <>
-              <dt>{t('cartoCreated')}</dt>
-              <dd className="muted">{t('cartoNotPublished')}</dd>
-            </>
-          )}
-        </dl>
-      </section>
-    </>
+      </dl>
+    </section>
   )
 }
 
@@ -238,4 +511,13 @@ function Problems({ problems }: { problems: CartoProblem[] }) {
       </ul>
     </section>
   )
+}
+
+type Problem = { code: string; detail: string; field: string }
+
+/** Les problèmes nommés d'un refus de l'API (référence inconnue…). */
+function problemsOf(error: unknown): Problem[] {
+  return error instanceof ApiRequestError && Array.isArray(error.body.error_args?.problems)
+    ? (error.body.error_args.problems as Problem[])
+    : []
 }

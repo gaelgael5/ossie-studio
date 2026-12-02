@@ -10,13 +10,14 @@ import { ErrorList } from '../components/ErrorList'
 import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { cartoObjectPath } from './ObjectsTab'
+import { SequencePreview } from './SequencePreview'
 
 // Écran Séquences de la Cartographie (epic « Cartographie — diagrammes de séquence »),
-// repris de l'écran Décisions : les diagrammes de séquence en vignettes, une barre de
-// filtre (recherche, Toutes / Rattachées / Non rattachées), « + Nouvelle séquence » et
-// « Importer un fichier Mermaid ». Pas encore d'aperçu du dessin : il viendra avec le
-// parseur du composant urban-sequence. Une séquence non rattachée est signalée, avec
-// « Rattacher… ».
+// repris de l'écran Décisions : les diagrammes de séquence en vignettes, avec l'aperçu de
+// leur dessin (participants et messages, lus par le serveur avec le parseur du paquet
+// urban-sequence), une barre de filtre (recherche, Toutes / Rattachées / Non rattachées),
+// « + Nouvelle séquence » et « Importer un fichier Mermaid ou PlantUML ». Une séquence non
+// rattachée est signalée, avec « Rattacher… ».
 
 export const SEQUENCES_TAB_PATH = '/cartographie/sequences'
 
@@ -144,6 +145,9 @@ function SequenceCard({
   return (
     <article className="carto-card carto-card-link carto-object-card carto-model-card">
       <Link to={cartoSequencePath(sequence.key)} className="carto-card-cover" aria-label={sequence.name} />
+      <div className="carto-model-thumb">
+        <SequencePreview preview={sequence.preview} />
+      </div>
       <div className="carto-model-body">
         <div className="carto-object-head">
           <h2 className="carto-card-title">{sequence.name}</h2>
@@ -163,6 +167,8 @@ function SequenceCard({
         )}
         {sequence.errors > 0 ? <p className="carto-model-warn">{t('cartoModelProblems', { count: sequence.errors })}</p> : null}
         <div className="carto-chips">
+          <span className="carto-prop-chip">{t('cartoSequenceParticipantsCount', { count: sequence.participants_count })}</span>
+          <span className="carto-prop-chip">{t('cartoSequenceMessagesCount', { count: sequence.messages_count })}</span>
           <span className="carto-prop-chip">{t('cartoSequenceParticipantsLinked', { count: sequence.participants_linked })}</span>
           <span className="carto-prop-chip">{t('cartoSequenceMessagesLinked', { count: sequence.messages_linked })}</span>
         </div>

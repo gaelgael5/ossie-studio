@@ -2,15 +2,49 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CartographiePage } from '../pages/CartographiePage'
 import { CartoSequencePage } from './CartoSequencePage'
+import { isPlantUml } from './SequenceDialogs'
 
 // Écran Séquences de la cartographie (epic « Cartographie — diagrammes de séquence »),
-// sur le modèle de l'écran Décisions : liste, créer, vérifier puis importer un fichier
-// Mermaid, rattacher / détacher, supprimer, lecture seule sans le droit de modifier.
+// sur le modèle de l'écran Décisions : liste et vignettes, créer, vérifier puis importer un
+// fichier Mermaid ou PlantUML (converti dans le navigateur), rattacher / détacher,
+// supprimer, lecture seule sans le droit de modifier. L'éditeur lui-même est couvert par
+// CartoSequenceOpen.test.tsx.
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+// Le composant urban-sequence est servi par le backend : sa conversion PlantUML est simulée.
+const { fromPlantUml } = vi.hoisted(() => ({ fromPlantUml: vi.fn() }))
+vi.mock('./urbanSequence', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./urbanSequence')>()),
+  loadUrbanSequence: () => Promise.resolve({ fromPlantUml }),
+}))
+
+// L'éditeur de la page, réduit à ce qu'Ossie lui demande à l'ouverture.
+class FakeSequence extends HTMLElement {
+  readonly = false
+  toolbox = 'default'
+  view = 'diagram'
+  delegates = {}
+  opened: unknown = null
+  setSource(source: unknown) {
+    this.opened = source
+  }
+  getSource() {
+    return { mermaid: '', extend: { version: 1, items: {} } }
+  }
+  getModel() {
+    return { autonumber: false, participants: [], items: [] }
+  }
+  getSelection() {
+    return []
+  }
+}
+
+beforeAll(() => {
+  customElements.define('urban-sequence', FakeSequence)
+})
 
 const BASE = '/api/spaces/s1/branches/b1/cartographie'
 const DATES = { created_at: '2026-11-30T10:00:00+00:00', created_by: 'camille.d', updated_at: '2026-11-30T10:00:00+00:00', updated_by: 'camille.d' }
@@ -28,18 +62,47 @@ function sequence(key: string, name: string, extra: Record<string, unknown> = {}
     detail_of: null,
     participants_linked: 2,
     messages_linked: 1,
+    participants_count: 3,
+    messages_count: 4,
+    preview: null,
     dates: DATES,
     state: null,
     ...extra,
   }
 }
 
+// L'aperçu de « Passage de commande » : un acteur, deux participants ; une réponse en
+// pointillé ; un message vers un participant hors de l'aperçu (non dessiné) ; tronqué.
+const PREVIEW = {
+  participants: [
+    { id: 'client', label: 'Client', type: 'actor' },
+    { id: 'boutique', label: 'Boutique', type: 'participant' },
+    { id: 'banque', label: 'Banque', type: 'participant' },
+  ],
+  messages: [
+    { from: 'client', to: 'boutique', arrow: 'solid-arrow' },
+    { from: 'boutique', to: 'banque', arrow: 'solid-async' },
+    { from: 'boutique', to: 'client', arrow: 'dotted-arrow' },
+    { from: 'client', to: 'livreur', arrow: 'solid' },
+  ],
+  more: true,
+}
+
 const SEQUENCES = [
   sequence('SEQ-COMMANDE', 'Passage de commande', {
     detail_of: { key: 'INT-COMMANDE', ref: 'interaction/INT-COMMANDE', name: 'Commande en ligne', exists: true },
     messages_linked: 3,
+    preview: PREVIEW,
   }),
-  sequence('SEQ-PAIEMENT', 'Paiement', { errors: 1, participants_linked: 1, messages_linked: 0, state: 'created', dates: null }),
+  sequence('SEQ-PAIEMENT', 'Paiement', {
+    errors: 1,
+    participants_linked: 1,
+    messages_linked: 0,
+    participants_count: 1,
+    messages_count: 0,
+    state: 'created',
+    dates: null,
+  }),
 ]
 const DETAILS: Record<string, Record<string, unknown>> = {
   'SEQ-COMMANDE': { ...SEQUENCES[0], problems: [], content: MERMAID, annex: ANNEX },
@@ -82,6 +145,12 @@ function setup(options: { capabilities?: string[]; at?: string; check?: Record<s
       } else if (path.endsWith('/rattacher')) {
         const key = decodeURIComponent(path.split('/').slice(-2)[0])
         body = { ...DETAILS[key], revision: 'draft:2' }
+      } else if (path.endsWith('/contenu')) {
+        const key = decodeURIComponent(path.split('/').slice(-2)[0])
+        const found = DETAILS[key] ?? written[key]
+        body = { key, mermaid: found.content, extend: null, references: [] }
+      } else if (path.endsWith('/outils')) {
+        body = { objets: [], flux: [] }
       } else if (path.startsWith(`${BASE}/sequences/`) && method === 'DELETE') {
         body = { deleted: decodeURIComponent(path.split('/').pop() ?? ''), revision: 'draft:3' }
       } else if (path.startsWith(`${BASE}/sequences/`)) {
@@ -113,7 +182,7 @@ function card(name: string): HTMLElement {
 }
 
 describe('Cartographie — écran Séquences', () => {
-  it('les séquences en vignettes : objet détaillé, non rattachée, éléments reliés, erreurs, état, dates', async () => {
+  it('les séquences en vignettes : objet détaillé, non rattachée, éléments comptés et reliés, erreurs, état, dates', async () => {
     setup()
     await screen.findByRole('link', { name: 'Passage de commande' })
     expect(screen.getByRole('heading', { level: 1, name: 'Séquences' })).toBeInTheDocument()
@@ -124,19 +193,39 @@ describe('Cartographie — écran Séquences', () => {
       'href',
       '/cartographie/objets/interaction/INT-COMMANDE',
     )
+    expect(within(commande).getByText('3 participants')).toBeInTheDocument()
+    expect(within(commande).getByText('4 messages')).toBeInTheDocument()
     expect(within(commande).getByText('2 participants reliés')).toBeInTheDocument()
     expect(within(commande).getByText('3 messages reliés')).toBeInTheDocument()
     expect(within(commande).getByText(/^créé le /)).toBeInTheDocument()
-    // Pas de vignette : elle viendra avec le parseur du composant.
-    expect(commande.querySelector('.carto-model-thumb')).toBeNull()
     const paiement = card('Paiement')
     expect(within(paiement).getByText('Non rattachée à un objet de la cartographie')).toBeInTheDocument()
     expect(within(paiement).getByText('1 problème à corriger')).toBeInTheDocument()
+    expect(within(paiement).getByText('1 participant')).toBeInTheDocument()
+    expect(within(paiement).getByText('0 message')).toBeInTheDocument()
     expect(within(paiement).getByText('1 participant relié')).toBeInTheDocument()
     expect(within(paiement).getByText('0 message relié')).toBeInTheDocument()
     expect(within(paiement).getByText('nouveau')).toBeInTheDocument()
     expect(within(paiement).getByText('non publié')).toBeInTheDocument()
     expect(within(paiement).getByRole('button', { name: 'Rattacher…' })).toBeInTheDocument()
+  })
+
+  it('la vignette dessine participants, lignes de vie et messages (pointillé pour une réponse), « … » si tronquée', async () => {
+    setup()
+    await screen.findByRole('link', { name: 'Passage de commande' })
+    const thumb = card('Passage de commande').querySelector('.carto-model-thumb svg') as SVGSVGElement
+    expect(thumb.querySelectorAll('.carto-seq-preview-box')).toHaveLength(2)
+    expect(thumb.querySelectorAll('.carto-seq-preview-actor')).toHaveLength(1)
+    expect(thumb.querySelectorAll('.carto-seq-preview-life')).toHaveLength(3)
+    // Le message vers « livreur », hors de l'aperçu, n'est pas dessiné.
+    expect(thumb.querySelectorAll('line.carto-seq-preview-message')).toHaveLength(3)
+    expect(thumb.querySelectorAll('line.carto-seq-preview-dotted')).toHaveLength(1)
+    expect(thumb.querySelectorAll('.carto-seq-preview-head')).toHaveLength(2)
+    const texts = [...thumb.querySelectorAll('text')].map((t) => t.textContent)
+    expect(texts).toEqual(['Client', 'Boutique', 'Banque', '…'])
+    // Une séquence sans aperçu (illisible) : la vignette reste, vide.
+    const empty = card('Paiement').querySelector('.carto-model-thumb svg') as SVGSVGElement
+    expect(empty.childElementCount).toBe(0)
   })
 
   it('filtre « Non rattachées » et recherche', async () => {
@@ -192,10 +281,10 @@ describe('Cartographie — écran Séquences', () => {
     const calls = setup()
     await screen.findByRole('link', { name: 'Passage de commande' })
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: '⇪ Importer un fichier Mermaid' }))
-    const dialog = screen.getByRole('dialog', { name: 'Importer un fichier Mermaid' })
+    await user.click(screen.getByRole('button', { name: '⇪ Importer un fichier Mermaid ou PlantUML' }))
+    const dialog = screen.getByRole('dialog', { name: 'Importer un fichier Mermaid ou PlantUML' })
     const content = 'sequenceDiagram\n  a->>b: retour\n'
-    await user.upload(within(dialog).getByLabelText('Choisir un fichier .mmd'), new File([content], 'retour.mmd'))
+    await user.upload(within(dialog).getByLabelText('Choisir un fichier .mmd, .puml ou .plantuml'), new File([content], 'retour.mmd'))
     expect(await within(dialog).findByText('Diagramme de séquence Mermaid (sequenceDiagram)')).toBeInTheDocument()
     const checked = calls.find((c) => c.path === `${BASE}/sequences/verifier`)
     expect(JSON.parse(String(checked?.body))).toEqual({ content, filename: 'retour.mmd' })
@@ -203,19 +292,74 @@ describe('Cartographie — écran Séquences', () => {
     expect(within(dialog).getByLabelText('Nom')).toHaveValue('retour')
     const detail = within(dialog).getByLabelText('Objet détaillé')
     expect(within(detail).queryByRole('option', { name: /Remise/ })).not.toBeInTheDocument()
+    expect(fromPlantUml).not.toHaveBeenCalled()
     await user.click(within(dialog).getByRole('button', { name: 'Importer et ouvrir' }))
     await screen.findByRole('heading', { level: 1, name: 'retour' })
     const imported = calls.find((c) => c.path === `${BASE}/sequences/importer`)
     expect(JSON.parse(String(imported?.body))).toEqual({ key: 'SEQ-RETOUR', name: 'retour', detail_of: null, content })
   })
 
+  it('importer un fichier PlantUML : converti dans le navigateur, avertissements montrés avant, puis vérifié et importé', async () => {
+    const mermaid = 'sequenceDiagram\n  a->>b: retour\n'
+    fromPlantUml.mockReset()
+    fromPlantUml.mockReturnValue({ mermaid, warnings: [{ code: 'PLANTUML_UNSUPPORTED', message: 'skinparam ignoré', line: 2 }] })
+    const calls = setup()
+    await screen.findByRole('link', { name: 'Passage de commande' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '⇪ Importer un fichier Mermaid ou PlantUML' }))
+    const dialog = screen.getByRole('dialog', { name: 'Importer un fichier Mermaid ou PlantUML' })
+    const plantuml = '@startuml\nskinparam monochrome true\na -> b : retour\n@enduml\n'
+    await user.upload(within(dialog).getByLabelText('Choisir un fichier .mmd, .puml ou .plantuml'), new File([plantuml], 'retour.puml'))
+    expect(await within(dialog).findByText('Diagramme de séquence PlantUML converti en Mermaid')).toBeInTheDocument()
+    expect(fromPlantUml).toHaveBeenCalledWith(plantuml)
+    expect(within(dialog).getByText('1 construction PlantUML non convertie, ignorée :')).toBeInTheDocument()
+    const warnings = within(dialog).getByRole('list', { name: 'Constructions PlantUML non converties' })
+    expect(within(warnings).getByText('ligne 2 : skinparam ignoré')).toBeInTheDocument()
+    expect(within(dialog).getByText(/Le fichier PlantUML n’est pas gardé/)).toBeInTheDocument()
+    // Le Mermaid obtenu est vérifié par le serveur, comme un fichier Mermaid.
+    expect(await within(dialog).findByText('Diagramme de séquence Mermaid (sequenceDiagram)')).toBeInTheDocument()
+    const checked = calls.find((c) => c.path === `${BASE}/sequences/verifier`)
+    expect(JSON.parse(String(checked?.body))).toEqual({ content: mermaid, filename: 'retour.puml' })
+    await user.click(within(dialog).getByRole('button', { name: 'Importer et ouvrir' }))
+    await screen.findByRole('heading', { level: 1, name: 'retour' })
+    const imported = calls.find((c) => c.path === `${BASE}/sequences/importer`)
+    expect(JSON.parse(String(imported?.body))).toEqual({ key: 'SEQ-RETOUR', name: 'retour', detail_of: null, content: mermaid })
+  })
+
+  it('un PlantUML illisible : la ligne et le motif sont dits, rien n’est vérifié ni importé', async () => {
+    fromPlantUml.mockReset()
+    fromPlantUml.mockImplementation(() => {
+      throw Object.assign(new Error('pas un diagramme de séquence'), { code: 'PLANTUML_PARSE_ERROR', line: 1 })
+    })
+    const calls = setup()
+    await screen.findByRole('link', { name: 'Passage de commande' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '⇪ Importer un fichier Mermaid ou PlantUML' }))
+    const dialog = screen.getByRole('dialog', { name: 'Importer un fichier Mermaid ou PlantUML' })
+    await user.upload(
+      within(dialog).getByLabelText('Choisir un fichier .mmd, .puml ou .plantuml'),
+      new File(['@startuml\nclass A\n@enduml\n'], 'classes.txt'),
+    )
+    expect(await within(dialog).findByText('PlantUML illisible (ligne 1) : pas un diagramme de séquence')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Importer et ouvrir' })).toBeDisabled()
+    expect(calls.some((c) => c.path === `${BASE}/sequences/verifier`)).toBe(false)
+  })
+
+  it('un fichier PlantUML se reconnaît à son extension, ou à sa ligne @startuml', () => {
+    expect(isPlantUml('a.puml', '')).toBe(true)
+    expect(isPlantUml('a.PLANTUML', '')).toBe(true)
+    expect(isPlantUml('a.txt', "' commentaire\n@startuml\n")).toBe(true)
+    expect(isPlantUml('a.txt', 'sequenceDiagram\n')).toBe(false)
+    expect(isPlantUml('a.mmd', '@startuml\n')).toBe(false)
+  })
+
   it('un fichier qui n’est pas un sequenceDiagram : l’erreur est dite, rien ne s’importe', async () => {
     const calls = setup({ check: { valid: false, error: { code: 'sequence_not_mermaid' } } })
     await screen.findByRole('link', { name: 'Passage de commande' })
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: '⇪ Importer un fichier Mermaid' }))
-    const dialog = screen.getByRole('dialog', { name: 'Importer un fichier Mermaid' })
-    await user.upload(within(dialog).getByLabelText('Choisir un fichier .mmd'), new File(['flowchart LR'], 'flux.mmd'))
+    await user.click(screen.getByRole('button', { name: '⇪ Importer un fichier Mermaid ou PlantUML' }))
+    const dialog = screen.getByRole('dialog', { name: 'Importer un fichier Mermaid ou PlantUML' })
+    await user.upload(within(dialog).getByLabelText('Choisir un fichier .mmd, .puml ou .plantuml'), new File(['flowchart LR'], 'flux.mmd'))
     expect(
       await within(dialog).findByText('Fichier refusé : Le fichier n’est pas un diagramme de séquence Mermaid (sequenceDiagram).'),
     ).toBeInTheDocument()
@@ -240,7 +384,7 @@ describe('Cartographie — écran Séquences', () => {
   it('sans le droit de modifier : vignettes visibles, ni création, ni import, ni rattachement, ni suppression', async () => {
     setup({ capabilities: ['cartographie:read'] })
     await screen.findByRole('link', { name: 'Passage de commande' })
-    expect(screen.queryByRole('button', { name: '⇪ Importer un fichier Mermaid' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '⇪ Importer un fichier Mermaid ou PlantUML' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Nouvelle séquence' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Actions de la séquence' })).not.toBeInTheDocument()
@@ -248,21 +392,18 @@ describe('Cartographie — écran Séquences', () => {
 })
 
 describe('Cartographie — page d’une séquence', () => {
-  it('en-tête, objet détaillé, Mermaid et annexe en lecture seule, fichiers et dates', async () => {
+  it('en-tête, objet détaillé, éditeur, fichiers et dates', async () => {
     setup({ at: '/cartographie/sequences/SEQ-COMMANDE' })
     expect(await screen.findByRole('heading', { level: 1, name: 'Passage de commande' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Séquences' })).toHaveAttribute('href', '/cartographie/sequences')
     expect(screen.getByText('SEQ-COMMANDE')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Commande en ligne' })).toHaveAttribute('href', '/cartographie/objets/interaction/INT-COMMANDE')
-    const mermaid = screen.getByRole('region', { name: 'Diagramme (Mermaid)' })
-    expect(within(mermaid).getByText('L’éditeur de diagramme arrive avec le composant urban-sequence.')).toBeInTheDocument()
-    expect(within(mermaid).getByLabelText('cartographie/sequences/seq-commande.mmd')).toHaveTextContent('client->>boutique: commande')
-    const annex = screen.getByRole('region', { name: 'Annexe' })
-    expect(within(annex).getByLabelText('cartographie/sequences/seq-commande.extend.yaml')).toHaveTextContent(
-      'detaille: interaction/INT-COMMANDE',
-    )
-    const files = screen.getByRole('region', { name: 'Fichier' })
+    // L'éditeur reçoit le Mermaid rangé.
+    const region = await screen.findByRole('region', { name: 'Éditeur de la séquence' })
+    await waitFor(() => expect((region.querySelector('urban-sequence') as FakeSequence | null)?.opened).toEqual({ mermaid: MERMAID, extend: null }))
+    const files = screen.getByRole('region', { name: 'La séquence' })
     expect(within(files).getByText('cartographie/sequences/seq-commande.mmd')).toBeInTheDocument()
+    expect(within(files).getByText('cartographie/sequences/seq-commande.extend.yaml')).toBeInTheDocument()
     // Créée et modifiée : dates de publication et auteur.
     expect(within(files).getAllByText(/ par camille\.d$/, { selector: 'dd' })).toHaveLength(2)
     expect(screen.queryByRole('region', { name: 'Problèmes' })).not.toBeInTheDocument()
@@ -274,10 +415,10 @@ describe('Cartographie — page d’une séquence', () => {
     const problems = screen.getByRole('region', { name: 'Problèmes' })
     expect(within(problems).getByText('objet cité par un participant introuvable (application/APP-X)')).toBeInTheDocument()
     expect(within(problems).getByText('· items.client.objet')).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: 'Annexe' })).getByText('Pas d’annexe.')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'La séquence' })).getByText('· Pas d’annexe.')).toBeInTheDocument()
     expect(screen.getByText('Non rattachée à un objet de la cartographie')).toBeInTheDocument()
     expect(screen.getByText('nouveau')).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: 'Fichier' })).getByText('pas encore publié : seulement dans votre brouillon')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'La séquence' })).getByText('pas encore publié : seulement dans votre brouillon')).toBeInTheDocument()
   })
 
   it('rattacher : la fenêtre ne propose que les objets détaillés en séquence', async () => {
@@ -325,7 +466,7 @@ describe('Cartographie — page d’une séquence', () => {
     setup({ at: '/cartographie/sequences/SEQ-COMMANDE', capabilities: ['cartographie:read'] })
     await screen.findByRole('heading', { level: 1, name: 'Passage de commande' })
     expect(await screen.findByText('lecture seule')).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Diagramme (Mermaid)' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Éditeur de la séquence' })).toBeInTheDocument()
     for (const name of ['Rattacher…', 'Changer l’objet détaillé…', 'Détacher', 'Supprimer la séquence']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }

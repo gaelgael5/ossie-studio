@@ -2807,8 +2807,21 @@ export interface CartoSequenceSummary {
   participants_linked: number
   /** Messages qui portent une relation Flux de la cartographie. */
   messages_linked: number
+  /** Participants et messages du diagramme (0 pour une séquence illisible). */
+  participants_count: number
+  messages_count: number
+  /** L'aperçu de la vignette, tronqué par le serveur ; null : séquence illisible. */
+  preview: CartoSequencePreview | null
   dates: CartoDates | null
   state: 'created' | 'modified' | null
+}
+
+/** L'aperçu d'une séquence dans la liste : les premiers participants et messages du
+ *  modèle (lu par le parseur du paquet urban-sequence) ; `more` : il y en a d'autres. */
+export interface CartoSequencePreview {
+  participants: { id: string; label: string; type: 'participant' | 'actor' }[]
+  messages: { from: string; to: string; arrow: string | null }[]
+  more: boolean
 }
 
 /** Une séquence ouverte : sa ligne de liste, les problèmes trouvés à la lecture et les
@@ -2834,7 +2847,7 @@ export interface CartoSequenceBody {
   detail_of: string | null
 }
 
-/** Un objet ou une relation cité par une séquence, nom à jour (pour le futur éditeur). */
+/** Un objet ou une relation cité par une séquence, nom à jour (pour l'éditeur). */
 export interface CartoSequenceReference {
   ref: CartoRef
   cle: string
@@ -2848,6 +2861,36 @@ export interface CartoSequenceContent {
   mermaid: string
   extend: Record<string, unknown> | null
   references: CartoSequenceReference[]
+}
+
+/** Un objet de l'espace dans la boîte à outils d'une séquence : un clic en fait un
+ *  participant (`items.<alias>.objet` = `ref`). `icon` : SVG d'un trait en `currentColor`. */
+export interface CartoSequenceObjectTool {
+  ref: CartoRef
+  key: string
+  name: string
+  type: string
+  type_label: string
+  archimate: string
+  icon: string
+}
+
+/** Une relation Flux de l'espace, que peut porter un message (`items.<id>.flux` = `ref`). */
+export interface CartoSequenceFlowTool {
+  ref: CartoRef
+  key: string
+  name: string
+  source: string | null
+  target: string | null
+  source_name: string | null
+  target_name: string | null
+}
+
+/** La boîte à outils de l'éditeur d'une séquence : tous les objets de l'espace (hors
+ *  relations) et toutes les relations Flux, triés par nom. */
+export interface CartoSequenceToolbox {
+  objets: CartoSequenceObjectTool[]
+  flux: CartoSequenceFlowTool[]
 }
 
 /** Un objet de la cartographie référencé par une décision, nom à jour (`HostObject`
@@ -4052,12 +4095,18 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`,
       { method: 'DELETE' },
     ),
-  /** Le Mermaid, l'annexe et les objets cités (noms à jour), pour le futur éditeur `urban-sequence`. */
+  /** Le Mermaid, l'annexe et les objets cités (noms à jour), pour l'éditeur `urban-sequence`. */
   cartoSequenceContent: (spaceId: string, branchId: string, key: string) =>
     apiFetch<CartoSequenceContent>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/contenu`,
     ),
-  /** Enregistre ce que rend le futur éditeur (`getSource()` du composant) : le Mermaid et l'annexe. */
+  /** La boîte à outils de l'éditeur : les objets et les relations Flux de l'espace. */
+  getCartoSequenceToolbox: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<CartoSequenceToolbox>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/outils`,
+    ),
+  /** Enregistre ce que rend l'éditeur (`getSource()` du composant) : le Mermaid et l'annexe.
+   *  Le nom et le rattachement absents de l'annexe envoyée sont repris de l'annexe actuelle. */
   saveCartoSequence: (spaceId: string, branchId: string, key: string, body: { mermaid: string; extend: Record<string, unknown> | null }) =>
     apiFetch<CartoSequenceSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`,

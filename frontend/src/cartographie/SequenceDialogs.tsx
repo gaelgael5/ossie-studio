@@ -11,13 +11,18 @@ import { slugify } from '../slug'
 import type { DetailedChoice } from './DecisionDialogs'
 import { Check, Dialog } from './DialogParts'
 import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
+import { loadUrbanSequence, sequenceErrorOf } from './urbanSequence'
+import type { PlantUmlWarning } from './urbanSequence'
 
 // Fenêtres de l'écran Séquences (epic « Cartographie — diagrammes de séquence »), reprises
 // de celles des décisions : créer une séquence, importer un fichier Mermaid produit par un
-// autre outil (vérifié avant d'écrire ; le fichier est gardé tel quel), rattacher une
-// séquence à l'objet qu'elle détaille (un objet dont le type porte `x-details: sequence`).
-// L'import PlantUML n'est pas proposé : la conversion arrive avec le composant
-// urban-sequence.
+// autre outil (vérifié avant d'écrire ; le fichier est gardé tel quel) ou un diagramme de
+// séquence PlantUML (`.puml`, `.plantuml`, ou `.txt` qui commence par `@startuml`),
+// rattacher une séquence à l'objet qu'elle détaille (un objet dont le type porte
+// `x-details: sequence`). Le PlantUML est converti en Mermaid dans le navigateur, par la
+// fonction `fromPlantUml` du composant urban-sequence (chargé à la demande) : ce qu'elle
+// n'a pas converti (ligne, motif) est montré avant d'importer, puis le Mermaid obtenu est
+// vérifié et importé comme un fichier Mermaid.
 
 const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
 const SEQUENCES_DIR = 'cartographie/sequences'
@@ -166,6 +171,24 @@ export function NewSequenceDialog({
   )
 }
 
+/** Un fichier PlantUML : par son extension, sinon (`.txt`…) par sa ligne `@startuml`. */
+export function isPlantUml(filename: string, content: string): boolean {
+  const ext = filename.toLowerCase().split('.').pop() ?? ''
+  if (ext === 'puml' || ext === 'plantuml') return true
+  if (ext === 'mmd') return false
+  return /(^|\n)\s*@startuml\b/i.test(content)
+}
+
+/** Le fichier choisi : ce qui part au serveur (`content`, le Mermaid obtenu pour un
+ *  PlantUML) et ce que la conversion n'a pas repris. */
+interface Chosen {
+  name: string
+  size: number
+  content: string
+  plantuml: boolean
+  warnings: PlantUmlWarning[]
+}
+
 /** Le refus d'une vérification, dit avec le message de l'erreur du même code. */
 function checkError(t: (key: string, options?: Record<string, unknown>) => string, error: CartoSequenceCheck['error']): string {
   if (!error) return ''
@@ -188,7 +211,8 @@ export function ImportSequenceDialog({
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
-  const [file, setFile] = useState<{ name: string; size: number; content: string } | null>(null)
+  const [file, setFile] = useState<Chosen | null>(null)
+  const [conversionError, setConversionError] = useState<string | null>(null)
   const [checked, setChecked] = useState<CartoSequenceCheck | null>(null)
   const [key, setKey] = useState('')
   const [name, setName] = useState('')
@@ -213,24 +237,42 @@ export function ImportSequenceDialog({
   })
   const choose = async (chosen: File | undefined) => {
     if (!chosen) return
-    const content = await chosen.text()
-    setFile({ name: chosen.name, size: chosen.size, content })
+    const text = await chosen.text()
+    const base = { name: chosen.name, size: chosen.size }
     setChecked(null)
-    check.mutate({ name: chosen.name, content })
+    setConversionError(null)
+    check.reset()
+    if (!isPlantUml(chosen.name, text)) {
+      setFile({ ...base, content: text, plantuml: false, warnings: [] })
+      check.mutate({ name: chosen.name, content: text })
+      return
+    }
+    let converted: { mermaid: string; warnings: PlantUmlWarning[] }
+    try {
+      converted = (await loadUrbanSequence()).fromPlantUml(text)
+    } catch (e) {
+      setFile({ ...base, content: '', plantuml: true, warnings: [] })
+      setConversionError(plantUmlError(t, e))
+      return
+    }
+    setFile({ ...base, content: converted.mermaid, plantuml: true, warnings: converted.warnings })
+    check.mutate({ name: chosen.name, content: converted.mermaid })
   }
-  const importable = Boolean(checked?.valid && KEY_FORMAT.test(key) && !taken.has(key) && name.trim() !== '')
+  const importable = Boolean(
+    !conversionError && checked?.valid && KEY_FORMAT.test(key) && !taken.has(key) && name.trim() !== '',
+  )
   return (
     <Dialog title={t('cartoImportSequenceTitle')} onClose={onClose}>
       <ErrorList messages={[check.error, importing.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
       <label className="carto-dropzone">
         <input
           type="file"
-          accept=".mmd,text/plain"
+          accept=".mmd,.puml,.plantuml,.txt,text/plain"
           className="sr-only"
-          aria-label={t('cartoImportChooseMmdFile')}
+          aria-label={t('cartoImportChooseSequenceFile')}
           onChange={(e) => void choose(e.target.files?.[0])}
         />
-        <span className="carto-file-badge mono">{'.mmd'}</span>
+        <span className="carto-file-badge mono">{file?.plantuml ? '.puml' : '.mmd'}</span>
         {file ? (
           <span className="stack-tight">
             <strong>{file.name}</strong>
@@ -240,18 +282,39 @@ export function ImportSequenceDialog({
             </span>
           </span>
         ) : (
-          <span>{t('cartoImportChooseMmdFile')}</span>
+          <span>{t('cartoImportChooseSequenceFile')}</span>
         )}
       </label>
-      {checked ? (
+      {checked || file?.plantuml ? (
         <section aria-label={t('cartoImportChecks')}>
           <h3 className="carto-detail-title">{t('cartoImportChecks')}</h3>
           <ul className="carto-checks">
-            {checked.valid ? (
-              <Check state="ok">{t('cartoImportMermaidValid')}</Check>
-            ) : (
-              <Check state="ko">{t('cartoImportInvalid', { detail: checkError(t, checked.error) })}</Check>
-            )}
+            {file?.plantuml ? (
+              conversionError ? (
+                <Check state="ko">{conversionError}</Check>
+              ) : (
+                <Check state="ok">{t('cartoImportPlantUmlConverted')}</Check>
+              )
+            ) : null}
+            {file && file.warnings.length > 0 ? (
+              <Check state="warn">
+                <span className="stack-tight">
+                  <span>{t('cartoImportPlantUmlWarnings', { count: file.warnings.length })}</span>
+                  <ul className="carto-import-warnings" aria-label={t('cartoImportPlantUmlWarningsList')}>
+                    {file.warnings.map((w, i) => (
+                      <li key={`${w.line}-${i}`}>{t('cartoImportPlantUmlWarning', { line: w.line, message: w.message })}</li>
+                    ))}
+                  </ul>
+                </span>
+              </Check>
+            ) : null}
+            {checked ? (
+              checked.valid ? (
+                <Check state="ok">{t('cartoImportMermaidValid')}</Check>
+              ) : (
+                <Check state="ko">{t('cartoImportInvalid', { detail: checkError(t, checked.error) })}</Check>
+              )
+            ) : null}
           </ul>
         </section>
       ) : null}
@@ -268,7 +331,7 @@ export function ImportSequenceDialog({
           <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoDecisionDetailHintImport')} />
         </>
       ) : null}
-      <p className="info-note">{t('cartoImportMermaidKeptAsIs')}</p>
+      <p className="info-note">{t(file?.plantuml ? 'cartoImportPlantUmlKept' : 'cartoImportMermaidKeptAsIs')}</p>
       <div className="row modal-foot">
         <button type="button" className="btn" onClick={onClose}>
           {t('cancelEdit')}
@@ -286,6 +349,16 @@ export function ImportSequenceDialog({
       </div>
     </Dialog>
   )
+}
+
+/** Une conversion PlantUML refusée : la ligne et le motif donnés par le composant, ou le
+ *  composant qui ne se charge pas. */
+function plantUmlError(t: (key: string, options?: Record<string, unknown>) => string, error: unknown): string {
+  const { code, message, line } = sequenceErrorOf(error)
+  if (code === 'PLANTUML_PARSE_ERROR') {
+    return line !== undefined ? t('cartoImportPlantUmlError', { line, message }) : t('cartoImportPlantUmlErrorNoLine', { message })
+  }
+  return t('cartoImportConverterMissing', { message })
 }
 
 export function AttachSequenceDialog({

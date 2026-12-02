@@ -546,3 +546,26 @@ sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartog
   un item.
 - **Liste** : nombres de participants et de messages, et un aperçu (premiers participants
   et messages) lu par le parseur, pour la vignette.
+
+Écran (`CartoSequencePage.tsx`, `SequenceEditor.tsx`, `SequenceToolbox.tsx`,
+`SequenceInspector.tsx`, `SequenceDescription.tsx`, chargeur `urbanSequence.ts`) :
+
+- page pleine fenêtre comme celle d'une décision : boîte à outils d'Ossie à gauche
+  (`toolbox="none"` sur le composant), dessin ou source au milieu (`view`), propriétés à
+  droite ; Enregistrer et Ctrl+S (`getSource()` → `PUT`), modifications non enregistrées
+  signalées, lecture seule sans `cartographie:write` (`readonly`) ;
+- **boîte à outils** : tous les objets de `…/outils` (recherche) ; un clic ajoute un
+  participant lié à l'objet (alias Mermaid tiré de la clé, `OBJ-PANIER` → `OBJ_PANIER`,
+  `_2` en cas de doublon ; `extend.objet` = `type/CLÉ`) ; participant ou acteur libre,
+  message, note, et les blocs autour de la sélection (`wrap`) ;
+- **propriétés** : chaque sélection (`urban-sequence-select`) est interceptée
+  (`preventDefault`) et montrée dans la `PropertySheet` d'Ossie ; les changements repartent
+  par `apply(id, patch)` — participant (libellé, type, objet lié), message (émetteur,
+  destinataire, libellé, flèche, relation Flux liée, lien vers sa fiche), note, bloc ;
+  **description** Markdown par BlockNote (aussi posé comme délégué `textEditor`) ;
+- `nom` et `detaille` ne partent pas à l'enregistrement : le serveur garde ceux de
+  l'annexe actuelle (un rattachement fait pendant l'édition n'est pas défait) ;
+- **import** : un `.mmd`, ou un PlantUML (`.puml`, `.plantuml`, `.txt` commençant par
+  `@startuml`) converti dans le navigateur par `fromPlantUml` du composant, ses
+  avertissements montrés avant l'import ;
+- **vignette** de la liste (`SequencePreview.tsx`) dessinée depuis l'aperçu du serveur.

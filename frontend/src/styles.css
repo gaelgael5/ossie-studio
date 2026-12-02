@@ -4841,6 +4841,135 @@ urban-dmn {
   font-size: 11px;
   color: var(--primary);
 }
+/* L'éditeur d'une séquence : la boîte à outils d'Ossie à gauche, le composant
+   urban-sequence au milieu, le panneau de propriétés d'Ossie à droite. Les marges de
+   10 px et la hauteur de la fenêtre viennent des règles de la page d'un modèle
+   (`.carto-model-page`) ; les trois colonnes prennent la hauteur restante. */
+.carto-seq-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(220px, 260px) minmax(0, 1fr) minmax(260px, 340px);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+  margin-top: 8px;
+}
+/* Lecture seule : pas de boîte à outils. */
+.carto-seq-layout.carto-seq-layout-readonly {
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+}
+.carto-seq-main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carto-seq-editor {
+  flex: 1;
+  min-height: 320px;
+  isolation: isolate;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: auto;
+}
+.carto-seq-editor urban-sequence {
+  display: block;
+  min-height: 100%;
+}
+.carto-sequence-page .carto-dmn-toolbox {
+  max-height: none;
+  min-height: 0;
+}
+.carto-seq-inspector {
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 4px 8px 0;
+}
+@media (max-width: 1100px) {
+  .carto-seq-layout,
+  .carto-seq-layout.carto-seq-layout-readonly {
+    grid-template-columns: 1fr;
+    grid-template-rows: none;
+  }
+  .carto-seq-editor {
+    height: 70vh;
+  }
+}
+.carto-seq-tool-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.carto-seq-message {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.carto-seq-message .select {
+  min-width: 0;
+}
+.carto-seq-description .md-editor {
+  min-height: 96px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.carto-seq-item-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* Les constructions PlantUML non converties, dans la fenêtre d'import. */
+.carto-import-warnings {
+  margin: 0;
+  padding-left: 18px;
+}
+/* Raccord du composant urban-sequence (son contrat : variables --urban-sequence-*). */
+urban-sequence {
+  --urban-sequence-font-family: var(--font-ui);
+  --urban-sequence-font-family-mono: var(--mono);
+  --urban-sequence-text: var(--text);
+  --urban-sequence-muted: var(--muted);
+  --urban-sequence-accent: var(--primary);
+  --urban-sequence-surface: var(--panel);
+  --urban-sequence-border: var(--border-strong);
+  --urban-sequence-note-background: var(--warn-bg);
+  --urban-sequence-note-border: var(--warn-border);
+}
+/* Aperçu d'une séquence sur sa vignette : mêmes traits que les aperçus BPMN et DMN. */
+.carto-seq-preview-box {
+  fill: var(--panel);
+  stroke: var(--primary);
+  stroke-width: 1;
+}
+.carto-seq-preview-actor circle,
+.carto-seq-preview-actor path {
+  fill: var(--panel);
+  stroke: var(--primary);
+  stroke-width: 1;
+}
+.carto-seq-preview-life {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+.carto-seq-preview-message {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 1;
+}
+.carto-seq-preview-dotted {
+  stroke-dasharray: 3 2;
+}
+.carto-seq-preview-head {
+  fill: var(--primary);
+  stroke: none;
+}
+.carto-seq-preview-more {
+  font-family: var(--font-ui);
+  fill: var(--muted);
+}
 /* « Nouvelle relation » : le titre de la liste des cibles et « + Créer un objet ». */
 .carto-relate-target-head {
   justify-content: space-between;
