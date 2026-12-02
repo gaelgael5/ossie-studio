@@ -7,6 +7,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { SafeMarkdown } from '../components/SafeMarkdown'
 import { type LiveReply, replyText, useCompanion } from './CompanionProvider'
+import { WriteConfirmation } from './WriteConfirmation'
 
 // Contenu du volet (ticket 39c6c26c) : la conversation stockée, la réponse en cours
 // rendue en Markdown au fil de l'eau, les appels d'outils en forme compacte, la
@@ -185,6 +186,9 @@ function LiveBubbles({ live }: { live: LiveReply }) {
       <div className="companion-bubble companion-user">{live.prompt}</div>
       <div className="companion-bubble companion-assistant">
         <Tools tools={live.tools} />
+        {live.confirmations.map((request) => (
+          <WriteConfirmation key={request.id} request={request} />
+        ))}
         {text ? <SafeMarkdown markdown={text} /> : <span className="spinner" aria-label={t('companionThinking')} />}
         {live.error ? <p className="text-danger small">{t(`errors.${live.error}`)}</p> : null}
       </div>

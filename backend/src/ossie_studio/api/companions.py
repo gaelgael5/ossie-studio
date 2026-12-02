@@ -189,6 +189,22 @@ async def send_message(
     )
 
 
+class DecisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    accepted: bool
+
+
+@router.post("/{companion_id}/confirmations/{call_id}", status_code=204)
+async def decide_write(
+    companion_id: str, call_id: str, body: DecisionBody, request: Request, user: CurrentUser
+) -> None:
+    """« Accepter » ou « Refuser » une écriture demandée par SON compagnon (ticket
+    33ce53bb). Plus rien n'attend sous ce numéro (déjà tranchée, tour terminé,
+    session fermée) : 404, rien n'est écrit."""
+    if not _sessions(request).resolve_confirmation(user.id, companion_id, call_id, body.accepted):
+        raise ApiError("not_found", status_code=404)
+
+
 @router.delete("/{companion_id}/session", status_code=204)
 async def end_session(companion_id: str, request: Request, user: CurrentUser) -> None:
     await _sessions(request).reset(user.id, companion_id)

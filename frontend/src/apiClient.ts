@@ -2562,12 +2562,15 @@ export interface CompanionMessage {
 
 /** Un fragment de la réponse, reçu au fil de l'eau (SSE). */
 export interface CompanionEvent {
-  type: 'delta' | 'message' | 'tool_start' | 'tool_end' | 'error' | 'done'
+  type: 'delta' | 'message' | 'tool_start' | 'tool_end' | 'confirm' | 'confirmed' | 'error' | 'done'
   text?: string
   tool?: string
   tool_call_id?: string
   success?: boolean
   code?: string
+  /** Demande de confirmation d'une écriture (ticket 33ce53bb). */
+  arguments?: Record<string, unknown>
+  destructive?: boolean
 }
 
 /** Ce que la personne regarde quand elle écrit : l'écran, et l'objet sélectionné s'il y en a un. */
@@ -3378,6 +3381,11 @@ export const api = {
   clearCompanionConversation: (id: string) =>
     apiFetch<void>(`/api/companions/${encodeURIComponent(id)}/conversation`, { method: 'DELETE' }),
   streamCompanionMessage,
+  decideCompanionWrite: (id: string, callId: string, accepted: boolean) =>
+    apiFetch<void>(`/api/companions/${encodeURIComponent(id)}/confirmations/${encodeURIComponent(callId)}`, {
+      method: 'POST',
+      body: JSON.stringify({ accepted }),
+    }),
   // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
   getSignupSettings: () => apiFetch<SignupSettings>('/api/signup/settings'),
   saveSignupSettings: (body: SignupSettingsBody) =>

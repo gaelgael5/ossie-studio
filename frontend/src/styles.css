@@ -7604,3 +7604,35 @@ body.split-dragging {
   background: var(--primary);
   border-color: var(--primary);
 }
+.companion-confirm-card {
+  border: 1px solid var(--primary);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  margin: 6px 0;
+  background: var(--surface-muted);
+}
+.companion-confirm-destructive {
+  border-color: var(--danger);
+}
+.companion-confirm-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 4px;
+}
+.companion-confirm-args {
+  margin: 4px 0;
+  font-size: 0.85rem;
+}
+.companion-confirm-args > div {
+  display: grid;
+  grid-template-columns: minmax(80px, max-content) 1fr;
+  gap: 6px;
+}
+.companion-confirm-args dt {
+  color: var(--muted);
+}
+.companion-confirm-args dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

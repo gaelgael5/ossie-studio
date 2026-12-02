@@ -13,6 +13,7 @@ n'affiche jamais deux réponses entremêlées.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 import uuid
 from collections.abc import AsyncIterator, Mapping
@@ -24,6 +25,7 @@ import structlog
 
 from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import BY_ID
+from ossie_studio.companions.confirmations import Confirmations
 from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.runtime import (
     CompanionEvent,
@@ -37,6 +39,7 @@ from ossie_studio.companions.service import (
     db_is_accepted,
     db_issue_mcp_token,
     db_revoke_mcp_token,
+    resolve_companion_primitives,
 )
 from ossie_studio.crypto import CryptoService, SecretValue
 
@@ -54,6 +57,7 @@ SessionKey = tuple[uuid.UUID, str]
 class _Live:
     session: RuntimeSession
     mcp_token: SecretValue = field(repr=False)
+    confirmations: Confirmations = field(repr=False)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     last_used: float = field(default_factory=time.monotonic)
     # Session neuve : le moteur ne connaît pas encore la conversation stockée.
@@ -104,10 +108,29 @@ class CompanionSessions:
             if live.fresh:
                 prompt = replay + prompt
                 live.fresh = False
+            outbox = live.confirmations.new_turn()
+
+            async def pump() -> None:
+                # Les fragments du moteur et les demandes de confirmation partagent une
+                # file : une demande s'affiche pendant que le moteur attend la réponse.
+                try:
+                    async for event in live.session.send(prompt):
+                        await outbox.put(event)
+                finally:
+                    await outbox.put(None)
+
+            task = asyncio.create_task(pump())
             try:
-                async for event in live.session.send(prompt):
+                while (event := await outbox.get()) is not None:
                     yield event
+                    if event.type == "done":
+                        break
             finally:
+                # Tour fini ou abandonné : aucune demande restée sans réponse ne passe.
+                live.confirmations.cancel_all()
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
                 live.last_used = time.monotonic()
                 log.info("companion_turn", companion_id=companion_id, user_id=str(user_id))
 
@@ -143,14 +166,30 @@ class CompanionSessions:
         await runtime.check_access(token)
         async with self._pool.acquire() as conn:
             mcp_token = await db_issue_mcp_token(conn, user_id, companion_id, mcp_url)
-        spec = SessionSpec(user_id, companion_id, token, mcp_url, mcp_token)
+        confirmations = Confirmations(
+            user_id, companion_id, lambda: self._allowed(user_id, companion_id)
+        )
+        spec = SessionSpec(
+            user_id, companion_id, token, mcp_url, mcp_token, confirm=confirmations.decide
+        )
         try:
             session = await runtime.open(spec)
         except BaseException:
             await self._revoke(mcp_token)
             raise
         log.info("companion_session_opened", companion_id=companion_id, user_id=str(user_id))
-        return _Live(session=session, mcp_token=mcp_token)
+        return _Live(session=session, mcp_token=mcp_token, confirmations=confirmations)
+
+    async def _allowed(self, user_id: uuid.UUID, companion_id: str) -> set[str]:
+        async with self._pool.acquire() as conn:
+            return await resolve_companion_primitives(conn, self._crypto, user_id, companion_id)
+
+    def resolve_confirmation(
+        self, user_id: uuid.UUID, companion_id: str, call_id: str, accepted: bool
+    ) -> bool:
+        """La réponse de la personne à une demande de son propre compagnon."""
+        live = self._live.get((user_id, companion_id))
+        return live is not None and live.confirmations.resolve(call_id, accepted)
 
     async def reset(self, user_id: uuid.UUID, companion_id: str) -> None:
         """Ferme la session de la personne (le prochain message en rouvre une)."""
@@ -179,6 +218,7 @@ class CompanionSessions:
             await runtime.stop()
 
     async def _close(self, live: _Live, user_id: uuid.UUID, companion_id: str, reason: str) -> None:
+        live.confirmations.cancel_all()
         try:
             await live.session.close()
         except Exception:

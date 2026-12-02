@@ -14,12 +14,23 @@ export const COMPANION_DEFAULT_WIDTH = 420
 
 type Prefs = { open: boolean; width: number }
 
+/** Une écriture que le compagnon demande à faire (ticket 33ce53bb). */
+export type WriteRequest = {
+  id: string
+  tool: string
+  arguments: Record<string, unknown>
+  destructive: boolean
+  /** Undefined : en attente de la personne. */
+  accepted?: boolean
+}
+
 /** La réponse en cours d'écriture, reconstituée fragment par fragment. */
 export type LiveReply = {
   prompt: string
   parts: string[]
   pending: string
   tools: { id: string; tool: string; success?: boolean }[]
+  confirmations: WriteRequest[]
   error: string | null
 }
 
@@ -34,6 +45,9 @@ type CompanionState = {
   messages: CompanionMessage[]
   loading: boolean
   live: LiveReply | null
+  /** Une écriture attend la personne : signalée sur le bouton, même volet fermé. */
+  awaiting: boolean
+  decide: (callId: string, accepted: boolean) => Promise<void>
   sending: boolean
   sendError: unknown
   send: (text: string) => void
@@ -79,6 +93,26 @@ export function applyEvent(reply: LiveReply, event: CompanionEvent): LiveReply {
         ...reply,
         tools: reply.tools.map((t) => (t.id === event.tool_call_id ? { ...t, success: event.success } : t)),
       }
+    case 'confirm':
+      return {
+        ...reply,
+        confirmations: [
+          ...reply.confirmations,
+          {
+            id: event.tool_call_id ?? '',
+            tool: event.tool ?? '',
+            arguments: event.arguments ?? {},
+            destructive: event.destructive === true,
+          },
+        ],
+      }
+    case 'confirmed':
+      return {
+        ...reply,
+        confirmations: reply.confirmations.map((c) =>
+          c.id === event.tool_call_id ? { ...c, accepted: event.success } : c,
+        ),
+      }
     case 'error':
       return { ...reply, error: event.code ?? 'companion_turn_failed' }
     default:
@@ -120,10 +154,17 @@ export function CompanionProvider({ email, children }: { email: string; children
   const sendMutation = useMutation({
     mutationFn: async (text: string) => {
       const context: CompanionContext = { screen: pathname, ...(selection ? { object: selection } : {}) }
-      setLive({ prompt: text, parts: [], pending: '', tools: [], error: null })
-      await api.streamCompanionMessage(id, { text, context }, (event) =>
-        setLive((reply) => (reply ? applyEvent(reply, event) : reply)),
-      )
+      setLive({ prompt: text, parts: [], pending: '', tools: [], confirmations: [], error: null })
+      const confirmed = new Set<string>()
+      await api.streamCompanionMessage(id, { text, context }, (event) => {
+        setLive((reply) => (reply ? applyEvent(reply, event) : reply))
+        if (event.type === 'confirmed' && event.success && event.tool_call_id) confirmed.add(event.tool_call_id)
+        // Écriture acceptée et faite : l'écran de gauche relit ses données (le brouillon a
+        // changé), sans toucher à l'état du volet lui-même.
+        if (event.type === 'tool_end' && event.success && event.tool_call_id && confirmed.has(event.tool_call_id)) {
+          void queryClient.invalidateQueries({ predicate: (q) => !String(q.queryKey[0]).startsWith('compan') })
+        }
+      })
     },
     onSettled: async () => {
       // La réponse stockée remplace la réponse en cours, sans trou à l'écran.
@@ -145,6 +186,10 @@ export function CompanionProvider({ email, children }: { email: string; children
     messages: conversation.data?.messages ?? [],
     loading: conversation.isLoading,
     live,
+    awaiting: Boolean(live?.confirmations.some((c) => c.accepted === undefined)),
+    decide: async (callId, accepted) => {
+      await api.decideCompanionWrite(id, callId, accepted)
+    },
     sending: sendMutation.isPending,
     sendError: sendMutation.error,
     send: (text) => sendMutation.mutate(text),

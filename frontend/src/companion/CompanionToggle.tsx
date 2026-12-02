@@ -16,6 +16,11 @@ export function CompanionToggle() {
       onClick={() => setOpen(!open)}
     >
       {t('companionButton')}
+      {companion.awaiting ? (
+        <span className="topnav-badge" aria-label={t('companionAwaiting')}>
+          !
+        </span>
+      ) : null}
     </button>
   )
 }

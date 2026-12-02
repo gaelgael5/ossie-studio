@@ -9,13 +9,15 @@ fournisseur, et l'adresse et le jeton de la surface MCP émis pour elle.
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from ossie_studio.crypto import SecretValue
 
-EventType = Literal["delta", "message", "tool_start", "tool_end", "error", "done"]
+EventType = Literal[
+    "delta", "message", "tool_start", "tool_end", "confirm", "confirmed", "error", "done"
+]
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,10 @@ class CompanionEvent:
     tool_call_id: str | None = None
     success: bool | None = None
     code: str | None = None
+    # Demande de confirmation d'une écriture (ticket 33ce53bb) : ses arguments, et si
+    # la primitive est marquée destructrice.
+    arguments: dict[str, Any] | None = None
+    destructive: bool | None = None
 
     def payload(self) -> dict[str, object]:
         data = {
@@ -37,8 +43,28 @@ class CompanionEvent:
             "tool_call_id": self.tool_call_id,
             "success": self.success,
             "code": self.code,
+            "arguments": self.arguments,
+            "destructive": self.destructive,
         }
         return {k: v for k, v in data.items() if v is not None}
+
+
+@dataclass(frozen=True)
+class ToolRequest:
+    """Le compagnon veut appeler cet outil de la surface MCP (nom de la primitive)."""
+
+    tool: str
+    arguments: dict[str, Any]
+    call_id: str
+
+
+# Rend True si l'appel peut partir. Le moteur l'appelle AVANT chaque appel d'outil ;
+# c'est le gestionnaire de sessions qui décide (lecture : oui ; écriture : la personne).
+Confirmer = Callable[[ToolRequest], Awaitable[bool]]
+
+
+async def _no_confirmation(_request: ToolRequest) -> bool:
+    return False
 
 
 @dataclass(frozen=True)
@@ -48,6 +74,8 @@ class SessionSpec:
     provider_token: SecretValue = field(repr=False)
     mcp_url: str
     mcp_token: SecretValue = field(repr=False)
+    # Fermé par défaut : sans décideur branché, aucun outil ne part.
+    confirm: Confirmer = field(default=_no_confirmation, repr=False)
 
 
 class RuntimeSession(Protocol):

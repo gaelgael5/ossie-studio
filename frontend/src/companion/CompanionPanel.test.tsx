@@ -57,6 +57,10 @@ beforeEach(() => {
         stored = []
         return jsonResponse(204, null)
       }
+      if (path.includes('/confirmations/')) {
+        posts.push({ path, body: JSON.parse(String(init!.body)) })
+        return jsonResponse(204, null)
+      }
       if (path.endsWith('/messages')) {
         const body = JSON.parse(String(init!.body))
         posts.push({ path, body })
@@ -199,6 +203,47 @@ describe('Volet du compagnon', () => {
     await user.click(within(panel).getByRole('button', { name: 'Nouvelle conversation' }))
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Effacer' }))
     await waitFor(() => expect(within(panel).queryByText('ancien message')).not.toBeInTheDocument())
+  })
+
+  it('écriture demandée : confirmation affichée, acceptée, puis marquée', async () => {
+    setup()
+    const { user, panel } = await openPanel()
+    nextReply = controlledStream()
+    await user.type(within(panel).getByLabelText('Message au compagnon'), 'résous le conflit{Enter}')
+    act(() =>
+      nextReply!.push(
+        sse([
+          { type: 'tool_start', tool: 'ossie-resolve_merge', tool_call_id: 'c1' },
+          { type: 'confirm', tool: 'resolve_merge', tool_call_id: 'c1', arguments: { path: 'a.yaml' }, destructive: true },
+        ]),
+      ),
+    )
+    const card = await within(panel).findByRole('group', { name: 'Le compagnon demande à modifier' })
+    expect(within(card).getByText('Résoudre un conflit du brouillon')).toBeInTheDocument()
+    expect(within(card).getByText('a.yaml')).toBeInTheDocument()
+    expect(within(card).getByText('Destructif')).toBeInTheDocument()
+    await user.click(within(card).getByRole('button', { name: 'Accepter' }))
+    await waitFor(() => expect(posts.find((p) => p.path.includes('/confirmations/c1'))?.body).toEqual({ accepted: true }))
+    act(() => nextReply!.push(sse([{ type: 'confirmed', tool_call_id: 'c1', success: true }])))
+    expect(await within(card).findByText('✓ Acceptée')).toBeInTheDocument()
+    act(() => {
+      nextReply!.push(sse([{ type: 'tool_end', tool_call_id: 'c1', success: true }, { type: 'done' }]))
+      nextReply!.close()
+    })
+  })
+
+  it('demande en attente : volet fermé, le bouton la signale ; rouvert, elle est toujours là', async () => {
+    setup()
+    const { user, panel } = await openPanel()
+    nextReply = controlledStream()
+    await user.type(within(panel).getByLabelText('Message au compagnon'), 'modifie{Enter}')
+    act(() => nextReply!.push(sse([{ type: 'confirm', tool: 'auto_merge', tool_call_id: 'c9', arguments: {} }])))
+    await within(panel).findByRole('group', { name: 'Le compagnon demande à modifier' })
+    await user.click(within(panel).getByRole('button', { name: 'Fermer le volet' }))
+    expect(screen.getByLabelText('Une modification attend votre accord')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Compagnon/ }))
+    expect(within(panel).getByRole('group', { name: 'Le compagnon demande à modifier' })).toBeInTheDocument()
+    expect(posts.some((p) => p.path.includes('/confirmations/'))).toBe(false)
   })
 
   it('l’état ouvert est retenu pour l’utilisateur', async () => {

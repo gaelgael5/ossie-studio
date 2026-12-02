@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 import structlog
 from copilot import CopilotClient, RuntimeConnection, ToolSet
-from copilot.session import PermissionHandler
+from copilot.rpc import PermissionDecisionApproveOnce, PermissionDecisionReject
 from copilot.session_events import (
     AssistantMessageData,
     AssistantMessageDeltaData,
@@ -32,7 +32,7 @@ from copilot.session_events import (
 
 from ossie_studio.companions import errors
 from ossie_studio.companions.errors import CompanionError
-from ossie_studio.companions.runtime import CompanionEvent, SessionSpec
+from ossie_studio.companions.runtime import CompanionEvent, Confirmer, SessionSpec, ToolRequest
 from ossie_studio.crypto import SecretValue
 from ossie_studio.forges.github_copilot import check_copilot_access
 
@@ -45,8 +45,11 @@ INSTRUCTIONS = (
     "You are a companion inside Ossie-studio, a tool that builds a semantic layer from data "
     "sources versioned in Git spaces. You act for the signed-in user, only through the 'ossie' "
     "tools. Your writes go to the user's draft: nothing is published until the user publishes "
-    "it in Ossie-studio, and you can never publish. If a tool is refused, tell the user which "
-    "right is missing instead of retrying. Answer in the user's language."
+    "it in Ossie-studio, and you can never publish: when asked to publish, say so and point the "
+    "user to the publication page of Ossie-studio. Each change you make is confirmed by the user "
+    "first; if a change is refused, do not retry it, ask what they want instead. If a tool is "
+    "refused for lack of rights, tell the user which right is missing. Answer in the user's "
+    "language."
 )
 
 
@@ -101,6 +104,23 @@ class CopilotSession:
         await self._session.disconnect()
 
 
+def permission_handler(confirm: Confirmer) -> Any:
+    """Avant chaque appel d'outil, le moteur demande la permission : seuls les outils de
+    la surface MCP d'Ossie-studio peuvent passer, et chacun selon `confirm` (lecture :
+    tout de suite ; écriture : après « Accepter » dans le volet)."""
+
+    async def on_request(request: Any, _invocation: Any) -> Any:
+        if getattr(request, "kind", None) != "mcp" or request.server_name != MCP_SERVER:
+            return PermissionDecisionReject(feedback="Only the Ossie-studio tools are available.")
+        tool = str(request.tool_name).removeprefix(f"{MCP_SERVER}-")
+        ask = ToolRequest(tool, dict(request.args or {}), str(request.tool_call_id or tool))
+        if await confirm(ask):
+            return PermissionDecisionApproveOnce()
+        return PermissionDecisionReject(feedback="The user refused this change.")
+
+    return on_request
+
+
 def session_options(spec: SessionSpec) -> dict[str, Any]:
     """Options d'ouverture d'une session pour cette personne (testées sans moteur)."""
     return {
@@ -117,9 +137,9 @@ def session_options(spec: SessionSpec) -> dict[str, Any]:
         },
         "tools": {"available_tools": ToolSet().add_mcp("*")},
         "enable_config_discovery": False,
-        # Toute écriture est déjà bornée par `authz` et tombe dans le brouillon ;
-        # la confirmation dans le volet arrive avec le ticket 33ce53bb.
-        "permissions": {"on_request": PermissionHandler.approve_all},
+        # Toute écriture est bornée par `authz`, tombe dans le brouillon, et n'est faite
+        # qu'après confirmation dans le volet (ticket 33ce53bb).
+        "permissions": {"on_request": permission_handler(spec.confirm)},
         "events": {"streaming": True},
         "system_message": {"mode": "append", "content": INSTRUCTIONS},
     }

@@ -22,7 +22,7 @@ from httpx import ASGITransport, AsyncClient
 from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import GITHUB_COPILOT
 from ossie_studio.companions.copilot import CopilotRuntime, session_options
-from ossie_studio.companions.runtime import CompanionEvent, SessionSpec
+from ossie_studio.companions.runtime import CompanionEvent, SessionSpec, ToolRequest
 from ossie_studio.companions.service import (
     CompanionLink,
     db_accept,
@@ -60,8 +60,9 @@ def _github_factory() -> Callable[[], httpx.AsyncClient]:
 
 
 class FakeSession:
-    """Rejoue un script : « call <primitive> [json] » appelle l'outil par la vraie
-    surface MCP ; tout autre texte est renvoyé, marqué du jeton de la personne."""
+    """Rejoue un script : « call <primitive> [json] » (plusieurs séparés par « && »)
+    demande la permission comme le moteur réel (`spec.confirm`), puis appelle l'outil
+    par la vraie surface MCP ; tout autre texte est renvoyé, marqué du jeton."""
 
     def __init__(self, app: FastAPI, spec: SessionSpec) -> None:
         self.app = app
@@ -70,18 +71,27 @@ class FakeSession:
 
     async def send(self, prompt: str) -> AsyncIterator[CompanionEvent]:
         if prompt.startswith("call "):
-            _, name, *rest = prompt.split(" ", 2)
-            args = json.loads(rest[0]) if rest else {}
-            yield CompanionEvent(type="tool_start", tool=name, tool_call_id="c1")
-            async with mcp_client(self.app, self.spec.mcp_token.reveal()) as client:
-                result = await client.call_tool(name, args)
-            yield CompanionEvent(type="tool_end", tool_call_id="c1", success=not result.is_error)
-            yield CompanionEvent(type="message", text=result.content[0].text)
+            for index, step in enumerate(prompt.split(" && "), start=1):
+                async for event in self._call(step, f"c{index}"):
+                    yield event
         else:
             for word in (self.spec.provider_token.reveal(), prompt):
                 await asyncio.sleep(0.01)  # laisse l'autre session s'intercaler
                 yield CompanionEvent(type="delta", text=word)
         yield CompanionEvent(type="done")
+
+    async def _call(self, step: str, call_id: str) -> AsyncIterator[CompanionEvent]:
+        _, name, *rest = step.split(" ", 2)
+        args = json.loads(rest[0]) if rest else {}
+        yield CompanionEvent(type="tool_start", tool=name, tool_call_id=call_id)
+        if not await self.spec.confirm(ToolRequest(name, args, call_id)):
+            yield CompanionEvent(type="tool_end", tool_call_id=call_id, success=False)
+            yield CompanionEvent(type="message", text='{"error": "refused_by_user"}')
+            return
+        async with mcp_client(self.app, self.spec.mcp_token.reveal()) as client:
+            result = await client.call_tool(name, args)
+        yield CompanionEvent(type="tool_end", tool_call_id=call_id, success=not result.is_error)
+        yield CompanionEvent(type="message", text=result.content[0].text)
 
     async def close(self) -> None:
         self.closed = True

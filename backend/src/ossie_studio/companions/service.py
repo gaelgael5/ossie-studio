@@ -235,3 +235,23 @@ async def resolve_companion_token(
         user_id=row["user_id"],
         client_id=row["companion_id"],
     )
+
+
+async def resolve_companion_primitives(
+    conn: asyncpg.Connection, crypto: CryptoService, user_id: uuid.UUID, companion_id: str
+) -> set[str]:
+    """Primitives que le compagnon de cette personne peut exécuter, maintenant : la
+    même règle que la surface MCP (profil accordé ∩ capacités), relue à chaque fois."""
+    from ossie_studio.mcp_surface.authz import allowed_primitives  # évite un cycle d'import
+
+    link = await db_get_link(conn, crypto, user_id, companion_id)
+    if link is None:
+        return set()
+    caller = McpCaller(
+        kind="companion",
+        ref=f"{companion_id}:{user_id}",
+        agent_profile_id=link.agent_profile_id or NO_PROFILE,
+        user_id=user_id,
+        client_id=companion_id,
+    )
+    return await allowed_primitives(conn, caller)
