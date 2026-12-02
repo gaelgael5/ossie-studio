@@ -21,7 +21,7 @@ from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError
-from ossie_studio.cartographie.model import BPMN, DETAILED_ARCHIMATE, CartoObject
+from ossie_studio.cartographie.model import BPMN, BUSINESS_PROCESS, CartoObject
 from ossie_studio.cartographie.space import Cartographie
 
 ACTOR = "BusinessActor"
@@ -29,7 +29,6 @@ ROLE = "BusinessRole"
 COLLABORATION = "BusinessCollaboration"
 BUSINESS_OBJECT = "BusinessObject"
 APPLICATION = "ApplicationComponent"
-BUSINESS_PROCESS = DETAILED_ARCHIMATE
 
 # Le genre d'élément BPMN que crée la pose d'un objet, par type ArchiMate.
 GENRES: dict[str, str] = {

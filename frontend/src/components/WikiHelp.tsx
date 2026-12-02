@@ -26,6 +26,7 @@ export const WIKI_PAGES = {
   cartoObjects: 'Cartographie-Objets',
   cartoObject: 'Cartographie-Fiche-objet',
   cartoModels: 'Cartographie-Modèles',
+  cartoSequences: 'Cartographie-Séquences',
   cartoProcesses: 'Cartographie-Processus',
   cartoDecisions: 'Cartographie-Décisions',
 } as const

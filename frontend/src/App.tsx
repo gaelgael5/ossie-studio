@@ -34,6 +34,7 @@ import { CartoTypePage } from './cartographie/CartoTypePage'
 import { CartoObjectPage } from './cartographie/CartoObjectPage'
 import { CartoModelPage } from './cartographie/CartoModelPage'
 import { CartoDecisionPage } from './cartographie/CartoDecisionPage'
+import { CartoSequencePage } from './cartographie/CartoSequencePage'
 import { ContratPage } from './contrats/ContratPage'
 import { ContratsPage } from './contrats/ContratsPage'
 import { CartoProcessPage } from './cartographie/CartoProcessPage'
@@ -169,6 +170,9 @@ function AppRoutes() {
         <Route path="/cartographie/objets/:type/:key" element={gate('cartographie:read', <CartoObjectPage />)} />
         <Route path="/cartographie/modeles" element={gate('cartographie:read', <CartographiePage />)} />
         <Route path="/cartographie/modeles/:slug" element={gate('cartographie:read', <CartoModelPage />)} />
+        {/* Diagrammes de séquence (epic « Cartographie — diagrammes de séquence »). */}
+        <Route path="/cartographie/sequences" element={gate('cartographie:read', <CartographiePage />)} />
+        <Route path="/cartographie/sequences/:key" element={gate('cartographie:read', <CartoSequencePage />)} />
         <Route path="/cartographie/processus" element={gate('cartographie:read', <CartographiePage />)} />
         <Route path="/cartographie/processus/:key" element={gate('cartographie:read', <CartoProcessPage />)} />
         <Route path="/cartographie/decisions" element={gate('cartographie:read', <CartographiePage />)} />

@@ -1217,6 +1217,7 @@ dependencies = [
     { name = "urban-dmn" },
     { name = "urban-json" },
     { name = "urban-json-editor" },
+    { name = "urban-sequence" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -1269,6 +1270,7 @@ requires-dist = [
     { name = "urban-dmn", specifier = "==0.2.0" },
     { name = "urban-json", specifier = "==0.9.0" },
     { name = "urban-json-editor", specifier = "==0.4.0" },
+    { name = "urban-sequence", specifier = "==0.1.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
 
@@ -2110,6 +2112,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/33/f8/4fb638984b21fc19285f2b01b54ef512a6cfe4bd018ab1d67713887cc878/urban_json_editor-0.4.0.tar.gz", hash = "sha256:39b1a67746b28fe432c7caaf7b87ce20060348193ad3ebebaf2f1d264f95f7dc", size = 33586, upload-time = "2026-11-11T17:50:57.362Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/54/bd/b05c8b00c87fb1c90e3b29b4c58f1f33870578f84f4f276939f0bcaf827a/urban_json_editor-0.4.0-py3-none-any.whl", hash = "sha256:1d386197981b40166c4fcf0cf25183fc70399d2e1d0e11a1dcc66f28bff81739", size = 29402, upload-time = "2026-11-11T17:50:56.26Z" },
+]
+
+[[package]]
+name = "urban-sequence"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "starlette" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/95/ac/5f0ea7b2bc722a0e7adec2c4630a4cd0b9027d63cfd038f2d71b90155d7a/urban_sequence-0.1.0.tar.gz", hash = "sha256:b65ef418156caa38e74c0264904837e6acdccf172b14c65f042ea0a519adf227", size = 407030, upload-time = "2026-12-02T07:58:03.108Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cd/e4/6d05fad56dd81884cecabf58726e443c1be0ef63eb11117b2cb5c2abe67a/urban_sequence-0.1.0-py3-none-any.whl", hash = "sha256:2917bf9a85ba2efe36a1806a84f3ef5b0029a613ec35b1fb3cf302b282a7146a", size = 417523, upload-time = "2026-12-02T07:58:01.897Z" },
 ]
 
 [[package]]

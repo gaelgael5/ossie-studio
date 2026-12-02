@@ -36,6 +36,13 @@ from ossie_studio.cartographie.process import (
     save_process,
 )
 from ossie_studio.cartographie.process_tools import is_linked
+from ossie_studio.cartographie.sequence import (
+    annex_path,
+    delete_sequence,
+    parse_annex,
+    save_sequence,
+    sequence_path,
+)
 from ossie_studio.cartographie.space import (
     Cartographie,
     check_batch,
@@ -370,6 +377,60 @@ class DecisionStore:
 
     def delete(self, root: Path, location: Location) -> None:
         delete_decision(root, location.identity["key"])
+
+
+def sequence_document(root: Path, key: str) -> Document | None:
+    """Une séquence comme document : `{mermaid, extend}` (le Mermaid tel quel, l'annexe
+    lue ; `extend` vaut `None` si l'annexe est illisible). Sa version couvre les deux
+    fichiers : changer l'un ou l'autre la change."""
+    mermaid_file = root / sequence_path(key)
+    if not mermaid_file.is_file():
+        return None
+    mermaid = mermaid_file.read_bytes()
+    annex_file = root / annex_path(key)
+    annex = annex_file.read_bytes() if annex_file.is_file() else b""
+    try:
+        extend: dict[str, Any] | None = parse_annex(annex.decode("utf-8"))
+    except (CartographieError, UnicodeDecodeError):
+        extend = None
+    content = {"mermaid": mermaid.decode("utf-8", errors="replace"), "extend": extend}
+    return Document(content, git_blob_sha(mermaid + b"\0" + annex), sequence_path(key))
+
+
+class SequenceStore:
+    """Un diagramme de séquence (epic « Cartographie — diagrammes de séquence ») : le
+    contenu est `{mermaid, extend}`, le Mermaid tel quel et son annexe, écrits par le même
+    validateur que l'écran (`save_sequence`). Une séquence peut rester non rattachée,
+    comme à l'import."""
+
+    def read(self, root: Path, location: Location) -> Document | None:
+        return sequence_document(root, location.identity["key"])
+
+    def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
+        if not (
+            isinstance(content, Mapping)
+            and isinstance(content.get("mermaid"), str)
+            and set(content) <= {"mermaid", "extend"}
+            and (content.get("extend") is None or isinstance(content.get("extend"), Mapping))
+        ):
+            raise DocumentError(
+                "write_content_invalid",
+                "$",
+                "Le contenu d'une séquence est {mermaid: texte Mermaid, extend: annexe ou null}.",
+                received=type(content).__name__,
+            )
+        extend = content.get("extend")
+        save_sequence(
+            root,
+            location.identity["key"],
+            str(content["mermaid"]),
+            dict(extend) if extend is not None else None,
+            create=create,
+        )
+        return []
+
+    def delete(self, root: Path, location: Location) -> None:
+        delete_sequence(root, location.identity["key"])
 
 
 def _soft_warnings(root: Path, process: Process, attached: list[Any]) -> list[str]:

@@ -38,6 +38,8 @@ import { cartoModelPath } from './ModelsTab'
 import { NewDecisionDialog } from './DecisionDialogs'
 import { cartoDecisionPath } from './DecisionsTab'
 import { NewProcessDialog } from './ProcessDialogs'
+import { NewSequenceDialog } from './SequenceDialogs'
+import { cartoSequencePath } from './SequencesTab'
 import { cartoProcessPath } from './ProcessesTab'
 import { cartoObjectPath, objectsListPath } from './ObjectsTab'
 import { RelationTypeDiagram, relationTypesOf } from './RelationTypeDiagram'
@@ -641,6 +643,9 @@ function ObjectEditor({
           {detail?.details === 'dmn' ? (
             <DmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
+          {detail?.details === 'sequence' ? (
+            <SequenceDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
+          ) : null}
           {detail && (detail.models?.length ?? 0) > 0 ? <ModelsSection models={detail.models} /> : null}
           {isRelation && detail ? <RuleSection catalog={catalog} detail={detail} /> : null}
           <FileSection detail={detail} typeSlug={type} keyValue={key} />
@@ -1189,6 +1194,66 @@ function RelationRow({
         </div>
       ) : null}
     </div>
+  )
+}
+
+/** « Détail séquence » : la section des objets d'un type `x-details: sequence` (ticket
+ * 53812186, epic « Cartographie — diagrammes de séquence ») : ouvrir les séquences qui
+ * détaillent l'objet, ou en créer une, sur le modèle du « Détail DMN ». */
+function SequenceDetailSection({
+  spaceId,
+  branchId,
+  detail,
+  objects,
+  readOnly,
+}: {
+  spaceId: string
+  branchId: string
+  detail: CartoObjectDetail
+  objects: CartoObjectSummary[]
+  readOnly: boolean
+}) {
+  const { t } = useTranslation()
+  const [creating, setCreating] = useState(false)
+  const sequences = detail.sequences ?? []
+  const all = useQuery({
+    queryKey: ['carto-sequences', spaceId, branchId],
+    queryFn: () => api.listCartoSequences(spaceId, branchId),
+    enabled: creating,
+  })
+  // Une séquence ne détaille qu'un objet dont le type se détaille en séquence.
+  const choices = objects
+    .filter((o) => o.details === 'sequence')
+    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
+  return (
+    <section className="panel carto-section" aria-label={t('cartoSequenceDetail')}>
+      <h2 className="carto-detail-title">{t('cartoSequenceDetail')}</h2>
+      {sequences.length > 0 ? (
+        <div className="row carto-bpmn-links">
+          {sequences.map((key, i) => (
+            <Link key={key} to={cartoSequencePath(key)} className={`btn${i === 0 ? ' btn-primary' : ''}`}>
+              {sequences.length === 1 ? t('cartoOpenSequenceDetail') : t('cartoOpenDmnDetailKey', { key })}
+            </Link>
+          ))}
+        </div>
+      ) : readOnly ? (
+        <p className="muted small">{t('cartoSequenceDetailNone')}</p>
+      ) : (
+        <button type="button" className="btn" onClick={() => setCreating(true)}>
+          {t('cartoCreateSequenceDetail')}
+        </button>
+      )}
+      {creating ? (
+        <NewSequenceDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          choices={choices}
+          taken={new Set((all.data?.sequences ?? []).map((s) => s.key))}
+          initialDetail={detail.ref}
+          onClose={() => setCreating(false)}
+        />
+      ) : null}
+    </section>
   )
 }
 

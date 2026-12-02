@@ -37,6 +37,7 @@ from ossie_studio.cartographie.model import (
     RELATIONS_KEY,
     CartoType,
     check_type,
+    details_allowed,
     dump_type,
     parse_relations,
     properties_schema,
@@ -69,6 +70,8 @@ ARCHIMATE_EDITOR_PATH = "/api/archimate"
 BPMN_EDITOR_PATH = "/api/bpmn"
 # L'éditeur des décisions DMN (urban-dmn, ticket 370d1409), même principe.
 DMN_EDITOR_PATH = "/api/dmn"
+# L'éditeur des diagrammes de séquence (urban-sequence), même principe.
+SEQUENCE_EDITOR_PATH = "/api/sequence"
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie")
 
@@ -78,7 +81,8 @@ class TypeBody(BaseModel):
     label: str = ""
     slug: str = ""
     archimate: str = ""
-    # Document de détail (`x-details`, ticket 2b16e67b) : « », `bpmn` ou `dmn`.
+    # Document de détail (`x-details`, tickets 2b16e67b et 53812186) : « », `bpmn`, `dmn`
+    # ou `sequence`, selon le type ArchiMate (`DETAIL_BASES`).
     details: str = ""
 
 
@@ -212,6 +216,9 @@ def _archimate_type(t: ArchimateType) -> dict[str, object]:
         "attributes": [_attribute(a) for a in t.attributes],
         "relations": list(involved_relations(t.name)),
         "verbs": {"out": t.verbs[0], "in": t.verbs[1]},
+        # Les standards de détail (`x-details`) permis sur ce type, dans l'ordre : la
+        # fenêtre « Ajouter un type » les propose, le premier par défaut (ticket 53812186).
+        "details": list(details_allowed(t.name)),
     }
 
 

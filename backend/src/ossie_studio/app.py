@@ -10,6 +10,7 @@ import urban_archimate
 import urban_bpmn
 import urban_dmn
 import urban_json_editor
+import urban_sequence
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
@@ -24,6 +25,7 @@ from ossie_studio.api.cartographie import (
     ARCHIMATE_EDITOR_PATH,
     BPMN_EDITOR_PATH,
     DMN_EDITOR_PATH,
+    SEQUENCE_EDITOR_PATH,
 )
 from ossie_studio.api.cartographie import router as api_cartographie_router
 from ossie_studio.api.cartographie_decisions import router as api_cartographie_decisions_router
@@ -34,6 +36,7 @@ from ossie_studio.api.cartographie_processes import router as api_cartographie_p
 from ossie_studio.api.cartographie_referentiels import (
     router as api_cartographie_referentiels_router,
 )
+from ossie_studio.api.cartographie_sequences import router as api_cartographie_sequences_router
 from ossie_studio.api.classification_rules import (
     removals_router as api_classification_removals_router,
 )
@@ -248,6 +251,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_models_router)
     app.include_router(api_cartographie_processes_router)
     app.include_router(api_cartographie_decisions_router)
+    app.include_router(api_cartographie_sequences_router)
     app.include_router(api_contrats_router)
     app.include_router(api_referentiel_imports_router)
     app.include_router(api_cartographie_imports_router)
@@ -261,6 +265,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     urban_bpmn.mount(app, BPMN_EDITOR_PATH)
     # Et celui des décisions DMN (urban-dmn, ticket 370d1409).
     urban_dmn.mount(app, DMN_EDITOR_PATH)
+    # Et celui des diagrammes de séquence (urban-sequence, epic « Cartographie — diagrammes
+    # de séquence »).
+    urban_sequence.mount(app, SEQUENCE_EDITOR_PATH)
     app.include_router(api_sources_router)
     app.include_router(api_space_plugins_router)
     app.include_router(api_parsing_router)
@@ -298,7 +305,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # qu'une montée de version soit vue sans vider le cache du navigateur.
     app.add_middleware(
         NoCacheAssets,
-        prefixes=[JSLT_EDITOR_PATH, ARCHIMATE_EDITOR_PATH, BPMN_EDITOR_PATH, DMN_EDITOR_PATH],
+        prefixes=[
+            JSLT_EDITOR_PATH,
+            ARCHIMATE_EDITOR_PATH,
+            BPMN_EDITOR_PATH,
+            DMN_EDITOR_PATH,
+            SEQUENCE_EDITOR_PATH,
+        ],
     )
     # Ajouté en dernier, donc le plus à l'extérieur : `/mcp` est aiguillé avant
     # la session et le routeur de l'IHM (voir mcp_surface/guard.py).

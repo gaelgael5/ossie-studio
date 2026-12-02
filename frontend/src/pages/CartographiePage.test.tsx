@@ -37,8 +37,8 @@ const CATALOG = {
   ],
   types: [
     archimate('BusinessActor', 'Acteur métier', 'business'),
-    archimate('BusinessInteraction', 'Interaction métier', 'business'),
-    archimate('BusinessProcess', 'Processus métier', 'business'),
+    archimate('BusinessInteraction', 'Interaction métier', 'business', { details: ['sequence'] }),
+    archimate('BusinessProcess', 'Processus métier', 'business', { details: ['bpmn', 'dmn'] }),
     archimate('ApplicationComponent', 'Composant applicatif', 'application'),
     archimate('Composition', 'Composition', ''),
     archimate('Association', 'Association', ''),
@@ -203,6 +203,33 @@ describe('Cartographie — types en vignettes (ticket e7521e80)', () => {
       slug: 'decision',
       archimate: 'BusinessProcess',
       details: 'dmn',
+    })
+  })
+
+  it('document de détail : Séquence proposée par défaut pour une interaction (ticket 53812186)', async () => {
+    const calls = setup({ types: [] })
+    const user = userEvent.setup()
+    await user.click((await screen.findAllByRole('button', { name: '+ Ajouter' }))[0])
+    const dialog = screen.getByRole('dialog', { name: 'Ajouter un type' })
+    await user.click(within(dialog).getByRole('button', { name: 'Interaction métier' }))
+    const choice = within(dialog).getByLabelText('Document de détail')
+    expect(choice).toHaveValue('sequence')
+    expect(within(choice).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Aucun',
+      'Séquence (diagramme de séquence)',
+    ])
+    // Passer à un processus métier repart sur son propre défaut (BPMN), sans Séquence.
+    await user.click(within(dialog).getByRole('button', { name: 'Processus métier' }))
+    expect(within(dialog).getByLabelText('Document de détail')).toHaveValue('bpmn')
+    expect(within(within(dialog).getByLabelText('Document de détail')).queryByRole('option', { name: /Séquence/ })).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: 'Interaction métier' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Ajouter' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/types`)).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.method === 'POST' && c.path === `${BASE}/types`)!.body!)).toEqual({
+      label: 'Interaction métier',
+      slug: 'interaction-metier',
+      archimate: 'BusinessInteraction',
+      details: 'sequence',
     })
   })
 

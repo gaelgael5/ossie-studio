@@ -3,7 +3,14 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { ArchimateTypeInfo, CartoCatalog, CartoDecisionSummary, CartoProcessSummary, CartoTypeSummary } from '../apiClient'
+import type {
+  ArchimateTypeInfo,
+  CartoCatalog,
+  CartoDecisionSummary,
+  CartoProcessSummary,
+  CartoSequenceSummary,
+  CartoTypeSummary,
+} from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
@@ -19,13 +26,17 @@ import { ProcessesTab, PROCESSES_TAB_PATH } from '../cartographie/ProcessesTab'
 import { AttachProcessDialog, ImportProcessDialog, NewProcessDialog } from '../cartographie/ProcessDialogs'
 import { DecisionsTab, DECISIONS_TAB_PATH } from '../cartographie/DecisionsTab'
 import { AttachDecisionDialog, ImportDecisionDialog, NewDecisionDialog } from '../cartographie/DecisionDialogs'
+import { SequencesTab, SEQUENCES_TAB_PATH } from '../cartographie/SequencesTab'
+import { AttachSequenceDialog, ImportSequenceDialog, NewSequenceDialog } from '../cartographie/SequenceDialogs'
 import { WikiHelp } from '../components/WikiHelp'
 import type { WikiTopic } from '../components/WikiHelp'
 
 // Écrans de la cartographie (epic « Cartographie — types et objets ») : Types
 // (ticket e7521e80, /cartographie/types), Objets (ticket 6f71bcba,
-// /cartographie/objets), Modèles (ticket 5a05c7bb, /cartographie/modeles) et Processus
-// (epic « Cartographie — processus BPMN », ticket 7e061c3e, /cartographie/processus).
+// /cartographie/objets), Modèles (ticket 5a05c7bb, /cartographie/modeles), Séquences
+// (epic « Cartographie — diagrammes de séquence », /cartographie/sequences), Processus
+// (epic « Cartographie — processus BPMN », ticket 7e061c3e, /cartographie/processus) et
+// Décisions (epic « Cartographie — décisions DMN », /cartographie/decisions).
 // D'abord des onglets d'un même écran, ce sont des écrans indépendants ouverts depuis
 // le menu « Cartographie ▾ » du haut (ticket 1bea81d8, Gael). Une seule couleur,
 // celle de l'application (Gael : pas de couleurs de couche ArchiMate) ; la couche
@@ -61,13 +72,14 @@ export function CartographiePage() {
 export const OBJECTS_TAB_PATH = '/cartographie/objets'
 export const TYPES_PATH = '/cartographie/types'
 
-type Screen = 'types' | 'objects' | 'models' | 'processes' | 'decisions'
+type Screen = 'types' | 'objects' | 'models' | 'sequences' | 'processes' | 'decisions'
 
 // La page d'aide du wiki de chaque liste (ticket ba275df4).
 const LIST_HELP: Record<Screen, WikiTopic> = {
   types: 'cartoTypes',
   objects: 'cartoObjects',
   models: 'cartoModels',
+  sequences: 'cartoSequences',
   processes: 'cartoProcesses',
   decisions: 'cartoDecisions',
 }
@@ -83,17 +95,21 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   const [attaching, setAttaching] = useState<CartoProcessSummary | null>(null)
   const [decisionDialog, setDecisionDialog] = useState<'new' | 'import' | null>(null)
   const [attachingDecision, setAttachingDecision] = useState<CartoDecisionSummary | null>(null)
+  const [sequenceDialog, setSequenceDialog] = useState<'new' | 'import' | null>(null)
+  const [attachingSequence, setAttachingSequence] = useState<CartoSequenceSummary | null>(null)
   const pathname = useLocation().pathname
   // /cartographie (ancien écran à onglets) ouvre les Objets.
   const tab: Screen = pathname.startsWith(TYPES_PATH)
     ? 'types'
     : pathname.startsWith(MODELS_TAB_PATH)
       ? 'models'
-      : pathname.startsWith(PROCESSES_TAB_PATH)
-        ? 'processes'
-        : pathname.startsWith(DECISIONS_TAB_PATH)
-          ? 'decisions'
-          : 'objects'
+      : pathname.startsWith(SEQUENCES_TAB_PATH)
+        ? 'sequences'
+        : pathname.startsWith(PROCESSES_TAB_PATH)
+          ? 'processes'
+          : pathname.startsWith(DECISIONS_TAB_PATH)
+            ? 'decisions'
+            : 'objects'
   const objectsTab = tab === 'objects'
   // Chaque écran ne charge que ce qu'il affiche (le catalogue, petit, sert partout).
   const catalog = useQuery({
@@ -126,17 +142,23 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
     queryFn: () => api.listCartoDecisions(spaceId, branchId),
     enabled: tab === 'decisions',
   })
+  const sequences = useQuery({
+    queryKey: ['carto-sequences', spaceId, branchId],
+    queryFn: () => api.listCartoSequences(spaceId, branchId),
+    enabled: tab === 'sequences',
+  })
   const editable =
     canWrite &&
     !(list.data?.readonly ?? objects.data?.readonly ?? models.data?.readonly ?? processes.data?.readonly ?? false)
   const types = list.data?.types ?? []
-  const errors = [catalog.error, list.error, objects.error, models.error, processes.error, decisions.error].flatMap((e) =>
-    e ? errorMessages(t, e) : [],
+  const errors = [catalog.error, list.error, objects.error, models.error, processes.error, decisions.error, sequences.error].flatMap(
+    (e) => (e ? errorMessages(t, e) : []),
   )
   const subtitle = {
     types: 'cartoSubtitle',
     objects: 'cartoObjectsSubtitle',
     models: 'cartoModelsSubtitle',
+    sequences: 'cartoSequencesSubtitle',
     processes: 'cartoProcessesSubtitle',
     decisions: 'cartoDecisionsSubtitle',
   }[tab]
@@ -144,6 +166,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
     types: 'cartoTabTypes',
     objects: 'cartoTabObjects',
     models: 'cartoTabModels',
+    sequences: 'cartoTabSequences',
     processes: 'cartoTabProcesses',
     decisions: 'cartoTabDecisions',
   }[tab]
@@ -160,6 +183,13 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
     .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
     .sort((a, b) => a.name.localeCompare(b.name))
   const decisionKeys = new Set((decisions.data?.decisions ?? []).map((d) => d.key))
+  // Ce qu'un diagramme de séquence peut détailler : les objets dont le type porte
+  // `x-details: sequence` (une interaction métier ou applicative).
+  const detailedBySequence = (objects.data?.objects ?? [])
+    .filter((o) => o.details === 'sequence')
+    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+  const sequenceKeys = new Set((sequences.data?.sequences ?? []).map((s) => s.key))
   return (
     <main>
       <div className="breadcrumb">{t('cartoTitle')}</div>
@@ -195,6 +225,18 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             </button>
           </div>
         ) : null}
+        {editable && tab === 'sequences' ? (
+          <div className="page-actions">
+            {/* Pas d'import PlantUML pour l'instant : la conversion arrive avec le composant
+                urban-sequence. */}
+            <button type="button" className="btn" onClick={() => setSequenceDialog('import')}>
+              {t('cartoImportSequence')}
+            </button>
+            <button type="button" className="btn btn-primary" onClick={() => setSequenceDialog('new')}>
+              {t('cartoNewSequence')}
+            </button>
+          </div>
+        ) : null}
         {editable && tab === 'models' ? (
           <button type="button" className="btn btn-primary" onClick={() => setNewModel(true)}>
             {t('cartoNewModel')}
@@ -207,7 +249,13 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
         ) : null}
       </div>
       <ErrorList messages={errors} />
-      {list.isLoading || catalog.isLoading || objects.isLoading || models.isLoading || processes.isLoading || decisions.isLoading ? (
+      {list.isLoading ||
+      catalog.isLoading ||
+      objects.isLoading ||
+      models.isLoading ||
+      processes.isLoading ||
+      decisions.isLoading ||
+      sequences.isLoading ? (
         <p className="muted">{t('loading')}</p>
       ) : null}
       {catalog.data && list.data && tab === 'types' ? (
@@ -253,6 +301,44 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           onNew={() => setDecisionDialog('new')}
           onImport={() => setDecisionDialog('import')}
           onAttach={setAttachingDecision}
+        />
+      ) : null}
+      {sequences.data && tab === 'sequences' ? (
+        <SequencesTab
+          spaceId={spaceId}
+          branchId={branchId}
+          sequences={sequences.data.sequences}
+          editable={editable}
+          onNew={() => setSequenceDialog('new')}
+          onImport={() => setSequenceDialog('import')}
+          onAttach={setAttachingSequence}
+        />
+      ) : null}
+      {sequenceDialog === 'new' ? (
+        <NewSequenceDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          choices={detailedBySequence}
+          taken={sequenceKeys}
+          onClose={() => setSequenceDialog(null)}
+        />
+      ) : null}
+      {sequenceDialog === 'import' ? (
+        <ImportSequenceDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          choices={detailedBySequence}
+          taken={sequenceKeys}
+          onClose={() => setSequenceDialog(null)}
+        />
+      ) : null}
+      {attachingSequence ? (
+        <AttachSequenceDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          sequence={attachingSequence}
+          choices={detailedBySequence}
+          onClose={() => setAttachingSequence(null)}
         />
       ) : null}
       {decisionDialog === 'new' ? (

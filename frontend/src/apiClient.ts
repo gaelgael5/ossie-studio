@@ -1792,6 +1792,9 @@ export interface ArchimateTypeInfo {
   relations: string[]
   /** Relation : comment elle se lit depuis sa source (out) et depuis sa cible (in). */
   verbs: { out: string; in: string }
+  /** Standards de détail (`x-details`) permis sur ce type, le premier par défaut
+   * (ticket 53812186) ; absent ou vide : le type n'a pas de document de détail. */
+  details?: Exclude<CartoDetails, ''>[]
 }
 
 export interface CartoCatalog {
@@ -1805,13 +1808,13 @@ export interface CartoCatalog {
 }
 
 /** Standard du document qui détaille les objets d'un type (ticket 2b16e67b). */
-export type CartoDetails = 'bpmn' | 'dmn' | ''
+export type CartoDetails = 'bpmn' | 'dmn' | 'sequence' | ''
 
 export interface CartoTypeSummary {
   slug: string
   title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
   details?: CartoDetails
   path: string
   properties: number
@@ -1824,7 +1827,7 @@ export interface CartoTypeDetail {
   slug: string
   title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
   details?: CartoDetails
   path: string
   /** Le document du type (title, x-archimate, type, properties, required). */
@@ -1971,7 +1974,7 @@ export interface CartoObjectSummary {
   ref: CartoRef
   type_title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
   details?: CartoDetails
   name: string
   excerpt: string
@@ -2026,7 +2029,7 @@ export interface CartoEnd {
   name: string | null
   type_title: string | null
   archimate: string | null
-  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
   details?: CartoDetails
   is_relation: boolean
   exists: boolean
@@ -2127,7 +2130,7 @@ export interface CartoObjectDetail {
   ref: CartoRef
   type_title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
   details?: CartoDetails
   name: string
   documentation: string
@@ -2148,6 +2151,8 @@ export interface CartoObjectDetail {
   processes?: string[]
   /** Les décisions DMN qui détaillent l'objet (ticket c5a78542). */
   decisions?: string[]
+  /** Les diagrammes de séquence qui détaillent l'objet (epic « Cartographie — diagrammes de séquence »). */
+  sequences?: string[]
   /** Ses valeurs dans les référentiels liés à son type (ticket 43478978). */
   referentiel_links?: CartoObjectReferentielLink[]
   /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */
@@ -2784,6 +2789,108 @@ export interface CartoDecisionBody {
   key: string
   name: string
   detail_of: string | null
+}
+
+// --- Séquences de la cartographie (epic « Cartographie — diagrammes de séquence ») ---
+
+/** Une séquence dans la liste : un fichier Mermaid (`.mmd`) et son annexe (`.extend.yaml`). */
+export interface CartoSequenceSummary {
+  key: string
+  path: string
+  annex_path: string
+  errors: number
+  name: string
+  readable: boolean
+  /** L'objet détaillé ; null : non rattachée. */
+  detail_of: { key: string; ref: CartoRef; name: string | null; exists: boolean } | null
+  /** Participants qui représentent un objet de la cartographie. */
+  participants_linked: number
+  /** Messages qui portent une relation Flux de la cartographie. */
+  messages_linked: number
+  /** Participants et messages du diagramme (0 pour une séquence illisible). */
+  participants_count: number
+  messages_count: number
+  /** L'aperçu de la vignette, tronqué par le serveur ; null : séquence illisible. */
+  preview: CartoSequencePreview | null
+  dates: CartoDates | null
+  state: 'created' | 'modified' | null
+}
+
+/** L'aperçu d'une séquence dans la liste : les premiers participants et messages du
+ *  modèle (lu par le parseur du paquet urban-sequence) ; `more` : il y en a d'autres. */
+export interface CartoSequencePreview {
+  participants: { id: string; label: string; type: 'participant' | 'actor' }[]
+  messages: { from: string; to: string; arrow: string | null }[]
+  more: boolean
+}
+
+/** Une séquence ouverte : sa ligne de liste, les problèmes trouvés à la lecture et les
+ *  deux fichiers tels qu'ils sont rangés (annexe : null si absente). */
+export interface CartoSequenceDetail extends CartoSequenceSummary {
+  problems: CartoProblem[]
+  content: string
+  annex: string | null
+}
+
+/** Les vérifications d'un fichier Mermaid avant import (rien n'est écrit). */
+export interface CartoSequenceCheck {
+  valid: boolean
+  /** `sequence_not_mermaid` ou `sequence_too_large` (avec `limit`). */
+  error: ({ code: string } & Record<string, unknown>) | null
+  name?: string
+  suggested_key?: string
+}
+
+export interface CartoSequenceBody {
+  key: string
+  name: string
+  detail_of: string | null
+}
+
+/** Un objet ou une relation cité par une séquence, nom à jour (pour l'éditeur). */
+export interface CartoSequenceReference {
+  ref: CartoRef
+  cle: string
+  nom: string
+  type: string
+}
+
+/** Ce que reçoit l'éditeur `urban-sequence` à l'ouverture (`setSource({ mermaid, extend })`). */
+export interface CartoSequenceContent {
+  key: string
+  mermaid: string
+  extend: Record<string, unknown> | null
+  references: CartoSequenceReference[]
+}
+
+/** Un objet de l'espace dans la boîte à outils d'une séquence : un clic en fait un
+ *  participant (`items.<alias>.objet` = `ref`). `icon` : SVG d'un trait en `currentColor`. */
+export interface CartoSequenceObjectTool {
+  ref: CartoRef
+  key: string
+  name: string
+  type: string
+  type_label: string
+  archimate: string
+  icon: string
+}
+
+/** Une relation Flux de l'espace, que peut porter un message (`items.<id>.flux` = `ref`). */
+export interface CartoSequenceFlowTool {
+  ref: CartoRef
+  key: string
+  name: string
+  source: string | null
+  target: string | null
+  source_name: string | null
+  target_name: string | null
+}
+
+/** La boîte à outils de l'éditeur d'une séquence : tous les objets de l'espace (hors
+ *  relations) et toutes les relations Flux, triés par nom. */
+export interface CartoSequenceToolbox {
+  objets: CartoSequenceObjectTool[]
+  flux: CartoSequenceFlowTool[]
 }
 
 /** Un objet de la cartographie référencé par une décision, nom à jour (`HostObject`
@@ -3955,6 +4062,55 @@ export const api = {
     apiFetch<CartoDecisionSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
       { method: 'PUT', body: JSON.stringify({ content }) },
+    ),
+  // --- Séquences de la cartographie (epic « Cartographie — diagrammes de séquence ») ---
+  listCartoSequences: (spaceId: string, branchId: string) =>
+    apiFetch<{ sequences: CartoSequenceSummary[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences`),
+  /** Une séquence : sa ligne de liste, ses problèmes, le Mermaid et l'annexe tels qu'ils sont rangés. */
+  getCartoSequence: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<CartoSequenceDetail>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`),
+  checkCartoSequenceImport: (spaceId: string, branchId: string, body: { content: string; filename: string }) =>
+    apiFetch<CartoSequenceCheck>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/verifier`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  importCartoSequence: (spaceId: string, branchId: string, body: CartoSequenceBody & { content: string }) =>
+    apiFetch<CartoSequenceSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/importer`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createCartoSequence: (spaceId: string, branchId: string, body: CartoSequenceBody) =>
+    apiFetch<CartoSequenceSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** Rattache la séquence à l'objet qu'elle détaille ; null la détache. */
+  attachCartoSequence: (spaceId: string, branchId: string, key: string, detailOf: string | null) =>
+    apiFetch<CartoSequenceSummary & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/rattacher`,
+      { method: 'POST', body: JSON.stringify({ detail_of: detailOf }) },
+    ),
+  deleteCartoSequence: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<{ deleted: string; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+    ),
+  /** Le Mermaid, l'annexe et les objets cités (noms à jour), pour l'éditeur `urban-sequence`. */
+  cartoSequenceContent: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<CartoSequenceContent>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/contenu`,
+    ),
+  /** La boîte à outils de l'éditeur : les objets et les relations Flux de l'espace. */
+  getCartoSequenceToolbox: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<CartoSequenceToolbox>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/outils`,
+    ),
+  /** Enregistre ce que rend l'éditeur (`getSource()` du composant) : le Mermaid et l'annexe.
+   *  Le nom et le rattachement absents de l'annexe envoyée sont repris de l'annexe actuelle. */
+  saveCartoSequence: (spaceId: string, branchId: string, key: string, body: { mermaid: string; extend: Record<string, unknown> | null }) =>
+    apiFetch<CartoSequenceSummary & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
     ),
   // --- Espace Contrats -------------------------------------------------------
   listContratExposures: (spaceId: string, branchId: string, source: string) =>
