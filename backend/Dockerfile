@@ -25,7 +25,10 @@ RUN uv sync --frozen --no-dev
 # Releases démarre quand même.
 ENV COPILOT_CLI_EXTRACT_DIR=/opt/copilot-runtime \
     COPILOT_SKIP_CLI_DOWNLOAD=1
-RUN COPILOT_SKIP_CLI_DOWNLOAD=0 /app/.venv/bin/python -m copilot download-runtime
+# Le SDK extrait la CLI en droits réservés à root : l'utilisateur `app` doit pouvoir
+# la lire et l'exécuter (X : exécutable seulement ce qui l'était déjà).
+RUN COPILOT_SKIP_CLI_DOWNLOAD=0 /app/.venv/bin/python -m copilot download-runtime \
+    && chmod -R a+rX /opt/copilot-runtime
 
 USER app
 EXPOSE 8000
