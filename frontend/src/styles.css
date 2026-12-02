@@ -7295,3 +7295,7 @@ body.split-dragging {
 .login-extra { margin: 0; text-align: center; color: var(--muted); }
 .mail-new-secret { max-width: 640px; }
 .signup-public-url { max-width: 480px; }
+
+/* Détail des problèmes d'un modèle de référentiel (ticket c7407566). */
+.ref-model-problems { margin: 0.25rem 0 0; padding-left: 1.25rem; text-align: left; }
+.ref-model-problems li + li { margin-top: 0.2rem; }

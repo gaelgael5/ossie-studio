@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, referentielImports, sessionCapabilities } from '../apiClient'
-import type { ReferentielDetail, ReferentielModelPreview } from '../apiClient'
+import type { ReferentielDetail, ReferentielModelPreview, ReferentielProblem } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -645,13 +645,51 @@ function InternalBar({ model, readOnly, onInternal }: { model: RefModel; readOnl
   )
 }
 
+const MODEL_PROBLEM_CODES = new Set([
+  'model_not_object',
+  'object_without_properties',
+  'property_invalid',
+  'property_format_unsupported',
+  'property_enum_invalid',
+  'property_items_missing',
+  'property_type_unsupported',
+  'property_ref_unsupported',
+  'required_invalid',
+  'required_unknown',
+  'tags_invalid',
+  'tags_duplicate',
+  'internal_invalid',
+  'key_invalid',
+  'key_property_unknown',
+  'key_property_not_simple',
+  'key_property_optional',
+])
+
+/** Le message d'un problème du modèle (codes de `referentiels/model.py`) ; un type
+ *  absent a sa propre phrase, un code inconnu se montre tel quel. */
+function modelProblemText(t: (key: string, options?: Record<string, unknown>) => string, p: ReferentielProblem): string {
+  if (p.code === 'property_type_unsupported' && !p.detail) return t('refModelProblem_property_type_missing')
+  if (!MODEL_PROBLEM_CODES.has(p.code)) return t('refModelProblem_other', { code: p.code })
+  return t(`refModelProblem_${p.code}`, { detail: p.detail })
+}
+
 function PreviewNotice({ preview }: { preview: ReferentielModelPreview }) {
   const { t } = useTranslation()
   if (preview.model_problems.length > 0) {
+    // Chaque problème dit où et quoi (ticket c7407566, Gael : « on verra ce que je dois
+    // faire pour corriger en lisant le message ») ; le seul nombre ne permettait pas de
+    // corriger.
     return (
-      <p className="empty-note text-danger" role="status">
-        {t('refPreviewModel', { count: preview.model_problems.length })}
-      </p>
+      <div className="empty-note text-danger" role="status">
+        <p>{t('refPreviewModel', { count: preview.model_problems.length })}</p>
+        <ul className="ref-model-problems">
+          {preview.model_problems.map((p, i) => (
+            <li key={`${i}-${p.path}-${p.code}`}>
+              <strong>{p.path || t('refModelProblemRoot')}</strong> : {modelProblemText(t, p)}
+            </li>
+          ))}
+        </ul>
+      </div>
     )
   }
   return (

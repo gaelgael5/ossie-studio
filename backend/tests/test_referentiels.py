@@ -200,6 +200,19 @@ def test_types_et_structure_du_modele() -> None:
     assert check_model(MODEL) == []
 
 
+def test_reference_vers_une_definition_dit_quoi() -> None:
+    """Ticket c7407566 : une liste d'éléments `$ref` (écrite par l'éditeur visuel) a son
+    propre code, avec la référence en détail, pour que le message dise quoi corriger."""
+    model = copy.deepcopy(MODEL)
+    model["$defs"] = {"Contrat": {"type": "object", "properties": {"n": {"type": "string"}}}}
+    model["properties"]["contrats"] = {"type": "array", "items": {"$ref": "#/$defs/Contrat"}}
+    model["properties"]["vide"] = {}
+    assert check_model(model) == [
+        Problem("contrats[]", "property_ref_unsupported", "#/$defs/Contrat"),
+        Problem("vide", "property_type_unsupported", ""),
+    ]
+
+
 # --- Critère 5 : mêmes octets ---------------------------------------------------------------------
 
 

@@ -91,7 +91,10 @@ const PREVIEW = {
   duplicates: [],
 }
 
-function setup(url: string, options: { readonly?: boolean; capabilities?: string[]; deleteRefused?: boolean } = {}) {
+function setup(
+  url: string,
+  options: { readonly?: boolean; capabilities?: string[]; deleteRefused?: boolean; preview?: unknown } = {},
+) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['referentiels:read', 'referentiels:write']
   vi.stubGlobal(
@@ -110,7 +113,7 @@ function setup(url: string, options: { readonly?: boolean; capabilities?: string
           ],
         }
       else if (path === BASE) body = { ...DETAIL, name: 'tarifs', title: 'Tarifs' }
-      else if (path === `${BASE}/delais/modele/apercu`) body = PREVIEW
+      else if (path === `${BASE}/delais/modele/apercu`) body = options.preview ?? PREVIEW
       else if (path === `${BASE}/delais/modele`) body = { ...DETAIL, model: JSON.parse(String(init?.body)).model }
       else if (path === `${BASE}/delais/valeurs`) body = { values: [{ pays: 'FR', mode: 'site' }], count: 1 }
       else if (path === `${BASE}/delais/valeurs/verification`)
@@ -211,6 +214,31 @@ describe('Référentiels — page et onglet Modèle (ticket 829a86a7)', () => {
     await user.click(screen.getByRole('button', { name: 'visuel' }))
     expect(await screen.findByText('Retirer « libelle » la retirerait de 37 valeur(s).')).toBeInTheDocument()
     expect(calls.some((c) => c.path === `${BASE}/delais/modele/apercu`)).toBe(true)
+  })
+
+  it('modèle invalide : chaque problème dit où et quoi (ticket c7407566)', async () => {
+    setup('/referentiels/delais/parametrage', {
+      preview: {
+        ...PREVIEW,
+        ok: false,
+        model_problems: [
+          { path: 'Contracts[]', code: 'property_ref_unsupported', detail: '#/$defs/Contract' },
+          { path: 'vide', code: 'property_type_unsupported', detail: '' },
+          { path: '', code: 'code_inconnu', detail: '' },
+        ],
+      },
+    })
+    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    visualChange.current = (m) => ({ ...m, title: 'Délais modifiés' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
+    expect(await screen.findByText('Modèle invalide : 3 problème(s).')).toBeInTheDocument()
+    const items = screen.getAllByRole('listitem').map((li) => li.textContent)
+    expect(items).toContain(
+      'Contracts[] : les références (#/$defs/Contract) et les définitions ne sont pas prises en charge dans un référentiel : décrivez l’objet directement à cet endroit (type Objet, avec ses champs)',
+    )
+    expect(items).toContain('vide : aucun type : choisissez texte, entier, nombre, booléen, objet ou liste')
+    expect(items).toContain('Modèle : problème « code_inconnu »')
   })
 
   it('YAML illisible : signalé, saisie gardée, enregistrement bloqué', async () => {

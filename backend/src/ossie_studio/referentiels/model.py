@@ -95,7 +95,13 @@ def _check_property(schema: Any, path: str) -> list[Problem]:
         if not isinstance(items, dict):
             return [Problem(path, "property_items_missing")]
         return _check_property(items, f"{path}[]")
-    return [Problem(path, "property_type_unsupported", str(kind))]
+    if kind is None and "$ref" in schema:
+        # Une référence vers une définition (`$defs`), que l'éditeur visuel sait écrire :
+        # un code à part pour que le message dise quoi faire (ticket c7407566, Gael :
+        # « on verra ce que je dois faire pour corriger en lisant le message ») ; la
+        # prise en charge des références reste à décider.
+        return [Problem(path, "property_ref_unsupported", str(schema["$ref"]))]
+    return [Problem(path, "property_type_unsupported", "" if kind is None else str(kind))]
 
 
 def check_property(schema: Any, path: str) -> list[Problem]:
