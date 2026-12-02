@@ -395,7 +395,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="spaces:read",
         description=(
             "Write a list of documents of any writable document type (map types, objects and "
-            "relationships, models, BPMN processes, DMN decisions, reference-list models and "
+            "relationships, models, BPMN processes, DMN decisions, sequence diagrams, "
+            "reference-list models and "
             "values, "
             "governance, tag / classification / sorting rules, domains and their datasets, "
             "relationships and references) to the user's draft, all together or not at "
@@ -427,7 +428,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="spaces:read",
         description=(
             "List the documents of one document type (list_document_types): map types, objects and "
-            "relationships, models, BPMN processes, DMN decisions, reference lists, governance, "
+            "relationships, models, BPMN processes, DMN decisions, sequence diagrams, reference "
+            "lists, governance, "
             "rules, "
             "domains and datasets, raw and asset schemas. Filters: identity fields as "
             "partial filters "
@@ -472,7 +474,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="spaces:read",
         description=(
             "List every document type (map types, objects and relationships, models, "
-            "BPMN processes, DMN decisions, reference lists, governance, rules, domains and "
+            "BPMN processes, DMN decisions, sequence diagrams, reference lists, governance, "
+            "rules, domains and "
             "datasets; raw "
             "and asset schemas, read-only): for each, whether it is writable (or the action "
             "that produces it), its identity fields and their "

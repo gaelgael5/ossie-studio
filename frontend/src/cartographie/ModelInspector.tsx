@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoDisplay, CartoEnd, CartoLinkChoices, CartoObjectDetail } from '../apiClient'
+import type { CartoEnd, CartoLinkChoices, CartoObjectDetail } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { PropertySheet } from '../propertyGrid/PropertySheet'
@@ -11,7 +11,7 @@ import { type Schema, objectColor, sameValue } from '../propertyGrid/controls'
 import { sectionsOf, sheetUiSchema } from '../propertyGrid/uischema'
 import { cartoObjectPath } from './ObjectsTab'
 import { linkedProperties, useLinkChoices } from './ReferentielFields'
-import { displayOf, useCartoDisplay } from './ValueDisplay'
+import { DisplayIcons } from '../propertyGrid/display'
 
 // L'inspecteur du diagramme d'un modèle (epic « Property grid », ticket 5468fbed) : à
 // droite du diagramme, l'objet de cartographie de l'élément ou de la relation
@@ -165,10 +165,9 @@ function ObjectInspector({
     queryFn: () => api.getCartoObject(spaceId, branchId, objectRef),
   })
   const choices = useLinkChoices(spaceId, branchId, detail.data?.type ?? '').data
-  const display = useCartoDisplay(spaceId, branchId, detail.data?.type ?? '').data
   if (detail.isPending) return <p className="muted">{t('loading')}</p>
   if (detail.error) return <ErrorList messages={errorMessages(t, detail.error)} />
-  const { schema, locked } = constrainedSchema(detail.data.schema, choices, display)
+  const { schema, locked } = constrainedSchema(detail.data.schema, choices)
   return (
     <ObjectSheets
       detail={schema === detail.data.schema ? detail.data : { ...detail.data, schema }}
@@ -186,14 +185,14 @@ function ObjectInspector({
 /** Ticket 10283112 (Gael : « sur le composant criticity qui est contraint je n'arrive pas
  *  à l'éditer, je devrais pouvoir sélectionner dans une liste et voir l'icône choisie ») :
  *  une propriété contrainte à clé simple (référentiel, type, domaine) devient une
- *  énumération de ses valeurs admises, avec leur libellé (`x-labels`) et l'icône de
- *  l'affichage personnalisé (`x-icons`) ; seul un lien à clé composée, qui se choisit
- *  d'un coup sur plusieurs propriétés, reste verrouillé. Une valeur absente du
- *  référentiel est alors signalée par la grille, comme le serveur la signale. */
+ *  énumération de ses valeurs admises, avec leur libellé (`x-labels`) ; son affichage
+ *  par valeur (icône, badge) vient de ses réglages, par le registre des rendus (ticket
+ *  4af73d7e). Seul un lien à clé composée, qui se choisit d'un coup sur plusieurs
+ *  propriétés, reste verrouillé. Une valeur absente du référentiel est alors signalée
+ *  par la grille, comme le serveur la signale. */
 export function constrainedSchema(
   schema: Schema | null,
   choices: CartoLinkChoices | undefined,
-  display: CartoDisplay | undefined,
 ): { schema: Schema | null; locked: string[] } {
   const links = choices?.links ?? []
   const locked = links.filter((l) => l.properties.length > 1).flatMap((l) => l.properties)
@@ -213,14 +212,8 @@ export function constrainedSchema(
     }
     const values = link.choices.map((c) => c.value[prop])
     const labels: Record<string, string> = {}
-    const icons: Record<string, { svg: string; color: string; label: string }> = {}
-    for (const c of link.choices) {
-      const v = c.value[prop]
-      labels[String(v)] = c.hint ? `${c.label} — ${c.hint}` : c.label
-      const icon = displayOf(display, prop, v)
-      if (icon) icons[String(v)] = icon
-    }
-    next[prop] = { ...base, enum: values, 'x-labels': labels, 'x-icons': icons }
+    for (const c of link.choices) labels[String(c.value[prop])] = c.hint ? `${c.label} — ${c.hint}` : c.label
+    next[prop] = { ...base, enum: values, 'x-labels': labels }
     changed = true
   }
   return { schema: changed && schema ? { ...schema, properties: next } : schema, locked }
@@ -344,6 +337,7 @@ function ObjectSheets({
         }
       />
       {schema && propertyNames.length > 0 ? (
+        <DisplayIcons icons={detail.icones}>
         <PropertySheet
           schema={schema}
           uischema={sheetUiSchema(sections)}
@@ -361,7 +355,10 @@ function ObjectSheets({
           label={t('pgSheetOf', { name: detail.key })}
           onErrors={setPropertyErrors}
           onChange={(next) => change({ ...current, properties: next })}
+          settings={detail.proprietes}
+          base={{ cle: detail.key, nom: current.name, documentation: current.documentation }}
         />
+        </DisplayIcons>
       ) : null}
     </section>
   )

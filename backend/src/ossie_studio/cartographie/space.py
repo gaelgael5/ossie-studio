@@ -44,12 +44,15 @@ est taguée avant, et la personne décide).
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
+from ossie_studio.cartographie.categories import (
+    PROPERTIES_KEY as CAT_PROPERTIES_KEY,
+)
 from ossie_studio.cartographie.categories import (
     TypeCategories,
     categories_sections,
@@ -95,6 +98,7 @@ from ossie_studio.cartographie.display import (
     display_section,
     kept_display,
     parse_display,
+    read_icons,
 )
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.format import effective_details, is_migrated
@@ -162,8 +166,31 @@ from ossie_studio.cartographie.views import (
     parse_views,
     views_section,
 )
+from ossie_studio.property_conditions import check_conditions
+from ossie_studio.property_controls import (
+    check_controls,
+    check_units,
+    with_renamed_templates,
+    without_unfit_controls,
+    without_unfit_units,
+)
+from ossie_studio.property_display import DISPLAY_KEY as SETTINGS_DISPLAY_KEY
+from ossie_studio.property_display import (
+    check_display,
+    needs_icons,
+    used_icons,
+    with_legacy,
+    without_stale_display,
+)
+from ossie_studio.property_help import check_help
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.roundtrip import write_document
+from ossie_studio.schema_extend import (
+    ExtendUnreadable,
+    followed,
+    properties_section,
+    property_settings,
+)
 
 
 @dataclass
@@ -201,6 +228,12 @@ class Cartographie:
     views: dict[str, list[View]] = field(default_factory=dict)
     # Propriétés masquées dans les grilles des objets (ticket cfb749d4), par type.
     hidden: dict[str, list[str]] = field(default_factory=dict)
+    # Réglages d'affichage par propriété (section `proprietes` du fichier d'extension,
+    # toutes clés comprises : catégorie, contrôle…), par type (tickets 675c2a5a, 2cdb871a).
+    settings: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    # Les icônes du référentiel `icones` ({code: {label, svg}}), lues seulement quand un
+    # affichage par valeur est réglé (tickets 65cacaec, 1341837e).
+    icons: dict[str, dict[str, str]] = field(default_factory=dict)
     # Définition propre au type (ticket 46a0d9b1), à la place de celle d'ArchiMate dans
     # les fenêtres « Relier ».
     definitions: dict[str, str] = field(default_factory=dict)
@@ -244,6 +277,16 @@ class Cartographie:
         """Le type ArchiMate d'un type de l'espace ; None s'il n'existe pas."""
         ctype = self.types.get(type_slug)
         return ctype.archimate if ctype is not None else None
+
+    def effective_settings(self, type_slug: str) -> dict[str, dict[str, Any]]:
+        """Les réglages par propriété d'un type, l'ancienne section `affichage` tenant
+        lieu d'affichage aux propriétés qui n'en ont pas dans `proprietes` (ticket
+        1341837e)."""
+        return with_legacy(self.settings.get(type_slug, {}), self.display.get(type_slug, []))
+
+    def display_icons(self, type_slug: str) -> dict[str, Any]:
+        """Les icônes qu'emploient les affichages réglés d'un type ({code: {label, svg}})."""
+        return used_icons(self.effective_settings(type_slug), self.icons)
 
     def details_of(self, type_slug: str) -> str:
         """Le standard de détail effectif d'un type (`bpmn`, `dmn`, ou « »)."""
@@ -532,6 +575,7 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             presentations = parse_presentations(data)
             views = parse_views(data)
             hidden = parse_hidden(data)
+            settings = property_settings(data)
             definition = parse_definition(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
@@ -549,6 +593,8 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             space.views[slug] = views
         if hidden:
             space.hidden[slug] = hidden
+        if settings:
+            space.settings[slug] = settings
         if definition:
             space.definitions[slug] = definition
         if object_computed:
@@ -651,6 +697,9 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
                 space.problems.extend(absent_constraint_problems(obj, rel, constrained, cindex))
     space.problems.extend(_flow_contract_problems(root, space))
     space.problems = sorted(set(space.problems))
+    # Les icônes ne se lisent que si un affichage par valeur les emploie.
+    if space.display or any(needs_icons(s) for s in space.settings.values()):
+        space.icons = read_icons(root) or {}
     return space
 
 
@@ -751,6 +800,7 @@ def save_type(
     relation_computed: list[RelationComputed] | None = None,
     drop_removed: bool = False,
     hidden: list[str] | None = None,
+    settings: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> CartoType:
     """Crée ou modifie un type de l'espace. Le slug et `x-archimate` d'un type
     existant sont figés ; seuls le libellé et les propriétés ajoutées changent.
@@ -763,7 +813,12 @@ def save_type(
     `categories` (ticket fc3d76ee) : les catégories envoyées par l'écran, qui
     remplacent celles du fichier d'extension ; None les garde. Dans les deux cas,
     une propriété renommée garde sa catégorie et l'entrée d'une propriété retirée
-    (ou d'une catégorie inconnue) disparaît."""
+    (ou d'une catégorie inconnue) disparaît.
+
+    `settings` (ticket 2cdb871a) : les réglages par propriété envoyés par l'écran
+    (section `proprietes` du fichier d'extension, hors catégorie), qui remplacent ceux
+    du fichier ; None les garde. Ils suivent les renommages et retraits ; un contrôle
+    mal réglé est refusé avant toute écriture."""
     cat = cat or catalog()
     space = read_cartographie(root, cat)
     current = space.types.get(ctype.slug)
@@ -884,6 +939,54 @@ def save_type(
         _refuse_invalid_constraints(
             root, space, ctype, links, renames, after_links, after_constraints, cat
         )
+    # Réglages par propriété (tickets 675c2a5a, 2cdb871a) : ceux d'une propriété renommée
+    # la suivent, ceux d'une propriété retirée disparaissent, une propriété qui change de
+    # type perd un contrôle qui ne lui convient plus ; la catégorie y est une clé parmi
+    # d'autres. Un contrôle mal réglé est refusé ici, avant toute écriture.
+    before_settings = _property_settings(root, ctype.slug)
+    before_display = space.display.get(ctype.slug, [])
+    # Propriétés liées à un référentiel à clé simple, avant et après : elles peuvent
+    # avoir un affichage par valeur (ticket 65cacaec).
+    single_before = {
+        p for link in renamed(links, renames) if len(link.properties) == 1 for p in link.properties
+    }
+    single_after = {p for link in after_links if len(link.properties) == 1 for p in link.properties}
+    # Ce qu'il y avait, sous les noms d'après (l'ancienne section `affichage` comprise) :
+    # seul ce que l'enregistrement change est revérifié.
+    renamed_settings = with_renamed_templates(
+        followed(with_legacy(before_settings, before_display), renames, ctype.properties),
+        renames,
+    )
+    renamed_props = {renames.get(k, k): v for k, v in current.properties.items()} if current else {}
+    # Un gabarit de lien suit le renommage des propriétés qu'il emploie (ticket 04b3b489).
+    after_settings = with_renamed_templates(
+        followed(before_settings if settings is None else settings, renames, ctype.properties),
+        renames,
+    )
+    after_settings = without_unfit_controls(after_settings, renamed_props, ctype.properties)
+    after_settings = without_unfit_units(after_settings, renamed_props, ctype.properties)
+    after_settings = without_stale_display(
+        after_settings, renamed_props, ctype.properties, single_before, single_after
+    )
+    # Un gabarit de lien peut employer la clé, le nom et la documentation de l'objet.
+    check_controls(ctype.properties, after_settings, renamed_props, renamed_settings, BASE_FIELDS)
+    check_units(ctype.properties, after_settings, renamed_props, renamed_settings)
+    # Aide d'une propriété (ticket 77e13556) : `description`, 300 caractères au plus.
+    check_help(ctype.properties, renamed_props if current else None)
+    # Condition d'affichage (ticket 10b654fa) : expression JSLT, jamais sur une propriété
+    # obligatoire.
+    check_conditions(after_settings, ctype.required, renamed_settings)
+    # Affichage par valeur (ticket 1341837e) : icônes connues, couleurs, valeurs de
+    # l'énumération ; les icônes ne se lisent que s'il y en a un.
+    if needs_icons(after_settings):
+        check_display(
+            ctype.properties,
+            after_settings,
+            read_icons(root),
+            single_after,
+            renamed_props,
+            renamed_settings,
+        )
     # Aller-retour (14bb8eb8) : sur un fichier existant, seules les lignes
     # changées bougent ; commentaires et mise en forme restent.
     write_document(root / type_path(ctype.slug), ctype.document(), dump_model)
@@ -891,8 +994,11 @@ def save_type(
         write_document(root / path, obj.document(), dump_model)
     if after_links != links:
         write_links(root, ctype.slug, after_links)
-    if after_cats != before_cats:
-        write_extend_sections(root, ctype.slug, categories_sections(after_cats))
+    sections = categories_sections(after_cats, after_settings)
+    if after_cats != before_cats or sections[CAT_PROPERTIES_KEY] != properties_section(
+        before_settings
+    ):
+        write_extend_sections(root, ctype.slug, sections)
     if after_constraints != before_constraints:
         write_extend_sections(
             root, ctype.slug, {CONSTRAINTS_KEY: constraints_section(after_constraints)}
@@ -901,9 +1007,13 @@ def save_type(
         write_extend_sections(root, ctype.slug, {COMPUTED_KEY: computed_section(after_computed)})
     # Affichage par valeur (ticket 65cacaec) : suit le renommage, disparaît avec la
     # propriété ou avec son lien à clé simple vers un référentiel.
-    before_display = space.display.get(ctype.slug, [])
     single = {p for link in after_links if len(link.properties) == 1 for p in link.properties}
     after_display = kept_display(before_display, renames, single & computable)
+    # Une propriété dont l'affichage est dans `proprietes` est reprise de l'ancienne
+    # section, sans perte (ticket 1341837e).
+    after_display = [
+        r for r in after_display if SETTINGS_DISPLAY_KEY not in after_settings.get(r.property, {})
+    ]
     if after_display != before_display:
         write_extend_sections(root, ctype.slug, {DISPLAY_KEY: display_section(after_display)})
     if after_relation_computed != before_relation_computed:
@@ -1325,6 +1435,15 @@ def relation_types_between(
     « + Relier… » et le délégué des relations permises du diagramme."""
     cat = cat or catalog()
     return read_cartographie(root, cat).relation_types(source_key, target_key, cat)
+
+
+def _property_settings(root: Path, slug: str) -> dict[str, dict[str, Any]]:
+    """Les réglages par propriété du fichier d'extension d'un type, toutes clés
+    comprises (ticket 675c2a5a)."""
+    try:
+        return property_settings(read_extend_data(root, slug))
+    except ExtendUnreadable as exc:
+        raise CartographieError("type_extend_unreadable", detail=exc.detail) from None
 
 
 def save_presentations(

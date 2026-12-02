@@ -1,0 +1,95 @@
+"""Restaurer une sauvegarde du brouillon : le droit d'écrire chaque fichier (Gael,
+2 décembre 2026 : si l'archive touche un domaine où la personne n'a pas le droit
+d'écrire, la restauration est refusée). La correspondance chemin → capacité est celle
+des écrans qui écrivent ces fichiers."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ossie_studio.authz.catalog import ALL_CAPABILITIES
+from ossie_studio.authz.paths import (
+    REFERENTIEL_INTERNAL_WRITE,
+    WRITE_CAPABILITIES,
+    referentiel_name,
+    write_capability,
+)
+from ossie_studio.drafts.archive import forbidden_paths, internal_referentiel_paths
+from ossie_studio.drafts.store import DraftObject
+
+
+@pytest.mark.parametrize(
+    ("path", "capability"),
+    [
+        ("cartographie/objets/app/a.yaml", "cartographie:write"),
+        ("referentiels/pays/valeurs.json", "referentiels:write"),
+        ("governance/tags/pii.yaml", "governance:write"),
+        ("contrats/ctr-x/contrat.yaml", "contrats:write"),
+        ("domaines/ventes.extend.yaml", "curation:write"),
+        ("sources/s/manifest.yaml", "sources:declare"),
+        ("sources/s/assets/api/O.schema.yaml", "curation:write"),
+        ("sources/s/raw/api/O.extend.yaml", "curation:write"),
+        ("sources/s/raw/api/O.schema.yaml", "sources:collect"),
+        ("sources/s/documents/a.md", "sources:collect"),
+        # Aucun écran n'écrit ces chemins : personne ne peut les restaurer.
+        ("README.md", None),
+        ("inconnu/x.yaml", None),
+        ("sources/s", None),
+        ("contrats", None),
+    ],
+)
+def test_capacite_de_l_ecran_qui_ecrit_le_chemin(path: str, capability: str | None) -> None:
+    assert write_capability(path) == capability
+
+
+def test_capacites_au_catalogue() -> None:
+    assert WRITE_CAPABILITIES | {REFERENTIEL_INTERNAL_WRITE} <= ALL_CAPABILITIES
+
+
+def test_referentiel_d_un_chemin() -> None:
+    assert referentiel_name("referentiels/pays/modele.schema.yaml") == "pays"
+    assert referentiel_name("referentiels/pays") is None
+    assert referentiel_name("governance/pays/x.yaml") is None
+
+
+def _obj(path: str, content: bytes | None = b"x: 1\n") -> DraftObject:
+    return DraftObject(path, None, content)
+
+
+def test_chemins_interdits_sans_la_capacite() -> None:
+    archived = [
+        _obj("contrats/ctr-x/contrat.yaml"),
+        _obj("governance/tags/pii.yaml"),
+        _obj("README.md"),
+    ]
+    assert forbidden_paths(archived, {"contrats:write"}) == [
+        "governance/tags/pii.yaml",
+        "README.md",
+    ]
+    assert forbidden_paths(archived[:2], {"contrats:write", "governance:write"}) == []
+
+
+INTERNAL = b"type: object\nx-interne: true\nproperties: {}\n"
+PUBLIC = b"type: object\nproperties: {}\n"
+
+
+def test_referentiel_interne_dans_la_vue(tmp_path: Path) -> None:
+    model = tmp_path / "referentiels" / "codes" / "modele.schema.yaml"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(INTERNAL)
+    archived = [_obj("referentiels/codes/valeurs.json"), _obj("referentiels/pays/valeurs.json")]
+    assert internal_referentiel_paths(tmp_path, archived) == ["referentiels/codes/valeurs.json"]
+
+
+def test_referentiel_rendu_interne_par_l_archive(tmp_path: Path) -> None:
+    archived = [
+        _obj("referentiels/neuf/modele.schema.yaml", INTERNAL),
+        _obj("referentiels/neuf/valeurs.json"),
+        _obj("referentiels/public/modele.schema.yaml", PUBLIC),
+    ]
+    assert internal_referentiel_paths(tmp_path, archived) == [
+        "referentiels/neuf/modele.schema.yaml",
+        "referentiels/neuf/valeurs.json",
+    ]

@@ -13,7 +13,7 @@ from httpx import AsyncClient
 
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.format import FORMAT_PATH, effective_details
-from ossie_studio.cartographie.model import check_type, dump_type, parse_type
+from ossie_studio.cartographie.model import check_type, details_allowed, dump_type, parse_type
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 LEGACY = "title: Processus métier\nx-archimate: BusinessProcess\ntype: object\n"
@@ -202,3 +202,85 @@ async def test_repere_et_migration_dans_le_brouillon(space: ApiSpace) -> None:
     assert draft.status_code == 200, draft.text
     paths = {o["path"] for o in draft.json()["objects"]}
     assert {FORMAT_PATH, "cartographie/types/processus-metier.schema.yaml"} <= paths
+
+
+# --- `x-details: sequence` (ticket 53812186, epic « Cartographie — diagrammes de séquence ») ---
+
+
+def test_sequence_permise_sur_les_interactions_seulement() -> None:
+    """Une séquence détaille une Interaction métier ou applicative ; BPMN et DMN restent
+    réservés au Processus métier."""
+    for archimate in ("BusinessInteraction", "ApplicationInteraction"):
+        ctype = parse_type(
+            "i", f"title: I\nx-archimate: {archimate}\nx-details: sequence\ntype: object\n"
+        )
+        assert ctype.details == "sequence"
+        assert check_type(ctype, catalog()) == []
+        assert effective_details(archimate, "sequence", migrated=False) == "sequence"
+        # Sans la clé, une interaction n'a pas de document de détail, repère ou non.
+        assert effective_details(archimate, "", migrated=False) == ""
+        assert effective_details(archimate, "", migrated=True) == ""
+        assert details_allowed(archimate) == ("sequence",)
+        bpmn = parse_type(
+            "i", f"title: I\nx-archimate: {archimate}\nx-details: bpmn\ntype: object\n"
+        )
+        assert [p.code for p in check_type(bpmn, catalog())] == ["type_details_not_allowed"]
+        assert effective_details(archimate, "bpmn", migrated=True) == ""
+    on_process = parse_type(
+        "p", "title: P\nx-archimate: BusinessProcess\nx-details: sequence\ntype: object\n"
+    )
+    assert [p.code for p in check_type(on_process, catalog())] == ["type_details_not_allowed"]
+    assert effective_details("BusinessProcess", "sequence", migrated=True) == ""
+    assert details_allowed("BusinessProcess") == ("bpmn", "dmn")
+    # L'interaction technologique n'est pas retenue (Gael, 2 décembre 2026).
+    assert details_allowed("TechnologyInteraction") == ()
+    assert details_allowed("BusinessActor") == ()
+
+
+async def test_ajouter_une_interaction_detaillee_en_sequence(space: ApiSpace) -> None:
+    """Ajouter « Interaction applicative » avec « Séquence » écrit `x-details: sequence`
+    et le type se lit `details: sequence`, sans poser le repère de format ; un BPMN
+    demandé sur une interaction est refusé."""
+    created = await space.client.post(
+        _url(space, "/types"),
+        json={
+            "label": "Interaction applicative",
+            "slug": "interaction-applicative",
+            "archimate": "ApplicationInteraction",
+            "details": "sequence",
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["type"]["details"] == "sequence"
+    interaction = await _get(space, "/types/interaction-applicative")
+    assert (interaction["document"]["x-details"], interaction["details"]) == (
+        "sequence",
+        "sequence",
+    )
+    plain = await space.client.post(
+        _url(space, "/types"),
+        json={"label": "Échange", "slug": "echange", "archimate": "BusinessInteraction"},
+    )
+    assert plain.status_code == 201, plain.text
+    assert (await _get(space, "/types/echange"))["details"] == ""
+    refused = await space.client.post(
+        _url(space, "/types"),
+        json={
+            "label": "Interaction métier",
+            "slug": "interaction-metier",
+            "archimate": "BusinessInteraction",
+            "details": "bpmn",
+        },
+    )
+    assert refused.status_code == 400
+    assert {p["code"] for p in refused.json()["error_args"]["problems"]} == {
+        "type_details_not_allowed"
+    }
+    # Figé comme les autres standards.
+    document = dict(interaction["document"]) | {"x-details": ""}
+    document.pop("x-details")
+    kept = await space.client.put(
+        _url(space, "/types/interaction-applicative"), json={"schema": document}
+    )
+    assert kept.status_code == 200, kept.text  # omise : la valeur actuelle est gardée
+    assert (await _get(space, "/types/interaction-applicative"))["details"] == "sequence"

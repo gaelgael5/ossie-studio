@@ -21,6 +21,7 @@ export type IconName =
   | 'wand'
   | 'import'
   | 'upload'
+  | 'history'
 
 const PATHS: Record<IconName, ReactNode> = {
   edit: (
@@ -57,6 +58,13 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M9.5 3v8.5M6 8l3.5 3.5L13 8" />
       <path d="M3.5 12.5v3h12v-3" />
+    </>
+  ),
+  // Historique des valeurs d'une propriété (ticket 81d9e8be) : une horloge.
+  history: (
+    <>
+      <circle cx="9.5" cy="9.5" r="6.5" />
+      <path d="M9.5 5.5v4l2.5 2" />
     </>
   ),
   upload: (

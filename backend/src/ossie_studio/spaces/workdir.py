@@ -17,6 +17,7 @@ from ossie_studio.spaces.gitcli import (
     default_branch,
     git_env,
     run_git,
+    show_revisions,
     write_askpass,
 )
 from ossie_studio.spaces.railmap import (
@@ -61,6 +62,19 @@ class UnpublishedCommit:
     author: str
     date: str
     message: str
+
+
+@dataclass(frozen=True)
+class FileVersion:
+    """Une version publiée d'un fichier : le commit, et le chemin du fichier à ce
+    commit (il change avec un renommage). `deleted` : le commit supprime le fichier."""
+
+    sha: str
+    author: str
+    date: str
+    message: str
+    path: str
+    deleted: bool = False
 
 
 @dataclass(frozen=True)
@@ -624,6 +638,55 @@ class WorkdirManager:
                         files.append((parts[0][:1], parts[-1]))
                 commits.append(PathCommit(sha, author, date, message, tuple(files)))
             return commits
+
+    async def file_versions(
+        self,
+        space_id: uuid.UUID,
+        slug: str,
+        repo_url: str,
+        username: str,
+        token: str | None,
+        rel_path: str,
+    ) -> list[FileVersion]:
+        """Les versions publiées d'un fichier (du plus récent au plus ancien), en
+        suivant ses renommages : le chemin de chaque version est celui du fichier à ce
+        commit (historique des valeurs d'un objet, ticket 173425d1). Lecture seule."""
+        ref = slug
+        workdir = self._dir(space_id, slug)
+        async with self._lock(str(workdir)):
+            env = self._env(username, token)
+            await self._align_for_read(workdir, repo_url, ref, env)
+            fmt = "\x1e" + _UNIT_SEP.join(["%H", "%an", "%aI", "%s"])
+            code, out, err = await run_git(
+                ["log", "--follow", f"--pretty=format:{fmt}", "--name-status", "--", rel_path],
+                workdir,
+                env,
+            )
+            if code != 0:
+                raise WorkdirError(_access_code(classify(err)))
+        versions: list[FileVersion] = []
+        for block in out.split("\x1e"):
+            lines = [ln for ln in block.splitlines() if ln.strip()]
+            if not lines:
+                continue
+            sha, author, date, message = lines[0].split(_UNIT_SEP, 3)
+            status, path = "M", rel_path
+            for line in lines[1:]:
+                parts = line.split("\t")
+                if len(parts) >= 2:
+                    status, path = parts[0][:1], parts[-1]
+            versions.append(FileVersion(sha, author, date, message, path, status == "D"))
+        return versions
+
+    async def files_at(
+        self, space_id: uuid.UUID, slug: str, specs: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], str | None]:
+        """Contenu de fichiers à des commits déjà présents dans la copie (`file_versions`
+        les a récupérés), sans fetch ni verrou, comme `local_file_at`."""
+        workdir = self._dir(space_id, slug)
+        if not (workdir / ".git").exists():
+            return dict.fromkeys(specs)
+        return await show_revisions(workdir, self._env("", None), specs)
 
     async def local_file_at(
         self, space_id: uuid.UUID, slug: str, sha: str, rel_path: str

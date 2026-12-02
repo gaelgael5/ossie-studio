@@ -177,6 +177,13 @@ def _carto_type_extend(m: re.Match[str], data: bytes) -> IndexedFile:
     return IndexedFile([], [], refs)
 
 
+def _referentiel_extend(m: re.Match[str], _data: bytes) -> IndexedFile:
+    """Le fichier d'extension du modèle d'un référentiel (réglages d'affichage des
+    propriétés, ticket 675c2a5a) : pas un document du registre ; il cite son
+    référentiel."""
+    return IndexedFile([], [], [doc_key("referentiel", m["name"])])
+
+
 def _carto_objet(m: re.Match[str], data: bytes) -> IndexedFile:
     type_slug = m["type"]
     doc = _mapping(_yaml(data))
@@ -460,6 +467,7 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
         _referentiel_modele,
     ),
     (re.compile(rf"^referentiels/(?P<name>{_SLUG})/valeurs\.json$"), _referentiel_valeurs),
+    (re.compile(rf"^referentiels/(?P<name>{_SLUG})/modele\.extend\.yaml$"), _referentiel_extend),
     (re.compile(rf"^sources/(?P<source>{_SLUG})/manifest\.yaml$"), _source),
     (
         re.compile(

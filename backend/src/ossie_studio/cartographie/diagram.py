@@ -91,7 +91,8 @@ CLEANED_ON_OPEN = frozenset({"model_document_unused"})
 # Ordre d'écriture des clés (celui du contrat).
 _NODE_GEOMETRY = ("x", "y", "relatif", "dx", "dy", "l", "h")
 _CONNECTION_GEOMETRY = ("ancre_source", "ancre_cible", "points", "libelle", "libelles")
-_LABEL = ("position", "dx", "dy")
+# `largeur` : une étiquette élargie à la souris (urban-archimate 0.2.4, ticket 4500481f).
+_LABEL = ("position", "dx", "dy", "largeur")
 _BLOCK = ("type", "name", "documentation", "properties")
 
 

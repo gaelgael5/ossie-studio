@@ -34,6 +34,7 @@ from ossie_studio.cartographie.indexed import DECISION_FACT, PROCESS_FACT, Index
 from ossie_studio.cartographie.indexed import TEXT_FACT as CARTO_TEXT_FACT
 from ossie_studio.cartographie.model import object_path, split_ref, type_path
 from ossie_studio.cartographie.process import process_keys, process_path, process_summary
+from ossie_studio.cartographie.sequence import list_sequences, sequence_summary
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.governance import classification_rules as classification_rule_service
@@ -66,6 +67,7 @@ from ossie_studio.mcp_surface.document_type_stores import (
     ClassificationRuleStore,
     ReadOnlyStore,
     TagRuleStore,
+    sequence_document,
     value_version,
 )
 from ossie_studio.parsers.application import MODULE_KIND, VIEW_SUFFIX, custom_links, extend_file
@@ -83,6 +85,7 @@ from ossie_studio.referentiels.repo import (
 )
 from ossie_studio.referentiels.values import key_of
 from ossie_studio.repo_files import DiskFiles, IndexTexts, RepoFiles
+from ossie_studio.roundtrip import dump_yaml
 from ossie_studio.sources import source_actions
 from ossie_studio.sources.asset_files import extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
@@ -532,6 +535,36 @@ processes = _carto_on_files(_processes)
 processes_indexed = _carto_on_index(_processes)
 decisions = _carto_on_files(_decisions)
 decisions_indexed = _carto_on_index(_decisions)
+
+
+SEQUENCE_DETAIL_OF = ListFilter(
+    "detail_of",
+    "Key (or type/KEY) of an object whose type is detailed by sequence diagrams: the sequences "
+    "that detail it.",
+)
+
+
+def sequences(root: Path, query: ListQuery) -> list[Item]:
+    """Les diagrammes de séquence, lus dans les fichiers (le Mermaid n'est pas analysé :
+    nom, objet détaillé et liens viennent de l'annexe). La version d'un élément est celle
+    du document (les deux fichiers)."""
+    wanted = _given(query, "detail_of")
+    space = read_cartographie(root) if wanted else None
+    target = space.resolve(str(wanted)) if space is not None else None
+    out = []
+    for key in list_sequences(root):
+        document = sequence_document(root, key)
+        if document is None:
+            continue
+        mermaid, extend = document.content["mermaid"], document.content["extend"]
+        summary = sequence_summary(mermaid, None if extend is None else dump_yaml(extend))
+        if wanted:
+            detail = summary.get("detail_of")
+            if space is None or space.resolve(detail) != (target or wanted):
+                continue
+        name = summary.get("name") or key
+        out.append(Item({"key": key}, name, document.path, summary, version=document.version))
+    return out
 
 
 # --- Référentiels -------------------------------------------------------------------------

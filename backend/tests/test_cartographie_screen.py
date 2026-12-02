@@ -78,6 +78,11 @@ async def test_catalogue(space: ApiSpace) -> None:
     assert interaction["definition"] and interaction["icon"].startswith("<svg")
     assert interaction["attributes"] == []
     assert "Assignment" in interaction["relations"]
+    # Les standards de détail permis par type (ticket 53812186) : la fenêtre les propose.
+    assert interaction["details"] == ["sequence"]
+    assert types["ApplicationInteraction"]["details"] == ["sequence"]
+    assert types["BusinessProcess"]["details"] == ["bpmn", "dmn"]
+    assert types["BusinessActor"]["details"] == []
     # Critère 4 : Accès porte la propriété `acces` en plus des propriétés de base.
     [acces] = types["Access"]["attributes"]
     assert acces["name"] == "acces" and acces["unset"] == "non précisé"

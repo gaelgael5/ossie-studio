@@ -65,6 +65,7 @@ from ossie_studio.forges.base import PR_CLOSED, PR_MERGED, ForgeError, repo_path
 from ossie_studio.forges.registry import get_strategy
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.sources.source_actions import forget_published_removals
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.views import DraftState, ViewContext
 
@@ -178,12 +179,15 @@ async def settle_merged(
         snapshot = await db_snapshot(tx, publication.id)
         if not await db_settle(tx, publication.id, MERGED):
             return False, None
+        merged.extend(snapshot)
         return True, plan_merged(before.objects, snapshot)
 
+    merged: list[DraftObject] = []
     settled = await workdir.replace_objects(
         access.space_id, access.slug, access.repo_url, access.read_username, access.read_token, plan
     )
     if settled:
+        await _forget_removed_sources(state, conn, access, merged)
         await _passes(conn, access, publication.user_id)
         await request_pass(conn, ViewKey(access.space_id, access.branch_id), PUBLISH)
         await end_review(state, conn, access, publication.id)
@@ -242,8 +246,33 @@ async def clear_published(
     await workdir.replace_objects(
         access.space_id, access.slug, access.repo_url, access.read_username, access.read_token, plan
     )
+    await _forget_removed_sources(state, conn, access, published)
     await _passes(conn, access, user_id)
     await request_pass(conn, ViewKey(access.space_id, access.branch_id), PUBLISH)
+
+
+async def _forget_removed_sources(
+    state: Any, conn: asyncpg.Connection, access: BranchAccess, published: list[DraftObject]
+) -> None:
+    """Une source supprimée vient d'arriver sur la branche : son code descendu et son
+    index de collecte partent maintenant, et non à la suppression dans le brouillon
+    (ticket 822c2080). Un échec n'annule pas la publication, déjà faite : il est
+    journalisé, et la recollecte ou une prochaine publication repartent proprement."""
+    deleted = [o.path for o in published if o.content is None]
+    try:
+        await forget_published_removals(
+            conn,
+            state.source_downloader,
+            state.workdir_manager,
+            space_id=access.space_id,
+            branch_slug=access.slug,
+            repo_url=access.repo_url,
+            username=access.read_username,
+            token=access.read_token,
+            deleted_paths=deleted,
+        )
+    except Exception as exc:  # la publication est faite : ne pas la faire échouer
+        log.warning("published_sources_forget_failed", error=type(exc).__name__)
 
 
 async def _delete_personal_branch(

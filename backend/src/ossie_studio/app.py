@@ -10,6 +10,7 @@ import urban_archimate
 import urban_bpmn
 import urban_dmn
 import urban_json_editor
+import urban_sequence
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
@@ -24,6 +25,7 @@ from ossie_studio.api.cartographie import (
     ARCHIMATE_EDITOR_PATH,
     BPMN_EDITOR_PATH,
     DMN_EDITOR_PATH,
+    SEQUENCE_EDITOR_PATH,
 )
 from ossie_studio.api.cartographie import router as api_cartographie_router
 from ossie_studio.api.cartographie_decisions import router as api_cartographie_decisions_router
@@ -34,6 +36,7 @@ from ossie_studio.api.cartographie_processes import router as api_cartographie_p
 from ossie_studio.api.cartographie_referentiels import (
     router as api_cartographie_referentiels_router,
 )
+from ossie_studio.api.cartographie_sequences import router as api_cartographie_sequences_router
 from ossie_studio.api.classification_rules import (
     removals_router as api_classification_removals_router,
 )
@@ -52,6 +55,7 @@ from ossie_studio.api.governance import certifications_router as api_certificati
 from ossie_studio.api.governance import router as api_governance_router
 from ossie_studio.api.jslt_editor import JSLT_EDITOR_PATH
 from ossie_studio.api.jslt_editor import router as api_jslt_editor_router
+from ossie_studio.api.mail import router as api_mail_router
 from ossie_studio.api.oauth import router as api_oauth_router
 from ossie_studio.api.oidc import router as api_oidc_router
 from ossie_studio.api.parsing import router as api_parsing_router
@@ -66,6 +70,8 @@ from ossie_studio.api.reviews import router as api_reviews_router
 from ossie_studio.api.secrets import router as api_secrets_router
 from ossie_studio.api.session import router as api_session_router
 from ossie_studio.api.shelf import router as api_shelf_router
+from ossie_studio.api.signup import router as api_signup_router
+from ossie_studio.api.signup_settings import router as api_signup_settings_router
 from ossie_studio.api.sources import router as api_sources_router
 from ossie_studio.api.sources import source_error_handler
 from ossie_studio.api.space_plugins import router as api_space_plugins_router
@@ -94,6 +100,7 @@ from ossie_studio.mcp_surface.server import build_session_manager
 from ossie_studio.oauth.routes import OAuthEndpoints
 from ossie_studio.oauth.service import db_purge_oauth, resolve_oauth_token
 from ossie_studio.oidc.login_routes import router as oidc_login_router
+from ossie_studio.signup import public_url
 from ossie_studio.sources.collect import SourceCollector
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.jobs import CollectJobs
@@ -156,6 +163,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Serveur d'autorisation de la surface MCP (a besoin du pool).
         app.state.oauth_endpoints = OAuthEndpoints(pool, app.state.crypto)
         await run_migrations(pool)
+        # Adresse publique réglée sur la page Inscriptions (ticket 8d42cd94) : prioritaire
+        # sur PUBLIC_BASE_URL.
+        async with pool.acquire() as conn:
+            await public_url.load(app, conn)
         # Espaces de travail temporaires (enabler 7111d6f7) : verrou PostgreSQL par branche
         # de base ; ce qu'un arrêt brutal a laissé est supprimé au démarrage.
         app.state.worktrees = TempWorkspaces(
@@ -224,6 +235,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # API JSON consommée par le frontend React.
     app.include_router(api_session_router)
     app.include_router(api_secrets_router)
+    app.include_router(api_mail_router)
+    app.include_router(api_signup_settings_router)
+    app.include_router(api_signup_router)
     app.include_router(api_oidc_router)
     app.include_router(api_connections_router)
     app.include_router(api_db_connections_router)
@@ -237,6 +251,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_models_router)
     app.include_router(api_cartographie_processes_router)
     app.include_router(api_cartographie_decisions_router)
+    app.include_router(api_cartographie_sequences_router)
     app.include_router(api_contrats_router)
     app.include_router(api_referentiel_imports_router)
     app.include_router(api_cartographie_imports_router)
@@ -250,6 +265,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     urban_bpmn.mount(app, BPMN_EDITOR_PATH)
     # Et celui des décisions DMN (urban-dmn, ticket 370d1409).
     urban_dmn.mount(app, DMN_EDITOR_PATH)
+    # Et celui des diagrammes de séquence (urban-sequence, epic « Cartographie — diagrammes
+    # de séquence »).
+    urban_sequence.mount(app, SEQUENCE_EDITOR_PATH)
     app.include_router(api_sources_router)
     app.include_router(api_space_plugins_router)
     app.include_router(api_parsing_router)
@@ -287,7 +305,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # qu'une montée de version soit vue sans vider le cache du navigateur.
     app.add_middleware(
         NoCacheAssets,
-        prefixes=[JSLT_EDITOR_PATH, ARCHIMATE_EDITOR_PATH, BPMN_EDITOR_PATH, DMN_EDITOR_PATH],
+        prefixes=[
+            JSLT_EDITOR_PATH,
+            ARCHIMATE_EDITOR_PATH,
+            BPMN_EDITOR_PATH,
+            DMN_EDITOR_PATH,
+            SEQUENCE_EDITOR_PATH,
+        ],
     )
     # Ajouté en dernier, donc le plus à l'extérieur : `/mcp` est aiguillé avant
     # la session et le routeur de l'IHM (voir mcp_surface/guard.py).

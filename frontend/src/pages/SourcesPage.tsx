@@ -6,6 +6,7 @@ import { api } from '../apiClient'
 import type { SourceInput, SourceItem } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
+import { SourceDeleteDialog } from '../components/SourceDeleteDialog'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { Combobox } from '../components/Combobox'
@@ -57,7 +58,6 @@ export function SourcesPage() {
   const queryClient = useQueryClient()
   const [menuOpen, setMenuOpen] = useState(false)
   const [editing, setEditing] = useState<Editing>(null)
-  const [messages, setMessages] = useState<string[]>([])
   // L'onglet vit dans l'adresse (?tab=raw) : un lien vers l'explorateur, ouvert
   // sur une source et un dossier, se partage et se rouvre tel quel.
   const [searchParams, setSearchParams] = useSearchParams()
@@ -96,12 +96,15 @@ export function SourcesPage() {
     retry: false,
   })
 
-  const remove = useMutation({
-    mutationFn: (slug: string) =>
-      api.deleteSource(ws.spaceId as string, ws.branchId as string, slug),
-    onSuccess: invalidate,
-    onError: (err) => setMessages(errorMessages(t, err)),
-  })
+  // Suppression par la fenêtre qui liste ce qui dépend de la source (ticket 298a55a5).
+  const [deleting, setDeleting] = useState<{ slug: string; label: string } | null>(null)
+  const afterDelete = async () => {
+    await Promise.all(
+      ['sources', 'draft', 'curationAssets', 'orphan-assets', 'publication-state'].map((k) =>
+        queryClient.invalidateQueries({ queryKey: [k] }),
+      ),
+    )
+  }
 
   if (ws.spaces.length === 0) {
     return (
@@ -198,7 +201,6 @@ export function SourcesPage() {
       </>
       )}
 
-      <ErrorList messages={messages} />
 
       {rawTab ? (
         <RawExplorer
@@ -305,9 +307,7 @@ export function SourcesPage() {
                           <button
                             type="button"
                             className="btn btn-sm btn-danger"
-                            onClick={() => {
-                              if (window.confirm(t('deleteSourceConfirm'))) remove.mutate(source.slug)
-                            }}
+                            onClick={() => setDeleting({ slug: source.slug, label: source.label || source.slug })}
                           >
                             {t('delete')}
                           </button>
@@ -328,6 +328,16 @@ export function SourcesPage() {
         </>
       )}
 
+      {deleting && ws.spaceId && ws.branchId ? (
+        <SourceDeleteDialog
+          spaceId={ws.spaceId}
+          branchId={ws.branchId}
+          slug={deleting.slug}
+          label={deleting.label}
+          onClose={() => setDeleting(null)}
+          onDeleted={afterDelete}
+        />
+      ) : null}
       {editing?.kind === 'git' ? (
         <GitSourceModal
           spaceId={ws.spaceId as string}

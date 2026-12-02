@@ -11,6 +11,7 @@ describe('réglages d’une propriété', () => {
       type: 'string',
       required: true,
       format: 'date',
+      display: 'text',
       category: 'planning',
       control: 'date',
       'extra:examples': ['2026-01-01'],

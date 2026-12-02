@@ -2,13 +2,16 @@ import { type ReactElement, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
 import { Layout } from './components/Layout'
-import { SUPPORTED_LANGUAGES } from './i18n'
+import { cultureOf } from './culture'
 import { useSession } from './hooks'
 import { sessionCapabilities } from './apiClient'
 import { SetupPage } from './pages/SetupPage'
 import { LoginPage } from './pages/LoginPage'
+import { ForgotPasswordPage, ResetPasswordPage, SignupConfirmPage, SignupPage } from './pages/AccountPages'
 import { HomePage } from './pages/HomePage'
 import { SecretsPage } from './pages/SecretsPage'
+import { MailServerPage } from './pages/MailServerPage'
+import { SignupSettingsPage } from './pages/SignupSettingsPage'
 import { ConnectorsPage } from './pages/ConnectorsPage'
 import { ForgesPage } from './pages/ForgesPage'
 import { SpacesPage } from './pages/SpacesPage'
@@ -31,6 +34,7 @@ import { CartoTypePage } from './cartographie/CartoTypePage'
 import { CartoObjectPage } from './cartographie/CartoObjectPage'
 import { CartoModelPage } from './cartographie/CartoModelPage'
 import { CartoDecisionPage } from './cartographie/CartoDecisionPage'
+import { CartoSequencePage } from './cartographie/CartoSequencePage'
 import { ContratPage } from './contrats/ContratPage'
 import { ContratsPage } from './contrats/ContratsPage'
 import { CartoProcessPage } from './cartographie/CartoProcessPage'
@@ -79,20 +83,16 @@ function AppRoutes() {
   const { t, i18n } = useTranslation()
   const session = useSession()
 
-  // Une fois connecté, la langue du compte l'emporte et le navigateur la retient
-  // (i18next écrit dans localStorage). Valeur inconnue → on ne force rien.
-  const accountLanguage = session.data?.language
+  // Une fois connecté, la culture du compte l'emporte et le navigateur la retient
+  // (ticket 27392178 ; une ancienne langue `fr` se relit `fr-FR`). Valeur inconnue → on
+  // ne force rien.
+  const accountCulture = cultureOf(session.data?.culture || session.data?.language)
   const isAuthenticated = session.data?.authenticated
   useEffect(() => {
-    if (
-      isAuthenticated &&
-      accountLanguage &&
-      (SUPPORTED_LANGUAGES as readonly string[]).includes(accountLanguage) &&
-      i18n.resolvedLanguage !== accountLanguage
-    ) {
-      void i18n.changeLanguage(accountLanguage)
+    if (isAuthenticated && accountCulture && i18n.language !== accountCulture) {
+      void i18n.changeLanguage(accountCulture)
     }
-  }, [isAuthenticated, accountLanguage, i18n])
+  }, [isAuthenticated, accountCulture, i18n])
 
   if (session.isLoading || !session.data) {
     return (
@@ -113,6 +113,11 @@ function AppRoutes() {
     <Layout>
       <Routes>
         <Route path="/status" element={<StatusPage />} />
+        {/* Écrans d'avant la connexion (epic Inscription) : ouverts sans session. */}
+        <Route path="/inscription" element={<SignupPage />} />
+        <Route path="/inscription/confirmer" element={<SignupConfirmPage />} />
+        <Route path="/mot-de-passe/oublie" element={<ForgotPasswordPage />} />
+        <Route path="/mot-de-passe/nouveau" element={<ResetPasswordPage />} />
         <Route
           path="/setup"
           element={bootstrap_required ? <SetupPage /> : <Navigate to="/" replace />}
@@ -165,6 +170,9 @@ function AppRoutes() {
         <Route path="/cartographie/objets/:type/:key" element={gate('cartographie:read', <CartoObjectPage />)} />
         <Route path="/cartographie/modeles" element={gate('cartographie:read', <CartographiePage />)} />
         <Route path="/cartographie/modeles/:slug" element={gate('cartographie:read', <CartoModelPage />)} />
+        {/* Diagrammes de séquence (epic « Cartographie — diagrammes de séquence »). */}
+        <Route path="/cartographie/sequences" element={gate('cartographie:read', <CartographiePage />)} />
+        <Route path="/cartographie/sequences/:key" element={gate('cartographie:read', <CartoSequencePage />)} />
         <Route path="/cartographie/processus" element={gate('cartographie:read', <CartographiePage />)} />
         <Route path="/cartographie/processus/:key" element={gate('cartographie:read', <CartoProcessPage />)} />
         <Route path="/cartographie/decisions" element={gate('cartographie:read', <CartographiePage />)} />
@@ -175,6 +183,8 @@ function AppRoutes() {
         <Route path="/domaines" element={gate('curation:read', <DomainsPage />)} />
         <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
         <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />
+        <Route path="/serveur-mail" element={gate('settings:read', <MailServerPage />)} />
+        <Route path="/inscriptions" element={gate('settings:read', <SignupSettingsPage />)} />
         <Route path="/oidc/connectors" element={gate('oidc:read', <ConnectorsPage />)} />
         <Route path="/forges" element={gate('connections:read', <ForgesPage />)} />
         <Route path="/parsing" element={gate('parsing:read', <ParsingPluginsPage />)} />

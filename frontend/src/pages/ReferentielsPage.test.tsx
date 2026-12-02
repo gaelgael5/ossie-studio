@@ -64,6 +64,22 @@ const DETAIL = {
   unpublished: false,
   readonly: false,
 }
+const ICONS_MODEL = {
+  title: 'Icônes',
+  type: 'object',
+  'x-key': ['code'],
+  required: ['code', 'svg'],
+  properties: { code: { type: 'string' }, libelle: { type: 'string' }, svg: { type: 'string', title: 'Tracé SVG (24x24)' } },
+}
+const ICONS_DETAIL = {
+  ...DETAIL,
+  name: 'icones',
+  title: 'Icônes',
+  model: ICONS_MODEL,
+  model_yaml: stringify(ICONS_MODEL),
+  model_path: 'referentiels/icones/modele.schema.yaml',
+  count: 33,
+}
 const PREVIEW = {
   ok: true,
   model_problems: [],
@@ -75,7 +91,10 @@ const PREVIEW = {
   duplicates: [],
 }
 
-function setup(url: string, options: { readonly?: boolean; capabilities?: string[]; deleteRefused?: boolean } = {}) {
+function setup(
+  url: string,
+  options: { readonly?: boolean; capabilities?: string[]; deleteRefused?: boolean; preview?: unknown } = {},
+) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['referentiels:read', 'referentiels:write']
   vi.stubGlobal(
@@ -94,7 +113,7 @@ function setup(url: string, options: { readonly?: boolean; capabilities?: string
           ],
         }
       else if (path === BASE) body = { ...DETAIL, name: 'tarifs', title: 'Tarifs' }
-      else if (path === `${BASE}/delais/modele/apercu`) body = PREVIEW
+      else if (path === `${BASE}/delais/modele/apercu`) body = options.preview ?? PREVIEW
       else if (path === `${BASE}/delais/modele`) body = { ...DETAIL, model: JSON.parse(String(init?.body)).model }
       else if (path === `${BASE}/delais/valeurs`) body = { values: [{ pays: 'FR', mode: 'site' }], count: 1 }
       else if (path === `${BASE}/delais/valeurs/verification`)
@@ -111,6 +130,9 @@ function setup(url: string, options: { readonly?: boolean; capabilities?: string
       else if (path === `${BASE}/delais` && method === 'DELETE') body = { deleted: 'delais', revision: 'draft:9' }
       else if (path === `${BASE}/delais`) body = { ...DETAIL, readonly: options.readonly ?? false }
       else if (path === `${BASE}/tarifs`) body = { ...DETAIL, name: 'tarifs', title: 'Tarifs' }
+      // Ticket 95fec2d9 : le référentiel des icônes créé avant le genre « tracé SVG ».
+      else if (path === `${BASE}/icones/modele`) body = { ...ICONS_DETAIL, model: JSON.parse(String(init?.body)).model }
+      else if (path === `${BASE}/icones`) body = ICONS_DETAIL
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -192,6 +214,31 @@ describe('Référentiels — page et onglet Modèle (ticket 829a86a7)', () => {
     await user.click(screen.getByRole('button', { name: 'visuel' }))
     expect(await screen.findByText('Retirer « libelle » la retirerait de 37 valeur(s).')).toBeInTheDocument()
     expect(calls.some((c) => c.path === `${BASE}/delais/modele/apercu`)).toBe(true)
+  })
+
+  it('modèle invalide : chaque problème dit où et quoi (ticket c7407566)', async () => {
+    setup('/referentiels/delais/parametrage', {
+      preview: {
+        ...PREVIEW,
+        ok: false,
+        model_problems: [
+          { path: 'Contracts[]', code: 'property_ref_unsupported', detail: '#/$defs/Contract' },
+          { path: 'vide', code: 'property_type_unsupported', detail: '' },
+          { path: '', code: 'code_inconnu', detail: '' },
+        ],
+      },
+    })
+    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    visualChange.current = (m) => ({ ...m, title: 'Délais modifiés' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'visuel' }))
+    expect(await screen.findByText('Modèle invalide : 3 problème(s).')).toBeInTheDocument()
+    const items = screen.getAllByRole('listitem').map((li) => li.textContent)
+    expect(items).toContain(
+      'Contracts[] : les références (#/$defs/Contract) et les définitions ne sont pas prises en charge dans un référentiel : décrivez l’objet directement à cet endroit (type Objet, avec ses champs)',
+    )
+    expect(items).toContain('vide : aucun type : choisissez texte, entier, nombre, booléen, objet ou liste')
+    expect(items).toContain('Modèle : problème « code_inconnu »')
   })
 
   it('YAML illisible : signalé, saisie gardée, enregistrement bloqué', async () => {
@@ -341,6 +388,30 @@ describe('Référentiels — tags (ticket 43478978)', () => {
     const saved = JSON.parse(calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/delais/modele`)!.body!)
     expect(saved.model['x-tags']).toEqual(['entreprise'])
     expect(saved.model['x-key']).toEqual(['pays', 'mode'])
+  })
+})
+
+describe('Référentiels — icônes existantes en tracé SVG (ticket 95fec2d9)', () => {
+  it('le modèle des icônes propose l’affichage en icônes ; rien n’est écrit avant « Enregistrer »', async () => {
+    const calls = setup('/referentiels/icones/parametrage')
+    const note = await screen.findByRole('note')
+    expect(note).toHaveTextContent('La propriété « svg » contient les tracés des icônes')
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+    const user = userEvent.setup()
+    await user.click(within(note).getByRole('button', { name: 'Afficher en icônes' }))
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).toMatch(/svg:\n {4}type: string\n {4}title: Tracé SVG \(24x24\)\n {4}format: svg-path/)
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/icones/modele`)).toBe(true))
+    const saved = JSON.parse(calls.find((c) => c.method === 'PUT' && c.path === `${BASE}/icones/modele`)!.body!)
+    expect(saved.model.properties.svg).toEqual({ type: 'string', title: 'Tracé SVG (24x24)', format: 'svg-path' })
+  })
+
+  it('un autre référentiel : pas de proposition', async () => {
+    setup('/referentiels/delais/parametrage')
+    await screen.findByText('referentiels/delais/modele.schema.yaml', { exact: false })
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 })
 

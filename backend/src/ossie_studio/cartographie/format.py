@@ -27,9 +27,9 @@ import structlog
 
 from ossie_studio.cartographie.model import (
     BPMN,
+    BUSINESS_PROCESS,
     CARTO_DIR,
-    DETAIL_STANDARDS,
-    DETAILED_ARCHIMATE,
+    DETAIL_BASES,
     TYPE_SUFFIX,
     TYPES_DIR,
     CartoType,
@@ -44,7 +44,7 @@ FORMAT_PATH = f"{CARTO_DIR}/format.yaml"
 FORMAT_VERSION = 2
 _FORMAT_TEXT = (
     "# Version du format de la cartographie, lue par Ossie-studio. Ne pas modifier.\n"
-    "# 2 : le document de détail d'un type est déclaré par x-details (bpmn, dmn).\n"
+    "# 2 : le document de détail d'un type est déclaré par x-details (bpmn, dmn, sequence).\n"
     f"version: {FORMAT_VERSION}\n"
 )
 
@@ -55,13 +55,14 @@ def is_migrated(root: Path) -> bool:
 
 
 def effective_details(archimate: str, declared: str, migrated: bool) -> str:
-    """Le standard de détail effectif d'un type (`bpmn`, `dmn`, ou « » : aucun). Une
-    valeur hors liste, ou portée par un type qui ne repose pas sur `BusinessProcess`,
-    ne vaut rien (elle est signalée par `check_type`)."""
-    if archimate != DETAILED_ARCHIMATE:
-        return ""
+    """Le standard de détail effectif d'un type (`bpmn`, `dmn`, `sequence`, ou « » :
+    aucun). Une valeur hors liste, ou portée par un type ArchiMate sur lequel elle n'est
+    pas permise, ne vaut rien (elle est signalée par `check_type`). Seul un type sur
+    `BusinessProcess` sans la clé a une lecture d'avant le repère : `bpmn`."""
     if declared:
-        return declared if declared in DETAIL_STANDARDS else ""
+        return declared if archimate in DETAIL_BASES.get(declared, ()) else ""
+    if archimate != BUSINESS_PROCESS:
+        return ""
     return "" if migrated else BPMN
 
 
@@ -73,7 +74,7 @@ def _legacy_types(root: Path) -> list[tuple[Path, CartoType]]:
             ctype = parse_type(file.name[: -len(TYPE_SUFFIX)], file.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError):
             continue  # illisible : signalé par la lecture de la cartographie
-        if ctype.archimate == DETAILED_ARCHIMATE and not ctype.details:
+        if ctype.archimate == BUSINESS_PROCESS and not ctype.details:
             out.append((file, ctype))
     return out
 

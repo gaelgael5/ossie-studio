@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BlockNoteSchema, createCodeBlockSpec, defaultBlockSpecs } from '@blocknote/core'
 import { en, fr } from '@blocknote/core/locales'
@@ -69,12 +69,15 @@ export interface MarkdownEditorHandle {
 
 /**
  * Éditeur visuel (BlockNote) d'un texte stocké en Markdown. `onReady` reçoit de
- * quoi relire le Markdown courant (l'appelant décide quand enregistrer).
+ * quoi relire le Markdown courant (l'appelant décide quand enregistrer) ;
+ * `onChange`, facultatif, reçoit le Markdown à chaque modification de la personne
+ * (description d'un élément d'une séquence, délégué `textEditor` d'urban-sequence).
  */
 export default function MarkdownEditor({
   initial,
   editable = true,
   onReady,
+  onChange,
   label,
   fill = false,
 }: {
@@ -84,21 +87,28 @@ export default function MarkdownEditor({
   // le vide sous le texte place le curseur à la fin, comme dans Confluence.
   fill?: boolean
   onReady: (handle: MarkdownEditorHandle) => void
+  onChange?: (markdown: string) => void
   label: string
 }) {
   const { i18n } = useTranslation()
   const dictionary = useMemo(() => (i18n.language?.startsWith('en') ? en : fr), [i18n.language])
   const editor = useCreateBlockNote({ schema: editorSchema, dictionary }, [dictionary])
+  // Le chargement du texte initial n'est pas une modification de la personne : seul un
+  // Markdown différent du dernier connu remonte par `onChange`.
+  const loaded = useRef(false)
+  const known = useRef('')
+  const markdown = () => {
+    const md = editor.blocksToMarkdownLossy(editor.document)
+    return md.trim() === '' ? '' : md.replace(/\n+$/, '\n')
+  }
 
   useEffect(() => {
+    loaded.current = false
     const blocks = editor.tryParseMarkdownToBlocks(initial)
     if (blocks.length > 0) editor.replaceBlocks(editor.document, blocks)
-    onReady({
-      getMarkdown: () => {
-        const md = editor.blocksToMarkdownLossy(editor.document)
-        return md.trim() === '' ? '' : md.replace(/\n+$/, '\n')
-      },
-    })
+    known.current = markdown()
+    loaded.current = true
+    onReady({ getMarkdown: markdown })
     // Le texte initial n'est lu qu'à l'ouverture de la fenêtre.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor])
@@ -115,7 +125,22 @@ export default function MarkdownEditor({
         if (last) editor.setTextCursorPosition(last, 'end')
       }}
     >
-      <BlockNoteView editor={editor} editable={editable} theme="light" />
+      <BlockNoteView
+        editor={editor}
+        editable={editable}
+        theme="light"
+        onChange={
+          onChange
+            ? () => {
+                if (!loaded.current) return
+                const md = markdown()
+                if (md === known.current) return
+                known.current = md
+                onChange(md)
+              }
+            : undefined
+        }
+      />
     </div>
   )
 }

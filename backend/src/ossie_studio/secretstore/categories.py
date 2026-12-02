@@ -10,7 +10,11 @@ SECRET_CATEGORIES: dict[str, str] = {
     "postgres": "PostgreSQL",
     "sqlserver": "SQL Server",
     "snowflake": "Snowflake",
+    # Le serveur de mail de l'epic Inscription (ticket 5d38be0c).
+    "listmonk": "Listmonk",
 }
+
+USER_TOKEN = "user_token"  # noqa: S105 — nom d'une forme de saisie, pas un secret
 
 # Forme de saisie de la valeur, par catégorie. « masked » : un champ texte
 # masqué (jeton, mot de passe, client secret…). « keyfile » : un fichier de clé
@@ -18,6 +22,11 @@ SECRET_CATEGORIES: dict[str, str] = {
 # c'est la clé ouverte qui est stockée, la phrase de passe n'est pas conservée.
 SECRET_CATEGORY_INPUTS: dict[str, str] = {slug: "masked" for slug in SECRET_CATEGORIES}
 SECRET_CATEGORY_INPUTS["snowflake"] = "keyfile"
+# « user_token » : un utilisateur d'API (en clair à la saisie) et un jeton (masqué),
+# rangés ensemble sous la forme `utilisateur:jeton`, celle de l'en-tête
+# `Authorization: token utilisateur:jeton` de Listmonk (ticket 5d38be0c) — le code
+# d'envoi la relit telle quelle.
+SECRET_CATEGORY_INPUTS["listmonk"] = USER_TOKEN
 
 
 def is_known_category(slug: str) -> bool:

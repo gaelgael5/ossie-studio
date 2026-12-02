@@ -92,6 +92,21 @@ properties:
 - `title` : le libellé ; le **slug** (nom du fichier) suit la règle de l'application
   et est **figé** (renommer change `title`, pas le fichier) ;
 - `x-archimate` : le type ArchiMate, **figé** ;
+- `x-details` (facultatif) : le standard du document qui détaille les objets du type,
+  **figé** à la création ; absent, le type n'a pas de document de détail. Chaque standard
+  n'est permis que sur certains types ArchiMate (`DETAIL_BASES`, `cartographie/model.py`) :
+
+  | `x-details` | Document | Types ArchiMate |
+  |---|---|---|
+  | `bpmn` | processus BPMN | Processus métier |
+  | `dmn` | décision DMN | Processus métier |
+  | `sequence` | diagramme de séquence | Interaction métier, Interaction applicative |
+
+  Valeur inconnue ou non permise sur le type : signalée à la lecture, refusée à l'écriture.
+  Le catalogue servi à l'écran donne, pour chaque type ArchiMate, les standards permis
+  (`details`) : la fenêtre « Ajouter un type » les propose, le premier par défaut. Un type
+  sur Processus métier écrit avant le repère `cartographie/format.yaml` se lit `bpmn`
+  (tickets 2b16e67b et 53812186) ;
 - `properties` / `required` : seulement les **propriétés ajoutées** (mêmes types
   que le modèle d'un référentiel : texte, date, liste de valeurs, nombre, booléen,
   objet, tableau ; noms en minuscules, chiffres et `_`) ; la base — clé, nom,
@@ -462,3 +477,95 @@ Le composant `urban-bpmn` (paquet `urban-bpmn==0.1.2`) est servi par l'applicati
 - **Enregistrer** (`PUT …/{clé}`, Ctrl+S) : le XML rendu par le composant, contrôlé comme
   tout processus (BPMN lisible, dessin, clés existantes et du bon type) ; refusé sinon,
   rien n'est écrit. Sans `cartographie:write` : lecture seule.
+
+## Un diagramme de séquence
+
+Epic « Cartographie — diagrammes de séquence » (docflow 49fadefc), enabler 587af259. Code :
+`cartographie/sequence.py`. Aligné sur la décision DMN : clé propre, un répertoire par type
+de document, rattachement écrit dans le document, import possible non rattaché.
+
+- **Un couple de fichiers** dans `cartographie/sequences/` : le diagramme en **Mermaid
+  pur** `<clé en minuscules>.mmd` (`sequenceDiagram`) et son **annexe** facultative
+  `<clé en minuscules>.extend.yaml`. Format défini par le contrat du composant
+  `urban-sequence` (`formats.diagramme`, `formats.annexe`). La clé suit la règle des clés
+  de la cartographie (préfixe d'usage `SEQ-`) ; elle n'est écrite que dans le nom des
+  fichiers.
+- **Le Mermaid est lu par le parseur du paquet `urban-sequence`** (`urban_sequence.parse`,
+  le modèle de `getModel()` du composant ; décision de Gael : pas de parseur Mermaid dans
+  Ossie) et écrit tel quel. Seuls des lignes vides et des commentaires `%%` peuvent précéder
+  `sequenceDiagram`. Il ne contient rien de propre à Ossie et reste lisible par n'importe
+  quel outil Mermaid.
+- **Ce qui est propre à Ossie va dans l'annexe**, sous des clés que le composant conserve
+  sans les lire :
+
+  ```yaml
+  version: 1
+  nom: Passage de commande                          # le nom de la séquence
+  detaille: interaction-applicative/INT-COMMANDE    # l'objet Interaction détaillé
+  items:
+    C:                                              # alias d'un participant
+      description: Le **site** de vente.            # (clé du composant)
+      objet: application/APP-BOUTIQUE               # l'objet qu'il représente
+    m-7f3a:                                         # id d'un message
+      flux: flux/FLX-COMMANDE                       # la relation Flux qu'il porte
+  ```
+
+  Les références s'écrivent `<type>/<CLÉ>`, comme les extrémités d'une relation. L'annexe
+  est réécrite sur son texte (seules les lignes qui changent bougent : descriptions,
+  commentaires et clés inconnues sont gardés).
+- **Participants** : un objet de **n'importe quel type** (Gael, 2 décembre 2026 : « on
+  laisse ouvert » ; ticket de rappel « Participants d'une séquence : quels types d'objets
+  autoriser »).
+- **Contrôles à la lecture** (item en cause) : `sequence_unreadable` (avec la ligne donnée
+  par le parseur), `sequence_not_mermaid`, `sequence_annex_unreadable`, `sequence_annex_version_unknown`,
+  `sequence_detail_unknown`, `sequence_detail_not_sequence` (le type de l'objet ne porte
+  pas `x-details: sequence`), `sequence_object_unknown`,
+  `sequence_object_not_on_participant` (`objet` ailleurs que sur un participant du
+  diagramme), `sequence_flow_unknown`, `sequence_flow_not_flow` (la relation ne repose pas
+  sur Flow), `sequence_flow_not_on_message`, et en avertissement `sequence_item_orphan`
+  (entrée d'annexe sans item du diagramme : gardée par le composant, sans effet ; ne bloque
+  ni l'écriture ni la publication).
+- **Écriture** (`save_sequence`) : refus nommés `sequence_key_invalid`, `sequence_exists`,
+  `sequence_not_found`, `sequence_not_mermaid`, `sequence_annex_unreadable`,
+  `sequence_invalid` ; rien n'est écrit en cas de refus. Supprimer retire les deux
+  fichiers, jamais les objets cités.
+
+### L'éditeur d'une séquence
+
+Le composant `urban-sequence` (paquet `urban-sequence==0.1.0`) est servi par l'application
+sous `/api/sequence` (`urban_sequence.mount`, sans cache comme les autres éditeurs). Routes
+sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartographie_sequences.py`) :
+
+- **Ouvrir** (`GET …/{clé}/contenu`) : `{ mermaid, extend }` pour `setSource`, et les objets
+  et relations cités avec leur nom à jour.
+- **Boîte à outils** (`GET …/{clé}/outils`) : **tous les objets de l'espace** (types des
+  participants non restreints) et toutes les relations Flux, que porte un message.
+- **Enregistrer** (`PUT …/{clé}`) : ce que rend `getSource()`, contrôlé comme toute
+  séquence ; `nom` et `detaille` absents de l'annexe rendue sont repris de l'annexe
+  actuelle. Le composant conserve les clés inconnues de l'annexe, à la racine comme sous
+  un item.
+- **Liste** : nombres de participants et de messages, et un aperçu (premiers participants
+  et messages) lu par le parseur, pour la vignette.
+
+Écran (`CartoSequencePage.tsx`, `SequenceEditor.tsx`, `SequenceToolbox.tsx`,
+`SequenceInspector.tsx`, `SequenceDescription.tsx`, chargeur `urbanSequence.ts`) :
+
+- page pleine fenêtre comme celle d'une décision : boîte à outils d'Ossie à gauche
+  (`toolbox="none"` sur le composant), dessin ou source au milieu (`view`), propriétés à
+  droite ; Enregistrer et Ctrl+S (`getSource()` → `PUT`), modifications non enregistrées
+  signalées, lecture seule sans `cartographie:write` (`readonly`) ;
+- **boîte à outils** : tous les objets de `…/outils` (recherche) ; un clic ajoute un
+  participant lié à l'objet (alias Mermaid tiré de la clé, `OBJ-PANIER` → `OBJ_PANIER`,
+  `_2` en cas de doublon ; `extend.objet` = `type/CLÉ`) ; participant ou acteur libre,
+  message, note, et les blocs autour de la sélection (`wrap`) ;
+- **propriétés** : chaque sélection (`urban-sequence-select`) est interceptée
+  (`preventDefault`) et montrée dans la `PropertySheet` d'Ossie ; les changements repartent
+  par `apply(id, patch)` — participant (libellé, type, objet lié), message (émetteur,
+  destinataire, libellé, flèche, relation Flux liée, lien vers sa fiche), note, bloc ;
+  **description** Markdown par BlockNote (aussi posé comme délégué `textEditor`) ;
+- `nom` et `detaille` ne partent pas à l'enregistrement : le serveur garde ceux de
+  l'annexe actuelle (un rattachement fait pendant l'édition n'est pas défait) ;
+- **import** : un `.mmd`, ou un PlantUML (`.puml`, `.plantuml`, `.txt` commençant par
+  `@startuml`) converti dans le navigateur par `fromPlantUml` du composant, ses
+  avertissements montrés avant l'import ;
+- **vignette** de la liste (`SequencePreview.tsx`) dessinée depuis l'aperçu du serveur.

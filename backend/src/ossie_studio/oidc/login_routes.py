@@ -10,6 +10,7 @@ import structlog
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse, Response
 
+from ossie_studio.auth.sessions import open_session
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.oidc.linking import LinkOutcome
@@ -152,7 +153,7 @@ async def oidc_callback(
     # L'équipe suit le claim d'appartenance (sauf équipe fixée à la main). Elle
     # sert à l'affichage seulement : elle ne change aucun droit.
     await apply_team_mapping(conn, connector.id, connector.team_claim, claims.raw, decision.user_id)
-    request.session["user_id"] = str(decision.user_id)
+    open_session(request, decision.user_id)
     log.info("oidc_login_succeeded", outcome=decision.outcome.value, issuer=connector.issuer)
     next_path = flow.get("next")
     return _login_redirect(next_path=safe_next(next_path) if isinstance(next_path, str) else None)

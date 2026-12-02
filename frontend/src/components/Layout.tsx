@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, sessionCapabilities } from '../apiClient'
 import { useSession } from '../hooks'
-import { LanguageSelector } from '../LanguageSelector'
+import { CultureSelector } from '../CultureSelector'
 import { useWorkspace } from '../workspace'
 import { DraftBar, DraftViewSelect, draftQuery } from './DraftBar'
 import { useBranchHead } from '../useBranchHead'
@@ -42,6 +42,9 @@ const MAIN_NAV: NavEntry[] = [
       { key: 'cartoTabTypes', to: '/cartographie/types', capability: 'cartographie:read', prefix: '/cartographie/types' },
       { key: 'cartoTabObjects', to: '/cartographie/objets', capability: 'cartographie:read', prefix: '/cartographie/objets' },
       { key: 'cartoTabModels', to: '/cartographie/modeles', capability: 'cartographie:read', prefix: '/cartographie/modeles' },
+      // Les diagrammes de séquence, juste après les modèles (epic « Cartographie —
+      // diagrammes de séquence »).
+      { key: 'cartoTabSequences', to: '/cartographie/sequences', capability: 'cartographie:read', prefix: '/cartographie/sequences' },
       // Les processus BPMN (epic « Cartographie — processus BPMN », Gael).
       { key: 'cartoTabProcesses', to: '/cartographie/processus', capability: 'cartographie:read', prefix: '/cartographie/processus' },
       // Les décisions DMN, après les processus (epic « Cartographie — décisions DMN »).
@@ -67,6 +70,10 @@ const MAIN_NAV: NavEntry[] = [
 const SETTINGS_NAV: NavItem[] = [
   { key: 'navParameters', to: '/parametres', capability: 'settings:read', prefix: '/parametres' },
   { key: 'navSecrets', to: '/secrets', capability: 'secrets:read', prefix: '/secrets' },
+  // Serveur de mail Listmonk (epic Inscription, ticket 97b00ec2).
+  { key: 'navMailServer', to: '/serveur-mail', capability: 'settings:read', prefix: '/serveur-mail' },
+  // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
+  { key: 'navSignup', to: '/inscriptions', capability: 'settings:read', prefix: '/inscriptions' },
   { key: 'navConnectors', to: '/oidc/connectors', capability: 'oidc:read', prefix: '/oidc' },
   { key: 'navForges', to: '/forges', capability: 'connections:read', prefix: '/forges' },
   { key: 'navParsingPlugins', to: '/parsing', capability: 'parsing:read', prefix: '/parsing' },
@@ -89,7 +96,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <div className="app-shell">
         <div className="topbar-plain">
           <Brand />
-          <LanguageSelector />
+          <CultureSelector />
         </div>
         <div className="page">{children}</div>
       </div>
@@ -322,7 +329,7 @@ function AppNav({
                   connexion, elle reste dans le bandeau simple. */}
               <hr className="menu-sep" />
               <div className="menu-lang">
-                <LanguageSelector />
+                <CultureSelector />
               </div>
               <hr className="menu-sep" />
               <button

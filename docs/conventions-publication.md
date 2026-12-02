@@ -166,3 +166,60 @@ documents suit, comme pour toute écriture du brouillon.
   traitement », ou après 10 minutes sans activité (page fermée, backend tombé). Un autre
   relecteur peut alors reprendre : le brouillon de traitement du premier est vidé (ses
   corrections non enregistrées sur la branche sont perdues).
+
+## Sauvegarder et restaurer mon brouillon en archive
+
+Deux boutons dans l'en-tête de la page de publication ; logique dans `drafts/archive.py`,
+routes dans `api/drafts.py`.
+
+**« Sauvegarder mon brouillon (.zip) »** (affiché dès que le brouillon n'est pas vide)
+télécharge `GET …/draft/archive`. L'archive ne contient **que le brouillon de la
+personne** sur la branche, jamais le reste de la branche ; rien n'est publié ni effacé.
+
+- `fichiers/<chemin>` : le contenu de chaque objet créé ou modifié, tel qu'il est stocké.
+- `brouillon.json` : `format` (1), date de sauvegarde, espace, branche (`git_ref`), commit
+  de base, révision, et la liste des objets (`path`, `state` : `created`, `modified` ou
+  `deleted`, `base_blob`). Un objet supprimé n'a pas de fichier : il n'est que dans le
+  manifeste.
+- Nom : `brouillon-<espace>-<branche>-<AAAAMMJJ-HHMMSS>.zip` (heure UTC).
+- Brouillon vide ou absent : `draft_empty` (404). Les objets sont lus un à un et l'archive
+  passe sur disque au-delà de 16 Mo.
+
+**« Restaurer une sauvegarde (.zip) »** (toujours affiché, brouillon vide compris) envoie
+l'archive à `POST …/draft/archive`, après confirmation.
+
+- **La sauvegarde est simplement redéposée dans le brouillon de la personne qui
+  restaure** (Gael, 2 décembre 2026) ; le reste suit le circuit ordinaire du brouillon
+  (fusion, validation, impacts, règle d'or avant de publier). L'espace et la branche du
+  manifeste ne sont qu'une information ; une archive retouchée est redéposée telle quelle.
+- **Droits** : si l'archive touche un domaine où la personne n'a pas le droit d'écrire,
+  la restauration est refusée en entier (`draft_restore_forbidden`, avec le premier
+  chemin et le nombre de chemins en cause), avant toute écriture. Le droit d'un chemin
+  est celui de l'écran qui l'écrit (`authz/paths.py`, capacités lues sur l'espace) :
+
+  | Chemin | Capacité |
+  |---|---|
+  | `cartographie/…` | `cartographie:write` |
+  | `referentiels/…` | `referentiels:write`, plus `referentiels:internal_write` pour un référentiel interne (dans la vue de la personne ou par le modèle de l'archive) |
+  | `governance/…` | `governance:write` |
+  | `contrats/…` | `contrats:write` |
+  | `domaines/…` | `curation:write` |
+  | `sources/<s>/manifest.yaml` | `sources:declare` |
+  | `sources/<s>/assets/…`, `sources/<s>/…/*.extend.yaml` | `curation:write` |
+  | autre `sources/<s>/…` (ce que la collecte descend) | `sources:collect` |
+  | tout autre chemin | aucun écran ne l'écrit : refusé |
+- Calcul (`plan_restore`) : un objet identique à la tête du moment n'a rien à faire au
+  brouillon (il en sort s'il y était) ; sinon il y entre avec sa base d'origine, et une
+  base qui a changé depuis le signale « changé côté publié » (la fenêtre de fusion
+  s'ouvre). Pour un même fichier, la version de l'archive **remplace** celle du
+  brouillon ; le reste du brouillon est gardé. Un objet déjà au brouillon avec le même
+  contenu garde sa base (peut-être plus récente).
+- Autres refus : `draft_archive_invalid` (zip illisible, `brouillon.json` absent ou incomplet,
+  fichier annoncé manquant ou fichier non annoncé), `draft_archive_too_large` (100 Mo
+  envoyés, 256 Mo décompressés, 50 000 entrées), `draft_path_invalid`,
+  `draft_object_too_large`.
+- Réponse : `restored`, `identical`, `replaced`, `changed_upstream` (chemins). L'écriture
+  passe par `DraftWorkdir.replace_objects` (l'index suit) et une passe de validation est
+  demandée.
+- Le relais nginx accepte 100 Mo sur `/api` (`client_max_body_size`) ; chaque route garde
+  sa propre limite.

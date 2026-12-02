@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ossie_studio.cartographie.errors import CartographieError, Problem
+from ossie_studio.schema_extend import properties_section, with_key
 from ossie_studio.slugs import is_valid_slug
 
 CATEGORIES_KEY = "categories"
@@ -107,15 +108,19 @@ def parse_categories(data: Mapping[str, Any]) -> TypeCategories:
     return TypeCategories(categories, assigned)
 
 
-def categories_sections(cats: TypeCategories) -> dict[str, Any]:
-    """Les deux sections du fichier d'extension ; None retire une section vide.
-    Les propriétés suivent l'ordre de leurs catégories puis le nom : même contenu,
-    mêmes octets."""
+def categories_sections(
+    cats: TypeCategories, settings: Mapping[str, Mapping[str, Any]] | None = None
+) -> dict[str, Any]:
+    """Les deux sections du fichier d'extension ; None retire une section vide. Dans
+    `proprietes`, seule la clé `categorie` est écrite : les autres réglages d'une
+    propriété (`settings`, ticket 675c2a5a) restent. Les propriétés rangées suivent
+    l'ordre de leurs catégories puis le nom : même contenu, mêmes octets."""
     order = {c.slug: i for i, c in enumerate(cats.categories)}
     names = sorted(cats.assigned, key=lambda n: (order.get(cats.assigned[n], len(order)), n))
+    merged = with_key(settings or {}, CATEGORY_KEY, cats.assigned, names)
     return {
         CATEGORIES_KEY: [c.document() for c in cats.categories] or None,
-        PROPERTIES_KEY: {n: {CATEGORY_KEY: cats.assigned[n]} for n in names} or None,
+        PROPERTIES_KEY: properties_section(merged),
     }
 
 

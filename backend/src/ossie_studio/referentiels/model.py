@@ -36,7 +36,9 @@ TAGS_KEYWORD = "x-tags"
 INTERNAL_KEYWORD = "x-interne"
 MAX_TAG_LENGTH = 40
 SIMPLE_TYPES = frozenset({"string", "integer", "number", "boolean"})
-STRING_FORMATS = frozenset({"date", "date-time"})
+# `svg-path` (ticket 95fec2d9) : le tracé d'une icône (attribut `d` d'un path SVG),
+# affiché en icône dans les grilles et les listes ; mot-clé standard, valeur libre.
+STRING_FORMATS = frozenset({"date", "date-time", "svg-path"})
 # Séparateur des chemins affichés : « FR+site \u203a paliers[2] \u203a delai_jours ».
 SEPARATOR = " \u203a "
 
@@ -93,7 +95,13 @@ def _check_property(schema: Any, path: str) -> list[Problem]:
         if not isinstance(items, dict):
             return [Problem(path, "property_items_missing")]
         return _check_property(items, f"{path}[]")
-    return [Problem(path, "property_type_unsupported", str(kind))]
+    if kind is None and "$ref" in schema:
+        # Une référence vers une définition (`$defs`), que l'éditeur visuel sait écrire :
+        # un code à part pour que le message dise quoi faire (ticket c7407566, Gael :
+        # « on verra ce que je dois faire pour corriger en lisant le message ») ; la
+        # prise en charge des références reste à décider.
+        return [Problem(path, "property_ref_unsupported", str(schema["$ref"]))]
+    return [Problem(path, "property_type_unsupported", "" if kind is None else str(kind))]
 
 
 def check_property(schema: Any, path: str) -> list[Problem]:

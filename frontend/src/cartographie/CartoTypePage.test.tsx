@@ -149,7 +149,10 @@ const OBJECT_A = {
 function setup(
   options: {
     capabilities?: string[]
-    detail?: ReturnType<typeof detailOf> & { constraints?: { property: string; kind: string; target: string; editable?: boolean }[] }
+    detail?: ReturnType<typeof detailOf> & {
+      constraints?: { property: string; kind: string; target: string; editable?: boolean }[]
+      proprietes?: Record<string, Record<string, unknown>>
+    }
     object?: Record<string, unknown>
     /** Refus du serveur à l'enregistrement du type. */
     putError?: Record<string, unknown>
@@ -965,6 +968,24 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     expect(JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!).hidden).toEqual(['canal'])
   })
 
+  it('« Jauge à traits » : échelle complétée dans l’Inspecteur, puis contrôle envoyé avec le type (ticket 2cdb871a)', async () => {
+    const calls = await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier Contrôle de la fiche' }))
+    await user.click(within(inspector()).getByRole('radio', { name: 'Jauge à traits' }))
+    // Minimum seul : le maximum manque, la saisie reste dans le panneau.
+    expect(within(inspector()).getByText('Une jauge demande un minimum et un maximum entiers.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    await user.click(within(inspector()).getByRole('button', { name: 'Modifier Maximum' }))
+    await user.type(within(inspector()).getByRole('textbox', { name: 'Maximum' }), '5{Enter}')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const sent = JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!)
+    expect(sent.schema.properties.niveau).toEqual({ type: 'integer', minimum: 1, maximum: 5 })
+    expect(sent.proprietes).toEqual({ niveau: { controle: { type: 'jauge', coloration: 'risque' } } })
+  })
+
   it('« Contrainte » : un type de la cartographie, puis un référentiel en deux listes ; envoyée avec le type (ticket 1a0b1abb)', async () => {
     const calls = await open({
       detail: { ...detailOf({ properties: PROPS, categories: CATS }), constraints: [{ property: 'niveau', kind: 'referentiel', target: 'a+b', editable: false }] },
@@ -1026,10 +1047,15 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     expect(within(dialog).queryByRole('button', { name: /Créer le référentiel/ })).toBeNull()
   })
 
-  it('« Personnaliser l’affichage » : création du référentiel d’icônes, puis une icône et une couleur par valeur (ticket 65cacaec)', async () => {
+  it('« Personnaliser l’affichage » : création du référentiel d’icônes, puis une icône et une couleur par valeur, enregistrées avec le type (tickets 65cacaec, 1341837e)', async () => {
     const calls = await open({
       capabilities: ['cartographie:read', 'cartographie:write', 'referentiels:write'],
-      detail: { ...detailOf({ properties: PROPS, categories: CATS }), constraints: [{ property: 'canal', kind: 'referentiel', target: 'canaux', editable: true }] },
+      detail: {
+        ...detailOf({ properties: PROPS, categories: CATS }),
+        constraints: [{ property: 'canal', kind: 'referentiel', target: 'canaux', editable: true }],
+        // La règle déjà réglée (ancienne section `affichage` comprise, rendue par le serveur).
+        proprietes: { canal: { affichage: { valeurs: { web: { icone: 'valide', couleur: '#2e7d32' } } } } },
+      },
     })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir canal' }))
@@ -1051,23 +1077,32 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     expect(within(dialog).queryByRole('listbox')).toBeNull()
     fireEvent.input(within(dialog).getByLabelText('Couleur de boutique'), { target: { value: '#c62828' } })
     expect(within(dialog).getAllByRole('img', { name: 'Refus' })[0]).toHaveAttribute('fill', '#c62828')
-    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Affichage de « canal »' })).not.toBeInTheDocument())
-    const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/affichage/canal'))!
-    expect(JSON.parse(put.body!)).toEqual({
-      rules: [
-        { value: 'boutique', icon: 'refus', color: '#c62828' },
-        { value: 'web', icon: 'valide', color: '#2e7d32' },
-      ],
+    // « Appliquer » : le réglage va dans le type en mémoire, envoyé par « Enregistrer ».
+    await user.click(within(dialog).getByRole('button', { name: 'Appliquer' }))
+    expect(screen.queryByRole('dialog', { name: 'Affichage de « canal »' })).not.toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PUT' && c.path.includes('/affichage'))).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const sent = JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!)
+    expect(sent.proprietes.canal.affichage).toEqual({
+      valeurs: {
+        web: { icone: 'valide', couleur: '#2e7d32' },
+        boutique: { icone: 'refus', couleur: '#c62828' },
+      },
     })
   })
 
-  it('« Personnaliser l’affichage » absent tant que la propriété n’a pas de contrainte « Référentiel » enregistrée (ticket 65cacaec)', async () => {
+  it('« Personnaliser l’affichage » : absent pour un texte sans énumération ni contrainte « Référentiel » enregistrée, présent pour une énumération (tickets 65cacaec, 1341837e)', async () => {
     await open()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
     await within(inspector()).findByRole('button', { name: 'Voir l’exhaustivité de la propriété' })
     expect(within(inspector()).queryByRole('button', { name: 'Personnaliser l’affichage' })).toBeNull()
+    // `canal` porte une énumération : une ligne par valeur, dans l'ordre de l'énumération.
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    await user.click(await within(inspector()).findByRole('button', { name: 'Personnaliser l’affichage' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Affichage de « canal »' })
+    expect(within(dialog).getAllByRole('row').slice(1).map((r) => r.querySelector('.mono')?.textContent)).toEqual(['site', 'magasin', 'telephone'])
   })
 
   it('« Champ calculé » : case, template JSLT et mode ; envoyé avec le type ; aussi sur « nom » (ticket 3846b80d)', async () => {
@@ -1099,18 +1134,28 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     expect(within(inspector()).getByText('Choisissez une propriété dans la liste pour voir ses réglages.')).toBeInTheDocument()
   })
 
-  it('un texte : seulement catégorie, libellé, valeur par défaut, plusieurs lignes et contrôle (critère 1)', async () => {
+  it('un texte : seulement catégorie, libellé, aide (ticket 77e13556), valeur par défaut, plusieurs lignes, affichage (ticket 95fec2d9) et contrôle (critère 1)', async () => {
     await open()
     await userEvent.setup().click(screen.getByRole('button', { name: 'choisir date_de_debut' }))
     expect(within(inspector()).getByRole('heading', { name: /date_de_debut/ })).toHaveTextContent('Texte')
-    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'default', 'x-multiline', 'control'])
+    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'description', 'default', 'x-multiline', 'display', 'control', 'condition'])
     expect(within(inspector()).getByRole('combobox', { name: 'Catégorie' })).toHaveValue('planning')
     expect(row('control')).toHaveTextContent('Date (auto)')
     // Libellés en français, aide sous le libellé ; ni recherche, ni sections repliables.
     expect(row('title')).toHaveTextContent('Libellé affiché de la propriété.')
     expect(within(inspector()).queryByRole('searchbox')).not.toBeInTheDocument()
     expect(within(inspector()).queryByRole('button', { name: /Définition|Contraintes/ })).not.toBeInTheDocument()
-    expect(within(inspector()).queryByRole('button', { name: 'Modifier Contrôle de la fiche' })).not.toBeInTheDocument()
+    // Le contrôle d'un texte se choisit (tickets 06e46d8b, 39c5e8f0, 04b3b489) : automatique,
+    // lien, e-mail ou gabarit, pas de jauge.
+    await userEvent.setup().click(within(inspector()).getByRole('button', { name: 'Modifier Contrôle de la fiche' }))
+    // Une date : la date relative en plus (ticket e16e6698), cinq choix dans une liste.
+    expect(within(row('control')).getAllByRole('option').map((o) => o.textContent).filter((t) => t !== '—')).toEqual([
+      'Date (auto)',
+      'Lien (URL)',
+      'E-mail',
+      'Lien par gabarit',
+      'Date relative',
+    ])
   })
 
   it('un nombre : pas de « Plusieurs lignes » ; une liste : pas de valeur par défaut (critère 2)', async () => {
@@ -1119,9 +1164,10 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
     expect(within(inspector()).getByRole('heading', { name: /niveau/ })).toHaveTextContent('Nombre entier')
-    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'default', 'control'])
+    // Un entier : son unité (ticket 8c442f92).
+    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'description', 'default', 'control', 'unite', 'unitePosition', 'condition'])
     await user.click(screen.getByRole('button', { name: 'choisir mots' }))
-    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'control'])
+    expect(rows()).toEqual(['category', 'constraint', 'computed', 'title', 'description', 'control', 'condition'])
   })
 
   it('choisir une catégorie, puis « Sans catégorie » : seul le fichier d’extension change (critère 3)', async () => {
@@ -1165,7 +1211,7 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     await user.click(within(inspector()).getByRole('button', { name: 'Modifier Libellé' }))
     await user.type(within(inspector()).getByRole('textbox', { name: 'Libellé' }), 'Niveau de priorité{Enter}')
     await user.click(within(inspector()).getByRole('button', { name: 'Modifier Valeur par défaut' }))
-    await user.type(within(inspector()).getByRole('spinbutton', { name: 'Valeur par défaut' }), '3{Enter}')
+    await user.type(within(inspector()).getByRole('textbox', { name: 'Valeur par défaut' }), '3{Enter}')
     const yaml = (screen.getByLabelText('YAML') as HTMLTextAreaElement).value
     expect(yaml).toContain('title: Niveau de priorité')
     expect(yaml).toContain('default: 3')
@@ -1186,7 +1232,7 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'choisir niveau' }))
     await user.click(within(inspector()).getByRole('button', { name: 'Modifier Valeur par défaut' }))
-    await user.type(within(inspector()).getByRole('spinbutton', { name: 'Valeur par défaut' }), '0{Enter}')
+    await user.type(within(inspector()).getByRole('textbox', { name: 'Valeur par défaut' }), '0{Enter}')
     expect(row('default')).toHaveTextContent('Valeur par défaut hors des règles de la propriété.')
     expect((screen.getByLabelText('YAML') as HTMLTextAreaElement).value).not.toContain('default')
     expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()

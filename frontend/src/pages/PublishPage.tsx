@@ -1,14 +1,22 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { PendingPublication, PublicationFilter, PublishReadiness, PublishResult, RecallResult } from '../apiClient'
+import type {
+  PendingPublication,
+  PublicationFilter,
+  PublishReadiness,
+  PublishResult,
+  RecallResult,
+  RestoreResult,
+} from '../apiClient'
 import { errorMessages } from '../errors'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { DraftBlocks } from '../components/DraftTree'
 import { SourceChanges } from '../components/SourceChanges'
 import { ErrorList } from '../components/ErrorList'
+import { OrphanAssetsNotice } from '../components/OrphanAssetsNotice'
 import { ImpactsSection } from '../components/ImpactsSection'
 import { MergeDialog } from '../components/MergeDialog'
 import { PageHeader } from '../components/PageHeader'
@@ -34,6 +42,11 @@ import {
 // sur la base entre-temps ouvre la fenêtre de fusion), « Retirer ma publication ».
 // Ticket 64a91c1c : sous la mise de côté, la file des publications en attente ; la
 // première se traite dans ma vue (base + branche), avec la validation ci-dessous.
+// « Sauvegarder mon brouillon (.zip) » : mon brouillon seul, en archive (fichiers créés
+// ou modifiés et `brouillon.json`, suppressions comprises), sans rien publier ni effacer.
+// « Restaurer une sauvegarde (.zip) » redépose ses objets dans mon brouillon (refusé si
+// elle touche un domaine où je n'ai pas le droit d'écrire), puis le circuit ordinaire : la version sauvegardée remplace la mienne pour un même fichier, et
+// un objet changé sur la base depuis ouvre la fenêtre de fusion, comme au rappel.
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
 
@@ -152,6 +165,15 @@ function ShelfPanel({
   )
 }
 
+/** Ce que la restauration d'une sauvegarde a donné, en phrases. */
+function restoreNotes(t: Translate, res: RestoreResult): string[] {
+  const notes = [t('restoreDone', { count: res.restored.length })]
+  if (res.replaced.length) notes.push(t('restoreReplaced', { count: res.replaced.length }))
+  if (res.identical.length) notes.push(t('restoreIdentical', { count: res.identical.length }))
+  if (res.changed_upstream.length) notes.push(t('restoreChanged', { count: res.changed_upstream.length }))
+  return notes
+}
+
 /** Ce que le rappel a donné, en phrases. */
 function recallNotes(t: Translate, res: RecallResult): string[] {
   const notes = [t('recallDone', { count: res.recalled.length })]
@@ -238,6 +260,26 @@ export function PublishPage() {
     },
   })
 
+  // Restaurer une sauvegarde du brouillon : même traitement des résultats que le rappel.
+  const restoreInput = useRef<HTMLInputElement>(null)
+  const restore = useMutation({
+    mutationFn: (file: File) => api.restoreDraftArchive(spaceId, branchId, file),
+    onSuccess: async (res) => {
+      setMessages([])
+      setResult(null)
+      setNotes(restoreNotes(t, res))
+      if (res.changed_upstream.length) setOpened(res.changed_upstream[0])
+      await queryClient.invalidateQueries()
+    },
+    onError: (err) => {
+      setNotes([])
+      setMessages(errorMessages(t, err))
+    },
+  })
+  const pickBackup = (file: File | undefined) => {
+    if (file && window.confirm(t('restoreConfirm', { name: file.name }))) restore.mutate(file)
+  }
+
   const reasons = readiness.data?.reasons ?? []
   const conflicts = new Set(readiness.data?.conflicts ?? [])
   const objects = draft.data?.objects ?? []
@@ -254,11 +296,40 @@ export function PublishPage() {
         title={t('publishTitle')}
         subtitle={t('publishIntro')}
         actions={
-          objects.length > 0 ? (
-            <a className="btn" href="#mes-modifications">
-              {t('publishSeeChanges', { count: objects.length })}
-            </a>
-          ) : null
+          <>
+            {objects.length > 0 ? (
+              <>
+                <a className="btn" href="#mes-modifications">
+                  {t('publishSeeChanges', { count: objects.length })}
+                </a>
+                <a className="btn" href={api.draftArchiveUrl(spaceId, branchId)} download title={t('publishBackupDraftHint')}>
+                  {t('publishBackupDraft')}
+                </a>
+              </>
+            ) : null}
+            <button
+              type="button"
+              className="btn"
+              disabled={restore.isPending}
+              title={t('publishRestoreDraftHint')}
+              onClick={() => restoreInput.current?.click()}
+            >
+              {t('publishRestoreDraft')}
+            </button>
+            <input
+              ref={restoreInput}
+              type="file"
+              accept=".zip,application/zip"
+              className="sr-only"
+              tabIndex={-1}
+              aria-label={t('publishRestoreDraft')}
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ''
+                pickBackup(file)
+              }}
+            />
+          </>
         }
       />
       <ErrorList messages={messages} />
@@ -287,6 +358,7 @@ export function PublishPage() {
           />
         ) : null}
         <PublicationQueue spaceId={spaceId} branchId={branchId} onNotes={setNotes} />
+        <OrphanAssetsNotice spaceId={spaceId} branchId={branchId} />
         {state.data ? (
           <>
             <ValidationProgress state={state.data} />

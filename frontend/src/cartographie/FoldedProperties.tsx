@@ -1,9 +1,15 @@
-import { useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { PropertySettings } from '../propertyGrid/valueKinds'
+import { type DisplayIcon, DisplayIcons } from '../propertyGrid/display'
 import type { FieldProblems } from '../referentiels/ValuePanel'
 import { PropertySheet } from '../propertyGrid/PropertySheet'
 import type { SheetVariant } from '../propertyGrid/PropertySheet'
 import { type Categories, sectionsOf, sheetUiSchema } from '../propertyGrid/uischema'
+import type { ConditionState } from '../apiClient'
+import { useConditions } from '../propertyGrid/conditions'
+import type { Schema } from '../propertyGrid/controls'
+import { type HistorySource, PropertyHistoryButton } from './ValueHistory'
 
 // Les propriétés d'un objet de cartographie tirées du schéma de son type (ticket
 // 6f71bcba) : les obligatoires, les attributs ArchiMate et les renseignées sont
@@ -49,6 +55,11 @@ export function FoldedProperties({
   variant,
   label,
   onErrors,
+  settings,
+  icons,
+  base,
+  conditions,
+  history,
 }: {
   schema: Props
   values: Props
@@ -67,9 +78,24 @@ export function FoldedProperties({
   label?: string
   /** Les propriétés en erreur selon le schéma du type. */
   onErrors?: (paths: Set<string>) => void
+  /** Les réglages d'affichage des propriétés du type (contrôle, ticket 3d47f578). */
+  settings?: Record<string, PropertySettings>
+  /** Les icônes qu'emploient ses affichages par valeur (ticket 1341837e). */
+  icons?: Record<string, DisplayIcon>
+  /** La clé, le nom et la documentation de l'objet, pour un gabarit de lien (04b3b489). */
+  base?: Record<string, unknown>
+  /** Les propriétés cachées par leur condition d'affichage, transmises avec l'objet
+   *  (ticket b808461a) ; absent (création) : évaluées dès l'ouverture. */
+  conditions?: ConditionState | null
+  /** L'objet enregistré dont chaque ligne montre l'historique (horloge, ticket
+   *  81d9e8be) ; absent (création) : pas d'horloge. */
+  history?: HistorySource
 }) {
   const { t } = useTranslation()
-  const all = propertyNames(schema)
+  // Conditions d'affichage (ticket b808461a) : réévaluées en direct pendant la saisie ;
+  // une propriété cachée ne se montre ni dans la fiche, ni parmi les non renseignées.
+  const visibility = useConditions(settings, { ...(base ?? {}), ...values }, conditions)
+  const all = propertyNames(schema).filter((p) => !visibility.hidden.includes(p))
   const required = requiredOf(schema)
   // Les attributs propres au type ArchiMate (sens d'un accès…) ne se replient pas.
   const archimate = (p: string) => Boolean(((schema.properties ?? {}) as Record<string, Props>)[p]?.['x-archimate'])
@@ -81,6 +107,21 @@ export function FoldedProperties({
   const uischema = useMemo(
     () => sheetUiSchema(sectionsOf(schema, categories, visibleKey.split('\u0000'), t('pgNoCategory'), t('pgArchimate'))),
     [schema, categories, visibleKey, t],
+  )
+  // L'horloge d'une ligne : l'historique de la propriété (ticket 81d9e8be).
+  const [historySpace, historyBranch, historyRef] = [history?.spaceId, history?.branchId, history?.ref]
+  const rowAction = useCallback(
+    (name: string, label: string) =>
+      historySpace && historyBranch && historyRef ? (
+        <PropertyHistoryButton
+          source={{ spaceId: historySpace, branchId: historyBranch, ref: historyRef }}
+          name={name}
+          label={label}
+          schema={((schema.properties ?? {}) as Record<string, Schema>)[name]}
+          settings={settings?.[name]}
+        />
+      ) : null,
+    [historySpace, historyBranch, historyRef, schema, settings],
   )
   // Les problèmes de l'écran (codes) deviennent les messages affichés sous les champs.
   const messages = useMemo(
@@ -96,6 +137,7 @@ export function FoldedProperties({
   return (
     <>
       {visible.length > 0 ? (
+        <DisplayIcons icons={icons}>
         <PropertySheet
           schema={schema}
           uischema={uischema}
@@ -109,7 +151,12 @@ export function FoldedProperties({
           label={label ?? t('cartoProperties')}
           onChange={onChange}
           onErrors={onErrors}
+          settings={settings}
+          base={base}
+          visibility={visibility}
+          rowAction={history ? rowAction : undefined}
         />
+        </DisplayIcons>
       ) : null}
       {folded.length > 0 ? (
         <div className="carto-folded">

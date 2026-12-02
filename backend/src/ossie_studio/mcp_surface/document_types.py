@@ -43,6 +43,7 @@ from ossie_studio.cartographie.diagram import (
 )
 from ossie_studio.cartographie.model import is_valid_key, object_path, type_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
+from ossie_studio.cartographie.sequence import sequence_path
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.contrats.format import CONTRATS_DIR
 from ossie_studio.domains.documents import DOMAINS_DIR
@@ -278,6 +279,12 @@ def _processus(root: Path | None, identity: Mapping[str, Any]) -> Location:
 def _decision(root: Path | None, identity: Mapping[str, Any]) -> Location:
     return Location(
         "decision", _ids(identity, "key"), decision_path(_key("decision", "key", identity))
+    )
+
+
+def _sequence(root: Path | None, identity: Mapping[str, Any]) -> Location:
+    return Location(
+        "sequence", _ids(identity, "key"), sequence_path(_key("sequence", "key", identity))
     )
 
 
@@ -644,6 +651,27 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         index_lister=lists.decisions_indexed,
         index_facts=f"{DECISIONS_DIR}/",
         list_filters=(lists.DECISION_DETAIL_OF,),
+    ),
+    DocumentType(
+        name="sequence",
+        validation=(_CARTO,),
+        description=(
+            "A sequence diagram: pure Mermaid (sequenceDiagram) and its annex (description, "
+            "links to the map), detailing an object of the map whose type is detailed by "
+            "sequences."
+        ),
+        label="diagramme de séquence",
+        identity=(
+            IdentityField("key", "Key of the sequence diagram.", f"{_KEY}, e.g. 'SEQ-COMMANDE'"),
+        ),
+        standard="sequence",
+        syntax="jsonpath",
+        capability="cartographie:write",
+        read_capability="cartographie:read",
+        locator=_sequence,
+        store=stores.SequenceStore(),
+        lister=lists.sequences,
+        list_filters=(lists.SEQUENCE_DETAIL_OF,),
     ),
     DocumentType(
         name="referentiel_modele",

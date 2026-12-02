@@ -34,6 +34,8 @@ from ossie_studio.errors import ApiError
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.property_conditions import conditions_of, conditions_payload
+from ossie_studio.property_display import needs_icons, used_icons
 from ossie_studio.referentiels import published
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import dump_model, model_internal
@@ -44,9 +46,13 @@ from ossie_studio.referentiels.repo import (
     delete_referentiel,
     is_internal,
     model_path,
+    model_settings_after,
+    read_icons,
+    read_model_settings,
     read_referentiel,
     referentiel_dir,
     require_referentiel,
+    write_model_settings,
     write_referentiel,
 )
 from ossie_studio.referentiels.service import ReferentielTarget
@@ -60,7 +66,7 @@ router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/referenti
 HISTORY_LIMIT = 50
 
 # Refus de lecture d'un référentiel illisible : un seul code pour l'écran.
-_UNREADABLE = {"model_unreadable", "values_unreadable", "import_unreadable"}
+_UNREADABLE = {"model_unreadable", "values_unreadable", "import_unreadable", "extend_unreadable"}
 
 
 class CreateBody(BaseModel):
@@ -72,6 +78,9 @@ class CreateBody(BaseModel):
 class ModelBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: dict[str, Any]
+    # Réglages d'affichage par propriété (fichier d'extension du modèle, ticket
+    # 675c2a5a) ; absents : ceux du fichier suivent les renommages du modèle.
+    proprietes: dict[str, dict[str, Any]] | None = None
 
 
 class ValuesBody(BaseModel):
@@ -209,7 +218,13 @@ ReferentielRead = Annotated[User, Depends(referentiel_access(write=False))]
 ReferentielWrite = Annotated[User, Depends(referentiel_access(write=True))]
 
 
-def _detail(ref: Referentiel, unpublished: bool, readonly: bool) -> dict[str, object]:
+def _detail(
+    ref: Referentiel,
+    unpublished: bool,
+    readonly: bool,
+    settings: dict[str, dict[str, Any]] | None = None,
+    icons: dict[str, Any] | None = None,
+) -> dict[str, object]:
     return {
         "name": ref.name,
         "title": str(ref.model.get("title") or ref.name),
@@ -220,7 +235,18 @@ def _detail(ref: Referentiel, unpublished: bool, readonly: bool) -> dict[str, ob
         "internal": model_internal(ref.model),
         "unpublished": unpublished,
         "readonly": readonly,
+        # Réglages d'affichage par propriété, toutes clés comprises (ticket 675c2a5a).
+        "proprietes": settings or {},
+        # Les icônes qu'emploient les affichages par valeur (ticket 1341837e).
+        "icones": icons or {},
     }
+
+
+def _settings_and_icons(root: Path, name: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Les réglages par propriété du modèle et les icônes qu'ils emploient."""
+    settings = read_model_settings(root, name)
+    icons = used_icons(settings, read_icons(root)) if needs_icons(settings) else {}
+    return settings, icons
 
 
 def _starter_model(label: str) -> dict[str, Any]:
@@ -308,9 +334,35 @@ async def get_referentiel(
     name: str,
 ) -> dict[str, object]:
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
-    ref: Referentiel = await read_in(target, lambda root: read_referentiel(root, name))
+    ref, (settings, icons) = await read_in(
+        target, lambda root: (read_referentiel(root, name), _settings_and_icons(root, name))
+    )
     touched = await _unpublished(conn, workdir, branch_id)
-    return _detail(ref, name in touched, False)
+    return _detail(ref, name in touched, False, settings, icons)
+
+
+def _icons_payload(root: Path, name: str) -> dict[str, object]:
+    require_referentiel(root, name)
+    icons = read_icons(root)
+    listed = None if icons is None else [{"code": c, **i} for c, i in sorted(icons.items())]
+    return {"icons": listed}
+
+
+@router.get("/{name}/affichage")
+async def get_display(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ReferentielRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+) -> dict[str, object]:
+    """Les icônes du référentiel `icones` (None : il manque), pour la fenêtre
+    « Personnaliser l'affichage » de l'onglet Modèle (ticket 1341837e)."""
+    target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
+    payload: dict[str, object] = await read_in(target, lambda root: _icons_payload(root, name))
+    return payload
 
 
 @router.post("/{name}/modele/apercu")
@@ -353,12 +405,17 @@ async def save_model(
         flag = body.model.get("x-interne") is True
         if flag != model_internal(current.model) and not rights.write:
             raise ReferentielError("referentiel_internal_forbidden", 403, name=name)
+        # Réglages d'affichage (ticket 675c2a5a) : ceux envoyés avec le modèle, sinon
+        # ceux du fichier, qui suivent les renommages et retraits de propriétés ; un
+        # contrôle mal réglé (ticket 2cdb871a) est refusé avant toute écriture.
+        settings = model_settings_after(root, name, current.model, body.model, body.proprietes)
         values, _removed = adapt_values(body.model, current.values)
-        return write_referentiel(root, name, body.model, values, create=False)
+        saved = write_referentiel(root, name, body.model, values, create=False)
+        write_model_settings(root, name, settings)
+        return saved, _settings_and_icons(root, name)
 
-    ref: Referentiel
-    ref, revision = await write_in(target, f"modèle de {name}", write)
-    return {**_detail(ref, True, False), "revision": revision}
+    (ref, (settings, icons)), revision = await write_in(target, f"modèle de {name}", write)
+    return {**_detail(ref, True, False, settings, icons), "revision": revision}
 
 
 @router.get("/{name}/valeurs")
@@ -371,10 +428,20 @@ async def get_values(
     branch_id: uuid.UUID,
     name: str,
 ) -> dict[str, object]:
-    """Les valeurs (vue de la personne), triées par clé."""
+    """Les valeurs (vue de la personne), triées par clé ; avec des conditions
+    d'affichage dans le modèle, `conditions` donne pour chacune les propriétés qu'elles
+    cachent (ticket b808461a : une cellule vide dans la liste)."""
     target = await referentiel_target(conn, crypto, workdir, space_id, branch_id, user)
-    ref: Referentiel = await read_in(target, lambda root: read_referentiel(root, name))
-    return {"values": sorted_values(ref.model, ref.values), "count": len(ref.values)}
+    ref: Referentiel
+    settings: dict[str, Any]
+    ref, settings = await read_in(
+        target, lambda root: (read_referentiel(root, name), read_model_settings(root, name))
+    )
+    values = sorted_values(ref.model, ref.values)
+    out: dict[str, object] = {"values": values, "count": len(ref.values)}
+    if conditions_of(settings):
+        out["conditions"] = [conditions_payload(settings, value) for value in values]
+    return out
 
 
 @router.post("/{name}/valeurs/verification")

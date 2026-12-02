@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, referentielImports, sessionCapabilities } from '../apiClient'
-import type { ReferentielDetail, ReferentielModelPreview } from '../apiClient'
+import type { ReferentielDetail, ReferentielModelPreview, ReferentielProblem } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -14,6 +14,11 @@ import { useWorkspace } from '../workspace'
 import { asciiLower } from '../slug'
 import { UnsavedProvider, useDirty, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import SchemaEditor from '../referentiels/SchemaEditor'
+import { ModelInspector } from '../referentiels/ModelInspector'
+import { DisplayIcons } from '../propertyGrid/display'
+import type { DisplaySource } from '../propertyGrid/DisplaySettingsDialog'
+import type { ConditionTargets } from '../propertyGrid/ConditionField'
+import { keyLabel } from '../referentiels/valueRules'
 import { ValuesTab } from '../referentiels/ValuesTab'
 import { ImportsTab } from '../imports/ImportsTab'
 import {
@@ -392,15 +397,19 @@ function ReferentielView({
       <ErrorList messages={detail.error ? errorMessages(t, detail.error) : []} />
       {detail.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {data && !settings ? (
-        <ValuesTab
-          spaceId={spaceId}
-          branchId={branchId}
-          name={name}
-          model={data.model as RefModel}
-          readOnly={readOnly}
-          onErrorCount={setValueErrors}
-          initialQuery={valueQuery}
-        />
+        // Les icônes des affichages par valeur (ticket 1341837e), pour la table et le panneau.
+        <DisplayIcons icons={data.icones}>
+          <ValuesTab
+            spaceId={spaceId}
+            branchId={branchId}
+            name={name}
+            model={data.model as RefModel}
+            readOnly={readOnly}
+            onErrorCount={setValueErrors}
+            initialQuery={valueQuery}
+            settings={data.proprietes}
+          />
+        </DisplayIcons>
       ) : null}
       {data && settings && opened.has('model') ? (
         <div hidden={tab !== 'model'}>
@@ -636,13 +645,51 @@ function InternalBar({ model, readOnly, onInternal }: { model: RefModel; readOnl
   )
 }
 
+const MODEL_PROBLEM_CODES = new Set([
+  'model_not_object',
+  'object_without_properties',
+  'property_invalid',
+  'property_format_unsupported',
+  'property_enum_invalid',
+  'property_items_missing',
+  'property_type_unsupported',
+  'property_ref_unsupported',
+  'required_invalid',
+  'required_unknown',
+  'tags_invalid',
+  'tags_duplicate',
+  'internal_invalid',
+  'key_invalid',
+  'key_property_unknown',
+  'key_property_not_simple',
+  'key_property_optional',
+])
+
+/** Le message d'un problème du modèle (codes de `referentiels/model.py`) ; un type
+ *  absent a sa propre phrase, un code inconnu se montre tel quel. */
+function modelProblemText(t: (key: string, options?: Record<string, unknown>) => string, p: ReferentielProblem): string {
+  if (p.code === 'property_type_unsupported' && !p.detail) return t('refModelProblem_property_type_missing')
+  if (!MODEL_PROBLEM_CODES.has(p.code)) return t('refModelProblem_other', { code: p.code })
+  return t(`refModelProblem_${p.code}`, { detail: p.detail })
+}
+
 function PreviewNotice({ preview }: { preview: ReferentielModelPreview }) {
   const { t } = useTranslation()
   if (preview.model_problems.length > 0) {
+    // Chaque problème dit où et quoi (ticket c7407566, Gael : « on verra ce que je dois
+    // faire pour corriger en lisant le message ») ; le seul nombre ne permettait pas de
+    // corriger.
     return (
-      <p className="empty-note text-danger" role="status">
-        {t('refPreviewModel', { count: preview.model_problems.length })}
-      </p>
+      <div className="empty-note" role="status">
+        <p className="text-danger">{t('refPreviewModel', { count: preview.model_problems.length })}</p>
+        <ul className="ref-model-problems text-danger">
+          {preview.model_problems.map((p, i) => (
+            <li key={`${i}-${p.path}-${p.code}`}>
+              <strong>{p.path || t('refModelProblemRoot')}</strong> : {modelProblemText(t, p)}
+            </li>
+          ))}
+        </ul>
+      </div>
     )
   }
   return (
@@ -659,6 +706,18 @@ function PreviewNotice({ preview }: { preview: ReferentielModelPreview }) {
       ) : null}
     </div>
   )
+}
+
+/** Le référentiel des icônes de la cartographie (créé par l'écran « Affichage », ticket
+ *  65cacaec) dont la propriété `svg` n'est pas encore affichée en icône (ticket 95fec2d9). */
+function iconsWithoutFormat(name: string, model: RefModel): boolean {
+  const svg = ((model.properties ?? {}) as Record<string, Record<string, unknown>>).svg
+  return name === 'icones' && svg?.type === 'string' && svg.format !== 'svg-path'
+}
+
+function withSvgFormat(model: RefModel): RefModel {
+  const props = (model.properties ?? {}) as Record<string, Record<string, unknown>>
+  return { ...model, properties: { ...props, svg: { ...props.svg, format: 'svg-path' } } }
 }
 
 function sameModel(a: RefModel, b: RefModel): boolean {
@@ -684,12 +743,61 @@ function ModelTab({
   const [text, setText] = useState(detail.model_yaml)
   const [violation, setViolation] = useState<KeyViolation | null>(null)
   const parsed = useMemo(() => parseModel(text), [text])
-  const dirty = parsed.ok ? !sameModel(parsed.model, saved) : text !== detail.model_yaml
+  const modelDirty = parsed.ok ? !sameModel(parsed.model, saved) : text !== detail.model_yaml
   const [preview, setPreview] = useState<ReferentielModelPreview | null>(null)
+  // Inspecteur commun (ticket 2795a926) : le champ choisi dans l'éditeur visuel, et un
+  // réglage refusé qui fait attendre l'enregistrement.
+  const [picked, setPicked] = useState<string | null>(null)
+  const [inspectorInvalid, setInspectorInvalid] = useState(false)
+  // Réglages par propriété du fichier d'extension (contrôle, ticket 2cdb871a) : en
+  // mémoire, enregistrés avec le modèle ; relus quand l'enregistré change.
+  const savedSettings = useMemo(() => detail.proprietes ?? {}, [detail.proprietes])
+  const [settings, setSettings] = useState(savedSettings)
+  const [shownSettings, setShownSettings] = useState(savedSettings)
+  if (JSON.stringify(shownSettings) !== JSON.stringify(savedSettings)) {
+    setShownSettings(savedSettings)
+    setSettings(savedSettings)
+  }
+  const settingsDirty = JSON.stringify(settings) !== JSON.stringify(savedSettings)
+  const dirty = modelDirty || settingsDirty
+  // « Personnaliser l'affichage » (ticket 1341837e) : les icônes du référentiel `icones`,
+  // et de quoi le créer s'il manque.
+  const icons = useQuery({
+    queryKey: ['referentiel-display', spaceId, branchId, detail.name],
+    queryFn: () => api.getReferentielDisplay(spaceId, branchId, detail.name),
+  })
+  const createIcons = useMutation({
+    mutationFn: () => api.createCartoIcons(spaceId, branchId),
+    onSuccess: () =>
+      Promise.all(
+        [['referentiel-display'], ['carto-display'], ['referentiels'], ['draft'], ['draftChanges']].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      ),
+  })
+  // « Tester sur » d'une condition d'affichage (ticket 10b654fa) : les valeurs du
+  // référentiel (même requête que l'onglet Valeurs), chargées dès qu'un champ est choisi.
+  const values = useQuery({
+    queryKey: ['referentielValues', spaceId, branchId, detail.name],
+    queryFn: () => api.getReferentielValues(spaceId, branchId, detail.name),
+    enabled: picked !== null,
+  })
+  const conditionTargets: ConditionTargets = {
+    options: values.data?.values.map((value, i) => ({ id: String(i), label: keyLabel(value, modelKey(saved)) || String(i + 1) })),
+    recordOf: (id) => Promise.resolve(values.data?.values[Number(id)] ?? {}),
+  }
+  const display: DisplaySource = {
+    icons: icons.data ? icons.data.icons : undefined,
+    error: icons.error ?? undefined,
+    canCreateIcons: !readOnly,
+    onCreateIcons: () => createIcons.mutate(),
+    creatingIcons: createIcons.isPending,
+    createError: createIcons.error ?? undefined,
+  }
 
   // Aperçu de l'effet sur les valeurs existantes, à chaque modification lisible.
   useEffect(() => {
-    if (!parsed.ok || !dirty || violation) {
+    if (!parsed.ok || !modelDirty || violation) {
       setPreview(null)
       return
     }
@@ -700,7 +808,7 @@ function ModelTab({
         .catch(() => setPreview(null))
     }, 400)
     return () => clearTimeout(handle)
-  }, [parsed, dirty, violation, spaceId, branchId, detail.name])
+  }, [parsed, modelDirty, violation, spaceId, branchId, detail.name])
 
   const apply = (next: RefModel, key: string[]) => {
     const found = keyViolation(next, key)
@@ -721,7 +829,8 @@ function ModelTab({
     setViolation(read.ok ? keyViolation(read.model, modelKey(read.model)) : null)
   }
   const save = useMutation({
-    mutationFn: (model: RefModel) => api.saveReferentielModel(spaceId, branchId, detail.name, model),
+    mutationFn: (model: RefModel) =>
+      api.saveReferentielModel(spaceId, branchId, detail.name, model, settingsDirty ? settings : undefined),
     onSuccess: async () => {
       await Promise.all(
         ['referentiel', 'referentiels', 'draft', 'draftChanges'].map((k) =>
@@ -738,6 +847,7 @@ function ModelTab({
     () => {
       setText(detail.model_yaml)
       setViolation(null)
+      setSettings(savedSettings)
     },
   )
   return (
@@ -754,6 +864,16 @@ function ModelTab({
           {t(`refGuard_${violation.kind}`, { property: violation.property })}
         </p>
       ) : null}
+      {!readOnly && parsed.ok && iconsWithoutFormat(detail.name, model) ? (
+        // Ticket 95fec2d9 : un référentiel « Icônes » créé avant le genre « tracé SVG » ;
+        // une proposition, rien n'est écrit sans « Enregistrer ».
+        <div className="banner row ref-icons-proposal" role="note">
+          <span>{t('refIconsProposal')}</span>
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => apply(withSvgFormat(model), modelKey(model))}>
+            {t('refIconsProposalApply')}
+          </button>
+        </div>
+      ) : null}
       <SchemaEditor
         path={detail.model_path}
         text={text}
@@ -761,6 +881,23 @@ function ModelTab({
         readOnly={readOnly}
         onVisual={onVisual}
         onYaml={onYaml}
+        picked={picked}
+        onPick={setPicked}
+        inspector={
+          <ModelInspector
+            model={model}
+            saved={saved}
+            name={picked}
+            readOnly={readOnly || !parsed.ok}
+            onApply={(next) => apply(next, modelKey(next))}
+            onInvalid={setInspectorInvalid}
+            settings={settings}
+            savedSettings={savedSettings}
+            onSettings={setSettings}
+            display={display}
+            conditionTargets={conditionTargets}
+          />
+        }
       />
       {preview ? <PreviewNotice preview={preview} /> : null}
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
@@ -773,6 +910,7 @@ function ModelTab({
             onClick={() => {
               setText(detail.model_yaml)
               setViolation(null)
+              setSettings(savedSettings)
             }}
           >
             {t('refCancel')}
@@ -782,7 +920,7 @@ function ModelTab({
             className="btn btn-primary"
             busy={save.isPending}
             busyText={t('refSaveBusy')}
-            disabled={!dirty || !parsed.ok || violation !== null}
+            disabled={!dirty || !parsed.ok || violation !== null || inspectorInvalid}
             onClick={() => parsed.ok && save.mutate(parsed.model)}
           >
             {t('refSave')}

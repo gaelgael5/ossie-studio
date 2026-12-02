@@ -181,6 +181,8 @@ function setup(
       } else if (path === `${BASE}/objets/application/APP-BOUTIQUE`) body = app
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PRISE-COMMANDE`) body = PRISE
       else if (path === `${BASE}/objets/processus-de-vente/DEC-DETAILLEE`) body = { ...PRISE, key: 'DEC-DETAILLEE', ref: 'processus-de-vente/DEC-DETAILLEE', name: 'Remise détaillée', details: 'dmn', relations: { outgoing: [], incoming: [] }, processes: [], decisions: ['DMN-REMISE'] }
+      else if (path === `${BASE}/objets/processus-de-vente/INT-COMMANDE`) body = { ...PRISE, key: 'INT-COMMANDE', ref: 'processus-de-vente/INT-COMMANDE', name: 'Passage de commande', archimate: 'ApplicationInteraction', details: 'sequence', relations: { outgoing: [], incoming: [] }, processes: [] }
+      else if (path === `${BASE}/objets/processus-de-vente/INT-DETAILLEE`) body = { ...PRISE, key: 'INT-DETAILLEE', ref: 'processus-de-vente/INT-DETAILLEE', name: 'Commande détaillée', archimate: 'ApplicationInteraction', details: 'sequence', relations: { outgoing: [], incoming: [] }, processes: [], sequences: ['SEQ-COMMANDE'] }
       else if (path === `${BASE}/objets/processus-de-vente/DEC-REMISE`) body = { ...PRISE, key: 'DEC-REMISE', ref: 'processus-de-vente/DEC-REMISE', name: 'Remise client', details: 'dmn', relations: { outgoing: [], incoming: [] }, processes: [] }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT` && method === 'DELETE') body = { deleted: 'PRC-PAIEMENT' }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT`) body = { ...PRISE, key: 'PRC-PAIEMENT', ref: 'processus-de-vente/PRC-PAIEMENT', name: 'Paiement en ligne', relations: { outgoing: [], incoming: [] }, processes: [] }
@@ -560,10 +562,10 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     setup('/cartographie/objets/application/APP-BOUTIQUE', { schema })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
     await startEditing()
-    // En lecture, au survol du nom ; champ ouvert, sous lui.
-    expect(screen.getByTitle('Impact d’une panne sur les ventes')).toHaveTextContent('criticite')
+    // En lecture, l'icône ⓘ à côté du nom (ticket 77e13556) ; champ ouvert, sous lui.
+    expect(screen.getByRole('button', { name: 'Aide : criticite' })).toHaveAccessibleDescription('Impact d’une panne sur les ventes')
     await userEvent.setup().click(screen.getByRole('button', { name: 'Modifier criticite' }))
-    expect(screen.getByText('Impact d’une panne sur les ventes')).toBeInTheDocument()
+    expect(screen.getByText('Impact d’une panne sur les ventes', { selector: '.pg-hint' })).toBeInTheDocument()
   })
 
   it('un tableau d’objets se déplie sur place, ses éléments en retrait', async () => {
@@ -590,7 +592,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const ports = screen.getByRole('button', { name: 'Modifier ports' })
     expect(ports).toHaveTextContent('80')
     expect(ports).toHaveTextContent('443')
-    expect(screen.getByTitle('Ports ouverts')).toHaveTextContent('ports')
+    expect(screen.getByRole('button', { name: 'Aide : ports' })).toHaveAccessibleDescription('Ports ouverts')
   })
 
   it('processus métier : « Ouvrir le détail BPMN » s’il existe, sinon « Créer le détail BPMN » (ticket 7e061c3e)', async () => {
@@ -616,6 +618,40 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle décision' })
     expect(within(dialog).getByLabelText('Objet détaillé')).toHaveValue('processus-de-vente/DEC-REMISE')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('DMN-REMISE-CLIENT')
+  })
+
+  it('la section de détail suit x-details : « Détail séquence » pour une interaction (ticket 53812186)', async () => {
+    setup('/cartographie/objets/processus-de-vente/INT-COMMANDE', {
+      extraObjects: [summary('INT-COMMANDE', 'processus-de-vente', 'Processus de vente', 'ApplicationInteraction', 'Passage de commande', { details: 'sequence' })],
+    })
+    await screen.findByRole('heading', { name: 'Passage de commande' })
+    const section = screen.getByRole('region', { name: 'Détail séquence' })
+    expect(screen.queryByRole('region', { name: 'Détail BPMN' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Détail DMN' })).not.toBeInTheDocument()
+    // Pas encore de séquence : « Créer le détail séquence », objet détaillé déjà choisi.
+    const user = userEvent.setup()
+    await user.click(within(section).getByRole('button', { name: 'Créer le détail séquence' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouvelle séquence' })
+    expect(within(dialog).getByLabelText('Objet détaillé')).toHaveValue('processus-de-vente/INT-COMMANDE')
+    expect(within(dialog).getByLabelText('Clé')).toHaveValue('SEQ-PASSAGE-DE-COMMANDE')
+  })
+
+  it('une séquence existe : « Ouvrir le détail séquence »', async () => {
+    setup('/cartographie/objets/processus-de-vente/INT-DETAILLEE')
+    await screen.findByRole('heading', { name: 'Commande détaillée' })
+    const section = screen.getByRole('region', { name: 'Détail séquence' })
+    expect(within(section).getByRole('link', { name: 'Ouvrir le détail séquence' })).toHaveAttribute(
+      'href',
+      '/cartographie/sequences/SEQ-COMMANDE',
+    )
+  })
+
+  it('« Détail séquence » en lecture : « Aucun détail séquence. », pas de création', async () => {
+    setup('/cartographie/objets/processus-de-vente/INT-COMMANDE', { capabilities: ['cartographie:read'] })
+    await screen.findByRole('heading', { name: 'Passage de commande' })
+    const section = screen.getByRole('region', { name: 'Détail séquence' })
+    expect(within(section).getByText('Aucun détail séquence.')).toBeInTheDocument()
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument()
   })
 
   it('une décision existe : « Ouvrir le détail DMN » (ticket c5a78542, critère 3)', async () => {
@@ -820,6 +856,9 @@ describe('Cartographie — fiche en lecture d’abord (epic « Property grid »,
     const user = userEvent.setup()
     const first = screen.getByRole('button', { name: 'Modifier criticite' })
     first.focus()
+    // Entre deux valeurs, l'horloge de l'historique de la ligne (ticket 81d9e8be).
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Historique de criticite' })).toHaveFocus()
     await user.tab()
     expect(screen.getByRole('button', { name: 'Modifier perimetres' })).toHaveFocus()
     await user.keyboard('{Enter}')

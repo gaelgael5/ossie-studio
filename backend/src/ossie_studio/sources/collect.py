@@ -36,7 +36,7 @@ from ossie_studio.sources.jvm_modules import jvm_module_actions, read_jvm_projec
 from ossie_studio.sources.module_functions import sync_module_functions
 from ossie_studio.sources.module_views import sync_module_views
 from ossie_studio.sources.npm_modules import npm_module_actions, read_npm_projects
-from ossie_studio.sources.paths import SOURCES_DIR
+from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR
 from ossie_studio.sources.progress import CollectProgress
 from ossie_studio.sources.python_modules import python_module_actions, read_python_projects
 from ossie_studio.sources.schema_resolve import (
@@ -205,10 +205,23 @@ class _RawSnapshot(RawAccess):
 
 
 def _apply_actions(
-    work_copy: Path, source_slug: str, writes: list[OutputAction], deletes: list[str]
+    work_copy: Path,
+    source_slug: str,
+    writes: list[OutputAction],
+    deletes: list[str],
+    *,
+    require_manifest: bool = False,
 ) -> None:
     """Écrivain **unique** du socle : applique les actions de tous les plugins dans
     `raw/`. Les plugins ne touchent jamais au disque eux-mêmes."""
+    # Source supprimée dans le brouillon pendant la collecte (ticket 8d1c07a3) : rien
+    # n'est écrit, sinon le raw recréerait un dossier de source sans manifeste. Le
+    # contrôle a lieu ici, dans l'écriture même, où la vue est celle du moment.
+    # `require_manifest` : posé par la collecte de l'application ; le collecteur seul
+    # (tests, outils) écrit dans une copie qui n'a pas toujours de manifeste.
+    manifest = work_copy / SOURCES_DIR / source_slug / MANIFEST_FILENAME
+    if require_manifest and not manifest.is_file():
+        raise CollectionError("source_not_found")
     raw = _raw_dir(work_copy, source_slug)
     raw.mkdir(parents=True, exist_ok=True)
     for action in writes:
@@ -280,6 +293,7 @@ class SourceCollector:
         plugin_params: dict[str, dict[str, str]],
         commit_descriptor: str = "",
         progress: CollectProgress | None = None,
+        require_manifest: bool = False,
     ) -> CollectReport:
         progress = progress or CollectProgress()
         progress.scanned = len(source_files)
@@ -419,7 +433,9 @@ class SourceCollector:
                 author_name,
                 author_email,
                 message,
-                lambda wc: _apply_actions(wc, source_slug, writes, deletes),
+                lambda wc: _apply_actions(
+                    wc, source_slug, writes, deletes, require_manifest=require_manifest
+                ),
             )
         except WorkdirError as exc:
             raise CollectionError(exc.code) from None
@@ -483,6 +499,7 @@ class SourceCollector:
         exclusions: list[str] | None = None,
         plugin_params: dict[str, dict[str, str]] | None = None,
         progress: CollectProgress | None = None,
+        require_manifest: bool = False,
     ) -> CollectReport:
         progress = progress or CollectProgress()
         key = f"{space.id}/{branch_slug}/{source_slug}"
@@ -526,6 +543,7 @@ class SourceCollector:
                 start=start,
                 plugin_params=plugin_params or {},
                 progress=progress,
+                require_manifest=require_manifest,
             )
 
     async def find_contracts(
@@ -598,6 +616,7 @@ class SourceCollector:
         author_email: str,
         force: bool,
         progress: CollectProgress | None = None,
+        require_manifest: bool = False,
     ) -> CollectReport:
         """Collecte une source base : lit le catalogue (lecture seule, structure
         seulement), transforme chaque objet en schéma. `source_commit` vide : il
@@ -632,6 +651,7 @@ class SourceCollector:
                 plugin_params={},
                 commit_descriptor=" (catalogue)",
                 progress=progress,
+                require_manifest=require_manifest,
             )
             # Schémas inaccessibles (droits insuffisants) : signalés, sans bloquer.
             for schema_name, cause in read.errors:

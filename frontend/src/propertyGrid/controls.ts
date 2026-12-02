@@ -148,3 +148,15 @@ export function objectColor(schema: Schema | null | undefined, values: Record<st
   }
   return null
 }
+
+/** Le contrôle réglé dans les réglages d'une propriété : `controle.type` (ticket
+ *  2cdb871a : `{type: jauge, coloration: …}`), ou `controle` écrit seul. */
+export function controlTypeOf(settings: Record<string, unknown> | undefined): string | undefined {
+  const control = settings?.controle
+  if (typeof control === 'string') return control
+  if (control && typeof control === 'object') {
+    const type = (control as Record<string, unknown>).type
+    if (typeof type === 'string') return type
+  }
+  return undefined
+}

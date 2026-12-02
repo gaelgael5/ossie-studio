@@ -34,6 +34,7 @@ from ossie_studio.cartographie.catalog import ArchimateType, Catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels.model import check_property, dump_model
+from ossie_studio.schema_extend import property_renames as schema_property_renames
 from ossie_studio.slugs import is_valid_slug
 
 CARTO_DIR = "cartographie"
@@ -43,13 +44,28 @@ TYPE_SUFFIX = ".schema.yaml"
 OBJECT_SUFFIX = ".yaml"
 ARCHIMATE_KEY = "x-archimate"
 # Le standard du document qui détaille les objets du type (ticket 2b16e67b, epic DMN) :
-# liste fermée ; absente, le type n'a pas de document de détail. Seuls les types qui
-# reposent sur `BusinessProcess` peuvent la porter, et elle est figée à la création
-# (la changer rendrait orphelins les fichiers de détail existants).
+# liste fermée ; absente, le type n'a pas de document de détail. Chaque standard n'est
+# permis que sur certains types ArchiMate (`DETAIL_BASES`), et la clé est figée à la
+# création (la changer rendrait orphelins les fichiers de détail existants).
 DETAILS_KEY = "x-details"
-BPMN, DMN = "bpmn", "dmn"
-DETAIL_STANDARDS = (BPMN, DMN)
-DETAILED_ARCHIMATE = "BusinessProcess"
+BPMN, DMN, SEQUENCE = "bpmn", "dmn", "sequence"
+DETAIL_STANDARDS = (BPMN, DMN, SEQUENCE)
+BUSINESS_PROCESS = "BusinessProcess"
+# Les types ArchiMate sur lesquels chaque standard est permis. Une séquence montre qui
+# échange avec qui pour obtenir un résultat : la définition de l'interaction ArchiMate
+# (ticket 53812186, epic « Cartographie — diagrammes de séquence », Gael 2/12/2026).
+DETAIL_BASES: dict[str, tuple[str, ...]] = {
+    BPMN: (BUSINESS_PROCESS,),
+    DMN: (BUSINESS_PROCESS,),
+    SEQUENCE: ("BusinessInteraction", "ApplicationInteraction"),
+}
+
+
+def details_allowed(archimate: str) -> tuple[str, ...]:
+    """Les standards de détail permis sur un type ArchiMate, dans l'ordre de la liste."""
+    return tuple(s for s in DETAIL_STANDARDS if archimate in DETAIL_BASES[s])
+
+
 # Écarts aux relations permises par ArchiMate, côté type source (ticket 2643fd8f) :
 # `desactivees` et `ajoutees`, chacune une liste de { relation, cibles }.
 RELATIONS_KEY = "x-relations"
@@ -75,38 +91,9 @@ def is_valid_key(key: str) -> bool:
 
 
 def property_renames(before: CartoType, after: CartoType) -> dict[str, str]:
-    """Les propriétés renommées entre deux versions d'un type (ticket 859579bb) :
-    même nombre de propriétés et, à la même position, un nom retiré et un nom
-    ajouté de définition identique. L'éditeur visuel garde la position et la
-    définition d'une propriété renommée ; une suppression suivie d'un ajout
-    ailleurs, ou un renommage avec changement de définition, n'en est pas un."""
-    old, new = list(before.properties), list(after.properties)
-    if len(old) != len(new):
-        return {}
-    return {
-        o: n
-        for o, n in zip(old, new, strict=True)
-        if o != n
-        and o not in after.properties
-        and n not in before.properties
-        and _shape(before.properties[o]) == _shape(after.properties[n])
-    }
-
-
-# Ce qui ne fait pas la définition d'une propriété : l'éditeur visuel ajoute
-# `description: ""` à une propriété qu'on renomme, et changer la description en
-# même temps que le nom reste un renommage.
-_ANNOTATIONS = frozenset({"description", "title", "examples", "$comment"})
-
-
-def _shape(schema: Any) -> Any:
-    if not isinstance(schema, dict):
-        return schema
-    return {
-        k: _shape(v)
-        for k, v in schema.items()
-        if k not in _ANNOTATIONS and v not in ("", None) and v != [] and v != {}
-    }
+    """Les propriétés renommées entre deux versions d'un type (ticket 859579bb) : la
+    règle commune à tous les schémas (`schema_extend.property_renames`)."""
+    return schema_property_renames(before.properties, after.properties)
 
 
 def object_ref(type_slug: str, key: str) -> str:
@@ -279,7 +266,7 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
             problems.append(Problem(where, "required_unknown", field=name))
     if ctype.details and ctype.details not in DETAIL_STANDARDS:
         problems.append(Problem(where, "type_details_unknown", ctype.details, field=DETAILS_KEY))
-    elif ctype.details and ctype.archimate != DETAILED_ARCHIMATE:
+    elif ctype.details and ctype.archimate not in DETAIL_BASES[ctype.details]:
         problems.append(
             Problem(where, "type_details_not_allowed", ctype.archimate, field=DETAILS_KEY)
         )
