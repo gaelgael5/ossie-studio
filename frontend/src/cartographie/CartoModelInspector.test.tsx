@@ -92,7 +92,14 @@ const REL = {
     source: { key: 'APP-BOUTIQUE', ref: 'application/APP-BOUTIQUE', name: 'Boutique en ligne', type_title: 'Application', archimate: 'ApplicationComponent', is_relation: false, exists: true },
     target: { key: 'OBJ-COMMANDE', ref: 'document-metier/OBJ-COMMANDE', name: 'Commande', type_title: 'Document', archimate: 'BusinessObject', is_relation: false, exists: true },
   },
-  schema: { type: 'object', properties: { acces: { type: 'string', enum: ['Read', 'Write'], 'x-archimate': true } } },
+  schema: {
+    type: 'object',
+    properties: {
+      acces: { type: 'string', enum: ['Read', 'Write'], 'x-archimate': true },
+      // Relation Flux → contrats (ticket 38b57b11) : sa propriété de base.
+      contrats: { type: 'array', 'x-archimate': true, 'x-flow-contracts': true, items: { type: 'object', properties: { contrat: { type: 'string' }, operation: { type: 'string' } }, required: ['contrat'] } },
+    },
+  },
   categories: { categories: [], properties: {} },
   relations: { outgoing: [], incoming: [] }, dates: null, state: null, problems: [], models: [],
 }
@@ -136,6 +143,8 @@ function setup(options: { capabilities?: string[]; refuse?: boolean } = {}) {
             },
           ],
         }
+      else if (path === '/api/spaces/s1/branches/b1/contrats') body = { contracts: [{ key: 'CTR-PUSH', name: 'Push' }], problems: [], formats: [] }
+      else if (path === '/api/spaces/s1/branches/b1/contrats/CTR-PUSH') body = { key: 'CTR-PUSH', operations: ['POST /events'], versions: [] }
       else if (path.includes('/referentiels/valeurs')) body = { slug: 'x', links: [] }
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -255,6 +264,22 @@ describe('Diagramme d’un modèle — inspecteur (ticket 5468fbed)', () => {
     expect(within(inspector()).queryByRole('button', { name: 'Modifier source' })).not.toBeInTheDocument()
     expect(within(inspector()).queryByRole('button', { name: 'Modifier cible' })).not.toBeInTheDocument()
     expect(within(inspector()).getByRole('button', { name: 'Modifier acces' })).toBeInTheDocument()
+  })
+
+  it('choisir un contrat sur un flux active « Enregistrer » et part avec le modèle (Gael, 02/12)', async () => {
+    const puts = setup({ capabilities: ['cartographie:read', 'cartographie:write', 'contrats:read'] })
+    await pick('REL-ECRIT', 'connection')
+    const user = userEvent.setup()
+    await user.click(await within(inspector()).findByRole('button', { name: '+ Ajouter un contrat' }))
+    const choice = within(inspector()).getByRole('combobox', { name: 'Contrat' })
+    await waitFor(() => expect(within(choice).getAllByRole('option')).toHaveLength(2))
+    await user.selectOptions(choice, 'CTR-PUSH')
+    expect(screen.getByText('modifié, non enregistré')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0].objets).toEqual([
+      { ref: 'acces/REL-ECRIT', name: 'Écrit', documentation: '', properties: { acces: 'Write', contrats: [{ contrat: 'CTR-PUSH' }] } },
+    ])
   })
 
   it('une relation tracée et pas encore enregistrée : un message', async () => {

@@ -25,7 +25,13 @@ function refsOf(data: unknown): FlowContractRef[] {
 }
 
 /** La liste des contrats d'un flux et son ajout (contrat, puis opération facultative).
- * Rendu dans la ligne de la fiche (`PropertySheet`, contrôle `x-flow-contracts`). */
+ * Rendu dans la ligne de la fiche (`PropertySheet`, contrôle `x-flow-contracts`).
+ *
+ * Gael (02/12/2026, modèle ArchiMate) : « l'enregistrement ne s'active pas quand je
+ * sélectionne le contrat ». Le choix passait par un bouton « Ajouter » distinct, peu
+ * visible dans l'inspecteur étroit : sélectionner sans cliquer ne changeait rien et se
+ * perdait. Désormais choisir un contrat l'ajoute aussitôt (la fiche ou le modèle devient
+ * « modifié »), et l'opération se choisit ensuite sur la ligne de l'entrée. */
 export function FlowContractsEditor({
   value,
   editable,
@@ -42,13 +48,14 @@ export function FlowContractsEditor({
   const [adding, setAdding] = useState(false)
   const refs = refsOf(value)
   const set = (next: FlowContractRef[]) => onChange(next.length > 0 ? next : undefined)
+  const scope = canRead && ws.spaceId && ws.branchId ? { spaceId: ws.spaceId, branchId: ws.branchId } : null
   return (
     <div className="flow-contracts">
       {refs.length === 0 && !adding ? <span className="pg-empty">{t('flowContractsNone')}</span> : null}
       {refs.length > 0 ? (
         <ul className="flow-contracts-list">
           {refs.map((ref, index) => (
-            <li key={`${ref.contrat}-${ref.operation ?? ''}-${index}`} className="row">
+            <li key={`${ref.contrat}-${index}`} className="row">
               {canRead ? (
                 <Link to={contratPath(ref.contrat)} className="mono">
                   {ref.contrat}
@@ -56,7 +63,17 @@ export function FlowContractsEditor({
               ) : (
                 <span className="mono">{ref.contrat}</span>
               )}
-              <span className="muted">{ref.operation ? `· ${ref.operation}` : t('flowContractWhole')}</span>
+              {editable && scope ? (
+                <OperationChoice
+                  {...scope}
+                  entry={ref}
+                  onChange={(operation) =>
+                    set(refs.map((r, i) => (i === index ? (operation ? { contrat: r.contrat, operation } : { contrat: r.contrat }) : r)))
+                  }
+                />
+              ) : (
+                <span className="muted">{ref.operation ? `· ${ref.operation}` : t('flowContractWhole')}</span>
+              )}
               {editable ? (
                 <button
                   type="button"
@@ -71,14 +88,13 @@ export function FlowContractsEditor({
           ))}
         </ul>
       ) : null}
-      {editable && canRead && ws.spaceId && ws.branchId ? (
+      {editable && scope ? (
         adding ? (
           <FlowContractPicker
-            spaceId={ws.spaceId}
-            branchId={ws.branchId}
+            {...scope}
             onCancel={() => setAdding(false)}
-            onPick={(ref) => {
-              set([...refs, ref])
+            onPick={(contrat) => {
+              set([...refs, { contrat }])
               setAdding(false)
             }}
           />
@@ -92,6 +108,45 @@ export function FlowContractsEditor({
   )
 }
 
+/** L'opération d'une entrée : celles de son contrat, toutes versions confondues ; vide =
+ *  contrat entier. Une opération enregistrée absente du contrat reste proposée, pour ne
+ *  pas l'effacer en silence. */
+function OperationChoice({
+  spaceId,
+  branchId,
+  entry,
+  onChange,
+}: {
+  spaceId: string
+  branchId: string
+  entry: FlowContractRef
+  onChange: (operation: string) => void
+}) {
+  const { t } = useTranslation()
+  const detail = useQuery({
+    queryKey: ['contrat', spaceId, branchId, entry.contrat],
+    queryFn: () => api.getContrat(spaceId, branchId, entry.contrat),
+  })
+  const operations = detail.data?.operations ?? []
+  const shown = entry.operation && !operations.includes(entry.operation) ? [entry.operation, ...operations] : operations
+  return (
+    <select
+      className="input"
+      aria-label={t('flowOperationOf', { key: entry.contrat })}
+      value={entry.operation ?? ''}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="">{t('flowContractWholeOption')}</option>
+      {shown.map((op) => (
+        <option key={op} value={op}>
+          {op}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+/** Le choix d'un contrat à ajouter : la sélection l'ajoute aussitôt. */
 function FlowContractPicker({
   spaceId,
   branchId,
@@ -100,31 +155,23 @@ function FlowContractPicker({
 }: {
   spaceId: string
   branchId: string
-  onPick: (ref: FlowContractRef) => void
+  onPick: (contrat: string) => void
   onCancel: () => void
 }) {
   const { t } = useTranslation()
-  const [contract, setContract] = useState('')
-  const [operation, setOperation] = useState('')
   const contracts = useQuery({
     queryKey: ['contrats', spaceId, branchId],
     queryFn: () => api.listContrats(spaceId, branchId),
-  })
-  // Les opérations proposées sont celles du contrat choisi, toutes versions confondues.
-  const detail = useQuery({
-    queryKey: ['contrat', spaceId, branchId, contract],
-    queryFn: () => api.getContrat(spaceId, branchId, contract),
-    enabled: !!contract,
   })
   return (
     <div className="row flow-contract-picker">
       <select
         className="input"
         aria-label={t('flowContractChoice')}
-        value={contract}
+        value=""
+        autoFocus
         onChange={(e) => {
-          setContract(e.target.value)
-          setOperation('')
+          if (e.target.value) onPick(e.target.value)
         }}
       >
         <option value="">{t('flowContractChoose')}</option>
@@ -134,28 +181,6 @@ function FlowContractPicker({
           </option>
         ))}
       </select>
-      <select
-        className="input"
-        aria-label={t('flowOperationChoice')}
-        value={operation}
-        disabled={!contract}
-        onChange={(e) => setOperation(e.target.value)}
-      >
-        <option value="">{t('flowContractWholeOption')}</option>
-        {(detail.data?.operations ?? []).map((op) => (
-          <option key={op} value={op}>
-            {op}
-          </option>
-        ))}
-      </select>
-      <button
-        type="button"
-        className="btn btn-sm btn-primary"
-        disabled={!contract}
-        onClick={() => onPick(operation ? { contrat: contract, operation } : { contrat: contract })}
-      >
-        {t('flowContractAddConfirm')}
-      </button>
       <button type="button" className="btn btn-sm" onClick={onCancel}>
         {t('cancelEdit')}
       </button>
