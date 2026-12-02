@@ -1792,6 +1792,9 @@ export interface ArchimateTypeInfo {
   relations: string[]
   /** Relation : comment elle se lit depuis sa source (out) et depuis sa cible (in). */
   verbs: { out: string; in: string }
+  /** Standards de détail (`x-details`) permis sur ce type, le premier par défaut
+   * (ticket 53812186) ; absent ou vide : le type n'a pas de document de détail. */
+  details?: Exclude<CartoDetails, ''>[]
 }
 
 export interface CartoCatalog {
@@ -1805,13 +1808,13 @@ export interface CartoCatalog {
 }
 
 /** Standard du document qui détaille les objets d'un type (ticket 2b16e67b). */
-export type CartoDetails = 'bpmn' | 'dmn' | ''
+export type CartoDetails = 'bpmn' | 'dmn' | 'sequence' | ''
 
 export interface CartoTypeSummary {
   slug: string
   title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
   details?: CartoDetails
   path: string
   properties: number
@@ -1824,7 +1827,7 @@ export interface CartoTypeDetail {
   slug: string
   title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
   details?: CartoDetails
   path: string
   /** Le document du type (title, x-archimate, type, properties, required). */
@@ -1971,7 +1974,7 @@ export interface CartoObjectSummary {
   ref: CartoRef
   type_title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
   details?: CartoDetails
   name: string
   excerpt: string
@@ -2026,7 +2029,7 @@ export interface CartoEnd {
   name: string | null
   type_title: string | null
   archimate: string | null
-  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
   details?: CartoDetails
   is_relation: boolean
   exists: boolean
@@ -2127,7 +2130,7 @@ export interface CartoObjectDetail {
   ref: CartoRef
   type_title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, ticket 2b16e67b) : 'bpmn', 'dmn' ou ''. */
+  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
   details?: CartoDetails
   name: string
   documentation: string

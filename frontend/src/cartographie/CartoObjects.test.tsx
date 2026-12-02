@@ -181,6 +181,7 @@ function setup(
       } else if (path === `${BASE}/objets/application/APP-BOUTIQUE`) body = app
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PRISE-COMMANDE`) body = PRISE
       else if (path === `${BASE}/objets/processus-de-vente/DEC-DETAILLEE`) body = { ...PRISE, key: 'DEC-DETAILLEE', ref: 'processus-de-vente/DEC-DETAILLEE', name: 'Remise détaillée', details: 'dmn', relations: { outgoing: [], incoming: [] }, processes: [], decisions: ['DMN-REMISE'] }
+      else if (path === `${BASE}/objets/processus-de-vente/INT-COMMANDE`) body = { ...PRISE, key: 'INT-COMMANDE', ref: 'processus-de-vente/INT-COMMANDE', name: 'Passage de commande', archimate: 'ApplicationInteraction', details: 'sequence', relations: { outgoing: [], incoming: [] }, processes: [] }
       else if (path === `${BASE}/objets/processus-de-vente/DEC-REMISE`) body = { ...PRISE, key: 'DEC-REMISE', ref: 'processus-de-vente/DEC-REMISE', name: 'Remise client', details: 'dmn', relations: { outgoing: [], incoming: [] }, processes: [] }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT` && method === 'DELETE') body = { deleted: 'PRC-PAIEMENT' }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT`) body = { ...PRISE, key: 'PRC-PAIEMENT', ref: 'processus-de-vente/PRC-PAIEMENT', name: 'Paiement en ligne', relations: { outgoing: [], incoming: [] }, processes: [] }
@@ -616,6 +617,15 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle décision' })
     expect(within(dialog).getByLabelText('Objet détaillé')).toHaveValue('processus-de-vente/DEC-REMISE')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('DMN-REMISE-CLIENT')
+  })
+
+  it('la section de détail suit x-details : « Détail séquence » pour une interaction (ticket 53812186)', async () => {
+    setup('/cartographie/objets/processus-de-vente/INT-COMMANDE')
+    await screen.findByRole('heading', { name: 'Passage de commande' })
+    const section = screen.getByRole('region', { name: 'Détail séquence' })
+    expect(within(section).getByText(/Aucun diagramme de séquence ne détaille encore cet objet/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Détail BPMN' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Détail DMN' })).not.toBeInTheDocument()
   })
 
   it('une décision existe : « Ouvrir le détail DMN » (ticket c5a78542, critère 3)', async () => {

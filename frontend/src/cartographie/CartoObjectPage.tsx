@@ -641,6 +641,7 @@ function ObjectEditor({
           {detail?.details === 'dmn' ? (
             <DmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
+          {detail?.details === 'sequence' ? <SequenceDetailSection /> : null}
           {detail && (detail.models?.length ?? 0) > 0 ? <ModelsSection models={detail.models} /> : null}
           {isRelation && detail ? <RuleSection catalog={catalog} detail={detail} /> : null}
           <FileSection detail={detail} typeSlug={type} keyValue={key} />
@@ -1189,6 +1190,18 @@ function RelationRow({
         </div>
       ) : null}
     </div>
+  )
+}
+
+/** « Détail séquence » : la section des objets d'un type `x-details: sequence` (ticket
+ * 53812186) ; les diagrammes de séquence rattachés viennent avec l'écran Séquences. */
+function SequenceDetailSection() {
+  const { t } = useTranslation()
+  return (
+    <section className="panel carto-section" aria-label={t('cartoSequenceDetail')}>
+      <h2 className="carto-detail-title">{t('cartoSequenceDetail')}</h2>
+      <p className="empty-note">{t('cartoSequenceDetailNone')}</p>
+    </section>
   )
 }
 

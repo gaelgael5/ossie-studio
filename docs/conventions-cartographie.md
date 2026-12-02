@@ -92,6 +92,21 @@ properties:
 - `title` : le libellé ; le **slug** (nom du fichier) suit la règle de l'application
   et est **figé** (renommer change `title`, pas le fichier) ;
 - `x-archimate` : le type ArchiMate, **figé** ;
+- `x-details` (facultatif) : le standard du document qui détaille les objets du type,
+  **figé** à la création ; absent, le type n'a pas de document de détail. Chaque standard
+  n'est permis que sur certains types ArchiMate (`DETAIL_BASES`, `cartographie/model.py`) :
+
+  | `x-details` | Document | Types ArchiMate |
+  |---|---|---|
+  | `bpmn` | processus BPMN | Processus métier |
+  | `dmn` | décision DMN | Processus métier |
+  | `sequence` | diagramme de séquence | Interaction métier, Interaction applicative |
+
+  Valeur inconnue ou non permise sur le type : signalée à la lecture, refusée à l'écriture.
+  Le catalogue servi à l'écran donne, pour chaque type ArchiMate, les standards permis
+  (`details`) : la fenêtre « Ajouter un type » les propose, le premier par défaut. Un type
+  sur Processus métier écrit avant le repère `cartographie/format.yaml` se lit `bpmn`
+  (tickets 2b16e67b et 53812186) ;
 - `properties` / `required` : seulement les **propriétés ajoutées** (mêmes types
   que le modèle d'un référentiel : texte, date, liste de valeurs, nombre, booléen,
   objet, tableau ; noms en minuscules, chiffres et `_`) ; la base — clé, nom,

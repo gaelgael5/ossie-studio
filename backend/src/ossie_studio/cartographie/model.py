@@ -44,13 +44,28 @@ TYPE_SUFFIX = ".schema.yaml"
 OBJECT_SUFFIX = ".yaml"
 ARCHIMATE_KEY = "x-archimate"
 # Le standard du document qui détaille les objets du type (ticket 2b16e67b, epic DMN) :
-# liste fermée ; absente, le type n'a pas de document de détail. Seuls les types qui
-# reposent sur `BusinessProcess` peuvent la porter, et elle est figée à la création
-# (la changer rendrait orphelins les fichiers de détail existants).
+# liste fermée ; absente, le type n'a pas de document de détail. Chaque standard n'est
+# permis que sur certains types ArchiMate (`DETAIL_BASES`), et la clé est figée à la
+# création (la changer rendrait orphelins les fichiers de détail existants).
 DETAILS_KEY = "x-details"
-BPMN, DMN = "bpmn", "dmn"
-DETAIL_STANDARDS = (BPMN, DMN)
-DETAILED_ARCHIMATE = "BusinessProcess"
+BPMN, DMN, SEQUENCE = "bpmn", "dmn", "sequence"
+DETAIL_STANDARDS = (BPMN, DMN, SEQUENCE)
+BUSINESS_PROCESS = "BusinessProcess"
+# Les types ArchiMate sur lesquels chaque standard est permis. Une séquence montre qui
+# échange avec qui pour obtenir un résultat : la définition de l'interaction ArchiMate
+# (ticket 53812186, epic « Cartographie — diagrammes de séquence », Gael 2/12/2026).
+DETAIL_BASES: dict[str, tuple[str, ...]] = {
+    BPMN: (BUSINESS_PROCESS,),
+    DMN: (BUSINESS_PROCESS,),
+    SEQUENCE: ("BusinessInteraction", "ApplicationInteraction"),
+}
+
+
+def details_allowed(archimate: str) -> tuple[str, ...]:
+    """Les standards de détail permis sur un type ArchiMate, dans l'ordre de la liste."""
+    return tuple(s for s in DETAIL_STANDARDS if archimate in DETAIL_BASES[s])
+
+
 # Écarts aux relations permises par ArchiMate, côté type source (ticket 2643fd8f) :
 # `desactivees` et `ajoutees`, chacune une liste de { relation, cibles }.
 RELATIONS_KEY = "x-relations"
@@ -251,7 +266,7 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
             problems.append(Problem(where, "required_unknown", field=name))
     if ctype.details and ctype.details not in DETAIL_STANDARDS:
         problems.append(Problem(where, "type_details_unknown", ctype.details, field=DETAILS_KEY))
-    elif ctype.details and ctype.archimate != DETAILED_ARCHIMATE:
+    elif ctype.details and ctype.archimate not in DETAIL_BASES[ctype.details]:
         problems.append(
             Problem(where, "type_details_not_allowed", ctype.archimate, field=DETAILS_KEY)
         )
