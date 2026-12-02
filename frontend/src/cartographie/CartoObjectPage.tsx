@@ -39,7 +39,9 @@ import { NewDecisionDialog } from './DecisionDialogs'
 import { cartoDecisionPath } from './DecisionsTab'
 import { NewProcessDialog } from './ProcessDialogs'
 import { NewSequenceDialog } from './SequenceDialogs'
-import { cartoSequencePath } from './SequencesTab'
+import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
+import { DetailDocumentsSection } from './DetailDocumentsSection'
+import type { DetailKind } from './DetailDocumentsSection'
 import { cartoProcessPath } from './ProcessesTab'
 import { cartoObjectPath, objectsListPath } from './ObjectsTab'
 import { RelationTypeDiagram, relationTypesOf } from './RelationTypeDiagram'
@@ -1200,182 +1202,73 @@ function RelationRow({
   )
 }
 
-/** « Détail séquence » : la section des objets d'un type `x-details: sequence` (ticket
- * 53812186, epic « Cartographie — diagrammes de séquence ») : ouvrir les séquences qui
- * détaillent l'objet, ou en créer une, sur le modèle du « Détail DMN ». */
-function SequenceDetailSection({
-  spaceId,
-  branchId,
-  detail,
-  objects,
-  readOnly,
-}: {
+type DetailSectionProps = {
   spaceId: string
   branchId: string
   detail: CartoObjectDetail
   objects: CartoObjectSummary[]
   readOnly: boolean
-}) {
-  const { t } = useTranslation()
-  const [creating, setCreating] = useState(false)
-  const sequences = detail.sequences ?? []
-  const all = useQuery({
-    queryKey: ['carto-sequences', spaceId, branchId],
-    queryFn: () => api.listCartoSequences(spaceId, branchId),
-    enabled: creating,
-  })
-  // Une séquence ne détaille qu'un objet dont le type se détaille en séquence.
-  const choices = objects
-    .filter((o) => o.details === 'sequence')
-    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
-  return (
-    <section className="panel carto-section" aria-label={t('cartoSequenceDetail')}>
-      <h2 className="carto-detail-title">{t('cartoSequenceDetail')}</h2>
-      {sequences.length > 0 ? (
-        <div className="row carto-bpmn-links">
-          {sequences.map((key, i) => (
-            <Link key={key} to={cartoSequencePath(key)} className={`btn${i === 0 ? ' btn-primary' : ''}`}>
-              {sequences.length === 1 ? t('cartoOpenSequenceDetail') : t('cartoOpenDmnDetailKey', { key })}
-            </Link>
-          ))}
-        </div>
-      ) : readOnly ? (
-        <p className="muted small">{t('cartoSequenceDetailNone')}</p>
-      ) : (
-        <button type="button" className="btn" onClick={() => setCreating(true)}>
-          {t('cartoCreateSequenceDetail')}
-        </button>
-      )}
-      {creating ? (
-        <NewSequenceDialog
-          spaceId={spaceId}
-          branchId={branchId}
-          choices={choices}
-          taken={new Set((all.data?.sequences ?? []).map((s) => s.key))}
-          initialDetail={detail.ref}
-          onClose={() => setCreating(false)}
-        />
-      ) : null}
-    </section>
-  )
 }
 
-/** « Détail DMN » : la section des objets d'un type `x-details: dmn` (tickets 2b16e67b
- * et c5a78542) : ouvrir les décisions qui détaillent l'objet, ou en créer une. */
-function DmnDetailSection({
-  spaceId,
-  branchId,
-  detail,
-  objects,
-  readOnly,
-}: {
-  spaceId: string
-  branchId: string
-  detail: CartoObjectDetail
-  objects: CartoObjectSummary[]
-  readOnly: boolean
-}) {
-  const { t } = useTranslation()
-  const [creating, setCreating] = useState(false)
-  const decisions = detail.decisions ?? []
-  const all = useQuery({
-    queryKey: ['carto-decisions', spaceId, branchId],
-    queryFn: () => api.listCartoDecisions(spaceId, branchId),
-    enabled: creating,
-  })
-  // Une décision DMN ne détaille qu'un objet dont le type se détaille en DMN.
-  const choices = objects
-    .filter((o) => o.details === 'dmn')
-    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
-  return (
-    <section className="panel carto-section" aria-label={t('cartoDmnDetail')}>
-      <h2 className="carto-detail-title">{t('cartoDmnDetail')}</h2>
-      {decisions.length > 0 ? (
-        <div className="row carto-bpmn-links">
-          {decisions.map((key, i) => (
-            <Link key={key} to={cartoDecisionPath(key)} className={`btn${i === 0 ? ' btn-primary' : ''}`}>
-              {decisions.length === 1 ? t('cartoOpenDmnDetail') : t('cartoOpenDmnDetailKey', { key })}
-            </Link>
-          ))}
-        </div>
-      ) : readOnly ? (
-        <p className="muted small">{t('cartoNoDmnDetail')}</p>
-      ) : (
-        <button type="button" className="btn" onClick={() => setCreating(true)}>
-          {t('cartoCreateDmnDetail')}
-        </button>
-      )}
-      {creating ? (
-        <NewDecisionDialog
-          spaceId={spaceId}
-          branchId={branchId}
-          choices={choices}
-          taken={new Set((all.data?.decisions ?? []).map((d) => d.key))}
-          initialDetail={detail.ref}
-          onClose={() => setCreating(false)}
-        />
-      ) : null}
-    </section>
-  )
+/** Les objets qu'un document de ce standard peut détailler (fenêtre de création). */
+function detailChoices(objects: CartoObjectSummary[], standard: string) {
+  return objects.filter((o) => o.details === standard).map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
 }
 
-/** Le détail BPMN d'un processus métier (epic « Cartographie — processus BPMN », ticket
- * 7e061c3e) : l'ouvrir s'il existe, sinon le créer, rattaché à ce processus métier. */
-function BpmnDetailSection({
-  spaceId,
-  branchId,
-  detail,
-  objects,
-  readOnly,
-}: {
-  spaceId: string
-  branchId: string
-  detail: CartoObjectDetail
-  objects: CartoObjectSummary[]
-  readOnly: boolean
-}) {
+/** « Détail séquence » d'un objet `x-details: sequence` (ticket 53812186) : ses séquences,
+ *  autant qu'il en faut (Gael, 02/12/2026), créer ou rattacher. */
+function SequenceDetailSection({ spaceId, branchId, detail, objects, readOnly }: DetailSectionProps) {
   const { t } = useTranslation()
-  const [creating, setCreating] = useState(false)
-  const processes = detail.processes ?? []
-  const all = useQuery({
-    queryKey: ['carto-processes', spaceId, branchId],
-    queryFn: () => api.listCartoProcesses(spaceId, branchId),
-    enabled: creating,
-  })
-  // Un processus BPMN ne détaille qu'un objet dont le type se détaille en BPMN.
-  const choices = objects
-    .filter((o) => o.details === 'bpmn')
-    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
-  return (
-    <section className="panel carto-section" aria-label={t('cartoBpmnDetail')}>
-      <h2 className="carto-detail-title">{t('cartoBpmnDetail')}</h2>
-      {processes.length > 0 ? (
-        <div className="row carto-bpmn-links">
-          {processes.map((key, i) => (
-            <Link key={key} to={cartoProcessPath(key)} className={`btn${i === 0 ? ' btn-primary' : ''}`}>
-              {processes.length === 1 ? t('cartoOpenBpmnDetail') : t('cartoOpenBpmnDetailKey', { key })}
-            </Link>
-          ))}
-        </div>
-      ) : readOnly ? (
-        <p className="muted small">{t('cartoNoBpmnDetail')}</p>
-      ) : (
-        <button type="button" className="btn" onClick={() => setCreating(true)}>
-          {t('cartoCreateBpmnDetail')}
-        </button>
-      )}
-      {creating ? (
-        <NewProcessDialog
-          spaceId={spaceId}
-          branchId={branchId}
-          choices={choices}
-          taken={new Set((all.data?.processes ?? []).map((p) => p.key))}
-          initialDetail={detail.ref}
-          onClose={() => setCreating(false)}
-        />
-      ) : null}
-    </section>
-  )
+  const kind: DetailKind = {
+    title: t('cartoSequenceDetail'),
+    none: t('cartoSequenceDetailNone'),
+    queryKey: 'carto-sequences',
+    list: async () => (await api.listCartoSequences(spaceId, branchId)).sequences ?? [],
+    attach: (key, ref) => api.attachCartoSequence(spaceId, branchId, key, ref),
+    pathOf: cartoSequencePath,
+    invalidated: SEQUENCE_INVALIDATED,
+    renderNew: (taken, onClose) => (
+      <NewSequenceDialog spaceId={spaceId} branchId={branchId} choices={detailChoices(objects, 'sequence')} taken={taken} initialDetail={detail.ref} onClose={onClose} />
+    ),
+  }
+  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.sequences ?? []} readOnly={readOnly} />
+}
+
+/** « Détail DMN » d'un objet `x-details: dmn` (tickets 2b16e67b et c5a78542). */
+function DmnDetailSection({ spaceId, branchId, detail, objects, readOnly }: DetailSectionProps) {
+  const { t } = useTranslation()
+  const kind: DetailKind = {
+    title: t('cartoDmnDetail'),
+    none: t('cartoNoDmnDetail'),
+    queryKey: 'carto-decisions',
+    list: async () => (await api.listCartoDecisions(spaceId, branchId)).decisions ?? [],
+    attach: (key, ref) => api.attachCartoDecision(spaceId, branchId, key, ref),
+    pathOf: cartoDecisionPath,
+    invalidated: ['carto-decision', 'carto-object', 'draft', 'draftChanges'],
+    renderNew: (taken, onClose) => (
+      <NewDecisionDialog spaceId={spaceId} branchId={branchId} choices={detailChoices(objects, 'dmn')} taken={taken} initialDetail={detail.ref} onClose={onClose} />
+    ),
+  }
+  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.decisions ?? []} readOnly={readOnly} />
+}
+
+/** « Détail BPMN » d'un processus métier (ticket 7e061c3e) : ses processus BPMN, autant
+ *  qu'il en faut (Gael, 02/12/2026), créer ou rattacher. */
+function BpmnDetailSection({ spaceId, branchId, detail, objects, readOnly }: DetailSectionProps) {
+  const { t } = useTranslation()
+  const kind: DetailKind = {
+    title: t('cartoBpmnDetail'),
+    none: t('cartoNoBpmnDetail'),
+    queryKey: 'carto-processes',
+    list: async () => (await api.listCartoProcesses(spaceId, branchId)).processes ?? [],
+    attach: (key, ref) => api.attachCartoProcess(spaceId, branchId, key, ref),
+    pathOf: cartoProcessPath,
+    invalidated: ['carto-process', 'carto-object', 'draft', 'draftChanges'],
+    renderNew: (taken, onClose) => (
+      <NewProcessDialog spaceId={spaceId} branchId={branchId} choices={detailChoices(objects, 'bpmn')} taken={taken} initialDetail={detail.ref} onClose={onClose} />
+    ),
+  }
+  return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.processes ?? []} readOnly={readOnly} />
 }
 
 /** Les modèles qui retiennent l'objet : il ne se supprime pas tant qu'ils le retiennent. */
