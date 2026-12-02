@@ -58,12 +58,3 @@ def test_type_opaque_comparaison_sans_exposition() -> None:
     assert SecretValue("a") != SecretValue("b")
     assert hash(SecretValue("a")) == hash(SecretValue("a"))
 
-
-def test_signature_verifiee_par_la_meme_clef_et_le_meme_usage() -> None:
-    crypto = CryptoService(KEY_A)
-    signature = crypto.sign("draft-archive", b"donnees")
-    assert crypto.verify("draft-archive", b"donnees", signature)
-    assert not crypto.verify("draft-archive", b"donnees modifiees", signature)
-    # Une signature faite pour un usage ne vaut pas pour un autre, ni sous une autre clef.
-    assert not crypto.verify("autre-usage", b"donnees", signature)
-    assert not CryptoService(KEY_B).verify("draft-archive", b"donnees", signature)

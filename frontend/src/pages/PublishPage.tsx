@@ -43,9 +43,9 @@ import {
 // première se traite dans ma vue (base + branche), avec la validation ci-dessous.
 // « Sauvegarder mon brouillon (.zip) » : mon brouillon seul, en archive (fichiers créés
 // ou modifiés et `brouillon.json`, suppressions comprises), sans rien publier ni effacer.
-// « Restaurer une sauvegarde (.zip) » la remet dans mon brouillon (même branche, archive
-// non retouchée) : la version sauvegardée remplace la mienne pour un même fichier, et un
-// objet changé sur la base depuis ouvre la fenêtre de fusion, comme au rappel.
+// « Restaurer une sauvegarde (.zip) » redépose ses objets dans mon brouillon, puis le
+// circuit ordinaire : la version sauvegardée remplace la mienne pour un même fichier, et
+// un objet changé sur la base depuis ouvre la fenêtre de fusion, comme au rappel.
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
 

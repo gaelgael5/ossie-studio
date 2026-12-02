@@ -2,31 +2,25 @@
 
 L'archive ne contient que le brouillon, jamais le reste de la branche :
 
-- `brouillon.json` : l'espace, la branche, le compte, le commit de base, la révision,
-  la date de sauvegarde et la liste des objets (chemin, état, empreinte de base,
-  empreinte du contenu), plus une **signature** ;
+- `brouillon.json` : l'espace, la branche, le commit de base, la révision, la date de
+  sauvegarde et la liste des objets (chemin, état, empreinte de base) ;
 - `fichiers/<chemin>` : le contenu de chaque objet créé ou modifié, tel quel.
 
 Un objet supprimé par le brouillon n'a pas de fichier : il n'est que dans le
 manifeste (état `deleted`). Le manifeste suffit ainsi à rejouer le brouillon,
 suppressions comprises.
 
-**Restaurer** n'accepte qu'une archive produite par Ossie, pour la même personne et la
-même branche, non retouchée : la signature (HMAC de la clef du serveur) couvre le
-compte, l'espace, la branche et chaque objet, et chaque fichier doit avoir l'empreinte
-annoncée. Toute écriture du brouillon passe sinon par l'éditeur de son domaine, avec le
-droit de ce domaine : une archive retouchée ou venue d'un autre compte contournerait
-ces droits.
-
-Règles de la restauration (comme le rappel d'une mise de côté) :
-- chaque objet est recomparé à la tête du moment : identique, il n'a rien à faire au
-  brouillon (il en sort s'il y était) ;
-- sinon il revient au brouillon avec sa base d'origine : une base qui a changé depuis
-  le signale « changé côté publié », et la fenêtre de fusion existante le règle ;
-- pour un même fichier, la version sauvegardée **remplace** celle du brouillon ; les
+**Restaurer** redépose simplement les objets de l'archive dans le brouillon de la
+personne qui restaure (décision de Gael, 2 décembre 2026) ; le reste suit le circuit
+ordinaire du brouillon :
+- un objet identique à la tête du moment n'a rien à faire au brouillon (il en sort
+  s'il y était), comme pour toute écriture ;
+- sinon il y entre avec sa base d'origine : une base qui a changé depuis le signale
+  « changé côté publié », et la fenêtre de fusion le règle ;
+- pour un même fichier, la version de l'archive **remplace** celle du brouillon ; les
   autres modifications du brouillon restent ;
-- pas pendant le traitement d'une publication : le brouillon est alors celui de la
-  publication traitée.
+- la validation, les impacts et la règle d'or s'appliquent ensuite comme à toute
+  modification, avant de publier.
 """
 
 from __future__ import annotations
@@ -47,7 +41,6 @@ from ossie_studio.crypto import CryptoService
 from ossie_studio.doc_index.queue import WRITE_BATCH, request_pass
 from ossie_studio.doc_index.service import tree_listing
 from ossie_studio.doc_index.store import ViewKey
-from ossie_studio.drafts.review_store import db_review_of
 from ossie_studio.drafts.settle import branch_access
 from ossie_studio.drafts.shelf import blob_of
 from ossie_studio.drafts.store import (
@@ -67,7 +60,6 @@ log = structlog.get_logger(__name__)
 ARCHIVE_FORMAT = 1
 MANIFEST_NAME = "brouillon.json"
 FILES_DIR = "fichiers"
-SIGNATURE_PURPOSE = "draft-archive"
 
 # Ce qu'une restauration accepte : l'archive envoyée, son contenu décompressé, son
 # nombre d'entrées et son manifeste. Au-delà, refus nommé avant toute décompression.
@@ -90,7 +82,6 @@ class ArchivedObject(_Strict):
     path: str
     state: State
     base_blob: str | None
-    blob: str | None
 
 
 class ArchivedSpace(_Strict):
@@ -109,7 +100,6 @@ class ArchivedBranch(_Strict):
 class ArchiveManifest(_Strict):
     format: int
     saved_at: str
-    user_id: uuid.UUID
     space: ArchivedSpace
     branch: ArchivedBranch
     base_commit: str
@@ -117,24 +107,16 @@ class ArchiveManifest(_Strict):
     updated_at: str
     files_dir: str
     objects: list[ArchivedObject]
-    signature: str
 
 
-def _signed_payload(
-    user_id: uuid.UUID,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-    objects: list[ArchivedObject],
-) -> bytes:
-    """Ce que couvre la signature : le compte, l'espace, la branche et chaque objet."""
-    body = {
-        "format": ARCHIVE_FORMAT,
-        "user_id": str(user_id),
-        "space_id": str(space_id),
-        "branch_id": str(branch_id),
-        "objects": [o.model_dump() for o in objects],
-    }
-    return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+class ManifestToRestore(BaseModel):
+    """Ce que la restauration lit du manifeste : le reste (espace, branche, dates) ne
+    sert qu'à la personne qui ouvre l'archive."""
+
+    model_config = ConfigDict(extra="ignore")
+    format: int
+    files_dir: str
+    objects: list[ArchivedObject]
 
 
 # --- Sauvegarder ----------------------------------------------------------------------
@@ -153,7 +135,6 @@ def _write_object(archive: zipfile.ZipFile, obj: DraftObject) -> None:
 
 async def write_draft_archive(
     conn: asyncpg.Connection,
-    crypto: CryptoService,
     draft: Draft,
     space: GitSpace,
     branch: SpaceBranch,
@@ -161,7 +142,7 @@ async def write_draft_archive(
     *,
     at: datetime | None = None,
 ) -> int:
-    """Écrit l'archive signée du brouillon dans `out` ; rend le nombre d'objets.
+    """Écrit l'archive du brouillon dans `out` ; rend le nombre d'objets.
 
     Les objets sont lus un à un (curseur) : un brouillon issu d'une collecte peut
     compter des milliers de fichiers, jamais tous chargés en mémoire. La
@@ -186,17 +167,12 @@ async def write_draft_archive(
                 await asyncio.to_thread(_write_object, archive, obj)
                 objects.append(
                     ArchivedObject(
-                        path=obj.path,
-                        state=cast(State, obj.state),
-                        base_blob=obj.base_blob,
-                        blob=blob_of(obj.content),
+                        path=obj.path, state=cast(State, obj.state), base_blob=obj.base_blob
                     )
                 )
-        payload = _signed_payload(draft.user_id, space.id, branch.id, objects)
         manifest = ArchiveManifest(
             format=ARCHIVE_FORMAT,
             saved_at=at.isoformat(),
-            user_id=draft.user_id,
             space=ArchivedSpace(id=space.id, name=space.name, slug=space.slug),
             branch=ArchivedBranch(
                 id=branch.id, label=branch.label, slug=branch.slug, git_ref=branch.git_ref
@@ -206,7 +182,6 @@ async def write_draft_archive(
             updated_at=draft.updated_at.isoformat(),
             files_dir=FILES_DIR,
             objects=objects,
-            signature=crypto.sign(SIGNATURE_PURPOSE, payload),
         )
         text = json.dumps(manifest.model_dump(mode="json"), ensure_ascii=False, indent=2)
         archive.writestr(MANIFEST_NAME, text.encode("utf-8"))
@@ -218,10 +193,6 @@ async def write_draft_archive(
 
 def _invalid() -> ApiError:
     return ApiError("draft_archive_invalid", status_code=400)
-
-
-def _tampered() -> ApiError:
-    return ApiError("draft_archive_tampered", status_code=400)
 
 
 def _too_large() -> ApiError:
@@ -236,17 +207,9 @@ def _read(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:
     return data
 
 
-def read_draft_archive(
-    source: IO[bytes],
-    crypto: CryptoService,
-    *,
-    user_id: uuid.UUID,
-    space_id: uuid.UUID,
-    branch_id: uuid.UUID,
-) -> list[DraftObject]:
-    """Les objets d'une archive de brouillon, vérifiée de bout en bout ; sinon
-    `ApiError` qui dit pourquoi (illisible, autre branche, autre compte, retouchée,
-    trop volumineuse)."""
+def read_draft_archive(source: IO[bytes]) -> list[DraftObject]:
+    """Les objets d'une archive de brouillon ; sinon `ApiError` qui dit pourquoi
+    (illisible, incohérente, trop volumineuse)."""
     source.seek(0, 2)
     if source.tell() > MAX_UPLOAD_BYTES:
         raise _too_large()
@@ -264,23 +227,11 @@ def read_draft_archive(
             raise _invalid()
         try:
             raw = _read(archive, by_name[MANIFEST_NAME], MAX_MANIFEST_BYTES)
-            manifest = ArchiveManifest.model_validate_json(raw)
+            manifest = ManifestToRestore.model_validate_json(raw)
         except (ValidationError, zipfile.BadZipFile, OSError, ValueError):
             raise _invalid() from None
         if manifest.format != ARCHIVE_FORMAT or manifest.files_dir != FILES_DIR:
             raise _invalid()
-        if manifest.space.id != space_id or manifest.branch.id != branch_id:
-            raise ApiError(
-                "draft_archive_other_branch",
-                status_code=409,
-                branch=manifest.branch.label,
-                space=manifest.space.name,
-            )
-        if manifest.user_id != user_id:
-            raise ApiError("draft_archive_other_user", status_code=403)
-        payload = _signed_payload(user_id, space_id, branch_id, manifest.objects)
-        if not crypto.verify(SIGNATURE_PURPOSE, payload, manifest.signature):
-            raise _tampered()
         return _objects(archive, by_name, manifest.objects)
 
 
@@ -289,8 +240,8 @@ def _objects(
     by_name: dict[str, zipfile.ZipInfo],
     archived: list[ArchivedObject],
 ) -> list[DraftObject]:
-    """Les objets du manifeste, chaque fichier contrôlé contre son empreinte. Un
-    fichier en trop, manquant ou différent : l'archive a été retouchée."""
+    """Les objets du manifeste et leur contenu. Le manifeste fait foi : un fichier
+    annoncé qui manque, ou un fichier qu'il n'annonce pas, rend l'archive incohérente."""
     expected = {MANIFEST_NAME}
     out: list[DraftObject] = []
     seen: set[str] = set()
@@ -305,26 +256,22 @@ def _objects(
         if (item.state == "created") != (item.base_blob is None):
             raise _invalid()
         if item.state == "deleted":
-            if item.blob is not None:
-                raise _invalid()
             out.append(DraftObject(item.path, item.base_blob, None))
             continue
         name = f"{FILES_DIR}/{item.path}"
         info = by_name.get(name)
-        if info is None or item.blob is None:
-            raise _tampered()
+        if info is None:
+            raise _invalid()
         if info.file_size > DRAFT_OBJECT_MAX_BYTES:
             raise ApiError("draft_object_too_large", status_code=413)
         try:
             content = _read(archive, info, DRAFT_OBJECT_MAX_BYTES)
         except (zipfile.BadZipFile, OSError):
-            raise _tampered() from None
-        if blob_of(content) != item.blob:
-            raise _tampered()
+            raise _invalid() from None
         expected.add(name)
         out.append(DraftObject(item.path, item.base_blob, content))
     if set(by_name) - expected:
-        raise _tampered()
+        raise _invalid()
     if not out:
         raise _invalid()
     return out
@@ -393,8 +340,6 @@ async def restore_draft_archive(
     """Restaure des objets lus par `read_draft_archive` dans le brouillon de la
     personne (`workdir.user_id`) ; une passe de validation est demandée ensuite."""
     user_id = workdir.user_id
-    if await db_review_of(conn, user_id, branch_id) is not None:
-        raise ApiError("draft_restore_reviewing", status_code=409)
     access = await branch_access(conn, crypto, space_id, branch_id)
 
     async def plan(

@@ -106,7 +106,6 @@ def _stream_file(handle: IO[bytes]) -> Iterator[bytes]:
 @router.get("/archive")
 async def download_draft_archive(
     conn: ConnDep,
-    crypto: CryptoDep,
     _: SpacesRead,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
@@ -114,7 +113,7 @@ async def download_draft_archive(
 ) -> StreamingResponse:
     """Sauvegarde de MON brouillon sur la branche, en zip : les fichiers créés ou
     modifiés sous `fichiers/`, et `brouillon.json` (objets et états, suppressions
-    comprises, signé). Rien de la branche publiée ; le brouillon n'est pas touché."""
+    comprises). Rien de la branche publiée ; le brouillon n'est pas touché."""
     draft = await db_get_draft(conn, workdir.user_id, branch_id)
     if draft is None or draft.space_id != space_id:
         raise ApiError("draft_empty", status_code=404)
@@ -125,7 +124,7 @@ async def download_draft_archive(
     at = datetime.now(UTC)
     handle = tempfile.SpooledTemporaryFile(max_size=_ARCHIVE_SPOOL_BYTES)
     try:
-        count = await write_draft_archive(conn, crypto, draft, space, branch, handle, at=at)
+        count = await write_draft_archive(conn, draft, space, branch, handle, at=at)
         if count == 0:
             raise ApiError("draft_empty", status_code=404)
         size = handle.tell()
@@ -162,18 +161,11 @@ async def restore_draft_archive_route(
     branch_id: uuid.UUID,
     file: UploadFile,
 ) -> dict[str, object]:
-    """Restaure une sauvegarde de MON brouillon : seulement une archive produite par
-    Ossie pour moi sur cette branche, non retouchée. Pour un même fichier, la version
-    sauvegardée remplace celle du brouillon ; le reste du brouillon est gardé. Un
-    objet dont la base a changé depuis est signalé, à régler dans la fusion."""
-    objects = await asyncio.to_thread(
-        read_draft_archive,
-        file.file,
-        crypto,
-        user_id=workdir.user_id,
-        space_id=space_id,
-        branch_id=branch_id,
-    )
+    """Restaure une sauvegarde : ses objets sont redéposés dans MON brouillon, puis
+    suivent le circuit ordinaire. Pour un même fichier, la version de l'archive
+    remplace celle du brouillon ; le reste du brouillon est gardé. Un objet dont la
+    base a changé depuis est signalé, à régler dans la fusion."""
+    objects = await asyncio.to_thread(read_draft_archive, file.file)
     try:
         result = await restore_draft_archive(conn, crypto, workdir, space_id, branch_id, objects)
     except WorkdirError as exc:

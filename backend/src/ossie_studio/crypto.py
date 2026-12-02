@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import hmac
 import os
 
@@ -61,17 +60,6 @@ class CryptoService:
             msg = f"La clef maître doit faire {MASTER_KEY_BYTES} octets"
             raise ValueError(msg)
         self._aesgcm = AESGCM(master_key)
-        # Clef de signature dérivée : jamais la clef maître elle-même.
-        self._sign_key = hmac.new(master_key, b"ossie-studio/signature/v1", hashlib.sha256).digest()
-
-    def sign(self, purpose: str, data: bytes) -> str:
-        """Signature HMAC-SHA256 (hex) de `data` pour un usage nommé : une signature
-        faite pour un usage ne vaut pas pour un autre."""
-        key = hmac.new(self._sign_key, purpose.encode(), hashlib.sha256).digest()
-        return hmac.new(key, data, hashlib.sha256).hexdigest()
-
-    def verify(self, purpose: str, data: bytes, signature: str) -> bool:
-        return hmac.compare_digest(self.sign(purpose, data), signature)
 
     def encrypt(self, value: SecretValue) -> bytes:
         nonce = os.urandom(_NONCE_BYTES)

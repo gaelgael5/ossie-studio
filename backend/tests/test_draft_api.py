@@ -14,7 +14,6 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.drafts import archive as archive_module
-from ossie_studio.drafts.store import git_blob_sha
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 # Un objet que l'écran écrit sans réseau : un contrat de l'espace Contrats (la source
@@ -128,14 +127,7 @@ async def test_archive_contient_le_brouillon_et_rien_d_autre(sp: ApiSpace) -> No
     assert manifest["files_dir"] == "fichiers"
     assert manifest["branch"]["id"] == sp.branch_id
     assert manifest["space"]["id"] == sp.space_id
-    [obj] = manifest["objects"]
-    assert {k: obj[k] for k in ("path", "state", "base_blob")} == {
-        "path": MANIFEST,
-        "state": "created",
-        "base_blob": None,
-    }
-    assert obj["blob"] == git_blob_sha(files[f"fichiers/{MANIFEST}"])
-    assert manifest["signature"]
+    assert manifest["objects"] == [{"path": MANIFEST, "state": "created", "base_blob": None}]
 
 
 async def test_archive_suppression_et_modification(sp: ApiSpace) -> None:
@@ -271,54 +263,39 @@ async def test_restaurer_ce_qui_est_deja_publie_n_ajoute_rien(sp: ApiSpace) -> N
     assert response.json()["restored"] == []
 
 
-async def test_restaurer_archive_retouchee_refusee(sp: ApiSpace) -> None:
+async def test_restaurer_archive_retouchee_redeposee_telle_quelle(sp: ApiSpace) -> None:
+    """Une sauvegarde est simplement redéposée : retouchée à la main, ou annonçant une
+    autre branche, elle entre telle quelle dans le brouillon ; la suite (fusion,
+    validation, règle d'or) est le circuit ordinaire."""
     await _declare(sp)
     saved = await _backup(sp)
     edited = _rewrite(
         saved, lambda name, data: data + b"# ajout\n" if name.startswith("fichiers/") else data
     )
-    response = await _restore(sp, edited)
-    assert response.status_code == 400
-    assert response.json()["error"] == "draft_archive_tampered"
-
-    def add_object(manifest: dict[str, Any]) -> None:
-        manifest["objects"].append(
-            {
-                "path": "governance/tags/x.yaml",
-                "state": "deleted",
-                "base_blob": "a" * 40,
-                "blob": None,
-            }
-        )
-
-    response = await _restore(sp, _edit_manifest(saved, add_object))
-    assert response.json()["error"] == "draft_archive_tampered"
-    out = io.BytesIO(saved)
-    with zipfile.ZipFile(out, "a") as archive:
-        archive.writestr("fichiers/governance/tags/x.yaml", b"label: x\n")
-    response = await _restore(sp, out.getvalue())
-    assert response.json()["error"] == "draft_archive_tampered"
-    assert (await _draft(sp))["count"] == 1
-
-
-async def test_restaurer_autre_branche_ou_autre_compte_refusee(sp: ApiSpace) -> None:
-    await _declare(sp)
-    saved = await _backup(sp)
 
     def other_branch(manifest: dict[str, Any]) -> None:
         manifest["branch"]["id"] = "00000000-0000-0000-0000-000000000001"
 
-    response = await _restore(sp, _edit_manifest(saved, other_branch))
-    assert response.status_code == 409
-    assert response.json()["error"] == "draft_archive_other_branch"
-    assert response.json()["error_args"]["branch"]
+    response = await _restore(sp, _edit_manifest(edited, other_branch))
+    assert response.status_code == 200, response.text
+    assert response.json()["replaced"] == [MANIFEST]
+    _m, files = _archive(await _backup(sp))
+    assert files[f"fichiers/{MANIFEST}"].endswith(b"# ajout\n")
 
-    def other_user(manifest: dict[str, Any]) -> None:
-        manifest["user_id"] = "00000000-0000-0000-0000-000000000002"
 
-    response = await _restore(sp, _edit_manifest(saved, other_user))
-    assert response.status_code == 403
-    assert response.json()["error"] == "draft_archive_other_user"
+async def test_restaurer_archive_incoherente_refusee(sp: ApiSpace) -> None:
+    await _declare(sp)
+    saved = await _backup(sp)
+    missing = _rewrite(saved, lambda name, data: None if name.startswith("fichiers/") else data)
+    response = await _restore(sp, missing)
+    assert response.status_code == 400
+    assert response.json()["error"] == "draft_archive_invalid"
+    out = io.BytesIO(saved)
+    with zipfile.ZipFile(out, "a") as archive:
+        archive.writestr("fichiers/governance/tags/x.yaml", b"label: x\n")
+    response = await _restore(sp, out.getvalue())
+    assert response.json()["error"] == "draft_archive_invalid"
+    assert (await _draft(sp))["count"] == 1
 
 
 async def test_restaurer_fichier_illisible_ou_trop_gros(

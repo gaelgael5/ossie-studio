@@ -226,7 +226,7 @@ describe('PublishPage', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const calls = mockApi(
       { ok: true, reasons: [], conflicts: [] },
-      { restoreError: { status: 400, body: { error: 'draft_archive_tampered' } } },
+      { restoreError: { status: 400, body: { error: 'draft_archive_invalid' } } },
     )
     const user = userEvent.setup()
     renderPage()
@@ -236,9 +236,7 @@ describe('PublishPage', () => {
     expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/draft/archive'))).toBe(false)
     confirm.mockReturnValue(true)
     await user.upload(input, file)
-    expect(
-      await screen.findByText('Cette sauvegarde a été modifiée depuis qu’Ossie l’a produite : elle ne peut pas être restaurée.'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(/Ce fichier n’est pas une sauvegarde de brouillon valide/)).toBeInTheDocument()
     confirm.mockRestore()
   })
 
