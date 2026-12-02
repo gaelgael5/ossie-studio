@@ -100,7 +100,14 @@ function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin
         />
       ) : null}
       {companion.missing.length > 0 ? (
-        <p className="muted small">{t('companionMissing', { fields: companion.missing.map((f) => t(`fields.${f}`)).join(' ') })}</p>
+        <div className="muted small">
+          {t('companionMissing')}
+          <ul>
+            {companion.missing.map((f) => (
+              <li key={f}>{t(`fields.${f}`)}</li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       {!readOnly ? (
         <div className="row">
@@ -230,7 +237,7 @@ function OAuthAppFields({
               disabled={readOnly}
               onChange={(e) => onChange({ secret_slug: e.target.value })}
             >
-              <option value="">{t('mailSecretNone')}</option>
+              <option value="">{t('companionSecretNone')}</option>
               {admin.secrets.map((s) => (
                 <option key={s.slug} value={s.slug}>
                   {`${s.label} (${s.slug})`}

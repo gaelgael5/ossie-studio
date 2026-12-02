@@ -70,7 +70,7 @@ describe('Back-office des compagnons', () => {
     const panel = await screen.findByRole('region', { name: 'GitHub Copilot' })
     expect(within(panel).getByText('Non accepté')).toBeInTheDocument()
     expect(within(panel).getByText('https://ossie.example/api/companions/github-copilot/oauth/callback')).toBeInTheDocument()
-    expect(within(panel).getByText(/l’identifiant client est obligatoire/)).toBeInTheDocument()
+    expect(within(panel).getByText(/L’identifiant client est obligatoire/)).toBeInTheDocument()
   })
 
   it('on règle l’application OAuth (secret choisi, jamais tapé), on enregistre puis on accepte', async () => {
