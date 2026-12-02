@@ -1030,6 +1030,8 @@ test('menu : « Cartographie » juste après « Référentiels » (Gael, 01/12/2
     ['Types', '/cartographie/types'],
     ['Objets', '/cartographie/objets'],
     ['Modèles', '/cartographie/modeles'],
+    // Les diagrammes de séquence, juste après les modèles.
+    ['Séquences', '/cartographie/sequences'],
     ['Processus', '/cartographie/processus'],
     ['Décisions', '/cartographie/decisions'],
   ])

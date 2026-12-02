@@ -2151,6 +2151,8 @@ export interface CartoObjectDetail {
   processes?: string[]
   /** Les décisions DMN qui détaillent l'objet (ticket c5a78542). */
   decisions?: string[]
+  /** Les diagrammes de séquence qui détaillent l'objet (epic « Cartographie — diagrammes de séquence »). */
+  sequences?: string[]
   /** Ses valeurs dans les référentiels liés à son type (ticket 43478978). */
   referentiel_links?: CartoObjectReferentielLink[]
   /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */
@@ -2787,6 +2789,65 @@ export interface CartoDecisionBody {
   key: string
   name: string
   detail_of: string | null
+}
+
+// --- Séquences de la cartographie (epic « Cartographie — diagrammes de séquence ») ---
+
+/** Une séquence dans la liste : un fichier Mermaid (`.mmd`) et son annexe (`.extend.yaml`). */
+export interface CartoSequenceSummary {
+  key: string
+  path: string
+  annex_path: string
+  errors: number
+  name: string
+  readable: boolean
+  /** L'objet détaillé ; null : non rattachée. */
+  detail_of: { key: string; ref: CartoRef; name: string | null; exists: boolean } | null
+  /** Participants qui représentent un objet de la cartographie. */
+  participants_linked: number
+  /** Messages qui portent une relation Flux de la cartographie. */
+  messages_linked: number
+  dates: CartoDates | null
+  state: 'created' | 'modified' | null
+}
+
+/** Une séquence ouverte : sa ligne de liste, les problèmes trouvés à la lecture et les
+ *  deux fichiers tels qu'ils sont rangés (annexe : null si absente). */
+export interface CartoSequenceDetail extends CartoSequenceSummary {
+  problems: CartoProblem[]
+  content: string
+  annex: string | null
+}
+
+/** Les vérifications d'un fichier Mermaid avant import (rien n'est écrit). */
+export interface CartoSequenceCheck {
+  valid: boolean
+  /** `sequence_not_mermaid` ou `sequence_too_large` (avec `limit`). */
+  error: ({ code: string } & Record<string, unknown>) | null
+  name?: string
+  suggested_key?: string
+}
+
+export interface CartoSequenceBody {
+  key: string
+  name: string
+  detail_of: string | null
+}
+
+/** Un objet ou une relation cité par une séquence, nom à jour (pour le futur éditeur). */
+export interface CartoSequenceReference {
+  ref: CartoRef
+  cle: string
+  nom: string
+  type: string
+}
+
+/** Ce que reçoit l'éditeur `urban-sequence` à l'ouverture (`setSource({ mermaid, extend })`). */
+export interface CartoSequenceContent {
+  key: string
+  mermaid: string
+  extend: Record<string, unknown> | null
+  references: CartoSequenceReference[]
 }
 
 /** Un objet de la cartographie référencé par une décision, nom à jour (`HostObject`
@@ -3940,6 +4001,49 @@ export const api = {
     apiFetch<CartoDecisionSummary & { revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
       { method: 'PUT', body: JSON.stringify({ content }) },
+    ),
+  // --- Séquences de la cartographie (epic « Cartographie — diagrammes de séquence ») ---
+  listCartoSequences: (spaceId: string, branchId: string) =>
+    apiFetch<{ sequences: CartoSequenceSummary[] }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences`),
+  /** Une séquence : sa ligne de liste, ses problèmes, le Mermaid et l'annexe tels qu'ils sont rangés. */
+  getCartoSequence: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<CartoSequenceDetail>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`),
+  checkCartoSequenceImport: (spaceId: string, branchId: string, body: { content: string; filename: string }) =>
+    apiFetch<CartoSequenceCheck>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/verifier`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  importCartoSequence: (spaceId: string, branchId: string, body: CartoSequenceBody & { content: string }) =>
+    apiFetch<CartoSequenceSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/importer`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createCartoSequence: (spaceId: string, branchId: string, body: CartoSequenceBody) =>
+    apiFetch<CartoSequenceSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** Rattache la séquence à l'objet qu'elle détaille ; null la détache. */
+  attachCartoSequence: (spaceId: string, branchId: string, key: string, detailOf: string | null) =>
+    apiFetch<CartoSequenceSummary & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/rattacher`,
+      { method: 'POST', body: JSON.stringify({ detail_of: detailOf }) },
+    ),
+  deleteCartoSequence: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<{ deleted: string; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+    ),
+  /** Le Mermaid, l'annexe et les objets cités (noms à jour), pour le futur éditeur `urban-sequence`. */
+  cartoSequenceContent: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<CartoSequenceContent>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}/contenu`,
+    ),
+  /** Enregistre ce que rend le futur éditeur (`getSource()` du composant) : le Mermaid et l'annexe. */
+  saveCartoSequence: (spaceId: string, branchId: string, key: string, body: { mermaid: string; extend: Record<string, unknown> | null }) =>
+    apiFetch<CartoSequenceSummary & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
     ),
   // --- Espace Contrats -------------------------------------------------------
   listContratExposures: (spaceId: string, branchId: string, source: string) =>

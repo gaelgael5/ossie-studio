@@ -42,6 +42,9 @@ const MAIN_NAV: NavEntry[] = [
       { key: 'cartoTabTypes', to: '/cartographie/types', capability: 'cartographie:read', prefix: '/cartographie/types' },
       { key: 'cartoTabObjects', to: '/cartographie/objets', capability: 'cartographie:read', prefix: '/cartographie/objets' },
       { key: 'cartoTabModels', to: '/cartographie/modeles', capability: 'cartographie:read', prefix: '/cartographie/modeles' },
+      // Les diagrammes de séquence, juste après les modèles (epic « Cartographie —
+      // diagrammes de séquence »).
+      { key: 'cartoTabSequences', to: '/cartographie/sequences', capability: 'cartographie:read', prefix: '/cartographie/sequences' },
       // Les processus BPMN (epic « Cartographie — processus BPMN », Gael).
       { key: 'cartoTabProcesses', to: '/cartographie/processus', capability: 'cartographie:read', prefix: '/cartographie/processus' },
       // Les décisions DMN, après les processus (epic « Cartographie — décisions DMN »).
