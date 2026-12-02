@@ -202,6 +202,14 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // Un modèle incohérent ne s'ouvre pas : ses problèmes sont nommés.
   const refused = problemsOf(hydrated.error)
   const saveProblems = problemsOf(save.error)
+  // Le problème traduit (comme sur la page d'une décision), avec l'endroit du fichier ;
+  // le code brut seulement s'il n'a pas de libellé.
+  const problemLine = (p: Problem): string => {
+    const label = t(`cartoProblem_${p.code}`, { detail: p.detail, defaultValue: '' })
+    return label
+      ? `${label}${p.field ? ` — ${p.field}` : ''}`
+      : t('cartoFileProblem', { code: p.code, field: p.field || p.detail })
+  }
   const refusal: ObjectRefusal | null =
     save.error instanceof ApiRequestError && save.error.body.error === 'carto_model_object_refused'
       ? { key: String(save.error.body.error_args?.key ?? ''), problems: saveProblems }
@@ -257,7 +265,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         <ErrorList
           messages={[
             t('errors.carto_model_invalid'),
-            ...refused.map((p) => t('cartoFileProblem', { code: p.code, field: p.detail || p.field })),
+            ...refused.map(problemLine),
           ]}
         />
       ) : null}
@@ -266,7 +274,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           save.error
             ? [
                 ...errorMessages(t, save.error),
-                ...saveProblems.map((p) => t('cartoFileProblem', { code: p.code, field: p.field || p.detail })),
+                ...saveProblems.map(problemLine),
               ]
             : []
         }

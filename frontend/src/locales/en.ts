@@ -2681,6 +2681,7 @@ export const en = {
     cartoProblem_model_document_duplicate: 'document cited twice ({{detail}})',
     cartoProblem_model_key_ambiguous: 'two kept documents share the same key ({{detail}})',
     cartoProblem_model_key_repeated: 'repeated key ({{detail}})',
+    cartoProblem_model_document_missing: 'document missing from the branch map ({{detail}}): the object was deleted or its key changed; remove it from the model',
     cartoProblem_model_key_without_document: 'key without a document kept in the model ({{detail}})',
     cartoProblem_model_relationship_not_relation: 'listed among relationships but not a relationship ({{detail}})',
     cartoProblem_model_element_is_relation: 'listed among elements but it is a relationship ({{detail}})',

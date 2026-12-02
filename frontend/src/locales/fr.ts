@@ -2686,6 +2686,7 @@ export const fr = {
     cartoProblem_model_document_duplicate: 'document cité deux fois ({{detail}})',
     cartoProblem_model_key_ambiguous: 'deux documents gardés ont la même clé ({{detail}})',
     cartoProblem_model_key_repeated: 'clé répétée ({{detail}})',
+    cartoProblem_model_document_missing: 'document absent de la cartographie de la branche ({{detail}}) : l’objet a été supprimé ou a changé de clé ; retirez-le du modèle',
     cartoProblem_model_key_without_document: 'clé sans document gardé dans le modèle ({{detail}})',
     cartoProblem_model_relationship_not_relation: 'rangé parmi les relations mais ce n’est pas une relation ({{detail}})',
     cartoProblem_model_element_is_relation: 'rangé parmi les éléments mais c’est une relation ({{detail}})',
