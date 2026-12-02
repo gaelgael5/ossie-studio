@@ -18,12 +18,13 @@ Contrats (ticket e3ea0336).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
 import asyncpg
 import httpx
+import structlog
 
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.connections.service import (
@@ -38,7 +39,7 @@ from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.forges.base import ForgeError
 from ossie_studio.forges.registry import get_strategy
-from ossie_studio.models import User
+from ossie_studio.models import GitSpace, User
 from ossie_studio.parsers.params_service import db_get_plugin_params
 from ossie_studio.parsers.registry import conflicting_glob, unknown_code_parseur
 from ossie_studio.secretstore.service import resolve_secret_value
@@ -53,11 +54,14 @@ from ossie_studio.sources.manifest import (
     SourceManifest,
     manifest_from_mapping,
 )
-from ossie_studio.sources.paths import is_valid_source_slug
+from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, is_valid_source_slug
 from ossie_studio.sources.progress import CollectProgress
 from ossie_studio.sources.scan_service import db_delete_scan_files, db_replace_scan_files
 from ossie_studio.sources.service import SourceEntry, list_sources, read_sources_tree
 from ossie_studio.sources.source_error import SourceError
+from ossie_studio.spaces.workdir import WorkdirManager
+
+log = structlog.get_logger(__name__)
 
 
 def str_list(value: object) -> list[str] | None:
@@ -252,10 +256,81 @@ async def forget_source(
     branch_slug: str,
     slug: str,
 ) -> None:
-    """Après la suppression d'une source : le code descendu sur le volume des sources
-    et l'index de collecte partent avec elle."""
+    """Une source a quitté la branche : le code descendu sur le volume des sources et
+    l'index de collecte partent avec elle. Jamais appelée à la suppression d'une
+    source publiée, qui n'existe encore que dans un brouillon (ticket 822c2080) :
+    ces données sont partagées par la branche, et abandonner le brouillon doit
+    rendre la source avec son index."""
     await downloader.remove(space_id, slug)
     await db_delete_scan_files(conn, space_id=space_id, branch_slug=branch_slug, source_slug=slug)
+
+
+def removed_source_slugs(paths_deleted: Iterable[str]) -> list[str]:
+    """Les sources dont un ensemble d'objets supprimés retire le manifeste."""
+    out: set[str] = set()
+    for path in paths_deleted:
+        parts = path.split("/")
+        if len(parts) == 3 and parts[0] == SOURCES_DIR and parts[2] == MANIFEST_FILENAME:
+            if is_valid_source_slug(parts[1]):
+                out.add(parts[1])
+    return sorted(out)
+
+
+async def after_source_deleted(
+    conn: asyncpg.Connection,
+    downloader: SourceDownloader,
+    workdir: DraftWorkdir,
+    space: GitSpace,
+    branch_slug: str,
+    username: str,
+    token: str | None,
+    slug: str,
+) -> bool:
+    """À appeler juste après la suppression d'une source dans le brouillon, à la place
+    de `forget_source` (ticket 822c2080). Jamais publiée : personne d'autre ne voit
+    ses données, elles partent tout de suite. Publiée : la suppression n'existe que
+    dans ce brouillon ; le nettoyage attend la publication
+    (`forget_published_removals`). Rend True si le nettoyage a eu lieu."""
+    manager = workdir.manager
+    head = await manager.published_head(space.id, branch_slug, space.repo_url, username, token)
+    rel = f"{SOURCES_DIR}/{slug}/{MANIFEST_FILENAME}"
+    if await manager.local_file_at(space.id, branch_slug, head, rel) is not None:
+        log.info("source_forget_deferred", space_id=str(space.id), slug=slug)
+        return False
+    await forget_source(conn, downloader, space.id, branch_slug, slug)
+    return True
+
+
+async def forget_published_removals(
+    conn: asyncpg.Connection,
+    downloader: SourceDownloader,
+    manager: WorkdirManager,
+    *,
+    space_id: uuid.UUID,
+    branch_slug: str,
+    repo_url: str,
+    username: str,
+    token: str | None,
+    deleted_paths: Iterable[str],
+) -> list[str]:
+    """Après une publication arrivée sur la branche (fusion immédiate ou plus tard) :
+    les sources dont elle retire le manifeste, et que la tête publiée n'a plus,
+    quittent le volume et l'index (ticket 822c2080). Vérifier la tête et non le seul
+    brouillon : une autre publication a pu redéclarer la source entre-temps. Rejouable :
+    un nettoyage déjà fait ne fait rien."""
+    slugs = removed_source_slugs(deleted_paths)
+    if not slugs:
+        return []
+    head = await manager.published_head(space_id, branch_slug, repo_url, username, token)
+    gone: list[str] = []
+    for slug in slugs:
+        rel = f"{SOURCES_DIR}/{slug}/{MANIFEST_FILENAME}"
+        if await manager.local_file_at(space_id, branch_slug, head, rel) is None:
+            await forget_source(conn, downloader, space_id, branch_slug, slug)
+            gone.append(slug)
+    if gone:
+        log.info("published_sources_forgotten", space_id=str(space_id), slugs=gone)
+    return gone
 
 
 # --- Collecter -----------------------------------------------------------------------------
@@ -269,6 +344,9 @@ def job_key(space_id: uuid.UUID, branch_id: uuid.UUID, user: User, slug: str) ->
 
 
 def collect_error(code: str) -> SourceError:
+    if code == "source_not_found":
+        # Supprimée dans le brouillon pendant la collecte (ticket 8d1c07a3).
+        return SourceError("source_not_found", 404)
     if code == "branch_behind":
         return SourceError("collect_branch_behind", 409)
     if code == "branch_not_found":
@@ -390,6 +468,8 @@ async def collect(
                 directories=str_list(manifest.parameters.get("directories")),
                 exclusions=str_list(manifest.parameters.get("exclusions")),
                 plugin_params=plugin_params,
+                # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
+                require_manifest=True,
             )
         except CollectionError as exc:
             raise collect_error(exc.code) from None
@@ -420,6 +500,8 @@ async def collect(
                 author_email=user.email,
                 force=force,
                 progress=progress,
+                # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
+                require_manifest=True,
             )
         except CollectionError as exc:
             raise collect_error(exc.code) from None

@@ -182,9 +182,22 @@ class OrphanAssetRule:
     def check(self, view: Path) -> list[Finding]:
         out: list[Finding] = []
         for file in (view / "sources").glob(f"*/assets/*{SCHEMA_SUFFIX}"):
-            raw = file.parent.parent / "raw" / file.name
-            if not raw.is_file():
-                rel = file.relative_to(view).as_posix()
+            source = file.parent.parent
+            rel = file.relative_to(view).as_posix()
+            if not (source / "manifest.yaml").is_file():
+                # La source elle-même a disparu (ticket 014d0d80) : un message à part,
+                # car le geste diffère (supprimer les assets orphelins, pas recollecter).
+                out.append(
+                    Finding(
+                        "warning",
+                        rel,
+                        self.name,
+                        "asset_source_missing",
+                        {"source": source.name},
+                        _digest(file),
+                    )
+                )
+            elif not (source / "raw" / file.name).is_file():
                 out.append(Finding("warning", rel, self.name, "asset_orphan", {}, _digest(file)))
         return out
 

@@ -96,8 +96,8 @@ def read_sources_tree(workdir: Path) -> list[SourceEntry]:
 def _write_manifest_fn(manifest: SourceManifest, *, must_be_new: bool) -> Callable[[Path], None]:
     def write(workdir: Path) -> None:
         target = safe_source_path(workdir, manifest.slug)
-        # Le manifeste, et non le dossier : une source supprimée laisse ses assets
-        # (ticket ce21a9e8), et la redéclarer au même slug les retrouve.
+        # Le manifeste, et non le dossier : des assets orphelins d'une source
+        # supprimée avant le ticket 74367161 sont retrouvés en la redéclarant.
         if must_be_new and (target / MANIFEST_FILENAME).exists():
             raise SourceExistsError(manifest.slug)
         if not must_be_new and not (target / MANIFEST_FILENAME).is_file():
@@ -121,28 +121,19 @@ def _exclusions(manifest: SourceManifest) -> list[str]:
 
 
 def _remove_source_fn(slug: str) -> Callable[[Path], None]:
-    """Supprime la source — manifeste, raw et le reste — mais **garde ses
-    assets** (ticket ce21a9e8, Gael : « si je supprime les raws, je dois voir les
-    orphelins sur les assets »). Le travail humain des `.extend.yaml` n'est jamais
-    effacé en même temps que de la matière brute : les assets restent, orphelins,
-    et retrouvent leur raw si la source est redéclarée et recollectée. Effacer
-    tout le dossier avait fait perdre ses assets à Gael (bug 206d434c)."""
+    """Supprime la source entière — manifeste, raw **et assets** (ticket 74367161,
+    Gael : « si les assets sont créés dans la source elle-même, c'est que je ne peux
+    pas réellement supprimer la source »). Garder les assets (ticket ce21a9e8)
+    laissait des orphelins sous une source qui n'existe plus. La perte qui avait
+    motivé ce choix (bug 206d434c) ne se reproduit plus : la suppression vit dans le
+    brouillon (l'abandonner rend tout), puis dans l'historique Git une fois publiée ;
+    la fenêtre de suppression annonce les assets enrichis avant d'écrire."""
 
     def write(workdir: Path) -> None:
         target = safe_source_path(workdir, slug)
         if not (target / MANIFEST_FILENAME).is_file():
             raise SourceNotFoundError(slug)
-        assets = target / ASSETS_DIR
-        if not _has_files(assets):
-            shutil.rmtree(target)
-            return
-        for child in target.iterdir():
-            if child == assets:
-                continue
-            if child.is_dir():
-                shutil.rmtree(child)
-            else:
-                child.unlink()
+        shutil.rmtree(target)
 
     return write
 
@@ -238,3 +229,76 @@ async def delete_source(
         _remove_source_fn(slug),
     )
     log.info("source_deleted", space_id=str(space.id), slug=slug)
+
+
+# --- Assets orphelins d'une source supprimée (ticket 014d0d80) ------------------------------
+#
+# Avant le ticket 74367161, supprimer une source gardait ses assets : des dossiers
+# `sources/<slug>/` sans manifeste, avec seulement `assets/`. Gael en a deux
+# (`snowflake-pickup`) et aucun geste pour les retirer. Seul ce cas est visé : un
+# asset dont le raw manque sous une source qui existe encore n'est pas orphelin de sa
+# source et peut retrouver son raw à la recollecte.
+
+
+@dataclass(frozen=True)
+class OrphanAssets:
+    source: str
+    files: tuple[str, ...]  # chemins relatifs à la copie de travail
+
+
+def read_orphan_assets(workdir: Path) -> list[OrphanAssets]:
+    base = workdir / SOURCES_DIR
+    if not base.is_dir():
+        return []
+    out: list[OrphanAssets] = []
+    for child in sorted(base.iterdir()):
+        if child.is_dir() and is_assets_only(child):
+            files = sorted(
+                p.relative_to(workdir).as_posix() for p in child.rglob("*") if p.is_file()
+            )
+            out.append(OrphanAssets(child.name, tuple(files)))
+    return out
+
+
+def _remove_orphan_assets_fn(slug: str) -> Callable[[Path], None]:
+    def write(workdir: Path) -> None:
+        target = safe_source_path(workdir, slug)
+        # Refus si la source existe (manifeste) : ce geste ne supprime jamais une
+        # source vivante, la suppression d'une source a sa propre route.
+        if not target.is_dir() or not is_assets_only(target):
+            raise SourceNotFoundError(slug)
+        shutil.rmtree(target)
+
+    return write
+
+
+async def list_orphan_assets(
+    workdir: DraftWorkdir, space: GitSpace, branch_slug: str, username: str, token: str | None
+) -> list[OrphanAssets]:
+    return await workdir.read_branch(
+        space.id, branch_slug, space.repo_url, username, token, read_orphan_assets
+    )
+
+
+async def remove_orphan_assets(
+    workdir: DraftWorkdir,
+    space: GitSpace,
+    branch_slug: str,
+    username: str,
+    token: str | None,
+    author_name: str,
+    author_email: str,
+    slug: str,
+) -> None:
+    await workdir.commit_to_branch(
+        space.id,
+        branch_slug,
+        space.repo_url,
+        username,
+        token,
+        author_name,
+        author_email,
+        f"supprime les assets orphelins de {slug}",
+        _remove_orphan_assets_fn(slug),
+    )
+    log.info("orphan_assets_removed", space_id=str(space.id), slug=slug)
