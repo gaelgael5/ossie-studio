@@ -1,0 +1,472 @@
+"""Diagrammes de séquence de la cartographie : liste, créer, importer un fichier Mermaid,
+rattacher à l'objet détaillé, supprimer, lire le contenu pour l'éditeur et enregistrer
+(feature 63b54833, epic « Cartographie — diagrammes de séquence »), sur le modèle des
+décisions DMN (`cartographie_decisions.py`).
+
+Une séquence = un fichier Mermaid gardé tel quel et son annexe (voir
+`cartographie.sequence`), écrits dans le brouillon de la personne, sur toute branche. Les
+dates viennent de l'historique Git de la branche ; une séquence du seul brouillon n'en a
+pas encore. L'import PlantUML (conversion par le composant `urban-sequence`) et la
+vignette (parseur du paquet) viendront avec le composant.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter
+from pydantic import BaseModel, ConfigDict
+
+from ossie_studio.api.branches import WorkdirDep
+from ossie_studio.api.cartographie import api_error, cartographie_target, draft_states
+from ossie_studio.api.cartographie_objects import carto_history, dates_payload
+from ossie_studio.api.common import CartographieRead, CartographieWrite
+from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
+from ossie_studio.api.list_index import ListIndex
+from ossie_studio.cartographie.errors import CartographieError, problem_payload
+from ossie_studio.cartographie.model import CARTO_DIR
+from ossie_studio.cartographie.sequence import (
+    DETAIL_KEY,
+    NAME_KEY,
+    SEQUENCES_DIR,
+    SequenceRead,
+    annex_path,
+    delete_sequence,
+    is_sequence_diagram,
+    list_sequences,
+    new_annex,
+    new_sequence_mermaid,
+    read_annex,
+    read_sequence,
+    referenced_objects,
+    save_sequence,
+    sequence_path,
+    with_detail,
+)
+from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.deps import ConnDep
+from ossie_studio.errors import ApiError
+from ossie_studio.models import User
+from ossie_studio.slugs import slugify
+from ossie_studio.spaces.workdir import WorkdirError
+
+router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie/sequences")
+
+_SEQUENCES_INDEX: ListIndex[list[dict[str, Any]]] = ListIndex()
+# Un diagramme de séquence d'atelier pèse quelques Ko ; au-delà, c'est une erreur.
+MAX_IMPORT_BYTES = 5_000_000
+
+
+class SequenceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = ""
+    name: str = ""
+    detail_of: str | None = None  # l'objet détaillé, `type/CLÉ` ou clé (facultatif)
+
+
+class ImportBody(SequenceBody):
+    content: str = ""  # le fichier Mermaid, tel quel
+
+
+class CheckBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str = ""
+    filename: str = ""
+
+
+class AttachBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    detail_of: str | None = None
+
+
+class SaveBody(BaseModel):
+    """Ce que rend l'éditeur (`getSource()` du composant) : le Mermaid et l'annexe."""
+
+    model_config = ConfigDict(extra="forbid")
+    mermaid: str = ""
+    extend: dict[str, Any] | None = None
+
+
+def _end(space: Cartographie, designation: str | None) -> dict[str, Any] | None:
+    """L'objet détaillé : sa clé, son identifiant `type/CLÉ` (lien vers sa fiche), son
+    nom, et s'il existe."""
+    if designation is None:
+        return None
+    found = space.find(designation)
+    return {
+        "key": found[1].key if found else designation.rsplit("/", 1)[-1],
+        "ref": found[1].ref if found else designation,
+        "name": found[1].name if found else None,
+        "exists": found is not None,
+    }
+
+
+def _summary(read: SequenceRead, space: Cartographie) -> dict[str, Any]:
+    """Ce que montre la liste pour une séquence (sans dates ni état du brouillon)."""
+    sequence = read.sequence
+    base: dict[str, Any] = {
+        "key": read.key,
+        "path": read.path,
+        "annex_path": annex_path(read.key),
+        "errors": len(read.problems),
+    }
+    if sequence is None:
+        return {
+            **base,
+            "name": read.key,
+            "readable": False,
+            "detail_of": None,
+            "participants_linked": 0,
+            "messages_linked": 0,
+        }
+    return {
+        **base,
+        "name": sequence.name or read.key,
+        "readable": True,
+        "detail_of": _end(space, sequence.detail_of),
+        "participants_linked": sequence.participants_linked,
+        "messages_linked": sequence.messages_linked,
+    }
+
+
+def _read_all(root: Path) -> list[dict[str, Any]]:
+    space = read_cartographie(root)
+    return [_summary(read_sequence(root, key, space), space) for key in list_sequences(root)]
+
+
+def _decorate(
+    item: dict[str, Any], dates: dict[str, Any], states: dict[str, str]
+) -> dict[str, Any]:
+    """Dates de publication du diagramme ; état dans le brouillon du diagramme ou, à
+    défaut, de son annexe (un rattachement ne touche que l'annexe)."""
+    state = states.get(str(item["path"]))
+    if state not in ("created", "modified"):
+        state = "modified" if states.get(str(item["annex_path"])) else None
+    return {**item, "dates": dates_payload(dates.get(str(item["path"]))), "state": state}
+
+
+async def _history(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    dates = await carto_history(conn, crypto, manager, space_id, branch_id, SEQUENCES_DIR)
+    return dates, await draft_states(conn, workdir, branch_id)
+
+
+@router.get("")
+async def list_sequences_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """Les séquences de l'espace (vue de la personne), avec l'objet qu'elles détaillent,
+    ce qui est relié à la cartographie, leurs dates et leur état dans le brouillon."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        signature, _paths = await target.signature(f"{CARTO_DIR}/")
+        key = (space_id, branch_id, workdir.user_id, workdir.published_only)
+        items = _SEQUENCES_INDEX.get(key, signature)
+        if items is None:
+            items = await target.read(_read_all)
+            _SEQUENCES_INDEX.put(key, signature, items)
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    dates, states = await _history(conn, crypto, workdir, manager, space_id, branch_id)
+    return {"sequences": [_decorate(i, dates, states) for i in items]}
+
+
+def _checked(content: str) -> str:
+    if len(content.encode("utf-8")) > MAX_IMPORT_BYTES:
+        raise CartographieError("sequence_too_large", limit=MAX_IMPORT_BYTES)
+    return content
+
+
+def suggested_key(name: str) -> str:
+    """La clé proposée pour une séquence : `SEQ-<NOM>`."""
+    return f"SEQ-{slugify(name or 'sequence', fallback='sequence').upper()}"
+
+
+@router.post("/verifier")
+async def check_import(
+    user: CartographieWrite,
+    body: CheckBody,
+) -> dict[str, object]:
+    """Les vérifications d'un fichier Mermaid avant import (rien n'est écrit) : un
+    `sequenceDiagram`, de taille raisonnable ; nom (celui du fichier) et clé proposés."""
+    stem = body.filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    try:
+        if not is_sequence_diagram(_checked(body.content)):
+            raise CartographieError("sequence_not_mermaid")
+    except CartographieError as exc:
+        return {"valid": False, "error": {"code": exc.code, **exc.detail}}
+    name = stem or "Séquence"
+    return {"valid": True, "error": None, "name": name, "suggested_key": suggested_key(name)}
+
+
+async def _write(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    user: User,
+    intent: str,
+    key: str,
+    fn: Callable[[Path], object],
+) -> dict[str, object]:
+    """Écrit dans le brouillon, puis rend la ligne de liste relue (dates, état)."""
+
+    def write(root: Path) -> dict[str, Any]:
+        fn(root)
+        space = read_cartographie(root)
+        return {**_summary(read_sequence(root, key, space), space)}
+
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        item, revision = await target.write(intent, write)
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    dates, states = await _history(conn, crypto, workdir, manager, space_id, branch_id)
+    return {**_decorate(item, dates, states), "revision": revision}
+
+
+def _designation(root: Path, given: str | None) -> str | None:
+    """L'objet détaillé tel qu'écrit dans l'annexe : `type/CLÉ` s'il est trouvé, sinon
+    tel que donné (la lecture le signalera, l'écriture le refusera)."""
+    if not given:
+        return None
+    return read_cartographie(root).resolve(given) or given
+
+
+@router.post("", status_code=201)
+async def create_sequence(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    body: SequenceBody,
+) -> dict[str, object]:
+    """Crée une séquence : un `sequenceDiagram` vide et son annexe (nom, rattachement
+    éventuel à l'objet qu'elle détaille)."""
+    key, name = body.key.strip(), body.name.strip()
+    if not name:
+        raise api_error(CartographieError("sequence_name_missing"))
+    detail = (body.detail_of or "").strip() or None
+    return await _write(
+        conn, crypto, workdir, manager, space_id, branch_id, user,
+        f"crée la séquence {key}", key,
+        lambda root: save_sequence(
+            root, key, new_sequence_mermaid(), new_annex(name, _designation(root, detail)),
+            create=True,
+        ),
+    )  # fmt: skip
+
+
+@router.post("/importer", status_code=201)
+async def import_sequence(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    body: ImportBody,
+) -> dict[str, object]:
+    """Importe un fichier Mermaid produit par un autre outil : gardé tel quel ; le nom et
+    le rattachement vont dans l'annexe. Un fichier qui n'est pas un `sequenceDiagram` est
+    refusé ; rien n'est écrit."""
+    key, name = body.key.strip(), body.name.strip()
+    if not name:
+        raise api_error(CartographieError("sequence_name_missing"))
+    detail = (body.detail_of or "").strip() or None
+
+    def write(root: Path) -> None:
+        annex = new_annex(name, _designation(root, detail))
+        save_sequence(root, key, _checked(body.content), annex, create=True)
+
+    return await _write(
+        conn, crypto, workdir, manager, space_id, branch_id, user,
+        f"importe la séquence {key}", key, write,
+    )  # fmt: skip
+
+
+async def _read_space(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: User,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    fn: Callable[[Path], dict[str, Any]],
+) -> dict[str, Any]:
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        result: dict[str, Any] = await target.read(fn)
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return result
+
+
+def _annex_text(root: Path, key: str) -> str | None:
+    file = root / annex_path(key)
+    return file.read_text(encoding="utf-8", errors="replace") if file.is_file() else None
+
+
+@router.get("/{key}")
+async def get_sequence(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+) -> dict[str, object]:
+    """Une séquence : sa ligne de liste, les problèmes trouvés à la lecture, et les deux
+    fichiers tels qu'ils sont rangés."""
+
+    def read(root: Path) -> dict[str, Any]:
+        space = read_cartographie(root)
+        found = read_sequence(root, key, space)
+        return {
+            **_summary(found, space),
+            "problems": [problem_payload(p) for p in found.problems],
+            "content": (root / sequence_path(key)).read_text(encoding="utf-8", errors="replace"),
+            "annex": _annex_text(root, key),
+        }
+
+    item = await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
+    dates, states = await _history(conn, crypto, workdir, manager, space_id, branch_id)
+    return _decorate(item, dates, states)
+
+
+@router.get("/{key}/contenu")
+async def sequence_content(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+) -> dict[str, object]:
+    """Ce que reçoit l'éditeur à l'ouverture (`setSource({ mermaid, extend })` du
+    composant), et les objets et relations cités avec leur nom à jour."""
+
+    def read(root: Path) -> dict[str, Any]:
+        space = read_cartographie(root)
+        found = read_sequence(root, key, space)
+        mermaid = (root / found.path).read_text(encoding="utf-8", errors="replace")
+        sequence = found.sequence
+        return {
+            "key": key,
+            "mermaid": mermaid,
+            "extend": sequence.annex if sequence else None,
+            "references": referenced_objects(sequence, space) if sequence else [],
+        }
+
+    return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
+
+
+@router.put("/{key}")
+async def save_sequence_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    body: SaveBody,
+) -> dict[str, object]:
+    """Enregistre ce que rend l'éditeur : le Mermaid tel quel et l'annexe, après le
+    contrôle de toute séquence ; refusé sinon, rien n'est écrit. Le nom et le rattachement
+    absents de l'annexe rendue sont repris de l'annexe actuelle."""
+
+    def write(root: Path) -> None:
+        extend = body.extend
+        if extend is not None:
+            current = read_annex(root, key) if (root / sequence_path(key)).is_file() else {}
+            for kept in (NAME_KEY, DETAIL_KEY):
+                if kept not in extend and kept in current:
+                    extend = {**extend, kept: current[kept]}
+        save_sequence(root, key, _checked(body.mermaid), extend, create=False)
+
+    return await _write(
+        conn, crypto, workdir, manager, space_id, branch_id, user,
+        f"enregistre la séquence {key}", key, write,
+    )  # fmt: skip
+
+
+@router.post("/{key}/rattacher")
+async def attach_sequence(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    manager: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    body: AttachBody,
+) -> dict[str, object]:
+    """Rattache la séquence à l'objet qu'elle détaille (vide : retire le rattachement).
+    Seule cette ligne de l'annexe change ; le Mermaid n'est pas touché."""
+    detail = (body.detail_of or "").strip() or None
+
+    def write(root: Path) -> None:
+        read_sequence(root, key)  # la séquence doit exister
+        mermaid = (root / sequence_path(key)).read_text(encoding="utf-8")
+        annex = with_detail(read_annex(root, key), _designation(root, detail))
+        save_sequence(root, key, mermaid, annex, create=False)
+
+    return await _write(
+        conn, crypto, workdir, manager, space_id, branch_id, user,
+        f"rattache la séquence {key}", key, write,
+    )  # fmt: skip
+
+
+@router.delete("/{key}")
+async def delete_sequence_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+) -> dict[str, object]:
+    """Supprime la séquence (Mermaid et annexe) dans le brouillon ; jamais les objets
+    cités."""
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        _none, revision = await target.write(
+            f"supprime la séquence {key}", lambda root: delete_sequence(root, key)
+        )
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {"deleted": key, "revision": revision}
