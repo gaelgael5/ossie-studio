@@ -96,8 +96,8 @@ def read_sources_tree(workdir: Path) -> list[SourceEntry]:
 def _write_manifest_fn(manifest: SourceManifest, *, must_be_new: bool) -> Callable[[Path], None]:
     def write(workdir: Path) -> None:
         target = safe_source_path(workdir, manifest.slug)
-        # Le manifeste, et non le dossier : une source supprimée laisse ses assets
-        # (ticket ce21a9e8), et la redéclarer au même slug les retrouve.
+        # Le manifeste, et non le dossier : des assets orphelins d'une source
+        # supprimée avant le ticket 74367161 sont retrouvés en la redéclarant.
         if must_be_new and (target / MANIFEST_FILENAME).exists():
             raise SourceExistsError(manifest.slug)
         if not must_be_new and not (target / MANIFEST_FILENAME).is_file():
@@ -121,28 +121,19 @@ def _exclusions(manifest: SourceManifest) -> list[str]:
 
 
 def _remove_source_fn(slug: str) -> Callable[[Path], None]:
-    """Supprime la source — manifeste, raw et le reste — mais **garde ses
-    assets** (ticket ce21a9e8, Gael : « si je supprime les raws, je dois voir les
-    orphelins sur les assets »). Le travail humain des `.extend.yaml` n'est jamais
-    effacé en même temps que de la matière brute : les assets restent, orphelins,
-    et retrouvent leur raw si la source est redéclarée et recollectée. Effacer
-    tout le dossier avait fait perdre ses assets à Gael (bug 206d434c)."""
+    """Supprime la source entière — manifeste, raw **et assets** (ticket 74367161,
+    Gael : « si les assets sont créés dans la source elle-même, c'est que je ne peux
+    pas réellement supprimer la source »). Garder les assets (ticket ce21a9e8)
+    laissait des orphelins sous une source qui n'existe plus. La perte qui avait
+    motivé ce choix (bug 206d434c) ne se reproduit plus : la suppression vit dans le
+    brouillon (l'abandonner rend tout), puis dans l'historique Git une fois publiée ;
+    la fenêtre de suppression annonce les assets enrichis avant d'écrire."""
 
     def write(workdir: Path) -> None:
         target = safe_source_path(workdir, slug)
         if not (target / MANIFEST_FILENAME).is_file():
             raise SourceNotFoundError(slug)
-        assets = target / ASSETS_DIR
-        if not _has_files(assets):
-            shutil.rmtree(target)
-            return
-        for child in target.iterdir():
-            if child == assets:
-                continue
-            if child.is_dir():
-                shutil.rmtree(child)
-            else:
-                child.unlink()
+        shutil.rmtree(target)
 
     return write
 

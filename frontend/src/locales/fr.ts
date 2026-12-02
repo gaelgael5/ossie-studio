@@ -4003,7 +4003,7 @@ export const fr = {
       'Le secret n’apparaît jamais dans un manifeste : il est porté par la connexion choisie.',
     editSource: 'Modifier',
     deleteSourceConfirm:
-      'Supprimer cette source ? Son manifeste et ses schémas raw/ seront retirés de votre brouillon. Ses assets sont gardés : ils apparaîtront orphelins dans la Curation, et retrouveront leur raw si vous redéclarez la source.',
+      'Supprimer cette source ? Son manifeste, ses schémas raw/ et ses assets seront retirés de votre brouillon. Abandonner le brouillon les rend ; une fois publiés, ils restent dans l’historique Git.',
     newGitSource: 'Nouvelle source Git',
     editGitSource: 'Modifier la source Git',
     newSqlSource: 'Nouvelle source — base de données',

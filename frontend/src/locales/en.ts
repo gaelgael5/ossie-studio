@@ -3998,7 +3998,7 @@ export const en = {
       'The secret never appears in a manifest: it is carried by the chosen connection.',
     editSource: 'Edit',
     deleteSourceConfirm:
-      'Delete this source? Its manifest and raw/ schemas will be removed from your draft. Its assets are kept: they will show as orphans in Curation, and find their raw again if you declare the source again.',
+      'Delete this source? Its manifest, raw/ schemas and assets will be removed from your draft. Discarding the draft brings them back; once published, they remain in the Git history.',
     newGitSource: 'New Git source',
     editGitSource: 'Edit Git source',
     newSqlSource: 'New source — database',
