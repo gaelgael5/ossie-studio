@@ -680,9 +680,9 @@ function PreviewNotice({ preview }: { preview: ReferentielModelPreview }) {
     // faire pour corriger en lisant le message ») ; le seul nombre ne permettait pas de
     // corriger.
     return (
-      <div className="empty-note text-danger" role="status">
-        <p>{t('refPreviewModel', { count: preview.model_problems.length })}</p>
-        <ul className="ref-model-problems">
+      <div className="empty-note" role="status">
+        <p className="text-danger">{t('refPreviewModel', { count: preview.model_problems.length })}</p>
+        <ul className="ref-model-problems text-danger">
           {preview.model_problems.map((p, i) => (
             <li key={`${i}-${p.path}-${p.code}`}>
               <strong>{p.path || t('refModelProblemRoot')}</strong> : {modelProblemText(t, p)}
