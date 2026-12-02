@@ -54,6 +54,7 @@ from ossie_studio.sources.service import (
     update_source,
 )
 from ossie_studio.sources.source_error import SourceError
+from ossie_studio.sources.source_impacts import source_impacts
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -269,6 +270,36 @@ async def update_branch_source(
     return actions.entry_payload(SourceEntry(manifest.slug, manifest, None), connection)
 
 
+@router.get("/{slug}/impacts")
+async def source_deletion_impacts(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: SourcesRead,
+    workdir: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+) -> dict[str, object]:
+    """Ce qui dépend d'une source, dans la vue de la personne, à montrer avant de la
+    supprimer (ticket 298a55a5). Lecture seule ; sert l'écran et un agent."""
+    branch_slug = await _branch_slug(conn, space_id, branch_id)
+    if not is_valid_source_slug(slug):
+        raise ApiError("source_not_found", status_code=404, slug=slug)
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    try:
+        impacts = await workdir.read_branch(
+            space.id,
+            branch_slug,
+            space.repo_url,
+            username,
+            token,
+            lambda root: source_impacts(root, slug),
+        )
+    except WorkdirError as exc:
+        raise _workdir_http_error(exc) from None
+    return impacts.payload()
+
+
 @router.delete("/{slug}", status_code=204)
 async def delete_branch_source(
     conn: ConnDep,
@@ -288,11 +319,14 @@ async def delete_branch_source(
         await delete_source(
             workdir, space, branch_slug, username, token, user.email, user.email, slug
         )
+        # Publiée, son index et son code restent jusqu'à la publication (822c2080).
+        await actions.after_source_deleted(
+            conn, downloader, workdir, space, branch_slug, username, token, slug
+        )
     except SourceNotFoundError:
         raise ApiError("source_not_found", status_code=404, slug=slug) from None
     except WorkdirError as exc:
         raise _workdir_http_error(exc) from None
-    await actions.forget_source(conn, downloader, space_id, branch_slug, slug)
 
 
 COLLECT_WAIT_SECONDS = 20.0

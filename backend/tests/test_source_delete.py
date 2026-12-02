@@ -6,12 +6,14 @@ et la source se redéclare au même slug."""
 from __future__ import annotations
 
 import shutil
+import uuid
 from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.parsers.conventions import load_schema
 from ossie_studio.sources.explorer import clear_caches
 from ossie_studio.sources.manifest import parse_manifest
 from ossie_studio.sources.service import (
@@ -20,7 +22,14 @@ from ossie_studio.sources.service import (
     _write_manifest_fn,
     read_sources_tree,
 )
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.space_fixture import (
+    ApiSpace,
+    draft_write,
+    forge_edit,
+    forge_read,
+    make_api_space,
+    set_credential,
+)
 from tests.test_curation_assets import _files
 from tests.test_raw_explorer import _manifest
 
@@ -173,3 +182,190 @@ def test_validation_distingue_la_source_supprimee(tmp_path: Path) -> None:
     assert [(f.message_code, f.args) for f in found] == [
         ("asset_source_missing", {"source": "app"})
     ]
+
+
+# --- Nettoyage du code descendu et de l'index à la publication (ticket 822c2080) -----------
+
+
+async def _scan_count(app: FastAPI, sp: ApiSpace) -> int:
+    async with app.state.pool.acquire() as conn:
+        count: int = await conn.fetchval(
+            "SELECT count(*) FROM scan_files WHERE space_id = $1 AND source_slug = 'app'",
+            uuid.UUID(sp.space_id),
+        )
+    return count
+
+
+async def _index_app(app: FastAPI, sp: ApiSpace) -> None:
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO scan_files (space_id, branch_slug, source_slug, path, crc, statut) "
+            "VALUES ($1, 'work/principale', 'app', 'a.cs', 'c', 'ok')",
+            uuid.UUID(sp.space_id),
+        )
+
+
+async def test_source_publiee_index_garde_jusqu_a_la_publication(
+    app: FastAPI, sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    removed: list[str] = []
+
+    async def remove(_space_id: uuid.UUID, slug: str) -> None:
+        removed.append(slug)
+
+    monkeypatch.setattr(app.state.source_downloader, "remove", remove)
+    forge_edit(sp, _files())
+    await _index_app(app, sp)
+
+    r = await sp.client.delete(f"{sp.base}/sources/app")
+    assert r.status_code == 204, r.text
+    # Suppression dans le brouillon seulement : index et code restent (partagés).
+    assert await _scan_count(app, sp) == 1 and removed == []
+
+    await set_credential(app, sp)
+    r = await sp.client.post(f"{sp.base}/draft/publish", json={"comment": "retire app"})
+    assert r.status_code == 200, r.text
+    assert forge_read(sp, "sources/app/manifest.yaml") is None
+    assert await _scan_count(app, sp) == 0 and removed == ["app"]
+
+
+async def test_source_jamais_publiee_nettoyee_tout_de_suite(
+    app: FastAPI, sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    removed: list[str] = []
+
+    async def remove(_space_id: uuid.UUID, slug: str) -> None:
+        removed.append(slug)
+
+    monkeypatch.setattr(app.state.source_downloader, "remove", remove)
+    files = _files()
+    # La source n'existe que dans le brouillon (déclarée, jamais publiée).
+    for path in ("sources/app/manifest.yaml", "sources/app/raw/order.schema.yaml"):
+        await draft_write(app, sp, path, load_schema(files[path]))
+    await _index_app(app, sp)
+    r = await sp.client.delete(f"{sp.base}/sources/app")
+    assert r.status_code == 204, r.text
+    assert await _scan_count(app, sp) == 0 and removed == ["app"]
+
+
+def test_sources_retirees_par_une_publication() -> None:
+    from ossie_studio.sources.source_actions import removed_source_slugs
+
+    assert removed_source_slugs(
+        [
+            "sources/app/manifest.yaml",
+            "sources/app/raw/a.schema.yaml",
+            "sources/b/assets/x.schema.yaml",
+            "sources/../manifest.yaml",
+            "domaines/d.yaml",
+        ]
+    ) == ["app"]
+
+
+# --- Collecte d'une source supprimée dans le brouillon (ticket 8d1c07a3) --------------------
+
+
+def test_ecriture_de_collecte_refusee_si_la_source_a_disparu(tmp_path: Path) -> None:
+    from ossie_studio.parsers.base import OutputAction
+    from ossie_studio.sources.collect import CollectionError, _apply_actions
+
+    src = _source(tmp_path, with_asset=False)
+    action = OutputAction(path="b.schema.yaml", content="{}\n")
+    _apply_actions(tmp_path, "app", [action], [], require_manifest=True)
+    assert (src / "raw" / "b.schema.yaml").is_file()
+    shutil.rmtree(src)
+    with pytest.raises(CollectionError) as caught:
+        _apply_actions(tmp_path, "app", [action], [], require_manifest=True)
+    assert caught.value.code == "source_not_found"
+    assert not src.exists()
+
+
+async def test_collecte_refusee_apres_suppression_dans_le_brouillon(sp: ApiSpace) -> None:
+    forge_edit(sp, _files())
+    r = await sp.client.delete(f"{sp.base}/sources/app")
+    assert r.status_code == 204, r.text
+    before = (await sp.client.get(f"{sp.base}/draft")).json()["objects"]
+    r = await sp.client.post(f"{sp.base}/sources/app/collect")
+    assert r.status_code == 404, r.text
+    assert r.json()["error"] == "source_not_found"
+    assert (await sp.client.get(f"{sp.base}/draft")).json()["objects"] == before
+
+
+# --- Ce qui dépend d'une source (ticket 298a55a5) ----------------------------------------
+
+
+def _impacts_root(root: Path) -> None:
+    from ossie_studio.contrats.format import (
+        Contract,
+        ContractDocument,
+        ContractVersion,
+        dump_contract,
+    )
+    from ossie_studio.domains.documents import AssetRef, Dataset, Domain, DomainField, write_domain
+
+    src = _source(root, with_asset=True)  # order : `.extend.yaml` enrichi
+    (src / "assets" / "client.schema.yaml").write_text("{}", encoding="utf-8")
+    contract = Contract(
+        key="COMMANDES",
+        name="API commandes",
+        format="openapi",
+        versions=(
+            ContractVersion(name="v1", source="app", path="api/openapi.yaml"),
+            ContractVersion(name="v2", file="versions/v2.yaml"),
+            ContractVersion(name="v3", source="autre", path="openapi.yaml"),
+        ),
+        documents=(ContractDocument(key="guide", subject="Guide", source="app", path="docs/a.md"),),
+    )
+    (root / "contrats" / "commandes").mkdir(parents=True)
+    (root / "contrats" / "commandes" / "contrat.yaml").write_text(
+        dump_contract(contract), encoding="utf-8"
+    )
+    field = [DomainField(name="id", expression="id", property="id")]
+    write_domain(
+        root,
+        Domain(
+            name="ventes",
+            label="Ventes",
+            datasets=[
+                Dataset(
+                    "commandes",
+                    "app.order",
+                    False,
+                    True,
+                    AssetRef("app", "order.schema.yaml"),
+                    fields=field,
+                ),
+                Dataset("brut", "raw:app/order.schema.yaml", False, False, fields=field),
+                Dataset("autre", "raw:autre/x.schema.yaml", False, False, fields=field),
+            ],
+        ),
+    )
+
+
+def test_impacts_assets_contrats_et_domaines(tmp_path: Path) -> None:
+    from ossie_studio.sources.source_impacts import source_impacts
+
+    _impacts_root(tmp_path)
+    impacts = source_impacts(tmp_path, "app").payload()
+    assert impacts["assets"] == [
+        {"path": "client.schema.yaml", "enriched": False},
+        {"path": "order.schema.yaml", "enriched": True},
+    ]
+    assert impacts["contracts"] == [
+        {"contract": "COMMANDES", "name": "API commandes", "kind": "version", "item": "v1"},
+        {"contract": "COMMANDES", "name": "API commandes", "kind": "document", "item": "guide"},
+    ]
+    assert impacts["datasets"] == [
+        {"domain": "ventes", "label": "Ventes", "dataset": "commandes"},
+        {"domain": "ventes", "label": "Ventes", "dataset": "brut"},
+    ]
+    empty = source_impacts(tmp_path, "inconnue").payload()
+    assert empty == {"assets": [], "contracts": [], "datasets": []}
+
+
+async def test_route_des_impacts(sp: ApiSpace) -> None:
+    forge_edit(sp, _files())
+    r = await sp.client.get(f"{sp.base}/sources/app/impacts")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"assets": [], "contracts": [], "datasets": []}
+    assert (await sp.client.get(f"{sp.base}/sources/..%2Fx/impacts")).status_code in (404, 400)

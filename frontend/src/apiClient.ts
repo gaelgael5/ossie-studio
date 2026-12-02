@@ -2855,6 +2855,12 @@ export interface ReferentielDetail {
   icones?: Record<string, { label: string; svg: string }>
 }
 
+export interface SourceImpacts {
+  assets: { path: string; enriched: boolean }[]
+  contracts: { contract: string; name: string; kind: 'version' | 'document'; item: string }[]
+  datasets: { domain: string; label: string; dataset: string }[]
+}
+
 export interface ReferentielProblem {
   path: string
   code: string
@@ -3304,6 +3310,9 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  // Ce qui dépend d'une source, avant de la supprimer (ticket 298a55a5).
+  sourceImpacts: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<SourceImpacts>(`/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/impacts`),
   // Assets restés sous une source supprimée (ticket 014d0d80).
   listOrphanAssets: (spaceId: string, branchId: string) =>
     apiFetch<{ sources: { source: string; files: string[] }[] }>(
