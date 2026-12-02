@@ -39,6 +39,9 @@ dependencies = [
     "openpyxl==3.1.5",
     "lxml>=5.3",  # schéma BPMN 2.0 (XSD) et XPath sur un fichier gardé tel quel
     "graphql-core==3.2.6",  # lecture des contrats GraphQL (SDL et introspection), ticket e98c93a1
+    # Compagnon GitHub Copilot (epic Compagnons, ticket d990a3d2). Le paquet `github-copilot-sdk`
+    # nommé au cadrage se déclare obsolète au profit de celui-ci (même éditeur, API 2.x).
+    "microsoft-copilot-sdk==2.0.5",
 ]
 
 [dependency-groups]

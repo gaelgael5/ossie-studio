@@ -6,7 +6,10 @@ puis le pose dans une variable de contexte lue par les primitives. Deux sortes :
 - **clé d'API** (`key`) : compte de service, personne derrière ; droits = le
   profil agent de la clé ;
 - **connexion OAuth** (`oauth`) : un client agit pour une personne ; droits =
-  le profil agent choisi, borné par les capacités de cette personne.
+  le profil agent choisi, borné par les capacités de cette personne ;
+- **compagnon** (`companion`) : un agent IA hébergé par Ossie-studio converse
+  avec une personne et agit pour elle ; mêmes droits qu'une connexion OAuth
+  (profil agent accordé ∩ capacités), jamais de publication.
 
 Les résolveurs (un par sorte de jeton) sont branchés par les tickets clés d'API
 et OAuth ; sans résolveur, aucun jeton n'est accepté (fermé par défaut).
@@ -22,7 +25,7 @@ from typing import Literal
 
 import asyncpg
 
-CallerKind = Literal["key", "oauth"]
+CallerKind = Literal["key", "oauth", "companion"]
 
 
 @dataclass(frozen=True)
@@ -31,7 +34,8 @@ class McpCaller:
     # Identifiant de la clé ou de la connexion : sert au journal, jamais le jeton.
     ref: str
     agent_profile_id: uuid.UUID
-    # Connexion OAuth : la personne pour qui l'agent agit, et son client.
+    # Connexion OAuth ou compagnon : la personne pour qui l'agent agit, et son
+    # client (le compagnon : son identifiant au catalogue).
     user_id: uuid.UUID | None = None
     client_id: str | None = None
 

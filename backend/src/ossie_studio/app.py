@@ -42,6 +42,7 @@ from ossie_studio.api.classification_rules import (
 )
 from ossie_studio.api.classification_rules import router as api_classification_rules_router
 from ossie_studio.api.classifications import router as api_classifications_router
+from ossie_studio.api.companions import router as api_companions_router
 from ossie_studio.api.connections import router as api_connections_router
 from ossie_studio.api.contrats import router as api_contrats_router
 from ossie_studio.api.credentials import router as api_credentials_router
@@ -83,6 +84,10 @@ from ossie_studio.api.teams import router as api_teams_router
 from ossie_studio.api.users import router as api_users_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
 from ossie_studio.cartographie import format as _carto_format  # noqa: F401 — migration au brouillon
+from ossie_studio.companions.catalog import GITHUB_COPILOT
+from ossie_studio.companions.copilot import CopilotRuntime
+from ossie_studio.companions.service import db_purge_companion_tokens, resolve_companion_token
+from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.config import Settings
 from ossie_studio.crypto import CryptoService
 from ossie_studio.db import create_pool
@@ -144,6 +149,15 @@ async def _purge_once(app: FastAPI) -> None:
             log.info("oauth_purged", **counts)
     except Exception:
         log.warning("oauth_purge_failed", exc_info=True)
+    # Compagnons : sessions inactives fermées (jeton MCP révoqué), jetons périmés supprimés.
+    try:
+        await app.state.companion_sessions.close_idle()
+        async with app.state.pool.acquire() as conn:
+            purged = await db_purge_companion_tokens(conn)
+        if purged:
+            log.info("companion_tokens_purged", count=purged)
+    except Exception:
+        log.warning("companion_purge_failed", exc_info=True)
 
 
 async def _purge_forever(app: FastAPI) -> None:
@@ -187,8 +201,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if settings.validation_worker
             else None
         )
+        # Sessions de compagnon (epic « Compagnons ») : une par personne, fermées à l'arrêt.
+        app.state.companion_sessions = CompanionSessions(
+            pool, app.state.crypto, app.state.companion_runtimes
+        )
         async with app.state.mcp_session_manager.run():
             yield
+        await app.state.companion_sessions.close_all()
         purge.cancel()
         if worker is not None:
             worker.cancel()
@@ -216,9 +235,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.collect_jobs = CollectJobs()
     # Surface MCP : un résolveur par sorte de jeton (clés d'API, puis OAuth) ;
     # un jeton qu'aucun ne reconnaît est refusé (fermé par défaut).
-    mcp_resolvers: list[CallerResolver] = [resolve_api_key, resolve_oauth_token]
+    mcp_resolvers: list[CallerResolver] = [
+        resolve_api_key,
+        resolve_oauth_token,
+        resolve_companion_token,
+    ]
     app.state.mcp_resolvers = mcp_resolvers
     app.state.mcp_session_manager = build_session_manager(app)
+    # Moteurs des compagnons du catalogue. La fabrique HTTP est relue à chaque
+    # appel : les tests la remplacent après la création de l'application.
+    app.state.companion_runtimes = {
+        GITHUB_COPILOT: CopilotRuntime(lambda: app.state.http_client_factory()),
+    }
 
     @app.get("/api/health")
     async def health(request: Request) -> Response:
@@ -299,6 +327,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_api_keys_router)
     app.include_router(api_oauth_router)
     app.include_router(api_agent_connections_router)
+    app.include_router(api_companions_router)
     # Flux OIDC : navigations du navigateur (redirections), pas de l'API JSON.
     app.include_router(oidc_login_router)
     # Bug 926b3dc1 : les composants d'édition sont revalidés à chaque chargement, pour

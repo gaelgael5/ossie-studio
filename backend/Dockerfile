@@ -18,6 +18,15 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY src ./src
 RUN uv sync --frozen --no-dev
 
+# Moteur du compagnon GitHub Copilot (epic « Compagnons ») : la CLI Copilot n'est pas
+# dans le paquet Python, le SDK la télécharge (sommes SHA-256 vérifiées). Téléchargée
+# ici, au build, pour l'architecture de l'image, et jamais à l'exécution : le premier
+# message d'une personne n'attend pas 200 Mo, et un conteneur sans accès à GitHub
+# Releases démarre quand même.
+ENV COPILOT_CLI_EXTRACT_DIR=/opt/copilot-runtime \
+    COPILOT_SKIP_CLI_DOWNLOAD=1
+RUN COPILOT_SKIP_CLI_DOWNLOAD=0 /app/.venv/bin/python -m copilot download-runtime
+
 USER app
 EXPOSE 8000
 # uvicorn lancé directement depuis le venv figé au build, et non par `uv run` :

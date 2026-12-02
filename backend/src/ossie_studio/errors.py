@@ -466,6 +466,15 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_version_raw_missing",
     "contract_version_source_missing",
     "contract_version_unavailable",
+    "companion_unknown",
+    "companion_not_accepted",
+    "companion_token_missing",
+    "companion_token_expired",
+    "companion_token_revoked",
+    "companion_no_license",
+    "companion_provider_unavailable",
+    "companion_busy",
+    "companion_turn_failed",
 )
 
 

@@ -37,6 +37,11 @@ class Primitive:
     # confirmation à la personne ; idempotent = le rejeu ne change rien.
     destructive: bool = False
     idempotent: bool = False
+    # Publie (fait entrer un changement dans la version de référence). Jamais
+    # donné à un compagnon, quel que soit son profil agent : garde-fou voulu au
+    # cadrage de l'epic « Compagnons » (Gael, 02/12/2026). Aucune primitive ne
+    # publie aujourd'hui ; le drapeau rend la règle vraie le jour où il en viendra une.
+    publishes: bool = False
 
 
 # L'ordre fixe l'affichage. Une primitive ajoutée ici n'est donnée à aucun
@@ -526,6 +531,7 @@ BY_ID: Mapping[str, Primitive] = {p.id: p for p in CATALOG}
 ALL_PRIMITIVES: frozenset[str] = frozenset(BY_ID)
 READ_PRIMITIVES: frozenset[str] = frozenset(p.id for p in CATALOG if p.access == "read")
 PERSON_ONLY: frozenset[str] = frozenset(p.id for p in CATALOG if p.person_only)
+PUBLISHING: frozenset[str] = frozenset(p.id for p in CATALOG if p.publishes)
 
 
 def is_known_primitive(primitive_id: str) -> bool:

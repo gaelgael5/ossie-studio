@@ -1,0 +1,36 @@
+"""Refus nommés du démarrage ou de la conduite d'une session de compagnon."""
+
+from __future__ import annotations
+
+# Un code par cause, pour que l'écran dise à la personne quoi faire (critère du
+# ticket d990a3d2 : jeton absent, expiré, révoqué, sans licence → codes distincts).
+COMPANION_UNKNOWN = "companion_unknown"
+COMPANION_NOT_ACCEPTED = "companion_not_accepted"
+COMPANION_TOKEN_MISSING = "companion_token_missing"  # noqa: S105 — un code, pas un secret
+COMPANION_TOKEN_EXPIRED = "companion_token_expired"  # noqa: S105 — un code, pas un secret
+COMPANION_TOKEN_REVOKED = "companion_token_revoked"  # noqa: S105 — un code, pas un secret
+COMPANION_NO_LICENSE = "companion_no_license"
+# Le fournisseur n'a pas pu être joint ou a répondu de façon inattendue : ni la
+# faute de la personne, ni celle de son jeton.
+COMPANION_PROVIDER_UNAVAILABLE = "companion_provider_unavailable"
+COMPANION_BUSY = "companion_busy"
+# Le moteur a échoué pendant un tour (modèle indisponible, quota…) : la session reste.
+COMPANION_TURN_FAILED = "companion_turn_failed"
+
+ERROR_CODES: tuple[str, ...] = (
+    COMPANION_UNKNOWN,
+    COMPANION_NOT_ACCEPTED,
+    COMPANION_TOKEN_MISSING,
+    COMPANION_TOKEN_EXPIRED,
+    COMPANION_TOKEN_REVOKED,
+    COMPANION_NO_LICENSE,
+    COMPANION_PROVIDER_UNAVAILABLE,
+    COMPANION_BUSY,
+    COMPANION_TURN_FAILED,
+)
+
+
+class CompanionError(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
