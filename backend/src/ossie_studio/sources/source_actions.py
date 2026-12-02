@@ -259,8 +259,8 @@ async def forget_source(
     """Une source a quitté la branche : le code descendu sur le volume des sources et
     l'index de collecte partent avec elle. Jamais appelée à la suppression d'une
     source publiée, qui n'existe encore que dans un brouillon (ticket 822c2080) :
-    ces données sont partagées par la branche, et abandonner le brouillon doit
-    rendre la source avec son index."""
+    ces données sont partagées par la branche, et la source doit garder son index
+    tant que sa suppression n'est pas publiée."""
     await downloader.remove(space_id, slug)
     await db_delete_scan_files(conn, space_id=space_id, branch_slug=branch_slug, source_slug=slug)
 

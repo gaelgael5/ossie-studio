@@ -369,3 +369,100 @@ async def test_route_des_impacts(sp: ApiSpace) -> None:
     assert r.status_code == 200, r.text
     assert r.json() == {"assets": [], "contracts": [], "datasets": []}
     assert (await sp.client.get(f"{sp.base}/sources/..%2Fx/impacts")).status_code in (404, 400)
+
+
+# --- Bout en bout : source publiée supprimée (ticket 4de5cdde) -----------------------------
+
+
+async def _readiness(app: FastAPI, sp: ApiSpace) -> dict[str, object]:
+    from tests.space_fixture import run_passes
+
+    await sp.client.post(f"{sp.base}/draft/validation/passes")
+    await run_passes(app)
+    r = await sp.client.get(f"{sp.base}/draft/readiness")
+    assert r.status_code == 200, r.text
+    data: dict[str, object] = r.json()
+    return data
+
+
+def _published_with_asset() -> dict[str, str]:
+    files = _files()
+    files["sources/app/assets/order.schema.yaml"] = files["sources/app/raw/order.schema.yaml"]
+    files["sources/app/assets/order.extend.yaml"] = "description: Commande.\n"
+    return files
+
+
+async def test_un_autre_utilisateur_voit_toujours_la_source(app: FastAPI, sp: ApiSpace) -> None:
+    from ossie_studio.drafts.workdir import DraftWorkdir
+    from ossie_studio.sources.service import read_sources_tree
+    from tests.conftest import create_plain_user
+
+    forge_edit(sp, _published_with_asset())
+    r = await sp.client.delete(f"{sp.base}/sources/app")
+    assert r.status_code == 204, r.text
+    await create_plain_user(app, "autre@example.org", "mot-de-passe-solide")
+    async with app.state.pool.acquire() as conn:
+        other = await conn.fetchval("SELECT id FROM users WHERE email = 'autre@example.org'")
+    view = DraftWorkdir(
+        app.state.workdir_manager,
+        app.state.draft_views,
+        app.state.pool,
+        other,
+        uuid.UUID(sp.branch_id),
+    )
+    entries = await view.read_branch(
+        uuid.UUID(sp.space_id), "work/principale", sp.url, "x", None, read_sources_tree
+    )
+    assert [e.slug for e in entries] == ["app"]
+    # Et pour l'auteur, elle a disparu.
+    assert (await sp.client.get(f"{sp.base}/sources")).json()["sources"] == []
+
+
+async def test_conflit_asset_modifie_ailleurs_garder_ou_supprimer(
+    app: FastAPI, sp: ApiSpace
+) -> None:
+    forge_edit(sp, _published_with_asset())
+    r = await sp.client.delete(f"{sp.base}/sources/app")
+    assert r.status_code == 204, r.text
+    # Un autre publie une modification de l'asset entre-temps.
+    forge_edit(sp, {"sources/app/assets/order.extend.yaml": "description: Commande client.\n"})
+    await set_credential(app, sp)
+    ready = await _readiness(app, sp)
+    assert "sources/app/assets/order.extend.yaml" in ready["conflicts"]  # type: ignore[operator]
+    refused = await sp.client.post(f"{sp.base}/draft/publish", json={"comment": "retire app"})
+    assert refused.status_code == 409
+    # La personne confirme la suppression : le conflit est levé, la publication passe.
+    r = await sp.client.post(
+        f"{sp.base}/draft/merge",
+        json={"path": "sources/app/assets/order.extend.yaml", "delete": True},
+    )
+    assert r.status_code == 200, r.text
+    assert (await _readiness(app, sp))["conflicts"] == []
+    r = await sp.client.post(f"{sp.base}/draft/publish", json={"comment": "retire app"})
+    assert r.status_code == 200, r.text
+    assert forge_read(sp, "sources/app/manifest.yaml") is None
+    assert forge_read(sp, "sources/app/assets/order.extend.yaml") is None
+
+
+async def test_contrat_lie_signale_sans_bloquer(app: FastAPI, sp: ApiSpace) -> None:
+    """Constat du ticket 4de5cdde : une version de contrat dont la source disparaît est
+    signalée dans l'espace Contrats ; la validation du brouillon ne la bloque pas."""
+    from ossie_studio.contrats.format import Contract, ContractVersion, dump_contract
+
+    files = _published_with_asset()
+    files["contrats/commandes/contrat.yaml"] = dump_contract(
+        Contract(
+            key="COMMANDES",
+            name="API commandes",
+            format="openapi",
+            versions=(ContractVersion(name="v1", source="app", path="api/openapi.yaml"),),
+        )
+    )
+    forge_edit(sp, files)
+    impacts = (await sp.client.get(f"{sp.base}/sources/app/impacts")).json()
+    assert [c["item"] for c in impacts["contracts"]] == ["v1"]
+    r = await sp.client.delete(f"{sp.base}/sources/app")
+    assert r.status_code == 204, r.text
+    await set_credential(app, sp)
+    ready = await _readiness(app, sp)
+    assert ready["reasons"] == []

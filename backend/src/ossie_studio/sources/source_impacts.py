@@ -6,13 +6,13 @@ recensement couvre, dans la vue de la personne :
 
 - les **assets** de la source, qui partent avec elle (ticket 74367161), en
   distinguant ceux qui portent du travail humain (un `.extend.yaml` non vide) ;
-- les **versions et documents de contrat** marqués depuis cette source, qui
-  deviendront invalides (`contract_version_source_missing`) ;
+- les **versions et documents de contrat** marqués depuis cette source, qui seront
+  signalés dans l'espace Contrats (`contract_version_source_missing`) ;
 - les **datasets de domaine** tirés d'un asset de la source ou de son raw
-  (`raw:<source>/…`), qui seront signalés.
+  (`raw:<source>/…`), signalés en avertissement par la validation.
 
-Décision : prévenir sans bloquer. La validation bloque déjà la publication ; bloquer
-aussi la suppression imposerait un ordre de corrections.
+Décision : prévenir sans bloquer. Ni l'un ni l'autre ne bloque la publication
+aujourd'hui (constat du ticket 4de5cdde, question posée à Gael).
 """
 
 from __future__ import annotations

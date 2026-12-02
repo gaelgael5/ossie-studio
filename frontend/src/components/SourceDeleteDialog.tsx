@@ -10,9 +10,9 @@ import { IconButton } from './IconButton'
 // Supprimer une source : la fenêtre dit d'abord ce qui en dépend (ticket 298a55a5,
 // Gael : « à la suppression d'une source il faut faire le tour de l'application pour
 // lister les impacts »). Les assets partent avec la source (ticket 74367161) ; les
-// contrats et domaines qui s'y réfèrent deviendront invalides. Décision : prévenir
-// sans bloquer, la validation bloquant déjà la publication. La suppression va dans le
-// brouillon.
+// contrats et domaines qui s'y réfèrent seront signalés (avertissements, la
+// publication n'est pas bloquée). Décision : prévenir sans bloquer. La suppression va
+// dans le brouillon.
 
 export function SourceDeleteDialog({
   spaceId,

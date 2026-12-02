@@ -49,7 +49,7 @@ describe('Supprimer une source : ce qui en dépend (ticket 298a55a5)', () => {
       'href',
       '/curation?source=app&path=order.schema.yaml',
     )
-    expect(screen.getByText('1 élément de contrat deviendra invalide')).toBeInTheDocument()
+    expect(screen.getByText('1 élément de contrat pointera vers une source absente')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'API commandes' })).toHaveAttribute('href', '/contrats/COMMANDES')
     expect(screen.getByText('1 dataset de domaine sera signalé')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Ventes' })).toHaveAttribute('href', '/domaines/ventes')

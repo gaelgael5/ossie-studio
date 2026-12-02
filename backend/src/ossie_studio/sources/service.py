@@ -126,7 +126,8 @@ def _remove_source_fn(slug: str) -> Callable[[Path], None]:
     pas réellement supprimer la source »). Garder les assets (ticket ce21a9e8)
     laissait des orphelins sous une source qui n'existe plus. La perte qui avait
     motivé ce choix (bug 206d434c) ne se reproduit plus : la suppression vit dans le
-    brouillon (l'abandonner rend tout), puis dans l'historique Git une fois publiée ;
+    brouillon (rien ne quitte la branche avant publication), puis dans l'historique
+    Git une fois publiée ;
     la fenêtre de suppression annonce les assets enrichis avant d'écrire."""
 
     def write(workdir: Path) -> None:
