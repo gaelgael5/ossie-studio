@@ -16,6 +16,7 @@ import { CredentialBlock } from '../components/CredentialBlock'
 import { DraftBlocks } from '../components/DraftTree'
 import { SourceChanges } from '../components/SourceChanges'
 import { ErrorList } from '../components/ErrorList'
+import { OrphanAssetsNotice } from '../components/OrphanAssetsNotice'
 import { ImpactsSection } from '../components/ImpactsSection'
 import { MergeDialog } from '../components/MergeDialog'
 import { PageHeader } from '../components/PageHeader'
@@ -357,6 +358,7 @@ export function PublishPage() {
           />
         ) : null}
         <PublicationQueue spaceId={spaceId} branchId={branchId} onNotes={setNotes} />
+        <OrphanAssetsNotice spaceId={spaceId} branchId={branchId} />
         {state.data ? (
           <>
             <ValidationProgress state={state.data} />

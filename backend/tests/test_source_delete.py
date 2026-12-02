@@ -111,3 +111,65 @@ async def test_assets_publies_marques_supprimes_dans_le_brouillon(sp: ApiSpace) 
     assert states["sources/app/assets/order.extend.yaml"] == "deleted"
     assert states["sources/app/manifest.yaml"] == "deleted"
     assert (await sp.client.get(f"{sp.base}/curation-assets")).json()["assets"] == []
+
+
+# --- Assets orphelins d'une source supprimée (ticket 014d0d80) ------------------------------
+
+
+def _orphans() -> dict[str, str]:
+    files = _files()
+    files["sources/old/assets/order.schema.yaml"] = files["sources/app/raw/order.schema.yaml"]
+    files["sources/old/assets/order.extend.yaml"] = "description: Commande.\n"
+    return files
+
+
+async def test_orphelins_listes_puis_supprimes_dans_le_brouillon(sp: ApiSpace) -> None:
+    forge_edit(sp, _orphans())
+    r = await sp.client.get(f"{sp.base}/sources/orphan-assets")
+    assert r.status_code == 200, r.text
+    assert r.json()["sources"] == [
+        {
+            "source": "old",
+            "files": [
+                "sources/old/assets/order.extend.yaml",
+                "sources/old/assets/order.schema.yaml",
+            ],
+        }
+    ]
+
+    r = await sp.client.delete(f"{sp.base}/sources/orphan-assets/old")
+    assert r.status_code == 204, r.text
+    assert (await sp.client.get(f"{sp.base}/sources/orphan-assets")).json()["sources"] == []
+    states = {
+        o["path"]: o["state"] for o in (await sp.client.get(f"{sp.base}/draft")).json()["objects"]
+    }
+    assert states == {
+        "sources/old/assets/order.extend.yaml": "deleted",
+        "sources/old/assets/order.schema.yaml": "deleted",
+    }
+    # Rejouer : plus rien à supprimer.
+    r = await sp.client.delete(f"{sp.base}/sources/orphan-assets/old")
+    assert r.status_code == 404
+
+
+async def test_une_source_vivante_nest_jamais_supprimee_par_ce_geste(sp: ApiSpace) -> None:
+    files = _files()
+    files["sources/app/assets/order.schema.yaml"] = files["sources/app/raw/order.schema.yaml"]
+    forge_edit(sp, files)
+    assert (await sp.client.get(f"{sp.base}/sources/orphan-assets")).json()["sources"] == []
+    r = await sp.client.delete(f"{sp.base}/sources/orphan-assets/app")
+    assert r.status_code == 404
+    assert (await sp.client.get(f"{sp.base}/draft")).json()["objects"] == []
+
+
+def test_validation_distingue_la_source_supprimee(tmp_path: Path) -> None:
+    from ossie_studio.drafts.validation import OrphanAssetRule
+
+    src = _source(tmp_path, with_asset=True)
+    (src / "raw" / "order.schema.yaml").unlink()
+    assert [f.message_code for f in OrphanAssetRule().check(tmp_path)] == ["asset_orphan"]
+    (src / "manifest.yaml").unlink()
+    found = OrphanAssetRule().check(tmp_path)
+    assert [(f.message_code, f.args) for f in found] == [
+        ("asset_source_missing", {"source": "app"})
+    ]

@@ -3304,6 +3304,15 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  // Assets restés sous une source supprimée (ticket 014d0d80).
+  listOrphanAssets: (spaceId: string, branchId: string) =>
+    apiFetch<{ sources: { source: string; files: string[] }[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/orphan-assets`,
+    ),
+  deleteOrphanAssets: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch(`/api/spaces/${spaceId}/branches/${branchId}/sources/orphan-assets/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    }),
   deleteSource: (spaceId: string, branchId: string, slug: string) =>
     apiFetch(`/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}`, {
       method: 'DELETE',

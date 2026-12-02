@@ -18,6 +18,7 @@ import { REMOVAL_REFRESH, useCanRemoveClasses } from '../components/FieldRuleCla
 import { AddToDomainDialog } from '../components/AddToDomainDialog'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
+import { OrphanAssetsNotice } from '../components/OrphanAssetsNotice'
 import { NoBranchNote } from '../components/NoBranchNote'
 import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
 import { useSession } from '../hooks'
@@ -315,6 +316,7 @@ function CurationScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
           />
         ) : null}
         <ErrorList messages={listing.error ? errorMessages(t, listing.error) : []} />
+        <OrphanAssetsNotice spaceId={spaceId} branchId={branchId} />
         {missing.map((d) => (
           <div key={d.name} className="banner banner-warn stack stack-tight" role="status">
             <strong>

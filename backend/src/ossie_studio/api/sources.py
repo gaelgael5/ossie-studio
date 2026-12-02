@@ -49,6 +49,8 @@ from ossie_studio.sources.service import (
     SourceNotFoundError,
     declare_source,
     delete_source,
+    list_orphan_assets,
+    remove_orphan_assets,
     update_source,
 )
 from ossie_studio.sources.source_error import SourceError
@@ -147,6 +149,52 @@ async def list_branch_sources(
             }
         )
     return {"sources": sources}
+
+
+@router.get("/orphan-assets")
+async def list_branch_orphan_assets(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: SourcesRead,
+    workdir: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+) -> dict[str, object]:
+    """Les assets restés sous une source qui n'existe plus (ticket 014d0d80), dans la
+    vue de l'utilisateur : un dossier par source, avec ses fichiers."""
+    slug = await _branch_slug(conn, space_id, branch_id)
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    try:
+        orphans = await list_orphan_assets(workdir, space, slug, username, token)
+    except WorkdirError as exc:
+        raise _workdir_http_error(exc) from None
+    return {"sources": [{"source": o.source, "files": list(o.files)} for o in orphans]}
+
+
+@router.delete("/orphan-assets/{slug}", status_code=204)
+async def delete_branch_orphan_assets(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: SourcesDeclare,
+    workdir: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+) -> None:
+    """Retire, dans le brouillon, le dossier d'une source supprimée qui ne garde que
+    ses assets ; refus `source_not_found` si la source existe ou n'a pas d'orphelins."""
+    branch_slug = await _branch_slug(conn, space_id, branch_id)
+    if not is_valid_source_slug(slug):
+        raise ApiError("source_not_found", status_code=404, slug=slug)
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    try:
+        await remove_orphan_assets(
+            workdir, space, branch_slug, username, token, user.email, user.email, slug
+        )
+    except SourceNotFoundError:
+        raise ApiError("source_not_found", status_code=404, slug=slug) from None
+    except WorkdirError as exc:
+        raise _workdir_http_error(exc) from None
 
 
 @router.post("", status_code=201)

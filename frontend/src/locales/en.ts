@@ -720,6 +720,7 @@ export const en = {
     validation_tag_removals_unreadable: 'tag removals: unreadable YAML file',
     validation_tag_removals_invalid: 'tag removals: malformed entry (object “source/file” and tag expected)',
     validation_ref_broken: 'broken reference to {{target}}',
+    validation_asset_source_missing: 'asset of a deleted source ({{source}})',
     validation_asset_orphan: 'asset without its raw',
     validation_domain_unreadable: 'domain {{domain}} unreadable ({{code}}): fix the domain document',
     validation_domain_incoherent: 'domain {{domain}} incoherent ({{code}} {{detail}}): open the domain to fix the relation or dataset',
@@ -3997,6 +3998,14 @@ export const en = {
     sourceSecretNote:
       'The secret never appears in a manifest: it is carried by the chosen connection.',
     editSource: 'Edit',
+    orphanAssetsTitle_one: 'Source “{{source}}” no longer exists: {{count}} asset file is left orphaned.',
+    orphanAssetsTitle_other: 'Source “{{source}}” no longer exists: {{count}} asset files are left orphaned.',
+    orphanAssetsHint: 'They were kept by an earlier source deletion. Declaring the source again under the same name finds them; otherwise, delete them.',
+    orphanAssetsRemove: 'Delete orphaned assets',
+    orphanAssetsConfirm_one: 'This file will be removed from your draft:',
+    orphanAssetsConfirm_other: 'These {{count}} files will be removed from your draft:',
+    orphanAssetsRemoveConfirm: 'Delete',
+    orphanAssetsRemoving: 'Deleting…',
     deleteSourceConfirm:
       'Delete this source? Its manifest, raw/ schemas and assets will be removed from your draft. Discarding the draft brings them back; once published, they remain in the Git history.',
     newGitSource: 'New Git source',

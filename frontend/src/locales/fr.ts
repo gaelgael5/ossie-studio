@@ -723,6 +723,7 @@ export const fr = {
     validation_tag_removals_unreadable: 'retraits de tags : fichier YAML illisible',
     validation_tag_removals_invalid: 'retraits de tags : entrée mal formée (object « source/fichier » et tag attendus)',
     validation_ref_broken: 'référence cassée vers {{target}}',
+    validation_asset_source_missing: 'asset d’une source supprimée ({{source}})',
     validation_asset_orphan: 'asset sans son raw',
     validation_domain_unreadable: 'domaine {{domain}} illisible ({{code}}) : corrigez le document du domaine',
     validation_domain_incoherent: 'domaine {{domain}} incohérent ({{code}} {{detail}}) : ouvrez le domaine pour corriger la relation ou le dataset',
@@ -4002,6 +4003,14 @@ export const fr = {
     sourceSecretNote:
       'Le secret n’apparaît jamais dans un manifeste : il est porté par la connexion choisie.',
     editSource: 'Modifier',
+    orphanAssetsTitle_one: 'La source « {{source}} » n’existe plus : {{count}} fichier d’asset reste orphelin.',
+    orphanAssetsTitle_other: 'La source « {{source}} » n’existe plus : {{count}} fichiers d’assets restent orphelins.',
+    orphanAssetsHint: 'Ils ont été gardés par une suppression de source antérieure. Redéclarer la source au même nom les retrouve ; sinon, supprimez-les.',
+    orphanAssetsRemove: 'Supprimer les assets orphelins',
+    orphanAssetsConfirm_one: 'Ce fichier sera retiré de votre brouillon :',
+    orphanAssetsConfirm_other: 'Ces {{count}} fichiers seront retirés de votre brouillon :',
+    orphanAssetsRemoveConfirm: 'Supprimer',
+    orphanAssetsRemoving: 'Suppression…',
     deleteSourceConfirm:
       'Supprimer cette source ? Son manifeste, ses schémas raw/ et ses assets seront retirés de votre brouillon. Abandonner le brouillon les rend ; une fois publiés, ils restent dans l’historique Git.',
     newGitSource: 'Nouvelle source Git',
