@@ -2069,6 +2069,8 @@ export const fr = {
     cartoSeqBlock_break: 'Interruption',
     cartoSeqBlock_rect: 'Zone',
     cartoSeqToolsObjects: 'Objets de la cartographie',
+    cartoSeqToolsGroup_one: '{{label}} : {{count}} objet',
+    cartoSeqToolsGroup_other: '{{label}} : {{count}} objets',
     cartoSeqObjectsHint: 'Un clic ajoute un participant qui représente l’objet.',
     cartoSeqObjectsSearch: 'Rechercher un objet…',
     cartoSeqObjectsEmpty: 'Aucun objet ne correspond.',

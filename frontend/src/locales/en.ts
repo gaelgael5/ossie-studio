@@ -2064,6 +2064,8 @@ export const en = {
     cartoSeqBlock_break: 'Break',
     cartoSeqBlock_rect: 'Area',
     cartoSeqToolsObjects: 'Map objects',
+    cartoSeqToolsGroup_one: '{{label}}: {{count}} object',
+    cartoSeqToolsGroup_other: '{{label}}: {{count}} objects',
     cartoSeqObjectsHint: 'A click adds a participant that represents the object.',
     cartoSeqObjectsSearch: 'Search an object…',
     cartoSeqObjectsEmpty: 'No matching object.',

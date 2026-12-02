@@ -15,6 +15,7 @@ import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/un
 import { longDate } from './dates'
 import { cartoObjectPath } from './ObjectsTab'
 import { AttachSequenceDialog } from './SequenceDialogs'
+import { SplitPane } from '../components/SplitPane'
 import { SequenceEditor } from './SequenceEditor'
 import type { SequenceView } from './SequenceEditor'
 import { SequenceInspector } from './SequenceInspector'
@@ -350,68 +351,91 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
               ))}
             </div>
           </div>
-          <div className={`carto-seq-layout${editing ? '' : ' carto-seq-layout-readonly'}`}>
-            {editing ? (
-              <SequenceToolbox
-                objects={tools.data?.objets ?? []}
-                participants={model.participants}
-                selection={selection}
-                placed={placed}
-                disabled={!ready}
-                onAddObject={addObject}
-                onAddParticipant={addParticipant}
-                onAddMessage={addMessage}
-                onAddNote={addNote}
-                onWrap={wrap}
-              />
-            ) : null}
-            <div className="carto-seq-main">
-              {content.isLoading ? <p className="muted">{t('loading')}</p> : null}
-              {content.data ? (
-                <SequenceEditor
-                  mermaid={content.data.mermaid}
-                  extend={content.data.extend}
-                  view={view}
-                  readOnly={!editing}
-                  onChanged={() => {
-                    if (editing) setDirty(true)
-                    refresh()
-                  }}
-                  onSelect={(selected) => {
-                    applyRef.current = selected.apply
-                    setSelection(selected.items)
-                    if (element.current) setModel(element.current.getModel())
-                  }}
-                  onReady={(opened) => {
-                    element.current = opened
-                    applyRef.current = null
-                    setReady(true)
-                    setDirty(false)
-                    setSelection([])
-                    setModel(opened.getModel())
-                  }}
-                />
-              ) : null}
-            </div>
-            <aside className="carto-seq-inspector" aria-label={t('cartoSeqInspector')}>
-              <SequenceInspector
-                selection={selection}
-                participants={model.participants}
-                tools={tools.data}
-                references={content.data?.references ?? []}
-                readOnly={!editing}
-                summary={
-                  data ? (
-                    <SequenceSummary sequence={data} participants={model.participants.length} messages={messagesCount} />
-                  ) : null
+          {/* Barres de séparation (Gael : « le diagramme juste séparé de la boîte à outils
+              de gauche avec une splitbar pour resizer, et une autre sur la séparation avec la
+              propertyGrid ») : deux SplitPane imbriqués, largeurs retenues par personne. */}
+          {(() => {
+            const centre = (
+              <SplitPane
+                id="carto-sequence-inspector"
+                defaultRatio={0.78}
+                className="carto-seq-split"
+                left={
+                  <div className="carto-seq-main">
+                    {content.isLoading ? <p className="muted">{t('loading')}</p> : null}
+                    {content.data ? (
+                      <SequenceEditor
+                        mermaid={content.data.mermaid}
+                        extend={content.data.extend}
+                        view={view}
+                        readOnly={!editing}
+                        onChanged={() => {
+                          if (editing) setDirty(true)
+                          refresh()
+                        }}
+                        onSelect={(selected) => {
+                          applyRef.current = selected.apply
+                          setSelection(selected.items)
+                          if (element.current) setModel(element.current.getModel())
+                        }}
+                        onReady={(opened) => {
+                          element.current = opened
+                          applyRef.current = null
+                          setReady(true)
+                          setDirty(false)
+                          setSelection([])
+                          setModel(opened.getModel())
+                        }}
+                      />
+                    ) : null}
+                  </div>
                 }
-                onApply={apply}
-                onAddBranch={(id) => act((editor) => editor.addBranch(id, ''))}
-                onUnwrap={(id) => act((editor) => editor.unwrap(id))}
-                onRemove={(id) => act((editor) => editor.remove([id]))}
+                right={
+                  <aside className="carto-seq-inspector" aria-label={t('cartoSeqInspector')}>
+                    <SequenceInspector
+                      selection={selection}
+                      participants={model.participants}
+                      tools={tools.data}
+                      references={content.data?.references ?? []}
+                      readOnly={!editing}
+                      summary={
+                        data ? (
+                          <SequenceSummary sequence={data} participants={model.participants.length} messages={messagesCount} />
+                        ) : null
+                      }
+                      onApply={apply}
+                      onAddBranch={(id) => act((editor) => editor.addBranch(id, ''))}
+                      onUnwrap={(id) => act((editor) => editor.unwrap(id))}
+                      onRemove={(id) => act((editor) => editor.remove([id]))}
+                    />
+                  </aside>
+                }
               />
-            </aside>
-          </div>
+            )
+            if (!editing) return centre
+            return (
+              <SplitPane
+                id="carto-sequence-toolbox"
+                defaultRatio={0.17}
+                className="carto-seq-split"
+                left={
+                  <SequenceToolbox
+                    objects={tools.data?.objets ?? []}
+                    participants={model.participants}
+                    selection={selection}
+                    placed={placed}
+                    disabled={!ready}
+                    onAddObject={addObject}
+                    onAddParticipant={addParticipant}
+                    onAddMessage={addMessage}
+                    onAddNote={addNote}
+                    onWrap={wrap}
+                  />
+                }
+                right={centre}
+              />
+            )
+          })()}
         </>
       ) : null}
       {attaching && data ? (
