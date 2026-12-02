@@ -477,3 +477,54 @@ Le composant `urban-bpmn` (paquet `urban-bpmn==0.1.2`) est servi par l'applicati
 - **Enregistrer** (`PUT …/{clé}`, Ctrl+S) : le XML rendu par le composant, contrôlé comme
   tout processus (BPMN lisible, dessin, clés existantes et du bon type) ; refusé sinon,
   rien n'est écrit. Sans `cartographie:write` : lecture seule.
+
+## Un diagramme de séquence
+
+Epic « Cartographie — diagrammes de séquence » (docflow 49fadefc), enabler 587af259. Code :
+`cartographie/sequence.py`. Aligné sur la décision DMN : clé propre, un répertoire par type
+de document, rattachement écrit dans le document, import possible non rattaché.
+
+- **Un couple de fichiers** dans `cartographie/sequences/` : le diagramme en **Mermaid
+  pur** `<clé en minuscules>.mmd` (`sequenceDiagram`) et son **annexe** facultative
+  `<clé en minuscules>.extend.yaml`. Format défini par le contrat du composant
+  `urban-sequence` (`formats.diagramme`, `formats.annexe`). La clé suit la règle des clés
+  de la cartographie (préfixe d'usage `SEQ-`) ; elle n'est écrite que dans le nom des
+  fichiers.
+- **Le Mermaid n'est pas analysé par Ossie** (décision de Gael : pas de parseur Mermaid
+  dans Ossie) : il est écrit tel quel ; seul son en-tête est vérifié (`sequenceDiagram`,
+  après les lignes vides, les commentaires `%%` et l'en-tête `---`). Il ne contient rien
+  de propre à Ossie et reste lisible par n'importe quel outil Mermaid.
+- **Ce qui est propre à Ossie va dans l'annexe**, sous des clés que le composant conserve
+  sans les lire :
+
+  ```yaml
+  version: 1
+  nom: Passage de commande                          # le nom de la séquence
+  detaille: interaction-applicative/INT-COMMANDE    # l'objet Interaction détaillé
+  items:
+    C:                                              # alias d'un participant
+      description: Le **site** de vente.            # (clé du composant)
+      objet: application/APP-BOUTIQUE               # l'objet qu'il représente
+    m-7f3a:                                         # id d'un message
+      flux: flux/FLX-COMMANDE                       # la relation Flux qu'il porte
+  ```
+
+  Les références s'écrivent `<type>/<CLÉ>`, comme les extrémités d'une relation. L'annexe
+  est réécrite sur son texte (seules les lignes qui changent bougent : descriptions,
+  commentaires et clés inconnues sont gardés).
+- **Participants** : un objet de **n'importe quel type** (Gael, 2 décembre 2026 : « on
+  laisse ouvert » ; ticket de rappel « Participants d'une séquence : quels types d'objets
+  autoriser »).
+- **Contrôles à la lecture** (item en cause) : `sequence_unreadable`,
+  `sequence_not_mermaid`, `sequence_annex_unreadable`, `sequence_annex_version_unknown`,
+  `sequence_detail_unknown`, `sequence_detail_not_sequence` (le type de l'objet ne porte
+  pas `x-details: sequence`), `sequence_object_unknown`,
+  `sequence_object_not_on_participant` (`objet` sur un message, une note ou un bloc,
+  reconnus à leur id `m-`, `n-`, `b-`), `sequence_flow_unknown`, `sequence_flow_not_flow`
+  (la relation ne repose pas sur Flow), `sequence_flow_not_on_message`. Qu'un alias ou un
+  id de l'annexe existe dans le Mermaid demande le parseur du paquet `urban-sequence` :
+  ce contrôle viendra avec lui.
+- **Écriture** (`save_sequence`) : refus nommés `sequence_key_invalid`, `sequence_exists`,
+  `sequence_not_found`, `sequence_not_mermaid`, `sequence_annex_unreadable`,
+  `sequence_invalid` ; rien n'est écrit en cas de refus. Supprimer retire les deux
+  fichiers, jamais les objets cités.
