@@ -13,8 +13,10 @@ import type { SequenceBlockType, SequenceItem, SequenceParticipant } from './urb
 // - « Encadrer la sélection » : les blocs (si / sinon, optionnel, boucle, parallèle,
 //   critique, interruption, zone) autour des messages et notes sélectionnés ;
 // - « Objets de la cartographie » : tous les objets de l'espace (Gael : « en attendant on
-//   voit tout dans la boîte à outils »), avec une recherche ; un clic ajoute un participant
-//   qui représente l'objet.
+//   voit tout dans la boîte à outils »), rangés par type de l'espace dans des groupes
+//   repliés (Gael : « regarde ce qu'on a fait pour les modèles sur urban-archimate » :
+//   un groupe par type, dans l'ordre des libellés de type), avec une recherche qui ouvre
+//   les groupes où elle trouve ; un clic ajoute un participant qui représente l'objet.
 
 interface Props {
   objects: CartoSequenceObjectTool[]
@@ -44,6 +46,8 @@ export function SequenceToolbox({
 }: Props) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
+  // Les groupes ouverts à la main (repliés par défaut).
+  const [opened, setOpened] = useState<Set<string>>(() => new Set())
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   // Les participants sélectionnés dans le dessin proposent l'émetteur et le destinataire.
@@ -60,6 +64,14 @@ export function SequenceToolbox({
   const wrappable = selection.some((i) => i.kind !== 'participant')
   const needle = asciiLower(search.trim())
   const shown = objects.filter((o) => !needle || asciiLower(`${o.name} ${o.key} ${o.type_label}`).includes(needle))
+  const groups = groupByType(shown)
+  const toggle = (type: string) =>
+    setOpened((current) => {
+      const next = new Set(current)
+      if (next.has(type)) next.delete(type)
+      else next.add(type)
+      return next
+    })
   const nameOf = (id: string) => participants.find((p) => p.id === id)?.label || id
   return (
     <aside className="panel carto-dmn-toolbox carto-seq-toolbox" aria-label={t('cartoSeqToolbox')}>
@@ -152,27 +164,78 @@ export function SequenceToolbox({
           onChange={(e) => setSearch(e.target.value)}
         />
         {shown.length === 0 ? <p className="muted small">{t('cartoSeqObjectsEmpty')}</p> : null}
-        <ul className="carto-dmn-tools">
-          {shown.map((tool) => (
-            <li key={tool.ref}>
-              <button
-                type="button"
-                className="carto-dmn-tool"
-                disabled={disabled}
-                aria-label={t('cartoSeqAddObject', { name: tool.name })}
-                onClick={() => onAddObject(tool)}
-              >
-                {tool.icon ? <ArchimateIcon svg={tool.icon} /> : null}
-                <span className="carto-dmn-tool-text">
-                  <span className="carto-dmn-tool-name">{tool.name}</span>
-                  <span className="muted small">{`${tool.key} · ${tool.type_label}`}</span>
-                  {placed.has(tool.ref) ? <span className="carto-dmn-tool-element">{t('cartoSeqPlaced')}</span> : null}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="carto-seq-groups">
+          {groups.map((group) => {
+            // Une recherche ouvre les groupes où elle trouve ; sinon, seuls ceux ouverts à la main.
+            const open = needle !== '' || opened.has(group.type)
+            const listId = `carto-seq-group-${group.type}`
+            return (
+              <div key={group.type} className="carto-seq-group">
+                <button
+                  type="button"
+                  className="carto-seq-group-head"
+                  aria-expanded={open}
+                  aria-controls={listId}
+                  aria-label={t('cartoSeqToolsGroup', { label: group.label, count: group.tools.length })}
+                  onClick={() => toggle(group.type)}
+                >
+                  <span className="carto-seq-group-chevron" aria-hidden="true">
+                    {open ? '▾' : '▸'}
+                  </span>
+                  {group.icon ? <ArchimateIcon svg={group.icon} /> : null}
+                  <span className="carto-seq-group-label">{group.label}</span>
+                  <span className="carto-seq-group-count">{group.tools.length}</span>
+                </button>
+                {open ? (
+                  <ul id={listId} className="carto-dmn-tools">
+                    {group.tools.map((tool) => (
+                      <li key={tool.ref}>
+                        <button
+                          type="button"
+                          className="carto-dmn-tool"
+                          disabled={disabled}
+                          aria-label={t('cartoSeqAddObject', { name: tool.name })}
+                          onClick={() => onAddObject(tool)}
+                        >
+                          {tool.icon ? <ArchimateIcon svg={tool.icon} /> : null}
+                          <span className="carto-dmn-tool-text">
+                            <span className="carto-dmn-tool-name">{tool.name}</span>
+                            <span className="muted small">{tool.key}</span>
+                            {placed.has(tool.ref) ? (
+                              <span className="carto-dmn-tool-element">{t('cartoSeqPlaced')}</span>
+                            ) : null}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
       </section>
     </aside>
+  )
+}
+
+interface ToolGroup {
+  type: string
+  label: string
+  icon: string
+  tools: CartoSequenceObjectTool[]
+}
+
+/** Les objets rangés par type de l'espace, comme la boîte à outils d'un modèle : les groupes
+ * dans l'ordre des libellés de type, les objets dans l'ordre reçu (par nom). */
+export function groupByType(tools: CartoSequenceObjectTool[]): ToolGroup[] {
+  const byType = new Map<string, ToolGroup>()
+  for (const tool of tools) {
+    const group = byType.get(tool.type)
+    if (group) group.tools.push(tool)
+    else byType.set(tool.type, { type: tool.type, label: tool.type_label, icon: tool.icon, tools: [tool] })
+  }
+  return [...byType.values()].sort(
+    (a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }) || a.type.localeCompare(b.type),
   )
 }

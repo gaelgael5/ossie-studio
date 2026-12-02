@@ -4841,23 +4841,80 @@ urban-dmn {
   font-size: 11px;
   color: var(--primary);
 }
+/* Boîte à outils d'une séquence : les objets rangés par type, en groupes repliables
+   (comme la boîte à outils d'un modèle dans urban-archimate). */
+.carto-seq-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.carto-seq-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.carto-seq-group-head:hover,
+.carto-seq-group-head:focus-visible {
+  border-color: var(--primary);
+}
+.carto-seq-group-chevron {
+  width: 10px;
+  color: var(--muted);
+}
+.carto-seq-group-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.carto-seq-group-count {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.carto-seq-group .carto-dmn-tools {
+  margin: 4px 0 2px 12px;
+}
 /* L'éditeur d'une séquence : la boîte à outils d'Ossie à gauche, le composant
    urban-sequence au milieu, le panneau de propriétés d'Ossie à droite. Les marges de
    10 px et la hauteur de la fenêtre viennent des règles de la page d'un modèle
    (`.carto-model-page`) ; les trois colonnes prennent la hauteur restante. */
-.carto-seq-layout {
+/* Deux SplitPane imbriqués (boîte à outils | diagramme | propriétés) : chacun prend la
+   hauteur restante de la page, ses côtés aussi ; le premier suit les règles de
+   `.carto-model-page > .split-pane`, celles-ci valent aussi pour le second. */
+.carto-sequence-page .carto-seq-split {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(220px, 260px) minmax(0, 1fr) minmax(260px, 340px);
-  grid-template-rows: minmax(0, 1fr);
-  gap: 12px;
   align-items: stretch;
+  grid-template-rows: minmax(0, 1fr);
   margin-top: 8px;
 }
-/* Lecture seule : pas de boîte à outils. */
-.carto-seq-layout.carto-seq-layout-readonly {
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+.carto-sequence-page .carto-seq-split .carto-seq-split {
+  height: 100%;
+  margin-top: 0;
+}
+.carto-sequence-page .carto-seq-split > .split-pane-side {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.carto-sequence-page .carto-seq-split > .split-pane-side > .carto-dmn-toolbox,
+.carto-sequence-page .carto-seq-split > .split-pane-side > .carto-seq-main,
+.carto-sequence-page .carto-seq-split > .split-pane-side > .carto-seq-inspector {
+  flex: 1;
+  min-height: 0;
 }
 .carto-seq-main {
   min-width: 0;
@@ -4887,12 +4944,8 @@ urban-dmn {
   overflow: auto;
   padding: 2px 4px 8px 0;
 }
+/* Trop étroit : les SplitPane empilent leurs côtés ; l'éditeur garde une hauteur. */
 @media (max-width: 1100px) {
-  .carto-seq-layout,
-  .carto-seq-layout.carto-seq-layout-readonly {
-    grid-template-columns: 1fr;
-    grid-template-rows: none;
-  }
   .carto-seq-editor {
     height: 70vh;
   }
