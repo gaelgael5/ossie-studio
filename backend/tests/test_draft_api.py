@@ -13,6 +13,8 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from ossie_studio.drafts import archive as archive_module
+from ossie_studio.drafts.store import git_blob_sha
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 # Un objet que l'écran écrit sans réseau : un contrat de l'espace Contrats (la source
@@ -126,7 +128,14 @@ async def test_archive_contient_le_brouillon_et_rien_d_autre(sp: ApiSpace) -> No
     assert manifest["files_dir"] == "fichiers"
     assert manifest["branch"]["id"] == sp.branch_id
     assert manifest["space"]["id"] == sp.space_id
-    assert manifest["objects"] == [{"path": MANIFEST, "state": "created", "base_blob": None}]
+    [obj] = manifest["objects"]
+    assert {k: obj[k] for k in ("path", "state", "base_blob")} == {
+        "path": MANIFEST,
+        "state": "created",
+        "base_blob": None,
+    }
+    assert obj["blob"] == git_blob_sha(files[f"fichiers/{MANIFEST}"])
+    assert manifest["signature"]
 
 
 async def test_archive_suppression_et_modification(sp: ApiSpace) -> None:
@@ -158,3 +167,169 @@ async def test_archive_ne_touche_pas_le_brouillon(sp: ApiSpace) -> None:
     response = await sp.client.get(f"{sp.base}/draft/archive")
     assert response.status_code == 200, response.text
     assert await _draft(sp) == before
+
+
+# --- Restaurer une sauvegarde --------------------------------------------------------------
+
+
+async def _backup(sp: ApiSpace) -> bytes:
+    response = await sp.client.get(f"{sp.base}/draft/archive")
+    assert response.status_code == 200, response.text
+    return response.content
+
+
+async def _restore(sp: ApiSpace, content: bytes) -> Any:
+    files = {"file": ("sauvegarde.zip", content, "application/zip")}
+    return await sp.client.post(f"{sp.base}/draft/archive", files=files)
+
+
+def _rewrite(content: bytes, change: Any) -> bytes:
+    """L'archive avec ses entrées passées par `change(nom, octets) -> octets | None`."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(content)) as src, zipfile.ZipFile(out, "w") as dst:
+        for name in src.namelist():
+            data = change(name, src.read(name))
+            if data is not None:
+                dst.writestr(name, data)
+    return out.getvalue()
+
+
+def _edit_manifest(content: bytes, edit: Any) -> bytes:
+    def change(name: str, data: bytes) -> bytes:
+        if name != "brouillon.json":
+            return data
+        manifest = json.loads(data)
+        edit(manifest)
+        return json.dumps(manifest).encode()
+
+    return _rewrite(content, change)
+
+
+async def test_restaurer_rend_un_brouillon_vide(sp: ApiSpace) -> None:
+    await _declare(sp)
+    saved = await _backup(sp)
+    deleted = await sp.client.delete(f"{sp.base}/contrats/CTR-X")
+    assert deleted.status_code == 204, deleted.text
+    assert (await _draft(sp))["count"] == 0
+    response = await _restore(sp, saved)
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "restored": [MANIFEST],
+        "identical": [],
+        "replaced": [],
+        "changed_upstream": [],
+    }
+    draft = await _draft(sp)
+    assert draft["objects"] == [{"path": MANIFEST, "state": "created", "changed_upstream": False}]
+    contracts = (await sp.client.get(f"{sp.base}/contrats")).json()["contracts"]
+    assert [c["key"] for c in contracts] == ["CTR-X"]
+
+
+async def test_restaurer_remplace_la_version_du_brouillon(sp: ApiSpace) -> None:
+    await _declare(sp)
+    saved = await _backup(sp)
+    patched = await sp.client.patch(f"{sp.base}/contrats/CTR-X", json={"name": "Autre nom"})
+    assert patched.status_code == 200, patched.text
+    response = await _restore(sp, saved)
+    assert response.status_code == 200, response.text
+    assert response.json()["replaced"] == [MANIFEST]
+    _manifest_after, files = _archive(await _backup(sp))
+    _manifest_before, files_before = _archive(saved)
+    assert files == files_before
+
+
+async def test_restaurer_garde_le_reste_du_brouillon(sp: ApiSpace) -> None:
+    await _declare(sp)
+    saved = await _backup(sp)
+    await _declare(sp, "CTR-W")
+    response = await _restore(sp, saved)
+    assert response.status_code == 200, response.text
+    paths = [o["path"] for o in (await _draft(sp))["objects"]]  # type: ignore[union-attr]
+    assert paths == ["contrats/ctr-w/contrat.yaml", MANIFEST]
+
+
+async def test_restaurer_base_changee_signalee(sp: ApiSpace) -> None:
+    forge_edit(sp, {"contrats/ctr-y/contrat.yaml": _manifest("CTR-Y", "Y")})
+    put = await sp.client.patch(f"{sp.base}/contrats/CTR-Y", json={"name": "Y modifié"})
+    assert put.status_code == 200, put.text
+    saved = await _backup(sp)
+    forge_edit(sp, {"contrats/ctr-y/contrat.yaml": _manifest("CTR-Y", "Y publié ailleurs")})
+    response = await _restore(sp, saved)
+    assert response.status_code == 200, response.text
+    assert response.json()["changed_upstream"] == ["contrats/ctr-y/contrat.yaml"]
+    assert (await _draft(sp))["changed_upstream_count"] == 1
+
+
+async def test_restaurer_ce_qui_est_deja_publie_n_ajoute_rien(sp: ApiSpace) -> None:
+    await _declare(sp)
+    saved = await _backup(sp)
+    _m, files = _archive(saved)
+    forge_edit(sp, {MANIFEST: files[f"fichiers/{MANIFEST}"].decode()})
+    response = await _restore(sp, saved)
+    assert response.status_code == 200, response.text
+    assert response.json()["identical"] == [MANIFEST]
+    assert response.json()["restored"] == []
+
+
+async def test_restaurer_archive_retouchee_refusee(sp: ApiSpace) -> None:
+    await _declare(sp)
+    saved = await _backup(sp)
+    edited = _rewrite(
+        saved, lambda name, data: data + b"# ajout\n" if name.startswith("fichiers/") else data
+    )
+    response = await _restore(sp, edited)
+    assert response.status_code == 400
+    assert response.json()["error"] == "draft_archive_tampered"
+
+    def add_object(manifest: dict[str, Any]) -> None:
+        manifest["objects"].append(
+            {
+                "path": "governance/tags/x.yaml",
+                "state": "deleted",
+                "base_blob": "a" * 40,
+                "blob": None,
+            }
+        )
+
+    response = await _restore(sp, _edit_manifest(saved, add_object))
+    assert response.json()["error"] == "draft_archive_tampered"
+    out = io.BytesIO(saved)
+    with zipfile.ZipFile(out, "a") as archive:
+        archive.writestr("fichiers/governance/tags/x.yaml", b"label: x\n")
+    response = await _restore(sp, out.getvalue())
+    assert response.json()["error"] == "draft_archive_tampered"
+    assert (await _draft(sp))["count"] == 1
+
+
+async def test_restaurer_autre_branche_ou_autre_compte_refusee(sp: ApiSpace) -> None:
+    await _declare(sp)
+    saved = await _backup(sp)
+
+    def other_branch(manifest: dict[str, Any]) -> None:
+        manifest["branch"]["id"] = "00000000-0000-0000-0000-000000000001"
+
+    response = await _restore(sp, _edit_manifest(saved, other_branch))
+    assert response.status_code == 409
+    assert response.json()["error"] == "draft_archive_other_branch"
+    assert response.json()["error_args"]["branch"]
+
+    def other_user(manifest: dict[str, Any]) -> None:
+        manifest["user_id"] = "00000000-0000-0000-0000-000000000002"
+
+    response = await _restore(sp, _edit_manifest(saved, other_user))
+    assert response.status_code == 403
+    assert response.json()["error"] == "draft_archive_other_user"
+
+
+async def test_restaurer_fichier_illisible_ou_trop_gros(
+    sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    response = await _restore(sp, b"pas un zip")
+    assert response.status_code == 400
+    assert response.json()["error"] == "draft_archive_invalid"
+    await _declare(sp)
+    saved = await _backup(sp)
+    monkeypatch.setattr(archive_module, "MAX_TOTAL_BYTES", 10)
+    response = await _restore(sp, saved)
+    assert response.status_code == 413
+    assert response.json()["error"] == "draft_archive_too_large"

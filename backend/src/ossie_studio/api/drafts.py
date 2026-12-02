@@ -1,10 +1,12 @@
 """Brouillon de la personne connectée sur une branche : résumé, signal « a
-changé côté publié » objet par objet, et préparation de la publication (fusion,
-impacts, journal de validation). La règle métier vit dans
-`drafts/preparation.py`, partagée avec la publication et l'agent."""
+changé côté publié » objet par objet, sauvegarde et restauration en archive, et
+préparation de la publication (fusion, impacts, journal de validation). La règle
+métier vit dans `drafts/preparation.py`, partagée avec la publication et l'agent, et
+dans `drafts/archive.py` pour l'archive."""
 
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import uuid
 from collections.abc import Iterator
@@ -12,7 +14,7 @@ from datetime import UTC, datetime
 from typing import IO, Annotated, Any
 
 import structlog
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -24,7 +26,12 @@ from ossie_studio.doc_index.queue import PUBLICATION_PAGE, queue_state, request_
 from ossie_studio.doc_index.state import DEFAULT_LIMIT, FILTERS, MAX_LIMIT
 from ossie_studio.doc_index.store import ViewKey, db_view_summary
 from ossie_studio.drafts import preparation
-from ossie_studio.drafts.archive import archive_filename, write_draft_archive
+from ossie_studio.drafts.archive import (
+    archive_filename,
+    read_draft_archive,
+    restore_draft_archive,
+    write_draft_archive,
+)
 from ossie_studio.drafts.preparation import changed_upstream
 from ossie_studio.drafts.store import db_get_draft, db_list_objects
 from ossie_studio.drafts.validation import blocking
@@ -99,6 +106,7 @@ def _stream_file(handle: IO[bytes]) -> Iterator[bytes]:
 @router.get("/archive")
 async def download_draft_archive(
     conn: ConnDep,
+    crypto: CryptoDep,
     _: SpacesRead,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
@@ -106,7 +114,7 @@ async def download_draft_archive(
 ) -> StreamingResponse:
     """Sauvegarde de MON brouillon sur la branche, en zip : les fichiers créés ou
     modifiés sous `fichiers/`, et `brouillon.json` (objets et états, suppressions
-    comprises). Rien de la branche publiée ; le brouillon n'est pas touché."""
+    comprises, signé). Rien de la branche publiée ; le brouillon n'est pas touché."""
     draft = await db_get_draft(conn, workdir.user_id, branch_id)
     if draft is None or draft.space_id != space_id:
         raise ApiError("draft_empty", status_code=404)
@@ -117,7 +125,7 @@ async def download_draft_archive(
     at = datetime.now(UTC)
     handle = tempfile.SpooledTemporaryFile(max_size=_ARCHIVE_SPOOL_BYTES)
     try:
-        count = await write_draft_archive(conn, draft, space, branch, handle, at=at)
+        count = await write_draft_archive(conn, crypto, draft, space, branch, handle, at=at)
         if count == 0:
             raise ApiError("draft_empty", status_code=404)
         size = handle.tell()
@@ -135,6 +143,42 @@ async def download_draft_archive(
             "Content-Length": str(size),
         },
     )
+
+
+def _workdir_status(code: str) -> int:
+    if code == "worktree_busy":
+        return 409
+    # Objet refusé par le brouillon (chemin, taille) : la faute est dans l'archive.
+    return 400 if code.startswith("draft_") else 502
+
+
+@router.post("/archive")
+async def restore_draft_archive_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: SpacesRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    file: UploadFile,
+) -> dict[str, object]:
+    """Restaure une sauvegarde de MON brouillon : seulement une archive produite par
+    Ossie pour moi sur cette branche, non retouchée. Pour un même fichier, la version
+    sauvegardée remplace celle du brouillon ; le reste du brouillon est gardé. Un
+    objet dont la base a changé depuis est signalé, à régler dans la fusion."""
+    objects = await asyncio.to_thread(
+        read_draft_archive,
+        file.file,
+        crypto,
+        user_id=workdir.user_id,
+        space_id=space_id,
+        branch_id=branch_id,
+    )
+    try:
+        result = await restore_draft_archive(conn, crypto, workdir, space_id, branch_id, objects)
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=_workdir_status(exc.code)) from None
+    return result.payload()
 
 
 # --- Fusion ------------------------------------------------------------------
