@@ -155,19 +155,22 @@ def _workdir_status(code: str) -> int:
 async def restore_draft_archive_route(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: SpacesRead,
+    user: SpacesRead,
     workdir: DraftWorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     file: UploadFile,
 ) -> dict[str, object]:
     """Restaure une sauvegarde : ses objets sont redéposés dans MON brouillon, puis
-    suivent le circuit ordinaire. Pour un même fichier, la version de l'archive
+    suivent le circuit ordinaire. Refusée si elle touche un domaine où je n'ai pas le
+    droit d'écrire. Pour un même fichier, la version de l'archive
     remplace celle du brouillon ; le reste du brouillon est gardé. Un objet dont la
     base a changé depuis est signalé, à régler dans la fusion."""
     objects = await asyncio.to_thread(read_draft_archive, file.file)
     try:
-        result = await restore_draft_archive(conn, crypto, workdir, space_id, branch_id, objects)
+        result = await restore_draft_archive(
+            conn, crypto, workdir, user, space_id, branch_id, objects
+        )
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=_workdir_status(exc.code)) from None
     return result.payload()

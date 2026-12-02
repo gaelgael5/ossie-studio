@@ -192,13 +192,29 @@ l'archive à `POST …/draft/archive`, après confirmation.
   restaure** (Gael, 2 décembre 2026) ; le reste suit le circuit ordinaire du brouillon
   (fusion, validation, impacts, règle d'or avant de publier). L'espace et la branche du
   manifeste ne sont qu'une information ; une archive retouchée est redéposée telle quelle.
+- **Droits** : si l'archive touche un domaine où la personne n'a pas le droit d'écrire,
+  la restauration est refusée en entier (`draft_restore_forbidden`, avec le premier
+  chemin et le nombre de chemins en cause), avant toute écriture. Le droit d'un chemin
+  est celui de l'écran qui l'écrit (`authz/paths.py`, capacités lues sur l'espace) :
+
+  | Chemin | Capacité |
+  |---|---|
+  | `cartographie/…` | `cartographie:write` |
+  | `referentiels/…` | `referentiels:write`, plus `referentiels:internal_write` pour un référentiel interne (dans la vue de la personne ou par le modèle de l'archive) |
+  | `governance/…` | `governance:write` |
+  | `contrats/…` | `contrats:write` |
+  | `domaines/…` | `curation:write` |
+  | `sources/<s>/manifest.yaml` | `sources:declare` |
+  | `sources/<s>/assets/…`, `sources/<s>/…/*.extend.yaml` | `curation:write` |
+  | autre `sources/<s>/…` (ce que la collecte descend) | `sources:collect` |
+  | tout autre chemin | aucun écran ne l'écrit : refusé |
 - Calcul (`plan_restore`) : un objet identique à la tête du moment n'a rien à faire au
   brouillon (il en sort s'il y était) ; sinon il y entre avec sa base d'origine, et une
   base qui a changé depuis le signale « changé côté publié » (la fenêtre de fusion
   s'ouvre). Pour un même fichier, la version de l'archive **remplace** celle du
   brouillon ; le reste du brouillon est gardé. Un objet déjà au brouillon avec le même
   contenu garde sa base (peut-être plus récente).
-- Refus : `draft_archive_invalid` (zip illisible, `brouillon.json` absent ou incomplet,
+- Autres refus : `draft_archive_invalid` (zip illisible, `brouillon.json` absent ou incomplet,
   fichier annoncé manquant ou fichier non annoncé), `draft_archive_too_large` (100 Mo
   envoyés, 256 Mo décompressés, 50 000 entrées), `draft_path_invalid`,
   `draft_object_too_large`.

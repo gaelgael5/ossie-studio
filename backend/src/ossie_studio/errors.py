@@ -196,6 +196,7 @@ ERROR_CODES: tuple[str, ...] = (
     "draft_empty",
     "draft_archive_invalid",
     "draft_archive_too_large",
+    "draft_restore_forbidden",
     "merge_collected_readonly",
     "merge_choice_invalid",
     "merge_value_invalid",

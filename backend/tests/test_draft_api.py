@@ -298,6 +298,33 @@ async def test_restaurer_archive_incoherente_refusee(sp: ApiSpace) -> None:
     assert (await _draft(sp))["count"] == 1
 
 
+async def test_restaurer_sans_le_droit_du_domaine_refusee(
+    sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _declare(sp)
+    saved = await _backup(sp)
+    deleted = await sp.client.delete(f"{sp.base}/contrats/CTR-X")
+    assert deleted.status_code == 204, deleted.text
+
+    async def without_contrats(*_args: Any) -> set[str]:
+        return {"spaces:read"}
+
+    monkeypatch.setattr(archive_module, "load_capabilities", without_contrats)
+    response = await _restore(sp, saved)
+    assert response.status_code == 403
+    assert response.json()["error"] == "draft_restore_forbidden"
+    assert response.json()["error_args"] == {"path": MANIFEST, "count": 1}
+    assert (await _draft(sp))["count"] == 0  # rien n'a été restauré
+
+    async def with_contrats(*_args: Any) -> set[str]:
+        return {"spaces:read", "contrats:write"}
+
+    monkeypatch.setattr(archive_module, "load_capabilities", with_contrats)
+    response = await _restore(sp, saved)
+    assert response.status_code == 200, response.text
+    assert (await _draft(sp))["count"] == 1
+
+
 async def test_restaurer_fichier_illisible_ou_trop_gros(
     sp: ApiSpace, monkeypatch: pytest.MonkeyPatch
 ) -> None:

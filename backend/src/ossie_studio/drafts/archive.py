@@ -13,6 +13,9 @@ suppressions comprises.
 **Restaurer** redépose simplement les objets de l'archive dans le brouillon de la
 personne qui restaure (décision de Gael, 2 décembre 2026) ; le reste suit le circuit
 ordinaire du brouillon :
+- si l'archive touche un domaine où la personne n'a pas le droit d'écrire (le droit de
+  l'écran qui écrit ce fichier, `authz/paths.py`, référentiel interne compris), la
+  restauration est refusée en entier ;
 - un objet identique à la tête du moment n'a rien à faire au brouillon (il en sort
   s'il y était), comme pour toute écriture ;
 - sinon il y entre avec sa base d'origine : une base qui a changé depuis le signale
@@ -31,12 +34,14 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import IO, Literal, cast
 
 import asyncpg
 import structlog
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from ossie_studio.authz.paths import REFERENTIEL_INTERNAL_WRITE, referentiel_name, write_capability
 from ossie_studio.crypto import CryptoService
 from ossie_studio.doc_index.queue import WRITE_BATCH, request_pass
 from ossie_studio.doc_index.service import tree_listing
@@ -52,7 +57,11 @@ from ossie_studio.drafts.store import (
 )
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
-from ossie_studio.models import GitSpace, SpaceBranch
+from ossie_studio.models import GitSpace, SpaceBranch, User
+from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.referentiels.errors import ReferentielError
+from ossie_studio.referentiels.model import load_model, model_internal
+from ossie_studio.referentiels.repo import is_internal, model_path
 from ossie_studio.spaces.views import DraftState, ViewContext
 
 log = structlog.get_logger(__name__)
@@ -329,22 +338,66 @@ def plan_restore(
     return plan
 
 
+def _refuse(paths: list[str]) -> None:
+    if paths:
+        raise ApiError("draft_restore_forbidden", status_code=403, path=paths[0], count=len(paths))
+
+
+def forbidden_paths(archived: list[DraftObject], capabilities: set[str]) -> list[str]:
+    """Les chemins de l'archive que la personne n'a pas le droit d'écrire (domaine sans
+    écran compris)."""
+    return [
+        o.path
+        for o in archived
+        if (capability := write_capability(o.path)) is None or capability not in capabilities
+    ]
+
+
+def _internal_in_archive(archived: list[DraftObject], name: str) -> bool:
+    try:
+        target = model_path(name)
+    except ReferentielError:
+        return False
+    for obj in archived:
+        if obj.path == target and obj.content is not None:
+            try:
+                model = load_model(obj.content)
+            except ReferentielError:
+                return False
+            return isinstance(model, dict) and model_internal(model)
+    return False
+
+
+def internal_referentiel_paths(root: Path, archived: list[DraftObject]) -> list[str]:
+    """Les chemins de l'archive qui touchent un référentiel interne : interne dans la
+    vue de la personne, ou par le modèle que l'archive apporte."""
+    names = {name for o in archived if (name := referentiel_name(o.path))}
+    internal = {n for n in names if is_internal(root, n) or _internal_in_archive(archived, n)}
+    return [o.path for o in archived if referentiel_name(o.path) in internal]
+
+
 async def restore_draft_archive(
     conn: asyncpg.Connection,
     crypto: CryptoService,
     workdir: DraftWorkdir,
+    user: User,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     archived: list[DraftObject],
 ) -> RestorePlan:
-    """Restaure des objets lus par `read_draft_archive` dans le brouillon de la
-    personne (`workdir.user_id`) ; une passe de validation est demandée ensuite."""
+    """Restaure des objets lus par `read_draft_archive` dans le brouillon de `user`
+    (`workdir` est sa vue) ; une passe de validation est demandée ensuite. Refusé en
+    entier si un objet touche un domaine où la personne n'a pas le droit d'écrire."""
     user_id = workdir.user_id
+    capabilities = await load_capabilities(conn, user, space_id)
+    _refuse(forbidden_paths(archived, capabilities))
     access = await branch_access(conn, crypto, space_id, branch_id)
 
     async def plan(
         ctx: ViewContext, before: DraftState, _tx: asyncpg.Connection
     ) -> tuple[RestorePlan, list[DraftObject] | None]:
+        if REFERENTIEL_INTERNAL_WRITE not in capabilities:
+            _refuse(internal_referentiel_paths(ctx.path, archived))
         heads = await tree_listing(ctx.path, ctx.env, ctx.head)
         result = plan_restore(archived, before.objects, heads)
         if not result.restored and not result.replaced:
