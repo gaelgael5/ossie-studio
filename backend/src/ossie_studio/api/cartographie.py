@@ -70,6 +70,8 @@ ARCHIMATE_EDITOR_PATH = "/api/archimate"
 BPMN_EDITOR_PATH = "/api/bpmn"
 # L'éditeur des décisions DMN (urban-dmn, ticket 370d1409), même principe.
 DMN_EDITOR_PATH = "/api/dmn"
+# L'éditeur des diagrammes de séquence (urban-sequence), même principe.
+SEQUENCE_EDITOR_PATH = "/api/sequence"
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie")
 

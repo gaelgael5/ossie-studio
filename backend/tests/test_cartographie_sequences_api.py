@@ -220,3 +220,49 @@ async def test_droits(app: FastAPI, space: ApiSpace) -> None:
         saving = await ana.put(_url(space, "/SEQ-A"), json={"mermaid": MERMAID})
         assert saving.status_code == 403
         assert (await ana.delete(_url(space, "/SEQ-A"))).status_code == 403
+
+
+async def test_boite_a_outils_apercu_et_composant_servi(space: ApiSpace) -> None:
+    """La boîte à outils montre tous les objets (types non restreints) et les relations
+    Flux ; la liste donne l'aperçu lu par le parseur du composant ; le composant
+    urban-sequence est servi par l'application, sans cache."""
+    await space.client.post(
+        _url(space, "/importer"), json={"key": "SEQ-C", "name": "C", "content": MERMAID}
+    )
+    tools = (await space.client.get(_url(space, "/SEQ-C/outils"))).json()
+    # Par nom : Boutique, Commande, ERP.
+    assert [o["ref"] for o in tools["objets"]] == [
+        "application/APP-BOUTIQUE",
+        "interaction/INT-COMMANDE",
+        "application/APP-ERP",
+    ]
+    assert tools["objets"][0]["icon"].startswith("<svg")
+    assert tools["objets"][0]["type_label"] == "Application"
+    assert tools["flux"] == [
+        {
+            "ref": "flux/FLX-COMMANDE",
+            "key": "FLX-COMMANDE",
+            "name": "Commande",
+            "source": "application/APP-BOUTIQUE",
+            "target": "application/APP-ERP",
+            "source_name": "Boutique",
+            "target_name": "ERP",
+        }
+    ]
+    [item] = (await space.client.get(_url(space))).json()["sequences"]
+    assert (item["participants_count"], item["messages_count"]) == (2, 1)
+    assert item["preview"]["participants"][0] == {
+        "id": "C",
+        "label": "Client",
+        "type": "participant",
+    }
+    assert item["preview"]["messages"] == [{"from": "C", "to": "A", "arrow": "solid-arrow"}]
+    unreadable = await space.client.post(
+        _url(space, "/verifier"),
+        json={"content": "sequenceDiagram\n  end\n", "filename": "x.mmd"},
+    )
+    assert unreadable.json()["error"]["code"] == "sequence_unreadable"
+    module = await space.client.get("/api/sequence/urban-sequence.js")
+    assert module.status_code == 200
+    assert module.headers["cache-control"] == "no-cache"
+    assert (await space.client.get("/api/sequence/urban-sequence.css")).status_code == 200

@@ -26,20 +26,22 @@ from ossie_studio.api.cartographie_objects import carto_history, dates_payload
 from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
+from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.model import CARTO_DIR
 from ossie_studio.cartographie.sequence import (
     DETAIL_KEY,
+    FLOW,
     NAME_KEY,
     SEQUENCES_DIR,
     SequenceRead,
     annex_path,
     delete_sequence,
-    is_sequence_diagram,
     list_sequences,
     new_annex,
     new_sequence_mermaid,
     read_annex,
+    read_model,
     read_sequence,
     referenced_objects,
     save_sequence,
@@ -121,6 +123,9 @@ def _summary(read: SequenceRead, space: Cartographie) -> dict[str, Any]:
             "detail_of": None,
             "participants_linked": 0,
             "messages_linked": 0,
+            "participants_count": 0,
+            "messages_count": 0,
+            "preview": None,
         }
     return {
         **base,
@@ -129,6 +134,9 @@ def _summary(read: SequenceRead, space: Cartographie) -> dict[str, Any]:
         "detail_of": _end(space, sequence.detail_of),
         "participants_linked": sequence.participants_linked,
         "messages_linked": sequence.messages_linked,
+        "participants_count": sequence.participants_count,
+        "messages_count": sequence.messages_count,
+        "preview": sequence.preview(),
     }
 
 
@@ -206,8 +214,7 @@ async def check_import(
     `sequenceDiagram`, de taille raisonnable ; nom (celui du fichier) et clé proposés."""
     stem = body.filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     try:
-        if not is_sequence_diagram(_checked(body.content)):
-            raise CartographieError("sequence_not_mermaid")
+        read_model(_checked(body.content))
     except CartographieError as exc:
         return {"valid": False, "error": {"code": exc.code, **exc.detail}}
     name = stem or "Séquence"
@@ -385,6 +392,74 @@ async def sequence_content(
             "extend": sequence.annex if sequence else None,
             "references": referenced_objects(sequence, space) if sequence else [],
         }
+
+    return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
+
+
+def toolbox(space: Cartographie) -> dict[str, Any]:
+    """La boîte à outils de l'éditeur : **tous les objets de l'espace** (Gael : « en
+    attendant on voit tout dans la boîte à outils » ; types des participants non
+    restreints) et toutes les relations Flux, que porte un message."""
+    cat = catalog()
+    objects: list[dict[str, Any]] = []
+    flows: list[dict[str, Any]] = []
+
+    def name_of(ref: str | None) -> str | None:
+        found = space.find(ref)
+        return found[1].name if found else None
+
+    for _path, obj in space.objects.values():
+        ctype = space.types.get(obj.type)
+        archimate = ctype.archimate if ctype else ""
+        if obj.source or obj.target:
+            if archimate == FLOW:
+                flows.append(
+                    {
+                        "ref": obj.ref,
+                        "key": obj.key,
+                        "name": obj.name,
+                        "source": obj.source,
+                        "target": obj.target,
+                        "source_name": name_of(obj.source),
+                        "target_name": name_of(obj.target),
+                    }
+                )
+            continue
+        info = cat.get(archimate)
+        objects.append(
+            {
+                "ref": obj.ref,
+                "key": obj.key,
+                "name": obj.name,
+                "type": obj.type,
+                "type_label": ctype.title if ctype else obj.type,
+                "archimate": archimate,
+                "icon": info.icon() if info else "",
+            }
+        )
+    return {"objets": sorted(objects, key=_by_name), "flux": sorted(flows, key=_by_name)}
+
+
+def _by_name(item: dict[str, Any]) -> tuple[str, str]:
+    return str(item["name"] or item["key"]).casefold(), str(item["ref"])
+
+
+@router.get("/{key}/outils")
+async def sequence_tools(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+) -> dict[str, object]:
+    """La boîte à outils de l'éditeur d'une séquence : les objets et les relations Flux
+    de l'espace."""
+
+    def read(root: Path) -> dict[str, Any]:
+        read_sequence(root, key)  # la séquence doit exister
+        return toolbox(read_cartographie(root))
 
     return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
 

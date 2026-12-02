@@ -490,10 +490,11 @@ de document, rattachement écrit dans le document, import possible non rattaché
   `urban-sequence` (`formats.diagramme`, `formats.annexe`). La clé suit la règle des clés
   de la cartographie (préfixe d'usage `SEQ-`) ; elle n'est écrite que dans le nom des
   fichiers.
-- **Le Mermaid n'est pas analysé par Ossie** (décision de Gael : pas de parseur Mermaid
-  dans Ossie) : il est écrit tel quel ; seul son en-tête est vérifié (`sequenceDiagram`,
-  après les lignes vides, les commentaires `%%` et l'en-tête `---`). Il ne contient rien
-  de propre à Ossie et reste lisible par n'importe quel outil Mermaid.
+- **Le Mermaid est lu par le parseur du paquet `urban-sequence`** (`urban_sequence.parse`,
+  le modèle de `getModel()` du composant ; décision de Gael : pas de parseur Mermaid dans
+  Ossie) et écrit tel quel. Seuls des lignes vides et des commentaires `%%` peuvent précéder
+  `sequenceDiagram`. Il ne contient rien de propre à Ossie et reste lisible par n'importe
+  quel outil Mermaid.
 - **Ce qui est propre à Ossie va dans l'annexe**, sous des clés que le composant conserve
   sans les lire :
 
@@ -515,16 +516,33 @@ de document, rattachement écrit dans le document, import possible non rattaché
 - **Participants** : un objet de **n'importe quel type** (Gael, 2 décembre 2026 : « on
   laisse ouvert » ; ticket de rappel « Participants d'une séquence : quels types d'objets
   autoriser »).
-- **Contrôles à la lecture** (item en cause) : `sequence_unreadable`,
-  `sequence_not_mermaid`, `sequence_annex_unreadable`, `sequence_annex_version_unknown`,
+- **Contrôles à la lecture** (item en cause) : `sequence_unreadable` (avec la ligne donnée
+  par le parseur), `sequence_not_mermaid`, `sequence_annex_unreadable`, `sequence_annex_version_unknown`,
   `sequence_detail_unknown`, `sequence_detail_not_sequence` (le type de l'objet ne porte
   pas `x-details: sequence`), `sequence_object_unknown`,
-  `sequence_object_not_on_participant` (`objet` sur un message, une note ou un bloc,
-  reconnus à leur id `m-`, `n-`, `b-`), `sequence_flow_unknown`, `sequence_flow_not_flow`
-  (la relation ne repose pas sur Flow), `sequence_flow_not_on_message`. Qu'un alias ou un
-  id de l'annexe existe dans le Mermaid demande le parseur du paquet `urban-sequence` :
-  ce contrôle viendra avec lui.
+  `sequence_object_not_on_participant` (`objet` ailleurs que sur un participant du
+  diagramme), `sequence_flow_unknown`, `sequence_flow_not_flow` (la relation ne repose pas
+  sur Flow), `sequence_flow_not_on_message`, et en avertissement `sequence_item_orphan`
+  (entrée d'annexe sans item du diagramme : gardée par le composant, sans effet ; ne bloque
+  ni l'écriture ni la publication).
 - **Écriture** (`save_sequence`) : refus nommés `sequence_key_invalid`, `sequence_exists`,
   `sequence_not_found`, `sequence_not_mermaid`, `sequence_annex_unreadable`,
   `sequence_invalid` ; rien n'est écrit en cas de refus. Supprimer retire les deux
   fichiers, jamais les objets cités.
+
+### L'éditeur d'une séquence
+
+Le composant `urban-sequence` (paquet `urban-sequence==0.1.0`) est servi par l'application
+sous `/api/sequence` (`urban_sequence.mount`, sans cache comme les autres éditeurs). Routes
+sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartographie_sequences.py`) :
+
+- **Ouvrir** (`GET …/{clé}/contenu`) : `{ mermaid, extend }` pour `setSource`, et les objets
+  et relations cités avec leur nom à jour.
+- **Boîte à outils** (`GET …/{clé}/outils`) : **tous les objets de l'espace** (types des
+  participants non restreints) et toutes les relations Flux, que porte un message.
+- **Enregistrer** (`PUT …/{clé}`) : ce que rend `getSource()`, contrôlé comme toute
+  séquence ; `nom` et `detaille` absents de l'annexe rendue sont repris de l'annexe
+  actuelle. Le composant conserve les clés inconnues de l'annexe, à la racine comme sous
+  un item.
+- **Liste** : nombres de participants et de messages, et un aperçu (premiers participants
+  et messages) lu par le parseur, pour la vignette.

@@ -152,6 +152,8 @@ def test_sans_annexe_et_non_rattachee(root: Path) -> None:
         "detail_of": None,
         "participants_linked": 0,
         "messages_linked": 0,
+        "participants_count": 2,
+        "messages_count": 3,
     }
 
 
@@ -160,13 +162,15 @@ def test_sans_annexe_et_non_rattachee(root: Path) -> None:
     [
         (CONTRACT, True),
         ("%%{init: {'theme': 'dark'}}%%\n\nsequenceDiagram\n  A->>B: x\n", True),
-        ("---\ntitle: Commande\n---\nsequenceDiagram\n  A->>B: x\n", True),
+        # Le parseur du composant n'admet que des blancs et des commentaires avant l'en-tête.
+        ("---\ntitle: Commande\n---\nsequenceDiagram\n  A->>B: x\n", False),
+        ("sequenceDiagram\n  end\n", False),
         ("flowchart LR\n  A --> B\n", False),
         ("", False),
         ("sequenceDiagrams\n", False),
     ],
 )
-def test_seul_l_en_tete_mermaid_est_regarde(text: str, expected: bool) -> None:
+def test_le_mermaid_est_lu_par_le_parseur_du_composant(text: str, expected: bool) -> None:
     assert is_sequence_diagram(text) is expected
 
 
@@ -283,11 +287,33 @@ def test_supprimer_retire_les_deux_fichiers(root: Path) -> None:
     assert gone.value.code == "sequence_not_found"
 
 
-def test_parse_sequence_ne_lit_que_l_annexe() -> None:
-    """Un alias ou un id de l'annexe absent du Mermaid n'est pas signalé ici : ce contrôle
-    demande le parseur du paquet urban-sequence (ticket « Parseur Python en lecture »)."""
-    sequence = parse_sequence(CONTRACT, "items:\n  Z:\n    objet: application/APP-ERP\n")
-    assert [(lk.item, lk.kind) for lk in sequence.links] == [("Z", "objet")]
+def test_entree_d_annexe_orpheline_signalee_sans_bloquer(root: Path) -> None:
+    """Une entrée d'annexe dont l'item n'est pas dans le diagramme (lu par le parseur du
+    composant) est signalée en avertissement : l'écriture passe, l'entrée est gardée."""
+    annex = "items:\n  Z:\n    objet: application/APP-INCONNUE\n"
+    _put(root, "SEQ-ORPHELINE", CONTRACT, annex)
+    assert [(p.code, p.field) for p in read_sequence(root, "SEQ-ORPHELINE").problems] == [
+        ("sequence_item_orphan", "Z")
+    ]
+    save_sequence(root, "SEQ-ORPHELINE", CONTRACT, None, create=False)
+    assert (root / annex_path("SEQ-ORPHELINE")).read_text(encoding="utf-8") == annex
+
+
+def test_lecture_par_le_parseur_et_apercu() -> None:
+    """Le modèle vient du parseur du paquet urban-sequence : participants, messages (même
+    dans un bloc) et l'aperçu de la liste."""
+    sequence = parse_sequence(CONTRACT, ANNEX)
+    assert sequence.participant_ids == {"C", "A"}
+    assert sequence.item_ids("message") == {"m-7f3a", "m-91c2", "m-0b44"}
+    assert (sequence.participants_count, sequence.messages_count) == (2, 3)
+    preview = sequence.preview()
+    assert [p["label"] for p in preview["participants"]] == ["Client", "API"]
+    assert preview["messages"][0] == {"from": "C", "to": "A", "arrow": "solid-arrow"}
+    assert preview["more"] is False
+    with pytest.raises(CartographieError) as unreadable:
+        parse_sequence("sequenceDiagram\n  alt x\n  A->>B: y\n", None)
+    assert unreadable.value.code == "sequence_unreadable"
+    assert "ligne 2" in str(unreadable.value.detail["detail"])
 
 
 def test_la_validation_avant_publication_voit_les_sequences(root: Path) -> None:

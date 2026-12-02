@@ -204,6 +204,8 @@ _CARTO_WARNINGS = (
     "type_extend_orphan",
     "flow_contract_unknown",
     "flow_operation_unknown",
+    # Une entrée d'annexe d'une séquence sans item du diagramme : gardée, sans effet.
+    "sequence_item_orphan",
 )
 _CARTO_WARNING_PREFIXES = ("referentiel_link_",)
 # Déjà une référence cassée (`references`, références sortantes de l'index) : une

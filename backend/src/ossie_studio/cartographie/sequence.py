@@ -8,8 +8,9 @@ Une séquence = **un couple de fichiers** rangé dans `cartographie/sequences/` 
 - `<clé en minuscules>.mmd` : le diagramme en **Mermaid pur** (`sequenceDiagram`), au
   format du contrat du composant `urban-sequence` (`formats.diagramme`). Il ne contient
   rien de propre à Ossie et reste lisible par n'importe quel outil Mermaid. Ossie l'écrit
-  tel quel et **ne l'analyse pas** (décision de Gael : pas de parseur Mermaid dans Ossie) ;
-  il vérifie seulement qu'il s'agit d'un `sequenceDiagram`.
+  tel quel et le lit avec **le parseur du paquet `urban-sequence`** (`urban_sequence.parse`,
+  le même modèle que `getModel()` du composant) : pas de parseur Mermaid dans Ossie
+  (décision de Gael).
 - `<clé en minuscules>.extend.yaml` : son **annexe** (`formats.annexe`), facultative.
   Ce qui est propre à Ossie y vit sous des clés de l'hôte, que le composant conserve sans
   les lire :
@@ -21,22 +22,23 @@ Une séquence = **un couple de fichiers** rangé dans `cartographie/sequences/` 
     navigue vers le contrat et l'opération.
 
 Contrôles à la lecture (avec l'item en cause) : diagramme qui n'est pas un
-`sequenceDiagram`, annexe illisible ou d'une version inconnue, objet détaillé inexistant
-ou dont le type ne se détaille pas en séquence, objet ou relation Flux cités inexistants,
-`flux` qui ne désigne pas une relation Flux, `flux` ailleurs que sur un message, `objet`
-sur un message, une note ou un bloc. Les types d'objets admis comme participants ne sont
-**pas restreints** (Gael, 2 décembre 2026 : « on laisse ouvert »). Qu'un alias ou un id
-de l'annexe existe bien dans le Mermaid demande le parseur du paquet `urban-sequence` :
-ce contrôle viendra avec lui.
+`sequenceDiagram` ou qui ne se lit pas (ligne donnée par le parseur), annexe illisible ou
+d'une version inconnue, objet détaillé inexistant ou dont le type ne se détaille pas en
+séquence, objet ou relation Flux cités inexistants, `flux` qui ne désigne pas une relation
+Flux, `flux` ailleurs que sur un message, `objet` ailleurs que sur un participant. Une
+entrée d'annexe dont l'item n'existe plus dans le diagramme est gardée et signalée sans
+bloquer (`sequence_item_orphan`, l'avertissement ORPHAN_ITEM du composant). Les types
+d'objets admis comme participants ne sont **pas restreints** (Gael, 2 décembre 2026 :
+« on laisse ouvert »).
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import urban_sequence
 import yaml
 
 from ossie_studio.cartographie.errors import CartographieError, Problem
@@ -56,11 +58,12 @@ OBJECT_KEY = "objet"
 FLOW_KEY = "flux"
 ITEMS_KEY = "items"
 FLOW = "Flow"
-# Identifiants du contrat d'urban-sequence : `m-` message, `n-` note, `b-` bloc, suivis de
-# 4 à 8 caractères base36 ; un participant a pour identifiant son alias Mermaid.
-_MESSAGE_ID = re.compile(r"^m-[0-9a-z]{4,8}$")
-_ITEM_ID = re.compile(r"^[mnb]-[0-9a-z]{4,8}$")
-_HEADER = re.compile(r"^sequenceDiagram\b")
+# Ce qui se signale sans bloquer l'écriture ni la publication : une entrée d'annexe
+# orpheline (le composant la garde, ORPHAN_ITEM).
+SEQUENCE_WARNINGS = frozenset({"sequence_item_orphan"})
+# Ce que montre l'aperçu d'une séquence dans la liste, au plus.
+PREVIEW_PARTICIPANTS = 8
+PREVIEW_MESSAGES = 12
 
 
 def sequence_path(key: str) -> str:
@@ -71,21 +74,28 @@ def annex_path(key: str) -> str:
     return f"{SEQUENCES_DIR}/{key.lower()}{ANNEX_SUFFIX}"
 
 
+def read_model(mermaid: str, annex: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Le modèle du diagramme (`{autonumber, participants, items}`, comme `getModel()` du
+    composant), lu par le parseur du paquet `urban-sequence`. Lève CartographieError
+    « sequence_not_mermaid » (pas un `sequenceDiagram`) ou « sequence_unreadable » (avec
+    la ligne en cause)."""
+    try:
+        model: dict[str, Any] = urban_sequence.parse(mermaid, annex)
+    except urban_sequence.UrbanSequenceError as exc:
+        if exc.code == "NOT_SEQUENCE":
+            raise CartographieError("sequence_not_mermaid", detail=exc.message) from None
+        where = f"ligne {exc.line} : " if exc.line else ""
+        raise CartographieError("sequence_unreadable", detail=f"{where}{exc.message}") from None
+    return model
+
+
 def is_sequence_diagram(text: str) -> bool:
-    """Le texte est-il un `sequenceDiagram` Mermaid ? Seul l'en-tête est regardé : lignes
-    vides, commentaires `%%` (directives comprises) et bloc d'en-tête `---` sautés."""
-    lines = iter(text.splitlines())
-    for raw in lines:
-        line = raw.strip()
-        if not line or line.startswith("%%"):
-            continue
-        if line == "---":  # en-tête YAML de Mermaid, jusqu'au `---` suivant
-            for inner in lines:
-                if inner.strip() == "---":
-                    break
-            continue
-        return bool(_HEADER.match(line))
-    return False
+    """Le texte est-il un `sequenceDiagram` Mermaid lisible par le composant ?"""
+    try:
+        read_model(text)
+    except CartographieError:
+        return False
+    return True
 
 
 # --- Lecture ------------------------------------------------------------------------------
@@ -102,11 +112,48 @@ class Link:
 
 @dataclass
 class Sequence:
-    """Ce qu'Ossie lit d'une séquence : le Mermaid tel quel et ce que dit l'annexe."""
+    """Ce qu'Ossie lit d'une séquence : le Mermaid tel quel, son modèle (parseur du
+    composant) et ce que dit l'annexe."""
 
     mermaid: str
     annex: dict[str, Any]
     links: list[Link] = field(default_factory=list)
+    model: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def participant_ids(self) -> set[str]:
+        return {str(p["id"]) for p in self.model.get("participants", [])}
+
+    def item_ids(self, kind: str | None = None) -> set[str]:
+        return {
+            str(i["id"])
+            for i in self.model.get("items", [])
+            if kind is None or i.get("kind") == kind
+        }
+
+    @property
+    def participants_count(self) -> int:
+        return len(self.model.get("participants", []))
+
+    @property
+    def messages_count(self) -> int:
+        return len(self.item_ids("message"))
+
+    def preview(self) -> dict[str, Any]:
+        """L'aperçu de la liste : les premiers participants et messages du modèle."""
+        participants = self.model.get("participants", [])
+        messages = [i for i in self.model.get("items", []) if i.get("kind") == "message"]
+        return {
+            "participants": [
+                {"id": p["id"], "label": p.get("label") or p["id"], "type": p.get("type")}
+                for p in participants[:PREVIEW_PARTICIPANTS]
+            ],
+            "messages": [
+                {"from": m["from"], "to": m["to"], "arrow": m.get("arrow")}
+                for m in messages[:PREVIEW_MESSAGES]
+            ],
+            "more": len(participants) > PREVIEW_PARTICIPANTS or len(messages) > PREVIEW_MESSAGES,
+        }
 
     @property
     def name(self) -> str:
@@ -156,18 +203,17 @@ def parse_annex(text: str | None) -> dict[str, Any]:
 
 
 def parse_sequence(mermaid: str, annex_text: str | None) -> Sequence:
-    """Lit une séquence. Lève CartographieError « sequence_not_mermaid » ou
-    « sequence_annex_unreadable »."""
-    if not is_sequence_diagram(mermaid):
-        raise CartographieError("sequence_not_mermaid")
+    """Lit une séquence. Lève CartographieError « sequence_not_mermaid »,
+    « sequence_unreadable » ou « sequence_annex_unreadable »."""
     annex = parse_annex(annex_text)
+    model = read_model(mermaid, annex)
     links: list[Link] = []
     for item, entry in (annex.get(ITEMS_KEY) or {}).items():
         for kind in (OBJECT_KEY, FLOW_KEY):
             ref = _text(entry.get(kind))
             if ref:
                 links.append(Link(str(item), kind, ref))
-    return Sequence(mermaid, annex, links)
+    return Sequence(mermaid, annex, links, model)
 
 
 def check_sequence(sequence: Sequence, path: str, space: Cartographie) -> list[Problem]:
@@ -186,15 +232,23 @@ def check_sequence(sequence: Sequence, path: str, space: Cartographie) -> list[P
             add("sequence_detail_unknown", sequence.detail_of, DETAIL_KEY)
         elif space.details(target) != SEQUENCE:
             add("sequence_detail_not_sequence", sequence.detail_of, DETAIL_KEY)
+    participants = sequence.participant_ids
+    messages = sequence.item_ids("message")
+    known = participants | sequence.item_ids()
+    for item in sequence.annex.get(ITEMS_KEY) or {}:
+        if str(item) not in known:
+            add("sequence_item_orphan", str(item), str(item))
     for link in sequence.links:
+        if link.item not in known:
+            continue  # déjà signalée orpheline
         target = space.resolve(link.ref)
         if link.kind == OBJECT_KEY:
-            if _ITEM_ID.match(link.item):
+            if link.item not in participants:
                 add("sequence_object_not_on_participant", link.ref, link.item)
             elif target is None:
                 add("sequence_object_unknown", link.ref, link.item)
             continue
-        if not _MESSAGE_ID.match(link.item):
+        if link.item not in messages:
             add("sequence_flow_not_on_message", link.ref, link.item)
         elif target is None:
             add("sequence_flow_unknown", link.ref, link.item)
@@ -245,6 +299,8 @@ def sequence_summary(mermaid: str, annex_text: str | None) -> dict[str, Any]:
         "detail_of": sequence.detail_of,
         "participants_linked": sequence.participants_linked,
         "messages_linked": sequence.messages_linked,
+        "participants_count": sequence.participants_count,
+        "messages_count": sequence.messages_count,
     }
 
 
@@ -352,8 +408,9 @@ def save_sequence(
     else:
         sequence = parse_sequence(mermaid, dump_yaml(annex))
     problems = check_sequence(sequence, path, read_cartographie(root))
-    if problems:
-        raise CartographieError("sequence_invalid", problems=problems, key=key)
+    blocking = [p for p in problems if p.code not in SEQUENCE_WARNINGS]
+    if blocking:
+        raise CartographieError("sequence_invalid", problems=blocking, key=key)
     (root / SEQUENCES_DIR).mkdir(parents=True, exist_ok=True)
     (root / path).write_text(mermaid, encoding="utf-8")
     if annex is not None:
