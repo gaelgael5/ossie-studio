@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -253,9 +253,12 @@ async function editor(): Promise<FakeSequence> {
   return FakeSequence.last!
 }
 
-/** L'éditeur ouvert et la boîte à outils remplie et utilisable. */
+/** L'éditeur ouvert et la boîte à outils remplie et utilisable, le groupe « Document métier »
+ * ouvert (les groupes de types sont repliés par défaut). */
 async function readyEditor(): Promise<FakeSequence> {
   const element = await editor()
+  const group = await screen.findByRole('button', { name: 'Document métier : 1 objet' })
+  if (group.getAttribute('aria-expanded') !== 'true') fireEvent.click(group)
   await waitFor(() => expect(screen.getByRole('button', { name: 'Ajouter Panier comme participant' })).toBeEnabled())
   return element
 }
@@ -355,19 +358,37 @@ describe('Cartographie — séquence en lecture seule', () => {
 })
 
 describe('Cartographie — boîte à outils d’une séquence', () => {
-  it('tous les objets de l’espace, avec une recherche ; un objet déjà représenté est signalé', async () => {
+  it('tous les objets de l’espace, rangés par type en groupes repliés ; la recherche ouvre les groupes trouvés', async () => {
     setup()
-    await readyEditor()
+    await editor()
     const objects = within(screen.getByRole('complementary', { name: 'Boîte à outils' })).getByRole('region', { name: 'Objets de la cartographie' })
-    expect(within(objects).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
-      'Ajouter Boutique comme participant',
-      'Ajouter Client final comme participant',
+    // Un groupe par type, dans l'ordre des libellés de type, tous repliés.
+    const heads = await within(objects).findAllByRole('button', { expanded: false })
+    expect(heads.map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Acteur : 1 objet',
+      'Application : 1 objet',
+      'Document métier : 1 objet',
+    ])
+    expect(within(objects).queryByRole('button', { name: /comme participant/ })).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(within(objects).getByRole('button', { name: 'Acteur : 1 objet' }))
+    expect(within(objects).getByRole('button', { name: 'Acteur : 1 objet' })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(within(objects).getByRole('button', { name: 'Ajouter Client final comme participant' })).getByText('déjà dans le diagramme')).toBeInTheDocument()
+    await user.click(within(objects).getByRole('button', { name: 'Acteur : 1 objet' }))
+    expect(within(objects).queryByRole('button', { name: /comme participant/ })).not.toBeInTheDocument()
+    await user.type(within(objects).getByRole('searchbox', { name: 'Rechercher un objet…' }), 'document')
+    expect(within(objects).getByRole('button', { name: 'Document métier : 1 objet' })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(objects).queryByRole('button', { name: 'Acteur : 1 objet' })).not.toBeInTheDocument()
+    expect(within(objects).getAllByRole('button', { name: /comme participant/ }).map((b) => b.getAttribute('aria-label'))).toEqual([
       'Ajouter Panier comme participant',
     ])
-    expect(within(within(objects).getByRole('button', { name: 'Ajouter Client final comme participant' })).getByText('déjà dans le diagramme')).toBeInTheDocument()
-    const user = userEvent.setup()
-    await user.type(within(objects).getByRole('searchbox', { name: 'Rechercher un objet…' }), 'document')
-    expect(within(objects).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Ajouter Panier comme participant'])
+  })
+
+  it('la page sépare boîte à outils, diagramme et propriétés par deux barres redimensionnables', async () => {
+    setup()
+    await editor()
+    expect(screen.getByTestId('split-carto-sequence-toolbox')).toBeInTheDocument()
+    expect(screen.getByTestId('split-carto-sequence-inspector')).toBeInTheDocument()
   })
 
   it('un clic sur un objet ajoute un participant qui le représente (insertParticipant puis extend.objet)', async () => {
