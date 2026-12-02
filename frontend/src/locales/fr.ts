@@ -4001,6 +4001,7 @@ export const fr = {
     rawSearchPlaceholder: 'Rechercher un objet',
     rawSearchNone: 'Aucun objet trouvé.',
     rawCriteriaSummary: '{{count}} objet(s) trouvé(s)',
+    rawCriteriaContracts: 'et {{count}} contrat(s) complet(s)',
     rawCriteriaSummaryLimit: 'Les {{count}} premiers objets trouvés (précisez la recherche pour voir les autres)',
     rawCriteriaClear: 'Effacer les critères',
     rawScopeIn: 'dans {{folder}}',

@@ -995,9 +995,14 @@ export function RawExplorer({
                   {!results.data ? (
                     <span className="spinner" aria-hidden="true" />
                   ) : (
-                    t(results.data.truncated ? 'rawCriteriaSummaryLimit' : 'rawCriteriaSummary', {
-                      count: results.data.results.length,
-                    })
+                    <>
+                      {t(results.data.truncated ? 'rawCriteriaSummaryLimit' : 'rawCriteriaSummary', {
+                        count: results.data.results.length,
+                      })}
+                      {results.data.contracts?.length
+                        ? ` ${t('rawCriteriaContracts', { count: results.data.contracts.length })}`
+                        : null}
+                    </>
                   )}{' '}
                   {singleSource && scopeIn ? (
                     <span className="raw-scope-chip" title={scopeIn}>
@@ -1475,6 +1480,11 @@ function Tiles({
                     un répertoire qui expose un contrat OAS ») : toujours en entier ;
                     le radical, quand le dossier a plusieurs contrats, en dessous. */}
                 <span className="raw-tile-name mono">{fullName}</span>
+                {/* Recherche : les contrats viennent de dossiers différents, le dossier
+                    (nom du contrat d'origine) les distingue. */}
+                {c.in_source && lastSegment(c.path) === fullName && c.path.includes('/') ? (
+                  <span className="raw-tile-sub mono">{c.path.slice(0, -fullName.length - 1)}</span>
+                ) : null}
                 {lastSegment(c.path) !== fullName ? (
                   <span className="raw-tile-sub mono">
                     {lastSegment(c.path).slice(0, -fullName.length - 1)}

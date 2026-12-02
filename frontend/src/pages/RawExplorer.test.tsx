@@ -528,6 +528,7 @@ describe('RawExplorer', () => {
     renderExplorer('/sources?tab=raw&source=app')
     await user.type(await screen.findByLabelText('Rechercher un objet'), 'pickup ingress')
     expect(await screen.findByText('Pickup modules inbound events API · 0.3')).toBeInTheDocument()
+    expect(screen.getByText(/et 1 contrat\(s\) complet\(s\)/)).toBeInTheDocument()
     await user.click(screen.getByText('Pickup modules inbound events API · 0.3'))
     const loc = screen.getByTestId('loc').textContent ?? ''
     expect(loc).toContain('source=crm')

@@ -3996,6 +3996,7 @@ export const en = {
     rawSearchPlaceholder: 'Search an object',
     rawSearchNone: 'No object found.',
     rawCriteriaSummary: '{{count}} object(s) found',
+    rawCriteriaContracts: 'and {{count}} full contract(s)',
     rawCriteriaSummaryLimit: 'The first {{count}} objects found (refine the search to see the others)',
     rawCriteriaClear: 'Clear the criteria',
     rawScopeIn: 'in {{folder}}',
