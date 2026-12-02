@@ -287,6 +287,14 @@ export interface RecallResult {
   changed_upstream: string[]
 }
 
+/** Ce que la restauration d'une sauvegarde du brouillon a donné, chemin par chemin. */
+export interface RestoreResult {
+  restored: string[]
+  identical: string[]
+  replaced: string[]
+  changed_upstream: string[]
+}
+
 /** Une publication par branche personnelle (ticket ee6b9813). */
 export interface PendingPublication {
   id: string
@@ -4361,6 +4369,14 @@ export const api = {
     apiFetch<DraftChanges>(`/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/changes`),
   myDraft: (spaceId: string, branchId: string) =>
     apiFetch<DraftSummary>(`/api/spaces/${spaceId}/branches/${branchId}/draft`),
+  /** Sauvegarde de mon brouillon en zip : un lien de téléchargement, comme un fichier. */
+  draftArchiveUrl: (spaceId: string, branchId: string) =>
+    `/api/spaces/${spaceId}/branches/${branchId}/draft/archive`,
+  restoreDraftArchive: (spaceId: string, branchId: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return apiUpload<RestoreResult>(`/api/spaces/${spaceId}/branches/${branchId}/draft/archive`, form, 'POST')
+  },
   listVersions: (spaceId: string, branchId: string) =>
     apiFetch<{
       versions: { number: number; label: string; commit: string; author: string; date: string }[]

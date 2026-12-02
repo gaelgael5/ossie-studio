@@ -105,15 +105,22 @@ function mockApi(
     recall?: unknown
     withdraw?: unknown
     queue?: unknown
+    draft?: unknown
+    restore?: unknown
+    restoreError?: { status: number; body: unknown }
   } = {},
 ) {
-  const calls: { method: string; path: string; body?: string }[] = []
+  const calls: { method: string; path: string; body?: BodyInit | null }[] = []
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'
-      calls.push({ method, path, body: init?.body as string | undefined })
+      calls.push({ method, path, body: init?.body })
       let body: unknown = {}
+      if (method === 'POST' && path.endsWith('/draft/archive') && options.restoreError) {
+        const { status, body: error } = options.restoreError
+        return Promise.resolve({ ok: false, status, text: () => Promise.resolve(JSON.stringify(error)) })
+      }
       if (path.endsWith('/raw-explorer/changes') && options.changesFail)
         return Promise.resolve({ ok: false, status: 403, text: () => Promise.resolve(JSON.stringify({ error: 'forbidden' })) })
       if (path.endsWith('/raw-explorer/changes')) body = CHANGES
@@ -124,7 +131,7 @@ function mockApi(
           mine_absent: false, proposed: null, conflicts: [{ pointer: '/a', base: 1, theirs: 3, mine: 2 }],
           marker: '⟨ à choisir ⟩', auto: 0, texts: { base: 'a: 1\n', theirs: 'a: 3\n', mine: 'a: 2\n', proposed: null },
         }
-      else if (path.endsWith('/draft')) body = DRAFT
+      else if (path.endsWith('/draft')) body = options.draft ?? DRAFT
       else if (path.endsWith('/readiness'))
         body = { ...readiness, validation: { errors: 1, errors_outside_draft: 1, to_validate: 0, queue: QUEUE_IDLE } }
       else if (path.includes('/draft/validation/state')) body = options.state ?? STATE
@@ -140,6 +147,7 @@ function mockApi(
         body = { publication: { ...PUBLICATION, status: 'merged' } }
       else if (path.endsWith('/review')) body = options.queue
       else if (path.endsWith('/draft/recall')) body = options.recall
+      else if (method === 'POST' && path.endsWith('/draft/archive')) body = options.restore
       else if (path.endsWith('/draft/publication/withdraw')) body = options.withdraw
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -174,6 +182,64 @@ describe('PublishPage', () => {
     expect(screen.getByRole('button', { name: 'Publier' })).toBeDisabled()
   })
 
+  it('sauvegarder mon brouillon : un lien qui télécharge l’archive du brouillon', async () => {
+    mockApi({ ok: true, reasons: [], conflicts: [] })
+    renderPage()
+    const link = await screen.findByRole('link', { name: 'Sauvegarder mon brouillon (.zip)' })
+    expect(link).toHaveAttribute('href', '/api/spaces/s1/branches/b1/draft/archive')
+    expect(link).toHaveAttribute('download')
+  })
+
+  it('brouillon vide : pas de sauvegarde proposée, la restauration oui', async () => {
+    mockApi({ ok: true, reasons: [], conflicts: [] }, { draft: { count: 0, revision: 0, changed_upstream_count: 0, objects: [] } })
+    renderPage()
+    await screen.findByText('Aucune modification en cours sur cette branche.')
+    expect(screen.queryByRole('link', { name: 'Sauvegarder mon brouillon (.zip)' })).not.toBeInTheDocument()
+    // Restaurer reste possible : c'est le cas d'usage d'un brouillon vide.
+    expect(screen.getByRole('button', { name: 'Restaurer une sauvegarde (.zip)' })).toBeEnabled()
+  })
+
+  it('restaurer une sauvegarde : confirmée, envoyée, le résultat dit et la fusion ouverte', async () => {
+    const O = 'sources/s/raw/O.schema.yaml'
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const calls = mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      { restore: { restored: [O, 'b'], identical: ['c'], replaced: [O], changed_upstream: [O] } },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('button', { name: 'Restaurer une sauvegarde (.zip)' })
+    const file = new File(['zip'], 'brouillon-x.zip', { type: 'application/zip' })
+    await user.upload(screen.getByLabelText('Restaurer une sauvegarde (.zip)'), file)
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('« brouillon-x.zip »'))
+    expect(await screen.findByText('2 modifications restaurées dans votre brouillon.')).toBeInTheDocument()
+    expect(screen.getByText('1 a remplacé la version de votre brouillon.')).toBeInTheDocument()
+    expect(screen.getByText('1 était déjà publiée telle quelle : rien à restaurer.')).toBeInTheDocument()
+    expect(screen.getByText('1 a changé sur la base depuis la sauvegarde : à fusionner.')).toBeInTheDocument()
+    expect(await screen.findByText(/Objet collecté : sa fusion se consulte sans se modifier/)).toBeInTheDocument()
+    const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/draft/archive'))
+    expect((post?.body as FormData).get('file')).toBe(file)
+    confirm.mockRestore()
+  })
+
+  it('restaurer : annulé à la confirmation, rien n’est envoyé ; refus du serveur dit', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const calls = mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      { restoreError: { status: 400, body: { error: 'draft_archive_invalid' } } },
+    )
+    const user = userEvent.setup()
+    renderPage()
+    const input = await screen.findByLabelText('Restaurer une sauvegarde (.zip)')
+    const file = new File(['zip'], 'b.zip', { type: 'application/zip' })
+    await user.upload(input, file)
+    expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/draft/archive'))).toBe(false)
+    confirm.mockReturnValue(true)
+    await user.upload(input, file)
+    expect(await screen.findByText(/Ce fichier n’est pas une sauvegarde de brouillon valide/)).toBeInTheDocument()
+    confirm.mockRestore()
+  })
+
   it('publie avec le commentaire quand rien ne bloque', async () => {
     const calls = mockApi({ ok: true, reasons: [], conflicts: [] })
     const user = userEvent.setup()
@@ -185,7 +251,7 @@ describe('PublishPage', () => {
     await user.click(button)
     await waitFor(() => expect(screen.getByText('Publié et fusionné sur la base : 1 objet.')).toBeInTheDocument())
     const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/publish'))
-    expect(JSON.parse(post?.body ?? '{}')).toEqual({ comment: 'Ma modif' })
+    expect(JSON.parse((post?.body as string | undefined) ?? '{}')).toEqual({ comment: 'Ma modif' })
   })
 
   it('PR ouverte : le résultat donne le lien de la PR (ticket ee6b9813)', async () => {

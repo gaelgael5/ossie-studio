@@ -57,3 +57,4 @@ def test_type_opaque_comparaison_sans_exposition() -> None:
     assert SecretValue("a") == SecretValue("a")
     assert SecretValue("a") != SecretValue("b")
     assert hash(SecretValue("a")) == hash(SecretValue("a"))
+
