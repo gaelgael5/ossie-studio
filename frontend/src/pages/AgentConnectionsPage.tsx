@@ -5,6 +5,7 @@ import { api, type AgentConnection, type UsableAgentProfile } from '../apiClient
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader } from '../components/PageHeader'
+import { CompanionLinks } from '../companion/CompanionLinks'
 
 // « Mes connexions agents » : les clients MCP connectés par OAuth. Chacun gère
 // les siennes (profil agent, révocation). Avec la capacité « connexions
@@ -160,6 +161,8 @@ export function AgentConnectionsPage({ canSeeAll, canRevokeAll }: { canSeeAll: b
       <PageHeader title={t('agentConnectionsTitle')} subtitle={t('agentConnectionsIntro')} />
       <ErrorList messages={messages} />
       <div className="page-body stack">
+        {/* Compagnons (epic « Compagnons », ticket 97a9e0c6) : absent sans compagnon accepté. */}
+        <CompanionLinks />
         {connections.length > 0 ? (
           <div className="panel table-wrap">
             <table className="table">

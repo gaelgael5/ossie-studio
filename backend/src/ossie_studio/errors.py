@@ -475,6 +475,8 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_provider_unavailable",
     "companion_busy",
     "companion_turn_failed",
+    "companion_oauth_denied",
+    "companion_oauth_failed",
 )
 
 

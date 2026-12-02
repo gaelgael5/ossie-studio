@@ -14,6 +14,10 @@ COMPANION_NO_LICENSE = "companion_no_license"
 # faute de la personne, ni celle de son jeton.
 COMPANION_PROVIDER_UNAVAILABLE = "companion_provider_unavailable"
 COMPANION_BUSY = "companion_busy"
+# Liaison du compte : la personne a refusé ou abandonné chez le fournisseur, ou
+# l'échange du code de retour a échoué (code expiré, application mal réglée).
+COMPANION_OAUTH_DENIED = "companion_oauth_denied"
+COMPANION_OAUTH_FAILED = "companion_oauth_failed"
 # Le moteur a échoué pendant un tour (modèle indisponible, quota…) : la session reste.
 COMPANION_TURN_FAILED = "companion_turn_failed"
 
@@ -27,6 +31,8 @@ ERROR_CODES: tuple[str, ...] = (
     COMPANION_PROVIDER_UNAVAILABLE,
     COMPANION_BUSY,
     COMPANION_TURN_FAILED,
+    COMPANION_OAUTH_DENIED,
+    COMPANION_OAUTH_FAILED,
 )
 
 

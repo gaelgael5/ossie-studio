@@ -2536,6 +2536,20 @@ export interface CompanionAvailable {
   max_chars: number
 }
 
+/** Ma liaison à un compagnon accepté (ticket 97a9e0c6) : jamais le jeton. */
+export interface MyCompanion {
+  id: string
+  label: string
+  linked: boolean
+  provider_login: string
+  agent_profile_id: string | null
+}
+
+export interface MyCompanions {
+  companions: MyCompanion[]
+  agent_profiles: UsableAgentProfile[]
+}
+
 /** Un message de la conversation stockée (ticket 39c6c26c). */
 export interface CompanionMessage {
   id: number
@@ -3349,6 +3363,16 @@ export const api = {
       body: JSON.stringify({ accepted }),
     }),
   getCompanions: () => apiFetch<CompanionAvailable[]>('/api/companions'),
+  getMyCompanions: () => apiFetch<MyCompanions>('/api/me/companions'),
+  setMyCompanionProfile: (id: string, agentProfileId: string | null) =>
+    apiFetch<MyCompanions>(`/api/me/companions/${encodeURIComponent(id)}/agent-profile`, {
+      method: 'PUT',
+      body: JSON.stringify({ agent_profile_id: agentProfileId }),
+    }),
+  unlinkMyCompanion: (id: string) =>
+    apiFetch<void>(`/api/me/companions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Départ du flux OAuth : une navigation du navigateur, pas un appel JSON. */
+  companionLinkUrl: (id: string) => `/api/companions/${encodeURIComponent(id)}/oauth/start`,
   getCompanionConversation: (id: string) =>
     apiFetch<{ messages: CompanionMessage[] }>(`/api/companions/${encodeURIComponent(id)}/conversation`),
   clearCompanionConversation: (id: string) =>

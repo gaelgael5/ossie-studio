@@ -198,9 +198,16 @@ async def db_agent_profile_usage(
         "WHERE c.agent_profile_id = $1 AND c.revoked_at IS NULL ORDER BY u.email",
         profile_id,
     )
+    # Compagnons (ticket 97a9e0c6) : un profil accordé à un compagnon est en service.
+    companions = await conn.fetch(
+        "SELECT l.companion_id, u.email FROM companion_links l "
+        "JOIN users u ON u.id = l.user_id WHERE l.agent_profile_id = $1 ORDER BY u.email",
+        profile_id,
+    )
     return AgentProfileUsage(
         keys=[r["label"] for r in keys],
-        connections=[f"{r['client_name'] or r['client_id']} ({r['email']})" for r in connections],
+        connections=[f"{r['client_name'] or r['client_id']} ({r['email']})" for r in connections]
+        + [f"{r['companion_id']} ({r['email']})" for r in companions],
     )
 
 

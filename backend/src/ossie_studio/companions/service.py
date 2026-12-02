@@ -58,20 +58,28 @@ async def db_withdraw(conn: asyncpg.Connection, companion_id: str) -> None:
 # --- Liaison d'une personne ------------------------------------------------------------
 
 
+# Liaison sans profil agent choisi : un profil qui n'existe pas, donc aucune primitive
+# (`load_agent_primitives` rend un ensemble vide) — le compagnon converse, mais tout
+# appel d'outil est refusé (fermé par défaut, ticket 97a9e0c6).
+NO_PROFILE = uuid.UUID(int=0)
+
+
 @dataclass(frozen=True)
 class CompanionLink:
     user_id: uuid.UUID
     companion_id: str
-    agent_profile_id: uuid.UUID
+    agent_profile_id: uuid.UUID | None
     token: SecretValue | None
     token_expires_at: datetime | None
+    provider_login: str = ""
 
 
 async def db_get_link(
     conn: asyncpg.Connection, crypto: CryptoService, user_id: uuid.UUID, companion_id: str
 ) -> CompanionLink | None:
     row = await conn.fetchrow(
-        "SELECT agent_profile_id, token_encrypted, token_expires_at FROM companion_links "
+        "SELECT agent_profile_id, token_encrypted, token_expires_at, provider_login "
+        "FROM companion_links "
         "WHERE user_id = $1 AND companion_id = $2",
         user_id,
         companion_id,
@@ -85,6 +93,7 @@ async def db_get_link(
         agent_profile_id=row["agent_profile_id"],
         token=crypto.decrypt(blob) if blob is not None else None,
         token_expires_at=row["token_expires_at"],
+        provider_login=row["provider_login"],
     )
 
 
@@ -96,29 +105,66 @@ async def db_set_link(
     blob = crypto.encrypt(link.token) if link.token is not None else None
     await conn.execute(
         "INSERT INTO companion_links "
-        "(user_id, companion_id, agent_profile_id, token_encrypted, token_expires_at) "
-        "VALUES ($1, $2, $3, $4, $5) "
+        "(user_id, companion_id, agent_profile_id, token_encrypted, token_expires_at, "
+        "provider_login) VALUES ($1, $2, $3, $4, $5, $6) "
         "ON CONFLICT (user_id, companion_id) DO UPDATE SET "
         "agent_profile_id = EXCLUDED.agent_profile_id, token_encrypted = EXCLUDED.token_encrypted, "
-        "token_expires_at = EXCLUDED.token_expires_at, updated_at = now()",
+        "token_expires_at = EXCLUDED.token_expires_at, provider_login = EXCLUDED.provider_login, "
+        "updated_at = now()",
         link.user_id,
         link.companion_id,
         link.agent_profile_id,
         blob,
         link.token_expires_at,
+        link.provider_login,
     )
 
 
-async def db_set_agent_profile(
-    conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str, profile_id: uuid.UUID
+async def db_save_token(
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    user_id: uuid.UUID,
+    companion_id: str,
+    token: SecretValue,
+    expires_at: datetime | None,
+    login: str,
 ) -> None:
+    """Relie (ou relie à nouveau) le compte : le profil agent déjà choisi est gardé."""
     await conn.execute(
+        "INSERT INTO companion_links "
+        "(user_id, companion_id, token_encrypted, token_expires_at, provider_login) "
+        "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (user_id, companion_id) DO UPDATE SET "
+        "token_encrypted = EXCLUDED.token_encrypted, token_expires_at = EXCLUDED.token_expires_at, "
+        "provider_login = EXCLUDED.provider_login, updated_at = now()",
+        user_id,
+        companion_id,
+        crypto.encrypt(token),
+        expires_at,
+        login,
+    )
+
+
+async def db_delete_link(conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str) -> bool:
+    """Délie : le jeton part avec la liaison (et le profil choisi avec elle)."""
+    result: str = await conn.execute(
+        "DELETE FROM companion_links WHERE user_id = $1 AND companion_id = $2",
+        user_id,
+        companion_id,
+    )
+    return result != "DELETE 0"
+
+
+async def db_set_agent_profile(
+    conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str, profile_id: uuid.UUID | None
+) -> bool:
+    result: str = await conn.execute(
         "UPDATE companion_links SET agent_profile_id = $3, updated_at = now() "
         "WHERE user_id = $1 AND companion_id = $2",
         user_id,
         companion_id,
         profile_id,
     )
+    return result != "UPDATE 0"
 
 
 # --- Jetons MCP d'une session ----------------------------------------------------------
@@ -185,7 +231,7 @@ async def resolve_companion_token(
         kind="companion",
         # Journal : le compagnon et la personne, jamais le jeton ni son empreinte.
         ref=f"{row['companion_id']}:{row['user_id']}",
-        agent_profile_id=row["agent_profile_id"],
+        agent_profile_id=row["agent_profile_id"] or NO_PROFILE,
         user_id=row["user_id"],
         client_id=row["companion_id"],
     )
