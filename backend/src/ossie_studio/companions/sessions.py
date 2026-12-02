@@ -147,6 +147,12 @@ class CompanionSessions:
         if live is not None:
             await self._close(live, user_id, companion_id, reason="reset")
 
+    async def close_companion(self, companion_id: str) -> None:
+        """Ferme toutes les sessions d'un compagnon retiré du back-office."""
+        for user_id, cid in [k for k in self._live if k[1] == companion_id]:
+            live = self._live.pop((user_id, cid))
+            await self._close(live, user_id, cid, reason="withdrawn")
+
     async def close_idle(self) -> None:
         limit = time.monotonic() - IDLE_SECONDS
         idle = [k for k, v in self._live.items() if v.last_used < limit and not v.lock.locked()]

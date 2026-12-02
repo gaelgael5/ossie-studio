@@ -82,6 +82,8 @@ const SETTINGS_NAV: NavItem[] = [
   { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users' },
   { key: 'navAgentProfiles', to: '/agent-profiles', capability: 'agent_profiles:read', prefix: '/agent-profiles' },
   { key: 'navApiKeys', to: '/api-keys', capability: 'api_keys:read', prefix: '/api-keys' },
+  // Compagnons acceptés sur l'application (epic « Compagnons », ticket b4ebfb45).
+  { key: 'navCompanions', to: '/compagnons', capability: 'companions:read', prefix: '/compagnons' },
   { key: 'navHistory', to: '/historique', capability: 'audit:read', prefix: '/historique' },
 ]
 

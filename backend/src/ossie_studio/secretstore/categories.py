@@ -12,6 +12,8 @@ SECRET_CATEGORIES: dict[str, str] = {
     "snowflake": "Snowflake",
     # Le serveur de mail de l'epic Inscription (ticket 5d38be0c).
     "listmonk": "Listmonk",
+    # Le secret de l'application OAuth GitHub du compagnon Copilot (ticket b4ebfb45).
+    "github_oauth": "Application OAuth GitHub",
 }
 
 USER_TOKEN = "user_token"  # noqa: S105 — nom d'une forme de saisie, pas un secret

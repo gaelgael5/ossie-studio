@@ -77,6 +77,10 @@ CATALOG: tuple[Domain, ...] = (
     Domain("audit", ("audit:read",)),
     # Paramètres généraux de l'application, page « Paramètres » (ticket ae8fc4b6).
     Domain("settings", ("settings:read", "settings:write")),
+    # Compagnons acceptés sur l'application et leur réglage (epic « Compagnons »,
+    # ticket b4ebfb45) : ouvrir un agent IA sur l'application est une décision
+    # d'administration, distincte des autres paramètres.
+    Domain("companions", ("companions:read", "companions:write")),
 )
 
 ALL_CAPABILITIES: frozenset[str] = frozenset(

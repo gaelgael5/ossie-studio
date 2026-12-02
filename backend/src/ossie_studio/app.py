@@ -43,6 +43,7 @@ from ossie_studio.api.classification_rules import (
 from ossie_studio.api.classification_rules import router as api_classification_rules_router
 from ossie_studio.api.classifications import router as api_classifications_router
 from ossie_studio.api.companions import router as api_companions_router
+from ossie_studio.api.companions_admin import router as api_companions_admin_router
 from ossie_studio.api.connections import router as api_connections_router
 from ossie_studio.api.contrats import router as api_contrats_router
 from ossie_studio.api.credentials import router as api_credentials_router
@@ -328,6 +329,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_oauth_router)
     app.include_router(api_agent_connections_router)
     app.include_router(api_companions_router)
+    app.include_router(api_companions_admin_router)
     # Flux OIDC : navigations du navigateur (redirections), pas de l'API JSON.
     app.include_router(oidc_login_router)
     # Bug 926b3dc1 : les composants d'édition sont revalidés à chaque chargement, pour

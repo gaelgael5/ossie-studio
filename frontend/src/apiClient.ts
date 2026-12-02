@@ -2507,6 +2507,33 @@ export interface MailServer {
   templates: { expected: number; synced: { message: string; language: string; synced_at: string }[] }
 }
 
+/** Un compagnon du catalogue tel que le voit le back-office (ticket b4ebfb45). */
+export interface CompanionAdmin {
+  id: string
+  label: string
+  app_requires: string[]
+  accepted: boolean
+  client_id: string
+  /** Slug du secret de l'application OAuth : jamais sa valeur. */
+  secret_slug: string | null
+  /** Champs manquants pour accepter (clés `fields.*`) ; vide : réglage complet. */
+  missing: string[]
+  callback_url: string
+}
+
+export interface CompanionsAdmin {
+  companions: CompanionAdmin[]
+  secrets: { slug: string; label: string }[]
+  secret_category: string
+}
+
+/** Un compagnon accepté, proposé à la personne connectée. */
+export interface CompanionAvailable {
+  id: string
+  label: string
+  linked: boolean
+}
+
 /** Le paramétrage des inscriptions (ticket 1061cd69). */
 export interface SignupSettings {
   signup_enabled: boolean
@@ -3247,6 +3274,19 @@ export const api = {
     apiFetch<MailServer & { created: number; updated: number }>('/api/mail/templates/sync', { method: 'POST' }),
   sendTestMail: (to: string) =>
     apiFetch<{ ok: boolean }>('/api/mail/test', { method: 'POST', body: JSON.stringify({ to }) }),
+  // Compagnons (epic « Compagnons ») : back-office (ticket b4ebfb45) et compagnons proposés.
+  getCompanionsAdmin: () => apiFetch<CompanionsAdmin>('/api/admin/companions'),
+  saveCompanionSettings: (id: string, body: { client_id: string; secret_slug: string | null }) =>
+    apiFetch<CompanionsAdmin>(`/api/admin/companions/${encodeURIComponent(id)}/settings`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  setCompanionAcceptance: (id: string, accepted: boolean) =>
+    apiFetch<CompanionsAdmin>(`/api/admin/companions/${encodeURIComponent(id)}/acceptance`, {
+      method: 'PUT',
+      body: JSON.stringify({ accepted }),
+    }),
+  getCompanions: () => apiFetch<CompanionAvailable[]>('/api/companions'),
   // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
   getSignupSettings: () => apiFetch<SignupSettings>('/api/signup/settings'),
   saveSignupSettings: (body: SignupSettingsBody) =>

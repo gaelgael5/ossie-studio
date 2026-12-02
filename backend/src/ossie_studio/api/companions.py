@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
@@ -21,9 +22,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.common import CurrentUser
 from ossie_studio.companions import errors as companion_errors
+from ossie_studio.companions.catalog import CATALOG
 from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.runtime import CompanionEvent
 from ossie_studio.companions.sessions import CompanionSessions
+from ossie_studio.companions.settings import db_list_accepted
+from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.guard import resource_url
 
@@ -59,6 +63,26 @@ def _sessions(request: Request) -> CompanionSessions:
 async def _sse(events: AsyncIterator[CompanionEvent]) -> AsyncIterator[str]:
     async for event in events:
         yield f"data: {json.dumps(event.payload(), ensure_ascii=False)}\n\n"
+
+
+@router.get("")
+async def list_available(conn: ConnDep, user: CurrentUser) -> list[dict[str, Any]]:
+    """Les compagnons acceptés sur l'application, et si la personne y est reliée.
+    Vide : le bouton du volet n'apparaît pas (ticket b4ebfb45)."""
+    accepted = await db_list_accepted(conn)
+    linked = {
+        r["companion_id"]
+        for r in await conn.fetch(
+            "SELECT companion_id FROM companion_links "
+            "WHERE user_id = $1 AND token_encrypted IS NOT NULL",
+            user.id,
+        )
+    }
+    return [
+        {"id": c.id, "label": c.label, "linked": c.id in linked}
+        for c in CATALOG
+        if c.id in accepted
+    ]
 
 
 @router.post("/{companion_id}/messages")
