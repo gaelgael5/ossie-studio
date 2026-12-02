@@ -10,6 +10,7 @@ import { ErrorList } from '../components/ErrorList'
 import { slugify } from '../slug'
 import type { DetailedChoice } from './DecisionDialogs'
 import { Check, Dialog } from './DialogParts'
+import { SequenceAttachHelp } from './SequenceAttachHelp'
 import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
 import { loadUrbanSequence, sequenceErrorOf } from './urbanSequence'
 import type { PlantUmlWarning } from './urbanSequence'
@@ -387,7 +388,11 @@ export function AttachSequenceDialog({
   return (
     <Dialog title={t('cartoAttachDecisionTitle', { name: sequence.name })} onClose={onClose}>
       <ErrorList messages={attach.error ? errorMessages(t, attach.error) : []} />
-      <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoAttachSequenceHint')} />
+      <SequenceAttachHelp spaceId={spaceId} branchId={branchId} empty={choices.length === 0} />
+      {/* Rien à choisir : pas de liste morte, l'aide ci-dessus dit quoi faire. */}
+      {choices.length > 0 ? (
+        <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoAttachSequenceHint')} />
+      ) : null}
       <div className="row modal-foot">
         <button type="button" className="btn" onClick={onClose}>
           {t('cancelEdit')}
