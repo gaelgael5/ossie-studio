@@ -7502,6 +7502,11 @@ body.split-dragging {
 .companion-dock-bar {
   flex: 0 0 12px;
 }
+/* Fermé, le volet reste monté (une réponse en cours continue) mais ne s'affiche pas :
+   sans cette règle, `display: flex` ci-dessous l'emportait sur l'attribut `hidden`. */
+.companion-dock[hidden] {
+  display: none;
+}
 .companion-dock {
   flex: 0 0 auto;
   min-height: 0;
