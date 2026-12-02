@@ -7636,3 +7636,32 @@ body.split-dragging {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* « Choisir dans les raws » (fiche d'un contrat) : la liste des contrats collectés. */
+.contrat-raw-pick {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.contrat-raw-pick-item {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  cursor: pointer;
+  font: inherit;
+}
+.contrat-raw-pick-item.active {
+  border-color: var(--primary);
+  background: var(--surface-muted);
+}
