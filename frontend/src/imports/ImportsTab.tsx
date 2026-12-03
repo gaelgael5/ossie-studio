@@ -810,7 +810,7 @@ function ImportView({
           operation: call.operation,
           secret: call.secret,
           request: callTextChanged ? shownRequest : (data.request ?? null),
-          // « Aucune » : la clé n'est pas envoyée.
+          // « Aucune » sans chemin des éléments : la clé n'est pas envoyée.
           ...(shownPagination ? { pagination: shownPagination } : {}),
         }
       : undefined

@@ -6,10 +6,14 @@ lit le tableau du chemin des éléments, cherche la page suivante, recommence. L
 ne diffèrent que par la façon de trouver la page suivante (`_rest_step`, `_relay_step`) ;
 le réglage est lu par `pagination`.
 
-- **Cumul** : les éléments de toutes les pages sont mis bout à bout dans la réponse de la
-  **première page**, où le tableau du chemin des éléments les contient tous ; elle passe
-  au template comme un fichier (le template écrit sur une page marche sur l'import
-  complet) ;
+- **Le chemin des éléments désigne les enregistrements** (décision de Gael, 3 décembre
+  2026) : renseigné, avec ou sans pagination, la réponse rendue est le tableau qu'il
+  désigne (GraphQL : lu dans `data`, à la place de `graphql_api.content_of`). Elle passe
+  au template comme un fichier JSON dont la racine est un tableau : un enregistrement par
+  élément (`engine.read_example`, sans autre chemin de lecture). Vide, ou sans pagination
+  ni chemin : la réponse telle quelle, comme avant ;
+- **Cumul** : les éléments de toutes les pages sont mis bout à bout dans ce tableau (le
+  template écrit sur une page marche sur l'import complet) ;
 - **Arrêt** : plus de page suivante (pas de curseur, pas de `rel="next"`, `hasNextPage`
   faux), une page vide, une page plus courte que la taille demandée (numéro de page et
   décalage) ;
@@ -25,8 +29,9 @@ le réglage est lu par `pagination`.
   limites de taille et de délai valent par page (`rest`) ; une limite de taille totale
   s'ajoute (`MAX_TOTAL_BYTES`). Un curseur ou une adresse suivante qui contiendrait le
   jeton n'est montré que masqué (`***`) ; il repart tel quel vers le même hôte ;
-- **Tester** (`only_first`) n'appelle que la première page : la réponse telle quelle, et
-  la page suivante trouvée (numéro, décalage, curseur ou adresse), ou aucune.
+- **Tester** (`only_first`) n'appelle que la première page : ses éléments (la réponse
+  telle quelle sans chemin), et la page suivante trouvée (numéro, décalage, curseur ou
+  adresse), ou aucune.
 """
 
 from __future__ import annotations
@@ -49,7 +54,6 @@ from ossie_studio.imports.pagination import (
     found,
     lookup,
     next_link,
-    replaced,
 )
 from ossie_studio.imports.rest import Page, RestError, RestResponse, full_url, scrub_text
 from ossie_studio.imports.rest_request import RestRequest
@@ -63,8 +67,9 @@ Run = Callable[[HttpRequestModel], ExecuteResult]
 @dataclass(frozen=True)
 class Collected:
     """Ce que rendent Tester, l'essai et l'import : la réponse (cumulée ; à Tester, la
-    première page), le nombre de pages lues et, à Tester, la page suivante trouvée (secret
-    masqué ; None : une seule page)."""
+    première page ; avec un chemin des éléments, le tableau des enregistrements), le nombre
+    de pages lues et, à Tester, la page suivante trouvée (secret masqué ; None : une seule
+    page)."""
 
     response: RestResponse
     pages: int
@@ -100,8 +105,8 @@ def _kind(value: Any) -> str:
 
 
 def _items(data: Any, path: str, number: int) -> list[Any]:
-    """Le tableau du chemin des éléments d'une page. RestError s'il manque ou si ce n'est
-    pas un tableau (le réglage ne correspond pas à la réponse)."""
+    """Le tableau du chemin des éléments d'une page : ses enregistrements. RestError s'il
+    manque ou si ce n'est pas un tableau (le réglage ne correspond pas à la réponse)."""
     value = lookup(data, path)
     shown = path or "$"
     if not found(value):
@@ -121,8 +126,10 @@ def _collect[R: (RestRequest, GraphQLRequest)](
     *,
     only_first: bool,
 ) -> tuple[Page, Any, int, int, str | None]:
-    """La boucle : la première page, la réponse (cumulée, sauf `only_first`), le nombre de
-    pages lues, la durée totale, la page suivante trouvée (montrée à Tester)."""
+    """La boucle : la première page, la réponse, le nombre de pages lues, la durée totale,
+    la page suivante trouvée (montrée à Tester). La réponse : avec un chemin des éléments,
+    ou avec une pagination, le tableau des éléments (cumulé, sauf `only_first`) ; sans
+    l'un ni l'autre, la réponse telle quelle (le comportement d'avant)."""
     request, number, total, duration = first, 0, 0, 0
     head: Page | None = None
     items: list[Any] = []
@@ -142,15 +149,17 @@ def _collect[R: (RestRequest, GraphQLRequest)](
             raise RestError("import_api_total_too_large", 413, limit=MAX_TOTAL_BYTES, pages=number)
         head = head or page
         if not p.paged:
-            return head, head.data, 1, duration, None
+            # Un appel, une réponse ; le chemin des éléments y désigne les enregistrements.
+            data = _items(page.data, p.items, number) if p.items else page.data
+            return head, data, 1, duration, None
         found_items = _items(page.data, p.items, number)
         items.extend(found_items)
         short = p.mode in (PAGE, OFFSET) and p.size is not None and len(found_items) < p.size
         nxt = step(request, page, number, len(items)) if found_items and not short else None
         if only_first:
-            return head, head.data, number, duration, nxt.shown if nxt else None
+            return head, found_items, number, duration, nxt.shown if nxt else None
         if nxt is None:
-            return head, replaced(head.data, p.items, items), number, duration, None
+            return head, items, number, duration, None
         if number >= p.max_pages:
             raise RestError("import_api_too_many_pages", 422, pages=number, limit=p.max_pages)
         request = nxt.request
@@ -322,10 +331,13 @@ def graphql_pages(
     only_first: bool = False,
     run: Run = execute,
 ) -> Collected:
-    """Les pages d'un import « GraphQL » (une seule sans pagination) ; ce que l'aperçu
-    reçoit est le contenu de `data` (`graphql_api.content_of`). La variable du curseur
-    doit être déclarée par la requête (`query($after: String)`) : sinon l'API lirait sans
-    fin la première page, refus avant tout appel (`import_api_relay_variable`)."""
+    """Les pages d'un import « GraphQL » (une seule sans pagination). Ce que l'aperçu
+    reçoit : avec un chemin des éléments (lu dans `data`, `pays.nodes`), le tableau qu'il
+    désigne, qui prend le pas sur la règle « un seul champ racine → sa valeur » ; sans
+    chemin, le contenu de `data` selon cette règle (`graphql_api.content_of`), comme avant.
+    La variable du curseur doit être déclarée par la requête (`query($after: String)`) :
+    sinon l'API lirait sans fin la première page, refus avant tout appel
+    (`import_api_relay_variable`)."""
     if p.paged and not _declares(request, p.variable):
         raise RestError("import_api_relay_variable", 422, variable=p.variable)
     head, data, pages, duration, nxt = _collect(
@@ -335,7 +347,8 @@ def graphql_pages(
         p,
         only_first=only_first,
     )
-    answer = rest.answer(head.sent, graphql_api.content_of(data))
+    content = data if p.items else graphql_api.content_of(data)
+    answer = rest.answer(head.sent, content)
     return Collected(replace(answer, duration_ms=duration), pages, nxt)
 
 

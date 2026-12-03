@@ -423,7 +423,9 @@ async def _rest_fetch(
 ) -> Collected:
     """Fait l'appel (dans un fil, urllib est bloquant) avec le secret désigné : toutes les
     pages du réglage de pagination (ticket 1d19915c), cumulées en une réponse ; la première
-    seulement pour « Tester » (`only_first`). GraphQL : la requête est d'abord vérifiée par
+    seulement pour « Tester » (`only_first`). Avec un chemin des éléments, la réponse est
+    son tableau : lue comme un fichier JSON (`_example_of`), un enregistrement par élément.
+    GraphQL : la requête est d'abord vérifiée par
     rapport au contrat. Requête invalide ou secret supprimé depuis : refus nommé, aucun
     appel ne part. Une page en erreur, la limite de pages atteinte : refus nommé, rien
     n'est rendu (donc rien n'est importé)."""
@@ -1082,7 +1084,9 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         fichier d'exemple. Rien n'est écrit : « Enregistrer » garde la réponse comme
         exemple. Avec une pagination (ticket 1d19915c), la **première page** seulement :
         `next` dit la page suivante trouvée (numéro, décalage, curseur ou adresse, secret
-        masqué), None s'il n'y en a pas ; le chemin des éléments y est vérifié."""
+        masqué), None s'il n'y en a pas. Le chemin des éléments, avec ou sans pagination, y
+        est vérifié : la réponse est alors son tableau, et `count` ses éléments (un
+        enregistrement par élément, comme l'essai et l'import)."""
         owner = owner_of(request)
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
         imp, settings = await handle.read(_api_read(read_one(owner, slug), body, fmt=fmt))
@@ -1346,7 +1350,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
           par rapport au contrat, et une réponse avec `errors` n'importe rien ;
         - **pagination** (ticket 1d19915c) : toutes les pages sont lues puis cumulées en une
           réponse ; une page en erreur ou la limite de pages atteinte n'importe rien ; le
-          journal note le nombre de pages lues (`pages`)."""
+          journal note le nombre de pages lues (`pages`). Le chemin des éléments, avec ou
+          sans pagination, désigne les enregistrements : un par élément de son tableau."""
         owner = owner_of(request)
         shown_reading: ReadingBody | None = None
         if reading is not None:

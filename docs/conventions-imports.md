@@ -94,6 +94,11 @@ request:                    # la requête, forme du modèle d'urban-http
 - **Pagination** : réglage `pagination` à côté de la requête (numéro de page, décalage,
   curseur, en-tête `Link`) ; voir « Pagination des imports par API » plus bas. Sans
   réglage : un appel, une réponse.
+- **Chemin des éléments** (`pagination.items`, réglable même sans pagination) : renseigné,
+  il désigne les enregistrements, un par élément du tableau désigné (`{"items": [...]}` et
+  `items` : un enregistrement par élément d'`items`) ; vide : la réponse telle quelle (un
+  tableau à la racine donne un enregistrement par élément, un objet en donne un seul).
+  Voir « Le chemin des éléments désigne les enregistrements » plus bas.
 
 ## Format « GraphQL » (ticket 28032759, epic « Imports par API »)
 
@@ -164,7 +169,10 @@ request:
   `import_graphql_not_graphql`. Autres statuts : `import_rest_status`.
 - **Ce que l'aperçu reçoit** (`graphql_api.content_of`) : le contenu de `data`. Avec un
   seul champ racine, sa valeur (une liste donne une ligne par élément ; `null` ne donne
-  aucune ligne). Avec plusieurs champs, `data` tel quel (une seule ligne).
+  aucune ligne). Avec plusieurs champs, `data` tel quel (une seule ligne). **Avec un
+  chemin des éléments** (`pagination.items`, lu dans `data` : `pays.nodes`), le tableau
+  qu'il désigne, un enregistrement par élément : il prend le pas sur cette règle, avec ou
+  sans pagination. Sans chemin, la règle reste telle quelle.
 - **Pagination** : connexion Relay (`pageInfo.endCursor` passé en variable) ; voir
   « Pagination des imports par API » plus bas. `graphql_api.fetch_page(request, auth)`
   fait **un** appel et rend une page (`Page` : l'échange brut, `data` masquée et `data`
@@ -187,8 +195,9 @@ sous la requête).
 
 ```yaml
 pagination:              # absent : « Aucune », un appel, une réponse (comme avant)
-  mode: page             # page | offset | cursor | link (rest) ; relay (graphql)
-  items: data.results    # chemin du tableau à cumuler ; vide (REST) : la réponse elle-même
+  mode: page             # none | page | offset | cursor | link (rest) ; none | relay (graphql)
+  items: data.results    # chemin des éléments : les enregistrements, cumulés de page en page ;
+                         # vide : la réponse elle-même (REST paginé : elle doit être le tableau)
   param: page            # page, offset, cursor : le paramètre envoyé
   first: 1               # page : première valeur, 0 ou 1
   size_param: per_page   # page : facultatifs, les deux ou aucun ; offset : obligatoires
@@ -198,6 +207,10 @@ pagination:              # absent : « Aucune », un appel, une réponse (comme 
   variable: after        # relay : la variable qui reçoit endCursor (déclarée par la requête)
   max_pages: 100         # 1 000 au plus ; l'atteindre avec une page suivante est une erreur
 ```
+
+Sans pagination, avec un chemin des éléments : `pagination: {mode: none, items: …}`, seule
+clé gardée de ce mode ; sans chemin, rien n'est écrit (comme avant). Une déclaration écrite
+avant se lit telle quelle, sans migration.
 
 La déclaration n'écrit que les clés du mode (`pagination_document`). Chemins JSON : notation
 pointée, un `$.` en tête toléré, un nombre désigne un rang de tableau. Un réglage mal formé
@@ -216,10 +229,10 @@ l'écran le vérifie de même : erreur sous le réglage, « Tester », l'essai, 
     (`import_api_relay_variable`).
   - Le paramètre de page est posé dans `query` (à sa place s'il y est, ajouté sinon) et
     retiré de l'adresse s'il y était écrit.
-- **Cumul** : les éléments de chaque page sont mis bout à bout dans le tableau du chemin
-  des éléments de la **première page** ; la réponse cumulée passe au template comme un
-  fichier, le template écrit sur une page reste inchangé. GraphQL : l'aperçu reçoit le
-  contenu de `data` cumulé (`content_of`).
+- **Cumul** : les éléments de chaque page sont mis bout à bout dans **une seule
+  réponse**, le tableau du chemin des éléments ; il passe au template comme un fichier
+  JSON dont la racine est un tableau, un enregistrement par élément (voir plus bas) : le
+  template écrit sur une page reste inchangé. GraphQL : le chemin se lit dans `data`.
 - **Arrêt** : plus de page suivante (pas de curseur, pas de `rel="next"`, `hasNextPage`
   faux), une page vide, ou une page plus courte que `size` (`page`, `offset`).
 - **Erreurs : rien n'est importé ni journalisé**, l'aperçu garde son contenu :
@@ -231,7 +244,8 @@ l'écran le vérifie de même : erreur sous le réglage, « Tester », l'essai, 
   - `import_api_pagination_loop` : un curseur (ou une adresse suivante) identique à celui
     de la page qui vient d'être lue ;
   - `import_api_items_missing`, `import_api_items_not_list` : le chemin des éléments
-    absent, ou pas un tableau (à Tester comme à l'essai et à l'import) ;
+    absent, ou pas un tableau (à Tester comme à l'essai et à l'import, avec ou sans
+    pagination ; sans pagination, la page est la 1) ;
   - `import_api_cursor_invalid`, `import_api_page_info_missing` : curseur ni texte ni
     nombre, `pageInfo` introuvable ;
   - `import_api_total_too_large` : les pages dépassent 50 Mo au total (cinq fois la limite
@@ -243,23 +257,39 @@ l'écran le vérifie de même : erreur sous le réglage, « Tester », l'essai, 
   port). Un curseur ou une adresse suivante qui contient le jeton repart tel quel vers le
   même hôte, mais n'est montré que masqué (`***`) : réponse, page suivante de « Tester »,
   messages, logs (chemin masqué dans le log `import_rest_call`).
-- **Tester** n'appelle que la première page (`only_first`) : la réponse remplit l'aperçu
-  comme aujourd'hui, et la ligne de statut dit « Page suivante trouvée : … » (numéro,
-  décalage, curseur ou adresse, masqués) ou « Une seule page. ». Le chemin des éléments y
-  est déjà vérifié.
+- **Tester** n'appelle que la première page (`only_first`) : ses éléments remplissent
+  l'aperçu, un enregistrement par élément, et la ligne de statut dit « Page suivante
+  trouvée : … » (numéro, décalage, curseur ou adresse, masqués) ou « Une seule page. ».
+  Le chemin des éléments y est déjà vérifié.
 - **Curl** : celui de la première page (numéro de page ou décalage posés, taille
   demandée), précédé d'une ligne `# Pagination : …` qui dit le mode.
 - **Journal** : une exécution paginée note le nombre de pages lues (`pages` du détail),
   que la page de l'exécution affiche (« Pages lues »).
-- **Question ouverte (point « s'arrêter et demander »)** : le moteur lit une réponse JSON
-  comme un fichier, où un objet fait **une** ligne. Quand le tableau des éléments est
-  imbriqué (`{"items": [...]}`, et toujours en `cursor` et en `relay`), la réponse cumulée
-  reste un seul enregistrement : le template ne peut en tirer qu'un élément (les
-  éléments cumulés sont lisibles, `$.items[5]`). C'est déjà le cas sans pagination pour
-  une telle réponse. Lire les enregistrements au chemin des éléments quand la pagination
-  est réglée (aperçu, essai, import) réglerait ce cas, mais change ce que l'aperçu montre :
-  à trancher par Gael. Un tableau à la racine (`items` vide) se lit déjà élément par
-  élément.
+
+### Le chemin des éléments désigne les enregistrements (décision de Gael, 3 décembre 2026)
+
+Le moteur lit une réponse JSON comme un fichier (`engine.read_example`) : un tableau à la
+racine donne un enregistrement par élément, un objet en donne **un seul**. Une liste
+imbriquée (`{"items": [...], "meta": …}`, toujours le cas en `cursor` et en `relay`)
+s'importait donc en un seul enregistrement. Gael : le chemin des éléments sert aussi de
+chemin des enregistrements, toujours.
+
+- **Renseigné** (avec ou sans pagination, REST comme GraphQL) : la réponse rendue par
+  `api_pages._collect` est le tableau qu'il désigne, cumulé de page en page (Tester :
+  celui de la première page). Elle passe par la lecture d'un fichier JSON dont la racine
+  est un tableau, **sans autre chemin de lecture** : Tester (son `count` et l'aperçu de sa
+  réponse), l'essai, l'import et `erreurs.csv` voient un enregistrement par élément, et le
+  template reçoit chaque élément. Le reste de la réponse (`meta`, `pageInfo`, `total`) ne
+  passe pas au template.
+- **GraphQL** : le chemin se lit dans `data` (`pays.nodes`) et prend le pas sur la règle
+  « un seul champ racine → sa valeur » (`content_of`), qui reste telle quelle sans chemin.
+- **Vide** : comportement inchangé (la réponse telle quelle ; GraphQL : `content_of`).
+- **Réglable en mode « Aucune »** : l'écran montre le champ dans tous les modes ; la
+  déclaration écrit `pagination: {mode: none, items: …}` (voir plus haut). Le curl n'a pas
+  de ligne `# Pagination` pour ce mode, et « Tester » ne dit rien de la page suivante.
+- **Erreurs** : chemin absent, ou qui ne désigne pas un tableau : `import_api_items_missing`
+  ou `import_api_items_not_list` (chemin, page, type trouvé) à Tester, à l'essai et à
+  l'import ; rien n'est importé ni journalisé.
 
 ## Fusion seulement, et stratégie de suppression (ticket 6d36073b)
 

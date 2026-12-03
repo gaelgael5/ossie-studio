@@ -3260,8 +3260,9 @@ export const fr = {
       'pageInfo.endCursor est passé dans la variable tant que pageInfo.hasNextPage est vrai.',
     refImportApiPagination_items: 'Chemin des éléments',
     refImportApiPaginationItemsHint:
-      'Le tableau à cumuler, en notation pointée (data.results) ; vide : la réponse est elle-même le tableau.',
-    refImportApiPaginationItemsHintGraphql: 'Le tableau à cumuler dans data, en notation pointée (pays.nodes).',
+      'Le tableau dont chaque élément est un enregistrement (aperçu, essai, import), cumulé de page en page, en notation pointée (data.results) ; vide : la réponse elle-même.',
+    refImportApiPaginationItemsHintGraphql:
+      'Le tableau de data dont chaque élément est un enregistrement (aperçu, essai, import), cumulé de page en page, en notation pointée (pays.nodes) ; vide : la valeur du champ racine s’il est seul, data sinon.',
     refImportApiPagination_param: 'Paramètre',
     refImportApiPaginationParam_page: 'Paramètre du numéro de page',
     refImportApiPaginationParam_offset: 'Paramètre du décalage',

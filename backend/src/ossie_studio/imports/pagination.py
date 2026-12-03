@@ -2,18 +2,26 @@
 
 Gael, le 3 décembre 2026 : « gère la pagination dès le début ». Une API qui renvoie ses
 résultats par pages est lue page après page ; les éléments de toutes les pages sont mis
-bout à bout dans **une seule réponse**, celle de la première page, où le tableau du
-chemin des éléments les contient tous : le template JSLT, écrit et essayé sur une page,
+bout à bout dans **une seule réponse** : le template JSLT, écrit et essayé sur une page,
 marche sans changement sur l'import complet.
+
+**Le chemin des éléments désigne les enregistrements** (décision de Gael, même jour).
+Renseigné, l'aperçu (Tester), l'essai et l'import lisent un enregistrement par élément du
+tableau qu'il désigne, comme un fichier JSON dont la racine est un tableau : la réponse
+qui passe au template est ce tableau, cumulé de page en page (à Tester, celui de la
+première page). Cela vaut avec ou sans pagination, pour REST comme pour GraphQL (chemin lu
+dans `data`) ; il se règle donc aussi en mode « Aucune » (`{mode: none, items: …}`, seule
+clé gardée de ce mode). Vide, ou réglage absent : la réponse telle quelle, comme avant.
 
 Le réglage est écrit dans la déclaration de l'import, à côté de la requête
 (`pagination`) ; absent : « Aucune », un appel, une réponse (le comportement d'avant).
 
 ```yaml
 pagination:
-  mode: page          # page | offset | cursor | link (API REST) ; relay (GraphQL)
-  items: data.results # chemin du tableau à cumuler ; vide : la réponse elle-même (REST)
-  param: page         # paramètre de la page (numéro, décalage ou curseur)
+  mode: page          # none | page | offset | cursor | link (API REST) ; none | relay (GraphQL)
+  items: data.results # chemin des éléments (les enregistrements) ; vide : la réponse
+                      # elle-même (REST paginé : elle doit être le tableau)
+  param: page        # paramètre de la page (numéro, décalage ou curseur)
   first: 1            # page : première valeur (0 ou 1)
   size_param: per_page
   size: 50            # page : facultatifs (les deux ou aucun) ; offset : obligatoires
@@ -78,8 +86,9 @@ _GRAPHQL_NAME = re.compile(r"^[_A-Za-z][_0-9A-Za-z]*$")
 @dataclass(frozen=True)
 class Pagination:
     mode: str = NONE
-    # Chemin du tableau à cumuler ; vide : la réponse elle-même (une API REST qui rend
-    # un tableau, comme GitHub).
+    # Chemin des éléments : le tableau dont chaque élément est un enregistrement, cumulé
+    # de page en page ; réglable en mode « Aucune ». Vide : la réponse elle-même (une API
+    # REST qui rend un tableau, comme GitHub ; sans pagination, la réponse telle quelle).
     items: str = ""
     # Le paramètre de la page : numéro (page), décalage (offset), curseur (cursor).
     param: str = ""
@@ -159,7 +168,9 @@ def parse_pagination(data: Any, fmt: str) -> Pagination:
     if mode not in FORMAT_MODES.get(fmt, (NONE,)):
         raise _invalid("mode")
     if mode == NONE:
-        return NO_PAGINATION
+        # Sans pagination, seul le chemin des éléments compte (les clés d'un autre mode
+        # sont ignorées, comme avant) ; vide : NO_PAGINATION, le comportement d'avant.
+        return Pagination(items=_path(data, "items"))
     max_pages = _number(data, "max_pages", 1, MAX_PAGES, DEFAULT_MAX_PAGES)
     assert max_pages is not None
     # GraphQL : `data` est un objet, le tableau est forcément plus bas.
@@ -206,10 +217,11 @@ def parse_pagination(data: Any, fmt: str) -> Pagination:
 
 def pagination_document(pagination: Pagination) -> dict[str, Any] | None:
     """Le réglage tel que la déclaration l'écrit : les seules clés du mode, toujours dans
-    le même ordre ; None pour « Aucune » (rien n'est écrit)."""
+    le même ordre. « Aucune » : le chemin des éléments seul s'il est renseigné, None sinon
+    (rien n'est écrit, comme avant)."""
     p = pagination
     if not p.paged:
-        return None
+        return {"mode": NONE, "items": p.items} if p.items else None
     out: dict[str, Any] = {"mode": p.mode, "items": p.items}
     if p.mode == PAGE:
         out.update(param=p.param, first=p.first)
@@ -244,20 +256,6 @@ def lookup(value: Any, path: str) -> Any:
 
 def found(value: Any) -> bool:
     return value is not _MISSING
-
-
-def replaced(value: Any, path: str, new: Any) -> Any:
-    """Une copie de `value` où la valeur au chemin est `new` (copiés : les seuls objets et
-    tableaux du chemin) ; le chemin existe (vérifié par `lookup`)."""
-    steps = path_steps(path)
-    if not steps:
-        return new
-    head, rest = steps[0], ".".join(steps[1:])
-    if isinstance(value, list):
-        out = list(value)
-        out[int(head)] = replaced(value[int(head)], rest, new)
-        return out
-    return {**value, head: replaced(value[head], rest, new)}
 
 
 # --- En-tête Link (RFC 8288) -------------------------------------------------------------------

@@ -12,7 +12,9 @@ trois fichiers, dans le dossier d'imports que fixe sa cible (pour un référenti
                                   « API REST » (`rest`, ticket cca4fc61) et
                                   « GraphQL » (`graphql`, ticket 28032759),
                                   l'opération, la requête, la référence du secret
-                                  et le réglage de pagination (ticket 1d19915c)
+                                  et le réglage de pagination (ticket 1d19915c),
+                                  qui porte le chemin des éléments (les
+                                  enregistrements, même sans pagination)
     <slug>.jslt                  le template JSLT
     <slug>.exemple.csv | .json    le fichier d'exemple (octets tels quels) ; pour les
                                   formats d'API, la dernière réponse enregistrée
@@ -105,7 +107,9 @@ class ImportDeclaration:
     request: dict[str, Any] | None = None
     secret: str = ""
     # Formats d'API : le réglage de pagination (ticket 1d19915c, `pagination`), à côté de
-    # la requête ; None : « Aucune », un appel, une réponse.
+    # la requête ; None : « Aucune », un appel, une réponse. Il porte le chemin des
+    # éléments (`items`), qui désigne les enregistrements même sans pagination
+    # (`{mode: none, items: …}`) : une déclaration d'avant se lit telle quelle.
     pagination: dict[str, Any] | None = None
 
 

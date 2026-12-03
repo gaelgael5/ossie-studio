@@ -467,11 +467,60 @@ describe('Imports par API — pagination (ticket 1d19915c)', () => {
     await user.selectOptions(modeSelect(), 'none')
     expect(curlBlock()).not.toHaveTextContent('Pagination')
     expect(curlBlock()).toHaveTextContent("curl 'https://api.exemple.fr/v1/pays?limit=20'")
-    expect(screen.queryByRole('textbox', { name: 'Chemin des éléments' })).toBeNull()
+    // Le chemin des éléments reste visible (décision du 3 décembre), vide ici.
+    expect(box('Chemin des éléments')).toHaveValue('')
     await user.click(screen.getByRole('button', { name: 'Tester' }))
     expect(await screen.findByText(/Statut 200 OK/)).toBeInTheDocument()
     expect(screen.queryByText('Une seule page.')).toBeNull()
     expect(JSON.parse(String(calls.find((c) => c.path === `${BASE}/pays-api/rest/tester`)!.body))).not.toHaveProperty('pagination')
+  })
+
+  it('chemin des éléments en mode « Aucune » (décision du 3 décembre) : visible, envoyé à « Tester » et à l’import, enregistré, relu', async () => {
+    const calls = setup({ tester: { status: 200, body: { ...TESTED, count: 3, pagination: 'none', next: null } } })
+    const user = userEvent.setup()
+    await screen.findByLabelText('Équivalent curl')
+    expect(modeSelect()).toHaveValue('none')
+    const items = box('Chemin des éléments')
+    expect(items).toHaveValue('')
+    expect(items).toHaveAttribute('placeholder', 'items')
+    expect(screen.getByText(/Le tableau dont chaque élément est un enregistrement/)).toBeInTheDocument()
+    fireEvent.change(items, { target: { value: 'items' } })
+    // Ni ligne de pagination dans le curl, ni « Une seule page. » sous « Tester ».
+    expect(curlBlock()).not.toHaveTextContent('Pagination')
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Tester' }))
+    expect(await screen.findByText(/Statut 200 OK/)).toBeInTheDocument()
+    expect(screen.queryByText('Une seule page.')).toBeNull()
+    const doc = { mode: 'none', items: 'items' }
+    expect(JSON.parse(String(calls.find((c) => c.path === `${BASE}/pays-api/rest/tester`)!.body)).pagination).toEqual(doc)
+    // L'import (sans enregistrer) envoie le chemin affiché.
+    await user.click(screen.getByRole('tab', { name: /Template JSLT/ }))
+    await user.click(screen.getByRole('button', { name: 'Importer depuis l’API' }))
+    await waitFor(() => expect(calls.some((c) => c.path === `${BASE}/pays-api/import`)).toBe(true))
+    const form = calls.find((c) => c.path === `${BASE}/pays-api/import`)!.body as FormData
+    expect(JSON.parse(String(form.get('rest'))).pagination).toEqual(doc)
+    // « Enregistrer » garde le chemin ; relu, il n'est plus « à enregistrer ».
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/pays-api/rest`)).toBe(true))
+    expect(JSON.parse(String(calls.find((c) => c.path === `${BASE}/pays-api/rest`)!.body)).pagination).toEqual(doc)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled())
+    await user.click(screen.getByRole('tab', { name: /API REST|Appel/ }))
+    expect(modeSelect()).toHaveValue('none')
+    expect(box('Chemin des éléments')).toHaveValue('items')
+  })
+
+  it('chemin des éléments enregistré en mode « Aucune » : relu tel quel ; mal formé, rien ne part', async () => {
+    const calls = setup({ detail: { pagination: { mode: 'none', items: 'data.results' } } })
+    await screen.findByLabelText('Équivalent curl')
+    expect(modeSelect()).toHaveValue('none')
+    expect(box('Chemin des éléments')).toHaveValue('data.results')
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
+    fireEvent.change(box('Chemin des éléments'), { target: { value: 'data..results' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Réglage de pagination à corriger : Chemin des éléments.')
+    expect(box('Chemin des éléments')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
+    expect(calls.some((c) => c.path.endsWith('/rest/tester'))).toBe(false)
   })
 
   it('réglage mal formé : erreur sous le réglage, ni « Tester », ni essai, ni import, ni enregistrement', async () => {

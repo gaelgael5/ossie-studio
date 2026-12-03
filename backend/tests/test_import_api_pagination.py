@@ -1,8 +1,9 @@
 """Imports par API : pagination des réponses, REST et GraphQL (ticket docflow 1d19915c,
 epic « Imports par API »). Toutes les pages sont lues, puis cumulées en **une seule
-réponse**, celle de la première page, où le tableau du chemin des éléments les contient
-toutes ; Tester n'appelle que la première page ; une erreur, la limite de pages atteinte
-ou une page suivante vers un autre hôte n'importent rien ; le secret reste masqué partout.
+réponse** : le tableau du chemin des éléments, qui désigne les enregistrements (décision
+de Gael du 3 décembre 2026, avec ou sans pagination : un enregistrement par élément) ;
+Tester n'appelle que la première page ; une erreur, la limite de pages atteinte ou une
+page suivante vers un autre hôte n'importent rien ; le secret reste masqué partout.
 
 Aucun appel réseau réel : des serveurs HTTP locaux (127.0.0.1, ports libres) jouent les
 API, comme dans `test_import_rest.py` et `test_import_graphql.py` (mandataires neutralisés).
@@ -10,6 +11,7 @@ API, comme dans `test_import_rest.py` et `test_import_graphql.py` (mandataires n
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 import time
@@ -41,7 +43,6 @@ from ossie_studio.imports.pagination import (
     next_link,
     pagination_document,
     parse_pagination,
-    replaced,
 )
 from ossie_studio.imports.rest import RestError, auth_for
 from ossie_studio.imports.rest import call as rest_call
@@ -122,6 +123,10 @@ def _route(api: PagedApi, path: str, query: dict[str, list[str]], body: Any, aut
         return 200, ITEMS[(page - 1) * 2 : page * 2], {}
     if path == "/pas-un-tableau":
         return 200, {"items": {"code": "P1"}}, {}
+    if path == "/trois":  # sans pagination, la liste imbriquée dans un objet
+        return 200, {"items": ITEMS[:3], "total": 3}, {}
+    if path == "/graphql-trois":  # sans pagination, un champ racine, liste dans `nodes`
+        return 200, {"data": {"pays": {"nodes": ITEMS[:3], "total": 3}}}, {}
     if path == "/graphql":  # connexion Relay
         after = (body or {}).get("variables", {}).get("after")
         start = {None: 0, "c2": 2, "c4": 4}.get(after, 6)
@@ -197,6 +202,10 @@ OFFSET = {"mode": "offset", "items": "", "param": "offset", "size_param": "limit
 CURSOR = {"mode": "cursor", "items": "items", "cursor": "meta.next_cursor", "param": "cursor"}
 LINK = {"mode": "link", "items": ""}
 RELAY = {"mode": "relay", "items": "pays.nodes", "page_info": "pays.pageInfo"}
+# Sans pagination, le chemin des éléments seul (décision du 3 décembre 2026).
+NONE_ITEMS = {"mode": "none", "items": "items"}
+NONE_NODES = {"mode": "none", "items": "pays.nodes"}
+PAYS_QUERY = "query {\n  pays {\n    nodes { code nom }\n    total\n  }\n}\n"
 
 
 def _rest(api: PagedApi, path: str, setting: dict[str, Any] | None, **kw: Any) -> Any:
@@ -248,6 +257,39 @@ def test_reglage_lu_range_et_ecrit_dans_la_declaration() -> None:
     ]
 
 
+def test_chemin_des_elements_sans_pagination_dans_la_declaration() -> None:
+    """Décision du 3 décembre : le chemin des éléments se règle en mode « Aucune » ; il est
+    le seul gardé de ce mode, et une déclaration d'avant (sans lui) se lit telle quelle."""
+    for fmt, setting in (("rest", NONE_ITEMS), ("graphql", NONE_NODES)):
+        parsed = parse_pagination({**setting, "param": "page", "size": 5}, fmt)
+        assert (parsed.mode, parsed.items, parsed.paged) == ("none", setting["items"], False)
+        assert pagination_document(parsed) == setting
+    # Vide : « Aucune » d'avant, rien n'est écrit.
+    assert parse_pagination({"mode": "none", "items": " "}, "rest") == NO_PAGINATION
+    assert pagination_document(parse_pagination({"mode": "none", "items": ""}, "rest")) is None
+    decl = ImportDeclaration(
+        "pays-api", "Pays", "rest", request={"url": "https://a.fr/pays"}, pagination=NONE_ITEMS
+    )
+    text = dump_declaration(decl)
+    assert "mode: none" in text and "items: items" in text
+    assert parse_declaration("pays-api", text) == decl
+    assert check_declaration(decl) == []
+    # Une déclaration écrite avant cette décision : lue sans changement, chemin compris.
+    before = parse_declaration(
+        "pays-api",
+        "label: Pays\nformat: rest\nrequest:\n  url: https://a.fr/pays\n"
+        "pagination:\n  mode: cursor\n  items: items\n  cursor: meta.next_cursor\n"
+        "  param: cursor\n  max_pages: 100\n",
+    )
+    assert check_declaration(before) == []
+    assert parse_pagination(before.pagination, "rest").items == "items"
+    assert parse_declaration("x", "label: X\nformat: rest\n").pagination is None
+    wrong = ImportDeclaration("x", "X", "graphql", pagination={"mode": "none", "items": "a..b"})
+    assert [(p.path, p.code, p.detail) for p in check_declaration(wrong)] == [
+        ("pagination", "import_api_pagination_invalid", "pagination.items")
+    ]
+
+
 @pytest.mark.parametrize(
     ("data", "fmt", "field_"),
     [
@@ -281,8 +323,6 @@ def test_chemins_json_et_en_tete_link() -> None:
     assert lookup(data, "data.results") == [1, 2]
     assert lookup(data, "$.liste.0.a") == "x"
     assert lookup(data, "") is data
-    assert replaced(data, "data.results", [1, 2, 3]) == {**data, "data": {"results": [1, 2, 3]}}
-    assert data["data"]["results"] == [1, 2]  # l'original n'est pas touché
     base = "https://api.exemple.fr/v1/pays?page=1"
     github = (
         '<https://api.exemple.fr/v1/pays?page=2>; rel="next", '
@@ -310,12 +350,12 @@ def test_numero_de_page_trois_pages_puis_une_vide(api: PagedApi) -> None:
     assert all(r["headers"]["Authorization"] == f"Bearer {TOKEN}" for r in api.received)
 
 
-def test_cumul_dans_la_reponse_de_la_premiere_page(api: PagedApi) -> None:
-    """Le tableau du chemin des éléments de la première page reçoit tous les éléments ;
-    le reste de la première réponse est gardé tel quel."""
+def test_cumul_des_elements_de_toutes_les_pages(api: PagedApi) -> None:
+    """Décision du 3 décembre : la réponse rendue est le tableau du chemin des éléments,
+    cumulé de page en page (le reste de chaque réponse ne passe pas au template)."""
     setting = {"mode": "page", "items": "items", "param": "page", "first": 1}
     collected = _rest(api, "/pages-enveloppe", setting)
-    assert collected.response.data == {"items": ITEMS, "meta": {"page": 1}}
+    assert collected.response.data == ITEMS
     assert json.loads(collected.response.content) == collected.response.data
     # Sans taille demandée : l'arrêt vient de la page vide.
     assert collected.pages == 4
@@ -332,32 +372,34 @@ def test_cumul_dans_la_reponse_de_la_premiere_page(api: PagedApi) -> None:
 def test_decalage_curseur_et_en_tete_link(
     api: PagedApi, path: str, setting: dict[str, Any], calls: list[str]
 ) -> None:
-    """Critère 2 (REST) : 6 éléments cumulés, chaque mode trouve la page suivante."""
+    """Critère 2 (REST) : 6 éléments cumulés, chaque mode trouve la page suivante ; le
+    curseur (tableau dans `items`) rend lui aussi le tableau, pas l'objet de la réponse."""
     collected = _rest(api, path, setting)
-    items = collected.response.data if setting["items"] == "" else collected.response.data["items"]
-    assert items == ITEMS
+    assert collected.response.data == ITEMS
     # Décalage : 3 pages pleines, puis la page vide qui arrête.
     assert [urlsplit(p).query for p in api.paths()] == calls
 
 
 def test_connexion_relay(api: PagedApi) -> None:
     """Critère 2 (GraphQL) : `pageInfo.endCursor` passé dans la variable `after`, jusqu'à
-    `hasNextPage` faux ; le contenu de `data` reçoit les 6 nœuds."""
+    `hasNextPage` faux ; la réponse rendue est le tableau des 6 nœuds (chemin lu dans
+    `data`, à la place de « un seul champ racine → sa valeur »)."""
     collected = _relay(api)
-    assert collected.response.data["nodes"] == ITEMS
-    assert collected.response.data["pageInfo"] == {"hasNextPage": True, "endCursor": "c2"}
+    assert collected.response.data == ITEMS
     assert [r["body"]["variables"] for r in api.received] == [{}, {"after": "c2"}, {"after": "c4"}]
     assert collected.pages == 3
 
 
 def test_tester_n_appelle_que_la_premiere_page(api: PagedApi) -> None:
-    """Critère 3 : la première page telle quelle, et la page suivante trouvée."""
+    """Critère 3 : les éléments de la première page, et la page suivante trouvée."""
     first = _rest(api, "/pages", PAGE, only_first=True)
     assert (first.response.data, first.pages, first.next) == (ITEMS[:2], 1, "2")
     assert len(api.received) == 1
-    assert _rest(api, "/curseur", CURSOR, only_first=True).next == "c2"
+    cursor = _rest(api, "/curseur", CURSOR, only_first=True)
+    assert (cursor.response.data, cursor.next) == (ITEMS[:2], "c2")
     assert _rest(api, "/lien", LINK, only_first=True).next == f"{api.url}/lien?page=2"
-    assert _relay(api, only_first=True).next == "c2"
+    relay = _relay(api, only_first=True)
+    assert (relay.response.data, relay.next) == (ITEMS[:2], "c2")
     # Une seule page : la page renvoie moins que la taille demandée.
     single = _rest(api, "/pages", {**PAGE, "size": 10}, only_first=True)
     assert (single.next, len(single.response.data)) == (None, 6)
@@ -388,6 +430,25 @@ def test_aucune_pagination_identique_a_un_appel(api: PagedApi) -> None:
     assert fetch_pages(graphql_request, AUTH, NO_PAGINATION).response.data == (
         graphql_call(graphql_request, AUTH).data
     )
+
+
+def test_aucune_pagination_avec_chemin_des_elements(api: PagedApi) -> None:
+    """Critère 10 : sans pagination, le chemin des éléments désigne les enregistrements :
+    un appel, et la réponse rendue est le tableau qu'il désigne."""
+    collected = _rest(api, "/trois", NONE_ITEMS)
+    assert (collected.response.data, collected.pages, collected.next) == (ITEMS[:3], 1, None)
+    assert json.loads(collected.response.content) == ITEMS[:3]
+    assert len(api.received) == 1
+    # GraphQL : le chemin se lit dans `data` et prend le pas sur « un seul champ racine →
+    # sa valeur » (qui donnerait l'objet `{"nodes": …, "total": 3}`, un seul enregistrement).
+    request = parse_graphql_request({"url": f"{api.url}/graphql-trois", "query": PAYS_QUERY})
+    nodes = parse_pagination(NONE_NODES, "graphql")
+    assert fetch_pages(request, AUTH, nodes).response.data == ITEMS[:3]
+    # Sans chemin : la règle d'avant, telle quelle.
+    assert fetch_pages(request, AUTH, NO_PAGINATION).response.data == {
+        "nodes": ITEMS[:3],
+        "total": 3,
+    }
 
 
 # --- Arrêts en erreur : rien n'est rendu ----------------------------------------------------------
@@ -466,12 +527,22 @@ def test_curseur_qui_revient_a_la_meme_valeur(api: PagedApi) -> None:
         ("/pas-un-tableau", {**CURSOR}, "import_api_items_not_list", {"kind": "object"}),
         ("/curseur", {**CURSOR, "items": "resultats"}, "import_api_items_missing", {}),
         ("/pages-enveloppe", PAGE, "import_api_items_not_list", {"path": "$"}),
+        # Sans pagination (décision du 3 décembre) : la même erreur.
+        ("/trois", {**NONE_ITEMS, "items": "resultats"}, "import_api_items_missing", {}),
+        (
+            "/trois",
+            {**NONE_ITEMS, "items": "total"},
+            "import_api_items_not_list",
+            {"kind": "number"},
+        ),
+        ("/pas-un-tableau", NONE_ITEMS, "import_api_items_not_list", {"path": "items"}),
     ],
 )
 def test_chemin_des_elements_absent_ou_pas_un_tableau(
     api: PagedApi, path: str, setting: dict[str, Any], code: str, detail: dict[str, Any]
 ) -> None:
-    """Critère 8 : erreur claire, dès la première page (donc aussi à Tester)."""
+    """Critère 8 : erreur claire, dès la première page (donc aussi à Tester), avec ou sans
+    pagination."""
     for only_first in (True, False):
         with pytest.raises(RestError) as refused:
             _rest(api, path, setting, only_first=only_first)
@@ -633,13 +704,14 @@ async def test_une_seule_page_et_reglage_affiche(space: ApiSpace, api: PagedApi)
 
 
 @pytest.mark.parametrize(
-    ("path", "setting", "template", "written"),
+    ("path", "setting", "tested"),
     [
-        ("/offset", OFFSET, PAYS_TEMPLATE, {i["code"] for i in ITEMS}),
-        ("/lien", LINK, PAYS_TEMPLATE, {i["code"] for i in ITEMS}),
-        # Le curseur est dans la réponse : le tableau est dans `items`, et la réponse
-        # cumulée est une seule ligne ; son 6e élément vient de la 3e page.
-        ("/curseur", CURSOR, '{"code": $.items[5].code, "nom": $.items[5].nom}', {"P6"}),
+        ("/offset", OFFSET, 2),
+        ("/lien", LINK, 2),
+        # Le curseur est dans la réponse et le tableau dans `items` : la réponse est un
+        # objet, mais le chemin des éléments désigne les enregistrements (décision du
+        # 3 décembre) ; Tester en voit 2 (sa page), l'essai 6.
+        ("/curseur", CURSOR, 2),
     ],
 )
 async def test_autres_modes_essai_et_import_par_l_api(
@@ -647,34 +719,107 @@ async def test_autres_modes_essai_et_import_par_l_api(
     api: PagedApi,
     path: str,
     setting: dict[str, Any],
-    template: str,
-    written: set[str],
+    tested: int,
 ) -> None:
-    """Critère 2 (REST) par l'API : l'essai et l'import lisent toutes les pages."""
-    await _declare(space, {"url": f"{api.url}{path}"}, setting, template)
-    trial = await space.client.post(_ref(space, "/essai"), json={"template": template})
+    """Critère 2 (REST) par l'API : l'essai et l'import lisent toutes les pages, et voient
+    **6 enregistrements** (pas un seul objet) ; l'import en écrit 6 avec le template
+    inchangé."""
+    await _declare(space, {"url": f"{api.url}{path}"}, setting)
+    test = await space.client.post(_ref(space, "/rest/tester"))
+    assert test.status_code == 200, test.text
+    assert test.json()["count"] == tested
+    # Critère 3 : l'aperçu de la réponse de Tester, un enregistrement par élément.
+    assert await _preview_count(space, test.json()["content"]) == tested
+    trial = await space.client.post(_ref(space, "/essai"), json={"template": PAYS_TEMPLATE})
     assert trial.status_code == 200, trial.text
-    assert (trial.json()["new"], trial.json()["errors"]) == (len(written), 0)
+    assert (trial.json()["lines"], trial.json()["new"], trial.json()["errors"]) == (6, 6, 0)
     done = await space.client.post(_ref(space, "/import"))
     assert done.status_code == 200, done.text
-    assert await _values(space) == {"DE", *written}
+    assert done.json()["new"] == 6
+    assert await _values(space) == {"DE", *(i["code"] for i in ITEMS)}
 
 
 async def test_relay_par_l_api(space: ApiSpace, api: PagedApi) -> None:
-    """Critère 2 (GraphQL) par l'API : Tester dit le curseur suivant ; l'essai et l'import
-    lisent les 3 pages (le 6e nœud vient de la 3e)."""
-    template = '{"code": $.nodes[5].code, "nom": $.nodes[5].nom}'
+    """Critères 2 et 3 (GraphQL) par l'API : Tester dit le curseur suivant et voit les 2
+    nœuds de la première page ; l'essai et l'import lisent les 3 pages, **6
+    enregistrements**, écrits avec le template inchangé."""
     await _declare(
-        space, {"url": f"{api.url}/graphql", "query": RELAY_QUERY}, RELAY, template, "graphql"
+        space, {"url": f"{api.url}/graphql", "query": RELAY_QUERY}, RELAY, PAYS_TEMPLATE, "graphql"
     )
     tested = (await space.client.post(_ref(space, "/graphql/tester"))).json()
-    assert (tested["pagination"], tested["next"]) == ("relay", "c2")
-    assert len(json.loads(tested["content"])["nodes"]) == 2
-    trial = await space.client.post(_ref(space, "/essai"), json={"template": template})
-    assert (trial.json()["new"], trial.json()["errors"]) == (1, 0)
+    assert (tested["pagination"], tested["next"], tested["count"]) == ("relay", "c2", 2)
+    assert json.loads(tested["content"]) == ITEMS[:2]
+    trial = await space.client.post(_ref(space, "/essai"), json={"template": PAYS_TEMPLATE})
+    assert (trial.json()["lines"], trial.json()["new"], trial.json()["errors"]) == (6, 6, 0)
     done = await space.client.post(_ref(space, "/import"))
     assert done.status_code == 200, done.text
-    assert await _values(space) == {"DE", "P6"}
+    assert done.json()["new"] == 6
+    assert await _values(space) == {"DE", *(i["code"] for i in ITEMS)}
+
+
+async def _preview_count(space: ApiSpace, content: str) -> int:
+    """L'aperçu d'une réponse de Tester, comme l'écran le demande (fichier d'exemple en
+    attente) : le nombre d'enregistrements lus."""
+    example = base64.b64encode(content.encode("utf-8")).decode("ascii")
+    shown = await space.client.post(_ref(space, "/apercu"), json={"example": example})
+    assert shown.status_code == 200, shown.text
+    count: int = shown.json()["count"]
+    return count
+
+
+async def test_aucune_pagination_avec_chemin_rest_par_l_api(
+    app: FastAPI, space: ApiSpace, api: PagedApi
+) -> None:
+    """Critère 10 (REST) : `{"items": [3 éléments]}` et le chemin `items` sans pagination :
+    3 enregistrements à Tester (et dans l'aperçu), à l'essai et à l'import."""
+    await _declare(space, {"url": f"{api.url}/trois"}, NONE_ITEMS)
+    tested = await space.client.post(_ref(space, "/rest/tester"))
+    assert tested.status_code == 200, tested.text
+    result = tested.json()
+    assert (result["count"], result["pagination"], result["next"]) == (3, "none", None)
+    assert json.loads(result["content"]) == ITEMS[:3]
+    assert await _preview_count(space, result["content"]) == 3
+    trial = await space.client.post(_ref(space, "/essai"), json={"template": PAYS_TEMPLATE})
+    assert trial.status_code == 200, trial.text
+    assert (trial.json()["lines"], trial.json()["new"], trial.json()["errors"]) == (3, 3, 0)
+    done = await space.client.post(_ref(space, "/import"))
+    assert done.status_code == 200, done.text
+    assert done.json()["new"] == 3
+    assert await _values(space) == {"DE", "P1", "P2", "P3"}
+    assert len(api.received) == 3  # un appel par geste, sans pagination
+    run = await space.client.get(_ref(space, f"/executions/{done.json()['run_id']}"))
+    assert run.json()["pages"] is None
+    declaration = await _draft(app, "referentiels/pays/imports/api.yaml")
+    assert "mode: none" in declaration and "items: items" in declaration
+
+
+async def test_aucune_pagination_avec_chemin_graphql_par_l_api(
+    space: ApiSpace, api: PagedApi
+) -> None:
+    """Critère 10 (GraphQL) : `data.pays.nodes` (3 éléments) et le chemin `pays.nodes` :
+    3 enregistrements à Tester, à l'essai et à l'import. Sans chemin, la règle « un seul
+    champ racine → sa valeur » reste : un seul enregistrement (l'objet `pays`)."""
+    request = {"url": f"{api.url}/graphql-trois", "query": PAYS_QUERY}
+    await _declare(space, request, None, PAYS_TEMPLATE, "graphql")
+    plain = (await space.client.post(_ref(space, "/graphql/tester"))).json()
+    assert plain["count"] == 1
+    shown = {"request": request, "secret": "jeton-pays", "pagination": NONE_NODES}
+    tested = await space.client.post(_ref(space, "/graphql/tester"), json=shown)
+    assert tested.status_code == 200, tested.text
+    assert (tested.json()["count"], tested.json()["pagination"]) == (3, "none")
+    assert await _preview_count(space, tested.json()["content"]) == 3
+    # L'essai et l'import avec le réglage affiché, puis enregistré.
+    trial = await space.client.post(
+        _ref(space, "/essai"), json={"template": PAYS_TEMPLATE, "rest": shown}
+    )
+    assert (trial.json()["lines"], trial.json()["new"], trial.json()["errors"]) == (3, 3, 0)
+    saved = await space.client.put(_ref(space, "/graphql"), json=shown)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["pagination"] == NONE_NODES
+    done = await space.client.post(_ref(space, "/import"))
+    assert done.status_code == 200, done.text
+    assert done.json()["new"] == 3
+    assert await _values(space) == {"DE", "P1", "P2", "P3"}
 
 
 @pytest.mark.parametrize(
@@ -711,18 +856,53 @@ async def test_erreur_rien_n_est_importe(
     assert other.received == []
 
 
-async def test_chemin_des_elements_a_tester_et_a_l_essai(space: ApiSpace, api: PagedApi) -> None:
-    """Critère 8 par l'API."""
-    await _declare(space, {"url": f"{api.url}/pas-un-tableau"}, CURSOR)
+@pytest.mark.parametrize("setting", [CURSOR, NONE_ITEMS])
+async def test_chemin_des_elements_a_tester_et_a_l_essai(
+    app: FastAPI, space: ApiSpace, api: PagedApi, setting: dict[str, Any]
+) -> None:
+    """Critère 8 par l'API, avec ou sans pagination : erreur claire à Tester, à l'essai et
+    à l'import ; rien n'est importé ni journalisé."""
+    await _declare(space, {"url": f"{api.url}/pas-un-tableau"}, setting)
     for answer in (
         await space.client.post(_ref(space, "/rest/tester")),
         await space.client.post(_ref(space, "/essai"), json={"template": PAYS_TEMPLATE}),
+        await space.client.post(_ref(space, "/import")),
     ):
         assert answer.status_code == 422, answer.text
         assert answer.json() == {
             "error": "import_api_items_not_list",
             "error_args": {"path": "items", "page": 1, "kind": "object"},
         }
+    assert await _values(space) == {"DE"}
+    assert await _journal_count(app) == 0
+
+
+async def test_chemin_des_elements_absent_graphql_sans_pagination(
+    space: ApiSpace, api: PagedApi
+) -> None:
+    """Critère 8 (GraphQL, sans pagination) : chemin absent de `data`, ou qui désigne un
+    objet : erreur claire à Tester et à l'essai."""
+    request = {"url": f"{api.url}/graphql-trois", "query": PAYS_QUERY}
+    await _declare(space, request, None, PAYS_TEMPLATE, "graphql")
+    for items, code, extra in (
+        ("pays.noeuds", "import_api_items_missing", {}),
+        ("pays", "import_api_items_not_list", {"kind": "object"}),
+    ):
+        shown = {
+            "request": request,
+            "secret": "jeton-pays",
+            "pagination": {"mode": "none", "items": items},
+        }
+        trial = {"template": PAYS_TEMPLATE, "rest": shown}
+        for answer in (
+            await space.client.post(_ref(space, "/graphql/tester"), json=shown),
+            await space.client.post(_ref(space, "/essai"), json=trial),
+        ):
+            assert answer.status_code == 422, answer.text
+            assert answer.json() == {
+                "error": code,
+                "error_args": {"path": items, "page": 1, **extra},
+            }
 
 
 async def test_secret_nulle_part_en_clair(

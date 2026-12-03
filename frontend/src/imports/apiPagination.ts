@@ -4,6 +4,10 @@
 // `api_pages.py`) ; l'écran règle le mode, vérifie le réglage comme le serveur (pour dire
 // l'erreur sous le champ et retenir « Tester », l'essai et l'import), et montre le curl de
 // la première page. Aucun appel ne part du navigateur.
+//
+// Décision de Gael du 3 décembre 2026 : le chemin des éléments désigne les enregistrements
+// (aperçu, essai, import : un par élément du tableau désigné), avec ou sans pagination. Il
+// se règle donc aussi en mode « Aucune » : `{ mode: 'none', items }`, seule clé de ce mode.
 
 import type { RestRequest } from './restRequest'
 
@@ -25,7 +29,8 @@ const GRAPHQL_NAME = /^[_A-Za-z][_0-9A-Za-z]*$/
 /** Le réglage tel que l'écran le tient : les nombres tels que tapés. */
 export interface PaginationDraft {
   mode: PaginationMode
-  /** Chemin du tableau à cumuler ; vide (REST) : la réponse elle-même. */
+  /** Chemin des éléments : le tableau des enregistrements, cumulé de page en page, réglable
+   * dans tous les modes ; vide : la réponse elle-même. */
   items: string
   /** Paramètre du numéro de page, du décalage ou du curseur. */
   param: string
@@ -70,9 +75,11 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : typeof value === 'number' ? String(value) : ''
 }
 
-/** Le réglage enregistré (`pagination` de la déclaration), tel que l'écran l'affiche. */
+/** Le réglage enregistré (`pagination` de la déclaration), tel que l'écran l'affiche ;
+ * « Aucune » garde son chemin des éléments. */
 export function paginationDraftOf(saved: Record<string, unknown> | null | undefined): PaginationDraft {
-  if (!saved || typeof saved.mode !== 'string' || saved.mode === 'none') return NO_PAGINATION
+  if (!saved || typeof saved.mode !== 'string') return NO_PAGINATION
+  if (saved.mode === 'none') return { ...NO_PAGINATION, items: text(saved.items) }
   return {
     mode: saved.mode as PaginationMode,
     items: text(saved.items),
@@ -125,7 +132,8 @@ export function checkPagination(draft: PaginationDraft, format: ApiFormat): Pagi
   const out: PaginationField[] = []
   const { mode } = draft
   if (!PAGINATION_MODES[format].includes(mode)) return ['mode']
-  if (mode === 'none') return out
+  // « Aucune » : seul le chemin des éléments compte (facultatif).
+  if (mode === 'none') return badPath(draft.items, false) ? ['items'] : out
   if (integer(draft.maxPages, 1, PAGINATION_MAX_PAGES) === null) out.push('max_pages')
   if (badPath(draft.items, mode === 'relay')) out.push('items')
   const needs = (value: string, field: PaginationField) => {
@@ -152,10 +160,11 @@ export function checkPagination(draft: PaginationDraft, format: ApiFormat): Pagi
 }
 
 /** Le réglage tel que le serveur l'écrit (`pagination_document`) : les seules clés du mode,
- * dans le même ordre ; null pour « Aucune ». Le réglage est supposé vérifié. */
+ * dans le même ordre ; « Aucune » : le chemin des éléments seul s'il est renseigné, null
+ * sinon. Le réglage est supposé vérifié. */
 export function paginationDocument(draft: PaginationDraft): Record<string, unknown> | null {
   const { mode } = draft
-  if (mode === 'none') return null
+  if (mode === 'none') return draft.items.trim() ? { mode, items: draft.items.trim() } : null
   const out: Record<string, unknown> = { mode, items: draft.items.trim() }
   if (mode === 'page') {
     out.param = draft.param.trim()

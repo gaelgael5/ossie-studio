@@ -71,6 +71,15 @@ describe('checkPagination : comme le serveur', () => {
     expect(checkPagination(draft({ mode: 'link', maxPages: 'beaucoup' }), 'rest')).toEqual(['max_pages'])
   })
 
+  it('« Aucune » avec un chemin des éléments (décision du 3 décembre) : seul le chemin est vérifié', () => {
+    expect(checkPagination(draft({ items: 'items' }), 'rest')).toEqual([])
+    expect(checkPagination(draft({ items: 'pays.nodes' }), 'graphql')).toEqual([])
+    expect(checkPagination(draft({ items: 'a..b' }), 'rest')).toEqual(['items'])
+    expect(checkPagination(draft({ items: 'a.' }), 'graphql')).toEqual(['items'])
+    // Les champs des autres modes ne comptent pas.
+    expect(checkPagination(draft({ items: 'items', maxPages: '0', size: 'x' }), 'rest')).toEqual([])
+  })
+
   it('Relay : chemin des éléments et de pageInfo requis, variable au nom GraphQL', () => {
     const relay = draft({ mode: 'relay', items: 'pays.nodes', pageInfo: 'pays.pageInfo' })
     expect(checkPagination(relay, 'graphql')).toEqual([])
@@ -81,8 +90,10 @@ describe('checkPagination : comme le serveur', () => {
 })
 
 describe('paginationDocument : les seules clés du mode, comme le serveur', () => {
-  it('« Aucune » : rien', () => {
+  it('« Aucune » : rien, sauf le chemin des éléments s’il est renseigné', () => {
     expect(paginationDocument(NO_PAGINATION)).toBeNull()
+    expect(paginationDocument(draft({ items: '  ' }))).toBeNull()
+    expect(paginationDocument(draft({ items: ' items ', param: 'page', size: '5' }))).toEqual({ mode: 'none', items: 'items' })
   })
 
   it('chaque mode écrit ses clés, nombres compris', () => {
@@ -133,6 +144,10 @@ describe('paginationDocument : les seules clés du mode, comme le serveur', () =
     expect(samePagination(paginationDocument(paginationDraftOf(saved)), saved)).toBe(true)
     expect(paginationDraftOf(null)).toEqual(NO_PAGINATION)
     expect(paginationDraftOf({ mode: 'none' })).toEqual(NO_PAGINATION)
+    // « Aucune » garde son chemin des éléments, relu et réécrit à l'identique.
+    const none = { mode: 'none', items: 'pays.nodes' }
+    expect(paginationDraftOf(none)).toEqual({ ...NO_PAGINATION, items: 'pays.nodes' })
+    expect(paginationDocument(paginationDraftOf(none))).toEqual(none)
     expect(samePagination(null, undefined)).toBe(true)
     expect(samePagination(saved, { ...saved, size: 26 })).toBe(false)
   })
@@ -151,6 +166,7 @@ describe('withMode : les valeurs courantes du mode sont proposées', () => {
 describe('firstPageRequest : la requête de la première page, comme le serveur', () => {
   it('« Aucune », curseur, Link : la requête telle quelle', () => {
     expect(firstPageRequest(REQUEST, null)).toBe(REQUEST)
+    expect(firstPageRequest(REQUEST, { mode: 'none', items: 'items' })).toBe(REQUEST)
     expect(firstPageRequest(REQUEST, { mode: 'link', items: '', max_pages: 100 })).toBe(REQUEST)
     expect(firstPageRequest(REQUEST, { mode: 'cursor', items: '', cursor: 'next', param: 'cursor', max_pages: 100 })).toBe(
       REQUEST,

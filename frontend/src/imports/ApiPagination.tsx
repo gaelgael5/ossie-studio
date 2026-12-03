@@ -7,11 +7,14 @@ import type { ApiFormat, PaginationDraft, PaginationField, PaginationMode } from
 // Le réglage de pagination des formats d'API de l'onglet Imports (ticket 1d19915c),
 // partagé par « API REST » et « GraphQL » comme le secret, le curl et « Tester »
 // (`ApiSourceParts`). Le serveur lit toutes les pages à l'essai et à l'import ; « Tester »
-// n'appelle que la première et dit si une page suivante a été trouvée.
+// n'appelle que la première et dit si une page suivante a été trouvée. Le chemin des
+// éléments désigne les enregistrements (décision du 3 décembre 2026) : il se montre et se
+// règle dans tous les modes, « Aucune » compris.
 
-/** La ligne du curl qui dit le mode de pagination (le curl est celui de la première page). */
+/** La ligne du curl qui dit le mode de pagination (le curl est celui de la première page) ;
+ * rien pour « Aucune », même avec un chemin des éléments. */
 export function paginationNote(t: TFunction, doc: Record<string, unknown> | null): string {
-  if (!doc) return ''
+  if (!doc || doc.mode === 'none') return ''
   const values = {
     param: String(doc.param ?? ''),
     first: Number(doc.first ?? 1),
@@ -125,12 +128,11 @@ export function ApiPaginationFields({
           </select>
           <span className="field-hint">{t(`refImportApiPaginationHint_${mode}`, { defaultValue: '' })}</span>
         </div>
-        {mode !== 'none'
-          ? field('items', 'items', {
-              hint: t(format === 'graphql' ? 'refImportApiPaginationItemsHintGraphql' : 'refImportApiPaginationItemsHint'),
-              placeholder: format === 'graphql' ? 'pays.nodes' : 'items',
-            })
-          : null}
+        {/* Dans tous les modes : il désigne les enregistrements, avec ou sans pagination. */}
+        {field('items', 'items', {
+          hint: t(format === 'graphql' ? 'refImportApiPaginationItemsHintGraphql' : 'refImportApiPaginationItemsHint'),
+          placeholder: format === 'graphql' ? 'pays.nodes' : 'items',
+        })}
         {mode === 'page' ? (
           <>
             {field('param', 'param', { placeholder: 'page' })}

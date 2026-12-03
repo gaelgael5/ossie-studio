@@ -3253,8 +3253,10 @@ export const en = {
       'The next page is the rel="next" address of the Link header (GitHub, GitLab); an address on another host is refused.',
     refImportApiPaginationHint_relay: 'pageInfo.endCursor is passed in the variable while pageInfo.hasNextPage is true.',
     refImportApiPagination_items: 'Items path',
-    refImportApiPaginationItemsHint: 'The array to collect, in dotted notation (data.results); empty: the response itself is the array.',
-    refImportApiPaginationItemsHintGraphql: 'The array to collect inside data, in dotted notation (pays.nodes).',
+    refImportApiPaginationItemsHint:
+      'The array whose every item is a record (preview, trial, import), collected page after page, in dotted notation (data.results); empty: the response itself.',
+    refImportApiPaginationItemsHintGraphql:
+      'The array inside data whose every item is a record (preview, trial, import), collected page after page, in dotted notation (pays.nodes); empty: the value of the root field when it is the only one, data otherwise.',
     refImportApiPagination_param: 'Parameter',
     refImportApiPaginationParam_page: 'Page number parameter',
     refImportApiPaginationParam_offset: 'Offset parameter',

@@ -416,6 +416,28 @@ describe('Imports par API — pagination GraphQL Relay (ticket 1d19915c)', () =>
     expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql`)!).pagination).toEqual(doc)
   })
 
+  it('chemin des éléments en mode « Aucune » (décision du 3 décembre) : visible, lu dans data, envoyé et enregistré', async () => {
+    const calls = setup({ tester: { status: 200, body: { ...TESTED, count: 3, pagination: 'none', next: null } } })
+    const user = userEvent.setup()
+    await screen.findByText('Requête conforme au contrat.')
+    expect(modeSelect()).toHaveValue('none')
+    const items = box('Chemin des éléments')
+    expect(items).toHaveValue('')
+    expect(items).toHaveAttribute('placeholder', 'pays.nodes')
+    expect(screen.getByText(/Le tableau de data dont chaque élément est un enregistrement/)).toBeInTheDocument()
+    fireEvent.change(items, { target: { value: 'pays.nodes' } })
+    expect(curlBlock()).not.toHaveTextContent('Pagination')
+    await user.click(screen.getByRole('button', { name: 'Tester' }))
+    expect(await screen.findByText(/Statut 200 OK · 42 ms · 3 éléments/)).toBeInTheDocument()
+    expect(screen.queryByText('Une seule page.')).toBeNull()
+    const doc = { mode: 'none', items: 'pays.nodes' }
+    expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql/tester`)!).pagination).toEqual(doc)
+    expect(calls.filter((c) => c.path === `${ONE}/graphql/verification`).every((c) => !('pagination' in sentBody(c)))).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${ONE}/graphql`)).toBe(true))
+    expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql`)!).pagination).toEqual(doc)
+  })
+
   it('variable du curseur au nom invalide : refusée sous le réglage, rien ne part', async () => {
     setup({ detail: { pagination: { mode: 'relay', items: 'pays.nodes', page_info: 'pays.pageInfo', variable: 'after', max_pages: 10 } } })
     await screen.findByText('Requête conforme au contrat.')

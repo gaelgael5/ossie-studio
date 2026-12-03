@@ -15,7 +15,9 @@ hôte injoignable, réponse trop lourde ou non JSON), même masquage du secret.
   variables **avant l'appel** (`check_request`), avec le validateur de `graphql-core` ;
 - **La réponse** : un objet JSON avec `data` et/ou `errors`. Des `errors` : refus nommé
   qui les liste, **rien n'est importé**, même si `data` est partiellement rempli. Sinon,
-  le contenu de `data` passe dans l'aperçu, l'essai et l'import (`content_of`) ;
+  le contenu de `data` passe dans l'aperçu, l'essai et l'import (`content_of`) ; avec un
+  chemin des éléments (ticket 1d19915c, `pays.nodes`, lu dans `data`), le tableau qu'il
+  désigne, un enregistrement par élément (`api_pages`) ;
 - **Une page à la fois** : `fetch_page` fait un appel et rend la réponse (statut,
   `data` brute). La pagination (ticket 1d19915c, mode « connexion Relay ») est la boucle
   commune à REST et GraphQL (`api_pages`) : elle appelle `fetch_page` page après page, le
@@ -160,10 +162,11 @@ def fetch_page(
 
 
 def content_of(data: Any) -> Any:
-    """Ce que l'aperçu reçoit du contenu de `data`. Une requête qui lit **un seul champ
-    racine** (le cas d'un champ de `Query` choisi dans le contrat) : la valeur de ce champ
-    (une liste → une ligne par élément ; `null` → aucune ligne). Plusieurs champs : `data`
-    telle quelle (une ligne)."""
+    """Ce que l'aperçu reçoit du contenu de `data`, **sans chemin des éléments** (avec un
+    chemin, le tableau qu'il désigne dans `data` prend le pas : `api_pages`). Une requête
+    qui lit **un seul champ racine** (le cas d'un champ de `Query` choisi dans le contrat) :
+    la valeur de ce champ (une liste → une ligne par élément ; `null` → aucune ligne).
+    Plusieurs champs : `data` telle quelle (une ligne)."""
     if isinstance(data, dict) and len(data) == 1:
         value = next(iter(data.values()))
         return [] if value is None else value
