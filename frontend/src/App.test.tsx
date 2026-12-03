@@ -1085,20 +1085,20 @@ test('langue : dans le menu de l’utilisateur, plus dans le bandeau (ticket bce
   expect(within(menu).getByRole('combobox', { name: 'Culture' })).toHaveValue('fr-FR')
 })
 
-test('menu : « Définitions » juste après « Contrats », absent sans le droit de lire (ticket 2b3be079)', async () => {
+test('menu : « Définitions » juste après « Référentiels », absent sans le droit de lire (ticket 2b3be079)', async () => {
   await i18n.changeLanguage('fr')
   const session = (capabilities: string[]) => ({
     '/api/session': {
       body: { bootstrap_required: false, authenticated: true, user: { email: 'gael@example.org', role: 'admin' }, capabilities },
     },
   })
-  mockFetch(session([...ADMIN_CAPS, 'contrats:read', 'definitions:read']))
+  mockFetch(session([...ADMIN_CAPS, 'referentiels:read', 'contrats:read', 'definitions:read']))
   const first = renderAt('/')
   let nav = await screen.findByRole('navigation', { name: 'Ossie Studio' })
   const entry = await within(nav).findByRole('link', { name: 'Définitions' })
   expect(entry).toHaveAttribute('href', '/definitions')
   const labels = [...nav.querySelectorAll('.topnav-menu > .topnav-item')].map((el) => el.textContent)
-  expect(labels.indexOf('Définitions')).toBe(labels.indexOf('Contrats') + 1)
+  expect(labels.indexOf('Définitions')).toBe(labels.indexOf('Référentiels') + 1)
   first.unmount()
   vi.unstubAllGlobals()
   mockFetch(session([...ADMIN_CAPS, 'contrats:read']))

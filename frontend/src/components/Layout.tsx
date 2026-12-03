@@ -41,8 +41,12 @@ const MAIN_NAV: NavEntry[] = [
   { key: 'navSpaces', to: '/spaces', capability: 'spaces:read', prefix: '/spaces' },
   // Juste après « Espaces » (Gael, epic « Référentiels »).
   { key: 'navReferentiels', to: '/referentiels', capability: 'referentiels:read', prefix: '/referentiels' },
-  // Juste après « Référentiels » (Gael, 01/12/2026 : « passe le menu cartographie après
-  // le menu Référentiels »).
+  // Définitions d'entreprise (epic b4ec4298, ticket 2b3be079) : une entrée propre, au
+  // même niveau que Référentiels, Cartographie et Contrats ; juste après « Référentiels »
+  // (Gael, 03/12/2026 : « passe le menu Définitions après le menu référentiels »).
+  { key: 'navDefinitions', to: '/definitions', capability: 'definitions:read', prefix: '/definitions' },
+  // Après « Référentiels » (Gael, 01/12/2026 : « passe le menu cartographie après
+  // le menu Référentiels »), puis « Définitions » intercalé le 03/12/2026.
   // Des écrans indépendants sous « Cartographie ▾ » (ticket 1bea81d8, Gael).
   {
     key: 'navCartographie',
@@ -73,9 +77,6 @@ const MAIN_NAV: NavEntry[] = [
   // Espace Contrats (epic « Contrats », ticket 872a2cd7) : après les Modèles
   // (la Cartographie est remontée après les Référentiels le 01/12/2026).
   { key: 'navContrats', to: '/contrats', capability: 'contrats:read', prefix: '/contrats' },
-  // Définitions d'entreprise (epic b4ec4298, ticket 2b3be079) : une entrée propre, au
-  // même niveau que Référentiels, Cartographie et Contrats (Gael, 03/12/2026).
-  { key: 'navDefinitions', to: '/definitions', capability: 'definitions:read', prefix: '/definitions' },
   { key: 'navGovernance', to: '/governance/tags', capability: 'governance:read', prefix: '/governance' },
 ]
 
