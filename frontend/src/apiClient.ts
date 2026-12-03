@@ -2857,7 +2857,8 @@ export interface SignupSettings {
   profile_id: string | null
   reset_enabled: boolean
   link_minutes: number
-  /** Adresse publique réglée sur la page (ticket 8d42cd94) ; vide : la configuration. */
+  /** Adresse publique (ticket 8d42cd94), en lecture : elle se règle sur la page
+   * Paramètres (`/api/public-url`) depuis le 03/12/2026. */
   public_url: string
   public_url_configured: string
   public_url_effective: string
@@ -2866,8 +2867,16 @@ export interface SignupSettings {
   offered: { signup: boolean; reset: boolean; suspended: 'mail' | 'profile' | 'url' | null }
 }
 
-export interface SignupSettingsBody {
+/** L'adresse publique de l'application (page Paramètres) : celle réglée, celle de la
+ * configuration (PUBLIC_BASE_URL), celle qui sert aux liens et d'où elle vient. */
+export interface PublicUrlState {
   public_url: string
+  public_url_configured: string
+  public_url_effective: string
+  public_url_source: 'page' | 'config' | 'relevee' | 'none'
+}
+
+export interface SignupSettingsBody {
   signup_enabled: boolean
   allowed_domains: string[]
   profile_id: string | null
@@ -5301,6 +5310,9 @@ export const api = {
     ),
   listParsingPlugins: () => apiFetch<{ plugins: ParsingPlugin[] }>('/api/parsing/plugins'),
   listSettings: () => apiFetch<{ settings: AppSetting[] }>('/api/settings'),
+  getPublicUrl: () => apiFetch<PublicUrlState>('/api/public-url'),
+  savePublicUrl: (publicUrl: string) =>
+    apiFetch<PublicUrlState>('/api/public-url', { method: 'PUT', body: JSON.stringify({ public_url: publicUrl }) }),
   setSetting: (key: string, value: number) =>
     apiFetch<AppSetting>(`/api/settings/${encodeURIComponent(key)}`, {
       method: 'PUT',
