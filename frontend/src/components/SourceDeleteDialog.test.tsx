@@ -15,7 +15,7 @@ const FULL = {
   datasets: [{ domain: 'ventes', label: 'Ventes', dataset: 'commandes' }],
 }
 
-function setup(impacts: unknown) {
+function setup(impacts: unknown, capabilities: string[] = []) {
   const calls: { method: string; path: string }[] = []
   vi.stubGlobal(
     'fetch',
@@ -23,7 +23,12 @@ function setup(impacts: unknown) {
       const method = init?.method ?? 'GET'
       calls.push({ method, path })
       if (method === 'DELETE') return Promise.resolve({ ok: true, status: 204, text: () => Promise.resolve('') })
-      const body = path === `${BASE}/impacts` ? impacts : {}
+      const body =
+        path === `${BASE}/impacts`
+          ? impacts
+          : path === '/api/session'
+            ? { authenticated: true, capabilities }
+            : {}
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -72,5 +77,37 @@ describe('Supprimer une source : ce qui en dépend (ticket 298a55a5)', () => {
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Annuler' }))
     expect(onClose).toHaveBeenCalled()
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+  })
+})
+
+describe('Supprimer une source : migrer les contrats liés (ticket 8557af9d)', () => {
+  it('case cochée par défaut : la version est migrée avant la suppression', async () => {
+    const { calls, onClose } = setup(FULL, ['contrats:write'])
+    const box = await screen.findByRole('checkbox', { name: /Migrer d’abord ces contrats/ })
+    expect(box).toBeChecked()
+    expect(screen.queryByText(/la publication sera refusée/)).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Supprimer la source' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    const writes = calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.path}`)
+    expect(writes).toEqual([
+      'POST /api/spaces/s1/branches/b1/contrats/COMMANDES/versions/v1/migrate',
+      `DELETE ${BASE}`,
+    ])
+  })
+
+  it('case décochée : suppression seule, et la fenêtre dit que la publication sera refusée', async () => {
+    const { calls, onClose } = setup(FULL, ['contrats:write'])
+    await userEvent.setup().click(await screen.findByRole('checkbox', { name: /Migrer d’abord ces contrats/ }))
+    expect(screen.getByText(/la publication sera refusée/)).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Supprimer la source' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([])
+  })
+
+  it('sans le droit d’écrire les contrats : pas de case, l’avertissement seulement', async () => {
+    setup(FULL)
+    await screen.findByText('1 élément de contrat pointera vers une source absente')
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.getByText(/la publication sera refusée/)).toBeInTheDocument()
   })
 })

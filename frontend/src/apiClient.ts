@@ -4381,6 +4381,17 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
       { method: 'PUT', body: JSON.stringify(body) },
     ),
+  // « Migrer dans l'espace Contrats » (ticket 8557af9d).
+  migrateContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/migrate`,
+      { method: 'POST' },
+    ),
+  migrateContratDocument: (spaceId: string, branchId: string, key: string, documentKey: string) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}/migrate`,
+      { method: 'POST' },
+    ),
   removeContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>
     apiFetch<ContratDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,

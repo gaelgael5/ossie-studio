@@ -265,6 +265,12 @@ function VersionsSection({
       await invalidate()
     },
   })
+  // « Migrer dans l'espace Contrats » (ticket 8557af9d) : la version marquée depuis raw
+  // devient une version déposée ; la source peut alors disparaître sans bloquer.
+  const migrate = useMutation({
+    mutationFn: (name: string) => api.migrateContratVersion(spaceId, branchId, contract.key, name),
+    onSuccess: invalidate,
+  })
   return (
     <section className="panel stack stack-tight" aria-label={t('contratVersions')}>
       <div className="row">
@@ -280,7 +286,7 @@ function VersionsSection({
           </>
         ) : null}
       </div>
-      <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+      <ErrorList messages={[remove.error, migrate.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
       {contract.versions.length === 0 ? <p className="muted">{t('contratNoVersion')}</p> : null}
       {contract.versions.length > 0 ? (
         <div className="table-wrap">
@@ -304,6 +310,8 @@ function VersionsSection({
                   onShow={() => onShow(shown === v.name ? null : v.name)}
                   onReplace={() => onDeposit(v.name)}
                   onRemove={() => remove.mutate(v.name)}
+                  migrating={migrate.isPending && migrate.variables === v.name}
+                  onMigrate={() => migrate.mutate(v.name)}
                 />
               ))}
             </tbody>
@@ -323,6 +331,8 @@ function VersionRow({
   onShow,
   onReplace,
   onRemove,
+  migrating,
+  onMigrate,
 }: {
   version: ContratVersionItem
   shown: boolean
@@ -332,6 +342,8 @@ function VersionRow({
   onShow: () => void
   onReplace: () => void
   onRemove: () => void
+  migrating: boolean
+  onMigrate: () => void
 }) {
   const { t } = useTranslation()
   const [confirming, setConfirming] = useState(false)
@@ -367,6 +379,11 @@ function VersionRow({
             <button type="button" className="btn btn-sm" onClick={onReplace}>
               {t('contratReplace')}
             </button>
+          ) : null}
+          {editable && version.origin === 'raw' ? (
+            <BusyButton type="button" className="btn btn-sm" busy={migrating} busyText={t('contratMigrating')} onClick={onMigrate}>
+              {t('contratMigrate')}
+            </BusyButton>
           ) : null}
           {editable ? (
             confirming ? (
@@ -639,6 +656,10 @@ function DocumentsSection({
       await invalidate()
     },
   })
+  const migrate = useMutation({
+    mutationFn: (key: string) => api.migrateContratDocument(spaceId, branchId, contract.key, key),
+    onSuccess: invalidate,
+  })
   return (
     <section className="panel stack stack-tight" aria-label={t('contratDocuments')}>
       <div className="row">
@@ -649,7 +670,7 @@ function DocumentsSection({
           </button>
         ) : null}
       </div>
-      <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+      <ErrorList messages={[remove.error, migrate.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
       {contract.document_list.length === 0 ? <p className="muted">{t('contratNoDocument')}</p> : null}
       {contract.document_list.length > 0 ? (
         <div className="table-wrap">
@@ -673,6 +694,8 @@ function DocumentsSection({
                   removing={remove.isPending && remove.variables === d.key}
                   onShow={() => onShow(shown === d.key ? null : d.key)}
                   onRemove={() => remove.mutate(d.key)}
+                  migrating={migrate.isPending && migrate.variables === d.key}
+                  onMigrate={() => migrate.mutate(d.key)}
                 />
               ))}
             </tbody>
@@ -690,6 +713,8 @@ function DocumentRow({
   removing,
   onShow,
   onRemove,
+  migrating,
+  onMigrate,
 }: {
   document: ContratDocumentItem
   shown: boolean
@@ -697,6 +722,8 @@ function DocumentRow({
   removing: boolean
   onShow: () => void
   onRemove: () => void
+  migrating: boolean
+  onMigrate: () => void
 }) {
   const { t } = useTranslation()
   const [confirming, setConfirming] = useState(false)
@@ -725,6 +752,11 @@ function DocumentRow({
           <button type="button" className="btn btn-sm" disabled={!document.available} aria-pressed={shown} onClick={onShow}>
             {shown ? t('contratHide') : t('contratShow')}
           </button>
+          {editable && document.origin === 'raw' ? (
+            <BusyButton type="button" className="btn btn-sm" busy={migrating} busyText={t('contratMigrating')} onClick={onMigrate}>
+              {t('contratMigrate')}
+            </BusyButton>
+          ) : null}
           {editable ? (
             confirming ? (
               <>
