@@ -38,6 +38,7 @@ from ossie_studio.domains.documents import (
 )
 from ossie_studio.parsers.conventions import dump_schema, load_schema
 from ossie_studio.sources.explorer import SchemaRef, clear_caches
+from tests.raw_helpers import forge_collect
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_curation_assets import _files
 
@@ -378,8 +379,10 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     return await make_api_space(client, app, tmp_path)
 
 
-async def test_creer_regrouper_ouvrir_retirer_supprimer(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+async def test_creer_regrouper_ouvrir_retirer_supprimer(app: FastAPI, sp: ApiSpace) -> None:
+    # Références lues dans l'index de l'explorateur : raw en base (ticket e9016242),
+    # recopié sur la forge pour la curation qui le lit encore (ticket 8e38a05e).
+    await forge_collect(app, sp, _files(), mirror=True)
     cur = f"{sp.base}/sources/app/curation"
     r = await sp.client.post(
         f"{cur}/retain-many", json={"paths": ["order.schema.yaml", "customer.schema.yaml"]}

@@ -24,6 +24,7 @@ from ossie_studio.parsers.conventions import ConventionError, dump_schema, load_
 from ossie_studio.sources.explorer import clear_caches
 from ossie_studio.sources.module_views import sync_module_views
 from tests.conftest import create_plain_user, login
+from tests.raw_helpers import forge_collect
 from tests.space_fixture import ApiSpace, admin_workdir, forge_edit, forge_read, make_api_space
 from tests.test_raw_explorer import _manifest
 
@@ -62,22 +63,27 @@ def _fresh_caches() -> None:
 @pytest.fixture
 async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     space = await make_api_space(client, app, tmp_path)
-    forge_edit(
+    # Le lien Api → Infra a déjà une ancre choisie : elle doit rester.
+    view = _view(
+        {
+            DOMAIN_ID: DEFAULT_LINK,
+            INFRA_ID: {"from": {"side": "bottom", "at": 0.25}, "to": "auto"},
+        }
+    )
+    # Les modules vivent en base (ticket e9016242) ; le `.view.yaml`, travail humain,
+    # reste dans le dépôt, et la vue l'emporte sur la base pour lui.
+    await forge_collect(
+        app,
         space,
         {
             "sources/app/manifest.yaml": _manifest("app"),
             f"{RAW}/{API_ID}": _module(API, (DOMAIN, INFRA)),
             f"{RAW}/{DOMAIN_ID}": _module(DOMAIN),
             f"{RAW}/{INFRA_ID}": _module(INFRA, (DOMAIN,)),
-            # Le lien Api → Infra a déjà une ancre choisie : elle doit rester.
-            f"{RAW}/{API_VIEW}": _view(
-                {
-                    DOMAIN_ID: DEFAULT_LINK,
-                    INFRA_ID: {"from": {"side": "bottom", "at": 0.25}, "to": "auto"},
-                }
-            ),
+            f"{RAW}/{API_VIEW}": _view({}),
         },
     )
+    forge_edit(space, {f"{RAW}/{API_VIEW}": view})
     return space
 
 

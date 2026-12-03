@@ -15,7 +15,12 @@ from ossie_studio.doc_index.extract import index_file
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.parsers.conventions import dump_schema, load_schema
 from ossie_studio.sources import explorer_service
-from ossie_studio.sources.collect_core import TechEntry, TechManifest, dump_tech_manifest
+from ossie_studio.sources.collect_core import (
+    TechEntry,
+    TechManifest,
+    checksum,
+    dump_tech_manifest,
+)
 from ossie_studio.sources.explorer import (
     BADGE_ERROR,
     BADGE_EXCLUDED,
@@ -34,8 +39,10 @@ from ossie_studio.sources.explorer import (
     subtree_file_counts,
 )
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
-from ossie_studio.sources.raw_facts import IndexedSources
+from ossie_studio.sources.raw_facts import IndexedSources, file_facts
+from ossie_studio.sources.raw_index import RawIndex, with_raw
 from tests.conftest import create_plain_user, login
+from tests.raw_helpers import forge_collect, store_raw
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 
@@ -219,6 +226,38 @@ def test_badges_nouveau_et_modifie_par_rapport_a_la_tete_publiee(tmp_path: Path)
     assert badges["status.schema.yaml"] == ()
 
 
+def test_badges_par_rapport_a_la_collecte_precedente() -> None:
+    """Raw en base (ticket e9016242) : les objets viennent de la base, pas du `raw/` de la
+    vue, et « nouveau » / « modifié » se disent par rapport à la collecte d'avant
+    (`RawIndex.previous`, empreintes de la base), quelle que soit la vue lue."""
+    files = _git_files()
+    raw = {
+        path: (checksum(text.encode()), file_facts(path, text.encode()))
+        for path, text in files.items()
+        if "/raw/" in path
+    }
+    order, status = (f"sources/app/raw/{name}.schema.yaml" for name in ("order", "status"))
+    # Order modifié, Status inchangé, Customer nouveau (absent de la collecte d'avant).
+    previous: dict[str, tuple[str, None]] = {order: ("avant", None), status: (raw[status][0], None)}
+    # La vue garde un vieux raw/ (avant la bascule) : il est ignoré.
+    ghost = "sources/app/raw/ghost.schema.yaml"
+    view = {
+        path: ("blob", file_facts(path, text.encode()))
+        for path, text in {**files, ghost: _schema("Ghost")}.items()
+        if path == ghost or "/raw/" not in path
+    }
+    (entries,) = explorer_service.explorer_sources(
+        with_raw(view, RawIndex("d", raw, previous)), previous
+    )
+    badges = {o.file: o.badges for o in entries.objects}
+    assert badges == {
+        "order.schema.yaml": (BADGE_MODIFIED,),
+        "status.schema.yaml": (),
+        "customer.schema.yaml": (BADGE_NEW,),
+    }
+    assert [d.title for d in entries.documents] == ["Guide"]
+
+
 def test_git_blob_id_identique_a_git(tmp_path: Path) -> None:
     (tmp_path / "f").write_bytes(b"bonjour\n")
     expected = subprocess.run(
@@ -358,8 +397,9 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     return await make_api_space(client, app, tmp_path)
 
 
-async def test_api_sources_arbre_dossier_recherche(sp: ApiSpace) -> None:
-    forge_edit(sp, _git_files())
+async def test_api_sources_arbre_dossier_recherche(sp: ApiSpace, app: FastAPI) -> None:
+    # Raw en base seulement (ticket e9016242) : le dépôt n'a aucun fichier sous raw/.
+    await forge_collect(app, sp, _git_files())
     base = f"{sp.base}/raw-explorer"
 
     r = await sp.client.get(base)
@@ -380,7 +420,8 @@ async def test_api_sources_arbre_dossier_recherche(sp: ApiSpace) -> None:
     body = r.json()
     assert [f["path"] for f in body["folders"]] == ["src/Domain/Sub"]
     assert [o["title"] for o in body["objects"]] == ["Order", "Status"]
-    assert body["objects"][0]["badges"] == []
+    # Première collecte de la source : tout est nouveau (pas de collecte d'avant).
+    assert body["objects"][0]["badges"] == ["new"]
 
     r = await sp.client.get(f"{base}/search", params={"q": "cust", "source": "app"})
     assert [(x["folder"], x["file"]) for x in r.json()["results"]] == [
@@ -388,8 +429,8 @@ async def test_api_sources_arbre_dossier_recherche(sp: ApiSpace) -> None:
     ]
 
 
-async def test_api_recherche_plusieurs_sources_et_portee(sp: ApiSpace) -> None:
-    forge_edit(sp, {**_git_files("app"), **_git_files("crm")})
+async def test_api_recherche_plusieurs_sources_et_portee(sp: ApiSpace, app: FastAPI) -> None:
+    await forge_collect(app, sp, {**_git_files("app"), **_git_files("crm")})
     url = f"{sp.base}/raw-explorer/search"
 
     # Aucune source demandée : toutes ; chaque résultat dit sa source.
@@ -424,8 +465,8 @@ async def test_api_recherche_plusieurs_sources_et_portee(sp: ApiSpace) -> None:
     assert r.status_code == 400
 
 
-async def test_api_erreurs(sp: ApiSpace) -> None:
-    forge_edit(sp, _git_files())
+async def test_api_erreurs(sp: ApiSpace, app: FastAPI) -> None:
+    await forge_collect(app, sp, _git_files())
     base = f"{sp.base}/raw-explorer"
     r = await sp.client.get(f"{base}/app/tree", params={"mode": "nimporte"})
     assert r.status_code == 400 and r.json()["error"] == "raw_explorer_mode_invalid"
@@ -473,7 +514,7 @@ def test_comptes_de_fichiers_incluent_les_documents(tmp_path: Path) -> None:
 async def test_api_index_reutilise_puis_reconstruit(
     sp: ApiSpace, app: FastAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    forge_edit(sp, _git_files())
+    await forge_collect(app, sp, _git_files())
     base = f"{sp.base}/raw-explorer"
     # Un seul index (ticket ae14a99b) : les sources se reconstruisent depuis l'index des
     # documents ; on compte les reconstructions.
@@ -491,11 +532,17 @@ async def test_api_index_reutilise_puis_reconstruit(
     r = await sp.client.get(f"{base}/app/folder", params={"path": "src/Domain"})
     assert r.status_code == 200
     assert len(builds) == 1
-    # Un commit sur la forge : la signature change, l'index suit.
-    forge_edit(sp, {"sources/app/raw/invoice.schema.yaml": _schema("Invoice")})
-    app.state.workdir_manager._head_cache.clear()  # pas d'attente du délai de fetch
+    # Une collecte (raw en base, ticket e9016242) : ni la tête publiée ni le brouillon
+    # ne bougent, mais l'empreinte du raw change, l'index suit aussitôt.
+    await store_raw(app, sp.space_id, {"sources/app/raw/invoice.schema.yaml": _schema("Invoice")})
     r = await sp.client.get(f"{base}/search", params={"q": "invoice"})
     assert [x["file"] for x in r.json()["results"]] == ["invoice.schema.yaml"]
+    assert len(builds) == 2
+    # Un commit sur la forge (hors raw) : la signature change aussi.
+    forge_edit(sp, {"governance/tag-rules/x.yaml": "name: X\ntags: [x]\nwhen: {kind: [enum]}\n"})
+    app.state.workdir_manager._head_cache.clear()  # pas d'attente du délai de fetch
+    assert (await sp.client.get(base)).status_code == 200
+    assert len(builds) == 3
 
 
 def test_namespace_garde_dans_l_index(tmp_path: Path) -> None:

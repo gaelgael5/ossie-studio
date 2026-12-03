@@ -22,6 +22,7 @@ from ossie_studio.sources.service import (
     _write_manifest_fn,
     read_sources_tree,
 )
+from tests.raw_helpers import forge_collect
 from tests.space_fixture import (
     ApiSpace,
     draft_write,
@@ -82,8 +83,10 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     return await make_api_space(client, app, tmp_path)
 
 
-async def test_suppression_par_le_brouillon_retire_les_assets(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+async def test_suppression_par_le_brouillon_retire_les_assets(app: FastAPI, sp: ApiSpace) -> None:
+    # Orphelins calculés sur l'index de l'explorateur : raw en base (ticket e9016242),
+    # recopié sur la forge pour la curation qui le lit encore (ticket 8e38a05e).
+    await forge_collect(app, sp, _files(), mirror=True)
     cur = f"{sp.base}/sources/app/curation"
     r = await sp.client.post(f"{cur}/retain", json={"path": "order.schema.yaml", "fields": None})
     assert r.status_code == 200, r.text

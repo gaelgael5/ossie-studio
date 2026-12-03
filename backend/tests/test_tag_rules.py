@@ -24,7 +24,8 @@ from ossie_studio.parsers.conventions import dump_schema
 from ossie_studio.sources.explorer import SourceEntries, clear_caches, collect_source_entries
 from ossie_studio.sources.explorer_tags import apply_tag_rules
 from tests.conftest import create_plain_user, login
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect, store_raw
+from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_raw_explorer import _manifest, _tech
 
 
@@ -289,9 +290,9 @@ def no_builtin(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_api_regle_cree_les_tags_et_l_explorateur_les_montre(
-    sp: ApiSpace, no_builtin: None
+    sp: ApiSpace, app: FastAPI, no_builtin: None
 ) -> None:
-    forge_edit(sp, _files())
+    await forge_collect(app, sp, _files())
     explorer = f"{sp.base}/raw-explorer/app/folder"
     r = await sp.client.get(explorer, params={"path": "src/Api"})
     assert r.status_code == 200, r.text
@@ -354,8 +355,10 @@ async def test_api_regle_invalide_et_suppression(sp: ApiSpace, no_builtin: None)
     assert (await sp.client.get(url)).json()["rules"] == []
 
 
-async def test_api_decompte_et_apercu_sur_l_index(sp: ApiSpace, no_builtin: None) -> None:
-    forge_edit(sp, _files())
+async def test_api_decompte_et_apercu_sur_l_index(
+    sp: ApiSpace, app: FastAPI, no_builtin: None
+) -> None:
+    await forge_collect(app, sp, _files())
     explorer = f"{sp.base}/raw-explorer/tag-rules"
     body = {
         "name": "Contrôleurs",
@@ -459,8 +462,10 @@ def test_fichier_des_retraits(tmp_path: Path) -> None:
     assert removal_errors(tmp_path) == ["tag_removals_invalid"]
 
 
-async def test_api_retrait_memorise_transmis_et_annulable(sp: ApiSpace, no_builtin: None) -> None:
-    forge_edit(sp, _files())
+async def test_api_retrait_memorise_transmis_et_annulable(
+    sp: ApiSpace, app: FastAPI, no_builtin: None
+) -> None:
+    await forge_collect(app, sp, _files())
     rule = {
         "name": "Contrôleurs",
         "files": ["*.cs"],
@@ -492,9 +497,8 @@ async def test_api_retrait_memorise_transmis_et_annulable(sp: ApiSpace, no_built
     ).json()
     assert [t["tag"] for t in detail["removed_tags"]] == ["service"]
     # Une nouvelle collecte (nouveau commit de la source) ne remet pas le tag.
-    files = _files()
-    files["sources/app/raw/order.schema.yaml"] = _schema("Order", description="modifié")
-    forge_edit(sp, files)
+    changed = {"sources/app/raw/order.schema.yaml": _schema("Order", description="modifié")}
+    await store_raw(app, sp.space_id, changed)
     folder = await sp.client.get(f"{sp.base}/raw-explorer/app/folder", params={"path": "src/Api"})
     assert all(o["tags"] == [] for o in folder.json()["objects"])
     usage = (await sp.client.get(f"{sp.base}/raw-explorer/tag-rules/usage")).json()["rules"]
@@ -562,8 +566,8 @@ def test_id_reserve_aux_regles_fournies() -> None:
     assert rule is None and "tag_rule_id_reserved" in errors
 
 
-async def test_api_regles_fournies_listees_et_desactivables(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+async def test_api_regles_fournies_listees_et_desactivables(sp: ApiSpace, app: FastAPI) -> None:
+    await forge_collect(app, sp, _files())
     rules = (await sp.client.get(f"{sp.base}/governance/tag-rules")).json()["rules"]
     provided = {r["id"]: r for r in rules if r["builtin"]}
     ctrl = provided["ossie-csharp-aspnet-controllers"]

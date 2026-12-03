@@ -18,7 +18,8 @@ from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.sources.explorer import clear_caches
 from ossie_studio.sources.sql_extract import _slug
 from tests.mcp_helpers import call_tool
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect
+from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_relation_profiles import _files
 
 AGENT = "profils-agent"
@@ -47,7 +48,9 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     écrit pour l'administrateur, et un agent pour une personne qui ne fait que lire
     la gouvernance."""
     api_space = await make_api_space(client, app, tmp_path)
-    forge_edit(api_space, _files(profiles=[DATAVAULT]))
+    # Raw en base pour l'Explorateur (ticket e9016242), recopié sur la forge pour les
+    # lectures de l'agent pas encore passées à la base (ticket 69c297b7).
+    await forge_collect(app, api_space, _files(profiles=[DATAVAULT]), mirror=True)
     async with app.state.pool.acquire() as conn:
         writer = await conn.fetchval(
             "INSERT INTO agent_profiles (name, primitives, all_read) VALUES ('p', $1, true) "

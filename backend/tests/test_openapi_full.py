@@ -29,7 +29,8 @@ from ossie_studio.sources.explorer import (
     build_source_index,
     subtree_file_counts,
 )
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect
+from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_collect_service import _base_branch, _make_bare_with, _push, _raw, setup
 from tests.test_openapi_repo import _CONTRAT_COMMANDES, _CONTRAT_FACTURES, _MAL_FORME, _collect
 from tests.test_raw_explorer import _manifest, _schema, _tech
@@ -95,9 +96,7 @@ def test_un_seul_contrat_dans_le_dossier_prend_le_nom_en_dur() -> None:
 
 
 def test_plusieurs_contrats_dans_un_dossier_gardent_le_suffixe() -> None:
-    names = copy_names(
-        ["api/send-event/AMS.yaml", "api/send-event/PSSA.yaml", "openapi.json"]
-    )
+    names = copy_names(["api/send-event/AMS.yaml", "api/send-event/PSSA.yaml", "openapi.json"])
     assert names == {
         "api/send-event/AMS.yaml": f"api/send-event/AMS.{FULL_CONTRACT_NAME}",
         "api/send-event/PSSA.yaml": f"api/send-event/PSSA.{FULL_CONTRACT_NAME}",
@@ -221,10 +220,13 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     return await make_api_space(client, app, tmp_path)
 
 
-async def test_api_dossier_et_vue_lisible_du_contrat(sp: ApiSpace) -> None:
+async def test_api_dossier_et_vue_lisible_du_contrat(sp: ApiSpace, app: FastAPI) -> None:
+    """Raw en base (ticket e9016242) : contrat lisible et texte (téléchargement) sans
+    aucun fichier sous raw/ dans le dépôt."""
     raw = "sources/app/raw"
     copy = f"api/colis/{FULL_CONTRACT_NAME}"
-    forge_edit(
+    await forge_collect(
+        app,
         sp,
         {
             "sources/app/manifest.yaml": _manifest("app"),

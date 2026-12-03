@@ -10,6 +10,7 @@ from httpx import AsyncClient
 
 from ossie_studio.parsers.conventions import dump_schema
 from ossie_studio.sources.explorer import clear_caches
+from tests.raw_helpers import forge_collect
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_raw_explorer import _git_files
 
@@ -44,8 +45,12 @@ def _files() -> dict[str, str]:
     return files
 
 
-async def test_seuls_les_assets_retenus_avec_compteurs_et_proprietes(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+async def test_seuls_les_assets_retenus_avec_compteurs_et_proprietes(
+    app: FastAPI, sp: ApiSpace
+) -> None:
+    # Compteurs lus dans l'index de l'explorateur : raw en base (ticket e9016242),
+    # recopié sur la forge pour la curation qui le lit encore (ticket 8e38a05e).
+    await forge_collect(app, sp, _files(), mirror=True)
     api = f"{sp.base}/curation-assets"
     empty = await sp.client.get(api)
     assert empty.status_code == 200, empty.text

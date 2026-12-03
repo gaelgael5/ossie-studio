@@ -48,7 +48,8 @@ from ossie_studio.sources.explorer import (
     subtree_file_counts,
 )
 from ossie_studio.sources.raw_facts import file_facts
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect
+from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_collect_service import _base_branch, _make_bare_with, _push, _raw, setup
 from tests.test_raw_explorer import _manifest
 
@@ -423,12 +424,14 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     return await make_api_space(client, app, tmp_path)
 
 
-async def test_api_dossier_vue_et_recherche_dans_l_index(sp: ApiSpace) -> None:
+async def test_api_dossier_vue_et_recherche_dans_l_index(sp: ApiSpace, app: FastAPI) -> None:
     """Critères : la vue lit le texte intégral (même mal formé, avec son erreur), un
-    diagramme de séquence porte ses participants, une recherche dans l'index sur un
-    nom de participant trouve le diagramme."""
+    diagramme de séquence porte ses participants, une recherche sur un nom de
+    participant trouve le diagramme. Raw en base (ticket e9016242) : le dépôt n'a aucun
+    fichier sous raw/."""
     raw = "sources/app/raw/diagrams"
-    forge_edit(
+    await forge_collect(
+        app,
         sp,
         {
             "sources/app/manifest.yaml": _manifest("app"),

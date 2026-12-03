@@ -17,7 +17,8 @@ from ossie_studio.sources.explorer import (
     schema_refs,
 )
 from ossie_studio.sources.explorer_graph import MAX_NODES, ReferenceGraph
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect
+from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_raw_explorer import _git_files
 
 
@@ -173,7 +174,7 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     return await make_api_space(client, app, tmp_path)
 
 
-async def test_api_graphe(sp: ApiSpace) -> None:
+async def test_api_graphe(sp: ApiSpace, app: FastAPI) -> None:
     files = _git_files()
     files["sources/app/raw/order.schema.yaml"] = dump_schema(
         {
@@ -185,7 +186,7 @@ async def test_api_graphe(sp: ApiSpace) -> None:
             "properties": {"customer": {"$ref": "customer.schema.yaml"}},
         }
     )
-    forge_edit(sp, files)
+    await forge_collect(app, sp, files)
     base = f"{sp.base}/raw-explorer/app"
     r = await sp.client.get(f"{base}/graph", params={"file": "order.schema.yaml", "depth": 2})
     assert r.status_code == 200, r.text
@@ -205,7 +206,7 @@ def test_entrantes_avec_cardinalite_d_origine() -> None:
     ]
 
 
-async def test_api_compteur_et_liste_des_references_entrantes(sp: ApiSpace) -> None:
+async def test_api_compteur_et_liste_des_references_entrantes(sp: ApiSpace, app: FastAPI) -> None:
     files = _git_files()
     files["sources/app/raw/order.schema.yaml"] = dump_schema(
         {
@@ -217,7 +218,7 @@ async def test_api_compteur_et_liste_des_references_entrantes(sp: ApiSpace) -> N
             "properties": {"customer": {"$ref": "customer.schema.yaml"}},
         }
     )
-    forge_edit(sp, files)
+    await forge_collect(app, sp, files)
     base = f"{sp.base}/raw-explorer/app"
     folder = await sp.client.get(f"{base}/folder", params={"path": "src/Domain/Sub"})
     assert folder.status_code == 200, folder.text
@@ -274,7 +275,7 @@ def test_descendants_recursifs_sans_boucle() -> None:
     assert graph.descendants(("app", "base.schema.yaml")) == []
 
 
-async def test_api_ajouter_avec_ses_enfants(sp: ApiSpace) -> None:
+async def test_api_ajouter_avec_ses_enfants(sp: ApiSpace, app: FastAPI) -> None:
     files = _git_files()
     files["sources/app/raw/order.schema.yaml"] = dump_schema(
         {
@@ -285,7 +286,9 @@ async def test_api_ajouter_avec_ses_enfants(sp: ApiSpace) -> None:
             "properties": {"customer": {"$ref": "customer.schema.yaml"}},
         }
     )
-    forge_edit(sp, files)
+    # La curation (retenir) lit encore raw dans le dépôt (ticket 8e38a05e) : raw aussi
+    # recopié sur la forge, comme la collecte le fait jusqu'à la bascule.
+    await forge_collect(app, sp, files, mirror=True)
     r = await sp.client.get(
         f"{sp.base}/raw-explorer/app/descendants", params={"file": "order.schema.yaml"}
     )

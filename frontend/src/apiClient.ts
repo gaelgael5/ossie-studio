@@ -984,6 +984,16 @@ export interface RawHistoryCommit {
   changes: RawHistoryChange[]
 }
 
+/** Onglet « Changements » : ce que la dernière collecte a changé dans un objet, par
+ * rapport à la collecte d'avant (raw en base, ticket e9016242). */
+export interface RawObjectChanges {
+  file: string
+  state: 'new' | 'modified' | 'unchanged'
+  /** Date de la dernière collecte de la source (ISO). */
+  collected_at: string
+  changes: RawHistoryChange[]
+}
+
 export interface RawObjectDetail {
   file: string
   title: string
@@ -4242,6 +4252,10 @@ export const api = {
   getRawObjectHistory: (spaceId: string, branchId: string, slug: string, file: string) =>
     apiFetch<{ commits: RawHistoryCommit[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/object/history?file=${encodeURIComponent(file)}`,
+    ),
+  getRawObjectChanges: (spaceId: string, branchId: string, slug: string, file: string) =>
+    apiFetch<RawObjectChanges>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/object/changes?file=${encodeURIComponent(file)}`,
     ),
   listSpacePlugins: (spaceId: string, branchId: string) =>
     apiFetch<SpacePlugins>(`/api/spaces/${spaceId}/branches/${branchId}/plugins`),

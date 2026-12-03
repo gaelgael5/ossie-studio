@@ -1,6 +1,6 @@
 """Primitive MCP `get_reference_graph` : voisinage d'un objet raw, références
 sortantes et entrantes (toutes sources), par clé d'API (vue publiée, index en
-mémoire) et par agent connecté (vue brouillon) ; l'Explorateur lit l'index des documents."""
+mémoire) et par agent connecté (vue brouillon) ; raw lu en base (ticket e9016242)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,8 @@ from httpx import AsyncClient
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from tests.mcp_helpers import call_tool
-from tests.space_fixture import ApiSpace, draft_write, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect, store_raw
+from tests.space_fixture import ApiSpace, draft_write, make_api_space
 
 KEY = "ref-key"
 AGENT = "ref-agent"
@@ -53,7 +54,9 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     hérite d'Order, Order → Money (type externe)."""
     api_space = await make_api_space(client, app, tmp_path)
     raw = "sources/ventes/raw"
-    forge_edit(
+    # Raw en base, comme une collecte le dépose (ticket e9016242).
+    await forge_collect(
+        app,
         api_space,
         {
             "sources/ventes/manifest.yaml": _manifest("ventes"),
@@ -141,21 +144,23 @@ async def test_ce_que_l_objet_reference_et_les_deux_sens(app: FastAPI, space: Ap
     assert {n["title"] for n in deep["nodes"]} == {"Customer", "Order", "Invoice", "SpecialOrder"}
 
 
-async def test_le_brouillon_de_la_personne_compte(app: FastAPI, space: ApiSpace) -> None:
-    await draft_write(
-        app,
-        space,
-        "sources/ventes/raw/refund.schema.yaml",
-        {
-            "$id": "refund.schema.yaml",
-            "title": "Refund",
-            "properties": {"order": {"$ref": "order.schema.yaml"}},
-        },
-    )
+async def test_raw_lu_en_base_quelle_que_soit_la_vue(app: FastAPI, space: ApiSpace) -> None:
+    # Raw ne se lit plus dans le brouillon (ticket e9016242) : y écrire n'y change rien.
+    refund = {
+        "$id": "refund.schema.yaml",
+        "title": "Refund",
+        "properties": {"order": {"$ref": "order.schema.yaml"}},
+    }
+    await draft_write(app, space, "sources/ventes/raw/refund.schema.yaml", refund)
     draft = await _ok(app, AGENT, _args(space, branch="draft", direction="incoming"))
-    assert "ventes/refund.schema.yaml" in {e["from"] for e in draft["edges"]}
-    published = await _ok(app, KEY, _args(space, direction="incoming"))
-    assert "ventes/refund.schema.yaml" not in {e["from"] for e in published["edges"]}
+    assert "ventes/refund.schema.yaml" not in {e["from"] for e in draft["edges"]}
+    # Une collecte qui l'apporte : visible dans les deux vues.
+    await store_raw(
+        app, space.space_id, {"sources/ventes/raw/refund.schema.yaml": json.dumps(refund)}
+    )
+    for token, extra in ((AGENT, {"branch": "draft"}), (KEY, {})):
+        data = await _ok(app, token, _args(space, direction="incoming", **extra))
+        assert "ventes/refund.schema.yaml" in {e["from"] for e in data["edges"]}
 
 
 async def test_erreurs_nommees(app: FastAPI, space: ApiSpace) -> None:

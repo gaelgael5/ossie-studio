@@ -926,10 +926,13 @@ def build_source_entries(
     meta: SourceMeta,
     layer: RawLayer | None,
     base_blobs: dict[str, str] | None = None,
+    current_blobs: dict[str, str] | None = None,
 ) -> SourceEntries:
     """Les entrées d'une source, depuis ce qu'on a lu de sa couche raw (`layer` None :
-    pas de `raw/`, source jamais collectée). `base_blobs` : les schémas de la tête
-    publiée (nom → blob), base des badges « nouveau » / « modifié » ; None : aucun."""
+    pas de `raw/`, source jamais collectée). `base_blobs` : les schémas de la version
+    de référence (nom → empreinte), base des badges « nouveau » / « modifié » ; None :
+    aucun. `current_blobs` : les empreintes actuelles à leur comparer, quand elles ne
+    sont pas le blob git du contenu (raw en base : sha256, ticket e9016242)."""
     if layer is None:
         return SourceEntries(slug, meta.label, meta.type, meta.database, False, [], [])
     rules: list[TriRule] = compile_rules(meta.rules) if meta.rules else []
@@ -943,9 +946,10 @@ def build_source_entries(
             badges.append(BADGE_RETAINED)
         if base_blobs is not None:
             known = base_blobs.get(name)
+            current = (current_blobs or {}).get(name, summary.blob)
             if known is None:
                 badges.append(BADGE_NEW)
-            elif known != summary.blob:
+            elif known != current:
                 badges.append(BADGE_MODIFIED)
         excluded_by = ""
         if rules and not summary.error:
@@ -1108,8 +1112,8 @@ class SearchCriteria:
     kind: str = ""
     badge: str = ""
     hide_excluded: bool = False
-    # « Objets modifiés » (ticket c8185c47) : nouveaux OU modifiés depuis la
-    # revue ; le filtre État n'en prend qu'un à la fois.
+    # « Objets modifiés » (ticket c8185c47) : nouveaux OU modifiés à la dernière
+    # collecte (ticket e9016242) ; le filtre État n'en prend qu'un à la fois.
     changed: bool = False
     # Famille (ticket 915c76d2) : schema | openapi | markdown ; "" : toutes. Ne
     # déclenche pas une recherche à elle seule (elle filtre aussi un dossier,

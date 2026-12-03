@@ -395,6 +395,14 @@ const REVIEW = {
   ],
 }
 const DETAIL_OVERRIDE = { value: {} as Record<string, unknown> }
+// Changements à la dernière collecte, raw en base (ticket e9016242).
+const UNCHANGED = {
+  file: 'order.schema.yaml',
+  state: 'unchanged',
+  collected_at: '2026-12-01T10:30:00+00:00',
+  changes: [] as { code: string; field?: string }[],
+}
+const COLLECT = { value: UNCHANGED }
 
 function mockApi(sources = SOURCES, declared: unknown = DECLARED) {
   const calls: string[] = []
@@ -434,6 +442,7 @@ function mockApi(sources = SOURCES, declared: unknown = DECLARED) {
       else if (u.pathname.endsWith('/contract')) body = CONTRACT
       else if (u.pathname.endsWith('/document/content'))
         body = { path: 'docs/guide.md', title: 'Guide', markdown: '# Guide\n\n<!-- note interne -->\n\n## Commandes\n\nUne Order se crée.' }
+      else if (u.pathname.endsWith('/object/changes')) body = COLLECT.value
       else if (u.pathname.endsWith('/object/history'))
         body = {
           commits: [
@@ -480,6 +489,7 @@ beforeEach(() => {
   STATUS_EXCLUDED.value = false
   STATUS_NEW.value = false
   DETAIL_OVERRIDE.value = {}
+  COLLECT.value = UNCHANGED
   setCurrentWorkspace('s1', 'b1')
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -1009,6 +1019,31 @@ describe('RawExplorer', () => {
       remove_objects: [],
       retain_objects: [],
     })
+    // Rien n'a changé à la dernière collecte : l'onglet le dit.
+    expect(screen.getByText(/Aucun changement à la dernière collecte/)).toBeInTheDocument()
+  })
+
+  it('onglet Changements : ce que la dernière collecte a changé (ticket e9016242)', async () => {
+    COLLECT.value = {
+      ...UNCHANGED,
+      state: 'modified',
+      changes: [
+        { code: 'field_added', field: 'total' },
+        { code: 'field_removed', field: 'ancien' },
+      ],
+    }
+    const calls = mockApi()
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
+    await screen.findByText('Une commande du client.')
+    // Deux changements de la collecte, deux de la revue de la curation.
+    await user.click(await screen.findByRole('tab', { name: 'Changements (4)' }))
+    expect(screen.getByRole('heading', { name: 'Depuis la collecte précédente' })).toBeInTheDocument()
+    expect(screen.getByText(/^Modifié par la collecte du/)).toBeInTheDocument()
+    expect(screen.getByText('champ ajouté : total')).toBeInTheDocument()
+    expect(screen.getByText('champ retiré : ancien')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Revue de la curation' })).toBeInTheDocument()
+    expect(calls.some((u) => u.includes('/raw-explorer/app/object/changes?file=order.schema.yaml'))).toBe(true)
   })
 
   it('« masquer les écartés » cache les objets écartés et se retient dans le navigateur', async () => {
