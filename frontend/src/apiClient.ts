@@ -3057,6 +3057,36 @@ export interface DefinitionPropertyLink {
   property_title: string
 }
 
+/** « Employé dans » (ticket c56a976a) : un objet de la cartographie dont la description
+ *  emploie le terme ou un synonyme. */
+export interface DefinitionUsageObject {
+  /** `type/CLÉ`. */
+  ref: string
+  type: string
+  key: string
+  type_title: string
+  name: string
+  relation: boolean
+}
+
+/** « Employé dans » (ticket c56a976a) : un document rédigé d'un contrat dont le texte
+ *  emploie le terme ou un synonyme. */
+export interface DefinitionUsageDocument {
+  contract: string
+  contract_name: string
+  /** Clé du document dans le contrat. */
+  key: string
+  subject: string
+}
+
+/** Où le terme d'une définition est employé, repéré dans l'index des documents (ticket
+ *  c56a976a). null : pas cherché (sans `cartographie:read` ou `contrats:read`, ou
+ *  glossaire sans aucun mot à repérer). */
+export interface DefinitionUsages {
+  objects: DefinitionUsageObject[] | null
+  documents: DefinitionUsageDocument[] | null
+}
+
 export interface DefinitionFields {
   term: string
   text: string
@@ -5000,6 +5030,9 @@ export const api = {
   },
   getDefinition: (spaceId: string, branchId: string, key: string) =>
     apiFetch<DefinitionDetail>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`),
+  /** « Employé dans » : documents rédigés des contrats et objets de la cartographie dont le texte emploie le terme (ticket c56a976a). */
+  getDefinitionUsages: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<DefinitionUsages>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}/emplois`),
   createDefinition: (spaceId: string, branchId: string, body: DefinitionFields & { key: string }) =>
     apiFetch<DefinitionDetail>(`/api/spaces/${spaceId}/branches/${branchId}/definitions`, {
       method: 'POST',

@@ -23,6 +23,7 @@ import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/un
 import { useWorkspace } from '../workspace'
 import { DefinitionDataEditor, DefinitionDataReading } from './DefinitionData'
 import { DefinitionObjectsEditor, DefinitionObjectsReading } from './DefinitionObjects'
+import { DefinitionUsagesSection } from './DefinitionUsages'
 import { DefinitionPropertiesReading } from './PropertyDefinition'
 import { DEFINITIONS_QUERY, definitionProblemText } from './DefinitionsPage'
 import { DEFINITIONS_PATH, definitionPath } from './paths'
@@ -338,13 +339,13 @@ function DefinitionSheet({
           />
         </section>
       ) : (
-        <DefinitionReading detail={detail!} />
+        <DefinitionReading spaceId={spaceId} branchId={branchId} detail={detail!} />
       )}
     </main>
   )
 }
 
-function DefinitionReading({ detail }: { detail: DefinitionDetail }) {
+function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; branchId: string; detail: DefinitionDetail }) {
   const { t } = useTranslation()
   return (
     <>
@@ -378,6 +379,8 @@ function DefinitionReading({ detail }: { detail: DefinitionDetail }) {
         </dl>
       </section>
       <DefinitionObjectsReading objects={detail.objects} />
+      {/* Où le terme est employé, repéré à l'enregistrement des textes (ticket c56a976a). */}
+      <DefinitionUsagesSection spaceId={spaceId} branchId={branchId} definitionKey={detail.key} />
       <DefinitionDataReading datasets={detail.datasets} fields={detail.fields} />
       <DefinitionPropertiesReading properties={detail.properties ?? []} />
     </>

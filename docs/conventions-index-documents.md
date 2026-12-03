@@ -399,3 +399,19 @@ noms : `list_sequences` ne lit pas de sous-dossier ni d'autre extension).
   `vue_module` d'identité `{source, module}`, qui cite le schéma raw de son module
   (`INDEXER_VERSION` 11). Règle : `parseable`, informatif (fichier raw).
 
+
+## Termes du glossaire dans l'index : « Employé dans » (ticket c56a976a)
+
+- **Faits** (`definitions/matching.py`, `glossary_text`) : le texte utile d'un document
+  rédigé d'un contrat (`contrats/<dossier>/documents/<clé>.md`, `contrats/indexed.py`) et
+  de la description d'un objet de la cartographie (`cartographie/objets/<type>/<fichier>.yaml`,
+  `cartographie/indexed.py`) : le Markdown sans le code (blocs et extraits) ni les liens,
+  découpé par bloc (titres compris). Rien pour un fichier illisible ou sans texte.
+  L'extraction ne dépend que du fichier : aucune trace du glossaire dans l'index.
+- **Lecture** (`definitions/mentions.py`, `GET …/definitions/{clé}/emplois`) : la
+  correspondance avec le glossaire de la vue se calcule à la lecture (`search.fact_under`
+  ne lit que ce fait), par la même règle que l'écran (`glossaryMatch.ts`, jeu de cas
+  commun `glossaryMatch.cases.json`) ; les objets et les manifestes des contrats se lisent
+  aussi dans l'index. Aucun fichier de `contrats/` ni de `cartographie/` n'est relu, et
+  rien n'est écrit dans le dépôt : un terme ajouté au glossaire apparaît sans réenregistrer
+  les textes. `INDEXER_VERSION` 20.

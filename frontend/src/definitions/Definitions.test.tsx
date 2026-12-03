@@ -63,6 +63,8 @@ interface Options {
   list?: unknown[]
   refuse?: { status: number; error: string; error_args: Record<string, unknown> }
   detail?: Record<string, unknown>
+  /** « Employé dans » (ticket c56a976a) ; par défaut, rien n'est cherché. */
+  usages?: Record<string, unknown>
 }
 
 // Objets de la cartographie (ticket 8b25f7c6).
@@ -120,6 +122,8 @@ function setup(options: Options = {}) {
       } else if (path === `${BASE}/client-actif` && method === 'DELETE') {
         status = 204
         body = ''
+      } else if (path === `${BASE}/client-actif/emplois`) {
+        body = options.usages ?? { objects: null, documents: null }
       } else if (path === `${BASE}/client-actif`) {
         body = options.detail ?? ACTIF_DETAIL
       } else if (path === '/api/spaces/s1/branches/b1/cartographie/objets') {
@@ -499,6 +503,61 @@ describe('Définitions — propriétés des types qui y renvoient (ticket 0a62d4
     setup({ at: '/definitions/client-actif' })
     await screen.findByRole('region', { name: 'Données' })
     expect(screen.queryByRole('region', { name: 'Propriétés qui y renvoient' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Définitions — « Employé dans » (ticket c56a976a)', () => {
+  const REGLES = { contract: 'CTR-VENTES', contract_name: 'Ventes', key: 'regles', subject: 'Règles de calcul' }
+  const CRM_USE = { ref: 'application/APP-CRM', type: 'application', key: 'APP-CRM', type_title: 'Application', name: 'CRM', relation: false }
+  const FLUX_USE = { ref: 'flux/REL-ENVOIE', type: 'flux', key: 'REL-ENVOIE', type_title: 'Flux', name: 'Envoie les commandes', relation: true }
+
+  it('les documents de contrat et les objets dont le texte emploie le terme, chacun vers sa page', async () => {
+    const calls = setup({
+      at: '/definitions/client-actif',
+      detail: { ...ACTIF_DETAIL, objects: [CRM_LINK] },
+      usages: { documents: [REGLES], objects: [CRM_USE, FLUX_USE] },
+    })
+    const rubric = await screen.findByRole('region', { name: 'Employé dans' })
+    const documents = within(rubric).getByRole('list', { name: 'Documents des contrats' })
+    expect(within(documents).getByRole('link', { name: 'Règles de calcul' })).toHaveAttribute(
+      'href',
+      '/contrats/CTR-VENTES?document=regles',
+    )
+    expect(within(documents).getByText('Contrat Ventes')).toBeInTheDocument()
+    const objects = within(rubric).getByRole('list', { name: 'Objets de la cartographie' })
+    expect(within(objects).getByRole('link', { name: 'CRM' })).toHaveAttribute('href', '/cartographie/objets/application/APP-CRM')
+    expect(within(objects).getByRole('link', { name: 'Envoie les commandes' })).toBeInTheDocument()
+    expect(within(objects).getByText(/relation/)).toBeInTheDocument()
+    // Distinct des « Objets concernés » : le même objet figure dans les deux rubriques.
+    const linked = screen.getByRole('region', { name: 'Objets concernés' })
+    expect(within(linked).getByRole('link', { name: 'CRM' })).toBeInTheDocument()
+    expect(calls.some((c) => c.path === `${BASE}/client-actif/emplois`)).toBe(true)
+  })
+
+  it('rien de trouvé : la rubrique le dit', async () => {
+    setup({ at: '/definitions/client-actif', usages: { documents: [], objects: [] } })
+    const rubric = await screen.findByRole('region', { name: 'Employé dans' })
+    expect(within(rubric).getByText('Le terme n’est employé dans aucun document ni aucune description.')).toBeInTheDocument()
+  })
+
+  it('sans `contrats:read` (documents non cherchés) : les objets seulement', async () => {
+    setup({ at: '/definitions/client-actif', usages: { documents: null, objects: [CRM_USE] } })
+    const rubric = await screen.findByRole('region', { name: 'Employé dans' })
+    expect(within(rubric).queryByRole('list', { name: 'Documents des contrats' })).not.toBeInTheDocument()
+    expect(within(rubric).getByRole('link', { name: 'CRM' })).toBeInTheDocument()
+  })
+
+  it('rien de cherché (glossaire sans mot, ni contrats ni cartographie lisibles) : pas de rubrique', async () => {
+    setup({ at: '/definitions/client-actif', usages: { documents: null, objects: null } })
+    await screen.findByRole('region', { name: 'Données' })
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Employé dans' })).not.toBeInTheDocument())
+  })
+
+  it('en édition : pas de rubrique', async () => {
+    setup({ at: '/definitions/client-actif', usages: { documents: [REGLES], objects: [] } })
+    await screen.findByRole('region', { name: 'Employé dans' })
+    await userEvent.click(screen.getByRole('button', { name: 'Modifier' }))
+    expect(screen.queryByRole('region', { name: 'Employé dans' })).not.toBeInTheDocument()
   })
 })
 

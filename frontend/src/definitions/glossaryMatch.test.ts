@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { type GlossaryEntry, buildGlossary, findTerms } from './glossaryMatch'
+import shared from './glossaryMatch.cases.json'
 
 // Repérage des termes du glossaire (ticket 39a9960d) : mots entiers, sans casse ni
 // accents, synonymes, le plus long l'emporte.
@@ -57,6 +58,13 @@ describe('Repérer les termes du glossaire (ticket 39a9960d)', () => {
     expect(found('un client', [other, CLIENT])).toEqual([['client', 'client']])
     expect(buildGlossary([])).toBeNull()
     expect(buildGlossary([{ key: 'x', term: ' — ', synonyms: [], excerpt: '' }])).toBeNull()
+  })
+
+  // Le même jeu de cas que le serveur (backend/tests/test_glossary_matching.py, ticket c56a976a).
+  const entries: Record<string, { term: string; synonyms: string[] }> = shared.entries
+  it.each(shared.cases)('jeu de cas commun : $title', ({ glossary, text, found: expected }) => {
+    const chosen = glossary.map((key) => ({ key, ...entries[key], excerpt: '' }))
+    expect(found(text, chosen)).toEqual(expected)
   })
 
   it('performance : 20 000 caractères et 1 000 termes sans ralentissement perceptible', () => {

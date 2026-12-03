@@ -33,7 +33,10 @@ gouvernance (ticket bb279dd6) : le texte de ses fichiers (`governance/files.py`)
 les modèles de la cartographie (ticket 3ad04bfc) : le texte des modèles, graphiques et
 règles, et ce que la liste des processus montre d'un BPMN (`cartographie/indexed.py`).
 Pour l'espace Contrats (ticket 050b96ea) : le texte des manifestes et des documents
-rédigés (`contrats/indexed.py`).
+rédigés (`contrats/indexed.py`). Pour le glossaire (ticket c56a976a) : le texte utile de
+la description d'un objet et d'un document rédigé (`glossary_text`,
+`definitions/matching.py`) ; la correspondance avec les termes se calcule à la lecture
+(`definitions/mentions.py`).
 
 **Diagrammes** (ticket ee2949c2) : une copie de diagramme PlantUML ou Mermaid de
 `raw/diagrams/` est un document `diagramme_raw` ; ses champs gardent le format, le
@@ -69,8 +72,9 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
 # 18 : `x-details` d'un type gardé en liste (ticket 2e089666) ; diagrammes PlantUML et
 # Mermaid (ticket ee2949c2). 19 : diagrammes de séquence de la cartographie (ticket
-# b81d7bf6).
-INDEXER_VERSION = 19
+# b81d7bf6). 20 : texte utile des descriptions d'objets et des documents rédigés des
+# contrats, pour le glossaire (ticket c56a976a).
+INDEXER_VERSION = 20
 
 ANY_TYPE = "*"
 

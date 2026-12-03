@@ -1118,6 +1118,14 @@ export const en = {
     definitionObjectResults: 'Objects found',
     definitionObjectAdd: 'Add “{{name}}”',
     definitionsOfObject: 'Definitions',
+    // « Employé dans »: where the term is used, spotted in the saved texts (ticket c56a976a).
+    definitionUsages: 'Used in',
+    definitionUsagesHint:
+      'Contract documents and cartography object descriptions whose text contains the term or a synonym.',
+    definitionUsagesNone: 'The term is not used in any document or description.',
+    definitionUsagesDocuments: 'Contract documents',
+    definitionUsagesObjects: 'Cartography objects',
+    definitionUsageContract: 'Contract {{name}}',
     // Domain datasets and asset fields (ticket 68678a0d).
     definitionData: 'Data',
     definitionDataNone: 'No dataset or asset field is attached.',

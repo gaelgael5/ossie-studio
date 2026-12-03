@@ -21,7 +21,7 @@ from typing import Any
 import asyncpg
 
 from ossie_studio.cartographie.format import FORMAT_PATH, effective_details
-from ossie_studio.cartographie.model import details_value, object_ref, split_ref
+from ossie_studio.cartographie.model import OBJECTS_DIR, details_value, object_ref, split_ref
 from ossie_studio.doc_index import search
 from ossie_studio.doc_index.extract import ANY_TYPE, doc_key
 from ossie_studio.doc_index.search import IndexedDoc, Snapshot
@@ -47,7 +47,11 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
       (`sequence_text`, ticket b81d7bf6 ; None s'il n'est pas en UTF-8). Ce que la liste
       en montre dépend des deux fichiers, et sa version est l'empreinte des deux fichiers
       tels quels (`document_type_stores.sequence_content`) : les fins de ligne restent
-      celles du fichier."""
+      celles du fichier ;
+    - un objet (ticket c56a976a) : le texte utile de sa description (`glossary_text`,
+      `definitions.matching`), où l'on repère les termes du glossaire à la lecture
+      (« Employé dans » de la fiche d'une définition) ; rien sans description, ni pour
+      un objet illisible."""
     from ossie_studio.cartographie.decision import (
         DECISION_SUFFIX,
         DECISIONS_DIR,
@@ -87,7 +91,35 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
             return {SEQUENCE_FACT: data.decode("utf-8")}
         except UnicodeDecodeError:
             return {SEQUENCE_FACT: None}
+    if is_object_file(path):
+        return _description_facts(data)
     return None
+
+
+def is_object_file(path: str) -> bool:
+    """`cartographie/objets/<type>/<fichier>.yaml` : un objet, au chemin que lit
+    `read_cartographie` (et que reconnaît l'index, `doc_index/extract.py`)."""
+    parts = path.split("/")
+    return (
+        len(parts) == 4
+        and f"{parts[0]}/{parts[1]}" == OBJECTS_DIR
+        and parts[3].endswith(".yaml")
+        and len(parts[3]) > len(".yaml")
+    )
+
+
+def _description_facts(data: bytes) -> dict[str, Any] | None:
+    """Le texte utile de la description d'un objet (ticket c56a976a) ; None sans
+    description ou pour un objet illisible."""
+    from ossie_studio.cartographie.errors import CartographieError
+    from ossie_studio.cartographie.model import parse_object
+    from ossie_studio.definitions.matching import text_facts as glossary_facts
+
+    try:
+        documentation = parse_object(decoded_text(data)).documentation
+    except (CartographieError, UnicodeDecodeError):
+        return None
+    return glossary_facts(documentation) or None
 
 
 @dataclass(frozen=True)

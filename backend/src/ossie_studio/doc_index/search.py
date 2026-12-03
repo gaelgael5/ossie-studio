@@ -135,6 +135,30 @@ async def view_digest(
     return digest
 
 
+async def fact_under(
+    conn: asyncpg.Connection, key: ViewKey, prefixes: tuple[str, ...], fact: str
+) -> dict[str, Any]:
+    """Un seul fait des fichiers de la vue sous ces préfixes : chemin → sa valeur (None si
+    le fichier ne l'a pas). Seul ce fait est lu, pas les faits entiers (le texte utile
+    pour le glossaire, ticket c56a976a, sans le texte des documents)."""
+    view_id = await _view_id(conn, key)
+    if view_id is None:
+        return {}
+    rows = await conn.fetch(
+        f"""
+        SELECT f.path, jsonb_build_array(c.facts -> $3::text) AS fact
+        FROM doc_index_file f JOIN doc_index_content c ON c.id = f.content_id
+        WHERE f.view_id = $1 AND {_UNDER}
+        """,  # noqa: S608 — `_UNDER` est une constante
+        view_id,
+        list(prefixes),
+        fact,
+    )
+    # Dans un tableau : un fait qui est un texte reste un texte, décodé ou non par la
+    # connexion.
+    return {r["path"]: _json(r["fact"])[0] for r in rows}
+
+
 async def blobs_under(conn: asyncpg.Connection, key: ViewKey, prefix: str) -> dict[str, str]:
     """Les fichiers de la vue sous `prefix` et leurs empreintes, sans leurs faits."""
     view_id = await _view_id(conn, key)

@@ -21,6 +21,11 @@ qu'à qui lit les données (`curation:read`).
 Propriétés des types (ticket 0a62d480) : une propriété d'un type de la cartographie renvoie
 à une définition par un réglage de son fichier d'extension (`definitions.properties`) ; la
 fiche de la définition liste ces propriétés (`properties`), pour qui lit la cartographie.
+
+« Employé dans » (ticket c56a976a) : les objets de la cartographie dont la description, et
+les documents rédigés des contrats dont le texte, emploient le terme ou un synonyme
+(`/{key}/emplois`, `definitions.mentions`) ; calculé à la lecture depuis l'index des
+documents, sans relire `cartographie/` ni `contrats/`, ni rien écrire dans les fichiers.
 """
 
 from __future__ import annotations
@@ -61,6 +66,8 @@ from ossie_studio.definitions.links import (
     hidden_entry,
     hidden_field,
 )
+from ossie_studio.definitions.matching import build_glossary
+from ossie_studio.definitions.mentions import document_usages, object_usages
 from ossie_studio.definitions.properties import referring_properties
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
@@ -393,6 +400,51 @@ async def get_definition(
         conn, crypto, workdir, space_id, branch_id, user, lambda r: _detail(r, key, sight)
     )
     return _with_state(detail, await _states(conn, workdir, branch_id))
+
+
+@router.get("/{key}/emplois")
+async def definition_usages(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: DefinitionsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+) -> dict[str, object]:
+    """« Employé dans » : les objets de la cartographie dont la description (`objects`) et
+    les documents rédigés des contrats dont le texte (`documents`) emploient le terme ou
+    un synonyme, dans la vue de la personne (brouillon ou branche publiée). Repérés dans
+    l'index des documents avec tout le glossaire (le plus long terme l'emporte), sans
+    relire `cartographie/` ni `contrats/`. Les objets pour qui lit la cartographie
+    (`cartographie:read`), les documents pour qui lit les contrats (`contrats:read`) ;
+    None : pas cherché (droit manquant, ou glossaire sans aucun mot à repérer), l'écran
+    ne montre pas la section quand ni l'un ni l'autre n'est cherché."""
+    capabilities = await load_capabilities(conn, user, space_id)
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        found = await target.read(read_definitions)
+    except DefinitionError as exc:
+        raise _error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    if found.get(key) is None:
+        raise _error(DefinitionError("definition_not_found", key=key))
+    out: dict[str, object] = {"objects": None, "documents": None}
+    glossary = build_glossary(found.definitions)
+    see_objects = "cartographie:read" in capabilities
+    see_documents = "contrats:read" in capabilities
+    if glossary is None or not (see_objects or see_documents):
+        return out
+    try:
+        view = await target.indexed_view()
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    if see_objects:
+        out["objects"] = await object_usages(conn, view, glossary, key)
+    if see_documents:
+        out["documents"] = await document_usages(conn, view, glossary, key)
+    return out
 
 
 @router.put("/{key}")

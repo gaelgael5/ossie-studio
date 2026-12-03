@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
 import type { ContratDetail, ContratDocumentItem, ContratProblem, ContratVersionAnalysis, ContratVersionItem } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
@@ -17,7 +17,7 @@ import { useSession } from '../hooks'
 import { ContractReadableView } from '../pages/RawContractPage'
 import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
-import { CONTRATS_PATH } from './paths'
+import { CONTRAT_DOCUMENT_PARAM, CONTRATS_PATH } from './paths'
 import { lazyChunk } from '../lazyChunk'
 import { PickRawContractDialog } from './PickRawContractDialog'
 import { ContractDropZone, type PickedFile } from './ContractDropZone'
@@ -64,7 +64,9 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
   const navigate = useNavigate()
   const invalidate = useInvalidate()
   const [shownVersion, setShownVersion] = useState<string | null>(null)
-  const [shownDocument, setShownDocument] = useState<string | null>(null)
+  // `?document=<clé>` ouvre ce document (« Employé dans » d'une définition, ticket c56a976a).
+  const [searchParams] = useSearchParams()
+  const [shownDocument, setShownDocument] = useState<string | null>(searchParams.get(CONTRAT_DOCUMENT_PARAM))
   const [depositing, setDepositing] = useState<{ name: string | null; file?: PickedFile } | null>(null)
   const [pickingRaw, setPickingRaw] = useState(false)
   const [addingDocument, setAddingDocument] = useState(false)

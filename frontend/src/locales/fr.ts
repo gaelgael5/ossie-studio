@@ -1121,6 +1121,14 @@ export const fr = {
     definitionObjectResults: 'Objets trouvés',
     definitionObjectAdd: 'Ajouter « {{name}} »',
     definitionsOfObject: 'Définitions',
+    // « Employé dans » : où le terme est employé, repéré dans les textes enregistrés (ticket c56a976a).
+    definitionUsages: 'Employé dans',
+    definitionUsagesHint:
+      'Les documents des contrats et les descriptions des objets de la cartographie dont le texte contient le terme ou un synonyme.',
+    definitionUsagesNone: 'Le terme n’est employé dans aucun document ni aucune description.',
+    definitionUsagesDocuments: 'Documents des contrats',
+    definitionUsagesObjects: 'Objets de la cartographie',
+    definitionUsageContract: 'Contrat {{name}}',
     // Datasets de domaine et champs d'assets (ticket 68678a0d).
     definitionData: 'Données',
     definitionDataNone: 'Aucun dataset ni champ d’asset n’est rattaché.',

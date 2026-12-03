@@ -297,6 +297,29 @@ def conflicts(definition: Definition, others: list[Definition]) -> list[Conflict
     return out
 
 
+class _Names:
+    """Les définitions par terme et par synonyme repliés : `conflicts` ne compare une
+    définition qu'à celles qui portent l'un de ses noms (ticket c56a976a : un glossaire
+    de 1 000 termes demandait une trentaine de secondes, chaque définition repliant
+    toutes les autres). Mêmes conflits, dans le même ordre."""
+
+    def __init__(self, definitions: list[Definition]) -> None:
+        self.definitions = definitions
+        self.by_term: dict[str, list[int]] = {}
+        self.by_synonym: dict[str, list[int]] = {}
+        for i, definition in enumerate(definitions):
+            self.by_term.setdefault(fold(definition.term), []).append(i)
+            for synonym in definition.synonyms:
+                self.by_synonym.setdefault(fold(synonym), []).append(i)
+
+    def conflicts(self, definition: Definition) -> list[Conflict]:
+        term = fold(definition.term)
+        near = set(self.by_term.get(term, ())) | set(self.by_synonym.get(term, ()))
+        for synonym in definition.synonyms:
+            near.update(self.by_term.get(fold(synonym), ()))
+        return conflicts(definition, [self.definitions[i] for i in sorted(near)])
+
+
 # --- Lecture de l'espace ---------------------------------------------------------------------
 
 
@@ -347,9 +370,10 @@ def read_definitions(root: Path) -> Glossary:
             continue
         out.paths[definition.key] = path
         out.definitions.append(definition)
+    names = _Names(out.definitions)
     for definition in out.definitions:
         path = out.paths[definition.key]
-        for conflict in conflicts(definition, out.definitions):
+        for conflict in names.conflicts(definition):
             out.problems.append(
                 DefinitionProblem(path, conflict.code, conflict.args(definition.key))
             )

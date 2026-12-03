@@ -10,6 +10,11 @@
 // ou de traits d'union (« chiffre d’affaires » ; pas « client. Actif »). Le coût est linéaire
 // dans la longueur du texte (et la longueur des termes en mots) : un texte de 20 000
 // caractères et un glossaire de 1 000 termes se traitent en quelques millisecondes.
+//
+// Le serveur applique la même règle (`backend/src/ossie_studio/definitions/matching.py`,
+// ticket c56a976a : documents rédigés des contrats et descriptions des objets, section
+// « Employé dans ») ; le jeu de cas `glossaryMatch.cases.json` est lu par les tests des
+// deux langages.
 
 export interface GlossaryEntry {
   key: string
@@ -47,13 +52,38 @@ const MARK = /\p{M}/u
 // Ce qui peut séparer les mots d'un même terme : espaces, apostrophes, traits d'union.
 const JOINER = /^[\s'’ʼ\-‐‑]+$/u
 
+// Ce que `str.casefold()` de Python fait de plus que `toLowerCase()` après la décomposition
+// (ticket c56a976a) : le serveur replie par `definitions.format.fold`. « ß » → « ss »,
+// sigma final, variantes cyrilliques anciennes ; le cherokee se replie en majuscules.
+const CASEFOLD = /[ßς\u1c80-\u1c88\u13f8-\u13fd\uab70-\uabbf]/g
+const CASEFOLDS: Record<string, string> = {
+  ß: 'ss',
+  ς: 'σ',
+  ᲀ: 'в',
+  ᲁ: 'д',
+  ᲂ: 'о',
+  ᲃ: 'с',
+  ᲄ: 'т',
+  ᲅ: 'т',
+  ᲆ: 'ъ',
+  ᲇ: 'ѣ',
+  ᲈ: 'ꙋ',
+}
+
 const folded = new Map<string, string>()
 
-/** Un caractère replié : minuscule, sans accents ('' pour un accent seul). */
+/** Un caractère replié : minuscule, sans accents ('' pour un accent seul). Le même
+ *  repliement que `definitions.format.fold` côté serveur (décomposition de compatibilité,
+ *  accents retirés, casse repliée) : les ligatures et les formes larges se lisent comme
+ *  leurs lettres (« ﬁ » = « fi »), « ß » comme « ss ». */
 function fold(char: string): string {
   let out = folded.get(char)
   if (out === undefined) {
-    out = char.normalize('NFD').replace(MARKS, '').toLowerCase()
+    out = char
+      .normalize('NFKD')
+      .replace(MARKS, '')
+      .toLowerCase()
+      .replace(CASEFOLD, (c) => CASEFOLDS[c] ?? c.toUpperCase())
     folded.set(char, out)
   }
   return out

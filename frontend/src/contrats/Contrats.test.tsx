@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ContratPage } from './ContratPage'
 import { ContratsPage, suggestedContratKey } from './ContratsPage'
+import { contratDocumentPath } from './paths'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 vi.mock('../components/MarkdownEditor', async () => {
@@ -336,6 +337,13 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/texte'))).toBe(true))
     const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/texte'))!
     expect(JSON.parse(put.body!)).toEqual({ text: 'Un jeton est requis.' })
+  })
+
+  it('`?document=<clé>` ouvre ce document (« Employé dans » d’une définition, ticket c56a976a)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
+    const written = await screen.findByRole('region', { name: 'Authentification' })
+    expect(within(written).getByRole('button', { name: 'Rédiger' })).toBeInTheDocument()
+    expect(contratDocumentPath('CTR-COMMANDES', 'authentification')).toBe('/contrats/CTR-COMMANDES?document=authentification')
   })
 
   it('ajouter un document : clé, sujet, version facultative', async () => {
