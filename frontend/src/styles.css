@@ -4584,6 +4584,31 @@ urban-archimate {
   position: relative;
   z-index: 2;
 }
+/* « Se rattache à : » les types qui acceptent un genre de diagramme (ticket 2e089666). */
+.carto-attachable {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+}
+.carto-model-body .carto-attachable {
+  margin: 0;
+}
+.carto-attachable-label {
+  color: var(--muted);
+}
+.carto-detail-standards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.carto-detail-standard {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.carto-detail-refused {
+  margin: 0.25rem 0 0;
+}
 .carto-process-attach {
   margin-left: auto;
 }

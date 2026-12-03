@@ -322,7 +322,7 @@ ERROR_CODES: tuple[str, ...] = (
     "property_display_bit_duplicate",
     "carto_type_not_found",
     "carto_type_archimate_frozen",
-    "carto_type_details_frozen",
+    "carto_type_details_in_use",
     "carto_property_in_use",
     "carto_type_objects_invalid",
     "carto_type_in_use",

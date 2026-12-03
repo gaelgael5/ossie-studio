@@ -20,8 +20,8 @@ Content — the DMN XML, **as text**:
 - **Attachment to the map**: Ossie's extension `<urban:reference cle="..." type="..."/>` inside
   `extensionElements`, namespace `https://github.com/gaelgael5/urban-bpmn/schema/1.0` (prefix
   `urban`, the same as for BPMN):
-  - on `definitions`: the **detailed object**, whose type declares `x-details: dmn` (optional: a
-    decision may stay unattached);
+  - on `definitions`: the **detailed object**, whose type declares `x-details: dmn` (or `dmn` in
+    its list; optional: a decision may stay unattached);
   - on an `inputData`: a business object or a data object (`BusinessObject`, `DataObject`);
   - on a `knowledgeSource`: a constraint, a principle or a representation (`Constraint`,
     `Principle`, `Representation`).

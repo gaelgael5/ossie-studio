@@ -230,7 +230,7 @@ def check_sequence(sequence: Sequence, path: str, space: Cartographie) -> list[P
         target = sequence.detail_in(space)
         if target is None:
             add("sequence_detail_unknown", sequence.detail_of, DETAIL_KEY)
-        elif space.details(target) != SEQUENCE:
+        elif SEQUENCE not in space.details(target):  # `x-details` en liste (ticket 2e089666)
             add("sequence_detail_not_sequence", sequence.detail_of, DETAIL_KEY)
     participants = sequence.participant_ids
     messages = sequence.item_ids("message")

@@ -21,7 +21,7 @@ from typing import Any
 import asyncpg
 
 from ossie_studio.cartographie.format import FORMAT_PATH, effective_details
-from ossie_studio.cartographie.model import object_ref, split_ref
+from ossie_studio.cartographie.model import details_value, object_ref, split_ref
 from ossie_studio.doc_index import search
 from ossie_studio.doc_index.extract import ANY_TYPE, doc_key
 from ossie_studio.doc_index.search import IndexedDoc, Snapshot
@@ -165,13 +165,14 @@ class IndexedCartographie:
         fields = self.types.get(type_slug)
         return str(fields.get("archimate") or "") if fields is not None else None
 
-    def details_of(self, type_slug: str) -> str:
-        """Comme `Cartographie.details_of`."""
+    def details_of(self, type_slug: str) -> tuple[str, ...]:
+        """Comme `Cartographie.details_of`. L'index garde `x-details` en liste (ticket
+        2e089666), None si la clé est absente."""
         fields = self.types.get(type_slug)
         if fields is None:
-            return ""
-        archimate, declared = str(fields.get("archimate") or ""), str(fields.get("details") or "")
-        return effective_details(archimate, declared, self.migrated)
+            return ()
+        archimate = str(fields.get("archimate") or "")
+        return effective_details(archimate, details_value(fields.get("details")), self.migrated)
 
     def by_path(self) -> dict[str, IndexedObject]:
         """Comme `Cartographie.by_path`."""

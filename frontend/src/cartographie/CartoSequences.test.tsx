@@ -114,15 +114,21 @@ const DETAILS: Record<string, Record<string, unknown>> = {
   },
 }
 const OBJECTS = [
-  { key: 'INT-COMMANDE', name: 'Commande en ligne', archimate: 'BusinessInteraction', details: 'sequence', type: 'interaction' },
-  { key: 'INT-PAIEMENT', name: 'Paiement carte', archimate: 'ApplicationInteraction', details: 'sequence', type: 'interaction' },
-  { key: 'DEC-REMISE', name: 'Remise', archimate: 'BusinessProcess', details: 'dmn', type: 'decision' },
+  { key: 'INT-COMMANDE', name: 'Commande en ligne', archimate: 'BusinessInteraction', details: ['sequence'], type: 'interaction' },
+  { key: 'INT-PAIEMENT', name: 'Paiement carte', archimate: 'ApplicationInteraction', details: ['sequence'], type: 'interaction' },
+  { key: 'DEC-REMISE', name: 'Remise', archimate: 'BusinessProcess', details: ['dmn'], type: 'decision' },
 ].map((o) => ({ ...o, ref: `${o.type}/${o.key}`, type_title: 'T', excerpt: '', properties: [], relations: 0, is_relation: false, source: null, target: null, path: 'p', dates: null, state: null }))
 
 const CHECK = { valid: true, error: null, name: 'retour', suggested_key: 'SEQ-RETOUR' }
 
 function setup(
-  options: { capabilities?: string[]; at?: string; check?: Record<string, unknown>; types?: unknown[]; objects?: unknown[] } = {},
+  options: {
+    capabilities?: string[]
+    at?: string
+    check?: Record<string, unknown>
+    types?: Record<string, unknown>[]
+    objects?: unknown[]
+  } = {},
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
@@ -390,6 +396,49 @@ describe('Cartographie — écran Séquences', () => {
     expect(screen.queryByRole('button', { name: '+ Nouvelle séquence' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Actions de la séquence' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Cartographie — séquences : les types qui les acceptent (ticket 2e089666)', () => {
+  const TYPES = [
+    ['interaction-metier', 'Interaction métier', 'BusinessInteraction', ['sequence']],
+    ['processus', 'Processus métier', 'BusinessProcess', ['bpmn', 'dmn']],
+    ['interaction-applicative', 'Interaction applicative', 'ApplicationInteraction', ['sequence']],
+    ['acteur', 'Acteur métier', 'BusinessActor', []],
+  ].map(([slug, title, archimate, details]) => ({ slug, title, archimate, details, path: 'p', properties: 0, objects: 0, state: null }))
+  /** La ligne « Se rattache à : » de l'en-tête (hors vignettes). */
+  const header = () =>
+    screen
+      .getAllByText('Se rattache à :')
+      .map((label) => label.closest('p') as HTMLElement)
+      .find((line) => !line.closest('article')) as HTMLElement
+
+  it('en tête de l’écran : « Se rattache à : Interaction applicative, Interaction métier », chacun vers son type (critère 5)', async () => {
+    setup({ types: TYPES })
+    await screen.findByRole('link', { name: 'Passage de commande' })
+    const line = await waitFor(() => header())
+    expect(line).toHaveTextContent('Se rattache à : Interaction applicative, Interaction métier')
+    expect(within(line).getByRole('link', { name: 'Interaction applicative' })).toHaveAttribute('href', '/cartographie/types/interaction-applicative')
+    expect(within(line).getByRole('link', { name: 'Interaction métier' })).toHaveAttribute('href', '/cartographie/types/interaction-metier')
+    // Sur chaque vignette aussi, avec l'objet rattaché s'il l'est.
+    const commande = card('Passage de commande')
+    expect(within(commande).getByText('Se rattache à :').closest('p')).toHaveTextContent('Interaction applicative, Interaction métier')
+    expect(within(commande).getByRole('link', { name: 'Commande en ligne' })).toBeInTheDocument()
+  })
+
+  it('aucun type n’accepte les séquences : le dire, avec un lien vers la liste des types', async () => {
+    setup({ types: TYPES.filter((ty) => !ty.details.includes('sequence')) })
+    await screen.findByRole('link', { name: 'Passage de commande' })
+    const notes = await screen.findAllByText(/Aucun type n’accepte les diagrammes de séquence/)
+    const line = notes.find((n) => !n.closest('article')) as HTMLElement
+    expect(within(line).getByRole('link', { name: 'Voir les types' })).toHaveAttribute('href', '/cartographie/types')
+  })
+
+  it('sur la page d’une séquence : « Se rattache à : » en tête', async () => {
+    setup({ at: '/cartographie/sequences/SEQ-COMMANDE', types: TYPES })
+    await screen.findByRole('heading', { level: 1, name: 'Passage de commande' })
+    const line = await waitFor(() => header())
+    expect(line).toHaveTextContent('Se rattache à : Interaction applicative, Interaction métier')
   })
 })
 

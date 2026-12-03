@@ -111,9 +111,19 @@ properties:
 - `title` : le libellé ; le **slug** (nom du fichier) suit la règle de l'application
   et est **figé** (renommer change `title`, pas le fichier) ;
 - `x-archimate` : le type ArchiMate, **figé** ;
-- `x-details` (facultatif) : le standard du document qui détaille les objets du type,
-  **figé** à la création ; absent, le type n'a pas de document de détail. Chaque standard
-  n'est permis que sur certains types ArchiMate (`DETAIL_BASES`, `cartographie/model.py`) :
+- `x-details` (facultatif) : les standards des documents qui détaillent les objets du
+  type ; absent, le type n'a pas de document de détail. Une valeur seule s'écrit telle
+  quelle (`x-details: dmn`) ; un type qui en accepte plusieurs porte une liste
+  (ticket 2e089666) :
+
+  ```yaml
+  x-details:
+  - bpmn
+  - dmn
+  ```
+
+  Chaque standard n'est permis que sur certains types ArchiMate (`DETAIL_BASES`,
+  `cartographie/model.py`) :
 
   | `x-details` | Document | Types ArchiMate |
   |---|---|---|
@@ -125,7 +135,19 @@ properties:
   Le catalogue servi à l'écran donne, pour chaque type ArchiMate, les standards permis
   (`details`) : la fenêtre « Ajouter un type » les propose, le premier par défaut. Un type
   sur Processus métier écrit avant le repère `cartographie/format.yaml` se lit `bpmn`
-  (tickets 2b16e67b et 53812186) ;
+  (tickets 2b16e67b et 53812186).
+
+  **Diagrammes associables** (ticket 2e089666, qui lève le gel à la création) : le bloc de
+  l'onglet « Résumé » de l'écran d'un type liste les standards acceptés, avec le nombre de
+  documents rattachés à des objets du type (`detail_documents` du détail d'un type,
+  `cartographie/detail_documents.py`) ; on en ajoute (seuls ceux permis pour le type
+  ArchiMate de base sont proposés) ou on en retire, puis on enregistre le type. Retirer un
+  standard qui a des documents rattachés est refusé (`carto_type_details_in_use`, 409,
+  `documents` : standard, clé, nom, objet détaillé) : on les détache ou on les supprime
+  d'abord. Un document qui omet `x-details` garde les standards actuels ; une liste vide
+  les retire tous. Les réponses de l'API (`details` des types et des objets) donnent la
+  liste des standards effectifs. Les écrans Processus, Décisions et Séquences disent en
+  tête « Se rattache à : » et les types qui acceptent leur standard ;
 - `properties` / `required` : seulement les **propriétés ajoutées** (mêmes types
   que le modèle d'un référentiel : texte, date, liste de valeurs, nombre, booléen,
   objet, tableau ; noms en minuscules, chiffres et `_`) ; la base — clé, nom,
@@ -422,7 +444,7 @@ Epic « Cartographie — processus BPMN » (docflow f97e7afe), enabler 1d35290d.
 - **Contrôles à la lecture** (`read_process`, identifiant en cause et élément BPMN) :
   `process_unreadable` (message de l'analyseur), `process_not_bpmn`,
   `process_no_diagram`, `process_id_mismatch`, `process_reference_unknown`,
-  `process_detail_not_business_process`,
+  `process_detail_not_bpmn` (le type de l'objet détaillé n'a pas `bpmn` dans `x-details`),
   `process_collaboration_not_business_collaboration`, `process_collaboration_multiple`.
   Supprimer un objet référencé reste permis : la référence est signalée à la lecture.
 - **Écriture** (`save_process`) : refus nommés `process_key_invalid`, `process_exists`,

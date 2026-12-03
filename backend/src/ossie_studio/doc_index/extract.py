@@ -56,7 +56,7 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 17  # 17 : espace Contrats (ticket 050b96ea)
+INDEXER_VERSION = 18  # 18 : `x-details` d'un type gardé en liste (ticket 2e089666)
 
 ANY_TYPE = "*"
 
@@ -155,8 +155,9 @@ def _carto_type(m: re.Match[str], data: bytes) -> IndexedFile:
             title=ctype.title,
             archimate=ctype.archimate,
             properties=len(ctype.properties),
-            # `x-details` tel qu'écrit (ticket 2b16e67b) ; l'effectif dépend du repère.
-            details=ctype.details,
+            # `x-details` tel qu'écrit, en liste (tickets 2b16e67b et 2e089666 ; None : clé
+            # absente) ; l'effectif dépend du repère.
+            details=list(ctype.details) if ctype.details is not None else None,
         )
     document = IndexedDocument(
         "carto_type", {"slug": slug}, _text(doc.get("title")) or slug, fields

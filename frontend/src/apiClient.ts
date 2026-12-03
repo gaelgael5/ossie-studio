@@ -1816,7 +1816,7 @@ export interface ArchimateTypeInfo {
   verbs: { out: string; in: string }
   /** Standards de détail (`x-details`) permis sur ce type, le premier par défaut
    * (ticket 53812186) ; absent ou vide : le type n'a pas de document de détail. */
-  details?: Exclude<CartoDetails, ''>[]
+  details?: CartoDetailStandard[]
 }
 
 export interface CartoCatalog {
@@ -1829,15 +1829,26 @@ export interface CartoCatalog {
   viewpoints?: { id: string; label: string; purpose?: string }[]
 }
 
-/** Standard du document qui détaille les objets d'un type (ticket 2b16e67b). */
-export type CartoDetails = 'bpmn' | 'dmn' | 'sequence' | ''
+/** Standard d'un document qui détaille les objets d'un type (`x-details`, ticket 2b16e67b). */
+export type CartoDetailStandard = 'bpmn' | 'dmn' | 'sequence'
+/** Le choix « Document de détail » de la fenêtre « Ajouter un type » ('' : aucun). */
+export type CartoDetails = CartoDetailStandard | ''
+
+/** Un document de détail rattaché à un objet d'un type (ticket 2e089666). */
+export interface CartoDetailDocument {
+  standard: CartoDetailStandard
+  key: string
+  name: string
+  /** L'objet détaillé, `type/CLÉ`. */
+  detail_of: string
+}
 
 export interface CartoTypeSummary {
   slug: string
   title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
-  details?: CartoDetails
+  /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
+  details?: CartoDetailStandard[]
   path: string
   properties: number
   objects: number
@@ -1849,8 +1860,10 @@ export interface CartoTypeDetail {
   slug: string
   title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
-  details?: CartoDetails
+  /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
+  details?: CartoDetailStandard[]
+  /** Les documents de détail rattachés à ses objets, tous standards (ticket 2e089666). */
+  detail_documents?: CartoDetailDocument[]
   path: string
   /** Le document du type (title, x-archimate, type, properties, required). */
   document: Record<string, unknown>
@@ -2005,8 +2018,8 @@ export interface CartoObjectSummary {
   ref: CartoRef
   type_title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
-  details?: CartoDetails
+  /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
+  details?: CartoDetailStandard[]
   name: string
   excerpt: string
   /** Les premières propriétés renseignées, pour la vignette. */
@@ -2060,8 +2073,8 @@ export interface CartoEnd {
   name: string | null
   type_title: string | null
   archimate: string | null
-  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
-  details?: CartoDetails
+  /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
+  details?: CartoDetailStandard[]
   is_relation: boolean
   exists: boolean
 }
@@ -2161,8 +2174,8 @@ export interface CartoObjectDetail {
   ref: CartoRef
   type_title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
-  details?: CartoDetails
+  /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
+  details?: CartoDetailStandard[]
   name: string
   documentation: string
   properties: Record<string, unknown>

@@ -206,7 +206,9 @@ Gael : l'index est « un outil de validation **et un outil de recherche** ».
   avant toute validation : la recherche est à jour même quand la validation ne l'est pas.
 - **Cartographie dans l'index** : un type et un objet sont lus par le service de la
   cartographie (`parse_type`, `parse_object`), aux chemins que lit `read_cartographie` ;
-  leurs champs gardent `readable` et ce qu'il en lit (`INDEXER_VERSION` 2).
+  leurs champs gardent `readable` et ce qu'il en lit (`INDEXER_VERSION` 2). Les
+  standards de détail d'un type (`x-details`) y sont gardés en liste, `null` si la clé
+  est absente (ticket 2e089666, `INDEXER_VERSION` 18).
   `cartographie/indexed.py` les range comme `Cartographie` (fichier illisible ignoré,
   première occurrence d'un identifiant, clé seule résolue si un seul type la porte).
 - **list_documents** : un type de document qui déclare `index_lister` (registre) est

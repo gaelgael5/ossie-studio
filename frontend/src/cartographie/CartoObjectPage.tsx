@@ -37,6 +37,7 @@ import { longDate } from './dates'
 import { cartoModelPath } from './ModelsTab'
 import { NewDecisionDialog } from './DecisionDialogs'
 import { cartoDecisionPath } from './DecisionsTab'
+import { acceptsDetail, detailChoices } from './detailStandards'
 import { NewProcessDialog } from './ProcessDialogs'
 import { NewSequenceDialog } from './SequenceDialogs'
 import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
@@ -641,14 +642,14 @@ function ObjectEditor({
               })}
             </p>
           ) : null}
-          {/* La section de détail suit `x-details` du type (ticket 2b16e67b). */}
-          {detail?.details === 'bpmn' ? (
+          {/* Les sections de détail suivent `x-details` du type, une par standard accepté (tickets 2b16e67b et 2e089666). */}
+          {detail && acceptsDetail(detail, 'bpmn') ? (
             <BpmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
-          {detail?.details === 'dmn' ? (
+          {detail && acceptsDetail(detail, 'dmn') ? (
             <DmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
-          {detail?.details === 'sequence' ? (
+          {detail && acceptsDetail(detail, 'sequence') ? (
             <SequenceDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
           {detail && (detail.models?.length ?? 0) > 0 ? <ModelsSection models={detail.models} /> : null}
@@ -1208,11 +1209,6 @@ type DetailSectionProps = {
   detail: CartoObjectDetail
   objects: CartoObjectSummary[]
   readOnly: boolean
-}
-
-/** Les objets qu'un document de ce standard peut détailler (fenêtre de création). */
-function detailChoices(objects: CartoObjectSummary[], standard: string) {
-  return objects.filter((o) => o.details === standard).map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
 }
 
 /** « Détail séquence » d'un objet `x-details: sequence` (ticket 53812186) : ses séquences,

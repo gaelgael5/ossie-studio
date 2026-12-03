@@ -28,6 +28,7 @@ import { DecisionsTab, DECISIONS_TAB_PATH } from '../cartographie/DecisionsTab'
 import { AttachDecisionDialog, ImportDecisionDialog, NewDecisionDialog } from '../cartographie/DecisionDialogs'
 import { SequencesTab, SEQUENCES_TAB_PATH } from '../cartographie/SequencesTab'
 import { AttachSequenceDialog, ImportSequenceDialog, NewSequenceDialog } from '../cartographie/SequenceDialogs'
+import { detailChoices } from '../cartographie/detailStandards'
 import { WikiHelp } from '../components/WikiHelp'
 import type { WikiTopic } from '../components/WikiHelp'
 
@@ -170,25 +171,14 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
     processes: 'cartoTabProcesses',
     decisions: 'cartoTabDecisions',
   }[tab]
-  // Ce qu'un processus BPMN peut détailler : les objets dont le type se détaille en BPMN
-  // (`x-details`, ticket 2b16e67b), pas une décision.
-  const businessProcesses = (objects.data?.objects ?? [])
-    .filter((o) => o.details === 'bpmn')
-    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
-    .sort((a, b) => a.name.localeCompare(b.name))
+  // Ce qu'un diagramme peut détailler : les objets dont le type accepte son standard
+  // (`x-details`, tickets 2b16e67b et 2e089666) — un processus BPMN ne détaille pas une
+  // décision, une décision DMN qu'un type `dmn`, une séquence qu'une interaction `sequence`.
+  const businessProcesses = detailChoices(objects.data?.objects ?? [], 'bpmn')
   const processKeys = new Set((processes.data?.processes ?? []).map((p) => p.key))
-  // Ce qu'une décision DMN peut détailler : les objets dont le type porte `x-details: dmn`.
-  const detailedByDmn = (objects.data?.objects ?? [])
-    .filter((o) => o.details === 'dmn')
-    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
-    .sort((a, b) => a.name.localeCompare(b.name))
+  const detailedByDmn = detailChoices(objects.data?.objects ?? [], 'dmn')
   const decisionKeys = new Set((decisions.data?.decisions ?? []).map((d) => d.key))
-  // Ce qu'un diagramme de séquence peut détailler : les objets dont le type porte
-  // `x-details: sequence` (une interaction métier ou applicative).
-  const detailedBySequence = (objects.data?.objects ?? [])
-    .filter((o) => o.details === 'sequence')
-    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
-    .sort((a, b) => a.name.localeCompare(b.name))
+  const detailedBySequence = detailChoices(objects.data?.objects ?? [], 'sequence')
   const sequenceKeys = new Set((sequences.data?.sequences ?? []).map((s) => s.key))
   return (
     <main>

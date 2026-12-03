@@ -16,7 +16,12 @@ reste.
 Le repère n'est posé que quand il change la lecture, c'est-à-dire quand un type sur
 `BusinessProcess` n'a pas `x-details` : avant l'écriture, ce sont des types d'avant
 (migrés en `bpmn`) ; après, c'est un type que l'écriture vient de créer sans document
-de détail (« Aucun »). Une vue sans tel type se lit pareil avec ou sans repère.
+de détail (« Aucun »), ou dont on vient de retirer tous les standards (ticket 2e089666).
+Une vue sans tel type se lit pareil avec ou sans repère.
+
+Le passage à une liste de standards (ticket 2e089666) ne change pas la version : une
+valeur seule s'écrit et se lit comme avant, une liste n'apparaît que sur un type qui en
+accepte plusieurs.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ from ossie_studio.cartographie.model import (
     BUSINESS_PROCESS,
     CARTO_DIR,
     DETAIL_BASES,
+    DETAIL_STANDARDS,
     TYPE_SUFFIX,
     TYPES_DIR,
     CartoType,
@@ -54,16 +60,20 @@ def is_migrated(root: Path) -> bool:
     return (root / FORMAT_PATH).is_file()
 
 
-def effective_details(archimate: str, declared: str, migrated: bool) -> str:
-    """Le standard de détail effectif d'un type (`bpmn`, `dmn`, `sequence`, ou « » :
-    aucun). Une valeur hors liste, ou portée par un type ArchiMate sur lequel elle n'est
-    pas permise, ne vaut rien (elle est signalée par `check_type`). Seul un type sur
-    `BusinessProcess` sans la clé a une lecture d'avant le repère : `bpmn`."""
-    if declared:
-        return declared if archimate in DETAIL_BASES.get(declared, ()) else ""
+def effective_details(
+    archimate: str, declared: tuple[str, ...] | None, migrated: bool
+) -> tuple[str, ...]:
+    """Les standards de détail effectifs d'un type (`bpmn`, `dmn`, `sequence` ; vide :
+    aucun), dans l'ordre de la liste fermée (ticket 2e089666 : un type peut en accepter
+    plusieurs). Une valeur hors liste, ou portée par un type ArchiMate sur lequel elle
+    n'est pas permise, ne vaut rien (elle est signalée par `check_type`). Seul un type sur
+    `BusinessProcess` sans la clé (`declared` None) a une lecture d'avant le repère :
+    `bpmn`."""
+    if declared is not None:
+        return tuple(s for s in DETAIL_STANDARDS if s in declared and archimate in DETAIL_BASES[s])
     if archimate != BUSINESS_PROCESS:
-        return ""
-    return "" if migrated else BPMN
+        return ()
+    return () if migrated else (BPMN,)
 
 
 def _legacy_types(root: Path) -> list[tuple[Path, CartoType]]:
@@ -74,7 +84,7 @@ def _legacy_types(root: Path) -> list[tuple[Path, CartoType]]:
             ctype = parse_type(file.name[: -len(TYPE_SUFFIX)], file.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError):
             continue  # illisible : signalé par la lecture de la cartographie
-        if ctype.archimate == BUSINESS_PROCESS and not ctype.details:
+        if ctype.archimate == BUSINESS_PROCESS and ctype.details is None:
             out.append((file, ctype))
     return out
 
@@ -95,7 +105,7 @@ def migrate_before_write(root: Path) -> None:
     if not legacy:
         return
     for file, ctype in legacy:
-        ctype.details = BPMN
+        ctype.details = (BPMN,)
         # Aller-retour (14bb8eb8) : seule la ligne ajoutée bouge.
         write_document(file, ctype.document(), dump_model)
     _stamp(root)

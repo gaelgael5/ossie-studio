@@ -319,6 +319,22 @@ def _carto(
             )
             for p in exc.problems
         ]
+    if exc.code == "type_details_in_use":
+        # Un standard retiré de `x-details` a des documents rattachés (ticket 2e089666).
+        documents = exc.detail.get("documents")
+        listed = documents if isinstance(documents, list) else []
+        names = ", ".join(
+            f"{d.get('standard')} {d.get('key')}" for d in listed if isinstance(d, dict)
+        )
+        return [
+            Refusal(
+                jsonpath(content_path, "x-details"),
+                code,
+                "Ce standard de détail ne peut pas être retiré du type : des documents sont "
+                f"rattachés à ses objets ({names}). Les détacher ou les supprimer d'abord.",
+                extra=dict(exc.detail),
+            )
+        ]
     detail = exc.detail.get("detail")
     text = f"Refus de la cartographie : {exc.code}" + (f" — {detail}" if detail else "") + "."
     return [Refusal(content_path if detail else base, code, text, extra=dict(exc.detail))]

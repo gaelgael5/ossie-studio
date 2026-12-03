@@ -21,8 +21,8 @@ Content — an object with two fields:
   - `version: 1`;
   - `nom`: the name of the diagram;
   - `detaille`: the **detailed object**, `<type>/<KEY>`, whose type declares
-    `x-details: sequence` (an Interaction: `BusinessInteraction` or `ApplicationInteraction`);
-    optional, a diagram may stay unattached;
+    `x-details: sequence` (or `sequence` in its list; an Interaction: `BusinessInteraction` or
+    `ApplicationInteraction`); optional, a diagram may stay unattached;
   - `items.<participant alias>.objet`: the object of the map the participant represents
     (`<type>/<KEY>`, **any type**);
   - `items.<message id>.flux`: the **Flow relationship** the message carries (`<type>/<KEY>` of a

@@ -56,7 +56,7 @@ def test_format_et_controles_du_type() -> None:
     decision = parse_type(
         "decision", "title: Décision\nx-archimate: BusinessProcess\nx-details: dmn\ntype: object\n"
     )
-    assert decision.details == "dmn"
+    assert decision.details == ("dmn",)
     assert dump_type(decision).splitlines()[:3] == [
         "title: Décision",
         "x-archimate: BusinessProcess",
@@ -68,19 +68,19 @@ def test_format_et_controles_du_type() -> None:
     actor = parse_type("a", "title: A\nx-archimate: BusinessActor\nx-details: bpmn\ntype: object\n")
     assert [p.code for p in check_type(actor, catalog())] == ["type_details_not_allowed"]
     # Le standard effectif : absent vaut bpmn tant que la vue n'est pas migrée.
-    assert effective_details("BusinessProcess", "", migrated=False) == "bpmn"
-    assert effective_details("BusinessProcess", "", migrated=True) == ""
-    assert effective_details("BusinessProcess", "dmn", migrated=False) == "dmn"
-    assert effective_details("BusinessActor", "bpmn", migrated=True) == ""
+    assert effective_details("BusinessProcess", None, migrated=False) == ("bpmn",)
+    assert effective_details("BusinessProcess", None, migrated=True) == ()
+    assert effective_details("BusinessProcess", ("dmn",), migrated=False) == ("dmn",)
+    assert effective_details("BusinessActor", ("bpmn",), migrated=True) == ()
 
 
 async def test_espace_existant_lu_comme_avant_puis_migre(space: ApiSpace) -> None:
     """Critère 5 : sans écriture, le type d'avant se détaille en BPMN ; la première
     écriture du brouillon écrit `x-details: bpmn` et pose le repère, et le processus
     rattaché le reste."""
-    assert (await _get(space, "/types/processus-metier"))["details"] == "bpmn"
+    assert (await _get(space, "/types/processus-metier"))["details"] == ["bpmn"]
     obj = await _get(space, "/objets/processus-metier/PRC-VENTE")
-    assert obj["details"] == "bpmn"
+    assert obj["details"] == ["bpmn"]
     # Une écriture quelconque (ici : un processus BPMN qui détaille l'objet).
     created = await space.client.post(
         _url(space, "/processus"),
@@ -90,7 +90,7 @@ async def test_espace_existant_lu_comme_avant_puis_migre(space: ApiSpace) -> Non
     detail = await _get(space, "/types/processus-metier")
     assert detail["document"]["x-details"] == "bpmn"
     assert "x-details: bpmn" in detail["yaml"]
-    assert detail["details"] == "bpmn"
+    assert detail["details"] == ["bpmn"]
     assert (await _get(space, "/objets/processus-metier/PRC-VENTE"))["processes"] == [
         "PRC-VENTE-DETAIL"
     ]
@@ -99,7 +99,7 @@ async def test_espace_existant_lu_comme_avant_puis_migre(space: ApiSpace) -> Non
 
 
 async def test_ajouter_un_type_avec_ou_sans_document_de_detail(space: ApiSpace) -> None:
-    """Critères 1 et 2, et `x-details` figé à la création."""
+    """Critères 1 et 2 ; `x-details` n'est plus figé à la création (ticket 2e089666)."""
     preview = await space.client.post(
         _url(space, "/types/apercu"),
         json={
@@ -122,7 +122,7 @@ async def test_ajouter_un_type_avec_ou_sans_document_de_detail(space: ApiSpace) 
     )
     assert created.status_code == 201, created.text
     decision = await _get(space, "/types/decision")
-    assert (decision["document"]["x-details"], decision["details"]) == ("dmn", "dmn")
+    assert (decision["document"]["x-details"], decision["details"]) == ("dmn", ["dmn"])
 
     actor = await space.client.post(
         _url(space, "/types"),
@@ -139,10 +139,11 @@ async def test_ajouter_un_type_avec_ou_sans_document_de_detail(space: ApiSpace) 
         "type_details_not_allowed"
     }
 
-    # Figé : le changer ensuite est refusé.
+    # Plus figé depuis le ticket 2e089666 : sans document rattaché, le standard change.
     document = dict(decision["document"]) | {"x-details": "bpmn"}
-    frozen = await space.client.put(_url(space, "/types/decision"), json={"schema": document})
-    assert (frozen.status_code, frozen.json()["error"]) == (409, "carto_type_details_frozen")
+    changed = await space.client.put(_url(space, "/types/decision"), json={"schema": document})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["details"] == ["bpmn"]
 
 
 async def test_un_bpmn_ne_detaille_pas_une_decision(space: ApiSpace) -> None:
@@ -185,9 +186,9 @@ async def test_cartographie_neuve_pas_de_bpmn_implicite(
     assert created.status_code == 201, created.text
     etape = await _get(space, "/types/etape")
     assert "x-details" not in etape["document"]
-    assert etape["details"] == ""
+    assert etape["details"] == []
     listed = await _get(space, "/types")
-    assert next(t for t in listed["types"] if t["slug"] == "etape")["details"] == ""
+    assert next(t for t in listed["types"] if t["slug"] == "etape")["details"] == []
     draft = (await space.client.get(f"{space.base}/draft")).json()
     assert FORMAT_PATH in {o["path"] for o in draft["objects"]}
 
@@ -214,23 +215,23 @@ def test_sequence_permise_sur_les_interactions_seulement() -> None:
         ctype = parse_type(
             "i", f"title: I\nx-archimate: {archimate}\nx-details: sequence\ntype: object\n"
         )
-        assert ctype.details == "sequence"
+        assert ctype.details == ("sequence",)
         assert check_type(ctype, catalog()) == []
-        assert effective_details(archimate, "sequence", migrated=False) == "sequence"
+        assert effective_details(archimate, ("sequence",), migrated=False) == ("sequence",)
         # Sans la clé, une interaction n'a pas de document de détail, repère ou non.
-        assert effective_details(archimate, "", migrated=False) == ""
-        assert effective_details(archimate, "", migrated=True) == ""
+        assert effective_details(archimate, None, migrated=False) == ()
+        assert effective_details(archimate, None, migrated=True) == ()
         assert details_allowed(archimate) == ("sequence",)
         bpmn = parse_type(
             "i", f"title: I\nx-archimate: {archimate}\nx-details: bpmn\ntype: object\n"
         )
         assert [p.code for p in check_type(bpmn, catalog())] == ["type_details_not_allowed"]
-        assert effective_details(archimate, "bpmn", migrated=True) == ""
+        assert effective_details(archimate, ("bpmn",), migrated=True) == ()
     on_process = parse_type(
         "p", "title: P\nx-archimate: BusinessProcess\nx-details: sequence\ntype: object\n"
     )
     assert [p.code for p in check_type(on_process, catalog())] == ["type_details_not_allowed"]
-    assert effective_details("BusinessProcess", "sequence", migrated=True) == ""
+    assert effective_details("BusinessProcess", ("sequence",), migrated=True) == ()
     assert details_allowed("BusinessProcess") == ("bpmn", "dmn")
     # L'interaction technologique n'est pas retenue (Gael, 2 décembre 2026).
     assert details_allowed("TechnologyInteraction") == ()
@@ -251,18 +252,18 @@ async def test_ajouter_une_interaction_detaillee_en_sequence(space: ApiSpace) ->
         },
     )
     assert created.status_code == 201, created.text
-    assert created.json()["type"]["details"] == "sequence"
+    assert created.json()["type"]["details"] == ["sequence"]
     interaction = await _get(space, "/types/interaction-applicative")
     assert (interaction["document"]["x-details"], interaction["details"]) == (
         "sequence",
-        "sequence",
+        ["sequence"],
     )
     plain = await space.client.post(
         _url(space, "/types"),
         json={"label": "Échange", "slug": "echange", "archimate": "BusinessInteraction"},
     )
     assert plain.status_code == 201, plain.text
-    assert (await _get(space, "/types/echange"))["details"] == ""
+    assert (await _get(space, "/types/echange"))["details"] == []
     refused = await space.client.post(
         _url(space, "/types"),
         json={
@@ -276,11 +277,11 @@ async def test_ajouter_une_interaction_detaillee_en_sequence(space: ApiSpace) ->
     assert {p["code"] for p in refused.json()["error_args"]["problems"]} == {
         "type_details_not_allowed"
     }
-    # Figé comme les autres standards.
+    # La clé omise garde la valeur actuelle (ticket 2e089666 : seule une liste vide retire).
     document = dict(interaction["document"]) | {"x-details": ""}
     document.pop("x-details")
     kept = await space.client.put(
         _url(space, "/types/interaction-applicative"), json={"schema": document}
     )
     assert kept.status_code == 200, kept.text  # omise : la valeur actuelle est gardée
-    assert (await _get(space, "/types/interaction-applicative"))["details"] == "sequence"
+    assert (await _get(space, "/types/interaction-applicative"))["details"] == ["sequence"]

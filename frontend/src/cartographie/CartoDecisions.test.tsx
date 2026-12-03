@@ -47,8 +47,8 @@ const DECISIONS = [
   decision('DMN-PLAT', 'Dish', { unattached_inputs: 2 }),
 ]
 const OBJECTS = [
-  { key: 'DEC-REMISE', name: 'Remise', archimate: 'BusinessProcess', details: 'dmn', type: 'decision' },
-  { key: 'PRC-VENTE', name: 'Vente', archimate: 'BusinessProcess', details: 'bpmn', type: 'processus' },
+  { key: 'DEC-REMISE', name: 'Remise', archimate: 'BusinessProcess', details: ['dmn'], type: 'decision' },
+  { key: 'PRC-VENTE', name: 'Vente', archimate: 'BusinessProcess', details: ['bpmn'], type: 'processus' },
 ].map((o) => ({ ...o, ref: `${o.type}/${o.key}`, type_title: 'T', excerpt: '', properties: [], relations: 0, is_relation: false, source: null, target: null, path: 'p', dates: null, state: null }))
 
 const CHECK = {

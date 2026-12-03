@@ -161,7 +161,7 @@ def _summary(
         "ref": obj.ref,
         "type_title": str(ctype.get("title") or "") if ctype is not None else obj.type,
         "archimate": str(ctype.get("archimate") or "") if ctype is not None else "",
-        "details": space.details_of(obj.type),
+        "details": list(space.details_of(obj.type)),
         "name": obj.name,
         "excerpt": obj.excerpt,
         "properties": list(obj.properties),
@@ -236,7 +236,7 @@ def _end(space: Cartographie, value: str | None) -> dict[str, Any]:
         "name": found[1].name if found else None,
         "type_title": ctype.title if ctype else None,
         "archimate": ctype.archimate if ctype else None,
-        "details": space.details_of(found[1].type) if found else "",
+        "details": list(space.details_of(found[1].type)) if found else [],
         "is_relation": found[1].is_relation if found else False,
         "exists": found is not None,
     }
@@ -293,8 +293,9 @@ def _detail(
         "ref": obj.ref,
         "type_title": ctype.title if ctype else obj.type,
         "archimate": ctype.archimate if ctype else "",
-        # Le document de détail effectif de son type (ticket 2b16e67b).
-        "details": space.details_of(obj.type),
+        # Les standards de détail effectifs de son type (tickets 2b16e67b et 2e089666) :
+        # la fiche montre une section par standard.
+        "details": list(space.details_of(obj.type)),
         "name": obj.name,
         "documentation": obj.documentation,
         "properties": obj.properties,

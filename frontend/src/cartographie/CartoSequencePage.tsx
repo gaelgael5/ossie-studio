@@ -15,6 +15,7 @@ import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/un
 import { longDate } from './dates'
 import { cartoObjectPath } from './ObjectsTab'
 import { AttachSequenceDialog } from './SequenceDialogs'
+import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { SplitPane } from '../components/SplitPane'
 import { SequenceEditor } from './SequenceEditor'
 import type { SequenceView } from './SequenceEditor'
@@ -114,10 +115,9 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     enabled: canWrite,
   })
   // Une séquence ne détaille qu'un objet dont le type se détaille en séquence.
-  const choices = (objects.data?.objects ?? [])
-    .filter((o) => o.details === 'sequence')
-    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
-    .sort((a, b) => a.name.localeCompare(b.name))
+  const choices = detailChoices(objects.data?.objects ?? [], 'sequence')
+  // Les types auxquels une séquence peut se rattacher, en tête (ticket 2e089666).
+  const accepting = useTypesAccepting(spaceId, branchId, 'sequence')
   const invalidate = () =>
     Promise.all(SEQUENCE_INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
   const detach = useMutation({
@@ -278,6 +278,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
               )
             ) : null}
           </div>
+          <AttachableTypes standard="sequence" types={accepting} />
         </div>
         <div className="page-actions">
           {editing && dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}

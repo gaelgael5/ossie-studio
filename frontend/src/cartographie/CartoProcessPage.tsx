@@ -16,6 +16,7 @@ import { AttachProcessDialog, AttachPrompt } from './ProcessDialogs'
 import { AttachDialog } from './AttachDialog'
 import { ProcessEditor } from './ProcessEditor'
 import { PROCESSES_TAB_PATH } from './ProcessesTab'
+import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { RelateDialog } from './RelateDialog'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 import { WikiHelp } from '../components/WikiHelp'
@@ -102,9 +103,9 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
     enabled: canWrite,
   })
   const summaries = objects.data?.objects
-  const choices = (summaries ?? [])
-    .filter((o) => o.archimate === 'BusinessProcess')
-    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
+  // Un processus ne détaille qu'un objet dont le type accepte le BPMN (ticket 2e089666).
+  const choices = detailChoices(summaries ?? [], 'bpmn')
+  const accepting = useTypesAccepting(spaceId, branchId, 'bpmn')
 
   const delegates = useMemo<BpmnDelegates>(
     () => ({
@@ -195,6 +196,7 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
               )
             ) : null}
           </div>
+          <AttachableTypes standard="bpmn" types={accepting} />
         </div>
         <div className="page-actions">
           {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}

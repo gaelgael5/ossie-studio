@@ -152,10 +152,14 @@ function setup(
     detail?: ReturnType<typeof detailOf> & {
       constraints?: { property: string; kind: string; target: string; editable?: boolean }[]
       proprietes?: Record<string, Record<string, unknown>>
+      details?: string[]
+      detail_documents?: { standard: string; key: string; name: string; detail_of: string }[]
     }
     object?: Record<string, unknown>
     /** Refus du serveur à l'enregistrement du type. */
     putError?: Record<string, unknown>
+    /** Un autre catalogue ArchiMate (ticket 2e089666 : les standards de détail permis). */
+    catalog?: Record<string, unknown>
   } = {},
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
@@ -171,7 +175,7 @@ function setup(
       calls.push({ method, path, body: init?.body as string | undefined })
       let body: unknown = {}
       if (path === '/api/session') body = { authenticated: true, capabilities }
-      else if (path === `${BASE}/catalogue`) body = CATALOG
+      else if (path === `${BASE}/catalogue`) body = options.catalog ?? CATALOG
       else if (path === `${BASE}/types/processus-de-vente` && method === 'GET') body = repaired ? { ...detail, problems: [] } : detail
       else if (path === `${BASE}/types/processus-de-vente/relations/correction` && method === 'POST') {
         repaired = true
@@ -1328,5 +1332,135 @@ describe('Cartographie — écarts de relations caducs (ticket 18f04aa8)', () =>
     setup({ capabilities: ['cartographie:read'], detail: { ...detailOf(), problems: [stale] } })
     expect(await screen.findByText(/« composition »/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Corriger/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('Cartographie — diagrammes associables d’un type (ticket 2e089666)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const DETAIL_CATALOG = {
+    ...CATALOG,
+    types: [
+      { ...CATALOG.types[0], details: ['bpmn', 'dmn'] },
+      { name: 'BusinessActor', kind: 'element', layer: 'business', label: 'Acteur métier', definition: 'Déf.', icon: ICON, attributes: [], relations: [], details: [] },
+      CATALOG.types[1],
+    ],
+  }
+  const PROCESSES = ['BPMN-VENTE', 'BPMN-RETOUR', 'BPMN-AVOIR'].map((key, i) => ({
+    standard: 'bpmn',
+    key,
+    name: ['Vente en ligne', 'Retour client', 'Avoir'][i],
+    detail_of: `processus-de-vente/PRC-${i}`,
+  }))
+  /** Un processus métier qui accepte BPMN, avec trois processus rattachés. */
+  function bpmnType(declared: unknown = 'bpmn', details = ['bpmn'], documents = PROCESSES) {
+    const base = detailOf()
+    const document = { ...base.document, 'x-details': declared }
+    return { ...base, document, yaml: stringify(document), details, detail_documents: documents }
+  }
+  const block = async () => screen.findByRole('region', { name: 'Diagrammes associables' })
+
+  it('« BPMN — 3 diagrammes rattachés » ; ajouter DMN puis enregistrer : le type accepte les deux (critère 1)', async () => {
+    const calls = setup({ catalog: DETAIL_CATALOG, detail: bpmnType() })
+    const section = await block()
+    expect(within(section).getByText('BPMN — 3 diagrammes rattachés')).toBeInTheDocument()
+    // Seuls les genres permis par le type ArchiMate, pas déjà acceptés : DMN.
+    const choice = within(section).getByLabelText('Genre de diagramme à ajouter')
+    expect(within(choice).getAllByRole('option').map((o) => o.textContent)).toEqual(['DMN (décision)'])
+    const user = userEvent.setup()
+    await user.click(within(section).getByRole('button', { name: 'Ajouter' }))
+    expect(within(section).getByText('DMN — 0 diagramme rattaché')).toBeInTheDocument()
+    expect(within(section).queryByLabelText('Genre de diagramme à ajouter')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)!['x-details']).toEqual(['bpmn', 'dmn'])
+  })
+
+  it('retirer BPMN, qui a des processus rattachés : refusé, avec un lien vers chacun (critère 2)', async () => {
+    setup({ catalog: DETAIL_CATALOG, detail: bpmnType() })
+    const section = await block()
+    const user = userEvent.setup()
+    await user.click(within(section).getByRole('button', { name: 'Retirer BPMN' }))
+    const alert = within(section).getByRole('alert')
+    expect(alert).toHaveTextContent('BPMN ne peut pas être retiré : 3 diagrammes sont rattachés')
+    expect(within(alert).getByRole('link', { name: 'Vente en ligne' })).toHaveAttribute('href', '/cartographie/processus/BPMN-VENTE')
+    expect(within(alert).getAllByRole('link')).toHaveLength(3)
+    // Rien n'a changé : BPMN reste, il n'y a rien à enregistrer.
+    expect(within(section).getByText('BPMN — 3 diagrammes rattachés')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+  })
+
+  it('retirer un genre sans diagramme rattaché : accepté, la valeur seule reste écrite seule (critère 3)', async () => {
+    const calls = setup({ catalog: DETAIL_CATALOG, detail: bpmnType(['bpmn', 'dmn'], ['bpmn', 'dmn']) })
+    const section = await block()
+    expect(within(section).getByText('DMN — 0 diagramme rattaché')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(within(section).getByRole('button', { name: 'Retirer DMN' }))
+    expect(within(section).queryByRole('alert')).not.toBeInTheDocument()
+    expect(within(section).queryByText(/^DMN —/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)!['x-details']).toBe('bpmn')
+  })
+
+  it('retirer le dernier genre écrit une liste vide (une clé absente garderait le fichier)', async () => {
+    const calls = setup({ catalog: DETAIL_CATALOG, detail: bpmnType('bpmn', ['bpmn'], []) })
+    const section = await block()
+    const user = userEvent.setup()
+    await user.click(within(section).getByRole('button', { name: 'Retirer BPMN' }))
+    expect(within(section).getByText('Ce type n’accepte encore aucun diagramme.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)!['x-details']).toEqual([])
+  })
+
+  it('Acteur métier : aucun genre proposé, « Aucun diagramme associable pour ce type ArchiMate » (critère 4)', async () => {
+    const base = detailOf()
+    const document = { ...base.document, title: 'Acteur métier', 'x-archimate': 'BusinessActor' }
+    setup({
+      catalog: DETAIL_CATALOG,
+      detail: { ...base, title: 'Acteur métier', archimate: 'BusinessActor', document, yaml: stringify(document), details: [], detail_documents: [] },
+    })
+    const section = await block()
+    expect(within(section).getByText('Aucun diagramme associable pour ce type ArchiMate')).toBeInTheDocument()
+    expect(within(section).queryByLabelText('Genre de diagramme à ajouter')).not.toBeInTheDocument()
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('ancien processus métier sans x-details : le bloc montre BPMN, lu par le serveur (critère 6)', async () => {
+    const base = detailOf()
+    const calls = setup({ catalog: DETAIL_CATALOG, detail: { ...base, details: ['bpmn'], detail_documents: PROCESSES.slice(0, 1) } })
+    const section = await block()
+    expect(within(section).getByText('BPMN — 1 diagramme rattaché')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(within(section).getByRole('button', { name: 'Ajouter' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(lastPut(calls)).not.toBeNull())
+    expect(lastPut(calls)!['x-details']).toEqual(['bpmn', 'dmn'])
+  })
+
+  it('sans « Cartographie : modifier » : le bloc est en lecture seule (critère 7)', async () => {
+    setup({ capabilities: ['cartographie:read'], catalog: DETAIL_CATALOG, detail: bpmnType() })
+    const section = await block()
+    expect(within(section).getByText('BPMN — 3 diagrammes rattachés')).toBeInTheDocument()
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument()
+    expect(within(section).queryByLabelText('Genre de diagramme à ajouter')).not.toBeInTheDocument()
+  })
+
+  it('refus du serveur (carto_type_details_in_use) : le message et un lien vers chaque document', async () => {
+    setup({
+      catalog: DETAIL_CATALOG,
+      detail: bpmnType(['bpmn', 'dmn'], ['bpmn', 'dmn'], []),
+      putError: {
+        error: 'carto_type_details_in_use',
+        error_args: { slug: 'processus-de-vente', documents: [{ standard: 'dmn', key: 'DMN-REMISE', name: 'Remise', detail_of: 'processus-de-vente/PRC-0' }] },
+      },
+    })
+    const section = await block()
+    const user = userEvent.setup()
+    await user.click(within(section).getByRole('button', { name: 'Retirer DMN' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(await screen.findByText(/Ce genre de diagramme ne peut pas être retiré du type/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Remise' })).toHaveAttribute('href', '/cartographie/decisions/DMN-REMISE')
   })
 })

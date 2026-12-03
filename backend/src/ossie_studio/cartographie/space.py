@@ -288,17 +288,18 @@ class Cartographie:
         """Les icônes qu'emploient les affichages réglés d'un type ({code: {label, svg}})."""
         return used_icons(self.effective_settings(type_slug), self.icons)
 
-    def details_of(self, type_slug: str) -> str:
-        """Le standard de détail effectif d'un type (`bpmn`, `dmn`, ou « »)."""
+    def details_of(self, type_slug: str) -> tuple[str, ...]:
+        """Les standards de détail effectifs d'un type (`bpmn`, `dmn`, `sequence` ; vide :
+        aucun, ou type inconnu)."""
         ctype = self.types.get(type_slug)
         if ctype is None:
-            return ""
+            return ()
         return effective_details(ctype.archimate, ctype.details, self.migrated)
 
-    def details(self, ref: str | None) -> str:
-        """Le standard de détail effectif du type de l'objet `ref` (« » : inconnu)."""
+    def details(self, ref: str | None) -> tuple[str, ...]:
+        """Les standards de détail effectifs du type de l'objet `ref` (vide : inconnu)."""
         found = self.find(ref)
-        return self.details_of(found[1].type) if found is not None else ""
+        return self.details_of(found[1].type) if found is not None else ()
 
     def by_path(self) -> dict[str, CartoObject]:
         """Les objets, par chemin de leur fichier."""
@@ -788,6 +789,28 @@ def _refuse_duplicates(space: Cartographie) -> None:
         raise CartographieError("object_keys_duplicate", status=409, problems=problems)
 
 
+def _refuse_detached(root: Path, space: Cartographie, ctype: CartoType) -> None:
+    """Refus « type_details_in_use » (ticket 2e089666) : un standard retiré du type a des
+    documents rattachés à des objets du type ; `documents` les nomme (standard, clé,
+    nom, objet détaillé), pour que l'écran mène à chacun."""
+    # Import différé : les documents de détail lisent la cartographie de ce module.
+    from ossie_studio.cartographie.detail_documents import attached_documents
+
+    before = set(space.details_of(ctype.slug))
+    after = set(effective_details(ctype.archimate, ctype.details, space.migrated))
+    removed = before - after
+    if not removed:
+        return
+    documents = [d for d in attached_documents(root, space, ctype.slug) if d.standard in removed]
+    if documents:
+        raise CartographieError(
+            "type_details_in_use",
+            status=409,
+            slug=ctype.slug,
+            documents=[d.payload() for d in documents],
+        )
+
+
 def save_type(
     root: Path,
     ctype: CartoType,
@@ -803,7 +826,9 @@ def save_type(
     settings: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> CartoType:
     """Crée ou modifie un type de l'espace. Le slug et `x-archimate` d'un type
-    existant sont figés ; seuls le libellé et les propriétés ajoutées changent.
+    existant sont figés ; le libellé, les propriétés ajoutées et les standards de détail
+    (`x-details`, ticket 2e089666 : un standard qui a des documents rattachés ne se
+    retire pas, « type_details_in_use ») changent.
 
     Les objets du type doivent rester valides : retirer une propriété qu'ils
     utilisent est refusé (« property_in_use », avec le nombre d'objets par
@@ -828,13 +853,15 @@ def save_type(
         raise CartographieError("type_not_found", status=404, slug=ctype.slug)
     if current is not None and current.archimate != ctype.archimate:
         raise CartographieError("type_archimate_frozen", status=409, slug=ctype.slug)
-    # `x-details` est figé comme `x-archimate` (ticket 2b16e67b) : le changer rendrait
-    # orphelins les fichiers de détail existants. L'omettre garde la valeur actuelle
-    # (un document lu avant la migration du brouillon n'a pas la clé).
-    if current is not None and not ctype.details:
+    # `x-details` (ticket 2e089666, qui lève le gel du ticket 2b16e67b) : on ajoute ou on
+    # retire des standards, mais retirer un standard dont des documents sont rattachés à
+    # des objets du type est refusé, avec la liste de ces documents (ils resteraient
+    # orphelins). L'omettre garde la valeur actuelle (un document lu avant la migration du
+    # brouillon n'a pas la clé) ; une liste vide les retire tous.
+    if current is not None and ctype.details is None:
         ctype = replace(ctype, details=current.details)
     if current is not None and current.details != ctype.details:
-        raise CartographieError("type_details_frozen", status=409, slug=ctype.slug)
+        _refuse_detached(root, space, ctype)
     links = space.links.get(ctype.slug, [])
     before_cats = space.categories.get(ctype.slug, TypeCategories())
     # Une propriété renommée l'est aussi dans les objets du type (ticket

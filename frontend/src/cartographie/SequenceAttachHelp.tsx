@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
+import { acceptsDetail } from './detailStandards'
 
 // Ce qu'on peut rattacher à une séquence, dit dans la fenêtre « Rattacher » (Gael,
 // 02/12/2026 : « la fenêtre de rattachement n'est pas assez claire »). Avant, une liste
@@ -10,8 +11,8 @@ import { api } from '../apiClient'
 //
 // Une séquence détaille une interaction : un objet d'un type posé sur ArchiMate
 // « Interaction applicative » ou « Interaction métier » et réglé « Document de détail :
-// Séquence » (`x-details: sequence`). Ce réglage se choisit à la création du type et ne
-// se change plus : un type existant ne peut pas le prendre, d'où le pas-à-pas de création.
+// Séquence » (`x-details` qui contient `sequence`). Depuis le ticket 2e089666, un type
+// d'interaction existant peut aussi l'accepter (bloc « Diagrammes associables »).
 
 const TYPES_PATH = '/cartographie/types'
 
@@ -21,7 +22,7 @@ export function SequenceAttachHelp({ spaceId, branchId, empty }: { spaceId: stri
     queryKey: ['carto-types', spaceId, branchId],
     queryFn: () => api.listCartoTypes(spaceId, branchId),
   })
-  const detailing = (types.data?.types ?? []).filter((ty) => ty.details === 'sequence')
+  const detailing = (types.data?.types ?? []).filter((ty) => acceptsDetail(ty, 'sequence'))
   const typeLinks = detailing.map((ty, i) => (
     <span key={ty.slug}>
       {i > 0 ? ', ' : ''}
@@ -41,7 +42,7 @@ export function SequenceAttachHelp({ spaceId, branchId, empty }: { spaceId: stri
             <li>{t('cartoSeqAttachStep2')}</li>
             <li>{t('cartoSeqAttachStep3')}</li>
           </ol>
-          <span className="small">{t('cartoSeqAttachFrozen')}</span>
+          <span className="small">{t('cartoSeqAttachExisting')}</span>
           <Link to={TYPES_PATH} className="link-strong small">
             {t('cartoSeqAttachGoTypes')}
           </Link>
