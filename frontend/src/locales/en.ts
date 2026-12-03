@@ -744,6 +744,7 @@ export const en = {
     validation_definition_fields_invalid: 'definition {{key}}: fields must be a list of “source”, “asset” and “champ”',
     validation_definition_dataset_missing: 'definition {{key}}: dataset {{domain}}/{{dataset}} cannot be found (removed from the domain)',
     validation_definition_field_missing: 'definition {{key}}: field {{field}} of asset {{source}}/{{asset}} cannot be found (asset or field deleted)',
+    validation_property_definition_missing: 'type {{type}}: property {{property}} refers to definition {{key}}, which is not in the glossary (deleted)',
     validation_contract_document_source_missing: 'contract {{contract}}, document {{document}}: the source “{{source}}” no longer exists. Open the contract to “Migrate into the Contracts space” or remove the document.',
     // Contrôles de publication des imports, de la gouvernance, des assets et domaines (ticket 108a4a81).
     validation_import_unreadable: 'import {{import}}: unreadable declaration or no format (csv, json, xlsx)',
@@ -1137,6 +1138,19 @@ export const en = {
     definitionDataFieldChoose: 'Field…',
     definitionsCiting_one: 'Definition:',
     definitionsCiting_other: 'Definitions:',
+    // A cartography type property refers to a definition (ticket 0a62d480).
+    definitionProperties: 'Properties referring to it',
+    propertyDefinition: 'Glossary definition',
+    propertyDefinitionNone: 'None',
+    propertyDefinitionSearch: 'Term or synonym…',
+    propertyDefinitionNoMatch: 'No definition matches.',
+    propertyDefinitionMore_one: '… and {{count}} more',
+    propertyDefinitionMore_other: '… and {{count}} more',
+    propertyDefinitionLoading: 'Reading the glossary…',
+    propertyDefinitionMissing: '{{key}} (not found)',
+    propertyDefinitionOpen: 'See the definition “{{term}}”',
+    propertyDefinitionHint: 'On object sheets, a link to the definition next to the label.',
+    propertyDefinitionLink: 'Definition: {{term}}',
     // Contracts space (epic « Contrats », tickets 872a2cd7 and 68127c0e).
     navContrats: 'Contracts',
     contratsTitle: 'Contracts',
@@ -5202,6 +5216,8 @@ export const en = {
       definition_dataset_unknown: 'Dataset “{{dataset}}” does not exist in domain “{{domain}}”.',
       definition_field_invalid: 'Field “{{field}}” of “{{source}}/{{asset}}” is not properly designated.',
       definition_field_unknown: 'Field “{{field}}” does not exist in asset “{{source}}/{{asset}}”.',
+      property_definition_invalid: 'Property “{{property}}” refers to a malformed definition key: “{{key}}”.',
+      property_definition_unknown: 'Property “{{property}}” refers to definition “{{key}}”, which is not in the glossary.',
       import_contract_not_found: 'Import contract not found.',
       import_contract_in_use:
         'This contract is used by imports ({{count}}): {{names}}. Remove it from these imports before deleting it.',

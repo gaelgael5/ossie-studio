@@ -23,6 +23,7 @@ import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/un
 import { useWorkspace } from '../workspace'
 import { DefinitionDataEditor, DefinitionDataReading } from './DefinitionData'
 import { DefinitionObjectsEditor, DefinitionObjectsReading } from './DefinitionObjects'
+import { DefinitionPropertiesReading } from './PropertyDefinition'
 import { DEFINITIONS_QUERY, definitionProblemText } from './DefinitionsPage'
 import { DEFINITIONS_PATH, definitionPath } from './paths'
 
@@ -378,6 +379,7 @@ function DefinitionReading({ detail }: { detail: DefinitionDetail }) {
       </section>
       <DefinitionObjectsReading objects={detail.objects} />
       <DefinitionDataReading datasets={detail.datasets} fields={detail.fields} />
+      <DefinitionPropertiesReading properties={detail.properties ?? []} />
     </>
   )
 }

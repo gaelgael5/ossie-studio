@@ -146,6 +146,22 @@ const OBJECT_A = {
   yaml: 'cle: PRC-A\nnom: Vente A\n',
 }
 
+// Le glossaire de l'espace : le réglage « Définition » d'une propriété (ticket 0a62d480).
+const GLOSSARY = [
+  {
+    key: 'client-actif',
+    term: 'Client actif',
+    synonyms: ['client en activité'],
+    domain: '',
+    owner: '',
+    excerpt: 'A commandé dans les douze derniers mois.',
+    path: 'definitions/client-actif.yaml',
+    problems: [],
+    state: null,
+  },
+  { key: 'commande', term: 'Commande', synonyms: [], domain: '', owner: '', excerpt: '', path: 'definitions/commande.yaml', problems: [], state: null },
+]
+
 function setup(
   options: {
     capabilities?: string[]
@@ -176,6 +192,8 @@ function setup(
       let body: unknown = {}
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/catalogue`) body = options.catalog ?? CATALOG
+      // Le glossaire (ticket 0a62d480).
+      else if (path === '/api/spaces/s1/branches/b1/definitions') body = { definitions: GLOSSARY, problems: [], domains: [], total: 1 }
       else if (path === `${BASE}/types/processus-de-vente` && method === 'GET') body = repaired ? { ...detail, problems: [] } : detail
       else if (path === `${BASE}/types/processus-de-vente/relations/correction` && method === 'POST') {
         repaired = true
@@ -970,6 +988,59 @@ describe('Cartographie — Inspecteur de l’onglet Propriétés (tickets 053d74
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     expect(JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!).hidden).toEqual(['canal'])
+  })
+
+  it('« Définition du glossaire » : choisie par un synonyme, envoyée avec le type, puis retirée (ticket 0a62d480)', async () => {
+    const calls = await open({ capabilities: ['cartographie:read', 'cartographie:write', 'definitions:read'] })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    const field = within(inspector()).getByLabelText('Définition du glossaire')
+    const box = field.closest('.field') as HTMLElement
+    await waitFor(() => expect(field).not.toHaveAttribute('aria-busy', 'true'))
+    expect(field).toHaveTextContent('Aucune')
+    await user.click(field)
+    await user.type(within(box).getByRole('combobox'), 'activité')
+    expect(within(box).queryByRole('option', { name: 'Commande' })).not.toBeInTheDocument()
+    await user.click(within(box).getByRole('option', { name: 'Client actif (client en activité)' }))
+    expect(within(box).getByRole('link', { name: 'Voir la définition « Client actif »' })).toHaveAttribute(
+      'href',
+      '/definitions/client-actif',
+    )
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!).proprietes).toEqual({
+      canal: { definition: 'client-actif' },
+    })
+  })
+
+  it('« Définition du glossaire » : retirer le renvoi garde les autres réglages (ticket 0a62d480)', async () => {
+    const base = detailOf({ properties: PROPS, categories: CATS })
+    const calls = await open({
+      capabilities: ['cartographie:read', 'cartographie:write', 'definitions:read'],
+      detail: { ...base, proprietes: { canal: { definition: 'client-actif', autre: 'gardé' } } },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    const field = within(inspector()).getByLabelText('Définition du glossaire')
+    const box = field.closest('.field') as HTMLElement
+    await waitFor(() => expect(field).toHaveTextContent('Client actif (client en activité)'))
+    await user.click(field)
+    await user.click(within(box).getByRole('option', { name: 'Aucune' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(JSON.parse(calls.filter((c) => c.method === 'PUT').at(-1)!.body!).proprietes).toEqual({
+      canal: { autre: 'gardé' },
+    })
+  })
+
+  it('« Définition du glossaire » sans `definitions:read` : la clé seule, sans appel au glossaire (ticket 0a62d480)', async () => {
+    const base = detailOf({ properties: PROPS, categories: CATS })
+    const calls = await open({ detail: { ...base, proprietes: { canal: { definition: 'client-actif' } } } })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'choisir canal' }))
+    expect(within(inspector()).getByText('client-actif')).toBeInTheDocument()
+    expect(within(inspector()).queryByLabelText('Définition du glossaire')).not.toBeInTheDocument()
+    expect(calls.some((c) => c.path.includes('/definitions'))).toBe(false)
   })
 
   it('« Jauge à traits » : échelle complétée dans l’Inspecteur, puis contrôle envoyé avec le type (ticket 2cdb871a)', async () => {

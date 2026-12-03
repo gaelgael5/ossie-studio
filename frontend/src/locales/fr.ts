@@ -747,6 +747,7 @@ export const fr = {
     validation_definition_fields_invalid: 'définition {{key}} : les champs doivent être une liste de « source », « asset » et « champ »',
     validation_definition_dataset_missing: 'définition {{key}} : le dataset {{domain}}/{{dataset}} est introuvable (retiré du domaine)',
     validation_definition_field_missing: 'définition {{key}} : le champ {{field}} de l’asset {{source}}/{{asset}} est introuvable (asset ou champ supprimé)',
+    validation_property_definition_missing: 'type {{type}} : la propriété {{property}} renvoie à la définition {{key}}, absente du glossaire (supprimée)',
     validation_contract_document_source_missing: 'contrat {{contract}}, document {{document}} : la source « {{source}} » n’existe plus. Ouvrez le contrat pour « Migrer dans l’espace Contrats » ou retirer le document.',
     // Contrôles de publication des imports, de la gouvernance, des assets et domaines (ticket 108a4a81).
     validation_import_unreadable: 'import {{import}} : déclaration illisible ou sans format (csv, json, xlsx)',
@@ -1140,6 +1141,19 @@ export const fr = {
     definitionDataFieldChoose: 'Champ…',
     definitionsCiting_one: 'Définition :',
     definitionsCiting_other: 'Définitions :',
+    // Renvoi d'une propriété d'un type de la cartographie (ticket 0a62d480).
+    definitionProperties: 'Propriétés qui y renvoient',
+    propertyDefinition: 'Définition du glossaire',
+    propertyDefinitionNone: 'Aucune',
+    propertyDefinitionSearch: 'Terme ou synonyme…',
+    propertyDefinitionNoMatch: 'Aucune définition ne correspond.',
+    propertyDefinitionMore_one: '… et {{count}} autre',
+    propertyDefinitionMore_other: '… et {{count}} autres',
+    propertyDefinitionLoading: 'Lecture du glossaire…',
+    propertyDefinitionMissing: '{{key}} (introuvable)',
+    propertyDefinitionOpen: 'Voir la définition « {{term}} »',
+    propertyDefinitionHint: 'Dans les fiches des objets, un lien vers la définition à côté du libellé.',
+    propertyDefinitionLink: 'Définition : {{term}}',
     // Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e).
     navContrats: 'Contrats',
     contratsTitle: 'Contrats',
@@ -5210,6 +5224,8 @@ export const fr = {
       definition_dataset_unknown: 'Le dataset « {{dataset}} » n’existe pas dans le domaine « {{domain}} ».',
       definition_field_invalid: 'Le champ « {{field}} » de « {{source}}/{{asset}} » est mal désigné.',
       definition_field_unknown: 'Le champ « {{field}} » n’existe pas dans l’asset « {{source}}/{{asset}} ».',
+      property_definition_invalid: 'La propriété « {{property}} » renvoie à une clé de définition mal formée : « {{key}} ».',
+      property_definition_unknown: 'La propriété « {{property}} » renvoie à la définition « {{key}} », absente du glossaire.',
       import_contract_not_found: 'Contrat d’import introuvable.',
       import_contract_in_use:
         'Ce contrat est utilisé par des imports ({{count}}) : {{names}}. Retirez-le de ces imports avant de le supprimer.',

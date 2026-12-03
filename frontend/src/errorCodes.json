@@ -475,6 +475,8 @@
   "definition_dataset_unknown",
   "definition_field_invalid",
   "definition_field_unknown",
+  "property_definition_invalid",
+  "property_definition_unknown",
   "import_contract_not_found",
   "import_contract_in_use",
   "import_contract_unrecognized",

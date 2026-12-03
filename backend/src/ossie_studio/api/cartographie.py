@@ -56,6 +56,7 @@ from ossie_studio.cartographie.space import (
     repair_relations,
     save_type,
 )
+from ossie_studio.definitions.properties import check_property_definitions
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.drafts.workdir import DraftWorkdir
@@ -568,6 +569,9 @@ def _save_type_following(
     """Enregistre le type ; une propriété renommée l'est aussi dans ses objets
     (save_type) et ses imports, dans le même commit du brouillon (ticket 859579bb)."""
     before = read_cartographie(root).types.get(ctype.slug)
+    # Le renvoi d'une propriété à une définition du glossaire (ticket 0a62d480) : une clé
+    # que l'enregistrement introduit doit désigner une définition du brouillon.
+    check_property_definitions(root, ctype.slug, settings)
     saved = save_type(
         root,
         ctype,

@@ -6418,6 +6418,19 @@ body.split-dragging {
   outline: 2px solid var(--primary);
   outline-offset: 1px;
 }
+/* Renvoi d'une propriété à une définition du glossaire (ticket 0a62d480) : un petit
+   lien « ≝ » à côté du nom, le terme en infobulle. */
+.pg-definition-link {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  text-decoration: none;
+}
+.pg-definition-link:hover,
+.pg-definition-link:focus-visible {
+  color: var(--primary);
+}
 .pg-help-tip {
   position: fixed;
   z-index: 1000;

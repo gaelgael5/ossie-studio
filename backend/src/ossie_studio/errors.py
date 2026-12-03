@@ -497,6 +497,9 @@ ERROR_CODES: tuple[str, ...] = (
     "definition_dataset_unknown",
     "definition_field_invalid",
     "definition_field_unknown",
+    # Ticket 0a62d480 : le renvoi d'une propriété d'un type de la cartographie.
+    "property_definition_invalid",
+    "property_definition_unknown",
     # Contrats d'import, page « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).
     "import_contract_not_found",
     "import_contract_in_use",

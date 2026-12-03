@@ -3043,6 +3043,18 @@ export interface DefinitionDetail extends DefinitionSummary {
   objects: DefinitionObjectLink[]
   datasets: DefinitionDatasetLink[]
   fields: DefinitionFieldLink[]
+  /** Les propriétés des types de la cartographie qui y renvoient (ticket 0a62d480) ;
+   *  vide sans `cartographie:read`. */
+  properties: DefinitionPropertyLink[]
+}
+
+/** Une propriété d'un type de la cartographie qui renvoie à une définition (ticket 0a62d480). */
+export interface DefinitionPropertyLink {
+  type: string
+  type_title: string
+  property: string
+  /** Libellé de la propriété (`title` du schéma), vide s'il n'en a pas. */
+  property_title: string
 }
 
 export interface DefinitionFields {

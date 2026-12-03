@@ -15,6 +15,7 @@ import { type Schema, requiredOf } from '../propertyGrid/controls'
 import { PropertyInspector, rawSettings, withEntry } from '../propertyGrid/PropertyInspector'
 import type { PropertySettings } from '../propertyGrid/valueKinds'
 import { type Settings, applySettings, settingsOf } from './propertySettings'
+import { DefinitionSetting, definitionOf, withDefinition } from '../definitions/PropertyDefinition'
 
 // L'Inspecteur de l'onglet Propriétés d'un type (epic « Property grid », ticket
 // 053d7451). Ticket cfb09a1b, décision de Gael : « certaines propriétés sont définies
@@ -192,6 +193,16 @@ export function TypeInspector({
         </label>
         <span className="field-hint">{required && !isHidden ? t('cartoHidePropertyRequired') : t('cartoHidePropertyHint')}</span>
       </div>
+    ) : null}
+    {onSettings ? (
+      // Ticket 0a62d480 : la propriété renvoie à une définition du glossaire ; la clé va
+      // dans la section `proprietes` du fichier d'extension, avec les autres réglages.
+      <DefinitionSetting
+        value={definitionOf(settings?.[name])}
+        saved={definitionOf(savedSettings?.[name])}
+        readOnly={readOnly}
+        onChange={(key) => onSettings(withEntry(settings ?? {}, name, withDefinition(settings?.[name], key)))}
+      />
     ) : null}
     </>
   )

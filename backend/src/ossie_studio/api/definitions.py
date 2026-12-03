@@ -17,6 +17,10 @@ Données (ticket 68678a0d) : des datasets de domaine (`datasets`) et des champs 
 (`fields`) ; le domaine et la curation retrouvent les définitions qui les citent par les
 filtres `dataset_domain` et `asset_source` + `asset_path`. Leurs libellés ne sont montrés
 qu'à qui lit les données (`curation:read`).
+
+Propriétés des types (ticket 0a62d480) : une propriété d'un type de la cartographie renvoie
+à une définition par un réglage de son fichier d'extension (`definitions.properties`) ; la
+fiche de la définition liste ces propriétés (`properties`), pour qui lit la cartographie.
 """
 
 from __future__ import annotations
@@ -57,6 +61,7 @@ from ossie_studio.definitions.links import (
     hidden_entry,
     hidden_field,
 )
+from ossie_studio.definitions.properties import referring_properties
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
@@ -194,12 +199,16 @@ def _detail(root: Path, key: str, sight: Sight = Sight()) -> dict[str, Any]:
         data.dataset_entry(d) if sight.data else hidden_dataset(d) for d in definition.datasets
     ]
     fields = [data.field_entry(f) if sight.data else hidden_field(f) for f in definition.fields]
+    # Les propriétés des types de la cartographie qui y renvoient (ticket 0a62d480) :
+    # types et propriétés relèvent de la cartographie (`cartographie:read`).
+    properties = referring_properties(root, key) if sight.objects else []
     return {
         **_summary(found, definition),
         "text": definition.text,
         "objects": objects,
         "datasets": datasets,
         "fields": fields,
+        "properties": properties,
     }
 
 

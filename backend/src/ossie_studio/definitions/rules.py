@@ -13,6 +13,9 @@ définition : objet de la cartographie supprimé ou dont la clé a changé (tick
 8b25f7c6), dataset de domaine retiré, asset ou champ d'asset supprimé (ticket 68678a0d).
 La définition garde la référence ; la publication n'est pas bloquée.
 
+Une propriété d'un type de la cartographie qui renvoie à une définition absente (supprimée,
+ticket 0a62d480) est aussi un **avertissement**, sur le fichier d'extension du type.
+
 Les définitions ne sont pas un type de document du registre (`mcp_surface`) : un constat
 garde le niveau que la règle lui donne (`doc_index.rules.level_for`).
 """
@@ -23,12 +26,14 @@ from pathlib import Path
 
 from ossie_studio.definitions.format import read_definitions
 from ossie_studio.definitions.links import DataReader, missing_objects
+from ossie_studio.definitions.properties import definition_exists, extend_file, property_refs
 from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, ParseableRule, _digest
 
 RULE = "definitions"
 OBJECT_MISSING = "definition_object_missing"
 DATASET_MISSING = "definition_dataset_missing"
 FIELD_MISSING = "definition_field_missing"
+PROPERTY_DEFINITION_MISSING = "property_definition_missing"
 
 _PARSEABLE = ParseableRule()
 
@@ -71,6 +76,17 @@ class DefinitionRule:
                 if f.is_valid() and not reader.has_field(f):
                     args = {"key": key, "source": f.source, "asset": f.asset, "field": f.field}
                     out.append(Finding("warning", path, self.name, FIELD_MISSING, args, digest))
+        # Une propriété d'un type qui renvoie à une définition absente (ticket 0a62d480) :
+        # avertissement sur le fichier d'extension du type, où le renvoi est écrit.
+        for referring in property_refs(view):
+            if definition_exists(view, referring.key):
+                continue
+            extend = extend_file(referring.type)
+            args = {"type": referring.type, "property": referring.property, "key": referring.key}
+            out.append(
+                Finding("warning", extend, self.name, PROPERTY_DEFINITION_MISSING, args,
+                        _digest(view / extend))
+            )  # fmt: skip
         return out
 
 

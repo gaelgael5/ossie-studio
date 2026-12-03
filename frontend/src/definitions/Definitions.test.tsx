@@ -1,8 +1,9 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { FoldedProperties } from '../cartographie/FoldedProperties'
 import { ObjectDefinitionsSection } from './DefinitionObjects'
 import { DefinitionPage } from './DefinitionPage'
 import { DefinitionsPage } from './DefinitionsPage'
@@ -85,6 +86,7 @@ const ACTIF_DETAIL = {
   objects: [],
   datasets: [],
   fields: [],
+  properties: [],
 }
 
 function setup(options: Options = {}) {
@@ -473,5 +475,93 @@ describe('Définitions — datasets de domaine et champs d’assets (ticket 6867
     expect(sent.datasets).toEqual([])
     expect(sent.fields).toEqual([{ source: 'crm', asset: 'clients.schema.yaml', field: 'statut_client' }])
     expect(calls.some((c) => c.path.includes('/curation-assets') || c.path.includes('/domains'))).toBe(false)
+  })
+})
+
+describe('Définitions — propriétés des types qui y renvoient (ticket 0a62d480)', () => {
+  it('la fiche liste « Application › statut_client », vers la page du type', async () => {
+    setup({
+      at: '/definitions/client-actif',
+      detail: {
+        ...ACTIF_DETAIL,
+        properties: [{ type: 'application', type_title: 'Application', property: 'statut_client', property_title: 'Statut client' }],
+      },
+    })
+    const rubric = await screen.findByRole('region', { name: 'Propriétés qui y renvoient' })
+    expect(within(rubric).getByRole('link', { name: 'Application › statut_client' })).toHaveAttribute(
+      'href',
+      '/cartographie/types/application',
+    )
+    expect(within(rubric).getByText('(Statut client)')).toBeInTheDocument()
+  })
+
+  it('aucune propriété : pas de rubrique', async () => {
+    setup({ at: '/definitions/client-actif' })
+    await screen.findByRole('region', { name: 'Données' })
+    expect(screen.queryByRole('region', { name: 'Propriétés qui y renvoient' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Fiche d’un objet : le renvoi d’une propriété à une définition (ticket 0a62d480)', () => {
+  const SCHEMA = { type: 'object', properties: { statut_client: { type: 'string' }, criticite: { type: 'integer' } } }
+
+  function renderSheet(capabilities: string[], settings: Record<string, Record<string, unknown>>) {
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) => {
+        calls.push(path)
+        const body =
+          path === '/api/session'
+            ? { authenticated: true, capabilities }
+            : { definitions: [ACTIF], problems: [], domains: [], total: 1 }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <FoldedProperties
+            schema={SCHEMA}
+            values={{ statut_client: 'actif', criticite: 2 }}
+            opened={[]}
+            readOnly
+            problems={new Map()}
+            onChange={() => undefined}
+            onOpen={() => undefined}
+            settings={settings}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    return calls
+  }
+
+  it('à côté du libellé : un lien vers la définition, son terme en infobulle', async () => {
+    renderSheet(['cartographie:read', 'definitions:read'], { statut_client: { definition: 'client-actif' } })
+    const link = await screen.findByRole('link', { name: 'Définition : Client actif' })
+    expect(link).toHaveAttribute('href', '/definitions/client-actif')
+    expect(link).toHaveAttribute('title', 'Client actif : Un client qui a commandé dans les douze derniers mois.')
+    expect(within(screen.getByTestId('pg-row-statut_client')).getByRole('link')).toBe(link)
+    expect(within(screen.getByTestId('pg-row-criticite')).queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('sans `definitions:read` : rien, sans appel à l’API des définitions', async () => {
+    const calls = renderSheet(['cartographie:read'], { statut_client: { definition: 'client-actif' } })
+    await waitFor(() => expect(calls).toContain('/api/session'))
+    expect(screen.getByTestId('pg-row-statut_client')).toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(calls.some((c) => c.startsWith(BASE))).toBe(false)
+  })
+
+  it('définition supprimée (absente du glossaire), ou réglage retiré : rien', async () => {
+    const calls = renderSheet(['cartographie:read', 'definitions:read'], { statut_client: { definition: 'client-perdu' } })
+    await waitFor(() => expect(calls).toContain(BASE))
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    cleanup()
+    const none = renderSheet(['cartographie:read', 'definitions:read'], { statut_client: { autre: 'gardé' } })
+    expect(await screen.findByTestId('pg-row-statut_client')).toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(none.some((c) => c.startsWith(BASE))).toBe(false)
   })
 })
