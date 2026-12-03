@@ -1103,9 +1103,10 @@ def _raw_schemas(provider: _IndexSources, query: ListQuery) -> list[Item]:
 
 def module_views_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
     """Les modules d'une source dont la vue a des ancres choisies (type `vue_module`),
-    tirés de l'index des documents et de raw en base (ticket 69c297b7) : les ancres choisies d'une vue sont les faits `module_view` de son fichier
-    sous `views/` (les liens qui ne sont pas tout en `auto`, ticket 1e5b3664), son titre
-    celui du schéma du module en base."""
+    tirés de l'index des documents et de raw en base (ticket 69c297b7) : les ancres
+    choisies d'une vue sont les faits `module_view` de son fichier sous `views/` (les
+    liens qui ne sont pas tout en `auto`, ticket 1e5b3664), son titre celui du schéma
+    du module en base."""
     provider = _IndexSources(snap)
     wanted = query.identity.get("module")
     wanted_key = raw_key_of(wanted) if isinstance(wanted, str) else None
