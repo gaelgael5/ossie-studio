@@ -99,10 +99,12 @@ def write_import(
     target = root / example_rel
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(example)
-    # Format changé : l'ancien fichier d'exemple (autre extension) disparaît.
-    for other in FORMATS:
-        stale = directory / example_name(decl.slug, other)
-        if other != decl.format and stale.is_file():
+    # Format changé : l'ancien fichier d'exemple (autre extension) disparaît. Comparé par
+    # nom : « API REST » range sa réponse sous la même extension que le JSON.
+    current = example_name(decl.slug, decl.format)
+    for other in {example_name(decl.slug, f) for f in FORMATS} - {current}:
+        stale = directory / other
+        if stale.is_file():
             stale.unlink()
     return Import(decl, template, example)
 
@@ -113,7 +115,7 @@ def delete_import(root: Path, folder: str, slug: str) -> None:
     directory = root / folder
     if not is_valid_slug(slug) or not (directory / f"{slug}.yaml").is_file():
         raise ImportsError("import_not_found", 404, slug=slug)
-    files = [f"{slug}.yaml", f"{slug}.jslt", *(example_name(slug, f) for f in FORMATS)]
+    files = [f"{slug}.yaml", f"{slug}.jslt", *{example_name(slug, f) for f in FORMATS}]
     for file in [*files, f"{slug}{PROVENANCE_SUFFIX}"]:
         target = directory / file
         if target.is_file():

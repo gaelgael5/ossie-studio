@@ -42,6 +42,9 @@ dependencies = [
     # Compagnon GitHub Copilot (epic Compagnons, ticket d990a3d2). Le paquet `github-copilot-sdk`
     # nommé au cadrage se déclare obsolète au profit de celui-ci (même éditeur, API 2.x).
     "microsoft-copilot-sdk==2.0.5",
+    # Appels des imports « API REST » (epic Imports par API, ticket cca4fc61) : modèle de
+    # requête, authentification Bearer / Basic, exécution par la bibliothèque standard.
+    "urban-http==0.1.1",
 ]
 
 [dependency-groups]
@@ -104,6 +107,7 @@ module = [
     "urban_bpmn",
     "urban_dmn",
     "urban_sequence",
+    "urban_http",
     "openpyxl",
     "openpyxl.*",
     "lxml",

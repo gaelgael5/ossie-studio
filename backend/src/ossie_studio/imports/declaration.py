@@ -8,9 +8,12 @@ trois fichiers, dans le dossier d'imports que fixe sa cible (pour un référenti
                                   classeur ; correspondances colonne → propriété),
                                   stratégie de suppression, nom d'origine du
                                   fichier d'exemple, clé du contrat d'import lu
-                                  (`contract`, formats d'API)
-    <slug>.jslt                   le template JSLT
-    <slug>.exemple.csv | .json    le fichier d'exemple (octets tels quels)
+                                  (`contract`, formats d'API) ; pour le format
+                                  « API REST » (`rest`), l'opération, la requête
+                                  JSON et la référence du secret (ticket cca4fc61)
+    <slug>.jslt                  le template JSLT
+    <slug>.exemple.csv | .json    le fichier d'exemple (octets tels quels) ; pour le
+                                  format « API REST », la dernière réponse enregistrée
 
 et, tenu par l'import lui-même, `<slug>.provenance.yaml` : les clés des éléments que
 cet import a créés (voir `provenance`).
@@ -26,12 +29,14 @@ se lit comme `all`.
 from __future__ import annotations
 
 import codecs
+import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import yaml
 
 from ossie_studio.imports.errors import ImportsError
+from ossie_studio.imports.rest_request import RestRequestError, parse_request
 from ossie_studio.problems import Problem
 
 # Stratégies de suppression des éléments absents du fichier (ticket 6d36073b).
@@ -40,10 +45,20 @@ CREATED = "created"
 ALL = "all"
 DELETIONS = (KEEP, CREATED, ALL)
 
-ImportFormat = Literal["csv", "json", "xlsx"]
-FORMATS: tuple[ImportFormat, ...] = ("csv", "json", "xlsx")
+ImportFormat = Literal["csv", "json", "xlsx", "rest"]
+FORMATS: tuple[ImportFormat, ...] = ("csv", "json", "xlsx", "rest")
 # Formats lus en lignes et colonnes : la coche « première ligne = en-tête » s'y applique.
 TABULAR: tuple[ImportFormat, ...] = ("csv", "xlsx")
+# Format « API REST » (ticket cca4fc61) : le serveur appelle l'API décrite (requête JSON,
+# secret) ; la réponse JSON passe par le template comme un fichier JSON.
+REST: ImportFormat = "rest"
+# Extension du fichier d'exemple quand elle diffère du format : la dernière réponse
+# d'une API REST est un fichier JSON.
+_EXAMPLE_EXTENSIONS: dict[str, str] = {REST: "json"}
+# Longueur gardée d'une opération (`GET /pays/{code}`).
+_MAX_OPERATION = 500
+# Slug d'un secret (`secretstore.service.SLUG_PATTERN`, sans dépendre de la base).
+_SECRET_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 @dataclass(frozen=True)
@@ -72,6 +87,12 @@ class ImportDeclaration:
     # de fichier ; les formats d'API (ticket cca4fc61) le remplissent. Il compte les
     # imports qui utilisent un contrat et refuse la suppression d'un contrat utilisé.
     contract: str = ""
+    # Format « API REST » (ticket cca4fc61) : l'opération choisie dans le contrat
+    # (`GET /pays`), la requête JSON (`rest_request`, forme d'urban-http) et la
+    # **référence** du secret (son slug, jamais sa valeur). Vides pour un fichier.
+    operation: str = ""
+    request: dict[str, Any] | None = None
+    secret: str = ""
 
 
 @dataclass(frozen=True)
@@ -86,7 +107,7 @@ class Import:
 
 
 def example_name(slug: str, fmt: ImportFormat) -> str:
-    return f"{slug}.exemple.{fmt}"
+    return f"{slug}.exemple.{_EXAMPLE_EXTENSIONS.get(fmt, fmt)}"
 
 
 # Longueur gardée d'un nom de fichier d'origine.
@@ -128,6 +149,22 @@ def check_declaration(decl: ImportDeclaration) -> list[Problem]:
             problems.append(Problem("encoding", "import_encoding_unknown", decl.encoding))
     if decl.deletion not in DELETIONS:
         problems.append(Problem("deletion", "import_deletion_unknown", decl.deletion))
+    if decl.format == REST:
+        problems.extend(_rest_problems(decl))
+    return problems
+
+
+def _rest_problems(decl: ImportDeclaration) -> list[Problem]:
+    problems: list[Problem] = []
+    if decl.request is not None:
+        try:
+            parse_request(decl.request)
+        except RestRequestError as exc:
+            problems.append(Problem("request", exc.code, exc.field))
+    if decl.secret and not _SECRET_SLUG.fullmatch(decl.secret):
+        problems.append(Problem("secret", "import_rest_secret_invalid", decl.secret))
+    if len(decl.operation) > _MAX_OPERATION:
+        problems.append(Problem("operation", "import_rest_operation_invalid"))
     return problems
 
 
@@ -153,6 +190,13 @@ def declaration_document(decl: ImportDeclaration) -> dict[str, Any]:
         data["example_file"] = decl.example_file
     if decl.contract:
         data["contract"] = decl.contract
+    if decl.format == REST:
+        if decl.operation:
+            data["operation"] = decl.operation
+        if decl.secret:
+            data["secret"] = decl.secret
+        if decl.request is not None:
+            data["request"] = decl.request
     return data
 
 
@@ -166,6 +210,7 @@ def parse_declaration(slug: str, text: str) -> ImportDeclaration:
     if not isinstance(data, dict) or data.get("format") not in FORMATS:
         raise ImportsError("import_unreadable", slug=slug)
     header = data.get("header", True)
+    request = data.get("request")
     raw_mapping = data.get("mapping")
     mapping = (
         {str(k): "" if v is None else str(v) for k, v in raw_mapping.items()}
@@ -185,4 +230,7 @@ def parse_declaration(slug: str, text: str) -> ImportDeclaration:
         deletion=str(data.get("deletion") or (ALL if data.get("mode") == "replace" else KEEP)),
         example_file=str(data.get("example_file") or ""),
         contract=str(data.get("contract") or ""),
+        operation=str(data.get("operation") or ""),
+        request=request if isinstance(request, dict) else None,
+        secret=str(data.get("secret") or ""),
     )

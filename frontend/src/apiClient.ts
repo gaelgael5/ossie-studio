@@ -3364,10 +3364,13 @@ export interface ReferentielModelPreview {
   duplicates: string[]
 }
 
+/** Format d'un import ; « rest » : la réponse d'une API REST (ticket cca4fc61). */
+export type ImportFormat = 'csv' | 'json' | 'xlsx' | 'rest'
+
 export interface ReferentielImportSummary {
   slug: string
   label: string
-  format: 'csv' | 'json' | 'xlsx'
+  format: ImportFormat
   separator: string
   encoding: string
   header: boolean
@@ -3377,6 +3380,8 @@ export interface ReferentielImportSummary {
   deletion: ImportDeletion
   last_import: string | null
   last_import_by?: string | null
+  /** Clé du contrat d'import lu (formats d'API, tickets 7b164d3f et cca4fc61). */
+  contract?: string
 }
 
 export interface ReferentielImportDetail extends ReferentielImportSummary {
@@ -3385,6 +3390,47 @@ export interface ReferentielImportDetail extends ReferentielImportSummary {
   example_size: number
   paths: string[]
   template_problems?: TemplateProblem[]
+  /** Format « API REST » (ticket cca4fc61) : l'opération choisie dans le contrat, la
+   * requête JSON (forme d'urban-http) et la RÉFÉRENCE du secret (son slug, jamais sa
+   * valeur). */
+  operation?: string
+  request?: Record<string, unknown> | null
+  secret?: string
+  /** Le secret désigné n'existe plus : ni essai ni import ne partent. */
+  secret_missing?: boolean
+  secret_category?: string | null
+  /** Catégories de secrets utilisables, et l'authentification que chacune porte. */
+  secret_categories?: Record<string, 'bearer' | 'basic'>
+}
+
+/** Le format « API REST » tel que l'écran le montre (ticket cca4fc61). */
+export interface ImportRest {
+  contract: string
+  operation: string
+  request: Record<string, unknown> | null
+  secret: string
+}
+
+/** « Tester » : la réponse de l'appel fait par le serveur, secret masqué. */
+export interface ImportRestTest {
+  status: number
+  reason: string
+  duration_ms: number
+  content_type: string
+  content: string
+  count: number
+  /** L'appel : méthode et adresse sans paramètres. */
+  target: string
+}
+
+/** Une opération d'un contrat d'import OpenAPI, avec sa requête préremplie. */
+export interface ImportContractOperation {
+  id: string
+  method: string
+  path: string
+  summary: string
+  operation_id: string
+  request: Record<string, unknown>
 }
 
 export interface ImportReading {
@@ -3550,6 +3596,8 @@ export interface ImportShown {
   deletion?: ImportDeletion
   reading?: ImportReading
   example?: File
+  /** « API REST » : la requête et le secret affichés (ticket cca4fc61). */
+  rest?: ImportRest
 }
 
 export interface ImportReview {
@@ -4740,6 +4788,11 @@ export const api = {
     apiFetch<{ contracts: ImportContractItem[]; problems: ContratProblem[]; formats: ImportContractFormat[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats-imports`,
     ),
+  /** Les opérations d'un contrat d'import OpenAPI, requêtes préremplies (ticket cca4fc61). */
+  listImportContractOperations: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<{ key: string; operations: ImportContractOperation[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats-imports/${encodeURIComponent(key)}/operations`,
+    ),
   analyzeImportContract: (spaceId: string, branchId: string, body: { filename: string; content: string; key?: string }) =>
     apiFetch<ImportContractAnalysis>(`/api/spaces/${spaceId}/branches/${branchId}/contrats-imports/analyser`, {
       method: 'POST',
@@ -5487,7 +5540,7 @@ export interface ImportsApi {
   invalidates: string[]
   list: () => Promise<{ imports: ReferentielImportSummary[] }>
   get: (slug: string) => Promise<ReferentielImportDetail>
-  create: (body: { label: string; slug: string; format: 'csv' | 'json' | 'xlsx' }) => Promise<ReferentielImportDetail>
+  create: (body: { label: string; slug: string; format: ImportFormat }) => Promise<ReferentielImportDetail>
   /** « Résoudre le template » d'après le modèle et les colonnes (ticket 0598c41b). */
   resolve: (slug: string, reading?: ImportReading, example?: string) => Promise<{ template: string }>
   /** Réglages devinés sur un fichier d'exemple pas encore enregistré (ticket c7610715). */
@@ -5506,8 +5559,15 @@ export interface ImportsApi {
   setReading: (slug: string, reading: ImportReading) => Promise<ReferentielImportDetail>
   /** `example` : le fichier d'exemple en attente, en base64 (ticket c7610715). */
   preview: (slug: string, reading?: ImportReading, filter?: ImportPreviewFilter, example?: string) => Promise<ImportPreview>
-  /** L'essai, avec la stratégie de suppression donnée (sinon celle enregistrée). */
-  trial: (slug: string, template: string, deletion?: ImportDeletion, pending?: { example: string; reading: ImportReading }) => Promise<ImportTrial>
+  /** L'essai, avec la stratégie de suppression donnée (sinon celle enregistrée).
+   * `rest` : « API REST », la requête et le secret affichés (sinon ceux enregistrés). */
+  trial: (
+    slug: string,
+    template: string,
+    deletion?: ImportDeletion,
+    pending?: { example: string; reading: ImportReading },
+    rest?: ImportRest,
+  ) => Promise<ImportTrial>
   /** `review` : les lignes taguées ont été vues, celles de `refuse` ne sont pas écrites. */
   /** `shown` : le contenu affiché, non enregistré, à appliquer à cet import seulement
    * (ticket c8cdafe4) ; absent : ce qui est enregistré. */
@@ -5517,7 +5577,11 @@ export interface ImportsApi {
   saveTemplate: (slug: string, template: string) => Promise<ReferentielImportDetail>
   /** Le compte rendu des erreurs en CSV (ticket 941de5c4) : le template donné (sinon
    * l'enregistré), le fichier donné (sinon l'exemple). */
-  errorsCsv: (slug: string, options?: { template?: string; file?: File }) => Promise<Blob>
+  errorsCsv: (slug: string, options?: { template?: string; file?: File; rest?: ImportRest }) => Promise<Blob>
+  /** « API REST » (ticket cca4fc61) : enregistre contrat, opération, requête et secret. */
+  setRest: (slug: string, rest: ImportRest) => Promise<ReferentielImportDetail>
+  /** « Tester » : l'appel part du serveur (ceux affichés, sinon ceux enregistrés). */
+  testRest: (slug: string, rest?: ImportRest) => Promise<ImportRestTest>
 }
 
 export function importsApi(
@@ -5554,15 +5618,22 @@ export function importsApi(
       // Une lecture : pas de fusion du brouillon avant écriture (comme le CSV).
       return apiDownload(one(slug, '/exemple/detection'), form).then(async (blob) => JSON.parse(await blob.text()) as ImportReading)
     },
-    trial: (slug, template, deletion, pending) =>
-      apiFetch(one(slug, '/essai'), { method: 'POST', body: JSON.stringify({ template, deletion, ...pending }) }),
+    trial: (slug, template, deletion, pending, rest) =>
+      apiFetch(one(slug, '/essai'), {
+        method: 'POST',
+        body: JSON.stringify({ template, deletion, ...pending, ...(rest ? { rest } : {}) }),
+      }),
     /** Importer : le fichier donné, ou sans fichier le fichier d'exemple (ticket a909dc66). */
     errorsCsv: (slug, options = {}) => {
       const form = new FormData()
       if (options.template !== undefined) form.append('template', options.template)
       if (options.file) form.append('file', options.file)
+      if (options.rest) form.append('rest', JSON.stringify(options.rest))
       return apiDownload(one(slug, '/erreurs.csv'), form)
     },
+    setRest: (slug, rest) => apiFetch(one(slug, '/rest'), { method: 'PUT', body: JSON.stringify(rest) }),
+    testRest: (slug, rest) =>
+      apiFetch(one(slug, '/rest/tester'), { method: 'POST', body: rest ? JSON.stringify(rest) : undefined }),
     run: (slug, file, review, shown) => {
       const form = new FormData()
       if (file) form.append('file', file)
@@ -5573,6 +5644,7 @@ export function importsApi(
       if (shown?.template !== undefined) form.append('template', shown.template)
       if (shown?.deletion) form.append('deletion', shown.deletion)
       if (shown?.reading) form.append('reading', JSON.stringify(shown.reading))
+      if (shown?.rest) form.append('rest', JSON.stringify(shown.rest))
       return apiUpload(one(slug, '/import'), form, 'POST')
     },
     setDeletion: (slug, deletion) =>

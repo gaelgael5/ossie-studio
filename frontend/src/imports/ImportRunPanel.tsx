@@ -26,6 +26,8 @@ import { ImportReport, TaggedLines } from './ImportReport'
 // la refuser ») : si le fichier en a, le serveur s'arrête avant d'écrire et les rend ;
 // on coche « Refuser » sur celles qu'on ne veut pas, puis on confirme l'import du
 // même fichier.
+// « API REST » (ticket cca4fc61) : « Importer depuis l'API » ; le serveur refait l'appel
+// (la requête et le secret affichés, `shown.rest`), aucun fichier ne part du navigateur.
 
 // Ce qu'un import abouti rend périmé : ses propres écrans, le brouillon, et ce que
 // la cible déclare (valeurs d'un référentiel, objets de la cartographie).
@@ -38,6 +40,7 @@ export function ImportRunPanel({
   leading,
   readOnly = false,
   toolbarHost = null,
+  disabled = false,
 }: {
   imports: ImportsApi
   detail: ReferentielImportDetail
@@ -50,6 +53,8 @@ export function ImportRunPanel({
   readOnly?: boolean
   /** Ticket 21e44635 : la ligne d'icônes se pose là (ligne des sous-onglets). */
   toolbarHost?: HTMLElement | null
+  /** Rien ne peut partir en l'état (« API REST » : requête JSON mal formée). */
+  disabled?: boolean
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -121,6 +126,7 @@ export function ImportRunPanel({
   const blocked = review !== null || run.isPending
   const unsaved = shown !== undefined && Object.values(shown).some((v) => v !== undefined)
   const exampleName = shown?.example?.name ?? detail.example_name
+  const rest = detail.format === 'rest'
   const toolbar = (
     <div className="row ref-template-toolbar" role="toolbar" aria-label={t('refImportActions')}>
       {leading}
@@ -128,12 +134,14 @@ export function ImportRunPanel({
         <>
           <IconButton
             icon="import"
-            label={t('refImportDoExample', { name: exampleName })}
-            disabled={blocked || (detail.example_size === 0 && !shown?.example)}
+            label={rest ? t('refImportDoRest') : t('refImportDoExample', { name: exampleName })}
+            disabled={blocked || disabled || (!rest && detail.example_size === 0 && !shown?.example)}
             aria-busy={run.isPending && file === undefined}
             onClick={() => start(undefined)}
           />
-          <IconButton icon="upload" label={t('refImportDoFile')} disabled={blocked} onClick={() => picker.current?.click()} />
+          {rest ? null : (
+            <IconButton icon="upload" label={t('refImportDoFile')} disabled={blocked || disabled} onClick={() => picker.current?.click()} />
+          )}
           <IconButton
             icon="delete"
             label={t('refImportDeleteCreated')}
@@ -247,7 +255,7 @@ export function ImportRunPanel({
             itemPath={imports.itemPath}
             download={
               done.errors
-                ? { fetch: () => imports.errorsCsv(detail.slug, { file }), name: `erreurs-${detail.slug}.csv` }
+                ? { fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest }), name: `erreurs-${detail.slug}.csv` }
                 : undefined
             }
           />
@@ -259,7 +267,7 @@ export function ImportRunPanel({
           source={detail.template}
           itemPath={imports.itemPath}
           // Le fichier importé (ou l'exemple) avec le template enregistré (ticket 941de5c4).
-          download={{ fetch: () => imports.errorsCsv(detail.slug, { file }), name: `erreurs-${detail.slug}.csv` }}
+          download={{ fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest }), name: `erreurs-${detail.slug}.csv` }}
         />
       ) : null}
     </section>

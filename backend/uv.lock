@@ -1229,6 +1229,7 @@ dependencies = [
     { name = "urban-archimate" },
     { name = "urban-bpmn" },
     { name = "urban-dmn" },
+    { name = "urban-http" },
     { name = "urban-json" },
     { name = "urban-json-editor" },
     { name = "urban-sequence" },
@@ -1283,6 +1284,7 @@ requires-dist = [
     { name = "urban-archimate", specifier = "==0.2.4" },
     { name = "urban-bpmn", specifier = "==0.1.2" },
     { name = "urban-dmn", specifier = "==0.2.0" },
+    { name = "urban-http", specifier = "==0.1.1" },
     { name = "urban-json", specifier = "==0.9.0" },
     { name = "urban-json-editor", specifier = "==0.4.0" },
     { name = "urban-sequence", specifier = "==1.0.0" },
@@ -2124,6 +2126,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/8d/bd/f81ecf073a3919033d596f2626f3d44edab43d059b2e45d1641647badbdc/urban_dmn-0.2.0.tar.gz", hash = "sha256:4e762e60bc7ba9989a89d562e7608bb6e15be14a7ae9ae582e69bcfd00ebde9b", size = 8207283, upload-time = "2026-12-01T07:27:48.919Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ed/83/cf5c045ad0a41544ff5f5b567e49fa70ec6bfec5832eeeee55510444ad8f/urban_dmn-0.2.0-py3-none-any.whl", hash = "sha256:bd16e6297e252786cd479deb681dc242fe7180cffb5f9dc8b4099398b714700b", size = 8324879, upload-time = "2026-12-01T07:27:46.458Z" },
+]
+
+[[package]]
+name = "urban-http"
+version = "0.1.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/8c/43/5c338a8ea17d8d88adf8f873345455e1d06715e3e6d22460f0592abe6d2b/urban_http-0.1.1.tar.gz", hash = "sha256:0ef471a95a271a0076b268176c7acd6dc2e1fd1845186fe7f43a8223259f050e", size = 98426, upload-time = "2026-11-08T15:14:58.535Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6b/68/6d2a4d69f93b1ce655e8030e8371f326ee33a199b2fc6b93cb118e42f10b/urban_http-0.1.1-py3-none-any.whl", hash = "sha256:198d4763795b3c931b855d9353b513dac7054137f0616c8e9f867bb4d273860a", size = 63926, upload-time = "2026-11-08T15:14:57.067Z" },
 ]
 
 [[package]]

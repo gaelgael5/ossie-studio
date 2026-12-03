@@ -17,6 +17,12 @@ SECRET_CATEGORIES: dict[str, str] = {
     # Le jeton de flux (feed token) d'un utilisateur GitLab : la surveillance des
     # branches lit avec lui le flux Atom des commits d'une branche (ticket ccb505f1).
     "gitlab_feed": "Jeton de flux GitLab",
+    # Les secrets des imports « API REST » (ticket cca4fc61) : un jeton envoyé en
+    # `Authorization: Bearer`, un identifiant et un mot de passe en `Authorization:
+    # Basic`. Seules ces catégories partent vers une adresse choisie dans un import
+    # (`imports/rest.py`, `SECRET_AUTH`).
+    "api_token": "Jeton d'API (Bearer)",
+    "api_basic": "Identifiant et mot de passe d'API (Basic)",
 }
 
 USER_TOKEN = "user_token"  # noqa: S105 — nom d'une forme de saisie, pas un secret
@@ -32,6 +38,8 @@ SECRET_CATEGORY_INPUTS["snowflake"] = "keyfile"
 # `Authorization: token utilisateur:jeton` de Listmonk (ticket 5d38be0c) — le code
 # d'envoi la relit telle quelle.
 SECRET_CATEGORY_INPUTS["listmonk"] = USER_TOKEN
+# Même forme pour l'authentification Basic d'une API REST : `identifiant:mot de passe`.
+SECRET_CATEGORY_INPUTS["api_basic"] = USER_TOKEN
 
 
 def is_known_category(slug: str) -> bool:

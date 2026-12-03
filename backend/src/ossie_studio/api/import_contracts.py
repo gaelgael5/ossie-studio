@@ -48,6 +48,7 @@ from ossie_studio.imports.contracts import (
     suggest_version,
     version_content_path,
 )
+from ossie_studio.imports.rest import RestError, contract_operations
 from ossie_studio.models import User
 from ossie_studio.problems import Problem
 from ossie_studio.spaces.workdir import WorkdirError
@@ -386,6 +387,30 @@ async def download_import_contract_version(
         media_type="application/octet-stream",
         headers={"Content-Disposition": f'attachment; filename="{key.lower()}-{name}{suffix}"'},
     )
+
+
+@router.get("/{key}/operations")
+async def import_contract_operations(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ImportsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+) -> dict[str, object]:
+    """Les opérations (méthode + chemin) d'un contrat d'import OpenAPI, pour le format
+    d'import « API REST » (ticket cca4fc61) : chacune avec sa requête JSON préremplie par
+    urban-http d'après les paramètres d'exemple du contrat (dernière version déposée)."""
+
+    def read(root: Path) -> list[dict[str, Any]]:
+        try:
+            return contract_operations(root, require_contract(root, key))
+        except RestError as exc:
+            raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None
+
+    operations = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+    return {"key": key, "operations": operations}
 
 
 @router.delete("/{key}", status_code=204)

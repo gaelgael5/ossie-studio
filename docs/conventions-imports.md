@@ -13,7 +13,7 @@ Dans le dossier d'imports de la cible (`referentiels/<nom>/imports/`,
 
 | Fichier | Contenu |
 |---|---|
-| `<slug>.yaml` | la déclaration : libellé, format (csv, json, xlsx), lecture (séparateur, encodage, en-tête, feuille), correspondances colonne → propriété, **stratégie de suppression** (`deletion`), contrat d'import lu (`contract`, formats d'API) |
+| `<slug>.yaml` | la déclaration : libellé, format (csv, json, xlsx, rest), lecture (séparateur, encodage, en-tête, feuille), correspondances colonne → propriété, **stratégie de suppression** (`deletion`), contrat d'import lu (`contract`, formats d'API) |
 | `<slug>.jslt` | le template JSLT : une ligne du fichier → un élément |
 | `<slug>.exemple.<format>` | le fichier d'exemple |
 | `<slug>.provenance.yaml` | tenu par l'import : `created`, les clés des éléments qu'il a créés |
@@ -38,6 +38,60 @@ Un import cite son contrat par sa clé : `contract: <CLÉ>` dans `<slug>.yaml`
 qui citent chaque contrat (référentiels et types de la cartographie) et refuse la
 suppression d'un contrat cité, en nommant ces imports. Droits : `referentiels:write` ou
 `cartographie:write` pour écrire (une seule suffit), `…:read` pour lire.
+
+## Format « API REST » (ticket cca4fc61, epic « Imports par API »)
+
+Gael : « le fichier d'exemple est remplacé par une liste de sélection dans laquelle on peut
+choisir un contrat […] À côté du choix du contrat, on choisit le secret […] En dessous
+apparaît un JSON de requêtage […] l'équivalent d'appel REST, un curl. On va utiliser le
+package urban-http pour faire les appels. »
+
+Format `rest` d'une déclaration. Modules `imports/rest_request.py` (la requête JSON) et
+`imports/rest.py` (l'appel, les opérations d'un contrat) ; routes `PUT …/{slug}/rest`,
+`POST …/{slug}/rest/tester`, `GET …/contrats-imports/{clé}/operations`.
+
+```yaml
+label: Pays depuis l'API
+format: rest
+contract: CTR-PAYS          # clé d'un contrat d'import OpenAPI
+operation: GET /pays        # opération choisie dans le contrat
+secret: jeton-pays          # RÉFÉRENCE du secret (slug), jamais sa valeur
+request:                    # la requête, forme du modèle d'urban-http
+  method: GET
+  url: https://api.exemple.fr/v1/pays
+  query: [[limit, '20']]
+  headers: [[Accept, application/json]]
+  options: {timeout_ms: 30000}
+```
+
+- **Requête JSON** : `method`, `url` (http ou https), `query` et `headers` en paires
+  `[nom, valeur]` (un objet est aussi lu), `body` (texte, ou JSON envoyé en JSON),
+  `options.timeout_ms` (120 s au plus). Les autres options d'urban-http sont refusées
+  (certificat, netrc, proxy, socket… lisent des fichiers du serveur ou détournent l'appel),
+  l'en-tête `Authorization` aussi : l'authentification vient du secret.
+- **Opérations** : `openapi_to_curl` d'urban-http sur la dernière version disponible du
+  contrat, relu par `parse_curl` ; la requête est préremplie avec les paramètres d'exemple.
+- **Secret** : catégories `api_token` (jeton, `Authorization: Bearer`) et `api_basic`
+  (identifiant et mot de passe, `Authorization: Basic`), portées par `AuthSpec`
+  d'urban-http (`rest.SECRET_AUTH`). Les autres catégories (jetons de forge, mots de passe
+  de base, OIDC…) sont refusées : envoyées à une adresse choisie dans un import, elles
+  y seraient divulguées. Secret supprimé : `import_rest_secret_missing`, aucun appel ne part.
+- **L'appel part toujours du serveur** : Tester, essai (`…/essai`) et import (`…/import`
+  sans fichier) refont l'appel ; la réponse JSON passe par le template comme un fichier
+  JSON. Pas de redirection suivie (urllib renverrait `Authorization` à l'hôte cible).
+  Échecs nommés (502) : `import_rest_status` (statut, motif, extrait), `import_rest_not_json`,
+  `import_rest_timeout`, `import_rest_unreachable` (cause) ; rien n'est importé ni journalisé.
+- **Le secret ne sort jamais** : la déclaration porte son slug ; toute occurrence de sa
+  valeur dans une réponse (une API qui renvoie les en-têtes reçus) est remplacée par `***`
+  avant l'aperçu, l'essai, l'import et les messages ; le journal nomme l'appel (méthode et
+  adresse sans paramètres) ; les logs donnent méthode, hôte, chemin, statut et durée.
+- **Écran** : la réponse de « Tester » remplit l'aperçu (fichier d'exemple en attente,
+  `<slug>.exemple.json` à l'enregistrement) ; le curl équivalent est calculé dans le
+  navigateur à chaque frappe, le secret y est écrit `***`. La requête est vérifiée comme
+  par le serveur (`frontend/src/imports/restRequest.ts`) : mal formée, l'erreur s'affiche
+  sous le champ et « Tester », l'essai, l'import et « Enregistrer » attendent. « Importer
+  depuis l'API » remplace les deux imports de fichier.
+- **Pas de pagination** : un appel, une réponse (point « s'arrêter et demander »).
 
 ## Fusion seulement, et stratégie de suppression (ticket 6d36073b)
 
