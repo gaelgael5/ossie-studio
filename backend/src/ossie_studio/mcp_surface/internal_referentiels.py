@@ -28,6 +28,7 @@ from typing import Any
 
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.write_errors import Refusal, jsonpath
+from ossie_studio.referentiels.indexed import Files, IndexedReferentiels
 from ossie_studio.referentiels.model import INTERNAL_KEYWORD
 from ossie_studio.referentiels.repo import is_internal, list_referentiels
 
@@ -49,6 +50,13 @@ def guarded(doc_type: str) -> bool:
 def internal_names(root: Path) -> set[str]:
     """Les référentiels internes de la vue (lecture du seul modèle de chacun)."""
     return {name for name in list_referentiels(root) if is_internal(root, name)}
+
+
+def internal_names_indexed(files: Files) -> set[str]:
+    """Les mêmes, lus dans l'index des documents : la liste par l'index ne relit aucun
+    fichier de `referentiels/` (ticket c854ad1e)."""
+    refs = IndexedReferentiels(files)
+    return {name for name in refs.names() if refs.internal(name)}
 
 
 def hidden(root: Path, doc_type: str, identity: dict[str, Any]) -> bool:

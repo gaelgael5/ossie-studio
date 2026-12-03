@@ -315,10 +315,10 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
     bv = await open_branch(ctx, args)
     needle = fold(args.search.strip()) if args.search else ""
     # Référentiels à usage interne : absents des listes pour un agent (ticket a1a25b99).
+    # Lus dans l'index quand la liste en vient, dans les fichiers sinon.
     guard = internal.guarded(doc_type.name) and not internal.agents_may_see_internal(ctx.caller)
-    hidden: set[str] = await bv.read(internal.internal_names) if guard else set()
 
-    def page_of(items: list[Item], root: Path | None) -> dict[str, Any]:
+    def page_of(items: list[Item], root: Path | None, hidden: set[str]) -> dict[str, Any]:
         matching = [
             i
             for i in items
@@ -342,14 +342,15 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
             items = index_lister(snap, query)
         except DOMAIN_ERRORS as exc:
             raise document_error(exc, doc_type.standard) from None
-        return {"view": bv.view, "document_type": doc_type.name, **page_of(items, None)}
+        hidden = internal.internal_names_indexed(snap.files) if guard else set()
+        return {"view": bv.view, "document_type": doc_type.name, **page_of(items, None, hidden)}
 
     def read(root: Path) -> dict[str, Any]:
         try:
             items = doc_type.lister(root, query)
         except DOMAIN_ERRORS as exc:
             raise document_error(exc, doc_type.standard) from None
-        return page_of(items, root)
+        return page_of(items, root, internal.internal_names(root) if guard else set())
 
     found = await bv.read(read)
     return {"view": bv.view, "document_type": doc_type.name, **found}
