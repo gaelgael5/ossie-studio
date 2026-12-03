@@ -388,3 +388,134 @@ describe('Imports — format « API REST » (ticket cca4fc61)', () => {
     expect(within(screen.getByRole('group', { name: 'Nouveau secret' })).getByLabelText('Mot de passe')).toBeInTheDocument()
   })
 })
+
+// Pagination des réponses (ticket 1d19915c) : le réglage se fait sous la requête, le curl
+// est celui de la première page avec une ligne qui dit le mode, « Tester » n'appelle que la
+// première page et dit si une page suivante a été trouvée. Le serveur lit toutes les pages.
+describe('Imports par API — pagination (ticket 1d19915c)', () => {
+  const modeSelect = () => screen.getByRole('combobox', { name: 'Mode de pagination' })
+  const box = (name: string) => screen.getByRole('textbox', { name })
+  const NEXT = 'https://api.exemple.fr/v1/pays?limit=2&page=2'
+
+  it('numéro de page : curl de la première page avec la ligne du mode ; « Tester » envoie le réglage et dit la page suivante', async () => {
+    const calls = setup({ tester: { status: 200, body: { ...TESTED, pagination: 'page', next: NEXT } } })
+    const user = userEvent.setup()
+    await screen.findByLabelText('Équivalent curl')
+    expect(modeSelect()).toHaveValue('none')
+    expect(within(modeSelect()).getByRole('option', { name: 'En-tête Link (rel="next")' })).toBeInTheDocument()
+    expect(within(modeSelect()).queryByRole('option', { name: /Relay/ })).toBeNull()
+    expect(curlBlock()).not.toHaveTextContent('Pagination')
+    await user.selectOptions(modeSelect(), 'page')
+    expect(box('Paramètre du numéro de page')).toHaveValue('page')
+    fireEvent.change(box('Paramètre de taille'), { target: { value: 'limit' } })
+    fireEvent.change(box('Taille de page'), { target: { value: '2' } })
+    expect(curlBlock()).toHaveTextContent(
+      '# Pagination : numéro de page « page » à partir de 1, limit=2 ; le serveur lit les pages suivantes (100 au plus).',
+    )
+    expect(curlBlock()).toHaveTextContent("curl 'https://api.exemple.fr/v1/pays?limit=2&page=1'")
+    // La requête JSON reste celle tapée : le serveur pose les paramètres de chaque page.
+    expect(JSON.parse(requestBox().value)).toEqual(REQUEST)
+    const doc = { mode: 'page', items: '', param: 'page', first: 1, size_param: 'limit', size: 2, max_pages: 100 }
+    await user.click(screen.getByRole('button', { name: 'Tester' }))
+    expect(
+      await screen.findByText(`Page suivante trouvée : ${NEXT}. L’essai et l’import liront toutes les pages.`),
+    ).toBeInTheDocument()
+    expect(JSON.parse(String(calls.find((c) => c.path === `${BASE}/pays-api/rest/tester`)!.body))).toEqual({
+      contract: 'CTR-PAYS',
+      operation: 'GET /pays',
+      secret: 'jeton-pays',
+      request: REQUEST,
+      pagination: doc,
+    })
+    // « Enregistrer » garde le réglage ; relu, il n'est plus « à enregistrer ».
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/pays-api/rest`)).toBe(true))
+    expect(JSON.parse(String(calls.find((c) => c.path === `${BASE}/pays-api/rest`)!.body)).pagination).toEqual(doc)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled())
+    expect(modeSelect()).toHaveValue('page')
+  })
+
+  it('réglage enregistré (Link) relu tel quel ; « Tester » dit « Une seule page. » ; l’import envoie le réglage affiché', async () => {
+    const saved = { mode: 'link', items: 'data', max_pages: 20 }
+    const calls = setup({ detail: { pagination: saved }, tester: { status: 200, body: { ...TESTED, pagination: 'link', next: null } } })
+    const user = userEvent.setup()
+    await screen.findByLabelText('Équivalent curl')
+    expect(modeSelect()).toHaveValue('link')
+    expect(box('Chemin des éléments')).toHaveValue('data')
+    expect(box('Nombre maximal de pages')).toHaveValue('20')
+    expect(curlBlock()).toHaveTextContent(
+      '# Pagination : adresse rel="next" de l’en-tête Link ; le serveur lit les pages suivantes (20 au plus).',
+    )
+    expect(curlBlock()).toHaveTextContent("curl 'https://api.exemple.fr/v1/pays?limit=20'")
+    // Relu tel qu'enregistré : rien « à enregistrer ».
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Tester' }))
+    expect(await screen.findByText('Une seule page.')).toBeInTheDocument()
+    // Le réglage affiché, pas encore enregistré, part avec l'import.
+    fireEvent.change(box('Nombre maximal de pages'), { target: { value: '30' } })
+    await user.click(screen.getByRole('tab', { name: /Template JSLT/ }))
+    await user.click(screen.getByRole('button', { name: 'Importer depuis l’API' }))
+    await waitFor(() => expect(calls.some((c) => c.path === `${BASE}/pays-api/import`)).toBe(true))
+    const form = calls.find((c) => c.path === `${BASE}/pays-api/import`)!.body as FormData
+    expect(JSON.parse(String(form.get('rest'))).pagination).toEqual({ ...saved, max_pages: 30 })
+  })
+
+  it('« Aucune » : rien ne s’ajoute, ni au curl ni à ce qui part, ni sous « Tester »', async () => {
+    const calls = setup({ detail: { pagination: { mode: 'page', items: '', param: 'page', first: 1, max_pages: 100 } } })
+    const user = userEvent.setup()
+    await screen.findByLabelText('Équivalent curl')
+    await user.selectOptions(modeSelect(), 'none')
+    expect(curlBlock()).not.toHaveTextContent('Pagination')
+    expect(curlBlock()).toHaveTextContent("curl 'https://api.exemple.fr/v1/pays?limit=20'")
+    expect(screen.queryByRole('textbox', { name: 'Chemin des éléments' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Tester' }))
+    expect(await screen.findByText(/Statut 200 OK/)).toBeInTheDocument()
+    expect(screen.queryByText('Une seule page.')).toBeNull()
+    expect(JSON.parse(String(calls.find((c) => c.path === `${BASE}/pays-api/rest/tester`)!.body))).not.toHaveProperty('pagination')
+  })
+
+  it('réglage mal formé : erreur sous le réglage, ni « Tester », ni essai, ni import, ni enregistrement', async () => {
+    const calls = setup()
+    const user = userEvent.setup()
+    await screen.findByLabelText('Équivalent curl')
+    await user.selectOptions(modeSelect(), 'offset')
+    fireEvent.change(box('Taille de page'), { target: { value: '0' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Réglage de pagination à corriger : Taille de page.')
+    expect(box('Taille de page')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
+    await user.click(screen.getByRole('tab', { name: /Template JSLT/ }))
+    expect(screen.getByRole('button', { name: 'Importer depuis l’API' })).toBeDisabled()
+    expect(screen.getByText('Le réglage de pagination est à corriger (onglet de l’appel) : ni essai ni import.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Ctrl+F5' }))
+    expect(calls.some((c) => c.path.endsWith('/rest/tester') || c.path.endsWith('/essai') || c.path.endsWith('/import'))).toBe(false)
+  })
+
+  it('page en erreur au milieu : le numéro de la page et la cause ; l’aperçu garde son contenu', async () => {
+    const calls = setup({
+      detail: { example_size: 120, pagination: { mode: 'link', items: '', max_pages: 100 } },
+      run: {
+        status: 502,
+        body: {
+          error: 'import_api_page_failed',
+          error_args: {
+            page: 3,
+            cause: 'import_rest_status',
+            http_status: 500,
+            reason: 'Internal Server Error',
+            duration_ms: 5,
+            excerpt: 'panne',
+          },
+        },
+      },
+    })
+    const user = userEvent.setup()
+    await screen.findByLabelText('Équivalent curl')
+    await user.click(screen.getByRole('tab', { name: /Template JSLT/ }))
+    await user.click(screen.getByRole('button', { name: 'Importer depuis l’API' }))
+    expect(await screen.findByText(/^Page 3 : L’API a répondu 500 Internal Server Error \(5 ms\) : rien n’est importé/)).toBeInTheDocument()
+    expect(calls.filter((c) => c.path === `${BASE}/pays-api/apercu`).every((c) => !String(c.body ?? '').includes('"example"'))).toBe(
+      true,
+    )
+  })
+})

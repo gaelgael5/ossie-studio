@@ -7,6 +7,8 @@ import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { ImportContractPicker } from './ImportContractDialog'
 import { ApiSecretPanel, ApiSecretSelect, ApiTestRow, CurlBlock, useApiSecret } from './ApiSourceParts'
+import { ApiPaginationFields, paginationNote, withPaginationNote } from './ApiPagination'
+import { NO_PAGINATION, checkPagination, paginationDocument } from './apiPagination'
 import { graphqlCurl } from './graphqlRequest'
 import type { GraphqlDraft, GraphqlField, GraphqlParse } from './graphqlRequest'
 
@@ -17,6 +19,7 @@ import type { GraphqlDraft, GraphqlField, GraphqlParse } from './graphqlRequest'
 // choisi propose ses champs racine de `Query`, qui préremplissent la requête ; la
 // requête et ses variables sont vérifiées par rapport au contrat par le serveur, avant
 // tout appel (`check`) : les erreurs s'affichent sous la requête et « Tester » attend.
+// Pagination (ticket 1d19915c) : connexion Relay (`ApiPagination`, partagé avec REST).
 
 export function GraphqlSource({
   spaceId,
@@ -77,7 +80,10 @@ export function GraphqlSource({
       e.line !== null ? t('refImportGraphqlCheckAt', { line: e.line, column: e.column, message: e.message }) : e.message,
     ),
   ]
-  const curl = parsed.ok ? graphqlCurl(parsed.request, secret.auth) : ''
+  const pagination = draft.pagination ?? NO_PAGINATION
+  const paginationProblems = checkPagination(pagination, 'graphql')
+  const paging = paginationProblems.length === 0 ? paginationDocument(pagination) : null
+  const curl = parsed.ok ? withPaginationNote(graphqlCurl(parsed.request, secret.auth), paginationNote(t, paging)) : ''
   const urlProblem = problem('url')
   const variablesProblem = problem('variables')
   return (
@@ -203,11 +209,18 @@ export function GraphqlSource({
           </span>
         ) : null}
       </div>
+      <ApiPaginationFields
+        format="graphql"
+        draft={pagination}
+        readOnly={readOnly}
+        problems={paginationProblems}
+        onChange={(pagination) => onDraft({ ...draft, pagination })}
+      />
       <CurlBlock curl={curl} />
       <ApiTestRow
         onTest={onTest}
         testing={testing}
-        disabled={!parsed.ok || blocked || secret.missing}
+        disabled={!parsed.ok || blocked || secret.missing || paginationProblems.length > 0}
         tested={tested}
         testError={testError}
       />

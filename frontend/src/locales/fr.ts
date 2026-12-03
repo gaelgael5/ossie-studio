@@ -3238,6 +3238,58 @@ export const fr = {
     refImportGraphqlCheckOk: 'Requête conforme au contrat.',
     refImportGraphqlPreviewEmpty: 'Aucune ligne à afficher : cliquez sur « Tester » dans l’onglet « GraphQL ».',
     refImportGraphqlBlocked: 'La requête GraphQL est à corriger (onglet « GraphQL ») : ni essai ni import.',
+    // Pagination des imports par API, REST et GraphQL (ticket 1d19915c).
+    refImportApiPagination: 'Pagination',
+    refImportApiPaginationMode: 'Mode de pagination',
+    refImportApiPaginationMode_none: 'Aucune',
+    refImportApiPaginationMode_page: 'Numéro de page',
+    refImportApiPaginationMode_offset: 'Décalage (offset / limit)',
+    refImportApiPaginationMode_cursor: 'Curseur dans la réponse',
+    refImportApiPaginationMode_link: 'En-tête Link (rel="next")',
+    refImportApiPaginationMode_relay: 'Connexion Relay (pageInfo)',
+    refImportApiPaginationHint_none: 'Un appel, une réponse.',
+    refImportApiPaginationHint_page:
+      'Le numéro augmente de 1 à chaque page ; la lecture s’arrête sur une page vide ou plus courte que la taille demandée.',
+    refImportApiPaginationHint_offset:
+      'Le décalage avance du nombre d’éléments lus ; la lecture s’arrête sur une page vide ou plus courte que la taille demandée.',
+    refImportApiPaginationHint_cursor:
+      'Le curseur suivant, lu dans la réponse, est renvoyé dans le paramètre ; la lecture s’arrête quand il manque.',
+    refImportApiPaginationHint_link:
+      'La page suivante est l’adresse rel="next" de l’en-tête Link (GitHub, GitLab) ; une adresse vers un autre hôte est refusée.',
+    refImportApiPaginationHint_relay:
+      'pageInfo.endCursor est passé dans la variable tant que pageInfo.hasNextPage est vrai.',
+    refImportApiPagination_items: 'Chemin des éléments',
+    refImportApiPaginationItemsHint:
+      'Le tableau à cumuler, en notation pointée (data.results) ; vide : la réponse est elle-même le tableau.',
+    refImportApiPaginationItemsHintGraphql: 'Le tableau à cumuler dans data, en notation pointée (pays.nodes).',
+    refImportApiPagination_param: 'Paramètre',
+    refImportApiPaginationParam_page: 'Paramètre du numéro de page',
+    refImportApiPaginationParam_offset: 'Paramètre du décalage',
+    refImportApiPaginationParam_cursor: 'Paramètre du curseur',
+    refImportApiPagination_first: 'Première page',
+    refImportApiPagination_size_param: 'Paramètre de taille',
+    refImportApiPagination_size: 'Taille de page',
+    refImportApiPaginationSizeOptional: 'Facultatif, avec la taille ; sans eux, seule une page vide arrête la lecture.',
+    refImportApiPagination_cursor: 'Chemin du curseur suivant',
+    refImportApiPagination_page_info: 'Chemin de pageInfo',
+    refImportApiPagination_variable: 'Variable du curseur',
+    refImportApiPaginationVariableHint: 'À déclarer dans la requête, par exemple query($after: String).',
+    refImportApiPagination_max_pages: 'Nombre maximal de pages',
+    refImportApiPaginationMaxHint: '{{max}} au plus. L’atteindre est une erreur : rien n’est importé.',
+    refImportApiPaginationInvalid: 'Réglage de pagination à corriger : {{fields}}.',
+    refImportApiPaginationBlocked: 'Le réglage de pagination est à corriger (onglet de l’appel) : ni essai ni import.',
+    refImportApiNextFound: 'Page suivante trouvée : {{next}}. L’essai et l’import liront toutes les pages.',
+    refImportApiSinglePage: 'Une seule page.',
+    refImportApiPaginationNote_page:
+      'Pagination : numéro de page « {{param}} » à partir de {{first}}{{size}} ; le serveur lit les pages suivantes ({{max}} au plus).',
+    refImportApiPaginationNote_offset:
+      'Pagination : décalage « {{param}} » à partir de 0{{size}} ; le serveur lit les pages suivantes ({{max}} au plus).',
+    refImportApiPaginationNote_cursor:
+      'Pagination : curseur « {{cursor}} » de la réponse renvoyé dans « {{param}} » ; le serveur lit les pages suivantes ({{max}} au plus).',
+    refImportApiPaginationNote_link:
+      'Pagination : adresse rel="next" de l’en-tête Link ; le serveur lit les pages suivantes ({{max}} au plus).',
+    refImportApiPaginationNote_relay:
+      'Pagination : connexion Relay, « {{pageInfo}}.endCursor » passé dans ${{variable}} ; le serveur lit les pages suivantes ({{max}} au plus).',
     refImportReadingXlsx: 'Lecture du classeur',
     refImportResolve: 'Résoudre le template',
     refImportResolveBusy: 'Résolution…',
@@ -3356,6 +3408,7 @@ export const fr = {
     refImportRunAt: 'Date',
     refImportRunBy: 'Par',
     refImportRunFile: 'Fichier intégré',
+    refImportRunPages: 'Pages lues',
     refImportRunNothingKept: 'Cette exécution n’a gardé aucun élément pour cause d’utilisation.',
     refImportRunWhyDeleteTitle: 'Pourquoi il aurait dû être supprimé :',
     refImportRunWhyDelete: 'absent du fichier {{file}} ; la stratégie « {{strategy}} » prévoit de supprimer {{what}}.',
@@ -5046,6 +5099,24 @@ export const fr = {
         'L’API GraphQL a répondu des erreurs ({{count}}, statut {{http_status}}) : rien n’est importé. {{detail}}',
       import_graphql_not_graphql:
         'La réponse n’est pas une réponse GraphQL, ni data ni errors (statut {{http_status}}, type « {{content_type}} ») : rien n’est importé.',
+      import_api_pagination_invalid: 'Réglage de pagination invalide : le champ « {{field}} » ne convient pas.',
+      import_api_items_missing: 'Le chemin des éléments « {{path}} » est absent de la réponse (page {{page}}) : rien n’est importé.',
+      import_api_items_not_list:
+        'Le chemin des éléments « {{path}} » ne désigne pas un tableau (page {{page}}, trouvé : {{kind}}) : rien n’est importé.',
+      import_api_cursor_invalid:
+        'Le curseur « {{path}} » n’est ni un texte ni un nombre (page {{page}}, trouvé : {{kind}}) : rien n’est importé.',
+      import_api_page_info_missing: 'pageInfo est introuvable au chemin « {{path}} » (page {{page}}) : rien n’est importé.',
+      import_api_relay_variable:
+        'La requête ne déclare pas la variable « ${{variable}} » qui reçoit le curseur : aucun appel n’est parti.',
+      import_api_next_foreign:
+        'La page suivante (après la page {{page}}) mène ailleurs ({{scheme}}, hôte {{host}}, port {{port}}) : refusée, le secret n’y part pas ; rien n’est importé.',
+      import_api_pagination_loop:
+        'Le curseur « {{value}} » revient deux fois de suite (page {{page}}) : la pagination tourne en rond, rien n’est importé.',
+      import_api_too_many_pages:
+        'Limite de {{limit}} pages atteinte ({{pages}} pages lues) avec une page suivante annoncée : rien n’est importé. Relevez la limite ou filtrez la requête.',
+      import_api_total_too_large:
+        'Les pages lues dépassent {{limit}} octets au total ({{pages}} pages lues) : rien n’est importé. Filtrez la requête.',
+      import_api_page_failed: 'Page {{page}} : $t(errors.{{cause}})',
       companion_unknown: 'Ce compagnon n’existe pas.',
       companion_not_accepted: 'Ce compagnon n’est pas accepté sur l’application ; un administrateur peut l’accepter.',
       companion_token_missing: 'Votre compte n’est pas relié à ce compagnon : reliez-le depuis votre profil.',

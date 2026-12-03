@@ -29,6 +29,7 @@ import { RestSource, type RestDraft } from './RestSource'
 import { emptyRestRequest, parseRestRequest } from './restRequest'
 import { GraphqlSource } from './GraphqlSource'
 import { graphqlDraftOf, graphqlTextChanged, parseGraphqlDraft, type GraphqlDraft } from './graphqlRequest'
+import { NO_PAGINATION, checkPagination, paginationDocument, paginationDraftOf, samePagination } from './apiPagination'
 
 // Onglet Imports (ticket cda9c43a). Gael : « mets la liste des fichiers d'import sous
 // forme de liste avec un bouton ajouter qui affiche une popup et une sélection dans la
@@ -63,6 +64,7 @@ function restDraftOf(detail: ReferentielImportDetail): RestDraft {
     operation: detail.operation ?? '',
     text: savedRestText(detail),
     secret: detail.secret ?? '',
+    pagination: paginationDraftOf(detail.pagination),
   }
 }
 
@@ -786,10 +788,18 @@ function ImportView({
     : graphqlParsed?.ok
       ? graphqlParsed.request
       : null
+  // Le réglage de pagination (ticket 1d19915c) : vérifié comme par le serveur ; mal
+  // formé, rien ne part (Tester, essai, import, Enregistrer).
+  const callPagination = call?.pagination ?? NO_PAGINATION
+  const paginationProblems = call ? checkPagination(callPagination, isGraphql ? 'graphql' : 'rest') : []
+  const shownPagination = call && paginationProblems.length === 0 ? paginationDocument(callPagination) : null
+  const paginationChanged =
+    !!data && !!call && (paginationProblems.length > 0 || !samePagination(shownPagination, data.pagination))
   const restDirty =
     !!data &&
     !!call &&
     (callTextChanged ||
+      paginationChanged ||
       call.contract !== (data.contract ?? '') ||
       call.operation !== (data.operation ?? '') ||
       call.secret !== (data.secret ?? ''))
@@ -800,11 +810,17 @@ function ImportView({
           operation: call.operation,
           secret: call.secret,
           request: callTextChanged ? shownRequest : (data.request ?? null),
+          // « Aucune » : la clé n'est pas envoyée.
+          ...(shownPagination ? { pagination: shownPagination } : {}),
         }
       : undefined
   // « GraphQL » : la requête affichée est vérifiée par rapport au contrat par le serveur,
-  // sans appel, un instant après la frappe ; ses erreurs s'affichent sous la requête.
-  const checkKey = useSettled(isGraphql && restShown && callParsedOk ? JSON.stringify(restShown) : '', 400)
+  // sans appel, un instant après la frappe ; ses erreurs s'affichent sous la requête. La
+  // pagination n'y change rien : elle n'est pas envoyée à la vérification.
+  const checkKey = useSettled(
+    isGraphql && restShown && callParsedOk ? JSON.stringify({ ...restShown, pagination: undefined }) : '',
+    400,
+  )
   const check = useQuery({
     queryKey: ['importGraphqlCheck', spaceId, branchId, name, slug, checkKey],
     queryFn: () => imports.checkGraphql(slug, JSON.parse(checkKey) as ImportRest),
@@ -814,7 +830,7 @@ function ImportView({
   const checkError = checkKey !== '' && check.error instanceof ApiRequestError ? check.error : null
   // La requête affichée est mal formée (JSON, adresse, variables, syntaxe GraphQL) : le
   // serveur la refuserait, rien ne part (Tester, essai, import, Enregistrer).
-  const restBlocked = callTextChanged && (!callParsedOk || checkError?.status === 400)
+  const restBlocked = (callTextChanged && (!callParsedOk || checkError?.status === 400)) || paginationProblems.length > 0
   // Invalide par rapport au contrat : elle s'enregistre, mais aucun appel ne part.
   const callBlocked = restBlocked || (isGraphql && (checkError !== null || (check.data?.errors.length ?? 0) > 0))
   const effective =
@@ -1153,7 +1169,15 @@ function ImportView({
               <h4>{t('refImportResult')}</h4>
               {!hasExample && !isApi ? <p className="empty-note">{t('refImportExampleNone')}</p> : null}
               {callBlocked ? (
-                <p className="text-warn small">{t(isGraphql ? 'refImportGraphqlBlocked' : 'refImportRestBlocked')}</p>
+                <p className="text-warn small">
+                  {t(
+                    paginationProblems.length > 0
+                      ? 'refImportApiPaginationBlocked'
+                      : isGraphql
+                        ? 'refImportGraphqlBlocked'
+                        : 'refImportRestBlocked',
+                  )}
+                </p>
               ) : null}
               {trial ? (
                 <ImportReport

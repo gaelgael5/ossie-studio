@@ -3233,6 +3233,55 @@ export const en = {
     refImportGraphqlCheckOk: 'The query matches the contract.',
     refImportGraphqlPreviewEmpty: 'No rows to show: click “Test” in the “GraphQL” tab.',
     refImportGraphqlBlocked: 'The GraphQL query needs fixing (“GraphQL” tab): no trial or import.',
+    // Paginated API imports, REST and GraphQL (ticket 1d19915c).
+    refImportApiPagination: 'Pagination',
+    refImportApiPaginationMode: 'Pagination mode',
+    refImportApiPaginationMode_none: 'None',
+    refImportApiPaginationMode_page: 'Page number',
+    refImportApiPaginationMode_offset: 'Offset (offset / limit)',
+    refImportApiPaginationMode_cursor: 'Cursor in the response',
+    refImportApiPaginationMode_link: 'Link header (rel="next")',
+    refImportApiPaginationMode_relay: 'Relay connection (pageInfo)',
+    refImportApiPaginationHint_none: 'One call, one response.',
+    refImportApiPaginationHint_page:
+      'The number goes up by 1 on each page; reading stops on an empty page or one shorter than the requested size.',
+    refImportApiPaginationHint_offset:
+      'The offset moves forward by the number of items read; reading stops on an empty page or one shorter than the requested size.',
+    refImportApiPaginationHint_cursor:
+      'The next cursor, read from the response, is sent back in the parameter; reading stops when it is missing.',
+    refImportApiPaginationHint_link:
+      'The next page is the rel="next" address of the Link header (GitHub, GitLab); an address on another host is refused.',
+    refImportApiPaginationHint_relay: 'pageInfo.endCursor is passed in the variable while pageInfo.hasNextPage is true.',
+    refImportApiPagination_items: 'Items path',
+    refImportApiPaginationItemsHint: 'The array to collect, in dotted notation (data.results); empty: the response itself is the array.',
+    refImportApiPaginationItemsHintGraphql: 'The array to collect inside data, in dotted notation (pays.nodes).',
+    refImportApiPagination_param: 'Parameter',
+    refImportApiPaginationParam_page: 'Page number parameter',
+    refImportApiPaginationParam_offset: 'Offset parameter',
+    refImportApiPaginationParam_cursor: 'Cursor parameter',
+    refImportApiPagination_first: 'First page',
+    refImportApiPagination_size_param: 'Size parameter',
+    refImportApiPagination_size: 'Page size',
+    refImportApiPaginationSizeOptional: 'Optional, together with the size; without them, only an empty page stops reading.',
+    refImportApiPagination_cursor: 'Next cursor path',
+    refImportApiPagination_page_info: 'pageInfo path',
+    refImportApiPagination_variable: 'Cursor variable',
+    refImportApiPaginationVariableHint: 'Declare it in the query, for example query($after: String).',
+    refImportApiPagination_max_pages: 'Maximum number of pages',
+    refImportApiPaginationMaxHint: '{{max}} at most. Reaching it is an error: nothing is imported.',
+    refImportApiPaginationInvalid: 'Pagination setting to fix: {{fields}}.',
+    refImportApiPaginationBlocked: 'The pagination setting needs fixing (call tab): no trial or import.',
+    refImportApiNextFound: 'Next page found: {{next}}. The trial and the import will read every page.',
+    refImportApiSinglePage: 'A single page.',
+    refImportApiPaginationNote_page:
+      'Pagination: page number “{{param}}” from {{first}}{{size}}; the server reads the next pages ({{max}} at most).',
+    refImportApiPaginationNote_offset:
+      'Pagination: offset “{{param}}” from 0{{size}}; the server reads the next pages ({{max}} at most).',
+    refImportApiPaginationNote_cursor:
+      'Pagination: cursor “{{cursor}}” from the response sent back in “{{param}}”; the server reads the next pages ({{max}} at most).',
+    refImportApiPaginationNote_link: 'Pagination: rel="next" address of the Link header; the server reads the next pages ({{max}} at most).',
+    refImportApiPaginationNote_relay:
+      'Pagination: Relay connection, “{{pageInfo}}.endCursor” passed in ${{variable}}; the server reads the next pages ({{max}} at most).',
     refImportReadingXlsx: 'Workbook reading',
     refImportResolve: 'Resolve the template',
     refImportResolveBusy: 'Resolving…',
@@ -3351,6 +3400,7 @@ export const en = {
     refImportRunAt: 'Date',
     refImportRunBy: 'By',
     refImportRunFile: 'Imported file',
+    refImportRunPages: 'Pages read',
     refImportRunNothingKept: 'This run kept no item because of use.',
     refImportRunWhyDeleteTitle: 'Why it should have been deleted:',
     refImportRunWhyDelete: 'missing from file {{file}}; the “{{strategy}}” strategy deletes {{what}}.',
@@ -5038,6 +5088,24 @@ export const en = {
         'The GraphQL API answered with errors ({{count}}, status {{http_status}}): nothing was imported. {{detail}}',
       import_graphql_not_graphql:
         'The response is not a GraphQL response, neither data nor errors (status {{http_status}}, type “{{content_type}}”): nothing was imported.',
+      import_api_pagination_invalid: 'Invalid pagination setting: the “{{field}}” field is not valid.',
+      import_api_items_missing: 'The items path “{{path}}” is missing from the response (page {{page}}): nothing was imported.',
+      import_api_items_not_list:
+        'The items path “{{path}}” does not point to an array (page {{page}}, found: {{kind}}): nothing was imported.',
+      import_api_cursor_invalid:
+        'The cursor “{{path}}” is neither a string nor a number (page {{page}}, found: {{kind}}): nothing was imported.',
+      import_api_page_info_missing: 'No pageInfo at path “{{path}}” (page {{page}}): nothing was imported.',
+      import_api_relay_variable:
+        'The query does not declare the “${{variable}}” variable that receives the cursor: no call was made.',
+      import_api_next_foreign:
+        'The next page (after page {{page}}) leads elsewhere ({{scheme}}, host {{host}}, port {{port}}): refused, the secret is not sent there; nothing was imported.',
+      import_api_pagination_loop:
+        'The cursor “{{value}}” came back twice in a row (page {{page}}): pagination is going round in circles, nothing was imported.',
+      import_api_too_many_pages:
+        'Limit of {{limit}} pages reached ({{pages}} pages read) with a next page announced: nothing was imported. Raise the limit or filter the query.',
+      import_api_total_too_large:
+        'The pages read exceed {{limit}} bytes in total ({{pages}} pages read): nothing was imported. Filter the query.',
+      import_api_page_failed: 'Page {{page}}: $t(errors.{{cause}})',
       companion_unknown: 'This companion does not exist.',
       companion_not_accepted: 'This companion is not accepted on the application; an administrator can accept it.',
       companion_token_missing: 'Your account is not linked to this companion: link it from your profile.',

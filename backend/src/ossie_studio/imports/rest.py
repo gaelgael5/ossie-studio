@@ -23,9 +23,10 @@ quitte jamais le serveur.
   paramètres, ni corps ;
 - **En deux temps** : `send` fait l'appel (refus réseau, délai, journal), `decode` lit la
   réponse (taille, JSON, masquage). L'import « GraphQL » (`graphql_api`, ticket 28032759)
-  reprend les deux et juge la réponse à sa façon (`errors`, `data`).
-
-Pas de pagination : un appel, une réponse (point « s'arrêter et demander » du ticket).
+  reprend les deux et juge la réponse à sa façon (`errors`, `data`) ;
+- **Une page à la fois** : `fetch_page` fait un appel et rend une page (`Page`). La
+  pagination (ticket 1d19915c) est une boucle commune à REST et GraphQL (`api_pages`) qui
+  appelle `fetch_page` page après page ; sans pagination, `call` : un appel, une réponse.
 """
 
 from __future__ import annotations
@@ -154,12 +155,18 @@ def _has(headers: list[tuple[str, str]], name: str) -> bool:
     return any(n.lower() == name.lower() for n, _ in headers)
 
 
-def to_model(request: RestRequest, auth: AuthSpec | None) -> HttpRequestModel:
-    """La requête JSON en modèle d'urban-http. Les paramètres vont dans l'URL (urban-http
-    envoie `url` telle quelle, `query` n'est qu'informatif)."""
+def full_url(request: RestRequest) -> str:
+    """L'adresse appelée : les paramètres `query` ajoutés à l'URL."""
     url = request.url
     if request.query:
         url += ("&" if urlsplit(url).query else "?") + urlencode(list(request.query))
+    return url
+
+
+def to_model(request: RestRequest, auth: AuthSpec | None) -> HttpRequestModel:
+    """La requête JSON en modèle d'urban-http. Les paramètres vont dans l'URL (urban-http
+    envoie `url` telle quelle, `query` n'est qu'informatif)."""
+    url = full_url(request)
     headers = list(request.headers)
     body: BodySpec | None = None
     if request.body is not None:
@@ -264,7 +271,8 @@ def send(
         "import_rest_call",
         method=request.method,
         host=parts.hostname,
-        path=parts.path,
+        # Une adresse de page suivante (`Link`) vient du serveur : elle peut porter le jeton.
+        path=scrub_text(parts.path, forms),
         status=response.status,
         duration_ms=duration,
     )
@@ -282,13 +290,15 @@ def status_error(sent: Exchange) -> RestError:
     )
 
 
-def decode(sent: Exchange) -> Any:
-    """La réponse JSON, le secret masqué. RestError : réponse trop lourde ou non JSON."""
+def read_json(sent: Exchange) -> Any:
+    """La réponse JSON telle que l'API l'a rendue, **secret non masqué** : seulement pour
+    trouver la page suivante (`api_pages`), jamais montrée. RestError : réponse trop
+    lourde ou non JSON."""
     body = sent.response.body
     if len(body) > MAX_RESPONSE_BYTES:
         raise RestError("import_rest_too_large", 413, limit=MAX_RESPONSE_BYTES)
     try:
-        data = json.loads(body.decode("utf-8-sig"))
+        return json.loads(body.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError):
         raise RestError(
             "import_rest_not_json",
@@ -296,7 +306,11 @@ def decode(sent: Exchange) -> Any:
             content_type=sent.content_type,
             excerpt=sent.excerpt(),
         ) from None
-    return scrub(data, sent.forms)
+
+
+def decode(sent: Exchange) -> Any:
+    """La réponse JSON, le secret masqué. RestError : réponse trop lourde ou non JSON."""
+    return scrub(read_json(sent), sent.forms)
 
 
 def answer(sent: Exchange, data: Any) -> RestResponse:
@@ -311,19 +325,43 @@ def answer(sent: Exchange, data: Any) -> RestResponse:
     )
 
 
+@dataclass(frozen=True)
+class Page:
+    """Une réponse lue : l'échange (statut, durée, en-têtes) et ses données, secret masqué
+    (`data`). `raw` : les mêmes, non masquées, pour trouver la page suivante (un curseur
+    qui contiendrait le jeton repart tel quel vers le même hôte) ; jamais montrées."""
+
+    sent: Exchange
+    data: Any
+    raw: Any = field(repr=False, default=None)
+
+
+def fetch_page(
+    request: RestRequest,
+    auth: AuthSpec | None,
+    *,
+    run: Callable[[HttpRequestModel], ExecuteResult] = execute,
+) -> Page:
+    """Fait **un** appel (urban-http, `run` remplaçable dans les tests) et rend sa réponse
+    JSON. RestError : délai dépassé, hôte injoignable, statut hors 2xx, réponse trop
+    lourde ou non JSON."""
+    sent = send(request, auth, run=run)
+    if not sent.ok:
+        raise status_error(sent)
+    raw = read_json(sent)
+    return Page(sent, scrub(raw, sent.forms), raw)
+
+
 def call(
     request: RestRequest,
     auth: AuthSpec | None,
     *,
     run: Callable[[HttpRequestModel], ExecuteResult] = execute,
 ) -> RestResponse:
-    """Fait l'appel décrit avec urban-http (`run`, remplaçable dans les tests), et rend la
-    réponse JSON, secret masqué. RestError : délai dépassé, hôte injoignable, statut
-    hors 2xx, réponse trop lourde ou non JSON."""
-    sent = send(request, auth, run=run)
-    if not sent.ok:
-        raise status_error(sent)
-    return answer(sent, decode(sent))
+    """Un appel, une réponse (sans pagination) : la réponse JSON, secret masqué. RestError :
+    ceux de `fetch_page`."""
+    page = fetch_page(request, auth, run=run)
+    return answer(page.sent, page.data)
 
 
 # --- Les opérations d'un contrat -------------------------------------------------------------

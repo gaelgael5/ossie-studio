@@ -5,6 +5,8 @@
 // conformité au contrat se vérifient sur le serveur (`checkGraphql`), qui reste juge.
 
 import type { ReferentielImportDetail } from '../apiClient'
+import { paginationDraftOf } from './apiPagination'
+import type { PaginationDraft } from './apiPagination'
 import { REST_DEFAULT_TIMEOUT_MS, isHttpUrl, restCurl } from './restRequest'
 import type { RestAuth, RestPair, RestRequest } from './restRequest'
 
@@ -21,6 +23,8 @@ export interface GraphqlDraft {
   secret: string
   /** Ce que l'écran ne montre pas, gardé tel quel : en-têtes et options enregistrés. */
   extra: Record<string, unknown>
+  /** Le réglage de pagination (ticket 1d19915c) ; absent : « Aucune ». */
+  pagination?: PaginationDraft
 }
 
 export type GraphqlField = 'url' | 'query' | 'variables'
@@ -53,6 +57,7 @@ export function graphqlDraftOf(detail: ReferentielImportDetail): GraphqlDraft {
     variables: JSON.stringify(isObject(request.variables) ? request.variables : {}, null, 2),
     secret: detail.secret ?? '',
     extra,
+    pagination: paginationDraftOf(detail.pagination),
   }
 }
 

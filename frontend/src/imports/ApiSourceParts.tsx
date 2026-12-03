@@ -249,6 +249,12 @@ export function ApiTestRow({
             })}
           </span>
         ) : null}
+        {tested && !testError && tested.pagination && tested.pagination !== 'none' ? (
+          // Pagination (ticket 1d19915c) : « Tester » n'a lu que la première page.
+          <span className="small raw-break" role="status">
+            {tested.next ? t('refImportApiNextFound', { next: tested.next }) : t('refImportApiSinglePage')}
+          </span>
+        ) : null}
       </div>
       <ErrorList messages={testError ? errorMessages(t, testError) : []} />
     </>

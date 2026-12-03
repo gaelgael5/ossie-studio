@@ -1,0 +1,353 @@
+"""La pagination des imports par API : **une seule boucle** pour « API REST » et
+« GraphQL » (ticket 1d19915c, epic « Imports par API »).
+
+La boucle (`_collect`) appelle une page (`rest.fetch_page`, `graphql_api.fetch_page`),
+lit le tableau du chemin des éléments, cherche la page suivante, recommence. Les modes
+ne diffèrent que par la façon de trouver la page suivante (`_rest_step`, `_relay_step`) ;
+le réglage est lu par `pagination`.
+
+- **Cumul** : les éléments de toutes les pages sont mis bout à bout dans la réponse de la
+  **première page**, où le tableau du chemin des éléments les contient tous ; elle passe
+  au template comme un fichier (le template écrit sur une page marche sur l'import
+  complet) ;
+- **Arrêt** : plus de page suivante (pas de curseur, pas de `rel="next"`, `hasNextPage`
+  faux), une page vide, une page plus courte que la taille demandée (numéro de page et
+  décalage) ;
+- **Erreurs, rien n'est importé** : la limite de pages atteinte avec une page suivante
+  encore annoncée (`import_api_too_many_pages`, nombre de pages lues) ; une page en erreur
+  après la première (`import_api_page_failed` : son numéro et la cause, l'erreur de
+  l'appel) ; un curseur qui revient à la même valeur (`import_api_pagination_loop`) ; un
+  chemin des éléments absent ou qui ne désigne pas un tableau ; la réponse cumulée trop
+  lourde (`import_api_total_too_large`) ;
+- **Sécurité** (règles du format REST) : le secret part à chaque page, et seulement vers
+  la même origine (schéma, hôte, port) que la requête écrite : une adresse `rel="next"`
+  qui va ailleurs est refusée **avant** tout appel (`import_api_next_foreign`). Les
+  limites de taille et de délai valent par page (`rest`) ; une limite de taille totale
+  s'ajoute (`MAX_TOTAL_BYTES`). Un curseur ou une adresse suivante qui contiendrait le
+  jeton n'est montré que masqué (`***`) ; il repart tel quel vers le même hôte ;
+- **Tester** (`only_first`) n'appelle que la première page : la réponse telle quelle, et
+  la page suivante trouvée (numéro, décalage, curseur ou adresse), ou aucune.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from urban_http import AuthSpec, ExecuteResult, HttpRequestModel, execute
+
+from ossie_studio.imports import graphql_api, rest
+from ossie_studio.imports.graphql_request import GraphQLRequest, operation_of, parse_document
+from ossie_studio.imports.pagination import (
+    CURSOR,
+    LINK,
+    OFFSET,
+    PAGE,
+    Pagination,
+    found,
+    lookup,
+    next_link,
+    replaced,
+)
+from ossie_studio.imports.rest import Page, RestError, RestResponse, full_url, scrub_text
+from ossie_studio.imports.rest_request import RestRequest
+
+# La réponse cumulée : cinq fois ce qu'une page peut peser (`rest.MAX_RESPONSE_BYTES`).
+MAX_TOTAL_BYTES = 5 * rest.MAX_RESPONSE_BYTES
+
+Run = Callable[[HttpRequestModel], ExecuteResult]
+
+
+@dataclass(frozen=True)
+class Collected:
+    """Ce que rendent Tester, l'essai et l'import : la réponse (cumulée ; à Tester, la
+    première page), le nombre de pages lues et, à Tester, la page suivante trouvée (secret
+    masqué ; None : une seule page)."""
+
+    response: RestResponse
+    pages: int
+    next: str | None = None
+
+
+@dataclass(frozen=True)
+class _Next[R: (RestRequest, GraphQLRequest)]:
+    """La page suivante : sa requête, et ce que l'écran en montre (secret masqué)."""
+
+    request: R
+    shown: str
+
+
+# Comment un mode trouve la page suivante : (requête envoyée, page lue, numéro de la page,
+# éléments lus jusqu'ici) → la page suivante, ou None.
+type Step[R: (RestRequest, GraphQLRequest)] = Callable[[R, Page, int, int], _Next[R] | None]
+
+
+# --- La boucle, commune aux deux formats ---------------------------------------------------------
+
+
+def _kind(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int | float):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    return "object"
+
+
+def _items(data: Any, path: str, number: int) -> list[Any]:
+    """Le tableau du chemin des éléments d'une page. RestError s'il manque ou si ce n'est
+    pas un tableau (le réglage ne correspond pas à la réponse)."""
+    value = lookup(data, path)
+    shown = path or "$"
+    if not found(value):
+        raise RestError("import_api_items_missing", 422, path=shown, page=number)
+    if not isinstance(value, list):
+        raise RestError(
+            "import_api_items_not_list", 422, path=shown, page=number, kind=_kind(value)
+        )
+    return value
+
+
+def _collect[R: (RestRequest, GraphQLRequest)](
+    first: R,
+    fetch: Callable[[R], Page],
+    step: Step[R],
+    p: Pagination,
+    *,
+    only_first: bool,
+) -> tuple[Page, Any, int, int, str | None]:
+    """La boucle : la première page, la réponse (cumulée, sauf `only_first`), le nombre de
+    pages lues, la durée totale, la page suivante trouvée (montrée à Tester)."""
+    request, number, total, duration = first, 0, 0, 0
+    head: Page | None = None
+    items: list[Any] = []
+    while True:
+        number += 1
+        try:
+            page = fetch(request)
+        except RestError as exc:
+            if number == 1:
+                raise
+            raise RestError(
+                "import_api_page_failed", exc.status, page=number, cause=exc.code, **exc.detail
+            ) from None
+        total += len(page.sent.response.body)
+        duration += page.sent.duration_ms
+        if total > MAX_TOTAL_BYTES:
+            raise RestError("import_api_total_too_large", 413, limit=MAX_TOTAL_BYTES, pages=number)
+        head = head or page
+        if not p.paged:
+            return head, head.data, 1, duration, None
+        found_items = _items(page.data, p.items, number)
+        items.extend(found_items)
+        short = p.mode in (PAGE, OFFSET) and p.size is not None and len(found_items) < p.size
+        nxt = step(request, page, number, len(items)) if found_items and not short else None
+        if only_first:
+            return head, head.data, number, duration, nxt.shown if nxt else None
+        if nxt is None:
+            return head, replaced(head.data, p.items, items), number, duration, None
+        if number >= p.max_pages:
+            raise RestError("import_api_too_many_pages", 422, pages=number, limit=p.max_pages)
+        request = nxt.request
+
+
+# --- « API REST » : numéro de page, décalage, curseur, en-tête Link ------------------------------
+
+
+def _with_param(request: RestRequest, name: str, value: str) -> RestRequest:
+    """La requête où le paramètre `name` vaut `value`, dans les paramètres `query` : à sa
+    place s'il y est (une seule fois), ajouté à la fin sinon ; retiré de l'adresse s'il y
+    était écrit (il partirait deux fois). `frontend/src/imports/apiPagination.ts` fait de
+    même pour le curl."""
+    url = request.url
+    parts = urlsplit(url)
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    if any(n == name for n, _ in pairs):
+        url = urlunsplit(parts._replace(query=urlencode([(n, v) for n, v in pairs if n != name])))
+    query: list[tuple[str, str]] = []
+    for n, v in request.query:
+        if n != name:
+            query.append((n, v))
+        elif all(q != name for q, _ in query):
+            query.append((n, value))
+    if all(q != name for q, _ in query):
+        query.append((name, value))
+    return replace(request, url=url, query=tuple(query))
+
+
+def _param(request: RestRequest, name: str) -> str | None:
+    """La valeur envoyée du paramètre `name` (dernière occurrence)."""
+    pairs = parse_qsl(urlsplit(request.url).query, keep_blank_values=True) + list(request.query)
+    return next((v for n, v in reversed(pairs) if n == name), None)
+
+
+def first_request(request: RestRequest, p: Pagination) -> RestRequest:
+    """La requête de la première page : numéro de page (première valeur) ou décalage (0),
+    et la taille demandée. Les autres modes envoient la requête telle quelle."""
+    if p.mode == PAGE:
+        request = _with_param(request, p.param, str(p.first))
+    elif p.mode == OFFSET:
+        request = _with_param(request, p.param, "0")
+    if p.mode in (PAGE, OFFSET) and p.size_param and p.size is not None:
+        request = _with_param(request, p.size_param, str(p.size))
+    return request
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(url)
+    default = {"http": 80, "https": 443}.get(parts.scheme)
+    return parts.scheme, (parts.hostname or "").lower(), parts.port or default
+
+
+def _loop(number: int, shown: str) -> RestError:
+    return RestError("import_api_pagination_loop", 502, page=number, value=shown)
+
+
+def _scalar_cursor(value: Any, path: str, number: int) -> str | None:
+    """Un curseur : un texte ou un nombre ; None ou "" : pas de page suivante."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, str | int | float):
+        raise RestError("import_api_cursor_invalid", 422, path=path, page=number, kind=_kind(value))
+    return str(value)
+
+
+def _rest_step(p: Pagination, origin: str, forms: list[str]) -> Step[RestRequest]:
+    """Comment un mode REST trouve la page suivante. `origin` : l'adresse de la requête
+    écrite, seule origine où le secret peut partir."""
+
+    def step(request: RestRequest, page: Page, number: int, read: int) -> _Next[RestRequest] | None:
+        if p.mode == PAGE:
+            value = str(p.first + number)
+            return _Next(_with_param(request, p.param, value), value)
+        if p.mode == OFFSET:
+            return _Next(_with_param(request, p.param, str(read)), str(read))
+        if p.mode == CURSOR:
+            value = lookup(page.raw, p.cursor)
+            cursor = _scalar_cursor(value, p.cursor, number) if found(value) else None
+            if cursor is None:
+                return None
+            shown = scrub_text(cursor, forms)
+            if cursor == _param(request, p.param):
+                raise _loop(number, shown)
+            return _Next(_with_param(request, p.param, cursor), shown)
+        if p.mode == LINK:
+            links = [v for n, v in page.sent.response.headers if n.lower() == "link"]
+            target = next_link(links, full_url(request))
+            if target is None:
+                return None
+            shown = scrub_text(target, forms)
+            if _origin(target) != _origin(origin):
+                # Le secret partirait ailleurs : refusé, aucun appel vers cette adresse.
+                scheme, host, port = _origin(target)
+                raise RestError(
+                    "import_api_next_foreign",
+                    502,
+                    page=number,
+                    scheme=scheme,
+                    host=scrub_text(host, forms),
+                    port=port or "",
+                )
+            if target == full_url(request):
+                raise _loop(number, shown)
+            return _Next(replace(request, url=target, query=()), shown)
+        return None
+
+    return step
+
+
+def rest_pages(
+    request: RestRequest,
+    auth: AuthSpec | None,
+    p: Pagination,
+    *,
+    only_first: bool = False,
+    run: Run = execute,
+) -> Collected:
+    """Les pages d'un import « API REST » (une seule sans pagination)."""
+    forms = rest.secret_forms(auth)
+    head, data, pages, duration, nxt = _collect(
+        first_request(request, p),
+        lambda req: rest.fetch_page(req, auth, run=run),
+        _rest_step(p, full_url(request), forms),
+        p,
+        only_first=only_first,
+    )
+    return Collected(replace(rest.answer(head.sent, data), duration_ms=duration), pages, nxt)
+
+
+# --- « GraphQL » : connexion Relay ----------------------------------------------------------------
+
+
+def _relay_step(p: Pagination, forms: list[str]) -> Step[GraphQLRequest]:
+    """La page suivante d'une connexion Relay : `pageInfo.hasNextPage` vrai, et
+    `pageInfo.endCursor` passé dans la variable du réglage."""
+
+    def step(
+        request: GraphQLRequest, page: Page, number: int, _read: int
+    ) -> _Next[GraphQLRequest] | None:
+        info = lookup(page.raw, p.page_info)
+        if not isinstance(info, dict):
+            raise RestError("import_api_page_info_missing", 422, path=p.page_info, page=number)
+        if info.get("hasNextPage") is not True:
+            return None
+        where = f"{p.page_info}.endCursor"
+        cursor = _scalar_cursor(info.get("endCursor"), where, number)
+        if cursor is None:
+            raise RestError("import_api_cursor_invalid", 422, path=where, page=number, kind="null")
+        shown = scrub_text(cursor, forms)
+        if info.get("endCursor") == request.variables.get(p.variable):
+            raise _loop(number, shown)
+        variables = {**request.variables, p.variable: info.get("endCursor")}
+        return _Next(replace(request, variables=variables), shown)
+
+    return step
+
+
+def _declares(request: GraphQLRequest, variable: str) -> bool:
+    operation = operation_of(parse_document(request.query))
+    return any(d.variable.name.value == variable for d in operation.variable_definitions or ())
+
+
+def graphql_pages(
+    request: GraphQLRequest,
+    auth: AuthSpec | None,
+    p: Pagination,
+    *,
+    only_first: bool = False,
+    run: Run = execute,
+) -> Collected:
+    """Les pages d'un import « GraphQL » (une seule sans pagination) ; ce que l'aperçu
+    reçoit est le contenu de `data` (`graphql_api.content_of`). La variable du curseur
+    doit être déclarée par la requête (`query($after: String)`) : sinon l'API lirait sans
+    fin la première page, refus avant tout appel (`import_api_relay_variable`)."""
+    if p.paged and not _declares(request, p.variable):
+        raise RestError("import_api_relay_variable", 422, variable=p.variable)
+    head, data, pages, duration, nxt = _collect(
+        request,
+        lambda req: graphql_api.fetch_page(req, auth, run=run),
+        _relay_step(p, rest.secret_forms(auth)),
+        p,
+        only_first=only_first,
+    )
+    answer = rest.answer(head.sent, graphql_api.content_of(data))
+    return Collected(replace(answer, duration_ms=duration), pages, nxt)
+
+
+def fetch_pages(
+    request: RestRequest | GraphQLRequest,
+    auth: AuthSpec | None,
+    p: Pagination,
+    *,
+    only_first: bool = False,
+    run: Run = execute,
+) -> Collected:
+    """Tester (`only_first`), l'essai et l'import, quel que soit le format."""
+    if isinstance(request, GraphQLRequest):
+        return graphql_pages(request, auth, p, only_first=only_first, run=run)
+    return rest_pages(request, auth, p, only_first=only_first, run=run)

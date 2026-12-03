@@ -1,0 +1,748 @@
+"""Imports par API : pagination des réponses, REST et GraphQL (ticket docflow 1d19915c,
+epic « Imports par API »). Toutes les pages sont lues, puis cumulées en **une seule
+réponse**, celle de la première page, où le tableau du chemin des éléments les contient
+toutes ; Tester n'appelle que la première page ; une erreur, la limite de pages atteinte
+ou une page suivante vers un autre hôte n'importent rien ; le secret reste masqué partout.
+
+Aucun appel réseau réel : des serveurs HTTP locaux (127.0.0.1, ports libres) jouent les
+API, comme dans `test_import_rest.py` et `test_import_graphql.py` (mandataires neutralisés).
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from fastapi import FastAPI
+from httpx import AsyncClient
+
+from ossie_studio.crypto import SecretValue
+from ossie_studio.imports import api_pages
+from ossie_studio.imports.api_pages import fetch_pages, first_request
+from ossie_studio.imports.declaration import (
+    ImportDeclaration,
+    check_declaration,
+    dump_declaration,
+    parse_declaration,
+)
+from ossie_studio.imports.graphql_api import call as graphql_call
+from ossie_studio.imports.graphql_request import parse_graphql_request
+from ossie_studio.imports.pagination import (
+    NO_PAGINATION,
+    lookup,
+    next_link,
+    pagination_document,
+    parse_pagination,
+    replaced,
+)
+from ossie_studio.imports.rest import RestError, auth_for
+from ossie_studio.imports.rest import call as rest_call
+from ossie_studio.imports.rest_request import RestRequestError, parse_request
+from ossie_studio.referentiels.model import dump_model
+from ossie_studio.referentiels.repo import model_path, values_path
+from ossie_studio.referentiels.values import dump_values
+from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.test_import_rest import MODEL, TOKEN, _draft, _everything_stored
+
+ITEMS = [{"code": f"P{n}", "nom": f"Pays {n}"} for n in range(1, 7)]
+PAYS_TEMPLATE = '{"code": $.code, "nom": $.nom}\n'
+RELAY_QUERY = (
+    "query($after: String) {\n  pays(first: 2, after: $after) {\n"
+    "    nodes { code nom }\n    pageInfo { hasNextPage endCursor }\n  }\n}\n"
+)
+
+# --- Les serveurs HTTP locaux qui jouent les API paginées ---------------------------------------
+
+
+@dataclass
+class PagedApi:
+    url: str
+    received: list[dict[str, Any]] = field(default_factory=list)
+    # L'adresse d'un autre serveur, pour une page suivante qui y pointe.
+    other: str = ""
+
+    def paths(self) -> list[str]:
+        return [r["path"] for r in self.received]
+
+
+Answer = tuple[int, Any, dict[str, str]]
+
+
+def _number(query: dict[str, list[str]], name: str, default: int) -> int:
+    return int(query.get(name, [str(default)])[0])
+
+
+def _route(api: PagedApi, path: str, query: dict[str, list[str]], body: Any, auth: str) -> Answer:
+    """La réponse de chaque scénario : (statut, corps JSON ou octets, en-têtes)."""
+    page = _number(query, "page", 1)
+    if path == "/pages":  # numéro de page, tableau à la racine : 3 pages de 2, puis vide
+        size = _number(query, "per_page", 2)
+        return 200, ITEMS[(page - 1) * size : page * size], {}
+    if path == "/pages-enveloppe":  # numéro de page, tableau dans `items`
+        return 200, {"items": ITEMS[(page - 1) * 2 : page * 2], "meta": {"page": page}}, {}
+    if path == "/cinq":  # 5 pages pleines de 2 éléments
+        return 200, [{"code": f"C{page}{n}", "nom": "x"} for n in range(2)] if page <= 5 else [], {}
+    if path == "/offset":
+        start, limit = _number(query, "offset", 0), _number(query, "limit", 2)
+        return 200, ITEMS[start : start + limit], {}
+    if path in ("/curseur", "/curseur-boucle"):
+        cursor = query.get("cursor", [""])[0]
+        start = {"": 0, "c2": 2, "c4": 4}.get(cursor, 6)
+        following = "c2" if path == "/curseur-boucle" else {0: "c2", 2: "c4"}.get(start)
+        return 200, {"items": ITEMS[start : start + 2], "meta": {"next_cursor": following}}, {}
+    if path in ("/lien", "/lien-jeton", "/lien-ailleurs"):
+        headers: dict[str, str] = {}
+        if page < 3:
+            if path == "/lien-ailleurs":
+                target = f"{api.other}/lien?page={page + 1}"
+            elif path == "/lien-jeton":
+                # Une API qui recopie le jeton reçu dans l'adresse de la page suivante.
+                target = f"{api.url}{path}?page={page + 1}&access_token={auth.split()[-1]}"
+            elif page == 1:
+                target = f"{api.url}{path}?page=2"
+            else:
+                target = f"{path}?page=3"  # référence relative (RFC 8288)
+            headers["Link"] = f'<{api.url}{path}?page=3>; rel="last", <{target}>; rel="next"'
+        return 200, ITEMS[(page - 1) * 2 : page * 2], headers
+    if path in ("/panne", "/pas-json", "/lente"):  # la page 2 échoue
+        if page == 2 and path == "/panne":
+            return 500, {"message": "panne"}, {}
+        if page == 2 and path == "/pas-json":
+            return 200, b"<html>maintenance</html>", {}
+        if page == 2:
+            time.sleep(1.5)
+        return 200, ITEMS[(page - 1) * 2 : page * 2], {}
+    if path == "/pas-un-tableau":
+        return 200, {"items": {"code": "P1"}}, {}
+    if path == "/graphql":  # connexion Relay
+        after = (body or {}).get("variables", {}).get("after")
+        start = {None: 0, "c2": 2, "c4": 4}.get(after, 6)
+        info = {"hasNextPage": start + 2 < 6, "endCursor": f"c{start + 2}"}
+        return 200, {"data": {"pays": {"nodes": ITEMS[start : start + 2], "pageInfo": info}}}, {}
+    return 404, {}, {}
+
+
+def _serve(api_of: Callable[[], PagedApi]) -> ThreadingHTTPServer:
+    class Handler(BaseHTTPRequestHandler):
+        def _answer(self) -> None:
+            api = api_of()
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) if length else b""
+            body = json.loads(raw) if raw else None
+            parts = urlsplit(self.path)
+            api.received.append(
+                {"path": self.path, "headers": dict(self.headers.items()), "body": body}
+            )
+            auth = self.headers.get("Authorization") or ""
+            status, payload, headers = _route(api, parts.path, parse_qs(parts.query), body, auth)
+            data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_GET = _answer
+        do_POST = _answer
+
+        def log_message(self, *_args: object) -> None:  # silence
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+@pytest.fixture
+def apis(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[PagedApi, PagedApi]]:
+    """Deux serveurs locaux sur deux ports : l'API, et un « autre hôte » qui ne doit
+    jamais rien recevoir quand une page suivante y pointe."""
+    for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    holder: dict[str, PagedApi] = {}
+    main = _serve(lambda: holder["main"])
+    other = _serve(lambda: holder["other"])
+    other_url = f"http://127.0.0.1:{other.server_address[1]}"
+    holder["main"] = PagedApi(f"http://127.0.0.1:{main.server_address[1]}", other=other_url)
+    holder["other"] = PagedApi(other_url)
+    try:
+        yield holder["main"], holder["other"]
+    finally:
+        for server in (main, other):
+            server.shutdown()
+            server.server_close()
+
+
+@pytest.fixture
+def api(apis: tuple[PagedApi, PagedApi]) -> PagedApi:
+    return apis[0]
+
+
+AUTH = auth_for("api_token", SecretValue(TOKEN))
+
+PAGE = {"mode": "page", "items": "", "param": "page", "first": 1, "size_param": "per_page"}
+PAGE = {**PAGE, "size": 2}
+OFFSET = {"mode": "offset", "items": "", "param": "offset", "size_param": "limit", "size": 2}
+CURSOR = {"mode": "cursor", "items": "items", "cursor": "meta.next_cursor", "param": "cursor"}
+LINK = {"mode": "link", "items": ""}
+RELAY = {"mode": "relay", "items": "pays.nodes", "page_info": "pays.pageInfo"}
+
+
+def _rest(api: PagedApi, path: str, setting: dict[str, Any] | None, **kw: Any) -> Any:
+    request = parse_request({"url": f"{api.url}{path}", **kw.pop("request", {})})
+    return fetch_pages(request, AUTH, parse_pagination(setting, "rest"), **kw)
+
+
+def _relay(api: PagedApi, setting: dict[str, Any] | None = RELAY, **kw: Any) -> Any:
+    request = parse_graphql_request({"url": f"{api.url}/graphql", "query": RELAY_QUERY})
+    return fetch_pages(request, AUTH, parse_pagination(setting, "graphql"), **kw)
+
+
+# --- Le réglage ---------------------------------------------------------------------------------
+
+
+def test_reglage_lu_range_et_ecrit_dans_la_declaration() -> None:
+    page = parse_pagination({**PAGE, "items": "$.data.results", "max_pages": 50}, "rest")
+    assert (page.mode, page.param, page.first, page.size, page.max_pages) == (
+        "page",
+        "page",
+        1,
+        2,
+        50,
+    )
+    # Les seules clés du mode, toujours dans le même ordre ; « Aucune » n'écrit rien.
+    assert pagination_document(parse_pagination({**LINK, "param": "x"}, "rest")) == {
+        "mode": "link",
+        "items": "",
+        "max_pages": 100,
+    }
+    assert pagination_document(parse_pagination({"mode": "none"}, "rest")) is None
+    assert parse_pagination(None, "graphql") == NO_PAGINATION
+    relay = parse_pagination(RELAY, "graphql")
+    assert (relay.variable, relay.max_pages) == ("after", 100)
+    decl = ImportDeclaration(
+        "pays-api",
+        "Pays",
+        "rest",
+        request={"url": "https://a.fr/pays"},
+        pagination=pagination_document(parse_pagination(CURSOR, "rest")),
+    )
+    text = dump_declaration(decl)
+    assert "pagination:" in text and "cursor: meta.next_cursor" in text
+    assert parse_declaration("pays-api", text) == decl
+    assert check_declaration(decl) == []
+    bad = ImportDeclaration("x", "X", "rest", pagination={"mode": "relay"})
+    assert [(p.path, p.code, p.detail) for p in check_declaration(bad)] == [
+        ("pagination", "import_api_pagination_invalid", "pagination.mode")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("data", "fmt", "field_"),
+    [
+        ([], "rest", "pagination"),
+        ({"mode": "page", "param": "page", "inconnu": 1}, "rest", "pagination.inconnu"),
+        ({"mode": "relay", "items": "a", "page_info": "b"}, "rest", "pagination.mode"),
+        ({"mode": "page", "param": "page"}, "graphql", "pagination.mode"),
+        ({"mode": "page"}, "rest", "pagination.param"),
+        ({"mode": "page", "param": "page", "first": 2}, "rest", "pagination.first"),
+        ({"mode": "page", "param": "page", "size": 10}, "rest", "pagination.size_param"),
+        ({"mode": "page", "param": "page", "size_param": "per_page"}, "rest", "pagination.size"),
+        ({"mode": "offset", "param": "offset", "size_param": "limit"}, "rest", "pagination.size"),
+        ({**OFFSET, "size": 0}, "rest", "pagination.size"),
+        ({"mode": "cursor", "param": "cursor"}, "rest", "pagination.cursor"),
+        ({**CURSOR, "cursor": "meta..next"}, "rest", "pagination.cursor"),
+        ({**LINK, "max_pages": 1001}, "rest", "pagination.max_pages"),
+        ({**LINK, "max_pages": 0}, "rest", "pagination.max_pages"),
+        ({"mode": "relay", "page_info": "p"}, "graphql", "pagination.items"),
+        ({"mode": "relay", "items": "p.nodes"}, "graphql", "pagination.page_info"),
+        ({**RELAY, "variable": "$after"}, "graphql", "pagination.variable"),
+    ],
+)
+def test_reglage_mal_forme(data: Any, fmt: str, field_: str) -> None:
+    with pytest.raises(RestRequestError) as refused:
+        parse_pagination(data, fmt)
+    assert (refused.value.code, refused.value.field) == ("import_api_pagination_invalid", field_)
+
+
+def test_chemins_json_et_en_tete_link() -> None:
+    data = {"data": {"results": [1, 2]}, "liste": [{"a": "x"}]}
+    assert lookup(data, "data.results") == [1, 2]
+    assert lookup(data, "$.liste.0.a") == "x"
+    assert lookup(data, "") is data
+    assert replaced(data, "data.results", [1, 2, 3]) == {**data, "data": {"results": [1, 2, 3]}}
+    assert data["data"]["results"] == [1, 2]  # l'original n'est pas touché
+    base = "https://api.exemple.fr/v1/pays?page=1"
+    github = (
+        '<https://api.exemple.fr/v1/pays?page=2>; rel="next", '
+        '<https://api.exemple.fr/v1/pays?page=9>; rel="last"'
+    )
+    assert next_link([github], base) == "https://api.exemple.fr/v1/pays?page=2"
+    # Plusieurs en-têtes, plusieurs relations, référence relative.
+    assert next_link(['<?page=1>; rel="prev"', '</v1/pays?page=3>; rel="last next"'], base) == (
+        "https://api.exemple.fr/v1/pays?page=3"
+    )
+    assert next_link(['<https://a.fr/x>; rel="last"'], base) is None
+    assert next_link([], base) is None
+
+
+# --- La boucle : chaque mode, sur les serveurs locaux ---------------------------------------------
+
+
+def test_numero_de_page_trois_pages_puis_une_vide(api: PagedApi) -> None:
+    """Critère 1 : 3 pages de 2 éléments, puis 1 page vide : 6 éléments, 4 appels."""
+    collected = _rest(api, "/pages", PAGE)
+    assert collected.response.data == ITEMS
+    assert collected.pages == 4
+    assert api.paths() == [f"/pages?page={n}&per_page=2" for n in range(1, 5)]
+    # Le secret part à chaque page.
+    assert all(r["headers"]["Authorization"] == f"Bearer {TOKEN}" for r in api.received)
+
+
+def test_cumul_dans_la_reponse_de_la_premiere_page(api: PagedApi) -> None:
+    """Le tableau du chemin des éléments de la première page reçoit tous les éléments ;
+    le reste de la première réponse est gardé tel quel."""
+    setting = {"mode": "page", "items": "items", "param": "page", "first": 1}
+    collected = _rest(api, "/pages-enveloppe", setting)
+    assert collected.response.data == {"items": ITEMS, "meta": {"page": 1}}
+    assert json.loads(collected.response.content) == collected.response.data
+    # Sans taille demandée : l'arrêt vient de la page vide.
+    assert collected.pages == 4
+
+
+@pytest.mark.parametrize(
+    ("path", "setting", "calls"),
+    [
+        ("/offset", OFFSET, [f"offset={n}&limit=2" for n in (0, 2, 4, 6)]),
+        ("/curseur", CURSOR, ["", "cursor=c2", "cursor=c4"]),
+        ("/lien", LINK, ["", "page=2", "page=3"]),
+    ],
+)
+def test_decalage_curseur_et_en_tete_link(
+    api: PagedApi, path: str, setting: dict[str, Any], calls: list[str]
+) -> None:
+    """Critère 2 (REST) : 6 éléments cumulés, chaque mode trouve la page suivante."""
+    collected = _rest(api, path, setting)
+    items = collected.response.data if setting["items"] == "" else collected.response.data["items"]
+    assert items == ITEMS
+    # Décalage : 3 pages pleines, puis la page vide qui arrête.
+    assert [urlsplit(p).query for p in api.paths()] == calls
+
+
+def test_connexion_relay(api: PagedApi) -> None:
+    """Critère 2 (GraphQL) : `pageInfo.endCursor` passé dans la variable `after`, jusqu'à
+    `hasNextPage` faux ; le contenu de `data` reçoit les 6 nœuds."""
+    collected = _relay(api)
+    assert collected.response.data["nodes"] == ITEMS
+    assert collected.response.data["pageInfo"] == {"hasNextPage": True, "endCursor": "c2"}
+    assert [r["body"]["variables"] for r in api.received] == [{}, {"after": "c2"}, {"after": "c4"}]
+    assert collected.pages == 3
+
+
+def test_tester_n_appelle_que_la_premiere_page(api: PagedApi) -> None:
+    """Critère 3 : la première page telle quelle, et la page suivante trouvée."""
+    first = _rest(api, "/pages", PAGE, only_first=True)
+    assert (first.response.data, first.pages, first.next) == (ITEMS[:2], 1, "2")
+    assert len(api.received) == 1
+    assert _rest(api, "/curseur", CURSOR, only_first=True).next == "c2"
+    assert _rest(api, "/lien", LINK, only_first=True).next == f"{api.url}/lien?page=2"
+    assert _relay(api, only_first=True).next == "c2"
+    # Une seule page : la page renvoie moins que la taille demandée.
+    single = _rest(api, "/pages", {**PAGE, "size": 10}, only_first=True)
+    assert (single.next, len(single.response.data)) == (None, 6)
+
+
+def test_premiere_requete_numero_et_taille_remplaces() -> None:
+    request = parse_request(
+        {"url": "https://a.fr/pays?page=7&q=x", "query": [["per_page", "100"], ["tri", "nom"]]}
+    )
+    sent = first_request(request, parse_pagination(PAGE, "rest"))
+    assert (sent.url, sent.query) == (
+        "https://a.fr/pays?q=x",
+        (("per_page", "2"), ("tri", "nom"), ("page", "1")),
+    )
+
+
+def test_aucune_pagination_identique_a_un_appel(api: PagedApi) -> None:
+    """Critère 9 : « Aucune » rend exactement ce que rendait l'appel unique."""
+    request = parse_request({"url": f"{api.url}/pages-enveloppe"})
+    one = rest_call(request, AUTH)
+    collected = fetch_pages(request, AUTH, NO_PAGINATION)
+    assert (collected.response.data, collected.response.content, collected.pages) == (
+        one.data,
+        one.content,
+        1,
+    )
+    graphql_request = parse_graphql_request({"url": f"{api.url}/graphql", "query": RELAY_QUERY})
+    assert fetch_pages(graphql_request, AUTH, NO_PAGINATION).response.data == (
+        graphql_call(graphql_request, AUTH).data
+    )
+
+
+# --- Arrêts en erreur : rien n'est rendu ----------------------------------------------------------
+
+
+def test_limite_de_pages_atteinte(api: PagedApi) -> None:
+    """Critère 4 : limite 2, serveur de 5 pages : erreur avec le nombre de pages lues."""
+    with pytest.raises(RestError) as refused:
+        _rest(api, "/cinq", {**PAGE, "max_pages": 2})
+    assert (refused.value.code, refused.value.detail) == (
+        "import_api_too_many_pages",
+        {"pages": 2, "limit": 2},
+    )
+    assert len(api.received) == 2
+
+
+@pytest.mark.parametrize(
+    ("path", "cause", "args"),
+    [
+        ("/panne", "import_rest_status", {"http_status": 500}),
+        ("/pas-json", "import_rest_not_json", {"excerpt": "<html>maintenance</html>"}),
+        ("/lente", "import_rest_timeout", {"timeout_ms": 300}),
+    ],
+)
+def test_page_en_erreur_au_milieu(
+    api: PagedApi, path: str, cause: str, args: dict[str, Any]
+) -> None:
+    """Critère 5 : le numéro de la page et la cause (l'erreur de l'appel et ses détails)."""
+    with pytest.raises(RestError) as refused:
+        _rest(api, path, PAGE, request={"options": {"timeout_ms": 300}})
+    assert refused.value.code == "import_api_page_failed"
+    assert (refused.value.detail["page"], refused.value.detail["cause"]) == (2, cause)
+    assert {k: refused.value.detail[k] for k in args} == args
+
+
+def test_page_suivante_vers_un_autre_hote_refusee(apis: tuple[PagedApi, PagedApi]) -> None:
+    """Critère 6 : `rel="next"` vers un autre hôte (ici un autre port) : refusé, et le
+    serveur de cet hôte ne reçoit aucune requête."""
+    api, other = apis
+    with pytest.raises(RestError) as refused:
+        _rest(api, "/lien-ailleurs", LINK)
+    assert refused.value.code == "import_api_next_foreign"
+    assert refused.value.detail["page"] == 1
+    assert refused.value.detail["port"] == int(other.url.rsplit(":", 1)[1])
+    assert other.received == []
+    assert len(api.received) == 1
+
+
+def test_autre_schema_refuse(api: PagedApi, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`https` vers `http` (ou l'inverse) : refusé de même."""
+    monkeypatch.setattr(
+        api_pages, "next_link", lambda _values, base: base.replace("http://", "https://")
+    )
+    with pytest.raises(RestError) as refused:
+        _rest(api, "/lien", LINK)
+    assert (refused.value.code, refused.value.detail["scheme"]) == (
+        "import_api_next_foreign",
+        "https",
+    )
+
+
+def test_curseur_qui_revient_a_la_meme_valeur(api: PagedApi) -> None:
+    """Critère 7 : le même curseur deux fois de suite : arrêt en erreur (boucle)."""
+    with pytest.raises(RestError) as refused:
+        _rest(api, "/curseur-boucle", CURSOR)
+    assert (refused.value.code, refused.value.detail) == (
+        "import_api_pagination_loop",
+        {"page": 2, "value": "c2"},
+    )
+    assert len(api.received) == 2
+
+
+@pytest.mark.parametrize(
+    ("path", "setting", "code", "detail"),
+    [
+        ("/pas-un-tableau", {**CURSOR}, "import_api_items_not_list", {"kind": "object"}),
+        ("/curseur", {**CURSOR, "items": "resultats"}, "import_api_items_missing", {}),
+        ("/pages-enveloppe", PAGE, "import_api_items_not_list", {"path": "$"}),
+    ],
+)
+def test_chemin_des_elements_absent_ou_pas_un_tableau(
+    api: PagedApi, path: str, setting: dict[str, Any], code: str, detail: dict[str, Any]
+) -> None:
+    """Critère 8 : erreur claire, dès la première page (donc aussi à Tester)."""
+    for only_first in (True, False):
+        with pytest.raises(RestError) as refused:
+            _rest(api, path, setting, only_first=only_first)
+        assert refused.value.code == code
+        assert refused.value.detail["page"] == 1
+        assert {k: refused.value.detail[k] for k in detail} == detail
+
+
+def test_relay_sans_variable_declaree_ni_page_info(api: PagedApi) -> None:
+    request = parse_graphql_request(
+        {"url": f"{api.url}/graphql", "query": "query { pays { nodes { code } } }"}
+    )
+    with pytest.raises(RestError) as refused:
+        fetch_pages(request, AUTH, parse_pagination(RELAY, "graphql"))
+    assert (refused.value.code, refused.value.detail) == (
+        "import_api_relay_variable",
+        {"variable": "after"},
+    )
+    assert api.received == []  # refusé avant tout appel
+    with pytest.raises(RestError) as missing:
+        _relay(api, {**RELAY, "page_info": "pays.infos"})
+    assert (missing.value.code, missing.value.detail["path"]) == (
+        "import_api_page_info_missing",
+        "pays.infos",
+    )
+
+
+def test_limite_de_taille_totale(api: PagedApi, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api_pages, "MAX_TOTAL_BYTES", 150)
+    with pytest.raises(RestError) as refused:
+        _rest(api, "/pages", PAGE)
+    assert (refused.value.code, refused.value.detail) == (
+        "import_api_total_too_large",
+        {"limit": 150, "pages": 3},
+    )
+
+
+def test_secret_masque_dans_l_adresse_suivante(
+    api: PagedApi, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Critère 10 : une adresse `next` qui contient le jeton n'est montrée que masquée ;
+    elle est suivie telle quelle (même hôte)."""
+    first = _rest(api, "/lien-jeton", LINK, only_first=True)
+    assert first.next == f"{api.url}/lien-jeton?page=2&access_token=***"
+    collected = _rest(api, "/lien-jeton", LINK)
+    assert collected.response.data == ITEMS
+    assert f"access_token={TOKEN}" in api.received[-1]["path"]
+    assert TOKEN not in collected.response.content
+    logs = capfd.readouterr()
+    assert "import_rest_call" in logs.out + logs.err
+    assert TOKEN not in logs.out + logs.err
+
+
+# --- Par l'API : Tester, essai, import ------------------------------------------------------------
+
+
+@pytest.fixture
+async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+    api_space = await make_api_space(client, app, tmp_path)
+    forge_edit(
+        api_space,
+        {
+            model_path("pays"): dump_model(MODEL),
+            values_path("pays"): dump_values(MODEL, [{"code": "DE", "nom": "Allemagne"}]),
+        },
+    )
+    secret = await client.post(
+        "/api/secrets",
+        json={"slug": "jeton-pays", "label": "Jeton", "category": "api_token", "value": TOKEN},
+    )
+    assert secret.status_code == 201, secret.text
+    return api_space
+
+
+def _ref(space: ApiSpace, rest: str = "") -> str:
+    return f"{space.base}/referentiels/pays/imports/api{rest}"
+
+
+async def _declare(
+    space: ApiSpace,
+    request: dict[str, Any],
+    pagination: dict[str, Any] | None,
+    template: str = PAYS_TEMPLATE,
+    fmt: str = "rest",
+) -> None:
+    """Un import par API, sans contrat (facultatif), avec son réglage de pagination."""
+    created = await space.client.post(
+        f"{space.base}/referentiels/pays/imports",
+        json={"label": "Depuis l'API", "slug": "api", "format": fmt},
+    )
+    assert created.status_code == 201, created.text
+    saved = await space.client.put(
+        _ref(space, f"/{fmt}"),
+        json={"request": request, "secret": "jeton-pays", "pagination": pagination},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["pagination"] == pagination_document(parse_pagination(pagination, fmt))
+    written = await space.client.put(_ref(space, "/template"), json={"template": template})
+    assert written.status_code == 200, written.text
+
+
+async def _values(space: ApiSpace) -> set[str]:
+    listed = await space.client.get(f"{space.base}/referentiels/pays/valeurs")
+    return {v["code"] for v in listed.json()["values"]}
+
+
+async def _journal_count(app: FastAPI) -> int:
+    async with app.state.pool.acquire() as conn:
+        count: int = await conn.fetchval(
+            "SELECT count(*) FROM audit_log WHERE object_type = 'referentiel_import'"
+        )
+    return count
+
+
+async def test_numero_de_page_tester_essai_import_par_l_api(
+    app: FastAPI, space: ApiSpace, api: PagedApi
+) -> None:
+    """Critères 1 et 3 : Tester lit la première page et dit la suivante ; l'essai voit
+    6 éléments ; l'import les écrit avec le template inchangé et le journal note 4 pages."""
+    await _declare(space, {"url": f"{api.url}/pages"}, PAGE)
+    tested = await space.client.post(_ref(space, "/rest/tester"))
+    assert tested.status_code == 200, tested.text
+    result = tested.json()
+    assert (result["count"], result["pagination"], result["next"]) == (2, "page", "2")
+    assert json.loads(result["content"]) == ITEMS[:2]
+    assert len(api.received) == 1
+    trial = await space.client.post(_ref(space, "/essai"), json={"template": PAYS_TEMPLATE})
+    assert trial.status_code == 200, trial.text
+    assert (trial.json()["lines"], trial.json()["new"], trial.json()["errors"]) == (6, 6, 0)
+    done = await space.client.post(_ref(space, "/import"))
+    assert done.status_code == 200, done.text
+    assert done.json()["new"] == 6
+    assert await _values(space) == {"DE", *(i["code"] for i in ITEMS)}
+    run = await space.client.get(_ref(space, f"/executions/{done.json()['run_id']}"))
+    assert run.json()["pages"] == 4
+    declaration = await _draft(app, "referentiels/pays/imports/api.yaml")
+    assert "pagination:" in declaration and "per_page" in declaration
+
+
+async def test_une_seule_page_et_reglage_affiche(space: ApiSpace, api: PagedApi) -> None:
+    """Critère 3 : « une seule page » (`next` nul) ; le réglage affiché, non enregistré,
+    s'applique à Tester ; sans pagination, `next` est nul aussi."""
+    await _declare(space, {"url": f"{api.url}/pages"}, None)
+    plain = (await space.client.post(_ref(space, "/rest/tester"))).json()
+    assert (plain["pagination"], plain["next"], plain["count"]) == ("none", None, 2)
+    shown = {
+        "request": {"url": f"{api.url}/pages"},
+        "secret": "jeton-pays",
+        "pagination": {**PAGE, "size": 10},
+    }
+    single = (await space.client.post(_ref(space, "/rest/tester"), json=shown)).json()
+    assert (single["pagination"], single["next"], single["count"]) == ("page", None, 6)
+    bad = {**shown, "pagination": {"mode": "page"}}
+    refused = await space.client.post(_ref(space, "/rest/tester"), json=bad)
+    assert (refused.status_code, refused.json()["error"]) == (400, "import_api_pagination_invalid")
+    assert refused.json()["error_args"]["field"] == "pagination.param"
+    saved = await space.client.put(_ref(space, "/rest"), json=bad)
+    assert (saved.status_code, saved.json()["error"]) == (400, "import_api_pagination_invalid")
+
+
+@pytest.mark.parametrize(
+    ("path", "setting", "template", "written"),
+    [
+        ("/offset", OFFSET, PAYS_TEMPLATE, {i["code"] for i in ITEMS}),
+        ("/lien", LINK, PAYS_TEMPLATE, {i["code"] for i in ITEMS}),
+        # Le curseur est dans la réponse : le tableau est dans `items`, et la réponse
+        # cumulée est une seule ligne ; son 6e élément vient de la 3e page.
+        ("/curseur", CURSOR, '{"code": $.items[5].code, "nom": $.items[5].nom}', {"P6"}),
+    ],
+)
+async def test_autres_modes_essai_et_import_par_l_api(
+    space: ApiSpace,
+    api: PagedApi,
+    path: str,
+    setting: dict[str, Any],
+    template: str,
+    written: set[str],
+) -> None:
+    """Critère 2 (REST) par l'API : l'essai et l'import lisent toutes les pages."""
+    await _declare(space, {"url": f"{api.url}{path}"}, setting, template)
+    trial = await space.client.post(_ref(space, "/essai"), json={"template": template})
+    assert trial.status_code == 200, trial.text
+    assert (trial.json()["new"], trial.json()["errors"]) == (len(written), 0)
+    done = await space.client.post(_ref(space, "/import"))
+    assert done.status_code == 200, done.text
+    assert await _values(space) == {"DE", *written}
+
+
+async def test_relay_par_l_api(space: ApiSpace, api: PagedApi) -> None:
+    """Critère 2 (GraphQL) par l'API : Tester dit le curseur suivant ; l'essai et l'import
+    lisent les 3 pages (le 6e nœud vient de la 3e)."""
+    template = '{"code": $.nodes[5].code, "nom": $.nodes[5].nom}'
+    await _declare(
+        space, {"url": f"{api.url}/graphql", "query": RELAY_QUERY}, RELAY, template, "graphql"
+    )
+    tested = (await space.client.post(_ref(space, "/graphql/tester"))).json()
+    assert (tested["pagination"], tested["next"]) == ("relay", "c2")
+    assert len(json.loads(tested["content"])["nodes"]) == 2
+    trial = await space.client.post(_ref(space, "/essai"), json={"template": template})
+    assert (trial.json()["new"], trial.json()["errors"]) == (1, 0)
+    done = await space.client.post(_ref(space, "/import"))
+    assert done.status_code == 200, done.text
+    assert await _values(space) == {"DE", "P6"}
+
+
+@pytest.mark.parametrize(
+    ("path", "setting", "code", "args"),
+    [
+        ("/cinq", {**PAGE, "max_pages": 2}, "import_api_too_many_pages", {"pages": 2}),
+        ("/panne", PAGE, "import_api_page_failed", {"page": 2, "cause": "import_rest_status"}),
+        ("/curseur-boucle", CURSOR, "import_api_pagination_loop", {"page": 2, "value": "c2"}),
+        ("/lien-ailleurs", LINK, "import_api_next_foreign", {"page": 1}),
+    ],
+)
+async def test_erreur_rien_n_est_importe(
+    app: FastAPI,
+    space: ApiSpace,
+    apis: tuple[PagedApi, PagedApi],
+    path: str,
+    setting: dict[str, Any],
+    code: str,
+    args: dict[str, Any],
+) -> None:
+    """Critères 4 à 7 par l'API : erreur nommée à l'essai et à l'import, rien n'est
+    importé ni journalisé ; l'autre hôte ne reçoit rien."""
+    api, other = apis
+    await _declare(space, {"url": f"{api.url}{path}"}, setting)
+    for answer in (
+        await space.client.post(_ref(space, "/essai"), json={"template": PAYS_TEMPLATE}),
+        await space.client.post(_ref(space, "/import")),
+    ):
+        assert answer.status_code in (422, 502), answer.text
+        assert answer.json()["error"] == code
+        assert {k: answer.json()["error_args"][k] for k in args} == args
+    assert await _values(space) == {"DE"}
+    assert await _journal_count(app) == 0
+    assert other.received == []
+
+
+async def test_chemin_des_elements_a_tester_et_a_l_essai(space: ApiSpace, api: PagedApi) -> None:
+    """Critère 8 par l'API."""
+    await _declare(space, {"url": f"{api.url}/pas-un-tableau"}, CURSOR)
+    for answer in (
+        await space.client.post(_ref(space, "/rest/tester")),
+        await space.client.post(_ref(space, "/essai"), json={"template": PAYS_TEMPLATE}),
+    ):
+        assert answer.status_code == 422, answer.text
+        assert answer.json() == {
+            "error": "import_api_items_not_list",
+            "error_args": {"path": "items", "page": 1, "kind": "object"},
+        }
+
+
+async def test_secret_nulle_part_en_clair(
+    app: FastAPI, space: ApiSpace, api: PagedApi, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Critère 10 : le serveur renvoie un `next` qui contient le jeton ; ni Tester, ni
+    l'essai, ni l'import, ni la déclaration, ni le journal, ni les logs ne le montrent."""
+    await _declare(space, {"url": f"{api.url}/lien-jeton"}, LINK)
+    tested = await space.client.post(_ref(space, "/rest/tester"))
+    assert tested.json()["next"] == f"{api.url}/lien-jeton?page=2&access_token=***"
+    trial = await space.client.post(_ref(space, "/essai"), json={"template": PAYS_TEMPLATE})
+    assert trial.json()["new"] == 6
+    done = await space.client.post(_ref(space, "/import"))
+    assert done.status_code == 200, done.text
+    run = await space.client.get(_ref(space, f"/executions/{done.json()['run_id']}"))
+    assert run.json()["pages"] == 3
+    detail = await space.client.get(_ref(space))
+    for answer in (tested, trial, done, run, detail):
+        assert TOKEN not in answer.text
+    stored = await _everything_stored(app)
+    assert "referentiel_import" in stored and TOKEN not in stored
+    logs = capfd.readouterr()
+    assert TOKEN not in logs.out + logs.err

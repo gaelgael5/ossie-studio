@@ -17,15 +17,14 @@ hôte injoignable, réponse trop lourde ou non JSON), même masquage du secret.
   qui les liste, **rien n'est importé**, même si `data` est partiellement rempli. Sinon,
   le contenu de `data` passe dans l'aperçu, l'essai et l'import (`content_of`) ;
 - **Une page à la fois** : `fetch_page` fait un appel et rend la réponse (statut,
-  `data` brute). La pagination n'est pas codée (ticket à part, commun à REST et
-  GraphQL) : une boucle pourra appeler `fetch_page` page après page, le curseur
-  (`pageInfo.endCursor`) passé en variable (`dataclasses.replace(request, variables=…)`).
+  `data` brute). La pagination (ticket 1d19915c, mode « connexion Relay ») est la boucle
+  commune à REST et GraphQL (`api_pages`) : elle appelle `fetch_page` page après page, le
+  curseur (`pageInfo.endCursor`) passé en variable.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +35,7 @@ from urban_http import AuthSpec, ExecuteResult, HttpRequestModel, execute
 from ossie_studio.contrats.format import FORMAT_GRAPHQL, Contract
 from ossie_studio.imports import rest
 from ossie_studio.imports.graphql_request import GraphQLRequest, operation_of, parse_document
-from ossie_studio.imports.rest import Exchange, RestError, RestResponse
+from ossie_studio.imports.rest import Exchange, Page, RestError, RestResponse
 from ossie_studio.imports.rest_request import RestRequest
 from ossie_studio.parsers import graphql as contracts
 from ossie_studio.parsers.base import ParserError
@@ -118,13 +117,9 @@ def _errors_refusal(errors: list[Any], sent: Exchange) -> RestError:
     )
 
 
-@dataclass(frozen=True)
-class GraphQLPage:
-    """Une réponse GraphQL sans `errors` : l'appel (statut, durée) et `data` telle que
-    l'API l'a rendue (secret masqué), pour l'aperçu ou une future pagination."""
-
-    sent: Exchange
-    data: Any
+# Une réponse GraphQL sans `errors` : l'appel (statut, durée) et `data` telle que l'API
+# l'a rendue (secret masqué ; `raw` non masquée, pour trouver la page suivante).
+GraphQLPage = Page
 
 
 def fetch_page(
@@ -149,7 +144,8 @@ def fetch_page(
         if isinstance(errors, list) and errors:
             raise _errors_refusal(errors, sent)
         raise rest.status_error(sent)
-    payload = rest.decode(sent)
+    raw = rest.read_json(sent)
+    payload = rest.scrub(raw, sent.forms)
     if not isinstance(payload, dict) or ("data" not in payload and "errors" not in payload):
         raise RestError(
             "import_graphql_not_graphql",
@@ -160,7 +156,7 @@ def fetch_page(
     errors = payload.get("errors")
     if errors:
         raise _errors_refusal(errors if isinstance(errors, list) else [errors], sent)
-    return GraphQLPage(sent, payload.get("data"))
+    return GraphQLPage(sent, payload.get("data"), raw.get("data"))
 
 
 def content_of(data: Any) -> Any:

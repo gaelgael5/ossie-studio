@@ -7,6 +7,9 @@ import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { ImportContractPicker } from './ImportContractDialog'
 import { ApiSecretPanel, ApiSecretSelect, ApiTestRow, CurlBlock, useApiSecret } from './ApiSourceParts'
+import { ApiPaginationFields, paginationNote, withPaginationNote } from './ApiPagination'
+import { checkPagination, firstPageRequest, paginationDocument } from './apiPagination'
+import type { PaginationDraft } from './apiPagination'
 import { restCurl } from './restRequest'
 import type { RestParse } from './restRequest'
 
@@ -16,7 +19,8 @@ import type { RestParse } from './restRequest'
 // dessous apparaît un JSON de requêtage […] l'équivalent d'appel REST, un curl. »
 // « Tester » demande l'appel au SERVEUR (jamais depuis le navigateur) ; sa réponse
 // remplit l'aperçu. Secret, curl et « Tester » : `ApiSourceParts`, partagés avec le
-// format « GraphQL » (ticket 28032759).
+// format « GraphQL » (ticket 28032759) ; réglage de pagination : `ApiPagination`
+// (ticket 1d19915c), le curl est alors celui de la première page.
 
 /** Ce que l'écran tient en attente jusqu'à « Enregistrer ». */
 export interface RestDraft {
@@ -25,6 +29,8 @@ export interface RestDraft {
   /** La requête JSON telle que tapée (peut être mal formée). */
   text: string
   secret: string
+  /** Le réglage de pagination (ticket 1d19915c). */
+  pagination: PaginationDraft
 }
 
 export function RestSource({
@@ -70,7 +76,11 @@ export function RestSource({
       : parsed.problem.field === ''
         ? t('refImportRestNotObject')
         : t(`errors.${parsed.problem.code}`, { field: parsed.problem.field })
-  const curl = parsed.ok ? restCurl(parsed.request, secret.auth) : ''
+  const paginationProblems = checkPagination(draft.pagination, 'rest')
+  const paging = paginationProblems.length === 0 ? paginationDocument(draft.pagination) : null
+  const curl = parsed.ok
+    ? withPaginationNote(restCurl(firstPageRequest(parsed.request, paging), secret.auth), paginationNote(t, paging))
+    : ''
   return (
     <section className="stack import-rest" aria-label={t('refImportRestTitle')}>
       <div className="form-grid">
@@ -139,8 +149,21 @@ export function RestSource({
           {t('refImportRestRequestHint')}
         </span>
       </div>
+      <ApiPaginationFields
+        format="rest"
+        draft={draft.pagination}
+        readOnly={readOnly}
+        problems={paginationProblems}
+        onChange={(pagination) => onDraft({ ...draft, pagination })}
+      />
       <CurlBlock curl={curl} />
-      <ApiTestRow onTest={onTest} testing={testing} disabled={!parsed.ok || secret.missing} tested={tested} testError={testError} />
+      <ApiTestRow
+        onTest={onTest}
+        testing={testing}
+        disabled={!parsed.ok || secret.missing || paginationProblems.length > 0}
+        tested={tested}
+        testError={testError}
+      />
     </section>
   )
 }

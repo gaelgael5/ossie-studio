@@ -41,6 +41,7 @@ from ossie_studio.doc_index.queue import IMPORT, request_pass
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.errors import ApiError
 from ossie_studio.imports import files
+from ossie_studio.imports.api_pages import Collected, fetch_pages
 from ossie_studio.imports.columns import (
     compare,
     effective_mapping,
@@ -80,7 +81,6 @@ from ossie_studio.imports.engine import (
     transform,
 )
 from ossie_studio.imports.error_report import errors_csv
-from ossie_studio.imports.graphql_api import call as graphql_call
 from ossie_studio.imports.graphql_api import check_request, contract_schema, request_errors
 from ossie_studio.imports.graphql_api import shown_target as graphql_target
 from ossie_studio.imports.graphql_request import GraphQLRequest, parse_graphql_request
@@ -94,15 +94,19 @@ from ossie_studio.imports.journal import (
     read_run,
     record_import,
 )
+from ossie_studio.imports.pagination import (
+    NO_PAGINATION,
+    Pagination,
+    pagination_document,
+    parse_pagination,
+)
 from ossie_studio.imports.provenance import read_created, write_created
 from ossie_studio.imports.rest import (
     SECRET_AUTH,
     RestError,
-    RestResponse,
     auth_for,
     shown_target,
 )
-from ossie_studio.imports.rest import call as rest_call
 from ossie_studio.imports.rest_request import (
     RestRequest,
     RestRequestError,
@@ -139,6 +143,8 @@ class RestBody(BaseModel):
     operation: str = Field(default="", max_length=500)
     request: dict[str, Any] | None = None
     secret: str = Field(default="", max_length=64)
+    # Le réglage de pagination (ticket 1d19915c, `pagination`) ; absent : « Aucune ».
+    pagination: dict[str, Any] | None = None
 
 
 class RenameBody(BaseModel):
@@ -293,7 +299,12 @@ ApiRequest = RestRequest | GraphQLRequest
 def _rest_fields(decl: ImportDeclaration) -> dict[str, Any]:
     if decl.format not in API_FORMATS:
         return {}
-    return {"operation": decl.operation, "request": decl.request, "secret": decl.secret}
+    return {
+        "operation": decl.operation,
+        "request": decl.request,
+        "secret": decl.secret,
+        "pagination": decl.pagination,
+    }
 
 
 async def _rest_state(conn: Any, decl: ImportDeclaration) -> dict[str, Any]:
@@ -318,6 +329,15 @@ def _api_request(fmt: str, data: dict[str, Any] | None) -> ApiRequest:
         raise ApiError(exc.code, status_code=400, field=exc.field, **exc.detail) from None
 
 
+def _api_pagination(fmt: str, data: dict[str, Any] | None) -> Pagination:
+    """Le réglage de pagination (ticket 1d19915c) ; mal formé : refus nommé (400) avec le
+    champ en cause, aucun appel ne part."""
+    try:
+        return parse_pagination(data, fmt)
+    except RestRequestError as exc:
+        raise ApiError(exc.code, status_code=400, field=exc.field) from None
+
+
 def _api_document(request: ApiRequest) -> dict[str, Any]:
     """La requête telle que la déclaration l'écrit."""
     if isinstance(request, GraphQLRequest):
@@ -333,6 +353,8 @@ class _RestCall:
     # GraphQL : le schéma du contrat, qui valide la requête avant l'appel (sans contrat :
     # la syntaxe seule, vérifiée à la lecture de la requête).
     schema: GraphQLSchema | None = None
+    # La pagination (ticket 1d19915c) ; « Aucune » : un appel, une réponse.
+    pagination: Pagination = NO_PAGINATION
 
     @property
     def target(self) -> str:
@@ -347,9 +369,17 @@ def _rest_settings(decl: ImportDeclaration, shown: RestBody | None) -> _RestCall
     enregistrés."""
     if shown is not None:
         return _RestCall(
-            _api_request(decl.format, shown.request), shown.secret.strip(), shown.contract.strip()
+            _api_request(decl.format, shown.request),
+            shown.secret.strip(),
+            shown.contract.strip(),
+            pagination=_api_pagination(decl.format, shown.pagination),
         )
-    return _RestCall(_api_request(decl.format, decl.request), decl.secret, decl.contract)
+    return _RestCall(
+        _api_request(decl.format, decl.request),
+        decl.secret,
+        decl.contract,
+        pagination=_api_pagination(decl.format, decl.pagination),
+    )
 
 
 def _api_settings(root: Path, decl: ImportDeclaration, shown: RestBody | None) -> _RestCall:
@@ -388,10 +418,15 @@ def _api_read(
     return read
 
 
-async def _rest_fetch(conn: Any, crypto: Any, settings: _RestCall) -> RestResponse:
-    """Fait l'appel (dans un fil, urllib est bloquant) avec le secret désigné. GraphQL :
-    la requête est d'abord vérifiée par rapport au contrat. Requête invalide ou secret
-    supprimé depuis : refus nommé, aucun appel ne part."""
+async def _rest_fetch(
+    conn: Any, crypto: Any, settings: _RestCall, *, only_first: bool = False
+) -> Collected:
+    """Fait l'appel (dans un fil, urllib est bloquant) avec le secret désigné : toutes les
+    pages du réglage de pagination (ticket 1d19915c), cumulées en une réponse ; la première
+    seulement pour « Tester » (`only_first`). GraphQL : la requête est d'abord vérifiée par
+    rapport au contrat. Requête invalide ou secret supprimé depuis : refus nommé, aucun
+    appel ne part. Une page en erreur, la limite de pages atteinte : refus nommé, rien
+    n'est rendu (donc rien n'est importé)."""
     try:
         if isinstance(settings.request, GraphQLRequest) and settings.schema is not None:
             check_request(settings.schema, settings.request, settings.contract)
@@ -409,9 +444,9 @@ async def _rest_fetch(conn: Any, crypto: Any, settings: _RestCall) -> RestRespon
                 exc.code, status_code=exc.status, secret=settings.secret, **exc.detail
             ) from None
     try:
-        if isinstance(settings.request, GraphQLRequest):
-            return await asyncio.to_thread(graphql_call, settings.request, auth)
-        return await asyncio.to_thread(rest_call, settings.request, auth)
+        return await asyncio.to_thread(
+            fetch_pages, settings.request, auth, settings.pagination, only_first=only_first
+        )
     except RestError as exc:
         raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None
 
@@ -428,7 +463,8 @@ def _shown_rest(text: str | None) -> RestBody | None:
 
 
 def _rest_shown_differs(decl: ImportDeclaration, shown: RestBody | None) -> bool:
-    """Le journal signale un import fait avec une requête ou un secret non enregistrés."""
+    """Le journal signale un import fait avec une requête, un secret ou une pagination non
+    enregistrés."""
     if shown is None:
         return False
     request = (
@@ -436,7 +472,12 @@ def _rest_shown_differs(decl: ImportDeclaration, shown: RestBody | None) -> bool
         if shown.request is not None
         else None
     )
-    return request != decl.request or shown.secret.strip() != decl.secret
+    pagination = pagination_document(_api_pagination(decl.format, shown.pagination))
+    return (
+        request != decl.request
+        or shown.secret.strip() != decl.secret
+        or pagination != decl.pagination
+    )
 
 
 def _detected(decl: ImportDeclaration, raw: bytes) -> ImportDeclaration:
@@ -986,11 +1027,13 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         slug: str,
         body: RestBody,
     ) -> dict[str, object]:
-        """Enregistre le contrat, l'opération, la requête et la **référence** du secret
-        d'un format d'API dans la déclaration. La requête est vérifiée avant d'écrire
-        (forme, et syntaxe pour GraphQL) ; le secret n'est pas lu."""
+        """Enregistre le contrat, l'opération, la requête, la **référence** du secret et
+        le réglage de pagination d'un format d'API dans la déclaration. La requête et la
+        pagination sont vérifiées avant d'écrire (forme, et syntaxe pour GraphQL) ; le
+        secret n'est pas lu."""
         owner = owner_of(request)
         shown = _api_document(_api_request(fmt, body.request)) if body.request is not None else None
+        pagination = pagination_document(_api_pagination(fmt, body.pagination))
         contract = body.contract.strip()
         expected, wrong = _CONTRACT_FORMAT[fmt]
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
@@ -1011,6 +1054,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
                 operation=body.operation.strip(),
                 request=shown,
                 secret=body.secret.strip(),
+                pagination=pagination,
             )
             return files.write_import(
                 root, folder(owner), decl, imp.template, imp.example, create=False
@@ -1036,12 +1080,15 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         secret affichés, sinon ceux enregistrés) avec urban-http, et rend le statut, la
         durée et la réponse JSON (secret masqué), qui remplit l'aperçu à la place du
         fichier d'exemple. Rien n'est écrit : « Enregistrer » garde la réponse comme
-        exemple."""
+        exemple. Avec une pagination (ticket 1d19915c), la **première page** seulement :
+        `next` dit la page suivante trouvée (numéro, décalage, curseur ou adresse, secret
+        masqué), None s'il n'y en a pas ; le chemin des éléments y est vérifié."""
         owner = owner_of(request)
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
         imp, settings = await handle.read(_api_read(read_one(owner, slug), body, fmt=fmt))
         assert settings is not None  # format d'API vérifié à la lecture
-        answer = await _rest_fetch(conn, crypto, settings)
+        collected = await _rest_fetch(conn, crypto, settings, only_first=True)
+        answer = collected.response
         records = read_example(imp.declaration, answer.content.encode("utf-8")).records
         return {
             "status": answer.status,
@@ -1051,6 +1098,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             "content": answer.content,
             "count": len(records),
             "target": settings.target,
+            "pagination": settings.pagination.mode,
+            "next": collected.next,
         }
 
     @router.put("/{slug}/rest")
@@ -1189,8 +1238,9 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         target, current, imp, created, settings = await handle.read(read)
         deletion = body.deletion or imp.declaration.deletion
         if settings is not None:
-            # Formats d'API : l'essai refait l'appel décrit (tickets cca4fc61, 28032759).
-            answer = await _rest_fetch(conn, crypto, settings)
+            # Formats d'API : l'essai refait l'appel décrit (tickets cca4fc61, 28032759),
+            # toutes les pages cumulées (ticket 1d19915c).
+            answer = (await _rest_fetch(conn, crypto, settings)).response
             example = _example_of(imp, None, answer.content.encode("utf-8"))
         else:
             example = _example_of(imp, body.reading, _pending(body.example))
@@ -1232,7 +1282,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
 
         target, imp, settings = await handle.read(read)
         if raw is None and settings is not None:
-            answer = await _rest_fetch(conn, crypto, settings)
+            answer = (await _rest_fetch(conn, crypto, settings)).response
             raw = answer.content.encode("utf-8")
         example = _example_of(imp, None, raw)
         source = imp.template if template is None else template
@@ -1293,7 +1343,10 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
           échec (statut, délai, hôte injoignable, réponse non JSON) ou secret supprimé :
           refus nommé, rien n'est importé ;
         - **« GraphQL »** (ticket 28032759) : de même ; la requête est d'abord vérifiée
-          par rapport au contrat, et une réponse avec `errors` n'importe rien."""
+          par rapport au contrat, et une réponse avec `errors` n'importe rien ;
+        - **pagination** (ticket 1d19915c) : toutes les pages sont lues puis cumulées en une
+          réponse ; une page en erreur ou la limite de pages atteinte n'importe rien ; le
+          journal note le nombre de pages lues (`pages`)."""
         owner = owner_of(request)
         shown_reading: ReadingBody | None = None
         if reading is not None:
@@ -1325,9 +1378,12 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         )
         applied = template if template is not None else imp.template
         strategy: str = deletion or imp.declaration.deletion
+        pages: int | None = None
         if raw is None and settings is not None:
-            answer = await _rest_fetch(conn, crypto, settings)
-            raw, file_name = answer.content.encode("utf-8"), settings.target
+            collected = await _rest_fetch(conn, crypto, settings)
+            raw, file_name = collected.response.content.encode("utf-8"), settings.target
+            if settings.pagination.paged:
+                pages = collected.pages
         elif raw is None:
             raw, file_name = imp.example, shown_example_name(imp.declaration)
         example = _example_of(imp, shown_reading, raw)
@@ -1338,6 +1394,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         journal: dict[str, Any] = {"file": file_name, "deletion": strategy}
         if unsaved:
             journal["unsaved"] = True
+        if pages is not None:
+            journal["pages"] = pages
         if not done.writable:
             refused = report(target, current, done)
             await record_import(
@@ -1472,6 +1530,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             "at": run.at,
             "by": run.by,
             "file": run.detail.get("file", ""),
+            # Pages lues d'une API paginée (ticket 1d19915c) ; None : sans pagination.
+            "pages": run.detail.get("pages"),
             "deletion": deletion,
             "deletion_label": DELETION_LABELS.get(deletion, deletion),
             "outcome": run.detail.get("outcome", ""),

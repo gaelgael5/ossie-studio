@@ -377,3 +377,52 @@ describe('Imports — format « GraphQL » (ticket 28032759)', () => {
     expect(JSON.parse(String(form.get('rest')))).toMatchObject({ secret: 'jeton-pays', request: { variables: { limite: 50 } } })
   })
 })
+
+// Pagination des réponses (ticket 1d19915c) : une connexion Relay ; le serveur suit
+// `pageInfo.endCursor` dans la variable désignée. « Tester » n'appelle que la première page.
+describe('Imports par API — pagination GraphQL Relay (ticket 1d19915c)', () => {
+  const RELAY_QUERY = 'query($after: String) {\n  pays(first: 2, after: $after) {\n    nodes { code nom }\n    pageInfo { hasNextPage endCursor }\n  }\n}\n'
+  const modeSelect = () => screen.getByRole('combobox', { name: 'Mode de pagination' })
+  const box = (name: string) => screen.getByRole('textbox', { name })
+
+  it('Relay seulement ; chemins à régler ; la ligne du mode dans le curl ; « Tester » envoie le réglage, la vérification non', async () => {
+    const calls = setup({
+      detail: { request: { ...REQUEST, query: RELAY_QUERY } },
+      tester: { status: 200, body: { ...TESTED, pagination: 'relay', next: 'Y3Vyc2V1cjI=' } },
+    })
+    const user = userEvent.setup()
+    await screen.findByText('Requête conforme au contrat.')
+    expect(within(modeSelect()).getAllByRole('option').map((o) => o.textContent)).toEqual(['Aucune', 'Connexion Relay (pageInfo)'])
+    await user.selectOptions(modeSelect(), 'relay')
+    // Les chemins sont requis : rien ne part tant qu'ils manquent.
+    expect(screen.getByRole('alert')).toHaveTextContent('Réglage de pagination à corriger : Chemin des éléments, Chemin de pageInfo.')
+    expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
+    fireEvent.change(box('Chemin des éléments'), { target: { value: 'pays.nodes' } })
+    fireEvent.change(box('Chemin de pageInfo'), { target: { value: 'pays.pageInfo' } })
+    expect(box('Variable du curseur')).toHaveValue('after')
+    expect(curlBlock()).toHaveTextContent(
+      '# Pagination : connexion Relay, « pays.pageInfo.endCursor » passé dans $after ; le serveur lit les pages suivantes (100 au plus).',
+    )
+    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.exemple.fr/graphql'")
+    await user.click(screen.getByRole('button', { name: 'Tester' }))
+    expect(
+      await screen.findByText('Page suivante trouvée : Y3Vyc2V1cjI=. L’essai et l’import liront toutes les pages.'),
+    ).toBeInTheDocument()
+    const doc = { mode: 'relay', items: 'pays.nodes', page_info: 'pays.pageInfo', variable: 'after', max_pages: 100 }
+    expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql/tester`)!).pagination).toEqual(doc)
+    expect(calls.filter((c) => c.path === `${ONE}/graphql/verification`).every((c) => !('pagination' in sentBody(c)))).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${ONE}/graphql`)).toBe(true))
+    expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql`)!).pagination).toEqual(doc)
+  })
+
+  it('variable du curseur au nom invalide : refusée sous le réglage, rien ne part', async () => {
+    setup({ detail: { pagination: { mode: 'relay', items: 'pays.nodes', page_info: 'pays.pageInfo', variable: 'after', max_pages: 10 } } })
+    await screen.findByText('Requête conforme au contrat.')
+    expect(modeSelect()).toHaveValue('relay')
+    fireEvent.change(box('Variable du curseur'), { target: { value: '$after' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Réglage de pagination à corriger : Variable du curseur.')
+    expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
+  })
+})

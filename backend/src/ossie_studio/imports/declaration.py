@@ -11,7 +11,8 @@ trois fichiers, dans le dossier d'imports que fixe sa cible (pour un référenti
                                   (`contract`, formats d'API) ; pour le format
                                   « API REST » (`rest`, ticket cca4fc61) et
                                   « GraphQL » (`graphql`, ticket 28032759),
-                                  l'opération, la requête et la référence du secret
+                                  l'opération, la requête, la référence du secret
+                                  et le réglage de pagination (ticket 1d19915c)
     <slug>.jslt                  le template JSLT
     <slug>.exemple.csv | .json    le fichier d'exemple (octets tels quels) ; pour les
                                   formats d'API, la dernière réponse enregistrée
@@ -38,6 +39,7 @@ import yaml
 
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.imports.graphql_request import parse_graphql_request
+from ossie_studio.imports.pagination import parse_pagination
 from ossie_studio.imports.rest_request import RestRequestError, parse_request
 from ossie_studio.problems import Problem
 
@@ -102,6 +104,9 @@ class ImportDeclaration:
     operation: str = ""
     request: dict[str, Any] | None = None
     secret: str = ""
+    # Formats d'API : le réglage de pagination (ticket 1d19915c, `pagination`), à côté de
+    # la requête ; None : « Aucune », un appel, une réponse.
+    pagination: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -173,6 +178,10 @@ def _api_problems(decl: ImportDeclaration) -> list[Problem]:
                 parse_request(decl.request)
         except RestRequestError as exc:
             problems.append(Problem("request", exc.code, exc.field))
+    try:
+        parse_pagination(decl.pagination, decl.format)
+    except RestRequestError as exc:
+        problems.append(Problem("pagination", exc.code, exc.field))
     if decl.secret and not _SECRET_SLUG.fullmatch(decl.secret):
         problems.append(Problem("secret", "import_rest_secret_invalid", decl.secret))
     if len(decl.operation) > _MAX_OPERATION:
@@ -209,6 +218,8 @@ def declaration_document(decl: ImportDeclaration) -> dict[str, Any]:
             data["secret"] = decl.secret
         if decl.request is not None:
             data["request"] = decl.request
+        if decl.pagination is not None:
+            data["pagination"] = decl.pagination
     return data
 
 
@@ -223,6 +234,7 @@ def parse_declaration(slug: str, text: str) -> ImportDeclaration:
         raise ImportsError("import_unreadable", slug=slug)
     header = data.get("header", True)
     request = data.get("request")
+    pagination = data.get("pagination")
     raw_mapping = data.get("mapping")
     mapping = (
         {str(k): "" if v is None else str(v) for k, v in raw_mapping.items()}
@@ -245,4 +257,5 @@ def parse_declaration(slug: str, text: str) -> ImportDeclaration:
         operation=str(data.get("operation") or ""),
         request=request if isinstance(request, dict) else None,
         secret=str(data.get("secret") or ""),
+        pagination=pagination if isinstance(pagination, dict) else None,
     )

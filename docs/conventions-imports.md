@@ -91,7 +91,9 @@ request:                    # la requête, forme du modèle d'urban-http
   par le serveur (`frontend/src/imports/restRequest.ts`) : mal formée, l'erreur s'affiche
   sous le champ et « Tester », l'essai, l'import et « Enregistrer » attendent. « Importer
   depuis l'API » remplace les deux imports de fichier.
-- **Pas de pagination** : un appel, une réponse (point « s'arrêter et demander »).
+- **Pagination** : réglage `pagination` à côté de la requête (numéro de page, décalage,
+  curseur, en-tête `Link`) ; voir « Pagination des imports par API » plus bas. Sans
+  réglage : un appel, une réponse.
 
 ## Format « GraphQL » (ticket 28032759, epic « Imports par API »)
 
@@ -163,15 +165,101 @@ request:
 - **Ce que l'aperçu reçoit** (`graphql_api.content_of`) : le contenu de `data`. Avec un
   seul champ racine, sa valeur (une liste donne une ligne par élément ; `null` ne donne
   aucune ligne). Avec plusieurs champs, `data` tel quel (une seule ligne).
-- **Pagination** : pas encore, un ticket commun à REST et GraphQL viendra. L'appel est
-  déjà séparable : `graphql_api.fetch_page(request, auth)` fait **un** appel et rend une
-  page (`GraphQLPage` : l'échange brut, statut et durée, et `data` masquée). Une boucle
-  pourra l'appeler page après page, en passant `pageInfo.endCursor` en variable.
+- **Pagination** : connexion Relay (`pageInfo.endCursor` passé en variable) ; voir
+  « Pagination des imports par API » plus bas. `graphql_api.fetch_page(request, auth)`
+  fait **un** appel et rend une page (`Page` : l'échange brut, `data` masquée et `data`
+  brute, d'où se lit le curseur).
 - **Écran** : contrat (GraphQL seulement), secret, champ de Query, adresse, requête,
   variables, curl (`POST`, secret `***`) et « Tester », dont la réponse remplit l'aperçu
   comme pour REST. La requête affichée part en vérification un instant après la frappe.
   Formulaires et corps de l'essai, de l'import et d'`erreurs.csv` : le champ `rest`, commun
   aux formats d'API.
+
+## Pagination des imports par API (ticket 1d19915c, epic « Imports par API »)
+
+Gael : « gère la pagination dès le début ». Une API qui renvoie ses résultats par pages
+est lue page après page ; **toutes les pages sont importées comme une seule réponse**.
+Modules `imports/pagination.py` (le réglage, sans appel) et `imports/api_pages.py` (**une
+seule boucle**, `_collect`, pour REST et GraphQL : seuls diffèrent les pas qui trouvent la
+page suivante, `_rest_step` et `_relay_step`). Écran : `frontend/src/imports/apiPagination.ts`
+(vérification, document, requête de la première page) et `ApiPagination.tsx` (le réglage,
+sous la requête).
+
+```yaml
+pagination:              # absent : « Aucune », un appel, une réponse (comme avant)
+  mode: page             # page | offset | cursor | link (rest) ; relay (graphql)
+  items: data.results    # chemin du tableau à cumuler ; vide (REST) : la réponse elle-même
+  param: page            # page, offset, cursor : le paramètre envoyé
+  first: 1               # page : première valeur, 0 ou 1
+  size_param: per_page   # page : facultatifs, les deux ou aucun ; offset : obligatoires
+  size: 50               # 10 000 au plus
+  cursor: meta.next      # cursor : chemin du curseur suivant dans la réponse
+  page_info: pays.pageInfo  # relay : chemin de pageInfo dans data
+  variable: after        # relay : la variable qui reçoit endCursor (déclarée par la requête)
+  max_pages: 100         # 1 000 au plus ; l'atteindre avec une page suivante est une erreur
+```
+
+La déclaration n'écrit que les clés du mode (`pagination_document`). Chemins JSON : notation
+pointée, un `$.` en tête toléré, un nombre désigne un rang de tableau. Un réglage mal formé
+est refusé à l'enregistrement et aux appels (`import_api_pagination_invalid`, avec le champ) ;
+l'écran le vérifie de même : erreur sous le réglage, « Tester », l'essai, l'import et
+« Enregistrer » attendent.
+
+- **Modes** :
+  - `page` : `param` vaut `first`, puis `first + 1`… ;
+  - `offset` : `param` vaut 0, puis le nombre d'éléments déjà lus ; `size_param` = `size` ;
+  - `cursor` : le curseur lu au chemin `cursor` repart dans `param` ;
+  - `link` : l'adresse `rel="next"` de l'en-tête `Link` (RFC 8288, adresse relative
+    résolue) ; lu dans `HttpResponse.headers` d'urban-http, **qui n'a pas eu à évoluer** ;
+  - `relay` : `hasNextPage` vrai, et `endCursor` passé dans `$variable`. La requête doit
+    déclarer la variable (`query($after: String)`), sinon refus avant tout appel
+    (`import_api_relay_variable`).
+  - Le paramètre de page est posé dans `query` (à sa place s'il y est, ajouté sinon) et
+    retiré de l'adresse s'il y était écrit.
+- **Cumul** : les éléments de chaque page sont mis bout à bout dans le tableau du chemin
+  des éléments de la **première page** ; la réponse cumulée passe au template comme un
+  fichier, le template écrit sur une page reste inchangé. GraphQL : l'aperçu reçoit le
+  contenu de `data` cumulé (`content_of`).
+- **Arrêt** : plus de page suivante (pas de curseur, pas de `rel="next"`, `hasNextPage`
+  faux), une page vide, ou une page plus courte que `size` (`page`, `offset`).
+- **Erreurs : rien n'est importé ni journalisé**, l'aperçu garde son contenu :
+  - `import_api_too_many_pages` : limite atteinte avec une page suivante annoncée (pages
+    lues, limite) ;
+  - `import_api_page_failed` : une page après la première en erreur (statut, délai, JSON
+    invalide, réponse trop lourde…) ; le message donne son numéro et la cause, le message
+    de l'erreur d'appel (`Page {{page}} : $t(errors.{{cause}})`) ;
+  - `import_api_pagination_loop` : un curseur (ou une adresse suivante) identique à celui
+    de la page qui vient d'être lue ;
+  - `import_api_items_missing`, `import_api_items_not_list` : le chemin des éléments
+    absent, ou pas un tableau (à Tester comme à l'essai et à l'import) ;
+  - `import_api_cursor_invalid`, `import_api_page_info_missing` : curseur ni texte ni
+    nombre, `pageInfo` introuvable ;
+  - `import_api_total_too_large` : les pages dépassent 50 Mo au total (cinq fois la limite
+    d'une page, `api_pages.MAX_TOTAL_BYTES`) ; les limites de taille et de délai valent
+    aussi par page.
+- **Sécurité** : le secret part à chaque page, et seulement vers la même origine (schéma,
+  hôte, port) que la requête écrite. Une adresse `rel="next"` qui mène ailleurs est
+  refusée **avant tout appel vers elle** (`import_api_next_foreign`, avec schéma, hôte et
+  port). Un curseur ou une adresse suivante qui contient le jeton repart tel quel vers le
+  même hôte, mais n'est montré que masqué (`***`) : réponse, page suivante de « Tester »,
+  messages, logs (chemin masqué dans le log `import_rest_call`).
+- **Tester** n'appelle que la première page (`only_first`) : la réponse remplit l'aperçu
+  comme aujourd'hui, et la ligne de statut dit « Page suivante trouvée : … » (numéro,
+  décalage, curseur ou adresse, masqués) ou « Une seule page. ». Le chemin des éléments y
+  est déjà vérifié.
+- **Curl** : celui de la première page (numéro de page ou décalage posés, taille
+  demandée), précédé d'une ligne `# Pagination : …` qui dit le mode.
+- **Journal** : une exécution paginée note le nombre de pages lues (`pages` du détail),
+  que la page de l'exécution affiche (« Pages lues »).
+- **Question ouverte (point « s'arrêter et demander »)** : le moteur lit une réponse JSON
+  comme un fichier, où un objet fait **une** ligne. Quand le tableau des éléments est
+  imbriqué (`{"items": [...]}`, et toujours en `cursor` et en `relay`), la réponse cumulée
+  reste un seul enregistrement : le template ne peut en tirer qu'un élément (les
+  éléments cumulés sont lisibles, `$.items[5]`). C'est déjà le cas sans pagination pour
+  une telle réponse. Lire les enregistrements au chemin des éléments quand la pagination
+  est réglée (aperçu, essai, import) réglerait ce cas, mais change ce que l'aperçu montre :
+  à trancher par Gael. Un tableau à la racine (`items` vide) se lit déjà élément par
+  élément.
 
 ## Fusion seulement, et stratégie de suppression (ticket 6d36073b)
 

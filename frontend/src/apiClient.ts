@@ -3425,6 +3425,8 @@ export interface ReferentielImportDetail extends ReferentielImportSummary {
   secret_category?: string | null
   /** Catégories de secrets utilisables, et l'authentification que chacune porte. */
   secret_categories?: Record<string, 'bearer' | 'basic'>
+  /** Le réglage de pagination (ticket 1d19915c) ; null ou absent : « Aucune ». */
+  pagination?: Record<string, unknown> | null
 }
 
 /** Un format d'API tel que l'écran le montre : « API REST » (ticket cca4fc61) ou
@@ -3434,6 +3436,8 @@ export interface ImportRest {
   operation: string
   request: Record<string, unknown> | null
   secret: string
+  /** Le réglage de pagination affiché (ticket 1d19915c) ; absent : « Aucune ». */
+  pagination?: Record<string, unknown>
 }
 
 /** « Tester » : la réponse de l'appel fait par le serveur, secret masqué. */
@@ -3446,6 +3450,10 @@ export interface ImportRestTest {
   count: number
   /** L'appel : méthode et adresse sans paramètres. */
   target: string
+  /** Pagination (ticket 1d19915c) : le mode, et la page suivante trouvée sur la première
+   * page (numéro, décalage, curseur ou adresse, secret masqué) ; null : une seule page. */
+  pagination?: string
+  next?: string | null
 }
 
 /** Une opération d'un contrat d'import, avec sa requête préremplie : OpenAPI (méthode et
@@ -3674,6 +3682,8 @@ export interface ImportRun {
   at: string
   by: string
   file: string
+  /** Pages lues d'une API paginée (ticket 1d19915c) ; null : sans pagination. */
+  pages?: number | null
   deletion: ImportDeletion
   deletion_label: string
   outcome: string
