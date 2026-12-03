@@ -323,7 +323,8 @@ def _detail(
         # de séquence »).
         "sequences": sequences or [],
         # Les diagrammes de séquence qui le citent parmi leurs objets liés
-        # (`diagram.references`, ticket d5c307a2), distincts de ceux qui le détaillent.
+        # (`diagram.references`, ticket d5c307a2) ou par le lien d'un participant ou d'un
+        # message (`reference`, ticket 481c0dc1), distincts de ceux qui le détaillent.
         "sequences_citing": [{"key": key, "name": name} for key, name in citing or []],
         # Ses valeurs dans les référentiels liés à son type (ticket 43478978).
         "referentiel_links": object_links(

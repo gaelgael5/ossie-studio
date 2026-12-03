@@ -35,19 +35,22 @@ export type SequenceArrow = (typeof SEQUENCE_ARROWS)[number]
 export const SEQUENCE_BLOCKS = ['alt', 'opt', 'loop', 'par', 'critical', 'break', 'rect'] as const
 export type SequenceBlockType = (typeof SEQUENCE_BLOCKS)[number]
 
-/** Entrée d'annexe d'un item : description Markdown et clés libres de l'hôte (Ossie :
- * `objet` sur un participant, `flux` sur un message). Le composant les conserve. */
-export interface SequenceExtendEntry {
-  description?: string
-  [hostKey: string]: unknown
-}
-
 /** Référence vers un objet de l'hôte (`ObjectReference`, mêmes champs qu'urban-bpmn et
  * urban-dmn) : `cle` = clé de l'objet dans Ossie, `type` = son type, `nom` = nom lisible. */
 export interface SequenceObjectReference {
   cle: string
   type: string
   nom?: string
+}
+
+/** Entrée d'annexe d'un item (`ExtendEntry`) : description Markdown, référence vers un
+ * objet de l'hôte (Ossie : l'objet qu'un participant représente, la relation Flux qu'un
+ * message porte, ticket 481c0dc1 ; le composant dessine un marqueur dont l'info-bulle est
+ * le nom) et clés libres de l'hôte, que le composant conserve. */
+export interface SequenceExtendEntry {
+  description?: string
+  reference?: SequenceObjectReference
+  [hostKey: string]: unknown
 }
 
 /** Entrée d'annexe du diagramme entier (`DiagramExtend`) : ses références vers des objets

@@ -554,15 +554,39 @@ de document, rattachement écrit dans le document, import possible non rattaché
   items:
     C:                                              # alias d'un participant
       description: Le **site** de vente.            # (clé du composant)
-      objet: application/APP-BOUTIQUE               # l'objet qu'il représente
+      reference:                                    # l'objet qu'il représente (composant)
+        cle: APP-BOUTIQUE
+        type: application
+        nom: Boutique
     m-7f3a:                                         # id d'un message
-      flux: flux/FLX-COMMANDE                       # la relation Flux qu'il porte
+      reference:                                    # la relation Flux qu'il porte (composant)
+        cle: FLX-COMMANDE
+        type: flux
+        nom: Commande passée
   ```
 
-  Les références s'écrivent `<type>/<CLÉ>`, comme les extrémités d'une relation. L'annexe
-  est réécrite sur son texte (seules les lignes qui changent bougent : descriptions,
+  `detaille` s'écrit `<type>/<CLÉ>`, comme les extrémités d'une relation. L'annexe est
+  réécrite sur son texte (seules les lignes qui changent bougent : descriptions,
   commentaires et clés inconnues sont gardés). `nom`, `detaille` et `origine` sont les clés
   d'Ossie à la racine.
+- **Lien d'un participant ou d'un message** (`items.<id>.reference`, ticket 481c0dc1,
+  urban-sequence 1.0.0) : la clé du composant `reference` de l'entrée d'annexe de l'item,
+  au format `{ cle, type, nom }` des objets liés au diagramme. Sur un **participant**,
+  l'objet qu'il représente (tout type) ; sur un **message**, la relation qu'il porte, qui
+  doit reposer sur Flow. Le composant dessine un **marqueur** sur l'item lié (info-bulle :
+  « nom (type) »). Même résolution que les objets liés (par type et clé, à défaut par la clé
+  seule), même règle des noms (la source est l'objet Ossie : le serveur rend les noms à
+  jour, l'éditeur les applique à l'ouverture). Un seul endroit pour un lien : `reference`.
+- **Anciennes clés `objet` et `flux`** (avant le ticket 481c0dc1 : `objet:
+  application/APP-BOUTIQUE` sur un participant, `flux: flux/FLX-COMMANDE` sur un message) :
+  encore **lues** comme la `reference` équivalente (contrôles, fiche des objets, liste),
+  mais jamais écrites. L'ouverture dans l'éditeur rend l'annexe convertie
+  (`with_references` : `{ cle, type, nom }` de l'objet trouvé ; pour un objet introuvable,
+  `{ cle, type }` tels qu'écrits) ; **toute écriture** de l'annexe (enregistrer, rattacher,
+  surface MCP) la convertit de même, à la place de l'ancienne clé, le reste du texte
+  inchangé (descriptions, `nom`, `detaille`, `origine`, `diagram`). Une ancienne clé
+  rangée sur une entrée qui porte déjà `reference` est retirée. Aucun fichier n'est
+  réécrit sans écriture demandée.
 - **Objets liés au diagramme** (`diagram.references`, ticket d5c307a2, urban-sequence
   1.0.0) : une **liste d'objets liés, sans rôle**, dans l'entrée du composant pour le
   diagramme entier, au format du composant `{ cle, type, nom }` — même convention que les
@@ -587,10 +611,13 @@ de document, rattachement écrit dans le document, import possible non rattaché
 - **Contrôles à la lecture** (item en cause) : `sequence_unreadable` (avec la ligne donnée
   par le parseur), `sequence_not_mermaid`, `sequence_annex_unreadable`, `sequence_annex_version_unknown`,
   `sequence_detail_unknown`, `sequence_detail_not_sequence` (le type de l'objet ne porte
-  pas `x-details: sequence`), `sequence_object_unknown`,
-  `sequence_object_not_on_participant` (`objet` ailleurs que sur un participant du
-  diagramme), `sequence_flow_unknown`, `sequence_flow_not_flow` (la relation ne repose pas
-  sur Flow), `sequence_flow_not_on_message`, et en avertissement `sequence_item_orphan`
+  pas `x-details: sequence`), `sequence_object_unknown` (objet d'un participant
+  introuvable), `sequence_object_not_on_participant` (ancienne clé `objet` ailleurs que sur
+  un participant du diagramme), `sequence_flow_unknown` (relation d'un message
+  introuvable), `sequence_flow_not_flow` (le message est lié à un objet qui n'est pas une
+  relation reposant sur Flow), `sequence_flow_not_on_message` (ancienne clé `flux` ailleurs
+  que sur un message), `sequence_item_reference_invalid` (`reference` d'un item sans `cle`
+  ou sans `type`, détail : l'id de l'item), et en avertissement `sequence_item_orphan`
   (entrée d'annexe sans item du diagramme : gardée par le composant, sans effet ; ne bloque
   ni l'écriture ni la publication). Pour les objets liés au diagramme (champ `diagram`) :
   `sequence_reference_unknown` (objet introuvable, détail `type/CLÉ`),
@@ -599,14 +626,23 @@ de document, rattachement écrit dans le document, import possible non rattaché
   `references` mal formés). Ces trois-là sont **signalés à la lecture, jamais refusés à
   l'enregistrement** (`SAVE_WARNINGS`) : supprimer un objet référencé reste permis, comme en
   BPMN ; la règle « carto » de la publication les remonte comme les autres références
-  cassées.
+  cassées. Pour les liens des items, `sequence_object_unknown`, `sequence_flow_unknown` et
+  `sequence_item_reference_invalid` ne bloquent l'enregistrement que s'ils sont **nouveaux**
+  (`KEPT_ON_SAVE`) : un lien déjà cassé dans le fichier actuel (objet supprimé depuis,
+  même code, même détail, même item) n'empêche pas d'enregistrer le reste ; poser un lien
+  vers un objet absent reste refusé.
 - **Écriture** (`save_sequence`) : refus nommés `sequence_key_invalid`, `sequence_exists`,
   `sequence_not_found`, `sequence_not_mermaid`, `sequence_annex_unreadable`,
   `sequence_invalid` ; rien n'est écrit en cas de refus. Supprimer retire les deux
   fichiers, jamais les objets cités.
 - **Fiche d'un objet** : `sequences` (les séquences qui le détaillent, `sequences_detailing`)
-  et `sequences_citing` (celles dont le diagramme le cite parmi ses objets liés,
-  `sequences_citing`, ticket d5c307a2) : deux sections distinctes.
+  et `sequences_citing` (celles qui le citent parmi les objets liés au diagramme, ticket
+  d5c307a2, ou par la `reference` d'un participant ou d'un message, ticket 481c0dc1) : deux
+  sections distinctes.
+- **Surface MCP** (document de type `sequence`, `mcp_surface/document_type_stores.py`,
+  standard `standards/sequence.md`) : lit et écrit `reference` ; une annexe à anciennes
+  clés est rendue convertie à la lecture (le fichier n'est pas réécrit), et toute écriture
+  la convertit.
 
 ### L'éditeur d'une séquence
 
@@ -614,13 +650,15 @@ Le composant `urban-sequence` (paquet `urban-sequence==1.0.0`) est servi par l'a
 sous `/api/sequence` (`urban_sequence.mount`, sans cache comme les autres éditeurs). Routes
 sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartographie_sequences.py`) :
 
-- **Ouvrir** (`GET …/{clé}/contenu`) : `{ mermaid, extend }` pour `setSource`, les objets
-  et relations cités avec leur nom à jour (`references`), et les objets liés au diagramme
-  tels qu'écrits avec l'objet trouvé et son nom à jour (`diagram_references` :
-  `{ cle, type, nom, ref }`, `ref` null pour un objet introuvable), que l'éditeur applique à
-  l'annexe avant `setSource`.
+- **Ouvrir** (`GET …/{clé}/contenu`) : `{ mermaid, extend }` pour `setSource` (`extend`
+  converti si l'annexe porte encore `objet` ou `flux`), les objets et relations cités avec
+  leur nom à jour (`references`), les objets liés au diagramme tels qu'écrits avec l'objet
+  trouvé et son nom à jour (`diagram_references` : `{ cle, type, nom, ref }`, `ref` null
+  pour un objet introuvable) et, de même, les liens des items (`item_references` :
+  `{ item, cle, type, nom, ref }`), que l'éditeur applique à l'annexe avant `setSource`.
 - **Boîte à outils** (`GET …/{clé}/outils`) : **tous les objets de l'espace** (types des
-  participants non restreints) et toutes les relations Flux, que porte un message.
+  participants non restreints) et toutes les relations Flux, que porte un message (avec
+  leur `type`, pour former la `reference`).
 - **Enregistrer** (`PUT …/{clé}`) : ce que rend `getSource()`, contrôlé comme toute
   séquence ; `nom`, `detaille` et `origine` absents de l'annexe rendue sont repris de
   l'annexe actuelle. Le composant conserve les clés inconnues de l'annexe, à la racine comme sous
@@ -639,13 +677,22 @@ sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartog
   signalées, lecture seule sans `cartographie:write` (`readonly`) ;
 - **boîte à outils** : tous les objets de `…/outils` (recherche) ; un clic ajoute un
   participant lié à l'objet (alias Mermaid tiré de la clé, `OBJ-PANIER` → `OBJ_PANIER`,
-  `_2` en cas de doublon ; `extend.objet` = `type/CLÉ`) ; participant ou acteur libre,
-  message, note, et les blocs autour de la sélection (`wrap`) ;
+  `_2` en cas de doublon ; `extend.reference` = `{ cle, type, nom }`, le marqueur paraît
+  aussitôt) ; participant ou acteur libre, message, note, et les blocs autour de la
+  sélection (`wrap`) ;
+- **message tracé au dessin** (ticket 481c0dc1) : tirer d'un participant à un autre crée
+  un message ; le composant le sélectionne aussitôt, la grille le montre ; « Enregistrer »
+  écrit le Mermaid ;
 - **propriétés** : chaque sélection (`urban-sequence-select`) est interceptée
   (`preventDefault`) et montrée dans la `PropertySheet` d'Ossie ; les changements repartent
   par `apply(id, patch)` — participant (libellé, type, objet lié), message (émetteur,
   destinataire, libellé, flèche, relation Flux liée, lien vers sa fiche), note, bloc ;
-  **description** Markdown par BlockNote (aussi posé comme délégué `textEditor`) ;
+  **description** Markdown par BlockNote (aussi posé comme délégué `textEditor`). Lier ou
+  délier un participant ou un message envoie `apply(id, { extend: { reference } })`
+  (`{ cle, type, nom }`, ou `null` pour retirer) : le marqueur du composant suit sans
+  recharger. Une `reference` incomplète est montrée comme telle, pour être remplacée ou
+  retirée ; un objet introuvable reste affiché par sa désignation. En lecture seule : ni
+  tracé ni changement de lien, les marqueurs restent visibles ;
 - **objets liés** (`SequenceLinks.tsx`, ticket d5c307a2) : sans sélection, sous le résumé
   de la séquence, la zone « Objets liés » liste `diagram.references` (nom, type, clé, lien
   vers la fiche ; « introuvable » pour un objet supprimé ; une référence incomplète est
@@ -656,7 +703,8 @@ sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartog
   l'annexe. Un objet déjà présent (même retrouvé par sa clé seule) ne s'ajoute pas : rien
   n'est envoyé au composant. En lecture seule : la liste, sans « Ajouter » ni « Retirer » ;
 - **fiche d'un objet** : la section « Séquences liées » (`sequences_citing`) liste les
-  séquences dont le diagramme le cite, avec un lien vers chacune, à côté de « Détail
+  séquences qui le citent (objets liés au diagramme, participants, messages), avec un lien
+  vers chacune, à côté de « Détail
   séquence » (celles qui le détaillent) ; même composant que la section des modèles ;
 - `nom`, `detaille` et `origine` ne partent pas à l'enregistrement (`SERVER_KEYS`) : le
   serveur garde ceux de l'annexe actuelle (un rattachement fait pendant l'édition n'est

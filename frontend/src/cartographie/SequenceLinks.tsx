@@ -17,6 +17,11 @@ import type { SequenceDiagramExtend, SequenceObjectReference } from './urbanSequ
 // « Objets liés » est dans les propriétés du diagramme, visible sans sélection : « Ajouter »
 // ouvre le choix parmi tous les objets de l'espace (rangés par type comme la boîte à outils),
 // « Retirer » sur chaque ligne ; chaque changement passe par `updateDiagram` du composant.
+//
+// Le lien d'un participant ou d'un message (ticket 481c0dc1) est au même format, dans la clé
+// du composant `reference` de son entrée d'annexe : les mêmes fonctions le lisent
+// (`asReference`, `targetOf`), et les noms à jour s'appliquent de la même façon à l'ouverture
+// (`withCurrentNames`). Il se choisit dans la property grid (`SequenceInspector.tsx`).
 
 /** Les entrées de `references` telles que le composant les rend (une annexe écrite à la main
  *  peut en porter d'incomplètes : elles restent listées, pour être retirées). */
@@ -61,26 +66,46 @@ export function withReference(entries: unknown[], added: SequenceObjectReference
   return present ? null : [...entries, added]
 }
 
-/** L'annexe à ouvrir, les noms des objets liés remis à jour d'après le serveur (la source du
- *  nom est l'objet Ossie) : l'éditeur les applique avant `setSource`. La même annexe si aucun
- *  nom ne change. */
+/** L'annexe à ouvrir, les noms des objets liés au diagramme et des liens des items
+ *  (`items.<id>.reference`) remis à jour d'après le serveur (la source du nom est l'objet
+ *  Ossie) : l'éditeur les applique avant `setSource`, le marqueur du composant montre le nom
+ *  à jour. `current` : ce que le serveur a trouvé (`diagram_references`, `item_references`).
+ *  La même annexe si aucun nom ne change. */
 export function withCurrentNames(
   extend: Record<string, unknown> | null,
   current: CartoSequenceDiagramReference[],
 ): Record<string, unknown> | null {
-  const diagram = extend?.diagram
-  if (!extend || current.length === 0 || !diagram || typeof diagram !== 'object') return extend
-  const entries = referencesOf(diagram as SequenceDiagramExtend)
+  if (!extend || current.length === 0) return extend
   const found = foundReferences(current)
-  let changed = false
-  const references = entries.map((entry) => {
+  const renamed = (entry: unknown): unknown => {
     const reference = asReference(entry)
     const now = reference ? found.get(writtenRef(reference)) : undefined
     if (!reference || !now?.ref || !now.nom || now.nom === reference.nom) return entry
-    changed = true
     return { ...(entry as Record<string, unknown>), nom: now.nom }
-  })
-  return changed ? { ...extend, diagram: { ...(diagram as Record<string, unknown>), references } } : extend
+  }
+  let next = extend
+  const diagram = extend.diagram
+  if (diagram && typeof diagram === 'object') {
+    const entries = referencesOf(diagram as SequenceDiagramExtend)
+    const references = entries.map(renamed)
+    if (references.some((r, i) => r !== entries[i])) {
+      next = { ...next, diagram: { ...(diagram as Record<string, unknown>), references } }
+    }
+  }
+  const items = extend.items
+  if (items && typeof items === 'object') {
+    let changed = false
+    const entries = Object.entries(items as Record<string, unknown>).map(([id, entry]) => {
+      if (!entry || typeof entry !== 'object') return [id, entry]
+      const { reference } = entry as Record<string, unknown>
+      const now = renamed(reference)
+      if (now === reference) return [id, entry]
+      changed = true
+      return [id, { ...(entry as Record<string, unknown>), reference: now }]
+    })
+    if (changed) next = { ...next, items: Object.fromEntries(entries) as Record<string, unknown> }
+  }
+  return next
 }
 
 interface Props {

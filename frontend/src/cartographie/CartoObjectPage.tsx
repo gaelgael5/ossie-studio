@@ -1313,7 +1313,8 @@ function ModelsSection({ models }: { models: CartoObjectDetail['models'] }) {
 }
 
 /** Les séquences dont le diagramme cite l'objet parmi ses objets liés (`diagram.references`,
- *  ticket d5c307a2), distinctes de celles qui le détaillent ; leur suppression reste permise. */
+ *  ticket d5c307a2) ou par la `reference` d'un participant ou d'un message (ticket 481c0dc1),
+ *  distinctes de celles qui le détaillent ; leur suppression reste permise. */
 function SequencesCitingSection({ sequences }: { sequences: NonNullable<CartoObjectDetail['sequences_citing']> }) {
   const { t } = useTranslation()
   return (

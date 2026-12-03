@@ -39,9 +39,12 @@ from ossie_studio.cartographie.process_tools import is_linked
 from ossie_studio.cartographie.sequence import (
     annex_path,
     delete_sequence,
+    has_legacy_links,
     parse_annex,
     save_sequence,
+    sequence_of,
     sequence_path,
+    with_references,
 )
 from ossie_studio.cartographie.space import (
     Cartographie,
@@ -379,21 +382,30 @@ class DecisionStore:
         delete_decision(root, location.identity["key"])
 
 
-def sequence_document(root: Path, key: str) -> Document | None:
+def sequence_document(root: Path, key: str, *, convert: bool = True) -> Document | None:
     """Une séquence comme document : `{mermaid, extend}` (le Mermaid tel quel, l'annexe
-    lue ; `extend` vaut `None` si l'annexe est illisible). Sa version couvre les deux
-    fichiers : changer l'un ou l'autre la change."""
+    lue ; `extend` vaut `None` si l'annexe est illisible). Une annexe écrite avant le
+    ticket 481c0dc1 est rendue avec la référence équivalente à la place de `objet` et
+    `flux` (`with_references` ; `convert=False` : telle qu'écrite) ; le fichier ne change
+    qu'à l'écriture. Sa version couvre les deux fichiers : changer l'un ou l'autre la
+    change."""
     mermaid_file = root / sequence_path(key)
     if not mermaid_file.is_file():
         return None
     mermaid = mermaid_file.read_bytes()
     annex_file = root / annex_path(key)
     annex = annex_file.read_bytes() if annex_file.is_file() else b""
+    text = mermaid.decode("utf-8", errors="replace")
     try:
         extend: dict[str, Any] | None = parse_annex(annex.decode("utf-8"))
     except (CartographieError, UnicodeDecodeError):
         extend = None
-    content = {"mermaid": mermaid.decode("utf-8", errors="replace"), "extend": extend}
+    if convert and extend is not None and has_legacy_links(extend):
+        try:
+            extend = with_references(extend, sequence_of(text, extend), read_cartographie(root))
+        except CartographieError:
+            pass  # Mermaid illisible : l'annexe telle qu'écrite
+    content = {"mermaid": text, "extend": extend}
     return Document(content, git_blob_sha(mermaid + b"\0" + annex), sequence_path(key))
 
 
@@ -401,7 +413,8 @@ class SequenceStore:
     """Un diagramme de séquence (epic « Cartographie — diagrammes de séquence ») : le
     contenu est `{mermaid, extend}`, le Mermaid tel quel et son annexe, écrits par le même
     validateur que l'écran (`save_sequence`). Une séquence peut rester non rattachée,
-    comme à l'import."""
+    comme à l'import. Le lien d'un item est sa `reference` ; une écriture qui envoie encore
+    `objet` ou `flux` est acceptée et convertie (ticket 481c0dc1)."""
 
     def read(self, root: Path, location: Location) -> Document | None:
         return sequence_document(root, location.identity["key"])

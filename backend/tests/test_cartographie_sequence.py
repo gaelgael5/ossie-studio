@@ -15,7 +15,9 @@ from ossie_studio.cartographie.sequence import (
     annex_path,
     delete_sequence,
     diagram_references,
+    has_legacy_links,
     is_sequence_diagram,
+    item_references,
     list_sequences,
     new_annex,
     new_sequence_mermaid,
@@ -30,6 +32,7 @@ from ossie_studio.cartographie.sequence import (
     sequences_detailing,
     with_detail,
     with_name,
+    with_references,
 )
 from ossie_studio.cartographie.space import read_cartographie
 
@@ -51,6 +54,32 @@ CONTRACT = """sequenceDiagram
 """
 
 ANNEX = """version: 1
+nom: Passage de commande
+detaille: interaction-applicative/INT-COMMANDE
+items:
+  C:
+    # Le site, côté client
+    description: |
+      Le **site** de vente.
+    reference:
+      cle: APP-BOUTIQUE
+      type: application
+      nom: Boutique
+  A:
+    reference:
+      cle: APP-ERP
+      type: application
+      nom: ERP
+  m-7f3a:
+    description: Premier appel.
+    reference:
+      cle: FLX-COMMANDE
+      type: flux
+      nom: Commande
+"""
+
+# La même annexe écrite avant le ticket 481c0dc1 : les anciennes clés `objet` et `flux`.
+LEGACY_ANNEX = """version: 1
 nom: Passage de commande
 detaille: interaction-applicative/INT-COMMANDE
 items:
@@ -504,3 +533,235 @@ def test_la_fiche_d_un_objet_connait_les_sequences_qui_le_citent(root: Path) -> 
         "SEQ-DETAIL",
     ]
     assert sequences_citing(root, "application/APP-BOUTIQUE") == []
+
+
+# --- Lien d'un participant ou d'un message : `reference` (ticket 481c0dc1) ---------------
+
+
+def _problems(root: Path, key: str) -> set[tuple[str, str, str]]:
+    return {(p.code, p.detail, p.field) for p in read_sequence(root, key).problems}
+
+
+def test_les_controles_s_appliquent_a_reference(root: Path) -> None:
+    """Critères 6 et 7 : les contrôles d'`objet` et de `flux` s'appliquent à `reference`,
+    avec leurs codes ; la sorte du lien suit celle de l'item. Une référence incomplète est
+    signalée sans faire planter l'ouverture."""
+    bad = """items:
+  C:
+    reference: {cle: APP-INCONNUE, type: application}
+  A:
+    reference: {cle: INT-ACCUEIL, type: interaction-metier, nom: Accueil}
+  m-7f3a:
+    reference: {cle: ACC-LECTURE, type: acces, nom: Lit}
+  m-91c2:
+    reference: {cle: FLX-INCONNU, type: flux}
+  m-0b44:
+    reference: {cle: APP-ERP}
+  b-2k9d:
+    reference: {cle: FLX-COMMANDE, type: flux}
+"""
+    _put(root, "SEQ-X", CONTRACT, bad)
+    read = read_sequence(root, "SEQ-X")
+    assert read.sequence is not None
+    assert {(p.code, p.detail, p.field) for p in read.problems} == {
+        ("sequence_object_unknown", "application/APP-INCONNUE", "C"),
+        # Un message lié à un objet qui n'est pas une relation Flux.
+        ("sequence_flow_not_flow", "acces/ACC-LECTURE", "m-7f3a"),
+        ("sequence_flow_unknown", "flux/FLX-INCONNU", "m-91c2"),
+        ("sequence_item_reference_invalid", "m-0b44", "m-0b44"),
+        # Une relation Flux sur un bloc : seul un message en porte une.
+        ("sequence_flow_not_on_message", "flux/FLX-COMMANDE", "b-2k9d"),
+    }
+    # Un participant représente un objet de n'importe quel type (ici une interaction).
+    assert (read.sequence.participants_linked, read.sequence.messages_linked) == (2, 3)
+    # Un objet sur une note : seul un participant représente un objet.
+    note = "sequenceDiagram\n  participant C as Client\n  %% @n-1a2b\n  Note over C: x\n"
+    _put(
+        root, "SEQ-N", note, "items:\n  n-1a2b:\n    reference: {cle: APP-ERP, type: application}\n"
+    )
+    assert _problems(root, "SEQ-N") == {
+        ("sequence_object_not_on_participant", "application/APP-ERP", "n-1a2b")
+    }
+
+
+def test_reference_retrouvee_par_sa_cle_seule(root: Path) -> None:
+    """Comme les objets liés au diagramme : une référence écrite avec un type que l'objet
+    n'a pas se résout par sa clé seule ; noms à jour pour l'éditeur et la fiche."""
+    annex = """items:
+  C:
+    reference: {cle: APP-BOUTIQUE, type: logiciel, nom: Ancien nom}
+  m-7f3a:
+    reference: {cle: FLX-COMMANDE, type: flux, nom: Commande}
+  A:
+    reference: {cle: APP-SUPPRIMEE, type: application, nom: Supprimée}
+"""
+    _put(root, "SEQ-C", CONTRACT, annex)
+    read = read_sequence(root, "SEQ-C")
+    assert read.sequence is not None
+    assert [(p.code, p.field) for p in read.problems] == [("sequence_object_unknown", "A")]
+    space = read_cartographie(root)
+    assert item_references(read.sequence, space) == [
+        {
+            "item": "C",
+            "cle": "APP-BOUTIQUE",
+            "type": "logiciel",
+            "nom": "Boutique",
+            "ref": "application/APP-BOUTIQUE",
+        },
+        {
+            "item": "m-7f3a",
+            "cle": "FLX-COMMANDE",
+            "type": "flux",
+            "nom": "Commande",
+            "ref": "flux/FLX-COMMANDE",
+        },
+        # Introuvable : le nom de l'annexe, pas d'objet.
+        {
+            "item": "A",
+            "cle": "APP-SUPPRIMEE",
+            "type": "application",
+            "nom": "Supprimée",
+            "ref": None,
+        },
+    ]
+    names = {o["ref"] for o in referenced_objects(read.sequence, space)}
+    assert names == {"application/APP-BOUTIQUE", "flux/FLX-COMMANDE"}
+    # La fiche d'un objet connaît les séquences dont un participant ou un message le cite.
+    assert sequences_citing(root, "application/APP-BOUTIQUE") == [("SEQ-C", "SEQ-C")]
+    assert sequences_citing(root, "FLX-COMMANDE") == [("SEQ-C", "SEQ-C")]
+    assert sequences_citing(root, "application/APP-ERP") == []
+
+
+def test_annexe_ancienne_lue_comme_la_reference_equivalente(root: Path) -> None:
+    """Critère 5 : une annexe avec `objet` et `flux` se lit comme si elle portait la
+    référence équivalente (nombres, contrôles, fiche) ; la lire ne réécrit rien."""
+    _put(root, "SEQ-COMMANDE", CONTRACT, LEGACY_ANNEX)
+    read = read_sequence(root, "SEQ-COMMANDE")
+    assert read.problems == []
+    assert read.sequence is not None
+    assert (read.sequence.participants_linked, read.sequence.messages_linked) == (2, 1)
+    citing = sequences_citing(root, "flux/FLX-COMMANDE")
+    assert citing == [("SEQ-COMMANDE", "Passage de commande")]
+    space = read_cartographie(root)
+    assert has_legacy_links(read.sequence.annex)
+    converted = with_references(read.sequence.annex, read.sequence, space)
+    assert converted["items"] == {
+        "C": {
+            "description": "Le **site** de vente.\n",
+            "reference": {"cle": "APP-BOUTIQUE", "type": "application", "nom": "Boutique"},
+        },
+        "A": {"reference": {"cle": "APP-ERP", "type": "application", "nom": "ERP"}},
+        "m-7f3a": {
+            "description": "Premier appel.",
+            "reference": {"cle": "FLX-COMMANDE", "type": "flux", "nom": "Commande"},
+        },
+    }
+    assert {k: v for k, v in converted.items() if k != "items"} == {
+        "version": 1,
+        "nom": "Passage de commande",
+        "detaille": "interaction-applicative/INT-COMMANDE",
+    }
+    # Une annexe sans ancienne clé est rendue telle quelle (même objet).
+    current = parse_sequence(CONTRACT, ANNEX)
+    assert not has_legacy_links(current.annex)
+    assert with_references(current.annex, current, space) is current.annex
+    assert (root / annex_path("SEQ-COMMANDE")).read_text(encoding="utf-8") == LEGACY_ANNEX
+
+
+def test_enregistrer_une_annexe_ancienne_ecrit_la_reference(root: Path) -> None:
+    """Critère 5 : au premier enregistrement, la référence est écrite et l'ancienne clé
+    retirée ; le reste de l'annexe ne bouge pas (descriptions, commentaire, `nom`,
+    `detaille`, `origine`, `diagram`)."""
+    legacy = LEGACY_ANNEX.replace(
+        "items:\n",
+        "origine:\n  source: app\n  chemin: docs/commande.mmd/1.mmd\n"
+        "diagram:\n  references:\n  - cle: APP-ERP\n    type: application\n    nom: ERP\n"
+        "items:\n",
+    )
+    _put(root, "SEQ-COMMANDE", CONTRACT, legacy)
+    save_sequence(root, "SEQ-COMMANDE", CONTRACT, read_annex(root, "SEQ-COMMANDE"), create=False)
+    text = (root / annex_path("SEQ-COMMANDE")).read_text(encoding="utf-8")
+    expected = (
+        legacy.replace(
+            "    objet: application/APP-BOUTIQUE\n",
+            "    reference:\n      cle: APP-BOUTIQUE\n      type: application\n"
+            "      nom: Boutique\n",
+        )
+        .replace(
+            "    objet: application/APP-ERP\n",
+            "    reference:\n      cle: APP-ERP\n      type: application\n      nom: ERP\n",
+        )
+        .replace(
+            "    flux: flux/FLX-COMMANDE\n",
+            "    reference:\n      cle: FLX-COMMANDE\n      type: flux\n      nom: Commande\n",
+        )
+    )
+    assert text == expected
+    assert "objet:" not in text and "flux:" not in text
+    assert read_sequence(root, "SEQ-COMMANDE").problems == []
+    # Une entrée qui porte déjà `reference` perd l'ancienne clé : une seule représentation.
+    both = {
+        "version": 1,
+        "items": {
+            "C": {
+                "reference": {"cle": "APP-ERP", "type": "application", "nom": "ERP"},
+                "objet": "application/APP-BOUTIQUE",
+            }
+        },
+    }
+    save_sequence(root, "SEQ-COMMANDE", CONTRACT, both, create=False)
+    assert read_annex(root, "SEQ-COMMANDE")["items"] == {
+        "C": {"reference": {"cle": "APP-ERP", "type": "application", "nom": "ERP"}}
+    }
+
+
+def test_un_lien_casse_deja_ecrit_n_empeche_pas_l_enregistrement(root: Path) -> None:
+    """Critère 6 : une référence vers un objet ou une relation qui n'existe plus est
+    signalée, et l'enregistrement reste possible ; une nouvelle référence cassée (ou
+    incomplète) est refusée, rien n'est écrit."""
+    annex = """items:
+  C:
+    reference: {cle: APP-SUPPRIMEE, type: application, nom: Supprimée}
+  m-7f3a:
+    flux: flux/FLX-SUPPRIME
+  A:
+    reference: {cle: APP-ERP}
+"""
+    _put(root, "SEQ-C", CONTRACT, annex)
+    assert _problems(root, "SEQ-C") == {
+        ("sequence_object_unknown", "application/APP-SUPPRIMEE", "C"),
+        ("sequence_flow_unknown", "flux/FLX-SUPPRIME", "m-7f3a"),
+        ("sequence_item_reference_invalid", "A", "A"),
+    }
+    edited = CONTRACT.replace("Créer la commande", "Passer la commande")
+    save_sequence(root, "SEQ-C", edited, read_annex(root, "SEQ-C"), create=False)
+    assert (root / sequence_path("SEQ-C")).read_text(encoding="utf-8") == edited
+    # L'ancienne clé introuvable devient la référence écrite (clé et type).
+    assert read_annex(root, "SEQ-C")["items"]["m-7f3a"] == {
+        "reference": {"cle": "FLX-SUPPRIME", "type": "flux"}
+    }
+    for item, entry in (
+        ("m-91c2", {"reference": {"cle": "FLX-ABSENT", "type": "flux"}}),
+        ("m-91c2", {"flux": "flux/FLX-ABSENT"}),
+        ("m-0b44", {"reference": {"type": "flux"}}),
+    ):
+        broken = read_annex(root, "SEQ-C")
+        broken["items"][item] = entry
+        with pytest.raises(CartographieError) as refused:
+            save_sequence(root, "SEQ-C", CONTRACT, broken, create=False)
+        assert refused.value.code == "sequence_invalid"
+        assert [p.field for p in refused.value.problems] == [item]
+    assert (root / sequence_path("SEQ-C")).read_text(encoding="utf-8") == edited
+
+
+def test_message_lie_a_un_objet_qui_n_est_pas_un_flux_refuse(root: Path) -> None:
+    """Critère 7 : un message lié à un objet qui n'est pas une relation Flux est refusé à
+    l'écriture (`sequence_flow_not_flow`)."""
+    _put(root, "SEQ-C", CONTRACT, None)
+    reference = {"cle": "APP-ERP", "type": "application"}
+    annex = {"version": 1, "items": {"m-7f3a": {"reference": reference}}}
+    with pytest.raises(CartographieError) as refused:
+        save_sequence(root, "SEQ-C", CONTRACT, annex, create=False)
+    assert [(p.code, p.field) for p in refused.value.problems] == [
+        ("sequence_flow_not_flow", "m-7f3a")
+    ]

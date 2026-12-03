@@ -21,11 +21,26 @@ import { SplitPane } from '../components/SplitPane'
 import { SequenceEditor } from './SequenceEditor'
 import type { SequenceView } from './SequenceEditor'
 import { SequenceInspector } from './SequenceInspector'
-import { SequenceLinkedObjects, foundReferences, referencesOf, withCurrentNames, withReference } from './SequenceLinks'
+import {
+  SequenceLinkedObjects,
+  asReference,
+  foundReferences,
+  referencesOf,
+  targetOf,
+  withCurrentNames,
+  withReference,
+} from './SequenceLinks'
 import { SequenceToolbox } from './SequenceToolbox'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
 import { participantAlias, sequenceErrorOf } from './urbanSequence'
-import type { SequenceBlockType, SequenceElement, SequenceItem, SequenceModel, SequencePatch } from './urbanSequence'
+import type {
+  SequenceBlockType,
+  SequenceElement,
+  SequenceItem,
+  SequenceModel,
+  SequenceObjectReference,
+  SequencePatch,
+} from './urbanSequence'
 
 // Page d'un diagramme de séquence (on y arrive par « Ouvrir », par la création, par
 // l'import ou par « Ouvrir le détail séquence » de la fiche d'un objet ; epic
@@ -34,9 +49,13 @@ import type { SequenceBlockType, SequenceElement, SequenceItem, SequenceModel, S
 // trouvés à la lecture, puis l'éditeur `urban-sequence` en pleine fenêtre. À gauche la
 // boîte à outils d'Ossie (celle du composant est masquée) : participants, messages, notes,
 // blocs autour de la sélection, et tous les objets de l'espace (un clic ajoute un
-// participant qui représente l'objet). À droite le panneau de propriétés d'Ossie (la
-// fenêtre intégrée du composant est empêchée) : l'élément sélectionné dans la property
-// grid, ses modifications renvoyées au composant ; sans sélection, la séquence, ses
+// participant qui représente l'objet, sa `reference` posée). Un message tracé au dessin
+// (d'un participant à un autre) est sélectionné aussitôt par le composant : la grille le
+// montre. À droite le panneau de propriétés d'Ossie (la fenêtre intégrée du composant est
+// empêchée) : l'élément sélectionné dans la property grid, ses modifications renvoyées au
+// composant ; le lien d'un participant (objet) ou d'un message (relation Flux) s'y pose et
+// s'y retire comme `reference` de son entrée d'annexe (ticket 481c0dc1), le composant en
+// dessine le marqueur ; sans sélection, la séquence, ses
 // fichiers et ses objets liés (`diagram.references`, ticket d5c307a2 : ajoutés et retirés
 // par `updateDiagram`). « Enregistrer » (et Ctrl+S) envoie ce que rend le composant (`getSource()`) ;
 // le serveur contrôle la séquence avant de l'écrire ; une garde en quittant l'écran. Sans
@@ -115,12 +134,18 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
-  // Les objets liés trouvés par le serveur (noms à jour, introuvables), et l'annexe ouverte
-  // avec ces noms : l'éditeur les applique (la source du nom est l'objet Ossie).
-  const found = useMemo(() => foundReferences(content.data?.diagram_references ?? []), [content.data])
-  const opening = useMemo(
-    () => (content.data ? withCurrentNames(content.data.extend, content.data.diagram_references ?? []) : null),
+  // Les références trouvées par le serveur (noms à jour, introuvables) : objets liés au
+  // diagramme et liens des participants et des messages (ticket 481c0dc1). L'annexe ouverte
+  // avec ces noms : l'éditeur les applique (la source du nom est l'objet Ossie), le marqueur
+  // du composant les montre.
+  const current = useMemo(
+    () => [...(content.data?.diagram_references ?? []), ...(content.data?.item_references ?? [])],
     [content.data],
+  )
+  const found = useMemo(() => foundReferences(current), [current])
+  const opening = useMemo(
+    () => (content.data ? withCurrentNames(content.data.extend, current) : null),
+    [content.data, current],
   )
   const tools = useQuery({
     queryKey: [...summaryKey, 'outils'],
@@ -219,11 +244,12 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     const current = editor.getModel()
     return new Set([...current.participants.map((p) => p.id), ...current.items.map((i) => i.id)])
   }
+  // Le participant d'un objet porte sa référence dès sa création (marqueur du composant).
   const addObject = (tool: CartoSequenceObjectTool) =>
     act((editor) => {
       const alias = participantAlias(tool.key, taken(editor))
       editor.insertParticipant({ id: alias, label: tool.name, type: 'participant' })
-      editor.update(alias, { extend: { objet: tool.ref } })
+      editor.update(alias, { extend: { reference: { cle: tool.key, type: tool.type, nom: tool.name } } })
     })
   const addParticipant = (type: 'participant' | 'actor') =>
     act((editor) => {
@@ -289,8 +315,12 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     })
 
   const saveProblems = problemsOf(save.error)
+  // Les objets déjà représentés par un participant (`reference`).
   const placed = new Set(
-    model.participants.map((p) => p.extend?.objet).filter((ref): ref is string => typeof ref === 'string' && ref !== ''),
+    model.participants
+      .map((p) => asReference(p.extend?.reference))
+      .filter((r): r is SequenceObjectReference => r !== null)
+      .map((r) => targetOf(r, found)),
   )
   const messagesCount = model.items.filter((i) => i.kind === 'message').length
   return (
@@ -448,6 +478,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                       participants={model.participants}
                       tools={tools.data}
                       references={content.data?.references ?? []}
+                      found={found}
                       readOnly={!editing}
                       summary={
                         data ? (

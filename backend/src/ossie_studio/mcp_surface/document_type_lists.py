@@ -553,7 +553,8 @@ def sequences(root: Path, query: ListQuery) -> list[Item]:
     target = space.resolve(str(wanted)) if space is not None else None
     out = []
     for key in list_sequences(root):
-        document = sequence_document(root, key)
+        # Les nombres se lisent aussi sur les anciennes clés : pas de conversion ici.
+        document = sequence_document(root, key, convert=False)
         if document is None:
             continue
         mermaid, extend = document.content["mermaid"], document.content["extend"]

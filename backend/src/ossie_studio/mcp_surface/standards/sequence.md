@@ -23,18 +23,32 @@ Content — an object with two fields:
   - `detaille`: the **detailed object**, `<type>/<KEY>`, whose type declares
     `x-details: sequence` (or `sequence` in its list; an Interaction: `BusinessInteraction` or
     `ApplicationInteraction`); optional, a diagram may stay unattached;
-  - `items.<participant alias>.objet`: the object of the map the participant represents
-    (`<type>/<KEY>`, **any type**);
-  - `items.<message id>.flux`: the **Flow relationship** the message carries (`<type>/<KEY>` of a
+  - `items.<participant alias>.reference`: the object of the map the participant represents,
+    **any type**;
+  - `items.<message id>.reference`: the **Flow relationship** the message carries (a
     relationship whose type is based on `Flow`);
+  - a `reference` is the component's own key, `{cle, type, nom}`: `cle` = the key of the object,
+    `type` = the slug of its type, `nom` = its readable name (the source of the name stays the
+    object: the screen shows the current name). It is found by its type and key, or else by its
+    key alone when only one type has it. The component draws a marker on the element;
+  - `diagram.references`: objects linked to the whole diagram, a list of `{cle, type, nom}`
+    without role (optional);
   - `items.<id>.description`: a Markdown description (the component's own key).
   Other keys are kept as they are.
+- **Former keys**: an annex written before `reference` carries `items.<alias>.objet` or
+  `items.<id>.flux` (`<type>/<KEY>`). It is read as if it carried the equivalent `reference`
+  (`read_document` returns the `reference`), and any write of the annex replaces them by
+  `reference`: a write that still sends `objet` or `flux` is accepted and converted. Never send
+  both for the same item.
 - Refusals name the item in cause: `sequence_not_mermaid`, `sequence_annex_unreadable`,
   `sequence_annex_version_unknown`, `sequence_detail_unknown`, `sequence_detail_not_sequence`,
   `sequence_object_unknown`, `sequence_object_not_on_participant`, `sequence_flow_unknown`,
-  `sequence_flow_not_flow`, `sequence_flow_not_on_message`.
+  `sequence_flow_not_flow` (the message's reference is not a Flow relationship),
+  `sequence_flow_not_on_message`, `sequence_item_reference_invalid` (a `reference` without `cle`
+  or `type`). A broken reference already in the stored annex (the object was deleted since) does
+  not prevent the write; a new one is refused.
 - Modify a diagram with `patch_document` and JSONPath (`describe_standard jsonpath`) on this
-  content, e.g. `$.extend.items['m-7f3a'].flux` or `$.mermaid` (the whole text).
+  content, e.g. `$.extend.items['m-7f3a'].reference` or `$.mermaid` (the whole text).
 
 ```yaml example
 document_type: sequence
@@ -54,10 +68,10 @@ content:
     detaille: interaction-applicative/INT-COMMANDE
     items:
       C:
-        objet: application/APP-BOUTIQUE
+        reference: {cle: APP-BOUTIQUE, type: application, nom: Boutique}
         description: Le site de vente.
       A:
-        objet: application/APP-ERP
+        reference: {cle: APP-ERP, type: application, nom: ERP}
       m-7f3a:
-        flux: flux/FLX-COMMANDE
+        reference: {cle: FLX-COMMANDE, type: flux, nom: Commande}
 ```

@@ -44,6 +44,7 @@ from ossie_studio.cartographie.sequence import (
     annex_path,
     delete_sequence,
     diagram_references,
+    item_references,
     list_sequences,
     new_annex,
     new_sequence_mermaid,
@@ -52,8 +53,10 @@ from ossie_studio.cartographie.sequence import (
     read_sequence,
     referenced_objects,
     save_sequence,
+    sequence_of,
     sequence_path,
     with_detail,
+    with_references,
 )
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.deps import ConnDep
@@ -420,20 +423,35 @@ async def sequence_content(
 ) -> dict[str, object]:
     """Ce que reçoit l'éditeur à l'ouverture (`setSource({ mermaid, extend })` du
     composant), les objets et relations cités avec leur nom à jour, et les objets liés au
-    diagramme entier (`diagram.references`) avec leur nom à jour, que l'éditeur applique
-    (ticket d5c307a2)."""
+    diagramme entier (`diagram.references`, ticket d5c307a2) et aux items (`reference`,
+    ticket 481c0dc1) avec l'objet trouvé et son nom à jour, que l'éditeur applique.
+    L'annexe d'une séquence écrite avant le ticket 481c0dc1 arrive avec la référence
+    équivalente à la place de `objet` et `flux` (`with_references`) : le composant dessine
+    ses marqueurs ; le fichier ne change qu'à l'enregistrement."""
 
     def read(root: Path) -> dict[str, Any]:
         space = read_cartographie(root)
         found = read_sequence(root, key, space)
         mermaid = (root / found.path).read_text(encoding="utf-8", errors="replace")
         sequence = found.sequence
+        if sequence is None:
+            return {
+                "key": key,
+                "mermaid": mermaid,
+                "extend": None,
+                "references": [],
+                "diagram_references": [],
+                "item_references": [],
+            }
+        extend = with_references(sequence.annex, sequence, space)
+        opened = sequence if extend is sequence.annex else sequence_of(sequence.mermaid, extend)
         return {
             "key": key,
             "mermaid": mermaid,
-            "extend": sequence.annex if sequence else None,
-            "references": referenced_objects(sequence, space) if sequence else [],
-            "diagram_references": diagram_references(sequence, space) if sequence else [],
+            "extend": extend,
+            "references": referenced_objects(opened, space),
+            "diagram_references": diagram_references(opened, space),
+            "item_references": item_references(opened, space),
         }
 
     return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
@@ -460,6 +478,8 @@ def toolbox(space: Cartographie) -> dict[str, Any]:
                     {
                         "ref": obj.ref,
                         "key": obj.key,
+                        # Le type de la relation : la `reference` d'un message (`cle`, `type`).
+                        "type": obj.type,
                         "name": obj.name,
                         "source": obj.source,
                         "target": obj.target,
@@ -524,7 +544,9 @@ async def save_sequence_route(
     l'origine (import depuis raw) absents de l'annexe rendue sont repris de l'annexe
     actuelle. Les objets liés au diagramme (`diagram.references`) partent avec l'annexe :
     écrits tels quels, retirés quand le composant n'a plus d'entrée `diagram` ; un objet
-    lié introuvable n'empêche pas l'écriture (ticket d5c307a2)."""
+    lié introuvable n'empêche pas l'écriture (ticket d5c307a2). Les liens des items
+    (`reference`) aussi ; une ancienne clé `objet` ou `flux` est convertie, et un lien
+    cassé déjà écrit dans le fichier n'empêche pas l'écriture (ticket 481c0dc1)."""
 
     def write(root: Path) -> None:
         extend = body.extend

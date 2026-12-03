@@ -244,6 +244,7 @@ async def test_boite_a_outils_apercu_et_composant_servi(space: ApiSpace) -> None
         {
             "ref": "flux/FLX-COMMANDE",
             "key": "FLX-COMMANDE",
+            "type": "flux",
             "name": "Commande",
             "source": "application/APP-BOUTIQUE",
             "target": "application/APP-ERP",
@@ -502,3 +503,150 @@ async def test_reference_incomplete_ecrite_a_la_main(space: ApiSpace) -> None:
     assert content.json()["diagram_references"] == []
     [item] = (await space.client.get(_url(space))).json()["sequences"]
     assert (item["references_count"], item["errors"]) == (0, 2)
+
+
+# --- Lien d'un participant ou d'un message : `reference` (ticket 481c0dc1) ---------------
+
+BOUTIQUE = {"cle": "APP-BOUTIQUE", "type": "application", "nom": "Boutique"}
+FLOW = {"cle": "FLX-COMMANDE", "type": "flux", "nom": "Commande"}
+
+
+async def test_liens_des_items_par_la_reference(space: ApiSpace) -> None:
+    """Critères 2, 3, 6, 7 et 8 : la grille pose `reference` sur l'entrée d'annexe, écrite
+    telle quelle (sans `objet` ni `flux`) ; relue avec le nom à jour ; comptée et connue de
+    la fiche de l'objet ; un message lié à autre chose qu'une relation Flux est refusé ; un
+    objet supprimé est signalé, l'enregistrement reste possible."""
+    await space.client.post(
+        _url(space, "/importer"),
+        json={"key": "SEQ-C", "name": "C", "content": MERMAID, "detail_of": "INT-COMMANDE"},
+    )
+    created = await space.client.post(
+        _object_url(space), json={"key": "APP-CRM", "type": "application", "name": "CRM"}
+    )
+    assert created.status_code == 201, created.text
+    crm = {"cle": "APP-CRM", "type": "application", "nom": "CRM"}
+    linked = {
+        "version": 1,
+        "items": {
+            "C": {"reference": BOUTIQUE},
+            "A": {"reference": crm, "description": "Le CRM."},
+            "m-7f3a": {"reference": FLOW},
+        },
+    }
+    saved = await space.client.put(
+        _url(space, "/SEQ-C"), json={"mermaid": MERMAID, "extend": linked}
+    )
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["participants_linked"], saved.json()["messages_linked"]) == (2, 1)
+    annex = (await space.client.get(_url(space, "/SEQ-C"))).json()["annex"]
+    assert "reference:" in annex and "objet:" not in annex and "flux:" not in annex
+    content = (await space.client.get(_url(space, "/SEQ-C/contenu"))).json()
+    assert content["extend"]["items"]["m-7f3a"] == {"reference": FLOW}
+    assert content["item_references"] == [
+        {**BOUTIQUE, "item": "C", "ref": "application/APP-BOUTIQUE"},
+        {**crm, "item": "A", "ref": "application/APP-CRM"},
+        {**FLOW, "item": "m-7f3a", "ref": "flux/FLX-COMMANDE"},
+    ]
+    card = (await space.client.get(_object_url(space, "flux/FLX-COMMANDE"))).json()
+    assert card["sequences_citing"] == [{"key": "SEQ-C", "name": "C"}]
+
+    # Critère 7 : un message lié à un objet qui n'est pas une relation Flux.
+    wrong = {"version": 1, "items": {"m-7f3a": {"reference": BOUTIQUE}}}
+    refused = await space.client.put(
+        _url(space, "/SEQ-C"), json={"mermaid": MERMAID, "extend": wrong}
+    )
+    assert (refused.status_code, refused.json()["error"]) == (400, "carto_sequence_invalid")
+    assert [p["code"] for p in refused.json()["error_args"]["problems"]] == [
+        "sequence_flow_not_flow"
+    ]
+
+    # Critère 8 : renommer l'objet ; la réouverture rend le nouveau nom.
+    renamed = await space.client.put(
+        _object_url(space, "application/APP-CRM"), json={"name": "CRM client"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    content = (await space.client.get(_url(space, "/SEQ-C/contenu"))).json()
+    assert content["item_references"][1] == {
+        **crm,
+        "nom": "CRM client",
+        "item": "A",
+        "ref": "application/APP-CRM",
+    }
+
+    # Critère 6 : l'objet supprimé ; la séquence s'ouvre, le lien est signalé, elle s'enregistre.
+    deleted = await space.client.delete(_object_url(space, "application/APP-CRM"))
+    assert deleted.status_code in (200, 204), deleted.text
+    detail = (await space.client.get(_url(space, "/SEQ-C"))).json()
+    assert [(p["code"], p["detail"], p["field"]) for p in detail["problems"]] == [
+        ("sequence_object_unknown", "application/APP-CRM", "A")
+    ]
+    content = (await space.client.get(_url(space, "/SEQ-C/contenu"))).json()
+    assert content["item_references"][1]["ref"] is None
+    edited = MERMAID + "  A-->>C: 201 Created\n"
+    again = await space.client.put(
+        _url(space, "/SEQ-C"), json={"mermaid": edited, "extend": content["extend"]}
+    )
+    assert again.status_code == 200, again.text
+
+    # Critère 3 : retirer le lien efface `reference`.
+    unlinked = {"version": 1, "items": {"C": {}, "A": {"description": "Le CRM."}, "m-7f3a": {}}}
+    cleared = await space.client.put(
+        _url(space, "/SEQ-C"), json={"mermaid": edited, "extend": unlinked}
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert (cleared.json()["participants_linked"], cleared.json()["messages_linked"]) == (0, 0)
+    assert "reference" not in (await space.client.get(_url(space, "/SEQ-C"))).json()["annex"]
+
+
+LEGACY = """version: 1
+nom: Ancienne
+detaille: interaction/INT-COMMANDE
+origine:
+  source: app
+  chemin: docs/commande.mmd/1.mmd
+diagram:
+  references:
+  - cle: APP-ERP
+    type: application
+    nom: ERP
+items:
+  C:
+    # Le site, côté client
+    description: Le **site**.
+    objet: application/APP-BOUTIQUE
+  m-7f3a:
+    flux: flux/FLX-COMMANDE
+"""
+
+
+async def test_annexe_ancienne_ouverte_puis_enregistree(space: ApiSpace) -> None:
+    """Critère 5 : une annexe avec `objet` et `flux` s'ouvre avec la référence équivalente
+    (le composant dessine ses marqueurs) sans que le fichier change ; l'enregistrement de
+    ce que rend l'éditeur la réécrit avec `reference`, le reste de l'annexe inchangé."""
+    forge_edit(space, {sequence_path("SEQ-OLD"): MERMAID, annex_path("SEQ-OLD"): LEGACY})
+    detail = (await space.client.get(_url(space, "/SEQ-OLD"))).json()
+    assert detail["problems"] == []
+    assert (detail["participants_linked"], detail["messages_linked"]) == (1, 1)
+    content = (await space.client.get(_url(space, "/SEQ-OLD/contenu"))).json()
+    assert content["extend"]["items"] == {
+        "C": {"description": "Le **site**.", "reference": BOUTIQUE},
+        "m-7f3a": {"reference": FLOW},
+    }
+    assert [r["item"] for r in content["item_references"]] == ["C", "m-7f3a"]
+    # Rien n'est réécrit sans enregistrement.
+    assert (await space.client.get(_url(space, "/SEQ-OLD"))).json()["annex"] == LEGACY
+    assert annex_path("SEQ-OLD") not in await _draft_paths(space)
+    # Ce que rend l'éditeur : l'annexe ouverte, sans les clés gardées par le serveur.
+    extend = {k: v for k, v in content["extend"].items() if k not in ("nom", "detaille", "origine")}
+    saved = await space.client.put(
+        _url(space, "/SEQ-OLD"), json={"mermaid": MERMAID, "extend": extend}
+    )
+    assert saved.status_code == 200, saved.text
+    annex = (await space.client.get(_url(space, "/SEQ-OLD"))).json()["annex"]
+    assert annex == LEGACY.replace(
+        "    objet: application/APP-BOUTIQUE\n",
+        "    reference:\n      cle: APP-BOUTIQUE\n      type: application\n      nom: Boutique\n",
+    ).replace(
+        "    flux: flux/FLX-COMMANDE\n",
+        "    reference:\n      cle: FLX-COMMANDE\n      type: flux\n      nom: Commande\n",
+    )

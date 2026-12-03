@@ -10,8 +10,10 @@ import type { Schema } from '../propertyGrid/controls'
 import { sheetUiSchema } from '../propertyGrid/uischema'
 import { cartoObjectPath } from './ObjectsTab'
 import { SequenceDescriptionEditor } from './SequenceDescription'
+import { asReference, targetOf } from './SequenceLinks'
+import type { FoundReferences } from './SequenceLinks'
 import { SEQUENCE_ARROWS, SEQUENCE_BLOCKS } from './urbanSequence'
-import type { SequenceItem, SequenceParticipant, SequencePatch } from './urbanSequence'
+import type { SequenceItem, SequenceObjectReference, SequenceParticipant, SequencePatch } from './urbanSequence'
 
 // Le panneau de propriétés d'une séquence (epic « Cartographie — diagrammes de séquence ») :
 // la fenêtre intégrée du composant urban-sequence est empêchée, Ossie montre l'élément
@@ -19,13 +21,20 @@ import type { SequenceItem, SequenceParticipant, SequencePatch } from './urbanSe
 // commune, comme l'inspecteur du diagramme d'un modèle). Chaque modification repart aussitôt
 // au composant par `apply(id, patch)` ; elle n'est écrite qu'à « Enregistrer ».
 // - participant : libellé, type (participant / acteur), objet de la cartographie qu'il
-//   représente (`items.<alias>.objet`, n'importe quel type d'objet), ou aucun ;
-// - message : émetteur, destinataire, libellé, flèche, relation Flux qu'il porte
-//   (`items.<id>.flux`), ou aucune, avec un lien vers sa fiche ;
+//   représente (n'importe quel type d'objet), ou aucun ;
+// - message : émetteur, destinataire, libellé, flèche, relation Flux qu'il porte, ou aucune,
+//   avec un lien vers sa fiche ;
 // - note : position, texte ; bloc : type et libellé de chaque branche ;
 // - pour tous : la description Markdown (`items.<id>.description`), rédigée avec BlockNote.
+// Le lien d'un participant ou d'un message est la clé du composant `reference` de son entrée
+// d'annexe, `{ cle, type, nom }` (ticket 481c0dc1) : la grille la pose et la retire par
+// `apply(id, { extend: { reference } })`, et le marqueur du composant suit sans recharger.
 
 type Values = Record<string, unknown>
+
+/** La valeur de la grille pour une `reference` sans clé ou sans type (écrite à la main) :
+ *  montrée pour être remplacée ou retirée. */
+const INCOMPLETE_REFERENCE = '#incomplete'
 
 interface Props {
   selection: SequenceItem[]
@@ -34,6 +43,8 @@ interface Props {
   tools: CartoSequenceToolbox | undefined
   /** Les objets et relations cités par la séquence, noms à jour. */
   references: CartoSequenceReference[]
+  /** Les références trouvées par le serveur à l'ouverture (objet désigné, nom à jour). */
+  found: FoundReferences
   readOnly: boolean
   /** Montré quand rien n'est sélectionné. */
   summary: ReactNode
@@ -69,11 +80,22 @@ function refOf(value: unknown): string | undefined {
   return typeof value === 'string' && value ? value : undefined
 }
 
-/** Ce que montre la grille d'un élément, à plat (une ligne par champ). */
-function valuesOf(item: SequenceItem): Values {
+/** La valeur de la grille pour le lien d'un item : l'objet que désigne sa `reference`
+ *  (`type/CLÉ`, celui trouvé par le serveur s'il l'a retrouvé par sa clé seule), une valeur à
+ *  part pour une référence incomplète, rien sans lien. */
+export function linkValue(item: SequenceItem, found: FoundReferences): string | undefined {
+  const raw = item.extend?.reference as unknown
+  if (raw === undefined || raw === null) return undefined
+  const reference = asReference(raw)
+  return reference ? targetOf(reference, found) : INCOMPLETE_REFERENCE
+}
+
+/** Ce que montre la grille d'un élément, à plat (une ligne par champ). Les champs `objet` et
+ *  `flux` montrent le lien (`reference`) d'un participant et d'un message. */
+function valuesOf(item: SequenceItem, found: FoundReferences): Values {
   switch (item.kind) {
     case 'participant':
-      return { id: item.id, label: item.label || undefined, type: item.type, objet: refOf(item.extend?.objet) }
+      return { id: item.id, label: item.label || undefined, type: item.type, objet: linkValue(item, found) }
     case 'message':
       return {
         id: item.id,
@@ -81,7 +103,7 @@ function valuesOf(item: SequenceItem): Values {
         to: item.to,
         label: item.label || undefined,
         arrow: item.arrow,
-        flux: refOf(item.extend?.flux),
+        flux: linkValue(item, found),
       }
     case 'note':
       return { id: item.id, position: item.position, participants: item.participants.join(', '), text: item.text || undefined }
@@ -94,21 +116,31 @@ function valuesOf(item: SequenceItem): Values {
   }
 }
 
-/** La modification à renvoyer au composant : les champs qui ont changé. */
-export function patchOf(item: SequenceItem, before: Values, after: Values): SequencePatch | null {
+/** La modification à renvoyer au composant : les champs qui ont changé. Un lien changé
+ *  devient la `reference` de l'objet choisi (`referenceFor`), ou `null` pour la retirer. */
+export function patchOf(
+  item: SequenceItem,
+  before: Values,
+  after: Values,
+  referenceFor: (ref: string) => SequenceObjectReference | null,
+): SequencePatch | null {
   const changed = (name: string) => (before[name] ?? '') !== (after[name] ?? '')
   const text = (name: string) => (typeof after[name] === 'string' ? (after[name] as string) : '')
+  const link = (name: string) => {
+    const ref = refOf(after[name])
+    return ref && ref !== INCOMPLETE_REFERENCE ? referenceFor(ref) : null
+  }
   const patch: SequencePatch = {}
   const extend: Record<string, unknown> = {}
   if (changed('label')) patch.label = text('label')
   if (item.kind === 'participant') {
     if (changed('type') && after.type) patch.type = String(after.type)
-    if (changed('objet')) extend.objet = refOf(after.objet) ?? null
+    if (changed('objet')) extend.reference = link('objet')
   } else if (item.kind === 'message') {
     if (changed('from') && after.from) patch.from = String(after.from)
     if (changed('to') && after.to) patch.to = String(after.to)
     if (changed('arrow') && after.arrow) patch.arrow = after.arrow as SequencePatch['arrow']
-    if (changed('flux')) extend.flux = refOf(after.flux) ?? null
+    if (changed('flux')) extend.reference = link('flux')
   } else if (item.kind === 'note') {
     if (changed('text')) patch.text = text('text')
     if (changed('position') && after.position) patch.position = after.position as SequencePatch['position']
@@ -140,11 +172,27 @@ function enumOf(values: readonly string[], label: (v: string) => string): Schema
   return { type: 'string', enum: [...values], 'x-labels': Object.fromEntries(values.map((v) => [v, label(v)])) }
 }
 
+/** La référence `{ cle, type, nom }` de l'objet ou de la relation Flux choisi (`type/CLÉ`) :
+ *  d'après la boîte à outils, sinon ce que le serveur a trouvé, sinon la désignation seule. */
+export function referenceFrom(
+  ref: string,
+  tools: CartoSequenceToolbox | undefined,
+  found: FoundReferences,
+): SequenceObjectReference {
+  const tool = tools?.objets.find((o) => o.ref === ref) ?? tools?.flux.find((f) => f.ref === ref)
+  if (tool) return tool.name ? { cle: tool.key, type: tool.type, nom: tool.name } : { cle: tool.key, type: tool.type }
+  const known = [...found.values()].find((r) => r.ref === ref)
+  if (known) return known.nom ? { cle: known.cle, type: known.type, nom: known.nom } : { cle: known.cle, type: known.type }
+  const cut = ref.lastIndexOf('/')
+  return { cle: ref.slice(cut + 1), type: ref.slice(0, Math.max(cut, 0)) }
+}
+
 function ItemInspector({
   item,
   participants,
   tools,
   references,
+  found,
   readOnly,
   onApply,
   onAddBranch,
@@ -155,11 +203,13 @@ function ItemInspector({
   const [confirming, setConfirming] = useState(false)
   const names = useMemo(() => {
     const out = new Map<string, string>(references.map((r) => [r.ref, r.nom]))
+    for (const r of found.values()) if (r.ref && r.nom) out.set(r.ref, r.nom)
     for (const o of tools?.objets ?? []) out.set(o.ref, o.name)
     for (const f of tools?.flux ?? []) out.set(f.ref, f.name)
+    out.set(INCOMPLETE_REFERENCE, t('cartoSeqIncompleteRef'))
     return out
-  }, [references, tools])
-  const values = valuesOf(item)
+  }, [references, found, tools, t])
+  const values = valuesOf(item, found)
   const participantChoice = enumOf(
     participants.map((p) => p.id),
     (id) => participants.find((p) => p.id === id)?.label || id,
@@ -214,13 +264,17 @@ function ItemInspector({
   const uischema = sheetUiSchema([{ label: t(`cartoSeqKind_${item.kind}`), names: fields }], label)
   const onChange = useCallback(
     (next: Values) => {
-      const patch = patchOf(item, valuesOf(item), next)
+      const patch = patchOf(item, valuesOf(item, found), next, (ref) => referenceFrom(ref, tools, found))
       if (patch) onApply(item.id, patch)
     },
-    [item, onApply],
+    [item, found, tools, onApply],
   )
-  const objet = item.kind === 'participant' ? refOf(values.objet) : undefined
-  const flux = item.kind === 'message' ? refOf(values.flux) : undefined
+  const linked = (value: unknown) => {
+    const ref = refOf(value)
+    return ref === INCOMPLETE_REFERENCE ? undefined : ref
+  }
+  const objet = item.kind === 'participant' ? linked(values.objet) : undefined
+  const flux = item.kind === 'message' ? linked(values.flux) : undefined
   const title = titleOf(t, item)
   const description = descriptionOf(item)
   const canBranch = item.kind === 'block' && ['alt', 'par', 'critical'].includes(item.type)

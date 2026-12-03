@@ -4,13 +4,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CartoSequencePage } from './CartoSequencePage'
+import { referenceFrom } from './SequenceInspector'
 import { foundReferences, withCurrentNames, withReference } from './SequenceLinks'
 import { participantAlias } from './urbanSequence'
 import type { SequenceItem, SequenceParticipant, SequencePatch, SequenceTextEditor } from './urbanSequence'
 
 // L'éditeur d'une séquence (composant urban-sequence) dans sa page : ouverture,
 // enregistrement, lecture seule, boîte à outils d'Ossie, panneau de propriétés d'Ossie à la
-// place de la fenêtre intégrée, description Markdown.
+// place de la fenêtre intégrée, description Markdown, objets liés au diagramme (ticket
+// d5c307a2), message tracé et liens des items par `reference` (ticket 481c0dc1).
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 // Le vrai composant est servi par le backend : ici, un élément de remplacement qui garde
@@ -27,14 +29,22 @@ vi.mock('../components/MarkdownEditor', () => ({
 }))
 
 const MERMAID = 'sequenceDiagram\n  actor client as Client\n  participant boutique as Boutique\n  %% @m-1a2b\n  client->>boutique: commande\n'
+// Les liens des participants et des messages : la clé du composant `reference` (ticket 481c0dc1).
+const CLIENT = { cle: 'ACT-CLIENT', type: 'acteur', nom: 'Client final' }
+const FLX_COMMANDE = { cle: 'FLX-COMMANDE', type: 'flux', nom: 'Commande passée' }
+const BOUTIQUE = { cle: 'APP-BOUTIQUE', type: 'application', nom: 'Boutique' }
+const PANIER = { cle: 'OBJ-PANIER', type: 'document-metier', nom: 'Panier' }
+const COMMANDE = { cle: 'INT-COMMANDE', type: 'interaction', nom: 'Commande en ligne' }
 const EXTEND = {
   version: 1,
   nom: 'Passage de commande',
   detaille: 'interaction/INT-COMMANDE',
-  items: { client: { objet: 'acteur/ACT-CLIENT' }, 'm-1a2b': { flux: 'flux/FLX-COMMANDE' } },
+  items: { client: { reference: CLIENT }, 'm-1a2b': { reference: FLX_COMMANDE } },
 }
 const SAVED_MERMAID = `${MERMAID}  boutique-->>client: confirmation\n`
-const SAVED_ITEMS = { client: { objet: 'acteur/ACT-CLIENT' }, 'm-1a2b': { flux: 'flux/FLX-COMMANDE' } }
+const SAVED_ITEMS = { client: { reference: CLIENT }, 'm-1a2b': { reference: FLX_COMMANDE } }
+
+const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
 class FakeSequence extends HTMLElement {
   static last: FakeSequence | null = null
@@ -57,24 +67,43 @@ class FakeSequence extends HTMLElement {
     FakeSequence.last = this
     this.atConnect = { readonly: this.readonly, toolbox: this.toolbox }
   }
+  /** Les lignes Mermaid des messages tracés au dessin (`drawMessage`). */
+  drawn: string[] = []
   setSource(source: { mermaid: string; extend?: unknown }) {
     this.opened = source
-    const given = (source.extend as { diagram?: Record<string, unknown> } | null | undefined)?.diagram
-    this.diagram = given ? (JSON.parse(JSON.stringify(given)) as Record<string, unknown>) : {}
+    const extend = source.extend as { diagram?: Record<string, unknown>; items?: Record<string, Record<string, unknown>> } | null | undefined
+    this.diagram = extend?.diagram ? clone(extend.diagram) : {}
+    // Comme le composant : l'entrée d'annexe de chaque item (description, `reference`…).
+    const entry = (id: string) => clone(extend?.items?.[id] ?? {})
     this.participants = [
-      { kind: 'participant', id: 'client', type: 'actor', label: 'Client', extend: { objet: 'acteur/ACT-CLIENT' } },
-      { kind: 'participant', id: 'boutique', type: 'participant', label: 'Boutique', extend: {} },
+      { kind: 'participant', id: 'client', type: 'actor', label: 'Client', extend: entry('client') },
+      { kind: 'participant', id: 'boutique', type: 'participant', label: 'Boutique', extend: entry('boutique') },
     ]
     this.items = [
-      { kind: 'message', id: 'm-1a2b', from: 'client', to: 'boutique', arrow: 'solid-arrow', label: 'commande', number: null, extend: { flux: 'flux/FLX-COMMANDE' } },
+      { kind: 'message', id: 'm-1a2b', from: 'client', to: 'boutique', arrow: 'solid-arrow', label: 'commande', number: null, extend: entry('m-1a2b') },
     ]
   }
   getSource() {
     // `origine` : une séquence importée depuis raw (ticket 4ddec033), clé gardée par le serveur.
     const origine = { source: 'app', chemin: 'docs/commande.mmd/1.mmd' }
-    // Comme le composant : l'entrée `diagram` est absente tant qu'elle est vide.
+    // Comme le composant : l'entrée `diagram` est absente tant qu'elle est vide, de même que
+    // l'entrée d'un item.
     const diagram = Object.keys(this.diagram).length > 0 ? { diagram: this.diagram } : {}
-    return { mermaid: SAVED_MERMAID, extend: { version: 1 as const, nom: 'Passage de commande', detaille: 'interaction/INT-COMMANDE', origine, ...diagram, items: SAVED_ITEMS } }
+    const items = Object.fromEntries(
+      [...this.participants, ...this.items].filter((i) => Object.keys(i.extend).length > 0).map((i) => [i.id, clone(i.extend)]),
+    )
+    return {
+      mermaid: SAVED_MERMAID + this.drawn.join(''),
+      extend: { version: 1 as const, nom: 'Passage de commande', detaille: 'interaction/INT-COMMANDE', origine, ...diagram, items },
+    }
+  }
+  /** Un message tracé à la souris d'un participant à un autre : comme le composant, il est
+   *  ajouté, la modification émise, puis il est sélectionné (événement de sélection). */
+  drawMessage(from: string, to: string, id = 'm-7f3a') {
+    this.items.push({ kind: 'message', id, from, to, arrow: 'solid-arrow', label: '', number: null, extend: {} })
+    this.drawn.push(`  %% @${id}\n  ${from}->>${to}: \n`)
+    this.changed()
+    this.emitSelect([id])
   }
   getModel() {
     return { autonumber: false, participants: [...this.participants], items: [...this.items], extend: { ...this.diagram } }
@@ -205,8 +234,13 @@ const REFERENCES = [
   { ref: 'acteur/ACT-CLIENT', cle: 'ACT-CLIENT', nom: 'Client final', type: 'acteur' },
   { ref: 'flux/FLX-COMMANDE', cle: 'FLX-COMMANDE', nom: 'Commande passée', type: 'flux' },
 ]
+// Les liens des items trouvés par le serveur (`item_references` de `…/contenu`).
+const ITEM_REFERENCES = [
+  { item: 'client', ...CLIENT, ref: 'acteur/ACT-CLIENT' },
+  { item: 'm-1a2b', ...FLX_COMMANDE, ref: 'flux/FLX-COMMANDE' },
+]
 const flow = (key: string, name: string) => ({
-  ref: `flux/${key}`, key, name, source: 'acteur/ACT-CLIENT', target: 'application/APP-BOUTIQUE', source_name: 'Client final', target_name: 'Boutique',
+  ref: `flux/${key}`, key, name, type: 'flux', source: 'acteur/ACT-CLIENT', target: 'application/APP-BOUTIQUE', source_name: 'Client final', target_name: 'Boutique',
 })
 const TOOLS = {
   objets: [
@@ -254,12 +288,18 @@ function setup(
           status = 400
           body = {
             error: 'carto_sequence_invalid',
-            error_args: { key: 'SEQ-COMMANDE', problems: [{ code: 'sequence_flow_unknown', detail: 'flux/FLX-ABSENT', field: 'm-1a2b' }] },
+            error_args: {
+              key: 'SEQ-COMMANDE',
+              problems: [
+                { code: 'sequence_flow_unknown', detail: 'flux/FLX-ABSENT', field: 'm-1a2b' },
+                { code: 'sequence_flow_not_flow', detail: 'application/APP-BOUTIQUE', field: 'm-7f3a' },
+              ],
+            },
           }
         } else body = { ...SUMMARY, revision: 'draft:2' }
       } else if (path === `${BASE}/sequences/SEQ-COMMANDE`) body = { ...DETAIL, problems: options.problems ?? DETAIL.problems }
       else if (path === `${BASE}/sequences/SEQ-COMMANDE/contenu`)
-        body = { key: 'SEQ-COMMANDE', mermaid: MERMAID, extend: EXTEND, references: REFERENCES, ...options.content }
+        body = { key: 'SEQ-COMMANDE', mermaid: MERMAID, extend: EXTEND, references: REFERENCES, item_references: ITEM_REFERENCES, ...options.content }
       else if (path === `${BASE}/sequences/SEQ-COMMANDE/outils`) body = options.tools ?? TOOLS
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -355,6 +395,8 @@ describe('Cartographie — ouvrir et enregistrer une séquence', () => {
     await user.click(await screen.findByRole('button', { name: 'Enregistrer' }))
     expect(await screen.findByText('Cette séquence n’est pas valide ; rien n’a été écrit.')).toBeInTheDocument()
     expect(screen.getByText('relation Flux citée par un message introuvable (flux/FLX-ABSENT)')).toBeInTheDocument()
+    // Un message lié à un objet qui n'est pas une relation Flux (critère 7 du ticket 481c0dc1).
+    expect(screen.getByText('un message ne porte qu’une relation Flux (application/APP-BOUTIQUE)')).toBeInTheDocument()
     expect(screen.getByText('modifié, non enregistré')).toBeInTheDocument()
   })
 })
@@ -377,6 +419,8 @@ describe('Cartographie — séquence en lecture seule', () => {
   it('une sélection montre ses propriétés sans rien de modifiable, noms à jour', async () => {
     setup({ capabilities: READER })
     const element = await editor()
+    // Les liens (`reference`) arrivent au composant : ses marqueurs restent visibles (critère 9).
+    expect((element.opened?.extend as typeof EXTEND).items).toEqual({ client: { reference: CLIENT }, 'm-1a2b': { reference: FLX_COMMANDE } })
     act(() => element.emitSelect(['m-1a2b']))
     expect(element.selectPrevented).toBe(true)
     const panel = await within(inspector()).findByRole('region', { name: 'Propriétés de m-1a2b' })
@@ -423,15 +467,17 @@ describe('Cartographie — boîte à outils d’une séquence', () => {
     expect(screen.getByTestId('split-carto-sequence-inspector')).toBeInTheDocument()
   })
 
-  it('un clic sur un objet ajoute un participant qui le représente (insertParticipant puis extend.objet)', async () => {
+  it('un clic sur un objet ajoute un participant qui le représente (insertParticipant puis extend.reference)', async () => {
     setup()
     const element = await readyEditor()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Ajouter Panier comme participant' }))
+    // La référence { cle, type, nom } du composant, posée dès la création (critère 4).
     expect(element.calls).toEqual([
       ['insertParticipant', { id: 'OBJ_PANIER', label: 'Panier', type: 'participant' }],
-      ['update', 'OBJ_PANIER', { extend: { objet: 'document-metier/OBJ-PANIER' } }],
+      ['update', 'OBJ_PANIER', { extend: { reference: PANIER } }],
     ])
+    expect(element.participants.at(-1)?.extend).toEqual({ reference: PANIER })
     expect(screen.getByText('modifié, non enregistré')).toBeInTheDocument()
     // Le participant ajouté est sélectionné : le panneau le montre, avec son objet.
     const panel = within(inspector()).getByRole('region', { name: 'Propriétés de OBJ_PANIER' })
@@ -504,7 +550,7 @@ describe('Cartographie — panneau de propriétés d’une séquence', () => {
     )
   })
 
-  it('choisir une autre relation Flux : apply(id, { extend: { flux } }), lien vers sa fiche', async () => {
+  it('choisir une autre relation Flux : apply(id, { extend: { reference } }), lien vers sa fiche', async () => {
     setup()
     const element = await readyEditor()
     act(() => element.emitSelect(['m-1a2b']))
@@ -512,7 +558,7 @@ describe('Cartographie — panneau de propriétés d’une séquence', () => {
     const panel = () => within(inspector()).getByRole('region', { name: 'Propriétés de m-1a2b' })
     await user.click(within(panel()).getByRole('button', { name: 'Modifier Relation Flux' }))
     await user.selectOptions(within(panel()).getByRole('combobox', { name: 'Relation Flux' }), 'flux/FLX-PAIEMENT')
-    expect(element.applied).toEqual([['m-1a2b', { extend: { flux: 'flux/FLX-PAIEMENT' } }]])
+    expect(element.applied).toEqual([['m-1a2b', { extend: { reference: { cle: 'FLX-PAIEMENT', type: 'flux', nom: 'Paiement' } } }]])
     expect(await within(panel()).findByRole('link', { name: 'Ouvrir la relation Flux Paiement' })).toHaveAttribute(
       'href',
       '/cartographie/objets/flux/FLX-PAIEMENT',
@@ -531,9 +577,10 @@ describe('Cartographie — panneau de propriétés d’une séquence', () => {
     await user.click(within(panel()).getByRole('button', { name: 'Modifier Flèche' }))
     await user.selectOptions(within(panel()).getByRole('combobox', { name: 'Flèche' }), 'dotted-arrow')
     expect(element.applied).toEqual([
-      ['m-1a2b', { extend: { flux: null } }],
+      ['m-1a2b', { extend: { reference: null } }],
       ['m-1a2b', { arrow: 'dotted-arrow' }],
     ])
+    expect(element.find('m-1a2b')?.extend).toEqual({})
   })
 
   it('un participant : libellé, type, objet lié', async () => {
@@ -548,7 +595,7 @@ describe('Cartographie — panneau de propriétés d’une séquence', () => {
     await user.click(within(panel()).getByRole('radio', { name: 'Boutique · Application' }))
     expect(element.applied).toEqual([
       ['boutique', { type: 'actor' }],
-      ['boutique', { extend: { objet: 'application/APP-BOUTIQUE' } }],
+      ['boutique', { extend: { reference: BOUTIQUE } }],
     ])
     expect(within(panel()).getByRole('link', { name: 'Ouvrir la fiche de Boutique' })).toHaveAttribute(
       'href',
@@ -601,9 +648,6 @@ describe('Cartographie — panneau de propriétés d’une séquence', () => {
 
 // --- Objets liés au diagramme entier (ticket d5c307a2, urban-sequence 1.0.0) ---
 
-const BOUTIQUE = { cle: 'APP-BOUTIQUE', type: 'application', nom: 'Boutique' }
-const PANIER = { cle: 'OBJ-PANIER', type: 'document-metier', nom: 'Panier' }
-const COMMANDE = { cle: 'INT-COMMANDE', type: 'interaction', nom: 'Commande en ligne' }
 const WITH_INTERACTION = {
   ...TOOLS,
   objets: [
@@ -757,6 +801,138 @@ describe('Cartographie — objets liés au diagramme d’une séquence', () => {
     const user = userEvent.setup()
     await user.click(within(links()).getByRole('button', { name: 'Retirer Référence n° 1 incomplète (clé ou type manquant)' }))
     expect(updates(element)).toEqual([['updateDiagram', { extend: { references: null } }]])
+  })
+})
+
+// --- Message tracé au dessin, liens des participants et des messages par `reference`
+// (ticket 481c0dc1, urban-sequence 1.0.0) ---
+
+const PAIEMENT = { cle: 'FLX-PAIEMENT', type: 'flux', nom: 'Paiement' }
+const SEQUENCE_FILE = 'cartographie/sequences/seq-commande.mmd'
+
+describe('Cartographie — liens des participants et des messages d’une séquence', () => {
+  it('un message tracé au dessin est montré aussitôt ; lié à une relation Flux, sa reference part avec le Mermaid (critères 1 et 2)', async () => {
+    const calls = setup()
+    const element = await readyEditor()
+    act(() => element.drawMessage('boutique', 'client'))
+    // La sélection émise par le composant après le tracé : la grille montre le message.
+    expect(element.selectPrevented).toBe(true)
+    const panel = () => within(inspector()).getByRole('region', { name: 'Propriétés de m-7f3a' })
+    expect(within(panel()).getByRole('button', { name: 'Modifier Relation Flux' })).toHaveTextContent('—')
+    expect(screen.getByText('modifié, non enregistré')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(within(panel()).getByRole('button', { name: 'Modifier Relation Flux' }))
+    await user.selectOptions(within(panel()).getByRole('combobox', { name: 'Relation Flux' }), 'flux/FLX-PAIEMENT')
+    expect(element.applied).toEqual([['m-7f3a', { extend: { reference: PAIEMENT } }]])
+    // Le composant tient la référence : son marqueur apparaît sans recharger.
+    expect(element.find('m-7f3a')?.extend).toEqual({ reference: PAIEMENT })
+    expect(await within(panel()).findByRole('link', { name: 'Ouvrir la relation Flux Paiement' })).toHaveAttribute(
+      'href',
+      '/cartographie/objets/flux/FLX-PAIEMENT',
+    )
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    const put = await putBody(calls)
+    expect(put.mermaid).toBe(`${SAVED_MERMAID}  %% @m-7f3a\n  boutique->>client: \n`)
+    expect(put.extend.items).toEqual({ ...SAVED_ITEMS, 'm-7f3a': { reference: PAIEMENT } })
+    // Une seule représentation du lien : ni `objet` ni `flux`.
+    for (const entry of Object.values(put.extend.items as Record<string, object>)) {
+      expect(Object.keys(entry)).toEqual(['reference'])
+    }
+  })
+
+  it('délier un participant : reference retirée (null), le lien vers la fiche disparaît (critère 3)', async () => {
+    setup()
+    const element = await readyEditor()
+    act(() => element.emitSelect(['client']))
+    const panel = () => within(inspector()).getByRole('region', { name: 'Propriétés de client' })
+    expect(within(panel()).getByRole('link', { name: 'Ouvrir la fiche de Client final' })).toHaveAttribute('href', '/cartographie/objets/acteur/ACT-CLIENT')
+    const user = userEvent.setup()
+    await user.click(within(panel()).getByRole('button', { name: 'Modifier Objet de la cartographie' }))
+    await user.click(within(panel()).getByRole('radio', { name: 'Aucun objet' }))
+    expect(element.applied).toEqual([['client', { extend: { reference: null } }]])
+    expect(element.find('client')?.extend).toEqual({})
+    expect(within(panel()).queryByRole('link', { name: /^Ouvrir la fiche/ })).not.toBeInTheDocument()
+  })
+
+  it('à l’ouverture, le nom à jour d’un objet renommé va au composant (info-bulle du marqueur) et à la grille (critère 8)', async () => {
+    const RENAMED = { ...CLIENT, nom: 'Client particulier' }
+    const FLOW_RENAMED = { ...FLX_COMMANDE, nom: 'Commande validée' }
+    setup({
+      content: {
+        references: [{ ...RENAMED, ref: 'acteur/ACT-CLIENT' }, { ...FLOW_RENAMED, ref: 'flux/FLX-COMMANDE' }],
+        item_references: [
+          { item: 'client', ...RENAMED, ref: 'acteur/ACT-CLIENT' },
+          { item: 'm-1a2b', ...FLOW_RENAMED, ref: 'flux/FLX-COMMANDE' },
+        ],
+      },
+      tools: {
+        objets: TOOLS.objets.map((o) => (o.key === CLIENT.cle ? { ...o, name: RENAMED.nom } : o)),
+        flux: TOOLS.flux.map((f) => (f.key === FLX_COMMANDE.cle ? { ...f, name: FLOW_RENAMED.nom } : f)),
+      },
+    })
+    const element = await readyEditor()
+    expect((element.opened?.extend as typeof EXTEND).items).toEqual({ client: { reference: RENAMED }, 'm-1a2b': { reference: FLOW_RENAMED } })
+    expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument()
+    act(() => element.emitSelect(['client']))
+    expect(within(inspector()).getByRole('link', { name: 'Ouvrir la fiche de Client particulier' })).toBeInTheDocument()
+    act(() => element.emitSelect(['m-1a2b']))
+    expect(within(inspector()).getByRole('button', { name: 'Modifier Relation Flux' })).toHaveTextContent('Commande validée')
+  })
+
+  it('une référence vers un objet supprimé : la séquence s’ouvre, le problème est signalé, l’enregistrement reste possible (critère 6)', async () => {
+    const GONE = { cle: 'ACT-SUPPRIME', type: 'acteur', nom: 'Ancien client' }
+    const calls = setup({
+      content: {
+        extend: { ...EXTEND, items: { ...EXTEND.items, client: { reference: GONE } } },
+        item_references: [{ item: 'client', ...GONE, ref: null }, ITEM_REFERENCES[1]],
+      },
+      problems: [{ path: SEQUENCE_FILE, code: 'sequence_object_unknown', detail: 'acteur/ACT-SUPPRIME', field: 'client' }],
+    })
+    const element = await readyEditor()
+    expect(screen.getByText('objet cité par un participant introuvable (acteur/ACT-SUPPRIME)')).toBeInTheDocument()
+    expect((element.opened?.extend as typeof EXTEND).items.client).toEqual({ reference: GONE })
+    act(() => element.emitSelect(['client']))
+    expect(within(inspector()).getByRole('button', { name: 'Modifier Objet de la cartographie' })).toHaveTextContent('acteur/ACT-SUPPRIME')
+    act(() => element.changed())
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Enregistrer' }))
+    expect((await putBody(calls)).extend.items).toEqual({ ...SAVED_ITEMS, client: { reference: GONE } })
+  })
+
+  it('une référence incomplète écrite à la main : signalée, montrée dans la grille, retirable', async () => {
+    setup({
+      content: { extend: { ...EXTEND, items: { ...EXTEND.items, client: { reference: { cle: 'ACT-CLIENT' } } } }, item_references: [ITEM_REFERENCES[1]] },
+      problems: [{ path: SEQUENCE_FILE, code: 'sequence_item_reference_invalid', detail: 'client', field: 'client' }],
+    })
+    const element = await readyEditor()
+    expect(screen.getByText('référence incomplète sur l’élément client : une clé (cle) et un type sont attendus')).toBeInTheDocument()
+    act(() => element.emitSelect(['client']))
+    const panel = () => within(inspector()).getByRole('region', { name: 'Propriétés de client' })
+    expect(within(panel()).getByRole('button', { name: 'Modifier Objet de la cartographie' })).toHaveTextContent('Référence incomplète (clé ou type manquant)')
+    expect(within(panel()).queryByRole('link', { name: /^Ouvrir la fiche/ })).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(within(panel()).getByRole('button', { name: 'Modifier Objet de la cartographie' }))
+    await user.click(within(panel()).getByRole('radio', { name: 'Aucun objet' }))
+    expect(element.applied).toEqual([['client', { extend: { reference: null } }]])
+  })
+})
+
+describe('Liens des items : fonctions pures', () => {
+  it('les noms à jour s’appliquent aussi aux liens des items (items.<id>.reference)', () => {
+    const extend = { version: 1, items: { client: { reference: CLIENT, description: 'gardée' }, boutique: {} } }
+    expect(withCurrentNames(extend, ITEM_REFERENCES)).toBe(extend)
+    const renamed = withCurrentNames(extend, [{ ...CLIENT, nom: 'Client particulier', ref: 'acteur/ACT-CLIENT' }])
+    expect(renamed).toEqual({ version: 1, items: { client: { reference: { ...CLIENT, nom: 'Client particulier' }, description: 'gardée' }, boutique: {} } })
+    // Un objet introuvable garde le nom de l'annexe.
+    expect(withCurrentNames(extend, [{ ...CLIENT, nom: 'Autre', ref: null }])).toBe(extend)
+  })
+
+  it('la référence d’un choix de la grille : d’après la boîte à outils, sinon l’objet trouvé, sinon la désignation', () => {
+    const found = foundReferences([{ ...BOUTIQUE, type: 'logiciel', ref: 'application/APP-BOUTIQUE' }])
+    expect(referenceFrom('document-metier/OBJ-PANIER', TOOLS, found)).toEqual(PANIER)
+    expect(referenceFrom('flux/FLX-PAIEMENT', TOOLS, found)).toEqual(PAIEMENT)
+    expect(referenceFrom('application/APP-BOUTIQUE', undefined, found)).toEqual({ ...BOUTIQUE, type: 'logiciel' })
+    expect(referenceFrom('acteur/ACT-X', undefined, found)).toEqual({ cle: 'ACT-X', type: 'acteur' })
   })
 })
 

@@ -3229,7 +3229,16 @@ export interface CartoSequenceDiagramReference {
   ref: CartoRef | null
 }
 
-/** Ce que reçoit l'éditeur `urban-sequence` à l'ouverture (`setSource({ mermaid, extend })`). */
+/** Le lien d'un participant ou d'un message (`items.<id>.reference`, ticket 481c0dc1) tel
+ *  qu'écrit (`cle`, `type`), avec l'objet trouvé (`ref`, null : introuvable) et son nom à
+ *  jour. */
+export interface CartoSequenceItemReference extends CartoSequenceDiagramReference {
+  item: string
+}
+
+/** Ce que reçoit l'éditeur `urban-sequence` à l'ouverture (`setSource({ mermaid, extend })`).
+ *  Une annexe écrite avant le ticket 481c0dc1 arrive avec `reference` à la place des
+ *  anciennes clés `objet` et `flux`. */
 export interface CartoSequenceContent {
   key: string
   mermaid: string
@@ -3237,10 +3246,13 @@ export interface CartoSequenceContent {
   references: CartoSequenceReference[]
   /** Les objets liés au diagramme entier, noms à jour : l'éditeur les applique. */
   diagram_references?: CartoSequenceDiagramReference[]
+  /** Les liens des participants et des messages, noms à jour : l'éditeur les applique. */
+  item_references?: CartoSequenceItemReference[]
 }
 
 /** Un objet de l'espace dans la boîte à outils d'une séquence : un clic en fait un
- *  participant (`items.<alias>.objet` = `ref`). `icon` : SVG d'un trait en `currentColor`. */
+ *  participant (`items.<alias>.reference` = `{ cle: key, type, nom: name }`). `icon` : SVG
+ *  d'un trait en `currentColor`. */
 export interface CartoSequenceObjectTool {
   ref: CartoRef
   key: string
@@ -3251,10 +3263,13 @@ export interface CartoSequenceObjectTool {
   icon: string
 }
 
-/** Une relation Flux de l'espace, que peut porter un message (`items.<id>.flux` = `ref`). */
+/** Une relation Flux de l'espace, que peut porter un message (`items.<id>.reference` =
+ *  `{ cle: key, type, nom: name }`). */
 export interface CartoSequenceFlowTool {
   ref: CartoRef
   key: string
+  /** Le type de la relation dans l'espace. */
+  type: string
   name: string
   source: string | null
   target: string | null
