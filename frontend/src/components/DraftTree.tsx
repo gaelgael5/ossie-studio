@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { RevertButton } from './DraftRevert'
 
 // Fichiers du brouillon en arbre de répertoires (ticket 8810604c, Gael : « regrouper
 // par répertoire et mettre la liste en arborescence »). Un import de 200 objets
@@ -68,6 +69,7 @@ export function DraftTree({
   base = '',
   label,
   renderFile,
+  revertDirs = true,
 }: {
   files: readonly DraftFile[]
   conflicts: ReadonlySet<string>
@@ -77,26 +79,35 @@ export function DraftTree({
   /** Contenu d'une feuille à la place du nom de fichier (objets raw : titre, fichier
    * lié à l'explorateur, ticket 3a451428). */
   renderFile?: RenderFile
+  /** Faux quand les répertoires de l'arbre ne sont pas ceux du dépôt (objets raw rangés
+   *  par dossier de l'explorateur) : pas d'« Annuler » sur un dossier (ticket 0016cb80). */
+  revertDirs?: boolean
 }) {
   const { t } = useTranslation()
   const root = buildTree(files, base)
   return (
     <ul className="draft-tree" aria-label={label ?? t('draftTreeLabel')}>
-      <Children node={root} conflicts={conflicts} onOpen={onOpen} renderFile={renderFile} />
+      <Children node={root} conflicts={conflicts} onOpen={onOpen} renderFile={renderFile} revertDirs={revertDirs} />
     </ul>
   )
 }
 
 export type RenderFile = (file: DraftFile) => ReactNode
 
-type NodeProps = { node: DirNode; conflicts: ReadonlySet<string>; onOpen: (path: string) => void; renderFile?: RenderFile }
+type NodeProps = {
+  node: DirNode
+  conflicts: ReadonlySet<string>
+  onOpen: (path: string) => void
+  renderFile?: RenderFile
+  revertDirs: boolean
+}
 
-function Children({ node, conflicts, onOpen, renderFile }: NodeProps) {
+function Children({ node, conflicts, onOpen, renderFile, revertDirs }: NodeProps) {
   const { t } = useTranslation()
   return (
     <>
       {node.dirs.map((d) => (
-        <Dir key={d.path} node={d} conflicts={conflicts} onOpen={onOpen} renderFile={renderFile} />
+        <Dir key={d.path} node={d} conflicts={conflicts} onOpen={onOpen} renderFile={renderFile} revertDirs={revertDirs} />
       ))}
       {node.files.map((f) =>
         renderFile ? (
@@ -110,6 +121,7 @@ function Children({ node, conflicts, onOpen, renderFile }: NodeProps) {
           </button>
           <span className="pill">{t(`draftState_${f.state}`)}</span>
           {conflicts.has(f.path) ? <span className="badge-warn">{t('publishConflict')}</span> : null}
+          <RevertButton selection={{ paths: [f.path] }} name={basename(f.path)} />
         </li>
         ),
       )}
@@ -117,11 +129,12 @@ function Children({ node, conflicts, onOpen, renderFile }: NodeProps) {
   )
 }
 
-function Dir({ node, conflicts, onOpen, renderFile }: NodeProps) {
+function Dir({ node, conflicts, onOpen, renderFile, revertDirs }: NodeProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(node.files.length <= FOLDED_ABOVE)
   return (
     <li className="draft-tree-dir">
+      <div className="row draft-tree-head">
       <button
         type="button"
         className="draft-tree-toggle row"
@@ -135,9 +148,11 @@ function Dir({ node, conflicts, onOpen, renderFile }: NodeProps) {
         <code className="draft-tree-name">{node.name}/</code>
         <Summary files={allFiles(node)} conflicts={conflicts} />
       </button>
+      {revertDirs ? <RevertButton selection={{ prefixes: [`${node.path}/`] }} name={`${node.name}/`} /> : null}
+      </div>
       {open ? (
         <ul>
-          <Children node={node} conflicts={conflicts} onOpen={onOpen} renderFile={renderFile} />
+          <Children node={node} conflicts={conflicts} onOpen={onOpen} renderFile={renderFile} revertDirs={revertDirs} />
         </ul>
       ) : null}
     </li>
@@ -234,6 +249,7 @@ function Block({
   const title = t(`draftBlock_${name}`)
   return (
     <section className="panel draft-block">
+      <div className="row draft-tree-head">
       <button
         type="button"
         className="draft-tree-toggle draft-block-head row"
@@ -247,6 +263,8 @@ function Block({
         <span className="draft-block-title">{title}</span>
         <Summary files={files} conflicts={conflicts} />
       </button>
+      <RevertButton selection={dir ? { prefixes: [`${dir}/`] } : { paths: files.map((f) => f.path) }} name={title} />
+      </div>
       {open
         ? (() => {
             const tree = <DraftTree files={files} conflicts={conflicts} onOpen={onOpen} base={dir} label={title} />

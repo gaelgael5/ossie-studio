@@ -14,6 +14,7 @@ import type {
 import { errorMessages } from '../errors'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { DraftBlocks } from '../components/DraftTree'
+import { DraftRevertProvider, RevertButton } from '../components/DraftRevert'
 import { SourceChanges } from '../components/SourceChanges'
 import { ErrorList } from '../components/ErrorList'
 import { OrphanAssetsNotice } from '../components/OrphanAssetsNotice'
@@ -371,9 +372,23 @@ export function PublishPage() {
             />
           </>
         ) : null}
-        <h2 id="mes-modifications" className="section-title">
-          {t('publishMyChanges')}
-        </h2>
+        <DraftRevertProvider
+          spaceId={spaceId}
+          branchId={branchId}
+          files={objects}
+          frozen={Boolean(readiness.data?.pending_publication)}
+          onDone={(lines) => {
+            setMessages([])
+            setResult(null)
+            setNotes(lines)
+          }}
+        >
+        <div className="row">
+          <h2 id="mes-modifications" className="section-title">
+            {t('publishMyChanges')}
+          </h2>
+          {objects.length > 0 ? <RevertButton selection={{ all: true }} name="" text={t('draftRevertAll')} /> : null}
+        </div>
         {objects.length === 0 ? (
           <div className="empty-note">{t('draftEmpty')}</div>
         ) : (
@@ -388,6 +403,7 @@ export function PublishPage() {
             }}
           />
         )}
+        </DraftRevertProvider>
         {opened ? <MergeDialog spaceId={spaceId} branchId={branchId} path={opened} onClose={() => setOpened(null)} /> : null}
         <ImpactsSection spaceId={spaceId} branchId={branchId} />
         {credentialIssue ? (

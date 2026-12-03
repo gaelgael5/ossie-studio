@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { DraftChangedObject, DraftSourceChanges } from '../apiClient'
 import { DraftTree, type DraftFile } from './DraftTree'
+import { RevertButton } from './DraftRevert'
 
 // Le bloc « Sources » de « Publier mes modifications » (ticket 173c6ed6) : la vue
 // par source de l'ancien écran « Modifications » (ticket aad1d3c6), qui y est
@@ -81,7 +82,10 @@ function SourceSection({
     `/curation?${new URLSearchParams({ source: source.slug, path: o.file }).toString()}`
   return (
     <section className="stack stack-tight source-changes" aria-label={source.label}>
-      <h3 className="section-title">{source.label}</h3>
+      <div className="row">
+        <h3 className="section-title">{source.label}</h3>
+        <RevertButton selection={{ prefixes: [`sources/${source.slug}/`] }} name={source.label} />
+      </div>
       {source.raw.length > 0 ? (
         <RawTree
           title={t('changesRaw', { count: source.raw.length })}
@@ -162,6 +166,7 @@ function RawTree({
         conflicts={treeConflicts}
         onOpen={onOpen}
         label={title}
+        revertDirs={false}
         renderFile={(f) => {
           const o = byTreePath.get(f.path)!
           const link = href(o)
@@ -178,6 +183,7 @@ function RawTree({
               <span className="mono small muted">{link ? <Link to={link}>{o.file}</Link> : o.file}</span>
               <span className="pill">{t(`draftState_${o.state}`)}</span>
               {treeConflicts.has(f.path) ? <span className="badge-warn">{t('publishConflict')}</span> : null}
+              {path ? <RevertButton selection={{ paths: [path] }} name={o.title} /> : null}
             </>
           )
         }}
@@ -233,6 +239,7 @@ function ObjectGroup({
                   <td className="mono small">{link ? <Link to={link}>{o.file}</Link> : o.file}</td>
                   <td>
                     <span className="pill">{t(`changesState_${o.state}`)}</span>
+                    {path ? <RevertButton selection={{ paths: [path] }} name={o.title} /> : null}
                   </td>
                 </tr>
               )

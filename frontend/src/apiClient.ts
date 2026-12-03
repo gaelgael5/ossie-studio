@@ -4742,6 +4742,13 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/draft/publications/review/refuse`,
       { method: 'POST', body: JSON.stringify({ comment }) },
     ),
+  // Annuler des modifications de son brouillon (ticket 0016cb80) : les objets choisis
+  // redeviennent la version publiée ; `created_lost` : ceux créés dans le brouillon, perdus.
+  revertDraft: (spaceId: string, branchId: string, body: { paths?: string[]; prefixes?: string[]; all?: boolean }) =>
+    apiFetch<{ reverted: string[]; created_lost: string[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/revert`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
   withdrawPublication: (spaceId: string, branchId: string) =>
     apiFetch<{ publication: PendingPublication }>(
       `/api/spaces/${spaceId}/branches/${branchId}/draft/publication/withdraw`,
