@@ -97,8 +97,9 @@ class ExplorerIndex:
                 type=s.type,
                 collected=s.collected,
                 objects=len(s.objects),
-                # Fichiers hors objets : documents et contrats complets (ticket e79d008f).
-                documents=len(s.documents) + len(s.contracts),
+                # Fichiers hors objets : documents, contrats complets (ticket e79d008f)
+                # et diagrammes (ticket ee2949c2).
+                documents=len(s.documents) + len(s.contracts) + len(s.diagrams),
             )
             for s in self.sources
         ]

@@ -35,6 +35,11 @@ règles, et ce que la liste des processus montre d'un BPMN (`cartographie/indexe
 Pour l'espace Contrats (ticket 050b96ea) : le texte des manifestes et des documents
 rédigés (`contrats/indexed.py`).
 
+**Diagrammes** (ticket ee2949c2) : une copie de diagramme PlantUML ou Mermaid de
+`raw/diagrams/` est un document `diagramme_raw` ; ses champs gardent le format, le
+genre, le fichier d'origine, ses éléments nommés et son texte, pour qu'une recherche sur
+un nom de composant trouve les diagrammes qui le citent (`sources/diagrams.py`).
+
 **Cartographie** (ticket 06171fd3, la recherche passe par l'index) : un type et un objet
 sont aussi lus par le service de la cartographie (`parse_type`, `parse_object`), aux
 mêmes chemins que `read_cartographie` ; leurs champs gardent ce qu'il en lit
@@ -56,7 +61,9 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 18  # 18 : `x-details` d'un type gardé en liste (ticket 2e089666)
+# 18 : `x-details` d'un type gardé en liste (ticket 2e089666) ; diagrammes PlantUML et
+# Mermaid (ticket ee2949c2).
+INDEXER_VERSION = 18
 
 ANY_TYPE = "*"
 
@@ -342,6 +349,45 @@ def _raw_extend(m: re.Match[str], data: bytes) -> IndexedFile:
     return IndexedFile([document], keys, refs)
 
 
+DIAGRAM_DOCUMENT_TYPE = "diagramme_raw"
+# Texte d'un diagramme gardé dans l'index, au plus (un diagramme fait d'ordinaire
+# quelques Ko ; au-delà, le début suffit à la recherche).
+DIAGRAM_TEXT_MAX = 100_000
+
+
+def _raw_diagram(m: re.Match[str], data: bytes) -> IndexedFile:
+    """Une copie de diagramme (ticket ee2949c2) : un document par copie, relu par le
+    parseur de son format ; il porte son texte et ses éléments nommés."""
+    # Import local : les parseurs importent le socle des collectes.
+    from ossie_studio.parsers.diagrams import analyze_copy
+
+    source, path = m["source"], m["path"]
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return IndexedFile()
+    facts = analyze_copy(path, text)
+    if facts is None:
+        return IndexedFile()
+    name = facts.title or f"{facts.origin.rsplit('/', 1)[-1]} #{facts.block}"
+    fields: dict[str, Any] = {
+        "format": facts.format,
+        "kind": facts.kind,
+        "origin": facts.origin,
+        "block": facts.block,
+        "title": facts.title,
+        "elements": list(facts.elements),
+        "participants": [p.label for p in facts.participants],
+        "error": facts.error,
+        "text": text[:DIAGRAM_TEXT_MAX],
+    }
+    document = IndexedDocument(
+        DIAGRAM_DOCUMENT_TYPE, {"source": source, "path": path}, name, fields
+    )
+    keys = [doc_key(DIAGRAM_DOCUMENT_TYPE, source, path)]
+    return IndexedFile([document], keys, [doc_key("source", source)])
+
+
 def _module_view(m: re.Match[str], data: bytes) -> IndexedFile:
     """La vue d'un module (ticket 34bfd05b) : elle cite le schéma raw de son module."""
     source, key = m["source"], m["key"]
@@ -470,6 +516,12 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
     (re.compile(rf"^referentiels/(?P<name>{_SLUG})/valeurs\.json$"), _referentiel_valeurs),
     (re.compile(rf"^referentiels/(?P<name>{_SLUG})/modele\.extend\.yaml$"), _referentiel_extend),
     (re.compile(rf"^sources/(?P<source>{_SLUG})/manifest\.yaml$"), _source),
+    (
+        re.compile(
+            rf"^sources/(?P<source>{_SLUG})/raw/diagrams/(?P<path>(?:[^/]+/)+[1-9][0-9]*\.(?:puml|mmd))$"
+        ),
+        _raw_diagram,
+    ),
     (
         re.compile(
             rf"^sources/(?P<source>{_SLUG})/raw/(?P<folder>(?:[^/]+/)*)(?P<stem>[^/]+)\.extend\.yaml$"

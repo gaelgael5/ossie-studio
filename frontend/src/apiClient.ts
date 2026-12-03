@@ -805,12 +805,57 @@ export interface SpacePlugins {
   unused: SpacePluginItem[]
 }
 
+/** Participant d'un diagramme de séquence (ticket ee2949c2). */
+export interface RawDiagramParticipant {
+  id: string
+  label: string
+  type: string
+}
+
+/** Diagramme PlantUML ou Mermaid collecté (ticket ee2949c2) : sa copie sous
+ * `raw/diagrams/<fichier>/<n>.<puml|mmd>`, son fichier d'origine et son rang. */
+export interface RawDiagramItem {
+  path: string
+  origin: string
+  block: number
+  format: 'plantuml' | 'mermaid'
+  /** sequence | flowchart | class | state | component | mindmap… ; other sinon. */
+  kind: string
+  title: string
+  elements: string[]
+  participants: RawDiagramParticipant[]
+  /** Cause d'un diagramme mal formé (diagram_unclosed, syntax…) ; vide sinon. */
+  error: string
+  error_detail: string
+}
+
+/** Un diagramme et son texte intégral. */
+export interface RawDiagramDetail extends RawDiagramItem {
+  text: string
+}
+
+/** Un diagramme trouvé dans l'index des documents (`/raw-explorer/diagrams`). */
+export interface IndexedRawDiagram {
+  source: string
+  path: string
+  origin: string
+  block: number
+  format: 'plantuml' | 'mermaid'
+  kind: string
+  title: string
+  elements: string[]
+  /** Libellés des participants d'une séquence. */
+  participants: string[]
+  error: string
+}
+
 export interface RawFolderContent {
   path: string
   folders: RawFolderItem[]
   objects: RawObjectItem[]
   documents: RawDocumentItem[]
   contracts?: RawContractItem[]
+  diagrams?: RawDiagramItem[]
 }
 
 export interface RawTarget {
@@ -1630,6 +1675,23 @@ export type FoundContract = {
   error: string
   /** openapi | graphql | wsdl | avro : l'id du parseur qui le prendrait (tickets e98c93a1, a4aa2865). */
   format: string
+}
+
+/** Un diagramme trouvé par « Rechercher les diagrammes » (ticket ee2949c2). */
+export type FoundDiagram = {
+  path: string
+  /** Rang du diagramme dans son fichier (un fichier PlantUML peut en porter plusieurs). */
+  block: number
+  line: number
+  format: 'plantuml' | 'mermaid'
+  kind: string
+  title: string
+  /** Nombre d'éléments nommés. */
+  elements: number
+  /** supported | invalid (mal formé) */
+  status: 'supported' | 'invalid'
+  error: string
+  detail: string
 }
 
 // Domaines (tickets a7baaaa3, 36d35a88) : un domaine = un modèle Ossie.
@@ -3760,6 +3822,24 @@ export const api = {
     apiFetch<RawContractDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/contract?path=${encodeURIComponent(path)}`,
     ),
+  // Diagramme collecté et son texte intégral (ticket ee2949c2).
+  getRawDiagram: (spaceId: string, branchId: string, slug: string, path: string) =>
+    apiFetch<RawDiagramDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/diagram?path=${encodeURIComponent(path)}`,
+    ),
+  // Diagrammes collectés cherchés dans l'index des documents (ticket ee2949c2) :
+  // titre, éléments nommés et texte, filtres genre / format / source.
+  searchRawDiagrams: (
+    spaceId: string,
+    branchId: string,
+    params: { q?: string; kind?: string; format?: string; source?: string },
+  ) => {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(params)) if (value) query.set(key, value)
+    return apiFetch<{ diagrams: IndexedRawDiagram[]; total: number }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/diagrams?${query.toString()}`,
+    )
+  },
   getRawDocumentContent: (spaceId: string, branchId: string, slug: string, path: string) =>
     apiFetch<{ path: string; title: string; markdown: string }>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/document/content?path=${encodeURIComponent(path)}`,
@@ -3965,6 +4045,12 @@ export const api = {
   searchSourceContracts: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<{ contracts: FoundContract[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/openapi-search`,
+      { method: 'POST' },
+    ),
+  // « Rechercher les diagrammes » d'une source Git (ticket ee2949c2), comme les contrats.
+  searchSourceDiagrams: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<{ diagrams: FoundDiagram[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/diagrams-search`,
       { method: 'POST' },
     ),
   listReferentiels: (spaceId: string, branchId: string) =>

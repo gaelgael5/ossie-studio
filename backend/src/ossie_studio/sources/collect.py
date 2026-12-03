@@ -25,9 +25,10 @@ from ossie_studio.parsers.base import (
     RawAccess,
     matches_globs,
 )
+from ossie_studio.parsers.diagrams import FoundDiagram
 from ossie_studio.parsers.graphql import inspect_contract as inspect_graphql
 from ossie_studio.parsers.openapi import FoundContract, inspect_contract
-from ossie_studio.parsers.registry import contract_plugins, select_code_plugins
+from ossie_studio.parsers.registry import contract_plugins, diagram_plugins, select_code_plugins
 from ossie_studio.parsers.wsdl import inspect_contract as inspect_wsdl
 from ossie_studio.sources.collect_core import RAW_DIR, checksum
 from ossie_studio.sources.contract_links import sync_contract_links
@@ -547,6 +548,42 @@ class SourceCollector:
                 require_manifest=require_manifest,
             )
 
+    async def _repo_files(
+        self,
+        *,
+        space: GitSpace,
+        source_slug: str,
+        source_clone_url: str,
+        source_branch: str,
+        source_username: str,
+        source_token: str | None,
+        directories: list[str] | None,
+        exclusions: list[str] | None,
+        patterns: list[str],
+    ) -> dict[str, bytes]:
+        """Descend le dépôt comme la collecte et lit les fichiers de ces motifs, avec les
+        mêmes sous-répertoires et exclusions : ce que la collecte prendrait. Rien n'est
+        écrit dans le brouillon."""
+        try:
+            await self._downloader.download(
+                space.id,
+                source_slug,
+                source_clone_url,
+                source_branch,
+                source_username,
+                source_token,
+            )
+        except SourceDownloadError as exc:
+            raise CollectionError(exc.code) from None
+        source_dir = self._downloader.source_path(space.id, source_slug)
+        return await asyncio.to_thread(
+            _read_source_files,
+            source_dir,
+            directories=directories,
+            exclusions=exclusions,
+            patterns=patterns,
+        )
+
     async def find_contracts(
         self,
         *,
@@ -564,26 +601,17 @@ class SourceCollector:
         e98c93a1), et Avro (ticket a4aa2865) — sans rien écrire
         dans le brouillon. Mêmes sous-répertoires et exclusions que la collecte,
         pour montrer exactement ce qu'elle prendrait."""
-        try:
-            await self._downloader.download(
-                space.id,
-                source_slug,
-                source_clone_url,
-                source_branch,
-                source_username,
-                source_token,
-            )
-        except SourceDownloadError as exc:
-            raise CollectionError(exc.code) from None
-        source_dir = self._downloader.source_path(space.id, source_slug)
         # OpenAPI, GraphQL et WSDL (ticket e98c93a1) : tous les motifs des contrats.
-        patterns = sorted({g for p in contract_plugins() for g in p.globs()})
-        files = await asyncio.to_thread(
-            _read_source_files,
-            source_dir,
+        files = await self._repo_files(
+            space=space,
+            source_slug=source_slug,
+            source_clone_url=source_clone_url,
+            source_branch=source_branch,
+            source_username=source_username,
+            source_token=source_token,
             directories=directories,
             exclusions=exclusions,
-            patterns=patterns,
+            patterns=sorted({g for p in contract_plugins() for g in p.globs()}),
         )
         inspectors = (inspect_contract, inspect_graphql, inspect_wsdl, inspect_avro)
 
@@ -594,6 +622,44 @@ class SourceCollector:
                 for inspect in inspectors
             )
             return [c for c in found if c is not None]
+
+        return await asyncio.to_thread(inspect_all)
+
+    async def find_diagrams(
+        self,
+        *,
+        space: GitSpace,
+        source_slug: str,
+        source_clone_url: str,
+        source_branch: str,
+        source_username: str,
+        source_token: str | None,
+        directories: list[str] | None = None,
+        exclusions: list[str] | None = None,
+    ) -> list[FoundDiagram]:
+        """« Rechercher les diagrammes » (ticket ee2949c2), comme « Rechercher les
+        contrats » : les diagrammes PlantUML et Mermaid que la collecte prendrait, un
+        par diagramme (un fichier PlantUML peut en porter plusieurs), sans rien écrire."""
+        parsers = diagram_plugins()
+        files = await self._repo_files(
+            space=space,
+            source_slug=source_slug,
+            source_clone_url=source_clone_url,
+            source_branch=source_branch,
+            source_username=source_username,
+            source_token=source_token,
+            directories=directories,
+            exclusions=exclusions,
+            patterns=sorted({g for p in parsers for g in p.globs()}),
+        )
+
+        def inspect_all() -> list[FoundDiagram]:
+            return [
+                found
+                for path, data in sorted(files.items())
+                for parser in parsers
+                for found in parser.inspect(path, data)
+            ]
 
         return await asyncio.to_thread(inspect_all)
 

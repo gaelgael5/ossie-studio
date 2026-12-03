@@ -40,6 +40,7 @@ from ossie_studio.parsers.conventions import (
     is_schema_name,
     load_schema,
 )
+from ossie_studio.parsers.diagrams import DIAGRAMS_DIR, DiagramFacts, analyze_copy
 from ossie_studio.parsers.markdown import DOCS_INDEX, parse_docs_index
 from ossie_studio.sources.collect_core import (
     RAW_DIR,
@@ -66,7 +67,8 @@ GIT_SOURCE_TYPE = "git"
 # 13 à 15 : modules, fonctions, liens au contrat, ancres (cartographie applicative).
 # 13 (dev) : relations virtuelles des références (ticket b5f333b4).
 # 16 : les deux réunis — tout index construit par l'une ou l'autre version est refait.
-INDEX_FORMAT = "16"
+# 17 : diagrammes PlantUML et Mermaid (ticket ee2949c2).
+INDEX_FORMAT = "17"
 DEFAULT_MODE = "origin"
 
 # Badges d'état (clés stables, traduites côté interface).
@@ -298,6 +300,11 @@ class ExplorerContract:
     format: str = "openapi"
 
 
+# Un diagramme PlantUML ou Mermaid collecté (ticket ee2949c2) : les faits de sa copie
+# sous `raw/diagrams/` (fichier d'origine, rang, format, genre, titre, éléments).
+ExplorerDiagram = DiagramFacts
+
+
 @dataclass
 class _Folder:
     path: str
@@ -305,6 +312,7 @@ class _Folder:
     objects: list[ExplorerObject] = field(default_factory=list)
     documents: list[ExplorerDocument] = field(default_factory=list)
     contracts: list[ExplorerContract] = field(default_factory=list)
+    diagrams: list[ExplorerDiagram] = field(default_factory=list)
 
 
 @dataclass
@@ -320,6 +328,7 @@ class SourceIndex:
     documents: list[ExplorerDocument]
     folders: dict[str, _Folder]
     contracts: list[ExplorerContract] = field(default_factory=list)
+    diagrams: list[ExplorerDiagram] = field(default_factory=list)
 
 
 # --- Cache des schémas -------------------------------------------------------
@@ -763,6 +772,39 @@ def contracts_of(text: str, fmt: str = "openapi") -> list[ExplorerContract]:
     ]
 
 
+def _read_diagrams(raw_dir: Path) -> list[ExplorerDiagram]:
+    """Les diagrammes de `raw/diagrams/`, relus dans leurs copies."""
+    base = raw_dir / DIAGRAMS_DIR
+    if not base.is_dir():
+        return []
+    out: list[ExplorerDiagram] = []
+    for path in sorted(base.rglob("*")):
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        found = analyze_copy(path.relative_to(base).as_posix(), text)
+        if found is not None:
+            out.append(found)
+    return sort_diagrams(out)
+
+
+def sort_diagrams(diagrams: Iterable[ExplorerDiagram]) -> list[ExplorerDiagram]:
+    """Dans l'ordre des fichiers d'origine, puis des blocs."""
+    return sorted(diagrams, key=lambda d: (d.origin, d.block, d.format))
+
+
+def _diagram_folder(mode: str, diagram: ExplorerDiagram) -> str:
+    """Le dossier du fichier d'origine en arborescence d'origine (un diagramme vient
+    toujours d'un dépôt) ; celui du format (`plantuml`, `mermaid`) dans les autres
+    modes, comme un contrat complet."""
+    if mode in ("kind", "parser"):
+        return diagram.format
+    return _dirname(diagram.origin)
+
+
 def _contract_folder(mode: str, contract: ExplorerContract) -> str:
     """Le dossier de la copie est celui de ses schémas en arborescence d'origine
     (son chemin sous `contracts/` le porte déjà) ; dans les autres modes, le
@@ -824,6 +866,7 @@ class SourceEntries:
     objects: list[ExplorerObject]
     documents: list[ExplorerDocument]
     contracts: list[ExplorerContract] = field(default_factory=list)
+    diagrams: list[ExplorerDiagram] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -845,6 +888,7 @@ class RawLayer:
     functions: Callable[[str], FunctionCounts]
     documents: list[ExplorerDocument]
     contracts: list[ExplorerContract]
+    diagrams: list[ExplorerDiagram] = field(default_factory=list)
 
 
 def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
@@ -872,6 +916,7 @@ def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
         functions=lambda name: extend_counts(raw_dir / _extend_name(name)),
         documents=_read_docs(raw_dir),
         contracts=_read_contracts(raw_dir),
+        diagrams=_read_diagrams(raw_dir),
     )
     return build_source_entries(slug, meta, layer)
 
@@ -945,6 +990,7 @@ def build_source_entries(
         objects,
         layer.documents,
         layer.contracts,
+        layer.diagrams,
     )
 
 
@@ -970,6 +1016,8 @@ def index_from_entries(
         _ensure_folder(folders, _document_folder(mode, entries, doc)).documents.append(doc)
     for contract in entries.contracts:
         _ensure_folder(folders, _contract_folder(mode, contract)).contracts.append(contract)
+    for diagram in entries.diagrams:
+        _ensure_folder(folders, _diagram_folder(mode, diagram)).diagrams.append(diagram)
     return SourceIndex(
         entries.slug,
         entries.label,
@@ -980,6 +1028,7 @@ def index_from_entries(
         entries.documents,
         folders,
         entries.contracts,
+        entries.diagrams,
     )
 
 
@@ -1008,20 +1057,28 @@ def list_source_slugs(workdir: Path) -> list[str]:
 
 
 def folder_item_count(folder: _Folder) -> int:
-    return len(folder.folders) + len(folder.objects) + len(folder.documents) + len(folder.contracts)
+    return (
+        len(folder.folders)
+        + len(folder.objects)
+        + len(folder.documents)
+        + len(folder.contracts)
+        + len(folder.diagrams)
+    )
 
 
 def subtree_file_counts(index: SourceIndex, family: str = "") -> dict[str, int]:
     """Fichiers (objets + documents) de chaque dossier, sous-arbre compris, en
     une passe : chaque dossier ajoute les siens à tous ses ancêtres. `family`
-    (schema | openapi | graphql | wsdl | avro | markdown) : ne compte que ce type,
-    pour que l'arbre suive le filtre « Type »."""
+    (schema | openapi | graphql | wsdl | avro | markdown | plantuml | mermaid) : ne
+    compte que ce type, pour que l'arbre suive le filtre « Type »."""
     counts = dict.fromkeys(index.folders, 0)
     for path, folder in index.folders.items():
         if not family:
-            own = len(folder.objects) + len(folder.documents) + len(folder.contracts)
+            own = folder_item_count(folder) - len(folder.folders)
         elif family == FAMILY_MARKDOWN:
             own = len(folder.documents)
+        elif family in DIAGRAM_FAMILIES:
+            own = sum(1 for d in folder.diagrams if d.format == family)
         else:
             own = sum(1 for o in folder.objects if object_family(o) == family)
             # Le contrat complet est de la famille de son format.
@@ -1077,6 +1134,10 @@ FAMILY_GRAPHQL = "graphql"
 FAMILY_WSDL = "wsdl"
 FAMILY_AVRO = "avro"  # ticket a4aa2865
 FAMILY_MARKDOWN = "markdown"  # les documents : aucun objet n'en est
+# Les diagrammes (ticket ee2949c2) : aucun objet n'en est non plus.
+FAMILY_PLANTUML = "plantuml"
+FAMILY_MERMAID = "mermaid"
+DIAGRAM_FAMILIES = (FAMILY_PLANTUML, FAMILY_MERMAID)
 FAMILIES = (
     FAMILY_SCHEMA,
     FAMILY_OPENAPI,
@@ -1084,6 +1145,7 @@ FAMILIES = (
     FAMILY_WSDL,
     FAMILY_AVRO,
     FAMILY_MARKDOWN,
+    *DIAGRAM_FAMILIES,
 )
 
 

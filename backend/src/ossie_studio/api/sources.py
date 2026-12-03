@@ -379,6 +379,41 @@ async def collect_status(
     return job.payload() if job is not None else {"state": "idle"}
 
 
+async def _repo_search(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+) -> dict[str, Any]:
+    """Ce qu'il faut pour descendre le dépôt d'une source Git comme la collecte
+    (« Rechercher les contrats », « Rechercher les diagrammes ») : refus si la source
+    n'est pas Git ou sa connexion invalide."""
+    branch_slug = await _branch_slug(conn, space_id, branch_id)
+    manifest = await actions.existing_manifest(conn, crypto, workdir, space_id, branch_slug, slug)
+    if manifest.type != GIT_TYPE:
+        raise ApiError("invalid_request", status_code=400, fields=["not_git_source"])
+    connection = await db_get_connection_by_slug(conn, manifest.connection)
+    if connection is None:
+        raise ApiError("invalid_request", status_code=400, fields=["connection_invalid"])
+    space, _username, _token = await space_credentials(conn, crypto, space_id)
+    strategy = get_strategy(connection.forge)
+    source_token = (await resolve_connection_token(conn, crypto, connection)).reveal()
+    return {
+        "space": space,
+        "source_slug": slug,
+        "source_clone_url": strategy.git_clone_url(
+            connection.url, str(manifest.parameters.get("repository", ""))
+        ),
+        "source_branch": str(manifest.parameters.get("branch", "")),
+        "source_username": strategy.git_username(),
+        "source_token": source_token,
+        "directories": actions.str_list(manifest.parameters.get("directories")),
+        "exclusions": actions.str_list(manifest.parameters.get("exclusions")),
+    }
+
+
 @router.post("/{slug}/openapi-search")
 async def search_branch_source_contracts(
     conn: ConnDep,
@@ -394,29 +429,9 @@ async def search_branch_source_contracts(
     contrats OpenAPI que la collecte prendrait, sans rien écrire dans le
     brouillon. Le dépôt est descendu (ou mis à jour) sur le volume des sources,
     comme pour une collecte : d'où la capacité de collecter."""
-    branch_slug = await _branch_slug(conn, space_id, branch_id)
-    manifest = await actions.existing_manifest(conn, crypto, workdir, space_id, branch_slug, slug)
-    if manifest.type != GIT_TYPE:
-        raise ApiError("invalid_request", status_code=400, fields=["not_git_source"])
-    connection = await db_get_connection_by_slug(conn, manifest.connection)
-    if connection is None:
-        raise ApiError("invalid_request", status_code=400, fields=["connection_invalid"])
-    space, _username, _token = await space_credentials(conn, crypto, space_id)
-    strategy = get_strategy(connection.forge)
-    source_token = (await resolve_connection_token(conn, crypto, connection)).reveal()
+    args = await _repo_search(conn, crypto, workdir, space_id, branch_id, slug)
     try:
-        found = await collector.find_contracts(
-            space=space,
-            source_slug=slug,
-            source_clone_url=strategy.git_clone_url(
-                connection.url, str(manifest.parameters.get("repository", ""))
-            ),
-            source_branch=str(manifest.parameters.get("branch", "")),
-            source_username=strategy.git_username(),
-            source_token=source_token,
-            directories=actions.str_list(manifest.parameters.get("directories")),
-            exclusions=actions.str_list(manifest.parameters.get("exclusions")),
-        )
+        found = await collector.find_contracts(**args)
     except CollectionError as exc:
         raise actions.collect_error(exc.code) from None
     return {
@@ -431,6 +446,44 @@ async def search_branch_source_contracts(
                 "format": c.format,
             }
             for c in found
+        ]
+    }
+
+
+@router.post("/{slug}/diagrams-search")
+async def search_branch_source_diagrams(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    _: SourcesCollect,
+    workdir: WorkdirDep,
+    collector: CollectorDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+) -> dict[str, object]:
+    """« Rechercher les diagrammes » d'une source Git (ticket ee2949c2) : les
+    diagrammes PlantUML et Mermaid que la collecte prendrait, un par diagramme, sans
+    rien écrire dans le brouillon (même principe que « Rechercher les contrats »)."""
+    args = await _repo_search(conn, crypto, workdir, space_id, branch_id, slug)
+    try:
+        found = await collector.find_diagrams(**args)
+    except CollectionError as exc:
+        raise actions.collect_error(exc.code) from None
+    return {
+        "diagrams": [
+            {
+                "path": d.path,
+                "block": d.block,
+                "line": d.line,
+                "format": d.format,
+                "kind": d.kind,
+                "title": d.title,
+                "elements": d.elements,
+                "status": d.status,
+                "error": d.error,
+                "detail": d.detail,
+            }
+            for d in found
         ]
     }
 

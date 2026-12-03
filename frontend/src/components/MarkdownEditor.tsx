@@ -6,6 +6,7 @@ import { useCreateBlockNote } from '@blocknote/react'
 import { BlockNoteView } from '@blocknote/mantine'
 import '@blocknote/core/fonts/inter.css'
 import '@blocknote/mantine/style.css'
+import { renderErrorMessage, renderMermaid } from './mermaidRender'
 
 // Éditeur visuel des descriptions (page Curation, ticket docflow aeb2e429).
 // Gael, 22/11/2026 : « j'insiste sur l'éditeur markdown. Reprenons le même que
@@ -18,9 +19,8 @@ import '@blocknote/mantine/style.css'
 // `mermaid` (la clôture ```mermaid du Markdown, donc l'aller-retour est sans
 // perte) ; son aperçu est rendu par Mermaid, la source s'édite au clic.
 
-let mermaidSeq = 0
-
-/** Aperçu d'un bloc ```mermaid : rendu asynchrone de Mermaid dans un conteneur. */
+/** Aperçu d'un bloc ```mermaid : rendu asynchrone de Mermaid dans un conteneur
+ * (rendu partagé avec la vue d'un diagramme de l'explorateur raw). */
 function mermaidPreview(block: { content?: unknown }): { dom: HTMLElement } {
   const dom = document.createElement('div')
   dom.className = 'md-mermaid-preview'
@@ -29,16 +29,12 @@ function mermaidPreview(block: { content?: unknown }): { dom: HTMLElement } {
     .map((part: { text?: string }) => (typeof part?.text === 'string' ? part.text : ''))
     .join('')
   if (!source.trim()) return { dom }
-  // Mermaid pèse lourd : chargé seulement quand un diagramme s'affiche.
-  void import('mermaid')
-    .then(async ({ default: mermaid }) => {
-      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' })
-      mermaidSeq += 1
-      const { svg } = await mermaid.render(`md-mermaid-${mermaidSeq}`, source)
+  renderMermaid(source, 'md-mermaid')
+    .then((svg) => {
       dom.innerHTML = svg
     })
     .catch((err: unknown) => {
-      dom.textContent = err instanceof Error ? err.message : String(err)
+      dom.textContent = renderErrorMessage(err)
       dom.classList.add('md-mermaid-error')
     })
   return { dom }

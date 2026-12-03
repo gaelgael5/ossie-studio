@@ -4,10 +4,13 @@ from ossie_studio.parsers.avro import AvroParser
 from ossie_studio.parsers.base import Plugin
 from ossie_studio.parsers.csharp import CSharpParser
 from ossie_studio.parsers.demo import DemoJsonSchemaParser
+from ossie_studio.parsers.diagrams import DiagramParser
 from ossie_studio.parsers.graphql import GraphQLParser
 from ossie_studio.parsers.kotlin_java import KotlinJavaParser
 from ossie_studio.parsers.markdown import MarkdownPlugin
+from ossie_studio.parsers.mermaid import MermaidParser
 from ossie_studio.parsers.openapi import OpenApiParser
+from ossie_studio.parsers.plantuml import PlantUmlParser
 from ossie_studio.parsers.python import PythonParser
 from ossie_studio.parsers.sqlserver_project import SqlServerProjectParser
 from ossie_studio.parsers.typescript import TypeScriptParser
@@ -32,6 +35,10 @@ _GRAPHQL = GraphQLParser()
 _WSDL = WsdlParser()
 # Les contrats Avro d'une source Git (ticket a4aa2865) : `.avsc` et `.avpr` seulement.
 _AVRO = AvroParser()
+# Les diagrammes PlantUML et Mermaid d'une source Git (ticket ee2949c2) : une copie
+# intégrale par diagramme, PlantUML reconnu aussi par son contenu (`.txt`).
+_PLANTUML = PlantUmlParser()
+_MERMAID = MermaidParser()
 
 # Plugins appliqués au **code** d'une source Git (choisis par le manifeste, défaut
 # : tous). `openapi` en fait partie depuis le ticket 56be38c6 : sans risque par
@@ -48,6 +55,8 @@ _CODE_PLUGINS: tuple[Plugin, ...] = (
     _GRAPHQL,
     _WSDL,
     _AVRO,
+    _PLANTUML,
+    _MERMAID,
 )
 _ALL_PLUGINS: tuple[Plugin, ...] = (
     _CSHARP,
@@ -61,6 +70,8 @@ _ALL_PLUGINS: tuple[Plugin, ...] = (
     _GRAPHQL,
     _WSDL,
     _AVRO,
+    _PLANTUML,
+    _MERMAID,
 )
 
 
@@ -87,8 +98,9 @@ def unknown_code_parseur(parseurs: list[str]) -> str | None:
 
 def _by_content(plugin: Plugin) -> bool:
     """Le plugin reconnaît ses fichiers par leur contenu (méthode `claims`) : un
-    contrat OpenAPI, GraphQL, WSDL ou Avro. Deux tels plugins peuvent partager un motif
-    (`**/*.json`) sans se disputer un fichier : chacun ne prend que les siens."""
+    contrat OpenAPI, GraphQL, WSDL ou Avro, un diagramme PlantUML ou Mermaid. Deux tels
+    plugins peuvent partager un motif (`**/*.json`, `**/*.txt`) sans se disputer un
+    fichier : chacun ne prend que les siens."""
     return getattr(plugin, "claims", None) is not None
 
 
@@ -118,6 +130,12 @@ def contract_plugins() -> list[Plugin]:
     """Les parseurs de contrats d'une source Git (OpenAPI, GraphQL, WSDL, Avro), pour
     « Rechercher les contrats »."""
     return [_OPENAPI_REPO, _GRAPHQL, _WSDL, _AVRO]
+
+
+def diagram_plugins() -> list[DiagramParser]:
+    """Les parseurs de diagrammes d'une source Git (PlantUML, Mermaid), pour
+    « Rechercher les diagrammes » (ticket ee2949c2)."""
+    return [_PLANTUML, _MERMAID]
 
 
 def select_code_plugins(parseurs: list[str] | None) -> list[Plugin]:

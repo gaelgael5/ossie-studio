@@ -16,6 +16,7 @@ import type {
   RawBadge,
   ContratExposure,
   RawContractItem,
+  RawDiagramItem,
   RawDocumentItem,
   RawExplorerMode,
   RawExplorerSource,
@@ -38,6 +39,7 @@ import { setReadingMode, useReadingMode } from '../readingMode'
 import { RawGraph } from './RawGraph'
 import { RawDocumentPage, RawExclusive } from './RawExclusive'
 import { CONTRACT_GLYPHS, RawContractPage, fullContractName, isContractSelection } from './RawContractPage'
+import { DIAGRAM_GLYPHS, RawDiagramPage, diagramName, isDiagramSelection } from './RawDiagramPage'
 import { ExposedBadges, useContratExposures } from '../contrats/Exposure'
 import {
   DEFAULT_EXCLUSIONS,
@@ -126,6 +128,14 @@ function storeMode(mode: RawExplorerMode): void {
     // stockage indisponible (navigation privée) : le mode reste dans l'adresse
   }
 }
+
+/** Un diagramme montré en vignette ou en ligne (ticket ee2949c2) : d'un dossier, ou
+ * trouvé par la recherche dans l'index des documents (il dit alors sa source). */
+type DiagramEntry = Pick<RawDiagramItem, 'path' | 'origin' | 'block' | 'format' | 'kind' | 'title' | 'error'> & {
+  source?: string
+}
+
+const DIAGRAM_FAMILIES = ['plantuml', 'mermaid'] as const
 
 function lastSegment(path: string): string {
   return path.includes('/') ? path.slice(path.lastIndexOf('/') + 1) : path
@@ -478,6 +488,32 @@ export function RawExplorer({
     retry: false,
   })
 
+  // Diagrammes (ticket ee2949c2) : une recherche de texte les cherche aussi dans
+  // l'index des documents (titre, éléments nommés, texte) : un nom de participant ou
+  // de composant trouve les diagrammes qui le citent. Les autres critères ne portent
+  // que sur les objets : avec eux, aucun diagramme.
+  const diagramFamily = (DIAGRAM_FAMILIES as readonly string[]).includes(familyFilter) ? familyFilter : ''
+  const diagramSearch =
+    !!fText.trim() &&
+    !kindFilter &&
+    !badgeFilter &&
+    !tagFilter &&
+    visFilter.length === 0 &&
+    !changedFilter &&
+    (!familyFilter || !!diagramFamily)
+  const diagramResults = useQuery({
+    queryKey: ['rawDiagramSearch', spaceId, branchId, fText, diagramFamily, filterSources.join(',')],
+    queryFn: () =>
+      api.searchRawDiagrams(spaceId, branchId, {
+        q: fText,
+        format: diagramFamily,
+        source: filterSources.length === 1 ? filterSources[0] : '',
+      }),
+    enabled: diagramSearch && !!current && current.collected && filterSources.length > 0,
+    staleTime: STALE_MS,
+    retry: false,
+  })
+
   const changeMode = (next: RawExplorerMode) => {
     storeMode(next)
     // Les dossiers diffèrent d'un mode à l'autre : on repart de la racine.
@@ -577,9 +613,24 @@ export function RawExplorer({
   const shownContracts = searching
     ? (results.data?.contracts ?? [])
     : (folder.data?.contracts ?? []).filter((c) => !familyFilter || (c.format ?? 'openapi') === familyFilter)
-  const hasContent = searching ? !!results.data : !!folder.data
+  // Diagrammes (ticket ee2949c2) : de la famille de leur format.
+  const shownDiagrams: DiagramEntry[] = searching
+    ? diagramSearch
+      ? (diagramResults.data?.diagrams ?? []).filter((d) => filterSources.includes(d.source))
+      : []
+    : (folder.data?.diagrams ?? []).filter((d) => !familyFilter || d.format === familyFilter)
+  /** Ouvre la vue d'un diagramme ; un résultat de recherche ouvre aussi sa source. */
+  const openDiagram = (d: DiagramEntry) => {
+    if (searching && d.source) {
+      const folderOf = mode === 'origin' ? parentOf(d.origin) : d.format
+      go({ source: d.source, path: folderOf || null, open: d.path, sel: null })
+    } else go({ open: d.path, sel: null })
+  }
+  const hasContent = searching
+    ? !!results.data && (!diagramSearch || !!diagramResults.data || !!diagramResults.error)
+    : !!folder.data
 
-  const messages = [sources.error, tree.error, results.error]
+  const messages = [sources.error, tree.error, results.error, diagramResults.error]
     .filter((e): e is Error => !!e)
     .flatMap((e) => errorMessages(t, e))
   if (
@@ -636,6 +687,19 @@ export function RawExplorer({
   // vignettes » et le bouton retour du navigateur retrouvent tout.
   if (opened && current?.collected) {
     const back = () => go({ open: null, sel: opened })
+    if (isDiagramSelection(opened)) {
+      return (
+        <RawDiagramPage
+          spaceId={spaceId}
+          branchId={branchId}
+          slug={sourceSlug}
+          path={opened}
+          // Pas de sélection au retour : l'aperçu latéral ne montre que les
+          // objets et les documents.
+          onBack={() => go({ open: null, sel: null })}
+        />
+      )
+    }
     if (isContractSelection(opened)) {
       return (
         <RawContractPage
@@ -899,6 +963,11 @@ export function RawExplorer({
                   <option value="graphql">{t('rawFamily.graphql')}</option>
                   <option value="wsdl">{t('rawFamily.wsdl')}</option>
                   <option value="avro">{t('rawFamily.avro')}</option>
+                  {DIAGRAM_FAMILIES.map((family) => (
+                    <option key={family} value={family}>
+                      {t(`rawFamily.${family}`)}
+                    </option>
+                  ))}
                 </select>
                 {kinds.length > 1 ? (
                   <select
@@ -1005,7 +1074,11 @@ export function RawExplorer({
                         ? ` ${t('rawCriteriaContracts', { count: results.data.contracts.length })}`
                         : null}
                     </>
-                  )}{' '}
+                  )}
+                  {/* Diagrammes trouvés dans l'index des documents (ticket ee2949c2). */}
+                  {shownDiagrams.length > 0
+                    ? ` · ${t('rawCriteriaDiagrams', { count: shownDiagrams.length })}`
+                    : null}{' '}
                   {singleSource && scopeIn ? (
                     <span className="raw-scope-chip" title={scopeIn}>
                       {t('rawScopeIn', { folder: folderLabel(scopeIn) })}
@@ -1084,7 +1157,8 @@ export function RawExplorer({
             shownFolders.length +
               shownObjects.length +
               shownDocuments.length +
-              shownContracts.length ===
+              shownContracts.length +
+              shownDiagrams.length ===
               0 ? (
             <div className="empty-note">
               {searching ? t('rawSearchNone') : t('rawFolderEmpty')}
@@ -1095,6 +1169,8 @@ export function RawExplorer({
               objects={shownObjects}
               documents={shownDocuments}
               contracts={shownContracts}
+              diagrams={shownDiagrams}
+              onOpenDiagram={openDiagram}
               selected={selected}
               currentSource={sourceSlug}
               showSource={searching && !singleSource}
@@ -1125,6 +1201,8 @@ export function RawExplorer({
               objects={shownObjects}
               documents={shownDocuments}
               contracts={shownContracts}
+              diagrams={shownDiagrams}
+              onOpenDiagram={openDiagram}
               selected={selected}
               currentSource={sourceSlug}
               showSource={searching && !singleSource}
@@ -1175,7 +1253,7 @@ export function RawExplorer({
             branchId={branchId}
             slug={sourceSlug}
             mode={mode}
-            selected={selected}
+            selected={isDiagramSelection(selected) ? '' : selected}
             folderObjects={objects.filter((o) => (o.source ?? sourceSlug) === sourceSlug)}
             onOpen={openTarget}
             onCollapse={() => togglePreview(false)}
@@ -1397,6 +1475,9 @@ interface ContentProps {
   objects: RawObjectItem[]
   documents: RawDocumentItem[]
   contracts?: RawContractItem[]
+  /** Diagrammes PlantUML et Mermaid (ticket ee2949c2) : un clic ouvre leur vue. */
+  diagrams?: DiagramEntry[]
+  onOpenDiagram?: (diagram: DiagramEntry) => void
   selected: string
   /** Source ouverte : la sélection (`sel`) ne porte que sur elle. */
   currentSource: string
@@ -1421,6 +1502,8 @@ function Tiles({
   objects,
   documents,
   contracts = [],
+  diagrams = [],
+  onOpenDiagram,
   selected,
   currentSource,
   showSource,
@@ -1506,6 +1589,39 @@ function Tiles({
               </button>
               )
             })}
+          </div>
+        </section>
+      ) : null}
+      {diagrams.length > 0 ? (
+        <section>
+          <h2 className="panel-label">{t('rawSectionDiagrams')}</h2>
+          <div className="raw-tiles">
+            {diagrams.map((d) => (
+              // Un clic ouvre la vue du diagramme (rendu et texte source).
+              <button
+                key={`${d.source ?? ''}/${d.path}`}
+                type="button"
+                className="raw-tile raw-tile-diagram"
+                onClick={() => onOpenDiagram?.(d)}
+              >
+                <span className={`raw-glyph raw-glyph-diagram raw-glyph-${d.format}`}>
+                  {DIAGRAM_GLYPHS[d.format]}
+                </span>
+                <span className="raw-tile-name">{d.title || diagramName(d)}</span>
+                {showSource && d.source ? (
+                  <span className="raw-tile-source">{sourceLabel(d.source)}</span>
+                ) : null}
+                <span className="raw-tile-sub">
+                  {t(`rawDiagram.kind.${d.kind}`, { defaultValue: d.kind })}
+                  {d.title ? ` · ${diagramName(d)}` : ''}
+                </span>
+                {d.error ? (
+                  <span className="raw-badges">
+                    <span className="raw-badge raw-badge-error">{t('rawDiagram.invalidBadge')}</span>
+                  </span>
+                ) : null}
+              </button>
+            ))}
           </div>
         </section>
       ) : null}
@@ -1600,6 +1716,8 @@ function ListView({
   objects,
   documents,
   contracts = [],
+  diagrams = [],
+  onOpenDiagram,
   selected,
   currentSource,
   showSource,
@@ -1719,6 +1837,32 @@ function ListView({
               <td className="muted">{t('rawContractTileSub', { count: c.operations })}</td>
               <td className="mono">{c.source}</td>
               <td />
+              <td />
+            </tr>
+          ))}
+          {diagrams.map((d) => (
+            <tr
+              key={`dgm:${d.source ?? ''}/${d.path}`}
+              className="row-clickable"
+              onClick={() => onOpenDiagram?.(d)}
+            >
+              <td>
+                <span className={`raw-glyph-sm raw-glyph-diagram raw-glyph-${d.format}`}>
+                  {DIAGRAM_GLYPHS[d.format]}
+                </span>{' '}
+                {d.title || diagramName(d)}
+                {showSource && d.source ? (
+                  <span className="raw-tile-source"> · {sourceLabel(d.source)}</span>
+                ) : null}
+              </td>
+              <td className="muted">{t(`rawDiagram.kind.${d.kind}`, { defaultValue: d.kind })}</td>
+              <td className="muted">{t(`rawFamily.${d.format}`)}</td>
+              <td className="mono">{d.origin}</td>
+              <td>
+                {d.error ? (
+                  <span className="raw-badge raw-badge-error">{t('rawDiagram.invalidBadge')}</span>
+                ) : null}
+              </td>
               <td />
             </tr>
           ))}

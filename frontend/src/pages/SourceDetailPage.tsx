@@ -14,6 +14,7 @@ import { useWorkspace } from '../workspace'
 import { exclusionsOf } from '../sourceExclusions'
 import { SourceExclusions } from '../components/SourceExclusions'
 import { SourceContractsSearch } from '../components/SourceContractsSearch'
+import { SourceDiagramsSearch } from '../components/SourceDiagramsSearch'
 
 const COLLECTABLE_TYPES = ['git', 'postgres', 'sqlserver', 'snowflake']
 
@@ -200,6 +201,14 @@ export function SourceDetailPage() {
       ) : null}
       {effectiveTab === 'overview' && source?.ok && source.type === 'git' ? (
         <SourceContractsSearch
+          spaceId={ws.spaceId as string}
+          branchId={ws.branchId as string}
+          source={source}
+        />
+      ) : null}
+      {/* « Rechercher les diagrammes » (ticket ee2949c2), comme les contrats. */}
+      {effectiveTab === 'overview' && source?.ok && source.type === 'git' ? (
+        <SourceDiagramsSearch
           spaceId={ws.spaceId as string}
           branchId={ws.branchId as string}
           source={source}

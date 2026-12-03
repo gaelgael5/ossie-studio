@@ -7733,3 +7733,46 @@ body.split-dragging {
 .draft-tree-head { flex-wrap: nowrap; }
 .draft-tree-head > .draft-tree-toggle { flex: 1; min-width: 0; }
 .draft-revert { padding-inline: 0.4rem; }
+
+/* Diagrammes PlantUML et Mermaid collectés (ticket ee2949c2) : une teinte par
+   format, le rendu Mermaid défile s'il est large. */
+.raw-glyph-plantuml {
+  color: #065f46;
+  background: #d1fae5;
+}
+.raw-glyph-mermaid {
+  color: #9a3412;
+  background: #ffedd5;
+}
+.raw-tile-diagram .raw-tile-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.raw-diagram-render {
+  padding: 8px;
+  overflow-x: auto;
+}
+.raw-diagram-render svg {
+  max-width: 100%;
+  height: auto;
+}
+.raw-diagram-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 8px 0 12px;
+}
+.raw-diagram-facts dt {
+  font-weight: 600;
+}
+.raw-diagram-facts dd {
+  margin: 0;
+}
+.raw-diagram-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
