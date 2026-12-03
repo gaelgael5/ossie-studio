@@ -38,6 +38,7 @@ from pydantic import Field
 from ossie_studio.authz.catalog import SPACE_SCOPED
 from ossie_studio.doc_index import search
 from ossie_studio.drafts.store import git_blob_sha
+from ossie_studio.mcp_surface import internal_referentiels as internal
 from ossie_studio.mcp_surface.branch import BranchArgs, BranchView, open_branch
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.document_type_base import (
@@ -143,6 +144,8 @@ async def _complete_identity(
 
 async def read_document(ctx: PrimitiveContext, args: ReadDocumentArgs) -> dict[str, Any]:
     doc_type = resolve_document_type(args.document_type)
+    # Référentiel à usage interne : introuvable pour un agent (ticket a1a25b99).
+    guard = internal.guarded(doc_type.name) and not internal.agents_may_see_internal(ctx.caller)
     await require_read(ctx, args.space_id, doc_type, "read_document")
     bv = await open_branch(ctx, args)
     identity = dict(args.identity)
@@ -154,6 +157,8 @@ async def read_document(ctx: PrimitiveContext, args: ReadDocumentArgs) -> dict[s
     def read(root: Path) -> tuple[Location, Document | None]:
         try:
             location = doc_type.locate(root, identity, args.path)
+            if guard and internal.hidden(root, doc_type.name, location.identity):
+                return location, None
             return location, doc_type.store.read(root, location)
         except DOMAIN_ERRORS as exc:
             raise document_error(exc, doc_type.standard) from None
@@ -309,9 +314,16 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
     await require_read(ctx, args.space_id, doc_type, "list_documents")
     bv = await open_branch(ctx, args)
     needle = fold(args.search.strip()) if args.search else ""
+    # Référentiels à usage interne : absents des listes pour un agent (ticket a1a25b99).
+    guard = internal.guarded(doc_type.name) and not internal.agents_may_see_internal(ctx.caller)
+    hidden: set[str] = await bv.read(internal.internal_names) if guard else set()
 
     def page_of(items: list[Item], root: Path | None) -> dict[str, Any]:
-        matching = [i for i in items if _matches(i, args.identity, needle)]
+        matching = [
+            i
+            for i in items
+            if _matches(i, args.identity, needle) and i.identity.get("referentiel") not in hidden
+        ]
         page = matching[args.offset : args.offset + args.limit]
         return {
             "total": len(matching),
