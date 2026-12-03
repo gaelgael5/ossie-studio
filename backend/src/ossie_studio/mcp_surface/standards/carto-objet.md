@@ -28,8 +28,8 @@ Content — the object's file, keys in this order:
 - A relationship whose type is based on ArchiMate `Flow` also has the base property
   **`contrats`**: a list of `{contrat: CTR-KEY, operation: ...}` pointing to contracts of the
   Contracts space, `operation` optional — `METHOD /path` (OpenAPI), `Query.x`, `Mutation.x` or
-  `Subscription.x` (GraphQL), the `operation` name (WSDL), looked up in every version of the
-  contract. A reference to an unknown contract or a missing operation is **not refused**: it is
+  `Subscription.x` (GraphQL), the `operation` name (WSDL), the message name of a protocol
+  (Avro), looked up in every version of the contract. A reference to an unknown contract or a missing operation is **not refused**: it is
   reported on the relationship (`flow_contract_unknown`, `flow_operation_unknown`) and at
   publication.
 

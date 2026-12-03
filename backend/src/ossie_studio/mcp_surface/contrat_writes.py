@@ -45,13 +45,15 @@ class DepositContractArgs(ContractVersionArgs):
     content: str = Field(
         description=(
             "The contract file as text, in the contract's format: OpenAPI 3.x (YAML or JSON), "
-            "GraphQL (SDL, or JSON introspection), or WSDL 1.1 (XML)."
+            "GraphQL (SDL, or JSON introspection), WSDL 1.1 (XML), or Avro (JSON: an .avsc "
+            "schema or an .avpr protocol)."
         )
     )
     filename: str = Field(
         default="",
         description=(
-            "Original file name (its extension tells YAML from JSON, SDL from introspection); "
+            "Original file name (its extension tells YAML from JSON, SDL from introspection, "
+            "an Avro schema .avsc from a protocol .avpr); "
             "deduced from the content when empty."
         ),
     )

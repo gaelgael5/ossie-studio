@@ -1062,7 +1062,7 @@ DOCUMENT_TYPES = (
         validation=(_READABLE,),
         description=(
             "A contract of the Contracts space (an API and its versions, one format: openapi, "
-            "graphql or wsdl): its manifest — name, format, versions (deposited file, or a "
+            "graphql, wsdl or avro): its manifest — name, format, versions (deposited file, or a "
             "contract found in a Git source: 'source' + 'chemin', nothing is copied) and the "
             "list of its documents (key, subject, optional version; written here, or a "
             "collected markdown: 'source' + 'chemin'). A file is deposited with the document "

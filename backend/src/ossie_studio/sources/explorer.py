@@ -766,7 +766,7 @@ def contracts_of(text: str, fmt: str = "openapi") -> list[ExplorerContract]:
 def _contract_folder(mode: str, contract: ExplorerContract) -> str:
     """Le dossier de la copie est celui de ses schémas en arborescence d'origine
     (son chemin sous `contracts/` le porte déjà) ; dans les autres modes, le
-    dossier du parseur du contrat (`openapi`, `graphql`, `wsdl`)."""
+    dossier du parseur du contrat (`openapi`, `graphql`, `wsdl`, `avro`)."""
     if mode in ("kind", "parser"):
         return contract.format or CONTRACTS_FOLDER
     return _dirname(contract.path)
@@ -1014,7 +1014,7 @@ def folder_item_count(folder: _Folder) -> int:
 def subtree_file_counts(index: SourceIndex, family: str = "") -> dict[str, int]:
     """Fichiers (objets + documents) de chaque dossier, sous-arbre compris, en
     une passe : chaque dossier ajoute les siens à tous ses ancêtres. `family`
-    (schema | openapi | graphql | wsdl | markdown) : ne compte que ce type,
+    (schema | openapi | graphql | wsdl | avro | markdown) : ne compte que ce type,
     pour que l'arbre suive le filtre « Type »."""
     counts = dict.fromkeys(index.folders, 0)
     for path, folder in index.folders.items():
@@ -1075,17 +1075,26 @@ FAMILY_SCHEMA = "schema"
 FAMILY_OPENAPI = "openapi"
 FAMILY_GRAPHQL = "graphql"
 FAMILY_WSDL = "wsdl"
+FAMILY_AVRO = "avro"  # ticket a4aa2865
 FAMILY_MARKDOWN = "markdown"  # les documents : aucun objet n'en est
-FAMILIES = (FAMILY_SCHEMA, FAMILY_OPENAPI, FAMILY_GRAPHQL, FAMILY_WSDL, FAMILY_MARKDOWN)
+FAMILIES = (
+    FAMILY_SCHEMA,
+    FAMILY_OPENAPI,
+    FAMILY_GRAPHQL,
+    FAMILY_WSDL,
+    FAMILY_AVRO,
+    FAMILY_MARKDOWN,
+)
 
 
 def object_family(obj: ExplorerObject) -> str:
     """« openapi » pour un objet issu d'un contrat OpenAPI (parseur openapi,
-    contrat trouvé dans une source Git), « graphql » / « wsdl » pour un
-    contrat GraphQL ou WSDL (ticket e98c93a1), « schema » pour tout autre."""
+    contrat trouvé dans une source Git), « graphql » / « wsdl » / « avro » pour
+    un contrat GraphQL ou WSDL (ticket e98c93a1) ou Avro (ticket a4aa2865),
+    « schema » pour tout autre."""
     if obj.parser.startswith("openapi"):
         return FAMILY_OPENAPI
-    if obj.parser in (FAMILY_GRAPHQL, FAMILY_WSDL):
+    if obj.parser in (FAMILY_GRAPHQL, FAMILY_WSDL, FAMILY_AVRO):
         return obj.parser
     return FAMILY_SCHEMA
 

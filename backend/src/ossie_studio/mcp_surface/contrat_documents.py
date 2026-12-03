@@ -64,7 +64,9 @@ from ossie_studio.mcp_surface.document_type_base import (
 from ossie_studio.problems import Problem
 
 STANDARD = "contrat"
-FORMAT: ListFilter = ListFilter("format", "Format of the contract: 'openapi', 'graphql' or 'wsdl'.")
+FORMAT: ListFilter = ListFilter(
+    "format", "Format of the contract: 'openapi', 'graphql', 'wsdl' or 'avro'."
+)
 
 
 def _bad(doc_type: str, field: str, value: Any, expected: str) -> DocumentError:
@@ -98,7 +100,7 @@ _MESSAGES = {
     "contract_key_duplicate": "Un contrat porte déjà la clé {d}.",
     "contract_key_invalid": "Clé de contrat invalide : {d} (majuscules, chiffres, tirets).",
     "contract_name_missing": "Le contrat doit avoir un nom (`nom`).",
-    "contract_format_unknown": "Format inconnu : {d} (openapi, graphql ou wsdl).",
+    "contract_format_unknown": "Format inconnu : {d} (openapi, graphql, wsdl ou avro).",
     "contract_unreadable": "Le manifeste du contrat est illisible : {d}.",
     "contract_version_taken": "La version {d} existe déjà : la retirer d'abord.",
     "contract_version_not_found": "La version {d} n'existe pas dans ce contrat.",

@@ -1,5 +1,6 @@
 """Copies **intégrales** des contrats collectés, à côté de leur découpage en schémas
-(ticket docflow e79d008f pour OpenAPI ; c6725ef9 pour GraphQL et WSDL).
+(ticket docflow e79d008f pour OpenAPI ; c6725ef9 pour GraphQL et WSDL ; a4aa2865 pour
+Avro).
 
 Gael, 24/11/2026 : « il faut également pouvoir voir le contrat complet. Tu vas le
 recopier dans le répertoire sous un nom spécifique contrat.full.openapi.yaml ».
@@ -52,7 +53,12 @@ GRAPHQL_COPIES = CopyKind(
     "graphql", "contracts-index-graphql.yaml", "contrat.full.graphql", keep_suffixes=(".json",)
 )
 WSDL_COPIES = CopyKind("wsdl", "contracts-index-wsdl.yaml", "contrat.full.wsdl")
-COPY_KINDS = {k.format: k for k in (OPENAPI_COPIES, GRAPHQL_COPIES, WSDL_COPIES)}
+# Avro (ticket a4aa2865) : l'extension d'origine dit schéma (`.avsc`) ou protocole
+# (`.avpr`), elle est toujours gardée (`contrat.full.avro.avsc`).
+AVRO_COPIES = CopyKind(
+    "avro", "contracts-index-avro.yaml", "contrat.full.avro", keep_suffixes=(".avsc", ".avpr")
+)
+COPY_KINDS = {k.format: k for k in (OPENAPI_COPIES, GRAPHQL_COPIES, WSDL_COPIES, AVRO_COPIES)}
 
 
 def contract_folder(source: str) -> str:

@@ -553,11 +553,12 @@ export function RawExplorer({
   const presentTags = withChosen(facets?.tags ?? [], [tagFilter]).sort()
   // Pendant une recherche, le serveur a déjà appliqué tous les critères.
   // Famille d'un objet, comme côté serveur (object_family) : un contrat OpenAPI vient
-  // d'un parseur openapi, un contrat GraphQL ou WSDL de son parseur (ticket e98c93a1).
+  // d'un parseur openapi, un contrat GraphQL, WSDL (ticket e98c93a1) ou Avro (ticket
+  // a4aa2865) de son parseur.
   const familyOf = (o: RawObjectItem) => {
     const parser = o.parser ?? ''
     if (parser.startsWith('openapi')) return 'openapi'
-    return parser === 'graphql' || parser === 'wsdl' ? parser : 'schema'
+    return parser === 'graphql' || parser === 'wsdl' || parser === 'avro' ? parser : 'schema'
   }
   const shownObjects = searching
     ? objects
@@ -897,6 +898,7 @@ export function RawExplorer({
                   <option value="openapi">{t('rawFamily.openapi')}</option>
                   <option value="graphql">{t('rawFamily.graphql')}</option>
                   <option value="wsdl">{t('rawFamily.wsdl')}</option>
+                  <option value="avro">{t('rawFamily.avro')}</option>
                 </select>
                 {kinds.length > 1 ? (
                   <select

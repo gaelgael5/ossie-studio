@@ -22,13 +22,16 @@ const SchemasContext = createContext<Record<string, RawContractObject>>({})
 /** Nom en dur de la copie intégrale d'un contrat OpenAPI (ticket e79d008f). */
 export const FULL_CONTRACT_NAME = 'contrat.full.openapi.yaml'
 
-/** Noms en dur des copies intégrales, par format (GraphQL et WSDL : ticket 072448de),
- * du plus long au plus court pour qu'un suffixe ne masque pas l'autre. */
+/** Noms en dur des copies intégrales, par format (GraphQL et WSDL : ticket 072448de ;
+ * Avro, extension d'origine gardée : ticket a4aa2865), du plus long au plus court pour
+ * qu'un suffixe ne masque pas l'autre. */
 export const FULL_CONTRACT_NAMES: readonly { name: string; format: ContratFormat }[] = [
   { name: 'contrat.full.graphql.json', format: 'graphql' },
   { name: FULL_CONTRACT_NAME, format: 'openapi' },
   { name: 'contrat.full.graphql', format: 'graphql' },
   { name: 'contrat.full.wsdl', format: 'wsdl' },
+  { name: 'contrat.full.avro.avsc', format: 'avro' },
+  { name: 'contrat.full.avro.avpr', format: 'avro' },
 ]
 
 /** Le nom en dur que porte une copie de contrat, ou null. */
@@ -41,7 +44,12 @@ export function isContractSelection(sel: string): boolean {
 }
 
 /** Le pictogramme d'un format de contrat. */
-export const CONTRACT_GLYPHS: Record<ContratFormat, string> = { openapi: 'OAS', graphql: 'GQL', wsdl: 'WSDL' }
+export const CONTRACT_GLYPHS: Record<ContratFormat, string> = {
+  openapi: 'OAS',
+  graphql: 'GQL',
+  wsdl: 'WSDL',
+  avro: 'AVRO',
+}
 
 // Gael : « un affichage que même un enfant comprendrait ». Chaque méthode HTTP
 // devient un verbe de tous les jours, avec sa couleur ; le mot technique reste
@@ -125,7 +133,7 @@ export function RawContractPage({
             target={{ kind: 'version', format }}
           />
           {format !== 'openapi' ? (
-            // GraphQL et WSDL : le texte brut (Gael : « ok »).
+            // GraphQL, WSDL et Avro : le texte brut (Gael : « ok »).
             <CodeViewer value={data.yaml} label={data.title || path} maxHeight={760} />
           ) : (
             <>

@@ -6,7 +6,7 @@ Décisions de Gael :
 
 - **exposer un contrat = le faire entrer dans l'espace Contrats** ;
 - **un contrat = une API avec ses versions** (et non un fichier), d'un seul format
-  (`openapi`, `graphql` ou `wsdl`) ;
+  (`openapi`, `graphql`, `wsdl` ou `avro` — ticket a4aa2865) ;
 - une version est **soit un fichier déposé dans le contrat**, rangé dans l'espace
   Contrats, **soit un contrat trouvé par la collecte dans une source Git**, qui
   **reste dans raw** : l'espace pointe vers lui et suit ses changements, sans le
@@ -40,7 +40,7 @@ from typing import Any
 import yaml
 
 from ossie_studio.cartographie.model import is_valid_key
-from ossie_studio.parsers import graphql, openapi, wsdl
+from ossie_studio.parsers import avro, graphql, openapi, wsdl
 from ossie_studio.parsers.contract_copies import COPY_KINDS, raw_contract_copy, read_contracts_index
 from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.problems import Problem
@@ -57,14 +57,17 @@ DOCUMENT_SUFFIX = ".md"
 FORMAT_OPENAPI = "openapi"
 FORMAT_GRAPHQL = "graphql"
 FORMAT_WSDL = "wsdl"
-FORMATS = (FORMAT_OPENAPI, FORMAT_GRAPHQL, FORMAT_WSDL)
+FORMAT_AVRO = "avro"
+FORMATS = (FORMAT_OPENAPI, FORMAT_GRAPHQL, FORMAT_WSDL, FORMAT_AVRO)
 
 # Extension d'un fichier déposé → extension rangée, par format. Le fichier est gardé
-# tel quel : JSON reste JSON (un JSON d'introspection pour GraphQL).
+# tel quel : JSON reste JSON (un JSON d'introspection pour GraphQL) ; un schéma Avro
+# reste `.avsc`, un protocole `.avpr` (l'extension dit lequel des deux on lit).
 _EXTENSIONS: dict[str, dict[str, str]] = {
     FORMAT_OPENAPI: {".yaml": "yaml", ".yml": "yaml", ".json": "json"},
     FORMAT_GRAPHQL: {".graphql": "graphql", ".graphqls": "graphql", ".json": "json"},
     FORMAT_WSDL: {".wsdl": "wsdl", ".xml": "wsdl"},
+    FORMAT_AVRO: {".avsc": "avsc", ".avpr": "avpr"},
 }
 # Nom de version : minuscules, chiffres, points et tirets (« v1 », « 2.1.0 »).
 _VERSION_NAME = re.compile(r"^[a-z0-9]+(?:[.-][a-z0-9]+)*$")
@@ -340,15 +343,18 @@ def detect_format(filename: str, raw: bytes) -> str | None:
         return FORMAT_GRAPHQL
     if wsdl.sniff_contract(filename, raw) == wsdl.CONTRACT_WSDL:
         return FORMAT_WSDL
+    if avro.sniff_contract(filename, raw) is not None:
+        return FORMAT_AVRO
     return None
 
 
 def default_filename(content: str) -> str:
     """Un nom de fichier pour un contenu déposé sans nom (par un agent), d'après le
-    contenu : JSON ou YAML OpenAPI, JSON d'introspection, WSDL, sinon un SDL GraphQL.
-    Le format reconnu est ensuite comparé à celui du contrat (`check_deposit`)."""
+    contenu : JSON ou YAML OpenAPI, JSON d'introspection, WSDL, protocole ou schéma
+    Avro, sinon un SDL GraphQL. Le format reconnu est ensuite comparé à celui du
+    contrat (`check_deposit`)."""
     raw = content.encode("utf-8")
-    for name in ("contrat.json", "contrat.yaml", "contrat.wsdl"):
+    for name in ("contrat.json", "contrat.yaml", "contrat.wsdl", "contrat.avpr", "contrat.avsc"):
         if detect_format(name, raw) is not None:
             return name
     return "contrat.graphql"
@@ -367,6 +373,7 @@ def check_deposit(fmt: str, filename: str, raw: bytes) -> str:
         FORMAT_OPENAPI: openapi.inspect_contract,
         FORMAT_GRAPHQL: graphql.inspect_contract,
         FORMAT_WSDL: wsdl.inspect_contract,
+        FORMAT_AVRO: avro.inspect_contract,
     }[fmt](filename, raw)
     if inspected is None or inspected.status != "supported":
         detail = inspected.error if inspected is not None else ""
@@ -395,7 +402,7 @@ def suggest_version_name(contract: Contract, raw: bytes) -> str:
     """Le nom proposé pour un fichier déposé : pour OpenAPI, la majeure de la version
     déclarée (`info.version` 4.0.0 → `v4`, comme l'onglet « Contrats » d'une source
     OpenAPI) — si elle existe déjà, c'est un remplacement à confirmer ; à défaut
-    (GraphQL, WSDL, OpenAPI sans version lisible), `v1` puis la suivante libre."""
+    (GraphQL, WSDL, Avro, OpenAPI sans version lisible), `v1` puis la suivante libre."""
     if contract.format == FORMAT_OPENAPI:
         try:
             declared = openapi.analyze(raw).declared_version

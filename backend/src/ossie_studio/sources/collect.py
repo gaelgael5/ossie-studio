@@ -10,6 +10,7 @@ import structlog
 from ossie_studio.databases.base import DatabaseEngine, DbEngineError
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
+from ossie_studio.parsers.avro import inspect_contract as inspect_avro
 from ossie_studio.parsers.base import (
     CIBLE_RAW,
     STATUT_ERREUR,
@@ -560,7 +561,7 @@ class SourceCollector:
     ) -> list[FoundContract]:
         """« Rechercher les contrats » (ticket 56be38c6) : descend le dépôt comme
         la collecte, puis liste les contrats OpenAPI, GraphQL et WSDL trouvés (ticket
-        e98c93a1) — sans rien écrire
+        e98c93a1), et Avro (ticket a4aa2865) — sans rien écrire
         dans le brouillon. Mêmes sous-répertoires et exclusions que la collecte,
         pour montrer exactement ce qu'elle prendrait."""
         try:
@@ -584,7 +585,7 @@ class SourceCollector:
             exclusions=exclusions,
             patterns=patterns,
         )
-        inspectors = (inspect_contract, inspect_graphql, inspect_wsdl)
+        inspectors = (inspect_contract, inspect_graphql, inspect_wsdl, inspect_avro)
 
         def inspect_all() -> list[FoundContract]:
             found = (

@@ -2732,6 +2732,11 @@ td .raw-ref-menu {
   color: #1e40af;
   background: #dbeafe;
 }
+/* Avro (ticket a4aa2865). */
+.raw-glyph-avro {
+  color: #166534;
+  background: #dcfce7;
+}
 .oas-head {
   display: flex;
   gap: 12px;

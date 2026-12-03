@@ -204,6 +204,20 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     expect(JSON.parse(post.body!)).toEqual({ key: 'CTR-API-FACTURATION', name: 'API Facturation', format: 'wsdl' })
   })
 
+  it('créer un contrat au format Avro (ticket a4aa2865)', async () => {
+    const calls = setup()
+    await userEvent.click(await screen.findByRole('button', { name: '+ Nouveau contrat' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau contrat' })
+    await userEvent.type(within(dialog).getByLabelText('Nom'), 'Évènements commandes')
+    const format = within(dialog).getByLabelText('Format')
+    expect(within(format).getByRole('option', { name: 'Avro' })).toBeInTheDocument()
+    await userEvent.selectOptions(format, 'avro')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le contrat' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
+    expect(JSON.parse(post.body!)).toMatchObject({ name: 'Évènements commandes', format: 'avro' })
+  })
+
   it('sans « Contrats : modifier », pas de création', async () => {
     setup({ capabilities: ['contrats:read'] })
     await screen.findByRole('link', { name: 'API Commandes' })

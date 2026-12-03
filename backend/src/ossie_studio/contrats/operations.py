@@ -8,7 +8,8 @@ publication ».
 
 Une opération se nomme selon le format du contrat : `METHODE /chemin` (OpenAPI),
 `Query.x`, `Mutation.x` ou `Subscription.x` (GraphQL), le nom de l'`operation`
-(WSDL). Elle est cherchée dans **toutes les versions** disponibles du contrat.
+(WSDL), le nom d'un message de protocole (Avro, ticket a4aa2865 ; un schéma `.avsc`
+n'en a pas). Elle est cherchée dans **toutes les versions** disponibles du contrat.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import Any
 from ossie_studio.cartographie.model import FLOW_ARCHIMATE, FLOW_CONTRACTS
 from ossie_studio.cartographie.space import Cartographie
 from ossie_studio.contrats.format import (
+    FORMAT_AVRO,
     FORMAT_GRAPHQL,
     FORMAT_OPENAPI,
     FORMAT_WSDL,
@@ -27,7 +29,7 @@ from ossie_studio.contrats.format import (
     load_contracts,
     version_content_path,
 )
-from ossie_studio.parsers import graphql, openapi, wsdl
+from ossie_studio.parsers import avro, graphql, openapi, wsdl
 from ossie_studio.parsers.base import ParserError
 
 _HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
@@ -66,6 +68,14 @@ def _wsdl_operations(raw: bytes) -> set[str]:
     return {label.rsplit(".", 1)[-1] for label, _names in found.operations}
 
 
+def _avro_operations(filename: str, raw: bytes) -> set[str]:
+    try:
+        found = avro.read_contract(filename, raw)
+    except ParserError:
+        return set()
+    return {message.name for message in found.messages}
+
+
 def file_operations(fmt: str, filename: str, raw: bytes) -> set[str]:
     """Les opérations d'un fichier de contrat (vide s'il est illisible)."""
     if fmt == FORMAT_OPENAPI:
@@ -74,6 +84,8 @@ def file_operations(fmt: str, filename: str, raw: bytes) -> set[str]:
         return _graphql_operations(filename, raw)
     if fmt == FORMAT_WSDL:
         return _wsdl_operations(raw)
+    if fmt == FORMAT_AVRO:
+        return _avro_operations(filename, raw)
     return set()
 
 

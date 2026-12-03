@@ -1013,7 +1013,8 @@ async def get_explorer_contract(
     """Contrat complet (ticket e79d008f) : sa copie intégrale telle quelle (`yaml`,
     le texte quel que soit le format) et, pour OpenAPI, sa vue lisible (opérations,
     ce qu'on donne, ce qu'on reçoit), chaque objet relié à son schéma découpé quand
-    il existe. GraphQL et WSDL (ticket 072448de) : le texte brut seulement."""
+    il existe. GraphQL et WSDL (ticket 072448de), Avro (ticket a4aa2865) : le texte
+    brut seulement."""
     if not is_valid_source_slug(slug) or ".." in path.split("/") or path.startswith("/"):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
     explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)

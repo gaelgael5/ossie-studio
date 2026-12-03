@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ossie_studio.parsers.avro import AvroParser
 from ossie_studio.parsers.base import Plugin
 from ossie_studio.parsers.csharp import CSharpParser
 from ossie_studio.parsers.demo import DemoJsonSchemaParser
@@ -29,6 +30,8 @@ _OPENAPI_REPO = OpenApiParser()
 # par leur contenu.
 _GRAPHQL = GraphQLParser()
 _WSDL = WsdlParser()
+# Les contrats Avro d'une source Git (ticket a4aa2865) : `.avsc` et `.avpr` seulement.
+_AVRO = AvroParser()
 
 # Plugins appliqués au **code** d'une source Git (choisis par le manifeste, défaut
 # : tous). `openapi` en fait partie depuis le ticket 56be38c6 : sans risque par
@@ -44,6 +47,7 @@ _CODE_PLUGINS: tuple[Plugin, ...] = (
     _OPENAPI_REPO,
     _GRAPHQL,
     _WSDL,
+    _AVRO,
 )
 _ALL_PLUGINS: tuple[Plugin, ...] = (
     _CSHARP,
@@ -56,6 +60,7 @@ _ALL_PLUGINS: tuple[Plugin, ...] = (
     _OPENAPI_REPO,
     _GRAPHQL,
     _WSDL,
+    _AVRO,
 )
 
 
@@ -82,7 +87,7 @@ def unknown_code_parseur(parseurs: list[str]) -> str | None:
 
 def _by_content(plugin: Plugin) -> bool:
     """Le plugin reconnaît ses fichiers par leur contenu (méthode `claims`) : un
-    contrat OpenAPI, GraphQL ou WSDL. Deux tels plugins peuvent partager un motif
+    contrat OpenAPI, GraphQL, WSDL ou Avro. Deux tels plugins peuvent partager un motif
     (`**/*.json`) sans se disputer un fichier : chacun ne prend que les siens."""
     return getattr(plugin, "claims", None) is not None
 
@@ -110,9 +115,9 @@ def conflicting_glob(parseurs: list[str]) -> str | None:
 
 
 def contract_plugins() -> list[Plugin]:
-    """Les parseurs de contrats d'une source Git (OpenAPI, GraphQL, WSDL), pour
+    """Les parseurs de contrats d'une source Git (OpenAPI, GraphQL, WSDL, Avro), pour
     « Rechercher les contrats »."""
-    return [_OPENAPI_REPO, _GRAPHQL, _WSDL]
+    return [_OPENAPI_REPO, _GRAPHQL, _WSDL, _AVRO]
 
 
 def select_code_plugins(parseurs: list[str] | None) -> list[Plugin]:

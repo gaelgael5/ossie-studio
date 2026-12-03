@@ -135,7 +135,7 @@ class FoundContract:
     version: str = ""  # info.version
     openapi: str = ""  # version d'OpenAPI (ou de Swagger)
     error: str = ""  # code de refus pour un contrat mal formé
-    # Le format du contrat (ticket e98c93a1) : openapi | graphql | wsdl.
+    # Le format du contrat (ticket e98c93a1) : openapi | graphql | wsdl | avro (a4aa2865).
     format: str = "openapi"
 
 

@@ -719,7 +719,7 @@ export interface RawContractItem {
   title: string
   version: string
   operations: number
-  /** openapi | graphql | wsdl : le format de la copie (ticket 072448de). */
+  /** openapi | graphql | wsdl | avro : le format de la copie (tickets 072448de, a4aa2865). */
   format: ContratFormat
   /** Recherche seulement : la source qui le porte (`source` est le contrat d'origine). */
   in_source?: string
@@ -1628,7 +1628,7 @@ export type FoundContract = {
   version: string
   openapi: string
   error: string
-  /** openapi | graphql | wsdl : l'id du parseur qui le prendrait (ticket e98c93a1). */
+  /** openapi | graphql | wsdl | avro : l'id du parseur qui le prendrait (tickets e98c93a1, a4aa2865). */
   format: string
 }
 
@@ -2821,7 +2821,7 @@ export interface CartoDecisionPreview {
 
 // Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses
 // versions, déposées ou marquées depuis raw, et ses documents.
-export type ContratFormat = 'openapi' | 'graphql' | 'wsdl'
+export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro'
 
 export interface ContratProblem {
   path: string
