@@ -53,8 +53,8 @@ const MAIN_NAV: NavEntry[] = [
     items: [
       { key: 'cartoTabTypes', to: '/cartographie/types', capability: 'cartographie:read', prefix: '/cartographie/types' },
       { key: 'cartoTabObjects', to: '/cartographie/objets', capability: 'cartographie:read', prefix: '/cartographie/objets' },
-      // Comment les types se relient : ce que permet ArchiMate, ce qui est relié (ticket 12fd37ad).
-      { key: 'cartoTabLiaisons', to: '/cartographie/liaisons', capability: 'cartographie:read', prefix: '/cartographie/liaisons' },
+      // « Liaisons » (ticket 12fd37ad) n'est plus au menu : un bouton de la liste des types y
+      // mène (Gael, 03/12/2026).
       { key: 'cartoTabModels', to: '/cartographie/modeles', capability: 'cartographie:read', prefix: '/cartographie/modeles' },
       // Les diagrammes de séquence, juste après les modèles (epic « Cartographie —
       // diagrammes de séquence »).

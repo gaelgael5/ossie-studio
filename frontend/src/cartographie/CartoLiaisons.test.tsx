@@ -187,6 +187,8 @@ describe('Page « Liaisons » — onglet « Permises par ArchiMate »', () => {
     const table = await screen.findByRole('table', { name: 'Permises par ArchiMate' })
     expect(calls).toContain(`${BASE}/liaisons`)
     expect(screen.getByRole('heading', { level: 1, name: 'Liaisons' })).toBeInTheDocument()
+    // Plus d'entrée de menu : un retour vers la liste des types, d'où l'on vient.
+    expect(screen.getByRole('link', { name: '← Retour aux types' })).toHaveAttribute('href', '/cartographie/types')
     expect(screen.getByRole('tab', { name: 'Permises par ArchiMate' })).toHaveAttribute('aria-selected', 'true')
     expect(rowHeads(table)).toEqual(['Acteur', 'Application', 'Processus métier'])
     expect(colHeads(table)).toEqual(['Acteur', 'Application', 'Processus métier'])

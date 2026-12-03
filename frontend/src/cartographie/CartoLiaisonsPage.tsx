@@ -106,7 +106,13 @@ function LiaisonsScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
   }
   return (
     <main>
-      <div className="breadcrumb">{t('cartoTitle')}</div>
+      {/* Plus d'entrée de menu : on vient de la liste des types, on y retourne. */}
+      <div className="row" style={{ gap: 12, alignItems: 'center' }}>
+        <Link to="/cartographie/types" className="btn btn-sm">
+          {t('cartoBackToTypes')}
+        </Link>
+        <div className="breadcrumb">{t('cartoTitle')}</div>
+      </div>
       <div className="page-head">
         <div>
           <h1 className="page-title">{t('cartoTabLiaisons')}</h1>
