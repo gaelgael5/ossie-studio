@@ -7590,28 +7590,36 @@ body.split-dragging {
   justify-content: space-between;
 }
 .topnav-companion {
-  background: none;
-  border: 1px solid var(--nav-fg);
+  /* Robot-bulle (03/12/2026) : le trait turquoise de la barre, sans cadre ni fond, comme
+     le dessin choisi ; volet ouvert, une pastille discrète derrière l'icône. */
+  background: transparent;
+  border: 0;
   border-radius: var(--radius);
-  color: var(--nav-fg-active);
+  color: var(--nav-accent);
   cursor: pointer;
   font: inherit;
   font-size: 0.85rem;
-  padding: 3px 8px;
+  padding: 4px 6px;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
   position: relative;
 }
-/* Robot-bulle à la place du texte (03/12/2026). */
-.topnav-companion-icon {
-  width: 20px;
-  height: 20px;
-  display: block;
+.topnav-companion:hover {
+  background: var(--nav-chip-bg);
+}
+.topnav-companion:focus-visible {
+  outline: 2px solid var(--nav-accent);
+  outline-offset: 2px;
 }
 .topnav-companion.active {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--nav-chip-bg);
+  box-shadow: inset 0 0 0 1px var(--nav-accent);
+}
+.topnav-companion-icon {
+  width: 24px;
+  height: 24px;
+  display: block;
 }
 .companion-confirm-card {
   border: 1px solid var(--primary);
