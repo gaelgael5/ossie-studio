@@ -44,7 +44,7 @@ dependencies = [
     "microsoft-copilot-sdk==2.0.5",
     # Appels des imports « API REST » (epic Imports par API, ticket cca4fc61) : modèle de
     # requête, authentification Bearer / Basic, exécution par la bibliothèque standard.
-    "urban-http==0.1.1",
+    "urban-http==0.2.0",
 ]
 
 [dependency-groups]
