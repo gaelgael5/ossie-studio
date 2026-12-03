@@ -3364,8 +3364,16 @@ export interface ReferentielModelPreview {
   duplicates: string[]
 }
 
-/** Format d'un import ; « rest » : la réponse d'une API REST (ticket cca4fc61). */
-export type ImportFormat = 'csv' | 'json' | 'xlsx' | 'rest'
+/** Format d'un import ; « rest » : la réponse d'une API REST (ticket cca4fc61) ;
+ * « graphql » : le contenu de `data` d'une API GraphQL (ticket 28032759). */
+export type ImportFormat = 'csv' | 'json' | 'xlsx' | 'rest' | 'graphql'
+
+/** Les formats d'API : un appel fait par le serveur remplace le fichier d'exemple. */
+export const IMPORT_API_FORMATS: readonly ImportFormat[] = ['rest', 'graphql']
+
+export function isApiImportFormat(format: ImportFormat | undefined): format is 'rest' | 'graphql' {
+  return format !== undefined && IMPORT_API_FORMATS.includes(format)
+}
 
 export interface ReferentielImportSummary {
   slug: string
@@ -3392,7 +3400,8 @@ export interface ReferentielImportDetail extends ReferentielImportSummary {
   template_problems?: TemplateProblem[]
   /** Format « API REST » (ticket cca4fc61) : l'opération choisie dans le contrat, la
    * requête JSON (forme d'urban-http) et la RÉFÉRENCE du secret (son slug, jamais sa
-   * valeur). */
+   * valeur). Format « GraphQL » (ticket 28032759) : le champ racine de `Query` choisi,
+   * la requête (adresse, requête GraphQL, variables) et la référence du secret. */
   operation?: string
   request?: Record<string, unknown> | null
   secret?: string
@@ -3403,7 +3412,8 @@ export interface ReferentielImportDetail extends ReferentielImportSummary {
   secret_categories?: Record<string, 'bearer' | 'basic'>
 }
 
-/** Le format « API REST » tel que l'écran le montre (ticket cca4fc61). */
+/** Un format d'API tel que l'écran le montre : « API REST » (ticket cca4fc61) ou
+ * « GraphQL » (ticket 28032759, même forme ; `request` : adresse, requête, variables). */
 export interface ImportRest {
   contract: string
   operation: string
@@ -3423,14 +3433,34 @@ export interface ImportRestTest {
   target: string
 }
 
-/** Une opération d'un contrat d'import OpenAPI, avec sa requête préremplie. */
+/** Une opération d'un contrat d'import, avec sa requête préremplie : OpenAPI (méthode et
+ * chemin, requête JSON complète) ou GraphQL (champ racine de `Query` et son type ;
+ * `request` : `query` et `variables`, l'adresse reste à donner — ticket 28032759). */
 export interface ImportContractOperation {
   id: string
-  method: string
-  path: string
+  method?: string
+  path?: string
   summary: string
-  operation_id: string
+  operation_id?: string
+  /** GraphQL : le nom du champ racine et son type (`[Pays!]!`). */
+  name?: string
+  type?: string
   request: Record<string, unknown>
+}
+
+/** Une erreur d'une requête GraphQL par rapport au contrat (ou de la réponse). */
+export interface ImportGraphqlError {
+  message: string
+  path?: string
+  line: number | null
+  column: number | null
+}
+
+/** La vérification d'une requête GraphQL par rapport au contrat, sans appel. */
+export interface ImportGraphqlCheck {
+  /** Faux : pas de contrat choisi, seule la syntaxe a été vérifiée. */
+  checked: boolean
+  errors: ImportGraphqlError[]
 }
 
 export interface ImportReading {
@@ -5582,6 +5612,12 @@ export interface ImportsApi {
   setRest: (slug: string, rest: ImportRest) => Promise<ReferentielImportDetail>
   /** « Tester » : l'appel part du serveur (ceux affichés, sinon ceux enregistrés). */
   testRest: (slug: string, rest?: ImportRest) => Promise<ImportRestTest>
+  /** « GraphQL » (ticket 28032759) : enregistre contrat, champ de Query, requête et secret. */
+  setGraphql: (slug: string, call: ImportRest) => Promise<ReferentielImportDetail>
+  /** « Tester » d'un import GraphQL : requête vérifiée, puis l'appel part du serveur. */
+  testGraphql: (slug: string, call?: ImportRest) => Promise<ImportRestTest>
+  /** Vérifie la requête GraphQL affichée par rapport au contrat, sans appel. */
+  checkGraphql: (slug: string, call: ImportRest) => Promise<ImportGraphqlCheck>
 }
 
 export function importsApi(
@@ -5634,6 +5670,11 @@ export function importsApi(
     setRest: (slug, rest) => apiFetch(one(slug, '/rest'), { method: 'PUT', body: JSON.stringify(rest) }),
     testRest: (slug, rest) =>
       apiFetch(one(slug, '/rest/tester'), { method: 'POST', body: rest ? JSON.stringify(rest) : undefined }),
+    setGraphql: (slug, call) => apiFetch(one(slug, '/graphql'), { method: 'PUT', body: JSON.stringify(call) }),
+    testGraphql: (slug, call) =>
+      apiFetch(one(slug, '/graphql/tester'), { method: 'POST', body: call ? JSON.stringify(call) : undefined }),
+    checkGraphql: (slug, call) =>
+      apiFetch(one(slug, '/graphql/verification'), { method: 'POST', body: JSON.stringify(call) }),
     run: (slug, file, review, shown) => {
       const form = new FormData()
       if (file) form.append('file', file)

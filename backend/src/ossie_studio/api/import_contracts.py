@@ -27,7 +27,12 @@ from ossie_studio.api.cartographie import cartographie_target
 from ossie_studio.api.common import require_any_capability
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.service import CartographieTarget
-from ossie_studio.contrats.format import Contract, ContractError, is_valid_version_name
+from ossie_studio.contrats.format import (
+    FORMAT_GRAPHQL,
+    Contract,
+    ContractError,
+    is_valid_version_name,
+)
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
@@ -48,6 +53,7 @@ from ossie_studio.imports.contracts import (
     suggest_version,
     version_content_path,
 )
+from ossie_studio.imports.graphql_api import contract_fields
 from ossie_studio.imports.rest import RestError, contract_operations
 from ossie_studio.models import User
 from ossie_studio.problems import Problem
@@ -399,13 +405,21 @@ async def import_contract_operations(
     branch_id: uuid.UUID,
     key: str,
 ) -> dict[str, object]:
-    """Les opérations (méthode + chemin) d'un contrat d'import OpenAPI, pour le format
-    d'import « API REST » (ticket cca4fc61) : chacune avec sa requête JSON préremplie par
-    urban-http d'après les paramètres d'exemple du contrat (dernière version déposée)."""
+    """Les opérations d'un contrat d'import (dernière version déposée), chacune avec sa
+    requête préremplie :
+
+    - OpenAPI, pour le format « API REST » (ticket cca4fc61) : méthode + chemin, la requête
+      JSON préremplie par urban-http d'après les paramètres d'exemple du contrat ;
+    - GraphQL, pour le format « GraphQL » (ticket 28032759) : les champs racine de
+      `Query`, lus par l'analyseur des contrats GraphQL, chacun avec sa requête GraphQL
+      (champs scalaires lus) et ses variables (arguments requis, valeurs d'exemple)."""
 
     def read(root: Path) -> list[dict[str, Any]]:
         try:
-            return contract_operations(root, require_contract(root, key))
+            contract = require_contract(root, key)
+            if contract.format == FORMAT_GRAPHQL:
+                return contract_fields(root, contract)
+            return contract_operations(root, contract)
         except RestError as exc:
             raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None
 

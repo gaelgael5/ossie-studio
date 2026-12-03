@@ -3216,6 +3216,26 @@ export const fr = {
     refImportRestNone: 'Aucune réponse gardée : « Tester » remplit l’aperçu.',
     refImportRestPreviewEmpty: 'Aucune ligne à afficher : cliquez sur « Tester » dans l’onglet « API REST ».',
     refImportRestBlocked: 'La requête JSON est mal formée (onglet « API REST ») : ni essai ni import.',
+    // Format « GraphQL » (ticket 28032759, epic « Imports par API »)
+    refImportFormatGraphql: 'GraphQL',
+    refImportSub_graphql: 'GraphQL',
+    refImportGraphqlTitle: 'Appel de l’API GraphQL',
+    refImportGraphqlField: 'Champ de Query',
+    refImportGraphqlFieldNone: '— Choisir un champ —',
+    refImportGraphqlFieldHint:
+      'Choisir un champ racine de Query préremplit la requête et ses variables (valeurs d’exemple) ; l’adresse reste.',
+    refImportGraphqlUrl: 'Adresse du point d’accès',
+    refImportGraphqlUrlHint: 'http ou https. Un contrat GraphQL ne porte pas l’adresse de l’API ; l’appel part du serveur.',
+    refImportGraphqlUrlInvalid: 'L’adresse doit commencer par http:// ou https://.',
+    refImportGraphqlQuery: 'Requête GraphQL',
+    refImportGraphqlQueryHint:
+      'Une seule opération, de type query (un import ne fait que lire). Elle est vérifiée par rapport au contrat avant tout appel.',
+    refImportGraphqlVariables: 'Variables (JSON)',
+    refImportGraphqlVariablesNotObject: 'Les variables doivent être un objet JSON.',
+    refImportGraphqlCheckAt: 'Ligne {{line}}, colonne {{column}} : {{message}}',
+    refImportGraphqlCheckOk: 'Requête conforme au contrat.',
+    refImportGraphqlPreviewEmpty: 'Aucune ligne à afficher : cliquez sur « Tester » dans l’onglet « GraphQL ».',
+    refImportGraphqlBlocked: 'La requête GraphQL est à corriger (onglet « GraphQL ») : ni essai ni import.',
     refImportReadingXlsx: 'Lecture du classeur',
     refImportResolve: 'Résoudre le template',
     refImportResolveBusy: 'Résolution…',
@@ -5008,6 +5028,22 @@ export const fr = {
       import_rest_timeout: 'L’API n’a pas répondu dans le délai ({{timeout_ms}} ms) : rien n’est importé.',
       import_rest_unreachable: 'Hôte « {{host}} » injoignable ({{cause}}) : rien n’est importé.',
       import_rest_too_large: 'La réponse de l’API dépasse {{limit}} octets : rien n’est importé.',
+      import_graphql_request_invalid: 'Requête GraphQL invalide : le champ « {{field}} » ne convient pas.',
+      import_graphql_request_missing: 'Aucune requête : choisissez un champ de Query ou écrivez la requête GraphQL.',
+      import_graphql_syntax: 'Requête GraphQL mal formée (ligne {{line}}, colonne {{column}}) : {{detail}}',
+      import_graphql_single_operation: 'La requête doit contenir une seule opération ({{count}} trouvée(s)).',
+      import_graphql_query_only:
+        'Seules les opérations « query » sont acceptées (« {{operation}} » refusée) : un import ne fait que lire.',
+      import_graphql_format_required: 'Cet import n’est pas au format « GraphQL ».',
+      import_graphql_contract_not_graphql: 'Le contrat « {{key}} » n’est pas un contrat GraphQL.',
+      import_graphql_contract_invalid:
+        'Le contrat GraphQL « {{key}} » ne se construit pas ({{detail}}) : aucun appel n’est parti.',
+      import_graphql_invalid:
+        'La requête ne respecte pas le contrat « {{key}} » ({{count}} erreur(s)) : aucun appel n’est parti. {{detail}}',
+      import_graphql_errors:
+        'L’API GraphQL a répondu des erreurs ({{count}}, statut {{http_status}}) : rien n’est importé. {{detail}}',
+      import_graphql_not_graphql:
+        'La réponse n’est pas une réponse GraphQL, ni data ni errors (statut {{http_status}}, type « {{content_type}} ») : rien n’est importé.',
       companion_unknown: 'Ce compagnon n’existe pas.',
       companion_not_accepted: 'Ce compagnon n’est pas accepté sur l’application ; un administrateur peut l’accepter.',
       companion_token_missing: 'Votre compte n’est pas relié à ce compagnon : reliez-le depuis votre profil.',

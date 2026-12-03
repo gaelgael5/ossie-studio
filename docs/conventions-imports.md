@@ -13,7 +13,7 @@ Dans le dossier d'imports de la cible (`referentiels/<nom>/imports/`,
 
 | Fichier | Contenu |
 |---|---|
-| `<slug>.yaml` | la déclaration : libellé, format (csv, json, xlsx, rest), lecture (séparateur, encodage, en-tête, feuille), correspondances colonne → propriété, **stratégie de suppression** (`deletion`), contrat d'import lu (`contract`, formats d'API) |
+| `<slug>.yaml` | la déclaration : libellé, format (csv, json, xlsx, rest, graphql), lecture (séparateur, encodage, en-tête, feuille), correspondances colonne → propriété, **stratégie de suppression** (`deletion`), contrat d'import lu (`contract`, formats d'API) |
 | `<slug>.jslt` | le template JSLT : une ligne du fichier → un élément |
 | `<slug>.exemple.<format>` | le fichier d'exemple |
 | `<slug>.provenance.yaml` | tenu par l'import : `created`, les clés des éléments qu'il a créés |
@@ -92,6 +92,86 @@ request:                    # la requête, forme du modèle d'urban-http
   sous le champ et « Tester », l'essai, l'import et « Enregistrer » attendent. « Importer
   depuis l'API » remplace les deux imports de fichier.
 - **Pas de pagination** : un appel, une réponse (point « s'arrêter et demander »).
+
+## Format « GraphQL » (ticket 28032759, epic « Imports par API »)
+
+Gael : « Une fois qu'on a fait ça on implémente également pour faire un appel GraphQL. »
+Reprend le format « API REST » sans le copier : mêmes règles de sécurité, même appel
+(urban-http), même écran (secret, curl, « Tester » : `frontend/src/imports/ApiSourceParts.tsx`).
+
+Format `graphql` d'une déclaration. Modules `imports/graphql_request.py` (la requête :
+adresse, requête GraphQL, variables) et `imports/graphql_api.py` (le contrat, la
+vérification, l'appel) ; le schéma d'un contrat se construit par
+`parsers/graphql.executable_schema` (graphql-core). Routes `PUT …/{slug}/graphql`,
+`POST …/{slug}/graphql/tester`, `POST …/{slug}/graphql/verification` ; `GET
+…/contrats-imports/{clé}/operations` rend, pour un contrat GraphQL, les champs racine de
+`Query`.
+
+```yaml
+label: Pays depuis GraphQL
+format: graphql
+contract: CTR-GQL           # clé d'un contrat d'import GraphQL (SDL ou introspection)
+operation: pays             # champ racine de Query choisi dans le contrat
+secret: jeton-pays          # RÉFÉRENCE du secret (slug), jamais sa valeur
+request:
+  url: https://api.exemple.fr/graphql   # un contrat GraphQL ne porte pas l'adresse
+  query: |
+    query($limite: Int) {
+      pays(limite: $limite) {
+        code
+        nom
+      }
+    }
+  variables: {limite: 20}
+  headers: [[X-Tenant, demo]]   # facultatif ; jamais Authorization
+  options: {timeout_ms: 30000}
+```
+
+- **L'appel** : un `POST` JSON de corps `{"query": …, "variables": …}` et
+  `Accept: application/json` (`graphql_api.to_rest`), envoyé par l'appel REST
+  (`rest.send`). **urban-http n'a pas eu à évoluer** : c'est la forme qu'il construit
+  lui-même pour le mode `graphql` de Postman. Les règles du format REST valent donc
+  telles quelles :
+  - secrets `api_token` et `api_basic` seulement ;
+  - en-tête `Authorization` refusé (`import_rest_authorization_header`) ;
+  - pas de redirection suivie ;
+  - seule option : `options.timeout_ms`, 120 s au plus ;
+  - réponse plafonnée (`import_rest_too_large`) ;
+  - secret masqué (`***`) dans le curl, la réponse, les messages, le journal et les logs
+    (log `import_rest_call`) ;
+  - l'appel part toujours du serveur.
+- **Requête** : une seule opération (`import_graphql_single_operation`), de type `query`
+  seulement : un import ne fait que lire (`import_graphql_query_only`). La syntaxe est
+  vérifiée à la lecture (`import_graphql_syntax`, avec ligne et colonne), à
+  l'enregistrement compris. Les variables sont un objet JSON.
+- **Contrat** : choisir un champ racine de `Query` préremplit la requête : arguments
+  obligatoires en variables avec des valeurs d'exemple, champs scalaires du type rendu.
+  Le contrat doit être GraphQL (`import_graphql_contract_not_graphql`) ; s'il ne se
+  construit pas, `import_graphql_contract_invalid` et l'appel ne part pas.
+- **Vérification avant l'appel** (`graphql_api.request_errors`) : `validate` de
+  graphql-core (champ inconnu, argument manquant…), puis les variables par rapport à leurs
+  types déclarés. Elle a lieu à « Tester », à l'essai et à l'import : en cas d'erreur,
+  `import_graphql_invalid` (422) liste les erreurs et **aucun appel ne part**.
+  `…/graphql/verification` donne ces erreurs sans appel (`{"checked", "errors"}`) ;
+  l'écran les affiche sous la requête, avec leur ligne et leur colonne, et « Tester »,
+  l'essai et l'import attendent. L'enregistrement reste possible, car le contrat peut
+  changer après coup.
+- **Réponse** : une réponse qui porte `errors` est refusée (`import_graphql_errors`, 502,
+  avec le statut, le nombre d'erreurs et leurs messages), même avec un `data` partiel ou
+  un statut hors 2xx : **rien n'est importé ni journalisé**. Sans `data` ni `errors` :
+  `import_graphql_not_graphql`. Autres statuts : `import_rest_status`.
+- **Ce que l'aperçu reçoit** (`graphql_api.content_of`) : le contenu de `data`. Avec un
+  seul champ racine, sa valeur (une liste donne une ligne par élément ; `null` ne donne
+  aucune ligne). Avec plusieurs champs, `data` tel quel (une seule ligne).
+- **Pagination** : pas encore, un ticket commun à REST et GraphQL viendra. L'appel est
+  déjà séparable : `graphql_api.fetch_page(request, auth)` fait **un** appel et rend une
+  page (`GraphQLPage` : l'échange brut, statut et durée, et `data` masquée). Une boucle
+  pourra l'appeler page après page, en passant `pageInfo.endCursor` en variable.
+- **Écran** : contrat (GraphQL seulement), secret, champ de Query, adresse, requête,
+  variables, curl (`POST`, secret `***`) et « Tester », dont la réponse remplit l'aperçu
+  comme pour REST. La requête affichée part en vérification un instant après la frappe.
+  Formulaires et corps de l'essai, de l'import et d'`erreurs.csv` : le champ `rest`, commun
+  aux formats d'API.
 
 ## Fusion seulement, et stratégie de suppression (ticket 6d36073b)
 

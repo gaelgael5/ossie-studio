@@ -100,7 +100,8 @@ def write_import(
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(example)
     # Format changé : l'ancien fichier d'exemple (autre extension) disparaît. Comparé par
-    # nom : « API REST » range sa réponse sous la même extension que le JSON.
+    # nom : les formats d'API (« API REST », « GraphQL ») rangent leur réponse sous la même
+    # extension que le JSON.
     current = example_name(decl.slug, decl.format)
     for other in {example_name(decl.slug, f) for f in FORMATS} - {current}:
         stale = directory / other

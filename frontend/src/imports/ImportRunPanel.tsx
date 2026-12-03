@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
+import { isApiImportFormat } from '../apiClient'
 import type { ImportReview, ImportShown, ImportsApi, ImportRunResult, ImportTrial, ReferentielImportDetail } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -26,8 +27,9 @@ import { ImportReport, TaggedLines } from './ImportReport'
 // la refuser ») : si le fichier en a, le serveur s'arrête avant d'écrire et les rend ;
 // on coche « Refuser » sur celles qu'on ne veut pas, puis on confirme l'import du
 // même fichier.
-// « API REST » (ticket cca4fc61) : « Importer depuis l'API » ; le serveur refait l'appel
-// (la requête et le secret affichés, `shown.rest`), aucun fichier ne part du navigateur.
+// Formats d'API (« API REST », ticket cca4fc61 ; « GraphQL », ticket 28032759) :
+// « Importer depuis l'API » ; le serveur refait l'appel (la requête et le secret
+// affichés, `shown.rest`), aucun fichier ne part du navigateur.
 
 // Ce qu'un import abouti rend périmé : ses propres écrans, le brouillon, et ce que
 // la cible déclare (valeurs d'un référentiel, objets de la cartographie).
@@ -53,7 +55,8 @@ export function ImportRunPanel({
   readOnly?: boolean
   /** Ticket 21e44635 : la ligne d'icônes se pose là (ligne des sous-onglets). */
   toolbarHost?: HTMLElement | null
-  /** Rien ne peut partir en l'état (« API REST » : requête JSON mal formée). */
+  /** Rien ne peut partir en l'état (formats d'API : requête mal formée ou, GraphQL,
+   * invalide par rapport au contrat). */
   disabled?: boolean
 }) {
   const { t } = useTranslation()
@@ -126,7 +129,7 @@ export function ImportRunPanel({
   const blocked = review !== null || run.isPending
   const unsaved = shown !== undefined && Object.values(shown).some((v) => v !== undefined)
   const exampleName = shown?.example?.name ?? detail.example_name
-  const rest = detail.format === 'rest'
+  const rest = isApiImportFormat(detail.format)
   const toolbar = (
     <div className="row ref-template-toolbar" role="toolbar" aria-label={t('refImportActions')}>
       {leading}

@@ -29,7 +29,9 @@ méthode, URL, paramètres `query`, en-têtes `headers` en paires `[nom, valeur]
   requête.
 
 Ce module ne fait aucun appel ; il ne dépend ni de la déclaration ni d'urban-http, pour
-que la déclaration puisse le valider sans cycle d'imports.
+que la déclaration puisse le valider sans cycle d'imports. Ses vérifications de l'adresse,
+des en-têtes et du délai (`check_url`, `check_headers`, `check_timeout`) servent aussi à
+la requête d'un import « GraphQL » (`graphql_request`, ticket 28032759).
 """
 
 from __future__ import annotations
@@ -51,13 +53,21 @@ _HEADER_NAME = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 _MAX_URL = 4000
 
 
-class RestRequestError(Exception):
-    """La requête JSON ne convient pas : `code` stable, `field` le champ en cause."""
+INVALID = "import_rest_request_invalid"
+# Code partagé avec « GraphQL » : la règle (et son message) est la même.
+AUTHORIZATION_HEADER = "import_rest_authorization_header"
 
-    def __init__(self, code: str, field: str = "") -> None:
+
+class RestRequestError(Exception):
+    """La requête JSON ne convient pas : `code` stable, `field` le champ en cause,
+    `detail` d'autres paramètres du message (ligne et colonne d'une erreur de syntaxe
+    GraphQL, par exemple)."""
+
+    def __init__(self, code: str, field: str = "", **detail: object) -> None:
         super().__init__(f"{code}: {field}" if field else code)
         self.code = code
         self.field = field
+        self.detail = detail
 
 
 @dataclass(frozen=True)
@@ -71,37 +81,77 @@ class RestRequest:
     timeout_ms: int = DEFAULT_TIMEOUT_MS
 
 
-def _invalid(field: str) -> RestRequestError:
-    return RestRequestError("import_rest_request_invalid", field)
+def _invalid(field: str, code: str = INVALID) -> RestRequestError:
+    return RestRequestError(code, field)
 
 
-def _scalar(value: Any, field: str) -> str:
+def _scalar(value: Any, field: str, code: str) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, str | int | float):
         return str(value)
-    raise _invalid(field)
+    raise _invalid(field, code)
 
 
-def _pairs(value: Any, field: str) -> tuple[tuple[str, str], ...]:
+def _pairs(value: Any, field: str, code: str = INVALID) -> tuple[tuple[str, str], ...]:
     """Des paires `[nom, valeur]`, ou un objet `{nom: valeur}`."""
     if value is None:
         return ()
     if isinstance(value, dict):
-        return tuple((str(k), _scalar(v, f"{field}.{k}")) for k, v in value.items())
+        return tuple((str(k), _scalar(v, f"{field}.{k}", code)) for k, v in value.items())
     if not isinstance(value, list):
-        raise _invalid(field)
+        raise _invalid(field, code)
     out: list[tuple[str, str]] = []
     for rank, pair in enumerate(value):
         if not isinstance(pair, list | tuple) or len(pair) != 2 or not isinstance(pair[0], str):
-            raise _invalid(f"{field}[{rank}]")
-        out.append((pair[0], _scalar(pair[1], f"{field}[{rank}]")))
+            raise _invalid(f"{field}[{rank}]", code)
+        out.append((pair[0], _scalar(pair[1], f"{field}[{rank}]", code)))
     return tuple(out)
 
 
 def is_http_url(url: str) -> bool:
     parts = urlsplit(url)
     return parts.scheme in ("http", "https") and bool(parts.hostname)
+
+
+def check_url(value: Any, code: str = INVALID) -> str:
+    """Une adresse http ou https, avec un hôte ; `code` (champ `url`) sinon."""
+    if not isinstance(value, str) or len(value) > _MAX_URL or not is_http_url(value.strip()):
+        raise _invalid("url", code)
+    return value.strip()
+
+
+def check_headers(value: Any, code: str = INVALID) -> tuple[tuple[str, str], ...]:
+    """Les en-têtes en paires ; un nom invalide ou une valeur sur plusieurs lignes :
+    `code`. L'en-tête `Authorization` est refusé (« import_rest_authorization_header ») :
+    l'authentification vient du secret choisi."""
+    headers = _pairs(value, "headers", code)
+    for rank, (name, text) in enumerate(headers):
+        if not _HEADER_NAME.fullmatch(name) or "\n" in text or "\r" in text:
+            raise _invalid(f"headers[{rank}]", code)
+        if name.lower() in AUTH_HEADERS:
+            raise RestRequestError(AUTHORIZATION_HEADER, name)
+    return headers
+
+
+def check_timeout(options: Any, code: str = INVALID) -> int:
+    """Les options : seulement `timeout_ms` (120 s au plus). Les autres options
+    d'urban-http sont refusées (`code`, champ `options.<nom>`)."""
+    if options is None:
+        options = {}
+    if not isinstance(options, dict):
+        raise _invalid("options", code)
+    other = sorted(str(k) for k in options if k not in _OPTIONS)
+    if other:
+        raise _invalid(f"options.{other[0]}", code)
+    timeout = options.get("timeout_ms", DEFAULT_TIMEOUT_MS)
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, int)
+        or not 0 < timeout <= MAX_TIMEOUT_MS
+    ):
+        raise _invalid("options.timeout_ms", code)
+    return timeout
 
 
 def parse_request(data: Any) -> RestRequest:
@@ -115,36 +165,15 @@ def parse_request(data: Any) -> RestRequest:
     method = data.get("method", "GET")
     if not isinstance(method, str) or method.upper() not in METHODS:
         raise _invalid("method")
-    url = data.get("url")
-    if not isinstance(url, str) or len(url) > _MAX_URL or not is_http_url(url.strip()):
-        raise _invalid("url")
+    url = check_url(data.get("url"))
     query = _pairs(data.get("query"), "query")
     if any(not name for name, _ in query):
         raise _invalid("query")
-    headers = _pairs(data.get("headers"), "headers")
-    for rank, (name, value) in enumerate(headers):
-        if not _HEADER_NAME.fullmatch(name) or "\n" in value or "\r" in value:
-            raise _invalid(f"headers[{rank}]")
-        if name.lower() in AUTH_HEADERS:
-            raise RestRequestError("import_rest_authorization_header", name)
-    options = data.get("options")
-    if options is None:
-        options = {}
-    if not isinstance(options, dict):
-        raise _invalid("options")
-    other = sorted(str(k) for k in options if k not in _OPTIONS)
-    if other:
-        raise _invalid(f"options.{other[0]}")
-    timeout = options.get("timeout_ms", DEFAULT_TIMEOUT_MS)
-    if (
-        isinstance(timeout, bool)
-        or not isinstance(timeout, int)
-        or not 0 < timeout <= MAX_TIMEOUT_MS
-    ):
-        raise _invalid("options.timeout_ms")
+    headers = check_headers(data.get("headers"))
+    timeout = check_timeout(data.get("options"))
     return RestRequest(
         method=method.upper(),
-        url=url.strip(),
+        url=url,
         query=query,
         headers=headers,
         body=data.get("body"),

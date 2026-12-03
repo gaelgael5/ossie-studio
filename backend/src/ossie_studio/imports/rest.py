@@ -20,7 +20,10 @@ quitte jamais le serveur.
   réponse (une API qui renvoie les en-têtes reçus) est remplacée par `***` avant d'aller
   plus loin : aperçu, essai, import et messages d'erreur n'en voient jamais la valeur ;
 - **Journal applicatif** : méthode, hôte, chemin, statut et durée ; ni en-têtes, ni
-  paramètres, ni corps.
+  paramètres, ni corps ;
+- **En deux temps** : `send` fait l'appel (refus réseau, délai, journal), `decode` lit la
+  réponse (taille, JSON, masquage). L'import « GraphQL » (`graphql_api`, ticket 28032759)
+  reprend les deux et juge la réponse à sa façon (`errors`, `data`).
 
 Pas de pagination : un appel, une réponse (point « s'arrêter et demander » du ticket).
 """
@@ -45,6 +48,7 @@ from urban_http import (
     BodySpec,
     ExecuteResult,
     HttpRequestModel,
+    HttpResponse,
     RequestOptions,
     execute,
     openapi_to_curl,
@@ -198,19 +202,44 @@ class RestResponse:
     content: str = field(repr=False, default="")
 
 
+@dataclass(frozen=True)
+class Exchange:
+    """Un appel fait, avant tout contrôle de la réponse (`send`) : ce qu'en lisent
+    `call` (API REST) et l'appel GraphQL (`graphql_api`), chacun avec ses règles.
+    `forms` : les formes du secret à masquer dans tout ce qui en sort."""
+
+    request: RestRequest
+    response: HttpResponse
+    duration_ms: int
+    forms: list[str] = field(repr=False, default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        status: int = self.response.status
+        return 200 <= status < 300
+
+    @property
+    def content_type(self) -> str:
+        return self.response.header("Content-Type") or ""
+
+    def excerpt(self) -> str:
+        """Le début du corps, secret masqué : pour comprendre un refus."""
+        return scrub_text(self.response.text()[:EXCERPT], self.forms)
+
+
 def _timeout(request: RestRequest) -> RestError:
     return RestError("import_rest_timeout", timeout_ms=request.timeout_ms)
 
 
-def call(
+def send(
     request: RestRequest,
     auth: AuthSpec | None,
     *,
     run: Callable[[HttpRequestModel], ExecuteResult] = execute,
-) -> RestResponse:
-    """Fait l'appel décrit avec urban-http (`run`, remplaçable dans les tests), et rend la
-    réponse JSON, secret masqué. RestError : délai dépassé, hôte injoignable, statut
-    hors 2xx, réponse trop lourde ou non JSON."""
+) -> Exchange:
+    """Fait l'appel décrit avec urban-http (`run`, remplaçable dans les tests), sans
+    juger la réponse. RestError : délai dépassé, hôte injoignable. Journal applicatif :
+    méthode, hôte, chemin, statut et durée."""
     forms = secret_forms(auth)
     model = to_model(request, auth)
     parts = urlsplit(request.url)
@@ -231,7 +260,6 @@ def call(
         raise RestError("import_rest_unreachable", host=parts.hostname or "", cause=cause) from None
     duration = int((time.monotonic() - started) * 1000)
     response = result.response
-    content_type = response.header("Content-Type") or ""
     log.info(
         "import_rest_call",
         method=request.method,
@@ -240,34 +268,62 @@ def call(
         status=response.status,
         duration_ms=duration,
     )
-    if not 200 <= response.status < 300:
-        raise RestError(
-            "import_rest_status",
-            http_status=response.status,
-            reason=response.reason,
-            duration_ms=duration,
-            excerpt=scrub_text(response.text()[:EXCERPT], forms),
-        )
-    if len(response.body) > MAX_RESPONSE_BYTES:
+    return Exchange(request, response, duration, forms)
+
+
+def status_error(sent: Exchange) -> RestError:
+    """Le refus d'un statut hors 2xx : statut, motif, durée, début de la réponse."""
+    return RestError(
+        "import_rest_status",
+        http_status=sent.response.status,
+        reason=sent.response.reason,
+        duration_ms=sent.duration_ms,
+        excerpt=sent.excerpt(),
+    )
+
+
+def decode(sent: Exchange) -> Any:
+    """La réponse JSON, le secret masqué. RestError : réponse trop lourde ou non JSON."""
+    body = sent.response.body
+    if len(body) > MAX_RESPONSE_BYTES:
         raise RestError("import_rest_too_large", 413, limit=MAX_RESPONSE_BYTES)
     try:
-        data = json.loads(response.body.decode("utf-8-sig"))
+        data = json.loads(body.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError):
         raise RestError(
             "import_rest_not_json",
-            http_status=response.status,
-            content_type=content_type,
-            excerpt=scrub_text(response.text()[:EXCERPT], forms),
+            http_status=sent.response.status,
+            content_type=sent.content_type,
+            excerpt=sent.excerpt(),
         ) from None
-    data = scrub(data, forms)
+    return scrub(data, sent.forms)
+
+
+def answer(sent: Exchange, data: Any) -> RestResponse:
+    """Ce que rendent Tester, l'essai et l'import : `data` (déjà masquée) et son texte."""
     return RestResponse(
-        status=response.status,
-        reason=response.reason,
-        duration_ms=duration,
-        content_type=content_type,
+        status=sent.response.status,
+        reason=sent.response.reason,
+        duration_ms=sent.duration_ms,
+        content_type=sent.content_type,
         data=data,
         content=json.dumps(data, ensure_ascii=False, indent=2),
     )
+
+
+def call(
+    request: RestRequest,
+    auth: AuthSpec | None,
+    *,
+    run: Callable[[HttpRequestModel], ExecuteResult] = execute,
+) -> RestResponse:
+    """Fait l'appel décrit avec urban-http (`run`, remplaçable dans les tests), et rend la
+    réponse JSON, secret masqué. RestError : délai dépassé, hôte injoignable, statut
+    hors 2xx, réponse trop lourde ou non JSON."""
+    sent = send(request, auth, run=run)
+    if not sent.ok:
+        raise status_error(sent)
+    return answer(sent, decode(sent))
 
 
 # --- Les opérations d'un contrat -------------------------------------------------------------
@@ -311,11 +367,9 @@ def _request_of(model: HttpRequestModel) -> dict[str, Any]:
     return request_document(model.method, base, query, model.headers, body, DEFAULT_TIMEOUT_MS)
 
 
-def contract_operations(root: Path, contract: Contract) -> list[dict[str, Any]]:
-    """Les opérations (méthode + chemin) de la dernière version disponible d'un contrat
-    d'import OpenAPI, chacune avec sa requête JSON préremplie (paramètres d'exemple)."""
-    if contract.format != FORMAT_OPENAPI:
-        raise RestError("import_rest_contract_not_openapi", 422, key=contract.key)
+def latest_content(root: Path, contract: Contract) -> str:
+    """Le fichier de la dernière version disponible d'un contrat d'import (relatif à la
+    copie de travail). RestError « contract_version_unavailable » s'il n'y en a pas."""
     rel = next(
         (
             found
@@ -326,6 +380,15 @@ def contract_operations(root: Path, contract: Contract) -> list[dict[str, Any]]:
     )
     if rel is None:
         raise RestError("contract_version_unavailable", 422, detail=contract.key)
+    return rel
+
+
+def contract_operations(root: Path, contract: Contract) -> list[dict[str, Any]]:
+    """Les opérations (méthode + chemin) de la dernière version disponible d'un contrat
+    d'import OpenAPI, chacune avec sa requête JSON préremplie (paramètres d'exemple)."""
+    if contract.format != FORMAT_OPENAPI:
+        raise RestError("import_rest_contract_not_openapi", 422, key=contract.key)
+    rel = latest_content(root, contract)
     doc = _document(rel, (root / rel).read_bytes())
     out: list[dict[str, Any]] = []
     for op in openapi_to_curl(doc):
