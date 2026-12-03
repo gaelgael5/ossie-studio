@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     # travailleur qui vide la file (coupé dans les tests, qui lancent les passes).
     validation_interval_minutes: int = 10
     validation_worker: bool = True
+    # Minuteur de la surveillance des branches distantes (ticket ccb505f1) : coupé dans
+    # les tests, qui lancent les passes eux-mêmes.
+    branch_watch_worker: bool = True
 
     @field_validator("session_secret")
     @classmethod

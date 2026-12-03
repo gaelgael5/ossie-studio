@@ -63,7 +63,8 @@ class ForgeError(Exception):
     Codes : connection_token_invalid, connection_token_scope_insufficient,
     connection_url_unreachable, connection_azure_org_not_found ; pour les pull requests
     (enabler 9200614c) forge_permission_denied, forge_pr_not_found, forge_refused,
-    forge_merge_refused, forge_branch_not_found. Jamais de jeton ni de corps de réponse
+    forge_merge_refused, forge_branch_not_found ; pour la surveillance des branches (ticket
+    ccb505f1) forge_repo_not_found. Jamais de jeton ni de corps de réponse
     de la forge dans le message (anti-fuite) ; `reason` : la raison courte que donne la
     forge pour un refus (protection de branche, conflit…), nettoyée et bornée.
     """
@@ -144,6 +145,34 @@ def pr_error(
     if status in refused_statuses:
         return ForgeError(refused, reason)
     return ForgeError("connection_url_unreachable")
+
+
+# --- Surveillance des branches distantes (ticket ccb505f1) --------------------------------
+
+
+@dataclass(frozen=True)
+class BranchHead:
+    """Tête d'une branche lue chez la forge : le dernier commit (`sha`) et, quand la
+    forge les donne dans la même réponse, les commits récents de la branche, du plus
+    récent au plus ancien (`recent[0] == sha`). Ils servent à compter le retard d'une
+    copie locale sans autre appel ; vide quand la forge ne rend que la tête."""
+
+    sha: str
+    recent: tuple[str, ...] = ()
+
+
+def commits_behind(head: BranchHead, known: str | None) -> int | None:
+    """Nombre de commits de retard d'une copie au commit `known` : 0 si elle est à la
+    tête, le rang de `known` dans les commits récents sinon, None quand la forge ne
+    permet pas de le dire (commit hors de la fenêtre, historique réécrit, tête seule)."""
+    if not known:
+        return None
+    if head.sha == known:
+        return 0
+    try:
+        return head.recent.index(known)
+    except ValueError:
+        return None
 
 
 class ForgeStrategy(Protocol):
@@ -252,4 +281,20 @@ class ForgeStrategy(Protocol):
         self, client: httpx.AsyncClient, url: str, token: str, repo: str, branch: str
     ) -> None:
         """Supprime une branche du dépôt."""
+        ...
+
+    # --- Surveillance des branches distantes (ticket ccb505f1) ----------------------------
+
+    def watch_secret_category(self) -> str | None:
+        """Catégorie du secret propre à la surveillance (le jeton de flux GitLab), ou
+        None : la surveillance lit la forge avec le jeton de la connexion."""
+        ...
+
+    async def branch_head(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, branch: str
+    ) -> BranchHead:
+        """Tête de la branche `branch` du dépôt `repo`, lue avec `token` (celui que
+        désigne `watch_secret_category`). Lève ForgeError : connection_token_invalid
+        (jeton expiré ou révoqué), forge_permission_denied (sans droit),
+        forge_repo_not_found, forge_branch_not_found, connection_url_unreachable."""
         ...

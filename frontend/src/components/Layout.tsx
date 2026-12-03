@@ -13,6 +13,7 @@ import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
 import { IMPORT_CONTRACTS_PATH, IMPORT_CONTRACTS_READ } from '../imports/importContractPaths'
+import { OutdatedWatchesIndicator } from './BranchWatch'
 
 /** Un item du menu principal. `to` absent = module pas encore construit. Plusieurs
  * capacités : une seule suffit. `branch` : page d'une branche (le brouillon s'y écrit),
@@ -318,6 +319,8 @@ function AppNav({
       </div>
       <div className="topnav-right">
         <WorkspaceChips />
+        {/* Sources et espaces à mettre à jour (ticket ccb505f1), caché à zéro. */}
+        <OutdatedWatchesIndicator />
         <CompanionToggle />
         {branchDraft.shown ? (
           <DraftViewSelect spaceId={branchDraft.spaceId as string} branchId={branchDraft.branchId as string} />

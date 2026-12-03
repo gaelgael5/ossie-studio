@@ -469,5 +469,6 @@
   "companion_busy",
   "companion_turn_failed",
   "companion_oauth_denied",
-  "companion_oauth_failed"
+  "companion_oauth_failed",
+  "watch_interval_too_short"
 ]

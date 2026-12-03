@@ -20,6 +20,7 @@ from ossie_studio.api.agent_profiles import router as api_agent_profiles_router
 from ossie_studio.api.api_keys import router as api_api_keys_router
 from ossie_studio.api.app_settings import router as api_settings_router
 from ossie_studio.api.audit import router as api_audit_router
+from ossie_studio.api.branch_watch import router as api_branch_watch_router
 from ossie_studio.api.branches import router as api_branches_router
 from ossie_studio.api.cartographie import (
     ARCHIMATE_EDITOR_PATH,
@@ -90,6 +91,8 @@ from ossie_studio.api.tag_rules import router as api_tag_rules_router
 from ossie_studio.api.teams import router as api_teams_router
 from ossie_studio.api.users import router as api_users_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
+from ossie_studio.branch_watch.scheduler import BranchWatcher
+from ossie_studio.branch_watch.service import KnownCommits
 from ossie_studio.cartographie import format as _carto_format  # noqa: F401 — migration au brouillon
 from ossie_studio.companions.catalog import GITHUB_COPILOT
 from ossie_studio.companions.copilot import CopilotRuntime
@@ -213,12 +216,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.companion_sessions = CompanionSessions(
             pool, app.state.crypto, app.state.companion_runtimes
         )
+        # Surveillance des branches distantes (ticket ccb505f1) : une passe par minute ;
+        # le rythme de chaque flux vit en base. La fabrique HTTP est relue à chaque passe.
+        app.state.branch_watcher = BranchWatcher(
+            pool, app.state.crypto, lambda: app.state.http_client_factory(), app.state.branch_known
+        )
+        watcher = (
+            asyncio.create_task(app.state.branch_watcher.forever())
+            if settings.branch_watch_worker
+            else None
+        )
         async with app.state.mcp_session_manager.run():
             yield
         await app.state.companion_sessions.close_all()
         purge.cancel()
         if worker is not None:
             worker.cancel()
+        if watcher is not None:
+            watcher.cancel()
         await pool.close()
 
     app = FastAPI(title="Ossie Studio", lifespan=lifespan)
@@ -241,6 +256,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.source_downloader = SourceDownloader(settings.sources_volume_path)
     app.state.source_collector = SourceCollector(app.state.source_downloader)
     app.state.collect_jobs = CollectJobs()
+    # Commit que connaît Ossie-studio pour un flux surveillé (ticket ccb505f1).
+    app.state.branch_known = KnownCommits(app.state.workdir_manager, app.state.source_downloader)
     # Surface MCP : un résolveur par sorte de jeton (clés d'API, puis OAuth) ;
     # un jeton qu'aucun ne reconnaît est refusé (fermé par défaut).
     mcp_resolvers: list[CallerResolver] = [
@@ -310,6 +327,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # de séquence »).
     urban_sequence.mount(app, SEQUENCE_EDITOR_PATH)
     app.include_router(api_sources_router)
+    app.include_router(api_branch_watch_router)
     app.include_router(api_space_plugins_router)
     app.include_router(api_parsing_router)
     app.include_router(api_curation_router)

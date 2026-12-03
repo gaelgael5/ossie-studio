@@ -14,6 +14,9 @@ SECRET_CATEGORIES: dict[str, str] = {
     "listmonk": "Listmonk",
     # Le secret de l'application OAuth GitHub du compagnon Copilot (ticket b4ebfb45).
     "github_oauth": "Application OAuth GitHub",
+    # Le jeton de flux (feed token) d'un utilisateur GitLab : la surveillance des
+    # branches lit avec lui le flux Atom des commits d'une branche (ticket ccb505f1).
+    "gitlab_feed": "Jeton de flux GitLab",
 }
 
 USER_TOKEN = "user_token"  # noqa: S105 — nom d'une forme de saisie, pas un secret

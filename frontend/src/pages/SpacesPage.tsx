@@ -11,6 +11,7 @@ import { RepoPicker } from '../components/RepoPicker'
 import { BusyButton } from '../components/BusyButton'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader } from '../components/PageHeader'
+import { WatchBadge } from '../components/BranchWatch'
 
 function probeFailureMessages(t: TFunction, err: unknown): string[] {
   if (err instanceof ApiRequestError && err.body.error === 'space_probe_failed') {
@@ -175,6 +176,11 @@ export function SpacesPage() {
                       ) : (
                         <span className="text-danger">{t('statusError')}</span>
                       )}
+                      {s.watch?.outdated ? (
+                        <div>
+                          <WatchBadge watch={s.watch} />
+                        </div>
+                      ) : null}
                     </td>
                     <td>{formatDate(s.last_probe_at)}</td>
                     <td onClick={(e) => e.stopPropagation()}>

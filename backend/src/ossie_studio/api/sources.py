@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.api.common import SourcesCollect, SourcesDeclare, SourcesRead
+from ossie_studio.branch_watch.service import badge_payload
+from ossie_studio.branch_watch.store import KIND_SOURCE, db_list_watches
 from ossie_studio.connections.service import (
     db_get_connection_by_slug,
     resolve_connection_token,
@@ -136,6 +138,10 @@ async def list_branch_sources(
         )
     except WorkdirError as exc:
         raise _workdir_http_error(exc) from None
+    # Badge « À mettre à jour » de la surveillance des branches (ticket ccb505f1).
+    watches = {
+        w.source_slug: w for w in await db_list_watches(conn, kind=KIND_SOURCE, space_id=space_id)
+    }
     sources: list[dict[str, object]] = []
     for entry in entries:
         connection = (
@@ -147,6 +153,7 @@ async def list_branch_sources(
             {
                 **actions.entry_payload(entry, connection),
                 "classification": levels.get(entry.slug, []),
+                "watch": badge_payload(watches.get(entry.slug)),
             }
         )
     return {"sources": sources}

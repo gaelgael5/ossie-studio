@@ -470,6 +470,8 @@ export interface GitSpace {
   repo_url: string
   last_probe_status: string | null
   last_probe_at: string | null
+  /** Surveillance de la branche de base (ticket ccb505f1) ; null : pas de flux. */
+  watch?: WatchBadge | null
 }
 
 export interface SourceConnectionRef {
@@ -491,6 +493,62 @@ export interface SourceItem {
   triage_count?: number
   /** Niveau de classification de la source, dérivé de ses assets (ticket 5e8680d7). */
   classification?: { scheme: string; values: string[] }[]
+  /** Surveillance de la branche de la source (ticket ccb505f1) ; null : pas de flux. */
+  watch?: WatchBadge | null
+}
+
+/** Ce que les listes montrent d'un flux de surveillance : le badge « À mettre à jour ». */
+export interface WatchBadge {
+  enabled: boolean
+  outdated: boolean
+  /** Commits de retard ; absent ou null : « en retard », sans nombre (Azure DevOps). */
+  behind_by?: number | null
+  status: 'never_checked' | 'ok' | 'error'
+  error_code: string | null
+}
+
+/** Le bloc « Surveillance » d'une source ou d'un espace (ticket ccb505f1). */
+export interface BranchWatch {
+  forge: string
+  enabled: boolean
+  interval_minutes: number
+  min_interval_minutes: number
+  default_interval_minutes: number
+  /** GitLab : la vérification lit le flux Atom avec un « Jeton de flux GitLab ». */
+  needs_feed_token: boolean
+  feed_secret_slug: string | null
+  /** Les jetons de flux proposés (slug et libellé, jamais de valeur) ; vide sans droit. */
+  feed_secrets: { slug: string; label: string }[]
+  repository: string
+  branch: string
+  status: 'never_checked' | 'ok' | 'error'
+  error_code: string | null
+  last_checked_at: string | null
+  next_check_at: string | null
+  known_commit: string | null
+  remote_commit: string | null
+  behind_by: number | null
+  outdated: boolean
+  can_edit: boolean
+}
+
+export interface BranchWatchInput {
+  enabled: boolean
+  interval_minutes: number
+  feed_secret_slug: string | null
+}
+
+/** Un flux à mettre à jour, pour l'indicateur global de l'en-tête. */
+export interface OutdatedWatch {
+  kind: 'source' | 'space'
+  space_id: string
+  space_name: string
+  source_slug: string
+  label: string
+  repository: string
+  branch: string
+  behind_by: number | null
+  last_checked_at: string | null
 }
 export interface SourceInput {
   slug: string
@@ -3775,6 +3833,35 @@ export const api = {
     apiFetch<{ sources: SourceItem[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources`,
     ),
+  // Surveillance des branches distantes (ticket ccb505f1) : jamais de collecte ni de
+  // mise à jour automatique, le signalement seul.
+  getSourceWatch: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<BranchWatch>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/watch`,
+    ),
+  saveSourceWatch: (spaceId: string, branchId: string, slug: string, body: BranchWatchInput) =>
+    apiFetch<BranchWatch>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/watch`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  checkSourceWatch: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<BranchWatch>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/watch/check`,
+      { method: 'POST' },
+    ),
+  getSpaceWatch: (spaceId: string) => apiFetch<BranchWatch>(`/api/spaces/${spaceId}/watch`),
+  saveSpaceWatch: (spaceId: string, body: BranchWatchInput) =>
+    apiFetch<BranchWatch>(`/api/spaces/${spaceId}/watch`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  checkSpaceWatch: (spaceId: string) =>
+    apiFetch<BranchWatch>(`/api/spaces/${spaceId}/watch/check`, { method: 'POST' }),
+  // Geste volontaire : réaligne la copie de l'espace sur sa base distante.
+  updateSpaceFromBase: (spaceId: string) =>
+    apiFetch<BranchWatch>(`/api/spaces/${spaceId}/watch/update`, { method: 'POST' }),
+  listOutdatedWatches: () =>
+    apiFetch<{ count: number; watches: OutdatedWatch[] }>('/api/watches/outdated'),
   declareSource: (spaceId: string, branchId: string, body: SourceInput) =>
     apiFetch<SourceItem>(`/api/spaces/${spaceId}/branches/${branchId}/sources`, {
       method: 'POST',
