@@ -366,7 +366,7 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
       'href',
       '/cartographie/objets/flux/REL-ENVOIE',
     )
-    expect(within(flows).getByText(/opération absente de toutes les versions/)).toBeInTheDocument()
+    expect(within(flows).getByText(/n’existe dans aucune version du contrat/)).toBeInTheDocument()
   })
 
   it('sans « Contrats : modifier » : lecture seule', async () => {

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { fileProblemLine } from './problemLine'
 import { Link, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
 import type { CartoAttachAdmitted, CartoBpmnObject, CartoObjectSummary } from '../apiClient'
@@ -232,14 +233,14 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
       <ErrorList messages={process.error ? errorMessages(t, process.error) : []} />
       <ErrorList messages={content.error ? errorMessages(t, content.error) : []} />
       {data && data.problems.length > 0 ? (
-        <ErrorList messages={data.problems.map((p) => t('cartoFileProblem', { code: p.code, field: p.detail || p.field }))} />
+        <ErrorList messages={data.problems.map((p) => fileProblemLine(t, p))} />
       ) : null}
       <ErrorList
         messages={
           save.error
             ? [
                 ...errorMessages(t, save.error),
-                ...saveProblems.map((p) => t('cartoFileProblem', { code: p.code, field: p.detail || p.field })),
+                ...saveProblems.map((p) => fileProblemLine(t, p)),
               ]
             : []
         }

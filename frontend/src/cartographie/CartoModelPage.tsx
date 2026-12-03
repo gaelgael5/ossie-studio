@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { fileProblemLine } from './problemLine'
 import { Link, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
@@ -221,12 +222,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   const saveProblems = vanishedOnSave.length > 0 ? [] : problemsOf(save.error)
   // Le problème traduit (comme sur la page d'une décision), avec l'endroit du fichier ;
   // le code brut seulement s'il n'a pas de libellé.
-  const problemLine = (p: Problem): string => {
-    const label = t(`cartoProblem_${p.code}`, { detail: p.detail, defaultValue: '' })
-    return label
-      ? `${label}${p.field ? ` — ${p.field}` : ''}`
-      : t('cartoFileProblem', { code: p.code, field: p.field || p.detail })
-  }
+  const problemLine = (p: Problem): string => fileProblemLine(t, p)
   const refusal: ObjectRefusal | null =
     save.error instanceof ApiRequestError && save.error.body.error === 'carto_model_object_refused'
       ? { key: String(save.error.body.error_args?.key ?? ''), problems: saveProblems }
