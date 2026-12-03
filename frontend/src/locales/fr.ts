@@ -1936,6 +1936,8 @@ export const fr = {
     cartoDiagramError: 'Le diagramme ne s’affiche pas : {{message}}',
     cartoReadOnly: 'lecture seule',
     cartoModelSave: 'Enregistrer',
+    cartoExhaustiveCaseSensitive: 'Sensible à la casse',
+    cartoExhaustiveAlso: 'aussi : {{values}}',
     importModelsCitingLabel: 'Modèles qui citent un objet supprimé',
     importModelsCitingTitle_one: '{{count}} modèle cite un objet que cet import va supprimer',
     importModelsCitingTitle_other: '{{count}} modèles citent un objet que cet import va supprimer',

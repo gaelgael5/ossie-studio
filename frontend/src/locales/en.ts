@@ -1931,6 +1931,8 @@ export const en = {
     cartoDiagramError: 'The diagram cannot be shown: {{message}}',
     cartoReadOnly: 'read-only',
     cartoModelSave: 'Save',
+    cartoExhaustiveCaseSensitive: 'Case sensitive',
+    cartoExhaustiveAlso: 'also: {{values}}',
     importModelsCitingLabel: 'Models citing a deleted object',
     importModelsCitingTitle_one: '{{count}} model cites an object this import will delete',
     importModelsCitingTitle_other: '{{count}} models cite an object this import will delete',
