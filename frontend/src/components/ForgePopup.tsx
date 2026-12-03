@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { Connection, ForgeSpec } from '../apiClient'
+import { errorMessages } from '../errors'
 import { BusyButton } from './BusyButton'
+import { ErrorList } from './ErrorList'
 import { LabelSlugFields, useLabelSlug } from './LabelSlugFields'
 
 export function forgeName(t: (k: string) => string, f: string): string {
@@ -13,18 +15,19 @@ export function forgeName(t: (k: string) => string, f: string): string {
 // Popup dédiée à une forge, construite à partir de sa description de formulaire.
 // Avec `editing`, elle modifie une connexion existante : libellé, URL et jeton
 // modifiables, slug et forge figés ; l'enregistrement revérifie auprès de la forge.
+// Ses erreurs s'affichent dans la popup, à côté des champs à corriger (ticket fd8223ac,
+// Gael : « oui » à « on affiche les erreurs dans la popup plutôt qu'en haut de page ? ») :
+// elles partent avec elle, la page n'a plus à penser à les effacer (bug 5f349b17).
 export function ForgePopup({
   spec,
   editing,
   onClose,
   invalidate,
-  onError,
 }: {
   spec: ForgeSpec
   editing?: Connection
   onClose: () => void
   invalidate: () => Promise<void>
-  onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -57,7 +60,6 @@ export function ForgePopup({
       await invalidate()
       onClose()
     },
-    onError,
   })
   const createSecret = useMutation({
     mutationFn: () =>
@@ -74,8 +76,8 @@ export function ForgePopup({
       setNsValue('')
       await queryClient.invalidateQueries({ queryKey: ['secrets'] })
     },
-    onError,
   })
+  const errors = [create.error, createSecret.error].flatMap((e) => (e ? errorMessages(t, e) : []))
 
   const scopeRights = (usage: string) => t(`scope_${spec.forge}_${usage}`)
   const title = editing
@@ -94,6 +96,7 @@ export function ForgePopup({
           {t('cancel')}
         </button>
       </div>
+      <ErrorList messages={errors} />
       <form
         className="stack"
         onSubmit={(e) => {
