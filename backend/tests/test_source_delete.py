@@ -266,16 +266,15 @@ def test_sources_retirees_par_une_publication() -> None:
 
 
 def test_ecriture_de_collecte_refusee_si_la_source_a_disparu(tmp_path: Path) -> None:
-    from ossie_studio.parsers.base import OutputAction
-    from ossie_studio.sources.collect import CollectionError, _apply_actions
+    from ossie_studio.sources.collect import CollectionError, _mirror_raw
 
     src = _source(tmp_path, with_asset=False)
-    action = OutputAction(path="b.schema.yaml", content="{}\n")
-    _apply_actions(tmp_path, "app", [action], [], require_manifest=True)
+    files = {"b.schema.yaml": "{}\n"}
+    _mirror_raw(tmp_path, "app", files, require_manifest=True)
     assert (src / "raw" / "b.schema.yaml").is_file()
     shutil.rmtree(src)
     with pytest.raises(CollectionError) as caught:
-        _apply_actions(tmp_path, "app", [action], [], require_manifest=True)
+        _mirror_raw(tmp_path, "app", files, require_manifest=True)
     assert caught.value.code == "source_not_found"
     assert not src.exists()
 

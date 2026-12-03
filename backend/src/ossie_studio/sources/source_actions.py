@@ -473,6 +473,7 @@ async def collect(
                 plugin_params=plugin_params,
                 # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
                 require_manifest=True,
+                conn=conn,
             )
         except CollectionError as exc:
             raise collect_error(exc.code) from None
@@ -516,6 +517,7 @@ async def collect(
                 progress=progress,
                 # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
                 require_manifest=True,
+                conn=conn,
             )
         except CollectionError as exc:
             raise collect_error(exc.code) from None

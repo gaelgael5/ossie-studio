@@ -81,7 +81,7 @@ class DraftCollector(SourceCollector):
     def __init__(
         self, downloader: SourceDownloader, manager: WorkdirManager, workdir: DraftWorkdir
     ) -> None:
-        super().__init__(downloader)
+        super().__init__(downloader, workdir._pool)
         self._workdir = manager
         self.dw = workdir
 

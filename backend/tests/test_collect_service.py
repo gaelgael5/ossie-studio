@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI
 
+from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers.conventions import load_schema
 from ossie_studio.parsers.demo import _key_from_path
@@ -18,6 +19,16 @@ from ossie_studio.sources.collect_core import (
 )
 from ossie_studio.sources.download import SourceDownloader
 from ossie_studio.sources.exclusion_prune import prune_excluded_raw
+from ossie_studio.sources.raw_store import (
+    STATE_MODIFIED,
+    STATE_NEW,
+    STATE_UNCHANGED,
+    db_get_raw_collection,
+    db_get_raw_object,
+    db_list_raw_objects,
+    db_load_raw_files,
+)
+from ossie_studio.spaces.views import DraftViewManager
 from tests.draft_helpers import DraftCollector, draft_workdir, view_dir
 
 
@@ -345,9 +356,15 @@ async def test_exclusion_retire_tout_de_suite_coherente_avec_la_collecte(
     removed.clear()
     await write()
     assert removed == []
-    # La collecte suivante, exclusion comprise, n'a plus rien à retirer.
+    # La collecte suivante, exclusion comprise, n'a plus rien à retirer du brouillon.
+    # En base (raw par espace, ticket 8f46251b), c'est elle qui retire les objets
+    # exclus, tant que l'exclusion ne les y retire pas elle-même (ticket 8e38a05e).
     report = await _collect(collector, space, src, exclusions=["tests"])
-    assert report.deleted == 0 and report.local_commit is None
+    assert report.local_commit is None
+    async with collector._pool.acquire() as conn:
+        stored = await db_load_raw_files(conn, space.id, "api")
+    assert tests_schema not in stored and "docs/tests/README.md" not in stored
+    assert "a.schema.yaml" in stored
 
 
 def test_exclusion_garde_un_schema_partage_et_suit_la_regle_de_la_collecte(
@@ -406,3 +423,183 @@ async def test_repertoire_exclu_retire_a_la_collecte_suivante(
     assert not any(p.name.startswith("node") for p in raw.iterdir())
     again = await _collect(collector, space, src, exclusions=["tests"])
     assert again.local_commit is None
+
+
+# --- Raw en base, par espace (ticket 8f46251b) --------------------------------------------
+
+
+async def _stored(collector: DraftCollector, space: GitSpace, slug: str = "api") -> dict[str, str]:
+    async with collector._pool.acquire() as conn:
+        return await db_load_raw_files(conn, space.id, slug)
+
+
+async def _states(collector: DraftCollector, space: GitSpace, slug: str = "api") -> dict[str, str]:
+    async with collector._pool.acquire() as conn:
+        return {o.path: o.state for o in await db_list_raw_objects(conn, space.id, slug)}
+
+
+def _disk(raw: Path) -> dict[str, str]:
+    return {
+        p.relative_to(raw).as_posix(): p.read_text(encoding="utf-8")
+        for p in sorted(raw.rglob("*"))
+        if p.is_file()
+    }
+
+
+async def test_la_base_tient_le_meme_raw_que_le_depot(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+) -> None:
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src, _ = _make_bare_with(
+        tmp_path,
+        "src",
+        {"a.schema.json": _schema("A"), "b.schema.json": _schema("B"), "README.md": "# R\n"},
+    )
+    report = await _collect(collector, space, src)
+    stored = await _stored(collector, space)
+    # Un objet par fichier de raw/, même chemin, même contenu.
+    assert stored == _disk(_raw(tmp_path, space))
+    assert {"a.schema.yaml", "b.schema.yaml", "docs/README.md"} <= stored.keys()
+    assert set((await _states(collector, space)).values()) == {STATE_NEW}
+    async with collector._pool.acquire() as conn:
+        collection = await db_get_raw_collection(conn, space.id, "api")
+    assert collection is not None
+    assert collection.source_head == report.source_commit
+    assert collection.branch_slug == "work/principale"
+    assert collection.added == report.added
+
+
+async def test_recollecte_sans_changement_ne_reevalue_rien(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+) -> None:
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src, _ = _make_bare_with(tmp_path, "src", {"a.schema.json": _schema("A"), "README.md": "# R\n"})
+    await _collect(collector, space, src)
+    before = await _stored(collector, space)
+    again = await _collect(collector, space, src)
+    assert again.read == 0  # « 0 réévalué »
+    assert again.added == again.modified == again.deleted == 0
+    assert await _stored(collector, space) == before
+    assert set((await _states(collector, space)).values()) == {STATE_UNCHANGED}
+
+
+async def test_seul_l_objet_modifie_porte_modifie_et_garde_sa_version_precedente(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+) -> None:
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src, work = _make_bare_with(
+        tmp_path, "src", {"a.schema.json": _schema("A"), "b.schema.json": _schema("B")}
+    )
+    await _collect(collector, space, src)
+    old_b = (await _stored(collector, space))["b.schema.yaml"]
+    (work / "b.schema.json").write_text(_schema("B2"), encoding="utf-8")
+    _push(work)
+    report = await _collect(collector, space, src)
+    assert report.read == 1
+    states = await _states(collector, space)
+    assert states["b.schema.yaml"] == STATE_MODIFIED
+    assert states["a.schema.yaml"] == STATE_UNCHANGED
+    async with collector._pool.acquire() as conn:
+        versions = await db_get_raw_object(conn, space.id, "api", "b.schema.yaml")
+    assert versions is not None
+    assert versions.previous == old_b
+    assert "B2" in versions.current.content
+    assert await _stored(collector, space) == _disk(_raw(tmp_path, space))
+
+
+async def test_source_base_table_ajoutee_puis_supprimee(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+) -> None:
+    from ossie_studio.databases.base import CatalogColumn, CatalogObject
+
+    collector, space, _tmp, _ = setup
+    await _base_branch(collector, space)
+
+    def table(name: str) -> CatalogObject:
+        return CatalogObject(
+            schema="app",
+            name=name,
+            kind="table",
+            columns=(
+                CatalogColumn(name="id", schema={"type": "string"}, required=True, position=1),
+            ),
+            primary_key=("id",),
+        )
+
+    await _collect_sql(collector, space, _FakeEngine([table("client")]))
+    assert (await _states(collector, space, "db"))["app-client.schema.yaml"] == STATE_NEW
+    async with collector._pool.acquire() as conn:
+        collection = await db_get_raw_collection(conn, space.id, "db")
+    assert collection is not None and collection.source_head == ""
+
+    await _collect_sql(collector, space, _FakeEngine([table("client"), table("commande")]))
+    states = await _states(collector, space, "db")
+    assert states["app-commande.schema.yaml"] == STATE_NEW
+    assert states["app-client.schema.yaml"] == STATE_UNCHANGED
+
+    await _collect_sql(collector, space, _FakeEngine([table("commande")]))
+    states = await _states(collector, space, "db")
+    assert "app-client.schema.yaml" not in states
+    assert states["app-commande.schema.yaml"] == STATE_UNCHANGED
+
+
+async def test_deux_branches_le_raw_est_celui_de_la_derniere_collecte(
+    app: FastAPI, setup: tuple[DraftCollector, GitSpace, Path, Path]
+) -> None:
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    # Une seconde branche de l'espace, vue par la même personne.
+    async with app.state.pool.acquire() as conn:
+        other_id = await conn.fetchval(
+            "INSERT INTO space_branches (space_id, label, slug, kind, git_ref) "
+            "VALUES ($1, 'Autre', 'autre', 'child', 'work/autre') RETURNING id",
+            space.id,
+        )
+    await collector._workdir.create_base_branch(space.id, "work/autre", space.repo_url, "x", None)
+    other = DraftWorkdir(
+        collector._workdir,
+        DraftViewManager(collector._workdir),
+        app.state.pool,
+        collector.dw.user_id,
+        other_id,
+    )
+    src, _ = _make_bare_with(
+        tmp_path, "src", {"a.schema.json": _schema("A"), "tests/t.schema.json": _schema("T")}
+    )
+    tests_schema = f"{_key_from_path('tests/t.schema.json')}.schema.yaml"
+
+    # La branche principale exclut `tests` ; l'autre non.
+    await _collect(collector, space, src, exclusions=["tests"])
+    assert tests_schema not in await _stored(collector, space)
+    await collector.collect(
+        workdir=other,
+        space=space,
+        branch_slug="work/autre",
+        branch_label="autre",
+        space_username="x",
+        space_token=None,
+        source_slug="api",
+        source_clone_url=src,
+        source_branch="main",
+        source_username="x",
+        source_token=None,
+        author_name="b@b",
+        author_email="b@b",
+        force=False,
+    )
+    stored = await _stored(collector, space)
+    assert tests_schema in stored
+    assert stored == _disk(view_dir(tmp_path, space, "autre") / "sources" / "api" / "raw")
+    async with collector._pool.acquire() as conn:
+        collection = await db_get_raw_collection(conn, space.id, "api")
+    assert collection is not None
+    assert (collection.branch_slug, collection.collected_by) == ("work/autre", "b@b")
+
+    # La principale recollecte : la base suit, et son raw/ redevient celui de la base.
+    await _collect(collector, space, src, exclusions=["tests"])
+    stored = await _stored(collector, space)
+    assert tests_schema not in stored
+    assert stored == _disk(_raw(tmp_path, space))

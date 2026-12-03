@@ -190,6 +190,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pool = await create_pool(settings.asyncpg_dsn())
         app.state.pool = pool
+        # Le collecteur tient le raw des sources en base (ticket 8f46251b).
+        app.state.source_collector = SourceCollector(app.state.source_downloader, pool)
         # Serveur d'autorisation de la surface MCP (a besoin du pool).
         app.state.oauth_endpoints = OAuthEndpoints(pool, app.state.crypto)
         await run_migrations(pool)
@@ -259,7 +261,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.draft_views = DraftViewManager(app.state.workdir_manager)
     app.state.source_downloader = SourceDownloader(settings.sources_volume_path)
-    app.state.source_collector = SourceCollector(app.state.source_downloader)
     app.state.collect_jobs = CollectJobs()
     # Commit que connaît Ossie-studio pour un flux surveillé (ticket ccb505f1).
     app.state.branch_known = KnownCommits(app.state.workdir_manager, app.state.source_downloader)
