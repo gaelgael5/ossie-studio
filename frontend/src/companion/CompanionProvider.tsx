@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { CompanionAvailable, CompanionContext, CompanionEvent, CompanionMessage } from '../apiClient'
+import { isLostResponse } from '../errors'
 
 // État du volet de conversation avec le compagnon (epic « Compagnons », ticket
 // 39c6c26c). Tenu AU-DESSUS du routeur (monté une fois dans Layout) : naviguer à
@@ -151,6 +152,11 @@ export function CompanionProvider({ email, children }: { email: string; children
     enabled: Boolean(companion?.linked),
   })
 
+  // L'écran de gauche relit ses données (le brouillon a pu changer), sans toucher à
+  // l'état du volet lui-même.
+  const refreshScreen = () =>
+    queryClient.invalidateQueries({ predicate: (q) => !String(q.queryKey[0]).startsWith('compan') })
+
   const sendMutation = useMutation({
     mutationFn: async (text: string) => {
       const context: CompanionContext = { screen: pathname, ...(selection ? { object: selection } : {}) }
@@ -159,12 +165,18 @@ export function CompanionProvider({ email, children }: { email: string; children
       await api.streamCompanionMessage(id, { text, context }, (event) => {
         setLive((reply) => (reply ? applyEvent(reply, event) : reply))
         if (event.type === 'confirmed' && event.success && event.tool_call_id) confirmed.add(event.tool_call_id)
-        // Écriture acceptée et faite : l'écran de gauche relit ses données (le brouillon a
-        // changé), sans toucher à l'état du volet lui-même.
+        // Écriture acceptée et faite : l'écran de gauche relit ses données.
         if (event.type === 'tool_end' && event.success && event.tool_call_id && confirmed.has(event.tool_call_id)) {
-          void queryClient.invalidateQueries({ predicate: (q) => !String(q.queryKey[0]).startsWith('compan') })
+          void refreshScreen()
         }
       })
+    },
+    // Réponse perdue (ticket 00e3c301 : page HTML 504 du proxy, coupure avant ou pendant
+    // le flux) : le tour a pu aller au bout côté serveur, écriture acceptée comprise. Le
+    // message le dit ; l'écran de gauche relit ses données, la conversation stockée est
+    // relue ci-dessous comme après chaque tour.
+    onError: (error) => {
+      if (isLostResponse(error)) void refreshScreen()
     },
     onSettled: async () => {
       // La réponse stockée remplace la réponse en cours, sans trou à l'écran.

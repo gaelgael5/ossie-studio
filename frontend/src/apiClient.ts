@@ -35,23 +35,35 @@ export function governancePath(path: string): string {
 // dépassé) ou une coupure réseau ne dit pas si l'opération a abouti (ticket 00e3c301 :
 // la suppression d'une grosse source finissait côté serveur après le 504). Elles
 // deviennent des erreurs nommées, que l'écran traduit au lieu de « (unknown) ».
-async function send(input: string, init?: RequestInit): Promise<Response> {
+// Mêmes erreurs pour la réponse lue en flux du volet du compagnon
+// (`streamCompanionMessage`), qui ne passe pas par `apiFetch`.
+
+/** Une coupure réseau, avant la réponse ou pendant sa lecture : `server_unreachable`. */
+async function reached<T>(read: () => Promise<T>): Promise<T> {
   try {
-    return await fetch(input, init)
+    return await read()
   } catch (error) {
     if (error instanceof TypeError) throw new ApiRequestError({ error: 'server_unreachable' }, 0)
     throw error
   }
 }
 
-async function readJson(response: Response): Promise<unknown> {
-  const text = await response.text()
-  if (!text) return {}
+async function send(input: string, init?: RequestInit): Promise<Response> {
+  return reached(() => fetch(input, init))
+}
+
+/** Un texte rendu par le serveur qui n'est pas du JSON : `server_unreadable`, avec le statut. */
+function parseJson(text: string, status: number): unknown {
   try {
     return JSON.parse(text)
   } catch {
-    throw new ApiRequestError({ error: 'server_unreadable', error_args: { status: response.status } }, response.status)
+    throw new ApiRequestError({ error: 'server_unreadable', error_args: { status } }, status)
   }
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const text = await reached(() => response.text())
+  return text ? parseJson(text, response.status) : {}
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -80,7 +92,7 @@ async function apiUpload<T>(path: string, form: FormData, method = 'PUT'): Promi
 async function apiDownload(path: string, form: FormData): Promise<Blob> {
   const response = await send(withDraftView(governancePath(path), 'POST'), { method: 'POST', body: form })
   if (!response.ok) throw new ApiRequestError((await readJson(response)) as ApiErrorBody, response.status)
-  return response.blob()
+  return reached(() => response.blob())
 }
 
 export interface SessionUser {
@@ -2806,33 +2818,33 @@ export interface CompanionContext {
 
 /** Envoie un message et rend la réponse fragment par fragment. Un refus avant la
  * réponse (compte non relié, compagnon refusé…) lève `ApiRequestError` comme
- * `apiFetch`. Hors TanStack Query par nature (flux) : appelé depuis une mutation. */
+ * `apiFetch`. Hors TanStack Query par nature (flux) : appelé depuis une mutation.
+ * Une réponse illisible (page HTML 504 du proxy) ou perdue (coupure réseau, avant ou
+ * pendant le flux) lève les mêmes erreurs nommées qu'`apiFetch` (ticket 00e3c301) :
+ * le tour a pu aller au bout côté serveur, qui le stocke même interrompu. */
 async function streamCompanionMessage(
   id: string,
   body: { text: string; context?: CompanionContext },
   onEvent: (event: CompanionEvent) => void,
 ): Promise<void> {
-  const response = await fetch(`/api/companions/${encodeURIComponent(id)}/messages`, {
+  const response = await send(`/api/companions/${encodeURIComponent(id)}/messages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
-  if (!response.ok) {
-    const text = await response.text()
-    throw new ApiRequestError((text ? JSON.parse(text) : {}) as ApiErrorBody, response.status)
-  }
+  if (!response.ok) throw new ApiRequestError((await readJson(response)) as ApiErrorBody, response.status)
   if (!response.body) return
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ''
   for (;;) {
-    const { value, done } = await reader.read()
+    const { value, done } = await reached(() => reader.read())
     if (done) break
     buffer += value
     let cut = buffer.indexOf('\n\n')
     while (cut >= 0) {
       const line = buffer.slice(0, cut).trim()
       buffer = buffer.slice(cut + 2)
-      if (line.startsWith('data: ')) onEvent(JSON.parse(line.slice(6)) as CompanionEvent)
+      if (line.startsWith('data: ')) onEvent(parseJson(line.slice(6), response.status) as CompanionEvent)
       cut = buffer.indexOf('\n\n')
     }
   }
