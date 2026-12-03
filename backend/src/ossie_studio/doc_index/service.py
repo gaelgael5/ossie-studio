@@ -17,6 +17,13 @@ recalculent.
   différente est indexé et passe `a_valider` (modifications faites hors de
   l'application : fusion, pull, édition à la main) ; un fichier disparu est retiré
   de la vue ; dans les deux cas, ceux qui le citent passent `a_valider`.
+- **Raw n'entre pas dans l'index** (epic « Raw hors du dépôt de travail », ticket
+  1e5b3664) : raw vit en base ; un fichier resté sous `sources/<source>/raw/` d'un
+  dépôt d'avant l'epic n'est ni indexé ni validé (`indexable`), à la comparaison comme
+  à l'enregistrement — sa suppression écrite dans un brouillon n'y entre pas non plus.
+  Exception provisoire : les `.view.yaml` des modules (motif `vue_module`), ancres
+  posées à l'écran et écrites sous `raw/` dans le brouillon jusqu'à leur passage sous
+  `sources/<source>/views/` ; elle tombe avec ce passage.
 
 Le déclenchement des passes de validation et les règles elles-mêmes sont l'objet
 d'autres tickets de l'epic (la file, les règles).
@@ -37,6 +44,8 @@ from ossie_studio.doc_index import store
 from ossie_studio.doc_index.extract import INDEXER_VERSION, index_file
 from ossie_studio.doc_index.store import View, ViewKey
 from ossie_studio.drafts.store import git_blob_sha
+from ossie_studio.parsers.application import VIEW_SUFFIX
+from ossie_studio.sources.paths import is_raw_path
 
 log = structlog.get_logger(__name__)
 
@@ -56,6 +65,14 @@ class Comparison:
     @property
     def touched(self) -> int:
         return len(self.added) + len(self.changed) + len(self.removed)
+
+
+def indexable(path: str) -> bool:
+    """Le fichier entre dans l'index : tout fichier du dépôt sauf raw resté sous
+    `sources/<source>/raw/` (voir le module). Les `.view.yaml` y entrent encore : le
+    type `vue_module` les lit là tant que les vues n'ont pas leur dossier `views/`
+    (travail humain du brouillon, que la base n'a pas)."""
+    return not is_raw_path(path) or path.endswith(VIEW_SUFFIX)
 
 
 # --- Lire Git -------------------------------------------------------------------------------
@@ -163,6 +180,7 @@ async def compare_view(
 ) -> Comparison:
     """Met la vue d'accord avec `listing` (chemin → empreinte, ce que Git contient) et
     la marque comparée sur `head`."""
+    listing = {p: b for p, b in listing.items() if indexable(p)}
     view = await store.db_ensure_view(conn, key)
     indexed = await store.db_view_files(conn, view.id)
     # Une vue déjà comparée qui trouve des fichiers nouveaux ou changés : ils ont été
@@ -240,6 +258,7 @@ async def compare_draft(
 
 async def _apply(conn: asyncpg.Connection, view: View, writes: Mapping[str, bytes | None]) -> int:
     """Pose les contenus écrits dans la vue ; ceux qui les citent passent `a_valider`."""
+    writes = {p: c for p, c in writes.items() if indexable(p)}
     before = await store.db_view_files(conn, view.id, writes)
     known = {git_blob_sha(c): c for c in writes.values() if c is not None}
     entries = {p: git_blob_sha(c) for p, c in writes.items() if c is not None}

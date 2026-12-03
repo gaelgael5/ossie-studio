@@ -74,7 +74,10 @@ async def test_badges_par_rapport_a_la_collecte_precedente(app: FastAPI, sp: Api
 
 
 async def test_vue_modifications_par_source_et_nature(app: FastAPI, sp: ApiSpace) -> None:
-    # Une collecte : le raw change en base, et (jusqu'à la bascule) dans le brouillon.
+    """Ticket 1e5b3664 : le bloc Sources ne montre plus d'objets raw (manifestes, assets
+    et autres fichiers) ; une collecte ne touche pas le brouillon ; le retrait d'un raw
+    resté dans un dépôt d'avant l'epic se résume en un nombre de fichiers par source."""
+    # Une collecte : le raw change en base, le brouillon n'en porte rien.
     await store_raw(
         app,
         sp.space_id,
@@ -84,13 +87,16 @@ async def test_vue_modifications_par_source_et_nature(app: FastAPI, sp: ApiSpace
             "sources/app/raw/customer.schema.yaml": None,
         },
     )
-    await draft_write(
-        app, sp, "sources/app/raw/order.schema.yaml", load_schema(_schema("Order", fields=3))
+    # Un dépôt d'avant l'epic garde raw ; sa suppression est écrite au brouillon.
+    forge_edit(
+        sp,
+        {
+            "sources/app/raw/order.schema.yaml": _schema("Order"),
+            "sources/app/raw/docs/index.yaml": "documents: []\n",
+        },
     )
-    await draft_write(
-        app, sp, "sources/app/raw/invoice.schema.yaml", load_schema(_schema("Invoice"))
-    )
-    await draft_write(app, sp, "sources/app/raw/customer.schema.yaml", None)
+    await draft_write(app, sp, "sources/app/raw/order.schema.yaml", None)
+    await draft_write(app, sp, "sources/app/raw/docs/index.yaml", None)
     await draft_write(
         app, sp, "sources/app/assets/invoice.schema.yaml", load_schema(_schema("Invoice"))
     )
@@ -99,25 +105,15 @@ async def test_vue_modifications_par_source_et_nature(app: FastAPI, sp: ApiSpace
     r = await sp.client.get(f"{sp.base}/raw-explorer/changes")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["count"] == 5
+    assert body["count"] == 4
     (source,) = body["sources"]
     assert source["slug"] == "app" and source["label"] == "APP"
-    raw = _by_file(source["raw"])
-    assert {f: i["state"] for f, i in raw.items()} == {
-        "customer.schema.yaml": "deleted",
-        "invoice.schema.yaml": "created",
-        "order.schema.yaml": "modified",
-    }
-    assert (
-        raw["order.schema.yaml"]["title"] == "Order"
-        and raw["order.schema.yaml"]["folder"] is not None
-    )
-    assert raw["customer.schema.yaml"]["folder"] is None  # supprimé : pas de lien
-    # Fichier que la fenêtre de fusion ouvre (ticket 173c6ed6).
-    assert raw["order.schema.yaml"]["path"] == "sources/app/raw/order.schema.yaml"
+    assert "raw" not in source and source["raw_removed"] == 2
+    assert source["other"] == []
     assert [(a["file"], a["state"]) for a in source["assets"]] == [
         ("invoice.schema.yaml", "created")
     ]
+    assert source["assets"][0]["title"] == "Invoice"  # titre lu dans raw en base
     # ghost.schema.yaml : publié, objet absent ; aucune entrée du brouillon nécessaire.
     assert [o["file"] for o in source["orphans"]] == ["ghost.schema.yaml"]
     assert source["assets"][0]["path"] == "sources/app/assets/invoice.schema.yaml"
@@ -131,4 +127,6 @@ async def test_vue_modifications_sans_brouillon(sp: ApiSpace) -> None:
     body = r.json()
     assert body["count"] == 0 and body["other"] == []
     (source,) = body["sources"]  # l'orphelin publié reste signalé
-    assert source["raw"] == [] and [o["file"] for o in source["orphans"]] == ["ghost.schema.yaml"]
+    assert source["raw_removed"] == 0 and [o["file"] for o in source["orphans"]] == [
+        "ghost.schema.yaml"
+    ]

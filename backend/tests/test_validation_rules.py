@@ -27,22 +27,27 @@ DOCUMENT = "cartographie/objets/document/doc-01.yaml"
 # --- Déclarations et niveaux ----------------------------------------------------------------
 
 
+# Raw n'est plus validé (ticket 1e5b3664) : il vit en base, hors de l'index.
+RAW_TYPES = {"schema_raw", "extension_raw", "point_entree"}
+
+
 def test_chaque_type_declare_ses_regles() -> None:
     declared = {t.name: {d.rule: d.level for d in t.validation} for t in DOCUMENT_TYPES}
-    assert all(declared.values()), [n for n, d in declared.items() if not d]
+    assert all(d for n, d in declared.items() if n not in RAW_TYPES), [
+        n for n, d in declared.items() if not d and n not in RAW_TYPES
+    ]
     assert declared["dataset"]["dataset_description"] == "error"
     assert declared["carto_objet"]["references"] == "error"
-    assert declared["schema_raw"] == {"parseable": "warning", "broken_ref": "warning"}
+    assert all(declared[n] == {} for n in RAW_TYPES)
     assert declared["schema_asset"]["orphan_asset"] == "warning"
 
 
 def test_niveau_selon_le_type_de_document() -> None:
-    raw = [{"document_type": "schema_raw"}]
     asset = [{"document_type": "schema_asset"}]
-    assert level_for("broken_ref", "error", "sources/s/raw/A.schema.yaml", raw) == "warning"
     assert level_for("broken_ref", "error", "sources/s/assets/A.schema.yaml", asset) == "error"
-    # Un fichier raw sans type (une vue de module) ne bloque jamais non plus.
-    assert level_for("parseable", "error", "sources/s/raw/m.view.yaml", []) == "warning"
+    assert level_for("orphan_asset", "warning", "sources/s/assets/A.schema.yaml", asset) == (
+        "warning"
+    )
     # Un fichier hors registre (déclaration d'import) garde le niveau de la règle.
     assert level_for("parseable", "error", "cartographie/imports/a/f.yaml", []) == "error"
     # Le niveau déclaré est le plus haut : un avertissement reste un avertissement.
@@ -174,9 +179,9 @@ async def test_relation_vers_un_objet_supprime(app: FastAPI, space: ApiSpace) ->
     )
 
 
-async def test_raw_illisible_jamais_bloquant(app: FastAPI, space: ApiSpace) -> None:
-    """Critère 2 : un schéma raw illisible ou une vue de module illisible informent,
-    sans bloquer."""
+async def test_raw_reste_dans_le_depot_aucune_entree(app: FastAPI, space: ApiSpace) -> None:
+    """Ticket 1e5b3664 : raw vit en base ; un schéma raw ou une vue de module illisibles
+    restés sous `raw/` d'un dépôt d'avant l'epic ne donnent aucune entrée au journal."""
     forge_edit(
         space,
         {
@@ -185,9 +190,6 @@ async def test_raw_illisible_jamais_bloquant(app: FastAPI, space: ApiSpace) -> N
         },
     )
     log = await _journal(space)
-    raw = [e for e in log["entries"] if e["path"].startswith("sources/s/raw/")]
-    assert {e["path"] for e in raw} == {
-        "sources/s/raw/Order.schema.yaml",
-        "sources/s/raw/module-a.view.yaml",
-    }
-    assert all(e["level"] == "warning" and not e["blocking"] for e in raw)
+    assert [e for e in log["entries"] if "/raw/" in e["path"]] == []
+    # Le journal a bien été calculé : l'erreur du dataset de l'espace y est.
+    assert any(e["rule"] == "dataset_description" for e in log["entries"])

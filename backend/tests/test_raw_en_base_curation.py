@@ -29,7 +29,6 @@ from ossie_studio.sources.asset_files import dump_asset, load_asset
 from ossie_studio.sources.curation import (
     build_asset,
     curation_objects,
-    list_curation,
     read_source_assets,
 )
 from ossie_studio.sources.curation_actions import CurationTarget
@@ -233,11 +232,11 @@ def _write(root: Path, files: dict[str, str]) -> None:
 
 async def test_regles_de_tri_memes_resultats_en_base(app: FastAPI, tmp_path: Path) -> None:
     """Critère « règles de tri » : sur le raw en base, les mêmes objets cachés, en
-    conflit et retenus que sur `raw/` du dépôt."""
+    conflit et retenus que sur les schémas collectés eux-mêmes (référence : leurs
+    textes lus directement ; le dépôt ne porte plus raw, ticket 1e5b3664)."""
     space_id = await _space(app)
     files = _schemas()
     disk = tmp_path / "disk"
-    _write(disk, files)
     _write(
         disk,
         {
@@ -258,9 +257,14 @@ async def test_regles_de_tri_memes_resultats_en_base(app: FastAPI, tmp_path: Pat
         ]
     )
     assets = read_source_assets(disk, "app")
+    collected = {
+        rel.rsplit("/", 1)[1]: load_schema(text)
+        for rel, text in files.items()
+        if rel.count("/") == 3 and rel.endswith(".schema.yaml")
+    }
     for show in (False, True):
         from_db = curation_objects(docs, assets, rules, show)
-        assert from_db == list_curation(disk, "app", rules, show)
+        assert from_db == curation_objects(collected, assets, rules, show)
     shown = {o.path: (o.retained, o.excluded, o.excluded_by != "") for o in from_db}
     assert shown["customer.schema.yaml"] == ("full", False, True)  # retenu : conflit montré
     assert shown["status.schema.yaml"] == ("none", True, True)

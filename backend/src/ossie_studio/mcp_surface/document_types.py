@@ -111,7 +111,10 @@ class DocumentType:
     read_capability: str  # pour lire
     locator: Locator
     store: Store  # le validateur : le service de l'écran
-    lister: Lister  # la liste du type de document (list_documents), par le service de l'écran
+    # La liste du type de document (list_documents), par le service de l'écran sur les
+    # fichiers ; None quand elle ne se fait que par l'index (`index_lister`) : les types
+    # qui lisent raw, en base (epic « Raw hors du dépôt de travail », ticket 1e5b3664).
+    lister: Lister | None = None
     # Les champs du contenu qui portent l'identité : ils ne changent jamais (Gael :
     # « il faut recréer un objet et supprimer le précédent »).
     identity_paths: tuple[str, ...] = ()
@@ -511,10 +514,10 @@ _KEY = "uppercase letters, digits and dashes"
 # les références et les règles entre fichiers. » Le moteur est `doc_index/rules.py`.
 _READABLE = RuleDeclaration("parseable", "document")
 _REFERENCES = RuleDeclaration("references", "references")
-# Le raw : « pas de contrainte, puisque c'est juste de la récupération » (au plus une
-# information).
+# Le raw n'est plus validé (ticket 1e5b3664) : il vit en base, hors de l'index ; les
+# types qui le lisent (schéma raw, extension raw, point d'entrée) ne déclarent aucune
+# règle. Reste la vue d'un module, au plus une information.
 _RAW_READABLE = RuleDeclaration("parseable", "document", "warning")
-_RAW_REFERENCES = RuleDeclaration("references", "references", "warning")
 _CARTO = RuleDeclaration("carto", "cross_file")
 _GOVERNANCE = RuleDeclaration("governance", "cross_file")
 _DOMAIN = RuleDeclaration("domain", "cross_file")
@@ -1154,7 +1157,6 @@ DOCUMENT_TYPES = (
     ),
     DocumentType(
         name="schema_raw",
-        validation=(_RAW_READABLE, RuleDeclaration("broken_ref", "cross_file", "warning")),
         description=(
             "A raw schema collected from a source (one per object: table, entity, API "
             "schema). Read-only: produced by collect_source."
@@ -1167,7 +1169,6 @@ DOCUMENT_TYPES = (
         read_capability="sources:read",
         locator=_schema_file("schema_raw", RAW_DIR),
         store=stores.ReadOnlyStore("schéma raw", ("collect_source",)),
-        lister=lists.raw_schemas,
         index_lister=lists.raw_schemas_indexed,
         index_facts=f"{SOURCES_DIR}/",
         index_raw=True,
@@ -1179,7 +1180,6 @@ DOCUMENT_TYPES = (
     ),
     DocumentType(
         name="extension_raw",
-        validation=(_RAW_READABLE, _RAW_REFERENCES),
         description=(
             "The extension of a raw object, written by the parser next to its schema: the "
             "methods of a class, the free functions of a module, their entry points (HTTP "
@@ -1194,7 +1194,6 @@ DOCUMENT_TYPES = (
         read_capability="sources:read",
         locator=_raw_extension,
         store=stores.ReadOnlyStore("extension raw", ("collect_source",)),
-        lister=lists.raw_extensions,
         index_lister=lists.raw_extensions_indexed,
         index_facts=f"{SOURCES_DIR}/",
         index_raw=True,
@@ -1205,7 +1204,6 @@ DOCUMENT_TYPES = (
     ),
     DocumentType(
         name="point_entree",
-        validation=(_RAW_READABLE,),
         description=(
             "An entry point of the code: an HTTP route (verb and route), a background task or "
             "a message consumer, with the method and the class or module that carries it, its "
@@ -1236,8 +1234,7 @@ DOCUMENT_TYPES = (
         capability="sources:collect",
         read_capability="sources:read",
         locator=_entry_point,
-        store=lists.EntryPointStore("point d'entrée", ("collect_source",)),
-        lister=lists.entry_points,
+        store=stores.ReadOnlyStore("point d'entrée", ("collect_source",)),
         index_lister=lists.entry_points_indexed,
         index_facts=f"{SOURCES_DIR}/",
         index_raw=True,
@@ -1275,7 +1272,6 @@ DOCUMENT_TYPES = (
         read_capability="sources:read",
         locator=_module_view,
         store=stores.ModuleViewStore(),
-        lister=lists.module_views,
         index_lister=lists.module_views_indexed,
         index_facts=f"{SOURCES_DIR}/",
         index_raw=True,
@@ -1307,7 +1303,6 @@ DOCUMENT_TYPES = (
         store=stores.ReadOnlyStore(
             "schéma d'asset", ("retain_asset", "enrich_asset", "refresh_assets")
         ),
-        lister=lists.asset_schemas,
         index_lister=lists.asset_schemas_indexed,
         index_facts=f"{SOURCES_DIR}/",
         # Rétention et orphelin d'après raw en base, comme l'écran Curation (ticket

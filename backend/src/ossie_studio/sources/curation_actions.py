@@ -34,7 +34,6 @@ from ossie_studio.governance.tags import normalize_tag_id
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers.conventions import load_schema
 from ossie_studio.sources.asset_files import extend_name, load_asset, write_asset
-from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import (
     AssetNotRetainedError,
     ReviewDecisions,
@@ -512,13 +511,12 @@ async def read_review(target: CurationTarget, slug: str) -> tuple[str, ReviewRes
     (tête publiée, revue). Le brut vient de la base, la collecte d'avant comparée à la
     dernière (ticket 8e38a05e) ; les assets et les règles de tri, de la vue de la
     personne. La tête publiée garde l'application des décisions (`apply_review`)."""
-    head_sha, _published, (assets, rules) = await target.workdir.review_inputs(
+    head_sha, (assets, rules) = await target.workdir.review_inputs(
         target.space.id,
         target.branch_ref,
         target.space.repo_url,
         target.username,
         target.token,
-        f"{source_rel_dir(slug)}/{RAW_DIR}",
         lambda root: (read_source_assets(root, slug), read_tri_rules(root, slug)),
     )
     async with target.workdir.db() as conn:

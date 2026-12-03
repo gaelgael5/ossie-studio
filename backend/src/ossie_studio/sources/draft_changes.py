@@ -8,6 +8,13 @@ chemins de fichiers. S'y ajoutent les assets orphelins (objet raw absent de ma
 vue), qu'ils soient dans mon brouillon ou déjà publiés : sans cela, une
 disparition publiée ne se verrait nulle part, l'explorateur n'ayant plus de
 vignette à montrer.
+
+Raw n'est plus une modification du brouillon (epic « Raw hors du dépôt de travail »,
+ticket 1e5b3664) : la collecte n'écrit plus que la base, et ce qui a changé à la
+dernière collecte se voit dans l'Explorateur. Le bloc ne montre donc plus d'objets raw
+(il reste manifestes, assets et autres fichiers des sources) ; la suppression d'un
+`sources/<slug>/raw/` resté d'un dépôt d'avant l'epic (avis « Retirer » de la page
+Publier) s'y résume en un nombre de fichiers par source (`raw_removed`).
 """
 
 from __future__ import annotations
@@ -20,7 +27,7 @@ from ossie_studio.sources.asset_files import asset_name_of, is_extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.explorer import list_source_slugs
 from ossie_studio.sources.explorer_graph import ReferenceGraph
-from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, safe_assets_path
+from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR, is_raw_path, safe_assets_path
 
 
 @dataclass(frozen=True)
@@ -44,10 +51,12 @@ class ChangedFile:
 class SourceChanges:
     slug: str
     label: str
-    raw: list[ChangedObject] = field(default_factory=list)
     assets: list[ChangedObject] = field(default_factory=list)
     orphans: list[ChangedObject] = field(default_factory=list)
     other: list[ChangedFile] = field(default_factory=list)
+    # Fichiers de `raw/` (resté d'un dépôt d'avant l'epic) dont le brouillon porte la
+    # suppression : un nombre, pas des objets.
+    raw_removed: int = 0
 
 
 def asset_names(workdir: Path) -> dict[str, set[str]]:
@@ -67,7 +76,9 @@ def is_collected_raw(path: str) -> bool:
     """Objet raw d'une source (`sources/<slug>/raw/<schéma>`) : produit par la
     collecte, sa fusion se consulte sans se modifier (Gael, 28/11, ticket
     173c6ed6 : « sur la partie source il faut ouvrir la fusion mais elle est en
-    read only »). Une nouvelle collecte le met à jour."""
+    read only »). Depuis la bascule (ticket 1e5b3664), un tel fichier dans un brouillon
+    ne peut être que du raw resté d'un dépôt d'avant l'epic : toujours en lecture
+    seule."""
     parts = path.split("/", 2)
     return (
         len(parts) == 3 and parts[0] == SOURCES_DIR and _direct_child(parts[2], RAW_DIR) is not None
@@ -127,8 +138,9 @@ def group_changes(
             outside.append(ChangedFile(path=path, state=state))
             continue
         slug, rest = parts[1], parts[2]
-        if (name := _direct_child(rest, RAW_DIR)) is not None:
-            source(slug).raw.append(changed(slug, name, state, path))
+        if is_raw_path(path) and state == "deleted":
+            # Retrait de raw resté dans le dépôt : compté, pas listé objet par objet.
+            source(slug).raw_removed += 1
         elif (name := _direct_child(rest, ASSETS_DIR)) is not None:
             asset_rows[(slug, name)] = changed(slug, name, state, path)
         elif (name := _extend_child(rest)) is not None:

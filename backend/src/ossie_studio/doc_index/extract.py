@@ -23,10 +23,13 @@ validation le dira, ticket des règles). Un fichier que rien ne reconnaît non p
 `INDEXER_VERSION` : à augmenter quand l'extraction change ; un contenu indexé par une
 version plus ancienne est réindexé.
 
-**Faits** (ticket 4618ee38) : pour un fichier de `sources/<source>/`, l'index garde
-aussi ce que l'Explorateur et la curation en lisent (`sources/raw_facts.py`) ; les
-listes de schémas raw, d'assets, d'extensions et de points d'entrée se calculent sans
-relire les fichiers. Pour un référentiel (ticket c854ad1e) : le modèle, les valeurs
+**Faits** (ticket 4618ee38) : pour un fichier de `sources/<source>/` (manifeste,
+assets), l'index garde aussi ce que l'Explorateur et la curation en lisent
+(`sources/raw_facts.py`) ; les listes d'assets et de sources se calculent sans relire
+les fichiers. Raw n'entre plus dans l'index (epic « Raw hors du dépôt de travail »,
+ticket 1e5b3664) : il vit en base, avec ses faits (`sources/raw_index.py`), et un
+`sources/<source>/raw/` resté dans un dépôt n'est pas indexé (`service.indexable`).
+Pour un référentiel (ticket c854ad1e) : le modèle, les valeurs
 entières et la lisibilité de ses déclarations d'import (`referentiels/indexed.py`).
 Pour un domaine (ticket fc5bb3b4) : ses documents lus (`domains/indexed.py`). Pour la
 gouvernance (ticket bb279dd6) : le texte de ses fichiers (`governance/files.py`). Pour
@@ -37,11 +40,6 @@ rédigés (`contrats/indexed.py`). Pour le glossaire (ticket c56a976a) : le text
 la description d'un objet et d'un document rédigé (`glossary_text`,
 `definitions/matching.py`) ; la correspondance avec les termes se calcule à la lecture
 (`definitions/mentions.py`).
-
-**Diagrammes** (ticket ee2949c2) : une copie de diagramme PlantUML ou Mermaid de
-`raw/diagrams/` est un document `diagramme_raw` ; ses champs gardent le format, le
-genre, le fichier d'origine, ses éléments nommés et son texte, pour qu'une recherche sur
-un nom de composant trouve les diagrammes qui le citent (`sources/diagrams.py`).
 
 **Séquences** (ticket b81d7bf6) : une séquence de la cartographie est un couple de
 fichiers, chacun indexé comme le document `sequence` de sa clé : le diagramme Mermaid
@@ -73,8 +71,10 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # 18 : `x-details` d'un type gardé en liste (ticket 2e089666) ; diagrammes PlantUML et
 # Mermaid (ticket ee2949c2). 19 : diagrammes de séquence de la cartographie (ticket
 # b81d7bf6). 20 : texte utile des descriptions d'objets et des documents rédigés des
-# contrats, pour le glossaire (ticket c56a976a).
-INDEXER_VERSION = 20
+# contrats, pour le glossaire (ticket c56a976a). 21 : raw n'est plus indexé (ticket
+# 1e5b3664) ; la nouvelle version fait comparer de nouveau chaque vue, qui perd ainsi
+# les fichiers raw qu'elle gardait d'avant.
+INDEXER_VERSION = 21
 
 ANY_TYPE = "*"
 
@@ -390,56 +390,6 @@ def _schema_file(document_type: str) -> Extractor:
     return extract
 
 
-def _raw_extend(m: re.Match[str], data: bytes) -> IndexedFile:
-    """L'extension d'un objet raw (fonctions, points d'entrée) : elle cite son schéma
-    (`<clé>.schema.yaml` du même dossier)."""
-    source, stem = m["source"], m["stem"]
-    schema = f"{m['folder']}{stem}.schema.yaml"
-    document = IndexedDocument("extension_raw", {"source": source, "name": schema}, stem)
-    keys = [doc_key("extension_raw", source, schema)]
-    refs = [doc_key("schema_raw", source, schema)]
-    return IndexedFile([document], keys, refs)
-
-
-DIAGRAM_DOCUMENT_TYPE = "diagramme_raw"
-# Texte d'un diagramme gardé dans l'index, au plus (un diagramme fait d'ordinaire
-# quelques Ko ; au-delà, le début suffit à la recherche).
-DIAGRAM_TEXT_MAX = 100_000
-
-
-def _raw_diagram(m: re.Match[str], data: bytes) -> IndexedFile:
-    """Une copie de diagramme (ticket ee2949c2) : un document par copie, relu par le
-    parseur de son format ; il porte son texte et ses éléments nommés."""
-    # Import local : les parseurs importent le socle des collectes.
-    from ossie_studio.parsers.diagrams import analyze_copy
-
-    source, path = m["source"], m["path"]
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return IndexedFile()
-    facts = analyze_copy(path, text)
-    if facts is None:
-        return IndexedFile()
-    name = facts.title or f"{facts.origin.rsplit('/', 1)[-1]} #{facts.block}"
-    fields: dict[str, Any] = {
-        "format": facts.format,
-        "kind": facts.kind,
-        "origin": facts.origin,
-        "block": facts.block,
-        "title": facts.title,
-        "elements": list(facts.elements),
-        "participants": [p.label for p in facts.participants],
-        "error": facts.error,
-        "text": text[:DIAGRAM_TEXT_MAX],
-    }
-    document = IndexedDocument(
-        DIAGRAM_DOCUMENT_TYPE, {"source": source, "path": path}, name, fields
-    )
-    keys = [doc_key(DIAGRAM_DOCUMENT_TYPE, source, path)]
-    return IndexedFile([document], keys, [doc_key("source", source)])
-
-
 def _module_view(m: re.Match[str], data: bytes) -> IndexedFile:
     """La vue d'un module (ticket 34bfd05b), ses ancres choisies rangées hors de raw
     (`views/`, ticket 1e5b3664) : elle cite le schéma raw de son module."""
@@ -575,26 +525,8 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
     (re.compile(rf"^referentiels/(?P<name>{_SLUG})/modele\.extend\.yaml$"), _referentiel_extend),
     (re.compile(rf"^sources/(?P<source>{_SLUG})/manifest\.yaml$"), _source),
     (
-        re.compile(
-            rf"^sources/(?P<source>{_SLUG})/raw/diagrams/(?P<path>(?:[^/]+/)+[1-9][0-9]*\.(?:puml|mmd))$"
-        ),
-        _raw_diagram,
-    ),
-    (
-        re.compile(
-            rf"^sources/(?P<source>{_SLUG})/raw/(?P<folder>(?:[^/]+/)*)(?P<stem>[^/]+)\.extend\.yaml$"
-        ),
-        _raw_extend,
-    ),
-    (
         re.compile(rf"^sources/(?P<source>{_SLUG})/views/(?P<key>module-{_SLUG})\.view\.yaml$"),
         _module_view,
-    ),
-    (
-        re.compile(
-            rf"^sources/(?P<source>{_SLUG})/raw/(?P<name>(?!docs/)(?:[^/]+/)*[^/]+{_SCHEMA})$"
-        ),
-        _schema_file("schema_raw"),
     ),
     (
         re.compile(

@@ -18,7 +18,7 @@ import yaml
 from fastapi import FastAPI
 from httpx import AsyncClient
 
-from ossie_studio.doc_index.extract import DIAGRAM_DOCUMENT_TYPE, index_file
+from ossie_studio.doc_index.extract import index_file
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers import mermaid, plantuml
 from ossie_studio.parsers.diagrams import (
@@ -243,7 +243,10 @@ def test_mermaid_mal_forme_garde_le_texte() -> None:
 # --- copies relues : Explorateur et index ---------------------------------------------
 
 
-def test_copie_relue_pour_l_explorateur_et_l_index() -> None:
+def test_copie_relue_pour_l_explorateur() -> None:
+    """Les faits d'une copie, gardés en base avec le raw de sa source (ticket e9016242).
+    Raw n'entre plus dans l'index des documents (ticket 1e5b3664) : plus de document
+    `diagramme_raw`."""
     facts = analyze_copy("docs/commande.mmd/1.mmd", _SEQUENCE)
     assert facts is not None
     assert (facts.origin, facts.block, facts.format, facts.kind) == (
@@ -256,14 +259,9 @@ def test_copie_relue_pour_l_explorateur_et_l_index() -> None:
     path = "sources/app/raw/diagrams/docs/commande.mmd/1.mmd"
     found = file_facts(path, _SEQUENCE.encode())
     assert found is not None and found["raw_diagram"]["title"] == "Commande"
-    indexed = index_file(path, _SEQUENCE.encode())
-    (doc,) = indexed.documents
-    assert doc.document_type == DIAGRAM_DOCUMENT_TYPE
-    assert doc.identity == {"source": "app", "path": "docs/commande.mmd/1.mmd"}
-    assert doc.name == "Commande"
-    assert doc.fields["participants"] == ["Client", "API Commandes"]
-    assert doc.fields["text"] == _SEQUENCE
-    assert "source:app" in indexed.refs
+    labels = [p["label"] for p in found["raw_diagram"]["participants"]]
+    assert labels == ["Client", "API Commandes"]
+    assert index_file(path, _SEQUENCE.encode()).documents == []
 
 
 # --- collecte ------------------------------------------------------------------------

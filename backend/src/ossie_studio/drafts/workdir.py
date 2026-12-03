@@ -37,8 +37,7 @@ from ossie_studio.drafts.store import (
     db_replace_draft,
     db_set_objects,
 )
-from ossie_studio.parsers.conventions import SCHEMA_SUFFIX
-from ossie_studio.spaces.gitcli import run_git, show_blobs, show_files
+from ossie_studio.spaces.gitcli import run_git, show_blobs
 from ossie_studio.spaces.views import (
     DraftState,
     DraftViewManager,
@@ -447,33 +446,19 @@ class DraftWorkdir:
         repo_url: str,
         username: str,
         token: str | None,
-        raw_rel: str,
         tree_fn: Callable[[Path], _T],
-    ) -> tuple[str, dict[str, str | None], _T]:
-        """Entrées d'une revue (ticket docflow aad1d3c6) : la tête publiée, le
-        brut **publié** des seuls fichiers de `raw_rel` que mon brouillon touche
-        (nom → texte, None s'il n'existe pas côté publié), et ce que `tree_fn`
-        lit dans ma vue. La base de comparaison est la branche publiée : ce que
-        mon brouillon n'a pas touché y est identique à ma vue, inutile de le relire."""
+    ) -> tuple[str, _T]:
+        """Entrées d'une revue (ticket docflow aad1d3c6) : la tête publiée et ce que
+        `tree_fn` lit dans ma vue (assets, règles de tri), pris sur une seule copie
+        cohérente. Le brut de la revue vient de la base (ticket 8e38a05e) : plus rien
+        à relire sous `raw/` de la branche publiée (ticket 1e5b3664)."""
         if self.published_only or not await self.has_draft():
-            head, tree = await self._manager.review_inputs(
+            return await self._manager.review_inputs(
                 space_id, slug, repo_url, username, token, tree_fn
             )
-            return head, {}, tree
-        prefix = f"{raw_rel.rstrip('/')}/"
-        state = await self._state()
-        touched = [
-            o.path
-            for o in state.objects
-            if o.path.startswith(prefix)
-            and "/" not in o.path[len(prefix) :]
-            and o.path.endswith(SCHEMA_SUFFIX)
-        ]
 
-        async def fn(ctx: ViewContext) -> tuple[tuple[str, dict[str, str | None], _T], None]:
-            texts = await show_files(ctx.path, ctx.env, ctx.head, touched)
-            published = {path[len(prefix) :]: text for path, text in texts.items()}
-            return (ctx.head, published, tree_fn(ctx.path)), None
+        async def fn(ctx: ViewContext) -> tuple[tuple[str, _T], None]:
+            return (ctx.head, tree_fn(ctx.path)), None
 
         return await self._views.run(
             space_id=space_id,

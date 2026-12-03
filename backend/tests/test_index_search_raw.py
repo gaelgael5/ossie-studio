@@ -6,12 +6,12 @@ Gael : l'index est « un outil de validation **et un outil de recherche** » ; �
 mettre dans l'index des documents », pour qu'il n'y ait qu'un seul index à terme.
 
 Raw hors du dépôt de travail (ticket 69c297b7) : les listes des types raw lisent raw
-en base ; la référence est la lecture des fichiers d'avant, quand la collecte recopiait
-raw dans le dépôt, et la liste d'après se fait sans aucun fichier sous raw/."""
+en base. Bascule (ticket 1e5b3664) : les listes « par la lecture des fichiers » ont
+disparu avec raw du dépôt ; la référence des comparaisons est la base (`raw_objects`),
+et un `raw/` resté dans un dépôt d'avant l'epic ne change rien à la réponse."""
 
 from __future__ import annotations
 
-import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -19,8 +19,6 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 
-from ossie_studio.drafts.store import git_blob_sha
-from ossie_studio.mcp_surface import document_reads, document_type_lists
 from ossie_studio.parsers.application import module_key
 from ossie_studio.parsers.conventions import dump_schema, schema_file
 from ossie_studio.sources import source_actions
@@ -50,10 +48,8 @@ def _class(name: str, **props: Any) -> str:
 # Les ancres choisies : travail humain, dans le dépôt hors de raw (ticket 1e5b3664).
 VIEW = f"sources/boutique/views/{module_key(PROJECTS['Api'])}.view.yaml"
 BOTTOM = {"side": "bottom", "at": 0.25}
+# Les types dont chaque document vient d'un fichier raw, lu en base (`index_raw`).
 RAW_TYPES = {"schema_raw", "extension_raw", "point_entree", "vue_module"}
-# Les listes qui lisent raw en base (`index_raw`) : les types raw, et les assets, dont la
-# rétention et l'orphelin se disent d'après raw (comme l'écran Curation, ticket 8e38a05e).
-FROM_DATABASE = RAW_TYPES | {"schema_asset"}
 
 
 @pytest.fixture
@@ -61,7 +57,7 @@ async def boutique(app: FastAPI, space: ApiSpace) -> ApiSpace:  # noqa: F811
     """La source « boutique » de la cartographie applicative, avec des règles de tri,
     des assets (complet, partiel, orphelin), une extension d'asset, une vue de module
     aux ancres choisies et un schéma illisible. Raw en base, et recopié dans le dépôt
-    comme le faisait la collecte avant la bascule (la référence des comparaisons)."""
+    comme le faisait la collecte avant la bascule : un `raw/` resté, que rien ne lit."""
     manifest = SourceManifest(
         slug="boutique",
         label="Boutique",
@@ -85,7 +81,7 @@ async def boutique(app: FastAPI, space: ApiSpace) -> ApiSpace:  # noqa: F811
             f"{ASSETS}/fantome.schema.yaml": _class("Fantome"),
         },
     )
-    forge_edit(space, await _raw(app, space))
+    forge_edit(space, _leftover(await _raw(app, space)))
     return space
 
 
@@ -94,19 +90,27 @@ async def _raw(app: FastAPI, space: ApiSpace) -> dict[str, str]:  # noqa: F811
     return {**await raw_in_repo(app, space, "boutique"), **await raw_in_repo(app, space, "vide")}
 
 
-def _in_database(listing: tuple[bool, dict[str, Any]], raw: dict[str, str]) -> Any:
-    """La liste d'avant, avec la version que rend raw en base : l'empreinte (sha256) du
-    contenu d'un fichier raw au lieu de son empreinte Git (ticket 69c297b7)."""
+def _leftover(raw: dict[str, str]) -> dict[str, str]:
+    """Le raw resté dans le dépôt, sauf les `.view.yaml` : le type `vue_module` lit
+    encore ceux du dépôt (ancres posées à l'écran, `doc_index.service.indexable`) tant
+    qu'ils n'ont pas leur dossier."""
+    return {p: t for p, t in raw.items() if not p.endswith(".view.yaml")}
+
+
+def _check_against_database(
+    document_type: str, listing: tuple[bool, dict[str, Any]], raw: dict[str, str]
+) -> None:
+    """Référence « la base » : un document d'un type raw vient d'un fichier de
+    `raw_objects` ; un document qui est un fichier entier a la version que la base en
+    rend (l'empreinte sha256 de son contenu, ticket 69c297b7). Un point d'entrée a sa
+    propre version (celle de l'entrée, pas du fichier)."""
     error, data = listing
-    if error:
-        return listing
-    documents = []
+    if error or document_type not in RAW_TYPES:
+        return
     for doc in data["documents"]:
-        text = raw.get(doc["path"])
-        if text is not None and doc["version"] == git_blob_sha(text.encode("utf-8")):
-            doc = {**doc, "version": checksum(text.encode("utf-8"))}
-        documents.append(doc)
-    return error, {**data, "documents": documents}
+        assert doc["path"] in raw, doc
+        if document_type != "point_entree":
+            assert doc["version"] == checksum(raw[doc["path"]].encode("utf-8")), doc
 
 
 def _ids(api_space: ApiSpace, **extra: Any) -> dict[str, Any]:
@@ -119,16 +123,6 @@ async def _call(app: FastAPI, token: str, args: dict[str, Any]) -> tuple[bool, d
         return True, json.loads(result.content[0].text)
     data: dict[str, Any] = result.structured_content
     return False, data
-
-
-def _from_files(monkeypatch: pytest.MonkeyPatch) -> None:
-    """list_documents par la lecture des fichiers, comme avant le ticket."""
-    real = document_reads.resolve_document_type
-
-    def without_index(name: str) -> Any:
-        return dataclasses.replace(real(name), index_lister=None)
-
-    monkeypatch.setattr(document_reads, "resolve_document_type", without_index)
 
 
 def _no_source_file_read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -152,8 +146,6 @@ def _no_source_file_read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(Path, "read_text", read_text)
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
-    for name in ("list_curation", "collect_source_entries", "read_tri_rules"):
-        monkeypatch.setattr(document_type_lists, name, forbidden)
     # Les sources se lisent par le service commun (ticket 29e685a2).
     monkeypatch.setattr(source_actions, "read_entries", forbidden)
     return seen
@@ -195,23 +187,23 @@ async def test_meme_liste_sans_lire_les_fichiers(
     document_type: str,
     extra: dict[str, Any],
 ) -> None:
-    """Critères 1 et 2 : pour chaque type et chaque filtre, la même réponse qu'avec la
-    lecture des fichiers (refus nommés compris), sans lire aucun fichier des sources.
-    Ticket 69c297b7 : un type raw rend la même liste sans aucun fichier sous raw/ (raw
-    lu en base), la version d'un fichier raw étant l'empreinte de son contenu ; la liste
-    des assets aussi (ticket 8e38a05e : rétention et orphelin d'après raw en base)."""
+    """Critères 1 et 2 : pour chaque type et chaque filtre, la liste se fait sans lire
+    aucun fichier des sources. Ticket 1e5b3664 : la référence est la base (les listes
+    par la lecture des fichiers ont disparu) ; un `raw/` resté dans le dépôt ne change
+    rien à la réponse (refus nommés compris), que rien ne lit plus. Les assets aussi
+    (ticket 8e38a05e : rétention et orphelin d'après raw en base)."""
     args = _ids(boutique, document_type=document_type, **extra)
     raw = await _raw(app, boutique)
-    with monkeypatch.context() as files:
-        _from_files(files)
-        before = await _call(app, KEY, args)
-    if document_type in FROM_DATABASE:
-        forge_edit(boutique, dict.fromkeys(raw))
-        before = _in_database(before, raw)
+    with monkeypatch.context() as reads:
+        seen = _no_source_file_read(reads)
+        with_leftover = await _call(app, KEY, args)
+    assert seen == []
+    forge_edit(boutique, dict.fromkeys(_leftover(raw)))
     seen = _no_source_file_read(monkeypatch)
     after = await _call(app, KEY, args)
-    assert after == before
+    assert after == with_leftover
     assert seen == []
+    _check_against_database(document_type, after, raw)
 
 
 async def test_les_listes_rendent_ce_qu_on_attend(app: FastAPI, boutique: ApiSpace) -> None:

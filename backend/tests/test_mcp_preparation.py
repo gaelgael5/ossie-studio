@@ -41,8 +41,9 @@ PREPARATION = {
 }
 OBJ = "sources/s/assets/O.schema.yaml"
 OTHER = "sources/s/raw/P.schema.yaml"
-RAW = "sources/s/raw/User.schema.yaml"
 ASSET = "sources/s/assets/User.schema.yaml"
+REFERRER = "sources/s/assets/Order.schema.yaml"
+_REFERS = json.dumps({"properties": {"u": {"$ref": "User.schema.yaml"}}})
 
 
 def _wire(app: FastAPI, callers: dict[str, McpCaller]) -> None:
@@ -195,16 +196,16 @@ async def test_fusion_automatique_laisse_les_conflits(app: FastAPI, space: ApiSp
 
 
 async def test_impacts_verifies_par_l_agent(app: FastAPI, space: ApiSpace) -> None:
-    forge_edit(space, {RAW: json.dumps({"title": "User"}), ASSET: json.dumps({"title": "User"})})
-    await draft_write(app, space, RAW, {"title": "User", "v": 2})
+    forge_edit(space, {ASSET: json.dumps({"title": "User"}), REFERRER: _REFERS})
+    await draft_write(app, space, ASSET, {"title": "User", "v": 2})
     impacts = await _ok(app, "list_impacts", _ids(space))
     assert impacts["impacts"] == [
-        {"path": ASSET, "reads": [RAW], "rules": ["raw_asset"], "verified": False}
+        {"path": REFERRER, "reads": [ASSET], "rules": ["ref"], "verified": False}
     ]
     assert impacts["pending"] == 1
     assert "impacts_pending" in await _reasons(app, space)
 
-    assert (await _ok(app, "verify_impact", _ids(space, path=ASSET)))["verified"] is True
+    assert (await _ok(app, "verify_impact", _ids(space, path=REFERRER)))["verified"] is True
     assert (await _ok(app, "list_impacts", _ids(space)))["pending"] == 0
     assert "impacts_pending" not in await _reasons(app, space)
 
@@ -213,9 +214,10 @@ async def test_impacts_verifies_par_l_agent(app: FastAPI, space: ApiSpace) -> No
 
 
 async def test_journal_regle_d_or_sans_acceptation(app: FastAPI, space: ApiSpace) -> None:
-    """Un schéma raw cassé informe sans bloquer (critère 2), un asset orphelin aussi ;
+    """Un asset orphelin informe sans bloquer ; un schéma raw resté dans le brouillon,
+    même cassé, ne produit plus aucune entrée (ticket 1e5b3664) ;
     `accept_validation_warning` a disparu du catalogue (critère 6)."""
-    forge_edit(space, {RAW: json.dumps({"title": "User"})})
+    forge_edit(space, {"sources/s/raw/User.schema.yaml": json.dumps({"title": "User"})})
     await draft_write(
         app,
         space,
@@ -231,13 +233,9 @@ async def test_journal_regle_d_or_sans_acceptation(app: FastAPI, space: ApiSpace
     log = await _ok(app, "get_validation_log", _ids(space))
     assert log["counts"]["errors"] == 0
     problems = {p["rule"]: (f, p) for f in log["files"] for p in f["problems"]}
-    broken_file, broken = problems["broken_ref"]
     _orphan_file, orphan = problems["orphan_asset"]
-    assert (broken["level"], broken["blocking"], broken_file["document_type"]) == (
-        "warning",
-        False,
-        "schema_raw",
-    )
+    assert "broken_ref" not in problems
+    assert "/raw/" not in json.dumps(log["files"])
     assert (orphan["level"], orphan["blocking"]) == ("warning", False)
     assert all("accepted" not in p and "preexisting" not in p for _f, p in problems.values())
     assert "accept_validation_warning" not in BY_ID
@@ -397,20 +395,25 @@ def _last_message(space: ApiSpace) -> str:
     ).stdout
 
 
+def _refers_to(name: str) -> str:
+    """Un asset qui référence l'asset `name` : modifier ce dernier l'impacte."""
+    return json.dumps({"properties": {"r": {"$ref": f"{name}.schema.yaml"}}})
+
+
 async def test_decisions_de_l_agent_dans_le_message_du_commit(
     app: FastAPI, space: ApiSpace
 ) -> None:
     forge_edit(
         space,
         {
-            "sources/s/raw/U.schema.yaml": "{}",
-            "sources/s/assets/U.schema.yaml": "{}",
-            "sources/s/raw/V.schema.yaml": "{}",
-            "sources/s/assets/V.schema.yaml": "{}",
+            "sources/s/assets/U.schema.yaml": _refers_to("A"),
+            "sources/s/assets/A.schema.yaml": "{}",
+            "sources/s/assets/V.schema.yaml": _refers_to("B"),
+            "sources/s/assets/B.schema.yaml": "{}",
         },
     )
-    await draft_write(app, space, "sources/s/raw/U.schema.yaml", {"v": 2})
-    await draft_write(app, space, "sources/s/raw/V.schema.yaml", {"v": 2})
+    await draft_write(app, space, "sources/s/assets/A.schema.yaml", {"v": 2})
+    await draft_write(app, space, "sources/s/assets/B.schema.yaml", {"v": 2})
     await draft_write(app, space, "sources/s/assets/Orphelin.schema.yaml", {"t": 1})
     await set_credential(app, space)
     # L'agent vérifie U ; la personne vérifie V. L'asset orphelin informe sans bloquer.
@@ -432,8 +435,11 @@ async def test_decisions_de_l_agent_dans_le_message_du_commit(
 async def test_une_decision_reprise_par_la_personne_n_est_plus_celle_de_l_agent(
     app: FastAPI, space: ApiSpace
 ) -> None:
-    forge_edit(space, {"sources/s/raw/U.schema.yaml": "{}", "sources/s/assets/U.schema.yaml": "{}"})
-    await draft_write(app, space, "sources/s/raw/U.schema.yaml", {"v": 2})
+    forge_edit(
+        space,
+        {"sources/s/assets/U.schema.yaml": _refers_to("A"), "sources/s/assets/A.schema.yaml": "{}"},
+    )
+    await draft_write(app, space, "sources/s/assets/A.schema.yaml", {"v": 2})
     await set_credential(app, space)
     await _ok(app, "verify_impact", _ids(space, path="sources/s/assets/U.schema.yaml"))
     await space.client.post(

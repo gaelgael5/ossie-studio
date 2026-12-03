@@ -12,7 +12,9 @@ cartographie et les référentiels y ajoutent les leurs.
 
 Raw vit en base, par espace, hors de la vue (ticket 8e38a05e) : une règle qui le lit
 (asset orphelin, domaines, valeurs des référentiels) le reçoit de la passe, chargé
-avant elle (`ReadsRaw.bind`, `run_rules(…, raw=…)`)."""
+avant elle (`ReadsRaw.bind`, `run_rules(…, raw=…)`). Aucune règle ne porte plus sur
+des fichiers raw de la vue (ticket 1e5b3664) : un `sources/<source>/raw/` resté dans
+un dépôt d'avant l'epic ne produit aucune entrée (`is_raw_path`)."""
 
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ from ossie_studio.drafts.impacts import refs_in
 from ossie_studio.imports.contracts import IMPORT_CONTRACTS_DIR
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, load_schema
 from ossie_studio.sources.manifest import ManifestError, parse_manifest
+from ossie_studio.sources.paths import is_raw_path
 
 if TYPE_CHECKING:
     from ossie_studio.sources.raw_reads import RawState
@@ -116,7 +119,7 @@ def _work_files(view: Path) -> Iterator[Path]:
 
 
 class ParseableRule:
-    """Tout fichier YAML ou JSON du travail se lit."""
+    """Tout fichier YAML ou JSON du travail se lit (raw resté dans le dépôt excepté)."""
 
     name = "parseable"
 
@@ -135,7 +138,7 @@ class ParseableRule:
     def check_file(self, rel: str, data: bytes) -> Finding | None:
         """Le constat d'un fichier seul, par son chemin et son contenu (la même règle,
         réutilisable par empreinte : ticket d7139b17)."""
-        if not rel.startswith(tuple(f"{f}/" for f in _WORK_FOLDERS)):
+        if not rel.startswith(tuple(f"{f}/" for f in _WORK_FOLDERS)) or is_raw_path(rel):
             return None
         suffix = posixpath.splitext(rel)[1]
         if suffix not in (".json", ".yaml", ".yml"):
@@ -185,16 +188,14 @@ class SourceManifestRule:
 
 
 class BrokenRefRule:
-    """Un `$ref` désigne un schéma qui existe."""
+    """Un `$ref` d'un asset désigne un schéma qui existe. Les `$ref` entre objets raw
+    ne se contrôlent plus : raw vit en base, hors de la vue (ticket 1e5b3664)."""
 
     name = "broken_ref"
 
     def check(self, view: Path) -> list[Finding]:
         out: list[Finding] = []
-        for file in [
-            *(view / "sources").glob(f"*/raw/*{SCHEMA_SUFFIX}"),
-            *(view / "sources").glob(f"*/assets/*{SCHEMA_SUFFIX}"),
-        ]:
+        for file in (view / "sources").glob(f"*/assets/*{SCHEMA_SUFFIX}"):
             rel = file.relative_to(view).as_posix()
             try:
                 data = load_schema(file.read_text(encoding="utf-8"))
@@ -206,7 +207,8 @@ class BrokenRefRule:
                 target = posixpath.normpath(
                     posixpath.join(posixpath.dirname(rel), ref.split("#")[0])
                 )
-                if not (view / target).is_file():
+                # Un raw resté dans le dépôt n'est pas lu : il ne rend pas une cible valide.
+                if is_raw_path(target) or not (view / target).is_file():
                     out.append(
                         Finding(
                             "error", rel, self.name, "ref_broken", {"target": target}, _digest(file)

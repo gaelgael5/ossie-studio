@@ -475,7 +475,8 @@ class IndexedSource:
         return compile_rules(self.meta().rules)
 
     def curation(self, rules: list[TriRule], show_excluded: bool) -> list[CurationObject]:
-        """Comme `list_curation(workdir, slug, rules, show_excluded)`."""
+        """La liste de curation (`curation_objects`) d'après les faits : schémas raw
+        (en base) et assets de la vue."""
         raws = {
             name: doc
             for name in self._top(RAW_DIR)

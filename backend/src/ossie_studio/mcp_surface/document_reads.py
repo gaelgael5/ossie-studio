@@ -408,9 +408,14 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
         hidden = internal.internal_names_indexed(snap.files) if guard else set()
         return {"view": bv.view, "document_type": doc_type.name, **page_of(items, None, hidden)}
 
+    # Sans liste par l'index, celle des fichiers : tout type en a l'une ou l'autre (un
+    # type qui lit raw n'a que celle de l'index, raw vivant en base).
+    lister = doc_type.lister
+    assert lister is not None, doc_type.name
+
     def read(root: Path) -> dict[str, Any]:
         try:
-            items = doc_type.lister(root, query)
+            items = lister(root, query)
         except DOMAIN_ERRORS as exc:
             raise document_error(exc, doc_type.standard) from None
         return page_of(items, root, internal.internal_names(root) if guard else set())

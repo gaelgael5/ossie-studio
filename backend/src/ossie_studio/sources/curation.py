@@ -9,11 +9,9 @@ sans table de correspondance) ; la partie **structurelle** vient du brut, le
 **travail humain** vit sous des clés `x-` et est préservé à la re-rétention.
 
 Raw vit en base, par espace (epic « Raw hors du dépôt de travail », ticket
-8e38a05e) : les gestes reçoivent les schémas raw lus en base par leur appelant
-(`sources/raw_reads.py`), et n'écrivent que les assets, dans le dépôt. Les
-lectures qui prennent encore raw dans le dépôt (`list_curation`,
-`get_object_detail`, `read_source_trees`) ne servent plus que la surface MCP,
-jusqu'à son passage à la base (ticket 5 de l'epic).
+8e38a05e) : les lectures et les gestes reçoivent les schémas raw lus en base par leur
+appelant (`sources/raw_reads.py`), et n'écrivent que les assets, dans le dépôt. Plus
+rien ici ne lit `raw/` dans le dépôt (ticket 1e5b3664).
 """
 
 from __future__ import annotations
@@ -28,7 +26,6 @@ from ossie_studio.governance.tags import normalize_tag_id
 from ossie_studio.parsers.conventions import (
     SchemaReadError,
     is_schema_name,
-    load_schema,
 )
 from ossie_studio.roundtrip import write_document
 from ossie_studio.sources.asset_files import (
@@ -137,21 +134,6 @@ def is_schema_file(path: str) -> bool:
     return is_schema_name(path)
 
 
-def _read_json_dir(directory: Path) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
-    if not directory.is_dir():
-        return out
-    for file in sorted(directory.iterdir()):
-        if file.is_file() and is_schema_file(file.name):
-            try:
-                data = load_schema(file.read_text(encoding="utf-8"))
-            except SchemaReadError:
-                continue
-            if isinstance(data, dict):
-                out[file.name] = data
-    return out
-
-
 def _retained_state(raw: dict[str, Any], asset: dict[str, Any] | None) -> str:
     if asset is None:
         return "none"
@@ -171,27 +153,6 @@ def read_source_assets(workdir: Path, slug: str) -> dict[str, dict[str, Any]]:
         return {}
 
 
-def list_curation(
-    workdir: Path,
-    slug: str,
-    rules: Sequence[TriRule] = (),
-    show_excluded: bool = False,
-) -> list[CurationObject]:
-    """Les objets de `raw/` d'une source **lus dans le dépôt**, avec leur état de
-    rétention (surface MCP jusqu'à son passage à la base ; l'écran lit le raw en base
-    et appelle `curation_objects`). Les règles de tri écartent les objets non retenus
-    (cachés sauf `show_excluded`) ; un objet **retenu** n'est jamais caché, mais
-    signale la règle en conflit. Lecture seule."""
-    try:
-        raw_dir = safe_source_path(workdir, slug) / RAW_DIR
-        assets_dir = safe_assets_path(workdir, slug)
-    except ValueError:
-        return []
-    return curation_objects(
-        _read_json_dir(raw_dir), read_asset_dir(assets_dir), rules, show_excluded
-    )
-
-
 def curation_objects(
     raws: Mapping[str, dict[str, Any]],
     assets: Mapping[str, dict[str, Any]],
@@ -200,9 +161,10 @@ def curation_objects(
 ) -> list[CurationObject]:
     """Les objets de la curation, depuis les schémas lisibles de `raw/` et les assets
     (joints à leur `.extend.yaml`), par nom de fichier : raw lu en base
-    (`raw_reads.db_raw_docs`), dans l'index des documents (ticket 4618ee38) ou dans
-    les fichiers (`list_curation`). Il suffit de ce que lisent l'état de rétention et
-    les règles de tri (titre, `$id`, nature, `x-source`, noms des propriétés)."""
+    (`raw_reads.db_raw_docs`) ou dans ses faits (ticket 4618ee38) ; jamais dans un
+    `raw/` resté dans le dépôt (ticket 1e5b3664). Il suffit de ce que lisent l'état de
+    rétention et les règles de tri (titre, `$id`, nature, `x-source`, noms des
+    propriétés)."""
     rule_list = list(rules)
     objects: list[CurationObject] = []
     for name, raw in sorted(raws.items()):
@@ -266,21 +228,6 @@ def _asset_properties(workdir: Path, slug: str, path: str) -> dict[str, Any]:
     except SchemaReadError:
         return {}
     return props if isinstance(props, dict) else {}
-
-
-def get_object_detail(
-    workdir: Path, slug: str, path: str, rules: Sequence[TriRule] = ()
-) -> CurationDetail | None:
-    """`read_object_detail` avec l'objet brut **lu dans le dépôt** (surface MCP jusqu'à
-    son passage à la base). None si l'objet brut n'existe pas."""
-    try:
-        raw_file = safe_source_path(workdir, slug) / RAW_DIR / path
-    except ValueError:
-        return None
-    if not raw_file.is_file():
-        return None
-    raw = load_schema(raw_file.read_text(encoding="utf-8"))
-    return read_object_detail(workdir, slug, path, raw, rules)
 
 
 def read_object_detail(
@@ -621,9 +568,8 @@ def refresh_assets_fn(
 # collecte d'avant, le brut actuel la dernière collecte (`raw_reads.db_review_raw`) —
 # « nouveau / modifié » se dit par rapport à la collecte précédente (Gael,
 # 03/12/2026). Avant, la base était le brut publié (ticket docflow aad1d3c6, plus
-# de point de reprise) et le brut actuel celui de ma vue ; la surface MCP calcule
-# encore ainsi (`published_raw`, `read_source_trees`) jusqu'à son passage à la
-# base. Le calcul est pur et testable ; les décisions s'écrivent dans le brouillon.
+# de point de reprise) et le brut actuel celui de ma vue. Le calcul est pur et
+# testable ; les décisions s'écrivent dans le brouillon.
 
 
 @dataclass(frozen=True)
@@ -654,52 +600,6 @@ class ReviewDecisions:
     remove_fields: dict[str, list[str]]  # path → champs disparus à retirer (disappeared)
     remove_objects: list[str]  # assets à retirer (objet disparu du brut)
     retain_objects: list[str]  # objets bruts nouveaux à retenir en entier
-
-
-def published_raw(
-    raw_view: dict[str, dict[str, Any]], published_texts: dict[str, str | None]
-) -> dict[str, dict[str, Any]]:
-    """Brut publié d'une source, reconstruit à partir du brut de ma vue et du
-    texte publié des seuls fichiers que mon brouillon touche (None : absent côté
-    publié, donc créé par mon brouillon)."""
-    base = dict(raw_view)
-    for name, text in published_texts.items():
-        parsed = parse_schema_texts({name: text}) if text is not None else {}
-        if name in parsed:
-            base[name] = parsed[name]
-        else:
-            base.pop(name, None)
-    return base
-
-
-def read_source_trees(
-    workdir: Path, slug: str
-) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-    """(brut, assets) d'une source tels qu'ils sont dans l'arbre de travail, à
-    HEAD, brut **lu dans le dépôt** (surface MCP jusqu'à son passage à la base).
-    Lecture seule."""
-    try:
-        raw_dir = safe_source_path(workdir, slug) / RAW_DIR
-        assets_dir = safe_assets_path(workdir, slug)
-    except ValueError:
-        return {}, {}
-    return _read_json_dir(raw_dir), read_asset_dir(assets_dir)
-
-
-def parse_schema_texts(text_map: dict[str, str]) -> dict[str, dict[str, Any]]:
-    """Parse une table {fichier: texte YAML} (le brut publié) en
-    {fichier: schéma}, en ignorant un fichier illisible."""
-    out: dict[str, dict[str, Any]] = {}
-    for name, text in text_map.items():
-        if not is_schema_file(name):
-            continue
-        try:
-            data = load_schema(text)
-        except SchemaReadError:
-            continue
-        if isinstance(data, dict):
-            out[name] = data
-    return out
 
 
 def _lost_enrichment(node: dict[str, Any]) -> list[str]:

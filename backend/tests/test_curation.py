@@ -10,16 +10,17 @@ from ossie_studio.sources.asset_files import load_asset
 from ossie_studio.sources.curation import (
     AssetNotRetainedError,
     AssetOriginMissingError,
+    CurationDetail,
+    CurationObject,
     ReviewDecisions,
     apply_enrichment,
     apply_review_fn,
     build_asset,
     build_review,
+    curation_objects,
     enrich_asset_fn,
-    get_object_detail,
-    list_curation,
-    published_raw,
     read_enrichment,
+    read_object_detail,
     read_source_assets,
     read_tri_rules_raw,
     refresh_asset,
@@ -31,7 +32,7 @@ from ossie_studio.sources.curation import (
     set_tri_rules_fn,
 )
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
-from ossie_studio.sources.tri import compile_rules
+from ossie_studio.sources.tri import TriRule, compile_rules
 
 _RAW = {
     "$id": "app-user.schema.yaml",
@@ -87,10 +88,36 @@ def test_build_asset_enum_sans_proprietes() -> None:
     assert asset["x-origin"] == "raw/app-s.schema.yaml"
 
 
+# Raw vit en base (ticket 1e5b3664) : les tests le sèment hors du dépôt, dans un
+# dossier qui tient lieu de `raw_reads.db_raw_docs` ; le dépôt (tmp_path) ne porte que
+# les assets.
+def _raw_dir(tmp_path: Path) -> Path:
+    return tmp_path.parent / f"{tmp_path.name}-raw-en-base"
+
+
 def _seed_raw(tmp_path: Path, name: str, data: dict) -> None:
-    raw = tmp_path / "sources" / "api" / "raw"
+    raw = _raw_dir(tmp_path)
     raw.mkdir(parents=True, exist_ok=True)
     (raw / name).write_text(json.dumps(data), encoding="utf-8")
+
+
+def _raws(tmp_path: Path) -> dict[str, dict]:
+    raw = _raw_dir(tmp_path)
+    if not raw.is_dir():
+        return {}
+    return {f.name: load_schema(f.read_text(encoding="utf-8")) for f in sorted(raw.iterdir())}
+
+
+def _curation(
+    tmp_path: Path, rules: list[TriRule] | None = None, show_excluded: bool = False
+) -> list[CurationObject]:
+    """La liste de curation de la source « api » : raw « en base », assets de la vue."""
+    assets = read_source_assets(tmp_path, "api")
+    return curation_objects(_raws(tmp_path), assets, rules or [], show_excluded)
+
+
+def _detail(tmp_path: Path, name: str) -> CurationDetail | None:
+    return read_object_detail(tmp_path, "api", name, _raws(tmp_path).get(name))
 
 
 def _seed_asset(tmp_path: Path, name: str, data: dict) -> None:
@@ -99,7 +126,7 @@ def _seed_asset(tmp_path: Path, name: str, data: dict) -> None:
     (assets / name).write_text(json.dumps(data), encoding="utf-8")
 
 
-def test_list_curation_etats(tmp_path: Path) -> None:
+def test_liste_curation_etats(tmp_path: Path) -> None:
     _seed_raw(
         tmp_path,
         "a.schema.yaml",
@@ -109,9 +136,9 @@ def test_list_curation_etats(tmp_path: Path) -> None:
     _seed_raw(tmp_path, "c.schema.yaml", {"title": "C", "properties": {"x": {}}})
     _seed_asset(tmp_path, "a.schema.yaml", {"title": "A", "properties": {"x": {}, "y": {}}})  # full
     _seed_asset(tmp_path, "b.schema.yaml", {"title": "B", "properties": {"x": {}}})  # partial
-    states = {o.path: o.retained for o in list_curation(tmp_path, "api")}
+    states = {o.path: o.retained for o in _curation(tmp_path)}
     assert states == {"a.schema.yaml": "full", "b.schema.yaml": "partial", "c.schema.yaml": "none"}
-    by_path = {o.path: o for o in list_curation(tmp_path, "api")}
+    by_path = {o.path: o for o in _curation(tmp_path)}
     assert by_path["a.schema.yaml"].kind == "table" and by_path["a.schema.yaml"].fields == 2
 
 
@@ -147,13 +174,13 @@ def test_object_detail_champs_et_ref(tmp_path: Path) -> None:
         },
     )
     _seed_asset(tmp_path, "app-order.schema.yaml", {"title": "Order", "properties": {"id": {}}})
-    detail = get_object_detail(tmp_path, "api", "app-order.schema.yaml")
+    detail = _detail(tmp_path, "app-order.schema.yaml")
     assert detail is not None
     fields = {f.name: f for f in detail.fields}
     assert fields["id"].retained is True and fields["id"].ref is False
     assert fields["ligne"].ref is True and fields["ligne"].retained is False
     assert fields["tags"].ref is True  # $ref sous items
-    assert get_object_detail(tmp_path, "api", "absent.schema.yaml") is None
+    assert _detail(tmp_path, "absent.schema.yaml") is None
 
 
 def test_remove_writer_supprime(tmp_path: Path) -> None:
@@ -378,7 +405,7 @@ def test_refresh_orphelin_non_touche(tmp_path: Path) -> None:
     assert refresh_targets(read_source_assets(tmp_path, "api"), {}, None) == []
     refresh_assets_fn("api", None, {})(tmp_path)  # l'orphelin reste tel quel
     assert "gone.schema.yaml" in read_source_assets(tmp_path, "api")
-    orphans = {o.path: o.orphan for o in list_curation(tmp_path, "api")}
+    orphans = {o.path: o.orphan for o in _curation(tmp_path)}
     assert orphans == {"gone.schema.yaml": True}
 
 
@@ -397,7 +424,7 @@ def test_object_detail_champ_disparu(tmp_path: Path) -> None:
             "properties": {"a": {"type": "string"}, "b": {"type": "integer"}},
         },
     )  # b disparu du brut
-    detail = get_object_detail(tmp_path, "api", "u.schema.yaml")
+    detail = _detail(tmp_path, "u.schema.yaml")
     assert detail is not None
     fields = {f.name: f for f in detail.fields}
     assert fields["b"].missing is True and fields["b"].retained is True
@@ -495,20 +522,6 @@ def test_review_ecart_publie_reste_signale() -> None:
     by_path = {o.path: o for o in result.objects}
     assert by_path["gone.schema.yaml"].status == "object-disappeared"
     assert [(f.name, f.change) for f in by_path["u.schema.yaml"].fields] == [("b", "disappeared")]
-
-
-def test_published_raw_reconstruit_la_base() -> None:
-    view = {"a.schema.yaml": {"title": "A2"}, "new.schema.yaml": {"title": "N"}}
-    # a.schema.yaml modifié par le brouillon, new.schema.yaml créé, del.schema.yaml supprimé.
-    texts = {
-        "a.schema.yaml": '{"title": "A1"}',
-        "new.schema.yaml": None,
-        "del.schema.yaml": '{"title": "D"}',
-    }
-    assert published_raw(view, texts) == {
-        "a.schema.yaml": {"title": "A1"},
-        "del.schema.yaml": {"title": "D"},
-    }
 
 
 def test_review_objet_disparu() -> None:
@@ -630,24 +643,24 @@ def test_apply_review_supprime_champ_objet_et_retient_nouveau(tmp_path: Path) ->
 _DTO_RULE = [{"target": "object-name", "pattern": "*Dto", "kind": "glob"}]
 
 
-def test_list_curation_regle_cache_non_retenu(tmp_path: Path) -> None:
+def test_liste_curation_regle_cache_non_retenu(tmp_path: Path) -> None:
     _seed_raw(tmp_path, "a.schema.yaml", {"title": "UserDto", "properties": {"x": {}}})
     _seed_raw(tmp_path, "b.schema.yaml", {"title": "User", "properties": {"x": {}}})
     rules = compile_rules(_DTO_RULE)
     # Caché par défaut.
-    paths = {o.path for o in list_curation(tmp_path, "api", rules)}
+    paths = {o.path for o in _curation(tmp_path, rules)}
     assert paths == {"b.schema.yaml"}
     # Filtre « afficher les écartés » : montré, avec la règle.
-    shown = {o.path: o for o in list_curation(tmp_path, "api", rules, show_excluded=True)}
+    shown = {o.path: o for o in _curation(tmp_path, rules, show_excluded=True)}
     assert set(shown) == {"a.schema.yaml", "b.schema.yaml"}
     assert shown["a.schema.yaml"].excluded is True and shown["a.schema.yaml"].excluded_by
 
 
-def test_list_curation_retenu_reste_visible_en_conflit(tmp_path: Path) -> None:
+def test_liste_curation_retenu_reste_visible_en_conflit(tmp_path: Path) -> None:
     _seed_raw(tmp_path, "a.schema.yaml", {"title": "UserDto", "properties": {"x": {}}})
     _seed_asset(tmp_path, "a.schema.yaml", {"title": "UserDto", "properties": {"x": {}}})  # retenu
     rules = compile_rules(_DTO_RULE)
-    by_path = {o.path: o for o in list_curation(tmp_path, "api", rules)}
+    by_path = {o.path: o for o in _curation(tmp_path, rules)}
     assert "a.schema.yaml" in by_path  # jamais caché
     assert (
         by_path["a.schema.yaml"].excluded is False and by_path["a.schema.yaml"].excluded_by
