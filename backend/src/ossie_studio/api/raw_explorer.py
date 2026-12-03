@@ -14,8 +14,9 @@ Accès : capacité `sources:read` — l'explorateur est un onglet de la page
 capacité distincte n'apporterait rien tant qu'il ne modifie rien.
 
 Une seule écriture (ticket a1fd0663) : l'ancre d'un lien de la vue
-« Application », dans le `.view.yaml` du module de départ, dans le brouillon de
-la personne — capacité `sources:collect` (celle qui produit raw).
+« Application », dans le `.view.yaml` du module de départ, rangé hors de raw sous
+`sources/<source>/views/` (ticket 1e5b3664), dans le brouillon de la personne —
+capacité `sources:collect` (celle qui produit raw).
 """
 
 from __future__ import annotations
@@ -48,7 +49,7 @@ from ossie_studio.governance.classification_rules import (
     parse_classification_removals,
 )
 from ossie_studio.governance.tag_rules import parse_rule
-from ossie_studio.parsers.application import key_of, set_view_link, view_file
+from ossie_studio.parsers.application import custom_links, key_of, set_view_link
 from ossie_studio.parsers.base import STATUT_ERREUR
 from ossie_studio.parsers.conventions import ConventionError, SchemaReadError, load_schema
 from ossie_studio.parsers.markdown import DOCS_DIR
@@ -95,6 +96,7 @@ from ossie_studio.sources.explorer_service import (
 )
 from ossie_studio.sources.explorer_tags import apply_tag_rules, dependents_losing, index_removals
 from ossie_studio.sources.manifest import ManifestError, parse_manifest
+from ossie_studio.sources.module_views import module_view_path
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.raw_store import db_get_raw_collection, db_get_raw_object
 from ossie_studio.sources.scan_service import ScanFile, db_list_scan_files
@@ -895,7 +897,10 @@ async def put_module_link(
 ) -> dict[str, object]:
     """Ancres d'un lien de la vue « Application » (ticket a1fd0663) : écrites dans
     le `.view.yaml` du module de départ, dans le brouillon de la personne ; seule
-    l'entrée de ce lien change. `auto` aux deux bouts = ancre calculée."""
+    l'entrée de ce lien change. `auto` aux deux bouts = ancre calculée : le lien perd
+    son entrée, et le fichier part quand il ne garde plus aucune ancre choisie. Ce
+    fichier est du travail humain, hors de raw (`sources/<source>/views/`, ticket
+    1e5b3664) ; les liens eux-mêmes se calculent depuis le module."""
     if not is_valid_source_slug(slug) or not is_schema_file(body.module):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=body.module)
     explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
@@ -908,18 +913,20 @@ async def put_module_link(
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=body.module)
     if body.target not in {target for _project, target in module.module.dependencies if target}:
         raise ApiError("module_link_not_found", status_code=404, target=body.target)
-    path = f"sources/{slug}/raw/{view_file(key_of(body.module))}"
+    path = module_view_path(slug, key_of(body.module))
     link = {"from": _anchor(body.start), "to": _anchor(body.end)}
-    written: list[str] = []
 
     def write(root: Path) -> None:
         file = root / path
         text = file.read_text(encoding="utf-8") if file.is_file() else None
         updated = set_view_link(text, body.target, link)
-        if updated is not None:
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(updated, encoding="utf-8")
-            written.append(updated)
+        if updated is None:
+            return
+        if not custom_links(updated):
+            file.unlink(missing_ok=True)
+            return
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(updated, encoding="utf-8")
 
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:

@@ -260,9 +260,10 @@ async def forget_source(
     """Une source a quitté la branche : le code descendu sur le volume des sources et
     l'index de collecte partent avec elle. Jamais appelée à la suppression d'une
     source publiée, qui n'existe encore que dans un brouillon (ticket 822c2080) :
-    ces données sont partagées par la branche, et la source doit garder son index
-    tant que sa suppression n'est pas publiée. Sa surveillance part aussi (ticket
-    ccb505f1) : le flux suivait la copie descendue."""
+    l'index est partagé par la branche, et la source doit le garder tant que sa
+    suppression n'est pas publiée. Sa surveillance part aussi (ticket ccb505f1) : le
+    flux suivait la copie descendue. Son raw, lui, a quitté la base dès la suppression
+    dans le brouillon (`delete_source`, ticket 1e5b3664)."""
     await downloader.remove(space_id, slug)
     await db_delete_scan_files(conn, space_id=space_id, branch_slug=branch_slug, source_slug=slug)
     await db_delete_source_watch(conn, space_id, slug)
@@ -290,14 +291,18 @@ async def after_source_deleted(
     slug: str,
 ) -> bool:
     """À appeler juste après la suppression d'une source dans le brouillon, à la place
-    de `forget_source` (ticket 822c2080). Jamais publiée : personne d'autre ne voit
-    ses données, elles partent tout de suite. Publiée : la suppression n'existe que
-    dans ce brouillon ; le nettoyage attend la publication
-    (`forget_published_removals`). Rend True si le nettoyage a eu lieu."""
+    de `forget_source` (ticket 822c2080). Son raw a quitté la base avec la suppression
+    (`delete_source`) ; son code descendu quitte le volume des sources tout de suite
+    aussi, publiée ou non (ticket 1e5b3664, décision de Gael : annuler la suppression
+    demande une recollecte, qui redescend le code). Jamais publiée : personne d'autre
+    ne voit ses autres données (index de collecte, surveillance), elles partent aussi.
+    Publiée : celles-là attendent la publication (`forget_published_removals`). Rend
+    True si tout le nettoyage a eu lieu."""
     manager = workdir.manager
     head = await manager.published_head(space.id, branch_slug, space.repo_url, username, token)
     rel = f"{SOURCES_DIR}/{slug}/{MANIFEST_FILENAME}"
     if await manager.local_file_at(space.id, branch_slug, head, rel) is not None:
+        await downloader.remove(space.id, slug)
         log.info("source_forget_deferred", space_id=str(space.id), slug=slug)
         return False
     await forget_source(conn, downloader, space.id, branch_slug, slug)
@@ -360,7 +365,10 @@ def collect_error(code: str) -> SourceError:
 def report_payload(report: CollectReport) -> dict[str, object]:
     return {
         "source_commit": report.source_commit,
-        "local_commit": report.local_commit,
+        # Toujours null depuis la bascule (ticket 1e5b3664) : la collecte n'écrit plus
+        # dans le brouillon, il n'y a plus de commit local. Gardé pour la forme de la
+        # réponse (écran, agent).
+        "local_commit": None,
         "added": report.added,
         "modified": report.modified,
         "deleted": report.deleted,
@@ -463,7 +471,6 @@ async def collect(
                 source_branch=str(manifest.parameters.get("branch", "")),
                 source_username=strategy.git_username(),
                 source_token=source_token,
-                author_name=user.email,
                 author_email=user.email,
                 force=force,
                 progress=progress,
@@ -511,7 +518,6 @@ async def collect(
                 secret_value=secret_value,
                 schemas=str_list(manifest.parameters.get("schemas")),
                 exclusions=str_list(manifest.parameters.get("exclusions")),
-                author_name=user.email,
                 author_email=user.email,
                 force=force,
                 progress=progress,

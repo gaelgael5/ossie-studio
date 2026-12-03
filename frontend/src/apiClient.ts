@@ -590,7 +590,6 @@ export interface CollectProgressInfo {
 
 export interface CollectReport {
   source_commit: string
-  local_commit: string | null
   added: number
   modified: number
   deleted: number

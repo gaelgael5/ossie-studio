@@ -55,7 +55,7 @@ from ossie_studio.parsers.contract_copies import (
     copy_names,
 )
 from ossie_studio.sources.collect import SourceCollector
-from ossie_studio.sources.exclusion_prune import prune_excluded_raw
+from ossie_studio.sources.exclusion_prune import prune_excluded
 from ossie_studio.sources.raw_store import db_list_raw_objects
 from tests.test_collect_service import _base_branch, _make_bare_with, _push, setup
 from tests.test_contracts_graphql_wsdl import _SDL, _WSDL11
@@ -366,7 +366,6 @@ async def _collect(collector: SourceCollector, space: GitSpace, url: str):  # ty
         source_branch="main",
         source_username="x",
         source_token=None,
-        author_name="a@a",
         author_email="a@a",
         force=False,
         parsers=["openapi", "graphql", "wsdl"],
@@ -433,20 +432,18 @@ async def test_la_version_git_suit_la_collecte(
     assert not (root / "sources/api/raw").exists()
 
 
-def test_exclure_un_repertoire_retire_les_copies_de_tous_les_formats(tmp_path: Path) -> None:
-    # `prune_excluded_raw` (hors périmètre du ticket fe9b62bd) travaille encore sur un
-    # répertoire raw : il est écrit ici pour lui seul.
-    root = tmp_path / "espace"
-    raw = _source(root, "depot") / "raw"
+def test_exclure_un_repertoire_retire_les_copies_de_tous_les_formats() -> None:
+    # La règle de l'exclusion, sur l'état raw d'une source en base (ticket 1e5b3664).
+    files: dict[str, str] = {}
     for kind, source in ((GRAPHQL_COPIES, "api/s.graphql"), (WSDL_COPIES, "soap/c.wsdl")):
         [rel] = copy_names([source], kind=kind).values()
-        (raw / "contracts" / rel).parent.mkdir(parents=True, exist_ok=True)
-        (raw / "contracts" / rel).write_text("x", encoding="utf-8")
+        files[f"contracts/{rel}"] = "x"
         index = {"version": 1, "contracts": [{"path": rel, "source": source}]}
-        (raw / kind.index).write_text(json.dumps(index), encoding="utf-8")
-    removed = prune_excluded_raw(root, "depot", ["api"])
-    assert removed == ["contracts/api/contrat.full.graphql"]
-    assert (raw / "contracts/soap/contrat.full.wsdl").is_file()
+        files[kind.index] = json.dumps(index)
+    pruned = prune_excluded(files, ["api"])
+    assert pruned.removed == ["contracts/api/contrat.full.graphql"]
+    assert "contracts/soap/contrat.full.wsdl" in files
+    assert set(pruned.rewritten) == {GRAPHQL_COPIES.index}
 
 
 def test_nom_de_version_propose() -> None:

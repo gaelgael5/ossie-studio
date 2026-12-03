@@ -48,9 +48,8 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     écrit pour l'administrateur, et un agent pour une personne qui ne fait que lire
     la gouvernance."""
     api_space = await make_api_space(client, app, tmp_path)
-    # Raw en base pour l'Explorateur (ticket e9016242), recopié sur la forge pour les
-    # lectures de l'agent pas encore passées à la base (ticket 69c297b7).
-    await forge_collect(app, api_space, _files(profiles=[DATAVAULT]), mirror=True)
+    # Raw en base (ticket e9016242), lu là par l'Explorateur comme par l'agent.
+    await forge_collect(app, api_space, _files(profiles=[DATAVAULT]))
     async with app.state.pool.acquire() as conn:
         writer = await conn.fetchval(
             "INSERT INTO agent_profiles (name, primitives, all_read) VALUES ('p', $1, true) "

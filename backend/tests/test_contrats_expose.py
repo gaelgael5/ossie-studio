@@ -27,7 +27,7 @@ from ossie_studio.contrats.format import (
     suggest_exposed_name,
 )
 from ossie_studio.contrats.raw import RawContracts
-from tests.raw_db import raw_copies, source_manifest, store_raw
+from tests.raw_helpers import raw_copies, source_manifest, store_source_raw
 from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space
 from tests.test_contracts_graphql_wsdl import _WSDL11
 
@@ -118,7 +118,7 @@ def test_exposer_un_document(tmp_path: Path) -> None:
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     space = await make_api_space(client, app, tmp_path)
     forge_edit(space, dict(source_manifest("depot")))
-    await store_raw(app, space.space_id, "depot", _raw_files())
+    await store_source_raw(app, space.space_id, "depot", _raw_files())
     return space
 
 

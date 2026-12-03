@@ -47,7 +47,8 @@ def _class(name: str, **props: Any) -> str:
     return dump_schema(schema)
 
 
-VIEW = f"{RAW}/{module_key(PROJECTS['Api'])}.view.yaml"
+# Les ancres choisies : travail humain, dans le dépôt hors de raw (ticket 1e5b3664).
+VIEW = f"sources/boutique/views/{module_key(PROJECTS['Api'])}.view.yaml"
 BOTTOM = {"side": "bottom", "at": 0.25}
 RAW_TYPES = {"schema_raw", "extension_raw", "point_entree", "vue_module"}
 # Les listes qui lisent raw en base (`index_raw`) : les types raw, et les assets, dont la

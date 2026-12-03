@@ -4,6 +4,7 @@ l'utilise par défaut."""
 
 from __future__ import annotations
 
+import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,7 @@ from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
 from ossie_studio.sources.collect import CollectReport, SourceCollector
 from ossie_studio.sources.download import SourceDownloader
+from ossie_studio.sources.raw_store import db_load_raw_files
 from ossie_studio.spaces.views import DraftViewManager
 from ossie_studio.spaces.workdir import WorkdirManager
 
@@ -75,20 +77,50 @@ def view_dir(tmp_path: Path, space: GitSpace, branch_slug: str = "principale") -
     return dirs[0]
 
 
+def raw_copy_dir(root: Path, slug: str) -> Path:
+    """Où `DraftCollector` pose la copie de lecture du raw en base d'une source."""
+    return root / "sources" / slug / "raw"
+
+
 class DraftCollector(SourceCollector):
-    """Collecteur qui écrit, par défaut, dans le brouillon de `workdir`."""
+    """Collecteur de test : la personne de `workdir` collecte (sa vue sert au contrôle
+    de la source déclarée quand `require_manifest` est posé).
+
+    La collecte n'écrit que dans la base (ticket 1e5b3664). Pour que les tests des
+    parseurs lisent ce qu'elle a produit comme des fichiers, chaque collecte recopie le
+    raw de la source **lu en base** sous `raw_copy` (`raw_copy_dir`) : une copie de
+    lecture, hors du dépôt de travail, que l'application ne lit jamais."""
 
     def __init__(
-        self, downloader: SourceDownloader, manager: WorkdirManager, workdir: DraftWorkdir
+        self,
+        downloader: SourceDownloader,
+        manager: WorkdirManager,
+        workdir: DraftWorkdir,
+        raw_copy: Path,
     ) -> None:
         super().__init__(downloader, workdir._pool)
         self._workdir = manager
         self.dw = workdir
+        self.raw_copy = raw_copy
+
+    async def _copy_raw(self, space: GitSpace, slug: str) -> None:
+        async with self._pool.acquire() as conn:
+            files = await db_load_raw_files(conn, space.id, slug)
+        target = raw_copy_dir(self.raw_copy, slug)
+        if target.is_dir():
+            shutil.rmtree(target)
+        for path, content in files.items():
+            (target / path).parent.mkdir(parents=True, exist_ok=True)
+            (target / path).write_text(content, encoding="utf-8")
 
     async def collect(self, **kwargs: object) -> CollectReport:  # type: ignore[override]
         kwargs.setdefault("workdir", self.dw)
-        return await super().collect(**kwargs)  # type: ignore[arg-type]
+        report = await super().collect(**kwargs)  # type: ignore[arg-type]
+        await self._copy_raw(kwargs["space"], str(kwargs["source_slug"]))  # type: ignore[arg-type]
+        return report
 
     async def collect_sql(self, **kwargs: object) -> CollectReport:  # type: ignore[override]
         kwargs.setdefault("workdir", self.dw)
-        return await super().collect_sql(**kwargs)  # type: ignore[arg-type]
+        report = await super().collect_sql(**kwargs)  # type: ignore[arg-type]
+        await self._copy_raw(kwargs["space"], str(kwargs["source_slug"]))  # type: ignore[arg-type]
+        return report

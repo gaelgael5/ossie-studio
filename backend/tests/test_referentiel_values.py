@@ -19,7 +19,7 @@ from ossie_studio.sources.asset_rules import AssetChecksRule
 from ossie_studio.sources.raw_reads import RawState
 from ossie_studio.sources.referentiel_links import read_targets
 from ossie_studio.sources.referentiel_values import cited_paths, declared_values, value_checks
-from tests.raw_helpers import forge_edit_with_raw
+from tests.raw_helpers import forge_collect
 from tests.space_fixture import make_api_space
 from tests.test_curation_referentiel_links import _fresh_caches  # noqa: F401
 from tests.test_raw_explorer import _git_files
@@ -118,7 +118,7 @@ async def test_curation_montre_l_ecart_sur_la_propriete(
         {"$id": "order.schema.yaml", "title": "Order", "type": "object", "x-kind": "class",
          "properties": {"statut": {"$ref": "statut.schema.yaml"}, "montant": {"type": "number"}}}
     )  # fmt: skip
-    await forge_edit_with_raw(space, files)
+    await forge_collect(space.app, space, files)
     base = f"{space.base}/sources/app/curation"
     r = await space.client.post(f"{base}/retain", json={"path": "order.schema.yaml"})
     assert r.status_code == 200, r.text

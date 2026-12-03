@@ -1,16 +1,15 @@
-"""Exclure un répertoire retire tout de suite ses objets raw, en base et du brouillon.
+"""Exclure un répertoire retire tout de suite ses objets raw de la base.
 
 Ticket docflow 64e7b42f. Gael, 23/11/2026 : les objets des répertoires exclus
-« devraient être déduits » des modifications de mon brouillon, sans attendre la
-collecte suivante — le brouillon est exactement l'écart avec la branche publiée
-(ticket aad1d3c6). Réinclure ne restaure rien : « la collecte suivante » les
-rajoute, on ne reconstruit pas un schéma sans relire le code.
+« devraient être déduits » sans attendre la collecte suivante. Réinclure ne restaure
+rien : « la collecte suivante » les rajoute, on ne reconstruit pas un schéma sans
+relire le code.
 
-Raw vit en base, par espace (ticket 8e38a05e) : l'exclusion les retire aussi de la base,
-tout de suite (même logique que la suppression d'une source, décision de Gael du
-03/12/2026). Une seule règle, `prune_excluded`, sur l'état raw d'une source
-(chemin relatif à `raw/` → contenu) : appliquée à `raw/` du brouillon, où la collecte
-recopie encore raw jusqu'à la bascule (ticket 1e5b3664), et à la base.
+Raw vit en base, par espace (ticket 8e38a05e) : l'exclusion les retire de la base, tout
+de suite (même logique que la suppression d'une source, décision de Gael du
+03/12/2026). Depuis la bascule (ticket 1e5b3664), raw n'est plus dans le brouillon :
+la règle, `prune_excluded`, s'applique au seul état raw de la source en base (chemin
+relatif à `raw/` → contenu).
 
 La correspondance fichier d'origine → fichiers raw est lue dans les manifestes
 techniques de `raw/` ; la règle d'exclusion est celle de la collecte
@@ -21,9 +20,8 @@ from __future__ import annotations
 
 import fnmatch
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import asyncpg
 import yaml
@@ -37,12 +35,7 @@ from ossie_studio.parsers.contract_copies import (
 )
 from ossie_studio.parsers.markdown import DOCS_DIR, DOCS_INDEX, dump_docs_index, parse_docs_index
 from ossie_studio.sources.collect import is_excluded
-from ossie_studio.sources.collect_core import (
-    RAW_DIR,
-    dump_tech_manifest,
-    parse_tech_manifest,
-)
-from ossie_studio.sources.paths import safe_source_path
+from ossie_studio.sources.collect_core import dump_tech_manifest, parse_tech_manifest
 from ossie_studio.sources.raw_store import db_load_raw_files, db_prune_raw
 
 _TECH_MANIFESTS = "manifest*.yaml"
@@ -119,49 +112,6 @@ def _prune_contracts(
             out.removed.append(f"{CONTRACTS_DIR}/{path}")
     if dropped:
         out.rewritten[kind.index] = dump_contracts_index(entries)
-
-
-class _RawDir(Mapping[str, str]):
-    """`raw/` d'une source sur disque, vu comme l'état raw (chemin → contenu) ; un
-    contenu n'est lu qu'à la demande (seuls les index le sont)."""
-
-    def __init__(self, raw_dir: Path) -> None:
-        self._dir = raw_dir
-        self._paths = sorted(
-            p.relative_to(raw_dir).as_posix() for p in raw_dir.rglob("*") if p.is_file()
-        )
-        self._known = set(self._paths)
-
-    def __getitem__(self, path: str) -> str:
-        if path not in self._known:
-            raise KeyError(path)
-        try:
-            return (self._dir / path).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            return ""  # illisible : traité comme un index vide
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._paths)
-
-    def __len__(self) -> int:
-        return len(self._paths)
-
-    def __contains__(self, path: object) -> bool:
-        return path in self._known
-
-
-def prune_excluded_raw(workdir: Path, slug: str, exclusions: list[str]) -> list[str]:
-    """Applique `prune_excluded` à `raw/` du brouillon (fichiers retirés, index
-    réécrits). Rend les chemins retirés (relatifs à `raw/`). Idempotent."""
-    raw_dir = safe_source_path(workdir, slug) / RAW_DIR
-    if not raw_dir.is_dir():
-        return []
-    pruned = prune_excluded(_RawDir(raw_dir), exclusions)
-    for path in pruned.removed:
-        (raw_dir / path).unlink(missing_ok=True)
-    for path, content in pruned.rewritten.items():
-        (raw_dir / path).write_text(content, encoding="utf-8")
-    return pruned.removed
 
 
 async def db_prune_excluded_raw(

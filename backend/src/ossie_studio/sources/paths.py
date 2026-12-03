@@ -8,6 +8,9 @@ SOURCES_DIR = "sources"
 MANIFEST_FILENAME = "manifest.yaml"
 # Assets curés : copie choisie des schémas de raw/, enrichie par l'humain.
 ASSETS_DIR = "assets"
+# Ancres choisies à l'écran pour les liens des modules (vue « Application ») : travail
+# humain, hors de raw/ (ticket 1e5b3664, voir `sources/module_views.py`).
+VIEWS_DIR = "views"
 
 # Un slug de source : minuscules, chiffres et tirets, sans tiret en bord ni
 # double tiret. Volontairement strict : il devient un nom de répertoire.

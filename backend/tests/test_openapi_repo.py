@@ -9,8 +9,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers.conventions import load_schema
 from ossie_studio.parsers.openapi import (
@@ -22,7 +20,14 @@ from ossie_studio.parsers.openapi import (
 )
 from ossie_studio.parsers.registry import code_plugins, conflicting_glob, select_code_plugins
 from ossie_studio.sources.collect import SourceCollector
-from tests.test_collect_service import _base_branch, _make_bare_with, _push, _raw, setup
+from tests.test_collect_service import (
+    _base_branch,
+    _make_bare_with,
+    _nothing_written,
+    _push,
+    _raw,
+    setup,
+)
 
 __all__ = ["setup"]  # fixture importée : pytest la trouve dans ce module
 
@@ -160,7 +165,6 @@ async def _collect(collector: SourceCollector, space: GitSpace, url: str):  # ty
         source_branch="main",
         source_username="x",
         source_token=None,
-        author_name="a@a",
         author_email="a@a",
         force=False,
         parsers=["csharp", "openapi"],
@@ -260,9 +264,8 @@ async def test_rechercher_les_contrats_sans_rien_ecrire(
         ("services/factures/openapi.json", "supported"),
     ]
     assert found[1].title == "API Commandes" and found[2].openapi == "3.1.0"
-    # Aucune vue de brouillon : rien n'a été écrit.
-    with pytest.raises(AssertionError, match="aucune vue"):
-        _raw(tmp_path, space)
+    # Rien n'a été écrit.
+    await _nothing_written(collector, tmp_path, space)
 
 
 async def test_rechercher_respecte_les_exclusions(

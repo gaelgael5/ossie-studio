@@ -17,7 +17,10 @@ import { IconButton } from './IconButton'
 // contrats liés », cochée par défaut, les copie d'abord dans l'espace Contrats — choix :
 // cochée, car c'est le seul geste qui garde le contenu et laisse publier ; décochée, la
 // publication sera refusée jusqu'à la migration ou au retrait de la version. La
-// suppression va dans le brouillon.
+// suppression va dans le brouillon ; le raw de la source, lui, quitte la base tout de
+// suite, pour tout l'espace, et son code descendu est effacé (ticket 1e5b3664, décision
+// de Gael) : annuler la suppression rend la source, qu'il faut alors recollecter. La
+// fenêtre le dit.
 
 export function SourceDeleteDialog({
   spaceId,
@@ -47,7 +50,7 @@ export function SourceDeleteDialog({
   })
   const remove = useMutation({
     mutationFn: async () => {
-      // Migrer avant de supprimer : le contenu raw est encore dans la vue.
+      // Migrer avant de supprimer : le contenu raw est encore en base.
       for (const c of canMigrate && migrateFirst ? (impacts.data?.contracts ?? []) : []) {
         if (c.kind === 'version') await api.migrateContratVersion(spaceId, branchId, c.contract, c.item)
         else await api.migrateContratDocument(spaceId, branchId, c.contract, c.item)

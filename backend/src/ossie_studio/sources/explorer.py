@@ -53,6 +53,7 @@ from ossie_studio.sources.paths import (
     ASSETS_DIR,
     MANIFEST_FILENAME,
     SOURCES_DIR,
+    VIEWS_DIR,
     safe_source_path,
 )
 from ossie_studio.sources.text_search import query_words, text_matches
@@ -110,8 +111,9 @@ class ModuleFacts:
     """Ce que l'explorateur retient d'un objet module (cartographie applicative) :
     son fichier de projet, sa nature, ses cibles, ses dépendances
     (`(projet, $id du module ou "")`, "" pour une dépendance externe) et les
-    ancres choisies de ses liens, lues dans son `.view.yaml` (ticket a1fd0663) :
-    `(module d'arrivée, départ, arrivée)`, chaque ancre `auto` ou `côté:position`."""
+    ancres choisies de ses liens, lues dans son `.view.yaml` (ticket a1fd0663), rangé
+    hors de raw sous `views/` (ticket 1e5b3664) : `(module d'arrivée, départ,
+    arrivée)`, chaque ancre `auto` ou `côté:position`."""
 
     project: str
     nature: str
@@ -912,7 +914,7 @@ def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
             {p.name for p in assets_dir.iterdir() if p.is_file()} if assets_dir.is_dir() else set()
         ),
         full_schema=lambda name: _full_schema(raw_dir / name),
-        anchors=lambda name: view_anchors(raw_dir / _view_name(name)),
+        anchors=lambda name: view_anchors(source_dir / VIEWS_DIR / _view_name(name)),
         functions=lambda name: extend_counts(raw_dir / _extend_name(name)),
         documents=_read_docs(raw_dir),
         contracts=_read_contracts(raw_dir),

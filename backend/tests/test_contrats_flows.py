@@ -21,7 +21,7 @@ from ossie_studio.cartographie.model import parse_type, properties_schema
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.contrats.raw import RawContracts, raw_scope
 from ossie_studio.doc_index.rules import CartoRule
-from tests.raw_db import raw_copies, source_manifest, store_raw
+from tests.raw_helpers import raw_copies, source_manifest, store_source_raw
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 _V1 = """openapi: 3.0.3
@@ -206,7 +206,7 @@ async def test_flux_vers_une_version_marquee_suit_la_base(app: FastAPI, space: A
     """La fiche du contrat et celle du flux vérifient l'opération sur l'objet en base, et
     suivent la recollecte."""
     forge_edit(space, {**_marked_files(), "contrats/ctr-commandes/versions/v2.yaml": None})
-    await store_raw(
+    await store_source_raw(
         app, space.space_id, "depot", raw_copies({"api/openapi.yaml": ("openapi", _V2)})
     )
     assert (await _save_flow(space, _GET)).status_code == 201
@@ -216,7 +216,7 @@ async def test_flux_vers_une_version_marquee_suit_la_base(app: FastAPI, space: A
     fiche = (await space.client.get(f"{space.base}/cartographie/objets/flux/REL-ENVOIE")).json()
     assert [p["code"] for p in fiche["problems"]] == []
 
-    await store_raw(
+    await store_source_raw(
         app, space.space_id, "depot", raw_copies({"api/openapi.yaml": ("openapi", _V3)})
     )
     detail = (await space.client.get(f"{space.base}/contrats/CTR-COMMANDES")).json()

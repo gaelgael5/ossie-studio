@@ -4,8 +4,9 @@ ae14a99b « Un seul index » et e9016242, epic « Raw hors du dépôt de travail
 Partagé par l'API de l'écran et la surface MCP. Il n'y a plus d'index propre à
 l'Explorateur : ses sources se reconstruisent depuis l'index des documents de la vue
 lue (manifestes, assets, gouvernance) et depuis le raw de l'espace **en base**
-(`sources/raw_index.py` ; `with_raw` fait la fusion : le `raw/` de la vue n'est plus lu,
-sauf les `.view.yaml` des modules, travail humain), avec les mêmes règles que les listes
+(`sources/raw_index.py` ; `with_raw` fait la fusion : le `raw/` de la vue n'est plus lu ;
+les ancres choisies des modules, travail humain, viennent de `views/` de la vue), avec
+les mêmes règles que les listes
 de l'agent (`sources/raw_facts.py`, ticket 4618ee38), puis les tags, classifications et
 relations virtuelles se calculent sur toutes les sources à la fois, comme avant, avec la
 gouvernance lue dans le même index (ticket bb279dd6).
@@ -269,9 +270,9 @@ async def raw_text(
     conn: asyncpg.Connection, space_id: uuid.UUID, slug: str, path: str
 ) -> str | None:
     """Le contenu d'un fichier raw de la source (`path` relatif à `raw/`), lu en base :
-    celui de sa dernière collecte ; None s'il n'existe pas. Les `.view.yaml` des modules
-    (travail humain, écrit dans le brouillon) ne se lisent pas ici : l'Explorateur n'en
-    lit que les ancres, par les faits de la vue (`with_raw`)."""
+    celui de sa dernière collecte ; None s'il n'existe pas. Les ancres choisies des
+    modules ne sont pas dans raw (ticket 1e5b3664) : l'Explorateur les lit par les faits
+    de la vue (`views/`)."""
     found = await db_get_raw_object(conn, space_id, slug, path)
     return found.current.content if found is not None else None
 

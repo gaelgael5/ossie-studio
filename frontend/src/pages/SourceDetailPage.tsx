@@ -92,8 +92,6 @@ export function SourceDetailPage() {
   // Collecte en tâche de fond : suivie par le serveur, elle survit à un rechargement.
   const collect = useSourceCollect(ws.spaceId, ws.branchId, slug)
   const report = collect.report
-  // La collecte va dans mon brouillon : on la publie depuis l'écran de publication.
-  const publishHref = `/spaces/${ws.spaceId}/branches/${ws.branchId}/publish`
 
   const legacyTab = searchParams.get('tab')
   if (legacyTab === 'curation' || legacyTab === 'revue') {
@@ -253,7 +251,7 @@ export function SourceDetailPage() {
       {effectiveTab === 'collectes' ? (
         <div className="master-detail">
           <div className="stack">
-            {report ? <ReportCard report={report} publishHref={publishHref} rawExplorerHref={rawExplorerHref} /> : null}
+            {report ? <ReportCard report={report} rawExplorerHref={rawExplorerHref} /> : null}
             {!report ? <div className="empty-note">{t('collectHint')}</div> : null}
           </div>
           <div className="panel">
@@ -294,11 +292,9 @@ export function SourceDetailPage() {
 
 export function ReportCard({
   report,
-  publishHref,
   rawExplorerHref,
 }: {
   report: CollectReport
-  publishHref: string
   rawExplorerHref: string
 }) {
   const { t } = useTranslation()
@@ -325,11 +321,10 @@ export function ReportCard({
         t('stepRead'),
         t('stepReadDetail', { retained: report.retained, unchanged: report.unchanged, read: report.read }),
       )}
+      {/* La collecte n'écrit que dans la base, jamais dans le brouillon (ticket 1e5b3664). */}
       {step(
-        t('stepCommit'),
-        report.local_commit
-          ? t('stepCommitDetail', { commit: report.local_commit.slice(0, 7) })
-          : t('collectNoChange'),
+        t('stepStored'),
+        report.added + report.modified + report.deleted > 0 ? t('stepStoredDetail') : t('collectNoChange'),
       )}
       <div className="row" style={{ margin: '12px 0' }}>
         {counter(report.added, t('cAdded'))}
@@ -389,11 +384,6 @@ export function ReportCard({
         <Link to={rawExplorerHref} className="btn btn-sm">
           {t('openRawExplorer')}
         </Link>
-        {report.local_commit ? (
-          <Link to={publishHref} className="btn btn-sm btn-primary">
-            {t('publishBranch')}
-          </Link>
-        ) : null}
       </div>
     </div>
   )

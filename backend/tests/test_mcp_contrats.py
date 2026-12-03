@@ -25,7 +25,7 @@ from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.catalog import CATALOG
 from ossie_studio.sources.collect_core import checksum
 from tests.mcp_helpers import call_tool
-from tests.raw_db import source_manifest, store_raw
+from tests.raw_helpers import source_manifest, store_source_raw
 from tests.space_fixture import ApiSpace, draft_write, forge_edit, make_api_space
 from tests.test_contracts_graphql_wsdl import _SDL, _WSDL11
 from tests.test_contrats_expose import _OPENAPI, _raw_files
@@ -47,7 +47,7 @@ STANDARD = {"primitive": "describe_standard", "standard": "contrat"}
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     api_space = await make_api_space(client, app, tmp_path)
     forge_edit(api_space, dict(source_manifest("depot")))
-    await store_raw(app, api_space.space_id, "depot", _raw_files())
+    await store_source_raw(app, api_space.space_id, "depot", _raw_files())
     async with app.state.pool.acquire() as conn:
         profile = await conn.fetchval(
             "INSERT INTO agent_profiles (name, primitives, all_read) VALUES ('ctr', $1, true) "

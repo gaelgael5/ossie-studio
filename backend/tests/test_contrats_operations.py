@@ -13,7 +13,7 @@ from ossie_studio.contrats.operations import (
     flow_refs,
 )
 from ossie_studio.contrats.raw import RawContracts
-from tests.raw_db import raw_copies, source_manifest
+from tests.raw_helpers import raw_copies, source_manifest
 from tests.test_contracts_graphql_wsdl import _SDL, _WSDL11
 
 _V1 = """openapi: 3.0.3

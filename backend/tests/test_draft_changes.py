@@ -13,29 +13,26 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.parsers.conventions import load_schema
-from tests.raw_helpers import forge_collect, recollect, store_raw
-from tests.space_fixture import ApiSpace, draft_write, make_api_space
+from tests.raw_helpers import forge_collect, is_raw, recollect, store_raw
+from tests.space_fixture import ApiSpace, draft_write, forge_edit, make_api_space
 from tests.test_raw_explorer import _manifest, _schema
 
 
 @pytest.fixture
 async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     space = await make_api_space(client, app, tmp_path)
-    # Raw en base, et recopié dans le dépôt comme la collecte le fait jusqu'à la bascule
-    # (ticket 1e5b3664) : le brouillon peut encore en porter des modifications.
-    await forge_collect(
-        app,
-        space,
-        {
-            "sources/app/manifest.yaml": _manifest("app"),
-            "sources/app/raw/order.schema.yaml": _schema("Order"),
-            "sources/app/raw/customer.schema.yaml": _schema("Customer"),
-            "sources/app/assets/order.schema.yaml": _schema("Order"),
-            # Asset publié dont l'objet raw n'existe plus : orphelin.
-            "sources/app/assets/ghost.schema.yaml": _schema("Ghost"),
-        },
-        mirror=True,
-    )
+    files = {
+        "sources/app/manifest.yaml": _manifest("app"),
+        "sources/app/raw/order.schema.yaml": _schema("Order"),
+        "sources/app/raw/customer.schema.yaml": _schema("Customer"),
+        "sources/app/assets/order.schema.yaml": _schema("Order"),
+        # Asset publié dont l'objet raw n'existe plus : orphelin.
+        "sources/app/assets/ghost.schema.yaml": _schema("Ghost"),
+    }
+    await forge_collect(app, space, files)
+    # Raw resté dans le dépôt d'avant la bascule (ticket 1e5b3664) : la collecte n'y
+    # écrit plus, mais le brouillon peut encore en porter des modifications.
+    forge_edit(space, {path: text for path, text in files.items() if is_raw(path)})
     return space
 
 

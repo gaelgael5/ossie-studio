@@ -75,7 +75,7 @@ from ossie_studio.mcp_surface.document_type_base import (
     Store,
 )
 from ossie_studio.mcp_surface.raw_documents import RawReader
-from ossie_studio.parsers.application import extend_file, key_of, view_file
+from ossie_studio.parsers.application import extend_file, key_of
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import load_model, model_key
 from ossie_studio.referentiels.repo import REFERENTIELS_DIR, model_path, values_path
@@ -83,6 +83,7 @@ from ossie_studio.slugs import is_valid_slug
 from ossie_studio.sources.asset_files import is_extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import is_schema_file
+from ossie_studio.sources.module_views import module_view_path
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
     MANIFEST_FILENAME,
@@ -446,8 +447,9 @@ _MODULE_KEY = re.compile(r"^module-[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 def _module_view(root: Path | None, identity: Mapping[str, Any]) -> Location:
-    """La vue d'un module : `<source>/raw/<clé du module>.view.yaml` (ticket 34bfd05b).
-    Le module se donne par sa clé (`module-…`) ou par le nom de son schéma raw."""
+    """La vue d'un module : `<source>/views/<clé du module>.view.yaml` (ticket 34bfd05b ;
+    hors de raw depuis le ticket 1e5b3664, `module_view_path`). Le module se donne par sa
+    clé (`module-…`) ou par le nom de son schéma raw."""
     source = identity["source"]
     if not isinstance(source, str) or not is_valid_source_slug(source):
         raise _bad(
@@ -466,8 +468,7 @@ def _module_view(root: Path | None, identity: Mapping[str, Any]) -> Location:
             "la clé d'un module (« module-… », list_documents de schema_raw avec "
             "filters {kind: 'module'})",
         )
-    path = f"{source_rel_dir(source)}/{RAW_DIR}/{view_file(key)}"
-    return Location("vue_module", {"source": source, "module": key}, path)
+    return Location("vue_module", {"source": source, "module": key}, module_view_path(source, key))
 
 
 def _schema_file(doc_type: str, folder: str) -> Locator:
@@ -1250,12 +1251,13 @@ DOCUMENT_TYPES = (
         validation=(_RAW_READABLE,),
         description=(
             "The display settings of a module in the Explorer 'Application' view "
-            "(its view file, next to the module schema in raw/): for each link from the module "
-            "to another module of "
+            "(its view file under sources/<source>/views/, which keeps only the anchors "
+            "chosen by a user): for each link from the module to another module of "
             "the source, the anchors of the connector ('auto' or a side of the box with a "
-            "position). read_document gives the effective content: the stored anchors, and "
-            "'auto' for a link without an entry or when the file is absent. Read-only: the "
-            "anchors are chosen in the Explorer, the links come from collect_source."
+            "position). read_document gives the effective content: the links of the module "
+            "as collected, with the chosen anchors and 'auto' for a link without an entry or "
+            "when the file is absent. Read-only: the anchors are chosen in the Explorer, the "
+            "links come from collect_source."
         ),
         label="vue de module",
         identity=(

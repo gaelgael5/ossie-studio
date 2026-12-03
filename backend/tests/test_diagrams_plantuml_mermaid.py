@@ -50,7 +50,14 @@ from ossie_studio.sources.explorer import (
 from ossie_studio.sources.raw_facts import file_facts
 from tests.raw_helpers import forge_collect
 from tests.space_fixture import ApiSpace, make_api_space
-from tests.test_collect_service import _base_branch, _make_bare_with, _push, _raw, setup
+from tests.test_collect_service import (
+    _base_branch,
+    _make_bare_with,
+    _nothing_written,
+    _push,
+    _raw,
+    setup,
+)
 from tests.test_raw_explorer import _manifest
 
 __all__ = ["setup"]  # fixture importée : pytest la trouve dans ce module
@@ -274,7 +281,6 @@ async def _collect(collector: SourceCollector, space: GitSpace, url: str):  # ty
         source_branch="main",
         source_username="x",
         source_token=None,
-        author_name="a@a",
         author_email="a@a",
         force=False,
         parsers=["plantuml", "mermaid"],
@@ -412,8 +418,7 @@ async def test_rechercher_les_diagrammes(
     ]
     assert found[0].title == "Passage de commande"
     assert found[2].error == CAUSE_UNCLOSED
-    with pytest.raises(AssertionError, match="aucune vue"):
-        _raw(tmp_path, space)
+    await _nothing_written(collector, tmp_path, space)
 
 
 # --- API -----------------------------------------------------------------------------

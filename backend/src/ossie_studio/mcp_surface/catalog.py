@@ -352,7 +352,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="sources:declare",
         description=(
             "Delete a source from the branch, with its downloaded code and collection index. "
-            "Written to the user's draft."
+            "Written to the user's draft; its raw objects leave the space at once (undoing "
+            "the deletion brings the source back without them: collect it again)."
         ),
         person_only=True,
         destructive=True,
@@ -363,7 +364,8 @@ CATALOG: tuple[Primitive, ...] = (
         access="write",
         capability="sources:collect",
         description=(
-            "Collect a source: read it and write its raw schemas to the user's draft. Long task: "
+            "Collect a source: read it and store its raw schemas for the space (the user's "
+            "draft is not changed). Long task: "
             "returns the report if it finishes quickly, otherwise its state; then follow it "
             "with get_collect_status. A collection already running is not started again."
         ),

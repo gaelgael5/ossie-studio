@@ -12,7 +12,9 @@ d'une vue. Ils viennent maintenant de la base (`raw_objects`), au même chemin :
   existaient déjà ; un objet absent de `previous` est nouveau. C'est la base des
   badges « nouveau » / « modifié » (`IndexedSource.raw_blobs`).
 
-`with_raw` fait la fusion avec une vue, en une seule règle pour tous les lecteurs.
+`with_raw` fait la fusion avec une vue, en une seule règle pour tous les lecteurs : le
+`raw/` de la vue est entièrement ignoré (un `raw/` resté dans un dépôt d'avant l'epic
+n'est lu par personne, ticket 1e5b3664).
 
 Les faits sont calculés une fois par contenu et par version d'extraction
 (`INDEXER_VERSION`), puis gardés en base : une collecte remet à calculer ceux des
@@ -30,7 +32,6 @@ from typing import Any
 
 import asyncpg
 
-from ossie_studio.parsers.application import is_view_name
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.paths import SOURCES_DIR
 from ossie_studio.sources.raw_store import db_raw_digest
@@ -57,22 +58,15 @@ def _is_raw_path(path: str) -> bool:
     return len(parts) == 4 and parts[0] == SOURCES_DIR and parts[2] == RAW_DIR
 
 
-def _is_module_view(path: str) -> bool:
-    return is_view_name(path.split("/", 3)[3])
-
-
 def with_raw(
     view_files: Mapping[str, tuple[str, Facts]], raw: RawIndex
 ) -> dict[str, tuple[str, Facts]]:
     """Les fichiers d'une vue de l'index, avec ceux de `sources/<source>/raw/` pris en
-    base au lieu du dépôt. Exception : les `.view.yaml` des modules, dont les ancres
-    déplacées à l'écran (ticket a1fd0663) sont du travail humain écrit dans le
-    brouillon — ceux de la vue l'emportent, comme à la collecte."""
+    base au lieu du dépôt. Les ancres choisies des modules, travail humain, ne sont
+    pas dans raw (`sources/<source>/views/`, ticket 1e5b3664) : elles viennent de la
+    vue comme les manifestes et les assets."""
     merged = {p: found for p, found in view_files.items() if not _is_raw_path(p)}
     merged.update(raw.files)
-    merged.update(
-        {p: found for p, found in view_files.items() if _is_raw_path(p) and _is_module_view(p)}
-    )
     return merged
 
 

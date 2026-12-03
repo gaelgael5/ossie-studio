@@ -17,7 +17,7 @@ from ossie_studio.contrats.migrate import migrate_document, migrate_version
 from ossie_studio.contrats.raw import RawContracts, raw_scope
 from ossie_studio.contrats.rules import ContractSourceRule
 from ossie_studio.sources.explorer import clear_caches
-from tests.raw_db import raw_copies, source_manifest, store_raw
+from tests.raw_helpers import raw_copies, source_manifest, store_source_raw
 from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space
 from tests.test_contrats_expose import _OPENAPI
 
@@ -135,7 +135,7 @@ def _fresh() -> None:
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     space = await make_api_space(client, app, tmp_path)
     forge_edit(space, _files())
-    await store_raw(app, space.space_id, "depot", _raw_files())
+    await store_source_raw(app, space.space_id, "depot", _raw_files())
     return space
 
 
@@ -148,24 +148,38 @@ async def _contract_errors(space: ApiSpace) -> list[str]:
     ]
 
 
-async def test_source_supprimee_bloque_puis_migree_depuis_la_base(space: ApiSpace) -> None:
-    assert (await space.client.delete(f"{space.base}/sources/depot")).status_code == 204
-    assert sorted(await _contract_errors(space)) == [
-        "contract_document_source_missing",
-        "contract_version_source_missing",
-    ]
-    # La source n'est plus dans la vue : le contenu vient de l'objet en base.
+async def test_source_supprimee_bloque_migration_faite_avant(space: ApiSpace) -> None:
+    """Ticket 1e5b3664 : supprimer la source retire son raw de la base tout de suite ;
+    migrer après la suppression n'a plus rien à copier. La fenêtre de suppression migre
+    donc d'abord (case cochée par défaut), depuis l'objet en base."""
+    # Migré avant la suppression : le contenu vient de l'objet en base.
     migrated = await space.client.post(f"{space.base}/contrats/CTR-A/versions/v2/migrate")
     assert migrated.status_code == 200, migrated.text
     assert migrated.json()["versions"][0]["origin"] == "deposited"
     doc = await space.client.post(f"{space.base}/contrats/CTR-A/documents/readme/migrate")
     assert doc.status_code == 200, doc.text
+    assert (await space.client.delete(f"{space.base}/sources/depot")).status_code == 204
     assert await _contract_errors(space) == []
     read = (await space.client.get(f"{space.base}/contrats/CTR-A/documents/readme")).json()
     assert (read["text"], read["origin"]) == ("# Dépôt\n", "written")
     assert forge_read(space, "contrats/ctr-a/versions/v2.yaml") is None  # brouillon seul
     shown = (await space.client.get(f"{space.base}/contrats/CTR-A/versions/v2")).json()
     assert shown["text"] == _OPENAPI
+
+
+async def test_source_supprimee_sans_migration_bloque(space: ApiSpace) -> None:
+    """La source supprimée sans migration : la publication est bloquée, et la migration
+    refusée faute de contenu (son raw a quitté la base avec elle, ticket 1e5b3664)."""
+    assert (await space.client.delete(f"{space.base}/sources/depot")).status_code == 204
+    assert sorted(await _contract_errors(space)) == [
+        "contract_document_source_missing",
+        "contract_version_source_missing",
+    ]
+    refused = await space.client.post(f"{space.base}/contrats/CTR-A/versions/v2/migrate")
+    assert (refused.status_code, refused.json()["error"]) == (
+        422,
+        "contract_migrate_content_missing",
+    )
 
 
 async def test_migrer_avant_de_supprimer(space: ApiSpace) -> None:
@@ -177,7 +191,7 @@ async def test_migrer_avant_de_supprimer(space: ApiSpace) -> None:
 
 async def test_contenu_absent_de_la_base_refuse(app: FastAPI, space: ApiSpace) -> None:
     """Une recollecte n'a plus trouvé le markdown : la migration n'a rien à copier."""
-    await store_raw(app, space.space_id, "depot", raw_copies({}))
+    await store_source_raw(app, space.space_id, "depot", raw_copies({}))
     refused = await space.client.post(f"{space.base}/contrats/CTR-A/documents/readme/migrate")
     assert (refused.status_code, refused.json()["error"]) == (
         422,

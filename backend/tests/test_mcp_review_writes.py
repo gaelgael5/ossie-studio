@@ -22,10 +22,11 @@ from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from ossie_studio.spaces.service import db_get_space
 from tests.mcp_helpers import call_tool, mcp_client, tool_names
-from tests.raw_helpers import forge_collect, forge_edit_with_raw, store_raw
+from tests.raw_helpers import forge_collect, store_raw
 from tests.space_fixture import (
     ApiSpace,
     admin_workdir,
+    forge_edit,
     make_api_space,
 )
 
@@ -324,9 +325,9 @@ async def test_revue_appliquee_dans_le_brouillon(app: FastAPI, space: ApiSpace) 
 
 async def test_revue_perimee_refusee_sans_ecriture(app: FastAPI, space: ApiSpace) -> None:
     first = await _ok(app, AGENT, "get_review", _ids(space, branch="draft"))
-    await forge_edit_with_raw(
-        space, {"sources/ventes/raw/order.schema.yaml": json.dumps({"title": "Order"})}
-    )
+    # La branche publiée bouge. Une collecte ne la fait plus bouger : elle n'écrit
+    # qu'en base (ticket 1e5b3664).
+    forge_edit(space, {"notes/autre.md": "publié ailleurs\n"})
     before = await _draft_paths(app, space)
     stale = await _refusal(app, AGENT, "apply_review", _ids(space, head_sha=first["head_sha"]))
     assert stale["error"] == "review_stale"
@@ -460,8 +461,7 @@ async def test_routes_de_l_ecran_inchangees(
         f"{base}/review/apply", json={"head_sha": review["head_sha"], "advance": False}
     )
     assert legacy.status_code == 422  # l'option `advance` n'existe plus
-    await forge_edit_with_raw(
-        space, {"sources/ventes/raw/order.schema.yaml": json.dumps({"title": "Order"})}
-    )
+    # La branche publiée bouge (une collecte ne la fait plus bouger, ticket 1e5b3664).
+    forge_edit(space, {"notes/autre.md": "publié ailleurs\n"})
     stale = await client.post(f"{base}/review/apply", json={"head_sha": review["head_sha"]})
     assert stale.status_code == 409 and stale.json()["error"] == "review_stale"

@@ -24,9 +24,10 @@ Règles communes :
   (les types raw sont en lecture seule).
 - **Brouillon** : raw ne dépend ni de la branche ni du brouillon ; un document pris en
   base n'est jamais `unpublished`, la réponse est la même en `draft` et en vue publiée.
-- **Ancres** : les `<module>.view.yaml` portent les ancres déplacées à l'écran, travail
-  humain écrit dans le brouillon (ticket a1fd0663) : la vue de la personne l'emporte sur
-  la base, comme à la collecte et dans `with_raw` (`from_database`).
+- **Ancres** : les `<module>.view.yaml` portent les ancres choisies à l'écran (ticket
+  a1fd0663), travail humain rangé dans Git hors de raw (`sources/<source>/views/`,
+  ticket 1e5b3664) : ils se lisent dans la vue de la personne ; les liens du module se
+  calculent depuis son schéma en base (`read_module_view`).
 """
 
 from __future__ import annotations
@@ -43,7 +44,6 @@ from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface import document_type_lists as lists
 from ossie_studio.mcp_surface.document_type_base import Document, Location
 from ossie_studio.mcp_surface.document_type_stores import ReadOnlyStore, module_view_document
-from ossie_studio.parsers.application import is_view_name, key_of
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, source_rel_dir
@@ -66,11 +66,10 @@ class RawReader(Protocol):
 
 def from_database(path: str) -> bool:
     """Vrai pour un fichier que `with_raw` prend en base : tout fichier de
-    `sources/<source>/raw/`, sauf les `.view.yaml` des modules (la vue de la personne
-    l'emporte). Même règle que `with_raw`, isolée ici pour les marques du brouillon."""
+    `sources/<source>/raw/`. Même règle que `with_raw`, isolée ici pour les marques du
+    brouillon."""
     parts = path.split("/", 3)
-    is_raw = len(parts) == 4 and parts[0] == SOURCES_DIR and parts[2] == RAW_DIR
-    return is_raw and not is_view_name(parts[3])
+    return len(parts) == 4 and parts[0] == SOURCES_DIR and parts[2] == RAW_DIR
 
 
 def raw_rel(path: str) -> tuple[str, str]:
@@ -141,13 +140,13 @@ async def read_entry_point(
 async def read_module_view(
     conn: asyncpg.Connection, bv: BranchView, location: Location
 ) -> Document | None:
-    """La vue d'un module : son schéma et les cibles de ses liens en base ; son
-    `.view.yaml`, celui de la vue lue s'il y est (ancres de la personne), sinon celui de
-    la base (version : empreinte Git du fichier de la vue, ou empreinte du contenu en
-    base)."""
+    """La vue d'un module : son schéma et les cibles de ses liens en base ; ses ancres
+    choisies, le `.view.yaml` de la vue lue sous `sources/<source>/views/` (version :
+    son empreinte Git ; vide sans fichier, tout en `auto`)."""
     assert location.path is not None
-    source, rel = raw_rel(location.path)
-    schema = await raw_object(conn, bv, source, f"{key_of(rel)}{SCHEMA_SUFFIX}")
+    source = str(location.identity["source"])
+    key = str(location.identity["module"])
+    schema = await raw_object(conn, bv, source, f"{key}{SCHEMA_SUFFIX}")
     if schema is None:
         return None
     present = {
@@ -159,13 +158,7 @@ async def read_module_view(
         return file.read_bytes() if file.is_file() else None
 
     data = await bv.read(person_view)
-    view: tuple[bytes, str] | None = None
-    if data is not None:
-        view = (data, git_blob_sha(data))
-    else:
-        stored = await db_get_raw_object(conn, bv.space.id, source, rel)
-        if stored is not None:
-            view = (stored.current.content.encode("utf-8"), stored.current.checksum)
+    view = (data, git_blob_sha(data)) if data is not None else None
     return module_view_document(
         location.path, schema.content.encode("utf-8"), present.__contains__, view
     )

@@ -236,7 +236,6 @@ async def _collect(collector: SourceCollector, space: GitSpace, url: str):  # ty
         source_branch="main",
         source_username="x",
         source_token=None,
-        author_name="a@a",
         author_email="a@a",
         force=False,
         parsers=["sqlserver-projet"],
@@ -272,7 +271,8 @@ async def test_collecte_module_objets_et_fonctions(
         4,
     )
     # Sans changement : rien n'est réécrit.
-    assert (await _collect(collector, space, url)).local_commit is None
+    again = await _collect(collector, space, url)
+    assert (again.added, again.modified, again.deleted) == (0, 0, 0)
     # Une procédure retirée : elle quitte les fonctions du module.
     (work / f"{FOLDER}/Programmabilite/Purger.sql").unlink()
     _push(work)

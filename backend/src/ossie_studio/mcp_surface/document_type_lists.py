@@ -122,6 +122,7 @@ from ossie_studio.sources.paths import (
     ASSETS_DIR,
     MANIFEST_FILENAME,
     SOURCES_DIR,
+    VIEWS_DIR,
     is_valid_source_slug,
     source_rel_dir,
 )
@@ -1163,7 +1164,8 @@ def module_views(root: Path, query: ListQuery) -> list[Item]:
     wanted_key = raw_key_of(wanted) if isinstance(wanted, str) else None
     out = []
     for source in _sources(provider, query):
-        directory = f"{source_rel_dir(source)}/{RAW_DIR}"
+        # Les ancres sous `views/`, le schéma du module sous `raw/` (ticket 1e5b3664).
+        directory = f"{source_rel_dir(source)}/{VIEWS_DIR}"
         folder = root / directory
         if not folder.is_dir():
             continue
@@ -1178,7 +1180,7 @@ def module_views(root: Path, query: ListQuery) -> list[Item]:
             if not chosen:
                 continue
             title = ""
-            schema = folder / f"{key}.schema.yaml"
+            schema = root / source_rel_dir(source) / RAW_DIR / f"{key}.schema.yaml"
             if schema.is_file():
                 try:
                     data = load_schema(schema.read_bytes())
@@ -1198,15 +1200,15 @@ def module_views(root: Path, query: ListQuery) -> list[Item]:
 
 def module_views_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
     """`module_views`, tirée de l'index des documents et de raw en base (ticket
-    69c297b7) : les ancres choisies d'une vue sont ses faits `raw_view` (les liens qui
-    ne sont pas tout en `auto`), son titre celui du schéma du module. Une vue de la
-    personne l'emporte sur celle de la base (`with_raw`)."""
+    69c297b7) : les ancres choisies d'une vue sont les faits `module_view` de son fichier
+    sous `views/` (les liens qui ne sont pas tout en `auto`, ticket 1e5b3664), son titre
+    celui du schéma du module en base."""
     provider = _IndexSources(snap)
     wanted = query.identity.get("module")
     wanted_key = raw_key_of(wanted) if isinstance(wanted, str) else None
     out = []
     for source in _sources(provider, query):
-        directory = f"{source_rel_dir(source)}/{RAW_DIR}"
+        directory = f"{source_rel_dir(source)}/{VIEWS_DIR}"
         prefix = f"{directory}/"
         names = sorted(
             path[len(prefix) :]
@@ -1218,10 +1220,11 @@ def module_views_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
             if wanted_key is not None and key != wanted_key:
                 continue
             path = f"{directory}/{name}"
-            chosen = sorted(str(a[0]) for a in _fact(snap, path, "raw_view") or [])
+            chosen = sorted(str(a[0]) for a in _fact(snap, path, "module_view") or [])
             if not chosen:
                 continue
-            doc = (_fact(snap, f"{directory}/{key}.schema.yaml", "raw_schema") or {}).get("doc")
+            schema = f"{source_rel_dir(source)}/{RAW_DIR}/{key}.schema.yaml"
+            doc = (_fact(snap, schema, "raw_schema") or {}).get("doc")
             title = str(doc.get("title") or "") if isinstance(doc, dict) else ""
             out.append(
                 Item(

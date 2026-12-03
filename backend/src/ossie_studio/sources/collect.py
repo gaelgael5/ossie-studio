@@ -34,19 +34,23 @@ from ossie_studio.parsers.graphql import inspect_contract as inspect_graphql
 from ossie_studio.parsers.openapi import FoundContract, inspect_contract
 from ossie_studio.parsers.registry import contract_plugins, diagram_plugins, select_code_plugins
 from ossie_studio.parsers.wsdl import inspect_contract as inspect_wsdl
-from ossie_studio.sources.collect_core import RAW_DIR, checksum
+from ossie_studio.sources.collect_core import checksum
 from ossie_studio.sources.contract_links import sync_contract_links
 from ossie_studio.sources.csharp_modules import csharp_module_actions
 from ossie_studio.sources.download import SourceDownloader, SourceDownloadError
 from ossie_studio.sources.jvm_modules import jvm_module_actions, read_jvm_projects
 from ossie_studio.sources.module_functions import sync_module_functions
-from ossie_studio.sources.module_views import sync_module_views
 from ossie_studio.sources.npm_modules import npm_module_actions, read_npm_projects
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR
 from ossie_studio.sources.progress import CollectProgress
 from ossie_studio.sources.python_modules import python_module_actions, read_python_projects
 from ossie_studio.sources.raw_index import db_refresh_raw_facts
-from ossie_studio.sources.raw_store import CollectionInfo, db_load_raw_files, db_store_collection
+from ossie_studio.sources.raw_store import (
+    CollectionInfo,
+    db_delete_raw,
+    db_load_raw_files,
+    db_store_collection,
+)
 from ossie_studio.sources.schema_resolve import (
     ProjectMap,
     SchemaIndex,
@@ -82,8 +86,10 @@ class FileStatus:
 
 @dataclass
 class CollectReport:
+    """Le compte rendu d'une collecte. Plus de commit local depuis la bascule (ticket
+    1e5b3664) : la collecte n'écrit que dans la base, le brouillon ne change pas."""
+
     source_commit: str
-    local_commit: str | None
     added: int
     modified: int
     deleted: int
@@ -174,25 +180,6 @@ def _read_source_files(
     return files
 
 
-def _raw_dir(work_copy: Path, source_slug: str) -> Path:
-    return work_copy / SOURCES_DIR / source_slug / RAW_DIR
-
-
-def _read_view_files(work_copy: Path, source_slug: str) -> dict[str, str]:
-    """Les `.view.yaml` des modules dans `raw/` de la vue (chemin relatif → texte) :
-    les ancres déplacées à l'écran (ticket a1fd0663) y sont du travail humain, écrit
-    dans le brouillon de la personne. Tant qu'elles vivent sous `raw/`, la vue de la
-    personne fait foi sur la base pour ces fichiers."""
-    raw = _raw_dir(work_copy, source_slug)
-    if not raw.is_dir():
-        return {}
-    return {
-        path.relative_to(raw).as_posix(): path.read_text(encoding="utf-8")
-        for path in sorted(raw.rglob("*"))
-        if path.is_file() and is_view_name(path.name)
-    }
-
-
 class _RawSnapshot(RawAccess):
     """Accès lecture seule à `raw/` depuis un instantané en mémoire."""
 
@@ -228,40 +215,30 @@ def _next_raw_state(
     return after
 
 
-def _mirror_raw(
-    work_copy: Path,
+async def _source_declared(
+    workdir: DraftWorkdir,
+    space: GitSpace,
+    branch_slug: str,
+    space_username: str,
+    space_token: str | None,
     source_slug: str,
-    files: dict[str, str],
-    *,
-    require_manifest: bool = False,
-) -> None:
-    """Recopie l'état raw de la source (celui de la base) dans `raw/` de la vue : un
-    fichier écrit s'il diffère, retiré s'il n'est plus produit. `raw/` reste ainsi le
-    reflet de la dernière collecte de l'espace, quelle que soit la branche qui l'a
-    lancée — jusqu'à la bascule où la collecte n'écrira plus dans le dépôt (ticket
-    1e5b3664). Les plugins ne touchent jamais au disque eux-mêmes."""
-    # Source supprimée dans le brouillon pendant la collecte (ticket 8d1c07a3) : rien
-    # n'est écrit, sinon le raw recréerait un dossier de source sans manifeste. Le
-    # contrôle a lieu ici, dans l'écriture même, où la vue est celle du moment.
-    # `require_manifest` : posé par la collecte de l'application ; le collecteur seul
-    # (tests, outils) écrit dans une copie qui n'a pas toujours de manifeste.
-    manifest = work_copy / SOURCES_DIR / source_slug / MANIFEST_FILENAME
-    if require_manifest and not manifest.is_file():
-        raise CollectionError("source_not_found")
-    raw = _raw_dir(work_copy, source_slug)
-    present = (
-        {p.relative_to(raw).as_posix() for p in raw.rglob("*") if p.is_file()}
-        if raw.is_dir()
-        else set()
-    )
-    for path, content in sorted(files.items()):
-        target = raw / path
-        if path in present and target.read_text(encoding="utf-8") == content:
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
-    for path in sorted(present - files.keys()):
-        (raw / path).unlink(missing_ok=True)
+) -> bool:
+    """La vue de la personne qui collecte déclare-t-elle encore la source (son
+    manifeste) ? Lève CollectionError si la vue ne se lit pas."""
+    manifest = f"{SOURCES_DIR}/{source_slug}/{MANIFEST_FILENAME}"
+    try:
+        return bool(
+            await workdir.read_branch(
+                space.id,
+                branch_slug,
+                space.repo_url,
+                space_username,
+                space_token,
+                lambda wc: (wc / manifest).is_file(),
+            )
+        )
+    except WorkdirError as exc:
+        raise CollectionError(exc.code) from None
 
 
 @dataclass
@@ -292,14 +269,16 @@ class _Aggregate:
 
 class SourceCollector:
     """Orchestre une collecte : état raw de la source en base → inventaire des
-    fichiers → exécution des plugins **en série** → nouvel état raw, inscrit en base
-    et recopié dans le brouillon. Raw est par espace (ticket 8f46251b) : un verrou
-    par (espace, source) garantit une seule collecte à la fois sur une même source,
-    quelle que soit la branche qui la lance."""
+    fichiers → exécution des plugins **en série** → nouvel état raw, inscrit en base.
+    Raw est par espace (ticket 8f46251b) : un verrou par (espace, source) garantit une
+    seule collecte à la fois sur une même source, quelle que soit la branche qui la
+    lance. La collecte n'écrit rien dans le dépôt de travail ni dans le brouillon
+    (ticket 1e5b3664) : c'est une action partagée, dont le résultat se lit en base."""
 
     def __init__(self, downloader: SourceDownloader, pool: asyncpg.Pool) -> None:
-        # La copie de travail n'est plus fixée ici : chaque collecte reçoit celle
-        # de la personne qui la lance (DraftWorkdir), et écrit dans SON brouillon.
+        # La copie de travail n'est plus fixée ici : chaque collecte reçoit celle de la
+        # personne qui la lance (DraftWorkdir), pour vérifier que sa vue déclare encore
+        # la source (`require_manifest`) ; elle n'y écrit rien.
         self._downloader = downloader
         self._pool = pool
         self._locks: dict[str, asyncio.Lock] = {}
@@ -320,7 +299,7 @@ class SourceCollector:
     async def _run(
         self,
         *,
-        workdir: DraftWorkdir,
+        workdir: DraftWorkdir | None,
         space: GitSpace,
         branch_slug: str,
         branch_label: str,
@@ -329,13 +308,11 @@ class SourceCollector:
         source_slug: str,
         source_files: dict[str, bytes],
         plugins: list[Plugin],
-        author_name: str,
         author_email: str,
         force: bool,
         source_commit: str,
         start: float,
         plugin_params: dict[str, dict[str, str]],
-        commit_descriptor: str = "",
         progress: CollectProgress | None = None,
         require_manifest: bool = False,
         conn: asyncpg.Connection | None = None,
@@ -343,22 +320,9 @@ class SourceCollector:
         progress = progress or CollectProgress()
         progress.scanned = len(source_files)
         # 1. État raw de la source en base (index et sorties des plugins) : celui de sa
-        # dernière collecte dans l'espace, accès lecture seule pour les plugins. Les
-        # ancres des vues de modules, travail humain, sont celles de la vue.
+        # dernière collecte dans l'espace, accès lecture seule pour les plugins.
         async with self._db(conn) as db:
-            raw_before = await db_load_raw_files(db, space.id, source_slug)
-        try:
-            view_files = await workdir.read_branch(
-                space.id,
-                branch_slug,
-                space.repo_url,
-                space_username,
-                space_token,
-                lambda wc: _read_view_files(wc, source_slug),
-            )
-        except WorkdirError as exc:
-            raise CollectionError(exc.code) from None
-        raw_files = {**raw_before, **view_files}
+            raw_files = await db_load_raw_files(db, space.id, source_slug)
         raw = _RawSnapshot(raw_files)
 
         # 2. Inventaire des fichiers source (la table de travail), avec leur crc.
@@ -462,40 +426,25 @@ class SourceCollector:
         )
         # Points d'entrée HTTP ↔ opérations des contrats OpenAPI de la source :
         # l'état au contrat va dans les `.extend.yaml` (le contrat n'est pas touché).
+        # Les liens des modules ne s'écrivent pas : ils se calculent à la lecture depuis
+        # les modules, et leurs ancres choisies vivent hors de raw (`module_views`).
         writes = await asyncio.to_thread(sync_contract_links, raw_files, writes, deletes)
-        # Cartographie applicative : les `.view` des modules suivent les modules et
-        # leurs dépendances, par ajouts et suppressions (jamais réécrits en entier).
-        writes, deletes = await asyncio.to_thread(sync_module_views, raw_files, writes, deletes)
 
-        # 5. Nouvel état raw : recopié dans le brouillon (un commit local au plus),
-        # puis inscrit en base. Dans cet ordre : une source supprimée du brouillon
-        # pendant la collecte refuse l'écriture, et la base n'est pas touchée.
-        after = _next_raw_state(raw_files, writes, deletes)
-        descripteur = commit_descriptor or (f" {source_commit[:7]}" if source_commit else "")
-        message = (
-            f"collecte {source_slug}{descripteur} : +{agg.added} ~{agg.modified} -{agg.deleted}"
-        )
+        # 5. Nouvel état raw, inscrit en base : le brouillon n'est pas touché (ticket
+        # 1e5b3664). Un `.view.yaml` laissé en base par une collecte d'avant la bascule
+        # n'est pas repris.
+        after = {
+            path: content
+            for path, content in _next_raw_state(raw_files, writes, deletes).items()
+            if not is_view_name(path)
+        }
         progress.enter("write")
-        try:
-            local_commit = await workdir.commit_to_branch(
-                space.id,
-                branch_slug,
-                space.repo_url,
-                space_username,
-                space_token,
-                author_name,
-                author_email,
-                message,
-                lambda wc: _mirror_raw(wc, source_slug, after, require_manifest=require_manifest),
-            )
-        except WorkdirError as exc:
-            raise CollectionError(exc.code) from None
         async with self._db(conn) as db:
             await db_store_collection(
                 db,
                 space.id,
                 source_slug,
-                before=raw_before,
+                before=raw_files,
                 after=after,
                 info=CollectionInfo(
                     source_head=source_commit,
@@ -511,6 +460,20 @@ class SourceCollector:
             # Faits des fichiers changés (Explorateur, curation, listes de l'agent) :
             # calculés ici, dans la tâche de collecte, plutôt qu'à la première lecture.
             await db_refresh_raw_facts(db, space.id, source_slug)
+        # Source supprimée dans le brouillon pendant la collecte (ticket 8d1c07a3) : sa
+        # suppression a retiré son raw de la base (ticket 1e5b3664), la collecte ne doit
+        # pas l'y remettre. Le contrôle vient après l'inscription : une suppression
+        # arrivée avant lui est vue ici, une suppression arrivée après retire elle-même
+        # ce qui vient d'être inscrit. `require_manifest` : posé par la collecte de
+        # l'application ; le collecteur seul (tests, outils) collecte sans vue.
+        if require_manifest:
+            assert workdir is not None, "require_manifest sans copie de travail"
+            if not await _source_declared(
+                workdir, space, branch_slug, space_username, space_token, source_slug
+            ):
+                async with self._db(conn) as db:
+                    await db_delete_raw(db, space.id, source_slug)
+                raise CollectionError("source_not_found")
 
         progress.finish()
         log.info(
@@ -535,7 +498,6 @@ class SourceCollector:
         ]
         return CollectReport(
             source_commit=source_commit,
-            local_commit=local_commit,
             added=agg.added,
             modified=agg.modified,
             deleted=agg.deleted,
@@ -552,7 +514,7 @@ class SourceCollector:
     async def collect(
         self,
         *,
-        workdir: DraftWorkdir,
+        workdir: DraftWorkdir | None,
         space: GitSpace,
         branch_slug: str,
         branch_label: str,
@@ -563,7 +525,6 @@ class SourceCollector:
         source_branch: str,
         source_username: str,
         source_token: str | None,
-        author_name: str,
         author_email: str,
         force: bool,
         parsers: list[str] | None = None,
@@ -609,7 +570,6 @@ class SourceCollector:
                 source_slug=source_slug,
                 source_files=source_files,
                 plugins=select_code_plugins(parsers),
-                author_name=author_name,
                 author_email=author_email,
                 force=force,
                 source_commit=source_commit,
@@ -738,7 +698,7 @@ class SourceCollector:
     async def collect_sql(
         self,
         *,
-        workdir: DraftWorkdir,
+        workdir: DraftWorkdir | None,
         space: GitSpace,
         branch_slug: str,
         branch_label: str,
@@ -751,7 +711,6 @@ class SourceCollector:
         secret_value: str,
         schemas: list[str] | None,
         exclusions: list[str] | None,
-        author_name: str,
         author_email: str,
         force: bool,
         progress: CollectProgress | None = None,
@@ -759,8 +718,9 @@ class SourceCollector:
         conn: asyncpg.Connection | None = None,
     ) -> CollectReport:
         """Collecte une source base : lit le catalogue (lecture seule, structure
-        seulement), transforme chaque objet en schéma. `source_commit` vide : il
-        n'y a pas de dépôt descendu, l'original est la définition normalisée lue."""
+        seulement), transforme chaque objet en schéma, inscrit en base comme la collecte
+        d'une source Git. `source_commit` vide : il n'y a pas de dépôt descendu,
+        l'original est la définition normalisée lue."""
         key = f"{space.id}/{source_slug}"
         async with self._lock(key):
             start = time.monotonic()
@@ -783,13 +743,11 @@ class SourceCollector:
                 source_slug=source_slug,
                 source_files=source_files,
                 plugins=[sql_extractor(dialect)],
-                author_name=author_name,
                 author_email=author_email,
                 force=force,
                 source_commit="",
                 start=start,
                 plugin_params={},
-                commit_descriptor=" (catalogue)",
                 progress=progress,
                 require_manifest=require_manifest,
                 conn=conn,

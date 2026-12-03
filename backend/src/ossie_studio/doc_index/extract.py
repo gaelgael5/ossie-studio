@@ -441,7 +441,8 @@ def _raw_diagram(m: re.Match[str], data: bytes) -> IndexedFile:
 
 
 def _module_view(m: re.Match[str], data: bytes) -> IndexedFile:
-    """La vue d'un module (ticket 34bfd05b) : elle cite le schéma raw de son module."""
+    """La vue d'un module (ticket 34bfd05b), ses ancres choisies rangées hors de raw
+    (`views/`, ticket 1e5b3664) : elle cite le schéma raw de son module."""
     source, key = m["source"], m["key"]
     document = IndexedDocument("vue_module", {"source": source, "module": key}, key)
     keys = [doc_key("vue_module", source, key)]
@@ -586,7 +587,7 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
         _raw_extend,
     ),
     (
-        re.compile(rf"^sources/(?P<source>{_SLUG})/raw/(?P<key>module-{_SLUG})\.view\.yaml$"),
+        re.compile(rf"^sources/(?P<source>{_SLUG})/views/(?P<key>module-{_SLUG})\.view\.yaml$"),
         _module_view,
     ),
     (

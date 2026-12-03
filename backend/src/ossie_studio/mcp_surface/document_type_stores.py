@@ -68,8 +68,10 @@ from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import model_key
 from ossie_studio.referentiels.repo import read_referentiel, write_referentiel
 from ossie_studio.referentiels.values import check_values, key_of
+from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import read_tri_rules_raw, set_tri_rules_fn
 from ossie_studio.sources.curation_actions import clean_tri_rules
+from ossie_studio.sources.paths import source_rel_dir
 from ossie_studio.sources.tri import validate_tri_rules
 
 # Champs d'un objet de cartographie (format du fichier), dans l'ordre d'écriture.
@@ -865,14 +867,15 @@ class ModuleViewStore:
 
     def read(self, root: Path, location: Location) -> Document | None:
         assert location.path is not None
-        folder, _sep, name = location.path.rpartition("/")
-        schema_file = root / folder / f"{application.key_of(name)}{SCHEMA_SUFFIX}"
+        # Les ancres sous `views/`, le module et ses cibles sous `raw/` (ticket 1e5b3664).
+        raw = root / source_rel_dir(str(location.identity["source"])) / RAW_DIR
+        schema_file = raw / f"{location.identity['module']}{SCHEMA_SUFFIX}"
         file = root / location.path
         data = file.read_bytes() if file.is_file() else None
         return module_view_document(
             location.path,
             schema_file.read_bytes() if schema_file.is_file() else None,
-            lambda target: (root / folder / target).is_file(),
+            lambda target: (raw / target).is_file(),
             (data, git_blob_sha(data)) if data is not None else None,
         )
 

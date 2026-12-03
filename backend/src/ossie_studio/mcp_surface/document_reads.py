@@ -359,7 +359,8 @@ def _listed(
     }
     # Même marque qu'à la lecture, pour tout type : un fichier raw est pris en base (types
     # raw, copie d'un contrat ou d'un document marqué depuis raw — ticket fe9b62bd), jamais
-    # `unpublished`, même si la collecte le recopie encore dans le brouillon.
+    # `unpublished`, même s'il en reste une copie dans le dépôt (d'avant la bascule,
+    # ticket 1e5b3664).
     if any(_unpublished(bv, p) for p in (item.path, *item.related)):
         out["unpublished"] = True
     if item.changes_under is not None:

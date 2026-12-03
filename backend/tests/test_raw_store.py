@@ -291,14 +291,14 @@ def test_fusion_d_une_vue_avec_le_raw_de_la_base() -> None:
         "sources/api/manifest.yaml": ("m", {"manifest": {}}),
         "sources/api/assets/a.schema.yaml": ("x", None),
         "sources/api/raw/a.schema.yaml": ("ancien", None),  # raw resté dans le dépôt
-        "sources/api/raw/module-app.view.yaml": ("ancres", {"raw_view": [["b", "top:1", "auto"]]}),
+        "sources/api/raw/module-app.view.yaml": ("ancien", None),  # vue d'avant la bascule
+        "sources/api/views/module-app.view.yaml": ("ancres", {"module_view": [["b", "top:1"]]}),
         "governance/tags.yaml": ("g", None),
     }
     raw = RawIndex(
         digest="d",
         files={
             "sources/api/raw/a.schema.yaml": ("base", {"raw_schema": {}}),
-            "sources/api/raw/module-app.view.yaml": ("auto", {"raw_view": []}),
             "sources/api/raw/b.schema.yaml": ("b", None),
         },
         previous={},
@@ -306,8 +306,10 @@ def test_fusion_d_une_vue_avec_le_raw_de_la_base() -> None:
     merged = with_raw(view, raw)
     assert merged["sources/api/raw/a.schema.yaml"] == ("base", {"raw_schema": {}})
     assert merged["sources/api/raw/b.schema.yaml"] == ("b", None)
-    # Les ancres choisies dans le brouillon l'emportent sur celles de la base.
-    assert merged["sources/api/raw/module-app.view.yaml"][0] == "ancres"
+    # Plus de cas particulier pour les `.view.yaml` (ticket 1e5b3664) : sous raw/, la
+    # vue n'apporte rien ; les ancres choisies vivent sous views/, gardées telles quelles.
+    assert "sources/api/raw/module-app.view.yaml" not in merged
+    assert merged["sources/api/views/module-app.view.yaml"][0] == "ancres"
     assert merged["sources/api/manifest.yaml"][0] == "m"
     assert merged["governance/tags.yaml"][0] == "g"
     assert merged["sources/api/assets/a.schema.yaml"][0] == "x"

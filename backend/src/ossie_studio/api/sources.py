@@ -326,7 +326,8 @@ async def delete_branch_source(
         await delete_source(
             workdir, space, branch_slug, username, token, user.email, user.email, slug
         )
-        # Publiée, son index et son code restent jusqu'à la publication (822c2080).
+        # Raw retiré de la base et code descendu supprimé tout de suite (1e5b3664) ;
+        # publiée, son index reste jusqu'à la publication (822c2080).
         await actions.after_source_deleted(
             conn, downloader, workdir, space, branch_slug, username, token, slug
         )

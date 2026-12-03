@@ -23,12 +23,13 @@ from ossie_studio.parsers.openapi_full import (
     readable_contract,
 )
 from ossie_studio.sources.collect import SourceCollector
-from ossie_studio.sources.exclusion_prune import prune_excluded_raw
+from ossie_studio.sources.exclusion_prune import db_prune_excluded_raw
 from ossie_studio.sources.explorer import (
     FAMILY_OPENAPI,
     build_source_index,
     subtree_file_counts,
 )
+from ossie_studio.sources.raw_store import db_load_raw_files
 from tests.raw_helpers import forge_collect
 from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_collect_service import _base_branch, _make_bare_with, _push, _raw, setup
@@ -205,11 +206,13 @@ async def test_exclure_un_repertoire_retire_la_copie_du_contrat(
     await _base_branch(collector, space)
     url, _ = _make_bare_with(tmp_path, "src", {"api/colis/colis.yaml": _CONTRAT_RICHE})
     await _collect(collector, space, url)
-    raw = _raw(tmp_path, space)
-    view = raw.parent.parent.parent
-    removed = prune_excluded_raw(view, "api", ["api"])
+    # Raw en base, seule copie depuis la bascule (ticket 1e5b3664) : l'exclusion l'y élague.
+    async with collector._pool.acquire() as conn:
+        removed = await db_prune_excluded_raw(conn, space.id, "api", ["api"])
+        stored = await db_load_raw_files(conn, space.id, "api")
     assert f"contracts/api/colis/{FULL_CONTRACT_NAME}" in removed
-    assert parse_contracts_index((raw / CONTRACTS_INDEX).read_text(encoding="utf-8")) == {}
+    assert f"contracts/api/colis/{FULL_CONTRACT_NAME}" not in stored
+    assert parse_contracts_index(stored[CONTRACTS_INDEX]) == {}
 
 
 # --- API -------------------------------------------------------------------------
