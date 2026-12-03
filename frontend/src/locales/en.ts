@@ -4944,6 +4944,9 @@ export const en = {
       review_not_ready: 'The golden rule is not satisfied on the “base + branch” view: the publication cannot be merged.',
       review_branch_missing: 'This publication’s branch no longer exists on the forge.',
       generic: 'Something went wrong ({{code}})',
+      server_unreadable:
+        'The server did not return a readable response (status {{status}}), probably because it did not answer in time. The operation may have succeeded: check before trying again.',
+      server_unreachable: 'The server could not be reached (network failure). The operation may have succeeded: check before trying again.',
       forbidden: 'Access denied.',
       unauthenticated: 'You must be signed in.',
       not_found: 'Not found.',

@@ -31,15 +31,37 @@ export function governancePath(path: string): string {
   return `/api/spaces/${space}/branches/${branch}/governance/${path.slice(GOVERNANCE.length)}`
 }
 
+// Une réponse qui n'est pas du JSON (page HTML 504 d'un proxy dont le délai est
+// dépassé) ou une coupure réseau ne dit pas si l'opération a abouti (ticket 00e3c301 :
+// la suppression d'une grosse source finissait côté serveur après le 504). Elles
+// deviennent des erreurs nommées, que l'écran traduit au lieu de « (unknown) ».
+async function send(input: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init)
+  } catch (error) {
+    if (error instanceof TypeError) throw new ApiRequestError({ error: 'server_unreachable' }, 0)
+    throw error
+  }
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const text = await response.text()
+  if (!text) return {}
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new ApiRequestError({ error: 'server_unreadable', error_args: { status: response.status } }, response.status)
+  }
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   mergeViewBeforeWrite(path, init?.method)
-  const response = await fetch(withDraftView(governancePath(path), init?.method), {
+  const response = await send(withDraftView(governancePath(path), init?.method), {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   })
   if (response.status === 204) return undefined as T
-  const text = await response.text()
-  const body = text ? JSON.parse(text) : {}
+  const body = await readJson(response)
   if (!response.ok) throw new ApiRequestError(body as ApiErrorBody, response.status)
   return body as T
 }
@@ -48,20 +70,16 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
  * frontière, jamais `application/json`. */
 async function apiUpload<T>(path: string, form: FormData, method = 'PUT'): Promise<T> {
   mergeViewBeforeWrite(path, method)
-  const response = await fetch(withDraftView(governancePath(path), method), { method, body: form })
-  const text = await response.text()
-  const body = text ? JSON.parse(text) : {}
+  const response = await send(withDraftView(governancePath(path), method), { method, body: form })
+  const body = await readJson(response)
   if (!response.ok) throw new ApiRequestError(body as ApiErrorBody, response.status)
   return body as T
 }
 
 /** Un fichier rendu par le serveur (compte rendu CSV…) ; une erreur reste du JSON. */
 async function apiDownload(path: string, form: FormData): Promise<Blob> {
-  const response = await fetch(withDraftView(governancePath(path), 'POST'), { method: 'POST', body: form })
-  if (!response.ok) {
-    const text = await response.text()
-    throw new ApiRequestError((text ? JSON.parse(text) : {}) as ApiErrorBody, response.status)
-  }
+  const response = await send(withDraftView(governancePath(path), 'POST'), { method: 'POST', body: form })
+  if (!response.ok) throw new ApiRequestError((await readJson(response)) as ApiErrorBody, response.status)
   return response.blob()
 }
 

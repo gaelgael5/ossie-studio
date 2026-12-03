@@ -63,6 +63,15 @@ async def show_files(
     """Contenu de chaque chemin à `rev` (None s'il n'y existe pas), en UN seul
     processus `git cat-file --batch` : une collecte touche des milliers de
     fichiers, un `git show` par fichier coûterait des dizaines de secondes."""
+    blobs = await show_blobs(cwd, env, rev, paths)
+    return {p: (b.decode("utf-8", "replace") if b is not None else None) for p, b in blobs.items()}
+
+
+async def show_blobs(
+    cwd: Path, env: dict[str, str], rev: str, paths: list[str]
+) -> dict[str, bytes | None]:
+    """`show_files` en octets, tels quels (l'index des documents garde les empreintes
+    des octets publiés, ticket 00e3c301)."""
     if not paths:
         return {}
     proc = await asyncio.create_subprocess_exec(
@@ -79,7 +88,7 @@ async def show_files(
     # il est simplement donné absent.
     asked = [p for p in paths if "\n" not in p]
     out, _ = await proc.communicate("".join(f"{rev}:{p}\n" for p in asked).encode())
-    result: dict[str, str | None] = dict.fromkeys(paths)
+    result: dict[str, bytes | None] = dict.fromkeys(paths)
     pos = 0
     for path in asked:
         end = out.index(b"\n", pos)
@@ -88,7 +97,7 @@ async def show_files(
         if len(header) == 3 and header[2].isdigit():  # objet trouvé (blob, ou dossier)
             size = int(header[2])
             if header[1] == "blob":
-                result[path] = out[pos : pos + size].decode("utf-8", "replace")
+                result[path] = out[pos : pos + size]
             pos += size + 1  # contenu puis saut de ligne final
         # « missing » : une seule ligne, rien à sauter
     return result

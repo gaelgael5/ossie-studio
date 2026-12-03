@@ -4950,6 +4950,9 @@ export const fr = {
       review_not_ready: 'La règle d’or n’est pas satisfaite sur la vue « base + branche » : la publication ne peut pas être fusionnée.',
       review_branch_missing: 'La branche de cette publication n’existe plus sur la forge.',
       generic: 'Une erreur est survenue ({{code}})',
+      server_unreadable:
+        'Le serveur n’a pas rendu de réponse lisible (statut {{status}}), sans doute parce qu’il n’a pas répondu à temps. L’opération a pu aboutir : vérifiez avant de recommencer.',
+      server_unreachable: 'Le serveur n’a pas pu être joint (coupure réseau). L’opération a pu aboutir : vérifiez avant de recommencer.',
       forbidden: 'Accès refusé.',
       unauthenticated: 'Vous devez être connecté.',
       not_found: 'Introuvable.',

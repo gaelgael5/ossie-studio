@@ -336,6 +336,7 @@ export function SourcesPage() {
           label={deleting.label}
           onClose={() => setDeleting(null)}
           onDeleted={afterDelete}
+          onRefresh={invalidate}
         />
       ) : null}
       {editing?.kind === 'git' ? (
