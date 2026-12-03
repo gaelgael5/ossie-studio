@@ -229,7 +229,12 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     const v1 = within(versions).getByText('v1').closest('tr') as HTMLElement
     expect(within(v1).getByRole('link', { name: 'Télécharger' })).toHaveAttribute('href', `${BASE}/CTR-COMMANDES/versions/v1/telecharger`)
     await userEvent.click(within(v1).getByRole('button', { name: 'Afficher' }))
-    expect(await screen.findByRole('region', { name: 'Version v1' })).toBeInTheDocument()
+    const shown = await screen.findByRole('region', { name: 'Version v1' })
+    // La version ouverte se télécharge aussi depuis sa vue.
+    expect(await within(shown).findByRole('link', { name: 'Télécharger' })).toHaveAttribute(
+      'href',
+      `${BASE}/CTR-COMMANDES/versions/v1/telecharger`,
+    )
   })
 
   it('déposer une version : analyse, nom proposé, dépôt', async () => {
@@ -296,6 +301,15 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     await userEvent.click(within(readme).getByRole('button', { name: 'Afficher' }))
     const shown = await screen.findByRole('region', { name: 'README du dépôt' })
     expect(within(shown).getByText('Lecture seule (depuis raw)')).toBeInTheDocument()
+    // Le document se télécharge en Markdown, sous sa clé.
+    const created: Blob[] = []
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      created.push(blob)
+      return 'blob:readme'
+    })
+    URL.revokeObjectURL = vi.fn()
+    await userEvent.click(await within(shown).findByRole('button', { name: 'Télécharger' }))
+    expect(await created[0]?.text()).toBe('# Dépôt\n')
     expect(within(shown).queryByRole('button', { name: 'Rédiger' })).not.toBeInTheDocument()
 
     const auth = within(documents).getByText('authentification').closest('tr') as HTMLElement
