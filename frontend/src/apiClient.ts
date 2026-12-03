@@ -1963,7 +1963,16 @@ export interface CartoPropertyValues {
 
 /** Ce que le champ « Contrainte » de l'Inspecteur propose (ticket 1a0b1abb). */
 export interface CartoConstraintTargets {
-  referentiels: { name: string; title: string; key: { name: string; type: string; title: string }[]; error: string | null }[]
+  referentiels: {
+    name: string
+    title: string
+    key: { name: string; type: string; title: string }[]
+    error: string | null
+    /** À usage interne de l'application : non proposé pour être complété (ticket 63337cf5). */
+    internal?: boolean
+    /** Propriétés obligatoires hors clé sans valeur par défaut (ticket 63337cf5). */
+    required_others?: string[]
+  }[]
   types: { slug: string; title: string }[]
   domains: { name: string; label: string }[]
 }

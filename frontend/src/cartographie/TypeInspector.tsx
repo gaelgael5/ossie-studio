@@ -457,6 +457,9 @@ function CartoPropertyInspector({
               propertyType={type === 'array' ? (typeof current.itemType === 'string' ? current.itemType : 'string') : type}
               canCreate={exhaustive.canCreate && !readOnly && Boolean(onConstraint)}
               onClose={() => setShowValues(false)}
+              onCompleted={(referentiel) =>
+                onConstraint?.(name, { property: name, kind: 'referentiel', target: referentiel })
+              }
               onCreated={(referentiel) => {
                 setShowValues(false)
                 // « pour après spécifier la contrainte » : pré-remplie, à enregistrer avec le type.
