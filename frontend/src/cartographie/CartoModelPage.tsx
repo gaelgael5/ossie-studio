@@ -326,6 +326,12 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 setSelection(null)
                 setCounts(null)
               }}
+              // Bug 6b5aa6d4 : l'ancien élément, retiré, n'est plus appelé pendant le
+              // chargement du suivant (boîte à outils, sélection) ; on retombe alors sur le
+              // modèle relu, celui que le nouvel élément est en train de charger.
+              onDetached={() => {
+                element.current = null
+              }}
               onSelection={(next) => {
                 setSelection(next)
                 // Rien de sélectionné : le modèle, compté tel qu'il est dessiné.

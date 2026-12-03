@@ -412,8 +412,14 @@ tel qu'il est écrit : objets et relations retenus, vues, nœuds, connexions). L
 est un document à part (`carto_graphique`), jamais mêlé au modèle.
 
 **Le composant** est servi par l'application sous `/api/archimate`
-(`urban_archimate.mount`, paquet `urban-archimate==0.2.3`) : `urban-archimate.js` et
-le schéma.
+(`urban_archimate.mount`, paquet `urban-archimate==0.2.4`) : `urban-archimate.js` et
+le schéma. Comme tous les composants embarqués (`/api/bpmn`, `/api/dmn`, `/api/sequence`,
+`/api/jslt-editor`), il est servi en `Cache-Control: no-cache` (`editor_assets.py`) et
+chargé avec le repère de construction du frontend (`?v=`, `assetBuild.ts`) : une montée
+de paquet est reprise au rechargement, même sans nouvelle construction du frontend
+(`tests/test_editor_assets.py`). Un modèle rechargé (après « Enregistrer ») recrée
+l'élément ; l'ancien, retiré du document, n'est plus appelé (`onDetached` de
+`ModelDiagram`, bug 6b5aa6d4).
 
 ## Un processus BPMN
 
