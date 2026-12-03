@@ -116,6 +116,33 @@ sur la branche de travail, conflits résolus, tests ciblés relancés, push, sta
   la garde `x-interne` de la surface MCP lit `modele.schema.yaml` pendant une liste par
   l'index.
 
+## Troisième lot du 3 décembre (soir) et PR vers `dev`
+
+`dev` fusionné (1dab9d8 : téléchargement des contrats depuis les raws). Gael a demandé une
+PR vers `dev` à la fin de ce lot.
+
+| Ticket | Statut docflow | Commit sur la branche |
+|---|---|---|
+| a1a25b99 (correction) : la garde `x-interne` de la surface MCP lit le modèle dans l'index (`IndexedReferentiels.internal`) | en_review (statut de Gael) | 894a474 |
+| 39a9960d v2 : termes repérés aussi dans les titres du Markdown | en_review | cf098fa |
+| c56a976a (créé ce jour) : repérage à l'enregistrement des documents Markdown des contrats et des descriptions d'objets, section « Employé dans » | en_review | 9b9dc83 |
+
+- **Décisions de Gael** :
+  - « enchaine sur le repérage des titres de lexique (non sensitive à la case) » ;
+  - puis « je voulais dire à chaque enregistrement de document text markdown et description » (et non Mermaid, ce que j'avais lu d'abord).
+- **Choix retenus, à confirmer à la clôture 7f8b44a8** (questions recopiées dans la clôture) :
+  - rien n'est écrit dans les textes ;
+  - le texte utile est extrait dans l'index (fait `glossary_text`) et la correspondance se calcule à la lecture, sans relire `contrats/` ni `cartographie/` ;
+  - la même règle s'applique en TypeScript et en Python : jeu de cas commun `frontend/src/definitions/glossaryMatch.cases.json`.
+- **Changements liés** :
+  - `INDEXER_VERSION` passe à 20 ;
+  - `read_definitions` est accéléré, de 30 s à 0,01 s avec 1 000 termes, pour les mêmes conflits ;
+  - un document de contrat s'ouvre par `?document=<clé>`.
+- **Redémarrage du conteneur** pendant le travail de l'agent. Le travail non commité a été sauvé par un commit provisoire, puis repris par un second agent. PostgreSQL est à relancer après un redémarrage (`pg_ctlcluster 16 main start`).
+- **Suites après le lot** :
+  - backend complet : 2 911 passés, aucun échec ;
+  - frontend : tsc et eslint propres, 97 tests ciblés passés (définitions, contrats, traductions).
+
 ## Questions ouvertes pour Gael
 1. 4ddec033 : « Depuis raw » demande aussi `sources:read` ; « Cartographie : modifier » doit-il
    suffire (route propre à la cartographie) ?
