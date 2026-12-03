@@ -9,6 +9,7 @@ import { BusyButton } from '../components/BusyButton'
 import { CodeViewer } from '../components/CodeViewer'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
+import { downloadText } from '../components/downloadText'
 import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
 import { MarkdownView } from '../components/MarkdownView'
 import { NoBranchNote } from '../components/NoBranchNote'
@@ -436,7 +437,14 @@ function VersionView({
   const showText = !readable || tab === 'text'
   return (
     <section className="panel oas" aria-label={t('contratVersionView', { name })}>
-      <p className="panel-label">{t('contratVersionView', { name })}</p>
+      <div className="row">
+        <p className="panel-label">{t('contratVersionView', { name })}</p>
+        {data ? (
+          <a className="btn btn-sm" href={api.contratVersionDownloadUrl(spaceId, branchId, contractKey, name)} download>
+            {t('contratDownload')}
+          </a>
+        ) : null}
+      </div>
       <ErrorList messages={version.error ? errorMessages(t, version.error) : []} />
       {data ? (
         <>
@@ -822,6 +830,11 @@ function DocumentView({
       <div className="row">
         <p className="panel-label">{data?.subject ?? documentKey}</p>
         {data && !data.editable ? <span className="badge">{t('contratReadOnlyFromRaw')}</span> : null}
+        {data?.text ? (
+          <button type="button" className="btn btn-sm" onClick={() => downloadText(`${documentKey}.md`, data.text ?? '', 'text/markdown;charset=utf-8')}>
+            {t('contratDownload')}
+          </button>
+        ) : null}
         {editable && data?.editable ? (
           <button type="button" className="btn btn-sm" onClick={() => setWriting(true)}>
             {t('contratWriteDocument')}

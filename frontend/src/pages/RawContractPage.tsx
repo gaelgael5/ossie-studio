@@ -12,6 +12,7 @@ import type {
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { CodeViewer } from '../components/CodeViewer'
+import { baseName, downloadText } from '../components/downloadText'
 import { ExposurePanel } from '../contrats/Exposure'
 
 const STALE_MS = 30_000
@@ -123,6 +124,10 @@ export function RawContractPage({
                 {path.split('/').pop()} · {t('rawContract.from', { source: data.source })}
               </div>
             </div>
+            {/* Télécharger le contrat tel que la collecte l'a copié, sous son nom dans le dépôt. */}
+            <button type="button" className="btn btn-sm" onClick={() => downloadText(baseName(data.source), data.yaml)}>
+              {t('contratDownload')}
+            </button>
           </header>
           {/* « Exposer… » et badges « Exposé · <clé> » (ticket 072448de). */}
           <ExposurePanel
