@@ -2843,6 +2843,8 @@ export interface ContratVersionAnalysis {
   format: ContratFormat
   detected_format: ContratFormat | null
   suggested_name: string
+  /** D'où vient le nom proposé (ticket ac698745) : lu dans le fichier, ou version suivante. */
+  suggested_from?: 'file' | 'next'
   replaces: boolean
   taken_by_raw: boolean
   title?: string

@@ -7678,3 +7678,15 @@ body.split-dragging {
 .draft-tree-head { flex-wrap: nowrap; }
 .draft-tree-head > .draft-tree-toggle { flex: 1; min-width: 0; }
 .draft-revert { padding-inline: 0.4rem; }
+
+/* Zone de dépôt du fichier d'un contrat (ticket ac698745) : mise en évidence au survol d'un fichier. */
+.contract-drop {
+  border: 2px dashed var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+  text-align: center;
+  color: var(--muted);
+  cursor: pointer;
+}
+.contract-drop:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.contract-drop-over { border-color: var(--primary); background: var(--chip-bg); color: inherit; }

@@ -391,19 +391,65 @@ def suggest_exposed_name(root: Path, contract: Contract, source: str, path: str)
     return _next_free(contract)
 
 
-def suggest_version_name(contract: Contract, raw: bytes) -> str:
-    """Le nom proposé pour un fichier déposé : pour OpenAPI, la majeure de la version
-    déclarée (`info.version` 4.0.0 → `v4`, comme l'onglet « Contrats » d'une source
-    OpenAPI) — si elle existe déjà, c'est un remplacement à confirmer ; à défaut
-    (GraphQL, WSDL, OpenAPI sans version lisible), `v1` puis la suivante libre."""
+# D'où vient le nom proposé au dépôt (ticket ac698745) : lu dans le fichier, ou version
+# suivante de la dernière du contrat.
+FROM_FILE = "file"
+FROM_NEXT = "next"
+_VERSION_V = re.compile(r"^v(\d+)$")
+_VERSION_DOTTED = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?$")
+
+
+def clean_version_name(declared: str) -> str:
+    """Une version déclarée ramenée à la règle des noms de version (minuscules, chiffres,
+    points et tirets) : `2.3.0` reste `2.3.0`, `2.0 Beta` devient `2.0-beta` ; vide si
+    rien n'en reste de valable."""
+    text = re.sub(r"[^a-z0-9.-]+", "-", declared.strip().lower())
+    text = re.sub(r"[.-]{2,}", lambda m: m.group(0)[0], text).strip(".-")
+    return text if is_valid_version_name(text) else ""
+
+
+def _sort_key(name: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", name)) or (-1,)
+
+
+def next_version_name(contract: Contract) -> str:
+    """La version qui suit la dernière du contrat (la plus haute) : `v2` → `v3`,
+    `1.4.0` → `1.5.0`, aucune → `v1` ; un nom sans forme connue → `v<n>` libre."""
+    taken = {v.name for v in contract.versions}
+    if not taken:
+        return "v1"
+    last = max(taken, key=_sort_key)
+    found_v = _VERSION_V.fullmatch(last)
+    dotted = _VERSION_DOTTED.fullmatch(last)
+    candidate = ""
+    if found_v:
+        candidate = f"v{int(found_v.group(1)) + 1}"
+    elif dotted:
+        major, minor, patch = dotted.groups()
+        candidate = f"{major}.{int(minor) + 1}" + (".0" if patch is not None else "")
+    return candidate if candidate and candidate not in taken else _next_free(contract)
+
+
+def propose_version(contract: Contract, raw: bytes) -> tuple[str, str]:
+    """Le nom proposé pour un fichier déposé et son origine (ticket ac698745, Gael : « que
+    la version se préremplisse automatiquement ») : la version lue dans le fichier quand le
+    format en porte une (OpenAPI 3.x et Swagger 2.0 : `info.version`, nettoyée selon la
+    règle des noms) — si elle existe déjà, c'est un remplacement à confirmer ; sinon la
+    version suivante de la dernière du contrat. Remplace la majeure préfixée de `v` qui
+    était proposée avant (`4.0.0` → `v4`) ; l'exposition depuis raw garde cette règle."""
     if contract.format == FORMAT_OPENAPI:
         try:
             declared = openapi.analyze(raw).declared_version
         except openapi.OpenApiError:
             declared = ""
-        if declared.strip():
-            return openapi.proposed_version_name(declared)
-    return _next_free(contract)
+        name = clean_version_name(declared)
+        if name:
+            return name, FROM_FILE
+    return next_version_name(contract), FROM_NEXT
+
+
+def suggest_version_name(contract: Contract, raw: bytes) -> str:
+    return propose_version(contract, raw)[0]
 
 
 # --- Contrôles -----------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-import { Suspense, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -19,6 +19,7 @@ import { cartoObjectPath } from '../cartographie/ObjectsTab'
 import { CONTRATS_PATH } from './paths'
 import { lazyChunk } from '../lazyChunk'
 import { PickRawContractDialog } from './PickRawContractDialog'
+import { ContractDropZone, type PickedFile } from './ContractDropZone'
 
 const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 
@@ -63,7 +64,7 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
   const invalidate = useInvalidate()
   const [shownVersion, setShownVersion] = useState<string | null>(null)
   const [shownDocument, setShownDocument] = useState<string | null>(null)
-  const [depositing, setDepositing] = useState<{ name: string | null } | null>(null)
+  const [depositing, setDepositing] = useState<{ name: string | null; file?: PickedFile } | null>(null)
   const [pickingRaw, setPickingRaw] = useState(false)
   const [addingDocument, setAddingDocument] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -169,6 +170,7 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
             shown={shownVersion}
             onShow={setShownVersion}
             onDeposit={(name) => setDepositing({ name })}
+            onDropFile={(file) => setDepositing({ name: null, file })}
             onPickRaw={() => setPickingRaw(true)}
           />
           {shownVersion ? (
@@ -211,6 +213,7 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
               branchId={branchId}
               contract={data}
               replacing={depositing.name}
+              initialFile={depositing.file}
               onClose={() => setDepositing(null)}
               onDone={(name) => {
                 setDepositing(null)
@@ -244,6 +247,7 @@ function VersionsSection({
   shown,
   onShow,
   onDeposit,
+  onDropFile,
   onPickRaw,
 }: {
   spaceId: string
@@ -253,6 +257,8 @@ function VersionsSection({
   shown: string | null
   onShow: (name: string | null) => void
   onDeposit: (replacing: string | null) => void
+  /** Fichier déposé sur la fiche (ticket ac698745) : la fenêtre de dépôt s'ouvre avec lui. */
+  onDropFile: (file: PickedFile) => void
   /** « Choisir dans les raws » : une version qui renvoie à un contrat collecté. */
   onPickRaw: () => void
 }) {
@@ -286,6 +292,7 @@ function VersionsSection({
           </>
         ) : null}
       </div>
+      {editable ? <ContractDropZone onFile={onDropFile} /> : null}
       <ErrorList messages={[remove.error, migrate.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
       {contract.versions.length === 0 ? <p className="muted">{t('contratNoVersion')}</p> : null}
       {contract.versions.length > 0 ? (
@@ -466,16 +473,12 @@ function VersionView({
   )
 }
 
-/** Lit un fichier choisi en texte (les contrats sont des fichiers texte). */
-function readFile(file: File): Promise<string> {
-  return file.text()
-}
-
 function DepositDialog({
   spaceId,
   branchId,
   contract,
   replacing,
+  initialFile,
   onClose,
   onDone,
 }: {
@@ -483,12 +486,14 @@ function DepositDialog({
   branchId: string
   contract: ContratDetail
   replacing: string | null
+  /** Déjà choisi par glisser-déposer sur la fiche : analysé à l'ouverture. */
+  initialFile?: PickedFile
   onClose: () => void
   onDone: (name: string) => void
 }) {
   const { t } = useTranslation()
   const invalidate = useInvalidate()
-  const [file, setFile] = useState<{ name: string; content: string } | null>(null)
+  const [file, setFile] = useState<PickedFile | null>(initialFile ?? null)
   const [analysis, setAnalysis] = useState<ContratVersionAnalysis | null>(null)
   const [name, setName] = useState(replacing ?? '')
   const [confirmReplace, setConfirmReplace] = useState(false)
@@ -500,6 +505,21 @@ function DepositDialog({
       if (!replacing) setName(result.suggested_name)
     },
   })
+  // Le fichier déposé sur la fiche est analysé une fois, à l'ouverture (par la même
+  // mutation que le fichier choisi dans la fenêtre).
+  const started = useRef(false)
+  const { mutate: analyzeFile } = analyze
+  useEffect(() => {
+    if (!initialFile || started.current) return
+    started.current = true
+    analyzeFile(initialFile)
+  }, [initialFile, analyzeFile])
+  const pick = (next: PickedFile) => {
+    setFile(next)
+    setAnalysis(null)
+    setConfirmReplace(false)
+    analyze.mutate(next)
+  }
   const exists = contract.versions.find((v) => v.name === name.trim())
   const replaces = exists !== undefined
   const deposit = useMutation({
@@ -524,23 +544,8 @@ function DepositDialog({
           <IconButton icon="close" label={t('close')} onClick={onClose} />
         </div>
         <p className="muted small">{t('contratDepositIntro', { format: t(`contratFormatLabel.${contract.format}`) })}</p>
-        <label className="field">
-          <span>{t('contratDepositFile')}</span>
-          <input
-            type="file"
-            aria-label={t('contratDepositFile')}
-            onChange={async (e) => {
-              const picked = e.target.files?.[0]
-              if (!picked) return
-              const content = await readFile(picked)
-              const next = { name: picked.name, content }
-              setFile(next)
-              setAnalysis(null)
-              setConfirmReplace(false)
-              analyze.mutate(next)
-            }}
-          />
-        </label>
+        <ContractDropZone onFile={pick} />
+        {file ? <p className="muted small mono">{file.name}</p> : null}
         <ErrorList messages={analyze.error ? errorMessages(t, analyze.error) : []} />
         {analysis ? (
           analysis.valid ? (
@@ -565,7 +570,12 @@ function DepositDialog({
                     setConfirmReplace(false)
                   }}
                 />
-                <span className="muted small">{t('contratVersionNameHelp')}</span>
+                <span className="muted small">
+                  {!replacing && analysis.suggested_from && name === analysis.suggested_name
+                    ? `${t(analysis.suggested_from === 'file' ? 'contratVersionFromFile' : 'contratVersionFromNext')} · `
+                    : ''}
+                  {t('contratVersionNameHelp')}
+                </span>
               </label>
               {blockedByRaw ? <p className="text-danger">{t('contratVersionTakenByRaw', { name: name.trim() })}</p> : null}
               {replaces && !blockedByRaw ? (
