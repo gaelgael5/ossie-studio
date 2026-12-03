@@ -12,11 +12,12 @@ import { type Glossary, type GlossaryEntry, findTerms } from './glossaryMatch'
 // Chaque occurrence devient un lien discret vers la fiche de la définition : atteignable au
 // clavier, son nom accessible dit le terme et le début de la définition (lu par un lecteur
 // d'écran), l'infobulle les montre au survol et au focus ; un clic ouvre la fiche (dans
-// l'application, sans recharger la page). Exclus : les blocs de code et le code en ligne,
-// les liens existants, les titres.
+// l'application, sans recharger la page). Les titres du texte (niveaux 1 à 6) sont repérés
+// comme le reste, sans casse ni accents (décision du 3 décembre 2026). Exclus : les blocs
+// de code et le code en ligne, les liens existants.
 
 /** Les blocs et les marques où l'on ne repère rien (noms du schéma de BlockNote). */
-const SKIPPED_BLOCKS = new Set(['codeBlock', 'heading'])
+const SKIPPED_BLOCKS = new Set(['codeBlock'])
 const SKIPPED_MARKS = new Set(['code', 'link'])
 
 export const GLOSSARY_CLASS = 'glossary-term'

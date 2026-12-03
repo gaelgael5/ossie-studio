@@ -2621,12 +2621,16 @@ td .raw-ref-menu {
   font-size: 0.8rem;
 }
 /* Un terme du glossaire repéré dans un texte en lecture (ticket 39a9960d) : souligné en
-   pointillés, l'infobulle (terme et début de la définition) au survol et au focus. */
+   pointillés, l'infobulle (terme et début de la définition) au survol et au focus.
+   Épaisseur et écart en `em` : le soulignement suit la taille du texte et reste lisible
+   dans un titre (jusqu'à 3em, en gras), sans toucher les jambages. L'infobulle garde sa
+   propre taille, quelle que soit celle du titre. */
 .md-editor .glossary-term {
   position: relative;
   color: inherit;
   text-decoration: underline dotted var(--primary);
-  text-underline-offset: 3px;
+  text-decoration-thickness: max(1px, 0.07em);
+  text-underline-offset: max(3px, 0.18em);
   cursor: help;
 }
 .md-editor .glossary-term:focus-visible {
@@ -2652,6 +2656,8 @@ td .raw-ref-menu {
   font-size: 12px;
   font-weight: normal;
   font-style: normal;
+  letter-spacing: normal;
+  text-transform: none;
   line-height: 1.4;
   white-space: normal;
   pointer-events: none;

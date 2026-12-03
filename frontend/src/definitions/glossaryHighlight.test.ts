@@ -10,12 +10,14 @@ import { buildGlossary } from './glossaryMatch'
 
 // Le repérage dans le composant commun de lecture (ticket 39a9960d) : des décorations
 // ProseMirror sur le vrai schéma de BlockNote (sans l'interface, que jsdom ne rend pas).
+// Les titres du texte sont repérés depuis la décision du 3 décembre 2026.
 
 function highlight(open: (key: string) => void = () => undefined): GlossaryHighlight {
   return {
     glossary: buildGlossary([
       { key: 'client-actif', term: 'Client actif', synonyms: ['client en activité'], excerpt: 'A commandé dans l’année.' },
       { key: 'client', term: 'Client', synonyms: [], excerpt: '' },
+      { key: 'ca', term: 'CA', synonyms: ["chiffre d'affaires"], excerpt: '' },
     ])!,
     href: (key) => `/definitions/${key}`,
     tip: (entry) => (entry.excerpt ? `${entry.term} : ${entry.excerpt}` : entry.term),
@@ -56,13 +58,28 @@ const MARKDOWN = [
 ].join('\n')
 
 describe('Repérage dans le composant de lecture (ticket 39a9960d)', () => {
-  it('termes et synonymes repérés ; jamais dans le code, les liens ni les titres', () => {
+  it('termes et synonymes repérés, titres compris ; jamais dans le code ni les liens', () => {
     const { terms } = spotted(MARKDOWN, { current: highlight() })
     expect(terms.map(([text, attrs]) => [text, attrs['data-glossary-key']])).toEqual([
+      ['Client actif', 'client-actif'],
       ['Client actif', 'client-actif'],
       ['client en activité', 'client-actif'],
       ['Client actif', 'client-actif'],
     ])
+  })
+
+  it('critère : un titre « ## CLIENT ACTIF et ca » repère « CLIENT ACTIF » et « ca » (décision du 3 décembre)', () => {
+    const { editor, terms } = spotted('## CLIENT ACTIF et ca\n\nUn paragraphe.', { current: highlight() })
+    expect(editor.document[0].type).toBe('heading')
+    expect(terms.map(([text, attrs]) => [text, attrs['data-glossary-key']])).toEqual([
+      ['CLIENT ACTIF', 'client-actif'],
+      ['ca', 'ca'],
+    ])
+    // Tous les niveaux de titre, sans casse ni accents ; le code d'un titre reste exclu.
+    for (const level of [1, 2, 3, 4, 5, 6]) {
+      const found = spotted(`${'#'.repeat(level)} Le chiffre d’affaires du CLIENT EN ACTIVITE et \`CA\``, { current: highlight() })
+      expect(found.terms.map(([text]) => text)).toEqual(['chiffre d’affaires', 'CLIENT EN ACTIVITE'])
+    }
   })
 
   it('un lien vers la fiche : adresse, infobulle et nom accessible', () => {
