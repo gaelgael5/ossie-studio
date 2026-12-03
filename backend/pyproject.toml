@@ -35,7 +35,7 @@ dependencies = [
     "urban-archimate==0.2.4",
     "urban-bpmn==0.1.2",
     "urban-dmn==0.2.0",  # éditeur des décisions DMN, ticket 370d1409
-    "urban-sequence==0.1.1",  # éditeur et parseur des diagrammes de séquence
+    "urban-sequence==0.2.0",  # éditeur et parseur des diagrammes de séquence
     "openpyxl==3.1.5",
     "lxml>=5.3",  # schéma BPMN 2.0 (XSD) et XPath sur un fichier gardé tel quel
     "graphql-core==3.2.6",  # lecture des contrats GraphQL (SDL et introspection), ticket e98c93a1
