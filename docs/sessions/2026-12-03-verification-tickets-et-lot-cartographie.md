@@ -57,7 +57,7 @@ sur la branche de travail, conflits résolus, tests ciblés relancés, push, sta
 | cca4fc61 Format d'import « API REST » (urban-http 0.1.1) | en_review | d46732d, cabe591 |
 | 28032759 Format d'import « GraphQL » | en_review | c8a20dc |
 | 481c0dc1 Tracé d'un message et `reference` sur les items (réécrit pour 1.0.0) | en_review | b140165 |
-| 1d19915c Pagination des imports par API (REST et GraphQL) — créé ce jour | en_dev | c781122 ; correction du chemin des enregistrements en cours |
+| 1d19915c Pagination des imports par API (REST et GraphQL) — créé ce jour | en_review | c781122, 0ab32fe (chemin des enregistrements) |
 | 9f2bbf44 Secrets « clé d'API » et « OAuth2 client credentials » — créé ce jour | nouveau | attend urban-http |
 
 - **urban-sequence 0.2.0 → 1.0.0** (6adde21) : la clé réservée `link {ref,label}` devient
@@ -75,7 +75,9 @@ sur la branche de travail, conflits résolus, tests ciblés relancés, push, sta
   - imports par API : le **chemin des éléments** désigne aussi les enregistrements, avec ou
     sans pagination, pour REST et GraphQL. Raison : le moteur d'import compte un objet JSON
     pour un seul enregistrement, donc `{"items": [...]}` ou `pays.nodes` ne donnaient qu'un
-    enregistrement. Sans chemin, rien ne change. Ticket 1d19915c mis à jour (version 2) ;
+    enregistrement. Sans chemin, rien ne change. Ticket 1d19915c mis à jour (version 2).
+    Conséquence : avec un chemin, le template ne reçoit que les éléments (plus `meta`,
+    `pageInfo` ni `total`), comme pour un fichier JSON dont la racine est un tableau ;
   - 481c0dc1 : l'info-bulle du marqueur affiche « nom (type) », par exemple
     « Boutique (application) » ; un lien déjà cassé n'empêche pas d'enregistrer, mais un
     **nouveau** lien vers un objet absent est refusé.
@@ -102,7 +104,6 @@ sur la branche de travail, conflits résolus, tests ciblés relancés, push, sta
 6. a512d8c3 : créer un ticket pour la réserve de gouvernance (`mergeViewBeforeWrite`) ?
 
 ## Reste à faire
-- 1d19915c : intégrer la correction du chemin des enregistrements, tester, passer en review.
 - 9f2bbf44 : attend la version d'urban-http qui porte la clé d'API et OAuth2 (Gael).
 - À la sortie d'urban-sequence avec 66c47235 : monter la version et poser les deux variables
   des barres d'activation dans `styles.css`.
