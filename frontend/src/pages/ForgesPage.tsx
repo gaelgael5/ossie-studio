@@ -89,6 +89,15 @@ export function ForgesPage() {
     await queryClient.invalidateQueries({ queryKey: ['secrets'] })
   }
   const onError = (err: unknown) => setMessages(errorMessages(t, err))
+  // Les erreurs d'une popup s'affichent sous l'en-tête de la page (maquette, ticket
+  // 654ad7cb) : toute fermeture de la popup les efface (ticket 5f349b17, Gael : « à la
+  // clôture il n'efface pas les derniers messages d'erreur »). Sans cela, un
+  // enregistrement réussi après un refus laissait le message d'échec affiché.
+  const closePopup = () => {
+    setMessages([])
+    setPopupForge(null)
+    setEditing(null)
+  }
 
   const test = useMutation({ mutationFn: (id: string) => api.testConnection(id), onSuccess: invalidate })
   const remove = useMutation({
@@ -134,8 +143,7 @@ export function ForgesPage() {
               className="btn btn-primary"
               onClick={() => {
                 setMenuOpen((v) => !v)
-                setPopupForge(null)
-                setEditing(null)
+                if (popupForge || editing) closePopup()
               }}
             >
               {t('addForge')}
@@ -176,7 +184,7 @@ export function ForgesPage() {
         {popupForge ? (
           <ForgePopup
             spec={popupForge}
-            onClose={() => setPopupForge(null)}
+            onClose={closePopup}
             invalidate={invalidate}
             onError={onError}
           />
@@ -186,7 +194,7 @@ export function ForgesPage() {
             key={editing.id}
             spec={editingSpec}
             editing={editing}
-            onClose={() => setEditing(null)}
+            onClose={closePopup}
             invalidate={invalidate}
             onError={onError}
           />
