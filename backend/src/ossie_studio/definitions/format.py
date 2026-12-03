@@ -23,6 +23,13 @@ domaine: Ventes
 responsable: Direction commerciale
 objets:                       ← objets de la cartographie concernés (ticket 8b25f7c6)
 - application/APP-CRM
+datasets:                     ← datasets de domaine (ticket 68678a0d)
+- domaine: ventes
+  dataset: clients
+champs:                       ← champs d'assets (ticket 68678a0d)
+- source: crm
+  asset: clients.schema.yaml
+  champ: statut_client
 ```
 
 **Unicité**, comparée sans casse ni accents (`fold`) : deux définitions n'ont pas le même
@@ -44,7 +51,15 @@ from typing import Any
 import yaml
 
 from ossie_studio.cartographie.summary import excerpt
-from ossie_studio.definitions.links import find_object, is_object_ref
+from ossie_studio.definitions.links import (
+    DataReader,
+    DatasetRef,
+    FieldRef,
+    find_object,
+    is_object_ref,
+    parse_datasets,
+    parse_fields,
+)
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.slugs import is_valid_slug
 
@@ -77,6 +92,9 @@ class Definition:
     owner: str = ""
     # Objets de la cartographie concernés, `type/CLÉ` (ticket 8b25f7c6).
     objects: tuple[str, ...] = ()
+    # Datasets de domaine et champs d'assets (ticket 68678a0d).
+    datasets: tuple[DatasetRef, ...] = ()
+    fields: tuple[FieldRef, ...] = ()
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "terme": self.term, "definition": self.text}
@@ -88,6 +106,10 @@ class Definition:
             out["responsable"] = self.owner
         if self.objects:
             out["objets"] = list(self.objects)
+        if self.datasets:
+            out["datasets"] = [d.mapping() for d in self.datasets]
+        if self.fields:
+            out["champs"] = [f.mapping() for f in self.fields]
         return out
 
     def matches(self, needle: str) -> bool:
@@ -165,13 +187,15 @@ def _texts(raw: Any) -> tuple[tuple[str, ...], bool]:
 
 SYNONYMS_INVALID = "definition_synonyms_invalid"
 OBJECTS_INVALID = "definition_objects_invalid"
+DATASETS_INVALID = "definition_datasets_invalid"
+FIELDS_INVALID = "definition_fields_invalid"
 
 
 def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
     """La définition d'un fichier, lue sans la contrôler, et les codes des rubriques mal
     formées (synonymes ou objets qui ne sont pas une liste de textes, objet qui n'est pas
-    un `type/CLÉ`). Lève DefinitionError « definition_unreadable » pour un YAML illisible
-    ou qui n'est pas un objet."""
+    un `type/CLÉ`, dataset ou champ incomplet ou mal désigné). Lève DefinitionError
+    « definition_unreadable » pour un YAML illisible ou qui n'est pas un objet."""
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
@@ -185,6 +209,12 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
         invalid.append(SYNONYMS_INVALID)
     if not objects_ok or not all(is_object_ref(o) for o in objects):
         invalid.append(OBJECTS_INVALID)
+    datasets, datasets_ok = parse_datasets(data.get("datasets"))
+    if not datasets_ok:
+        invalid.append(DATASETS_INVALID)
+    fields, fields_ok = parse_fields(data.get("champs"))
+    if not fields_ok:
+        invalid.append(FIELDS_INVALID)
     definition = Definition(
         key=_text(data.get("cle")),
         term=_text(data.get("terme")).strip(),
@@ -193,6 +223,8 @@ def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
         domain=_text(data.get("domaine")).strip(),
         owner=_text(data.get("responsable")).strip(),
         objects=objects,
+        datasets=datasets,
+        fields=fields,
     )
     return definition, tuple(invalid)
 
@@ -347,7 +379,8 @@ def summary_excerpt(definition: Definition) -> str:
 
 def _cleaned(definition: Definition) -> Definition:
     """Les espaces en bord retirés ; les synonymes vides, en double ou égaux au terme
-    écartés (comparés sans casse ni accents) ; les objets vides ou en double écartés."""
+    écartés (comparés sans casse ni accents) ; les objets, datasets et champs vides ou en
+    double écartés."""
     term = definition.term.strip()
     seen = {fold(term)}
     synonyms: list[str] = []
@@ -358,6 +391,20 @@ def _cleaned(definition: Definition) -> Definition:
             synonyms.append(text)
     text = definition.text if definition.text.strip() else ""
     objects = tuple(dict.fromkeys(o.strip() for o in definition.objects if o.strip()))
+    datasets = tuple(
+        dict.fromkeys(
+            DatasetRef(d.domain.strip(), d.dataset.strip())
+            for d in definition.datasets
+            if d.domain.strip() or d.dataset.strip()
+        )
+    )
+    fields = tuple(
+        dict.fromkeys(
+            FieldRef(f.source.strip(), f.asset.strip(), f.field.strip())
+            for f in definition.fields
+            if f.source.strip() or f.asset.strip() or f.field.strip()
+        )
+    )
     return replace(
         definition,
         key=definition.key.strip(),
@@ -367,16 +414,43 @@ def _cleaned(definition: Definition) -> Definition:
         domain=definition.domain.strip(),
         owner=definition.owner.strip(),
         objects=objects,
+        datasets=datasets,
+        fields=fields,
     )
+
+
+def _check_data(root: Path, definition: Definition, before: Definition | None) -> None:
+    """Les datasets et champs cités sont bien désignés ; ceux qu'on ajoute existent (un
+    lien déjà présent et disparu depuis reste permis)."""
+    key = definition.key
+    reader = DataReader(root)
+    kept_datasets = set(before.datasets) if before is not None else set()
+    for d in definition.datasets:
+        if not d.is_valid():
+            raise DefinitionError(
+                "definition_dataset_invalid", key=key, domain=d.domain, dataset=d.dataset
+            )
+        if d not in kept_datasets and not reader.has_dataset(d):
+            raise DefinitionError(
+                "definition_dataset_unknown", key=key, domain=d.domain, dataset=d.dataset
+            )
+    kept_fields = set(before.fields) if before is not None else set()
+    for f in definition.fields:
+        args = {"key": key, "source": f.source, "asset": f.asset, "field": f.field}
+        if not f.is_valid():
+            raise DefinitionError("definition_field_invalid", **args)
+        if f not in kept_fields and not reader.has_field(f):
+            raise DefinitionError("definition_field_unknown", **args)
 
 
 def save_definition(root: Path, definition: Definition, *, create: bool) -> Definition:
     """Écrit le fichier d'une définition et rend la définition écrite. Refuse
     (DefinitionError, rien d'écrit) une clé invalide, déjà prise à la création ou
     introuvable à la modification, un terme ou un texte vides, un terme ou un synonyme qui
-    heurte une autre définition (le refus la nomme), un objet qui n'est pas un `type/CLÉ`
-    ou qu'on ajoute alors qu'il n'existe pas. Un objet déjà cité et disparu depuis reste
-    cité (la validation l'avertit) : la définition s'enregistre quand même."""
+    heurte une autre définition (le refus la nomme), un objet qui n'est pas un `type/CLÉ`,
+    un dataset ou un champ mal désigné, ou un lien qu'on ajoute vers une cible qui n'existe
+    pas. Un lien déjà présent dont la cible a disparu depuis reste (la validation
+    l'avertit) : la définition s'enregistre quand même."""
     definition = _cleaned(definition)
     key = definition.key
     if not is_valid_key(key):
@@ -401,6 +475,7 @@ def save_definition(root: Path, definition: Definition, *, create: bool) -> Defi
             raise DefinitionError("definition_object_invalid", key=key, ref=ref)
         if ref not in kept and find_object(root, ref) is None:
             raise DefinitionError("definition_object_unknown", key=key, ref=ref)
+    _check_data(root, definition, before if not create else None)
     target = root / definition_path(key)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(dump_definition(definition), encoding="utf-8")

@@ -2994,6 +2994,34 @@ export interface DefinitionSummary {
   path: string
   problems: DefinitionProblem[]
   state: 'created' | 'modified' | null
+  /** Filtre `dataset_domain` : les datasets de ce domaine qu'elle cite (ticket 68678a0d). */
+  cited_datasets?: string[]
+  /** Filtre `asset_source` + `asset_path` : les champs de cet asset qu'elle cite (ticket 68678a0d). */
+  cited_fields?: string[]
+}
+
+/** Un dataset de domaine cité par une définition (ticket 68678a0d). */
+export interface DefinitionDatasetRef {
+  domain: string
+  dataset: string
+}
+export interface DefinitionDatasetLink extends DefinitionDatasetRef {
+  domain_label: string
+  /** Faux : le dataset a disparu ; null : pas le droit de lire les données (`curation:read`). */
+  found: boolean | null
+}
+
+/** Un champ d'asset cité par une définition : `sources/<source>/assets/<asset>`, propriété `field` (ticket 68678a0d). */
+export interface DefinitionFieldRef {
+  source: string
+  asset: string
+  field: string
+}
+export interface DefinitionFieldLink extends DefinitionFieldRef {
+  asset_title: string
+  /** Nom métier du champ (vide s'il n'en a pas). */
+  field_label: string
+  found: boolean | null
 }
 
 /** Un objet de la cartographie cité par une définition (ticket 8b25f7c6). */
@@ -3013,6 +3041,8 @@ export interface DefinitionDetail extends DefinitionSummary {
   /** La définition, en Markdown. */
   text: string
   objects: DefinitionObjectLink[]
+  datasets: DefinitionDatasetLink[]
+  fields: DefinitionFieldLink[]
 }
 
 export interface DefinitionFields {
@@ -3023,6 +3053,9 @@ export interface DefinitionFields {
   owner: string
   /** Objets de la cartographie concernés, `type/CLÉ` (ticket 8b25f7c6). */
   objects: string[]
+  /** Datasets de domaine et champs d'assets (ticket 68678a0d). */
+  datasets: DefinitionDatasetRef[]
+  fields: DefinitionFieldRef[]
 }
 
 export interface DefinitionList {
@@ -4935,12 +4968,21 @@ export const api = {
     ),
   // --- Définitions d'entreprise (ticket 2b3be079) ----------------------------
   /** `q` : terme, synonymes et texte, sans casse ni accents ; `domain` : ce domaine seul. */
-  /** `object` (`type/CLÉ`) : les définitions qui citent cet objet (fiche de l'objet, ticket 8b25f7c6). */
-  listDefinitions: (spaceId: string, branchId: string, filters: { q?: string; domain?: string; object?: string } = {}) => {
+  /** `object` (`type/CLÉ`) : les définitions qui citent cet objet (fiche de l'objet, ticket 8b25f7c6) ;
+   *  `datasetDomain`, `assetSource` + `assetPath` : celles qui citent un dataset de ce domaine, un
+   *  champ de cet asset (ticket 68678a0d). */
+  listDefinitions: (
+    spaceId: string,
+    branchId: string,
+    filters: { q?: string; domain?: string; object?: string; datasetDomain?: string; assetSource?: string; assetPath?: string } = {},
+  ) => {
     const params = new URLSearchParams()
     if (filters.q) params.set('q', filters.q)
     if (filters.domain) params.set('domain', filters.domain)
     if (filters.object) params.set('object', filters.object)
+    if (filters.datasetDomain) params.set('dataset_domain', filters.datasetDomain)
+    if (filters.assetSource) params.set('asset_source', filters.assetSource)
+    if (filters.assetPath) params.set('asset_path', filters.assetPath)
     const query = params.toString()
     return apiFetch<DefinitionList>(`/api/spaces/${spaceId}/branches/${branchId}/definitions${query ? `?${query}` : ''}`)
   },

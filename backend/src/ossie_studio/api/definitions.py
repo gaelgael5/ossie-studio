@@ -12,13 +12,18 @@ l'espace Contrats.
 Liens (ticket 8b25f7c6) : une définition cite des objets de la cartographie (`objects`,
 `type/CLÉ`) ; la fiche d'un objet retrouve les définitions qui le citent par le filtre
 `object` de la liste. Les noms des objets ne sont montrés qu'à qui lit la cartographie.
+
+Données (ticket 68678a0d) : des datasets de domaine (`datasets`) et des champs d'assets
+(`fields`) ; le domaine et la curation retrouvent les définitions qui les citent par les
+filtres `dataset_domain` et `asset_source` + `asset_path`. Leurs libellés ne sont montrés
+qu'à qui lit les données (`curation:read`).
 """
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -43,7 +48,15 @@ from ossie_studio.definitions.format import (
     save_definition,
     summary_excerpt,
 )
-from ossie_studio.definitions.links import ObjectReader, hidden_entry
+from ossie_studio.definitions.links import (
+    DataReader,
+    DatasetRef,
+    FieldRef,
+    ObjectReader,
+    hidden_dataset,
+    hidden_entry,
+    hidden_field,
+)
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
@@ -66,6 +79,23 @@ _STATUS = {
 }
 
 
+class DatasetBody(BaseModel):
+    """Un dataset de domaine : le domaine (slug) et le nom du dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+    domain: str
+    dataset: str
+
+
+class FieldBody(BaseModel):
+    """Un champ d'asset : la source, le fichier de l'asset et le nom de la propriété."""
+
+    model_config = ConfigDict(extra="forbid")
+    source: str
+    asset: str
+    field: str
+
+
 class DefinitionFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
     term: str
@@ -75,6 +105,9 @@ class DefinitionFields(BaseModel):
     owner: str = ""
     # Objets de la cartographie concernés, `type/CLÉ` (ticket 8b25f7c6).
     objects: list[str] = Field(default_factory=list)
+    # Datasets de domaine et champs d'assets (ticket 68678a0d).
+    datasets: list[DatasetBody] = Field(default_factory=list)
+    fields: list[FieldBody] = Field(default_factory=list)
 
 
 class CreateBody(DefinitionFields):
@@ -127,12 +160,21 @@ def _summary(found: Glossary, definition: Definition) -> dict[str, Any]:
     }
 
 
-async def _sees_cartography(conn: ConnDep, user: User, space_id: uuid.UUID) -> bool:
-    """La personne lit la cartographie de l'espace : les objets cités montrent leur nom."""
-    return "cartographie:read" in await load_capabilities(conn, user, space_id)
+@dataclass(frozen=True)
+class Sight:
+    """Ce que la personne voit des cibles citées : le nom des objets avec
+    `cartographie:read`, les libellés des datasets et des champs avec `curation:read`."""
+
+    objects: bool = True
+    data: bool = True
 
 
-def _detail(root: Path, key: str, see_objects: bool = True) -> dict[str, Any]:
+async def _sight(conn: ConnDep, user: User, space_id: uuid.UUID) -> Sight:
+    capabilities = await load_capabilities(conn, user, space_id)
+    return Sight("cartographie:read" in capabilities, "curation:read" in capabilities)
+
+
+def _detail(root: Path, key: str, sight: Sight = Sight()) -> dict[str, Any]:
     found = read_definitions(root)
     definition = found.get(key)
     if definition is None:
@@ -146,8 +188,19 @@ def _detail(root: Path, key: str, see_objects: bool = True) -> dict[str, Any]:
             raise DefinitionError("definition_unreadable", key=key)
         raise DefinitionError(problem.code, **problem.args)
     reader = ObjectReader(root)
-    objects = [reader.entry(r) if see_objects else hidden_entry(r) for r in definition.objects]
-    return {**_summary(found, definition), "text": definition.text, "objects": objects}
+    objects = [reader.entry(r) if sight.objects else hidden_entry(r) for r in definition.objects]
+    data = DataReader(root)
+    datasets = [
+        data.dataset_entry(d) if sight.data else hidden_dataset(d) for d in definition.datasets
+    ]
+    fields = [data.field_entry(f) if sight.data else hidden_field(f) for f in definition.fields]
+    return {
+        **_summary(found, definition),
+        "text": definition.text,
+        "objects": objects,
+        "datasets": datasets,
+        "fields": fields,
+    }
 
 
 def _with_state(item: dict[str, Any], states: dict[str, str]) -> dict[str, Any]:
@@ -185,11 +238,11 @@ async def _write(
     fn: Callable[[Path], object],
 ) -> dict[str, object]:
     """Écrit dans le brouillon, puis rend la fiche relue et la révision du brouillon."""
-    see_objects = await _sees_cartography(conn, user, space_id)
+    sight = await _sight(conn, user, space_id)
 
     def write(root: Path) -> dict[str, Any]:
         fn(root)
-        return _detail(root, key, see_objects)
+        return _detail(root, key, sight)
 
     target = await _target(conn, crypto, workdir, space_id, branch_id, user)
     try:
@@ -210,6 +263,8 @@ def _definition(key: str, body: DefinitionFields) -> Definition:
         domain=body.domain,
         owner=body.owner,
         objects=tuple(body.objects),
+        datasets=tuple(DatasetRef(d.domain, d.dataset) for d in body.datasets),
+        fields=tuple(FieldRef(f.source, f.asset, f.field) for f in body.fields),
     )
 
 
@@ -227,24 +282,49 @@ async def list_definitions(
     q: str = "",
     domain: str = "",
     object_ref: Annotated[str, Query(alias="object")] = "",
+    dataset_domain: str = "",
+    asset_source: str = "",
+    asset_path: str = "",
 ) -> dict[str, object]:
     """Les définitions de l'espace (vue de la personne), triées par terme, avec les
     problèmes vus à la lecture (dont ceux des fichiers illisibles) et les domaines
     utilisés. `q` cherche dans le terme, les synonymes et le texte, sans casse ni
     accents ; `domain` ne garde que ce domaine ; `object` (`type/CLÉ`) ne garde que les
-    définitions qui citent cet objet de la cartographie (fiche de l'objet)."""
+    définitions qui citent cet objet de la cartographie (fiche de l'objet).
+
+    Côté données (ticket 68678a0d) : `dataset_domain` ne garde que les définitions qui
+    citent un dataset de ce domaine de données, et dit lesquels (`cited_datasets`) ;
+    `asset_source` et `asset_path` ne gardent que celles qui citent un champ de cet asset,
+    et disent lesquels (`cited_fields`)."""
+    by_asset = bool(asset_source or asset_path)
+
+    def cited_datasets(d: Definition) -> list[str]:
+        return [r.dataset for r in d.datasets if r.domain == dataset_domain]
+
+    def cited_fields(d: Definition) -> list[str]:
+        return [r.field for r in d.fields if (r.source, r.asset) == (asset_source, asset_path)]
 
     def kept(d: Definition, needle: str) -> bool:
         return (
             (not needle or d.matches(needle))
             and (not domain or fold(d.domain) == fold(domain))
             and (not object_ref or object_ref in d.objects)
+            and (not dataset_domain or bool(cited_datasets(d)))
+            and (not by_asset or bool(cited_fields(d)))
         )
+
+    def item(found: Glossary, d: Definition) -> dict[str, Any]:
+        out = _summary(found, d)
+        if dataset_domain:
+            out["cited_datasets"] = cited_datasets(d)
+        if by_asset:
+            out["cited_fields"] = cited_fields(d)
+        return out
 
     def read(root: Path) -> dict[str, Any]:
         found = read_definitions(root)
         needle = fold(q)
-        items = [_summary(found, d) for d in found.definitions if kept(d, needle)]
+        items = [item(found, d) for d in found.definitions if kept(d, needle)]
         known = set(found.paths.values())
         orphans: list[DefinitionProblem] = [p for p in found.problems if p.path not in known]
         domains = sorted({d.domain for d in found.definitions if d.domain}, key=fold)
@@ -271,9 +351,10 @@ async def create_definition(
     body: CreateBody,
 ) -> dict[str, object]:
     """Crée une définition (clé, terme, texte, synonymes, domaine, responsable, objets
-    de la cartographie) dans le brouillon. Refusée si la clé est prise, si le terme ou le
-    texte sont vides, si le terme ou un synonyme heurte une autre définition (le refus la
-    nomme), ou si un objet cité n'existe pas."""
+    de la cartographie, datasets et champs) dans le brouillon. Refusée si la clé est prise,
+    si le terme ou le texte sont vides, si le terme ou un synonyme heurte une autre
+    définition (le refus la nomme), ou si un objet, un dataset ou un champ cité n'existe
+    pas."""
     key = body.key.strip()
     definition = _definition(key, body)
     return await _write(
@@ -295,11 +376,12 @@ async def get_definition(
 ) -> dict[str, object]:
     """La fiche d'une définition : terme, texte (Markdown), synonymes, domaine,
     responsable, les objets de la cartographie qu'elle cite (introuvables marqués
-    `found: false` ; ni nom ni existence sans `cartographie:read`, `found: null`), et les
-    problèmes vus à la lecture."""
-    see_objects = await _sees_cartography(conn, user, space_id)
+    `found: false` ; ni nom ni existence sans `cartographie:read`, `found: null`), les
+    datasets et les champs d'assets (même règle avec `curation:read`), et les problèmes
+    vus à la lecture."""
+    sight = await _sight(conn, user, space_id)
     detail = await _read(
-        conn, crypto, workdir, space_id, branch_id, user, lambda r: _detail(r, key, see_objects)
+        conn, crypto, workdir, space_id, branch_id, user, lambda r: _detail(r, key, sight)
     )
     return _with_state(detail, await _states(conn, workdir, branch_id))
 

@@ -3,7 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { DefinitionDetail, DefinitionFields, DefinitionObjectLink } from '../apiClient'
+import type {
+  DefinitionDatasetLink,
+  DefinitionDetail,
+  DefinitionFieldLink,
+  DefinitionFields,
+  DefinitionObjectLink,
+} from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -15,6 +21,7 @@ import { useSession } from '../hooks'
 import { lazyChunk } from '../lazyChunk'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
+import { DefinitionDataEditor, DefinitionDataReading } from './DefinitionData'
 import { DefinitionObjectsEditor, DefinitionObjectsReading } from './DefinitionObjects'
 import { DEFINITIONS_QUERY, definitionProblemText } from './DefinitionsPage'
 import { DEFINITIONS_PATH, definitionPath } from './paths'
@@ -101,6 +108,9 @@ function DefinitionSheet({
   const [owner, setOwner] = useState(detail?.owner ?? '')
   // Objets de la cartographie concernés (ticket 8b25f7c6).
   const [objects, setObjects] = useState<DefinitionObjectLink[]>(detail?.objects ?? [])
+  // Datasets de domaine et champs d'assets (ticket 68678a0d).
+  const [datasets, setDatasets] = useState<DefinitionDatasetLink[]>(detail?.datasets ?? [])
+  const [dataFields, setDataFields] = useState<DefinitionFieldLink[]>(detail?.fields ?? [])
   const [confirmDelete, setConfirmDelete] = useState(false)
   // Les domaines déjà utilisés, proposés à la saisie.
   const list = useQuery({
@@ -110,6 +120,10 @@ function DefinitionSheet({
   })
 
   const refs = objects.map((o) => o.ref)
+  const datasetRefs = datasets.map(({ domain, dataset }) => ({ domain, dataset }))
+  const fieldRefs = dataFields.map(({ source, asset, field }) => ({ source, asset, field }))
+  const dataKey = (d: DefinitionDatasetLink[], f: DefinitionFieldLink[]) =>
+    JSON.stringify([d.map((x) => [x.domain, x.dataset]), f.map((x) => [x.source, x.asset, x.field])])
   const fields = (): DefinitionFields => ({
     term: names.label.trim(),
     text,
@@ -117,15 +131,20 @@ function DefinitionSheet({
     domain: domain.trim(),
     owner: owner.trim(),
     objects: refs,
+    datasets: datasetRefs,
+    fields: fieldRefs,
   })
   const dirty = isNew
-    ? Boolean(names.label.trim() || text.trim() || synonyms.length || domain.trim() || owner.trim() || refs.length)
+    ? Boolean(
+        names.label.trim() || text.trim() || synonyms.length || domain.trim() || owner.trim() || refs.length || datasets.length || dataFields.length,
+      )
     : names.label !== detail.term ||
       text !== detail.text ||
       synonyms.join('\n') !== detail.synonyms.join('\n') ||
       domain !== detail.domain ||
       owner !== detail.owner ||
-      refs.join('\n') !== detail.objects.map((o) => o.ref).join('\n')
+      refs.join('\n') !== detail.objects.map((o) => o.ref).join('\n') ||
+      dataKey(datasets, dataFields) !== dataKey(detail.datasets, detail.fields)
   const saveable = Boolean(names.label.trim()) && Boolean(text.trim()) && (!isNew || Boolean(names.finalSlug))
 
   const invalidate = () => Promise.all(INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
@@ -174,6 +193,8 @@ function DefinitionSheet({
     setDomain(detail.domain)
     setOwner(detail.owner)
     setObjects(detail.objects)
+    setDatasets(detail.datasets)
+    setDataFields(detail.fields)
     setEditorRound((n) => n + 1)
     save.reset()
     setEditing(false)
@@ -306,6 +327,14 @@ function DefinitionSheet({
             </div>
           </div>
           <DefinitionObjectsEditor spaceId={spaceId} branchId={branchId} value={objects} onChange={setObjects} />
+          <DefinitionDataEditor
+            spaceId={spaceId}
+            branchId={branchId}
+            datasets={datasets}
+            fields={dataFields}
+            onDatasets={setDatasets}
+            onFields={setDataFields}
+          />
         </section>
       ) : (
         <DefinitionReading detail={detail!} />
@@ -348,6 +377,7 @@ function DefinitionReading({ detail }: { detail: DefinitionDetail }) {
         </dl>
       </section>
       <DefinitionObjectsReading objects={detail.objects} />
+      <DefinitionDataReading datasets={detail.datasets} fields={detail.fields} />
     </>
   )
 }

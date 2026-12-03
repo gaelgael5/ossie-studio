@@ -490,6 +490,13 @@ ERROR_CODES: tuple[str, ...] = (
     "definition_objects_invalid",
     "definition_object_invalid",
     "definition_object_unknown",
+    # Liens vers les datasets de domaine et les champs d'assets (ticket 68678a0d).
+    "definition_datasets_invalid",
+    "definition_fields_invalid",
+    "definition_dataset_invalid",
+    "definition_dataset_unknown",
+    "definition_field_invalid",
+    "definition_field_unknown",
     # Contrats d'import, page « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).
     "import_contract_not_found",
     "import_contract_in_use",

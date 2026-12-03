@@ -29,7 +29,8 @@ vi.mock('../components/MarkdownEditor', () => ({
   },
 }))
 
-const BASE = '/api/spaces/s1/branches/b1/definitions'
+const SPACE = '/api/spaces/s1/branches/b1'
+const BASE = `${SPACE}/definitions`
 
 function summary(key: string, term: string, extra: Record<string, unknown> = {}) {
   return {
@@ -78,7 +79,13 @@ const CRM_LINK = {
   relation: false,
   found: true,
 }
-const ACTIF_DETAIL = { ...ACTIF, text: 'Un client qui a commandé dans les douze derniers mois.', objects: [] }
+const ACTIF_DETAIL = {
+  ...ACTIF,
+  text: 'Un client qui a commandé dans les douze derniers mois.',
+  objects: [],
+  datasets: [],
+  fields: [],
+}
 
 function setup(options: Options = {}) {
   const calls: { method: string; path: string; body?: string }[] = []
@@ -106,7 +113,7 @@ function setup(options: Options = {}) {
           body = { error: options.refuse.error, error_args: options.refuse.error_args, detail: options.refuse.error }
         } else {
           const req = JSON.parse(String(init?.body)) as { key: string; term: string; text: string }
-          body = { ...summary(req.key, req.term), text: req.text, objects: [], state: 'created' }
+          body = { ...summary(req.key, req.term), text: req.text, objects: [], datasets: [], fields: [], state: 'created' }
         }
       } else if (path === `${BASE}/client-actif` && method === 'DELETE') {
         status = 204
@@ -115,6 +122,22 @@ function setup(options: Options = {}) {
         body = options.detail ?? ACTIF_DETAIL
       } else if (path === '/api/spaces/s1/branches/b1/cartographie/objets') {
         body = { readonly: false, objects: CARTO_OBJECTS }
+      } else if (path === `${SPACE}/domains`) {
+        body = { domains: [{ name: 'ventes', label: 'Ventes' }] }
+      } else if (path === `${SPACE}/domains/ventes`) {
+        body = { name: 'ventes', label: 'Ventes', datasets: [{ name: 'clients' }, { name: 'commandes' }] }
+      } else if (path === `${SPACE}/curation-assets`) {
+        body = { sources: [], schemes: [], assets: [{ source: 'crm', path: 'clients.schema.yaml', title: 'Clients' }] }
+      } else if (path.startsWith(`${SPACE}/curation-assets/asset?`)) {
+        body = {
+          source: 'crm',
+          path: 'clients.schema.yaml',
+          title: 'Clients',
+          properties: [
+            { name: 'id', business_name: '' },
+            { name: 'statut_client', business_name: 'Statut du client' },
+          ],
+        }
       }
       return Promise.resolve({
         ok: status < 400,
@@ -213,6 +236,8 @@ describe('Section Définitions — fiche (ticket 2b3be079)', () => {
       domain: 'Ventes',
       owner: '',
       objects: [],
+      datasets: [],
+      fields: [],
     })
   })
 
@@ -366,5 +391,87 @@ describe('Fiche d’un objet : la rubrique « Définitions » (ticket 8b25f7c6)'
     await waitFor(() => expect(calls).toContain('/api/session'))
     expect(screen.queryByRole('region', { name: 'Définitions' })).not.toBeInTheDocument()
     expect(calls.some((c) => c.startsWith(BASE))).toBe(false)
+  })
+})
+
+describe('Définitions — datasets de domaine et champs d’assets (ticket 68678a0d)', () => {
+  const DATASET = { domain: 'ventes', dataset: 'clients', domain_label: 'Ventes', found: true }
+  const FIELD = {
+    source: 'crm',
+    asset: 'clients.schema.yaml',
+    field: 'statut_client',
+    asset_title: 'Clients',
+    field_label: 'Statut du client',
+    found: true,
+  }
+
+  it('la fiche montre la rubrique « Données » : dataset, champ, champ introuvable', async () => {
+    setup({
+      at: '/definitions/client-actif',
+      detail: {
+        ...ACTIF_DETAIL,
+        datasets: [DATASET],
+        fields: [FIELD, { source: 'crm', asset: 'disparu.schema.yaml', field: 'x', asset_title: '', field_label: '', found: false }],
+      },
+    })
+    const rubric = await screen.findByRole('region', { name: 'Données' })
+    expect(within(rubric).getByText(/Dataset clients/)).toBeInTheDocument()
+    expect(within(rubric).getByRole('link', { name: 'Ventes' })).toHaveAttribute('href', '/domaines/ventes')
+    expect(within(rubric).getByText(/Champ Statut du client/)).toBeInTheDocument()
+    expect(within(rubric).getByRole('link', { name: 'Clients' })).toHaveAttribute(
+      'href',
+      '/curation?source=crm&path=clients.schema.yaml',
+    )
+    const missing = within(rubric).getByText('crm/disparu.schema.yaml · x').closest('li') as HTMLElement
+    expect(within(missing).getByText('introuvable')).toBeInTheDocument()
+    expect(within(missing).queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('sans rien de rattaché : la rubrique le dit', async () => {
+    setup({ at: '/definitions/client-actif' })
+    const rubric = await screen.findByRole('region', { name: 'Données' })
+    expect(within(rubric).getByText('Aucun dataset ni champ d’asset n’est rattaché.')).toBeInTheDocument()
+  })
+
+  it('en édition : choisir un dataset d’un domaine et un champ d’un asset, enregistrer', async () => {
+    const calls = setup({ at: '/definitions/client-actif', capabilities: ['definitions:read', 'definitions:write', 'curation:read'] })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Modifier' }))
+    await screen.findByRole('option', { name: 'Ventes' })
+    await user.selectOptions(screen.getByLabelText('Domaine de données'), 'ventes')
+    await screen.findByRole('option', { name: 'clients' })
+    await user.selectOptions(screen.getByLabelText('Dataset du domaine'), 'clients')
+    await user.click(screen.getByRole('button', { name: 'Ajouter le dataset' }))
+    expect(screen.getByRole('button', { name: 'Retirer « ventes / clients »' })).toBeInTheDocument()
+    // Déjà rattaché : il n'est plus proposé.
+    expect(within(screen.getByLabelText('Dataset du domaine')).queryByRole('option', { name: 'clients' })).not.toBeInTheDocument()
+
+    await screen.findByRole('option', { name: 'Clients (crm)' })
+    await user.selectOptions(screen.getByLabelText('Asset'), 'crm/clients.schema.yaml')
+    await screen.findByRole('option', { name: 'Statut du client (statut_client)' })
+    await user.selectOptions(screen.getByLabelText('Champ de l’asset'), 'statut_client')
+    await user.click(screen.getByRole('button', { name: 'Ajouter le champ' }))
+    expect(screen.getByRole('button', { name: 'Retirer « clients.schema.yaml · statut_client »' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const sent = JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)
+    expect(sent.datasets).toEqual([{ domain: 'ventes', dataset: 'clients' }])
+    expect(sent.fields).toEqual([{ source: 'crm', asset: 'clients.schema.yaml', field: 'statut_client' }])
+  })
+
+  it('sans `curation:read` : pas de choix, on retire seulement', async () => {
+    const calls = setup({ at: '/definitions/client-actif', detail: { ...ACTIF_DETAIL, datasets: [DATASET], fields: [FIELD] } })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Modifier' }))
+    expect(screen.queryByLabelText('Domaine de données')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Asset')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retirer « ventes / clients »' }))
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const sent = JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)
+    expect(sent.datasets).toEqual([])
+    expect(sent.fields).toEqual([{ source: 'crm', asset: 'clients.schema.yaml', field: 'statut_client' }])
+    expect(calls.some((c) => c.path.includes('/curation-assets') || c.path.includes('/domains'))).toBe(false)
   })
 })

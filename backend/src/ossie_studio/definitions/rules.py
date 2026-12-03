@@ -10,7 +10,8 @@ contrainte d'unicité qu'on aurait posée en base, devenue une règle de validat
 
 Un lien vers une cible disparue est un **avertissement**, sur le fichier de la
 définition : objet de la cartographie supprimé ou dont la clé a changé (ticket
-8b25f7c6). La définition garde la référence ; la publication n'est pas bloquée.
+8b25f7c6), dataset de domaine retiré, asset ou champ d'asset supprimé (ticket 68678a0d).
+La définition garde la référence ; la publication n'est pas bloquée.
 
 Les définitions ne sont pas un type de document du registre (`mcp_surface`) : un constat
 garde le niveau que la règle lui donne (`doc_index.rules.level_for`).
@@ -21,11 +22,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from ossie_studio.definitions.format import read_definitions
-from ossie_studio.definitions.links import missing_objects
+from ossie_studio.definitions.links import DataReader, missing_objects
 from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, ParseableRule, _digest
 
 RULE = "definitions"
 OBJECT_MISSING = "definition_object_missing"
+DATASET_MISSING = "definition_dataset_missing"
+FIELD_MISSING = "definition_field_missing"
 
 _PARSEABLE = ParseableRule()
 
@@ -48,13 +51,26 @@ class DefinitionRule:
                 Finding("error", problem.path, self.name, problem.code, dict(problem.args),
                         _digest(file))
             )  # fmt: skip
+        reader = DataReader(view)
         for definition in glossary.definitions:
             path = glossary.paths[definition.key]
+            digest = _digest(view / path)
+            key = definition.key
             for ref in missing_objects(view, definition.objects):
                 out.append(
                     Finding("warning", path, self.name, OBJECT_MISSING,
-                            {"key": definition.key, "ref": ref}, _digest(view / path))
+                            {"key": key, "ref": ref}, digest)
                 )  # fmt: skip
+            for d in definition.datasets:
+                if d.is_valid() and not reader.has_dataset(d):
+                    out.append(
+                        Finding("warning", path, self.name, DATASET_MISSING,
+                                {"key": key, "domain": d.domain, "dataset": d.dataset}, digest)
+                    )  # fmt: skip
+            for f in definition.fields:
+                if f.is_valid() and not reader.has_field(f):
+                    args = {"key": key, "source": f.source, "asset": f.asset, "field": f.field}
+                    out.append(Finding("warning", path, self.name, FIELD_MISSING, args, digest))
         return out
 
 
