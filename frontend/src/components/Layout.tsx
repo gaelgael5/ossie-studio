@@ -12,13 +12,17 @@ import { Brand } from './Brand'
 import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
+import { IMPORT_CONTRACTS_PATH, IMPORT_CONTRACTS_READ } from '../imports/importContractPaths'
 
-/** Un item du menu principal. `to` absent = module pas encore construit. */
+/** Un item du menu principal. `to` absent = module pas encore construit. Plusieurs
+ * capacités : une seule suffit. `branch` : page d'une branche (le brouillon s'y écrit),
+ * même rangée sous « Réglages ». */
 interface NavItem {
   key: string
   to?: string
-  capability?: string
+  capability?: string | string[]
   prefix: string
+  branch?: boolean
 }
 
 /** Un bloc du menu principal : un menu déroulant qui regroupe des items. */
@@ -82,6 +86,15 @@ const SETTINGS_NAV: NavItem[] = [
   { key: 'navConnectors', to: '/oidc/connectors', capability: 'oidc:read', prefix: '/oidc' },
   { key: 'navForges', to: '/forges', capability: 'connections:read', prefix: '/forges' },
   { key: 'navParsingPlugins', to: '/parsing', capability: 'parsing:read', prefix: '/parsing' },
+  // Contrats d'import (ticket 7b164d3f, epic « Imports par API ») : rangés dans la
+  // branche, ils suivent les droits des imports (référentiels ou cartographie).
+  {
+    key: 'navImportConnectors',
+    to: IMPORT_CONTRACTS_PATH,
+    capability: IMPORT_CONTRACTS_READ,
+    prefix: IMPORT_CONTRACTS_PATH,
+    branch: true,
+  },
   { key: 'navProfiles', to: '/profiles', capability: 'profiles:read', prefix: '/profiles' },
   { key: 'navTeams', to: '/teams', capability: 'users:read', prefix: '/teams' },
   { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users' },
@@ -112,7 +125,8 @@ export function Layout({ children }: { children: ReactNode }) {
     )
   }
 
-  const can = (capability?: string) => !capability || caps.includes(capability)
+  const can = (capability?: string | string[]) =>
+    !capability || (Array.isArray(capability) ? capability : [capability]).some((c) => caps.includes(c))
 
   return (
     <CompanionProvider email={user.email}>
@@ -139,7 +153,7 @@ function AppShell({ children }: { children: ReactNode }) {
 // les pages personnelles. La barre du brouillon et de la publication n'y a pas
 // de sens ; elle n'y est pas affichée.
 const OUTSIDE_BRANCH_PREFIXES = [
-  ...SETTINGS_NAV.map((item) => item.prefix),
+  ...SETTINGS_NAV.filter((item) => !item.branch).map((item) => item.prefix),
   '/agent-connections',
   '/oauth/consent',
 ]
@@ -228,7 +242,7 @@ function AppNav({
   can,
 }: {
   userEmail: string
-  can: (capability?: string) => boolean
+  can: (capability?: string | string[]) => boolean
 }) {
   const { t } = useTranslation()
   const location = useLocation()

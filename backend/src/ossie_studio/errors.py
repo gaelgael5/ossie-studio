@@ -473,6 +473,11 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_migrate_not_raw",
     "contract_migrate_content_missing",
     "contract_version_unavailable",
+    # Contrats d'import, page « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).
+    "import_contract_not_found",
+    "import_contract_in_use",
+    "import_contract_unrecognized",
+    "import_contract_format_unknown",
     "companion_unknown",
     "companion_not_accepted",
     "companion_token_missing",

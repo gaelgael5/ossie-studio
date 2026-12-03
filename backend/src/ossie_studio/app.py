@@ -59,6 +59,7 @@ from ossie_studio.api.draft_revert import router as api_draft_revert_router
 from ossie_studio.api.drafts import router as api_drafts_router
 from ossie_studio.api.governance import certifications_router as api_certifications_router
 from ossie_studio.api.governance import router as api_governance_router
+from ossie_studio.api.import_contracts import router as api_import_contracts_router
 from ossie_studio.api.jslt_editor import JSLT_EDITOR_PATH
 from ossie_studio.api.jslt_editor import router as api_jslt_editor_router
 from ossie_studio.api.licences import router as api_licences_router
@@ -293,6 +294,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_contrats_migrate_router)
     app.include_router(api_referentiel_imports_router)
     app.include_router(api_cartographie_imports_router)
+    # Contrats d'import, « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).
+    app.include_router(api_import_contracts_router)
     # Éditeur de template JSLT (urban-json-editor, comme Miles) : ses assets sous /api,
     # seul préfixe relayé par le nginx du front ; jamais par un CDN.
     app.include_router(api_jslt_editor_router)

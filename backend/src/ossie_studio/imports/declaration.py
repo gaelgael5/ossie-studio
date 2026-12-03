@@ -7,7 +7,8 @@ trois fichiers, dans le dossier d'imports que fixe sa cible (pour un référenti
                                   ligne d'en-tête, pour le CSV ; feuille du
                                   classeur ; correspondances colonne → propriété),
                                   stratégie de suppression, nom d'origine du
-                                  fichier d'exemple
+                                  fichier d'exemple, clé du contrat d'import lu
+                                  (`contract`, formats d'API)
     <slug>.jslt                   le template JSLT
     <slug>.exemple.csv | .json    le fichier d'exemple (octets tels quels)
 
@@ -66,6 +67,11 @@ class ImportDeclaration:
     # sous `example_name`, ce nom-ci est celui que la personne reconnaît. Vide : inconnu
     # (déposé avant la correction, ou pas de fichier d'exemple).
     example_file: str = ""
+    # Le contrat d'import que l'import lit (ticket 7b164d3f) : la clé d'un contrat de
+    # « Connecteurs Imports », menu Réglages (`imports/contracts.py`). Vide pour un import
+    # de fichier ; les formats d'API (ticket cca4fc61) le remplissent. Il compte les
+    # imports qui utilisent un contrat et refuse la suppression d'un contrat utilisé.
+    contract: str = ""
 
 
 @dataclass(frozen=True)
@@ -145,6 +151,8 @@ def declaration_document(decl: ImportDeclaration) -> dict[str, Any]:
         data["deletion"] = decl.deletion
     if decl.example_file:
         data["example_file"] = decl.example_file
+    if decl.contract:
+        data["contract"] = decl.contract
     return data
 
 
@@ -176,4 +184,5 @@ def parse_declaration(slug: str, text: str) -> ImportDeclaration:
         # Un import enregistré en remplacement garde son comportement (ticket 6d36073b).
         deletion=str(data.get("deletion") or (ALL if data.get("mode") == "replace" else KEEP)),
         example_file=str(data.get("example_file") or ""),
+        contract=str(data.get("contract") or ""),
     )

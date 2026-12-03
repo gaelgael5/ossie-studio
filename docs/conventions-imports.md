@@ -13,10 +13,31 @@ Dans le dossier d'imports de la cible (`referentiels/<nom>/imports/`,
 
 | Fichier | Contenu |
 |---|---|
-| `<slug>.yaml` | la déclaration : libellé, format (csv, json, xlsx), lecture (séparateur, encodage, en-tête, feuille), correspondances colonne → propriété, **stratégie de suppression** (`deletion`) |
+| `<slug>.yaml` | la déclaration : libellé, format (csv, json, xlsx), lecture (séparateur, encodage, en-tête, feuille), correspondances colonne → propriété, **stratégie de suppression** (`deletion`), contrat d'import lu (`contract`, formats d'API) |
 | `<slug>.jslt` | le template JSLT : une ligne du fichier → un élément |
 | `<slug>.exemple.<format>` | le fichier d'exemple |
 | `<slug>.provenance.yaml` | tenu par l'import : `created`, les clés des éléments qu'il a créés |
+
+## Contrats d'import (ticket 7b164d3f, epic « Imports par API »)
+
+Gael : « il ne faut pas le mettre avec les autres contrats ». Les contrats des API lues
+par les imports (OpenAPI 3.x ou Swagger 2.0, GraphQL SDL ou introspection) vivent dans
+un répertoire dédié, jamais dans `contrats/` (espace Contrats), raw ou l'index des
+contrats exposés. Module `imports/contracts.py`, routes `api/import_contracts.py`, page
+« Connecteurs Imports » du menu Réglages.
+
+```
+contrats-imports/<clé en minuscules>/     ← proposition, en attente de validation
+  contrat.yaml                            ← clé, nom, format (openapi | graphql), versions
+  versions/<version>.<ext>                ← fichiers déposés, tels quels
+```
+
+Le chemin et le nom du manifeste tiennent dans une seule constante (`MANIFEST_LAYOUT`).
+Un import cite son contrat par sa clé : `contract: <CLÉ>` dans `<slug>.yaml`
+(`ImportDeclaration.contract`, rempli par les formats d'API). La page compte les imports
+qui citent chaque contrat (référentiels et types de la cartographie) et refuse la
+suppression d'un contrat cité, en nommant ces imports. Droits : `referentiels:write` ou
+`cartographie:write` pour écrire (une seule suffit), `…:read` pour lire.
 
 ## Fusion seulement, et stratégie de suppression (ticket 6d36073b)
 

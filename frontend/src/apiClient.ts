@@ -2995,6 +2995,50 @@ export interface ContratDocumentContent {
   text: string | null
 }
 
+// Contrats d'import, page « Connecteurs Imports » du menu Réglages (ticket 7b164d3f,
+// epic « Imports par API ») : les contrats des API dont l'application lit des données
+// pour ses imports, rangés hors de l'espace Contrats.
+export type ImportContractFormat = 'openapi' | 'graphql'
+
+/** Un import qui utilise un contrat (référence `contract` de sa déclaration). */
+export interface ImportContractUse {
+  target: 'referentiel' | 'cartographie'
+  /** Le nom du référentiel, ou le slug du type de la cartographie. */
+  owner: string
+  slug: string
+  label: string
+}
+
+export interface ImportContractItem {
+  key: string
+  name: string
+  format: ImportContractFormat
+  path: string
+  versions: { name: string; file: string; available: boolean }[]
+  uses: ImportContractUse[]
+  use_count: number
+  problems: ContratProblem[]
+  state: 'created' | 'modified' | null
+  revision?: string | null
+}
+
+export interface ImportContractAnalysis {
+  valid: boolean
+  error: { code: string; detail: string } | null
+  /** Format reconnu dans le fichier (null : ni OpenAPI ni GraphQL). */
+  format: ImportContractFormat | null
+  /** openapi | swagger | graphql */
+  spec?: string
+  /** Format du contrat complété ou remplacé (null : nouveau contrat). */
+  contract_format: ImportContractFormat | null
+  suggested_name: string
+  replaces: boolean
+  openapi?: string
+  title?: string
+  declared_version?: string
+  operations?: number
+}
+
 export interface CartoDecisionSummary {
   key: string
   name: string
@@ -4577,6 +4621,42 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}`,
       { method: 'DELETE' },
     ),
+  // --- Contrats d'import (ticket 7b164d3f) ------------------------------------
+  listImportContracts: (spaceId: string, branchId: string) =>
+    apiFetch<{ contracts: ImportContractItem[]; problems: ContratProblem[]; formats: ImportContractFormat[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats-imports`,
+    ),
+  analyzeImportContract: (spaceId: string, branchId: string, body: { filename: string; content: string; key?: string }) =>
+    apiFetch<ImportContractAnalysis>(`/api/spaces/${spaceId}/branches/${branchId}/contrats-imports/analyser`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createImportContract: (
+    spaceId: string,
+    branchId: string,
+    body: { key: string; name: string; version: string; filename: string; content: string },
+  ) =>
+    apiFetch<ImportContractItem>(`/api/spaces/${spaceId}/branches/${branchId}/contrats-imports`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  depositImportContractVersion: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    name: string,
+    body: { filename: string; content: string; replace: boolean },
+  ) =>
+    apiFetch<ImportContractItem>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats-imports/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  importContractDownloadUrl: (spaceId: string, branchId: string, key: string, name: string) =>
+    `/api/spaces/${spaceId}/branches/${branchId}/contrats-imports/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/telecharger`,
+  deleteImportContract: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/contrats-imports/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+    }),
   deleteCartoDecision: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ deleted: string; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,

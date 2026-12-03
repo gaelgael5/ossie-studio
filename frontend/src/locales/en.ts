@@ -1078,6 +1078,35 @@ export const en = {
     contratDocumentEmpty: 'Empty document: write it.',
     contratDocumentUnavailable: 'The document file cannot be found.',
     contratReadOnlyFromRaw: 'Read only (from raw)',
+    // Import contracts, “Import connectors” page of the Settings menu (ticket 7b164d3f).
+    importContractsTitle: 'Import connectors',
+    importContractsIntro:
+      'The contracts of the APIs the application reads data from for its imports: OpenAPI (3.x or Swagger 2.0) for REST, SDL or introspection for GraphQL. They are stored apart: they appear neither in the Contracts space nor in raw.',
+    importContractsEmpty: 'No import contract in this space.',
+    importContractsReadOnly:
+      'Read only: adding, replacing or deleting an import contract requires the right to edit reference data or the cartography.',
+    importContractAdd: 'Add a contract',
+    importContractAddShort: 'Add',
+    importContractImports: 'Imports',
+    importContractUnused: 'None',
+    importContractUseCount_one: '{{count}} import',
+    importContractUseCount_other: '{{count}} imports',
+    importContractUseTarget: { referentiel: 'Reference data {{owner}}', cartographie: 'Type {{owner}}' },
+    importContractUsedBy: 'Imports using it:',
+    importContractNoVersion: 'No version',
+    importContractDownloadVersion: 'Download version {{name}}',
+    importContractDelete: 'Delete',
+    importContractDeleteConfirm: 'Confirm deletion',
+    importContractDepositTitle: 'Add an import contract',
+    importContractDepositIntro:
+      'An OpenAPI (3.x or Swagger 2.0) or GraphQL (SDL or JSON introspection) file, analysed before saving. It is stored with the import contracts, outside the Contracts space.',
+    importContractReplaceTitle: 'Replace: {{name}}',
+    importContractReplaceIntro:
+      'A {{format}} file, analysed before saving. A version with the same name is replaced; another one is added to the contract.',
+    importContractSwagger: '(Swagger {{version}})',
+    importContractWrongFormat: 'This file is a {{found}} contract: a {{expected}} contract is expected here.',
+    importContractPicker: 'Contract',
+    importContractPickerNone: '— Choose a contract —',
     // Expose from the raw explorer (ticket 072448de).
     exposedBadge: 'Exposed · {{key}}',
     unexpose: 'Stop exposing',
@@ -1685,6 +1714,7 @@ export const en = {
     mailTestSendBusy: 'Sending…',
     mailTestSent: 'Test email sent to {{to}}.',
     navConnectors: 'OIDC connectors',
+    navImportConnectors: 'Import connectors',
     navForges: 'Forges',
     navProfiles: 'Profiles',
     navTeams: 'Teams',
@@ -4805,6 +4835,12 @@ export const en = {
       contract_migrate_not_raw: '“{{detail}}” is not marked from raw: nothing to migrate.',
       contract_migrate_content_missing: 'The content of “{{detail}}” cannot be found, neither in the draft nor at the published head: it can only be removed.',
       contract_version_unavailable: 'The content of version “{{detail}}” cannot be found.',
+      import_contract_not_found: 'Import contract not found.',
+      import_contract_in_use:
+        'This contract is used by imports ({{count}}): {{names}}. Remove it from these imports before deleting it.',
+      import_contract_unrecognized:
+        'This file is neither an OpenAPI contract (3.x or Swagger 2.0) nor a GraphQL contract (SDL or JSON introspection).',
+      import_contract_format_unknown: 'Unknown format “{{detail}}” (OpenAPI or GraphQL).',
       companion_unknown: 'This companion does not exist.',
       companion_not_accepted: 'This companion is not accepted on the application; an administrator can accept it.',
       companion_token_missing: 'Your account is not linked to this companion: link it from your profile.',

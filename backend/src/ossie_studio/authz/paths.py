@@ -8,9 +8,17 @@ mêlent trois écrans (déclaration, collecte, curation).
 Un référentiel **interne** demande en plus `referentiels:internal_write` : cela dépend
 du contenu du modèle, que l'appelant lit (`referentiel_name` lui donne le référentiel
 d'un chemin).
+
+Un chemin peut accepter plusieurs capacités, **une seule suffit** : les contrats
+d'import (ticket 7b164d3f) sont écrits par l'onglet Imports d'un référentiel comme par
+celui d'un type de la cartographie, et par la page « Connecteurs Imports » (menu Réglages),
+qui suit la capacité qui protège les imports (référentiels ou cartographie, en
+modification).
 """
 
 from __future__ import annotations
+
+from ossie_studio.imports.contracts import IMPORT_CONTRACTS_DIR
 
 REFERENTIEL_INTERNAL_WRITE = "referentiels:internal_write"
 
@@ -27,31 +35,37 @@ _BY_DOMAIN: dict[str, str] = {
 _SOURCE_DECLARE = "sources:declare"
 _SOURCE_COLLECT = "sources:collect"
 _CURATION = "curation:write"
+# Contrats d'import : la capacité qui protège les imports, au choix.
+IMPORTS_WRITE: tuple[str, ...] = ("referentiels:write", "cartographie:write")
 
-# Toutes les capacités que `write_capability` peut demander.
+# Toutes les capacités que `write_capabilities` peut demander.
 WRITE_CAPABILITIES: frozenset[str] = frozenset(
-    {*_BY_DOMAIN.values(), _SOURCE_DECLARE, _SOURCE_COLLECT, _CURATION}
+    {*_BY_DOMAIN.values(), *IMPORTS_WRITE, _SOURCE_DECLARE, _SOURCE_COLLECT, _CURATION}
 )
 
 _EXTEND_SUFFIX = ".extend.yaml"
 
 
-def write_capability(path: str) -> str | None:
-    """La capacité qu'il faut pour écrire `path` (chemin depuis la racine du dépôt) ;
-    None : aucun écran n'écrit ce chemin."""
+def write_capabilities(path: str) -> tuple[str, ...]:
+    """Les capacités dont **une** suffit pour écrire `path` (chemin depuis la racine du
+    dépôt) ; vide : aucun écran n'écrit ce chemin."""
+    prefix = f"{IMPORT_CONTRACTS_DIR}/"
+    if path.startswith(prefix):
+        return IMPORTS_WRITE if path != prefix else ()
     top, _, rest = path.partition("/")
     if top != "sources":
-        return _BY_DOMAIN.get(top) if rest else None
+        capability = _BY_DOMAIN.get(top) if rest else None
+        return (capability,) if capability else ()
     source, _, inner = rest.partition("/")
     if not source or not inner:
-        return None
+        return ()
     if inner == "manifest.yaml":
-        return _SOURCE_DECLARE
+        return (_SOURCE_DECLARE,)
     # Assets retenus et enrichissements des schémas bruts : la curation.
     if inner.startswith("assets/") or inner.endswith(_EXTEND_SUFFIX):
-        return _CURATION
+        return (_CURATION,)
     # Ce que la collecte descend (schémas bruts, documents, vues de module…).
-    return _SOURCE_COLLECT
+    return (_SOURCE_COLLECT,)
 
 
 def referentiel_name(path: str) -> str | None:

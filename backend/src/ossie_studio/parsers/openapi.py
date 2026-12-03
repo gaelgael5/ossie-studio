@@ -285,6 +285,40 @@ def analyze(raw: bytes) -> Analysis:
     )
 
 
+_SWAGGER_REF_PREFIX = "#/definitions/"
+
+
+def analyze_swagger(raw: bytes) -> Analysis:
+    """Analyse un contrat Swagger 2.0. L'espace Contrats et la collecte ne le prennent
+    pas en charge ; les contrats d'import l'acceptent (ticket 7b164d3f : « OpenAPI
+    (3.x, Swagger 2.0) »). Lève OpenApiError : `yaml_invalid`, `not_openapi` (pas un
+    Swagger 2.x), `ref_missing` (un `$ref` vise une définition absente)."""
+    try:
+        doc = yaml.safe_load(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise OpenApiError("yaml_invalid") from exc
+    if not isinstance(doc, dict) or not str(doc.get("swagger", "")).startswith("2."):
+        raise OpenApiError("not_openapi")
+    raw_definitions = doc.get("definitions")
+    definitions: dict[str, Any] = raw_definitions if isinstance(raw_definitions, dict) else {}
+    for schema in definitions.values():
+        for ref in _iter_refs(schema):
+            if (
+                ref.startswith(_SWAGGER_REF_PREFIX)
+                and ref[len(_SWAGGER_REF_PREFIX) :] not in definitions
+            ):
+                raise OpenApiError("ref_missing", ref)
+    raw_info = doc.get("info")
+    info: dict[str, Any] = raw_info if isinstance(raw_info, dict) else {}
+    return Analysis(
+        openapi=str(doc.get("swagger", "")),
+        title=str(info.get("title", "")),
+        declared_version=str(info.get("version", "")),
+        schema_count=len(definitions),
+        operation_count=len(_operations(doc)),
+    )
+
+
 def _dest_name(version: str, schema_name: str) -> str:
     """Nom du fichier schéma dans `raw/`, préfixé par la version du contrat."""
     return schema_file(f"{_slug(version)}-{_slug(schema_name)}")

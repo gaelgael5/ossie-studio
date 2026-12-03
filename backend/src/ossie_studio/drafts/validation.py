@@ -23,6 +23,7 @@ from typing import Literal, Protocol
 import yaml
 
 from ossie_studio.drafts.impacts import refs_in
+from ossie_studio.imports.contracts import IMPORT_CONTRACTS_DIR
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, load_schema
 from ossie_studio.sources.manifest import ManifestError, parse_manifest
 
@@ -63,8 +64,17 @@ def _digest(file: Path) -> str:
 
 # Dossiers du travail versionné. Domaines, cartographie et référentiels n'y étaient
 # pas : un `valeurs.json` ou un `.extend.yaml` de domaine illisible passait la
-# publication sans un mot (ticket 661efd1c). L'espace Contrats (ticket 872a2cd7) aussi.
-_WORK_FOLDERS = ("sources", "governance", "domaines", "cartographie", "referentiels", "contrats")
+# publication sans un mot (ticket 661efd1c). L'espace Contrats (ticket 872a2cd7) aussi,
+# et les contrats d'import (ticket 7b164d3f).
+_WORK_FOLDERS = (
+    "sources",
+    "governance",
+    "domaines",
+    "cartographie",
+    "referentiels",
+    "contrats",
+    IMPORT_CONTRACTS_DIR,
+)
 
 
 def _work_files(view: Path) -> Iterator[Path]:
