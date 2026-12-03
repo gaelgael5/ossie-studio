@@ -543,6 +543,9 @@ de document, rattachement écrit dans le document, import possible non rattaché
   version: 1
   nom: Passage de commande                          # le nom de la séquence
   detaille: interaction-applicative/INT-COMMANDE    # l'objet Interaction détaillé
+  origine:                                          # importée depuis raw (facultatif)
+    source: depot-commandes                         # la source
+    chemin: docs/commande.mmd/1.mmd                 # la copie sous raw/diagrams/
   items:
     C:                                              # alias d'un participant
       description: Le **site** de vente.            # (clé du composant)
@@ -553,7 +556,15 @@ de document, rattachement écrit dans le document, import possible non rattaché
 
   Les références s'écrivent `<type>/<CLÉ>`, comme les extrémités d'une relation. L'annexe
   est réécrite sur son texte (seules les lignes qui changent bougent : descriptions,
-  commentaires et clés inconnues sont gardés).
+  commentaires et clés inconnues sont gardés). `nom`, `detaille` et `origine` sont les clés
+  d'Ossie à la racine.
+- **Origine** (`origine`, ticket 4ddec033) : une séquence importée depuis raw note d'où
+  elle vient — la source et le chemin de la copie sous `raw/diagrams/`
+  (`<fichier d'origine>/<n>.<puml|mmd>`, voir les parseurs PlantUML et Mermaid). À titre
+  d'information seulement : l'import fait une **copie indépendante**, la séquence se
+  modifie librement et ne suit pas le diagramme de raw (un changement dans Git ne la
+  touche pas ; aucun suivi ni réimport proposé). Une origine incomplète est ignorée à la
+  lecture.
 - **Participants** : un objet de **n'importe quel type** (Gael, 2 décembre 2026 : « on
   laisse ouvert » ; ticket de rappel « Participants d'une séquence : quels types d'objets
   autoriser »).
@@ -582,8 +593,8 @@ sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartog
 - **Boîte à outils** (`GET …/{clé}/outils`) : **tous les objets de l'espace** (types des
   participants non restreints) et toutes les relations Flux, que porte un message.
 - **Enregistrer** (`PUT …/{clé}`) : ce que rend `getSource()`, contrôlé comme toute
-  séquence ; `nom` et `detaille` absents de l'annexe rendue sont repris de l'annexe
-  actuelle. Le composant conserve les clés inconnues de l'annexe, à la racine comme sous
+  séquence ; `nom`, `detaille` et `origine` absents de l'annexe rendue sont repris de
+  l'annexe actuelle. Le composant conserve les clés inconnues de l'annexe, à la racine comme sous
   un item.
 - **Liste** : nombres de participants et de messages, et un aperçu (premiers participants
   et messages) lu par le parseur, pour la vignette.
@@ -604,9 +615,24 @@ sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartog
   par `apply(id, patch)` — participant (libellé, type, objet lié), message (émetteur,
   destinataire, libellé, flèche, relation Flux liée, lien vers sa fiche), note, bloc ;
   **description** Markdown par BlockNote (aussi posé comme délégué `textEditor`) ;
-- `nom` et `detaille` ne partent pas à l'enregistrement : le serveur garde ceux de
-  l'annexe actuelle (un rattachement fait pendant l'édition n'est pas défait) ;
+- `nom`, `detaille` et `origine` ne partent pas à l'enregistrement (`SERVER_KEYS`) : le
+  serveur garde ceux de l'annexe actuelle (un rattachement fait pendant l'édition n'est
+  pas défait) ;
 - **import** : un `.mmd`, ou un PlantUML (`.puml`, `.plantuml`, `.txt` commençant par
   `@startuml`) converti dans le navigateur par `fromPlantUml` du composant, ses
-  avertissements montrés avant l'import ;
+  avertissements montrés avant l'import ; vérification (`POST …/verifier`, nom proposé
+  `name` ou celui du fichier, clé `SEQ-<NOM>`) puis import (`POST …/importer`) ;
+- **import depuis raw** (ticket 4ddec033, `RawSequencePicker.tsx`) : à côté de « Depuis
+  un fichier », « Depuis raw » ouvre une fenêtre de sélection des diagrammes de séquence
+  collectés (`GET /raw-explorer/diagrams?kind=sequence`, genre `sequence`, Mermaid ou
+  PlantUML) : titre, source, chemin d'origine, format, nombre de participants ; recherche
+  par titre, chemin ou participant, filtre par source ; sans diagramme, la fenêtre le dit
+  et renvoie vers l'import d'un fichier. Le texte intégral (`GET
+  /raw-explorer/{source}/diagram?path=`) suit le chemin d'un fichier (conversion
+  PlantUML, avertissements, vérification, nom proposé = titre du diagramme ou nom du
+  fichier d'origine) ; l'import envoie aussi `origin: {source, path}`, contrôlé par
+  `diagram_file` (refus `carto_sequence_origin_invalid`) et écrit sous `origine`. Le choix
+  demande `cartographie:write` (l'import) et `sources:read` (lire raw) ; la page de la
+  séquence affiche « Importée depuis raw : <source> / <chemin> » (lien « voir dans raw »
+  avec `sources:read`) ;
 - **vignette** de la liste (`SequencePreview.tsx`) dessinée depuis l'aperçu du serveur.

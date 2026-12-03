@@ -5105,6 +5105,29 @@ urban-sequence {
   background: var(--chip-bg);
   color: var(--chip-fg);
 }
+/* Import d'une séquence depuis raw (ticket 4ddec033) : le diagramme choisi, à la place
+   du dépôt d'un fichier, et la fenêtre de sélection. */
+.carto-raw-chosen {
+  width: 100%;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.carto-raw-pick-filters {
+  gap: 8px;
+}
+.carto-raw-pick-filters .input {
+  flex: 1;
+}
+.carto-raw-pick-list {
+  max-height: 420px;
+}
+.carto-raw-pick-list .carto-pick {
+  align-items: center;
+}
+.carto-seq-origin {
+  margin: 6px 0 0;
+}
 .carto-process-unattached {
   display: inline-block;
   margin-top: 6px;

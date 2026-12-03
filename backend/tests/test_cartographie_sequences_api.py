@@ -1,7 +1,8 @@
 """Écran « Séquences » côté serveur (feature docflow 63b54833, epic « Cartographie —
 diagrammes de séquence ») : vérifier et importer un fichier Mermaid (gardé tel quel),
 créer, rattacher, lire le contenu pour l'éditeur, enregistrer, supprimer ; la fiche d'un
-objet connaît ses séquences ; droits."""
+objet connaît ses séquences ; droits. Import d'un diagramme de séquence collecté dans raw
+(ticket 4ddec033) : une copie, son origine notée dans l'annexe."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from httpx import ASGITransport, AsyncClient
 from ossie_studio.cartographie.sequence import annex_path, sequence_path
 from tests.conftest import create_plain_user, login
 from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space
+from tests.test_raw_explorer import _manifest
 
 PASSWORD = "motdepasse-solide"
 MERMAID = """sequenceDiagram
@@ -266,3 +268,113 @@ async def test_boite_a_outils_apercu_et_composant_servi(space: ApiSpace) -> None
     assert module.status_code == 200
     assert module.headers["cache-control"] == "no-cache"
     assert (await space.client.get("/api/sequence/urban-sequence.css")).status_code == 200
+
+
+# --- Import depuis raw (ticket 4ddec033) ----------------------------------------------
+
+RAW = "sources/app/raw/diagrams"
+RAW_SEQUENCE = """sequenceDiagram
+  participant C as Client
+  participant API as API Commandes
+  C->>API: POST /commandes
+  API-->>C: 201
+"""
+RAW_FLOWCHART = "flowchart TD\n  A[Début] --> B[Fin]\n"
+RAW_CLASSES = "@startuml\nclass Commande\nclass Ligne\nCommande *-- Ligne\n@enduml\n"
+RAW_PLANTUML = "@startuml\nactor Client\nClient -> Boutique : commande\n@enduml\n"
+
+
+async def test_importer_depuis_raw_une_copie_avec_son_origine(space: ApiSpace) -> None:
+    """Critères : les diagrammes de séquence collectés sont listés (Mermaid et PlantUML),
+    ni un flowchart ni un diagramme de classes ; l'import d'un `.mmd` crée une séquence
+    identique dont l'origine (source, chemin de la copie) est dans l'annexe et dans la
+    fiche ; le diagramme change ensuite dans Git : la séquence ne change pas ;
+    l'enregistrement de l'éditeur garde l'origine."""
+    forge_edit(
+        space,
+        {
+            "sources/app/manifest.yaml": _manifest("app"),
+            f"{RAW}/docs/commande.mmd/1.mmd": RAW_SEQUENCE,
+            f"{RAW}/docs/flux.mmd/1.mmd": RAW_FLOWCHART,
+            f"{RAW}/docs/modele.puml/1.puml": RAW_CLASSES,
+            f"{RAW}/docs/boutique.puml/1.puml": RAW_PLANTUML,
+        },
+    )
+    raw = f"{space.base}/raw-explorer"
+    listed = await space.client.get(f"{raw}/diagrams", params={"kind": "sequence"})
+    assert listed.status_code == 200, listed.text
+    assert {(d["source"], d["path"], d["format"]) for d in listed.json()["diagrams"]} == {
+        ("app", "docs/boutique.puml/1.puml", "plantuml"),
+        ("app", "docs/commande.mmd/1.mmd", "mermaid"),
+    }
+    chosen = await space.client.get(
+        f"{raw}/app/diagram", params={"path": "docs/commande.mmd/1.mmd"}
+    )
+    text = chosen.json()["text"]
+    assert text == RAW_SEQUENCE
+
+    checked = await space.client.post(
+        _url(space, "/verifier"),
+        json={"content": text, "filename": "docs/commande.mmd/1.mmd", "name": "Commande"},
+    )
+    assert checked.json() == {
+        "valid": True,
+        "error": None,
+        "name": "Commande",
+        "suggested_key": "SEQ-COMMANDE",
+    }
+    origin = {"source": "app", "path": "docs/commande.mmd/1.mmd"}
+    imported = await space.client.post(
+        _url(space, "/importer"),
+        json={"key": "SEQ-COMMANDE", "name": "Commande", "content": text, "origin": origin},
+    )
+    assert imported.status_code == 201, imported.text
+    assert imported.json()["origin"] == origin
+    detail = (await space.client.get(_url(space, "/SEQ-COMMANDE"))).json()
+    assert detail["content"] == RAW_SEQUENCE
+    assert detail["origin"] == origin
+    assert "origine:\n  source: app\n  chemin: docs/commande.mmd/1.mmd\n" in detail["annex"]
+    assert detail["problems"] == []
+    [item] = (await space.client.get(_url(space))).json()["sequences"]
+    assert item["origin"] == origin
+
+    # Le diagramme change dans Git : la séquence importée, une copie, ne bouge pas.
+    forge_edit(space, {f"{RAW}/docs/commande.mmd/1.mmd": RAW_SEQUENCE + "  C->>API: GET\n"})
+    changed = forge_read(space, f"{RAW}/docs/commande.mmd/1.mmd")
+    assert changed is not None and changed.endswith("C->>API: GET\n")
+    after = (await space.client.get(_url(space, "/SEQ-COMMANDE"))).json()
+    assert after["content"] == RAW_SEQUENCE
+
+    # L'éditeur n'envoie pas l'origine (clé d'Ossie) : le serveur la garde.
+    saved = await space.client.put(
+        _url(space, "/SEQ-COMMANDE"),
+        json={"mermaid": RAW_SEQUENCE + "  API-->>C: fin\n", "extend": {"version": 1}},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["origin"] == origin
+    content = (await space.client.get(_url(space, "/SEQ-COMMANDE/contenu"))).json()
+    assert content["extend"]["origine"] == {"source": "app", "chemin": "docs/commande.mmd/1.mmd"}
+
+
+async def test_importer_depuis_raw_origine_refusee(space: ApiSpace) -> None:
+    """Une origine qui n'est pas le chemin d'une copie de diagramme est refusée ; rien
+    n'est écrit. Un fichier importé sans origine n'en a pas."""
+    for bad in (
+        {"source": "app", "path": "../../cartographie/x/1.mmd"},
+        {"source": "app", "path": "docs/commande.mmd"},
+        {"source": "Pas un slug", "path": "docs/commande.mmd/1.mmd"},
+    ):
+        refused = await space.client.post(
+            _url(space, "/importer"),
+            json={"key": "SEQ-X", "name": "X", "content": MERMAID, "origin": bad},
+        )
+        assert (refused.status_code, refused.json()["error"]) == (
+            400,
+            "carto_sequence_origin_invalid",
+        ), bad
+    assert (await space.client.get(_url(space))).json()["sequences"] == []
+    plain = await space.client.post(
+        _url(space, "/importer"), json={"key": "SEQ-X", "name": "X", "content": MERMAID}
+    )
+    assert plain.json()["origin"] is None
+    assert "origine" not in (await space.client.get(_url(space, "/SEQ-X"))).json()["annex"]

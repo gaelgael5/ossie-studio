@@ -378,6 +378,7 @@ ERROR_CODES: tuple[str, ...] = (
     "carto_sequence_name_missing",
     "carto_sequence_too_large",
     "carto_sequence_unreadable",
+    "carto_sequence_origin_invalid",
     "write_refused",
     "document_type_unknown",
     "write_identity_invalid",

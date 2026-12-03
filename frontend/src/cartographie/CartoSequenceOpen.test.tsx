@@ -65,7 +65,9 @@ class FakeSequence extends HTMLElement {
     ]
   }
   getSource() {
-    return { mermaid: SAVED_MERMAID, extend: { version: 1 as const, nom: 'Passage de commande', detaille: 'interaction/INT-COMMANDE', items: SAVED_ITEMS } }
+    // `origine` : une séquence importée depuis raw (ticket 4ddec033), clé gardée par le serveur.
+    const origine = { source: 'app', chemin: 'docs/commande.mmd/1.mmd' }
+    return { mermaid: SAVED_MERMAID, extend: { version: 1 as const, nom: 'Passage de commande', detaille: 'interaction/INT-COMMANDE', origine, items: SAVED_ITEMS } }
   }
   getModel() {
     return { autonumber: false, participants: [...this.participants], items: [...this.items] }
@@ -290,7 +292,7 @@ describe('Cartographie — ouvrir et enregistrer une séquence', () => {
     await waitFor(() => expect(element.view).toBe('diagram'))
   })
 
-  it('enregistrer : ce que rend getSource() part au serveur, sans le nom ni le rattachement', async () => {
+  it('enregistrer : ce que rend getSource() part au serveur, sans le nom, le rattachement ni l’origine', async () => {
     const calls = setup()
     const element = await readyEditor()
     act(() => element.changed())
@@ -300,7 +302,7 @@ describe('Cartographie — ouvrir et enregistrer une séquence', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     const put = calls.find((c) => c.method === 'PUT')!
     expect(put.path).toBe(`${BASE}/sequences/SEQ-COMMANDE`)
-    // Le serveur garde le nom et le rattachement de l'annexe actuelle.
+    // Le serveur garde le nom, le rattachement et l'origine (import depuis raw) de l'annexe actuelle.
     expect(JSON.parse(put.body!)).toEqual({ mermaid: SAVED_MERMAID, extend: { version: 1, items: SAVED_ITEMS } })
     await waitFor(() => expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument())
   })

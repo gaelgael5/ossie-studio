@@ -3096,6 +3096,9 @@ export interface CartoSequenceSummary {
   readable: boolean
   /** L'objet détaillé ; null : non rattachée. */
   detail_of: { key: string; ref: CartoRef; name: string | null; exists: boolean } | null
+  /** D'où vient une séquence importée depuis raw (ticket 4ddec033) : la source et le
+   *  chemin de la copie sous `raw/diagrams/` ; à titre d'information (une copie). */
+  origin?: CartoSequenceOrigin | null
   /** Participants qui représentent un objet de la cartographie. */
   participants_linked: number
   /** Messages qui portent une relation Flux de la cartographie. */
@@ -3107,6 +3110,12 @@ export interface CartoSequenceSummary {
   preview: CartoSequencePreview | null
   dates: CartoDates | null
   state: 'created' | 'modified' | null
+}
+
+/** Un diagramme de séquence collecté dans raw : sa source et le chemin de sa copie. */
+export interface CartoSequenceOrigin {
+  source: string
+  path: string
 }
 
 /** L'aperçu d'une séquence dans la liste : les premiers participants et messages du
@@ -4462,12 +4471,14 @@ export const api = {
   /** Une séquence : sa ligne de liste, ses problèmes, le Mermaid et l'annexe tels qu'ils sont rangés. */
   getCartoSequence: (spaceId: string, branchId: string, key: string) =>
     apiFetch<CartoSequenceDetail>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`),
-  checkCartoSequenceImport: (spaceId: string, branchId: string, body: { content: string; filename: string }) =>
+  // `name` : le nom proposé (titre d'un diagramme de raw) ; sinon celui du fichier.
+  checkCartoSequenceImport: (spaceId: string, branchId: string, body: { content: string; filename: string; name?: string }) =>
     apiFetch<CartoSequenceCheck>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/verifier`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  importCartoSequence: (spaceId: string, branchId: string, body: CartoSequenceBody & { content: string }) =>
+  // `origin` : le diagramme de raw importé (ticket 4ddec033), noté dans l'annexe.
+  importCartoSequence: (spaceId: string, branchId: string, body: CartoSequenceBody & { content: string; origin?: CartoSequenceOrigin }) =>
     apiFetch<CartoSequenceSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/importer`, {
       method: 'POST',
       body: JSON.stringify(body),

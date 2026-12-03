@@ -326,3 +326,16 @@ def test_la_validation_avant_publication_voit_les_sequences(root: Path) -> None:
     _put(root, "SEQ-CASSEE", CONTRACT, "items:\n  m-7f3a:\n    flux: flux/FLX-ABSENT\n")
     found = [(f.level, f.message_code) for f in CartoRule().check(root) if "sequences/" in f.path]
     assert found == [("error", "sequence_flow_unknown")]
+
+
+def test_origine_d_une_sequence_importee_depuis_raw() -> None:
+    """Ticket 4ddec033 : l'origine (source, chemin de la copie sous `raw/diagrams/`) est
+    une clé d'Ossie à la racine de l'annexe ; incomplète ou mal formée, elle est ignorée."""
+    annex = new_annex("Commande", None, ("app", "docs/commande.mmd/1.mmd"))
+    assert annex["origine"] == {"source": "app", "chemin": "docs/commande.mmd/1.mmd"}
+    sequence = parse_sequence(CONTRACT, "origine:\n  source: app\n  chemin: docs/a.mmd/1.mmd\n")
+    assert sequence.origin == {"source": "app", "path": "docs/a.mmd/1.mmd"}
+    assert parse_sequence(CONTRACT, None).origin is None
+    assert parse_sequence(CONTRACT, "origine: app\n").origin is None
+    assert parse_sequence(CONTRACT, "origine:\n  source: app\n").origin is None
+    assert "origine" not in new_annex("Commande")

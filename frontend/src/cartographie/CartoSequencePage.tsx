@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { CartoProblem, CartoSequenceDetail, CartoSequenceObjectTool } from '../apiClient'
+import type { CartoProblem, CartoSequenceDetail, CartoSequenceObjectTool, CartoSequenceOrigin } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -44,7 +44,13 @@ const EDITOR_ID = 'carto-sequence'
 // Clés de la racine de l'annexe propres à Ossie, écrites par la création, l'import et le
 // rattachement : elles ne partent pas avec l'enregistrement de l'éditeur, le serveur garde
 // celles de l'annexe actuelle (un rattachement fait pendant l'édition n'est pas défait).
-const SERVER_KEYS = ['nom', 'detaille']
+// `origine` : le diagramme de raw d'une séquence importée depuis raw (ticket 4ddec033).
+const SERVER_KEYS = ['nom', 'detaille', 'origine']
+
+/** La vue d'un diagramme collecté dans l'explorateur raw (page Sources, onglet raw). */
+function rawDiagramHref(origin: CartoSequenceOrigin): string {
+  return `/sources?${new URLSearchParams({ tab: 'raw', source: origin.source, open: origin.path }).toString()}`
+}
 
 export function CartoSequencePage() {
   const { t } = useTranslation()
@@ -70,6 +76,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   const { t } = useTranslation()
   const session = useSession()
   const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  const canReadRaw = sessionCapabilities(session.data).includes('sources:read')
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const element = useRef<SequenceElement | null>(null)
@@ -278,6 +285,18 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
               )
             ) : null}
           </div>
+          {/* Une copie d'un diagramme de raw : son origine, à titre d'information. */}
+          {data?.origin ? (
+            <p className="muted small carto-seq-origin">
+              {t('cartoSequenceOrigin', { source: data.origin.source, path: data.origin.path })}
+              {canReadRaw ? (
+                <>
+                  {' · '}
+                  <Link to={rawDiagramHref(data.origin)}>{t('cartoSequenceOriginOpen')}</Link>
+                </>
+              ) : null}
+            </p>
+          ) : null}
           <AttachableTypes standard="sequence" types={accepting} />
         </div>
         <div className="page-actions">

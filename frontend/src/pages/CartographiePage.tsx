@@ -90,6 +90,8 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   const { t } = useTranslation()
   const session = useSession()
   const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  // L'import d'une séquence « depuis raw » (ticket 4ddec033) lit raw : `sources:read`.
+  const canReadRaw = sessionCapabilities(session.data).includes('sources:read')
   const [adding, setAdding] = useState(false)
   const [newModel, setNewModel] = useState(false)
   const [processDialog, setProcessDialog] = useState<'new' | 'import' | null>(null)
@@ -217,8 +219,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
         ) : null}
         {editable && tab === 'sequences' ? (
           <div className="page-actions">
-            {/* Pas d'import PlantUML pour l'instant : la conversion arrive avec le composant
-                urban-sequence. */}
+            {/* Import d'un fichier Mermaid ou PlantUML, ou d'un diagramme collecté dans raw. */}
             <button type="button" className="btn" onClick={() => setSequenceDialog('import')}>
               {t('cartoImportSequence')}
             </button>
@@ -319,6 +320,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           branchId={branchId}
           choices={detailedBySequence}
           taken={sequenceKeys}
+          fromRaw={canReadRaw}
           onClose={() => setSequenceDialog(null)}
         />
       ) : null}

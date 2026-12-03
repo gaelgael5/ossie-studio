@@ -14,8 +14,10 @@ Une séquence = **un couple de fichiers** rangé dans `cartographie/sequences/` 
 - `<clé en minuscules>.extend.yaml` : son **annexe** (`formats.annexe`), facultative.
   Ce qui est propre à Ossie y vit sous des clés de l'hôte, que le composant conserve sans
   les lire :
-  - à la racine : `nom` (le nom de la séquence) et `detaille`, l'objet Interaction qu'elle
-    détaille (`<type>/<CLÉ>`, comme les extrémités d'une relation) ;
+  - à la racine : `nom` (le nom de la séquence), `detaille`, l'objet Interaction qu'elle
+    détaille (`<type>/<CLÉ>`, comme les extrémités d'une relation), et `origine` pour une
+    séquence importée depuis raw (`source` et `chemin` de la copie sous `raw/diagrams/`,
+    ticket 4ddec033) : une information, la séquence est une copie indépendante ;
   - sous `items.<alias d'un participant>` : `objet`, l'objet de la cartographie qu'il
     représente ;
   - sous `items.<id d'un message>` : `flux`, la relation Flux qu'il porte ; de là on
@@ -54,6 +56,11 @@ ANNEX_VERSION = 1
 # Les clés de l'annexe propres à Ossie.
 NAME_KEY = "nom"
 DETAIL_KEY = "detaille"
+# L'origine d'une séquence importée depuis raw (ticket 4ddec033) : la source et le chemin
+# de la copie sous `raw/diagrams/`. À titre d'information : rien ne suit le diagramme.
+ORIGIN_KEY = "origine"
+ORIGIN_SOURCE = "source"
+ORIGIN_PATH = "chemin"
 OBJECT_KEY = "objet"
 FLOW_KEY = "flux"
 ITEMS_KEY = "items"
@@ -167,6 +174,16 @@ class Sequence:
     def detail_in(self, space: Cartographie) -> str | None:
         """L'objet détaillé (`type/CLÉ`), trouvé dans la cartographie."""
         return space.resolve(self.detail_of)
+
+    @property
+    def origin(self) -> dict[str, str] | None:
+        """D'où vient une séquence importée depuis raw (`{source, path}`) ; None sinon,
+        ou si l'annexe ne dit pas les deux."""
+        value = self.annex.get(ORIGIN_KEY)
+        if not isinstance(value, dict):
+            return None
+        source, path = _text(value.get(ORIGIN_SOURCE)), _text(value.get(ORIGIN_PATH))
+        return {"source": source, "path": path} if source and path else None
 
     @property
     def participants_linked(self) -> int:
@@ -358,11 +375,16 @@ def new_sequence_mermaid() -> str:
     return "sequenceDiagram\n"
 
 
-def new_annex(name: str, detail_of: str | None = None) -> dict[str, Any]:
-    """L'annexe d'une séquence neuve : la version du contrat, le nom, le rattachement."""
+def new_annex(
+    name: str, detail_of: str | None = None, origin: tuple[str, str] | None = None
+) -> dict[str, Any]:
+    """L'annexe d'une séquence neuve : la version du contrat, le nom, le rattachement, et
+    pour une séquence importée depuis raw son origine (source, chemin de la copie)."""
     annex: dict[str, Any] = {"version": ANNEX_VERSION, NAME_KEY: name}
     if detail_of:
         annex[DETAIL_KEY] = detail_of
+    if origin:
+        annex[ORIGIN_KEY] = {ORIGIN_SOURCE: origin[0], ORIGIN_PATH: origin[1]}
     return annex
 
 
