@@ -93,6 +93,29 @@ sur la branche de travail, conflits résolus, tests ciblés relancés, push, sta
     Ossie posera `--urban-sequence-activation-background: var(--chip-bg)` et
     `--urban-sequence-activation-border: var(--primary)` dans `styles.css`.
 
+## Second lot du 3 décembre (après-midi)
+
+`dev` fusionné deux fois dans la branche (9015c5a : 7 commits de Gael, conflits
+`contrats/format.py` et `styles.css` ; 23e79d0 : a1a25b99). Pas de PR (demande de Gael).
+
+| Ticket | Statut docflow | Commit sur la branche |
+|---|---|---|
+| Epic « Définitions d'entreprise » b4ec4298 : 2b3be079, 8b25f7c6, 68678a0d, 0a62d480, 39a9960d | en_review (clôture 7f8b44a8 avec Gael) | 5 commits, cherry-pick de 5476be1…a9e6769 |
+| b81d7bf6 Séquences dans l'index des documents | en_review | c9d9347 |
+| 00e3c301 « (unknown) » du volet compagnon (bug) | en_cours, Gael clôt | 7b375d8 |
+| 6b5aa6d4 Ancien composant appelé après rechargement (bug) | en_cours, Gael clôt | a035f1f |
+| 9b17aa42 Étude du lecteur PlantUML | en_review | 338a8d0 (`docs/etudes/…`) |
+
+- **Étude PlantUML validée par Gael** (« ok par contre ma priorité n'est pas de produire ce
+  package… ») : workspace docflow `urban-plantuml` créé (backlog + documentation), epic
+  2e49b8e4 avec 6 tickets et sa clôture ; ticket Ossie fb2f7db1 (affichage dans
+  l'explorateur) qui attend la publication du paquet.
+- **Suite backend complète** (avec a1a25b99) : 2 860 passés, 14 échecs dans
+  `test_index_search_referentiels.py::test_meme_liste_sans_lire_les_fichiers`. Les mêmes
+  14 échecs existent sur `origin/dev` à f51640c (a1a25b99), et le test passe à 645f82a :
+  la garde `x-interne` de la surface MCP lit `modele.schema.yaml` pendant une liste par
+  l'index.
+
 ## Questions ouvertes pour Gael
 1. 4ddec033 : « Depuis raw » demande aussi `sources:read` ; « Cartographie : modifier » doit-il
    suffire (route propre à la cartographie) ?
