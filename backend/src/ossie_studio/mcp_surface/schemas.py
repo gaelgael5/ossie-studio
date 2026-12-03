@@ -82,6 +82,7 @@ from ossie_studio.cartographie.referentiel_links import (
     parse_extend,
 )
 from ossie_studio.drafts.store import git_blob_sha
+from ossie_studio.mcp_surface import internal_referentiels as internal
 from ossie_studio.mcp_surface.branch import (
     BranchArgs,
     BranchView,
@@ -97,7 +98,7 @@ from ossie_studio.mcp_surface.reads import asset_payload
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.referentiels.model import model_key
-from ossie_studio.referentiels.repo import MODEL_FILE, REFERENTIELS_DIR
+from ossie_studio.referentiels.repo import MODEL_FILE, REFERENTIELS_DIR, is_internal
 from ossie_studio.slugs import is_valid_slug
 from ossie_studio.sources.asset_files import extend_name, is_extend_name, load_asset
 from ossie_studio.sources.collect_core import RAW_DIR
@@ -314,10 +315,15 @@ class _File:
     extras: dict[str, Any]
 
 
-def _read_file(target: Target, resolved: bool) -> Callable[[Path], _File]:
+def _read_file(
+    target: Target, resolved: bool, hide_internal: bool = True
+) -> Callable[[Path], _File]:
     def read(root: Path) -> _File:
         file = root / target.path
         if not file.is_file():
+            raise PrimitiveError("schema_not_found", path=target.path)
+        # Référentiel à usage interne : introuvable pour un agent (ticket a1a25b99).
+        if hide_internal and target.kind == "referentiel" and is_internal(root, target.name):
             raise PrimitiveError("schema_not_found", path=target.path)
         data = file.read_bytes()
         if len(data) > MAX_SCHEMA_BYTES:
@@ -428,7 +434,8 @@ async def read_schema(ctx: PrimitiveContext, args: ReadSchemaArgs) -> dict[str, 
     target = designate(args)
     await _require(ctx, args, target)
     bv = await _open(ctx, args, target)
-    found = await bv.read(_read_file(target, args.resolved))
+    hide = not internal.agents_may_see_internal(ctx.caller)
+    found = await bv.read(_read_file(target, args.resolved, hide))
     extras = found.extras
     if target.kind == "asset" and args.resolved:
         # L'enrichissement métier et le statut de l'asset : ce que rendait read_asset.

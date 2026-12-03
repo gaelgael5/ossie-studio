@@ -41,6 +41,7 @@ from ossie_studio.authz.catalog import SPACE_SCOPED
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.doc_index.queue import WRITE_BATCH, request_pass
 from ossie_studio.doc_index.store import ViewKey
+from ossie_studio.mcp_surface import internal_referentiels as internal
 from ossie_studio.mcp_surface.branch import BranchArgs, BranchView, open_branch
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError, agent_name
 from ossie_studio.mcp_surface.doc_paths import Operation, PathError, apply_json, apply_xml
@@ -466,6 +467,20 @@ def _apply(root: Path, args: WriteDocumentsArgs, skipped: set[int], limit: int) 
     return [done[i] for i in sorted(done)]
 
 
+def _internal_refusals(root: Path, args: WriteDocumentsArgs, skipped: set[int]) -> list[Refusal]:
+    """Les documents qui visent un référentiel à usage interne, ou qui en rendent un interne :
+    refusés à un agent, comme tout le lot (ticket a1a25b99)."""
+    out: list[Refusal] = []
+    for i, doc in enumerate(args.documents):
+        if i in skipped or not internal.guarded(doc.document_type):
+            continue
+        if internal.hidden(root, doc.document_type, doc.identity) or (
+            not doc.delete and internal.makes_internal(doc.document_type, doc.content)
+        ):
+            out.append(internal.refusal(f"$.documents[{i}]", doc.document_type, doc.identity))
+    return out
+
+
 def _standard(type_name: str) -> str:
     try:
         return get_document_type(type_name).standard
@@ -480,8 +495,12 @@ async def write_documents(ctx: PrimitiveContext, args: WriteDocumentsArgs) -> di
     bv = await _open(ctx, args)
     skipped = {i for i, (base, _k) in enumerate(entries) if base in forbidden}
 
+    guard = not internal.agents_may_see_internal(ctx.caller)
+
     def write(root: Path) -> dict[str, Any]:
         refusals = list(forbidden.values()) + _duplicates(args, skipped)
+        if guard:
+            refusals += _internal_refusals(root, args, skipped)
         if refusals:
             raise Refused(sorted(refusals, key=lambda r: _order(r.path)))
         steps = _apply(root, args, skipped, limit)
@@ -590,8 +609,11 @@ async def patch_document(ctx: PrimitiveContext, args: PatchDocumentArgs) -> dict
     limit = await document_max_bytes(ctx.conn, ctx.state.settings)
     bv = await _open(ctx, args)
     operations = [Operation(o.op, o.path, o.value) for o in args.operations]
+    guard = internal.guarded(doc_type.name) and not internal.agents_may_see_internal(ctx.caller)
 
     def write(root: Path) -> dict[str, Any]:
+        if guard and internal.hidden(root, doc_type.name, args.identity):
+            raise Refused([internal.refusal("$", doc_type.name, args.identity)])
         try:
             location = doc_type.locate(root, args.identity, args.path)
             current = doc_type.store.read(root, location)
@@ -625,6 +647,8 @@ async def patch_document(ctx: PrimitiveContext, args: PatchDocumentArgs) -> dict
                     )
                 ]
             ) from None
+        if guard and internal.makes_internal(doc_type.name, changed):
+            raise Refused([internal.refusal("$", doc_type.name, args.identity)])
         if _same_content(current.content, changed):
             return {
                 "path": location.path,
