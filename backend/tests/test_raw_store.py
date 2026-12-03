@@ -24,6 +24,7 @@ from ossie_studio.sources.raw_store import (
     db_list_raw_objects,
     db_load_raw_files,
     db_prune_raw,
+    db_raw_digest,
     db_store_collection,
     diff_raw,
 )
@@ -265,6 +266,22 @@ async def test_retrait_hors_collecte(conn: asyncpg.Connection) -> None:
     assert found["i.yaml"].current.state == STATE_UNCHANGED
     collection = await db_get_raw_collection(conn, space_id, "api")
     assert collection is not None and collection.source_head == "2"
+
+
+async def test_l_empreinte_suit_le_retrait_hors_collecte(conn: asyncpg.Connection) -> None:
+    """Migration 0073 : une exclusion change le raw sans collecte ; l'empreinte qui sert
+    de clé aux caches (Explorateur, contrats) doit bouger, sinon ils montrent encore les
+    objets exclus."""
+    space_id = await _space(conn)
+    files = {"a.schema.yaml": "title: A\n", "b.schema.yaml": "title: B\n"}
+    await db_store_collection(conn, space_id, "api", before={}, after=files, info=CollectionInfo())
+    before = await db_raw_digest(conn, space_id)
+    await db_prune_raw(conn, space_id, "api", rewritten={}, removed=["b.schema.yaml"])
+    after = await db_raw_digest(conn, space_id)
+    assert after and after != before
+    # Rien à retirer ni à réécrire : l'empreinte ne bouge pas.
+    await db_prune_raw(conn, space_id, "api", rewritten={}, removed=[])
+    assert await db_raw_digest(conn, space_id) == after
 
 
 def test_fusion_d_une_vue_avec_le_raw_de_la_base() -> None:

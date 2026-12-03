@@ -144,11 +144,12 @@ async def db_store_collection(
     diff = diff_raw(before, after)
     async with conn.transaction():
         collected_at = await conn.fetchval(
-            "INSERT INTO raw_collections (space_id, source_slug, collected_at, source_head, "
-            "branch_slug, collected_by, added, modified, deleted, unchanged, reevaluated) "
-            "VALUES ($1, $2, now(), $3, $4, $5, $6, $7, $8, $9, $10) "
+            "INSERT INTO raw_collections (space_id, source_slug, collected_at, changed_at, "
+            "source_head, branch_slug, collected_by, added, modified, deleted, unchanged, "
+            "reevaluated) VALUES ($1, $2, now(), now(), $3, $4, $5, $6, $7, $8, $9, $10) "
             "ON CONFLICT (space_id, source_slug) DO UPDATE SET "
-            "collected_at = EXCLUDED.collected_at, source_head = EXCLUDED.source_head, "
+            "collected_at = EXCLUDED.collected_at, changed_at = EXCLUDED.changed_at, "
+            "source_head = EXCLUDED.source_head, "
             "branch_slug = EXCLUDED.branch_slug, collected_by = EXCLUDED.collected_by, "
             "added = EXCLUDED.added, modified = EXCLUDED.modified, "
             "deleted = EXCLUDED.deleted, unchanged = EXCLUDED.unchanged, "
@@ -244,10 +245,11 @@ async def db_list_raw_collections(
 
 
 async def db_raw_digest(conn: asyncpg.Connection, space_id: uuid.UUID) -> str:
-    """Empreinte bon marché du raw de l'espace : change à chaque collecte et à chaque
-    retrait d'une source. Sert de clé aux caches de ce qui se calcule sur raw."""
+    """Empreinte bon marché du raw de l'espace : change à chaque collecte, à chaque
+    retrait hors collecte (exclusion, `db_prune_raw`) et à chaque retrait d'une source.
+    Sert de clé aux caches de ce qui se calcule sur raw."""
     digest: str | None = await conn.fetchval(
-        "SELECT string_agg(source_slug || '@' || collected_at::text, ',' ORDER BY source_slug) "
+        "SELECT string_agg(source_slug || '@' || changed_at::text, ',' ORDER BY source_slug) "
         "FROM raw_collections WHERE space_id = $1",
         space_id,
     )
@@ -353,6 +355,15 @@ async def db_prune_raw(
                     (space_id, source_slug, path, content, checksum(content.encode("utf-8")))
                     for path, content in sorted(rewritten.items())
                 ],
+            )
+        if removed or rewritten:
+            # Le raw a changé hors collecte : les caches fondés sur `db_raw_digest`
+            # doivent le voir (migration 0073).
+            await conn.execute(
+                "UPDATE raw_collections SET changed_at = now() "
+                "WHERE space_id = $1 AND source_slug = $2",
+                space_id,
+                source_slug,
             )
 
 
