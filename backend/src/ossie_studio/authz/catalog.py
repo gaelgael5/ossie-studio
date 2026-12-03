@@ -62,6 +62,9 @@ CATALOG: tuple[Domain, ...] = (
     # 68127c0e). `read` voit l'espace et les badges « Exposé » de l'explorateur raw ;
     # `write` crée, dépose, rédige, expose.
     Domain("contrats", ("contrats:read", "contrats:write")),
+    # Définitions d'entreprise : le glossaire métier de l'espace (epic b4ec4298, ticket
+    # 2b3be079). `read` voit la section ; `write` crée, modifie, supprime.
+    Domain("definitions", ("definitions:read", "definitions:write")),
     Domain("governance", ("governance:read", "governance:write", "governance:certify")),
     Domain("sources", ("sources:read", "sources:declare", "sources:collect")),
     Domain("parsing", ("parsing:read", "parsing:manage")),
@@ -90,7 +93,8 @@ ALL_CAPABILITIES: frozenset[str] = frozenset(
 # Capacités « déclinables par espace » : une équipe rattachée à un espace peut
 # les donner sur cet espace seulement. Ce sont les gestes faits DANS un espace
 # (sa lecture, ses branches, sa publication, ses versions, et le travail qu'il
-# porte : référentiels, cartographie, contrats, sources, curation, gouvernance). Toutes
+# porte : référentiels, cartographie, contrats, définitions, sources, curation,
+# gouvernance). Toutes
 # les autres sont globales : administration (secrets, connexions, OIDC, profils,
 # utilisateurs, parseurs, profils agents, clés d'API, connexions d'agents) et
 # création d'un espace, qui ne se fait pas depuis l'intérieur d'un espace.
@@ -108,7 +112,15 @@ SPACE_SCOPED: frozenset[str] = frozenset(
         cap
         for domain in CATALOG
         if domain.key
-        in ("referentiels", "cartographie", "contrats", "sources", "curation", "governance")
+        in (
+            "referentiels",
+            "cartographie",
+            "contrats",
+            "definitions",
+            "sources",
+            "curation",
+            "governance",
+        )
         for cap in domain.capabilities
     }
 )

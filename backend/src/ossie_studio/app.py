@@ -58,6 +58,7 @@ from ossie_studio.api.curation import router as api_curation_router
 from ossie_studio.api.curation_assets import router as api_curation_assets_router
 from ossie_studio.api.curation_links import router as api_curation_links_router
 from ossie_studio.api.db_connections import router as api_db_connections_router
+from ossie_studio.api.definitions import router as api_definitions_router
 from ossie_studio.api.domains import router as api_domains_router
 from ossie_studio.api.draft_revert import router as api_draft_revert_router
 from ossie_studio.api.drafts import router as api_drafts_router
@@ -106,6 +107,7 @@ from ossie_studio.contrats import rules as _contract_rules  # noqa: F401 — rè
 from ossie_studio.crypto import CryptoService
 from ossie_studio.db import create_pool
 from ossie_studio.db.migrate import run_migrations
+from ossie_studio.definitions import rules as _definition_rules  # noqa: F401 — règle de publication des définitions
 from ossie_studio.doc_index.passes import Validation
 from ossie_studio.domains import rules as _domain_rules  # noqa: F401 — règle de publication des domaines
 from ossie_studio.editor_assets import NoCacheAssets
@@ -313,6 +315,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_liaisons_router)
     app.include_router(api_contrats_router)
     app.include_router(api_contrats_migrate_router)
+    # Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079).
+    app.include_router(api_definitions_router)
     app.include_router(api_referentiel_imports_router)
     app.include_router(api_cartographie_imports_router)
     # Contrats d'import, « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).

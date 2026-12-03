@@ -474,6 +474,18 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_migrate_not_raw",
     "contract_migrate_content_missing",
     "contract_version_unavailable",
+    # Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079).
+    "definition_not_found",
+    "definition_unreadable",
+    "definition_key_invalid",
+    "definition_key_duplicate",
+    "definition_path_mismatch",
+    "definition_term_missing",
+    "definition_text_missing",
+    "definition_synonyms_invalid",
+    "definition_term_duplicate",
+    "definition_term_is_synonym",
+    "definition_synonym_is_term",
     # Contrats d'import, page « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).
     "import_contract_not_found",
     "import_contract_in_use",

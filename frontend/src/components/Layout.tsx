@@ -73,6 +73,9 @@ const MAIN_NAV: NavEntry[] = [
   // Espace Contrats (epic « Contrats », ticket 872a2cd7) : après les Modèles
   // (la Cartographie est remontée après les Référentiels le 01/12/2026).
   { key: 'navContrats', to: '/contrats', capability: 'contrats:read', prefix: '/contrats' },
+  // Définitions d'entreprise (epic b4ec4298, ticket 2b3be079) : une entrée propre, au
+  // même niveau que Référentiels, Cartographie et Contrats (Gael, 03/12/2026).
+  { key: 'navDefinitions', to: '/definitions', capability: 'definitions:read', prefix: '/definitions' },
   { key: 'navGovernance', to: '/governance/tags', capability: 'governance:read', prefix: '/governance' },
 ]
 

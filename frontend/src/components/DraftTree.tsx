@@ -187,6 +187,8 @@ const BLOCKS: readonly { key: string; dir: string | null }[] = [
   { key: 'contrats', dir: 'contrats' },
   // Contrats d'import (ticket 7b164d3f) : `contrats-imports/<clé>/`, hors de l'espace Contrats.
   { key: 'contrats-imports', dir: 'contrats-imports' },
+  // Définitions d'entreprise (ticket 2b3be079) : `definitions/<clé>.yaml`.
+  { key: 'definitions', dir: 'definitions' },
   { key: 'domaines', dir: 'domaines' },
   { key: 'governance', dir: 'governance' },
   { key: 'referentiels', dir: 'referentiels' },

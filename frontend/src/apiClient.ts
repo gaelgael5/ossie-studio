@@ -2975,6 +2975,48 @@ export interface CartoDecisionPreview {
   links: { points: number[][] }[]
 }
 
+// Définitions d'entreprise (epic b4ec4298, ticket 2b3be079) : le glossaire métier de
+// l'espace, un fichier `definitions/<clé>.yaml` par définition, écrit dans le brouillon.
+export interface DefinitionProblem {
+  path: string
+  code: string
+  args: Record<string, string>
+}
+
+export interface DefinitionSummary {
+  key: string
+  term: string
+  synonyms: string[]
+  domain: string
+  owner: string
+  /** Début du texte de la définition, sans la syntaxe Markdown. */
+  excerpt: string
+  path: string
+  problems: DefinitionProblem[]
+  state: 'created' | 'modified' | null
+}
+
+export interface DefinitionDetail extends DefinitionSummary {
+  /** La définition, en Markdown. */
+  text: string
+}
+
+export interface DefinitionFields {
+  term: string
+  text: string
+  synonyms: string[]
+  domain: string
+  owner: string
+}
+
+export interface DefinitionList {
+  definitions: DefinitionSummary[]
+  /** Problèmes des fichiers qui ne se lisent pas comme une définition. */
+  problems: DefinitionProblem[]
+  domains: string[]
+  total: number
+}
+
 // Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses
 // versions, déposées ou marquées depuis raw, et ses documents.
 export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro'
@@ -4875,6 +4917,31 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}`,
       { method: 'DELETE' },
     ),
+  // --- Définitions d'entreprise (ticket 2b3be079) ----------------------------
+  /** `q` : terme, synonymes et texte, sans casse ni accents ; `domain` : ce domaine seul. */
+  listDefinitions: (spaceId: string, branchId: string, filters: { q?: string; domain?: string } = {}) => {
+    const params = new URLSearchParams()
+    if (filters.q) params.set('q', filters.q)
+    if (filters.domain) params.set('domain', filters.domain)
+    const query = params.toString()
+    return apiFetch<DefinitionList>(`/api/spaces/${spaceId}/branches/${branchId}/definitions${query ? `?${query}` : ''}`)
+  },
+  getDefinition: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<DefinitionDetail>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`),
+  createDefinition: (spaceId: string, branchId: string, body: DefinitionFields & { key: string }) =>
+    apiFetch<DefinitionDetail>(`/api/spaces/${spaceId}/branches/${branchId}/definitions`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateDefinition: (spaceId: string, branchId: string, key: string, body: DefinitionFields) =>
+    apiFetch<DefinitionDetail>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteDefinition: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+    }),
   // --- Contrats d'import (ticket 7b164d3f) ------------------------------------
   listImportContracts: (spaceId: string, branchId: string) =>
     apiFetch<{ contracts: ImportContractItem[]; problems: ContratProblem[]; formats: ImportContractFormat[] }>(

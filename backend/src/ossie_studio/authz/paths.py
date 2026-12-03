@@ -28,6 +28,8 @@ _BY_DOMAIN: dict[str, str] = {
     "referentiels": "referentiels:write",
     "governance": "governance:write",
     "contrats": "contrats:write",
+    # Le glossaire métier (section « Définitions », ticket 2b3be079).
+    "definitions": "definitions:write",
     # Les modèles (page « Modèles ») sont écrits par la curation.
     "domaines": "curation:write",
 }

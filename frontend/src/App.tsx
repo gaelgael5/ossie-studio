@@ -39,6 +39,8 @@ import { CartoDecisionPage } from './cartographie/CartoDecisionPage'
 import { CartoSequencePage } from './cartographie/CartoSequencePage'
 import { ContratPage } from './contrats/ContratPage'
 import { ContratsPage } from './contrats/ContratsPage'
+import { DefinitionPage } from './definitions/DefinitionPage'
+import { DefinitionsPage } from './definitions/DefinitionsPage'
 import { CartoProcessPage } from './cartographie/CartoProcessPage'
 import { CartoLiaisonsPage } from './cartographie/CartoLiaisonsPage'
 import { CartoImportRunPage, ReferentielImportRunPage } from './imports/ImportRunPage'
@@ -196,6 +198,10 @@ function AppRoutes() {
         {/* Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e). */}
         <Route path="/contrats" element={gate('contrats:read', <ContratsPage />)} />
         <Route path="/contrats/:key" element={gate('contrats:read', <ContratPage />)} />
+        {/* Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079). */}
+        <Route path="/definitions" element={gate('definitions:read', <DefinitionsPage />)} />
+        <Route path="/definitions/nouvelle" element={gate('definitions:read', <DefinitionPage />)} />
+        <Route path="/definitions/:key" element={gate('definitions:read', <DefinitionPage />)} />
         <Route path="/domaines" element={gate('curation:read', <DomainsPage />)} />
         <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
         <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />

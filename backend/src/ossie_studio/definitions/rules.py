@@ -1,0 +1,53 @@
+"""Règle de publication des définitions d'entreprise (ticket docflow 2b3be079).
+
+Le répertoire `definitions/` est vérifié avant publication, comme les autres dossiers du
+travail : un fichier illisible (déjà signalé par la règle « fichier lisible »,
+`drafts.validation.ParseableRule`), un terme ou une définition vides, une clé invalide,
+en double ou qui ne correspond pas au nom du fichier, un terme ou un synonyme qui heurte
+une autre définition sont des **erreurs** : la publication est refusée. C'est la
+contrainte d'unicité qu'on aurait posée en base, devenue une règle de validation (règle
+« Git source de vérité »).
+
+Les définitions ne sont pas un type de document du registre (`mcp_surface`) : un constat
+garde le niveau que la règle lui donne (`doc_index.rules.level_for`).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ossie_studio.definitions.format import read_definitions
+from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, ParseableRule, _digest
+
+RULE = "definitions"
+
+_PARSEABLE = ParseableRule()
+
+
+class DefinitionRule:
+    name = RULE
+
+    def check(self, view: Path) -> list[Finding]:
+        out: list[Finding] = []
+        for problem in read_definitions(view).problems:
+            file = view / problem.path
+            try:
+                data = file.read_bytes()
+            except OSError:
+                data = b""
+            if _PARSEABLE.check_file(problem.path, data) is not None:
+                continue  # déjà signalé : fichier illisible
+            out.append(
+                Finding("error", problem.path, self.name, problem.code, dict(problem.args),
+                        _digest(file))
+            )  # fmt: skip
+        return out
+
+
+def register() -> None:
+    """Ajoute la règle des définitions au journal du brouillon (idempotent)."""
+    if not any(isinstance(r, DefinitionRule) for r in VALIDATION_RULES):
+        VALIDATION_RULES.append(DefinitionRule())
+
+
+register()

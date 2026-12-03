@@ -1,0 +1,381 @@
+"""Format des définitions d'entreprise (ticket docflow 2b3be079, epic « Définitions
+d'entreprise : un glossaire métier » b4ec4298).
+
+Décisions de Gael (3 décembre 2026) :
+
+- **une définition = une entrée de glossaire métier** : un terme, sa définition en texte
+  riche (Markdown), des synonymes ou abréviations, un domaine ou une catégorie, un
+  responsable ;
+- **écrites comme le reste** : un fichier versionné par définition, modifié dans le
+  brouillon de la personne et publié avec ses autres modifications (règle « Git source
+  de vérité ») ; jamais d'enregistrement direct en base.
+
+```
+definitions/<clé>.yaml        ← chemin déduit de la clé (minuscules, chiffres, tirets)
+
+cle: client-actif
+terme: Client actif
+definition: |
+  Client ayant passé une commande dans les 12 derniers mois.
+synonymes:
+- client en activité
+domaine: Ventes
+responsable: Direction commerciale
+```
+
+**Unicité**, comparée sans casse ni accents (`fold`) : deux définitions n'ont pas le même
+terme, et un synonyme n'est jamais le terme d'une autre définition (ni un terme le
+synonyme d'une autre). Une écriture qui l'enfreindrait est refusée en nommant la
+définition existante ; des fichiers modifiés à la main qui l'enfreignent sont signalés
+par la validation avant publication (`definitions.rules`).
+
+Écriture déterministe : même définition, mêmes octets.
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from ossie_studio.cartographie.summary import excerpt
+from ossie_studio.referentiels.model import dump_model
+from ossie_studio.slugs import is_valid_slug
+
+DEFINITIONS_DIR = "definitions"
+SUFFIX = ".yaml"
+
+
+# --- Comparaison des termes ------------------------------------------------------------------
+
+
+def fold(text: str) -> str:
+    """La forme de comparaison d'un terme : sans casse ni accents, apostrophes
+    typographiques et espaces unifiés (« Client  ACTIF » = « client actif »)."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    bare = "".join(c for c in decomposed if not unicodedata.combining(c))
+    bare = bare.replace("\u2019", "'").replace("\u2018", "'")
+    return " ".join(bare.casefold().split())
+
+
+# --- Modèle ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Definition:
+    key: str
+    term: str
+    text: str
+    synonyms: tuple[str, ...] = ()
+    domain: str = ""
+    owner: str = ""
+
+    def mapping(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"cle": self.key, "terme": self.term, "definition": self.text}
+        if self.synonyms:
+            out["synonymes"] = list(self.synonyms)
+        if self.domain:
+            out["domaine"] = self.domain
+        if self.owner:
+            out["responsable"] = self.owner
+        return out
+
+    def matches(self, needle: str) -> bool:
+        """`needle` (déjà passé par `fold`) se trouve dans le terme, un synonyme ou le
+        texte de la définition."""
+        return any(needle in fold(t) for t in (self.term, *self.synonyms, self.text))
+
+
+@dataclass(frozen=True)
+class DefinitionProblem:
+    """Un problème d'une définition : le fichier en cause, un code stable et ses
+    arguments (clé, terme en conflit, définition existante…), traduits par l'écran."""
+
+    path: str
+    code: str
+    args: dict[str, str] = field(default_factory=dict)
+
+    def payload(self) -> dict[str, object]:
+        return {"path": self.path, "code": self.code, "args": dict(self.args)}
+
+
+class DefinitionError(Exception):
+    """Une écriture refusée, ou un fichier illisible : un code stable et ses arguments."""
+
+    def __init__(self, code: str, **args: str) -> None:
+        super().__init__(code)
+        self.code = code
+        self.args_dict = args
+
+
+# --- Chemins (toujours déduits de la clé, jamais choisis) --------------------------------
+
+
+def is_valid_key(key: str) -> bool:
+    return is_valid_slug(key)
+
+
+def definition_path(key: str) -> str:
+    return f"{DEFINITIONS_DIR}/{key}{SUFFIX}"
+
+
+def definition_files(root: Path) -> list[str]:
+    """Les fichiers de définition de l'espace (`definitions/*.yaml`), triés."""
+    base = root / DEFINITIONS_DIR
+    if not base.is_dir():
+        return []
+    return sorted(
+        f"{DEFINITIONS_DIR}/{f.name}"
+        for f in base.iterdir()
+        if f.is_file() and f.name.endswith(SUFFIX)
+    )
+
+
+def _stem(path: str) -> str:
+    return path.rsplit("/", 1)[-1][: -len(SUFFIX)]
+
+
+# --- Lecture d'un fichier --------------------------------------------------------------------
+
+
+def _text(value: Any) -> str:
+    if value is None or isinstance(value, (dict, list)):
+        return ""
+    return str(value)
+
+
+def parse_definition(text: str) -> tuple[Definition, bool]:
+    """La définition d'un fichier, lue sans la contrôler, et vrai si ses synonymes sont
+    bien une liste de textes. Lève DefinitionError « definition_unreadable » pour un YAML
+    illisible ou qui n'est pas un objet."""
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise DefinitionError("definition_unreadable", detail=str(exc)) from None
+    if not isinstance(data, dict):
+        raise DefinitionError("definition_unreadable", detail="objet attendu")
+    raw = data.get("synonymes")
+    items: list[Any] = raw if isinstance(raw, list) else []
+    synonyms_ok = raw is None or (
+        isinstance(raw, list) and all(not isinstance(s, (dict, list)) for s in items)
+    )
+    synonyms = tuple(s for s in (_text(i).strip() for i in items) if s)
+    definition = Definition(
+        key=_text(data.get("cle")),
+        term=_text(data.get("terme")).strip(),
+        text=_text(data.get("definition")),
+        synonyms=synonyms,
+        domain=_text(data.get("domaine")).strip(),
+        owner=_text(data.get("responsable")).strip(),
+    )
+    return definition, synonyms_ok
+
+
+def dump_definition(definition: Definition) -> str:
+    """Le fichier d'une définition : même définition, mêmes octets."""
+    return dump_model(definition.mapping())
+
+
+def check_definition(
+    definition: Definition, path: str, synonyms_ok: bool = True
+) -> list[DefinitionProblem]:
+    """Les problèmes d'une définition seule (clé, chemin, terme, texte, synonymes) ; ceux
+    qui dépendent des autres définitions sont vus par `read_definitions`."""
+    args = {"key": definition.key or _stem(path)}
+    out: list[DefinitionProblem] = []
+    if not is_valid_key(definition.key):
+        out.append(DefinitionProblem(path, "definition_key_invalid", args))
+    elif path != definition_path(definition.key):
+        out.append(DefinitionProblem(path, "definition_path_mismatch", args))
+    if not definition.term:
+        out.append(DefinitionProblem(path, "definition_term_missing", args))
+    if not definition.text.strip():
+        out.append(DefinitionProblem(path, "definition_text_missing", args))
+    if not synonyms_ok:
+        out.append(DefinitionProblem(path, "definition_synonyms_invalid", args))
+    return out
+
+
+# --- Unicité ---------------------------------------------------------------------------------
+
+TERM_DUPLICATE = "definition_term_duplicate"
+TERM_IS_SYNONYM = "definition_term_is_synonym"
+SYNONYM_IS_TERM = "definition_synonym_is_term"
+
+
+@dataclass(frozen=True)
+class Conflict:
+    """Un nom de la définition (son terme ou un synonyme) qui heurte une autre définition."""
+
+    code: str
+    name: str
+    other: Definition
+
+    def args(self, key: str) -> dict[str, str]:
+        return {
+            "key": key,
+            "name": self.name,
+            "other": self.other.term,
+            "other_key": self.other.key,
+        }
+
+
+def conflicts(definition: Definition, others: list[Definition]) -> list[Conflict]:
+    """Ce que `definition` heurte parmi `others` (elle-même exclue, par sa clé) : même
+    terme, terme qui est le synonyme d'une autre, synonyme qui est le terme d'une autre."""
+    term = fold(definition.term)
+    out: list[Conflict] = []
+    for other in others:
+        if other.key == definition.key:
+            continue
+        other_term = fold(other.term)
+        if term and term == other_term:
+            out.append(Conflict(TERM_DUPLICATE, definition.term, other))
+        elif term and term in {fold(s) for s in other.synonyms}:
+            out.append(Conflict(TERM_IS_SYNONYM, definition.term, other))
+        for synonym in definition.synonyms:
+            if other_term and fold(synonym) == other_term:
+                out.append(Conflict(SYNONYM_IS_TERM, synonym, other))
+    return out
+
+
+# --- Lecture de l'espace ---------------------------------------------------------------------
+
+
+@dataclass
+class Glossary:
+    """Les définitions lues (triées par terme), leur fichier et les problèmes vus."""
+
+    definitions: list[Definition] = field(default_factory=list)
+    paths: dict[str, str] = field(default_factory=dict)
+    problems: list[DefinitionProblem] = field(default_factory=list)
+
+    def get(self, key: str) -> Definition | None:
+        return next((d for d in self.definitions if d.key == key), None)
+
+    def problems_of(self, key: str) -> list[DefinitionProblem]:
+        path = self.paths.get(key)
+        return [p for p in self.problems if p.path == path]
+
+
+def sort_key(definition: Definition) -> tuple[str, str]:
+    return fold(definition.term), definition.key
+
+
+def read_definitions(root: Path) -> Glossary:
+    """Lit les définitions de l'espace et les contrôle ; un fichier illisible est signalé,
+    les autres définitions restent lues."""
+    out = Glossary()
+    for path in definition_files(root):
+        try:
+            definition, synonyms_ok = parse_definition((root / path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError) as exc:
+            out.problems.append(
+                DefinitionProblem(
+                    path, "definition_unreadable", {"key": _stem(path), "detail": str(exc)}
+                )
+            )
+            continue
+        except DefinitionError as exc:
+            out.problems.append(
+                DefinitionProblem(path, exc.code, {"key": _stem(path), **exc.args_dict})
+            )
+            continue
+        out.problems.extend(check_definition(definition, path, synonyms_ok))
+        if definition.key in out.paths:
+            out.problems.append(
+                DefinitionProblem(path, "definition_key_duplicate", {"key": definition.key})
+            )
+            continue
+        out.paths[definition.key] = path
+        out.definitions.append(definition)
+    for definition in out.definitions:
+        path = out.paths[definition.key]
+        for conflict in conflicts(definition, out.definitions):
+            out.problems.append(
+                DefinitionProblem(path, conflict.code, conflict.args(definition.key))
+            )
+    out.definitions.sort(key=sort_key)
+    return out
+
+
+def read_definition(root: Path, key: str) -> Definition | None:
+    """La définition de clé `key`, ou None. Lève DefinitionError pour un fichier illisible."""
+    target = root / definition_path(key)
+    if not is_valid_key(key) or not target.is_file():
+        return None
+    try:
+        text = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DefinitionError("definition_unreadable", key=key, detail=str(exc)) from None
+    return parse_definition(text)[0]
+
+
+def summary_excerpt(definition: Definition) -> str:
+    """Le début du texte de la définition, sans la syntaxe Markdown courante."""
+    return excerpt(definition.text)
+
+
+# --- Écritures (déterministes, dans la copie de travail du brouillon) ---------------------
+
+
+def _cleaned(definition: Definition) -> Definition:
+    """Les espaces en bord retirés ; les synonymes vides, en double ou égaux au terme
+    écartés (comparés sans casse ni accents)."""
+    term = definition.term.strip()
+    seen = {fold(term)}
+    synonyms: list[str] = []
+    for synonym in definition.synonyms:
+        text = synonym.strip()
+        if text and fold(text) not in seen:
+            seen.add(fold(text))
+            synonyms.append(text)
+    text = definition.text if definition.text.strip() else ""
+    return replace(
+        definition,
+        key=definition.key.strip(),
+        term=term,
+        text=text,
+        synonyms=tuple(synonyms),
+        domain=definition.domain.strip(),
+        owner=definition.owner.strip(),
+    )
+
+
+def save_definition(root: Path, definition: Definition, *, create: bool) -> Definition:
+    """Écrit le fichier d'une définition et rend la définition écrite. Refuse
+    (DefinitionError, rien d'écrit) une clé invalide, déjà prise à la création ou
+    introuvable à la modification, un terme ou un texte vides, un terme ou un synonyme qui
+    heurte une autre définition (le refus la nomme)."""
+    definition = _cleaned(definition)
+    key = definition.key
+    if not is_valid_key(key):
+        raise DefinitionError("definition_key_invalid", key=key)
+    found = read_definitions(root)
+    exists = (root / definition_path(key)).is_file()
+    if create and (exists or found.get(key) is not None):
+        raise DefinitionError("definition_key_duplicate", key=key)
+    if not create and not exists:
+        raise DefinitionError("definition_not_found", key=key)
+    if not definition.term:
+        raise DefinitionError("definition_term_missing", key=key)
+    if not definition.text:
+        raise DefinitionError("definition_text_missing", key=key)
+    clash = conflicts(definition, found.definitions)
+    if clash:
+        raise DefinitionError(clash[0].code, **clash[0].args(key))
+    target = root / definition_path(key)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(dump_definition(definition), encoding="utf-8")
+    return definition
+
+
+def delete_definition(root: Path, key: str) -> None:
+    """Supprime le fichier de la définition (marqué supprimé dans le brouillon)."""
+    target = root / definition_path(key)
+    if not is_valid_key(key) or not target.is_file():
+        raise DefinitionError("definition_not_found", key=key)
+    target.unlink()
