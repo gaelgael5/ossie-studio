@@ -9,7 +9,10 @@ refuse it (`document_type_read_only`, naming the Explorer and `collect_source`).
 
 Identity: `source` and `module`, the key of the module (`module-…`; the name of its raw schema,
 `module-….schema.yaml`, is accepted too). Ossie computes where it is:
-`sources/<source>/raw/<module key>.view.yaml`.
+`sources/<source>/raw/<module key>.view.yaml`. The anchors moved in the Explorer are the user's work, kept in
+the space repository: when the branch read has the file, it wins (its `version` is its Git
+fingerprint); otherwise the one kept with the raw of the source is read (`version`: a fingerprint
+of its content).
 
 Content — an object with:
 

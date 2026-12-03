@@ -81,7 +81,13 @@ from ossie_studio.mcp_surface.document_type_stores import (
     sequence_document,
     value_version,
 )
-from ossie_studio.parsers.application import MODULE_KIND, VIEW_SUFFIX, custom_links, extend_file
+from ossie_studio.parsers.application import (
+    MODULE_KIND,
+    VIEW_SUFFIX,
+    custom_links,
+    extend_file,
+    is_view_name,
+)
 from ossie_studio.parsers.application import key_of as raw_key_of
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels import published
@@ -1060,10 +1066,25 @@ class EntryPointStore(ReadOnlyStore):
 
     def read(self, root: Path, location: Location) -> Document | None:
         source = str(location.identity["source"])
-        for identity, content in _Application.read(root, source).entry_points():
-            if {"source": source, **identity} == dict(location.identity):
-                return Document(content, value_version(content), location.path or "")
+        return _entry_point_document(_Application.read(root, source), location)
+
+
+def entry_point_indexed(snap: Snapshot, location: Location) -> Document | None:
+    """Un point d'entrée lu comme `entry_points_indexed` le liste : depuis les faits de
+    l'index, raw compris (pris en base, ticket 69c297b7)."""
+    provider = _IndexSources(snap)
+    source = str(location.identity["source"])
+    if source not in provider.slugs():
         return None
+    return _entry_point_document(provider.application(source), location)
+
+
+def _entry_point_document(app: _Application, location: Location) -> Document | None:
+    source = str(location.identity["source"])
+    for identity, content in app.entry_points():
+        if {"source": source, **identity} == dict(location.identity):
+            return Document(content, value_version(content), location.path or "")
+    return None
 
 
 def _module_filter(query: ListQuery) -> Any:
@@ -1173,6 +1194,50 @@ def module_views(root: Path, query: ListQuery) -> list[Item]:
                 )
             )
     return out
+
+
+def module_views_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    """`module_views`, tirée de l'index des documents et de raw en base (ticket
+    69c297b7) : les ancres choisies d'une vue sont ses faits `raw_view` (les liens qui
+    ne sont pas tout en `auto`), son titre celui du schéma du module. Une vue de la
+    personne l'emporte sur celle de la base (`with_raw`)."""
+    provider = _IndexSources(snap)
+    wanted = query.identity.get("module")
+    wanted_key = raw_key_of(wanted) if isinstance(wanted, str) else None
+    out = []
+    for source in _sources(provider, query):
+        directory = f"{source_rel_dir(source)}/{RAW_DIR}"
+        prefix = f"{directory}/"
+        names = sorted(
+            path[len(prefix) :]
+            for path in snap.files
+            if path.startswith(prefix) and is_view_name(path[len(prefix) :])
+        )
+        for name in names:
+            key = raw_key_of(name)
+            if wanted_key is not None and key != wanted_key:
+                continue
+            path = f"{directory}/{name}"
+            chosen = sorted(str(a[0]) for a in _fact(snap, path, "raw_view") or [])
+            if not chosen:
+                continue
+            doc = (_fact(snap, f"{directory}/{key}.schema.yaml", "raw_schema") or {}).get("doc")
+            title = str(doc.get("title") or "") if isinstance(doc, dict) else ""
+            out.append(
+                Item(
+                    {"source": source, "module": key},
+                    title or key,
+                    path,
+                    {"title": title, "anchors": len(chosen), "links": chosen},
+                    version=provider.version(path),
+                )
+            )
+    return out
+
+
+def _fact(snap: Snapshot, path: str, role: str) -> Any:
+    found = snap.files.get(path)
+    return (found[1] or {}).get(role) if found is not None else None
 
 
 def raw_extensions(root: Path, query: ListQuery) -> list[Item]:

@@ -54,6 +54,12 @@ profil agent, qui lui donne `read_schema`, suffit.
 
 `version` : l'empreinte Git du fichier dans la branche lue (même calcul que la
 publication et que la cartographie).
+
+**Raw en base** (epic « Raw hors du dépôt de travail », ticket 69c297b7) : un schéma
+`raw` ne se lit plus dans le dépôt mais en base, par espace (`raw_documents.py`) ; même
+chemin, même schéma. Sa `version` est l'empreinte (sha256) de son contenu, la même que
+rendent `list_documents` et `read_document` ; il n'est jamais `unpublished` (raw ne
+dépend ni de la branche ni du brouillon).
 """
 
 from __future__ import annotations
@@ -83,6 +89,7 @@ from ossie_studio.cartographie.referentiel_links import (
 )
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface import internal_referentiels as internal
+from ossie_studio.mcp_surface import raw_documents
 from ossie_studio.mcp_surface.branch import (
     BranchArgs,
     BranchView,
@@ -339,6 +346,20 @@ def _read_file(
     return read
 
 
+async def _read_raw(ctx: PrimitiveContext, bv: BranchView, target: Target) -> _File:
+    """Un schéma raw, lu en base (ticket 69c297b7) : mêmes refus que par fichier."""
+    found = await raw_documents.raw_object(ctx.conn, bv, target.source, target.name)
+    if found is None:
+        raise PrimitiveError("schema_not_found", path=target.path)
+    if len(found.content.encode("utf-8")) > MAX_SCHEMA_BYTES:
+        raise PrimitiveError("schema_too_large", path=target.path)
+    try:
+        schema = load_schema(found.content)
+    except SchemaReadError:
+        raise PrimitiveError("schema_invalid", path=target.path) from None
+    return _File(schema, found.checksum, {})
+
+
 def _effective(target: Target, file: Path, text: str, raw: Any) -> tuple[Any, dict[str, Any]]:
     if target.kind == "asset":
         return load_asset(file), {}
@@ -387,6 +408,8 @@ def _referentiel_links(file: Path) -> list[ReferentielLink]:
 
 
 def _unpublished(bv: BranchView, target: Target) -> bool:
+    if target.kind == "raw":
+        return False  # raw est par espace, en base : jamais du brouillon (ticket 69c297b7)
     if target.kind == "asset":
         # Un asset est non publié si son schéma ou son `.extend.yaml` l'est.
         folder, _, name = target.path.rpartition("/")
@@ -435,7 +458,10 @@ async def read_schema(ctx: PrimitiveContext, args: ReadSchemaArgs) -> dict[str, 
     await _require(ctx, args, target)
     bv = await _open(ctx, args, target)
     hide = not internal.agents_may_see_internal(ctx.caller)
-    found = await bv.read(_read_file(target, args.resolved, hide))
+    if target.kind == "raw":
+        found = await _read_raw(ctx, bv, target)
+    else:
+        found = await bv.read(_read_file(target, args.resolved, hide))
     extras = found.extras
     if target.kind == "asset" and args.resolved:
         # L'enrichissement métier et le statut de l'asset : ce que rendait read_asset.

@@ -1,0 +1,171 @@
+"""Les documents raw lus en base par les primitives MCP (epic « Raw hors du dépôt de
+travail », ticket 69c297b7).
+
+Raw (ce que la collecte produit sous `sources/<source>/raw/`) quitte le dépôt de travail
+et vit en base, par espace (`sources/raw_store.py`) : le raw d'une source est celui de
+sa dernière collecte, quelle que soit la branche qui l'a lancée. Les agents le lisent
+toujours par `list_documents`, `read_document` et `read_schema`, avec **les mêmes
+réponses** (mêmes identités, mêmes champs, même chemin `sources/<source>/raw/<nom>`) :
+
+- les listes reçoivent le raw de la base fusionné aux fichiers de la vue
+  (`with_space_raw`, par `with_raw`, règle unique de l'epic) ;
+- un document raw se lit en base (`read_raw_file`, `read_entry_point`,
+  `read_module_view`), jamais dans le dépôt.
+
+Règles communes :
+
+- **Sources déclarées** : la vue lue ne voit le raw que des sources qu'elle déclare
+  (un manifeste dans la vue), comme quand raw vivait dans leur dossier — une source
+  déclarée sur une autre branche, ou retirée dans le brouillon, n'apparaît pas.
+- **Version** : l'empreinte du contenu gardée en base (`raw_objects.checksum`, sha256),
+  stable tant que le contenu ne change pas et différente dès qu'une collecte le change.
+  C'est celle que l'index du raw donne déjà aux listes (`db_raw_index`) : liste et
+  lecture rendent la même, sans relire les contenus. Aucune écriture ne la compare
+  (les types raw sont en lecture seule).
+- **Brouillon** : raw ne dépend ni de la branche ni du brouillon ; un document pris en
+  base n'est jamais `unpublished`, la réponse est la même en `draft` et en vue publiée.
+- **Ancres** : les `<module>.view.yaml` portent les ancres déplacées à l'écran, travail
+  humain écrit dans le brouillon (ticket a1fd0663) : la vue de la personne l'emporte sur
+  la base, comme à la collecte et dans `with_raw` (`from_database`).
+"""
+
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+
+import asyncpg
+
+from ossie_studio.doc_index import search
+from ossie_studio.doc_index.search import Snapshot
+from ossie_studio.drafts.store import git_blob_sha
+from ossie_studio.mcp_surface import document_type_lists as lists
+from ossie_studio.mcp_surface.document_type_base import Document, Location
+from ossie_studio.mcp_surface.document_type_stores import ReadOnlyStore, module_view_document
+from ossie_studio.parsers.application import is_view_name, key_of
+from ossie_studio.parsers.conventions import SCHEMA_SUFFIX
+from ossie_studio.sources.collect_core import RAW_DIR
+from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, source_rel_dir
+from ossie_studio.sources.raw_facts import IndexedSources
+from ossie_studio.sources.raw_index import db_raw_index, with_raw
+from ossie_studio.sources.raw_store import RawObject, db_get_raw_object, db_list_raw_objects
+
+if TYPE_CHECKING:
+    from ossie_studio.mcp_surface.branch import BranchView
+
+
+class RawReader(Protocol):
+    """La lecture d'un document raw en base, pour `read_document` : None s'il n'existe
+    pas dans la vue lue. Lève les refus du type de document (DocumentError)."""
+
+    async def __call__(
+        self, conn: asyncpg.Connection, bv: BranchView, location: Location
+    ) -> Document | None: ...
+
+
+def from_database(path: str) -> bool:
+    """Vrai pour un fichier que `with_raw` prend en base : tout fichier de
+    `sources/<source>/raw/`, sauf les `.view.yaml` des modules (la vue de la personne
+    l'emporte). Même règle que `with_raw`, isolée ici pour les marques du brouillon."""
+    parts = path.split("/", 3)
+    is_raw = len(parts) == 4 and parts[0] == SOURCES_DIR and parts[2] == RAW_DIR
+    return is_raw and not is_view_name(parts[3])
+
+
+def raw_rel(path: str) -> tuple[str, str]:
+    """(source, chemin sous `raw/`) d'un chemin `sources/<source>/raw/<chemin>`."""
+    _sources, source, _raw, rel = path.split("/", 3)
+    return source, rel
+
+
+async def with_space_raw(conn: asyncpg.Connection, space_id: uuid.UUID, snap: Snapshot) -> Snapshot:
+    """L'instantané d'une vue de l'index, ses fichiers de `raw/` pris en base : ceux des
+    sources que la vue déclare (voir le module)."""
+    declared = IndexedSources(snap.files).declared()
+    raw = await db_raw_index(conn, space_id, sources=declared)
+    return Snapshot(snap.docs, with_raw(snap.files, raw))
+
+
+async def raw_snapshot(
+    conn: asyncpg.Connection, bv: BranchView, source: str | None = None
+) -> Snapshot:
+    """Les fichiers des sources de la vue lue (ou d'une seule), avec leurs faits et le raw
+    de la base : ce que lisent les listes des types raw."""
+    prefix = f"{source_rel_dir(source)}/" if source is not None else f"{SOURCES_DIR}/"
+    snap = await search.snapshot(conn, await bv.indexed_view(), (), facts_prefix=prefix)
+    return await with_space_raw(conn, bv.space.id, snap)
+
+
+async def source_declared(conn: asyncpg.Connection, bv: BranchView, source: str) -> bool:
+    """La vue lue déclare la source (son manifeste y est)."""
+    manifest = f"{source_rel_dir(source)}/{MANIFEST_FILENAME}"
+    return await search.has_file(conn, await bv.indexed_view(), manifest)
+
+
+async def raw_object(
+    conn: asyncpg.Connection, bv: BranchView, source: str, rel: str
+) -> RawObject | None:
+    """Un fichier raw d'une source déclarée dans la vue lue, en base ; None sinon."""
+    if not await source_declared(conn, bv, source):
+        return None
+    found = await db_get_raw_object(conn, bv.space.id, source, rel)
+    return found.current if found is not None else None
+
+
+# --- Les lecteurs des types de document raw ------------------------------------------------
+
+
+async def read_raw_file(
+    conn: asyncpg.Connection, bv: BranchView, location: Location
+) -> Document | None:
+    """Un fichier raw tel quel (schéma raw, extension raw) : son contenu lu (objet pour
+    le YAML/JSON, texte s'il est illisible) et l'empreinte de son contenu."""
+    assert location.path is not None
+    source, rel = raw_rel(location.path)
+    found = await raw_object(conn, bv, source, rel)
+    if found is None:
+        return None
+    return ReadOnlyStore.readable(found.content.encode("utf-8"), found.checksum, location.path)
+
+
+async def read_entry_point(
+    conn: asyncpg.Connection, bv: BranchView, location: Location
+) -> Document | None:
+    """Un point d'entrée, calculé comme la liste le calcule (`entry_points_indexed`) :
+    sa version est celle de son contenu."""
+    source = str(location.identity["source"])
+    return lists.entry_point_indexed(await raw_snapshot(conn, bv, source), location)
+
+
+async def read_module_view(
+    conn: asyncpg.Connection, bv: BranchView, location: Location
+) -> Document | None:
+    """La vue d'un module : son schéma et les cibles de ses liens en base ; son
+    `.view.yaml`, celui de la vue lue s'il y est (ancres de la personne), sinon celui de
+    la base (version : empreinte Git du fichier de la vue, ou empreinte du contenu en
+    base)."""
+    assert location.path is not None
+    source, rel = raw_rel(location.path)
+    schema = await raw_object(conn, bv, source, f"{key_of(rel)}{SCHEMA_SUFFIX}")
+    if schema is None:
+        return None
+    present = {
+        o.path for o in await db_list_raw_objects(conn, bv.space.id, source, with_content=False)
+    }
+
+    def person_view(root: Path) -> bytes | None:
+        file = root / str(location.path)
+        return file.read_bytes() if file.is_file() else None
+
+    data = await bv.read(person_view)
+    view: tuple[bytes, str] | None = None
+    if data is not None:
+        view = (data, git_blob_sha(data))
+    else:
+        stored = await db_get_raw_object(conn, bv.space.id, source, rel)
+        if stored is not None:
+            view = (stored.current.content.encode("utf-8"), stored.current.checksum)
+    return module_view_document(
+        location.path, schema.content.encode("utf-8"), present.__contains__, view
+    )

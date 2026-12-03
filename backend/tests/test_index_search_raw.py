@@ -3,7 +3,11 @@ extensions raw et points d'entrée listés par l'index des documents, sans relir
 `raw/` ni `assets/`.
 
 Gael : l'index est « un outil de validation **et un outil de recherche** » ; « tout
-mettre dans l'index des documents », pour qu'il n'y ait qu'un seul index à terme."""
+mettre dans l'index des documents », pour qu'il n'y ait qu'un seul index à terme.
+
+Raw hors du dépôt de travail (ticket 69c297b7) : les listes des types raw lisent raw
+en base ; la référence est la lecture des fichiers d'avant, quand la collecte recopiait
+raw dans le dépôt, et la liste d'après se fait sans aucun fichier sous raw/."""
 
 from __future__ import annotations
 
@@ -15,12 +19,15 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 
+from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface import document_reads, document_type_lists
 from ossie_studio.parsers.application import module_key
-from ossie_studio.parsers.conventions import dump_schema
+from ossie_studio.parsers.conventions import dump_schema, schema_file
 from ossie_studio.sources import source_actions
+from ossie_studio.sources.collect_core import checksum
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from tests.mcp_helpers import call_tool
+from tests.raw_helpers import collect_raw, forge_and_collect, raw_in_repo
 from tests.space_fixture import ApiSpace, draft_write, forge_edit
 from tests.test_mcp_application import AGENT, KEY, PROJECTS, RAW, space  # noqa: F401
 
@@ -40,11 +47,17 @@ def _class(name: str, **props: Any) -> str:
     return dump_schema(schema)
 
 
+VIEW = f"{RAW}/{module_key(PROJECTS['Api'])}.view.yaml"
+BOTTOM = {"side": "bottom", "at": 0.25}
+RAW_TYPES = {"schema_raw", "extension_raw", "point_entree", "vue_module"}
+
+
 @pytest.fixture
-async def boutique(space: ApiSpace) -> ApiSpace:  # noqa: F811
+async def boutique(app: FastAPI, space: ApiSpace) -> ApiSpace:  # noqa: F811
     """La source « boutique » de la cartographie applicative, avec des règles de tri,
     des assets (complet, partiel, orphelin), une extension d'asset, une vue de module
-    et un schéma illisible."""
+    aux ancres choisies et un schéma illisible. Raw en base, et recopié dans le dépôt
+    comme le faisait la collecte avant la bascule (la référence des comparaisons)."""
     manifest = SourceManifest(
         slug="boutique",
         label="Boutique",
@@ -53,20 +66,43 @@ async def boutique(space: ApiSpace) -> ApiSpace:  # noqa: F811
         parameters={"repository": "o/r", "branch": "main", "parsers": ["csharp"]},
         triage=[{"target": "object-name", "pattern": "Fant*", "kind": "glob", "label": "fantômes"}],
     )
-    forge_edit(
+    application = schema_file(module_key(PROJECTS["Application"]))
+    await forge_and_collect(
+        app,
         space,
         {
             "sources/boutique/manifest.yaml": dump_manifest(manifest),
             f"{RAW}/client.schema.yaml": _class("Client", id="string", nom="string"),
             f"{RAW}/casse.schema.yaml": "title: [ouvert\n",
-            f"{RAW}/{module_key(PROJECTS['Api'])}.view.yaml": dump_schema({"links": {}}),
+            VIEW: dump_schema({"links": {application: {"from": BOTTOM, "to": "auto"}}}),
             f"{ASSETS}/commande.schema.yaml": _class("Commande"),
             f"{ASSETS}/commande.extend.yaml": dump_schema({"object": {"description": "Une."}}),
             f"{ASSETS}/client.schema.yaml": _class("Client", id="string"),
             f"{ASSETS}/fantome.schema.yaml": _class("Fantome"),
         },
     )
+    forge_edit(space, await _raw(app, space))
     return space
+
+
+async def _raw(app: FastAPI, space: ApiSpace) -> dict[str, str]:  # noqa: F811
+    """Le raw de l'espace en base, par chemin du dépôt."""
+    return {**await raw_in_repo(app, space, "boutique"), **await raw_in_repo(app, space, "vide")}
+
+
+def _in_database(listing: tuple[bool, dict[str, Any]], raw: dict[str, str]) -> Any:
+    """La liste d'avant, avec la version que rend raw en base : l'empreinte (sha256) du
+    contenu d'un fichier raw au lieu de son empreinte Git (ticket 69c297b7)."""
+    error, data = listing
+    if error:
+        return listing
+    documents = []
+    for doc in data["documents"]:
+        text = raw.get(doc["path"])
+        if text is not None and doc["version"] == git_blob_sha(text.encode("utf-8")):
+            doc = {**doc, "version": checksum(text.encode("utf-8"))}
+        documents.append(doc)
+    return error, {**data, "documents": documents}
 
 
 def _ids(api_space: ApiSpace, **extra: Any) -> dict[str, Any]:
@@ -140,6 +176,10 @@ CASES: list[tuple[str, dict[str, Any]]] = [
     ("point_entree", {"identity": {"source": "boutique"}, "filters": {"kind": "http"}}),
     ("schema_asset", {"identity": {"source": "boutique"}}),
     ("schema_asset", {}),
+    ("vue_module", {"identity": {"source": "boutique"}}),
+    ("vue_module", {}),
+    ("vue_module", {"identity": {"source": "boutique", "module": module_key(PROJECTS["Api"])}}),
+    ("vue_module", {"identity": {"source": "boutique", "module": "module-inconnu"}}),
 ]
 
 
@@ -152,11 +192,17 @@ async def test_meme_liste_sans_lire_les_fichiers(
     extra: dict[str, Any],
 ) -> None:
     """Critères 1 et 2 : pour chaque type et chaque filtre, la même réponse qu'avec la
-    lecture des fichiers (refus nommés compris), sans lire aucun fichier des sources."""
+    lecture des fichiers (refus nommés compris), sans lire aucun fichier des sources.
+    Ticket 69c297b7 : un type raw rend la même liste sans aucun fichier sous raw/ (raw
+    lu en base), la version d'un fichier raw étant l'empreinte de son contenu."""
     args = _ids(boutique, document_type=document_type, **extra)
+    raw = await _raw(app, boutique)
     with monkeypatch.context() as files:
         _from_files(files)
         before = await _call(app, KEY, args)
+    if document_type in RAW_TYPES:
+        forge_edit(boutique, dict.fromkeys(raw))
+        before = _in_database(before, raw)
     seen = _no_source_file_read(monkeypatch)
     after = await _call(app, KEY, args)
     assert after == before
@@ -179,26 +225,38 @@ async def test_les_listes_rendent_ce_qu_on_attend(app: FastAPI, boutique: ApiSpa
     error, raw = await _call(app, KEY, _ids(boutique, document_type="schema_raw"))
     names = {d["identity"]["name"] for d in raw["documents"]}
     assert "casse.schema.yaml" not in names and API in names
+    error, views = await _call(app, KEY, _ids(boutique, document_type="vue_module"))
+    assert not error and [d["identity"]["module"] for d in views["documents"]] == [
+        module_key(PROJECTS["Api"])
+    ]
 
 
-async def test_schema_enregistre_visible_tout_de_suite(app: FastAPI, boutique: ApiSpace) -> None:
-    """Critère 3 : un schéma enregistré dans le brouillon apparaît aussitôt (branch
-    draft), sans passe de validation."""
+async def test_objet_collecte_visible_tout_de_suite(app: FastAPI, boutique: ApiSpace) -> None:
+    """Critère 3, raw en base (ticket 69c297b7) : un objet apporté par une collecte
+    apparaît aussitôt, dans le brouillon comme en vue publiée, sans passe de validation ;
+    un schéma écrit à la main sous raw/ dans le brouillon n'est pas lu."""
+    await collect_raw(app, boutique, {f"{RAW}/panier.schema.yaml": _class("Panier")})
     await draft_write(
-        app, boutique, f"{RAW}/panier.schema.yaml", {"title": "Panier", "x-kind": "class"}
+        app, boutique, f"{RAW}/cabas.schema.yaml", {"title": "Cabas", "x-kind": "class"}
     )
-    args = _ids(boutique, document_type="schema_raw", branch="draft", search="panier")
-    error, found = await _call(app, AGENT, args)
-    assert not error, found
-    assert [d["identity"]["name"] for d in found["documents"]] == ["panier.schema.yaml"]
+    for token, extra in ((AGENT, {"branch": "draft"}), (KEY, {})):
+        for search in ("panier", "cabas"):
+            args = _ids(boutique, document_type="schema_raw", search=search, **extra)
+            error, found = await _call(app, token, args)
+            assert not error, found
+            names = [d["identity"]["name"] for d in found["documents"]]
+            assert names == (["panier.schema.yaml"] if search == "panier" else [])
+            assert all("unpublished" not in d for d in found["documents"])
 
 
 async def test_fichier_ajoute_hors_application(app: FastAPI, boutique: ApiSpace) -> None:
-    """Critère 4 : un schéma ajouté par un commit extérieur apparaît à la lecture
-    suivante."""
+    """Critère 4, raw en base (ticket 69c297b7) : un schéma ajouté sous raw/ par un
+    commit extérieur n'est pas lu ; la collecte qui l'apporte le fait apparaître à la
+    lecture suivante."""
     args = _ids(boutique, document_type="schema_raw", search="livraison")
-    assert (await _call(app, KEY, args))[1]["total"] == 0
     forge_edit(boutique, {f"{RAW}/livraison.schema.yaml": _class("Livraison")})
+    assert (await _call(app, KEY, args))[1]["total"] == 0
+    await collect_raw(app, boutique, {f"{RAW}/livraison.schema.yaml": _class("Livraison")})
     error, found = await _call(app, KEY, args)
     assert not error and [d["identity"]["name"] for d in found["documents"]] == [
         "livraison.schema.yaml"

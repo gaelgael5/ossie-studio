@@ -9,7 +9,9 @@ naming `collect_source`).
 
 Identity: the same as the raw schema it extends — `source` and `name` (the schema file name,
 e.g. `commandescontroller.schema.yaml`, or `module-….schema.yaml` for a module). Ossie computes
-where it is: `sources/<source>/raw/<key>.extend.yaml`.
+where it is: `sources/<source>/raw/<key>.extend.yaml`. It is kept like the raw schema (see `schema-raw`):
+the same for the draft and the published branch, never `unpublished`, its `version` a fingerprint
+of its content.
 
 Content — an object with, all optional:
 

@@ -60,7 +60,7 @@ from ossie_studio.governance.repo import (
     scheme_path,
     tag_path,
 )
-from ossie_studio.mcp_surface import contrat_documents
+from ossie_studio.mcp_surface import contrat_documents, raw_documents
 from ossie_studio.mcp_surface import document_type_domains as domains
 from ossie_studio.mcp_surface import document_type_lists as lists
 from ossie_studio.mcp_surface import document_type_stores as stores
@@ -74,6 +74,7 @@ from ossie_studio.mcp_surface.document_type_base import (
     RuleDeclaration,
     Store,
 )
+from ossie_studio.mcp_surface.raw_documents import RawReader
 from ossie_studio.parsers.application import extend_file, key_of, view_file
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import load_model, model_key
@@ -149,6 +150,13 @@ class DocumentType:
     # 4618ee38) : `sources/` pour les schémas raw, assets, extensions, points d'entrée ;
     # ou plusieurs préfixes (ticket 3ad04bfc : un modèle lit ses règles ailleurs).
     index_facts: str | tuple[str, ...] | None = None
+    # La liste lit raw (epic « Raw hors du dépôt de travail », ticket 69c297b7) : les
+    # fichiers de `sources/<source>/raw/` de l'instantané viennent de la base
+    # (`raw_documents.with_space_raw`), plus du dépôt.
+    index_raw: bool = False
+    # Le document vit dans raw, en base (ticket 69c297b7) : read_document le lit par ce
+    # lecteur, jamais dans le dépôt ; une identité partielle se complète par la liste.
+    raw_reader: RawReader | None = None
 
     def locate(
         self, root: Path | None, identity: Mapping[str, Any], path: str | None = None
@@ -1159,6 +1167,8 @@ DOCUMENT_TYPES = (
         lister=lists.raw_schemas,
         index_lister=lists.raw_schemas_indexed,
         index_facts=f"{SOURCES_DIR}/",
+        index_raw=True,
+        raw_reader=raw_documents.read_raw_file,
         list_filters=(lists.RAW_KIND, lists.RAW_MODULE),
         writable=False,
         produced_by=("collect_source",),
@@ -1184,6 +1194,8 @@ DOCUMENT_TYPES = (
         lister=lists.raw_extensions,
         index_lister=lists.raw_extensions_indexed,
         index_facts=f"{SOURCES_DIR}/",
+        index_raw=True,
+        raw_reader=raw_documents.read_raw_file,
         list_filters=(lists.RAW_MODULE,),
         writable=False,
         produced_by=("collect_source",),
@@ -1225,6 +1237,8 @@ DOCUMENT_TYPES = (
         lister=lists.entry_points,
         index_lister=lists.entry_points_indexed,
         index_facts=f"{SOURCES_DIR}/",
+        index_raw=True,
+        raw_reader=raw_documents.read_entry_point,
         list_filters=(lists.ENTRY_MODULE, lists.ENTRY_CONTRACT, lists.ENTRY_KIND),
         writable=False,
         produced_by=("collect_source",),
@@ -1258,6 +1272,10 @@ DOCUMENT_TYPES = (
         locator=_module_view,
         store=stores.ModuleViewStore(),
         lister=lists.module_views,
+        index_lister=lists.module_views_indexed,
+        index_facts=f"{SOURCES_DIR}/",
+        index_raw=True,
+        raw_reader=raw_documents.read_module_view,
         writable=False,
         produced_by=("collect_source",),
         read_only_reason=stores.MODULE_VIEW_READ_ONLY,

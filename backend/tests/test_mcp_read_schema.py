@@ -18,7 +18,8 @@ from httpx import AsyncClient
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.catalog import BY_ID
 from tests.mcp_helpers import call_tool, tool_names
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.raw_helpers import forge_and_collect
+from tests.space_fixture import ApiSpace, make_api_space
 
 KEY = "schema-key"
 TYPE_PATH = "cartographie/types/processus-de-vente.schema.yaml"
@@ -42,13 +43,16 @@ SCHEMA = {"title": "Customer", "type": "object", "properties": {"id": {"type": "
 @pytest.fixture
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     api_space = await make_api_space(client, app, tmp_path)
-    forge_edit(
+    # Raw en base, pour une source déclarée dans la vue (ticket 69c297b7).
+    await forge_and_collect(
+        app,
         api_space,
         {
             TYPE_PATH: TYPE_TEXT,
             "cartographie/types/acces.schema.yaml": (
                 "title: Accès\nx-archimate: Access\ntype: object\n"
             ),
+            "sources/ventes/manifest.yaml": "label: Ventes\ntype: postgresql\nparameters: {}\n",
             RAW_PATH: json.dumps(SCHEMA),
             ASSET_PATH: json.dumps(SCHEMA),
             MODEL_PATH: MODEL_TEXT,
