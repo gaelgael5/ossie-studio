@@ -31,15 +31,37 @@ export function governancePath(path: string): string {
   return `/api/spaces/${space}/branches/${branch}/governance/${path.slice(GOVERNANCE.length)}`
 }
 
+// Une réponse qui n'est pas du JSON (page HTML 504 d'un proxy dont le délai est
+// dépassé) ou une coupure réseau ne dit pas si l'opération a abouti (ticket 00e3c301 :
+// la suppression d'une grosse source finissait côté serveur après le 504). Elles
+// deviennent des erreurs nommées, que l'écran traduit au lieu de « (unknown) ».
+async function send(input: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init)
+  } catch (error) {
+    if (error instanceof TypeError) throw new ApiRequestError({ error: 'server_unreachable' }, 0)
+    throw error
+  }
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const text = await response.text()
+  if (!text) return {}
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new ApiRequestError({ error: 'server_unreadable', error_args: { status: response.status } }, response.status)
+  }
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   mergeViewBeforeWrite(path, init?.method)
-  const response = await fetch(withDraftView(governancePath(path), init?.method), {
+  const response = await send(withDraftView(governancePath(path), init?.method), {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   })
   if (response.status === 204) return undefined as T
-  const text = await response.text()
-  const body = text ? JSON.parse(text) : {}
+  const body = await readJson(response)
   if (!response.ok) throw new ApiRequestError(body as ApiErrorBody, response.status)
   return body as T
 }
@@ -48,20 +70,16 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
  * frontière, jamais `application/json`. */
 async function apiUpload<T>(path: string, form: FormData, method = 'PUT'): Promise<T> {
   mergeViewBeforeWrite(path, method)
-  const response = await fetch(withDraftView(governancePath(path), method), { method, body: form })
-  const text = await response.text()
-  const body = text ? JSON.parse(text) : {}
+  const response = await send(withDraftView(governancePath(path), method), { method, body: form })
+  const body = await readJson(response)
   if (!response.ok) throw new ApiRequestError(body as ApiErrorBody, response.status)
   return body as T
 }
 
 /** Un fichier rendu par le serveur (compte rendu CSV…) ; une erreur reste du JSON. */
 async function apiDownload(path: string, form: FormData): Promise<Blob> {
-  const response = await fetch(withDraftView(governancePath(path), 'POST'), { method: 'POST', body: form })
-  if (!response.ok) {
-    const text = await response.text()
-    throw new ApiRequestError((text ? JSON.parse(text) : {}) as ApiErrorBody, response.status)
-  }
+  const response = await send(withDraftView(governancePath(path), 'POST'), { method: 'POST', body: form })
+  if (!response.ok) throw new ApiRequestError((await readJson(response)) as ApiErrorBody, response.status)
   return response.blob()
 }
 
@@ -703,6 +721,8 @@ export interface RawContractItem {
   operations: number
   /** openapi | graphql | wsdl : le format de la copie (ticket 072448de). */
   format: ContratFormat
+  /** Recherche seulement : la source qui le porte (`source` est le contrat d'origine). */
+  in_source?: string
 }
 
 /** Ce que transporte un schéma, mis en mots par l'écran. */
@@ -965,6 +985,8 @@ export interface RawSearchCriteria {
 
 export interface RawSearchResponse {
   results: RawSearchResult[]
+  /** Contrats complets trouvés par le texte (nom d'origine, titre, version, chemin). */
+  contracts?: RawContractItem[]
   truncated: boolean
   /** Par source cherchée : objets correspondants par dossier (sous-dossiers compris, « » = source). */
   tree_counts: Record<string, Record<string, number>>
@@ -2507,6 +2529,112 @@ export interface MailServer {
   templates: { expected: number; synced: { message: string; language: string; synced_at: string }[] }
 }
 
+/** Un compagnon du catalogue tel que le voit le back-office (ticket b4ebfb45). */
+export interface CompanionAdmin {
+  id: string
+  label: string
+  app_requires: string[]
+  accepted: boolean
+  client_id: string
+  /** Slug du secret de l'application OAuth : jamais sa valeur. */
+  secret_slug: string | null
+  /** Champs manquants pour accepter (clés `fields.*`) ; vide : réglage complet. */
+  missing: string[]
+  callback_url: string
+}
+
+export interface CompanionsAdmin {
+  companions: CompanionAdmin[]
+  secrets: { slug: string; label: string }[]
+  secret_category: string
+}
+
+/** Un compagnon accepté, proposé à la personne connectée. */
+export interface CompanionAvailable {
+  id: string
+  label: string
+  linked: boolean
+  /** Longueur maximale d'un message : au-delà, refusé (jamais tronqué). */
+  max_chars: number
+}
+
+/** Ma liaison à un compagnon accepté (ticket 97a9e0c6) : jamais le jeton. */
+export interface MyCompanion {
+  id: string
+  label: string
+  linked: boolean
+  provider_login: string
+  agent_profile_id: string | null
+}
+
+export interface MyCompanions {
+  companions: MyCompanion[]
+  agent_profiles: UsableAgentProfile[]
+}
+
+/** Un message de la conversation stockée (ticket 39c6c26c). */
+export interface CompanionMessage {
+  id: number
+  role: 'user' | 'assistant'
+  content: string
+  tools: { tool: string; success: boolean }[]
+  error: string | null
+  created_at: string
+}
+
+/** Un fragment de la réponse, reçu au fil de l'eau (SSE). */
+export interface CompanionEvent {
+  type: 'delta' | 'message' | 'tool_start' | 'tool_end' | 'confirm' | 'confirmed' | 'error' | 'done'
+  text?: string
+  tool?: string
+  tool_call_id?: string
+  success?: boolean
+  code?: string
+  /** Demande de confirmation d'une écriture (ticket 33ce53bb). */
+  arguments?: Record<string, unknown>
+  destructive?: boolean
+}
+
+/** Ce que la personne regarde quand elle écrit : l'écran, et l'objet sélectionné s'il y en a un. */
+export interface CompanionContext {
+  screen: string
+  object?: { type: string; key: string }
+}
+
+/** Envoie un message et rend la réponse fragment par fragment. Un refus avant la
+ * réponse (compte non relié, compagnon refusé…) lève `ApiRequestError` comme
+ * `apiFetch`. Hors TanStack Query par nature (flux) : appelé depuis une mutation. */
+async function streamCompanionMessage(
+  id: string,
+  body: { text: string; context?: CompanionContext },
+  onEvent: (event: CompanionEvent) => void,
+): Promise<void> {
+  const response = await fetch(`/api/companions/${encodeURIComponent(id)}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const text = await response.text()
+    throw new ApiRequestError((text ? JSON.parse(text) : {}) as ApiErrorBody, response.status)
+  }
+  if (!response.body) return
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += value
+    let cut = buffer.indexOf('\n\n')
+    while (cut >= 0) {
+      const line = buffer.slice(0, cut).trim()
+      buffer = buffer.slice(cut + 2)
+      if (line.startsWith('data: ')) onEvent(JSON.parse(line.slice(6)) as CompanionEvent)
+      cut = buffer.indexOf('\n\n')
+    }
+  }
+}
+
 /** Le paramétrage des inscriptions (ticket 1061cd69). */
 export interface SignupSettings {
   signup_enabled: boolean
@@ -3129,6 +3257,15 @@ export interface ImportTrial {
   refused?: number
   tagged_lines?: ImportTaggedLine[]
   differences?: ImportTrialDifference[]
+  /** Les modèles qui citent un objet que l'import va supprimer (ticket c2639308). */
+  models_citing?: ImportModelCiting[]
+}
+
+export interface ImportModelCiting {
+  slug: string
+  name: string
+  /** Les objets supprimés qu'il cite, en `type/CLÉ`. */
+  objects: string[]
 }
 
 /** Un tag d'une ligne : une valeur absente du référentiel lié. */
@@ -3247,6 +3384,39 @@ export const api = {
     apiFetch<MailServer & { created: number; updated: number }>('/api/mail/templates/sync', { method: 'POST' }),
   sendTestMail: (to: string) =>
     apiFetch<{ ok: boolean }>('/api/mail/test', { method: 'POST', body: JSON.stringify({ to }) }),
+  // Compagnons (epic « Compagnons ») : back-office (ticket b4ebfb45) et compagnons proposés.
+  getCompanionsAdmin: () => apiFetch<CompanionsAdmin>('/api/admin/companions'),
+  saveCompanionSettings: (id: string, body: { client_id: string; secret_slug: string | null }) =>
+    apiFetch<CompanionsAdmin>(`/api/admin/companions/${encodeURIComponent(id)}/settings`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  setCompanionAcceptance: (id: string, accepted: boolean) =>
+    apiFetch<CompanionsAdmin>(`/api/admin/companions/${encodeURIComponent(id)}/acceptance`, {
+      method: 'PUT',
+      body: JSON.stringify({ accepted }),
+    }),
+  getCompanions: () => apiFetch<CompanionAvailable[]>('/api/companions'),
+  getMyCompanions: () => apiFetch<MyCompanions>('/api/me/companions'),
+  setMyCompanionProfile: (id: string, agentProfileId: string | null) =>
+    apiFetch<MyCompanions>(`/api/me/companions/${encodeURIComponent(id)}/agent-profile`, {
+      method: 'PUT',
+      body: JSON.stringify({ agent_profile_id: agentProfileId }),
+    }),
+  unlinkMyCompanion: (id: string) =>
+    apiFetch<void>(`/api/me/companions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Départ du flux OAuth : une navigation du navigateur, pas un appel JSON. */
+  companionLinkUrl: (id: string) => `/api/companions/${encodeURIComponent(id)}/oauth/start`,
+  getCompanionConversation: (id: string) =>
+    apiFetch<{ messages: CompanionMessage[] }>(`/api/companions/${encodeURIComponent(id)}/conversation`),
+  clearCompanionConversation: (id: string) =>
+    apiFetch<void>(`/api/companions/${encodeURIComponent(id)}/conversation`, { method: 'DELETE' }),
+  streamCompanionMessage,
+  decideCompanionWrite: (id: string, callId: string, accepted: boolean) =>
+    apiFetch<void>(`/api/companions/${encodeURIComponent(id)}/confirmations/${encodeURIComponent(callId)}`, {
+      method: 'POST',
+      body: JSON.stringify({ accepted }),
+    }),
   // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
   getSignupSettings: () => apiFetch<SignupSettings>('/api/signup/settings'),
   saveSignupSettings: (body: SignupSettingsBody) =>
@@ -3975,6 +4145,8 @@ export const api = {
       nouvellesRelations: Record<string, unknown>[]
       /** Les objets modifiés dans l'inspecteur du diagramme (ticket 5468fbed). */
       objets?: { ref: string; name: string; documentation: string; properties: Record<string, unknown> }[]
+      /** Retirer d'abord les éléments disparus de la cartographie (ticket c152f66b). */
+      retirer_disparus?: boolean
     },
   ) =>
     apiFetch<CartoModelSummary & { revision: string | null; created_relations: string[] }>(

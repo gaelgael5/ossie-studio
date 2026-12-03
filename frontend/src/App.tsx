@@ -11,6 +11,7 @@ import { ForgotPasswordPage, ResetPasswordPage, SignupConfirmPage, SignupPage } 
 import { HomePage } from './pages/HomePage'
 import { SecretsPage } from './pages/SecretsPage'
 import { MailServerPage } from './pages/MailServerPage'
+import { CompanionsPage } from './pages/CompanionsPage'
 import { SignupSettingsPage } from './pages/SignupSettingsPage'
 import { ConnectorsPage } from './pages/ConnectorsPage'
 import { ForgesPage } from './pages/ForgesPage'
@@ -184,6 +185,7 @@ function AppRoutes() {
         <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
         <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />
         <Route path="/serveur-mail" element={gate('settings:read', <MailServerPage />)} />
+        <Route path="/compagnons" element={gate('companions:read', <CompanionsPage />)} />
         <Route path="/inscriptions" element={gate('settings:read', <SignupSettingsPage />)} />
         <Route path="/oidc/connectors" element={gate('oidc:read', <ConnectorsPage />)} />
         <Route path="/forges" element={gate('connections:read', <ForgesPage />)} />

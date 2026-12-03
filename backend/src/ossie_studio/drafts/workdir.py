@@ -38,7 +38,7 @@ from ossie_studio.drafts.store import (
     db_set_objects,
 )
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX
-from ossie_studio.spaces.gitcli import run_git, show_files
+from ossie_studio.spaces.gitcli import run_git, show_blobs, show_files
 from ossie_studio.spaces.views import (
     DraftState,
     DraftViewManager,
@@ -286,14 +286,19 @@ class DraftWorkdir:
         previous = {o.path: o for o in before.objects}
         current = {c.path: c for c in changes}
         writes: dict[str, bytes | None] = {}
+        reverted: list[str] = []
         for path in previous.keys() | current.keys():
             old, new = previous.get(path), current.get(path)
             if new is not None:
                 if old is None or old.content != new.content:
                     writes[path] = new.content
             elif old is not None:
-                # Retour à la version publiée : son contenu est celui de la tête.
-                writes[path] = await _blob_bytes(ctx.path, ctx.env, f"{ctx.head}:{path}")
+                reverted.append(path)
+        # Retour à la version publiée : son contenu est celui de la tête, lu en UN seul
+        # processus pour tous les fichiers (ticket 00e3c301). Un `git cat-file` par
+        # fichier faisait 95 % de la suppression d'une source de 3 000 fichiers créée
+        # dans le brouillon (15 s sur test1 ; 93 s pour `colis21`, au-delà du proxy).
+        writes.update(await show_blobs(ctx.path, ctx.env, ctx.head, sorted(reverted)))
         if not writes:
             return
         key = ViewKey(space_id, self.branch_id, self.user_id)

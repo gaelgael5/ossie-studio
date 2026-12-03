@@ -18,6 +18,7 @@ import { MODELS_TAB_PATH } from './ModelsTab'
 import type { ArchimateDelegates, ArchimateElement, ConnectResult } from './urbanArchimate'
 import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp } from '../components/WikiHelp'
+import { VanishedBanner, forEditor, vanishedOf, vanishedOfError } from './VanishedItems'
 
 // Page d'un modèle de la cartographie (on y arrive par « Ouvrir », ticket 5a05c7bb) :
 // le diagramme occupe la page (ticket f5421cc7). Ossie lit le modèle et le passe
@@ -112,9 +113,14 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   // ses documents (et les objets posés depuis l'ouverture) donnent le type.
   const refs = useRef(new Map<string, string>())
   const documents = (hydrated.data?.documents ?? []) as { data?: { cle?: string; type?: string } }[]
+  // Un élément disparu (ticket c152f66b) n'a plus d'objet : l'inspecteur ne le cherche pas.
+  const vanishedKeys = new Set(vanishedOf(hydrated.data).map((v) => v.cle))
   for (const d of documents) {
-    if (d.data?.cle && d.data.type) refs.current.set(d.data.cle, `${d.data.type}/${d.data.cle}`)
+    if (d.data?.cle && d.data.type && !vanishedKeys.has(d.data.cle)) {
+      refs.current.set(d.data.cle, `${d.data.type}/${d.data.cle}`)
+    }
   }
+  const editorModel = useMemo(() => (hydrated.data ? forEditor(hydrated.data, t) : undefined), [hydrated.data, t])
   // Les relations posées dans une vue : celles du dessin en cours (le composant), sinon
   // celles du modèle tel qu'il a été ouvert. Vue encore inconnue : toutes celles du modèle.
   const placedIn = useCallback(
@@ -174,11 +180,18 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     [spaceId, branchId, slug, t, placedIn],
   )
   const save = useMutation({
-    mutationFn: () => {
+    // `retirer` : « Retirer les éléments disparus et enregistrer » (ticket c152f66b).
+    mutationFn: (retirer: boolean = false) => {
       if (!element.current) throw new Error('diagramme absent')
       const { modele, graphique, nouvellesRelations } = element.current.save()
       const objets = [...edits].map(([ref, edit]) => ({ ref, ...edit }))
-      return api.saveCartoModel(spaceId, branchId, slug, { modele, graphique, nouvellesRelations, objets })
+      return api.saveCartoModel(spaceId, branchId, slug, {
+        modele,
+        graphique,
+        nouvellesRelations,
+        objets,
+        ...(retirer ? { retirer_disparus: true } : {}),
+      })
     },
     onSuccess: async () => {
       setDirty(false)
@@ -195,13 +208,25 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   const changed = dirty || edits.size > 0
   const saveable = invalid.size === 0
   useUnsaved(EDITOR_ID, { label: model.data?.name ?? slug, dirty: canWrite && changed, saveable }, () =>
-    save.mutateAsync(),
+    save.mutateAsync(false),
   )
   useSaveShortcut(() => EDITOR_ID)
   const data = model.data
   // Un modèle incohérent ne s'ouvre pas : ses problèmes sont nommés.
   const refused = problemsOf(hydrated.error)
-  const saveProblems = problemsOf(save.error)
+  // Les disparus nommés par le refus d'enregistrement (objet supprimé pendant que le modèle
+  // était ouvert), sinon ceux de l'ouverture ; le refus ne montre plus alors ses codes.
+  const vanishedOnSave = vanishedOfError(save.error)
+  const vanished = vanishedOnSave.length > 0 ? vanishedOnSave : vanishedOf(hydrated.data)
+  const saveProblems = vanishedOnSave.length > 0 ? [] : problemsOf(save.error)
+  // Le problème traduit (comme sur la page d'une décision), avec l'endroit du fichier ;
+  // le code brut seulement s'il n'a pas de libellé.
+  const problemLine = (p: Problem): string => {
+    const label = t(`cartoProblem_${p.code}`, { detail: p.detail, defaultValue: '' })
+    return label
+      ? `${label}${p.field ? ` — ${p.field}` : ''}`
+      : t('cartoFileProblem', { code: p.code, field: p.field || p.detail })
+  }
   const refusal: ObjectRefusal | null =
     save.error instanceof ApiRequestError && save.error.body.error === 'carto_model_object_refused'
       ? { key: String(save.error.body.error_args?.key ?? ''), problems: saveProblems }
@@ -244,7 +269,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               busy={save.isPending}
               busyText={t('cartoModelSaveBusy')}
               disabled={!changed || !saveable}
-              onClick={() => save.mutate()}
+              onClick={() => save.mutate(false)}
             >
               {t('cartoModelSave')}
             </BusyButton>
@@ -257,7 +282,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         <ErrorList
           messages={[
             t('errors.carto_model_invalid'),
-            ...refused.map((p) => t('cartoFileProblem', { code: p.code, field: p.detail || p.field })),
+            ...refused.map(problemLine),
           ]}
         />
       ) : null}
@@ -266,13 +291,14 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           save.error
             ? [
                 ...errorMessages(t, save.error),
-                ...saveProblems.map((p) => t('cartoFileProblem', { code: p.code, field: p.field || p.detail })),
+                ...saveProblems.map(problemLine),
               ]
             : []
         }
       />
+      <VanishedBanner items={vanished} canWrite={canWrite} busy={save.isPending} onRemove={() => save.mutate(true)} />
       {hydrated.isLoading ? <p className="muted">{t('loading')}</p> : null}
-      {hydrated.data ? (
+      {hydrated.data && editorModel ? (
         // Ticket 98d1dddd (Gael : « la partie propertygrid est beaucoup trop large, étends
         // plus le diagramme ») : le diagramme prend 82 % au départ (reprise : « réduis la
         // propertyGrid de droite de 10 % », 80 % avant). Nouvel identifiant à chaque
@@ -282,7 +308,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           defaultRatio={0.82}
           left={
             <ModelDiagram
-              hydrated={hydrated.data}
+              hydrated={editorModel}
               delegates={delegates}
               readOnly={!canWrite}
               onChanged={() => {

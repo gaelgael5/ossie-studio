@@ -243,6 +243,7 @@ export function ImportRunPanel({
           ) : null}
           <ImportReport
             report={done}
+            after
             itemPath={imports.itemPath}
             download={
               done.errors

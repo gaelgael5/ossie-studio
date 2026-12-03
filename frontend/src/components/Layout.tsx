@@ -9,6 +9,9 @@ import { useWorkspace } from '../workspace'
 import { DraftBar, DraftViewSelect, draftQuery } from './DraftBar'
 import { useBranchHead } from '../useBranchHead'
 import { Brand } from './Brand'
+import { CompanionDock } from '../companion/CompanionDock'
+import { CompanionToggle } from '../companion/CompanionToggle'
+import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
 
 /** Un item du menu principal. `to` absent = module pas encore construit. */
 interface NavItem {
@@ -82,6 +85,8 @@ const SETTINGS_NAV: NavItem[] = [
   { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users' },
   { key: 'navAgentProfiles', to: '/agent-profiles', capability: 'agent_profiles:read', prefix: '/agent-profiles' },
   { key: 'navApiKeys', to: '/api-keys', capability: 'api_keys:read', prefix: '/api-keys' },
+  // Compagnons acceptés sur l'application (epic « Compagnons », ticket b4ebfb45).
+  { key: 'navCompanions', to: '/compagnons', capability: 'companions:read', prefix: '/compagnons' },
   { key: 'navHistory', to: '/historique', capability: 'audit:read', prefix: '/historique' },
 ]
 
@@ -106,14 +111,24 @@ export function Layout({ children }: { children: ReactNode }) {
   const can = (capability?: string) => !capability || caps.includes(capability)
 
   return (
-    <div className="app-shell">
-      <AppNav userEmail={user.email} can={can} />
-      <div className="page">
-        <BranchDraftBar />
-        {children}
-      </div>
-    </div>
+    <CompanionProvider email={user.email}>
+      <AppShell>
+        <AppNav userEmail={user.email} can={can} />
+        <CompanionDock>
+          <div className="page">
+            <BranchDraftBar />
+            {children}
+          </div>
+        </CompanionDock>
+      </AppShell>
+    </CompanionProvider>
   )
+}
+
+/** Volet du compagnon ouvert : la fenêtre se partage, chaque côté défile seul. */
+function AppShell({ children }: { children: ReactNode }) {
+  const companion = useCompanion()
+  return <div className={`app-shell${companion?.open ? ' app-shell-docked' : ''}`}>{children}</div>
 }
 
 // Pages sans rapport avec le contenu d'une branche : les Réglages (globaux) et
@@ -285,6 +300,7 @@ function AppNav({
       </div>
       <div className="topnav-right">
         <WorkspaceChips />
+        <CompanionToggle />
         {branchDraft.shown ? (
           <DraftViewSelect spaceId={branchDraft.spaceId as string} branchId={branchDraft.branchId as string} />
         ) : null}

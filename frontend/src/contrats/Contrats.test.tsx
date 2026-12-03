@@ -100,6 +100,16 @@ const ANALYSIS_OK = {
   operations: 2,
 }
 
+const RAW_PICKUP = {
+  path: 'api/openapi_pickup_v0.3/contrat.full.openapi.yaml',
+  source: 'docs/specs/openapi_pickup_v0.3.yaml',
+  title: 'Pickup modules inbound events API',
+  version: '0.3',
+  operations: 4,
+  format: 'openapi',
+  in_source: 'colis-21',
+}
+
 function setup(options: { capabilities?: string[]; at?: string; analysis?: Record<string, unknown> } = {}) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['contrats:read', 'contrats:write']
@@ -114,7 +124,12 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
       else if (path === BASE && method === 'POST') {
         const req = JSON.parse(String(init?.body)) as { key: string; name: string; format: string }
         body = { ...summary(req.key, req.name, req.format), versions: [], document_list: [], state: 'created' }
-      } else if (path === `${BASE}/CTR-COMMANDES/versions/analyser`) body = options.analysis ?? ANALYSIS_OK
+      } else if (path.includes('/raw-explorer/search')) {
+        const q = new URL(path, 'http://t').searchParams.get('q') ?? ''
+        body = { results: [], contracts: q.includes('pickup') ? [RAW_PICKUP] : [], tree_counts: {}, truncated: false, facets: { tags: [], visibilities: [], kinds: [], badges: [] } }
+      } else if (path.startsWith(`${BASE}/exposer/nom-propose`)) body = { name: 'v0-3', format: 'openapi' }
+      else if (path === `${BASE}/exposer` && method === 'POST') body = DETAIL
+      else if (path === `${BASE}/CTR-COMMANDES/versions/analyser`) body = options.analysis ?? ANALYSIS_OK
       else if (path === `${BASE}/CTR-COMMANDES/versions/v1` && method === 'GET') {
         body = { name: 'v1', format: 'openapi', file: 'f', text: 'openapi: 3.1.0\n', readable: null }
       } else if (path === `${BASE}/CTR-COMMANDES/documents/readme`) {
@@ -230,6 +245,29 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     const put = calls.find((c) => c.method === 'PUT')!
     expect(put.path).toBe(`${BASE}/CTR-COMMANDES/versions/v3`)
     expect(JSON.parse(put.body!)).toEqual({ filename: 'openapi.yaml', content: 'openapi: 3.0.0\n', replace: false })
+  })
+
+  it('choisir une version dans les raws : recherche par mots-clés du format, nom proposé, exposition', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Choisir dans les raws' }))
+    const dialog = screen.getByRole('dialog', { name: 'Choisir un contrat dans les raws' })
+    expect(within(dialog).getByRole('button', { name: 'Ajouter la version' })).toBeDisabled()
+    await userEvent.type(within(dialog).getByLabelText(/Rechercher par mots-clés/), 'pickup')
+    await userEvent.click(await within(dialog).findByRole('option', { name: /Pickup modules inbound events API · 0.3/ }))
+    const search = new URL(calls.find((c) => c.path.includes('/raw-explorer/search'))!.path, 'http://t')
+    expect(search.searchParams.get('family')).toBe('openapi')
+    expect(await within(dialog).findByDisplayValue('v0-3')).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter la version' }))
+    await waitFor(() => expect(calls.some((c) => c.path === `${BASE}/exposer`)).toBe(true))
+    const post = calls.find((c) => c.path === `${BASE}/exposer`)!
+    expect(JSON.parse(post.body!)).toEqual({
+      key: 'CTR-COMMANDES',
+      name: '',
+      create: false,
+      version: 'v0-3',
+      source: 'colis-21',
+      path: 'docs/specs/openapi_pickup_v0.3.yaml',
+    })
   })
 
   it('un fichier d’un autre format est refusé avec le message', async () => {

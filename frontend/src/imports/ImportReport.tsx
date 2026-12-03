@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ImportModelsCiting } from './ImportModelsCiting'
 import { Link } from 'react-router-dom'
 import type { ImportDiagnosis, ImportErrorGroup, ImportTag, ImportTaggedLine, ImportTrial, ImportTrialDifference, ImportTrialError, ImportUsage } from '../apiClient'
 import { explainProblem } from './templateHint'
@@ -112,8 +113,11 @@ export function ImportReport({
   source,
   itemPath,
   download,
+  after = false,
 }: {
   report: ImportTrial
+  /** Le compte rendu d'un import fait, pas d'un essai (avertissements au passé). */
+  after?: boolean
   source?: string
   /** La fiche d'un élément (cartographie), pour les liens des absents gardés. */
   itemPath?: (ref: string) => string
@@ -173,6 +177,7 @@ export function ImportReport({
         {report.tagged ? <span className="badge badge-warn">{t('refImportTagged', { count: report.tagged })}</span> : null}
         {report.refused ? <span className="badge badge-danger">{t('refImportRefusedCount', { count: report.refused })}</span> : null}
       </div>
+      <ImportModelsCiting models={report.models_citing ?? []} after={after} />
       {csv}
       <TaggedLines lines={report.tagged_lines ?? []} />
       {report.diagnosis ? <Diagnosis diagnosis={report.diagnosis} /> : null}

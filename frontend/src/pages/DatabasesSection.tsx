@@ -260,6 +260,12 @@ export function DatabasesSection() {
     await queryClient.invalidateQueries({ queryKey: ['secrets'] })
   }
   const onError = (err: unknown) => setMessages(errorMessages(t, err))
+  // Toute fermeture de la popup d'un moteur efface ses erreurs, affichées dans la page
+  // (ticket 5f349b17, même défaut que la popup de forge).
+  const closePopup = () => {
+    setMessages([])
+    setPopupEngine(null)
+  }
 
   const test = useMutation({ mutationFn: (id: string) => api.testDbConnection(id), onSuccess: invalidate })
   const remove = useMutation({
@@ -290,7 +296,7 @@ export function DatabasesSection() {
             className="btn btn-primary"
             onClick={() => {
               setMenuOpen((v) => !v)
-              setPopupEngine(null)
+              if (popupEngine) closePopup()
             }}
           >
             {t('addDatabase')}
@@ -329,7 +335,7 @@ export function DatabasesSection() {
       <ErrorList messages={messages} />
 
       {popupEngine ? (
-        <DbEnginePopup spec={popupEngine} onClose={() => setPopupEngine(null)} invalidate={invalidate} onError={onError} />
+        <DbEnginePopup spec={popupEngine} onClose={closePopup} invalidate={invalidate} onError={onError} />
       ) : null}
 
       {connections.length > 0 ? (

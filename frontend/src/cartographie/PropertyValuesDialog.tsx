@@ -31,6 +31,37 @@ function asKey(value: Scalar, type: 'string' | 'integer' | 'number'): Scalar | n
   return type === 'integer' && !Number.isInteger(value) ? null : value
 }
 
+interface Row {
+  value: Scalar
+  count: number
+  /** Les autres graphies regroupées sous cette ligne (sans la casse). */
+  others: string[]
+}
+
+/** Les valeurs qui ne diffèrent que par la casse en une ligne (ticket 3a0d04cc, Gael :
+ * « avoir une coche pour être case sensitive » ; « Imad ELHAMDI » et « Imad Elhamdi »
+ * sont la même personne). La ligne prend la graphie la plus fréquente, à égalité la
+ * première dans l'ordre des caractères (« Java » avant « java ») ; son nombre est la
+ * somme. Les accents comptent toujours (« Gaël » ≠ « Gael ») : seule la casse est
+ * ignorée, ce que fait `toLocaleLowerCase` (« É » = « é »). */
+export function groupByCase(rows: { value: Scalar; count: number }[]): Row[] {
+  const groups = new Map<string, { value: Scalar; count: number }[]>()
+  for (const r of rows) {
+    const key = typeof r.value === 'string' ? `s:${r.value.toLocaleLowerCase()}` : JSON.stringify(r.value)
+    groups.set(key, [...(groups.get(key) ?? []), r])
+  }
+  return [...groups.values()].map((variants) => {
+    const [first, ...rest] = [...variants].sort((a, b) =>
+      b.count !== a.count ? b.count - a.count : String(a.value) < String(b.value) ? -1 : 1,
+    )
+    return {
+      value: (first as { value: Scalar }).value,
+      count: variants.reduce((sum, v) => sum + v.count, 0),
+      others: rest.map((v) => String(v.value)),
+    }
+  })
+}
+
 export function PropertyValuesDialog({
   spaceId,
   branchId,
@@ -60,12 +91,20 @@ export function PropertyValuesDialog({
     queryKey: ['carto-property-values', spaceId, branchId, typeSlug, property],
     queryFn: () => api.getCartoPropertyValues(spaceId, branchId, typeSlug, property),
   })
-  const rows = useMemo(() => values.data?.values ?? [], [values.data])
+  const type = keyType(propertyType)
+  // « Sensible à la casse » (ticket 3a0d04cc) : cochée par défaut, la liste est celle du
+  // serveur ; décochée, les graphies d'une même valeur sont regroupées. Seulement pour
+  // une propriété texte : un nombre ou un booléen n'a pas de casse.
+  const caseApplies = type === 'string' && propertyType !== 'boolean'
+  const [caseSensitive, setCaseSensitive] = useState(true)
+  const rows = useMemo<Row[]>(() => {
+    const raw = values.data?.values ?? []
+    return caseSensitive || !caseApplies ? raw.map((r) => ({ ...r, others: [] })) : groupByCase(raw)
+  }, [values.data, caseSensitive, caseApplies])
   // Les valeurs décochées (toutes cochées au départ) : un index stable même si la
   // liste est relue.
   const [unchecked, setUnchecked] = useState<Set<string>>(new Set())
   const id = (v: Scalar) => JSON.stringify(v)
-  const type = keyType(propertyType)
   const picked = rows.filter((r) => !unchecked.has(id(r.value)))
   const keys = [...new Map(picked.map((r) => asKey(r.value, type)).filter((k): k is Scalar => k !== null).map((k) => [id(k), k])).values()]
   const pair = useLabelSlug({ label: propertyTitle })
@@ -110,6 +149,20 @@ export function PropertyValuesDialog({
               .filter(Boolean)
               .join(' · ')}
           </p>
+          {caseApplies && rows.length > 0 ? (
+            <label className="row small">
+              <input
+                type="checkbox"
+                checked={caseSensitive}
+                onChange={() => {
+                  setCaseSensitive((v) => !v)
+                  // La liste change de lignes : toutes les cases repartent cochées.
+                  setUnchecked(new Set())
+                }}
+              />
+              {t('cartoExhaustiveCaseSensitive')}
+            </label>
+          ) : null}
           {rows.length === 0 ? (
             <p className="empty-note">{t('cartoExhaustiveNone')}</p>
           ) : (
@@ -150,7 +203,12 @@ export function PropertyValuesDialog({
                             }
                           />
                         </td>
-                        <td>{label}</td>
+                        <td>
+                          {label}
+                          {r.others.length > 0 ? (
+                            <div className="muted small">{t('cartoExhaustiveAlso', { values: r.others.join(', ') })}</div>
+                          ) : null}
+                        </td>
                         <td className="num">{r.count}</td>
                       </tr>
                     )

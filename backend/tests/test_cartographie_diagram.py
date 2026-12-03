@@ -493,7 +493,9 @@ def test_modele_hydrate_valide_contre_le_schema_du_composant(root: Path) -> None
 
 
 def test_un_modele_incoherent_ne_s_hydrate_pas(root: Path) -> None:
-    _rewrite(root, "elements: [APP-BOUTIQUE,", "elements: [APP-ABSENT, APP-BOUTIQUE,")
+    # Une clé sans objet ne refuse plus l'ouverture (élément disparu, ticket c152f66b) ;
+    # une clé répétée, si.
+    _rewrite(root, "elements: [APP-BOUTIQUE,", "elements: [APP-BOUTIQUE, APP-BOUTIQUE,")
     with pytest.raises(CartographieError) as refused:
         hydrate(read_diagram(root, SLUG), read_cartographie(root))
     assert refused.value.code == "model_invalid" and refused.value.status == 409

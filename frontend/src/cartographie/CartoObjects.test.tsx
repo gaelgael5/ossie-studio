@@ -169,7 +169,15 @@ function setup(
       }
       else if (path === `${BASE}/objets` && method === 'GET') body = { readonly: false, objects: [...OBJECTS, ...(options.extraObjects ?? [])] }
       else if (path === `${BASE}/modeles`) body = { readonly: false, models: [], rules: [] }
-      else if (path === `${BASE}/processus`) body = { readonly: false, processes: [] }
+      else if (path === `${BASE}/processus`)
+        body = {
+          readonly: false,
+          processes: [
+            { key: 'PRC-PRISE-COMMANDE-DETAIL', name: 'Prise de commande (BPMN)', detail_of: { key: 'PRC-PRISE-COMMANDE', ref: 'processus-de-vente/PRC-PRISE-COMMANDE', name: 'Prise de commande', exists: true } },
+            { key: 'PRC-RETOUR', name: 'Retour colis', detail_of: null },
+          ],
+        }
+      else if (path === `${BASE}/processus/PRC-RETOUR/rattacher`) body = {}
       else if (path === `${BASE}/objets` && method === 'POST') {
         const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
         body = { ...appDetail(sent.properties as Record<string, unknown>), key: sent.key, ref: `${String(sent.type)}/${String(sent.key)}`, name: sent.name, state: 'created', dates: null, revision: 'draft:1' }
@@ -595,14 +603,32 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(screen.getByRole('button', { name: 'Aide : ports' })).toHaveAccessibleDescription('Ports ouverts')
   })
 
-  it('processus métier : « Ouvrir le détail BPMN » s’il existe, sinon « Créer le détail BPMN » (ticket 7e061c3e)', async () => {
+  it('processus métier : ses BPMN listés, avec leur lien (ticket 7e061c3e)', async () => {
     setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     await screen.findByRole('heading', { name: 'Prise de commande' })
     const section = screen.getByRole('region', { name: 'Détail BPMN' })
-    expect(within(section).getByRole('link', { name: 'Ouvrir le détail BPMN' })).toHaveAttribute(
+    expect(await within(section).findByRole('link', { name: 'Prise de commande (BPMN)' })).toHaveAttribute(
       'href',
       '/cartographie/processus/PRC-PRISE-COMMANDE-DETAIL',
     )
+  })
+
+  it('plusieurs BPMN : un processus métier qui en a déjà un peut en créer ou en rattacher un autre (Gael, 02/12)', async () => {
+    const calls = setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
+    await screen.findByRole('heading', { name: 'Prise de commande' })
+    const section = screen.getByRole('region', { name: 'Détail BPMN' })
+    await within(section).findByRole('link', { name: 'Prise de commande (BPMN)' })
+    expect(within(section).getByRole('button', { name: '+ Nouveau' })).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(within(section).getByRole('button', { name: 'Rattacher un existant…' }))
+    const choice = within(section).getByRole('combobox', { name: 'Document à rattacher' })
+    // Le BPMN déjà rattaché n'est pas reproposé.
+    expect(within(choice).getAllByRole('option').map((o) => o.textContent)).toEqual(['Choisir un document…', 'Retour colis (PRC-RETOUR)'])
+    await user.selectOptions(choice, 'PRC-RETOUR')
+    await user.click(within(section).getByRole('button', { name: 'Rattacher' }))
+    await waitFor(() => expect(calls.some((c) => c.path === `${BASE}/processus/PRC-RETOUR/rattacher`)).toBe(true))
+    const sent = calls.find((c) => c.path === `${BASE}/processus/PRC-RETOUR/rattacher`)
+    expect(JSON.parse(String(sent?.body))).toEqual({ detail_of: 'processus-de-vente/PRC-PRISE-COMMANDE' })
   })
 
   it('la section de détail suit x-details : « Détail DMN », pas de BPMN (tickets 2b16e67b, c5a78542)', async () => {
@@ -614,7 +640,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(screen.queryByRole('region', { name: 'Détail BPMN' })).not.toBeInTheDocument()
     // Pas encore de décision : « Créer le détail DMN », objet détaillé déjà choisi.
     const user = userEvent.setup()
-    await user.click(within(section).getByRole('button', { name: 'Créer le détail DMN' }))
+    await user.click(within(section).getByRole('button', { name: '+ Nouveau' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle décision' })
     expect(within(dialog).getByLabelText('Objet détaillé')).toHaveValue('processus-de-vente/DEC-REMISE')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('DMN-REMISE-CLIENT')
@@ -630,17 +656,17 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(screen.queryByRole('region', { name: 'Détail DMN' })).not.toBeInTheDocument()
     // Pas encore de séquence : « Créer le détail séquence », objet détaillé déjà choisi.
     const user = userEvent.setup()
-    await user.click(within(section).getByRole('button', { name: 'Créer le détail séquence' }))
+    await user.click(within(section).getByRole('button', { name: '+ Nouveau' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle séquence' })
     expect(within(dialog).getByLabelText('Objet détaillé')).toHaveValue('processus-de-vente/INT-COMMANDE')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('SEQ-PASSAGE-DE-COMMANDE')
   })
 
-  it('une séquence existe : « Ouvrir le détail séquence »', async () => {
+  it('une séquence existe : listée, avec son lien', async () => {
     setup('/cartographie/objets/processus-de-vente/INT-DETAILLEE')
     await screen.findByRole('heading', { name: 'Commande détaillée' })
     const section = screen.getByRole('region', { name: 'Détail séquence' })
-    expect(within(section).getByRole('link', { name: 'Ouvrir le détail séquence' })).toHaveAttribute(
+    expect(await within(section).findByRole('link', { name: 'SEQ-COMMANDE' })).toHaveAttribute(
       'href',
       '/cartographie/sequences/SEQ-COMMANDE',
     )
@@ -654,21 +680,21 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(within(section).queryByRole('button')).not.toBeInTheDocument()
   })
 
-  it('une décision existe : « Ouvrir le détail DMN » (ticket c5a78542, critère 3)', async () => {
+  it('une décision existe : listée, avec son lien (ticket c5a78542, critère 3)', async () => {
     setup('/cartographie/objets/processus-de-vente/DEC-DETAILLEE')
     await screen.findByRole('heading', { name: 'Remise détaillée' })
     const section = screen.getByRole('region', { name: 'Détail DMN' })
-    expect(within(section).getByRole('link', { name: 'Ouvrir le détail DMN' })).toHaveAttribute(
+    expect(await within(section).findByRole('link', { name: 'DMN-REMISE' })).toHaveAttribute(
       'href',
       '/cartographie/decisions/DMN-REMISE',
     )
   })
 
-  it('« Créer le détail BPMN » propose le processus métier déjà choisi', async () => {
+  it('« + Nouveau » propose le processus métier déjà choisi', async () => {
     setup('/cartographie/objets/processus-de-vente/PRC-PAIEMENT')
     await screen.findByRole('heading', { name: 'Paiement en ligne' })
     const user = userEvent.setup()
-    await user.click(within(screen.getByRole('region', { name: 'Détail BPMN' })).getByRole('button', { name: 'Créer le détail BPMN' }))
+    await user.click(within(screen.getByRole('region', { name: 'Détail BPMN' })).getByRole('button', { name: '+ Nouveau' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouveau processus' })
     expect(within(dialog).getByLabelText('Détail du processus métier')).toHaveValue('processus-de-vente/PRC-PAIEMENT')
   })

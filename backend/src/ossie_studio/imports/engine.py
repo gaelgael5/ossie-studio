@@ -815,7 +815,16 @@ def report(
         "refused": len(refused),
         "tagged_lines": _tagged_payload(target, done, by_key, refused),
         "differences": differences,
+        # Les modèles qui citent un objet supprimé (cible qui sait le dire, ticket
+        # c2639308) : un avertissement, l'import n'en garde aucun.
+        "models_citing": _models_citing(target, plan),
     }
+
+
+def _models_citing(target: ImportTarget, plan: DeletionPlan) -> list[dict[str, Any]]:
+    citing = getattr(target, "models_citing", None)
+    refs = [a.ref for a in plan.deleted if a.ref is not None]
+    return citing(refs) if citing is not None and refs else []
 
 
 def run_template(

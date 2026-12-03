@@ -54,6 +54,7 @@ from ossie_studio.sources.paths import (
     SOURCES_DIR,
     safe_source_path,
 )
+from ossie_studio.sources.text_search import query_words, text_matches
 from ossie_studio.sources.tri import TriRule, compile_rules, object_excluded, rule_label
 
 MODES: tuple[str, ...] = ("origin", "kind", "parser")
@@ -1041,7 +1042,10 @@ class SearchCriteria:
     la coupe (comme le faisait l'écran) rendait 3 objets quand il en existait 40.
     Un critère vide ne filtre pas."""
 
-    text: str = ""  # contenu dans le titre ou le nom de fichier, sans casse
+    # Plein texte (voir `text_search`) : chaque mot dans le titre ou le nom de fichier
+    # d'un objet ; pour un contrat complet, dans son nom d'origine, son titre, sa
+    # version ou son chemin.
+    text: str = ""
     tag: str = ""
     visibilities: frozenset[str] = frozenset()  # vide : toutes
     kind: str = ""
@@ -1087,8 +1091,7 @@ def object_family(obj: ExplorerObject) -> str:
 
 
 def object_matches(obj: ExplorerObject, criteria: SearchCriteria) -> bool:
-    needle = criteria.text.strip().casefold()
-    if needle and needle not in obj.title.casefold() and needle not in obj.file.casefold():
+    if not text_matches(query_words(criteria.text), (obj.title, obj.file)):
         return False
     if criteria.tag and not any(t.tag == criteria.tag for t in obj.tags):
         return False
@@ -1157,6 +1160,43 @@ def search_objects(
     return found
 
 
+def contract_matches(contract: ExplorerContract, criteria: SearchCriteria) -> bool:
+    """Un contrat complet ne répond qu'au texte (et à la famille, son format) : tag,
+    visibilité, type et état sont des propriétés d'objets, qu'un contrat n'a pas —
+    un de ces critères posé, aucun contrat ne remonte."""
+    words = query_words(criteria.text)
+    if not words:
+        return False
+    if (
+        criteria.tag
+        or criteria.visibilities
+        or criteria.kind
+        or criteria.badge
+        or criteria.changed
+        or criteria.hide_excluded
+    ):
+        return False
+    if criteria.family and contract.format != criteria.family:
+        return False
+    fields = (contract.source, contract.title, contract.version, contract.path)
+    return text_matches(words, fields)
+
+
+def search_contracts(
+    index: SourceIndex, criteria: SearchCriteria, path: str = ""
+) -> list[tuple[str, ExplorerContract]]:
+    """Contrats complets de la portée (dossier `path` et sous-dossiers) trouvés par
+    le texte (Gael, 02/12/2026 : rechercher sur les noms des contrats d'origine)."""
+    prefix = f"{path}/" if path else ""
+    return [
+        (folder, contract)
+        for folder in sorted(index.folders)
+        if not path or folder == path or folder.startswith(prefix)
+        for contract in index.folders[folder].contracts
+        if contract_matches(contract, criteria)
+    ]
+
+
 def match_counts(index: SourceIndex, criteria: SearchCriteria) -> dict[str, int]:
     """Objets correspondant aux critères par dossier, sous-dossiers compris
     (« » = toute la source). Sert à l'arbre filtré : un dossier absent n'a aucun
@@ -1164,7 +1204,10 @@ def match_counts(index: SourceIndex, criteria: SearchCriteria) -> dict[str, int]
     Toute la source, sans limite : l'arbre dit OÙ sont les objets trouvés."""
     counts: dict[str, int] = {}
     for path, folder in index.folders.items():
-        own = sum(1 for o in folder.objects if object_matches(o, criteria))
+        # Les contrats trouvés comptent aussi : l'arbre filtré mène à eux.
+        own = sum(1 for o in folder.objects if object_matches(o, criteria)) + sum(
+            1 for c in folder.contracts if contract_matches(c, criteria)
+        )
         if not own:
             continue
         current: str | None = path

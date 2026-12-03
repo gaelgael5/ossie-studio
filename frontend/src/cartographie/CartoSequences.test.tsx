@@ -121,7 +121,9 @@ const OBJECTS = [
 
 const CHECK = { valid: true, error: null, name: 'retour', suggested_key: 'SEQ-RETOUR' }
 
-function setup(options: { capabilities?: string[]; at?: string; check?: Record<string, unknown> } = {}) {
+function setup(
+  options: { capabilities?: string[]; at?: string; check?: Record<string, unknown>; types?: unknown[]; objects?: unknown[] } = {},
+) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
   // Les séquences créées ou importées pendant le test, relues par leur page.
@@ -134,8 +136,8 @@ function setup(options: { capabilities?: string[]; at?: string; check?: Record<s
       let body: unknown = {}
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/catalogue`) body = { archimate: '3.2', layers: [], base: [], types: [] }
-      else if (path === `${BASE}/types`) body = { readonly: false, types: [] }
-      else if (path === `${BASE}/objets`) body = { readonly: false, objects: OBJECTS }
+      else if (path === `${BASE}/types`) body = { readonly: false, types: options.types ?? [] }
+      else if (path === `${BASE}/objets`) body = { readonly: false, objects: options.objects ?? OBJECTS }
       else if (path === `${BASE}/sequences` && method === 'GET') body = { sequences: SEQUENCES }
       else if (path === `${BASE}/sequences/verifier`) body = options.check ?? CHECK
       else if (path === `${BASE}/sequences/importer` || (path === `${BASE}/sequences` && method === 'POST')) {
@@ -436,6 +438,29 @@ describe('Cartographie — page d’une séquence', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     const attach = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/sequences/SEQ-PAIEMENT/rattacher`)
     expect(JSON.parse(String(attach?.body))).toEqual({ detail_of: 'interaction/INT-PAIEMENT' })
+  })
+
+  it('rattacher sans type qui se détaille en séquence : la fenêtre dit comment en créer un (Gael, 02/12)', async () => {
+    setup({ at: '/cartographie/sequences/SEQ-PAIEMENT', objects: [] })
+    await screen.findByRole('heading', { level: 1, name: 'Paiement' })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Rattacher…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Rattacher « Paiement »' })
+    expect(await within(dialog).findByText(/Aucun type de votre cartographie ne se détaille en séquence/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/Interaction applicative » \(ou « Interaction métier »\), document de détail « Séquence »/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: 'Aller aux types' })).toHaveAttribute('href', '/cartographie/types')
+    // Pas de liste morte.
+    expect(within(dialog).queryByLabelText('Objet détaillé')).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Rattacher' })).toBeDisabled()
+  })
+
+  it('rattacher avec un type mais sans objet : la fenêtre nomme le type où créer l’objet', async () => {
+    const types = [{ slug: 'interaction', title: 'Interaction applicative', archimate: 'ApplicationInteraction', details: 'sequence', path: 'p', properties: 0, objects: 0, state: null }]
+    setup({ at: '/cartographie/sequences/SEQ-PAIEMENT', objects: [], types })
+    await screen.findByRole('heading', { level: 1, name: 'Paiement' })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Rattacher…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Rattacher « Paiement »' })
+    expect(await within(dialog).findByText(/Aucun objet à rattacher : créez l’objet de l’interaction dans le type/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: 'Interaction applicative' })).toHaveAttribute('href', '/cartographie/types/interaction')
   })
 
   it('détacher : le rattachement est retiré (detail_of: null)', async () => {

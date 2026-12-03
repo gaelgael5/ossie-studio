@@ -2,7 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import { errorMessages } from '../errors'
+import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from './BusyButton'
 import { ErrorList } from './ErrorList'
 import { IconButton } from './IconButton'
@@ -14,6 +14,8 @@ import { IconButton } from './IconButton'
 // publication n'est pas bloquée). Décision : prévenir sans bloquer. La suppression va
 // dans le brouillon.
 
+const UNCERTAIN = new Set(['server_unreadable', 'server_unreachable', 'source_not_found'])
+
 export function SourceDeleteDialog({
   spaceId,
   branchId,
@@ -21,6 +23,7 @@ export function SourceDeleteDialog({
   label,
   onClose,
   onDeleted,
+  onRefresh,
 }: {
   spaceId: string
   branchId: string
@@ -28,6 +31,8 @@ export function SourceDeleteDialog({
   label: string
   onClose: () => void
   onDeleted: () => void | Promise<void>
+  /** Relit la liste des sources sans fermer la fenêtre (issue incertaine, ticket 00e3c301). */
+  onRefresh?: () => void | Promise<void>
 }) {
   const { t } = useTranslation()
   const impacts = useQuery({
@@ -39,6 +44,13 @@ export function SourceDeleteDialog({
     onSuccess: async () => {
       await onDeleted()
       onClose()
+    },
+    // Ticket 00e3c301 : une réponse illisible (délai du proxy dépassé) ou une coupure
+    // ne dit pas si la suppression a abouti, et une source déjà supprimée (second
+    // essai) répond « introuvable » : dans ces cas, la liste est relue pour montrer
+    // l'état réel au lieu de laisser recommencer sur une source qui n'existe plus.
+    onError: async (error) => {
+      if (error instanceof ApiRequestError && UNCERTAIN.has(error.body.error)) await onRefresh?.()
     },
   })
   const data = impacts.data

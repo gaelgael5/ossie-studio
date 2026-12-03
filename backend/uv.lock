@@ -1093,6 +1093,19 @@ wheels = [
 ]
 
 [[package]]
+name = "microsoft-copilot-sdk"
+version = "2.0.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/04/3d/59e0c6ee75c068cee0a5ca959906a65bfdc06aa186dabd15cbb9608e51f7/microsoft_copilot_sdk-2.0.5-py3-none-any.whl", hash = "sha256:f90cfeb536bd03953fa34429948d8e9e10422dc8d67c8235c8a550f42f7d5649", size = 1327872, upload-time = "2026-12-01T12:45:59.106Z" },
+]
+
+[[package]]
 name = "mypy"
 version = "2.4.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1198,6 +1211,7 @@ dependencies = [
     { name = "jsonschema" },
     { name = "lxml" },
     { name = "mcp" },
+    { name = "microsoft-copilot-sdk" },
     { name = "openpyxl" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -1251,6 +1265,7 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "lxml", specifier = ">=5.3" },
     { name = "mcp", specifier = ">=2.3.0,<3" },
+    { name = "microsoft-copilot-sdk", specifier = "==2.0.5" },
     { name = "openpyxl", specifier = "==3.1.5" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pydantic-settings", specifier = ">=2.3" },
@@ -1270,7 +1285,7 @@ requires-dist = [
     { name = "urban-dmn", specifier = "==0.2.0" },
     { name = "urban-json", specifier = "==0.9.0" },
     { name = "urban-json-editor", specifier = "==0.4.0" },
-    { name = "urban-sequence", specifier = "==0.1.0" },
+    { name = "urban-sequence", specifier = "==0.1.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
 
@@ -1542,6 +1557,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/b1/51/a849f96e117386044471c8ec2bd6cfebacda285da9525c9106aeb28da671/pytest_cov-7.1.0.tar.gz", hash = "sha256:30674f2b5f6351aa09702a9c8c364f6a01c27aae0c1366ae8016160d1efc56b2", size = 55592, upload-time = "2026-03-21T20:11:16.284Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/9d/7a/d968e294073affff457b041c2be9868a40c1c71f4a35fcc1e45e5493067b/pytest_cov-7.1.0-py3-none-any.whl", hash = "sha256:a0461110b7865f9a271aa1b51e516c9a95de9d696734a2f71e3e78f46e1d4678", size = 22876, upload-time = "2026-03-21T20:11:14.438Z" },
+]
+
+[[package]]
+name = "python-dateutil"
+version = "4.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "tzdata" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/18/39/b3927f3616f6223832f9b760e4208e8a7c7e1dea2b4d9ad7d32a5d214c3a/python_dateutil-4.0.0.tar.gz", hash = "sha256:d7295ff14fdc0f92f662100bfb6c551d160ca090f2939f1ec5b9794265c03f06", size = 250419, upload-time = "2026-11-01T07:02:42.426Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2f/a9/52b89563d154433d79b51ed1eb4842bf7334cb2696891a7fe135618853d7/python_dateutil-4.0.0-py3-none-any.whl", hash = "sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c", size = 92853, upload-time = "2026-11-01T07:02:40.797Z" },
 ]
 
 [[package]]
@@ -2055,6 +2082,15 @@ wheels = [
 ]
 
 [[package]]
+name = "tzdata"
+version = "2026.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/7a/29/6a1391d31cd00ff9e927215a224a880e1e84e826b64ba80a499e51c074d8/tzdata-2026.6.tar.gz", hash = "sha256:85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d", size = 201017, upload-time = "2026-10-28T09:57:09.137Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl", hash = "sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec", size = 348210, upload-time = "2026-10-28T09:57:07.276Z" },
+]
+
+[[package]]
 name = "urban-archimate"
 version = "0.2.4"
 source = { registry = "https://pypi.org/simple" }
@@ -2116,14 +2152,14 @@ wheels = [
 
 [[package]]
 name = "urban-sequence"
-version = "0.1.0"
+version = "0.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/95/ac/5f0ea7b2bc722a0e7adec2c4630a4cd0b9027d63cfd038f2d71b90155d7a/urban_sequence-0.1.0.tar.gz", hash = "sha256:b65ef418156caa38e74c0264904837e6acdccf172b14c65f042ea0a519adf227", size = 407030, upload-time = "2026-12-02T07:58:03.108Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6e/b9/3c4fcd78f0acfed5ff91b00e509953b61fc83718a885c7b79f02219abdba/urban_sequence-0.1.1.tar.gz", hash = "sha256:f77c164bda73ec73102d2395dee23aed2ac6fb639a04cec0cb17090f23791d80", size = 417628, upload-time = "2026-12-02T14:51:18.997Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cd/e4/6d05fad56dd81884cecabf58726e443c1be0ef63eb11117b2cb5c2abe67a/urban_sequence-0.1.0-py3-none-any.whl", hash = "sha256:2917bf9a85ba2efe36a1806a84f3ef5b0029a613ec35b1fb3cf302b282a7146a", size = 417523, upload-time = "2026-12-02T07:58:01.897Z" },
+    { url = "https://files.pythonhosted.org/packages/d4/16/5d8816cde335eb103e994e0213e93d91a4cea8c4e02372ae9f99185b97b6/urban_sequence-0.1.1-py3-none-any.whl", hash = "sha256:176b5dbd3199a81494c31ba9293822bfa0124ec468e80968c8186ca713f6c66b", size = 428429, upload-time = "2026-12-02T14:51:17.339Z" },
 ]
 
 [[package]]

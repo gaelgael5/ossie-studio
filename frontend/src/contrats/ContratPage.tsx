@@ -18,6 +18,7 @@ import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
 import { CONTRATS_PATH } from './paths'
 import { lazyChunk } from '../lazyChunk'
+import { PickRawContractDialog } from './PickRawContractDialog'
 
 const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 
@@ -63,6 +64,7 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
   const [shownVersion, setShownVersion] = useState<string | null>(null)
   const [shownDocument, setShownDocument] = useState<string | null>(null)
   const [depositing, setDepositing] = useState<{ name: string | null } | null>(null)
+  const [pickingRaw, setPickingRaw] = useState(false)
   const [addingDocument, setAddingDocument] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -167,6 +169,7 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
             shown={shownVersion}
             onShow={setShownVersion}
             onDeposit={(name) => setDepositing({ name })}
+            onPickRaw={() => setPickingRaw(true)}
           />
           {shownVersion ? (
             <VersionView spaceId={spaceId} branchId={branchId} contractKey={data.key} name={shownVersion} />
@@ -188,6 +191,18 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
               contractKey={data.key}
               documentKey={shownDocument}
               editable={editable}
+            />
+          ) : null}
+          {pickingRaw ? (
+            <PickRawContractDialog
+              spaceId={spaceId}
+              branchId={branchId}
+              contract={data}
+              onClose={() => setPickingRaw(false)}
+              onDone={(name) => {
+                setPickingRaw(false)
+                setShownVersion(name)
+              }}
             />
           ) : null}
           {depositing ? (
@@ -229,6 +244,7 @@ function VersionsSection({
   shown,
   onShow,
   onDeposit,
+  onPickRaw,
 }: {
   spaceId: string
   branchId: string
@@ -237,6 +253,8 @@ function VersionsSection({
   shown: string | null
   onShow: (name: string | null) => void
   onDeposit: (replacing: string | null) => void
+  /** « Choisir dans les raws » : une version qui renvoie à un contrat collecté. */
+  onPickRaw: () => void
 }) {
   const { t } = useTranslation()
   const invalidate = useInvalidate()
@@ -252,9 +270,14 @@ function VersionsSection({
       <div className="row">
         <p className="panel-label">{t('contratVersions')}</p>
         {editable ? (
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => onDeposit(null)}>
-            {t('contratDepositVersion')}
-          </button>
+          <>
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => onDeposit(null)}>
+              {t('contratDepositVersion')}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={onPickRaw}>
+              {t('contratPickRaw')}
+            </button>
+          </>
         ) : null}
       </div>
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />

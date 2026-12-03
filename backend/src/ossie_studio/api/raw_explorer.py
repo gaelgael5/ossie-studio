@@ -70,6 +70,7 @@ from ossie_studio.sources.explorer import (
     index_from_entries,
     match_counts,
     object_folder,
+    search_contracts,
     search_objects,
     sort_objects,
     subtree_file_counts,
@@ -409,6 +410,7 @@ async def search_explorer(
     results: list[dict[str, object]] = []
     # Arbre filtré : objets correspondants par dossier de chaque source cherchée.
     tree_counts: dict[str, dict[str, int]] = {}
+    contracts: list[dict[str, object]] = []
     truncated = False
     for slug in wanted:
         entries = explorer.source(slug)
@@ -433,8 +435,16 @@ async def search_explorer(
             }
             for folder, obj in found
         )
+        # Contrats complets trouvés par le texte (noms d'origine, titres) : peu nombreux,
+        # hors de la limite des objets. `in_source` : la source qui les porte (`source`
+        # est déjà le contrat d'origine).
+        contracts.extend(
+            {**_contract_payload(contract), "folder": folder, "in_source": slug}
+            for folder, contract in search_contracts(index, criteria, scope_path)
+        )
     return {
         "results": results,
+        "contracts": contracts,
         "truncated": truncated,
         "tree_counts": tree_counts,
         "facets": {

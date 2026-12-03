@@ -179,7 +179,11 @@ describe('Cartographie — ouvrir un modèle (ticket f5421cc7)', () => {
 
   it('un modèle incohérent ne s’ouvre pas : le problème est nommé', async () => {
     setup({ refused: true })
-    expect(await screen.findByText(/APP-ABSENT/)).toBeInTheDocument()
+    // Traduit (plus de code brut « Fichier du type : model_… »), avec l'endroit du fichier.
+    expect(
+      await screen.findByText('clé sans document gardé dans le modèle (APP-ABSENT) — elements[0]'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/model_key_without_document/)).not.toBeInTheDocument()
     expect(FakeArchimate.last).toBeNull()
   })
 

@@ -7481,3 +7481,187 @@ body.split-dragging {
 /* Détail des problèmes d'un modèle de référentiel (ticket c7407566). */
 .ref-model-problems { margin: 0.25rem 0 0; padding-left: 1.25rem; text-align: left; }
 .ref-model-problems li + li { margin-top: 0.2rem; }
+
+/* ---------- Volet du compagnon (epic « Compagnons », ticket 39c6c26c) ---------- */
+/* L'application à gauche, la conversation à droite. Volet ouvert : la fenêtre se
+   partage en hauteur pleine, chaque côté défile seul (comme une messagerie). */
+.app-workarea {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.app-workarea > .page {
+  min-width: 0;
+}
+.app-shell-docked {
+  height: 100vh;
+}
+.app-workarea-docked > .page {
+  overflow: auto;
+}
+.companion-dock-bar {
+  flex: 0 0 12px;
+}
+/* Fermé, le volet reste monté (une réponse en cours continue) mais ne s'affiche pas :
+   sans cette règle, `display: flex` ci-dessous l'emportait sur l'attribut `hidden`. */
+.companion-dock[hidden] {
+  display: none;
+}
+.companion-dock {
+  flex: 0 0 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-left: 1px solid var(--border);
+}
+.companion-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.companion-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.companion-title {
+  flex: 1;
+  margin: 0;
+  font-size: 1rem;
+}
+.companion-confirm {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+.companion-messages {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.companion-empty {
+  padding: 12px;
+}
+.companion-bubble {
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.companion-user {
+  align-self: flex-end;
+  background: var(--surface-muted);
+  white-space: pre-wrap;
+  max-width: 85%;
+}
+.companion-assistant {
+  border: 1px solid var(--border);
+}
+.companion-tools {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.companion-tool-refused {
+  color: var(--danger);
+}
+.companion-input {
+  border-top: 1px solid var(--border);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.companion-input .textarea {
+  resize: vertical;
+  min-height: 3.5em;
+}
+.companion-input-row {
+  justify-content: space-between;
+}
+.topnav-companion {
+  background: none;
+  border: 1px solid var(--nav-fg);
+  border-radius: var(--radius);
+  color: var(--nav-fg-active);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+.topnav-companion.active {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.companion-confirm-card {
+  border: 1px solid var(--primary);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  margin: 6px 0;
+  background: var(--surface-muted);
+}
+.companion-confirm-destructive {
+  border-color: var(--danger);
+}
+.companion-confirm-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 4px;
+}
+.companion-confirm-args {
+  margin: 4px 0;
+  font-size: 0.85rem;
+}
+.companion-confirm-args > div {
+  display: grid;
+  grid-template-columns: minmax(80px, max-content) 1fr;
+  gap: 6px;
+}
+.companion-confirm-args dt {
+  color: var(--muted);
+}
+.companion-confirm-args dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* « Choisir dans les raws » (fiche d'un contrat) : la liste des contrats collectés. */
+.contrat-raw-pick {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.contrat-raw-pick-item {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  cursor: pointer;
+  font: inherit;
+}
+.contrat-raw-pick-item.active {
+  border-color: var(--primary);
+  background: var(--surface-muted);
+}
