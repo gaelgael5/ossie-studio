@@ -4,7 +4,8 @@
 Gael : « les MCP restent, juste ça bouge l'endroit où ça les stocke ». Les actions
 `deposit_contract` et `remove_contract` écrivent dans l'espace Contrats ; les types
 `contrat`, `contrat_version` et `contrat_document` s'écrivent par les primitives communes,
-avec le même validateur que l'écran.
+avec le même validateur que l'écran. Ce qui est marqué depuis raw se lit en base
+(ticket fe9b62bd) : la vue ne porte que le manifeste de la source.
 """
 
 from __future__ import annotations
@@ -22,7 +23,9 @@ from httpx import AsyncClient
 from ossie_studio.mcp_surface import write_guide
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.mcp_surface.catalog import CATALOG
+from ossie_studio.sources.collect_core import checksum
 from tests.mcp_helpers import call_tool
+from tests.raw_db import source_manifest, store_raw
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_contracts_graphql_wsdl import _SDL, _WSDL11
 from tests.test_contrats_expose import _OPENAPI, _raw_files
@@ -43,12 +46,8 @@ STANDARD = {"primitive": "describe_standard", "standard": "contrat"}
 @pytest.fixture
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     api_space = await make_api_space(client, app, tmp_path)
-    files = _raw_files(
-        "depot",
-        {"api/v2/openapi.yaml": ("openapi", _OPENAPI), "soap/c.wsdl": ("wsdl", _WSDL11)},
-    )
-    files["sources/depot/raw/docs/docs/README.md"] = "# Dépôt\n"
-    forge_edit(api_space, files)
+    forge_edit(api_space, dict(source_manifest("depot")))
+    await store_raw(app, api_space.space_id, "depot", _raw_files())
     async with app.state.pool.acquire() as conn:
         profile = await conn.fetchval(
             "INSERT INTO agent_profiles (name, primitives, all_read) VALUES ('ctr', $1, true) "
@@ -169,7 +168,9 @@ async def test_version_marquee_depuis_raw(app: FastAPI, space: ApiSpace) -> None
         app, "read_document", space, document_type="contrat_version",
         identity={"key": "CTR-COMMANDES", "version": "v2"}, branch="draft",
     )  # fmt: skip
-    assert not error and "version: 2.4.0" in read["content"]
+    # Le contenu de l'objet en base ; sa version, son empreinte en base.
+    assert not error and read["content"] == _OPENAPI
+    assert read["version"] == checksum(_OPENAPI.encode("utf-8"))
     for chemin, code in (
         ("absent.yaml", "contract_version_raw_missing"),
         ("soap/c.wsdl", "contract_version_format_mismatch"),
@@ -182,6 +183,23 @@ async def test_version_marquee_depuis_raw(app: FastAPI, space: ApiSpace) -> None
         assert body["errors"][0]["code"] == code
         assert body["errors"][0]["aide"] == STANDARD
     assert (await _draft(app, space, "contrats/ctr-autre/contrat.yaml")) is None
+    # Retirer la version marquée (à sa version en base) : elle quitte le contrat, sans
+    # qu'aucun contenu raw ait à être lu pendant l'écriture.
+    error, body = await _write(
+        app,
+        space,
+        [
+            {
+                "document_type": "contrat_version",
+                "identity": {"key": "CTR-COMMANDES", "version": "v2"},
+                "delete": True,
+                "version": read["version"],
+            }
+        ],
+    )
+    assert not error, body
+    manifest = await _draft(app, space, "contrats/ctr-commandes/contrat.yaml")
+    assert manifest is not None and b"depot" not in manifest
 
 
 async def test_document_marque_depuis_raw_ne_s_ecrit_pas(app: FastAPI, space: ApiSpace) -> None:

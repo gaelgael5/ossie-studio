@@ -7,6 +7,11 @@ celui de `contrats.format` (ticket c6725ef9). Les écritures vont dans le brouil
 la personne, sur toute branche ; **un fichier déposé ne produit rien dans raw** (aucune
 collecte). Capacités : `contrats:read` pour lire, `contrats:write` pour écrire (ticket
 68127c0e).
+
+Une version ou un document marqué depuis raw se lit en base (epic « Raw hors du dépôt de
+travail », ticket fe9b62bd) : la cible (`cartographie_target`) porte le raw de l'espace
+(`contrats/raw.py`), chaque lecture et écriture le reçoit ; un contenu à montrer est lu
+en base après la lecture de la vue (`_raw_bytes`), sans tenir la vue pendant ce temps.
 """
 
 from __future__ import annotations
@@ -46,6 +51,7 @@ from ossie_studio.contrats.format import (
     manifest_path,
     propose_version,
     raw_contract_format,
+    read_content,
     read_contract,
     read_contracts,
     remove_document,
@@ -56,6 +62,7 @@ from ossie_studio.contrats.format import (
     version_content_path,
 )
 from ossie_studio.contrats.operations import ContractIndex, FlowUse, contract_operations, flow_uses
+from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_path
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
@@ -187,7 +194,7 @@ async def _states(conn: ConnDep, workdir: DraftWorkdirDep, branch_id: uuid.UUID)
 
 
 def _version_payload(
-    root: Path, contract: Contract, rank: int, problems: list[Problem]
+    root: Path, raw: RawContracts, contract: Contract, rank: int, problems: list[Problem]
 ) -> dict[str, Any]:
     version = contract.versions[rank]
     own = [p.payload() for p in problems if p.field == f"versions[{rank}]"]
@@ -197,13 +204,13 @@ def _version_payload(
         "file": version.file,
         "source": version.source,
         "path": version.path,
-        "available": version_content_path(root, contract, version) is not None,
+        "available": version_content_path(root, raw, contract, version) is not None,
         "problems": own,
     }
 
 
 def _document_payload(
-    root: Path, contract: Contract, rank: int, problems: list[Problem]
+    root: Path, raw: RawContracts, contract: Contract, rank: int, problems: list[Problem]
 ) -> dict[str, Any]:
     document = contract.documents[rank]
     own = [p.payload() for p in problems if p.field == f"documents[{rank}]"]
@@ -214,7 +221,7 @@ def _document_payload(
         "origin": "written" if document.written else "raw",
         "source": document.source,
         "path": document.path,
-        "available": document_content_path(root, contract, document) is not None,
+        "available": document_content_path(root, raw, contract, document) is not None,
         "problems": own,
     }
 
@@ -229,14 +236,17 @@ def _flow_payload(use: FlowUse) -> dict[str, Any]:
     }
 
 
-def _flows(root: Path) -> list[FlowUse]:
-    """Les références des relations Flux vers des contrats (ticket 38b57b11)."""
-    return flow_uses(read_cartographie(root), ContractIndex(root))
+def _flows(root: Path, raw: RawContracts) -> list[FlowUse]:
+    """Les références des relations Flux vers des contrats (ticket 38b57b11), vérifiées
+    sur le contenu en base des versions marquées depuis raw."""
+    return flow_uses(read_cartographie(root), ContractIndex(root, raw))
 
 
-def _summary(root: Path, contract: Contract, problems: list[Problem]) -> dict[str, Any]:
+def _summary(
+    root: Path, raw: RawContracts, contract: Contract, problems: list[Problem]
+) -> dict[str, Any]:
     versions = [
-        _version_payload(root, contract, i, problems) for i in range(len(contract.versions))
+        _version_payload(root, raw, contract, i, problems) for i in range(len(contract.versions))
     ]
     return {
         "key": contract.key,
@@ -251,22 +261,24 @@ def _summary(root: Path, contract: Contract, problems: list[Problem]) -> dict[st
     }
 
 
-def _detail(root: Path, key: str) -> dict[str, Any]:
+def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
     contract = _require(root, key)
-    problems = check_contract(root, contract)
-    flows = [u for u in _flows(root) if u.contract == contract.key]
+    problems = check_contract(root, contract, raw=raw)
+    flows = [u for u in _flows(root, raw) if u.contract == contract.key]
     return {
-        **_summary(root, contract, problems),
+        **_summary(root, raw, contract, problems),
         # Relation Flux → contrats (ticket 38b57b11) : les opérations du contrat, toutes
         # versions confondues (ce qu'une relation peut citer), et les flux qui le citent.
-        "operations": contract_operations(root, contract),
+        "operations": contract_operations(root, raw, contract),
         "flows": [_flow_payload(u) for u in flows],
         "flow_count": len({u.ref for u in flows}),
         "versions": [
-            _version_payload(root, contract, i, problems) for i in range(len(contract.versions))
+            _version_payload(root, raw, contract, i, problems)
+            for i in range(len(contract.versions))
         ],
         "document_list": [
-            _document_payload(root, contract, i, problems) for i in range(len(contract.documents))
+            _document_payload(root, raw, contract, i, problems)
+            for i in range(len(contract.documents))
         ],
     }
 
@@ -286,6 +298,11 @@ def _with_state(item: dict[str, Any], states: dict[str, str]) -> dict[str, Any]:
     return {**item, "state": state if state in ("created", "modified") else None}
 
 
+def _raw(target: CartographieTarget) -> RawContracts:
+    """Le raw de l'espace que porte la cible (`cartographie_target` le charge toujours)."""
+    return target.contracts_raw or RawContracts()
+
+
 async def _write(
     conn: ConnDep,
     crypto: CryptoDep,
@@ -295,15 +312,19 @@ async def _write(
     user: User,
     intent: str,
     key: str,
-    fn: Callable[[Path], object],
+    fn: Callable[[Path, RawContracts], object],
+    raw: RawContracts | None = None,
 ) -> dict[str, object]:
-    """Écrit dans le brouillon, puis rend la fiche relue et la révision du brouillon."""
+    """Écrit dans le brouillon, puis rend la fiche relue et la révision du brouillon.
+    `raw` : le raw de l'espace avec des contenus déjà chargés (migration) ; celui de la
+    cible sinon."""
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+    used = raw or _raw(target)
 
     def write(root: Path) -> dict[str, Any]:
-        fn(root)
-        return _detail(root, key)
+        fn(root, used)
+        return _detail(root, used, key)
 
-    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         detail, revision = await target.write(intent, write)
     except ContractError as exc:
@@ -320,13 +341,27 @@ async def _read[T](
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     user: User,
-    fn: Callable[[Path], T],
+    fn: Callable[[Path, RawContracts], T],
 ) -> T:
+    """Lit la vue de la personne ; `fn` reçoit aussi le raw de l'espace (sans contenus)."""
     target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+    raw = _raw(target)
     try:
-        return await target.read(fn)
+        return await target.read(lambda root: fn(root, raw))
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
+
+
+async def _raw_bytes(
+    conn: ConnDep, space_id: uuid.UUID, raw: RawContracts, rel: str, found: bytes | None
+) -> bytes | None:
+    """Le contenu désigné par `rel` : celui lu dans la vue (`found`), ou, pour une copie
+    raw, l'objet en base — lu après la lecture de la vue."""
+    where = split_raw_path(rel)
+    if found is not None or where is None:
+        return found
+    loaded = await db_with_contents(conn, space_id, raw, [where])
+    return loaded.content(*where)
 
 
 def _checked(content: str, limit: int) -> bytes:
@@ -351,12 +386,14 @@ async def list_contracts(
     """Les contrats de l'espace (vue de la personne), en vignettes, avec les problèmes
     vus à la lecture (dont ceux qui ne tiennent à aucun contrat lisible)."""
 
-    def read(root: Path) -> dict[str, Any]:
-        found = read_contracts(root)
-        uses = _flows(root)
+    def read(root: Path, raw: RawContracts) -> dict[str, Any]:
+        found = read_contracts(root, raw)
+        uses = _flows(root, raw)
         items = [
             {
-                **_summary(root, c, [p for p in found.problems if p.path == found.paths[c.key]]),
+                **_summary(
+                    root, raw, c, [p for p in found.problems if p.path == found.paths[c.key]]
+                ),
                 "flow_count": len({u.ref for u in uses if u.contract == c.key}),
             }
             for c in found.contracts
@@ -387,7 +424,7 @@ async def list_exposures(
     """Ce que l'espace Contrats expose de raw (d'une source, ou de toutes) : les badges
     « Exposé · <clé> » de l'explorateur raw (ticket 072448de)."""
     found = await _read(
-        conn, crypto, workdir, space_id, branch_id, user, lambda r: exposures(r, source)
+        conn, crypto, workdir, space_id, branch_id, user, lambda r, _raw: exposures(r, source)
     )
     return {"exposures": [e.payload() for e in found]}
 
@@ -407,12 +444,12 @@ async def suggest_exposed_version_name(
     """Le nom de version proposé pour exposer un contrat collecté, dans le contrat
     `key` (ou un contrat à créer) : la règle du dépôt."""
 
-    def read(root: Path) -> dict[str, object]:
-        fmt = raw_contract_format(root, source, path)
+    def read(root: Path, raw: RawContracts) -> dict[str, object]:
+        fmt = raw_contract_format(root, raw, source, path)
         if fmt is None:
             raise _error(ContractError("contract_version_raw_missing", path))
         contract = _require(root, key) if key else Contract(key="", name="", format=fmt)
-        return {"name": suggest_exposed_name(root, contract, source, path), "format": fmt}
+        return {"name": suggest_exposed_name(root, raw, contract, source, path), "format": fmt}
 
     return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
 
@@ -432,9 +469,9 @@ async def expose_contract_version(
     autre format est refusé."""
     key = body.key.strip()
 
-    def write(root: Path) -> None:
+    def write(root: Path, raw: RawContracts) -> None:
         if body.create:
-            fmt = raw_contract_format(root, body.source, body.path)
+            fmt = raw_contract_format(root, raw, body.source, body.path)
             if fmt is None:
                 raise ContractError("contract_version_raw_missing", body.path)
             created = Contract(key=key, name=body.name.strip(), format=fmt)
@@ -442,7 +479,7 @@ async def expose_contract_version(
             if problems:
                 raise _problems_error(problems)
         contract = _require(root, key)
-        expose_version(root, contract, body.version.strip(), body.source, body.path)
+        expose_version(root, raw, contract, body.version.strip(), body.source, body.path)
 
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,
@@ -463,7 +500,7 @@ async def create_contract(
     """Crée un contrat (clé, nom, format), sans version ni document."""
     contract = Contract(key=body.key.strip(), name=body.name.strip(), format=body.format)
 
-    def write(root: Path) -> None:
+    def write(root: Path, _raw: RawContracts) -> None:
         problems = save_contract(root, contract, create=True)
         if problems:
             raise _problems_error(problems)
@@ -487,7 +524,7 @@ async def get_contract(
     """La fiche d'un contrat : ses versions et ses documents, chacun avec son origine,
     sa disponibilité et ses problèmes (une cible de raw disparue est signalée)."""
     detail = await _read(
-        conn, crypto, workdir, space_id, branch_id, user, lambda r: _detail(r, key)
+        conn, crypto, workdir, space_id, branch_id, user, lambda r, raw: _detail(r, raw, key)
     )
     return _with_state(detail, await _states(conn, workdir, branch_id))
 
@@ -505,7 +542,7 @@ async def rename_contract(
 ) -> dict[str, object]:
     """Change le nom (la clé est figée)."""
 
-    def write(root: Path) -> None:
+    def write(root: Path, _raw: RawContracts) -> None:
         contract = replace(_require(root, key), name=body.name.strip())
         problems = save_contract(root, contract, create=False)
         if problems:
@@ -554,7 +591,7 @@ async def analyze_version(
     ou non (et pourquoi), nom de version proposé et s'il remplacerait une version."""
     raw = _checked(body.content, MAX_VERSION_BYTES)
     contract = await _read(
-        conn, crypto, workdir, space_id, branch_id, user, lambda r: _require(r, key)
+        conn, crypto, workdir, space_id, branch_id, user, lambda r, _raw: _require(r, key)
     )
     detected = detect_format(body.filename, raw)
     error: dict[str, str] | None = None
@@ -603,7 +640,7 @@ async def deposit_version_route(
     Remplacer une version existante demande `replace` ; rien n'est écrit dans raw."""
     raw = _checked(body.content, MAX_VERSION_BYTES)
 
-    def write(root: Path) -> None:
+    def write(root: Path, _raw: RawContracts) -> None:
         contract = _require(root, key)
         if contract.version(name) is not None and not body.replace:
             raise ApiError("contract_version_taken", status_code=409, version=name)
@@ -631,19 +668,38 @@ async def remove_version_route(
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,
         f"retire la version {name} du contrat {key}", key,
-        lambda root: remove_version(root, key, name),
+        lambda root, _raw: remove_version(root, key, name),
     )  # fmt: skip
 
 
-def _version_content(root: Path, key: str, name: str) -> tuple[Contract, str, bytes]:
-    contract = _require(root, key)
-    version = contract.version(name) if is_valid_version_name(name) else None
-    if version is None:
-        raise _error(ContractError("contract_version_not_found", name))
-    rel = version_content_path(root, contract, version)
-    if rel is None:
+async def _version_content(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    user: User,
+    key: str,
+    name: str,
+) -> tuple[Contract, str, bytes]:
+    """Le contrat, le fichier et le contenu d'une version : le fichier déposé lu dans la
+    vue, ou la copie raw lue en base (celle de la dernière collecte)."""
+
+    def read(root: Path, raw: RawContracts) -> tuple[Contract, RawContracts, str, bytes | None]:
+        contract = _require(root, key)
+        version = contract.version(name) if is_valid_version_name(name) else None
+        if version is None:
+            raise _error(ContractError("contract_version_not_found", name))
+        rel = version_content_path(root, raw, contract, version)
+        if rel is None:
+            raise _error(ContractError("contract_version_unavailable", name))
+        return contract, raw, rel, read_content(root, raw, rel)
+
+    contract, raw, rel, found = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+    data = await _raw_bytes(conn, space_id, raw, rel, found)
+    if data is None:
         raise _error(ContractError("contract_version_unavailable", name))
-    return contract, rel, (root / rel).read_bytes()
+    return contract, rel, data
 
 
 @router.get("/{key}/versions/{name}")
@@ -659,25 +715,23 @@ async def get_version(
 ) -> dict[str, object]:
     """Le contenu d'une version : le texte brut et, pour OpenAPI, la « lecture facile »
     de l'explorateur raw. Une version marquée depuis raw se lit dans la copie que la
-    collecte tient à jour."""
-
-    def read(root: Path) -> dict[str, Any]:
-        contract, rel, raw = _version_content(root, key, name)
-        readable = None
-        if contract.format == FORMAT_OPENAPI:
-            try:
-                readable = readable_contract(openapi.load_document(raw), {})
-            except openapi.OpenApiError:
-                readable = None
-        return {
-            "name": name,
-            "format": contract.format,
-            "file": rel,
-            "text": raw.decode("utf-8-sig", errors="replace"),
-            "readable": readable,
-        }
-
-    return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+    collecte tient à jour, en base."""
+    contract, rel, raw = await _version_content(
+        conn, crypto, workdir, space_id, branch_id, user, key, name
+    )
+    readable = None
+    if contract.format == FORMAT_OPENAPI:
+        try:
+            readable = readable_contract(openapi.load_document(raw), {})
+        except openapi.OpenApiError:
+            readable = None
+    return {
+        "name": name,
+        "format": contract.format,
+        "file": rel,
+        "text": raw.decode("utf-8-sig", errors="replace"),
+        "readable": readable,
+    }
 
 
 @router.get("/{key}/versions/{name}/telecharger")
@@ -692,12 +746,9 @@ async def download_version(
     name: str,
 ) -> Response:
     """Le fichier d'une version, tel quel, nommé `<clé>-<version>.<ext>`."""
-
-    def read(root: Path) -> tuple[str, bytes]:
-        _contract, rel, raw = _version_content(root, key, name)
-        return rel, raw
-
-    rel, raw = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+    _contract, rel, raw = await _version_content(
+        conn, crypto, workdir, space_id, branch_id, user, key, name
+    )
     suffix = PurePosixPath(rel).suffix or ".txt"
     filename = f"{key.lower()}-{name}{suffix}"
     return Response(
@@ -733,7 +784,7 @@ async def add_document_route(
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,
         f"ajoute le document {document.key} au contrat {key}", key,
-        lambda root: add_document(root, key, document),
+        lambda root, raw: add_document(root, raw, key, document),
     )  # fmt: skip
 
 
@@ -751,7 +802,7 @@ async def update_document(
 ) -> dict[str, object]:
     """Change le sujet et la version désignée d'un document (sa clé est figée)."""
 
-    def write(root: Path) -> None:
+    def write(root: Path, _raw: RawContracts) -> None:
         contract = _require(root, key)
         if contract.document(document_key) is None:
             raise ContractError("contract_document_not_found", document_key)
@@ -783,28 +834,31 @@ async def get_document(
     document_key: str,
 ) -> dict[str, object]:
     """Le texte d'un document ; un document marqué depuis raw est rendu en lecture
-    seule (`editable` faux), avec son origine."""
+    seule (`editable` faux), avec son origine, et son texte lu en base."""
 
-    def read(root: Path) -> dict[str, Any]:
+    def read(
+        root: Path, raw: RawContracts
+    ) -> tuple[ContractDocument, RawContracts, str | None, bytes | None]:
         contract = _require(root, key)
         document = contract.document(document_key)
         if document is None:
             raise _error(ContractError("contract_document_not_found", document_key))
-        rel = document_content_path(root, contract, document)
-        text = (root / rel).read_text(encoding="utf-8", errors="replace") if rel else None
-        return {
-            "key": document.key,
-            "subject": document.subject,
-            "version": document.version,
-            "origin": "written" if document.written else "raw",
-            "source": document.source,
-            "path": document.path,
-            "editable": document.written and is_valid_document_key(document.key),
-            "available": rel is not None,
-            "text": text,
-        }
+        rel = document_content_path(root, raw, contract, document)
+        return document, raw, rel, read_content(root, raw, rel) if rel else None
 
-    return await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+    document, raw, rel, found = await _read(conn, crypto, workdir, space_id, branch_id, user, read)
+    data = await _raw_bytes(conn, space_id, raw, rel, found) if rel else None
+    return {
+        "key": document.key,
+        "subject": document.subject,
+        "version": document.version,
+        "origin": "written" if document.written else "raw",
+        "source": document.source,
+        "path": document.path,
+        "editable": document.written and is_valid_document_key(document.key),
+        "available": data is not None,
+        "text": data.decode("utf-8", errors="replace") if data is not None else None,
+    }
 
 
 @router.put("/{key}/documents/{document_key}/texte")
@@ -824,7 +878,7 @@ async def write_document_text(
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,
         f"rédige le document {document_key} du contrat {key}", key,
-        lambda root: save_document_text(root, key, document_key, body.text),
+        lambda root, _raw: save_document_text(root, key, document_key, body.text),
     )  # fmt: skip
 
 
@@ -844,5 +898,5 @@ async def remove_document_route(
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,
         f"retire le document {document_key} du contrat {key}", key,
-        lambda root: remove_document(root, key, document_key),
+        lambda root, _raw: remove_document(root, key, document_key),
     )  # fmt: skip

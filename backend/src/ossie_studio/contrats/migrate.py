@@ -4,12 +4,13 @@ actuel du fichier raw. Gael : « il faut bloquer la publication ou proposer de m
 contrat dans la partie contrat » — la migration détache le contrat de la source, qui
 peut alors être supprimée sans que la publication soit refusée.
 
-Le contenu se lit dans la vue (branche + brouillon) ; si la source n'y est plus
-(suppression pas encore publiée), dans la copie de lecture de la tête publiée : l'appelant
-le lit d'abord (`version_content` / `document_content` sur la copie) et le passe en
-`fallback` — lu avant d'écrire, pour ne pas tenir deux verrous à la fois. Introuvable des
-deux côtés : refus `contract_migrate_content_missing` — il ne reste qu'à retirer la
-version.
+Le contenu se lit en base (epic « Raw hors du dépôt de travail », ticket fe9b62bd) : raw
+n'est plus versionné, il n'y a plus de tête publiée où le chercher, et la source n'a pas
+besoin d'être encore dans la vue (suppression pas encore publiée). L'appelant charge
+d'abord ce contenu (`version_object` ou `document_object`, puis `db_with_contents`), puis
+écrit — lu avant d'écrire, pour ne pas tenir de verrou pendant la lecture en base.
+Absent de la base : refus
+`contract_migrate_content_missing` — il ne reste qu'à retirer la version.
 
 Le format de `contrat.yaml` ne change pas : l'entrée passe de `{version, source,
 chemin}` à `{version, fichier}` (ou un document perd `source` et `chemin`).
@@ -17,7 +18,6 @@ chemin}` à `{version, fichier}` (ou un document perd `source` et `chemin`).
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
@@ -32,11 +32,11 @@ from ossie_studio.contrats.format import (
     document_path,
     dump_contract,
     manifest_path,
-    raw_contract_path,
-    raw_document_path,
+    raw_document_rel,
     read_contract,
     version_file,
 )
+from ossie_studio.contrats.raw import RawContracts, RawKey, split_raw_path
 
 
 def _contract(root: Path, key: str) -> Contract:
@@ -49,62 +49,74 @@ def _contract(root: Path, key: str) -> Contract:
 Content = tuple[str, bytes]  # (nom du fichier, contenu)
 
 
-def _at(root: Path, rel: str | None) -> Content | None:
-    if rel and (root / rel).is_file():
-        return PurePosixPath(rel).name, (root / rel).read_bytes()
-    return None
+def version_object(
+    raw: RawContracts, contract: Contract, version: ContractVersion
+) -> RawKey | None:
+    """L'objet raw (source, copie) d'une version marquée depuis raw, s'il est en base —
+    que la source soit encore dans la vue ou non."""
+    if version.deposited:
+        return None
+    copy = raw.copy(contract.format, version.source, version.path)
+    return (version.source, copy) if copy is not None else None
 
 
-def version_content(root: Path, contract: Contract, version: ContractVersion) -> Content | None:
-    """Le fichier raw d'une version marquée depuis raw, dans cet arbre (vue ou copie)."""
-    return _at(root, raw_contract_path(root, contract.format, version.source, version.path))
+def document_object(document: ContractDocument) -> RawKey | None:
+    """L'objet raw (source, `docs/<chemin>`) d'un document marqué depuis raw."""
+    if document.written:
+        return None
+    rel = raw_document_rel(document.source, document.path)
+    return split_raw_path(rel) if rel is not None else None
 
 
-def document_content(root: Path, document: ContractDocument) -> Content | None:
-    return _at(root, raw_document_path(root, document.source, document.path))
+def _content(raw: RawContracts, found: RawKey | None) -> Content | None:
+    data = raw.content(*found) if found is not None else None
+    return (PurePosixPath(found[1]).name, data) if found is not None and data is not None else None
 
 
-def _first(*found: Callable[[], Content | None]) -> Content | None:
-    for get in found:
-        content = get()
-        if content is not None:
-            return content
-    return None
+def version_content(
+    raw: RawContracts, contract: Contract, version: ContractVersion
+) -> Content | None:
+    """Le contenu en base (s'il est chargé) de la copie d'une version marquée depuis raw."""
+    return _content(raw, version_object(raw, contract, version))
 
 
-def migrate_version(root: Path, key: str, name: str, fallback: Content | None = None) -> Contract:
-    """La version `name` marquée depuis raw devient une version déposée."""
+def document_content(raw: RawContracts, document: ContractDocument) -> Content | None:
+    return _content(raw, document_object(document))
+
+
+def migrate_version(root: Path, raw: RawContracts, key: str, name: str) -> Contract:
+    """La version `name` marquée depuis raw devient une version déposée, au contenu de
+    l'objet en base (chargé dans `raw`)."""
     contract = _contract(root, key)
     version = contract.version(name)
     if version is None:
         raise ContractError("contract_version_not_found", name)
     if version.deposited:
         raise ContractError("contract_migrate_not_raw", name)
-    found = _first(lambda: version_content(root, contract, version), lambda: fallback)
+    found = version_content(raw, contract, version)
     if found is None:
         raise ContractError("contract_migrate_content_missing", name)
-    filename, raw = found
-    extension = check_deposit(contract.format, filename, raw)
+    filename, data = found
+    extension = check_deposit(contract.format, filename, data)
     deposited = ContractVersion(name=name, file=version_file(name, extension))
     updated = replace(
         contract, versions=tuple(deposited if v.name == name else v for v in contract.versions)
     )
-    _write(root, f"{contract_dir(key)}/{deposited.file}", raw)
+    _write(root, f"{contract_dir(key)}/{deposited.file}", data)
     _write(root, manifest_path(key), dump_contract(updated))
     return updated
 
 
-def migrate_document(
-    root: Path, key: str, document_key: str, fallback: Content | None = None
-) -> Contract:
-    """Le document marqué depuis raw devient un document rédigé (`documents/<clé>.md`)."""
+def migrate_document(root: Path, raw: RawContracts, key: str, document_key: str) -> Contract:
+    """Le document marqué depuis raw devient un document rédigé (`documents/<clé>.md`),
+    au contenu de l'objet en base (chargé dans `raw`)."""
     contract = _contract(root, key)
     document = contract.document(document_key)
     if document is None:
         raise ContractError("contract_document_not_found", document_key)
     if document.written:
         raise ContractError("contract_migrate_not_raw", document_key)
-    found = _first(lambda: document_content(root, document), lambda: fallback)
+    found = document_content(raw, document)
     if found is None:
         raise ContractError("contract_migrate_content_missing", document_key)
     written = replace(document, source="", path="")

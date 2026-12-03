@@ -56,6 +56,7 @@ from ossie_studio.cartographie.space import (
     repair_relations,
     save_type,
 )
+from ossie_studio.contrats.raw import db_raw_contracts
 from ossie_studio.definitions.properties import check_property_definitions
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
@@ -180,7 +181,12 @@ async def cartographie_target(
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
     space, username, token = await space_credentials(conn, crypto, space_id)
-    return CartographieTarget(workdir, space, branch.git_ref, username, token, user.email)
+    # Le raw de l'espace en base (ticket fe9b62bd) : relations Flux → contrats marqués
+    # depuis raw, et espace Contrats. Une empreinte par requête tant que raw ne change pas.
+    raw = await db_raw_contracts(conn, space_id)
+    return CartographieTarget(
+        workdir, space, branch.git_ref, username, token, user.email, contracts_raw=raw
+    )
 
 
 async def draft_states(

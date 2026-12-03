@@ -12,6 +12,8 @@ from ossie_studio.contrats.operations import (
     file_operations,
     flow_refs,
 )
+from ossie_studio.contrats.raw import RawContracts
+from tests.raw_db import raw_copies, source_manifest
 from tests.test_contracts_graphql_wsdl import _SDL, _WSDL11
 
 _V1 = """openapi: 3.0.3
@@ -63,7 +65,7 @@ def _space(tmp_path: Path) -> tuple[Path, Contract]:
 
 def test_operations_de_toutes_les_versions(tmp_path: Path) -> None:
     root, contract = _space(tmp_path)
-    assert contract_operations(root, contract) == [
+    assert contract_operations(root, None, contract) == [
         "DELETE /commandes/{id}",
         "GET /commandes",
         "POST /commandes",
@@ -85,11 +87,50 @@ def test_references_cassees(tmp_path: Path) -> None:
         ContractRef("CTR-COMMANDES", "POST /commandes"),
         ContractRef("CTR-COMMANDES"),
     ]
-    broken = ContractIndex(root).broken(refs)
+    broken = ContractIndex(root, None).broken(refs)
     assert [(b.contract, b.operation, b.code) for b in broken] == [
         ("CTR-COMMANDES", "PUT /commandes", "flow_operation_unknown"),
         ("CTR-INCONNU", "", "flow_contract_unknown"),
     ]
     # Retirer la seule version qui portait POST /commandes : la référence casse.
     (root / "contrats/ctr-commandes/versions/v1.yaml").unlink()
-    assert [b.operation for b in ContractIndex(root).broken(refs[:1])] == ["POST /commandes"]
+    assert [b.operation for b in ContractIndex(root, None).broken(refs[:1])] == ["POST /commandes"]
+
+
+def _raw_space(tmp_path: Path) -> Path:
+    """Un contrat dont la v2 est marquée depuis raw (la source `depot`, en base)."""
+    root, contract = _space(tmp_path)
+    marked = Contract(
+        contract.key,
+        contract.name,
+        contract.format,
+        (contract.versions[0], ContractVersion("v2", source="depot", path="api/openapi.yaml")),
+    )
+    (root / "contrats/ctr-commandes/versions/v2.yaml").unlink()
+    (root / "contrats/ctr-commandes/contrat.yaml").write_text(dump_contract(marked), "utf-8")
+    for rel, content in source_manifest("depot").items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(content, encoding="utf-8")
+    return root
+
+
+def test_operation_d_une_version_marquee_lue_en_base(tmp_path: Path) -> None:
+    """Ticket fe9b62bd : l'opération citée par une relation Flux se vérifie sur le
+    contenu en base de la version marquée depuis raw ; sans raw connu, elle n'est pas
+    vérifiable et n'est donc pas signalée."""
+    root = _raw_space(tmp_path)
+    refs = [
+        ContractRef("CTR-COMMANDES", "DELETE /commandes/{id}"),
+        ContractRef("CTR-COMMANDES", "PUT /commandes"),
+    ]
+    raw = RawContracts.from_files({"depot": raw_copies({"api/openapi.yaml": ("openapi", _V2)})})
+    assert [b.operation for b in ContractIndex(root, raw).broken(refs)] == ["PUT /commandes"]
+    assert not (root / "sources/depot/raw").exists()
+    # Raw inconnu ici : rien n'est signalé (inconnu n'est pas absent).
+    assert ContractIndex(root, None).broken(refs) == []
+    # Raw connu, objet absent de la base : la version n'apporte rien, l'opération casse.
+    empty = RawContracts.from_files({"depot": {}})
+    assert [b.operation for b in ContractIndex(root, empty).broken(refs)] == [
+        "DELETE /commandes/{id}",
+        "PUT /commandes",
+    ]

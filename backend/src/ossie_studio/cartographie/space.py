@@ -708,7 +708,9 @@ def _flow_contract_problems(root: Path, space: Cartographie) -> list[Problem]:
     """Relation Flux → contrats (ticket 38b57b11) : une référence vers un contrat
     inconnu, ou une opération absente de toutes ses versions, est **signalée** (jamais
     refusée) — à la lecture, donc sur la fiche, quand un contrat change et à la
-    publication."""
+    publication. Une version marquée depuis raw se vérifie sur le contenu en base
+    (ticket fe9b62bd), pris dans la portée posée par l'appelant (`contrats.raw`) ; hors
+    portée, elle n'est pas vérifiable et rien n'est déclaré cassé à cause d'elle."""
     flows = [
         (rel, obj)
         for _ref, (rel, obj) in space.objects.items()
@@ -718,8 +720,9 @@ def _flow_contract_problems(root: Path, space: Cartographie) -> list[Problem]:
         return []
     # Import tardif : l'espace Contrats lit la cartographie (clés), pas l'inverse.
     from ossie_studio.contrats.operations import ContractIndex, flow_refs
+    from ossie_studio.contrats.raw import scoped_raw
 
-    index = ContractIndex(root)
+    index = ContractIndex(root, scoped_raw())
     out: list[Problem] = []
     for rel, obj in flows:
         for broken in index.broken(flow_refs(obj.properties.get(FLOW_CONTRACTS))):

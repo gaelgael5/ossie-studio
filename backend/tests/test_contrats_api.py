@@ -16,6 +16,7 @@ from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.authz.catalog import ALL_CAPABILITIES, SPACE_SCOPED
 from tests.conftest import create_plain_user, login
+from tests.raw_db import store_raw
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_contracts_graphql_wsdl import _SDL, _WSDL11
 
@@ -171,12 +172,14 @@ async def test_documents_rediges_sans_limite(space: ApiSpace) -> None:
     assert duplicate.status_code == 409
 
 
-async def test_document_marque_depuis_raw_en_lecture_seule(space: ApiSpace) -> None:
+async def test_document_marque_depuis_raw_en_lecture_seule(app: FastAPI, space: ApiSpace) -> None:
+    """Le markdown se lit en base (ticket fe9b62bd) : la vue ne porte que le manifeste
+    de la source."""
+    await store_raw(app, space.space_id, "depot", {"docs/docs/README.md": "# Dépôt\n"})
     forge_edit(
         space,
         {
             "sources/depot/manifest.yaml": "slug: depot\ntype: git\n",
-            "sources/depot/raw/docs/docs/README.md": "# Dépôt\n",
             "contrats/ctr-a/contrat.yaml": (
                 "cle: CTR-A\nnom: A\nformat: openapi\ndocuments:\n"
                 "- cle: readme\n  sujet: README\n  source: depot\n  chemin: docs/README.md\n"
@@ -189,6 +192,14 @@ async def test_document_marque_depuis_raw_en_lecture_seule(space: ApiSpace) -> N
         _url(space, "/CTR-A/documents/readme/texte"), json={"text": "x"}
     )
     assert (refused.status_code, refused.json()["error"]) == (422, "contract_document_not_written")
+    # Recollecté avec un autre contenu : l'écran suit la base.
+    await store_raw(app, space.space_id, "depot", {"docs/docs/README.md": "# Dépôt v2\n"})
+    read = (await space.client.get(_url(space, "/CTR-A/documents/readme"))).json()
+    assert read["text"] == "# Dépôt v2\n"
+    # Plus en base : signalé, non bloquant, le contrat reste lisible.
+    await store_raw(app, space.space_id, "depot", {})
+    detail = (await space.client.get(_url(space, "/CTR-A"))).json()
+    assert "contract_document_raw_missing" in [p["code"] for p in detail["problems"]]
 
 
 async def test_renommer_et_supprimer(space: ApiSpace) -> None:

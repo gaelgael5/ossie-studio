@@ -37,6 +37,7 @@ from ossie_studio.app_settings.service import VALIDATION_INTERVAL_MINUTES, value
 from ossie_studio.audit.service import UPDATED, AuditEntry, record
 from ossie_studio.config import Settings
 from ossie_studio.connections.service import db_get_connection, resolve_connection_token
+from ossie_studio.contrats.raw import db_raw_contracts, raw_scope
 from ossie_studio.crypto import CryptoService
 from ossie_studio.doc_index import queue, store
 from ossie_studio.doc_index.rules import (
@@ -224,6 +225,9 @@ class Validation:
                 unchanged = await _unchanged(
                     conn, key, comparison.touched, request.trigger, fingerprint
                 )
+                # Les contrats marqués depuis raw (relations Flux) se lisent en base
+                # (ticket fe9b62bd) : les règles les trouvent dans la portée.
+                contracts_raw = await db_raw_contracts(conn, key.space_id)
             if unchanged is not None:
                 # Rien n'a bougé depuis la dernière passe complète de ce processus :
                 # les règles rendraient le même verdict. Sans ce raccourci, une passe
@@ -236,7 +240,8 @@ class Validation:
             if wanted:
                 async with self.pool.acquire() as conn:
                     raw = replace(raw, texts=await db_raw_texts(conn, key.space_id, wanted))
-            findings = await asyncio.to_thread(run_rules, root, rules, raw)
+            with raw_scope(contracts_raw):  # `to_thread` copie le contexte : le fil la voit
+                findings = await asyncio.to_thread(run_rules, root, rules, raw)
             async with self.pool.acquire() as conn, conn.transaction():
                 view = await store.db_ensure_view(conn, key)
                 result = await validate_view(conn, view, root, findings, progress, request.trigger)
