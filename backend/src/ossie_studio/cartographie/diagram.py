@@ -1048,6 +1048,24 @@ def models_retaining(root: Path, ref: str) -> list[tuple[str, str]]:
     return out
 
 
+def models_by_document(root: Path) -> dict[str, list[tuple[str, str]]]:
+    """Pour chaque document d'objet, les modèles (slug, nom) qui le retiennent (document
+    chargé et clé retenue), lus une fois pour un lot (aperçu d'import, ticket c2639308).
+    Un modèle illisible est ignoré, comme dans `models_retaining`."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    for slug in list_diagrams(root):
+        try:
+            diagram = parse_diagram((root / diagram_path(slug)).read_text(encoding="utf-8"))
+        except (CartographieError, UnicodeDecodeError):
+            continue
+        retained = set(diagram.elements) | set(diagram.relationships)
+        for doc in dict.fromkeys(diagram.documents):
+            type_slug = doc.rsplit("/", 2)[-2] if doc.count("/") >= 2 else ""
+            if any(object_path(type_slug, key) == doc for key in retained):
+                out.setdefault(doc, []).append((slug, diagram.name or diagram.id))
+    return out
+
+
 def delete_object(root: Path, ref: str, cat: Catalog | None = None) -> None:
     """Supprime un objet (`type/CLÉ`) : refusé tant qu'un modèle le retient
     (« object_in_model », avec les modèles), puis comme `space.delete_object`

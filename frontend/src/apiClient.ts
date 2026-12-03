@@ -3239,6 +3239,15 @@ export interface ImportTrial {
   refused?: number
   tagged_lines?: ImportTaggedLine[]
   differences?: ImportTrialDifference[]
+  /** Les modèles qui citent un objet que l'import va supprimer (ticket c2639308). */
+  models_citing?: ImportModelCiting[]
+}
+
+export interface ImportModelCiting {
+  slug: string
+  name: string
+  /** Les objets supprimés qu'il cite, en `type/CLÉ`. */
+  objects: string[]
 }
 
 /** Un tag d'une ligne : une valeur absente du référentiel lié. */

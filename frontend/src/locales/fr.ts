@@ -1936,6 +1936,17 @@ export const fr = {
     cartoDiagramError: 'Le diagramme ne s’affiche pas : {{message}}',
     cartoReadOnly: 'lecture seule',
     cartoModelSave: 'Enregistrer',
+    importModelsCitingLabel: 'Modèles qui citent un objet supprimé',
+    importModelsCitingTitle_one: '{{count}} modèle cite un objet que cet import va supprimer',
+    importModelsCitingTitle_other: '{{count}} modèles citent un objet que cet import va supprimer',
+    importModelsCitingObjects_one: 'objet :',
+    importModelsCitingObjects_other: 'objets :',
+    importModelsCitingDoneTitle_one: '{{count}} modèle citait un objet que cet import a supprimé',
+    importModelsCitingDoneTitle_other: '{{count}} modèles citaient un objet que cet import a supprimé',
+    importModelsCitingDoneHint:
+      'Ces modèles ne s’enregistrent plus tant que les éléments disparus n’en sont pas retirés : ouvrez-les et utilisez « Retirer les éléments disparus et enregistrer ».',
+    importModelsCitingHint:
+      'L’import les supprimera quand même ; ces modèles ne s’enregistreront plus tant que vous n’aurez pas retiré ces éléments. Pour l’éviter, corrigez le fichier ou le template (une clé qui change crée un autre objet), ou choisissez de garder les absents.',
     cartoVanishedLabel: 'Éléments disparus de la cartographie',
     cartoVanishedTitle_one: '{{count}} élément de ce modèle n’existe plus dans la cartographie',
     cartoVanishedTitle_other: '{{count}} éléments de ce modèle n’existent plus dans la cartographie',

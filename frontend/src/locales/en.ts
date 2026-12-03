@@ -1931,6 +1931,17 @@ export const en = {
     cartoDiagramError: 'The diagram cannot be shown: {{message}}',
     cartoReadOnly: 'read-only',
     cartoModelSave: 'Save',
+    importModelsCitingLabel: 'Models citing a deleted object',
+    importModelsCitingTitle_one: '{{count}} model cites an object this import will delete',
+    importModelsCitingTitle_other: '{{count}} models cite an object this import will delete',
+    importModelsCitingObjects_one: 'object:',
+    importModelsCitingObjects_other: 'objects:',
+    importModelsCitingDoneTitle_one: '{{count}} model cited an object this import deleted',
+    importModelsCitingDoneTitle_other: '{{count}} models cited an object this import deleted',
+    importModelsCitingDoneHint:
+      'These models will not save until the missing elements are removed: open them and use “Remove missing elements and save”.',
+    importModelsCitingHint:
+      'The import will delete them anyway; these models will not save until you remove those elements. To avoid it, fix the file or the template (a changed key creates another object), or choose to keep absent items.',
     cartoVanishedLabel: 'Elements missing from the map',
     cartoVanishedTitle_one: '{{count}} element of this model no longer exists in the map',
     cartoVanishedTitle_other: '{{count}} elements of this model no longer exist in the map',
