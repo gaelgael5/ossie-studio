@@ -63,7 +63,9 @@ async def test_creer_et_deposer_une_version_openapi(space: ApiSpace) -> None:
         json={"filename": "openapi.yaml", "content": _OPENAPI},
     )
     body = analysis.json()
-    assert (body["valid"], body["suggested_name"], body["replaces"]) == (True, "v1", False)
+    # Ticket ac698745 : la version lue dans le fichier (info.version).
+    assert (body["valid"], body["suggested_name"], body["replaces"]) == (True, "1.0.0", False)
+    assert body["suggested_from"] == "file"
     assert (body["title"], body["operations"]) == ("API Commandes", 1)
 
     deposited = await space.client.put(

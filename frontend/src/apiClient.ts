@@ -2155,6 +2155,27 @@ export interface CartoObjectSummary {
   state: 'created' | 'modified' | null
 }
 
+/** Une propriété proposée en colonne ou en filtre de la vue Objets (ticket 7cbf87be) :
+ *  l'union des propriétés des types, une entrée par nom. */
+export interface CartoObjectColumn {
+  name: string
+  title: string
+  kind: 'text' | 'number' | 'date' | 'boolean' | 'list'
+  array: boolean
+  enum: unknown[] | null
+  /** Les types qui la portent. */
+  types: string[]
+  schema: Record<string, unknown>
+  display: Record<string, unknown> | null
+}
+
+export interface CartoObjectColumns {
+  properties: CartoObjectColumn[]
+  /** Par objet (`type/CLÉ`), ses valeurs non vides de ces propriétés. */
+  values: Record<string, Record<string, unknown>>
+  icons: Record<string, { label: string; svg: string }>
+}
+
 /** Les champs calculés d'une relation précise (ticket 12892431) : propriétés et règle
  *  qui s'applique à chacune, avec son origine. */
 export interface CartoObjectRules {
@@ -3016,6 +3037,8 @@ export interface ContratVersionAnalysis {
   format: ContratFormat
   detected_format: ContratFormat | null
   suggested_name: string
+  /** D'où vient le nom proposé (ticket ac698745) : lu dans le fichier, ou version suivante. */
+  suggested_from?: 'file' | 'next'
   replaces: boolean
   taken_by_raw: boolean
   title?: string
@@ -4463,6 +4486,8 @@ export const api = {
     apiFetch<CartoLinkChoices>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/referentiels/valeurs`,
     ),
+  getCartoObjectColumns: (spaceId: string, branchId: string) =>
+    apiFetch<CartoObjectColumns>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets-colonnes`),
   listCartoObjects: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; objects: CartoObjectSummary[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets`,

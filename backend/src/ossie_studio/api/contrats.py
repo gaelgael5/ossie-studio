@@ -44,6 +44,7 @@ from ossie_studio.contrats.format import (
     is_valid_document_key,
     is_valid_version_name,
     manifest_path,
+    propose_version,
     raw_contract_format,
     read_contract,
     read_contracts,
@@ -52,7 +53,6 @@ from ossie_studio.contrats.format import (
     save_contract,
     save_document_text,
     suggest_exposed_name,
-    suggest_version_name,
     version_content_path,
 )
 from ossie_studio.contrats.operations import ContractIndex, FlowUse, contract_operations, flow_uses
@@ -562,7 +562,7 @@ async def analyze_version(
         check_deposit(contract.format, body.filename, raw)
     except ContractError as exc:
         error = {"code": exc.code, "detail": exc.detail}
-    suggested = suggest_version_name(contract, raw)
+    suggested, suggested_from = propose_version(contract, raw)
     existing = contract.version(suggested)
     info: dict[str, object] = {}
     if detected == FORMAT_OPENAPI and error is None:
@@ -580,6 +580,7 @@ async def analyze_version(
         "format": contract.format,
         "detected_format": detected,
         "suggested_name": suggested,
+        "suggested_from": suggested_from,
         "replaces": existing is not None and existing.deposited,
         "taken_by_raw": existing is not None and not existing.deposited,
         **info,

@@ -7694,19 +7694,36 @@ body.split-dragging {
   justify-content: space-between;
 }
 .topnav-companion {
-  background: none;
-  border: 1px solid var(--nav-fg);
+  /* Robot-bulle (03/12/2026) : le trait turquoise de la barre, sans cadre ni fond, comme
+     le dessin choisi ; volet ouvert, une pastille discrète derrière l'icône. */
+  background: transparent;
+  border: 0;
   border-radius: var(--radius);
-  color: var(--nav-fg-active);
+  color: var(--nav-accent);
   cursor: pointer;
   font: inherit;
   font-size: 0.85rem;
-  padding: 3px 10px;
+  padding: 4px 6px;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+}
+.topnav-companion:hover {
+  background: var(--nav-chip-bg);
+}
+.topnav-companion:focus-visible {
+  outline: 2px solid var(--nav-accent);
+  outline-offset: 2px;
 }
 .topnav-companion.active {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--nav-chip-bg);
+  box-shadow: inset 0 0 0 1px var(--nav-accent);
+}
+.topnav-companion-icon {
+  width: 24px;
+  height: 24px;
+  display: block;
 }
 .companion-confirm-card {
   border: 1px solid var(--primary);
@@ -7825,3 +7842,20 @@ body.split-dragging {
   padding: 0;
   list-style: none;
 }
+
+/* Zone de dépôt du fichier d'un contrat (ticket ac698745) : mise en évidence au survol d'un fichier. */
+.contract-drop {
+  border: 2px dashed var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+  text-align: center;
+  color: var(--muted);
+  cursor: pointer;
+}
+.contract-drop:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.contract-drop-over { border-color: var(--primary); background: var(--chip-bg); color: inherit; }
+
+/* Filtres avancés de la vue Objets (ticket 7cbf87be). */
+.carto-filter-editor { min-width: 18rem; }
+.carto-filter-options { max-height: 14rem; overflow: auto; }
+.carto-filter-chips { flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }

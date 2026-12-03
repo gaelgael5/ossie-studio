@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Link } from 'react-router-dom'
-import type { CartoSequenceReference, CartoSequenceToolbox } from '../apiClient'
+import type { CartoSequenceFlowTool, CartoSequenceReference, CartoSequenceToolbox } from '../apiClient'
 import { MarkdownView } from '../components/MarkdownView'
 import { PropertySheet } from '../propertyGrid/PropertySheet'
 import type { Schema } from '../propertyGrid/controls'
@@ -166,6 +166,23 @@ function refChoice(t: TFunction, current: string | undefined, choices: { ref: st
   return { type: 'string', enum: values, 'x-labels': labels, 'x-unset': unset }
 }
 
+/** Une extrémité de relation (`type/CLÉ`, ou clé seule) désigne-t-elle cet objet ? */
+function sameObject(end: string | null, ref: string): boolean {
+  if (!end) return false
+  return end === ref || (!end.includes('/') && ref.endsWith(`/${end}`))
+}
+
+/** Les relations proposées pour un message : quand l'émetteur et le destinataire portent
+ *  chacun un objet de la cartographie, seules celles qui relient ces deux objets (dans un
+ *  sens ou dans l'autre : une réponse remonte la même relation). Sinon toutes. Gael
+ *  (03/12/2026) : « il faut filtrer sur les relations qui existent ». */
+export function flowsBetween(flux: CartoSequenceFlowTool[], from: string | undefined, to: string | undefined): CartoSequenceFlowTool[] {
+  if (!from || !to) return flux
+  return flux.filter(
+    (f) => (sameObject(f.source, from) && sameObject(f.target, to)) || (sameObject(f.source, to) && sameObject(f.target, from)),
+  )
+}
+
 function enumOf(values: readonly string[], label: (v: string) => string): Schema {
   // Une énumération vide n'est pas un schéma valide : un simple texte à la place.
   if (values.length === 0) return { type: 'string' }
@@ -232,10 +249,11 @@ function ItemInspector({
     properties.to = participantChoice
     properties.label = { type: 'string' }
     properties.arrow = enumOf(SEQUENCE_ARROWS, (v) => t(`cartoSeqArrow_${v.replace(/-/g, '_')}`))
+    const objectOf = (id: unknown) => refOf(participants.find((p) => p.id === id)?.extend?.objet)
     properties.flux = refChoice(
       t,
       refOf(values.flux),
-      (tools?.flux ?? []).map((f) => ({
+      flowsBetween(tools?.flux ?? [], objectOf(values.from), objectOf(values.to)).map((f) => ({
         ref: f.ref,
         label: t('cartoSeqFlowChoice', { name: f.name, source: f.source_name ?? f.source ?? '?', target: f.target_name ?? f.target ?? '?' }),
       })),

@@ -88,13 +88,12 @@ export function ForgesPage() {
     await queryClient.invalidateQueries({ queryKey: ['connections'] })
     await queryClient.invalidateQueries({ queryKey: ['secrets'] })
   }
+  // Les erreurs de la page elle-même (suppression refusée). Celles d'une popup
+  // s'affichent dans la popup et partent avec elle (ticket fd8223ac, qui remplace
+  // l'effacement à la fermeture du bug 5f349b17) ; écart assumé avec la maquette qui les
+  // plaçait sous l'en-tête (ticket 654ad7cb).
   const onError = (err: unknown) => setMessages(errorMessages(t, err))
-  // Les erreurs d'une popup s'affichent sous l'en-tête de la page (maquette, ticket
-  // 654ad7cb) : toute fermeture de la popup les efface (ticket 5f349b17, Gael : « à la
-  // clôture il n'efface pas les derniers messages d'erreur »). Sans cela, un
-  // enregistrement réussi après un refus laissait le message d'échec affiché.
   const closePopup = () => {
-    setMessages([])
     setPopupForge(null)
     setEditing(null)
   }
@@ -182,12 +181,7 @@ export function ForgesPage() {
         </div>
 
         {popupForge ? (
-          <ForgePopup
-            spec={popupForge}
-            onClose={closePopup}
-            invalidate={invalidate}
-            onError={onError}
-          />
+          <ForgePopup key={popupForge.forge} spec={popupForge} onClose={closePopup} invalidate={invalidate} />
         ) : null}
         {editing && editingSpec ? (
           <ForgePopup
@@ -196,7 +190,6 @@ export function ForgesPage() {
             editing={editing}
             onClose={closePopup}
             invalidate={invalidate}
-            onError={onError}
           />
         ) : null}
 

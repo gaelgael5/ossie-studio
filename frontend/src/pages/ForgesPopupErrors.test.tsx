@@ -6,8 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ForgesPage } from './ForgesPage'
 
 // Ticket 5f349b17 (Gael : « à la clôture il n'efface pas les derniers messages
-// d'erreur ») : les erreurs de la popup s'affichent dans la page ; toute fermeture de la
-// popup les efface.
+// d'erreur ») puis ticket fd8223ac : les erreurs d'une popup s'affichent dans la popup,
+// jamais en haut de la page, et partent avec elle. Les erreurs de la page (suppression
+// refusée) restent dans la page.
 
 const REFUSED = 'Jeton invalide ou expiré.'
 const GITLAB = { forge: 'gitlab', default_url: 'https://gitlab.com', url_required: false, secret_category: 'gitlab' }
@@ -17,8 +18,14 @@ const EXISTING = {
   secret_label: 'Jeton GitLab', secret_used_by_others: 0, used_by_spaces: 0, used_by_sources: 0,
 }
 
+const ENGINE = {
+  engine: 'postgres', secret_category: 'postgres', secret_kind: 'password', target_field: 'database',
+  fields: [{ name: 'host', label: 'Hôte', default: 'localhost', required: true }],
+}
+
 function setup() {
   let attempts = 0
+  let dbAttempts = 0
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -32,11 +39,23 @@ function setup() {
           status = 400
           body = { error: 'connection_token_invalid' }
         } else body = EXISTING
+      } else if (method === 'POST' && path === '/api/db-connections') {
+        dbAttempts += 1
+        if (dbAttempts === 1) {
+          status = 400
+          body = { error: 'connection_token_invalid' }
+        } else body = {}
+      } else if (method === 'POST' && path.startsWith('/api/secrets')) {
+        status = 409
+        body = { error: 'secret_slug_taken', error_args: { slug: 'gl' } }
+      } else if (method === 'DELETE' && path.startsWith('/api/connections/c1')) {
+        status = 409
+        body = { error: 'connection_in_use', error_args: { spaces: 'Ossie' } }
       } else if (path === '/api/connections') body = { connections: [EXISTING] }
       else if (path === '/api/connections/forges') body = { forges: [GITLAB] }
       else if (path.startsWith('/api/secrets')) body = { secrets: [{ slug: 'gl', label: 'Jeton GitLab', category: 'gitlab' }] }
       else if (path === '/api/db-connections') body = { connections: [] }
-      else if (path === '/api/db-connections/engines') body = { engines: [] }
+      else if (path === '/api/db-connections/engines') body = { engines: [ENGINE] }
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -61,10 +80,12 @@ async function openCreate() {
   return { user, dialog }
 }
 
-async function refuse(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) {
-  await user.click(within(dialog).getByRole('button', { name: 'Vérifier et enregistrer' }))
-  expect(await screen.findByText(REFUSED)).toBeInTheDocument()
-  // Critère 6 : un refus laisse la popup ouverte.
+async function refuse(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement, button = 'Vérifier et enregistrer') {
+  await user.click(within(dialog).getByRole('button', { name: button }))
+  // Ticket fd8223ac : le message est dans la popup, et nulle part ailleurs.
+  expect(await within(dialog).findByText(REFUSED)).toBeInTheDocument()
+  expect(screen.getAllByText(REFUSED)).toHaveLength(1)
+  // Un refus laisse la popup ouverte.
   expect(dialog).toBeInTheDocument()
 }
 
@@ -105,5 +126,49 @@ describe('Forges et connexions : erreurs de la popup (ticket 5f349b17)', () => {
     await user.click(screen.getByRole('button', { name: '+ Ajouter une forge' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.queryByText(REFUSED)).not.toBeInTheDocument()
+  })
+})
+
+describe('Forges et connexions : erreurs dans la popup (ticket fd8223ac)', () => {
+  it('critère 2 : rouvrir une popup après « Annuler » n’affiche aucun ancien message', async () => {
+    setup()
+    const { user, dialog } = await openCreate()
+    await refuse(user, dialog)
+    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    const again = await openCreate()
+    expect(within(again.dialog).queryByText(REFUSED)).not.toBeInTheDocument()
+  })
+
+  it('critère 4 : création d’un secret refusée, le message s’affiche dans la popup', async () => {
+    setup()
+    const { user, dialog } = await openCreate()
+    await user.click(within(dialog).getByRole('button', { name: '+' }))
+    const fieldset = within(dialog).getByRole('group', { name: 'Nouveau secret' })
+    await user.type(within(fieldset).getByLabelText('Libellé'), 'gl')
+    await user.type(within(fieldset).getByLabelText('Valeur'), 'jeton')
+    await user.click(within(fieldset).getByRole('button', { name: 'Créer et sélectionner' }))
+    expect(await within(dialog).findByText('Le slug « gl » est déjà pris.')).toBeInTheDocument()
+  })
+
+  it('critère 6 : popup d’un moteur de base de données, même chose', async () => {
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '+ Ajouter une base' }))
+    await user.click(await screen.findByRole('button', { name: /^PostgreSQL —/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Nouvelle connexion PostgreSQL' })
+    await user.type(within(dialog).getByLabelText('Libellé'), 'Base test')
+    await refuse(user, dialog, 'Vérifier et enregistrer')
+    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByText(REFUSED)).not.toBeInTheDocument()
+  })
+
+  it('critère 7 : une suppression refusée s’affiche toujours dans la page', async () => {
+    setup()
+    const user = userEvent.setup()
+    const row = (await screen.findByText('GitLab interne')).closest('tr') as HTMLElement
+    await user.click(within(row).getByRole('button', { name: 'Supprimer' }))
+    await user.click(within(row).getByRole('button', { name: 'Confirmer la suppression' }))
+    expect(await screen.findByText('Connexion utilisée par un ou plusieurs espaces : Ossie.')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

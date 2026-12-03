@@ -21,12 +21,15 @@ from ossie_studio.contrats.format import (
     ContractVersion,
     add_document,
     check_deposit,
+    clean_version_name,
     contract_dir,
     delete_contract,
     deposit_version,
     detect_format,
     dump_contract,
+    next_version_name,
     parse_contract,
+    propose_version,
     read_contracts,
     remove_document,
     remove_version,
@@ -308,9 +311,7 @@ def test_noms_des_copies_par_format() -> None:
         "api/s.graphql": "api/s.graphql.contrat.full.graphql",
         "api/s.json": "api/s.json.contrat.full.graphql.json",
     }
-    assert copy_names(["c.wsdl"], kind=WSDL_COPIES) == {
-        "c.wsdl": "contrat.full.wsdl"
-    }
+    assert copy_names(["c.wsdl"], kind=WSDL_COPIES) == {"c.wsdl": "contrat.full.wsdl"}
 
 
 # --- avec une vraie collecte -----------------------------------------------------
@@ -405,10 +406,19 @@ def test_exclure_un_repertoire_retire_les_copies_de_tous_les_formats(tmp_path: P
 
 
 def test_nom_de_version_propose() -> None:
+    """Ticket ac698745 : la version lue dans le fichier (`info.version` telle quelle,
+    nettoyée), sinon la suivante de la dernière du contrat."""
     openapi = Contract("CTR-A", "A", "openapi", (ContractVersion("v1", file="versions/v1.yaml"),))
-    assert suggest_version_name(openapi, _OPENAPI_V1.replace("1.0.0", "4.2.0").encode()) == "v4"
+    declared = _OPENAPI_V1.replace("1.0.0", "2.3.0").encode()
+    assert propose_version(openapi, declared) == ("2.3.0", "file")
     # Version déclarée déjà prise : proposée quand même (remplacement à confirmer).
-    assert suggest_version_name(openapi, _OPENAPI_V1.encode()) == "v1"
+    assert suggest_version_name(openapi, _OPENAPI_V1.encode()) == "1.0.0"
+    # Caractères refusés dans un nom de version : nettoyés.
+    beta = _OPENAPI_V1.replace("1.0.0", "'2.0 Beta'").encode()
+    assert propose_version(openapi, beta) == ("2.0-beta", "file")
+    # Vide ou absente : version suivante.
+    empty = _OPENAPI_V1.replace("1.0.0", "''").encode()
+    assert propose_version(openapi, empty) == ("v2", "next")
     graphql = Contract(
         "CTR-G",
         "G",
@@ -418,4 +428,23 @@ def test_nom_de_version_propose() -> None:
             ContractVersion("v3", source="s", path="p"),
         ),
     )
-    assert suggest_version_name(graphql, _SDL.encode()) == "v2"
+    # La plus haute est v3 : v4.
+    assert propose_version(graphql, _SDL.encode()) == ("v4", "next")
+
+
+def test_version_suivante() -> None:
+    def versions(*names: str) -> Contract:
+        return Contract(
+            "C",
+            "C",
+            "graphql",
+            tuple(ContractVersion(n, file=f"versions/{n}.graphql") for n in names),
+        )
+
+    assert next_version_name(versions()) == "v1"
+    assert next_version_name(versions("v1", "v2")) == "v3"
+    assert next_version_name(versions("1.4.0")) == "1.5.0"
+    assert next_version_name(versions("1.4", "1.10")) == "1.11"
+    assert next_version_name(versions("beta")) == "v1"
+    assert clean_version_name("  ") == ""
+    assert clean_version_name("V2.0") == "v2.0"
