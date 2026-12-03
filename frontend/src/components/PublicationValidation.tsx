@@ -250,9 +250,6 @@ function FileRow({ file }: { file: PublicationFile }) {
           {file.problems.some((p) => p.published) ? (
             <span className="pub-published-note">{t('pubAlreadyPublished')}</span>
           ) : null}
-          {file.status === 'warning' && file.path.match(/^sources\/[^/]+\/raw\//) ? (
-            <span className="pub-published-note">{t('pubRawNeverBlocks')}</span>
-          ) : null}
         </td>
       </tr>
       {open ? (

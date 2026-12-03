@@ -21,9 +21,7 @@ recalculent.
   1e5b3664) : raw vit en base ; un fichier resté sous `sources/<source>/raw/` d'un
   dépôt d'avant l'epic n'est ni indexé ni validé (`indexable`), à la comparaison comme
   à l'enregistrement — sa suppression écrite dans un brouillon n'y entre pas non plus.
-  Exception provisoire : les `.view.yaml` des modules (motif `vue_module`), ancres
-  posées à l'écran et écrites sous `raw/` dans le brouillon jusqu'à leur passage sous
-  `sources/<source>/views/` ; elle tombe avec ce passage.
+  Les ancres des vues de module, travail humain, vivent hors de raw (`views/`).
 
 Le déclenchement des passes de validation et les règles elles-mêmes sont l'objet
 d'autres tickets de l'epic (la file, les règles).
@@ -44,7 +42,6 @@ from ossie_studio.doc_index import store
 from ossie_studio.doc_index.extract import INDEXER_VERSION, index_file
 from ossie_studio.doc_index.store import View, ViewKey
 from ossie_studio.drafts.store import git_blob_sha
-from ossie_studio.parsers.application import VIEW_SUFFIX
 from ossie_studio.sources.paths import is_raw_path
 
 log = structlog.get_logger(__name__)
@@ -69,10 +66,8 @@ class Comparison:
 
 def indexable(path: str) -> bool:
     """Le fichier entre dans l'index : tout fichier du dépôt sauf raw resté sous
-    `sources/<source>/raw/` (voir le module). Les `.view.yaml` y entrent encore : le
-    type `vue_module` les lit là tant que les vues n'ont pas leur dossier `views/`
-    (travail humain du brouillon, que la base n'a pas)."""
-    return not is_raw_path(path) or path.endswith(VIEW_SUFFIX)
+    `sources/<source>/raw/` (voir le module)."""
+    return not is_raw_path(path)
 
 
 # --- Lire Git -------------------------------------------------------------------------------

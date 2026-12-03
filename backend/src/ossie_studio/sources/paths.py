@@ -11,11 +11,6 @@ ASSETS_DIR = "assets"
 # Ancres choisies à l'écran pour les liens des modules (vue « Application ») : travail
 # humain, hors de raw/ (ticket 1e5b3664, voir `sources/module_views.py`).
 VIEWS_DIR = "views"
-# Ce que la collecte écrivait sous `sources/<slug>/raw/` du dépôt de travail avant
-# l'epic « Raw hors du dépôt de travail » : raw vit en base (ticket 1e5b3664). Un
-# `raw/` resté dans un dépôt n'est plus lu par rien (index, validation, publication)
-# et la page Publier propose de le retirer (`sources/leftover_raw.py`).
-LEFTOVER_RAW_DIR = "raw"
 
 # Un slug de source : minuscules, chiffres et tirets, sans tiret en bord ni
 # double tiret. Volontairement strict : il devient un nom de répertoire.
@@ -28,6 +23,13 @@ def is_valid_source_slug(slug: str) -> bool:
     if ".." in slug or "/" in slug or "\\" in slug:
         return False
     return bool(_SLUG_RE.match(slug))
+
+
+# Ce que la collecte écrivait sous `sources/<slug>/raw/` du dépôt de travail avant
+# l'epic « Raw hors du dépôt de travail » : raw vit en base (ticket 1e5b3664). Un
+# `raw/` resté dans un dépôt n'est plus lu par rien (index, validation, publication)
+# et la page Publier propose de le retirer (`sources/leftover_raw.py`).
+LEFTOVER_RAW_DIR = "raw"
 
 
 def is_raw_path(path: str) -> bool:

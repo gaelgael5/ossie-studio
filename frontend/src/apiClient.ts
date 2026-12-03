@@ -1369,10 +1369,18 @@ export interface DraftChangedFile {
 export interface DraftSourceChanges {
   slug: string
   label: string
-  raw: DraftChangedObject[]
+  /** Fichiers d'un `raw/` resté dans le dépôt dont le brouillon écrit la suppression
+   * (ticket 1e5b3664 : raw vit en base, le bloc Sources ne montre plus ses objets). */
+  raw_removed: number
   assets: DraftChangedObject[]
   orphans: DraftChangedObject[]
   other: DraftChangedFile[]
+}
+
+/** Les sources dont la vue garde des fichiers sous `raw/`, et leur total (0 : pas d'avis). */
+export interface LeftoverRaw {
+  files: number
+  sources: { source: string; files: number }[]
 }
 
 export interface DraftChanges {
@@ -4185,6 +4193,15 @@ export const api = {
     apiFetch(`/api/spaces/${spaceId}/branches/${branchId}/sources/orphan-assets/${encodeURIComponent(slug)}`, {
       method: 'DELETE',
     }),
+  // Raw resté dans un dépôt d'avant l'epic « Raw hors du dépôt de travail » (ticket
+  // 1e5b3664) : l'avis de la page Publier, et sa suppression dans le brouillon.
+  listLeftoverRaw: (spaceId: string, branchId: string) =>
+    apiFetch<LeftoverRaw>(`/api/spaces/${spaceId}/branches/${branchId}/draft/leftover-raw`),
+  removeLeftoverRaw: (spaceId: string, branchId: string) =>
+    apiFetch<{ removed: number; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/leftover-raw`,
+      { method: 'DELETE' },
+    ),
   deleteSource: (spaceId: string, branchId: string, slug: string) =>
     apiFetch(`/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}`, {
       method: 'DELETE',

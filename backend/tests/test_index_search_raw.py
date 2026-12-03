@@ -48,8 +48,10 @@ def _class(name: str, **props: Any) -> str:
 # Les ancres choisies : travail humain, dans le dépôt hors de raw (ticket 1e5b3664).
 VIEW = f"sources/boutique/views/{module_key(PROJECTS['Api'])}.view.yaml"
 BOTTOM = {"side": "bottom", "at": 0.25}
-# Les types dont chaque document vient d'un fichier raw, lu en base (`index_raw`).
 RAW_TYPES = {"schema_raw", "extension_raw", "point_entree", "vue_module"}
+# Les listes qui lisent raw en base (`index_raw`) : les types raw, et les assets, dont la
+# rétention et l'orphelin se disent d'après raw (comme l'écran Curation, ticket 8e38a05e).
+FROM_DATABASE = RAW_TYPES | {"schema_asset"}
 
 
 @pytest.fixture
@@ -81,7 +83,7 @@ async def boutique(app: FastAPI, space: ApiSpace) -> ApiSpace:  # noqa: F811
             f"{ASSETS}/fantome.schema.yaml": _class("Fantome"),
         },
     )
-    forge_edit(space, _leftover(await _raw(app, space)))
+    forge_edit(space, await _raw(app, space))
     return space
 
 
@@ -90,22 +92,16 @@ async def _raw(app: FastAPI, space: ApiSpace) -> dict[str, str]:  # noqa: F811
     return {**await raw_in_repo(app, space, "boutique"), **await raw_in_repo(app, space, "vide")}
 
 
-def _leftover(raw: dict[str, str]) -> dict[str, str]:
-    """Le raw resté dans le dépôt, sauf les `.view.yaml` : le type `vue_module` lit
-    encore ceux du dépôt (ancres posées à l'écran, `doc_index.service.indexable`) tant
-    qu'ils n'ont pas leur dossier."""
-    return {p: t for p, t in raw.items() if not p.endswith(".view.yaml")}
-
-
 def _check_against_database(
     document_type: str, listing: tuple[bool, dict[str, Any]], raw: dict[str, str]
 ) -> None:
     """Référence « la base » : un document d'un type raw vient d'un fichier de
     `raw_objects` ; un document qui est un fichier entier a la version que la base en
     rend (l'empreinte sha256 de son contenu, ticket 69c297b7). Un point d'entrée a sa
-    propre version (celle de l'entrée, pas du fichier)."""
+    propre version (celle de l'entrée, pas du fichier). La vue d'un module n'est pas
+    comparée : ses ancres choisies sont du travail humain, rangé hors de raw (`views/`)."""
     error, data = listing
-    if error or document_type not in RAW_TYPES:
+    if error or document_type not in RAW_TYPES - {"vue_module"}:
         return
     for doc in data["documents"]:
         assert doc["path"] in raw, doc
@@ -198,12 +194,13 @@ async def test_meme_liste_sans_lire_les_fichiers(
         seen = _no_source_file_read(reads)
         with_leftover = await _call(app, KEY, args)
     assert seen == []
-    forge_edit(boutique, dict.fromkeys(_leftover(raw)))
+    forge_edit(boutique, dict.fromkeys(raw))
     seen = _no_source_file_read(monkeypatch)
     after = await _call(app, KEY, args)
     assert after == with_leftover
     assert seen == []
-    _check_against_database(document_type, after, raw)
+    if document_type in FROM_DATABASE:
+        _check_against_database(document_type, after, raw)
 
 
 async def test_les_listes_rendent_ce_qu_on_attend(app: FastAPI, boutique: ApiSpace) -> None:
