@@ -17,6 +17,11 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY src ./src
 RUN uv sync --frozen --no-dev
+# Page « Licences » (ticket d66ecb98) : la licence de chaque paquet Python réellement
+# installé, lue dans leurs métadonnées. Générée ici pour qu'une dépendance ajoutée
+# apparaisse sans autre geste ; une licence introuvable est écrite dans le journal du
+# build, sans le faire échouer.
+RUN /app/.venv/bin/python -m ossie_studio.licences /app/licences.json
 
 # Moteur du compagnon GitHub Copilot (epic « Compagnons ») : la CLI Copilot n'est pas
 # dans le paquet Python, le SDK la télécharge (sommes SHA-256 vérifiées). Téléchargée

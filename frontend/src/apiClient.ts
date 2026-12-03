@@ -3356,7 +3356,36 @@ export interface ReferentielCommit {
   message: string
 }
 
+/** Un composant embarqué et sa licence (page « Licences », ticket d66ecb98). */
+export interface LicenceComponent {
+  name: string
+  version: string
+  /** Identifiant SPDX (ou expression) ; vide : licence à vérifier. */
+  license: string
+  url: string
+  /** Texte des fichiers de licence du paquet, copyright compris ; vide s'il n'en livre pas. */
+  text: string
+}
+
+/** Une liste produite au build d'une image. */
+export interface LicenceFile {
+  generated_at: string
+  components: LicenceComponent[]
+}
+
 export const api = {
+  getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
+  // Fichier statique produit au build de l'image de l'interface, servi à côté du bundle.
+  // Absent (développement) : le serveur de dev renvoie la page de l'application, illisible
+  // en JSON — la page dit alors que la liste n'est pas produite ici.
+  getInterfaceLicences: async (): Promise<LicenceFile | null> => {
+    try {
+      const data = await apiFetch<LicenceFile>('/licences-interface.json')
+      return Array.isArray(data?.components) ? data : null
+    } catch {
+      return null
+    }
+  },
   session: () => apiFetch<SessionState>('/api/session'),
   // Ticket 27392178 : la culture du compte, à la place de la langue.
   setCulture: (culture: string) =>

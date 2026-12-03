@@ -88,6 +88,8 @@ const SETTINGS_NAV: NavItem[] = [
   // Compagnons acceptés sur l'application (epic « Compagnons », ticket b4ebfb45).
   { key: 'navCompanions', to: '/compagnons', capability: 'companions:read', prefix: '/compagnons' },
   { key: 'navHistory', to: '/historique', capability: 'audit:read', prefix: '/historique' },
+  // Licences des composants embarqués (ticket d66ecb98) : ouverte à tous.
+  { key: 'navLicences', to: '/licences', prefix: '/licences' },
 ]
 
 export function Layout({ children }: { children: ReactNode }) {

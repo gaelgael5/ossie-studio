@@ -7665,3 +7665,10 @@ body.split-dragging {
   border-color: var(--primary);
   background: var(--surface-muted);
 }
+
+/* Page « Licences » (ticket d66ecb98) : le texte d'une licence se lit en entier, dans une boîte qui défile. */
+.licences-text {
+  max-height: 24rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}

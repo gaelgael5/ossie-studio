@@ -12,6 +12,8 @@ coverage.xml
 # Node / frontend
 node_modules/
 dist/
+# Produit au build de l'image (page « Licences », ticket d66ecb98).
+frontend/public/licences-interface.json
 
 # Environnement et données locales
 .env
