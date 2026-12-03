@@ -50,6 +50,9 @@ def _class(name: str, **props: Any) -> str:
 VIEW = f"{RAW}/{module_key(PROJECTS['Api'])}.view.yaml"
 BOTTOM = {"side": "bottom", "at": 0.25}
 RAW_TYPES = {"schema_raw", "extension_raw", "point_entree", "vue_module"}
+# Les listes qui lisent raw en base (`index_raw`) : les types raw, et les assets, dont la
+# rétention et l'orphelin se disent d'après raw (comme l'écran Curation, ticket 8e38a05e).
+FROM_DATABASE = RAW_TYPES | {"schema_asset"}
 
 
 @pytest.fixture
@@ -194,13 +197,14 @@ async def test_meme_liste_sans_lire_les_fichiers(
     """Critères 1 et 2 : pour chaque type et chaque filtre, la même réponse qu'avec la
     lecture des fichiers (refus nommés compris), sans lire aucun fichier des sources.
     Ticket 69c297b7 : un type raw rend la même liste sans aucun fichier sous raw/ (raw
-    lu en base), la version d'un fichier raw étant l'empreinte de son contenu."""
+    lu en base), la version d'un fichier raw étant l'empreinte de son contenu ; la liste
+    des assets aussi (ticket 8e38a05e : rétention et orphelin d'après raw en base)."""
     args = _ids(boutique, document_type=document_type, **extra)
     raw = await _raw(app, boutique)
     with monkeypatch.context() as files:
         _from_files(files)
         before = await _call(app, KEY, args)
-    if document_type in RAW_TYPES:
+    if document_type in FROM_DATABASE:
         forge_edit(boutique, dict.fromkeys(raw))
         before = _in_database(before, raw)
     seen = _no_source_file_read(monkeypatch)

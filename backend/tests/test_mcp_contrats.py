@@ -26,7 +26,7 @@ from ossie_studio.mcp_surface.catalog import CATALOG
 from ossie_studio.sources.collect_core import checksum
 from tests.mcp_helpers import call_tool
 from tests.raw_db import source_manifest, store_raw
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.space_fixture import ApiSpace, draft_write, forge_edit, make_api_space
 from tests.test_contracts_graphql_wsdl import _SDL, _WSDL11
 from tests.test_contrats_expose import _OPENAPI, _raw_files
 from tests.test_mcp_document_writes import _draft
@@ -233,6 +233,34 @@ async def test_document_marque_depuis_raw_ne_s_ecrit_pas(app: FastAPI, space: Ap
     assert error, body
     assert body["errors"][0]["code"] == "contract_document_not_written"
     assert body["errors"][0]["aide"] == STANDARD
+
+
+async def test_document_marque_depuis_raw_liste_comme_il_se_lit(
+    app: FastAPI, space: ApiSpace
+) -> None:
+    """La copie d'un document marqué depuis raw est prise en base (ticket fe9b62bd) : la
+    liste la rend avec sa version en base et, comme read_document, jamais `unpublished`,
+    même si la collecte la recopie encore dans le brouillon (jusqu'au ticket 6)."""
+    marked = _contrat(
+        "CTR-A",
+        documents=[
+            {"cle": "readme", "sujet": "README", "source": "depot", "chemin": "docs/README.md"}
+        ],
+    )
+    error, body = await _write(app, space, [marked])
+    assert not error, body
+    doc_id = {"key": "CTR-A", "document": "readme"}
+    args = {"document_type": "contrat_document", "identity": doc_id, "branch": "draft"}
+    error, read = await _call(app, "read_document", space, **args)
+    assert not error, read
+    await draft_write(app, space, read["path"], "# Recopié par la collecte\n")
+    error, listed = await _call(app, "list_documents", space, **args)
+    assert not error, listed
+    [item] = listed["documents"]
+    assert (item["path"], item["version"], item["origin"]) == (read["path"], read["version"], "raw")
+    assert "unpublished" not in item
+    error, again = await _call(app, "read_document", space, **args)
+    assert not error and again["unpublished"] is False and again["content"] == "# Dépôt\n"
 
 
 @pytest.mark.parametrize(

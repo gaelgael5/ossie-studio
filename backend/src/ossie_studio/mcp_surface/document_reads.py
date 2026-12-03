@@ -357,8 +357,10 @@ def _listed(
         "path": item.path,
         "version": version,
     }
-    marked = _unpublished if doc_type.index_raw else BranchView.unpublished
-    if any(marked(bv, p) for p in (item.path, *item.related)):
+    # Même marque qu'à la lecture, pour tout type : un fichier raw est pris en base (types
+    # raw, copie d'un contrat ou d'un document marqué depuis raw — ticket fe9b62bd), jamais
+    # `unpublished`, même si la collecte le recopie encore dans le brouillon.
+    if any(_unpublished(bv, p) for p in (item.path, *item.related)):
         out["unpublished"] = True
     if item.changes_under is not None:
         out["unpublished_changes"] = bv.unpublished_under(item.changes_under)

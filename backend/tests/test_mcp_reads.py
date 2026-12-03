@@ -61,8 +61,9 @@ def _manifest(slug: str, triage: list[dict[str, Any]] | None = None) -> str:
 @pytest.fixture
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     """Espace avec, côté publié, la source « ventes » : un schéma brut retenu
-    comme asset enrichi, un autre non retenu, une règle de tri. Deux appelants
-    branchés : une clé (Lecture) et un agent agissant pour l'administrateur."""
+    comme asset enrichi, un autre non retenu, une règle de tri. Raw en base seulement
+    (aucun fichier sous raw/ dans le dépôt). Deux appelants branchés : une clé
+    (Lecture) et un agent agissant pour l'administrateur."""
     api_space = await make_api_space(client, app, tmp_path)
     raw = {
         "sources/ventes/raw/customer.schema.yaml": json.dumps(CUSTOMER),
@@ -74,9 +75,6 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
             "sources/ventes/manifest.yaml": _manifest(
                 "ventes", [{"target": "object-name", "pattern": "*Dto", "kind": "glob"}]
             ),
-            # Raw aussi dans le dépôt, comme la collecte le recopie jusqu'à la bascule
-            # (ticket 1e5b3664) : la curation l'y lit encore.
-            **raw,
             "sources/ventes/assets/customer.schema.yaml": json.dumps(CUSTOMER_ASSET),
         },
     )
@@ -203,7 +201,7 @@ async def test_schemas_bruts_lus_en_base_sans_marque_du_brouillon(
     path = "sources/ventes/raw/customer.schema.yaml"
     # Ni le dépôt ni le brouillon ne font plus foi pour raw.
     await draft_write(app, space, path, {"title": "Brouillon"})
-    forge_edit(space, {path: None, "sources/ventes/raw/order.schema.yaml": None})
+    forge_edit(space, {path: json.dumps({"title": "Dépôt"})})
 
     # Ticket 56f3784a : ce que rendait list_raw_schemas, par list_documents.
     raw = {"document_type": "schema_raw", "identity": {"source": "ventes"}}

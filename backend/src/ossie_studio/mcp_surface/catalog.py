@@ -235,9 +235,13 @@ CATALOG: tuple[Primitive, ...] = (
         access="read",
         capability="curation:review",
         description=(
-            "Show what needs a decision on a source, compared with the published branch: "
-            "retained objects whose raw changed or no longer matches the asset, retained "
-            "objects that disappeared from raw, new objects of the user's draft."
+            "Show what needs a decision on a source, the same review as the Curation screen: "
+            "the raw of the source's last collection compared with its previous collection "
+            "(raw is kept per space, whatever the branch that collected it), against the "
+            "assets of the branch read. Retained objects whose raw changed or no longer "
+            "matches the asset, retained objects that disappeared from raw, new objects of "
+            "the last collection. head_sha is the published head: give it to apply_review, "
+            "refused with review_stale if the published branch moved since."
         ),
     ),
     # --- Écriture : curation (toujours dans le brouillon de la personne)
@@ -296,9 +300,11 @@ CATALOG: tuple[Primitive, ...] = (
         capability="curation:review",
         description=(
             "Apply decisions to the review read with get_review on branch='draft' (same "
-            "head_sha): refresh changed fields, add appeared fields, remove disappeared fields "
-            "or objects, retain new objects. Undecided changes are left as they are. Every "
-            "decision must match the review. Written to the user's draft."
+            "head_sha; the review of the Curation screen, last collection compared with the "
+            "previous one): refresh changed fields, add appeared fields, remove disappeared "
+            "fields or objects, retain new objects, from the raw of the last collection. "
+            "Undecided changes are left as they are. Every decision must match the review. "
+            "Written to the user's draft."
         ),
         person_only=True,
         destructive=True,

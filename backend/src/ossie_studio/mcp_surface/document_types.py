@@ -1144,8 +1144,10 @@ DOCUMENT_TYPES = (
         locator=contrat_documents.locate_document,
         store=contrat_documents.ContratDocumentStore(),
         lister=contrat_documents.contrat_documents,
-        # Par l'index aussi (ticket 050b96ea) ; les sources pour la copie d'un document
-        # marqué depuis raw.
+        # Par l'index aussi (ticket 050b96ea) ; les sources pour leur manifeste (la source
+        # d'un document marqué depuis raw est déclarée). La copie elle-même, sa présence et
+        # sa version, se lisent en base dans la portée raw des primitives (ticket fe9b62bd) :
+        # la liste n'a pas besoin de `index_raw`.
         index_lister=contrat_documents.contrat_documents_indexed,
         index_facts=(f"{CONTRATS_DIR}/", f"{SOURCES_DIR}/"),
     ),
@@ -1306,6 +1308,9 @@ DOCUMENT_TYPES = (
         lister=lists.asset_schemas,
         index_lister=lists.asset_schemas_indexed,
         index_facts=f"{SOURCES_DIR}/",
+        # Rétention et orphelin d'après raw en base, comme l'écran Curation (ticket
+        # 8e38a05e) : un asset est orphelin quand son objet raw n'est plus en base.
+        index_raw=True,
         writable=False,
         produced_by=("retain_asset", "enrich_asset", "refresh_assets"),
         is_schema=True,
