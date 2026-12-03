@@ -385,7 +385,7 @@ def _document(rel: str, raw: bytes) -> dict[str, Any]:
 
 def _request_of(model: HttpRequestModel) -> dict[str, Any]:
     """La requête préremplie : l'URL sans ses paramètres, rangés à part ; le corps JSON
-    lu comme valeur. Une URL de serveur relative (`/api/v3`) reste relative : l'écran
+    lu comme valeur. Une URL de serveur relative (`/api/v1`) reste relative : l'écran
     demande de la compléter."""
     url = model.url
     if url.startswith("http:///"):  # `parse_curl` ajoute « http:// » sans schéma
