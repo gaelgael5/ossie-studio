@@ -1169,6 +1169,7 @@ export const fr = {
     draftTreeLabel: 'Fichiers du brouillon',
     draftBlock_cartographie: 'Cartographie',
     draftBlock_contrats: 'Contrats',
+    'draftBlock_contrats-imports': 'Contrats d’import',
     draftBlock_domaines: 'Domaines',
     draftBlock_governance: 'Gouvernance',
     draftBlock_referentiels: 'Référentiels',

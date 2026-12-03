@@ -1166,6 +1166,7 @@ export const en = {
     draftTreeLabel: 'Draft files',
     draftBlock_cartographie: 'Cartography',
     draftBlock_contrats: 'Contracts',
+    'draftBlock_contrats-imports': 'Import contracts',
     draftBlock_domaines: 'Domains',
     draftBlock_governance: 'Governance',
     draftBlock_referentiels: 'Reference data',

@@ -185,6 +185,8 @@ function Summary({ files, conflicts }: { files: readonly DraftFile[]; conflicts:
 const BLOCKS: readonly { key: string; dir: string | null }[] = [
   { key: 'cartographie', dir: 'cartographie' },
   { key: 'contrats', dir: 'contrats' },
+  // Contrats d'import (ticket 7b164d3f) : `contrats-imports/<clé>/`, hors de l'espace Contrats.
+  { key: 'contrats-imports', dir: 'contrats-imports' },
   { key: 'domaines', dir: 'domaines' },
   { key: 'governance', dir: 'governance' },
   { key: 'referentiels', dir: 'referentiels' },
