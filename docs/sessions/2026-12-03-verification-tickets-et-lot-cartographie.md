@@ -5,8 +5,10 @@ après un reset ; elle fait suite à `2026-12-02-sauvegarde-brouillon-et-diagram
 dont les **règles de Gael restent valables** (fusion sur `dev` décidée par Gael, pas de PR
 sans sa demande, jamais `--force` ni rebase, pas deux suites pytest en même temps…).
 
-Branche de travail : `claude/eloquent-newton-m6qqf0` (partie de `origin/dev` à `81cad66`,
-poussée ; aucune fusion vers `dev`, c'est Gael qui décide).
+Branche de travail : `claude/eloquent-newton-m6qqf0` (partie de `origin/dev` à `81cad66`).
+**État final** : PR gaelgael5/ossie-studio#43 vers `dev` fusionnée par Gael (36a381d, fusion
+avec tous les commits) ; la branche est avancée sur `dev` (avance rapide, sans force) et
+poussée. Tout le travail du jour est donc dans `dev`.
 
 ## Ce qui a été fait
 
@@ -143,6 +145,11 @@ PR vers `dev` à la fin de ce lot.
   - backend complet : 2 911 passés, aucun échec ;
   - frontend : tsc et eslint propres, 97 tests ciblés passés (définitions, contrats, traductions).
 
+- **PR** gaelgael5/ossie-studio#43 (37 commits, 22 tickets), ouverte à la demande de Gael
+  (« quand tu as finis tu récupère la branche de dev tu merges et tu pousses une PR »),
+  **fusionnée par Gael** dans `dev` (36a381d). Les statuts docflow restent en_review (bugs
+  en_cours) : le passage en Done est décidé par Gael.
+
 ## Questions ouvertes pour Gael
 1. 4ddec033 : « Depuis raw » demande aussi `sources:read` ; « Cartographie : modifier » doit-il
    suffire (route propre à la cartographie) ?
@@ -152,8 +159,26 @@ PR vers `dev` à la fin de ce lot.
 4. ccb505f1 : plusieurs instances d'Ossie (pas de verrou entre les passes) ?
 5. ccb505f1 : enregistrer la surveillance repasse la vue en « Fusionnée » ; l'exclure de la règle ?
 6. a512d8c3 : créer un ticket pour la réserve de gouvernance (`mergeViewBeforeWrite`) ?
+7. Passer en Done les tickets fusionnés par la PR #43 (tous en_review ; bugs 00e3c301 et
+   6b5aa6d4 en_cours) ? Un seul passage en lot, sauf la clôture 7f8b44a8.
+8. Clôture de l'epic « Définitions d'entreprise » (7f8b44a8), **avec Gael** : ses 3 questions,
+   dont « la section « Employé dans » est-elle ce qui était attendu de « à chaque
+   enregistrement de document text markdown et description » ? ».
+9. Étendre le repérage du glossaire aux autres descriptions (types, modèles, référentiels,
+   éléments de séquence) maintenant, ou décider à la clôture ?
+10. b81d7bf6 : pas de contrôle de l'index sur les liens des séquences (pour ne pas signaler deux
+    fois un même lien cassé, ni rendre bloquante une simple alerte) ; ça convient ?
+11. 00e3c301 : créer les 3 tickets issus des constats de l'agent ?
+12. 9b17aa42 (étude PlantUML) : passer en Done ?
+13. urban-plantuml (questions recopiées dans les tickets) : autres bibliothèques que C4 et
+    ArchiMate ; poids de 1,65 Mo compressé chargé à la demande ; copier dans raw les `.iuml`
+    inclus ?
 
 ## Reste à faire
+- Clôture 7f8b44a8 avec Gael (prérequis livrés : tickets 1 à 5 et 5 bis de l'epic).
+- urban-plantuml (epic 2e49b8e4) : rien ne démarre sans le feu vert de Gael ; le ticket 1
+  attend la création du dépôt `gaelgael5/urban-plantuml`. Ticket Ossie fb2f7db1 : attend la
+  publication du paquet.
 - 9f2bbf44 : attend la version d'urban-http qui porte la clé d'API et OAuth2 (Gael).
 - À la sortie d'urban-sequence avec 66c47235 : monter la version et poser les deux variables
   des barres d'activation dans `styles.css`.
@@ -165,3 +190,8 @@ PR vers `dev` à la fin de ce lot.
   `copilot`) qui manquait.
 - Statut docflow : sonder avec `expected_version=999`, lire `error_detail.version`, renvoyer.
 - Les worktrees d'agents sont exclus localement (`.git/info/exclude`), pas dans `.gitignore`.
+- Après un redémarrage du conteneur : relancer PostgreSQL ; un worktree d'agent reste
+  verrouillé par le processus disparu (`git worktree unlock` avant `git worktree remove`) ; le
+  travail non commité d'un agent se sauve par un commit provisoire sur la branche du worktree.
+- PR : `gh api repos/gaelgael5/ossie-studio/pulls -X POST -f base=dev -f head=… -F body=@fichier`
+  (`gh pr` ne marche pas ici : GraphQL refusé).
