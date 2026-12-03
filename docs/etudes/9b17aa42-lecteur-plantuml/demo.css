@@ -1,0 +1,104 @@
+/* Page de démonstration de l'étude 9b17aa42 : tokens repris de frontend/src/styles.css. */
+:root {
+  --bg: #f1f5f7;
+  --panel: #ffffff;
+  --border: #d3dde3;
+  --border-strong: #b4c3cc;
+  --text: #0d1c26;
+  --muted: #4f626e;
+  --surface-muted: #e6edf1;
+  --primary: #0b6e6a;
+  --danger-fg: #b42318;
+  --danger-bg: #fdecec;
+  --success: #1e7a3c;
+  --warn-bg: #fdf6e3;
+  --warn-fg: #7b6115;
+  --warn-border: #f0e2bb;
+  --mono: ui-monospace, 'IBM Plex Mono', SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 24px 16px 48px;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 'IBM Plex Sans', system-ui, sans-serif;
+}
+main { max-width: 1760px; margin: 0 auto; }
+h1 { font-size: 24px; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 0; }
+h3 { font-size: 15px; margin: 0 0 6px; }
+h4 { font-size: 13px; margin: 0 0 4px; font-family: var(--mono); text-transform: uppercase; letter-spacing: .04em; }
+p { margin: 4px 0 8px; }
+a { color: var(--primary); }
+.chapeau { color: var(--muted); max-width: 980px; }
+.reseau {
+  display: inline-block;
+  margin: 8px 0 16px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.reseau.ok { border-color: var(--success); color: var(--success); }
+.reseau.ko { border-color: var(--danger-fg); color: var(--danger-fg); background: var(--danger-bg); }
+article.cas {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 16px;
+  margin: 0 0 20px;
+}
+.source { color: var(--muted); font-size: 13px; }
+.pistes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+@media (max-width: 1100px) { .pistes { grid-template-columns: 1fr; } }
+section.piste { border: 1px solid var(--border); border-radius: 4px; padding: 12px; min-width: 0; }
+section.piste.recommandee { border-color: var(--primary); border-width: 2px; }
+.etiquette {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  margin-right: 6px;
+  vertical-align: 2px;
+  background: var(--surface-muted);
+  color: var(--muted);
+}
+.recommandee .etiquette { background: var(--primary); color: #fff; }
+.meta { color: var(--muted); font-size: 13px; font-family: var(--mono); }
+.avert {
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-fg);
+  border-radius: 3px;
+  padding: 8px 10px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.avert ul { margin: 0; padding-left: 18px; }
+.avert.vide { background: var(--surface-muted); border-color: var(--border); color: var(--muted); }
+.erreur { background: var(--danger-bg); color: var(--danger-fg); border-radius: 3px; padding: 8px 10px; font-size: 13px; }
+.rendu { overflow: auto; border-top: 1px solid var(--border); padding-top: 8px; background: #fff; }
+.rendu svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+details { margin-top: 8px; font-size: 13px; }
+details pre {
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--surface-muted);
+  padding: 8px;
+  overflow: auto;
+  max-height: 360px;
+  white-space: pre;
+}
+table.synthese { border-collapse: collapse; width: 100%; font-size: 13px; background: var(--panel); margin-bottom: 20px; }
+table.synthese th, table.synthese td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; vertical-align: top; }
+table.synthese th { font-family: var(--mono); font-size: 12px; text-transform: uppercase; background: var(--surface-muted); }
+td.ok { color: var(--success); font-weight: 600; }
+td.ko { color: var(--danger-fg); font-weight: 600; }
+td.partiel { color: var(--warn-fg); font-weight: 600; }
+pre.source-repli { font-family: var(--mono); font-size: 11px; background: var(--surface-muted); padding: 6px; max-height: 200px; overflow: hidden; white-space: pre; margin: 6px 0 0; }
+.vignette { max-height: 260px; overflow: hidden; }
+.vignette svg { max-height: 250px; width: auto; max-width: 100%; }
