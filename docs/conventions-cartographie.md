@@ -513,6 +513,13 @@ de document, rattachement écrit dans le document, import possible non rattaché
   Les références s'écrivent `<type>/<CLÉ>`, comme les extrémités d'une relation. L'annexe
   est réécrite sur son texte (seules les lignes qui changent bougent : descriptions,
   commentaires et clés inconnues sont gardés).
+- **Marqueur de lien sur le dessin** (ticket 481c0dc1, urban-sequence 0.2.0) : le composant
+  montre un pictogramme sur chaque élément dont l'entrée porte sa clé réservée
+  `link: { ref, label }`. Ossie n'écrit **jamais** `link` dans le fichier : c'est une vue de
+  `objet` et `flux`, calculée à l'ouverture avec le nom à jour (libellé comme dans la
+  grille), tenue à jour quand la grille change le lien, et retirée à l'enregistrement
+  (`frontend/src/cartographie/sequenceLinks.ts`). Un `link` posé par un autre outil (autre
+  `ref`) est gardé tel quel. Une référence introuvable n'a pas de marqueur.
 - **Participants** : un objet de **n'importe quel type** (Gael, 2 décembre 2026 : « on
   laisse ouvert » ; ticket de rappel « Participants d'une séquence : quels types d'objets
   autoriser »).

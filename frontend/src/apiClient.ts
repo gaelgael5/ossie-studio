@@ -2990,6 +2990,11 @@ export interface CartoSequenceReference {
   cle: string
   nom: string
   type: string
+  /** Libellé du type (marqueur de lien sur le dessin). */
+  type_label?: string
+  /** Extrémités d'une relation, noms à jour (absentes pour un objet). */
+  source_name?: string | null
+  target_name?: string | null
 }
 
 /** Ce que reçoit l'éditeur `urban-sequence` à l'ouverture (`setSource({ mermaid, extend })`). */
