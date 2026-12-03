@@ -314,6 +314,25 @@ class Sequence:
         """Les messages reliés à une relation Flux (`reference`, ou l'ancienne `flux`)."""
         return len([lk for lk in self.links if lk.kind == FLOW_KEY])
 
+    def designations(self) -> list[str]:
+        """Les objets que l'annexe cite, tels qu'écrits et sans doublon : l'objet détaillé,
+        les objets liés au diagramme, puis le lien complet de chaque item (`type/CLÉ`, ou
+        la clé seule d'une ancienne clé sans type)."""
+        cited = [
+            self.detail_of,
+            *(r.designation for r in self.diagram_references),
+            *(lk.designation for lk in self.links if lk.complete),
+        ]
+        return [d for d in dict.fromkeys(cited) if d]
+
+
+def annex_sequence(annex: dict[str, Any]) -> Sequence:
+    """Une séquence vue par sa seule annexe (`parse_annex`), sans son diagramme : nom,
+    objet détaillé, objets liés au diagramme et liens des items, entrées orphelines
+    comprises (la sorte d'un lien demande le diagramme : elle reste vide). Ce que l'index
+    des documents lit de l'annexe (ticket b81d7bf6), fonction du seul fichier."""
+    return Sequence("", annex, _links(annex, set(), set()))
+
 
 def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""

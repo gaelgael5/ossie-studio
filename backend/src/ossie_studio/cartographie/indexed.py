@@ -32,6 +32,7 @@ CARTO_TYPES = ("carto_type", "carto_objet")
 TEXT_FACT = "carto_text"
 PROCESS_FACT = "process"
 DECISION_FACT = "decision"
+SEQUENCE_FACT = "sequence_text"
 
 
 def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
@@ -41,7 +42,12 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
     - un modèle, son graphique, un fichier de règles : leur texte (`carto_text`). Leurs
       problèmes dépendent de toute la cartographie : ils se calculent à la lecture ;
     - un processus BPMN : ce que sa liste en montre (`process`, `process_summary`) ;
-    - une décision DMN : de même (`decision`, `decision_summary`, ticket 970e183d)."""
+    - une décision DMN : de même (`decision`, `decision_summary`, ticket 970e183d) ;
+    - les deux fichiers d'une séquence, le diagramme et son annexe : leur texte exact
+      (`sequence_text`, ticket b81d7bf6 ; None s'il n'est pas en UTF-8). Ce que la liste
+      en montre dépend des deux fichiers, et sa version est l'empreinte des deux fichiers
+      tels quels (`document_type_stores.sequence_content`) : les fins de ligne restent
+      celles du fichier."""
     from ossie_studio.cartographie.decision import (
         DECISION_SUFFIX,
         DECISIONS_DIR,
@@ -55,6 +61,7 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
         RULES_SUFFIX,
     )
     from ossie_studio.cartographie.process import PROCESS_SUFFIX, PROCESSES_DIR, process_summary
+    from ossie_studio.cartographie.sequence import ANNEX_SUFFIX, SEQUENCE_SUFFIX, SEQUENCES_DIR
 
     folder, _, name = path.rpartition("/")
     if folder == MODELS_DIR and name.endswith((MODEL_SUFFIX, GRAPHIC_SUFFIX)):
@@ -74,6 +81,12 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
         except UnicodeDecodeError:
             return {DECISION_FACT: {"readable": False}}
         return {DECISION_FACT: decision_summary(text)}
+    # Une séquence (ticket b81d7bf6) : le texte exact de ses deux fichiers.
+    if folder == SEQUENCES_DIR and name.endswith((SEQUENCE_SUFFIX, ANNEX_SUFFIX)):
+        try:
+            return {SEQUENCE_FACT: data.decode("utf-8")}
+        except UnicodeDecodeError:
+            return {SEQUENCE_FACT: None}
     return None
 
 

@@ -66,6 +66,7 @@ _FORMAT_CODES = frozenset(
         "carto_decision_not_dmn",
         "carto_decision_invalid",
         "carto_sequence_not_mermaid",
+        "carto_sequence_unreadable",
         "carto_sequence_annex_unreadable",
         "carto_sequence_invalid",
         "carto_sequence_key_invalid",

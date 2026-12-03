@@ -359,6 +359,36 @@ def test_la_validation_avant_publication_voit_les_sequences(root: Path) -> None:
     assert found == [("error", "sequence_flow_unknown")]
 
 
+_REFERENCE = "    reference:\n      cle: {key}\n      type: application\n"
+_PARTICIPANT_ABSENT = "items:\n  C:\n" + _REFERENCE.format(key="APP-ABSENTE")
+_MESSAGE_NOT_FLOW = "items:\n  m-7f3a:\n" + _REFERENCE.format(key="APP-ERP")
+
+
+@pytest.mark.parametrize(
+    ("mermaid", "annex", "expected"),
+    [
+        # Le Mermaid se lit sans erreur (parseur du paquet urban-sequence).
+        ("sequenceDiagram\n  alt x\n  A->>B: y\n", None, ("error", "sequence_unreadable")),
+        # Chaque participant lié pointe vers un objet existant.
+        (CONTRACT, _PARTICIPANT_ABSENT, ("error", "sequence_object_unknown")),
+        # Chaque message lié pointe vers une relation Flux existante.
+        (CONTRACT, _MESSAGE_NOT_FLOW, ("error", "sequence_flow_not_flow")),
+        # Une entrée d'annexe sans item du diagramme : signalée, sans bloquer.
+        (CONTRACT, "items:\n  Z:\n    description: x\n", ("warning", "sequence_item_orphan")),
+    ],
+)
+def test_la_validation_propre_aux_sequences(
+    root: Path, mermaid: str, annex: str | None, expected: tuple[str, str]
+) -> None:
+    """Ticket b81d7bf6 (« Écarts ») : ce que la règle « carto » de la publication contrôle
+    d'une séquence, une seule fois par problème."""
+    from ossie_studio.doc_index.rules import CartoRule
+
+    _put(root, "SEQ-A", mermaid, annex)
+    found = [(f.level, f.message_code) for f in CartoRule().check(root) if "sequences/" in f.path]
+    assert found == [expected]
+
+
 def test_origine_d_une_sequence_importee_depuis_raw() -> None:
     """Ticket 4ddec033 : l'origine (source, chemin de la copie sous `raw/diagrams/`) est
     une clé d'Ossie à la racine de l'annexe ; incomplète ou mal formée, elle est ignorée."""

@@ -39,7 +39,8 @@ champs filtrables et les références sortantes.
 
 Références retenues aujourd'hui : extrémités d'une relation et type d'un objet, types
 cibles ajoutés d'un type, référentiels d'un fichier d'extension de type, chemins d'un
-modèle (objets, règles, graphique), objets rattachés à un processus BPMN, schéma d'une
+modèle (objets, règles, graphique), objets rattachés à un processus BPMN, objets cités
+par l'annexe d'une séquence (sans la règle `references`, voir plus bas), schéma d'une
 extension raw, datasets cités par une relation ou une référence de domaine. Une
 référence à un document du même fichier n'en est pas une.
 
@@ -336,6 +337,38 @@ chaque valeur en entier ; sans elles, il faudrait relire `valeurs.json`).
 - `index_facts` accepte plusieurs préfixes (un modèle lit ses règles dans un autre
   dossier). Listes `carto_modele`, `carto_graphique`, `carto_regles`, `processus` par
   l'index. `INDEXER_VERSION` 9.
+
+## Diagrammes de séquence dans l'index (ticket b81d7bf6)
+
+Une séquence est un couple de fichiers de `cartographie/sequences/` : le diagramme
+Mermaid `<clé>.mmd` et son annexe facultative `<clé>.extend.yaml` (seuls ces deux
+noms : `list_sequences` ne lit pas de sous-dossier ni d'autre extension).
+
+- **Documents** : chacun des deux fichiers est indexé comme le document `sequence` de sa
+  clé (`fields.part` : `diagram` ou `annex`). Le diagramme porte la clé
+  `sequence:<CLÉ>` et dit s'il se lit (`readable`, parseur du paquet urban-sequence) ;
+  l'annexe porte le nom de la séquence (`nom` : la recherche la retrouve par son nom,
+  page de publication comprise) et l'objet détaillé (`detail_of`). Une annexe seule
+  n'est pas une séquence : elle ne porte pas la clé.
+- **Références** : l'annexe cite l'objet détaillé, les objets liés au diagramme
+  (`diagram.references`) et le lien de chaque participant et message (`reference`, ou
+  les anciennes clés `objet` et `flux`), écrits comme une extrémité de relation
+  (`type/CLÉ`, ou clé seule). Elles servent à la recherche inverse et remettent l'annexe
+  `a_valider` quand un objet cité change. Le type de document ne déclare **pas** la règle
+  `references` : la règle « carto » contrôle déjà ces références avec le diagramme
+  (entrée d'annexe orpheline, objet retrouvé par sa clé seule) ; une référence cassée
+  n'est signalée qu'une fois, sur le diagramme.
+- **Faits** (`cartographie/indexed.py`, `sequence_text`) : le texte **exact** des deux
+  fichiers (fins de ligne gardées ; None s'il n'est pas en UTF-8), car la version d'une
+  séquence est l'empreinte des deux fichiers tels quels.
+- **Liste** : `list_documents` lit les séquences dans l'index (`index_lister`,
+  `index_facts` : `cartographie/sequences/`, `index_types` : types et objets, pour le
+  filtre `detail_of`), par le même calcul que la lecture des fichiers (`_sequences`,
+  `sequence_content`) : mêmes champs de la vignette, même version que `read_document`.
+  L'annexe est un fichier lié du document (`related`). Un fichier qui n'est pas en
+  UTF-8 : séquence illisible, sans version.
+- **Page de publication** : un problème du diagramme ou de l'annexe mène à la page de la
+  séquence. `INDEXER_VERSION` 19.
 
 ## Un seul index : l'Explorateur raw lit l'index des documents (ticket ae14a99b)
 

@@ -43,7 +43,7 @@ from ossie_studio.cartographie.diagram import (
 )
 from ossie_studio.cartographie.model import is_valid_key, object_path, type_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
-from ossie_studio.cartographie.sequence import sequence_path
+from ossie_studio.cartographie.sequence import SEQUENCES_DIR, sequence_path
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.contrats.format import CONTRATS_DIR
 from ossie_studio.domains.documents import DOMAINS_DIR
@@ -654,6 +654,9 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     ),
     DocumentType(
         name="sequence",
+        # Pas de `references` (ticket b81d7bf6) : l'annexe cite ses objets dans l'index, mais
+        # la règle « carto » les contrôle déjà avec le diagramme (entrée orpheline, clé
+        # seule retrouvée) ; une référence cassée n'est pas signalée deux fois.
         validation=(_CARTO,),
         description=(
             "A sequence diagram: pure Mermaid (sequenceDiagram) and its annex (description, "
@@ -671,6 +674,10 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_sequence,
         store=stores.SequenceStore(),
         lister=lists.sequences,
+        index_lister=lists.sequences_indexed,
+        # Le filtre `detail_of` retrouve l'objet détaillé dans la cartographie de l'index.
+        index_types=("carto_type", "carto_objet"),
+        index_facts=f"{SEQUENCES_DIR}/",
         list_filters=(lists.SEQUENCE_DETAIL_OF,),
     ),
     DocumentType(

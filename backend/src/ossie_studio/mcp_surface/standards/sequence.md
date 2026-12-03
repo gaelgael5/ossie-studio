@@ -40,7 +40,8 @@ Content — an object with two fields:
   (`read_document` returns the `reference`), and any write of the annex replaces them by
   `reference`: a write that still sends `objet` or `flux` is accepted and converted. Never send
   both for the same item.
-- Refusals name the item in cause: `sequence_not_mermaid`, `sequence_annex_unreadable`,
+- Refusals name the item in cause: `sequence_not_mermaid`, `sequence_unreadable` (the Mermaid
+  does not parse; the detail gives the line), `sequence_annex_unreadable`,
   `sequence_annex_version_unknown`, `sequence_detail_unknown`, `sequence_detail_not_sequence`,
   `sequence_object_unknown`, `sequence_object_not_on_participant`, `sequence_flow_unknown`,
   `sequence_flow_not_flow` (the message's reference is not a Flow relationship),

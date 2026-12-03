@@ -648,7 +648,10 @@ de document, rattachement écrit dans le document, import possible non rattaché
 - **Surface MCP** (document de type `sequence`, `mcp_surface/document_type_stores.py`,
   standard `standards/sequence.md`) : lit et écrit `reference` ; une annexe à anciennes
   clés est rendue convertie à la lecture (le fichier n'est pas réécrit), et toute écriture
-  la convertit.
+  la convertit. `list_documents` lit les séquences dans l'index des documents.
+- **Index des documents** (ticket b81d7bf6) : le diagramme et l'annexe sont indexés comme
+  le document `sequence` de leur clé ; l'annexe porte le nom et les références (voir
+  `conventions-index-documents.md`, « Diagrammes de séquence dans l'index »).
 
 ### L'éditeur d'une séquence
 

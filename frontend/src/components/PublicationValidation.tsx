@@ -33,6 +33,9 @@ export function documentPath(documentType: string | null, identity: Record<strin
       return text('slug') ? `/cartographie/modeles/${text('slug')}` : null
     case 'processus':
       return text('key') ? `/cartographie/processus/${text('key')}` : null
+    // Le diagramme ou l'annexe d'une séquence (ticket b81d7bf6) : la page de la séquence.
+    case 'sequence':
+      return text('key') ? `/cartographie/sequences/${text('key')}` : null
     case 'referentiel_modele':
     case 'referentiel_valeur':
       return text('referentiel') ? `/referentiels/${text('referentiel')}` : null

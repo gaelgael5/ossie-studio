@@ -40,6 +40,12 @@ rédigés (`contrats/indexed.py`).
 genre, le fichier d'origine, ses éléments nommés et son texte, pour qu'une recherche sur
 un nom de composant trouve les diagrammes qui le citent (`sources/diagrams.py`).
 
+**Séquences** (ticket b81d7bf6) : une séquence de la cartographie est un couple de
+fichiers, chacun indexé comme le document `sequence` de sa clé : le diagramme Mermaid
+(`.mmd`) porte la clé ; l'annexe (`.extend.yaml`) porte le nom, l'objet détaillé et les
+références vers la cartographie. Pour la liste, l'index garde le texte exact des deux
+fichiers (`cartographie/indexed.py`).
+
 **Cartographie** (ticket 06171fd3, la recherche passe par l'index) : un type et un objet
 sont aussi lus par le service de la cartographie (`parse_type`, `parse_object`), aux
 mêmes chemins que `read_cartographie` ; leurs champs gardent ce qu'il en lit
@@ -62,8 +68,9 @@ from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
 # 18 : `x-details` d'un type gardé en liste (ticket 2e089666) ; diagrammes PlantUML et
-# Mermaid (ticket ee2949c2).
-INDEXER_VERSION = 18
+# Mermaid (ticket ee2949c2). 19 : diagrammes de séquence de la cartographie (ticket
+# b81d7bf6).
+INDEXER_VERSION = 19
 
 ANY_TYPE = "*"
 
@@ -294,6 +301,47 @@ def _decision(m: re.Match[str], data: bytes) -> IndexedFile:
     return IndexedFile([document], [doc_key("decision", key)], refs)
 
 
+def _sequence(m: re.Match[str], data: bytes) -> IndexedFile:
+    """Le diagramme d'une séquence (`<clé>.mmd`, ticket b81d7bf6) : le document `sequence`
+    de sa clé, qu'il porte ; lisible ou non par le parseur du paquet urban-sequence. Son
+    nom, l'objet qu'il détaille et ses liens vivent dans l'annexe (`_sequence_annex`)."""
+    from ossie_studio.cartographie.sequence import is_sequence_diagram
+
+    key = m["stem"].upper()
+    try:
+        readable = is_sequence_diagram(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        readable = False
+    fields = {"part": "diagram", "readable": readable}
+    document = IndexedDocument("sequence", {"key": key}, key, fields)
+    return IndexedFile([document], [doc_key("sequence", key)], [])
+
+
+def _sequence_annex(m: re.Match[str], data: bytes) -> IndexedFile:
+    """L'annexe d'une séquence (`<clé>.extend.yaml`, ticket b81d7bf6) : le même document
+    `sequence`, car c'est elle qui porte le nom (la recherche retrouve la séquence par son
+    nom) et l'objet détaillé. Elle cite l'objet détaillé, les objets liés au diagramme et
+    ceux des participants et des messages. La clé `sequence:<CLÉ>` reste au diagramme :
+    une annexe seule n'est pas une séquence.
+
+    Ces références ne passent pas par la règle des références de l'index (le type de
+    document ne la déclare pas) : la règle « carto » les contrôle déjà, avec le diagramme
+    (entrée orpheline, clé seule retrouvée), sans les signaler deux fois."""
+    from ossie_studio.cartographie.errors import CartographieError
+    from ossie_studio.cartographie.sequence import annex_sequence, parse_annex
+
+    key = m["stem"].upper()
+    try:
+        sequence = annex_sequence(parse_annex(data.decode("utf-8")))
+    except (CartographieError, UnicodeDecodeError):
+        fields: dict[str, Any] = {"part": "annex", "readable": False}
+        return IndexedFile([IndexedDocument("sequence", {"key": key}, key, fields)])
+    refs = [ref for d in sequence.designations() if (ref := carto_ref(d))]
+    fields = {"part": "annex", "readable": True, "detail_of": sequence.detail_of}
+    document = IndexedDocument("sequence", {"key": key}, sequence.name or key, fields)
+    return IndexedFile([document], [], refs)
+
+
 def _referentiel_modele(m: re.Match[str], data: bytes) -> IndexedFile:
     name = m["name"]
     doc = _mapping(_yaml(data))
@@ -509,6 +557,11 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
     ),
     (re.compile(r"^cartographie/processus/(?P<stem>[a-z0-9-]+)\.bpmn$"), _processus),
     (re.compile(r"^cartographie/decisions/(?P<stem>[a-z0-9-]+)\.dmn$"), _decision),
+    (re.compile(r"^cartographie/sequences/(?P<stem>[a-z0-9-]+)\.mmd$"), _sequence),
+    (
+        re.compile(r"^cartographie/sequences/(?P<stem>[a-z0-9-]+)\.extend\.yaml$"),
+        _sequence_annex,
+    ),
     (
         re.compile(rf"^referentiels/(?P<name>{_SLUG})/modele\.schema\.yaml$"),
         _referentiel_modele,
