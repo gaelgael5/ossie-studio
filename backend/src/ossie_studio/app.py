@@ -47,12 +47,14 @@ from ossie_studio.api.companions_admin import router as api_companions_admin_rou
 from ossie_studio.api.companions_me import router as api_companions_me_router
 from ossie_studio.api.connections import router as api_connections_router
 from ossie_studio.api.contrats import router as api_contrats_router
+from ossie_studio.api.contrats_migrate import router as api_contrats_migrate_router
 from ossie_studio.api.credentials import router as api_credentials_router
 from ossie_studio.api.curation import router as api_curation_router
 from ossie_studio.api.curation_assets import router as api_curation_assets_router
 from ossie_studio.api.curation_links import router as api_curation_links_router
 from ossie_studio.api.db_connections import router as api_db_connections_router
 from ossie_studio.api.domains import router as api_domains_router
+from ossie_studio.api.draft_revert import router as api_draft_revert_router
 from ossie_studio.api.drafts import router as api_drafts_router
 from ossie_studio.api.governance import certifications_router as api_certifications_router
 from ossie_studio.api.governance import router as api_governance_router
@@ -92,6 +94,7 @@ from ossie_studio.companions.copilot import CopilotRuntime
 from ossie_studio.companions.service import db_purge_companion_tokens, resolve_companion_token
 from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.config import Settings
+from ossie_studio.contrats import rules as _contract_rules  # noqa: F401 — règle de publication des contrats
 from ossie_studio.crypto import CryptoService
 from ossie_studio.db import create_pool
 from ossie_studio.db.migrate import run_migrations
@@ -285,6 +288,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_decisions_router)
     app.include_router(api_cartographie_sequences_router)
     app.include_router(api_contrats_router)
+    app.include_router(api_contrats_migrate_router)
     app.include_router(api_referentiel_imports_router)
     app.include_router(api_cartographie_imports_router)
     # Éditeur de template JSLT (urban-json-editor, comme Miles) : ses assets sous /api,
@@ -324,6 +328,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_space_teams_router)
     app.include_router(api_credentials_router)
     app.include_router(api_drafts_router)
+    app.include_router(api_draft_revert_router)
     app.include_router(api_publish_router)
     app.include_router(api_shelf_router)
     app.include_router(api_reviews_router)

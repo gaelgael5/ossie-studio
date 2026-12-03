@@ -7672,3 +7672,9 @@ body.split-dragging {
   overflow: auto;
   white-space: pre-wrap;
 }
+
+/* Annuler une modification du brouillon (ticket 0016cb80) : le geste suit l'en-tête d'un
+   dossier ou d'un bloc, sans en faire partie (deux boutons distincts). */
+.draft-tree-head { flex-wrap: nowrap; }
+.draft-tree-head > .draft-tree-toggle { flex: 1; min-width: 0; }
+.draft-revert { padding-inline: 0.4rem; }

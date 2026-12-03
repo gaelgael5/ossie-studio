@@ -444,9 +444,10 @@ async def test_conflit_asset_modifie_ailleurs_garder_ou_supprimer(
     assert forge_read(sp, "sources/app/assets/order.extend.yaml") is None
 
 
-async def test_contrat_lie_signale_sans_bloquer(app: FastAPI, sp: ApiSpace) -> None:
-    """Constat du ticket 4de5cdde : une version de contrat dont la source disparaît est
-    signalée dans l'espace Contrats ; la validation du brouillon ne la bloque pas."""
+async def test_contrat_lie_bloque_la_publication(app: FastAPI, sp: ApiSpace) -> None:
+    """Ticket 8557af9d (qui remplace le constat de 4de5cdde, « signalé sans bloquer ») :
+    une version de contrat dont la source disparaît bloque la publication, jusqu'à sa
+    migration dans l'espace Contrats ou son retrait."""
     from ossie_studio.contrats.format import Contract, ContractVersion, dump_contract
 
     files = _published_with_asset()
@@ -464,5 +465,9 @@ async def test_contrat_lie_signale_sans_bloquer(app: FastAPI, sp: ApiSpace) -> N
     r = await sp.client.delete(f"{sp.base}/sources/app")
     assert r.status_code == 204, r.text
     await set_credential(app, sp)
+    ready = await _readiness(app, sp)
+    assert ready["reasons"] == ["validation_errors"]
+    removed = await sp.client.delete(f"{sp.base}/contrats/COMMANDES/versions/v1")
+    assert removed.status_code == 200, removed.text
     ready = await _readiness(app, sp)
     assert ready["reasons"] == []
