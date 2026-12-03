@@ -40,6 +40,7 @@ import { CartoSequencePage } from './cartographie/CartoSequencePage'
 import { ContratPage } from './contrats/ContratPage'
 import { ContratsPage } from './contrats/ContratsPage'
 import { CartoProcessPage } from './cartographie/CartoProcessPage'
+import { CartoLiaisonsPage } from './cartographie/CartoLiaisonsPage'
 import { CartoImportRunPage, ReferentielImportRunPage } from './imports/ImportRunPage'
 import { ReferentielsPage } from './pages/ReferentielsPage'
 import { SourceDetailPage } from './pages/SourceDetailPage'
@@ -181,6 +182,8 @@ function AppRoutes() {
         <Route path="/cartographie/processus/:key" element={gate('cartographie:read', <CartoProcessPage />)} />
         <Route path="/cartographie/decisions" element={gate('cartographie:read', <CartographiePage />)} />
         <Route path="/cartographie/decisions/:key" element={gate('cartographie:read', <CartoDecisionPage />)} />
+        {/* Page « Liaisons » : relations permises et existantes entre les types (ticket 12fd37ad). */}
+        <Route path="/cartographie/liaisons" element={gate('cartographie:read', <CartoLiaisonsPage />)} />
         {/* Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e). */}
         <Route path="/contrats" element={gate('contrats:read', <ContratsPage />)} />
         <Route path="/contrats/:key" element={gate('contrats:read', <ContratPage />)} />

@@ -7054,6 +7054,31 @@ body.split-dragging {
 .carto-matrix-only { gap: 6px; align-items: center; font-size: 0.85rem; }
 .carto-matrix-counted { border-top: 1px solid var(--border); padding-top: 10px; gap: 6px; }
 .carto-matrix-counted-list { list-style: none; margin: 0; padding: 0; gap: 4px; }
+/* En-tête non cliquable de la grille (page « Liaisons »). */
+.carto-matrix-head.carto-matrix-head-static { cursor: default; color: var(--text); }
+.carto-matrix-head.carto-matrix-head-static:hover { text-decoration: none; }
+/* Page « Liaisons » (ticket 12fd37ad) : la grille de la vue « Matrice », plus haute ; une
+   case porte des lettres (permises) ou des nombres par type de relation (reliées). */
+.carto-liaisons-wrap { max-height: 70vh; }
+.carto-matrix-cell.carto-liaison-cell { line-height: 1.25; padding: 6px 8px; white-space: nowrap; font-weight: 400; }
+.carto-liaison-letters { display: inline-flex; gap: 4px; font-family: var(--mono); }
+.carto-liaison-letter { font-family: var(--mono); font-weight: 700; }
+.carto-liaison-letter-off { font-weight: 400; color: #4a5a63; }
+.carto-liaison-counts { display: flex; flex-direction: column; align-items: center; gap: 2px; font-weight: 600; }
+.carto-matrix-cell.carto-liaison-refused { outline: 2px dashed var(--danger); outline-offset: -4px; }
+.carto-liaison-warn { font-weight: 700; }
+.carto-liaison-refused-swatch { border: 2px dashed var(--danger); border-radius: 2px; }
+.carto-liaison-legend { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 16px; }
+.carto-liaison-legend li { display: flex; flex-direction: column; gap: 2px; }
+.carto-liaison-legend-head { gap: 6px; align-items: center; }
+.carto-liaison-legend-types, .carto-liaison-carrying { padding-left: 22px; }
+.carto-liaison-allowed { list-style: none; margin: 0; padding: 0; gap: 8px; }
+.carto-liaison-carrying { margin: 2px 0 0; }
+.carto-liaison-create { gap: 6px; border-top: 1px solid var(--border); padding-top: 10px; }
+.carto-liaison-create-line { gap: 8px; align-items: center; flex-wrap: wrap; }
+.carto-liaison-line { gap: 8px; align-items: center; flex-wrap: wrap; }
+.carto-liaison-outside { margin-top: 12px; font-size: 0.85rem; }
+.carto-liaison-outside summary { cursor: pointer; color: var(--muted); }
 /* Sankey (ticket f92a7f94) : rubans translucides, nœuds en barres ; survol : les rubans
    du nœud en évidence, les autres atténués ; ruban nul : trait en pointillé. */
 .carto-sankey { width: 100%; min-width: 0; overflow: hidden; }

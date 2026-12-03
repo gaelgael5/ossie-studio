@@ -2239,6 +2239,43 @@ export interface CartoPresentation {
   couleur_par?: string
 }
 
+/** Page « Liaisons » (ticket 12fd37ad) : une extrémité d'une relation existante. */
+export interface CartoLiaisonEnd {
+  ref: CartoRef
+  key: string
+  name: string
+  type: string
+}
+
+/** Une relation existante d'une case « Réellement reliées » ; `permise` faux : les règles
+ *  ne la permettent plus (signalée à la lecture, `relation_not_allowed`). */
+export interface CartoLiaisonRelation {
+  ref: CartoRef
+  key: string
+  name: string
+  type: string
+  source: CartoLiaisonEnd
+  cible: CartoLiaisonEnd
+  permise: boolean
+}
+
+/** Ce que montre la page « Liaisons » (ticket 12fd37ad), calculé par le serveur avec les
+ *  règles en place (table d'Archi, règle effective). Les couples vides ne sont pas rendus. */
+export interface CartoLiaisons {
+  /** Les types d'objet de l'espace (axes), par libellé. */
+  types: { slug: string; title: string; archimate: string; layer: string }[]
+  /** Les 11 relations ArchiMate, ordre du catalogue : lettre de la table d'Archi et types
+   *  de relation de l'espace qui la spécialisent. */
+  relations: { name: string; lettre: string; types: string[] }[]
+  relation_types: { slug: string; title: string; archimate: string }[]
+  /** Par couple : les relations ArchiMate permises et les écarts de la règle effective —
+   *  types de l'espace désactivés par le type source, ou ajoutés hors ArchiMate. */
+  permises: { source: string; cible: string; archimate: string[]; desactives: string[]; ajoutes: string[] }[]
+  reliees: { source: string; cible: string; types: { slug: string; relations: CartoLiaisonRelation[] }[]; non_permises: number }[]
+  /** Relations dont une extrémité n'est pas un type d'objet (une relation) : hors matrice. */
+  hors_matrice: CartoLiaisonRelation[]
+}
+
 /** Les données d'une vue « Matrice » (ticket a6024b5f), calculées par le serveur :
  *  `lignes[i].groupe` est l'index de son parent dans `groupes` (profondeur 2) ; une case
  *  porte les relations comptées. */
@@ -3937,6 +3974,9 @@ export const api = {
     apiFetch<{ readonly: boolean; types: CartoTypeSummary[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types`,
     ),
+  // Page « Liaisons » (ticket 12fd37ad) : relations permises et existantes entre les types.
+  getCartoLiaisons: (spaceId: string, branchId: string) =>
+    apiFetch<CartoLiaisons>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/liaisons`),
   // Le fichier que créerait l'ajout (chemin et contenu exacts) ; rien n'est écrit.
   previewCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails }) =>
     apiFetch<CartoTypePreview>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/apercu`, {

@@ -70,6 +70,25 @@ procédure de mise à jour dans `archi/README.md`). Code : `cartographie/rules.p
   autorise tous ; le regroupement, la jonction et toutes les relations sont permis
   partout.
 
+### La page « Liaisons » (ticket 12fd37ad)
+
+`/cartographie/liaisons` (menu « Cartographie ▾ », après Objets), lecture avec
+`cartographie:read`. Une matrice des **types d'objet** de l'espace (lignes : source,
+colonnes : cible ; les types de relation remplissent les cases), rendue par la grille de
+la vue « Matrice » (`MatrixGrid`, `MatrixView.tsx`). Route `GET …/cartographie/liaisons`
+(`api/cartographie_liaisons.py`), calcul `cartographie/liaisons.py`, sur la vue de la
+personne (brouillon compris) ; aucune règle n'y est refaite :
+
+- onglet « Permises par ArchiMate » : par couple, `allowed_relations` des deux types de
+  base (lettres de la table d'Archi : `c g i r v a n t f s o`), et les écarts de la règle
+  effective (`desactives`, `ajoutes`) ; une lettre est en gras quand un type de relation de
+  l'espace la porte pour ce couple, « + » signale un couple ajouté hors ArchiMate. Le
+  détail d'une case mène à « Nouvelle relation » entre deux objets du couple ;
+- onglet « Réellement reliées » : par couple et par type de relation, les relations
+  existantes ; une relation signalée `relation_not_allowed` à la lecture est mise en
+  évidence. Une relation dont une extrémité est une relation est listée à part
+  (`hors_matrice`).
+
 ## Un type de l'espace
 
 `cartographie/types/<slug>.schema.yaml` — un type ArchiMate et un nom donné par la

@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CartoMatrixData, CartoTreeTag, CartoView } from '../apiClient'
 import { RelatedDoc } from './RelationChevrons'
@@ -36,7 +37,8 @@ export const MATRIX_TIERS = [
   { background: '#0b6e6a', color: '#ffffff' },
 ] as const
 
-const tierOf = (count: number) => MATRIX_TIERS[Math.min(count, MATRIX_TIERS.length) - 1]
+/** Le palier d'une case qui compte `count` relations (au moins 1). */
+export const tierOf = (count: number) => MATRIX_TIERS[Math.min(count, MATRIX_TIERS.length) - 1]
 
 /** Présence seule : le fond unique d'une case reliée (celui du palier du milieu). */
 export const MATRIX_PRESENCE = MATRIX_TIERS[1]
@@ -175,6 +177,141 @@ export function MatrixEditor({ view, rank, relationTypes, objectTypes, disabled,
   )
 }
 
+/** Un en-tête de ligne, de colonne ou d'intertitre de la grille. */
+export interface MatrixHead {
+  /** Clé React, unique sur son axe. */
+  key: string
+  label: string
+  /** Texte au survol (le libellé par défaut). */
+  title?: string
+  /** Cliquable : un bouton (`aria-pressed` = `active`) ; sinon un simple libellé. */
+  onClick?: () => void
+  active?: boolean
+  /** Classe ajoutée à la cellule d'en-tête de colonne, ou à la ligne. */
+  className?: string
+}
+
+/** Une ligne : son en-tête, et l'intertitre du groupe auquel elle appartient. Un intertitre
+ * est montré au-dessus de la première ligne de son groupe (clé qui change). */
+export interface MatrixRowHead extends MatrixHead {
+  group?: MatrixHead
+}
+
+/** Une case : `null` vide, `'diag'` diagonale hachurée (non cliquable), sinon un bouton. */
+export type MatrixCell =
+  | null
+  | 'diag'
+  | {
+      content: ReactNode
+      ariaLabel: string
+      onClick: () => void
+      active?: boolean
+      title?: string
+      style?: CSSProperties
+      className?: string
+    }
+
+/** La grille d'une matrice, commune à la vue « Matrice » des relations et à la page
+ * « Liaisons » (ticket 12fd37ad) : en-têtes de lignes et de colonnes fixes, défilement
+ * dans la zone dans les deux sens, survol qui met en évidence la ligne et la colonne. */
+export function MatrixGrid({
+  label,
+  columns,
+  rows,
+  cell,
+  wrapClassName = '',
+}: {
+  label: string
+  columns: MatrixHead[]
+  rows: MatrixRowHead[]
+  cell: (row: number, column: number) => MatrixCell
+  wrapClassName?: string
+}) {
+  const { t } = useTranslation()
+  const [hover, setHover] = useState<{ row: number | null; col: number | null }>({ row: null, col: null })
+  const head = (h: MatrixHead, kind: string) =>
+    h.onClick ? (
+      <button
+        type="button"
+        className={`carto-matrix-head ${kind}${h.active ? ' active' : ''}`}
+        title={h.title ?? h.label}
+        aria-pressed={h.active ?? false}
+        onClick={h.onClick}
+      >
+        {h.label}
+      </button>
+    ) : (
+      <span className={`carto-matrix-head carto-matrix-head-static ${kind}`} title={h.title ?? h.label}>
+        {h.label}
+      </span>
+    )
+  const extra = (className?: string) => (className ? ` ${className}` : '')
+  return (
+    <div className={`carto-matrix-wrap${extra(wrapClassName)}`} onMouseLeave={() => setHover({ row: null, col: null })}>
+      <table className="carto-matrix" aria-label={label}>
+        <thead>
+          <tr>
+            <th scope="col" className="carto-matrix-corner">
+              <span className="sr-only">{t('cartoMatrixCorner')}</span>
+            </th>
+            {columns.map((c, j) => (
+              <th
+                key={c.key}
+                scope="col"
+                className={`${hover.col === j ? 'carto-matrix-hl' : ''}${extra(c.className)}`.trim() || undefined}
+                onMouseEnter={() => setHover({ row: null, col: j })}
+              >
+                {head(c, 'carto-matrix-colhead')}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => {
+            const startsGroup = r.group && (i === 0 || rows[i - 1].group?.key !== r.group.key)
+            return (
+              <Fragment key={r.key}>
+                {startsGroup && r.group ? (
+                  <tr className="carto-matrix-group">
+                    <th scope="rowgroup">{head(r.group, 'carto-matrix-grouphead')}</th>
+                    <td colSpan={columns.length} />
+                  </tr>
+                ) : null}
+                <tr className={`${hover.row === i ? 'carto-matrix-hl' : ''}${extra(r.className)}`.trim() || undefined}>
+                  <th scope="row" onMouseEnter={() => setHover({ row: i, col: null })}>
+                    {head(r, 'carto-matrix-rowhead')}
+                  </th>
+                  {columns.map((c, j) => {
+                    const spec = cell(i, j)
+                    const hl = hover.col === j ? ' carto-matrix-hl' : ''
+                    if (spec === 'diag') return <td key={c.key} className={`carto-matrix-diag${hl}`} aria-hidden="true" />
+                    if (spec === null) return <td key={c.key} className={`carto-matrix-empty${hl}`} onMouseEnter={() => setHover({ row: i, col: j })} />
+                    return (
+                      <td key={c.key} className={hl.trim() || undefined} onMouseEnter={() => setHover({ row: i, col: j })}>
+                        <button
+                          type="button"
+                          className={`carto-matrix-cell${spec.active ? ' active' : ''}${extra(spec.className)}`}
+                          style={spec.style}
+                          title={spec.title}
+                          aria-pressed={spec.active ?? false}
+                          aria-label={spec.ariaLabel}
+                          onClick={spec.onClick}
+                        >
+                          {spec.content}
+                        </button>
+                      </td>
+                    )
+                  })}
+                </tr>
+              </Fragment>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 type Picked = { kind: 'item'; id: string; item: RelatedItem } | { kind: 'cell'; row: number; col: number; relation: string | null }
 
 export function MatrixRender({ detail, view }: ViewRenderProps) {
@@ -183,7 +320,6 @@ export function MatrixRender({ detail, view }: ViewRenderProps) {
   const exchanges = view.mode === 'echanges'
   const presence = view.presence_seule === true
   const [picked, setPicked] = useState<Picked | null>(null)
-  const [hover, setHover] = useState<{ row: number | null; col: number | null }>({ row: null, col: null })
   // Mode Échanges : seules la ligne et la colonne de l'objet de la fiche (index 0).
   const [onlyObject, setOnlyObject] = useState(true)
   if (!data || data.lignes.length === 0 || (exchanges && data.lignes.length < 2)) return <p className="muted">{t('cartoChevronsEmpty')}</p>
@@ -195,18 +331,36 @@ export function MatrixRender({ detail, view }: ViewRenderProps) {
   const cellPicked = picked?.kind === 'cell' ? picked : null
   const counted = cellPicked ? (cells.get(`${cellPicked.row}:${cellPicked.col}`) ?? []) : []
   const shownRelation = cellPicked?.relation ? counted.find((r) => r.ref === cellPicked.relation) : undefined
-  const head = (id: string, o: CartoTreeTag, className: string) => (
-    <button
-      type="button"
-      className={`carto-matrix-head ${className}${picked?.kind === 'item' && picked.id === id ? ' active' : ''}`}
-      title={o.name}
-      aria-pressed={picked?.kind === 'item' && picked.id === id}
-      onClick={() => pickItem(id, itemOf(o))}
-    >
-      {o.name}
-    </button>
-  )
-  const self = (index: number) => (exchanges && index === 0 ? ' carto-matrix-self' : '')
+  const head = (id: string, o: CartoTreeTag): MatrixHead => ({
+    key: id,
+    label: o.name,
+    active: picked?.kind === 'item' && picked.id === id,
+    onClick: () => pickItem(id, itemOf(o)),
+  })
+  const self = (index: number) => (exchanges && index === 0 ? 'carto-matrix-self' : undefined)
+  const columns = data.colonnes.map((c, j): MatrixHead => ({ ...head(`c:${j}`, c), key: c.ref, className: self(j) }))
+  const rows = data.lignes.map((r, i): MatrixRowHead => {
+    const group = r.groupe !== null && r.groupe !== undefined ? data.groupes[r.groupe] : undefined
+    return {
+      ...head(`r:${i}`, r),
+      key: `${i}-${r.ref}`,
+      className: self(i),
+      group: group ? head(`g:${r.groupe}`, group) : undefined,
+    }
+  })
+  const cell = (i: number, j: number): MatrixCell => {
+    if (exchanges && i === j) return 'diag'
+    const relations = cells.get(`${i}:${j}`)
+    if (!relations) return null
+    const tier = presence ? MATRIX_PRESENCE : tierOf(relations.length)
+    return {
+      content: presence ? CHECK : relations.length,
+      ariaLabel: t('cartoMatrixCell', { row: data.lignes[i].name, column: data.colonnes[j].name, count: relations.length }),
+      active: cellPicked?.row === i && cellPicked.col === j,
+      style: { background: tier.background, color: tier.color },
+      onClick: () => pickCell(i, j),
+    }
+  }
   return (
     <div className="stack carto-matrix-zone">
       {exchanges ? (
@@ -222,65 +376,7 @@ export function MatrixRender({ detail, view }: ViewRenderProps) {
           {t('cartoMatrixOnlyObject', { name: detail.name || detail.key })}
         </label>
       ) : null}
-      <div className="carto-matrix-wrap" onMouseLeave={() => setHover({ row: null, col: null })}>
-        <table className="carto-matrix" aria-label={view.titre?.trim() || t('cartoViewMatrix')}>
-          <thead>
-            <tr>
-              <th scope="col" className="carto-matrix-corner">
-                <span className="sr-only">{t('cartoMatrixCorner')}</span>
-              </th>
-              {data.colonnes.map((c, j) => (
-                <th key={c.ref} scope="col" className={`${hover.col === j ? 'carto-matrix-hl' : ''}${self(j)}`.trim() || undefined} onMouseEnter={() => setHover({ row: null, col: j })}>
-                  {head(`c:${j}`, c, 'carto-matrix-colhead')}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {data.lignes.map((r, i) => {
-              const group = r.groupe !== null && r.groupe !== undefined ? data.groupes[r.groupe] : undefined
-              const startsGroup = group && (i === 0 || data.lignes[i - 1].groupe !== r.groupe)
-              return (
-                <Fragment key={`${i}-${r.ref}`}>
-                  {startsGroup ? (
-                    <tr className="carto-matrix-group">
-                      <th scope="rowgroup">{head(`g:${r.groupe}`, group, 'carto-matrix-grouphead')}</th>
-                      <td colSpan={data.colonnes.length} />
-                    </tr>
-                  ) : null}
-                  <tr className={`${hover.row === i ? 'carto-matrix-hl' : ''}${self(i)}`.trim() || undefined}>
-                    <th scope="row" onMouseEnter={() => setHover({ row: i, col: null })}>
-                      {head(`r:${i}`, r, 'carto-matrix-rowhead')}
-                    </th>
-                    {data.colonnes.map((c, j) => {
-                      const relations = cells.get(`${i}:${j}`)
-                      const hl = hover.col === j ? ' carto-matrix-hl' : ''
-                      if (exchanges && i === j) return <td key={c.ref} className={`carto-matrix-diag${hl}`} aria-hidden="true" />
-                      if (!relations) return <td key={c.ref} className={`carto-matrix-empty${hl}`} onMouseEnter={() => setHover({ row: i, col: j })} />
-                      const active = cellPicked?.row === i && cellPicked.col === j
-                      const tier = presence ? MATRIX_PRESENCE : tierOf(relations.length)
-                      return (
-                        <td key={c.ref} className={hl.trim() || undefined} onMouseEnter={() => setHover({ row: i, col: j })}>
-                          <button
-                            type="button"
-                            className={`carto-matrix-cell${active ? ' active' : ''}`}
-                            style={{ background: tier.background, color: tier.color }}
-                            aria-pressed={active}
-                            aria-label={t('cartoMatrixCell', { row: r.name, column: c.name, count: relations.length })}
-                            onClick={() => pickCell(i, j)}
-                          >
-                            {presence ? CHECK : relations.length}
-                          </button>
-                        </td>
-                      )
-                    })}
-                  </tr>
-                </Fragment>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
+      <MatrixGrid label={view.titre?.trim() || t('cartoViewMatrix')} columns={columns} rows={rows} cell={cell} />
       <div className="row carto-cap-legend-values carto-matrix-legend" role="group" aria-label={t('cartoCapLegend')}>
         {presence ? (
           <span className="row">

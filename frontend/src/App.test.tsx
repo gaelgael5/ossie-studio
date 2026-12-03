@@ -1029,6 +1029,8 @@ test('menu : « Cartographie » juste après « Référentiels » (Gael, 01/12/2
   expect(within(menu).getAllByRole('menuitem').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
     ['Types', '/cartographie/types'],
     ['Objets', '/cartographie/objets'],
+    // Comment les types se relient (ticket 12fd37ad), après les objets.
+    ['Liaisons', '/cartographie/liaisons'],
     ['Modèles', '/cartographie/modeles'],
     // Les diagrammes de séquence, juste après les modèles.
     ['Séquences', '/cartographie/sequences'],

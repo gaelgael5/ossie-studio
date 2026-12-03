@@ -30,6 +30,7 @@ from ossie_studio.api.cartographie import (
 from ossie_studio.api.cartographie import router as api_cartographie_router
 from ossie_studio.api.cartographie_decisions import router as api_cartographie_decisions_router
 from ossie_studio.api.cartographie_imports import router as api_cartographie_imports_router
+from ossie_studio.api.cartographie_liaisons import router as api_cartographie_liaisons_router
 from ossie_studio.api.cartographie_models import router as api_cartographie_models_router
 from ossie_studio.api.cartographie_objects import router as api_cartographie_objects_router
 from ossie_studio.api.cartographie_processes import router as api_cartographie_processes_router
@@ -287,6 +288,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_processes_router)
     app.include_router(api_cartographie_decisions_router)
     app.include_router(api_cartographie_sequences_router)
+    app.include_router(api_cartographie_liaisons_router)
     app.include_router(api_contrats_router)
     app.include_router(api_contrats_migrate_router)
     app.include_router(api_referentiel_imports_router)
