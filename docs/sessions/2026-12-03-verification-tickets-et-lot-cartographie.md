@@ -5,8 +5,8 @@ après un reset ; elle fait suite à `2026-12-02-sauvegarde-brouillon-et-diagram
 dont les **règles de Gael restent valables** (fusion sur `dev` décidée par Gael, pas de PR
 sans sa demande, jamais `--force` ni rebase, pas deux suites pytest en même temps…).
 
-Branche de travail : `claude/eloquent-newton-m6qqf0` (fusionnée avec `origin/dev` à
-`81cad66`, poussée).
+Branche de travail : `claude/eloquent-newton-m6qqf0` (partie de `origin/dev` à `81cad66`,
+poussée ; aucune fusion vers `dev`, c'est Gael qui décide).
 
 ## Ce qui a été fait
 
@@ -39,53 +39,60 @@ Branche de travail : `claude/eloquent-newton-m6qqf0` (fusionnée avec `origin/de
 
 ## Lot du 3 décembre (« traite ces tickets, en dev puis en review quand c'est fini »)
 
-| Ticket | Statut docflow | État |
+Méthode : un agent par ticket dans un worktree (`.claude/worktrees/agent-…`, exclu par
+`.git/info/exclude`), parti de `claude/eloquent-newton-m6qqf0` (`git reset --hard`, consignes
+communes dans le scratchpad `brief-commun.md`) ; commit local de l'agent, puis **cherry-pick**
+sur la branche de travail, conflits résolus, tests ciblés relancés, push, statut docflow.
+
+| Ticket | Statut docflow | Commit sur la branche |
 |---|---|---|
-| 12fd37ad Page « Liaisons » | en_dev | agent en cours, non commité |
-| 2e089666 Diagrammes associables (`x-details` en liste) | en_dev | agent en cours, non commité |
-| ee2949c2 Parseurs PlantUML et Mermaid | en_dev | agent en cours, non commité |
-| 4ddec033 Import d'une séquence depuis raw | en_dev | pas démarré : attend la fusion d'ee2949c2 |
-| 481c0dc1 Éditeur de séquence : tracé et lien | **nouveau** | **mis de côté** : Gael le traite dans le composant |
+| 12fd37ad Page « Liaisons » | en_review | 5bdd3bb |
+| 2e089666 Diagrammes associables (`x-details` en liste) | en_review | 466b5af |
+| a4aa2865 Format Avro | en_review | a749de2 |
+| ee2949c2 Parseurs PlantUML et Mermaid (sans rendu PlantUML : étude 9b17aa42) | en_review | 60be2a7 |
+| 7b164d3f Contrats d'import (`contrats-imports/`, validé par Gael) | en_review | c3ab40d, 5df4cbf |
+| 4ddec033 Import d'une séquence depuis raw (copie, clé `origine`) | en_review | 7f8a7aa |
+| ccb505f1 Surveillance des branches distantes | en_review | 4182fac |
+| d5c307a2 Objets liés au diagramme (`diagram.references`) — créé ce jour | en_review | ed433be |
+| cca4fc61 Format d'import « API REST » (urban-http 0.1.1) | en_review | d46732d |
+| 28032759 Format d'import « GraphQL » | en_dev | agent en cours |
+| 481c0dc1 Tracé d'un message et `reference` sur les items (réécrit pour 1.0.0) | en_dev | agent en cours |
+| 1d19915c Pagination des imports par API (REST et GraphQL) — créé ce jour | nouveau | après 28032759 |
+| 9f2bbf44 Secrets « clé d'API » et « OAuth2 client credentials » — créé ce jour | nouveau | attend urban-http |
 
-### 481c0dc1 — mis de côté
-- urban-sequence **0.2.0** (déjà sur `dev`, 81cad66) livre le geste « tirer d'un
-  participant à un autre » et la clé d'annexe réservée `link: { ref, label }` ; le ticket
-  urban-sequence 92d63372 a été redéfini le 3 décembre (pas de délégué `attach`, le lien se
-  choisit dans la grille de l'hôte).
-- Une première intégration a été faite puis **annulée** à la demande de Gael : commit
-  `0c953fe` (lisible dans l'historique), annulé par `47d21d4`. Elle calculait `link` à
-  partir d'`objet`/`flux` à l'ouverture et le retirait à l'enregistrement. Vérifiée avec le
-  vrai module (Vite + `page.route`, Playwright) : le geste crée le message, la grille
-  d'Ossie l'affiche, le marqueur suit la grille sans recharger.
-
-### Les trois agents (worktrees locaux, rien de poussé)
-| Ticket | Worktree | Branche locale |
-|---|---|---|
-| 12fd37ad | `.claude/worktrees/agent-a8514af79ebfcdd53` | `worktree-agent-a8514af79ebfcdd53` |
-| 2e089666 | `.claude/worktrees/agent-abf0e29c5c2143a87` | `worktree-agent-abf0e29c5c2143a87` |
-| ee2949c2 | `.claude/worktrees/agent-a51c89bb505b0bf7b` | `worktree-agent-a51c89bb505b0bf7b` |
-
-- **Leur base est `origin/main` (4670fce), 32 commits derrière la branche de travail.**
-  Pour fusionner : fusionner leur branche dans `claude/eloquent-newton-m6qqf0`, résoudre
-  les conflits (attendus dans `fr.ts`, `en.ts`, `apiClient.ts`, `App.tsx`, `Layout.tsx`,
-  `styles.css`, `cartographie/sequence.py`), relancer tests et typage.
-- Leur travail n'existe que dans ce conteneur tant qu'il n'est pas commité et fusionné :
-  un conteneur recyclé le perd.
-- Consignes données : lire le ticket dans docflow, `uv sync --frozen` dans le worktree,
-  reprendre les motifs existants (« reprendre ce qu'on a fait »), FR + EN, tests par
-  critère, commit local « `<résumé> (ticket xxxxxxxx)` », **ne changer aucun statut**,
-  et sur un point « s'arrêter et demander » : ne pas deviner, le décrire dans le rapport.
-- Points d'arrêt prévus :
-  - ee2949c2 : **pas de rendu PlantUML** (l'étude 9b17aa42 n'est pas validée) ; la vue
-    montre le texte source avec « rendu à venir ». Aucun serveur de rendu, jamais.
-  - 2e089666 : s'arrêter si le format `x-details` en liste oblige à casser les espaces existants.
-  - 12fd37ad : s'arrêter si les relations permises ne se calculent pas sans dupliquer les règles.
-  - 4ddec033 : question du ticket, copie indépendante ou suivi du diagramme de raw.
+- **urban-sequence 0.2.0 → 1.0.0** (6adde21) : la clé réservée `link {ref,label}` devient
+  `reference {cle,type,nom}`, et l'annexe gagne `diagram.references` + `updateDiagram()`.
+  Vérifié avec le vrai module (ouverture, tracé, enregistrement).
+- **Décisions de Gael du 3 décembre** :
+  - `detaille` reste (un seul objet, rôle explicite) ; une séquence peut **en plus** être liée
+    à plusieurs objets (`diagram.references`, ticket d5c307a2) ;
+  - 481c0dc1 : le lien d'un participant ou d'un message est **stocké** dans `reference`
+    (format du composant, comme BPMN et DMN) ; `objet` et `flux` lus pour compatibilité,
+    convertis à l'enregistrement ;
+  - imports par API : pagination dès la première version ; secrets limités à Bearer, Basic,
+    clé d'API et OAuth2 client credentials ; « Réglages » ou « Cartographie : modifier »
+    suffit pour gérer les contrats d'import.
+- **Tickets écrits dans d'autres backlogs** (Gael les traite dans les dépôts concernés) :
+  - `urban-http` (backlog créé ce jour, modèle « Projet agile ») : epic « Authentifications
+    supplémentaires » (67f4b60f), clé d'API (ab42104e), OAuth2 client credentials (8e4b2e05),
+    clôture (28d033e7) ;
+  - `urban-sequence` : barres d'activation colorables (66c47235). À la montée de version,
+    Ossie posera `--urban-sequence-activation-background: var(--chip-bg)` et
+    `--urban-sequence-activation-border: var(--primary)` dans `styles.css`.
 
 ## Questions ouvertes pour Gael
-1. Créer un ticket pour la réserve de gouvernance de a512d8c3 ?
-2. ee2949c2 : le passer en review sans le rendu PlantUML (qui attend l'étude), ou garder
-   le rendu dans un ticket à part ?
+1. 4ddec033 : « Depuis raw » demande aussi `sources:read` ; « Cartographie : modifier » doit-il
+   suffire (route propre à la cartographie) ?
+2. 4ddec033 : un Mermaid avec en-tête YAML (`---` / `title:`) est refusé par le parseur
+   d'urban-sequence ; le retirer à l'import (avec avertissement) ou le faire accepter par le composant ?
+3. ccb505f1 : le bouton « Mettre à jour depuis la forge » d'un espace est-il la mise à jour attendue ?
+4. ccb505f1 : plusieurs instances d'Ossie (pas de verrou entre les passes) ?
+5. ccb505f1 : enregistrer la surveillance repasse la vue en « Fusionnée » ; l'exclure de la règle ?
+6. a512d8c3 : créer un ticket pour la réserve de gouvernance (`mergeViewBeforeWrite`) ?
+
+## Reste à faire
+- Intégrer 28032759 puis lancer 1d19915c ; intégrer 481c0dc1.
+- Une passe complète des suites backend et frontend après toutes les fusions.
 
 ## Pratique (environnement cloud)
 - PostgreSQL local : `pg_ctlcluster 16 main start`, rôle `ossie` / `ossie` (superuser),
