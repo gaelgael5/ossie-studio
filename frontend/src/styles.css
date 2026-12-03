@@ -7690,3 +7690,8 @@ body.split-dragging {
 }
 .contract-drop:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .contract-drop-over { border-color: var(--primary); background: var(--chip-bg); color: inherit; }
+
+/* Filtres avancés de la vue Objets (ticket 7cbf87be). */
+.carto-filter-editor { min-width: 18rem; }
+.carto-filter-options { max-height: 14rem; overflow: auto; }
+.carto-filter-chips { flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }

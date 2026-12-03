@@ -330,7 +330,7 @@ describe('Cartographie — onglet Objets (ticket 6f71bcba)', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Regrouper' }), 'none')
     expect(screen.getAllByRole('table')).toHaveLength(1)
     // Les choix sont gardés par le navigateur.
-    expect(JSON.parse(window.localStorage.getItem('ossie.carto.objects.view')!)).toEqual({ display: 'list', grouping: 'none', sort: 'name_desc' })
+    expect(JSON.parse(window.localStorage.getItem('ossie.carto.objects.view')!)).toEqual({ display: 'list', grouping: 'none', sort: 'name_desc', columns: [], filters: [] })
     window.localStorage.clear()
   })
 })
