@@ -2620,6 +2620,42 @@ td .raw-ref-menu {
   font-family: var(--mono);
   font-size: 0.8rem;
 }
+/* Un terme du glossaire repéré dans un texte en lecture (ticket 39a9960d) : souligné en
+   pointillés, l'infobulle (terme et début de la définition) au survol et au focus. */
+.md-editor .glossary-term {
+  position: relative;
+  color: inherit;
+  text-decoration: underline dotted var(--primary);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.md-editor .glossary-term:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+.md-editor .glossary-term:hover::after,
+.md-editor .glossary-term:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  width: max-content;
+  max-width: 280px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: normal;
+  font-style: normal;
+  line-height: 1.4;
+  white-space: normal;
+  pointer-events: none;
+}
 
 /* Exclusions par défaut d'une source : rappel, non retirables. */
 .exclusion-default {

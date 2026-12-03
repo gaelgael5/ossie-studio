@@ -9,7 +9,7 @@ import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
-import { NEW_DEFINITION_PATH, definitionPath } from './paths'
+import { DEFINITIONS_QUERY, NEW_DEFINITION_PATH, definitionPath } from './paths'
 
 // Section « Définitions » (epic « Définitions d'entreprise » b4ec4298, ticket 2b3be079).
 // Gael : « ajouter une section pour gérer les définitions d'entreprise ». Le glossaire
@@ -18,7 +18,7 @@ import { NEW_DEFINITION_PATH, definitionPath } from './paths'
 // par le serveur, la même règle que l'unicité) ; filtre par domaine. Conventions des
 // listes : « + Nouvelle définition » en haut à droite, une ligne cliquable ouvre la fiche.
 
-export const DEFINITIONS_QUERY = 'definitions'
+export { DEFINITIONS_QUERY }
 
 export function DefinitionsPage() {
   const { t } = useTranslation()

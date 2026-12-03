@@ -1154,6 +1154,9 @@ export const fr = {
     propertyDefinitionOpen: 'Voir la définition « {{term}} »',
     propertyDefinitionHint: 'Dans les fiches des objets, un lien vers la définition à côté du libellé.',
     propertyDefinitionLink: 'Définition : {{term}}',
+    // Termes du glossaire repérés dans un texte en lecture (ticket 39a9960d).
+    glossaryTermTip: '{{term}} : {{excerpt}}',
+    glossaryTermLabel: '{{text}} — définition : {{tip}}',
     // Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e).
     navContrats: 'Contrats',
     contratsTitle: 'Contrats',

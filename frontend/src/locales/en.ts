@@ -1151,6 +1151,9 @@ export const en = {
     propertyDefinitionOpen: 'See the definition “{{term}}”',
     propertyDefinitionHint: 'On object sheets, a link to the definition next to the label.',
     propertyDefinitionLink: 'Definition: {{term}}',
+    // Glossary terms spotted in a text shown for reading (ticket 39a9960d).
+    glossaryTermTip: '{{term}}: {{excerpt}}',
+    glossaryTermLabel: '{{text}} — definition: {{tip}}',
     // Contracts space (epic « Contrats », tickets 872a2cd7 and 68127c0e).
     navContrats: 'Contracts',
     contratsTitle: 'Contracts',

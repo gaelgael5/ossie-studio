@@ -7,6 +7,8 @@ import { BlockNoteView } from '@blocknote/mantine'
 import '@blocknote/core/fonts/inter.css'
 import '@blocknote/mantine/style.css'
 import { renderErrorMessage, renderMermaid } from './mermaidRender'
+import { type GlossaryHighlight, glossaryExtension, glossaryKey } from '../definitions/glossaryHighlight'
+import { useGlossaryHighlight } from '../definitions/useGlossary'
 
 // Éditeur visuel des descriptions (page Curation, ticket docflow aeb2e429).
 // Gael, 22/11/2026 : « j'insiste sur l'éditeur markdown. Reprenons le même que
@@ -88,7 +90,13 @@ export default function MarkdownEditor({
 }) {
   const { i18n } = useTranslation()
   const dictionary = useMemo(() => (i18n.language?.startsWith('en') ? en : fr), [i18n.language])
-  const editor = useCreateBlockNote({ schema: editorSchema, dictionary }, [dictionary])
+  // Les termes du glossaire repérés en lecture seulement (ticket 39a9960d) : des
+  // décorations à l'affichage, rien n'est écrit dans le texte. L'extension lit le
+  // glossaire dans `glossary`, mis à jour quand il arrive.
+  const highlight = useGlossaryHighlight(!editable)
+  const glossary = useRef<GlossaryHighlight | null>(null)
+  const extensions = useMemo(() => [glossaryExtension(glossary)], [])
+  const editor = useCreateBlockNote({ schema: editorSchema, dictionary, extensions }, [dictionary])
   // Le chargement du texte initial n'est pas une modification de la personne : seul un
   // Markdown différent du dernier connu remonte par `onChange`.
   const loaded = useRef(false)
@@ -108,6 +116,11 @@ export default function MarkdownEditor({
     // Le texte initial n'est lu qu'à l'ouverture de la fenêtre.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor])
+
+  useEffect(() => {
+    glossary.current = highlight
+    editor.transact((tr) => tr.setMeta(glossaryKey, true))
+  }, [editor, highlight])
 
   return (
     <div

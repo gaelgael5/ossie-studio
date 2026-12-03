@@ -1,16 +1,13 @@
 import { useId } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api, sessionCapabilities } from '../apiClient'
 import type { DefinitionPropertyLink } from '../apiClient'
 import { Combobox } from '../components/Combobox'
 import type { ComboOption } from '../components/Combobox'
-import { useSession } from '../hooks'
 import type { PropertySettings } from '../propertyGrid/valueKinds'
 import { useWorkspace } from '../workspace'
-import { DEFINITIONS_QUERY } from './DefinitionsPage'
 import { definitionPath } from './paths'
+import { useCanReadDefinitions, useGlossaryList } from './useGlossary'
 
 // Une propriété d'un type de la cartographie renvoie à une définition du glossaire (epic
 // b4ec4298, ticket 0a62d480). Le renvoi est un réglage de la propriété : la clé de la
@@ -37,31 +34,18 @@ export function withDefinition(entry: PropertySettings | undefined, key: string)
   return next
 }
 
-function useCanRead(): boolean {
-  return sessionCapabilities(useSession().data).includes('definitions:read')
-}
-
-/** Tout le glossaire de la branche (une seule lecture, partagée par les lignes d'une fiche). */
-function useGlossary(spaceId: string | null, branchId: string | null, enabled: boolean) {
-  return useQuery({
-    queryKey: [DEFINITIONS_QUERY, spaceId, branchId, 'glossary'],
-    queryFn: () => api.listDefinitions(spaceId ?? '', branchId ?? ''),
-    enabled: enabled && Boolean(spaceId && branchId),
-  })
-}
-
 /** À côté du libellé d'une propriété, dans la fiche d'un objet : un petit lien vers la
  *  définition, son terme en infobulle et pour les lecteurs d'écran. Rien sans
  *  `definitions:read`, ni pour une définition absente du glossaire (supprimée). */
 export function PropertyDefinitionLink({ definitionKey }: { definitionKey: string }) {
   const { t } = useTranslation()
   const { spaceId, branchId } = useWorkspace()
-  const allowed = useCanRead()
-  const glossary = useGlossary(spaceId, branchId, allowed && definitionKey !== '')
+  const allowed = useCanReadDefinitions()
+  const glossary = useGlossaryList(spaceId, branchId, allowed && definitionKey !== '')
   if (!allowed) return null
   const definition = glossary.data?.definitions.find((d) => d.key === definitionKey)
   if (!definition) return null
-  const tip = definition.excerpt ? `${definition.term} : ${definition.excerpt}` : definition.term
+  const tip = definition.excerpt ? t('glossaryTermTip', { term: definition.term, excerpt: definition.excerpt }) : definition.term
   return (
     <Link
       className="pg-definition-link"
@@ -92,8 +76,8 @@ export function DefinitionSetting({
   const { t } = useTranslation()
   const id = useId()
   const { spaceId, branchId } = useWorkspace()
-  const allowed = useCanRead()
-  const glossary = useGlossary(spaceId, branchId, allowed)
+  const allowed = useCanReadDefinitions()
+  const glossary = useGlossaryList(spaceId, branchId, allowed)
   const list = glossary.data?.definitions ?? []
   const current = list.find((d) => d.key === value)
   const options: ComboOption[] = [
