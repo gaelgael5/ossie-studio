@@ -43,6 +43,7 @@ from ossie_studio.cartographie.sequence import (
     SequenceRead,
     annex_path,
     delete_sequence,
+    diagram_references,
     list_sequences,
     new_annex,
     new_sequence_mermaid,
@@ -142,6 +143,7 @@ def _summary(read: SequenceRead, space: Cartographie) -> dict[str, Any]:
             "origin": None,
             "participants_linked": 0,
             "messages_linked": 0,
+            "references_count": 0,
             "participants_count": 0,
             "messages_count": 0,
             "preview": None,
@@ -154,6 +156,8 @@ def _summary(read: SequenceRead, space: Cartographie) -> dict[str, Any]:
         "origin": sequence.origin,
         "participants_linked": sequence.participants_linked,
         "messages_linked": sequence.messages_linked,
+        # Les objets liés au diagramme entier (`diagram.references`, ticket d5c307a2).
+        "references_count": sequence.references_count,
         "participants_count": sequence.participants_count,
         "messages_count": sequence.messages_count,
         "preview": sequence.preview(),
@@ -415,7 +419,9 @@ async def sequence_content(
     key: str,
 ) -> dict[str, object]:
     """Ce que reçoit l'éditeur à l'ouverture (`setSource({ mermaid, extend })` du
-    composant), et les objets et relations cités avec leur nom à jour."""
+    composant), les objets et relations cités avec leur nom à jour, et les objets liés au
+    diagramme entier (`diagram.references`) avec leur nom à jour, que l'éditeur applique
+    (ticket d5c307a2)."""
 
     def read(root: Path) -> dict[str, Any]:
         space = read_cartographie(root)
@@ -427,6 +433,7 @@ async def sequence_content(
             "mermaid": mermaid,
             "extend": sequence.annex if sequence else None,
             "references": referenced_objects(sequence, space) if sequence else [],
+            "diagram_references": diagram_references(sequence, space) if sequence else [],
         }
 
     return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
@@ -515,7 +522,9 @@ async def save_sequence_route(
     """Enregistre ce que rend l'éditeur : le Mermaid tel quel et l'annexe, après le
     contrôle de toute séquence ; refusé sinon, rien n'est écrit. Le nom, le rattachement et
     l'origine (import depuis raw) absents de l'annexe rendue sont repris de l'annexe
-    actuelle."""
+    actuelle. Les objets liés au diagramme (`diagram.references`) partent avec l'annexe :
+    écrits tels quels, retirés quand le composant n'a plus d'entrée `diagram` ; un objet
+    lié introuvable n'empêche pas l'écriture (ticket d5c307a2)."""
 
     def write(root: Path) -> None:
         extend = body.extend

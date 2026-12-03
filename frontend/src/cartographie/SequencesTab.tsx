@@ -179,6 +179,8 @@ function SequenceCard({
           <span className="carto-prop-chip">{t('cartoSequenceMessagesCount', { count: sequence.messages_count })}</span>
           <span className="carto-prop-chip">{t('cartoSequenceParticipantsLinked', { count: sequence.participants_linked })}</span>
           <span className="carto-prop-chip">{t('cartoSequenceMessagesLinked', { count: sequence.messages_linked })}</span>
+          {/* Les objets liés au diagramme entier (`diagram.references`, ticket d5c307a2). */}
+          <span className="carto-prop-chip">{t('cartoSequenceObjectsLinked', { count: sequence.references_count ?? 0 })}</span>
         </div>
       </div>
       <div className="carto-card-foot">

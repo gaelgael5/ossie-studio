@@ -92,6 +92,8 @@ const SEQUENCES = [
   sequence('SEQ-COMMANDE', 'Passage de commande', {
     detail_of: { key: 'INT-COMMANDE', ref: 'interaction/INT-COMMANDE', name: 'Commande en ligne', exists: true },
     messages_linked: 3,
+    // Les objets liés au diagramme entier (ticket d5c307a2).
+    references_count: 2,
     preview: PREVIEW,
   }),
   sequence('SEQ-PAIEMENT', 'Paiement', {
@@ -205,6 +207,7 @@ describe('Cartographie — écran Séquences', () => {
     expect(within(commande).getByText('4 messages')).toBeInTheDocument()
     expect(within(commande).getByText('2 participants reliés')).toBeInTheDocument()
     expect(within(commande).getByText('3 messages reliés')).toBeInTheDocument()
+    expect(within(commande).getByText('2 objets liés')).toBeInTheDocument()
     expect(within(commande).getByText(/^créé le /)).toBeInTheDocument()
     const paiement = card('Paiement')
     expect(within(paiement).getByText('Non rattachée à un objet de la cartographie')).toBeInTheDocument()
@@ -213,6 +216,7 @@ describe('Cartographie — écran Séquences', () => {
     expect(within(paiement).getByText('0 message')).toBeInTheDocument()
     expect(within(paiement).getByText('1 participant relié')).toBeInTheDocument()
     expect(within(paiement).getByText('0 message relié')).toBeInTheDocument()
+    expect(within(paiement).getByText('0 objet lié')).toBeInTheDocument()
     expect(within(paiement).getByText('nouveau')).toBeInTheDocument()
     expect(within(paiement).getByText('non publié')).toBeInTheDocument()
     expect(within(paiement).getByRole('button', { name: 'Rattacher…' })).toBeInTheDocument()

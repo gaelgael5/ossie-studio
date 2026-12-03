@@ -190,7 +190,7 @@ function setup(
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PRISE-COMMANDE`) body = PRISE
       else if (path === `${BASE}/objets/processus-de-vente/DEC-DETAILLEE`) body = { ...PRISE, key: 'DEC-DETAILLEE', ref: 'processus-de-vente/DEC-DETAILLEE', name: 'Remise détaillée', details: ['dmn'], relations: { outgoing: [], incoming: [] }, processes: [], decisions: ['DMN-REMISE'] }
       else if (path === `${BASE}/objets/processus-de-vente/INT-COMMANDE`) body = { ...PRISE, key: 'INT-COMMANDE', ref: 'processus-de-vente/INT-COMMANDE', name: 'Passage de commande', archimate: 'ApplicationInteraction', details: ['sequence'], relations: { outgoing: [], incoming: [] }, processes: [] }
-      else if (path === `${BASE}/objets/processus-de-vente/INT-DETAILLEE`) body = { ...PRISE, key: 'INT-DETAILLEE', ref: 'processus-de-vente/INT-DETAILLEE', name: 'Commande détaillée', archimate: 'ApplicationInteraction', details: ['sequence'], relations: { outgoing: [], incoming: [] }, processes: [], sequences: ['SEQ-COMMANDE'] }
+      else if (path === `${BASE}/objets/processus-de-vente/INT-DETAILLEE`) body = { ...PRISE, key: 'INT-DETAILLEE', ref: 'processus-de-vente/INT-DETAILLEE', name: 'Commande détaillée', archimate: 'ApplicationInteraction', details: ['sequence'], relations: { outgoing: [], incoming: [] }, processes: [], sequences: ['SEQ-COMMANDE'], sequences_citing: [{ key: 'SEQ-PARCOURS', name: 'Parcours client' }] }
       else if (path === `${BASE}/objets/processus-de-vente/DEC-REMISE`) body = { ...PRISE, key: 'DEC-REMISE', ref: 'processus-de-vente/DEC-REMISE', name: 'Remise client', details: ['dmn'], relations: { outgoing: [], incoming: [] }, processes: [] }
       // Un type qui accepte BPMN et DMN (ticket 2e089666).
       else if (path === `${BASE}/objets/processus-de-vente/PRC-DOUBLE`) body = { ...PRISE, key: 'PRC-DOUBLE', ref: 'processus-de-vente/PRC-DOUBLE', name: 'Vente détaillée', details: ['bpmn', 'dmn'], relations: { outgoing: [], incoming: [] }, processes: ['BPMN-VENTE'], decisions: ['DMN-VENTE'] }
@@ -684,6 +684,25 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
       'href',
       '/cartographie/sequences/SEQ-COMMANDE',
     )
+  })
+
+  it('les séquences dont le diagramme cite l’objet : section distincte du détail, avec un lien (ticket d5c307a2, critère 7)', async () => {
+    setup('/cartographie/objets/processus-de-vente/INT-DETAILLEE')
+    await screen.findByRole('heading', { name: 'Commande détaillée' })
+    const section = screen.getByRole('region', { name: 'Séquences liées' })
+    expect(within(section).getByRole('link', { name: 'Parcours client' })).toHaveAttribute(
+      'href',
+      '/cartographie/sequences/SEQ-PARCOURS',
+    )
+    // La séquence qui détaille l'objet sans le citer n'y est pas.
+    expect(within(section).queryByRole('link', { name: 'SEQ-COMMANDE' })).not.toBeInTheDocument()
+    expect(within(section).getAllByRole('link')).toHaveLength(1)
+  })
+
+  it('aucune séquence ne cite l’objet : pas de section « Séquences liées »', async () => {
+    setup('/cartographie/objets/processus-de-vente/INT-COMMANDE')
+    await screen.findByRole('heading', { name: 'Passage de commande' })
+    expect(screen.queryByRole('region', { name: 'Séquences liées' })).not.toBeInTheDocument()
   })
 
   it('« Détail séquence » en lecture : « Aucun détail séquence. », pas de création', async () => {

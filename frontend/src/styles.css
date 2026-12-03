@@ -5003,6 +5003,32 @@ urban-dmn {
   flex-wrap: wrap;
   gap: 6px;
 }
+/* Les objets liés au diagramme entier (ticket d5c307a2), sous le résumé de la séquence. */
+.carto-seq-links {
+  margin-top: 8px;
+}
+.carto-seq-links-head {
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.carto-seq-links-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.carto-seq-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.carto-seq-link-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* Les constructions PlantUML non converties, dans la fenêtre d'import. */
 .carto-import-warnings {
   margin: 0;

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CartoSequencePage } from './CartoSequencePage'
+import { foundReferences, withCurrentNames, withReference } from './SequenceLinks'
 import { participantAlias } from './urbanSequence'
 import type { SequenceItem, SequenceParticipant, SequencePatch, SequenceTextEditor } from './urbanSequence'
 
@@ -50,12 +51,16 @@ class FakeSequence extends HTMLElement {
   calls: [string, ...unknown[]][] = []
   applied: [string, SequencePatch][] = []
   selectPrevented: boolean | null = null
+  /** L'entrée d'annexe du diagramme entier (`diagram`, urban-sequence 1.0.0). */
+  diagram: Record<string, unknown> = {}
   connectedCallback() {
     FakeSequence.last = this
     this.atConnect = { readonly: this.readonly, toolbox: this.toolbox }
   }
   setSource(source: { mermaid: string; extend?: unknown }) {
     this.opened = source
+    const given = (source.extend as { diagram?: Record<string, unknown> } | null | undefined)?.diagram
+    this.diagram = given ? (JSON.parse(JSON.stringify(given)) as Record<string, unknown>) : {}
     this.participants = [
       { kind: 'participant', id: 'client', type: 'actor', label: 'Client', extend: { objet: 'acteur/ACT-CLIENT' } },
       { kind: 'participant', id: 'boutique', type: 'participant', label: 'Boutique', extend: {} },
@@ -67,10 +72,23 @@ class FakeSequence extends HTMLElement {
   getSource() {
     // `origine` : une séquence importée depuis raw (ticket 4ddec033), clé gardée par le serveur.
     const origine = { source: 'app', chemin: 'docs/commande.mmd/1.mmd' }
-    return { mermaid: SAVED_MERMAID, extend: { version: 1 as const, nom: 'Passage de commande', detaille: 'interaction/INT-COMMANDE', origine, items: SAVED_ITEMS } }
+    // Comme le composant : l'entrée `diagram` est absente tant qu'elle est vide.
+    const diagram = Object.keys(this.diagram).length > 0 ? { diagram: this.diagram } : {}
+    return { mermaid: SAVED_MERMAID, extend: { version: 1 as const, nom: 'Passage de commande', detaille: 'interaction/INT-COMMANDE', origine, ...diagram, items: SAVED_ITEMS } }
   }
   getModel() {
-    return { autonumber: false, participants: [...this.participants], items: [...this.items] }
+    return { autonumber: false, participants: [...this.participants], items: [...this.items], extend: { ...this.diagram } }
+  }
+  /** Fusion clé à clé dans l'entrée du diagramme, `null` retire la clé ; émet le changement. */
+  updateDiagram(patch: { extend: Record<string, unknown> }) {
+    this.calls.push(['updateDiagram', patch])
+    const next = { ...this.diagram }
+    for (const [k, v] of Object.entries(patch.extend)) {
+      if (v === null) delete next[k]
+      else next[k] = v
+    }
+    this.diagram = next
+    this.changed()
   }
   find(id: string): SequenceItem | undefined {
     return [...this.participants, ...this.items].find((i) => i.id === id)
@@ -207,7 +225,18 @@ const TOOLS = {
 
 type Call = { method: string; path: string; body?: string }
 
-function setup(options: { capabilities?: string[]; saveRefused?: boolean } = {}) {
+function setup(
+  options: {
+    capabilities?: string[]
+    saveRefused?: boolean
+    /** Remplace ce que rend `…/contenu` (annexe, objets liés trouvés). */
+    content?: Record<string, unknown>
+    /** Remplace les problèmes trouvés à la lecture. */
+    problems?: unknown[]
+    /** Remplace la boîte à outils (`…/outils`). */
+    tools?: typeof TOOLS
+  } = {},
+) {
   const calls: Call[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
   FakeSequence.last = null
@@ -228,9 +257,10 @@ function setup(options: { capabilities?: string[]; saveRefused?: boolean } = {})
             error_args: { key: 'SEQ-COMMANDE', problems: [{ code: 'sequence_flow_unknown', detail: 'flux/FLX-ABSENT', field: 'm-1a2b' }] },
           }
         } else body = { ...SUMMARY, revision: 'draft:2' }
-      } else if (path === `${BASE}/sequences/SEQ-COMMANDE`) body = DETAIL
-      else if (path === `${BASE}/sequences/SEQ-COMMANDE/contenu`) body = { key: 'SEQ-COMMANDE', mermaid: MERMAID, extend: EXTEND, references: REFERENCES }
-      else if (path === `${BASE}/sequences/SEQ-COMMANDE/outils`) body = TOOLS
+      } else if (path === `${BASE}/sequences/SEQ-COMMANDE`) body = { ...DETAIL, problems: options.problems ?? DETAIL.problems }
+      else if (path === `${BASE}/sequences/SEQ-COMMANDE/contenu`)
+        body = { key: 'SEQ-COMMANDE', mermaid: MERMAID, extend: EXTEND, references: REFERENCES, ...options.content }
+      else if (path === `${BASE}/sequences/SEQ-COMMANDE/outils`) body = options.tools ?? TOOLS
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -566,5 +596,185 @@ describe('Cartographie — panneau de propriétés d’une séquence', () => {
     await user.click(within(inspector()).getByRole('button', { name: 'Confirmer la suppression' }))
     expect(element.calls).toEqual([['remove', ['m-1a2b']]])
     expect(within(inspector()).getByRole('region', { name: 'La séquence' })).toBeInTheDocument()
+  })
+})
+
+// --- Objets liés au diagramme entier (ticket d5c307a2, urban-sequence 1.0.0) ---
+
+const BOUTIQUE = { cle: 'APP-BOUTIQUE', type: 'application', nom: 'Boutique' }
+const PANIER = { cle: 'OBJ-PANIER', type: 'document-metier', nom: 'Panier' }
+const COMMANDE = { cle: 'INT-COMMANDE', type: 'interaction', nom: 'Commande en ligne' }
+const WITH_INTERACTION = {
+  ...TOOLS,
+  objets: [
+    ...TOOLS.objets,
+    { ref: 'interaction/INT-COMMANDE', key: 'INT-COMMANDE', name: 'Commande en ligne', type: 'interaction', type_label: 'Interaction', archimate: 'ApplicationInteraction', icon: ICON },
+  ],
+}
+
+/** L'annexe ouverte avec ces objets liés, et ce que le serveur en a trouvé. */
+function linkedContent(references: unknown[], found: unknown[]) {
+  return { extend: { ...EXTEND, diagram: { references } }, diagram_references: found }
+}
+
+const links = () => within(inspector()).getByRole('region', { name: 'Objets liés' })
+const updates = (element: FakeSequence) => element.calls.filter((c) => c[0] === 'updateDiagram')
+
+async function chooseObject(user: ReturnType<typeof userEvent.setup>, group: string, name: RegExp) {
+  await user.click(within(links()).getByRole('button', { name: 'Ajouter' }))
+  const dialog = screen.getByRole('dialog', { name: 'Lier un objet au diagramme' })
+  await user.click(within(within(dialog).getByRole('region', { name: group })).getByRole('option', { name }))
+  await user.click(within(dialog).getByRole('button', { name: 'Lier' }))
+}
+
+async function putBody(calls: Call[]): Promise<{ mermaid: string; extend: Record<string, unknown> }> {
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+  return JSON.parse(calls.find((c) => c.method === 'PUT')!.body!) as { mermaid: string; extend: Record<string, unknown> }
+}
+
+describe('Cartographie — objets liés au diagramme d’une séquence', () => {
+  it('ajouter deux objets de types différents puis enregistrer : diagram.references { cle, type, nom } part avec l’annexe (critère 1)', async () => {
+    const calls = setup()
+    const element = await readyEditor()
+    expect(within(links()).getByText('Aucun objet lié.')).toBeInTheDocument()
+    const user = userEvent.setup()
+    await chooseObject(user, 'Application', /^Boutique/)
+    await chooseObject(user, 'Document métier', /^Panier/)
+    // Chaque changement passe par updateDiagram ; la page est marquée « modifiée ».
+    expect(updates(element)).toEqual([
+      ['updateDiagram', { extend: { references: [BOUTIQUE] } }],
+      ['updateDiagram', { extend: { references: [BOUTIQUE, PANIER] } }],
+    ])
+    expect(await screen.findByText('modifié, non enregistré')).toBeInTheDocument()
+    expect(within(links()).getByRole('heading', { name: 'Objets liés (2)' })).toBeInTheDocument()
+    expect(within(links()).getByRole('link', { name: 'Boutique' })).toHaveAttribute('href', '/cartographie/objets/application/APP-BOUTIQUE')
+    expect(within(links()).getByRole('link', { name: 'Panier' })).toHaveAttribute('href', '/cartographie/objets/document-metier/OBJ-PANIER')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    // `diagram` part avec l'annexe ; le nom, le rattachement et l'origine restent au serveur ; les items ne bougent pas.
+    expect((await putBody(calls)).extend).toEqual({ version: 1, diagram: { references: [BOUTIQUE, PANIER] }, items: SAVED_ITEMS })
+  })
+
+  it('à l’ouverture, les noms à jour rendus par le serveur sont appliqués ; un objet introuvable est signalé, l’enregistrement reste possible (critères 2 et 6)', async () => {
+    const calls = setup({
+      content: linkedContent(
+        [{ ...BOUTIQUE, nom: 'Ancien nom' }, { cle: 'APP-SUPPRIMEE', type: 'application', nom: 'Supprimée' }],
+        [
+          { ...BOUTIQUE, nom: 'Boutique en ligne', ref: 'application/APP-BOUTIQUE' },
+          { cle: 'APP-SUPPRIMEE', type: 'application', nom: 'Supprimée', ref: null },
+        ],
+      ),
+      problems: [{ path: 'cartographie/sequences/seq-commande.mmd', code: 'sequence_reference_unknown', detail: 'application/APP-SUPPRIMEE', field: 'diagram' }],
+    })
+    const element = await readyEditor()
+    const opened = element.opened?.extend as { diagram: { references: unknown[] }; detaille: string }
+    expect(opened.diagram.references).toEqual([
+      { ...BOUTIQUE, nom: 'Boutique en ligne' },
+      { cle: 'APP-SUPPRIMEE', type: 'application', nom: 'Supprimée' },
+    ])
+    expect(opened.detaille).toBe('interaction/INT-COMMANDE')
+    expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument()
+    expect(within(links()).getByRole('link', { name: 'Boutique en ligne' })).toHaveAttribute('href', '/cartographie/objets/application/APP-BOUTIQUE')
+    expect(within(links()).queryByRole('link', { name: 'Supprimée' })).not.toBeInTheDocument()
+    expect(within(links()).getByText('(introuvable)', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText('objet lié au diagramme introuvable (application/APP-SUPPRIMEE)')).toBeInTheDocument()
+    act(() => element.changed())
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Enregistrer' }))
+    expect((await putBody(calls)).extend.diagram).toEqual({
+      references: [{ ...BOUTIQUE, nom: 'Boutique en ligne' }, { cle: 'APP-SUPPRIMEE', type: 'application', nom: 'Supprimée' }],
+    })
+  })
+
+  it('retirer un objet, puis le dernier : l’entrée diagram disparaît de l’annexe enregistrée (critère 3)', async () => {
+    const calls = setup({
+      content: linkedContent([BOUTIQUE, PANIER], [
+        { ...BOUTIQUE, ref: 'application/APP-BOUTIQUE' },
+        { ...PANIER, ref: 'document-metier/OBJ-PANIER' },
+      ]),
+    })
+    const element = await readyEditor()
+    const user = userEvent.setup()
+    await user.click(within(links()).getByRole('button', { name: 'Retirer Boutique' }))
+    expect(within(links()).queryByRole('link', { name: 'Boutique' })).not.toBeInTheDocument()
+    await user.click(within(links()).getByRole('button', { name: 'Retirer Panier' }))
+    expect(updates(element)).toEqual([
+      ['updateDiagram', { extend: { references: [PANIER] } }],
+      // La liste vide : `null` retire la clé, le composant retire l'entrée vide.
+      ['updateDiagram', { extend: { references: null } }],
+    ])
+    expect(within(links()).getByText('Aucun objet lié.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect((await putBody(calls)).extend).toEqual({ version: 1, items: SAVED_ITEMS })
+  })
+
+  it('un objet déjà lié ne s’ajoute pas (même retrouvé par sa clé seule) ; l’objet détaillé peut être lié (critères 4 et 5)', async () => {
+    const calls = setup({
+      tools: WITH_INTERACTION,
+      // Écrit avec un type que l'objet n'a pas : le serveur l'a retrouvé par sa clé seule.
+      content: linkedContent([{ ...BOUTIQUE, type: 'logiciel' }], [{ ...BOUTIQUE, type: 'logiciel', ref: 'application/APP-BOUTIQUE' }]),
+    })
+    const element = await readyEditor()
+    const user = userEvent.setup()
+    await user.click(within(links()).getByRole('button', { name: 'Ajouter' }))
+    const dialog = screen.getByRole('dialog', { name: 'Lier un objet au diagramme' })
+    const boutique = within(within(dialog).getByRole('region', { name: 'Application' })).getByRole('option', { name: /^Boutique/ })
+    expect(within(boutique).getByText('· déjà lié', { exact: false })).toBeInTheDocument()
+    await user.click(boutique)
+    await user.click(within(dialog).getByRole('button', { name: 'Lier' }))
+    // Rien ne change : pas d'appel au composant, la page n'est pas « modifiée ».
+    expect(updates(element)).toEqual([])
+    expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument()
+    expect(within(links()).getAllByRole('listitem')).toHaveLength(1)
+    // L'objet détaillé (`detaille`) parmi les objets liés : sans erreur, `detaille` ne part pas.
+    await chooseObject(user, 'Interaction', /^Commande en ligne/)
+    expect(updates(element)).toEqual([['updateDiagram', { extend: { references: [{ ...BOUTIQUE, type: 'logiciel' }, COMMANDE] } }]])
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    const put = await putBody(calls)
+    expect(put.extend.diagram).toEqual({ references: [{ ...BOUTIQUE, type: 'logiciel' }, COMMANDE] })
+    expect(put.extend).not.toHaveProperty('detaille')
+  })
+
+  it('en lecture seule : la liste est visible, ni « Ajouter » ni « Retirer » (critère 8)', async () => {
+    setup({
+      capabilities: ['cartographie:read'],
+      content: linkedContent([BOUTIQUE], [{ ...BOUTIQUE, nom: 'Boutique en ligne', ref: 'application/APP-BOUTIQUE' }]),
+    })
+    await editor()
+    const zone = await waitFor(() => links())
+    expect(within(zone).getByRole('link', { name: 'Boutique en ligne' })).toBeInTheDocument()
+    expect(within(zone).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('une référence écrite à la main sans type ou sans clé : signalée, l’ouverture se fait, « Retirer » la corrige (critère 9)', async () => {
+    setup({
+      content: linkedContent([{ cle: 'APP-ERP' }], []),
+      problems: [{ path: 'cartographie/sequences/seq-commande.mmd', code: 'sequence_reference_invalid', detail: '1', field: 'diagram' }],
+    })
+    const element = await readyEditor()
+    expect(screen.getByText('objet lié au diagramme n° 1 incomplet : une clé (cle) et un type sont attendus')).toBeInTheDocument()
+    expect(within(links()).getByText('Référence n° 1 incomplète (clé ou type manquant)')).toBeInTheDocument()
+    expect(within(links()).getByRole('heading', { name: 'Objets liés (0)' })).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(within(links()).getByRole('button', { name: 'Retirer Référence n° 1 incomplète (clé ou type manquant)' }))
+    expect(updates(element)).toEqual([['updateDiagram', { extend: { references: null } }]])
+  })
+})
+
+describe('Objets liés : fonctions pures', () => {
+  it('les noms à jour remplacent ceux de l’annexe ; la même annexe si rien ne change', () => {
+    const extend = { version: 1, diagram: { references: [{ ...BOUTIQUE, autre: 'gardé' }, { cle: 'X' }] }, items: {} }
+    expect(withCurrentNames(extend, [{ ...BOUTIQUE, ref: 'application/APP-BOUTIQUE' }])).toBe(extend)
+    expect(withCurrentNames(extend, [])).toBe(extend)
+    expect(withCurrentNames(null, [{ ...BOUTIQUE, ref: null }])).toBeNull()
+    const renamed = withCurrentNames(extend, [{ ...BOUTIQUE, nom: 'Boutique en ligne', ref: 'application/APP-BOUTIQUE' }])
+    expect(renamed).toEqual({ ...extend, diagram: { references: [{ ...BOUTIQUE, nom: 'Boutique en ligne', autre: 'gardé' }, { cle: 'X' }] } })
+    // Un objet introuvable garde le nom de l'annexe.
+    expect(withCurrentNames(extend, [{ ...BOUTIQUE, nom: 'Autre', ref: null }])).toBe(extend)
+  })
+
+  it('un objet déjà présent ne s’ajoute pas', () => {
+    const found = foundReferences([])
+    expect(withReference([BOUTIQUE], { ...BOUTIQUE, nom: 'Autre nom' }, found)).toBeNull()
+    expect(withReference([{ cle: 'X' }], BOUTIQUE, found)).toEqual([{ cle: 'X' }, BOUTIQUE])
   })
 })

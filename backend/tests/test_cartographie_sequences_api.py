@@ -378,3 +378,127 @@ async def test_importer_depuis_raw_origine_refusee(space: ApiSpace) -> None:
     )
     assert plain.json()["origin"] is None
     assert "origine" not in (await space.client.get(_url(space, "/SEQ-X"))).json()["annex"]
+
+
+# --- Objets liés au diagramme entier (ticket d5c307a2, urban-sequence 1.0.0) ----------
+
+
+def _object_url(space: ApiSpace, ref: str = "") -> str:
+    return f"{space.base}/cartographie/objets{'/' + ref if ref else ''}"
+
+
+async def test_objets_lies_au_diagramme(space: ApiSpace) -> None:
+    """Critères 1 à 4, 6 et 7 : les objets liés partent avec l'annexe (`diagram.references`,
+    `{ cle, type, nom }`), sont relus avec leur nom à jour, comptés dans la liste et connus
+    de la fiche de chaque objet cité ; un objet supprimé est signalé, l'enregistrement
+    reste possible ; retirer le dernier retire l'entrée `diagram`."""
+    await space.client.post(
+        _url(space, "/importer"),
+        json={"key": "SEQ-C", "name": "C", "content": MERMAID, "detail_of": "INT-COMMANDE"},
+    )
+    created = await space.client.post(
+        _object_url(space), json={"key": "APP-CRM", "type": "application", "name": "CRM"}
+    )
+    assert created.status_code == 201, created.text
+    references = [
+        {"cle": "APP-CRM", "type": "application", "nom": "CRM"},
+        # L'objet détaillé peut aussi figurer parmi les objets liés.
+        {"cle": "INT-COMMANDE", "type": "interaction", "nom": "Commande"},
+    ]
+    linked = {"version": 1, "diagram": {"references": references}}
+    saved = await space.client.put(
+        _url(space, "/SEQ-C"), json={"mermaid": MERMAID, "extend": linked}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["references_count"] == 2
+    content = (await space.client.get(_url(space, "/SEQ-C/contenu"))).json()
+    # Le nom et le rattachement ne bougent pas.
+    assert content["extend"] == {**linked, "nom": "C", "detaille": "interaction/INT-COMMANDE"}
+    listed = (await space.client.get(_url(space))).json()["sequences"]
+    assert [s["references_count"] for s in listed] == [2]
+    # Une séquence qui détaille l'interaction sans la citer.
+    await space.client.post(
+        _url(space), json={"key": "SEQ-D", "name": "D", "detail_of": "INT-COMMANDE"}
+    )
+    card = (await space.client.get(_object_url(space, "interaction/INT-COMMANDE"))).json()
+    assert card["sequences"] == ["SEQ-C", "SEQ-D"]
+    assert card["sequences_citing"] == [{"key": "SEQ-C", "name": "C"}]
+    crm = (await space.client.get(_object_url(space, "application/APP-CRM"))).json()
+    assert crm["sequences_citing"] == [{"key": "SEQ-C", "name": "C"}]
+    erp = (await space.client.get(_object_url(space, "application/APP-ERP"))).json()
+    assert erp["sequences_citing"] == []
+
+    # Renommer l'objet dans la cartographie : l'ouverture rend le nouveau nom.
+    renamed = await space.client.put(
+        _object_url(space, "application/APP-CRM"), json={"name": "CRM client"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    content = (await space.client.get(_url(space, "/SEQ-C/contenu"))).json()
+    assert content["diagram_references"] == [
+        {
+            "cle": "APP-CRM",
+            "type": "application",
+            "nom": "CRM client",
+            "ref": "application/APP-CRM",
+        },
+        {
+            "cle": "INT-COMMANDE",
+            "type": "interaction",
+            "nom": "Commande",
+            "ref": "interaction/INT-COMMANDE",
+        },
+    ]
+
+    # Supprimer l'objet cité reste permis : signalé à la lecture, l'enregistrement passe.
+    deleted = await space.client.delete(_object_url(space, "application/APP-CRM"))
+    assert deleted.status_code in (200, 204), deleted.text
+    detail = (await space.client.get(_url(space, "/SEQ-C"))).json()
+    assert [(p["code"], p["detail"]) for p in detail["problems"]] == [
+        ("sequence_reference_unknown", "application/APP-CRM")
+    ]
+    content = (await space.client.get(_url(space, "/SEQ-C/contenu"))).json()
+    assert content["diagram_references"][0]["ref"] is None
+    again = await space.client.put(
+        _url(space, "/SEQ-C"), json={"mermaid": MERMAID, "extend": linked}
+    )
+    assert again.status_code == 200, again.text
+
+    # Le dernier objet retiré : plus d'entrée `diagram` dans l'annexe écrite.
+    emptied = await space.client.put(
+        _url(space, "/SEQ-C"), json={"mermaid": MERMAID, "extend": {"version": 1}}
+    )
+    assert emptied.status_code == 200, emptied.text
+    assert emptied.json()["references_count"] == 0
+    annex = (await space.client.get(_url(space, "/SEQ-C"))).json()["annex"]
+    assert "diagram" not in annex
+    assert "detaille: interaction/INT-COMMANDE" in annex
+
+
+async def test_reference_incomplete_ecrite_a_la_main(space: ApiSpace) -> None:
+    """Critère 9 : une annexe écrite à la main avec une référence sans `type` ou sans `cle`
+    est signalée à la lecture ; l'ouverture rend l'annexe telle quelle."""
+    forge_edit(
+        space,
+        {
+            sequence_path("SEQ-MAIN"): MERMAID,
+            annex_path("SEQ-MAIN"): (
+                "version: 1\nnom: À la main\ndiagram:\n  references:\n"
+                "    - {cle: APP-ERP}\n    - {type: application, nom: ERP}\n"
+            ),
+        },
+    )
+    detail = await space.client.get(_url(space, "/SEQ-MAIN"))
+    assert detail.status_code == 200, detail.text
+    assert [(p["code"], p["detail"]) for p in detail.json()["problems"]] == [
+        ("sequence_reference_invalid", "1"),
+        ("sequence_reference_invalid", "2"),
+    ]
+    content = await space.client.get(_url(space, "/SEQ-MAIN/contenu"))
+    assert content.status_code == 200, content.text
+    assert content.json()["extend"]["diagram"]["references"] == [
+        {"cle": "APP-ERP"},
+        {"type": "application", "nom": "ERP"},
+    ]
+    assert content.json()["diagram_references"] == []
+    [item] = (await space.client.get(_url(space))).json()["sequences"]
+    assert (item["references_count"], item["errors"]) == (0, 2)

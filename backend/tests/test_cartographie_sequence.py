@@ -14,6 +14,7 @@ from ossie_studio.cartographie.format import FORMAT_PATH
 from ossie_studio.cartographie.sequence import (
     annex_path,
     delete_sequence,
+    diagram_references,
     is_sequence_diagram,
     list_sequences,
     new_annex,
@@ -25,6 +26,7 @@ from ossie_studio.cartographie.sequence import (
     save_sequence,
     sequence_path,
     sequence_summary,
+    sequences_citing,
     sequences_detailing,
     with_detail,
     with_name,
@@ -339,3 +341,166 @@ def test_origine_d_une_sequence_importee_depuis_raw() -> None:
     assert parse_sequence(CONTRACT, "origine: app\n").origin is None
     assert parse_sequence(CONTRACT, "origine:\n  source: app\n").origin is None
     assert "origine" not in new_annex("Commande")
+
+
+# --- Objets liés au diagramme entier (ticket d5c307a2, urban-sequence 1.0.0) ---------------
+
+LINKED = """version: 1
+nom: Passage de commande
+detaille: interaction-applicative/INT-COMMANDE
+diagram:
+  references:
+    - cle: APP-ERP
+      type: application
+      nom: Ancien nom de l'ERP
+    - cle: INT-COMMANDE
+      type: interaction-applicative
+      nom: Commande
+items: {}
+"""
+
+
+def test_objets_lies_lus_avec_leur_nom_a_jour(root: Path) -> None:
+    """Critères 1, 2 et 4 : `diagram.references` au format du composant `{ cle, type, nom }`,
+    lu sans signalement ; l'objet détaillé peut aussi y figurer, `detaille` ne change pas ;
+    le nom rendu à l'éditeur est celui de l'objet, pas celui de l'annexe."""
+    _put(root, "SEQ-COMMANDE", CONTRACT, LINKED)
+    read = read_sequence(root, "SEQ-COMMANDE")
+    assert read.problems == []
+    assert read.sequence is not None
+    assert read.sequence.detail_of == "interaction-applicative/INT-COMMANDE"
+    assert read.sequence.references_count == 2
+    space = read_cartographie(root)
+    assert diagram_references(read.sequence, space) == [
+        {"cle": "APP-ERP", "type": "application", "nom": "ERP", "ref": "application/APP-ERP"},
+        {
+            "cle": "INT-COMMANDE",
+            "type": "interaction-applicative",
+            "nom": "Commande",
+            "ref": "interaction-applicative/INT-COMMANDE",
+        },
+    ]
+    # Les objets cités, noms à jour, comprennent les objets liés.
+    assert {o["ref"] for o in referenced_objects(read.sequence, space)} == {
+        "interaction-applicative/INT-COMMANDE",
+        "application/APP-ERP",
+    }
+    # Renommer l'objet dans la cartographie : le nouveau nom est rendu.
+    erp = root / "cartographie/objets/application/app-erp.yaml"
+    erp.write_text("cle: APP-ERP\ntype: application\nnom: ERP central\n", encoding="utf-8")
+    sequence = parse_sequence(CONTRACT, LINKED)
+    assert diagram_references(sequence, read_cartographie(root))[0]["nom"] == "ERP central"
+
+
+def test_objet_lie_retrouve_par_sa_cle_seule(root: Path) -> None:
+    """Comme les rattachements BPMN : un type que l'objet n'a pas (annexe venue d'un autre
+    espace) se rattrape par la clé seule si elle n'existe que dans un type."""
+    annex = "diagram:\n  references:\n    - {cle: APP-BOUTIQUE, type: logiciel}\n"
+    _put(root, "SEQ-AILLEURS", CONTRACT, annex)
+    read = read_sequence(root, "SEQ-AILLEURS")
+    assert read.problems == []
+    assert read.sequence is not None
+    refs = diagram_references(read.sequence, read_cartographie(root))
+    assert refs == [
+        {
+            "cle": "APP-BOUTIQUE",
+            "type": "logiciel",
+            "nom": "Boutique",
+            "ref": "application/APP-BOUTIQUE",
+        }
+    ]
+
+
+def test_objets_lies_signales_a_la_lecture(root: Path) -> None:
+    """Critères 6 et 9 : un objet introuvable et une référence sans `type` ou sans `cle`
+    sont signalés à la lecture (place dans la liste), sans empêcher l'ouverture."""
+    annex = """diagram:
+  references:
+    - {cle: APP-ERP, type: application, nom: ERP}
+    - {cle: APP-ABSENTE, type: application, nom: Partie}
+    - {cle: APP-BOUTIQUE}
+    - {type: application, nom: Sans clé}
+    - texte libre
+"""
+    _put(root, "SEQ-X", CONTRACT, annex)
+    read = read_sequence(root, "SEQ-X")
+    assert read.sequence is not None
+    assert [(p.code, p.detail, p.field) for p in read.problems] == [
+        ("sequence_reference_invalid", "3", "diagram"),
+        ("sequence_reference_invalid", "4", "diagram"),
+        ("sequence_reference_invalid", "5", "diagram"),
+        ("sequence_reference_unknown", "application/APP-ABSENTE", "diagram"),
+    ]
+    # Seules les références complètes comptent comme objets liés.
+    assert read.sequence.references_count == 2
+    refs = diagram_references(read.sequence, read_cartographie(root))
+    assert refs[1] == {"cle": "APP-ABSENTE", "type": "application", "nom": "Partie", "ref": None}
+    # Une entrée du diagramme ou une liste qui n'a pas la bonne forme : signalée, l'écriture
+    # passe.
+    for broken in ("diagram: texte\n", "diagram:\n  references: texte\n"):
+        _put(root, "SEQ-X", CONTRACT, broken)
+        assert [(p.code, p.field) for p in read_sequence(root, "SEQ-X").problems] == [
+            ("sequence_diagram_invalid", "diagram")
+        ]
+        save_sequence(root, "SEQ-X", CONTRACT, None, create=False)
+    # Une entrée du diagramme sans références, ou avec d'autres clés de l'hôte : rien à dire.
+    _put(root, "SEQ-X", CONTRACT, "diagram:\n  autre: valeur\n")
+    assert _codes(root, "SEQ-X") == []
+
+
+def test_objets_lies_ecrits_puis_retires(root: Path) -> None:
+    """Critères 1, 3 et 6 : les objets liés partent avec l'annexe ; un objet introuvable
+    n'empêche pas l'écriture ; une annexe sans entrée `diagram` la retire du fichier, le
+    reste (nom, rattachement, items) ne bouge pas."""
+    _put(root, "SEQ-COMMANDE", CONTRACT, ANNEX)
+    annex = read_annex(root, "SEQ-COMMANDE")
+    references = [
+        {"cle": "APP-ERP", "type": "application", "nom": "ERP"},
+        {"cle": "APP-SUPPRIMEE", "type": "application", "nom": "Supprimée"},
+    ]
+    save_sequence(
+        root,
+        "SEQ-COMMANDE",
+        CONTRACT,
+        {**annex, "diagram": {"references": references}},
+        create=False,
+    )
+    written = read_annex(root, "SEQ-COMMANDE")
+    assert written["diagram"] == {"references": references}
+    assert {k: v for k, v in written.items() if k != "diagram"} == annex
+    assert [p.code for p in read_sequence(root, "SEQ-COMMANDE").problems] == [
+        "sequence_reference_unknown"
+    ]
+    # Le dernier objet retiré : le composant n'a plus d'entrée `diagram`.
+    save_sequence(root, "SEQ-COMMANDE", CONTRACT, annex, create=False)
+    assert (root / annex_path("SEQ-COMMANDE")).read_text(encoding="utf-8") == ANNEX
+
+
+def test_la_fiche_d_un_objet_connait_les_sequences_qui_le_citent(root: Path) -> None:
+    """Critère 7 : les séquences dont le diagramme cite l'objet, distinctes de celles qui
+    le détaillent sans le citer."""
+    _put(root, "SEQ-COMMANDE", CONTRACT, LINKED)
+    _put(
+        root,
+        "SEQ-DETAIL",
+        CONTRACT,
+        "nom: Détail\ndetaille: interaction-applicative/INT-COMMANDE\n",
+    )
+    _put(
+        root,
+        "SEQ-ERP",
+        CONTRACT,
+        "diagram:\n  references:\n    - {cle: APP-ERP, type: application}\n",
+    )
+    assert sequences_citing(root, "application/APP-ERP") == [
+        ("SEQ-COMMANDE", "Passage de commande"),
+        ("SEQ-ERP", "SEQ-ERP"),
+    ]
+    assert sequences_citing(root, "interaction-applicative/INT-COMMANDE") == [
+        ("SEQ-COMMANDE", "Passage de commande")
+    ]
+    assert sequences_detailing(root, "interaction-applicative/INT-COMMANDE") == [
+        "SEQ-COMMANDE",
+        "SEQ-DETAIL",
+    ]
+    assert sequences_citing(root, "application/APP-BOUTIQUE") == []

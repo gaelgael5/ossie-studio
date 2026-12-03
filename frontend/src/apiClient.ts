@@ -2317,6 +2317,9 @@ export interface CartoObjectDetail {
   decisions?: string[]
   /** Les diagrammes de séquence qui détaillent l'objet (epic « Cartographie — diagrammes de séquence »). */
   sequences?: string[]
+  /** Les diagrammes de séquence qui citent l'objet parmi leurs objets liés
+   *  (`diagram.references`, ticket d5c307a2), distincts de ceux qui le détaillent. */
+  sequences_citing?: { key: string; name: string }[]
   /** Ses valeurs dans les référentiels liés à son type (ticket 43478978). */
   referentiel_links?: CartoObjectReferentielLink[]
   /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */
@@ -3161,6 +3164,8 @@ export interface CartoSequenceSummary {
   participants_linked: number
   /** Messages qui portent une relation Flux de la cartographie. */
   messages_linked: number
+  /** Objets liés au diagramme entier (`diagram.references`, ticket d5c307a2). */
+  references_count?: number
   /** Participants et messages du diagramme (0 pour une séquence illisible). */
   participants_count: number
   messages_count: number
@@ -3215,12 +3220,23 @@ export interface CartoSequenceReference {
   type: string
 }
 
+/** Un objet lié au diagramme entier tel qu'écrit dans l'annexe (`cle`, `type`), avec
+ *  l'objet trouvé (`ref`, null : introuvable) et son nom à jour (ticket d5c307a2). */
+export interface CartoSequenceDiagramReference {
+  cle: string
+  type: string
+  nom: string
+  ref: CartoRef | null
+}
+
 /** Ce que reçoit l'éditeur `urban-sequence` à l'ouverture (`setSource({ mermaid, extend })`). */
 export interface CartoSequenceContent {
   key: string
   mermaid: string
   extend: Record<string, unknown> | null
   references: CartoSequenceReference[]
+  /** Les objets liés au diagramme entier, noms à jour : l'éditeur les applique. */
+  diagram_references?: CartoSequenceDiagramReference[]
 }
 
 /** Un objet de l'espace dans la boîte à outils d'une séquence : un clic en fait un

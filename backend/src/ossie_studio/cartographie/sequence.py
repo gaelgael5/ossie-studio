@@ -23,13 +23,23 @@ Une séquence = **un couple de fichiers** rangé dans `cartographie/sequences/` 
   - sous `items.<id d'un message>` : `flux`, la relation Flux qu'il porte ; de là on
     navigue vers le contrat et l'opération.
 
+Les **objets liés au diagramme entier** (ticket d5c307a2) vont dans l'entrée du composant
+pour le diagramme, `diagram.references` : une liste sans rôle, au format du composant
+`{ cle, type, nom }` (même convention que les rattachements BPMN et DMN : `cle` = clé de
+l'objet, `type` = son type dans Ossie, `nom` = nom lisible, la source restant l'objet
+Ossie). Ils s'ajoutent à `detaille` sans le remplacer : l'objet détaillé peut y figurer.
+
 Contrôles à la lecture (avec l'item en cause) : diagramme qui n'est pas un
 `sequenceDiagram` ou qui ne se lit pas (ligne donnée par le parseur), annexe illisible ou
 d'une version inconnue, objet détaillé inexistant ou dont le type ne se détaille pas en
 séquence, objet ou relation Flux cités inexistants, `flux` qui ne désigne pas une relation
 Flux, `flux` ailleurs que sur un message, `objet` ailleurs que sur un participant. Une
 entrée d'annexe dont l'item n'existe plus dans le diagramme est gardée et signalée sans
-bloquer (`sequence_item_orphan`, l'avertissement ORPHAN_ITEM du composant). Les types
+bloquer (`sequence_item_orphan`, l'avertissement ORPHAN_ITEM du composant). Un objet lié
+au diagramme introuvable (`sequence_reference_unknown`), une référence sans `cle` ou sans
+`type` (`sequence_reference_invalid`) ou une entrée `diagram` mal formée
+(`sequence_diagram_invalid`) est signalé à la lecture, jamais refusé à l'enregistrement :
+supprimer un objet référencé reste permis, comme en BPMN. Les types
 d'objets admis comme participants ne sont **pas restreints** (Gael, 2 décembre 2026 :
 « on laisse ouvert »).
 """
@@ -44,7 +54,7 @@ import urban_sequence
 import yaml
 
 from ossie_studio.cartographie.errors import CartographieError, Problem
-from ossie_studio.cartographie.model import CARTO_DIR, SEQUENCE, is_valid_key
+from ossie_studio.cartographie.model import CARTO_DIR, SEQUENCE, is_valid_key, object_ref
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import dump_yaml, write_document
@@ -64,10 +74,22 @@ ORIGIN_PATH = "chemin"
 OBJECT_KEY = "objet"
 FLOW_KEY = "flux"
 ITEMS_KEY = "items"
+# L'entrée du composant pour le diagramme entier et ses références vers des objets de
+# l'hôte (`DiagramExtend.references`, urban-sequence 1.0.0 ; ticket d5c307a2).
+DIAGRAM_KEY = "diagram"
+REFERENCES_KEY = "references"
 FLOW = "Flow"
 # Ce qui se signale sans bloquer l'écriture ni la publication : une entrée d'annexe
 # orpheline (le composant la garde, ORPHAN_ITEM).
 SEQUENCE_WARNINGS = frozenset({"sequence_item_orphan"})
+# Ce qui se signale sans bloquer l'écriture (ticket d5c307a2) : un objet lié au diagramme
+# introuvable (supprimer un objet référencé reste permis, comme en BPMN), une référence
+# incomplète ou une entrée `diagram` mal formée écrites à la main, que la personne corrige
+# depuis l'éditeur (« Retirer »).
+DIAGRAM_WARNINGS = frozenset(
+    {"sequence_reference_unknown", "sequence_reference_invalid", "sequence_diagram_invalid"}
+)
+SAVE_WARNINGS = SEQUENCE_WARNINGS | DIAGRAM_WARNINGS
 # Ce que montre l'aperçu d'une séquence dans la liste, au plus.
 PREVIEW_PARTICIPANTS = 8
 PREVIEW_MESSAGES = 12
@@ -115,6 +137,29 @@ class Link:
     item: str  # alias d'un participant ou id d'un message
     kind: str  # objet | flux
     ref: str  # tel qu'écrit : `type/CLÉ` (ou la clé seule)
+
+
+@dataclass(frozen=True)
+class DiagramReference:
+    """Un objet lié au diagramme entier (`diagram.references`, format du composant
+    `{ cle, type, nom }`), à sa place dans la liste."""
+
+    index: int
+    key: str  # `cle` : la clé de l'objet
+    type: str  # le slug de son type dans l'espace
+    name: str  # `nom` tel qu'écrit (la source reste l'objet Ossie)
+
+    @property
+    def designation(self) -> str:
+        return object_ref(self.type, self.key)
+
+
+def resolve_reference(space: Cartographie, reference: DiagramReference) -> str | None:
+    """L'objet (`type/CLÉ`) qu'une référence désigne, comme pour les rattachements BPMN
+    (`process.resolve_reference`) : par son type et sa clé ; à défaut (type que l'objet
+    n'a pas, annexe venue d'un autre espace), par sa clé seule si elle n'existe que dans
+    un type."""
+    return space.resolve(reference.designation) or space.resolve(reference.key)
 
 
 @dataclass
@@ -186,6 +231,31 @@ class Sequence:
         return {"source": source, "path": path} if source and path else None
 
     @property
+    def diagram_entries(self) -> list[Any]:
+        """Les entrées de `diagram.references` telles qu'écrites (vide si l'entrée du
+        diagramme ou sa liste n'ont pas la bonne forme : la lecture le signale)."""
+        diagram = self.annex.get(DIAGRAM_KEY)
+        entries = diagram.get(REFERENCES_KEY) if isinstance(diagram, dict) else None
+        return entries if isinstance(entries, list) else []
+
+    @property
+    def diagram_references(self) -> list[DiagramReference]:
+        """Les objets liés au diagramme entier, dans l'ordre de l'annexe ; une entrée sans
+        `cle` ou sans `type` n'en est pas un."""
+        out = []
+        for index, entry in enumerate(self.diagram_entries):
+            if not isinstance(entry, dict):
+                continue
+            key, type_slug = _text(entry.get("cle")), _text(entry.get("type"))
+            if key and type_slug:
+                out.append(DiagramReference(index, key, type_slug, _text(entry.get("nom"))))
+        return out
+
+    @property
+    def references_count(self) -> int:
+        return len(self.diagram_references)
+
+    @property
     def participants_linked(self) -> int:
         return len([lk for lk in self.links if lk.kind == OBJECT_KEY])
 
@@ -255,6 +325,7 @@ def check_sequence(sequence: Sequence, path: str, space: Cartographie) -> list[P
     for item in sequence.annex.get(ITEMS_KEY) or {}:
         if str(item) not in known:
             add("sequence_item_orphan", str(item), str(item))
+    problems += _check_diagram(sequence, path, space)
     for link in sequence.links:
         if link.item not in known:
             continue  # déjà signalée orpheline
@@ -271,6 +342,31 @@ def check_sequence(sequence: Sequence, path: str, space: Cartographie) -> list[P
             add("sequence_flow_unknown", link.ref, link.item)
         elif space.archimate(target) != FLOW:
             add("sequence_flow_not_flow", link.ref, link.item)
+    return problems
+
+
+def _check_diagram(sequence: Sequence, path: str, space: Cartographie) -> list[Problem]:
+    """Les objets liés au diagramme entier : la forme de `diagram` et de sa liste
+    `references` (`sequence_diagram_invalid`), chaque entrée avec sa `cle` et son `type`
+    (`sequence_reference_invalid`, détail : sa place dans la liste à partir de 1) et
+    l'existence de chaque objet (`sequence_reference_unknown`, détail : `type/CLÉ`)."""
+    diagram = sequence.annex.get(DIAGRAM_KEY)
+    if diagram is None:
+        return []
+    entries = diagram.get(REFERENCES_KEY) if isinstance(diagram, dict) else None
+    if not isinstance(diagram, dict) or not isinstance(entries, list | None):
+        return [Problem(path, "sequence_diagram_invalid", field=DIAGRAM_KEY)]
+    problems: list[Problem] = []
+    valid = {r.index: r for r in sequence.diagram_references}
+    for index in range(len(sequence.diagram_entries)):
+        reference = valid.get(index)
+        if reference is None:
+            code, detail = "sequence_reference_invalid", str(index + 1)
+        elif resolve_reference(space, reference) is None:
+            code, detail = "sequence_reference_unknown", reference.designation
+        else:
+            continue
+        problems.append(Problem(path, code, detail, field=DIAGRAM_KEY))
     return problems
 
 
@@ -341,9 +437,14 @@ def read_sequence(root: Path, key: str, space: Cartographie | None = None) -> Se
 
 
 def referenced_objects(sequence: Sequence, space: Cartographie) -> list[dict[str, Any]]:
-    """Les objets et relations que la séquence cite, **noms à jour** (`type/CLÉ`)."""
+    """Les objets et relations que la séquence cite (objet détaillé, liens des items,
+    objets liés au diagramme), **noms à jour** (`type/CLÉ`)."""
     out: dict[str, dict[str, Any]] = {}
-    refs = [sequence.detail_of, *(lk.ref for lk in sequence.links)]
+    refs = [
+        sequence.detail_of,
+        *(lk.ref for lk in sequence.links),
+        *(resolve_reference(space, r) for r in sequence.diagram_references),
+    ]
     for ref in refs:
         found = space.find(ref)
         if found is None or found[1].ref in out:
@@ -351,6 +452,41 @@ def referenced_objects(sequence: Sequence, space: Cartographie) -> list[dict[str
         obj = found[1]
         out[obj.ref] = {"ref": obj.ref, "cle": obj.key, "nom": obj.name, "type": obj.type}
     return list(out.values())
+
+
+def diagram_references(sequence: Sequence, space: Cartographie) -> list[dict[str, Any]]:
+    """Les objets liés au diagramme entier, tels qu'écrits (`cle`, `type`), avec l'objet
+    trouvé (`ref`, None s'il est introuvable) et son **nom à jour** (`nom` ; celui de
+    l'annexe pour un objet introuvable) : ce que l'éditeur applique à l'ouverture, comme
+    `referenced_objects` des processus."""
+    out = []
+    for reference in sequence.diagram_references:
+        found = space.find(resolve_reference(space, reference))
+        out.append(
+            {
+                "cle": reference.key,
+                "type": reference.type,
+                "nom": found[1].name if found else reference.name,
+                "ref": found[1].ref if found else None,
+            }
+        )
+    return out
+
+
+def sequences_citing(root: Path, ref: str) -> list[tuple[str, str]]:
+    """Les séquences (clé, nom) dont le diagramme cite un objet (`type/CLÉ`) parmi ses
+    objets liés (`diagram.references`) ; distinctes de celles qui le détaillent."""
+    space = read_cartographie(root)
+    wanted = space.resolve(ref) or ref
+    out = []
+    for key in list_sequences(root):
+        try:
+            sequence = parse_sequence(*_read_texts(root, key))
+        except (CartographieError, UnicodeDecodeError):
+            continue
+        if any(resolve_reference(space, r) == wanted for r in sequence.diagram_references):
+            out.append((key, sequence.name or key))
+    return out
 
 
 def sequences_detailing(root: Path, ref: str) -> list[str]:
@@ -414,7 +550,7 @@ def save_sequence(
     bougent), ou gardée telle quelle si `annex` est None. Refus nommés (rien n'est écrit) :
     clé invalide, séquence déjà présente ou absente, diagramme qui n'est pas un
     `sequenceDiagram`, annexe illisible, référence vers un objet inexistant ou qui ne
-    convient pas."""
+    convient pas (un objet lié au diagramme n'est que signalé à la lecture)."""
     if not is_valid_key(key):
         raise CartographieError("sequence_key_invalid", key=key)
     path = sequence_path(key)
@@ -430,7 +566,7 @@ def save_sequence(
     else:
         sequence = parse_sequence(mermaid, dump_yaml(annex))
     problems = check_sequence(sequence, path, read_cartographie(root))
-    blocking = [p for p in problems if p.code not in SEQUENCE_WARNINGS]
+    blocking = [p for p in problems if p.code not in SAVE_WARNINGS]
     if blocking:
         raise CartographieError("sequence_invalid", problems=blocking, key=key)
     (root / SEQUENCES_DIR).mkdir(parents=True, exist_ok=True)

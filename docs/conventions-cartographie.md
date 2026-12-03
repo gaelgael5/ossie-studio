@@ -546,6 +546,11 @@ de document, rattachement écrit dans le document, import possible non rattaché
   origine:                                          # importée depuis raw (facultatif)
     source: depot-commandes                         # la source
     chemin: docs/commande.mmd/1.mmd                 # la copie sous raw/diagrams/
+  diagram:                                          # entrée du diagramme entier (composant)
+    references:                                     # objets liés, sans rôle (facultatif)
+      - cle: APP-ERP                                # clé de l'objet
+        type: application                           # son type dans Ossie
+        nom: ERP                                    # nom lisible (la source : l'objet)
   items:
     C:                                              # alias d'un participant
       description: Le **site** de vente.            # (clé du composant)
@@ -558,6 +563,17 @@ de document, rattachement écrit dans le document, import possible non rattaché
   est réécrite sur son texte (seules les lignes qui changent bougent : descriptions,
   commentaires et clés inconnues sont gardés). `nom`, `detaille` et `origine` sont les clés
   d'Ossie à la racine.
+- **Objets liés au diagramme** (`diagram.references`, ticket d5c307a2, urban-sequence
+  1.0.0) : une **liste d'objets liés, sans rôle**, dans l'entrée du composant pour le
+  diagramme entier, au format du composant `{ cle, type, nom }` — même convention que les
+  rattachements BPMN et DMN (`cle` = clé de l'objet, `type` = son type dans Ossie, `nom` =
+  nom lisible). Elle **s'ajoute à `detaille` sans le remplacer** : `detaille` reste le seul
+  objet détaillé (contrôlé par `x-details`, changé par « Rattacher ») et peut aussi figurer
+  parmi les objets liés. L'objet se retrouve par son type et sa clé, à défaut par sa clé
+  seule si elle n'existe que dans un type (comme le BPMN). La source du nom est l'objet
+  Ossie : à l'ouverture, le serveur rend les noms à jour et l'éditeur les applique. Le
+  composant retire l'entrée `diagram` quand elle est vide (dernier objet retiré). Tout type
+  d'objet est permis.
 - **Origine** (`origine`, ticket 4ddec033) : une séquence importée depuis raw note d'où
   elle vient — la source et le chemin de la copie sous `raw/diagrams/`
   (`<fichier d'origine>/<n>.<puml|mmd>`, voir les parseurs PlantUML et Mermaid). À titre
@@ -576,28 +592,43 @@ de document, rattachement écrit dans le document, import possible non rattaché
   diagramme), `sequence_flow_unknown`, `sequence_flow_not_flow` (la relation ne repose pas
   sur Flow), `sequence_flow_not_on_message`, et en avertissement `sequence_item_orphan`
   (entrée d'annexe sans item du diagramme : gardée par le composant, sans effet ; ne bloque
-  ni l'écriture ni la publication).
+  ni l'écriture ni la publication). Pour les objets liés au diagramme (champ `diagram`) :
+  `sequence_reference_unknown` (objet introuvable, détail `type/CLÉ`),
+  `sequence_reference_invalid` (référence sans `cle` ou sans `type`, détail : sa place
+  dans la liste à partir de 1) et `sequence_diagram_invalid` (`diagram` ou sa liste
+  `references` mal formés). Ces trois-là sont **signalés à la lecture, jamais refusés à
+  l'enregistrement** (`SAVE_WARNINGS`) : supprimer un objet référencé reste permis, comme en
+  BPMN ; la règle « carto » de la publication les remonte comme les autres références
+  cassées.
 - **Écriture** (`save_sequence`) : refus nommés `sequence_key_invalid`, `sequence_exists`,
   `sequence_not_found`, `sequence_not_mermaid`, `sequence_annex_unreadable`,
   `sequence_invalid` ; rien n'est écrit en cas de refus. Supprimer retire les deux
   fichiers, jamais les objets cités.
+- **Fiche d'un objet** : `sequences` (les séquences qui le détaillent, `sequences_detailing`)
+  et `sequences_citing` (celles dont le diagramme le cite parmi ses objets liés,
+  `sequences_citing`, ticket d5c307a2) : deux sections distinctes.
 
 ### L'éditeur d'une séquence
 
-Le composant `urban-sequence` (paquet `urban-sequence==0.1.1`) est servi par l'application
+Le composant `urban-sequence` (paquet `urban-sequence==1.0.0`) est servi par l'application
 sous `/api/sequence` (`urban_sequence.mount`, sans cache comme les autres éditeurs). Routes
 sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartographie_sequences.py`) :
 
-- **Ouvrir** (`GET …/{clé}/contenu`) : `{ mermaid, extend }` pour `setSource`, et les objets
-  et relations cités avec leur nom à jour.
+- **Ouvrir** (`GET …/{clé}/contenu`) : `{ mermaid, extend }` pour `setSource`, les objets
+  et relations cités avec leur nom à jour (`references`), et les objets liés au diagramme
+  tels qu'écrits avec l'objet trouvé et son nom à jour (`diagram_references` :
+  `{ cle, type, nom, ref }`, `ref` null pour un objet introuvable), que l'éditeur applique à
+  l'annexe avant `setSource`.
 - **Boîte à outils** (`GET …/{clé}/outils`) : **tous les objets de l'espace** (types des
   participants non restreints) et toutes les relations Flux, que porte un message.
 - **Enregistrer** (`PUT …/{clé}`) : ce que rend `getSource()`, contrôlé comme toute
   séquence ; `nom`, `detaille` et `origine` absents de l'annexe rendue sont repris de
   l'annexe actuelle. Le composant conserve les clés inconnues de l'annexe, à la racine comme sous
-  un item.
-- **Liste** : nombres de participants et de messages, et un aperçu (premiers participants
-  et messages) lu par le parseur, pour la vignette.
+  un item. Les objets liés (`diagram`) partent avec l'annexe et sont écrits tels quels ;
+  une annexe rendue sans `diagram` le retire du fichier.
+- **Liste** : nombres de participants et de messages, nombre d'objets liés au diagramme
+  (`references_count`), et un aperçu (premiers participants et messages) lu par le
+  parseur, pour la vignette.
 
 Écran (`CartoSequencePage.tsx`, `SequenceEditor.tsx`, `SequenceToolbox.tsx`,
 `SequenceInspector.tsx`, `SequenceDescription.tsx`, chargeur `urbanSequence.ts`) :
@@ -615,9 +646,21 @@ sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartog
   par `apply(id, patch)` — participant (libellé, type, objet lié), message (émetteur,
   destinataire, libellé, flèche, relation Flux liée, lien vers sa fiche), note, bloc ;
   **description** Markdown par BlockNote (aussi posé comme délégué `textEditor`) ;
+- **objets liés** (`SequenceLinks.tsx`, ticket d5c307a2) : sans sélection, sous le résumé
+  de la séquence, la zone « Objets liés » liste `diagram.references` (nom, type, clé, lien
+  vers la fiche ; « introuvable » pour un objet supprimé ; une référence incomplète est
+  listée pour être retirée). « Ajouter » ouvre le choix parmi tous les objets de `…/outils`,
+  rangés par type comme la boîte à outils, les objets déjà liés marqués ; « Retirer » sur
+  chaque ligne. Chaque changement passe par `updateDiagram({ extend: { references } })`
+  (`null` pour la liste vide) : la page est marquée modifiée, « Enregistrer » écrit
+  l'annexe. Un objet déjà présent (même retrouvé par sa clé seule) ne s'ajoute pas : rien
+  n'est envoyé au composant. En lecture seule : la liste, sans « Ajouter » ni « Retirer » ;
+- **fiche d'un objet** : la section « Séquences liées » (`sequences_citing`) liste les
+  séquences dont le diagramme le cite, avec un lien vers chacune, à côté de « Détail
+  séquence » (celles qui le détaillent) ; même composant que la section des modèles ;
 - `nom`, `detaille` et `origine` ne partent pas à l'enregistrement (`SERVER_KEYS`) : le
   serveur garde ceux de l'annexe actuelle (un rattachement fait pendant l'édition n'est
-  pas défait) ;
+  pas défait) ; `diagram` part avec l'annexe ;
 - **import** : un `.mmd`, ou un PlantUML (`.puml`, `.plantuml`, `.txt` commençant par
   `@startuml`) converti dans le navigateur par `fromPlantUml` du composant, ses
   avertissements montrés avant l'import ; vérification (`POST …/verifier`, nom proposé

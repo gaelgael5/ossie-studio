@@ -66,7 +66,7 @@ from ossie_studio.cartographie.presentations import (
 )
 from ossie_studio.cartographie.process import processes_detailing
 from ossie_studio.cartographie.referentiel_links import object_links
-from ossie_studio.cartographie.sequence import sequences_detailing
+from ossie_studio.cartographie.sequence import sequences_citing, sequences_detailing
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.cartographie.space import (
     Cartographie,
@@ -275,6 +275,7 @@ def _detail(
     processes: list[str] | None = None,
     decisions: list[str] | None = None,
     sequences: list[str] | None = None,
+    citing: list[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     found = space.objects.get(ref)
     if found is None:
@@ -321,6 +322,9 @@ def _detail(
         # Les diagrammes de séquence qui le détaillent (epic « Cartographie — diagrammes
         # de séquence »).
         "sequences": sequences or [],
+        # Les diagrammes de séquence qui le citent parmi leurs objets liés
+        # (`diagram.references`, ticket d5c307a2), distincts de ceux qui le détaillent.
+        "sequences_citing": [{"key": key, "name": name} for key, name in citing or []],
         # Ses valeurs dans les référentiels liés à son type (ticket 43478978).
         "referentiel_links": object_links(
             obj, path, space.links.get(obj.type, []), space.referentiels, space.problems
@@ -485,6 +489,7 @@ async def get_object(
         processes = await target.read(lambda root: processes_detailing(root, ref))
         decisions = await target.read(lambda root: decisions_detailing(root, ref))
         sequences = await target.read(lambda root: sequences_detailing(root, ref))
+        citing = await target.read(lambda root: sequences_citing(root, ref))
         found = space.objects.get(ref)
         # Le fichier tel qu'il est stocké (ticket 7dc220a4 : l'onglet Résumé d'un type
         # affiche « pour le moment l'objet yaml »), pas une resérialisation.
@@ -498,7 +503,7 @@ async def get_object(
     dates = await carto_history(conn, crypto, manager, space_id, branch_id)
     states = await draft_states(conn, workdir, branch_id)
     return {
-        **_detail(space, ref, dates, states, models, processes, decisions, sequences),
+        **_detail(space, ref, dates, states, models, processes, decisions, sequences, citing),
         "yaml": text,
     }
 

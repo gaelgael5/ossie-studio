@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -652,6 +653,9 @@ function ObjectEditor({
           {detail && acceptsDetail(detail, 'sequence') ? (
             <SequenceDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
+          {detail && (detail.sequences_citing?.length ?? 0) > 0 ? (
+            <SequencesCitingSection sequences={detail.sequences_citing ?? []} />
+          ) : null}
           {detail && (detail.models?.length ?? 0) > 0 ? <ModelsSection models={detail.models} /> : null}
           {isRelation && detail ? <RuleSection catalog={catalog} detail={detail} /> : null}
           <FileSection detail={detail} typeSlug={type} keyValue={key} />
@@ -1267,23 +1271,56 @@ function BpmnDetailSection({ spaceId, branchId, detail, objects, readOnly }: Det
   return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.processes ?? []} readOnly={readOnly} />
 }
 
+/** Les documents qui citent l'objet, chacun avec un lien qui l'ouvre : les modèles qui le
+ *  retiennent, les séquences dont le diagramme le cite (ticket d5c307a2). */
+function CitingSection({
+  title,
+  documents,
+  children,
+}: {
+  title: string
+  documents: { id: string; name: string; to: string }[]
+  children?: ReactNode
+}) {
+  return (
+    <section className="panel carto-section" aria-label={title}>
+      <h2 className="carto-detail-title">{title}</h2>
+      <ul className="carto-model-uses">
+        {documents.map((d) => (
+          <li key={d.id}>
+            <Link to={d.to}>{d.name}</Link>
+          </li>
+        ))}
+      </ul>
+      {children}
+    </section>
+  )
+}
+
 /** Les modèles qui retiennent l'objet : il ne se supprime pas tant qu'ils le retiennent. */
 function ModelsSection({ models }: { models: CartoObjectDetail['models'] }) {
   const { t } = useTranslation()
   return (
-    <section className="panel carto-section" aria-label={t('cartoObjectModels')}>
-      <h2 className="carto-detail-title">{t('cartoObjectModels')}</h2>
-      <ul className="carto-model-uses">
-        {models.map((m) => (
-          <li key={m.slug}>
-            <Link to={cartoModelPath(m.slug)}>{m.name}</Link>
-          </li>
-        ))}
-      </ul>
+    <CitingSection
+      title={t('cartoObjectModels')}
+      documents={models.map((m) => ({ id: m.slug, name: m.name, to: cartoModelPath(m.slug) }))}
+    >
       <p className="carto-in-use" role="note">
         {t('cartoDeleteRefusedModel', { count: models.length, models: models.map((m) => m.name).join(', ') })}
       </p>
-    </section>
+    </CitingSection>
+  )
+}
+
+/** Les séquences dont le diagramme cite l'objet parmi ses objets liés (`diagram.references`,
+ *  ticket d5c307a2), distinctes de celles qui le détaillent ; leur suppression reste permise. */
+function SequencesCitingSection({ sequences }: { sequences: NonNullable<CartoObjectDetail['sequences_citing']> }) {
+  const { t } = useTranslation()
+  return (
+    <CitingSection
+      title={t('cartoObjectSequencesCiting')}
+      documents={sequences.map((s) => ({ id: s.key, name: s.name, to: cartoSequencePath(s.key) }))}
+    />
   )
 }
 
