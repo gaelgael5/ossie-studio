@@ -172,7 +172,7 @@ def view(tmp_path: Path) -> Path:
     }
     (raw / "commande.schema.yaml").write_text(dump_schema(schema), encoding="utf-8")
     (tmp_path / "sources" / "api" / "manifest.yaml").write_text("slug: api\n", encoding="utf-8")
-    retain_asset_fn("api", "commande.schema.yaml", None)(tmp_path)
+    retain_asset_fn("api", "commande.schema.yaml", None, schema)(tmp_path)  # brut lu en base
     for scheme in SCHEMES:
         write_scheme(tmp_path, scheme)
     return tmp_path

@@ -19,7 +19,8 @@ from httpx import AsyncClient
 from ossie_studio.agent_profiles.service import load_agent_primitives
 from ossie_studio.mcp_surface.caller import McpCaller
 from tests.mcp_helpers import call_tool, mcp_client, tool_names
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.raw_helpers import forge_edit_with_raw
+from tests.space_fixture import ApiSpace, make_api_space
 
 AGENT = "agent-ecriture"
 KEY = "cle-ecriture"
@@ -77,7 +78,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     connecté pour l'administrateur, et une clé, avec un profil « Curation »
     (toutes les lectures + les quatre écritures)."""
     api_space = await make_api_space(client, app, tmp_path)
-    forge_edit(
+    await forge_edit_with_raw(
         api_space,
         {
             "sources/ventes/manifest.yaml": _manifest(),
@@ -164,7 +165,7 @@ async def test_l_agent_cure_dans_le_brouillon_sans_rien_publier(
     assert total["tags"] == ["€"]
 
     # Le brut change côté publié : le rafraîchissement reprend la structure, garde l'enrichissement.
-    forge_edit(
+    await forge_edit_with_raw(
         space,
         {
             "sources/ventes/raw/order.schema.yaml": json.dumps(

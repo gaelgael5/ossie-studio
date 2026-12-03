@@ -15,6 +15,7 @@ la surface MCP lisent par `db_list_raw_objects` et `db_get_raw_object`.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -295,6 +296,67 @@ async def db_get_raw_object(
     )
     if row is None:
         return None
+    return _versions(row)
+
+
+async def db_get_raw_objects(
+    conn: asyncpg.Connection, space_id: uuid.UUID, source_slug: str, paths: Iterable[str]
+) -> dict[str, RawObjectVersions]:
+    """Comme `db_get_raw_object`, pour plusieurs fichiers d'une source en une requête
+    (ticket 8e38a05e : rafraîchir, revoir, retenir plusieurs objets). Les fichiers
+    absents n'y sont pas."""
+    wanted = sorted(set(paths))
+    if not wanted:
+        return {}
+    rows = await conn.fetch(
+        "SELECT path, content, checksum, state, collected_at, source_head, "
+        "previous_content, previous_checksum FROM raw_objects "
+        "WHERE space_id = $1 AND source_slug = $2 AND path = ANY($3::text[])",
+        space_id,
+        source_slug,
+        wanted,
+    )
+    return {r["path"]: _versions(r) for r in rows}
+
+
+async def db_prune_raw(
+    conn: asyncpg.Connection,
+    space_id: uuid.UUID,
+    source_slug: str,
+    *,
+    rewritten: dict[str, str],
+    removed: list[str],
+) -> None:
+    """Retire des fichiers du raw d'une source et en réécrit d'autres, hors collecte :
+    l'exclusion d'un répertoire retire tout de suite ses objets (ticket 8e38a05e), et
+    réécrit les index techniques qui les citaient. La dernière collecte reste celle
+    qu'elle était ; un fichier réécrit garde sa version de la collecte d'avant (un
+    fichier inchangé passe donc « modifié »). Une seule transaction."""
+    async with conn.transaction():
+        if removed:
+            await conn.execute(
+                "DELETE FROM raw_objects WHERE space_id = $1 AND source_slug = $2 "
+                "AND path = ANY($3::text[])",
+                space_id,
+                source_slug,
+                sorted(removed),
+            )
+        if rewritten:
+            await conn.executemany(
+                "UPDATE raw_objects SET "
+                "previous_content = CASE WHEN state = 'unchanged' THEN content "
+                "ELSE previous_content END, "
+                "state = CASE WHEN state = 'unchanged' THEN 'modified' ELSE state END, "
+                "content = $4, checksum = $5, facts = NULL, facts_version = 0 "
+                "WHERE space_id = $1 AND source_slug = $2 AND path = $3 AND checksum <> $5",
+                [
+                    (space_id, source_slug, path, content, checksum(content.encode("utf-8")))
+                    for path, content in sorted(rewritten.items())
+                ],
+            )
+
+
+def _versions(row: asyncpg.Record) -> RawObjectVersions:
     current = _object(row)
     if current.state == STATE_NEW:
         previous = None

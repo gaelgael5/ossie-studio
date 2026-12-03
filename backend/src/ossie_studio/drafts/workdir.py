@@ -11,7 +11,7 @@ import asyncio
 import hashlib
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
@@ -127,6 +127,12 @@ class DraftWorkdir:
         else:
             async with self._pool.acquire() as conn:
                 yield conn
+
+    def db(self) -> AbstractAsyncContextManager[asyncpg.Connection]:
+        """La connexion de la requête (une du pool hors requête), pour lire en base ce
+        qui accompagne la vue : le raw de l'espace, que la curation retient et compare
+        (ticket 8e38a05e). À ne pas tenir pendant une lecture ou une écriture de la vue."""
+        return self._db()
 
     async def _state(self) -> DraftState:
         async with self._db() as conn:

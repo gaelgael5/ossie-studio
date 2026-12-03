@@ -7,6 +7,13 @@ jamais deux fois le même changement) ; l'asset garde le **même nom de fichier 
 le même `$id`** que le brut (la revue et le rafraîchissement retrouvent l'origine
 sans table de correspondance) ; la partie **structurelle** vient du brut, le
 **travail humain** vit sous des clés `x-` et est préservé à la re-rétention.
+
+Raw vit en base, par espace (epic « Raw hors du dépôt de travail », ticket
+8e38a05e) : les gestes reçoivent les schémas raw lus en base par leur appelant
+(`sources/raw_reads.py`), et n'écrivent que les assets, dans le dépôt. Les
+lectures qui prennent encore raw dans le dépôt (`list_curation`,
+`get_object_detail`, `read_source_trees`) ne servent plus que la surface MCP,
+jusqu'à son passage à la base (ticket 5 de l'epic).
 """
 
 from __future__ import annotations
@@ -155,15 +162,26 @@ def _retained_state(raw: dict[str, Any], asset: dict[str, Any] | None) -> str:
     return "partial"
 
 
+def read_source_assets(workdir: Path, slug: str) -> dict[str, dict[str, Any]]:
+    """Les assets d'une source dans la vue (nom → asset joint à son `.extend.yaml`) ;
+    vide pour un slug hors règle."""
+    try:
+        return read_asset_dir(safe_assets_path(workdir, slug))
+    except ValueError:
+        return {}
+
+
 def list_curation(
     workdir: Path,
     slug: str,
     rules: Sequence[TriRule] = (),
     show_excluded: bool = False,
 ) -> list[CurationObject]:
-    """Les objets de `raw/` d'une source, avec leur état de rétention. Les règles
-    de tri écartent les objets non retenus (cachés sauf `show_excluded`) ; un objet
-    **retenu** n'est jamais caché, mais signale la règle en conflit. Lecture seule."""
+    """Les objets de `raw/` d'une source **lus dans le dépôt**, avec leur état de
+    rétention (surface MCP jusqu'à son passage à la base ; l'écran lit le raw en base
+    et appelle `curation_objects`). Les règles de tri écartent les objets non retenus
+    (cachés sauf `show_excluded`) ; un objet **retenu** n'est jamais caché, mais
+    signale la règle en conflit. Lecture seule."""
     try:
         raw_dir = safe_source_path(workdir, slug) / RAW_DIR
         assets_dir = safe_assets_path(workdir, slug)
@@ -181,10 +199,10 @@ def curation_objects(
     show_excluded: bool = False,
 ) -> list[CurationObject]:
     """Les objets de la curation, depuis les schémas lisibles de `raw/` et les assets
-    (joints à leur `.extend.yaml`), par nom de fichier : lus dans les fichiers
-    (`list_curation`) ou dans l'index des documents (ticket 4618ee38). Il suffit de
-    ce que lisent l'état de rétention et les règles de tri (titre, `$id`, nature,
-    `x-source`, noms des propriétés)."""
+    (joints à leur `.extend.yaml`), par nom de fichier : raw lu en base
+    (`raw_reads.db_raw_docs`), dans l'index des documents (ticket 4618ee38) ou dans
+    les fichiers (`list_curation`). Il suffit de ce que lisent l'état de rétention et
+    les règles de tri (titre, `$id`, nature, `x-source`, noms des propriétés)."""
     rule_list = list(rules)
     objects: list[CurationObject] = []
     for name, raw in sorted(raws.items()):
@@ -235,28 +253,50 @@ def _field_type(prop: dict[str, Any]) -> tuple[str, bool]:
     return str(label), has_ref
 
 
+def _asset_properties(workdir: Path, slug: str, path: str) -> dict[str, Any]:
+    """Les propriétés de l'asset `assets/<path>` ({} s'il n'existe pas ou se lit mal)."""
+    try:
+        asset_file = safe_assets_path(workdir, slug) / path
+    except ValueError:
+        return {}
+    if not asset_file.is_file():
+        return {}
+    try:
+        props = load_asset(asset_file).get("properties") or {}
+    except SchemaReadError:
+        return {}
+    return props if isinstance(props, dict) else {}
+
+
 def get_object_detail(
     workdir: Path, slug: str, path: str, rules: Sequence[TriRule] = ()
 ) -> CurationDetail | None:
-    """Champs d'un objet brut, avec l'état retenu (présent dans l'asset) et le
-    signalement des références. Les champs écartés par une règle de tri sont
-    retirés (bruit). None si l'objet brut n'existe pas."""
+    """`read_object_detail` avec l'objet brut **lu dans le dépôt** (surface MCP jusqu'à
+    son passage à la base). None si l'objet brut n'existe pas."""
     try:
         raw_file = safe_source_path(workdir, slug) / RAW_DIR / path
-        asset_file = safe_assets_path(workdir, slug) / path
     except ValueError:
         return None
     if not raw_file.is_file():
         return None
-    rule_list = list(rules)
     raw = load_schema(raw_file.read_text(encoding="utf-8"))
-    asset_data: dict[str, Any] = {}
-    if asset_file.is_file():
-        try:
-            asset = load_asset(asset_file)
-            asset_data = asset.get("properties") or {}
-        except SchemaReadError:
-            asset_data = {}
+    return read_object_detail(workdir, slug, path, raw, rules)
+
+
+def read_object_detail(
+    workdir: Path,
+    slug: str,
+    path: str,
+    raw: dict[str, Any] | None,
+    rules: Sequence[TriRule] = (),
+) -> CurationDetail | None:
+    """Champs de l'objet brut `raw` (lu en base), avec l'état retenu (présent dans
+    l'asset de la vue) et le signalement des références. Les champs écartés par une
+    règle de tri sont retirés (bruit). None si l'objet brut n'existe pas."""
+    if raw is None:
+        return None
+    rule_list = list(rules)
+    asset_data = _asset_properties(workdir, slug, path)
     asset_props = set(asset_data.keys())
     raw_props = raw.get("properties") or {}
     fields: list[CurationField] = []
@@ -317,15 +357,16 @@ def build_asset(
     return asset
 
 
-def retain_asset_fn(slug: str, path: str, fields: list[str] | None) -> Callable[[Path], None]:
-    """Écrit (ou met à jour) l'asset `assets/<path>` à partir de `raw/<path>`, en
-    un commit. Lève AssetOriginMissingError si le brut n'existe pas."""
+def retain_asset_fn(
+    slug: str, path: str, fields: list[str] | None, raw: dict[str, Any] | None
+) -> Callable[[Path], None]:
+    """Écrit (ou met à jour) l'asset `assets/<path>` à partir de l'objet brut `raw`
+    (`raw/<path>`, lu en base), en un commit. Lève AssetOriginMissingError si le brut
+    n'existe pas."""
 
     def write(workdir: Path) -> None:
-        raw_file = safe_source_path(workdir, slug) / RAW_DIR / path
-        if not raw_file.is_file():
+        if raw is None:
             raise AssetOriginMissingError(path)
-        raw = load_schema(raw_file.read_text(encoding="utf-8"))
         assets_dir = safe_assets_path(workdir, slug)
         asset_file = assets_dir / path
         existing = load_asset(asset_file) if asset_file.is_file() else None
@@ -531,41 +572,43 @@ def refresh_asset(raw: dict[str, Any], asset: dict[str, Any]) -> dict[str, Any]:
 
 
 def _refresh_pairs(
-    workdir: Path, slug: str, paths: list[str] | None
+    assets: Mapping[str, dict[str, Any]],
+    raws: Mapping[str, dict[str, Any]],
+    paths: list[str] | None,
 ) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
-    """(nom, brut, asset) pour chaque asset visé qui a encore un brut. `paths` None
-    = tous les assets retenus. Les orphelins (brut absent) sont écartés."""
-    try:
-        raw_dir = safe_source_path(workdir, slug) / RAW_DIR
-        assets_dir = safe_assets_path(workdir, slug)
-    except ValueError:
-        return []
-    assets = read_asset_dir(assets_dir)
-    raws = _read_json_dir(raw_dir)
+    """(nom, brut, asset) pour chaque asset visé qui a encore un brut (`raws`, lus en
+    base). `paths` None = tous les assets retenus. Les orphelins (brut absent) sont
+    écartés."""
     wanted = set(assets) if paths is None else {p for p in paths if p in assets}
     return [(name, raws[name], assets[name]) for name in sorted(wanted) if name in raws]
 
 
-def refresh_targets(workdir: Path, slug: str, paths: list[str] | None) -> list[str]:
-    """Liste triée des assets qui **changeraient** à un rafraîchissement (octets
-    différents). Sert à ne commiter que s'il y a un changement et à lister les
-    assets modifiés dans le message. Lecture seule."""
+def refresh_targets(
+    assets: Mapping[str, dict[str, Any]],
+    raws: Mapping[str, dict[str, Any]],
+    paths: list[str] | None,
+) -> list[str]:
+    """Liste triée des assets (`read_source_assets`) qui **changeraient** à un
+    rafraîchissement depuis leur brut (`raws`) : octets différents. Sert à ne commiter
+    que s'il y a un changement et à lister les assets modifiés dans le message."""
     changed: list[str] = []
-    for name, raw, asset in _refresh_pairs(workdir, slug, paths):
+    for name, raw, asset in _refresh_pairs(assets, raws, paths):
         if dump_asset(refresh_asset(raw, asset)) != dump_asset(asset):
             changed.append(name)
     return changed
 
 
-def refresh_assets_fn(slug: str, paths: list[str] | None) -> Callable[[Path], None]:
-    """Réécrit chaque asset visé à sa version rafraîchie, en un commit. `paths`
-    None = tous les assets retenus. Un asset inchangé est réécrit à l'identique
-    (git ne voit rien) ; un orphelin n'est pas touché. Sans changement net,
-    `commit_to_branch` ne commite pas."""
+def refresh_assets_fn(
+    slug: str, paths: list[str] | None, raws: Mapping[str, dict[str, Any]]
+) -> Callable[[Path], None]:
+    """Réécrit chaque asset visé à sa version rafraîchie depuis son brut (`raws`, lus
+    en base), en un commit. `paths` None = tous les assets retenus. Un asset inchangé
+    est réécrit à l'identique (git ne voit rien) ; un orphelin n'est pas touché. Sans
+    changement net, `commit_to_branch` ne commite pas."""
 
     def write(workdir: Path) -> None:
         assets_dir = safe_assets_path(workdir, slug)
-        for name, raw, asset in _refresh_pairs(workdir, slug, paths):
+        for name, raw, asset in _refresh_pairs(read_asset_dir(assets_dir), raws, paths):
             write_asset(assets_dir / name, refresh_asset(raw, asset))
 
     return write
@@ -573,12 +616,14 @@ def refresh_assets_fn(slug: str, paths: list[str] | None) -> Callable[[Path], No
 
 # --- Revue des changements du brut, limitée aux assets retenus ----------------
 #
-# La revue compare trois états par objet : le brut **publié** (tête de la branche
-# de lecture), le brut de ma vue (publié + mon brouillon) et l'asset retenu.
-# Ticket docflow aad1d3c6 : plus de point de reprise (`review.yaml`) ; Gael,
-# 23/11/2026 : « ce qui fait disparaître le badge nouveau, c'est de publier et de
-# ne plus avoir de modifications à pousser ». Le calcul est pur et testable ;
-# les décisions s'écrivent dans le brouillon.
+# La revue compare trois états par objet : le brut de la base de comparaison, le
+# brut actuel et l'asset retenu. Raw en base (ticket 8e38a05e) : la base est la
+# collecte d'avant, le brut actuel la dernière collecte (`raw_reads.db_review_raw`) —
+# « nouveau / modifié » se dit par rapport à la collecte précédente (Gael,
+# 03/12/2026). Avant, la base était le brut publié (ticket docflow aad1d3c6, plus
+# de point de reprise) et le brut actuel celui de ma vue ; la surface MCP calcule
+# encore ainsi (`published_raw`, `read_source_trees`) jusqu'à son passage à la
+# base. Le calcul est pur et testable ; les décisions s'écrivent dans le brouillon.
 
 
 @dataclass(frozen=True)
@@ -631,7 +676,8 @@ def read_source_trees(
     workdir: Path, slug: str
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     """(brut, assets) d'une source tels qu'ils sont dans l'arbre de travail, à
-    HEAD. Lecture seule."""
+    HEAD, brut **lu dans le dépôt** (surface MCP jusqu'à son passage à la base).
+    Lecture seule."""
     try:
         raw_dir = safe_source_path(workdir, slug) / RAW_DIR
         assets_dir = safe_assets_path(workdir, slug)
@@ -758,14 +804,25 @@ def build_review(
     return ReviewResult(objects=objects)
 
 
-def apply_review_fn(slug: str, decisions: ReviewDecisions) -> Callable[[Path], None]:
-    """Applique les décisions de revue dans ma vue (donc dans mon brouillon). Un
+def review_raw_paths(decisions: ReviewDecisions) -> list[str]:
+    """Les objets bruts dont l'application des décisions lit le schéma actuel."""
+    return sorted(
+        set(decisions.apply_fields)
+        | set(decisions.take_fields)
+        | set(decisions.remove_fields)
+        | set(decisions.retain_objects)
+    )
+
+
+def apply_review_fn(
+    slug: str, decisions: ReviewDecisions, raws: Mapping[str, dict[str, Any]]
+) -> Callable[[Path], None]:
+    """Applique les décisions de revue dans ma vue (donc dans mon brouillon), d'après
+    les schémas bruts actuels (`raws`, lus en base : `review_raw_paths`). Un
     changement non décidé est laissé tel quel. Déterministe (`dump_schema`)."""
 
     def write(workdir: Path) -> None:
-        raw_dir = safe_source_path(workdir, slug) / RAW_DIR
         assets_dir = safe_assets_path(workdir, slug)
-        raws = _read_json_dir(raw_dir)
         edited = (
             set(decisions.apply_fields) | set(decisions.take_fields) | set(decisions.remove_fields)
         )

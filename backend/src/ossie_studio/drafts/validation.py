@@ -8,17 +8,21 @@ l'index. **Règle d'or** (Gael) : « tu ne peux pousser que des choses valides e
 conformes » — une erreur bloque même si elle existait avant le brouillon (« sinon
 personne ne corrige les problèmes ») ; un avertissement ne s'accepte plus, il ne
 bloque jamais. Liste de règles extensible : la gouvernance, les domaines, la
-cartographie et les référentiels y ajoutent les leurs."""
+cartographie et les référentiels y ajoutent les leurs.
+
+Raw vit en base, par espace, hors de la vue (ticket 8e38a05e) : une règle qui le lit
+(asset orphelin, domaines, valeurs des référentiels) le reçoit de la passe, chargé
+avant elle (`ReadsRaw.bind`, `run_rules(…, raw=…)`)."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import posixpath
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 import yaml
 
@@ -26,6 +30,9 @@ from ossie_studio.drafts.impacts import refs_in
 from ossie_studio.imports.contracts import IMPORT_CONTRACTS_DIR
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, load_schema
 from ossie_studio.sources.manifest import ManifestError, parse_manifest
+
+if TYPE_CHECKING:
+    from ossie_studio.sources.raw_reads import RawState
 
 # Analyseur YAML en C (libyaml) quand l'image l'a : relire ~5 700 fichiers prend 3 s
 # au lieu de 25 s en Python pur, et la passe de validation tient le verrou de la vue
@@ -53,6 +60,28 @@ class ValidationRule(Protocol):
     name: str
 
     def check(self, view: Path) -> list[Finding]: ...
+
+
+@runtime_checkable
+class ReadsRaw(Protocol):
+    """Une règle qui lit le raw de l'espace (en base, ticket 8e38a05e) : la passe charge
+    l'état raw, avec le contenu des fichiers que la règle lira (`raw_wanted`), puis la
+    lie à cet état (`bind`). Non liée, elle ne dit rien de ce qui en dépend (un état
+    inconnu n'est pas un raw vide)."""
+
+    def raw_wanted(self, view: Path) -> Mapping[str, set[str]]: ...
+
+    def bind(self, raw: RawState) -> ValidationRule: ...
+
+
+def raw_wanted(view: Path, rules: list[ValidationRule]) -> dict[str, set[str]]:
+    """Par source, les fichiers raw dont les règles liront le contenu."""
+    out: dict[str, set[str]] = {}
+    for rule in rules:
+        if isinstance(rule, ReadsRaw):
+            for source, paths in rule.raw_wanted(view).items():
+                out.setdefault(source, set()).update(paths)
+    return out
 
 
 def _digest(file: Path) -> str:
@@ -187,9 +216,19 @@ class BrokenRefRule:
 
 
 class OrphanAssetRule:
-    """Un asset curé sans son raw (le brut a disparu) : à regarder."""
+    """Un asset curé sans son raw (son objet n'existe plus en base pour sa source,
+    ticket 8e38a05e) : à regarder."""
 
     name = "orphan_asset"
+
+    def __init__(self, raw: RawState | None = None) -> None:
+        self.raw = raw
+
+    def raw_wanted(self, view: Path) -> dict[str, set[str]]:
+        return {}  # la présence des objets suffit
+
+    def bind(self, raw: RawState) -> OrphanAssetRule:
+        return OrphanAssetRule(raw)
 
     def check(self, view: Path) -> list[Finding]:
         out: list[Finding] = []
@@ -209,7 +248,7 @@ class OrphanAssetRule:
                         _digest(file),
                     )
                 )
-            elif not (source / "raw" / file.name).is_file():
+            elif self.raw is not None and not self.raw.has(source.name, file.name):
                 out.append(Finding("warning", rel, self.name, "asset_orphan", {}, _digest(file)))
         return out
 
@@ -224,9 +263,15 @@ VALIDATION_RULES: list[ValidationRule] = [
 ]
 
 
-def run_rules(view: Path, rules: list[ValidationRule] | None = None) -> list[Finding]:
+def run_rules(
+    view: Path, rules: list[ValidationRule] | None = None, raw: RawState | None = None
+) -> list[Finding]:
+    """Les constats des règles sur la vue ; `raw` : l'état raw de l'espace en base,
+    donné aux règles qui le lisent (`ReadsRaw`)."""
     findings: list[Finding] = []
     for rule in rules if rules is not None else VALIDATION_RULES:
+        if raw is not None and isinstance(rule, ReadsRaw):
+            rule = rule.bind(raw)
         findings.extend(rule.check(view))
     return sorted(findings, key=lambda f: (f.level != "error", f.path, f.rule))
 

@@ -19,9 +19,11 @@ from ossie_studio.sources.raw_store import (
     db_delete_raw,
     db_get_raw_collection,
     db_get_raw_object,
+    db_get_raw_objects,
     db_list_raw_collections,
     db_list_raw_objects,
     db_load_raw_files,
+    db_prune_raw,
     db_store_collection,
     diff_raw,
 )
@@ -206,6 +208,63 @@ async def test_index_raw_faits_et_version_precedente(conn: asyncpg.Connection) -
     assert await db_refresh_raw_facts(conn, space_id) == 2
     only = await db_raw_index(conn, space_id, sources=["autre"])
     assert only.files == {}
+
+
+async def test_lecture_groupee_des_versions(conn: asyncpg.Connection) -> None:
+    """Ticket 8e38a05e : retenir ou rafraîchir plusieurs objets lit leurs versions en une
+    requête ; un chemin absent n'y est pas."""
+    space_id = await _space(conn)
+    first = {"a.schema.yaml": "title: A\n", "b.schema.yaml": "title: B\n"}
+    await db_store_collection(
+        conn, space_id, "api", before={}, after=first, info=CollectionInfo(source_head="1")
+    )
+    second = {"a.schema.yaml": "title: A2\n", "b.schema.yaml": "title: B\n"}
+    await db_store_collection(
+        conn, space_id, "api", before=first, after=second, info=CollectionInfo(source_head="2")
+    )
+    found = await db_get_raw_objects(
+        conn, space_id, "api", ["a.schema.yaml", "b.schema.yaml", "absent.schema.yaml"]
+    )
+    assert sorted(found) == ["a.schema.yaml", "b.schema.yaml"]
+    assert found["a.schema.yaml"].current.content == "title: A2\n"
+    assert found["a.schema.yaml"].previous == "title: A\n"
+    assert found["b.schema.yaml"] == await db_get_raw_object(conn, space_id, "api", "b.schema.yaml")
+    assert await db_get_raw_objects(conn, space_id, "api", []) == {}
+
+
+async def test_retrait_hors_collecte(conn: asyncpg.Connection) -> None:
+    """Ticket 8e38a05e : une exclusion retire des objets et réécrit des index hors
+    collecte. Un index inchangé passe « modifié » (sa version de la collecte d'avant est
+    gardée), un nouveau reste nouveau, un contenu identique n'est pas touché."""
+    space_id = await _space(conn)
+    first = {"m.yaml": "m1\n", "x.schema.yaml": "title: X\n", "i.yaml": "i1\n"}
+    await db_store_collection(
+        conn, space_id, "api", before={}, after=first, info=CollectionInfo(source_head="1")
+    )
+    second = {**first, "n.yaml": "n1\n"}
+    await db_store_collection(
+        conn, space_id, "api", before=first, after=second, info=CollectionInfo(source_head="2")
+    )
+    await db_prune_raw(
+        conn,
+        space_id,
+        "api",
+        rewritten={"m.yaml": "m2\n", "n.yaml": "n2\n", "i.yaml": "i1\n"},
+        removed=["x.schema.yaml"],
+    )
+    assert await db_load_raw_files(conn, space_id, "api") == {
+        "m.yaml": "m2\n",
+        "n.yaml": "n2\n",
+        "i.yaml": "i1\n",
+    }
+    found = await db_get_raw_objects(conn, space_id, "api", ["m.yaml", "n.yaml", "i.yaml"])
+    assert found["m.yaml"].current.state == STATE_MODIFIED
+    assert found["m.yaml"].previous == "m1\n"
+    assert found["m.yaml"].current.checksum == checksum(b"m2\n")
+    assert found["n.yaml"].current.state == STATE_NEW and found["n.yaml"].previous is None
+    assert found["i.yaml"].current.state == STATE_UNCHANGED
+    collection = await db_get_raw_collection(conn, space_id, "api")
+    assert collection is not None and collection.source_head == "2"
 
 
 def test_fusion_d_une_vue_avec_le_raw_de_la_base() -> None:

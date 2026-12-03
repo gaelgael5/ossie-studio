@@ -18,6 +18,10 @@ Une propriété est comparée aux valeurs de la propriété du référentiel à 
 est liée. Pour une clé composée, chaque propriété de la clé est comparée à sa
 colonne : raw ne déclare pas de couples, on ne peut donc pas les vérifier ensemble.
 La comparaison est exacte (casse comprise).
+
+Raw vit en base (ticket 8e38a05e) : l'énumération citée est lue par un `RawReader`
+(contenus chargés en base par l'appelant, `cited_paths` dit lesquels), plus dans
+`raw/` de la vue ; les assets, eux, restent lus dans la vue.
 """
 
 from __future__ import annotations
@@ -31,12 +35,15 @@ from typing import Any
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.repo import read_referentiel
-from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.paths import ASSETS_DIR, safe_source_path
 from ossie_studio.sources.referentiel_links import LinkTarget, links_of, name_of
 
 # Sous-schémas où chercher une énumération (nullable écrit en `anyOf`, tableau…).
 _NESTED = ("anyOf", "oneOf", "allOf")
+
+# Un fichier raw d'une source, lu en base : (source, chemin relatif à `raw/`) → contenu,
+# None s'il n'existe pas.
+RawReader = Callable[[str, str], str | None]
 
 
 @dataclass(frozen=True)
@@ -81,28 +88,68 @@ def declared_values(prop: dict[str, Any], resolve: Callable[[str], Any]) -> list
     return None
 
 
-def _resolver(root: Path, source: str) -> Callable[[str], Any]:
-    """Lit un schéma cité par un asset : dans le raw de la source (l'énumération n'a
-    pas besoin d'être retenue), sinon parmi ses assets. Jamais hors de la source."""
+def _within(ref: str) -> str | None:
+    """Le chemin cité, relatif au dossier de la source ; None s'il en sort."""
+    rel = posixpath.normpath(ref)
+    return None if rel.startswith("..") or rel.startswith("/") else rel
+
+
+def _resolver(root: Path, source: str, raw: RawReader | None) -> Callable[[str], Any]:
+    """Lit un schéma cité par un asset : dans le raw de la source, en base
+    (l'énumération n'a pas besoin d'être retenue), sinon parmi ses assets. Jamais hors
+    de la source."""
     try:
-        base = safe_source_path(root, source)
+        assets = safe_source_path(root, source) / ASSETS_DIR
     except ValueError:
         return lambda _ref: None
 
     def resolve(ref: str) -> Any:
-        rel = posixpath.normpath(ref)
-        if rel.startswith("..") or rel.startswith("/"):
+        rel = _within(ref)
+        if rel is None:
             return None
-        for folder in (RAW_DIR, ASSETS_DIR):
-            file = base / folder / rel
+        text = raw(source, rel) if raw is not None else None
+        try:
+            if text is not None:
+                return load_schema(text)
+            file = assets / rel
             if file.is_file():
-                try:
-                    return load_schema(file.read_text(encoding="utf-8"))
-                except (OSError, UnicodeDecodeError, SchemaReadError):
-                    return None
+                return load_schema(file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, SchemaReadError):
+            return None
         return None
 
     return resolve
+
+
+def _linked(
+    asset: dict[str, Any], targets: Mapping[str, LinkTarget]
+) -> list[tuple[str, str, dict[str, Any], dict[str, Any]]]:
+    """(propriété, référentiel, lien, nœud) des propriétés liées à un référentiel
+    existant (un lien cassé est signalé comme tel, pas vérifié)."""
+    props = asset.get("properties")
+    props = props if isinstance(props, dict) else {}
+    out = []
+    for prop_name, link in sorted(links_of(asset).items()):
+        referentiel = name_of(str(link.get("schema") or ""))
+        prop = props.get(prop_name)
+        if referentiel in targets and isinstance(prop, dict):
+            out.append((prop_name, referentiel, link, prop))
+    return out
+
+
+def cited_paths(asset: dict[str, Any], targets: Mapping[str, LinkTarget]) -> set[str]:
+    """Les fichiers de la source que `value_checks` peut lire pour cet asset (cibles des
+    `$ref` de ses propriétés liées, relatives à `raw/`) : ceux à charger en base avant."""
+    out: set[str] = set()
+
+    def record(ref: str) -> None:
+        rel = _within(ref)
+        if rel is not None:
+            out.add(rel)
+
+    for _name, _referentiel, _link, prop in _linked(asset, targets):
+        declared_values(prop, record)
+    return out
 
 
 class ReferentielValues:
@@ -130,19 +177,16 @@ def value_checks(
     asset: dict[str, Any],
     targets: Mapping[str, LinkTarget],
     values: ReferentielValues | None = None,
+    raw: RawReader | None = None,
 ) -> dict[str, ValueCheck]:
     """Pour chaque propriété liée à un référentiel existant et dont raw déclare les
-    valeurs : l'écart dans les deux sens (nom de la propriété → résultat)."""
+    valeurs : l'écart dans les deux sens (nom de la propriété → résultat). `raw` lit
+    les énumérations citées dans le raw en base (`cited_paths`) ; sans lui, seules
+    celles des assets sont lues."""
     values = values or ReferentielValues(root)
-    resolve = _resolver(root, source)
-    props = asset.get("properties")
-    props = props if isinstance(props, dict) else {}
+    resolve = _resolver(root, source, raw)
     out: dict[str, ValueCheck] = {}
-    for prop_name, link in sorted(links_of(asset).items()):
-        referentiel = name_of(str(link.get("schema") or ""))
-        prop = props.get(prop_name)
-        if referentiel not in targets or not isinstance(prop, dict):
-            continue  # lien cassé : déjà signalé comme tel
+    for prop_name, referentiel, link, prop in _linked(asset, targets):
         declared = declared_values(prop, resolve)
         known = values.of(referentiel, str(link.get("property") or ""))
         if declared is None or known is None:

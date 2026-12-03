@@ -32,8 +32,8 @@ from ossie_studio.domains.follow import (
     follow_asset,
     follow_source,
 )
-from ossie_studio.parsers.conventions import dump_schema
 from ossie_studio.sources.asset_files import load_asset, write_asset
+from ossie_studio.sources.raw_reads import RawState
 from tests.space_fixture import ApiSpace
 from tests.test_curation_referentiel_links import ASSET, _fresh_caches, sp  # noqa: F401
 
@@ -63,13 +63,14 @@ def _client() -> dict[str, Any]:
     }
 
 
+# Le raw de l'espace, en base (ticket 8e38a05e) : aucun fichier sous `raw/` dans la vue.
+_RAW = RawState(files={"app": {"order.schema.yaml": "o", "client.schema.yaml": "c"}})
+
+
 def _space(root: Path) -> Domain:
-    """Deux assets consultables de la source `app` et un domaine qui en dérive,
-    avec une relation, une référence et une clé primaire."""
+    """Deux assets consultables de la source `app` (leurs objets raw sont dans `_RAW`)
+    et un domaine qui en dérive, avec une relation, une référence et une clé primaire."""
     for name, schema in (("order.schema.yaml", _order()), ("client.schema.yaml", _client())):
-        raw = root / "sources" / "app" / "raw" / name
-        raw.parent.mkdir(parents=True, exist_ok=True)
-        raw.write_text(dump_schema(schema), encoding="utf-8")
         assets = root / "sources" / "app" / "assets"
         assets.mkdir(parents=True, exist_ok=True)
         write_asset(assets / name, schema)
@@ -139,7 +140,7 @@ def test_champ_retire_emporte_relations_references_et_cles(tmp_path: Path) -> No
     # Le champ apparu (« total ») n'est jamais ajouté seul.
     assert order.fields == [] and order.primary_key == []
     assert domain.relationships == [] and domain.references == []
-    states = asset_states(tmp_path, domain)
+    states = asset_states(tmp_path, domain, _RAW)
     assert [a.name for a in states["Order"].available] == ["total"]
 
 
@@ -154,14 +155,15 @@ def test_suivi_sans_changement_n_ecrit_rien(tmp_path: Path) -> None:
 
 def test_asset_orphelin_ou_retire_signale_rien_supprime(tmp_path: Path) -> None:
     _space(tmp_path)
-    (tmp_path / "sources/app/raw/order.schema.yaml").unlink()
+    # L'objet raw de `order` a disparu de la base (recollecte) : son asset est orphelin.
+    raw = RawState(files={"app": {"client.schema.yaml": "c"}})
     (tmp_path / "sources/app/assets/client.schema.yaml").unlink()
     before = _domain_bytes(tmp_path)
     assert follow_source(tmp_path, "app").changes == []
     assert _domain_bytes(tmp_path) == before
     domain = read_domain(tmp_path, "ventes")
     assert domain is not None
-    states = asset_states(tmp_path, domain)
+    states = asset_states(tmp_path, domain, raw)
     assert states["Order"].state == ASSET_ORPHAN
     assert states["Client"].state == ASSET_MISSING
     assert len(domain.datasets[0].fields) == 3
@@ -179,7 +181,7 @@ def test_champ_disponible_repris_a_la_demande_a_la_fin(tmp_path: Path) -> None:
     follow_source(tmp_path, "app")
     domain = read_domain(tmp_path, "ventes")
     assert domain is not None
-    states = asset_states(tmp_path, domain)
+    states = asset_states(tmp_path, domain, _RAW)
     assert states["Order"].state == ASSET_OK
     assert [(a.name, a.datatype) for a in states["Order"].available] == [("date", "Date")]
     asset = load_asset(tmp_path / "sources/app/assets/order.schema.yaml")

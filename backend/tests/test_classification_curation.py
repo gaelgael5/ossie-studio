@@ -15,7 +15,7 @@ from httpx import AsyncClient
 from ossie_studio.governance.classification_resolve import RuleValue, classify
 from ossie_studio.governance.repo import Level, Scheme
 from ossie_studio.sources.explorer import clear_caches
-from tests.raw_helpers import forge_collect
+from tests.raw_helpers import forge_edit_with_raw
 from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_classification_rules import _files, _gdpr
 
@@ -63,9 +63,7 @@ def _fresh() -> None:
 @pytest.fixture
 async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     space = await make_api_space(client, app, tmp_path)
-    # La curation (retenir, assets) lit encore raw dans le dépôt (ticket 8e38a05e) : raw
-    # aussi recopié sur la forge, comme la collecte le fait jusqu'à la bascule.
-    await forge_collect(app, space, _files(), mirror=True)
+    await forge_edit_with_raw(space, _files())
     await _gdpr(space)
     rule = {
         "name": "Emails",
@@ -181,9 +179,8 @@ async def test_retirer_puis_retablir_une_valeur_posee_par_regle(sp: ApiSpace, ap
     listing = (await sp.client.get(url)).json()["removals"]
     assert listing == [removal]
 
-    # Recollecte (le raw change) : le retrait tient.
-    await forge_collect(
-        app,
+    # Recollecte (le raw change sur la forge) : le retrait tient.
+    await forge_edit_with_raw(
         sp,
         {
             "sources/app/raw/customer.schema.yaml": _files()["sources/app/raw/customer.schema.yaml"]

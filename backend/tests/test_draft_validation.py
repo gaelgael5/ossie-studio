@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from ossie_studio.drafts.validation import LoggedFinding, blocking, run_rules
+from ossie_studio.sources.raw_reads import RawState
 
 
 def _put(view: Path, rel: str, text: str) -> None:
@@ -52,8 +53,14 @@ def test_ref_casse_erreur(tmp_path: Path) -> None:
 def test_asset_orphelin_avertissement(tmp_path: Path) -> None:
     _put(tmp_path, "sources/s/manifest.yaml", MANIFEST)
     _put(tmp_path, "sources/s/assets/Seul.schema.yaml", "{}")
-    findings = run_rules(tmp_path)
+    # Son objet n'existe pas dans le raw de l'espace, en base (ticket 8e38a05e).
+    findings = run_rules(tmp_path, raw=RawState())
     assert [(f.level, f.rule) for f in findings] == [("warning", "orphan_asset")]
+    # Présent en base, sans aucun fichier sous `raw/` dans la vue : rien à signaler.
+    present = RawState(files={"s": {"Seul.schema.yaml": "x"}})
+    assert run_rules(tmp_path, raw=present) == []
+    # État raw inconnu (règle non liée) : rien n'est affirmé.
+    assert run_rules(tmp_path) == []
 
 
 def test_contenu_sain_aucune_entree(tmp_path: Path) -> None:

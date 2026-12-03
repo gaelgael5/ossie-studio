@@ -17,7 +17,7 @@ from ossie_studio.sources.explorer import (
     schema_refs,
 )
 from ossie_studio.sources.explorer_graph import MAX_NODES, ReferenceGraph
-from tests.raw_helpers import forge_collect
+from tests.raw_helpers import forge_edit_with_raw
 from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_raw_explorer import _git_files
 
@@ -186,7 +186,7 @@ async def test_api_graphe(sp: ApiSpace, app: FastAPI) -> None:
             "properties": {"customer": {"$ref": "customer.schema.yaml"}},
         }
     )
-    await forge_collect(app, sp, files)
+    await forge_edit_with_raw(sp, files)
     base = f"{sp.base}/raw-explorer/app"
     r = await sp.client.get(f"{base}/graph", params={"file": "order.schema.yaml", "depth": 2})
     assert r.status_code == 200, r.text
@@ -218,7 +218,7 @@ async def test_api_compteur_et_liste_des_references_entrantes(sp: ApiSpace, app:
             "properties": {"customer": {"$ref": "customer.schema.yaml"}},
         }
     )
-    await forge_collect(app, sp, files)
+    await forge_edit_with_raw(sp, files)
     base = f"{sp.base}/raw-explorer/app"
     folder = await sp.client.get(f"{base}/folder", params={"path": "src/Domain/Sub"})
     assert folder.status_code == 200, folder.text
@@ -286,9 +286,7 @@ async def test_api_ajouter_avec_ses_enfants(sp: ApiSpace, app: FastAPI) -> None:
             "properties": {"customer": {"$ref": "customer.schema.yaml"}},
         }
     )
-    # La curation (retenir) lit encore raw dans le dépôt (ticket 8e38a05e) : raw aussi
-    # recopié sur la forge, comme la collecte le fait jusqu'à la bascule.
-    await forge_collect(app, sp, files, mirror=True)
+    await forge_edit_with_raw(sp, files)
     r = await sp.client.get(
         f"{sp.base}/raw-explorer/app/descendants", params={"file": "order.schema.yaml"}
     )

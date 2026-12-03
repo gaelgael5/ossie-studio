@@ -13,11 +13,15 @@ Chaque geste qui écrit un asset fait suivre leurs assets aux datasets dérivés
 domaines, dans le même enregistrement (`domains.follow`, ticket f4cf2f77) : les
 effets à signaler et les fichiers de domaine touchés sont rendus à part des
 chemins d'assets.
+
+Raw vit en base, par espace (ticket 8e38a05e) : retenir, rafraîchir, revoir et
+appliquer une revue lisent les objets bruts en base (`CurationTarget.raw_schemas`)
+avant d'écrire les assets dans le brouillon.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -36,21 +40,25 @@ from ossie_studio.sources.curation import (
     ReviewDecisions,
     ReviewResult,
     apply_review_fn,
+    build_review,
     classify_asset_fn,
     enrich_asset_fn,
+    read_source_assets,
+    read_tri_rules,
     refresh_assets_fn,
     refresh_targets,
     remove_asset_fn,
     retain_asset_fn,
+    review_raw_paths,
     set_tri_rules_fn,
 )
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
     MANIFEST_FILENAME,
     safe_assets_path,
-    safe_source_path,
     source_rel_dir,
 )
+from ossie_studio.sources.raw_reads import Schemas, db_raw_schemas, db_review_raw
 from ossie_studio.sources.tri import validate_tri_rules
 
 
@@ -90,6 +98,13 @@ class CurationTarget:
     # Précision de l'intention journalisée (« via l'agent … ») ; None à l'écran.
     via: str | None = None
     strict: bool = False
+
+    async def raw_schemas(self, slug: str, paths: Iterable[str]) -> Schemas:
+        """Les objets bruts nommés de la source, lus en base (raw de l'espace, ticket
+        8e38a05e) ; un objet absent ou illisible n'y est pas. À lire avant d'écrire :
+        la connexion n'est pas tenue pendant l'écriture."""
+        async with self.workdir.db() as conn:
+            return await db_raw_schemas(conn, self.space.id, slug, paths)
 
     async def write(
         self, intent: str, fn: Callable[[Path], None], *, expect_head: str | None = None
@@ -173,19 +188,22 @@ def _touched_files(assets: Path, path: str, inner: Callable[[Path], None], root:
     return [n for n, b, a in zip(names, before, after, strict=True) if b != a]
 
 
-def _properties(file: Path) -> set[str] | None:
-    if not file.is_file():
-        return None
-    data = load_schema(file.read_text(encoding="utf-8"))
+def _schema_properties(data: Any) -> set[str]:
     props = data.get("properties") if isinstance(data, dict) else None
     return set(props) if isinstance(props, dict) else set()
 
 
-def _check_fields(file: Path, fields: list[str] | None) -> None:
-    """Mode strict : refuse les champs absents de l'objet lu dans `file`."""
+def _properties(file: Path) -> set[str] | None:
+    if not file.is_file():
+        return None
+    return _schema_properties(load_schema(file.read_text(encoding="utf-8")))
+
+
+def _check_fields(known: set[str] | None, fields: list[str] | None) -> None:
+    """Mode strict : refuse les champs absents de l'objet (`known` : ses champs, None
+    s'il manque)."""
     if not fields:
         return
-    known = _properties(file)
     if known is None:
         return  # l'objet manque : le geste lui-même le signale
     unknown = sorted(set(fields) - known)
@@ -196,13 +214,15 @@ def _check_fields(file: Path, fields: list[str] | None) -> None:
 async def retain(
     target: CurationTarget, slug: str, path: str, fields: list[str] | None
 ) -> WriteResult:
-    """Retenir un objet brut (en entier si `fields` est None). Lève
-    AssetOriginMissingError si le brut n'existe pas."""
-    inner = retain_asset_fn(slug, path, fields)
+    """Retenir un objet brut (en entier si `fields` est None) : l'asset reprend
+    l'objet tel qu'il est en base. Lève AssetOriginMissingError si le brut n'existe
+    pas."""
+    raw = (await target.raw_schemas(slug, [path])).get(path)
+    inner = retain_asset_fn(slug, path, fields, raw)
 
     def write(root: Path) -> None:
         if target.strict:
-            _check_fields(safe_source_path(root, slug) / RAW_DIR / path, fields)
+            _check_fields(_schema_properties(raw) if raw is not None else None, fields)
         inner(root)
 
     followed = Followed()
@@ -217,6 +237,7 @@ async def retain_many(target: CurationTarget, slug: str, paths: list[str]) -> Wr
     asset avec ses enfants ») ; un objet déjà retenu est laissé tel quel.
     Lève AssetOriginMissingError si l'un des bruts n'existe pas."""
     unique = list(dict.fromkeys(paths))
+    raws = await target.raw_schemas(slug, unique)
     written: list[str] = []
 
     def write(root: Path) -> None:
@@ -224,7 +245,7 @@ async def retain_many(target: CurationTarget, slug: str, paths: list[str]) -> Wr
         for path in unique:
             if (assets / path).is_file():
                 continue
-            retain_asset_fn(slug, path, None)(root)
+            retain_asset_fn(slug, path, None, raws.get(path))(root)
             written.append(path)
 
     followed = Followed()
@@ -263,7 +284,7 @@ async def enrich(
 
     def write(root: Path) -> None:
         if target.strict:
-            _check_fields(safe_assets_path(root, slug) / path, list(field_values))
+            _check_fields(_properties(safe_assets_path(root, slug) / path), list(field_values))
         values = _keep_certification(root, slug, path, object_values)
         inner = enrich_asset_fn(slug, path, values, field_values)
         touched[:] = _touched_files(safe_assets_path(root, slug), path, inner, root)
@@ -409,7 +430,7 @@ async def classify(
             name: _stored_values(schemes, values, name) for name, values in field_values.items()
         }
         if target.strict:
-            _check_fields(safe_assets_path(root, slug) / path, list(field_values))
+            _check_fields(_properties(safe_assets_path(root, slug) / path), list(field_values))
         inner = classify_asset_fn(slug, path, obj, per_field)
         touched[:] = _touched_files(safe_assets_path(root, slug), path, inner, root)
 
@@ -421,22 +442,25 @@ async def classify(
 
 
 async def refresh(target: CurationTarget, slug: str, paths: list[str] | None) -> WriteResult:
-    """Rafraîchir depuis le brut les assets retenus (tous si `paths` est None).
-    Ne touche que ceux qui changeraient ; sans changement, rien n'est écrit."""
-    changed = await target.workdir.read_branch(
+    """Rafraîchir depuis le brut en base les assets retenus (tous si `paths` est
+    None). Ne touche que ceux qui changeraient ; sans changement, rien n'est écrit."""
+    assets = await target.workdir.read_branch(
         target.space.id,
         target.branch_ref,
         target.space.repo_url,
         target.username,
         target.token,
-        lambda root: refresh_targets(root, slug, paths),
+        lambda root: read_source_assets(root, slug),
     )
+    wanted = sorted(assets) if paths is None else [p for p in paths if p in assets]
+    raws = await target.raw_schemas(slug, wanted)
+    changed = refresh_targets(assets, raws, paths)
     if not changed:
         return WriteResult(None)
     intent = f"curation {slug} : rafraîchir {len(changed)} asset(s) : {', '.join(changed)}"
     followed = Followed()
     revision = await target.write(
-        intent, _following(slug, refresh_assets_fn(slug, changed), followed)
+        intent, _following(slug, refresh_assets_fn(slug, changed, raws), followed)
     )
     return _result(revision, slug, changed, followed)
 
@@ -481,6 +505,25 @@ async def set_tri_rules(
 
 
 # --- Revue des changements -------------------------------------------------------------------
+
+
+async def read_review(target: CurationTarget, slug: str) -> tuple[str, ReviewResult]:
+    """La revue des changements du brut d'une source, limitée aux assets retenus :
+    (tête publiée, revue). Le brut vient de la base, la collecte d'avant comparée à la
+    dernière (ticket 8e38a05e) ; les assets et les règles de tri, de la vue de la
+    personne. La tête publiée garde l'application des décisions (`apply_review`)."""
+    head_sha, _published, (assets, rules) = await target.workdir.review_inputs(
+        target.space.id,
+        target.branch_ref,
+        target.space.repo_url,
+        target.username,
+        target.token,
+        f"{source_rel_dir(slug)}/{RAW_DIR}",
+        lambda root: (read_source_assets(root, slug), read_tri_rules(root, slug)),
+    )
+    async with target.workdir.db() as conn:
+        base, head = await db_review_raw(conn, target.space.id, slug, assets)
+    return head_sha, build_review(base, head, assets, rules)
 
 
 def invalid_review_decisions(review: ReviewResult, decisions: ReviewDecisions) -> list[str]:
@@ -541,10 +584,11 @@ async def apply_review(
     WorkdirError « review_stale » avant toute écriture : les décisions visaient
     une comparaison qui n'est plus la bonne. Un changement non décidé est laissé
     tel quel. Plus de point de reprise (ticket docflow aad1d3c6)."""
+    raws = await target.raw_schemas(slug, review_raw_paths(decisions))
     followed = Followed()
     revision = await target.write(
         f"curation {slug} : décisions de revue appliquées",
-        _following(slug, apply_review_fn(slug, decisions), followed),
+        _following(slug, apply_review_fn(slug, decisions, raws), followed),
         expect_head=head_sha,
     )
     if not revision:

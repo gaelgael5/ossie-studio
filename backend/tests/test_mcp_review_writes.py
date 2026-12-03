@@ -19,7 +19,13 @@ from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from ossie_studio.spaces.service import db_get_space
 from tests.mcp_helpers import call_tool, mcp_client, tool_names
-from tests.space_fixture import ApiSpace, admin_workdir, draft_write, forge_edit, make_api_space
+from tests.raw_helpers import forge_edit_with_raw, store_raw
+from tests.space_fixture import (
+    ApiSpace,
+    admin_workdir,
+    draft_write,
+    make_api_space,
+)
 
 AGENT = "agent-revue"
 KEY = "cle-revue"
@@ -50,7 +56,7 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
         connection="gh",
         parameters={"repository": "o/r", "branch": "main", "parsers": ["csharp"]},
     )
-    forge_edit(
+    await forge_edit_with_raw(
         api_space,
         {
             "sources/ventes/manifest.yaml": dump_manifest(manifest),
@@ -138,6 +144,14 @@ async def _collected_in_draft(app: FastAPI, space: ApiSpace) -> dict[str, Any]:
     await draft_write(app, space, "sources/ventes/raw/customer.schema.yaml", customer)
     await draft_write(app, space, "sources/ventes/raw/legacy.schema.yaml", None)  # retenu disparu
     await draft_write(app, space, "sources/ventes/raw/order.schema.yaml", {"title": "Order"})
+    # Une collecte inscrit aussi le raw en base, où l'application de la revue le lit
+    # (ticket 8e38a05e).
+    collected: dict[str, str | None] = {
+        "sources/ventes/raw/customer.schema.yaml": json.dumps(customer),
+        "sources/ventes/raw/legacy.schema.yaml": None,
+        "sources/ventes/raw/order.schema.yaml": json.dumps({"title": "Order"}),
+    }
+    await store_raw(app, uuid.UUID(space.space_id), collected)
     return await _ok(app, AGENT, "get_review", _ids(space, branch="draft"))
 
 
@@ -311,7 +325,9 @@ async def test_revue_appliquee_dans_le_brouillon(app: FastAPI, space: ApiSpace) 
 
 async def test_revue_perimee_refusee_sans_ecriture(app: FastAPI, space: ApiSpace) -> None:
     first = await _ok(app, AGENT, "get_review", _ids(space, branch="draft"))
-    forge_edit(space, {"sources/ventes/raw/order.schema.yaml": json.dumps({"title": "Order"})})
+    await forge_edit_with_raw(
+        space, {"sources/ventes/raw/order.schema.yaml": json.dumps({"title": "Order"})}
+    )
     before = await _draft_paths(app, space)
     stale = await _refusal(app, AGENT, "apply_review", _ids(space, head_sha=first["head_sha"]))
     assert stale["error"] == "review_stale"
@@ -445,6 +461,8 @@ async def test_routes_de_l_ecran_inchangees(
         f"{base}/review/apply", json={"head_sha": review["head_sha"], "advance": False}
     )
     assert legacy.status_code == 422  # l'option `advance` n'existe plus
-    forge_edit(space, {"sources/ventes/raw/order.schema.yaml": json.dumps({"title": "Order"})})
+    await forge_edit_with_raw(
+        space, {"sources/ventes/raw/order.schema.yaml": json.dumps({"title": "Order"})}
+    )
     stale = await client.post(f"{base}/review/apply", json={"head_sha": review["head_sha"]})
     assert stale.status_code == 409 and stale.json()["error"] == "review_stale"

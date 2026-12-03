@@ -16,9 +16,11 @@ from ossie_studio.referentiels.repo import model_path, values_path
 from ossie_studio.referentiels.values import dump_values
 from ossie_studio.sources.asset_files import load_asset, write_asset
 from ossie_studio.sources.asset_rules import AssetChecksRule
+from ossie_studio.sources.raw_reads import RawState
 from ossie_studio.sources.referentiel_links import read_targets
-from ossie_studio.sources.referentiel_values import declared_values, value_checks
-from tests.space_fixture import forge_edit, make_api_space
+from ossie_studio.sources.referentiel_values import cited_paths, declared_values, value_checks
+from tests.raw_helpers import forge_edit_with_raw
+from tests.space_fixture import make_api_space
 from tests.test_curation_referentiel_links import _fresh_caches  # noqa: F401
 from tests.test_raw_explorer import _git_files
 
@@ -48,15 +50,20 @@ def test_valeurs_declarees_selon_leur_forme() -> None:
     assert declared_values({"$ref": "absent.schema.yaml"}, resolve) is None
 
 
+# Le raw de l'espace, en base (ticket 8e38a05e) : l'énumération n'est pas retenue et
+# aucun fichier n'est sous `raw/` dans la vue.
+RAW = RawState(
+    files={"app": {"statut.schema.yaml": "e", "order.schema.yaml": "o"}},
+    texts={("app", "statut.schema.yaml"): dump_schema(ENUM)},
+)
+
+
 def _space(root: Path) -> str:
-    """Un référentiel « statuts », l'énumération dans le raw (non retenue) et un asset
-    dont la propriété `statut` pointe vers elle et est liée au référentiel."""
+    """Un référentiel « statuts », l'énumération dans le raw (`RAW`, non retenue) et un
+    asset dont la propriété `statut` pointe vers elle et est liée au référentiel."""
     (root / model_path("statuts")).parent.mkdir(parents=True, exist_ok=True)
     (root / model_path("statuts")).write_text(dump_model(STATUTS), encoding="utf-8")
     (root / values_path("statuts")).write_text(dump_values(STATUTS, VALEURS), encoding="utf-8")
-    raw = root / "sources/app/raw"
-    raw.mkdir(parents=True)
-    (raw / "statut.schema.yaml").write_text(dump_schema(ENUM), encoding="utf-8")
     order = {
         "$id": "order.schema.yaml",
         "title": "Order",
@@ -66,7 +73,6 @@ def _space(root: Path) -> str:
             "canal": {"type": "string", "enum": ["WEB"], **LINK},  # aucune valeur connue
         },
     }
-    (raw / "order.schema.yaml").write_text(dump_schema(order), encoding="utf-8")
     (root / "sources/app/assets").mkdir(parents=True)
     write_asset(root / "sources/app/assets/order.schema.yaml", order)
     return "sources/app/assets/order.schema.yaml"
@@ -75,7 +81,9 @@ def _space(root: Path) -> str:
 def test_ecart_dans_les_deux_sens(tmp_path: Path) -> None:
     _space(tmp_path)
     asset = load_asset(tmp_path / "sources/app/assets/order.schema.yaml")
-    checks = value_checks(tmp_path, "app", asset, read_targets(tmp_path))
+    targets = read_targets(tmp_path)
+    assert cited_paths(asset, targets) == {"statut.schema.yaml"}  # à charger en base
+    checks = value_checks(tmp_path, "app", asset, targets, raw=RAW.text)
     statut = checks["statut"]
     assert (statut.referentiel, statut.property) == ("statuts", "code")
     assert statut.missing == ["EXPEDIEE"]  # déclarée, absente du référentiel
@@ -85,8 +93,11 @@ def test_ecart_dans_les_deux_sens(tmp_path: Path) -> None:
 
 def test_publication_avertit_des_valeurs_absentes(tmp_path: Path) -> None:
     rel = _space(tmp_path)
+    rule = AssetChecksRule()
+    # La passe charge en base ce que la règle lira, puis la lie à l'état raw.
+    assert rule.raw_wanted(tmp_path) == {"app": {"statut.schema.yaml"}}
     found = [
-        f for f in AssetChecksRule().check(tmp_path)
+        f for f in rule.bind(RAW).check(tmp_path)
         if f.message_code == "asset_referentiel_values_missing"
     ]  # fmt: skip
     assert {(f.path, f.level, f.args["field"], f.args["values"]) for f in found} == {
@@ -107,7 +118,7 @@ async def test_curation_montre_l_ecart_sur_la_propriete(
         {"$id": "order.schema.yaml", "title": "Order", "type": "object", "x-kind": "class",
          "properties": {"statut": {"$ref": "statut.schema.yaml"}, "montant": {"type": "number"}}}
     )  # fmt: skip
-    forge_edit(space, files)
+    await forge_edit_with_raw(space, files)
     base = f"{space.base}/sources/app/curation"
     r = await space.client.post(f"{base}/retain", json={"path": "order.schema.yaml"})
     assert r.status_code == 200, r.text

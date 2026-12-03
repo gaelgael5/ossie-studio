@@ -5063,7 +5063,7 @@ export const fr = {
     curationEmpty: 'Aucun asset retenu sur cette branche.',
     curationDomainMissing_one: "{{count}} asset référencé absent de la Curation",
     curationDomainMissing_other: "{{count}} assets référencés absents de la Curation",
-    curationDomainMissingHint: "Le domaine pointe vers des assets qui ne sont plus retenus : retirés de la Curation (supprimer une source, elle, garde ses assets : ils deviennent orphelins). Ses datasets restent, mais ne se rafraîchissent plus.",
+    curationDomainMissingHint: "Le domaine pointe vers des assets qui ne sont plus retenus : retirés de la Curation, ou partis avec leur source (supprimer une source supprime ses assets et son raw). Ses datasets restent, mais ne se rafraîchissent plus.",
     curationDomainMissingFix: "Pour corriger : retenez à nouveau l’asset depuis l’explorateur raw, s’il y existe encore ; sinon retirez le dataset du domaine.",
     curationDomainMissingRetain: 'Retenir à nouveau',
     curationDomainMissingRemove: 'Retirer du domaine',

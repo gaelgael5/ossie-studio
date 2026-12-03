@@ -18,7 +18,8 @@ from ossie_studio.sources.collect_core import (
     parse_tech_manifest,
 )
 from ossie_studio.sources.download import SourceDownloader
-from ossie_studio.sources.exclusion_prune import prune_excluded_raw
+from ossie_studio.sources.exclusion_prune import db_prune_excluded_raw, prune_excluded_raw
+from ossie_studio.sources.manifest import SourceManifest, manifest_from_mapping
 from ossie_studio.sources.raw_store import (
     STATE_MODIFIED,
     STATE_NEW,
@@ -28,6 +29,7 @@ from ossie_studio.sources.raw_store import (
     db_list_raw_objects,
     db_load_raw_files,
 )
+from ossie_studio.sources.service import declare_source, update_source
 from ossie_studio.spaces.views import DraftViewManager
 from tests.draft_helpers import DraftCollector, draft_workdir, view_dir
 
@@ -317,7 +319,8 @@ async def test_exclusion_retire_tout_de_suite_coherente_avec_la_collecte(
     setup: tuple[DraftCollector, GitSpace, Path, Path],
 ) -> None:
     """Ticket 64e7b42f : exclure retire aussitôt du brouillon schémas et documents
-    du répertoire ; la collecte suivante (avec l'exclusion) n'a plus rien à faire."""
+    du répertoire ; ticket 8e38a05e : et de la base (raw de l'espace), par la même
+    règle. La collecte suivante (avec l'exclusion) n'a plus rien à faire."""
     collector, space, tmp_path, _ = setup
     await _base_branch(collector, space)
     src, _ = _make_bare_with(
@@ -345,8 +348,22 @@ async def test_exclusion_retire_tout_de_suite_coherente_avec_la_collecte(
             space.id, "work/principale", space.repo_url, "x", None, "a@a", "a@a", "exclut", exclude
         )
 
+    async def exclude_in_db() -> list[str]:
+        async with collector._pool.acquire() as conn:
+            return await db_prune_excluded_raw(conn, space.id, "api", ["tests"])
+
     await write()
     assert sorted(removed) == sorted([tests_schema, "docs/tests/README.md"])
+    # En base, tout de suite et la même chose (une seule règle).
+    assert sorted(await exclude_in_db()) == sorted(removed)
+    async with collector._pool.acquire() as conn:
+        stored = await db_load_raw_files(conn, space.id, "api")
+        index = await db_get_raw_object(conn, space.id, "api", "docs-index.yaml")
+    assert tests_schema not in stored and "docs/tests/README.md" not in stored
+    assert "a.schema.yaml" in stored and "docs/README.md" in stored
+    assert stored["docs-index.yaml"] == (_raw(tmp_path, space) / "docs-index.yaml").read_text()
+    # L'index réécrit garde son état depuis la collecte d'avant (ici la première : nouveau).
+    assert index is not None and index.current.state == STATE_NEW and index.previous is None
     raw = _raw(tmp_path, space)
     assert not (raw / tests_schema).exists()
     assert not (raw / "docs" / "tests" / "README.md").exists()
@@ -356,15 +373,52 @@ async def test_exclusion_retire_tout_de_suite_coherente_avec_la_collecte(
     removed.clear()
     await write()
     assert removed == []
-    # La collecte suivante, exclusion comprise, n'a plus rien à retirer du brouillon.
-    # En base (raw par espace, ticket 8f46251b), c'est elle qui retire les objets
-    # exclus, tant que l'exclusion ne les y retire pas elle-même (ticket 8e38a05e).
+    assert await exclude_in_db() == []
+    # La collecte suivante, exclusion comprise, n'a plus rien à retirer, ni du
+    # brouillon ni de la base.
     report = await _collect(collector, space, src, exclusions=["tests"])
     assert report.local_commit is None
+    assert report.deleted == 0
+    async with collector._pool.acquire() as conn:
+        assert await db_load_raw_files(conn, space.id, "api") == stored
+
+
+async def test_modifier_les_exclusions_d_une_source_retire_aussi_en_base(
+    setup: tuple[DraftCollector, GitSpace, Path, Path],
+) -> None:
+    """Ticket 8e38a05e : enregistrer les exclusions d'une source git (l'écran, l'agent)
+    retire ses objets exclus du brouillon et du raw de l'espace en base, sans attendre
+    la collecte suivante."""
+    collector, space, tmp_path, _ = setup
+    await _base_branch(collector, space)
+    src, _ = _make_bare_with(
+        tmp_path, "src", {"a.schema.json": _schema("A"), "tests/t.schema.json": _schema("T")}
+    )
+    await _collect(collector, space, src)
+    tests_schema = f"{_key_from_path('tests/t.schema.json')}.schema.yaml"
+
+    def manifest(exclusions: list[str]) -> SourceManifest:
+        parameters = {"repository": "org/api", "branch": "main", "parsers": ["markdown"]}
+        return manifest_from_mapping(
+            {
+                "version": 2,
+                "slug": "api",
+                "label": "API",
+                "type": "git",
+                "connection": "c1",
+                "parameters": {**parameters, "exclusions": exclusions},
+            }
+        )
+
+    args = (collector.dw, space, "work/principale", "x", None, "a@a", "a@a")
+    await declare_source(*args, manifest([]))
+    async with collector._pool.acquire() as conn:
+        assert tests_schema in await db_load_raw_files(conn, space.id, "api")
+    await update_source(*args, manifest(["tests"]))
+    assert not (_raw(tmp_path, space) / tests_schema).exists()
     async with collector._pool.acquire() as conn:
         stored = await db_load_raw_files(conn, space.id, "api")
-    assert tests_schema not in stored and "docs/tests/README.md" not in stored
-    assert "a.schema.yaml" in stored
+    assert tests_schema not in stored and "a.schema.yaml" in stored
 
 
 def test_exclusion_garde_un_schema_partage_et_suit_la_regle_de_la_collecte(

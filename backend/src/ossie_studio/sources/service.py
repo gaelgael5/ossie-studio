@@ -10,7 +10,7 @@ import structlog
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
 from ossie_studio.roundtrip import write_document
-from ossie_studio.sources.exclusion_prune import prune_excluded_raw
+from ossie_studio.sources.exclusion_prune import db_prune_excluded_raw, prune_excluded_raw
 from ossie_studio.sources.manifest import (
     GIT_TYPE,
     ManifestError,
@@ -120,6 +120,23 @@ def _exclusions(manifest: SourceManifest) -> list[str]:
     return [str(v) for v in value] if isinstance(value, list) else []
 
 
+async def _prune_excluded_in_db(
+    workdir: DraftWorkdir, space: GitSpace, manifest: SourceManifest
+) -> None:
+    """Le même retrait dans le raw de l'espace, en base (ticket 8e38a05e) : tout de
+    suite, comme la suppression d'une source, sans attendre la collecte suivante ni la
+    publication. Après l'écriture du manifeste : un manifeste refusé ne retire rien.
+    Le raw étant celui de l'espace, toutes ses branches perdent ces objets."""
+    if manifest.type != GIT_TYPE:
+        return
+    async with workdir.db() as conn:
+        removed = await db_prune_excluded_raw(conn, space.id, manifest.slug, _exclusions(manifest))
+    if removed:
+        log.info(
+            "raw_excluded_pruned", space_id=str(space.id), slug=manifest.slug, count=len(removed)
+        )
+
+
 def _remove_source_fn(slug: str) -> Callable[[Path], None]:
     """Supprime la source entière — manifeste, raw **et assets** (ticket 74367161,
     Gael : « si les assets sont créés dans la source elle-même, c'est que je ne peux
@@ -181,6 +198,7 @@ async def declare_source(
         f"déclare la source {manifest.slug}",
         _write_manifest_fn(manifest, must_be_new=True),
     )
+    await _prune_excluded_in_db(workdir, space, manifest)
     log.info("source_declared", space_id=str(space.id), slug=manifest.slug, type=manifest.type)
 
 
@@ -205,6 +223,7 @@ async def update_source(
         f"modifie la source {manifest.slug}",
         _write_manifest_fn(manifest, must_be_new=False),
     )
+    await _prune_excluded_in_db(workdir, space, manifest)
     log.info("source_updated", space_id=str(space.id), slug=manifest.slug)
 
 

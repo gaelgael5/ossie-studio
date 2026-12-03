@@ -43,10 +43,9 @@ _RAW = {
 
 
 def _source(tmp_path: Path) -> Path:
-    raw = tmp_path / "sources" / "api" / "raw"
-    raw.mkdir(parents=True)
-    (raw / "commande.schema.yaml").write_text(dump_schema(_RAW), encoding="utf-8")
-    retain_asset_fn("api", "commande.schema.yaml", None)(tmp_path)
+    # Le brut est lu en base (ticket 8e38a05e) : aucun fichier sous `raw/`.
+    (tmp_path / "sources" / "api").mkdir(parents=True)
+    retain_asset_fn("api", "commande.schema.yaml", None, _RAW)(tmp_path)
     return tmp_path / "sources" / "api" / "assets"
 
 
@@ -129,9 +128,7 @@ def test_rafraichir_ne_touche_pas_extend(tmp_path: Path) -> None:
     enrich_asset_fn("api", "commande.schema.yaml", {"description": "humain"}, {})(tmp_path)
     before = (assets / "commande.extend.yaml").read_bytes()
     raw = dict(_RAW, properties={**_RAW["properties"], "montant": {"type": "integer"}})
-    raw_file = tmp_path / "sources" / "api" / "raw" / "commande.schema.yaml"
-    raw_file.write_text(dump_schema(raw), encoding="utf-8")
-    refresh_assets_fn("api", None)(tmp_path)
+    refresh_assets_fn("api", None, {"commande.schema.yaml": raw})(tmp_path)
     schema = load_schema((assets / "commande.schema.yaml").read_text(encoding="utf-8"))
     assert schema["properties"]["montant"]["type"] == "integer"
     assert (assets / "commande.extend.yaml").read_bytes() == before
@@ -140,7 +137,7 @@ def test_rafraichir_ne_touche_pas_extend(tmp_path: Path) -> None:
 def test_retenir_de_nouveau_garde_le_travail_humain(tmp_path: Path) -> None:
     assets = _source(tmp_path)
     enrich_asset_fn("api", "commande.schema.yaml", {}, {"client": {"tags": ["pii"]}})(tmp_path)
-    retain_asset_fn("api", "commande.schema.yaml", ["client"])(tmp_path)
+    retain_asset_fn("api", "commande.schema.yaml", ["client"], _RAW)(tmp_path)
     extend = load_schema((assets / "commande.extend.yaml").read_text(encoding="utf-8"))
     assert extend == {"fields": {"client": {"tags": ["pii"]}}}
 

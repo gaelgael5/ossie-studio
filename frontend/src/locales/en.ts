@@ -5055,7 +5055,7 @@ export const en = {
     curationEmpty: 'No retained asset on this branch.',
     curationDomainMissing_one: "{{count}} referenced asset missing from Curation",
     curationDomainMissing_other: "{{count}} referenced assets missing from Curation",
-    curationDomainMissingHint: "The domain points to assets that are no longer retained: removed from Curation (deleting a source keeps its assets: they become orphaned). Its datasets remain but no longer refresh.",
+    curationDomainMissingHint: "The domain points to assets that are no longer retained: removed from Curation, or gone with their source (deleting a source deletes its assets and its raw). Its datasets remain but no longer refresh.",
     curationDomainMissingFix: "To fix: retain the asset again from the raw explorer, if it still exists there; otherwise remove the dataset from the domain.",
     curationDomainMissingRetain: 'Retain again',
     curationDomainMissingRemove: 'Remove from domain',

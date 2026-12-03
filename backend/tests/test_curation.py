@@ -20,12 +20,14 @@ from ossie_studio.sources.curation import (
     list_curation,
     published_raw,
     read_enrichment,
+    read_source_assets,
     read_tri_rules_raw,
     refresh_asset,
     refresh_assets_fn,
     refresh_targets,
     remove_asset_fn,
     retain_asset_fn,
+    review_raw_paths,
     set_tri_rules_fn,
 )
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
@@ -114,19 +116,20 @@ def test_list_curation_etats(tmp_path: Path) -> None:
 
 
 def test_retain_writer_ecrit_asset(tmp_path: Path) -> None:
-    _seed_raw(tmp_path, "app-user.schema.yaml", _RAW)
-    retain_asset_fn("api", "app-user.schema.yaml", ["a"])(tmp_path)
+    # Le brut est lu en base (ticket 8e38a05e) : aucun fichier sous `raw/`.
+    retain_asset_fn("api", "app-user.schema.yaml", ["a"], _RAW)(tmp_path)
     asset = load_schema(
         (tmp_path / "sources" / "api" / "assets" / "app-user.schema.yaml").read_text()
     )
     assert asset["x-origin"] == "raw/app-user.schema.yaml"
     assert set(asset["properties"]) == {"a"}
+    assert not (tmp_path / "sources" / "api" / "raw").exists()
 
 
 def test_retain_writer_refuse_origine_absente(tmp_path: Path) -> None:
-    (tmp_path / "sources" / "api" / "raw").mkdir(parents=True)
+    (tmp_path / "sources" / "api").mkdir(parents=True)
     with pytest.raises(AssetOriginMissingError):
-        retain_asset_fn("api", "absent.schema.yaml", None)(tmp_path)
+        retain_asset_fn("api", "absent.schema.yaml", None, None)(tmp_path)
 
 
 def test_object_detail_champs_et_ref(tmp_path: Path) -> None:
@@ -315,17 +318,25 @@ def test_refresh_idempotent() -> None:
 
 def test_refresh_targets_deja_a_jour(tmp_path: Path) -> None:
     # Un asset construit depuis son brut est déjà à jour : rien à rafraîchir.
-    _seed_raw(tmp_path, "u.schema.yaml", _RAW)
-    retain_asset_fn("api", "u.schema.yaml", None)(tmp_path)
-    assert refresh_targets(tmp_path, "api", None) == []
+    raws = {"u.schema.yaml": _RAW}
+    retain_asset_fn("api", "u.schema.yaml", None, _RAW)(tmp_path)
+    assert refresh_targets(read_source_assets(tmp_path, "api"), raws, None) == []
 
 
 def test_refresh_lot_un_commit_liste(tmp_path: Path) -> None:
-    _seed_raw(
-        tmp_path,
-        "u.schema.yaml",
-        {"$id": "u.schema.yaml", "type": "object", "properties": {"a": {"type": "integer"}}},
-    )
+    # Bruts lus en base (ticket 8e38a05e), assets dans la vue.
+    raws = {
+        "u.schema.yaml": {
+            "$id": "u.schema.yaml",
+            "type": "object",
+            "properties": {"a": {"type": "integer"}},
+        },
+        "v.schema.yaml": {
+            "$id": "v.schema.yaml",
+            "type": "object",
+            "properties": {"x": {"type": "string"}},
+        },
+    }
     _seed_asset(
         tmp_path,
         "u.schema.yaml",
@@ -334,11 +345,6 @@ def test_refresh_lot_un_commit_liste(tmp_path: Path) -> None:
             "x-origin": "raw/u.schema.yaml",
             "properties": {"a": {"type": "string", "x-businessName": "id"}},
         },
-    )
-    _seed_raw(
-        tmp_path,
-        "v.schema.yaml",
-        {"$id": "v.schema.yaml", "type": "object", "properties": {"x": {"type": "string"}}},
     )
     _seed_asset(
         tmp_path,
@@ -350,8 +356,9 @@ def test_refresh_lot_un_commit_liste(tmp_path: Path) -> None:
             "properties": {"x": {"type": "string"}},
         },
     )  # déjà à jour
-    assert refresh_targets(tmp_path, "api", None) == ["u.schema.yaml"]
-    refresh_assets_fn("api", ["u.schema.yaml"])(tmp_path)
+    assets = read_source_assets(tmp_path, "api")
+    assert refresh_targets(assets, raws, None) == ["u.schema.yaml"]
+    refresh_assets_fn("api", ["u.schema.yaml"], raws)(tmp_path)
     out = load_asset(tmp_path / "sources" / "api" / "assets" / "u.schema.yaml")
     assert out["properties"]["a"]["type"] == "integer"
     assert out["properties"]["a"]["x-businessName"] == "id"
@@ -368,7 +375,9 @@ def test_refresh_orphelin_non_touche(tmp_path: Path) -> None:
             "properties": {"a": {"type": "string"}},
         },
     )
-    assert refresh_targets(tmp_path, "api", None) == []
+    assert refresh_targets(read_source_assets(tmp_path, "api"), {}, None) == []
+    refresh_assets_fn("api", None, {})(tmp_path)  # l'orphelin reste tel quel
+    assert "gone.schema.yaml" in read_source_assets(tmp_path, "api")
     orphans = {o.path: o.orphan for o in list_curation(tmp_path, "api")}
     assert orphans == {"gone.schema.yaml": True}
 
@@ -529,16 +538,14 @@ def test_review_deja_revu_rien() -> None:
 
 
 def test_apply_review_applique_les_decisions(tmp_path: Path) -> None:
-    _seed_raw(
-        tmp_path,
-        "u.schema.yaml",
-        {
+    raws = {
+        "u.schema.yaml": {
             "$id": "u.schema.yaml",
             "type": "object",
             "required": ["a"],
             "properties": {"a": {"type": "integer"}, "b": {"type": "string"}},
-        },
-    )
+        }
+    }
     _seed_asset(
         tmp_path,
         "u.schema.yaml",
@@ -556,7 +563,8 @@ def test_apply_review_applique_les_decisions(tmp_path: Path) -> None:
         remove_objects=[],
         retain_objects=[],
     )
-    apply_review_fn("api", decisions)(tmp_path)
+    assert review_raw_paths(decisions) == ["u.schema.yaml"]
+    apply_review_fn("api", decisions, raws)(tmp_path)
     asset = load_asset(tmp_path / "sources" / "api" / "assets" / "u.schema.yaml")
     assert asset["properties"]["a"]["type"] == "integer"  # champ changé appliqué
     assert asset["properties"]["a"]["x-businessName"] == "id"  # enrichissement conservé
@@ -566,11 +574,18 @@ def test_apply_review_applique_les_decisions(tmp_path: Path) -> None:
 
 
 def test_apply_review_supprime_champ_objet_et_retient_nouveau(tmp_path: Path) -> None:
-    _seed_raw(
-        tmp_path,
-        "u.schema.yaml",
-        {"$id": "u.schema.yaml", "type": "object", "properties": {"a": {"type": "string"}}},
-    )
+    raws = {
+        "u.schema.yaml": {
+            "$id": "u.schema.yaml",
+            "type": "object",
+            "properties": {"a": {"type": "string"}},
+        },
+        "new.schema.yaml": {
+            "$id": "new.schema.yaml",
+            "type": "object",
+            "properties": {"k": {"type": "string"}},
+        },
+    }
     _seed_asset(
         tmp_path,
         "u.schema.yaml",
@@ -590,11 +605,6 @@ def test_apply_review_supprime_champ_objet_et_retient_nouveau(tmp_path: Path) ->
             "properties": {"a": {"type": "string"}},
         },
     )
-    _seed_raw(
-        tmp_path,
-        "new.schema.yaml",
-        {"$id": "new.schema.yaml", "type": "object", "properties": {"k": {"type": "string"}}},
-    )
     decisions = ReviewDecisions(
         apply_fields={},
         take_fields={},
@@ -602,7 +612,8 @@ def test_apply_review_supprime_champ_objet_et_retient_nouveau(tmp_path: Path) ->
         remove_objects=["gone.schema.yaml"],
         retain_objects=["new.schema.yaml"],
     )
-    apply_review_fn("api", decisions)(tmp_path)
+    assert review_raw_paths(decisions) == ["new.schema.yaml", "u.schema.yaml"]
+    apply_review_fn("api", decisions, raws)(tmp_path)
     u = load_schema((tmp_path / "sources" / "api" / "assets" / "u.schema.yaml").read_text())
     assert "b" not in u["properties"]  # champ disparu retiré
     assert not (

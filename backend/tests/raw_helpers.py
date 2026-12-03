@@ -98,6 +98,16 @@ async def forge_collect(
     await store_raw(app, space.space_id, edits)
 
 
+async def forge_edit_with_raw(
+    space: ApiSpace, edits: Mapping[str, str | None], ref: str = "work/principale"
+) -> None:
+    """`forge_collect` avec l'application de l'espace et le raw recopié aussi sur la forge,
+    comme la collecte le fait jusqu'à la bascule (ticket 1e5b3664) ; à la bascule, ce
+    miroir disparaît et cette aide se confond avec `forge_collect`."""
+    assert space.app is not None, "espace sans application (make_api_space)"
+    await forge_collect(space.app, space, edits, ref, mirror=True)
+
+
 async def forge_and_collect(app: FastAPI, space: ApiSpace, files: Mapping[str, str]) -> None:
     """`forge_collect` sur la branche de travail principale, sans recopie de raw."""
     await forge_collect(app, space, files)
