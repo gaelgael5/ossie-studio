@@ -9,6 +9,7 @@ from ossie_studio.forges.base import (
     PR_CLOSED,
     PR_MERGED,
     PR_OPEN,
+    BranchHead,
     ForgeError,
     ForgeFormSpec,
     ForgeIdentity,
@@ -20,6 +21,9 @@ from ossie_studio.forges.base import (
 
 _PER_PAGE = 100
 _GITHUB_COM = "https://github.com"
+# Commits récents lus avec la tête d'une branche surveillée (ticket ccb505f1) : de quoi
+# compter le retard d'une copie dans la même réponse.
+_WATCH_WINDOW = 50
 
 
 def _api_base(url: str) -> str:
@@ -281,3 +285,57 @@ class GitHubStrategy:
                 refused_statuses=(422,),
                 not_found="forge_branch_not_found",
             )
+
+    # --- Surveillance des branches distantes (ticket ccb505f1) ------------------------
+
+    def watch_secret_category(self) -> str | None:
+        return None  # le jeton de la connexion GitHub, avec le droit de lecture du dépôt
+
+    async def branch_head(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, branch: str
+    ) -> BranchHead:
+        # Les derniers commits de la branche, tête en premier : la tête et le retard
+        # d'une copie en un seul appel (vérification périodique, pas de webhook).
+        response = await _send(
+            client,
+            "GET",
+            f"{_api_base(url)}/repos/{repo}/commits",
+            token,
+            params={"sha": branch, "per_page": _WATCH_WINDOW},
+        )
+        status = response.status_code
+        if status == 401:
+            raise ForgeError("connection_token_invalid")
+        if status == 403:
+            raise ForgeError("forge_permission_denied")
+        if status in (404, 409, 422):
+            # Branche absente (422 « No commit found », 409 dépôt vide) ou dépôt
+            # invisible pour ce jeton (404) : le dépôt lui-même départage.
+            raise await self._missing(client, url, token, repo)
+        if status >= 300:
+            raise ForgeError("connection_url_unreachable")
+        try:
+            commits = response.json()
+        except ValueError:
+            raise ForgeError("connection_url_unreachable") from None
+        shas = tuple(
+            str(c["sha"])
+            for c in (commits if isinstance(commits, list) else [])
+            if isinstance(c, dict) and isinstance(c.get("sha"), str)
+        )
+        if not shas:
+            raise ForgeError("forge_branch_not_found")
+        return BranchHead(sha=shas[0], recent=shas)
+
+    async def _missing(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str
+    ) -> ForgeError:
+        response = await _send(client, "GET", f"{_api_base(url)}/repos/{repo}", token)
+        if response.status_code == 404:
+            # GitHub cache un dépôt privé sans droit de lecture derrière un 404.
+            return ForgeError("forge_repo_not_found")
+        if response.status_code == 401:
+            return ForgeError("connection_token_invalid")
+        if response.status_code < 300:
+            return ForgeError("forge_branch_not_found")
+        return ForgeError("connection_url_unreachable")

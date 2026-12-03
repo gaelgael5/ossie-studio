@@ -1,9 +1,10 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { CartoProblem, CartoSequenceDetail, CartoSequenceObjectTool } from '../apiClient'
+import type { CartoProblem, CartoSequenceDetail, CartoSequenceObjectTool, CartoSequenceOrigin } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -15,14 +16,31 @@ import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/un
 import { longDate } from './dates'
 import { cartoObjectPath } from './ObjectsTab'
 import { AttachSequenceDialog } from './SequenceDialogs'
+import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { SplitPane } from '../components/SplitPane'
 import { SequenceEditor } from './SequenceEditor'
 import type { SequenceView } from './SequenceEditor'
 import { SequenceInspector } from './SequenceInspector'
+import {
+  SequenceLinkedObjects,
+  asReference,
+  foundReferences,
+  referencesOf,
+  targetOf,
+  withCurrentNames,
+  withReference,
+} from './SequenceLinks'
 import { SequenceToolbox } from './SequenceToolbox'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
 import { participantAlias, sequenceErrorOf } from './urbanSequence'
-import type { SequenceBlockType, SequenceElement, SequenceItem, SequenceModel, SequencePatch } from './urbanSequence'
+import type {
+  SequenceBlockType,
+  SequenceElement,
+  SequenceItem,
+  SequenceModel,
+  SequenceObjectReference,
+  SequencePatch,
+} from './urbanSequence'
 
 // Page d'un diagramme de séquence (on y arrive par « Ouvrir », par la création, par
 // l'import ou par « Ouvrir le détail séquence » de la fiche d'un objet ; epic
@@ -31,10 +49,15 @@ import type { SequenceBlockType, SequenceElement, SequenceItem, SequenceModel, S
 // trouvés à la lecture, puis l'éditeur `urban-sequence` en pleine fenêtre. À gauche la
 // boîte à outils d'Ossie (celle du composant est masquée) : participants, messages, notes,
 // blocs autour de la sélection, et tous les objets de l'espace (un clic ajoute un
-// participant qui représente l'objet). À droite le panneau de propriétés d'Ossie (la
-// fenêtre intégrée du composant est empêchée) : l'élément sélectionné dans la property
-// grid, ses modifications renvoyées au composant ; sans sélection, la séquence et ses
-// fichiers. « Enregistrer » (et Ctrl+S) envoie ce que rend le composant (`getSource()`) ;
+// participant qui représente l'objet, sa `reference` posée). Un message tracé au dessin
+// (d'un participant à un autre) est sélectionné aussitôt par le composant : la grille le
+// montre. À droite le panneau de propriétés d'Ossie (la fenêtre intégrée du composant est
+// empêchée) : l'élément sélectionné dans la property grid, ses modifications renvoyées au
+// composant ; le lien d'un participant (objet) ou d'un message (relation Flux) s'y pose et
+// s'y retire comme `reference` de son entrée d'annexe (ticket 481c0dc1), le composant en
+// dessine le marqueur ; sans sélection, la séquence, ses
+// fichiers et ses objets liés (`diagram.references`, ticket d5c307a2 : ajoutés et retirés
+// par `updateDiagram`). « Enregistrer » (et Ctrl+S) envoie ce que rend le composant (`getSource()`) ;
 // le serveur contrôle la séquence avant de l'écrire ; une garde en quittant l'écran. Sans
 // le droit « Cartographie : modifier » : le même éditeur en lecture seule, sans boîte à
 // outils, sans enregistrement ni action d'écriture.
@@ -43,7 +66,14 @@ const EDITOR_ID = 'carto-sequence'
 // Clés de la racine de l'annexe propres à Ossie, écrites par la création, l'import et le
 // rattachement : elles ne partent pas avec l'enregistrement de l'éditeur, le serveur garde
 // celles de l'annexe actuelle (un rattachement fait pendant l'édition n'est pas défait).
-const SERVER_KEYS = ['nom', 'detaille']
+// `origine` : le diagramme de raw d'une séquence importée depuis raw (ticket 4ddec033).
+// `diagram` (les objets liés, ticket d5c307a2) n'en est pas : il part avec l'annexe.
+const SERVER_KEYS = ['nom', 'detaille', 'origine']
+
+/** La vue d'un diagramme collecté dans l'explorateur raw (page Sources, onglet raw). */
+function rawDiagramHref(origin: CartoSequenceOrigin): string {
+  return `/sources?${new URLSearchParams({ tab: 'raw', source: origin.source, open: origin.path }).toString()}`
+}
 
 export function CartoSequencePage() {
   const { t } = useTranslation()
@@ -63,12 +93,13 @@ export function CartoSequencePage() {
   )
 }
 
-const EMPTY_MODEL: SequenceModel = { autonumber: false, participants: [], items: [] }
+const EMPTY_MODEL: SequenceModel = { autonumber: false, participants: [], items: [], extend: {} }
 
 function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; branchId: string; sequenceKey: string }) {
   const { t } = useTranslation()
   const session = useSession()
   const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  const canReadRaw = sessionCapabilities(session.data).includes('sources:read')
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const element = useRef<SequenceElement | null>(null)
@@ -103,6 +134,19 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
+  // Les références trouvées par le serveur (noms à jour, introuvables) : objets liés au
+  // diagramme et liens des participants et des messages (ticket 481c0dc1). L'annexe ouverte
+  // avec ces noms : l'éditeur les applique (la source du nom est l'objet Ossie), le marqueur
+  // du composant les montre.
+  const current = useMemo(
+    () => [...(content.data?.diagram_references ?? []), ...(content.data?.item_references ?? [])],
+    [content.data],
+  )
+  const found = useMemo(() => foundReferences(current), [current])
+  const opening = useMemo(
+    () => (content.data ? withCurrentNames(content.data.extend, current) : null),
+    [content.data, current],
+  )
   const tools = useQuery({
     queryKey: [...summaryKey, 'outils'],
     queryFn: () => api.getCartoSequenceToolbox(spaceId, branchId, sequenceKey),
@@ -114,10 +158,9 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     enabled: canWrite,
   })
   // Une séquence ne détaille qu'un objet dont le type se détaille en séquence.
-  const choices = (objects.data?.objects ?? [])
-    .filter((o) => o.details === 'sequence')
-    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
-    .sort((a, b) => a.name.localeCompare(b.name))
+  const choices = detailChoices(objects.data?.objects ?? [], 'sequence')
+  // Les types auxquels une séquence peut se rattacher, en tête (ticket 2e089666).
+  const accepting = useTypesAccepting(spaceId, branchId, 'sequence')
   const invalidate = () =>
     Promise.all(SEQUENCE_INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
   const detach = useMutation({
@@ -201,11 +244,12 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     const current = editor.getModel()
     return new Set([...current.participants.map((p) => p.id), ...current.items.map((i) => i.id)])
   }
+  // Le participant d'un objet porte sa référence dès sa création (marqueur du composant).
   const addObject = (tool: CartoSequenceObjectTool) =>
     act((editor) => {
       const alias = participantAlias(tool.key, taken(editor))
       editor.insertParticipant({ id: alias, label: tool.name, type: 'participant' })
-      editor.update(alias, { extend: { objet: tool.ref } })
+      editor.update(alias, { extend: { reference: { cle: tool.key, type: tool.type, nom: tool.name } } })
     })
   const addParticipant = (type: 'participant' | 'actor') =>
     act((editor) => {
@@ -239,6 +283,26 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
         after: after(editor),
       })
     })
+  /** Un changement des objets liés au diagramme entier (`updateDiagram`) : le composant
+   *  émet `urban-sequence-change`, la page est marquée « modifiée ». Le Mermaid ne change
+   *  pas : la vue reste celle choisie. */
+  const changeDiagram = (change: (entries: unknown[]) => unknown[] | null) => {
+    const editor = element.current
+    if (!editor) return
+    const next = change(referencesOf(editor.getModel().extend))
+    if (next === null) return // rien ne change (objet déjà lié)
+    setActionError(null)
+    try {
+      // La liste vide disparaît : `null` retire la clé, l'entrée `diagram` vide aussi.
+      editor.updateDiagram({ extend: { references: next.length > 0 ? next : null } })
+    } catch (e) {
+      setActionError(actionMessage(t, e))
+    }
+    refresh()
+  }
+  const linkObject = (tool: CartoSequenceObjectTool) =>
+    changeDiagram((entries) => withReference(entries, { cle: tool.key, type: tool.type, nom: tool.name }, found))
+  const unlinkObject = (index: number) => changeDiagram((entries) => entries.filter((_, i) => i !== index))
   const wrap = (type: SequenceBlockType) =>
     act((editor) => {
       // Dans l'ordre du diagramme : le composant n'encadre qu'une suite continue.
@@ -251,8 +315,12 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     })
 
   const saveProblems = problemsOf(save.error)
+  // Les objets déjà représentés par un participant (`reference`).
   const placed = new Set(
-    model.participants.map((p) => p.extend?.objet).filter((ref): ref is string => typeof ref === 'string' && ref !== ''),
+    model.participants
+      .map((p) => asReference(p.extend?.reference))
+      .filter((r): r is SequenceObjectReference => r !== null)
+      .map((r) => targetOf(r, found)),
   )
   const messagesCount = model.items.filter((i) => i.kind === 'message').length
   return (
@@ -278,6 +346,19 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
               )
             ) : null}
           </div>
+          {/* Une copie d'un diagramme de raw : son origine, à titre d'information. */}
+          {data?.origin ? (
+            <p className="muted small carto-seq-origin">
+              {t('cartoSequenceOrigin', { source: data.origin.source, path: data.origin.path })}
+              {canReadRaw ? (
+                <>
+                  {' · '}
+                  <Link to={rawDiagramHref(data.origin)}>{t('cartoSequenceOriginOpen')}</Link>
+                </>
+              ) : null}
+            </p>
+          ) : null}
+          <AttachableTypes standard="sequence" types={accepting} />
         </div>
         <div className="page-actions">
           {editing && dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
@@ -366,7 +447,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                     {content.data ? (
                       <SequenceEditor
                         mermaid={content.data.mermaid}
-                        extend={content.data.extend}
+                        extend={opening}
                         view={view}
                         readOnly={!editing}
                         onChanged={() => {
@@ -397,10 +478,21 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                       participants={model.participants}
                       tools={tools.data}
                       references={content.data?.references ?? []}
+                      found={found}
                       readOnly={!editing}
                       summary={
                         data ? (
-                          <SequenceSummary sequence={data} participants={model.participants.length} messages={messagesCount} />
+                          <SequenceSummary sequence={data} participants={model.participants.length} messages={messagesCount}>
+                            <SequenceLinkedObjects
+                              entries={referencesOf(model.extend)}
+                              found={found}
+                              objects={tools.data?.objets}
+                              readOnly={!editing}
+                              disabled={!ready}
+                              onAdd={linkObject}
+                              onRemove={unlinkObject}
+                            />
+                          </SequenceSummary>
                         ) : null
                       }
                       onApply={apply}
@@ -479,9 +571,19 @@ function DeleteSequence({ busy, onDelete }: { busy: boolean; onDelete: () => voi
   )
 }
 
-/** Sans sélection, le panneau montre la séquence : ce qu'elle compte, ses deux fichiers
- * et les dates de publication. */
-function SequenceSummary({ sequence, participants, messages }: { sequence: CartoSequenceDetail; participants: number; messages: number }) {
+/** Sans sélection, le panneau montre la séquence : ce qu'elle compte, ses deux fichiers,
+ * les dates de publication, puis ses objets liés (`children`). */
+function SequenceSummary({
+  sequence,
+  participants,
+  messages,
+  children,
+}: {
+  sequence: CartoSequenceDetail
+  participants: number
+  messages: number
+  children?: ReactNode
+}) {
   const { t, i18n } = useTranslation()
   const dates = sequence.dates
   return (
@@ -516,6 +618,7 @@ function SequenceSummary({ sequence, participants, messages }: { sequence: Carto
           </>
         )}
       </dl>
+      {children}
     </section>
   )
 }

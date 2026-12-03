@@ -11,11 +11,11 @@ import { ErrorList } from './ErrorList'
 // 18/11/2026 : « dans la partie raw parsing de répertoire git il faut la
 // possibilité de chercher et trouver les contrats openapi ». On voit, avant de
 // collecter, ce que les parseurs de contrats prendraient ; rien n'est écrit.
-// Les contrats GraphQL et WSDL s'y ajoutent (ticket e98c93a1).
+// Les contrats GraphQL et WSDL s'y ajoutent (ticket e98c93a1), puis Avro (a4aa2865).
 
 /** Les parseurs de contrats, par format (le format d'un contrat trouvé est l'id
  * de son parseur). */
-const CONTRACT_PARSERS = ['openapi', 'graphql', 'wsdl'] as const
+const CONTRACT_PARSERS = ['openapi', 'graphql', 'wsdl', 'avro'] as const
 
 /** Le parseur de ce format tourne-t-il sur cette source ? Sans liste dans le
  * manifeste, tous les parseurs de code tournent (dont ceux des contrats). */
@@ -33,6 +33,7 @@ export function anyContractParserChosen(source: SourceItem): boolean {
 function formatLabel(contract: FoundContract): string {
   if (contract.format === 'graphql') return 'GraphQL'
   if (contract.format === 'wsdl') return 'WSDL'
+  if (contract.format === 'avro') return 'Avro'
   return contract.openapi ? `OpenAPI ${contract.openapi}` : 'OpenAPI'
 }
 

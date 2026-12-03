@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
@@ -72,7 +72,7 @@ const TYPES = [
 const DATES = { created_at: '2026-11-18T10:00:00+00:00', created_by: 'camille.d', updated_at: '2026-11-24T10:00:00+00:00', updated_by: 'alex.r' }
 function summary(key: string, type: string, type_title: string, archimate: string, name: string, extra: Record<string, unknown> = {}) {
   // Le document de détail effectif (ticket 2b16e67b) : un processus métier se détaille en BPMN.
-  const details = archimate === 'BusinessProcess' ? 'bpmn' : ''
+  const details = archimate === 'BusinessProcess' ? ['bpmn'] : []
   return { key, type, ref: `${type}/${key}`, type_title, archimate, details, name, excerpt: '', properties: [], relations: 0, is_relation: false, source: null, target: null, path: `cartographie/objets/${type}/${key.toLowerCase()}.yaml`, dates: DATES, state: null, ...extra }
 }
 const OBJECTS = [
@@ -105,7 +105,7 @@ function appDetail(properties: Record<string, unknown>, schema: Record<string, u
   }
 }
 const PRISE = {
-  key: 'PRC-PRISE-COMMANDE', type: 'processus-de-vente', ref: 'processus-de-vente/PRC-PRISE-COMMANDE', type_title: 'Processus de vente', archimate: 'BusinessProcess', details: 'bpmn',
+  key: 'PRC-PRISE-COMMANDE', type: 'processus-de-vente', ref: 'processus-de-vente/PRC-PRISE-COMMANDE', type_title: 'Processus de vente', archimate: 'BusinessProcess', details: ['bpmn'],
   name: 'Prise de commande', documentation: '', properties: {}, source: null, target: null,
   path: 'cartographie/objets/processus-de-vente/prc-prise-commande.yaml',
   schema: { type: 'object', properties: {}, additionalProperties: false },
@@ -188,10 +188,12 @@ function setup(
         body = { ...app, revision: 'draft:2' }
       } else if (path === `${BASE}/objets/application/APP-BOUTIQUE`) body = app
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PRISE-COMMANDE`) body = PRISE
-      else if (path === `${BASE}/objets/processus-de-vente/DEC-DETAILLEE`) body = { ...PRISE, key: 'DEC-DETAILLEE', ref: 'processus-de-vente/DEC-DETAILLEE', name: 'Remise détaillée', details: 'dmn', relations: { outgoing: [], incoming: [] }, processes: [], decisions: ['DMN-REMISE'] }
-      else if (path === `${BASE}/objets/processus-de-vente/INT-COMMANDE`) body = { ...PRISE, key: 'INT-COMMANDE', ref: 'processus-de-vente/INT-COMMANDE', name: 'Passage de commande', archimate: 'ApplicationInteraction', details: 'sequence', relations: { outgoing: [], incoming: [] }, processes: [] }
-      else if (path === `${BASE}/objets/processus-de-vente/INT-DETAILLEE`) body = { ...PRISE, key: 'INT-DETAILLEE', ref: 'processus-de-vente/INT-DETAILLEE', name: 'Commande détaillée', archimate: 'ApplicationInteraction', details: 'sequence', relations: { outgoing: [], incoming: [] }, processes: [], sequences: ['SEQ-COMMANDE'] }
-      else if (path === `${BASE}/objets/processus-de-vente/DEC-REMISE`) body = { ...PRISE, key: 'DEC-REMISE', ref: 'processus-de-vente/DEC-REMISE', name: 'Remise client', details: 'dmn', relations: { outgoing: [], incoming: [] }, processes: [] }
+      else if (path === `${BASE}/objets/processus-de-vente/DEC-DETAILLEE`) body = { ...PRISE, key: 'DEC-DETAILLEE', ref: 'processus-de-vente/DEC-DETAILLEE', name: 'Remise détaillée', details: ['dmn'], relations: { outgoing: [], incoming: [] }, processes: [], decisions: ['DMN-REMISE'] }
+      else if (path === `${BASE}/objets/processus-de-vente/INT-COMMANDE`) body = { ...PRISE, key: 'INT-COMMANDE', ref: 'processus-de-vente/INT-COMMANDE', name: 'Passage de commande', archimate: 'ApplicationInteraction', details: ['sequence'], relations: { outgoing: [], incoming: [] }, processes: [] }
+      else if (path === `${BASE}/objets/processus-de-vente/INT-DETAILLEE`) body = { ...PRISE, key: 'INT-DETAILLEE', ref: 'processus-de-vente/INT-DETAILLEE', name: 'Commande détaillée', archimate: 'ApplicationInteraction', details: ['sequence'], relations: { outgoing: [], incoming: [] }, processes: [], sequences: ['SEQ-COMMANDE'], sequences_citing: [{ key: 'SEQ-PARCOURS', name: 'Parcours client' }] }
+      else if (path === `${BASE}/objets/processus-de-vente/DEC-REMISE`) body = { ...PRISE, key: 'DEC-REMISE', ref: 'processus-de-vente/DEC-REMISE', name: 'Remise client', details: ['dmn'], relations: { outgoing: [], incoming: [] }, processes: [] }
+      // Un type qui accepte BPMN et DMN (ticket 2e089666).
+      else if (path === `${BASE}/objets/processus-de-vente/PRC-DOUBLE`) body = { ...PRISE, key: 'PRC-DOUBLE', ref: 'processus-de-vente/PRC-DOUBLE', name: 'Vente détaillée', details: ['bpmn', 'dmn'], relations: { outgoing: [], incoming: [] }, processes: ['BPMN-VENTE'], decisions: ['DMN-VENTE'] }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT` && method === 'DELETE') body = { deleted: 'PRC-PAIEMENT' }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT`) body = { ...PRISE, key: 'PRC-PAIEMENT', ref: 'processus-de-vente/PRC-PAIEMENT', name: 'Paiement en ligne', relations: { outgoing: [], incoming: [] }, processes: [] }
       else if (path === `${BASE}/objets/processus-de-vente/OBJ-RETENU`) body = { ...PRISE, key: 'OBJ-RETENU', ref: 'processus-de-vente/OBJ-RETENU', name: 'Objet retenu', relations: { outgoing: [], incoming: [] }, models: [{ slug: 'boutique', name: 'Boutique — vue applicative' }] }
@@ -203,6 +205,12 @@ function setup(
           rules: [{ property: 'nom', template: '$.source.nom', mode: 'chaque_enregistrement', origin: 'couple' }],
         }
       else if (path.endsWith('/calculs') && method === 'PUT') body = { ...PRISE, revision: 'draft:3' }
+      // Les définitions qui citent APP-BOUTIQUE (ticket 8b25f7c6).
+      else if (path.startsWith('/api/spaces/s1/branches/b1/definitions?')) {
+        const cited = path.endsWith('object=application%2FAPP-BOUTIQUE')
+        const actif = { key: 'client-actif', term: 'Client actif', synonyms: [], domain: '', owner: '', excerpt: 'Un client qui commande.', path: 'definitions/client-actif.yaml', problems: [], state: null }
+        body = { definitions: cited ? [actif] : [], problems: [], domains: [], total: 1 }
+      }
       else if (path.startsWith(`${BASE}/objets/`)) {
         // Toute autre fiche (relation ouverte, objet créé) : une fiche sans relation.
         const [type, key] = path.split('/').slice(-2).map(decodeURIComponent)
@@ -633,7 +641,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
 
   it('la section de détail suit x-details : « Détail DMN », pas de BPMN (tickets 2b16e67b, c5a78542)', async () => {
     setup('/cartographie/objets/processus-de-vente/DEC-REMISE', {
-      extraObjects: [summary('DEC-REMISE', 'processus-de-vente', 'Processus de vente', 'BusinessProcess', 'Remise client', { details: 'dmn' })],
+      extraObjects: [summary('DEC-REMISE', 'processus-de-vente', 'Processus de vente', 'BusinessProcess', 'Remise client', { details: ['dmn'] })],
     })
     await screen.findByRole('heading', { name: 'Remise client' })
     const section = screen.getByRole('region', { name: 'Détail DMN' })
@@ -648,7 +656,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
 
   it('la section de détail suit x-details : « Détail séquence » pour une interaction (ticket 53812186)', async () => {
     setup('/cartographie/objets/processus-de-vente/INT-COMMANDE', {
-      extraObjects: [summary('INT-COMMANDE', 'processus-de-vente', 'Processus de vente', 'ApplicationInteraction', 'Passage de commande', { details: 'sequence' })],
+      extraObjects: [summary('INT-COMMANDE', 'processus-de-vente', 'Processus de vente', 'ApplicationInteraction', 'Passage de commande', { details: ['sequence'] })],
     })
     await screen.findByRole('heading', { name: 'Passage de commande' })
     const section = screen.getByRole('region', { name: 'Détail séquence' })
@@ -662,6 +670,18 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('SEQ-PASSAGE-DE-COMMANDE')
   })
 
+  it('un type qui accepte BPMN et DMN : la fiche montre « Détail BPMN » et « Détail DMN » (ticket 2e089666, critère 1)', async () => {
+    setup('/cartographie/objets/processus-de-vente/PRC-DOUBLE', {
+      extraObjects: [summary('PRC-DOUBLE', 'processus-de-vente', 'Processus de vente', 'BusinessProcess', 'Vente détaillée', { details: ['bpmn', 'dmn'] })],
+    })
+    await screen.findByRole('heading', { name: 'Vente détaillée' })
+    const bpmn = screen.getByRole('region', { name: 'Détail BPMN' })
+    expect(await within(bpmn).findByRole('link', { name: 'BPMN-VENTE' })).toHaveAttribute('href', '/cartographie/processus/BPMN-VENTE')
+    const dmn = screen.getByRole('region', { name: 'Détail DMN' })
+    expect(await within(dmn).findByRole('link', { name: 'DMN-VENTE' })).toHaveAttribute('href', '/cartographie/decisions/DMN-VENTE')
+    expect(screen.queryByRole('region', { name: 'Détail séquence' })).not.toBeInTheDocument()
+  })
+
   it('une séquence existe : listée, avec son lien', async () => {
     setup('/cartographie/objets/processus-de-vente/INT-DETAILLEE')
     await screen.findByRole('heading', { name: 'Commande détaillée' })
@@ -670,6 +690,37 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
       'href',
       '/cartographie/sequences/SEQ-COMMANDE',
     )
+  })
+
+  it('les séquences dont le diagramme cite l’objet : section distincte du détail, avec un lien (ticket d5c307a2, critère 7)', async () => {
+    setup('/cartographie/objets/processus-de-vente/INT-DETAILLEE')
+    await screen.findByRole('heading', { name: 'Commande détaillée' })
+    const section = screen.getByRole('region', { name: 'Séquences liées' })
+    expect(within(section).getByRole('link', { name: 'Parcours client' })).toHaveAttribute(
+      'href',
+      '/cartographie/sequences/SEQ-PARCOURS',
+    )
+    // La séquence qui détaille l'objet sans le citer n'y est pas.
+    expect(within(section).queryByRole('link', { name: 'SEQ-COMMANDE' })).not.toBeInTheDocument()
+    expect(within(section).getAllByRole('link')).toHaveLength(1)
+  })
+
+  it('les définitions qui citent l’objet, avec `definitions:read` seulement (ticket 8b25f7c6)', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', { capabilities: ['cartographie:read', 'definitions:read'] })
+    const section = await screen.findByRole('region', { name: 'Définitions' })
+    expect(within(section).getByRole('link', { name: 'Client actif' })).toHaveAttribute('href', '/definitions/client-actif')
+    vi.unstubAllGlobals()
+    cleanup()
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', { capabilities: ['cartographie:read'] })
+    await screen.findByRole('region', { name: 'Fichier' })
+    expect(screen.queryByRole('region', { name: 'Définitions' })).not.toBeInTheDocument()
+    expect(calls.some((c) => c.path.includes('/definitions'))).toBe(false)
+  })
+
+  it('aucune séquence ne cite l’objet : pas de section « Séquences liées »', async () => {
+    setup('/cartographie/objets/processus-de-vente/INT-COMMANDE')
+    await screen.findByRole('heading', { name: 'Passage de commande' })
+    expect(screen.queryByRole('region', { name: 'Séquences liées' })).not.toBeInTheDocument()
   })
 
   it('« Détail séquence » en lecture : « Aucun détail séquence. », pas de création', async () => {

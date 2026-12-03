@@ -30,11 +30,21 @@ from ossie_studio.cartographie.diagram import (
     rule_slugs,
     rules_path,
 )
-from ossie_studio.cartographie.indexed import DECISION_FACT, PROCESS_FACT, IndexedCartographie
+from ossie_studio.cartographie.indexed import (
+    DECISION_FACT,
+    PROCESS_FACT,
+    SEQUENCE_FACT,
+    IndexedCartographie,
+)
 from ossie_studio.cartographie.indexed import TEXT_FACT as CARTO_TEXT_FACT
-from ossie_studio.cartographie.model import object_path, split_ref, type_path
+from ossie_studio.cartographie.model import object_path, object_ref, split_ref, type_path
 from ossie_studio.cartographie.process import process_keys, process_path, process_summary
-from ossie_studio.cartographie.sequence import list_sequences, sequence_summary
+from ossie_studio.cartographie.sequence import (
+    annex_path,
+    sequence_keys,
+    sequence_path,
+    sequence_summary,
+)
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.governance import classification_rules as classification_rule_service
@@ -67,6 +77,7 @@ from ossie_studio.mcp_surface.document_type_stores import (
     ClassificationRuleStore,
     ReadOnlyStore,
     TagRuleStore,
+    sequence_content,
     sequence_document,
     value_version,
 )
@@ -352,6 +363,12 @@ class _FileCarto:
             return {"readable": False}
         return decision_summary(text)
 
+    def sequence(self, key: str) -> tuple[dict[str, Any], str | None] | None:
+        """Le contenu d'une séquence telle qu'écrite et sa version (les deux fichiers)."""
+        # Les nombres se lisent aussi sur les anciennes clés : pas de conversion ici.
+        document = sequence_document(self.root, key, convert=False)
+        return None if document is None else (document.content, document.version)
+
     def version(self, path: str) -> str | None:
         return None  # celle du fichier, calculée par la liste
 
@@ -386,6 +403,28 @@ class _IndexCarto:
         if not isinstance(summary, dict):
             raise LookupError(f"{path} : décision non gardée par l'index")
         return summary
+
+    def sequence(self, key: str) -> tuple[dict[str, Any], str | None] | None:
+        """Comme `_FileCarto.sequence`, du texte exact que l'index garde des deux fichiers
+        (ticket b81d7bf6). Un fichier qui n'est pas en UTF-8 : la séquence est illisible et
+        l'index ne sait pas refaire sa version."""
+        found = self._snap.files.get(sequence_path(key))
+        if found is None:
+            return None
+        mermaid = self._sequence_text(sequence_path(key), found)
+        annex_found = self._snap.files.get(annex_path(key))
+        annex = "" if annex_found is None else self._sequence_text(annex_path(key), annex_found)
+        if mermaid is None or annex is None:
+            return {"mermaid": "", "extend": None}, None
+        return sequence_content(mermaid.encode("utf-8"), annex.encode("utf-8"))
+
+    @staticmethod
+    def _sequence_text(path: str, found: tuple[str, dict[str, Any] | None]) -> str | None:
+        facts = found[1] or {}
+        if SEQUENCE_FACT not in facts:
+            raise LookupError(f"{path} : séquence non gardée par l'index")
+        text = facts[SEQUENCE_FACT]
+        return text if isinstance(text, str) else None
 
     def version(self, path: str) -> str | None:
         found = self._snap.files.get(path)
@@ -544,27 +583,42 @@ SEQUENCE_DETAIL_OF = ListFilter(
 )
 
 
-def sequences(root: Path, query: ListQuery) -> list[Item]:
-    """Les diagrammes de séquence, lus dans les fichiers (le Mermaid n'est pas analysé :
-    nom, objet détaillé et liens viennent de l'annexe). La version d'un élément est celle
-    du document (les deux fichiers)."""
+def _resolved(space: MapView, value: Any) -> str | None:
+    """L'objet (`type/CLÉ`) que désigne `value` dans la cartographie (clé seule comprise)."""
+    found = space.find(value if isinstance(value, str) else None)
+    return object_ref(found[1].type, found[1].key) if found is not None else None
+
+
+def _sequences(provider: _Carto, query: ListQuery) -> list[Item]:
+    """Les diagrammes de séquence : le Mermaid lu par le parseur du paquet urban-sequence
+    (nombres de participants et de messages), nom, objet détaillé et liens lus dans
+    l'annexe. La version d'un élément est celle du document (les deux fichiers), et l'annexe
+    est un autre fichier du document (non publiée, la séquence l'est). Dans les fichiers ou
+    dans l'index (ticket b81d7bf6), par le même calcul."""
     wanted = _given(query, "detail_of")
-    space = read_cartographie(root) if wanted else None
-    target = space.resolve(str(wanted)) if space is not None else None
+    space = provider.space() if wanted else None
+    target = _resolved(space, str(wanted)) if space is not None else None
     out = []
-    for key in list_sequences(root):
-        document = sequence_document(root, key)
-        if document is None:
+    for key in sequence_keys(provider.files):
+        found = provider.sequence(key)
+        if found is None:
             continue
-        mermaid, extend = document.content["mermaid"], document.content["extend"]
+        content, version = found
+        mermaid, extend = content["mermaid"], content["extend"]
         summary = sequence_summary(mermaid, None if extend is None else dump_yaml(extend))
         if wanted:
             detail = summary.get("detail_of")
-            if space is None or space.resolve(detail) != (target or wanted):
+            if space is None or _resolved(space, detail) != (target or wanted):
                 continue
-        name = summary.get("name") or key
-        out.append(Item({"key": key}, name, document.path, summary, version=document.version))
+        # Le nom va dans l'élément (la clé à défaut) : la synthèse ne le remplace pas.
+        name = summary.pop("name", None) or key
+        path, related = sequence_path(key), (annex_path(key),)
+        out.append(Item({"key": key}, name, path, summary, version=version, related=related))
     return out
+
+
+sequences = _carto_on_files(_sequences)
+sequences_indexed = _carto_on_index(_sequences)
 
 
 # --- Référentiels -------------------------------------------------------------------------

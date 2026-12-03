@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -37,6 +38,7 @@ import { longDate } from './dates'
 import { cartoModelPath } from './ModelsTab'
 import { NewDecisionDialog } from './DecisionDialogs'
 import { cartoDecisionPath } from './DecisionsTab'
+import { acceptsDetail, detailChoices } from './detailStandards'
 import { NewProcessDialog } from './ProcessDialogs'
 import { NewSequenceDialog } from './SequenceDialogs'
 import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
@@ -59,6 +61,7 @@ import { objectColor } from '../propertyGrid/controls'
 import { lazyChunk } from '../lazyChunk'
 import { WikiHelp } from '../components/WikiHelp'
 import { useCompanionSelection } from '../companion/CompanionProvider'
+import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
 // (/cartographie/objets/<clé>) ou à créer (/cartographie/objets/nouveau) :
@@ -641,17 +644,22 @@ function ObjectEditor({
               })}
             </p>
           ) : null}
-          {/* La section de détail suit `x-details` du type (ticket 2b16e67b). */}
-          {detail?.details === 'bpmn' ? (
+          {/* Les sections de détail suivent `x-details` du type, une par standard accepté (tickets 2b16e67b et 2e089666). */}
+          {detail && acceptsDetail(detail, 'bpmn') ? (
             <BpmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
-          {detail?.details === 'dmn' ? (
+          {detail && acceptsDetail(detail, 'dmn') ? (
             <DmnDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
-          {detail?.details === 'sequence' ? (
+          {detail && acceptsDetail(detail, 'sequence') ? (
             <SequenceDetailSection spaceId={spaceId} branchId={branchId} detail={detail} objects={objects} readOnly={readOnly} />
           ) : null}
+          {detail && (detail.sequences_citing?.length ?? 0) > 0 ? (
+            <SequencesCitingSection sequences={detail.sequences_citing ?? []} />
+          ) : null}
           {detail && (detail.models?.length ?? 0) > 0 ? <ModelsSection models={detail.models} /> : null}
+          {/* Les définitions qui citent l'objet (ticket 8b25f7c6) : avec `definitions:read`, s'il y en a. */}
+          {detail ? <ObjectDefinitionsSection spaceId={spaceId} branchId={branchId} objectRef={detail.ref} /> : null}
           {isRelation && detail ? <RuleSection catalog={catalog} detail={detail} /> : null}
           <FileSection detail={detail} typeSlug={type} keyValue={key} />
           </>
@@ -1210,11 +1218,6 @@ type DetailSectionProps = {
   readOnly: boolean
 }
 
-/** Les objets qu'un document de ce standard peut détailler (fenêtre de création). */
-function detailChoices(objects: CartoObjectSummary[], standard: string) {
-  return objects.filter((o) => o.details === standard).map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
-}
-
 /** « Détail séquence » d'un objet `x-details: sequence` (ticket 53812186) : ses séquences,
  *  autant qu'il en faut (Gael, 02/12/2026), créer ou rattacher. */
 function SequenceDetailSection({ spaceId, branchId, detail, objects, readOnly }: DetailSectionProps) {
@@ -1271,23 +1274,57 @@ function BpmnDetailSection({ spaceId, branchId, detail, objects, readOnly }: Det
   return <DetailDocumentsSection kind={kind} objectRef={detail.ref} attached={detail.processes ?? []} readOnly={readOnly} />
 }
 
+/** Les documents qui citent l'objet, chacun avec un lien qui l'ouvre : les modèles qui le
+ *  retiennent, les séquences dont le diagramme le cite (ticket d5c307a2). */
+function CitingSection({
+  title,
+  documents,
+  children,
+}: {
+  title: string
+  documents: { id: string; name: string; to: string }[]
+  children?: ReactNode
+}) {
+  return (
+    <section className="panel carto-section" aria-label={title}>
+      <h2 className="carto-detail-title">{title}</h2>
+      <ul className="carto-model-uses">
+        {documents.map((d) => (
+          <li key={d.id}>
+            <Link to={d.to}>{d.name}</Link>
+          </li>
+        ))}
+      </ul>
+      {children}
+    </section>
+  )
+}
+
 /** Les modèles qui retiennent l'objet : il ne se supprime pas tant qu'ils le retiennent. */
 function ModelsSection({ models }: { models: CartoObjectDetail['models'] }) {
   const { t } = useTranslation()
   return (
-    <section className="panel carto-section" aria-label={t('cartoObjectModels')}>
-      <h2 className="carto-detail-title">{t('cartoObjectModels')}</h2>
-      <ul className="carto-model-uses">
-        {models.map((m) => (
-          <li key={m.slug}>
-            <Link to={cartoModelPath(m.slug)}>{m.name}</Link>
-          </li>
-        ))}
-      </ul>
+    <CitingSection
+      title={t('cartoObjectModels')}
+      documents={models.map((m) => ({ id: m.slug, name: m.name, to: cartoModelPath(m.slug) }))}
+    >
       <p className="carto-in-use" role="note">
         {t('cartoDeleteRefusedModel', { count: models.length, models: models.map((m) => m.name).join(', ') })}
       </p>
-    </section>
+    </CitingSection>
+  )
+}
+
+/** Les séquences dont le diagramme cite l'objet parmi ses objets liés (`diagram.references`,
+ *  ticket d5c307a2) ou par la `reference` d'un participant ou d'un message (ticket 481c0dc1),
+ *  distinctes de celles qui le détaillent ; leur suppression reste permise. */
+function SequencesCitingSection({ sequences }: { sequences: NonNullable<CartoObjectDetail['sequences_citing']> }) {
+  const { t } = useTranslation()
+  return (
+    <CitingSection
+      title={t('cartoObjectSequencesCiting')}
+      documents={sequences.map((s) => ({ id: s.key, name: s.name, to: cartoSequencePath(s.key) }))}
+    />
   )
 }
 

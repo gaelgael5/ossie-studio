@@ -270,7 +270,7 @@ def admitted_types(
     types = [
         {"slug": t.slug, "title": t.title, "archimate": t.archimate}
         for t in space.types.values()
-        if t.archimate in kinds and (not details or space.details_of(t.slug) == details)
+        if t.archimate in kinds and (not details or details in space.details_of(t.slug))
     ]
     types.sort(key=lambda t: (kinds.index(t["archimate"]), t["title"].casefold(), t["slug"]))
     return {"archimate": archimate, "types": types}
@@ -293,7 +293,8 @@ def attach_choices(space: Cartographie, bpmn_type: str) -> list[dict[str, Any]]:
         for ref, (_path, obj) in space.objects.items()
         if space.archimate(ref) in kinds
         # Un processus BPMN ne détaille qu'un objet dont le type se détaille en BPMN
-        # (ticket 2b16e67b) : pas une décision, qui repose aussi sur BusinessProcess.
-        and (kinds != (BUSINESS_PROCESS,) or space.details(ref) == BPMN)
+        # (ticket 2b16e67b) : pas une décision, qui repose aussi sur BusinessProcess ; un
+        # type peut accepter plusieurs standards (ticket 2e089666).
+        and (kinds != (BUSINESS_PROCESS,) or BPMN in space.details(ref))
     ]
     return sorted(found, key=lambda o: (o["nom"].casefold(), o["cle"]))

@@ -31,6 +31,7 @@ from ossie_studio.parsers.conventions import (
     is_schema_name,
     load_schema,
 )
+from ossie_studio.parsers.diagrams import DIAGRAMS_DIR, DiagramFacts, analyze_copy
 from ossie_studio.parsers.markdown import DOCS_INDEX
 from ossie_studio.sources.collect_core import RAW_DIR, TechEntry, TechManifest
 from ossie_studio.sources.curation import CurationObject, curation_objects
@@ -52,6 +53,7 @@ from ossie_studio.sources.explorer import (
     function_counts,
     is_tech_manifest_name,
     read_tech_manifest,
+    sort_diagrams,
     source_meta,
     tech_origins,
 )
@@ -253,6 +255,11 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
     rel = "/".join(parts[2:])
     folder, _sep, name = rel.partition("/")
     out: dict[str, Any] = {}
+    if folder == RAW_DIR and name.startswith(f"{DIAGRAMS_DIR}/"):
+        # Une copie de diagramme (ticket ee2949c2) : ce que sa copie dit d'elle.
+        text = _text(data)
+        diagram = analyze_copy(name[len(DIAGRAMS_DIR) + 1 :], text) if text is not None else None
+        return {"raw_diagram": diagram.to_json()} if diagram is not None else None
     if rel == MANIFEST_FILENAME:
         out["source_manifest"] = _source_meta_json(_text(data))
         out["manifest"] = _manifest_json(_text(data))
@@ -395,7 +402,22 @@ class IndexedSource:
                 ),
                 key=lambda c: c.path,
             ),
+            diagrams=self.diagrams(),
         )
+
+    def diagrams(self) -> list[DiagramFacts]:
+        """Les diagrammes collectés de la source (copies sous `raw/diagrams/`), comme
+        les relit l'Explorateur : fichier d'origine, rang, format, genre, titre,
+        éléments et participants, erreur éventuelle (ticket ee2949c2)."""
+        prefix = f"{RAW_DIR}/{DIAGRAMS_DIR}/"
+        found = [
+            DiagramFacts.from_json(facts)
+            for rel, (_blob, all_facts) in self.files.items()
+            if rel.startswith(prefix)
+            and all_facts is not None
+            and isinstance(facts := all_facts.get("raw_diagram"), dict)
+        ]
+        return sort_diagrams(found)
 
     def entries(self, base_blobs: dict[str, str] | None = None) -> SourceEntries:
         """Comme `collect_source_entries(workdir, slug)` ; `base_blobs` : les schémas de

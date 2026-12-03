@@ -2620,6 +2620,48 @@ td .raw-ref-menu {
   font-family: var(--mono);
   font-size: 0.8rem;
 }
+/* Un terme du glossaire repéré dans un texte en lecture (ticket 39a9960d) : souligné en
+   pointillés, l'infobulle (terme et début de la définition) au survol et au focus.
+   Épaisseur et écart en `em` : le soulignement suit la taille du texte et reste lisible
+   dans un titre (jusqu'à 3em, en gras), sans toucher les jambages. L'infobulle garde sa
+   propre taille, quelle que soit celle du titre. */
+.md-editor .glossary-term {
+  position: relative;
+  color: inherit;
+  text-decoration: underline dotted var(--primary);
+  text-decoration-thickness: max(1px, 0.07em);
+  text-underline-offset: max(3px, 0.18em);
+  cursor: help;
+}
+.md-editor .glossary-term:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+.md-editor .glossary-term:hover::after,
+.md-editor .glossary-term:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  width: max-content;
+  max-width: 280px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: normal;
+  font-style: normal;
+  letter-spacing: normal;
+  text-transform: none;
+  line-height: 1.4;
+  white-space: normal;
+  pointer-events: none;
+}
 
 /* Exclusions par défaut d'une source : rappel, non retirables. */
 .exclusion-default {
@@ -2731,6 +2773,11 @@ td .raw-ref-menu {
 .raw-glyph-wsdl {
   color: #1e40af;
   background: #dbeafe;
+}
+/* Avro (ticket a4aa2865). */
+.raw-glyph-avro {
+  color: #166534;
+  background: #dcfce7;
 }
 .oas-head {
   display: flex;
@@ -4584,6 +4631,31 @@ urban-archimate {
   position: relative;
   z-index: 2;
 }
+/* « Se rattache à : » les types qui acceptent un genre de diagramme (ticket 2e089666). */
+.carto-attachable {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+}
+.carto-model-body .carto-attachable {
+  margin: 0;
+}
+.carto-attachable-label {
+  color: var(--muted);
+}
+.carto-detail-standards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.carto-detail-standard {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.carto-detail-refused {
+  margin: 0.25rem 0 0;
+}
 .carto-process-attach {
   margin-left: auto;
 }
@@ -4973,6 +5045,32 @@ urban-dmn {
   flex-wrap: wrap;
   gap: 6px;
 }
+/* Les objets liés au diagramme entier (ticket d5c307a2), sous le résumé de la séquence. */
+.carto-seq-links {
+  margin-top: 8px;
+}
+.carto-seq-links-head {
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.carto-seq-links-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.carto-seq-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.carto-seq-link-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* Les constructions PlantUML non converties, dans la fenêtre d'import. */
 .carto-import-warnings {
   margin: 0;
@@ -5074,6 +5172,29 @@ urban-sequence {
 .carto-pick.active {
   background: var(--chip-bg);
   color: var(--chip-fg);
+}
+/* Import d'une séquence depuis raw (ticket 4ddec033) : le diagramme choisi, à la place
+   du dépôt d'un fichier, et la fenêtre de sélection. */
+.carto-raw-chosen {
+  width: 100%;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.carto-raw-pick-filters {
+  gap: 8px;
+}
+.carto-raw-pick-filters .input {
+  flex: 1;
+}
+.carto-raw-pick-list {
+  max-height: 420px;
+}
+.carto-raw-pick-list .carto-pick {
+  align-items: center;
+}
+.carto-seq-origin {
+  margin: 6px 0 0;
 }
 .carto-process-unattached {
   display: inline-block;
@@ -6339,6 +6460,19 @@ body.split-dragging {
   outline: 2px solid var(--primary);
   outline-offset: 1px;
 }
+/* Renvoi d'une propriété à une définition du glossaire (ticket 0a62d480) : un petit
+   lien « ≝ » à côté du nom, le terme en infobulle. */
+.pg-definition-link {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  text-decoration: none;
+}
+.pg-definition-link:hover,
+.pg-definition-link:focus-visible {
+  color: var(--primary);
+}
 .pg-help-tip {
   position: fixed;
   z-index: 1000;
@@ -7054,6 +7188,31 @@ body.split-dragging {
 .carto-matrix-only { gap: 6px; align-items: center; font-size: 0.85rem; }
 .carto-matrix-counted { border-top: 1px solid var(--border); padding-top: 10px; gap: 6px; }
 .carto-matrix-counted-list { list-style: none; margin: 0; padding: 0; gap: 4px; }
+/* En-tête non cliquable de la grille (page « Liaisons »). */
+.carto-matrix-head.carto-matrix-head-static { cursor: default; color: var(--text); }
+.carto-matrix-head.carto-matrix-head-static:hover { text-decoration: none; }
+/* Page « Liaisons » (ticket 12fd37ad) : la grille de la vue « Matrice », plus haute ; une
+   case porte des lettres (permises) ou des nombres par type de relation (reliées). */
+.carto-liaisons-wrap { max-height: 70vh; }
+.carto-matrix-cell.carto-liaison-cell { line-height: 1.25; padding: 6px 8px; white-space: nowrap; font-weight: 400; }
+.carto-liaison-letters { display: inline-flex; gap: 4px; font-family: var(--mono); }
+.carto-liaison-letter { font-family: var(--mono); font-weight: 700; }
+.carto-liaison-letter-off { font-weight: 400; color: #4a5a63; }
+.carto-liaison-counts { display: flex; flex-direction: column; align-items: center; gap: 2px; font-weight: 600; }
+.carto-matrix-cell.carto-liaison-refused { outline: 2px dashed var(--danger); outline-offset: -4px; }
+.carto-liaison-warn { font-weight: 700; }
+.carto-liaison-refused-swatch { border: 2px dashed var(--danger); border-radius: 2px; }
+.carto-liaison-legend { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 16px; }
+.carto-liaison-legend li { display: flex; flex-direction: column; gap: 2px; }
+.carto-liaison-legend-head { gap: 6px; align-items: center; }
+.carto-liaison-legend-types, .carto-liaison-carrying { padding-left: 22px; }
+.carto-liaison-allowed { list-style: none; margin: 0; padding: 0; gap: 8px; }
+.carto-liaison-carrying { margin: 2px 0 0; }
+.carto-liaison-create { gap: 6px; border-top: 1px solid var(--border); padding-top: 10px; }
+.carto-liaison-create-line { gap: 8px; align-items: center; flex-wrap: wrap; }
+.carto-liaison-line { gap: 8px; align-items: center; flex-wrap: wrap; }
+.carto-liaison-outside { margin-top: 12px; font-size: 0.85rem; }
+.carto-liaison-outside summary { cursor: pointer; color: var(--muted); }
 /* Sankey (ticket f92a7f94) : rubans translucides, nœuds en barres ; survol : les rubans
    du nœud en évidence, les autres atténués ; ruban nul : trait en pointillé. */
 .carto-sankey { width: 100%; min-width: 0; overflow: hidden; }
@@ -7695,6 +7854,49 @@ body.split-dragging {
 .draft-tree-head { flex-wrap: nowrap; }
 .draft-tree-head > .draft-tree-toggle { flex: 1; min-width: 0; }
 .draft-revert { padding-inline: 0.4rem; }
+
+/* Diagrammes PlantUML et Mermaid collectés (ticket ee2949c2) : une teinte par
+   format, le rendu Mermaid défile s'il est large. */
+.raw-glyph-plantuml {
+  color: #065f46;
+  background: #d1fae5;
+}
+.raw-glyph-mermaid {
+  color: #9a3412;
+  background: #ffedd5;
+}
+.raw-tile-diagram .raw-tile-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.raw-diagram-render {
+  padding: 8px;
+  overflow-x: auto;
+}
+.raw-diagram-render svg {
+  max-width: 100%;
+  height: auto;
+}
+.raw-diagram-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 8px 0 12px;
+}
+.raw-diagram-facts dt {
+  font-weight: 600;
+}
+.raw-diagram-facts dd {
+  margin: 0;
+}
+.raw-diagram-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 
 /* Zone de dépôt du fichier d'un contrat (ticket ac698745) : mise en évidence au survol d'un fichier. */
 .contract-drop {

@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import quote
+from xml.etree.ElementTree import ParseError
 
 import httpx
+from defusedxml import DefusedXmlException  # type: ignore[import-untyped]
+from defusedxml import ElementTree as SafeET
 
 from ossie_studio.forges.base import (
     PR_CLOSED,
     PR_MERGED,
     PR_OPEN,
+    BranchHead,
     ForgeError,
     ForgeFormSpec,
     ForgeIdentity,
@@ -17,8 +22,17 @@ from ossie_studio.forges.base import (
     WriteCheck,
     pr_error,
 )
+from ossie_studio.logging import protect_http_logs
 
 _PER_PAGE = 100
+
+# Surveillance des branches (ticket ccb505f1) : le flux Atom des commits d'une branche,
+# lu avec le jeton de flux (feed token) de l'utilisateur GitLab. GitLab ne l'accepte que
+# dans l'adresse : les journaux des clients HTTP le masquent.
+FEED_SECRET_CATEGORY = "gitlab_feed"  # noqa: S105 — nom d'une catégorie, pas un secret
+_ATOM = "{http://www.w3.org/2005/Atom}"
+_COMMIT_SHA = re.compile(r"/commit/([0-9a-f]{40,64})\b")
+protect_http_logs()
 
 
 def _api(url: str) -> str:
@@ -280,3 +294,70 @@ class GitLabStrategy:
         )
         if response.status_code >= 400:
             raise pr_error(response, token, not_found="forge_branch_not_found")
+
+    # --- Surveillance des branches distantes (ticket ccb505f1) ------------------------
+
+    def watch_secret_category(self) -> str | None:
+        return FEED_SECRET_CATEGORY
+
+    async def branch_head(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, branch: str
+    ) -> BranchHead:
+        # Flux Atom des commits de la branche, le plus récent en premier : la tête et
+        # le retard d'une copie (dans la limite des entrées du flux) en un seul appel.
+        feed = f"{url.rstrip('/')}/{repo}/-/commits/{quote(branch, safe='/')}"
+        response = await _feed(client, feed, token, {"format": "atom"})
+        if response.status_code == 404:
+            # Branche absente, ou projet absent ou invisible avec ce jeton : le flux
+            # d'activité du projet départage.
+            raise await _missing(client, url, repo, token)
+        shas = _feed_commits(response)
+        if not shas:
+            raise ForgeError("forge_branch_not_found")
+        return BranchHead(sha=shas[0], recent=shas)
+
+
+async def _feed(
+    client: httpx.AsyncClient, url: str, token: str, params: dict[str, str]
+) -> httpx.Response:
+    try:
+        response = await client.get(url, params={**params, "feed_token": token})
+    except httpx.HTTPError as exc:
+        raise ForgeError("connection_url_unreachable") from exc
+    status = response.status_code
+    # Jeton refusé : 401, ou renvoi vers la page de connexion (3xx).
+    if status == 401 or 300 <= status < 400:
+        raise ForgeError("connection_token_invalid")
+    if status == 403:
+        raise ForgeError("forge_permission_denied")
+    if status != 404 and status >= 400:
+        raise ForgeError("connection_url_unreachable")
+    return response
+
+
+async def _missing(client: httpx.AsyncClient, url: str, repo: str, token: str) -> ForgeError:
+    response = await _feed(client, f"{url.rstrip('/')}/{repo}.atom", token, {})
+    if response.status_code == 404:
+        return ForgeError("forge_repo_not_found")
+    return ForgeError("forge_branch_not_found")
+
+
+def _feed_commits(response: httpx.Response) -> tuple[str, ...]:
+    """Les commits d'un flux Atom GitLab, dans l'ordre du flux. Une page qui n'est pas
+    un flux (page de connexion servie en 200) : le jeton n'a pas été accepté."""
+    try:
+        root = SafeET.fromstring(response.content)
+    except (ParseError, DefusedXmlException):
+        raise ForgeError("connection_token_invalid") from None
+    if root.tag != f"{_ATOM}feed":
+        raise ForgeError("connection_token_invalid")
+    shas: list[str] = []
+    for entry in root.iter(f"{_ATOM}entry"):
+        texts = [entry.findtext(f"{_ATOM}id") or ""]
+        texts += [link.get("href", "") for link in entry.iter(f"{_ATOM}link")]
+        for text in texts:
+            match = _COMMIT_SHA.search(text)
+            if match:
+                shas.append(match.group(1))
+                break
+    return tuple(shas)

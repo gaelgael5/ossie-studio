@@ -39,8 +39,13 @@ import { CartoDecisionPage } from './cartographie/CartoDecisionPage'
 import { CartoSequencePage } from './cartographie/CartoSequencePage'
 import { ContratPage } from './contrats/ContratPage'
 import { ContratsPage } from './contrats/ContratsPage'
+import { DefinitionPage } from './definitions/DefinitionPage'
+import { DefinitionsPage } from './definitions/DefinitionsPage'
 import { CartoProcessPage } from './cartographie/CartoProcessPage'
+import { CartoLiaisonsPage } from './cartographie/CartoLiaisonsPage'
 import { CartoImportRunPage, ReferentielImportRunPage } from './imports/ImportRunPage'
+import { ImportContractsPage } from './imports/ImportContractsPage'
+import { IMPORT_CONTRACTS_PATH, IMPORT_CONTRACTS_READ } from './imports/importContractPaths'
 import { ReferentielsPage } from './pages/ReferentielsPage'
 import { SourceDetailPage } from './pages/SourceDetailPage'
 import { ParsingPluginsPage } from './pages/ParsingPluginsPage'
@@ -108,8 +113,15 @@ function AppRoutes() {
   const caps = sessionCapabilities(session.data)
   // Un utilisateur authentifié mais sans la capacité est renvoyé à l'accueil ;
   // la vraie protection est côté serveur (403). Le routage ne fait que masquer.
-  const gate = (capability: string, element: ReactElement) =>
-    !authenticated ? <Navigate to="/login" replace /> : caps.includes(capability) ? element : <Navigate to="/" replace />
+  // Plusieurs capacités : une seule suffit.
+  const gate = (capability: string | string[], element: ReactElement) =>
+    !authenticated ? (
+      <Navigate to="/login" replace />
+    ) : (Array.isArray(capability) ? capability : [capability]).some((c) => caps.includes(c)) ? (
+      element
+    ) : (
+      <Navigate to="/" replace />
+    )
 
   return (
     <Layout>
@@ -181,9 +193,15 @@ function AppRoutes() {
         <Route path="/cartographie/processus/:key" element={gate('cartographie:read', <CartoProcessPage />)} />
         <Route path="/cartographie/decisions" element={gate('cartographie:read', <CartographiePage />)} />
         <Route path="/cartographie/decisions/:key" element={gate('cartographie:read', <CartoDecisionPage />)} />
+        {/* Page « Liaisons » : relations permises et existantes entre les types (ticket 12fd37ad). */}
+        <Route path="/cartographie/liaisons" element={gate('cartographie:read', <CartoLiaisonsPage />)} />
         {/* Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e). */}
         <Route path="/contrats" element={gate('contrats:read', <ContratsPage />)} />
         <Route path="/contrats/:key" element={gate('contrats:read', <ContratPage />)} />
+        {/* Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079). */}
+        <Route path="/definitions" element={gate('definitions:read', <DefinitionsPage />)} />
+        <Route path="/definitions/nouvelle" element={gate('definitions:read', <DefinitionPage />)} />
+        <Route path="/definitions/:key" element={gate('definitions:read', <DefinitionPage />)} />
         <Route path="/domaines" element={gate('curation:read', <DomainsPage />)} />
         <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
         <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />
@@ -193,6 +211,8 @@ function AppRoutes() {
         <Route path="/oidc/connectors" element={gate('oidc:read', <ConnectorsPage />)} />
         <Route path="/forges" element={gate('connections:read', <ForgesPage />)} />
         <Route path="/parsing" element={gate('parsing:read', <ParsingPluginsPage />)} />
+        {/* Contrats d'import, menu Réglages (ticket 7b164d3f) : droits des imports. */}
+        <Route path={IMPORT_CONTRACTS_PATH} element={gate(IMPORT_CONTRACTS_READ, <ImportContractsPage />)} />
         <Route path="/spaces" element={gate('spaces:read', <SpacesPage />)} />
         <Route path="/spaces/:spaceId" element={gate('spaces:read', <SpaceDetailPage />)} />
         <Route

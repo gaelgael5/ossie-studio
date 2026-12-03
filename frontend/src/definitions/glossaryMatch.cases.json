@@ -1,0 +1,307 @@
+{
+  "_about": "Jeu de cas commun du repérage des termes du glossaire (tickets 39a9960d et c56a976a) : lu par frontend/src/definitions/glossaryMatch.test.ts et backend/tests/test_glossary_matching.py. Chaque cas : les clés des définitions du glossaire (dans cet ordre : termes d'abord, puis synonymes), le texte, et les repérages attendus [texte repéré, clé], dans l'ordre du texte.",
+  "entries": {
+    "client-actif": {
+      "term": "Client actif",
+      "synonyms": [
+        "client en activité"
+      ]
+    },
+    "ca": {
+      "term": "CA",
+      "synonyms": [
+        "chiffre d'affaires"
+      ]
+    },
+    "client": {
+      "term": "Client",
+      "synonyms": []
+    },
+    "actif": {
+      "term": "actif",
+      "synonyms": []
+    },
+    "affaires-courantes": {
+      "term": "affaires courantes très suivies",
+      "synonyms": []
+    },
+    "autre": {
+      "term": "Autre",
+      "synonyms": [
+        "client"
+      ]
+    },
+    "profil": {
+      "term": "Profil",
+      "synonyms": []
+    },
+    "strasse": {
+      "term": "Straße",
+      "synonyms": []
+    },
+    "tva": {
+      "term": "TVA 20",
+      "synonyms": [
+        "taxe sur la valeur ajout’e"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "title": "critère : « Le CA des clients en activité… », seuls les mots entiers exacts",
+      "glossary": [
+        "client-actif",
+        "ca"
+      ],
+      "text": "Le CA des clients en activité…",
+      "found": [
+        [
+          "CA",
+          "ca"
+        ]
+      ]
+    },
+    {
+      "title": "un synonyme repère sa définition",
+      "glossary": [
+        "client-actif",
+        "ca"
+      ],
+      "text": "Un client en activité depuis un an.",
+      "found": [
+        [
+          "client en activité",
+          "client-actif"
+        ]
+      ]
+    },
+    {
+      "title": "mots entiers : « CA » ne repère pas « CAS »",
+      "glossary": [
+        "ca"
+      ],
+      "text": "Un CAS particulier, des CAs.",
+      "found": []
+    },
+    {
+      "title": "mots entiers : « actif » ne repère pas « actifs »",
+      "glossary": [
+        "actif"
+      ],
+      "text": "Des comptes actifs, un compte actif.",
+      "found": [
+        [
+          "actif",
+          "actif"
+        ]
+      ]
+    },
+    {
+      "title": "un pluriel non déclaré comme synonyme n'est pas repéré",
+      "glossary": [
+        "client-actif",
+        "ca"
+      ],
+      "text": "Des Clients actifs.",
+      "found": []
+    },
+    {
+      "title": "sans casse ni accents, apostrophe typographique comprise",
+      "glossary": [
+        "client-actif",
+        "ca"
+      ],
+      "text": "CLIENT EN ACTIVITE et Chiffre d’affaires",
+      "found": [
+        [
+          "CLIENT EN ACTIVITE",
+          "client-actif"
+        ],
+        [
+          "Chiffre d’affaires",
+          "ca"
+        ]
+      ]
+    },
+    {
+      "title": "accent écrit en caractère combinant (forme décomposée)",
+      "glossary": [
+        "client-actif"
+      ],
+      "text": "client en activité.",
+      "found": [
+        [
+          "client en activité",
+          "client-actif"
+        ]
+      ]
+    },
+    {
+      "title": "critère : un titre « ## CLIENT ACTIF et ca »",
+      "glossary": [
+        "client-actif",
+        "ca"
+      ],
+      "text": "## CLIENT ACTIF et ca",
+      "found": [
+        [
+          "CLIENT ACTIF",
+          "client-actif"
+        ],
+        [
+          "ca",
+          "ca"
+        ]
+      ]
+    },
+    {
+      "title": "le plus long l'emporte : « Client actif » plutôt que « Client »",
+      "glossary": [
+        "client",
+        "client-actif"
+      ],
+      "text": "Le Client actif et le client.",
+      "found": [
+        [
+          "Client actif",
+          "client-actif"
+        ],
+        [
+          "client",
+          "client"
+        ]
+      ]
+    },
+    {
+      "title": "chevauchement décalé : le plus long des deux",
+      "glossary": [
+        "ca",
+        "affaires-courantes"
+      ],
+      "text": "Le chiffre d'affaires courantes très suivies",
+      "found": [
+        [
+          "affaires courantes très suivies",
+          "affaires-courantes"
+        ]
+      ]
+    },
+    {
+      "title": "un terme de plusieurs mots ne franchit pas une ponctuation",
+      "glossary": [
+        "client-actif"
+      ],
+      "text": "Le client. Actif ensuite ; client, actif.",
+      "found": []
+    },
+    {
+      "title": "trait d'union et espace insécable entre les mots d'un terme",
+      "glossary": [
+        "client-actif"
+      ],
+      "text": "Le client-actif du mois, le client actif.",
+      "found": [
+        [
+          "client-actif",
+          "client-actif"
+        ],
+        [
+          "client actif",
+          "client-actif"
+        ]
+      ]
+    },
+    {
+      "title": "mots collés : rien",
+      "glossary": [
+        "client-actif"
+      ],
+      "text": "Le clientactif.",
+      "found": []
+    },
+    {
+      "title": "un terme passe avant le synonyme d'une autre définition",
+      "glossary": [
+        "autre",
+        "client"
+      ],
+      "text": "un client",
+      "found": [
+        [
+          "client",
+          "client"
+        ]
+      ]
+    },
+    {
+      "title": "chiffres : « TVA 20 » ne repère pas « TVA 200 » ; apostrophe du synonyme",
+      "glossary": [
+        "tva"
+      ],
+      "text": "La TVA 20 et la TVA 200 ; la taxe sur la valeur ajout'e.",
+      "found": [
+        [
+          "TVA 20",
+          "tva"
+        ],
+        [
+          "taxe sur la valeur ajout'e",
+          "tva"
+        ]
+      ]
+    },
+    {
+      "title": "ligature : « ﬁ » se lit « fi » (repliement de definitions.format.fold)",
+      "glossary": [
+        "profil"
+      ],
+      "text": "Le proﬁl du client",
+      "found": [
+        [
+          "proﬁl",
+          "profil"
+        ]
+      ]
+    },
+    {
+      "title": "« ß » se lit « ss » (repliement de definitions.format.fold)",
+      "glossary": [
+        "strasse"
+      ],
+      "text": "Une STRASSE, une Strasse, une straße.",
+      "found": [
+        [
+          "STRASSE",
+          "strasse"
+        ],
+        [
+          "Strasse",
+          "strasse"
+        ],
+        [
+          "straße",
+          "strasse"
+        ]
+      ]
+    },
+    {
+      "title": "lettres mathématiques hors du plan de base : longueur et texte identiques",
+      "glossary": [
+        "ca"
+      ],
+      "text": "Le 𝐂𝐀 du mois",
+      "found": [
+        [
+          "𝐂𝐀",
+          "ca"
+        ]
+      ]
+    },
+    {
+      "title": "glossaire sans mot : rien",
+      "glossary": [],
+      "text": "Le Client actif.",
+      "found": []
+    }
+  ]
+}

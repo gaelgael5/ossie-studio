@@ -31,14 +31,17 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, Protocol
 
 from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
+from graphql import GraphQLSchema
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
+from ossie_studio.contrats.format import FORMAT_GRAPHQL, FORMAT_OPENAPI
 from ossie_studio.deps import ConnDep
 from ossie_studio.doc_index.queue import IMPORT, request_pass
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.errors import ApiError
 from ossie_studio.imports import files
+from ossie_studio.imports.api_pages import Collected, fetch_pages
 from ossie_studio.imports.columns import (
     compare,
     effective_mapping,
@@ -47,8 +50,12 @@ from ossie_studio.imports.columns import (
     property_name,
     resolve_template,
 )
+from ossie_studio.imports.contracts import read_contract
 from ossie_studio.imports.declaration import (
+    API_FORMATS,
     CREATED,
+    GRAPHQL,
+    REST,
     TABULAR,
     Import,
     ImportDeclaration,
@@ -74,6 +81,10 @@ from ossie_studio.imports.engine import (
     transform,
 )
 from ossie_studio.imports.error_report import errors_csv
+from ossie_studio.imports.graphql_api import check_request, contract_schema, request_errors
+from ossie_studio.imports.graphql_api import shown_target as graphql_target
+from ossie_studio.imports.graphql_request import GraphQLRequest, parse_graphql_request
+from ossie_studio.imports.graphql_request import document_of as graphql_document
 from ossie_studio.imports.journal import (
     IMPORTED,
     REFUSED,
@@ -83,8 +94,27 @@ from ossie_studio.imports.journal import (
     read_run,
     record_import,
 )
+from ossie_studio.imports.pagination import (
+    NO_PAGINATION,
+    Pagination,
+    pagination_document,
+    parse_pagination,
+)
 from ossie_studio.imports.provenance import read_created, write_created
+from ossie_studio.imports.rest import (
+    SECRET_AUTH,
+    RestError,
+    auth_for,
+    shown_target,
+)
+from ossie_studio.imports.rest_request import (
+    RestRequest,
+    RestRequestError,
+    document_of,
+    parse_request,
+)
 from ossie_studio.imports.target import ImportTarget
+from ossie_studio.secretstore.service import db_get_secret
 
 MAX_EXAMPLE_BYTES = 5 * 1024 * 1024
 MAX_IMPORT_BYTES = 10 * 1024 * 1024
@@ -96,7 +126,25 @@ class CreateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = ""
     slug: str = ""
-    format: Literal["csv", "json", "xlsx"] = "csv"
+    # « rest » : le format « API REST » (ticket cca4fc61) ; « graphql » : le format
+    # « GraphQL » (ticket 28032759).
+    format: Literal["csv", "json", "xlsx", "rest", "graphql"] = "csv"
+
+
+class RestBody(BaseModel):
+    """Un format d'API tel que l'écran le montre : la clé du contrat, l'opération, la
+    requête et la **référence** du secret (son slug ; la valeur ne quitte jamais le
+    serveur). « API REST » (ticket cca4fc61) : l'opération `GET /pays`, la requête JSON
+    (forme d'urban-http, `rest_request`). « GraphQL » (ticket 28032759) : le champ racine
+    de `Query`, la requête (adresse, requête GraphQL, variables : `graphql_request`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    contract: str = Field(default="", max_length=200)
+    operation: str = Field(default="", max_length=500)
+    request: dict[str, Any] | None = None
+    secret: str = Field(default="", max_length=64)
+    # Le réglage de pagination (ticket 1d19915c, `pagination`) ; absent : « Aucune ».
+    pagination: dict[str, Any] | None = None
 
 
 class RenameBody(BaseModel):
@@ -147,6 +195,10 @@ class TrialBody(TemplateBody):
     # c7610715) ; absents : ceux enregistrés.
     example: str | None = Field(default=None, max_length=MAX_EXAMPLE_BYTES * 4 // 3 + 8)
     reading: ReadingBody | None = None
+    # Formats d'API (« API REST », « GraphQL ») : la requête et le secret affichés (non
+    # enregistrés) ; absents : ceux de la déclaration. L'essai refait l'appel, il ne lit
+    # pas le fichier d'exemple.
+    rest: RestBody | None = None
 
 
 class DeletionBody(BaseModel):
@@ -214,10 +266,220 @@ def _summary(imp: Import, last: LastImport | None) -> dict[str, Any]:
         "sheet": d.sheet,
         # La stratégie de suppression des éléments absents du fichier (ticket 6d36073b).
         "deletion": d.deletion,
+        # Le contrat d'import lu (formats d'API, tickets 7b164d3f et cca4fc61).
+        "contract": d.contract,
         # Le dernier import abouti, lu dans le journal (None : jamais importé).
         "last_import": last.at if last else None,
         "last_import_by": last.by if last else None,
     }
+
+
+# --- Formats d'API : « API REST » (ticket cca4fc61) et « GraphQL » (ticket 28032759) ---------
+# L'appel part toujours du serveur (Tester, essai, import) : le secret, désigné par son
+# slug, n'est déchiffré qu'ici, au moment de l'appel, et n'est jamais renvoyé. Les deux
+# formats partagent ces aides ; seuls la requête, le contrat attendu et l'appel diffèrent.
+
+# Le format de contrat que chaque format d'API lit, et le refus d'un autre.
+_CONTRACT_FORMAT: dict[str, tuple[str, str]] = {
+    REST: (FORMAT_OPENAPI, "import_rest_contract_not_openapi"),
+    GRAPHQL: (FORMAT_GRAPHQL, "import_graphql_contract_not_graphql"),
+}
+_FORMAT_REQUIRED: dict[str, str] = {
+    REST: "import_rest_format_required",
+    GRAPHQL: "import_graphql_format_required",
+}
+_REQUEST_MISSING: dict[str, str] = {
+    REST: "import_rest_request_missing",
+    GRAPHQL: "import_graphql_request_missing",
+}
+
+ApiRequest = RestRequest | GraphQLRequest
+
+
+def _rest_fields(decl: ImportDeclaration) -> dict[str, Any]:
+    if decl.format not in API_FORMATS:
+        return {}
+    return {
+        "operation": decl.operation,
+        "request": decl.request,
+        "secret": decl.secret,
+        "pagination": decl.pagination,
+    }
+
+
+async def _rest_state(conn: Any, decl: ImportDeclaration) -> dict[str, Any]:
+    """Le secret désigné existe-t-il encore, et l'appel sait-il le porter ? Les catégories
+    utilisables, pour la liste de l'écran. Jamais la valeur."""
+    if decl.format not in API_FORMATS:
+        return {}
+    found = await db_get_secret(conn, decl.secret) if decl.secret else None
+    return {
+        "secret_missing": bool(decl.secret) and found is None,
+        "secret_category": found.category if found is not None else None,
+        "secret_categories": dict(SECRET_AUTH),
+    }
+
+
+def _api_request(fmt: str, data: dict[str, Any] | None) -> ApiRequest:
+    if data is None:
+        raise ApiError(_REQUEST_MISSING.get(fmt, "import_rest_request_missing"), status_code=400)
+    try:
+        return parse_graphql_request(data) if fmt == GRAPHQL else parse_request(data)
+    except RestRequestError as exc:
+        raise ApiError(exc.code, status_code=400, field=exc.field, **exc.detail) from None
+
+
+def _api_pagination(fmt: str, data: dict[str, Any] | None) -> Pagination:
+    """Le réglage de pagination (ticket 1d19915c) ; mal formé : refus nommé (400) avec le
+    champ en cause, aucun appel ne part."""
+    try:
+        return parse_pagination(data, fmt)
+    except RestRequestError as exc:
+        raise ApiError(exc.code, status_code=400, field=exc.field) from None
+
+
+def _api_document(request: ApiRequest) -> dict[str, Any]:
+    """La requête telle que la déclaration l'écrit."""
+    if isinstance(request, GraphQLRequest):
+        return graphql_document(request)
+    return document_of(request)
+
+
+@dataclass(frozen=True)
+class _RestCall:
+    request: ApiRequest
+    secret: str
+    contract: str = ""
+    # GraphQL : le schéma du contrat, qui valide la requête avant l'appel (sans contrat :
+    # la syntaxe seule, vérifiée à la lecture de la requête).
+    schema: GraphQLSchema | None = None
+    # La pagination (ticket 1d19915c) ; « Aucune » : un appel, une réponse.
+    pagination: Pagination = NO_PAGINATION
+
+    @property
+    def target(self) -> str:
+        """L'appel tel que le journal le nomme (méthode et adresse sans paramètres)."""
+        if isinstance(self.request, GraphQLRequest):
+            return graphql_target(self.request)
+        return shown_target(self.request)
+
+
+def _rest_settings(decl: ImportDeclaration, shown: RestBody | None) -> _RestCall:
+    """La requête, le secret et le contrat à utiliser : ceux affichés, sinon ceux
+    enregistrés."""
+    if shown is not None:
+        return _RestCall(
+            _api_request(decl.format, shown.request),
+            shown.secret.strip(),
+            shown.contract.strip(),
+            pagination=_api_pagination(decl.format, shown.pagination),
+        )
+    return _RestCall(
+        _api_request(decl.format, decl.request),
+        decl.secret,
+        decl.contract,
+        pagination=_api_pagination(decl.format, decl.pagination),
+    )
+
+
+def _api_settings(root: Path, decl: ImportDeclaration, shown: RestBody | None) -> _RestCall:
+    """`_rest_settings`, lu dans la copie de travail : pour GraphQL, avec le schéma du
+    contrat choisi (dernière version), qui valide la requête avant l'appel."""
+    settings = _rest_settings(decl, shown)
+    if decl.format != GRAPHQL or not settings.contract:
+        return settings
+    found = read_contract(root, settings.contract)
+    if found is None:
+        raise ApiError("import_contract_not_found", status_code=404, detail=settings.contract)
+    try:
+        return replace(settings, schema=contract_schema(root, found))
+    except RestError as exc:
+        raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None
+
+
+def _api_read(
+    read_one: Callable[[Path], Import],
+    shown: RestBody | None,
+    *,
+    needed: bool = True,
+    fmt: str = "",
+) -> Callable[[Path], tuple[Import, _RestCall | None]]:
+    """Lit l'import et, pour un format d'API, ce qu'il faut pour l'appeler (`needed` faux :
+    un fichier déposé remplace l'appel ; `fmt` : le format qu'exige la route)."""
+
+    def read(root: Path) -> tuple[Import, _RestCall | None]:
+        imp = read_one(root)
+        if fmt and imp.declaration.format != fmt:
+            raise ApiError(_FORMAT_REQUIRED[fmt], status_code=400, slug=imp.slug)
+        if not needed or imp.declaration.format not in API_FORMATS:
+            return imp, None
+        return imp, _api_settings(root, imp.declaration, shown)
+
+    return read
+
+
+async def _rest_fetch(
+    conn: Any, crypto: Any, settings: _RestCall, *, only_first: bool = False
+) -> Collected:
+    """Fait l'appel (dans un fil, urllib est bloquant) avec le secret désigné : toutes les
+    pages du réglage de pagination (ticket 1d19915c), cumulées en une réponse ; la première
+    seulement pour « Tester » (`only_first`). Avec un chemin des éléments, la réponse est
+    son tableau : lue comme un fichier JSON (`_example_of`), un enregistrement par élément.
+    GraphQL : la requête est d'abord vérifiée par
+    rapport au contrat. Requête invalide ou secret supprimé depuis : refus nommé, aucun
+    appel ne part. Une page en erreur, la limite de pages atteinte : refus nommé, rien
+    n'est rendu (donc rien n'est importé)."""
+    try:
+        if isinstance(settings.request, GraphQLRequest) and settings.schema is not None:
+            check_request(settings.schema, settings.request, settings.contract)
+    except RestError as exc:
+        raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None
+    auth = None
+    if settings.secret:
+        found = await db_get_secret(conn, settings.secret)
+        if found is None:
+            raise ApiError("import_rest_secret_missing", status_code=409, secret=settings.secret)
+        try:
+            auth = auth_for(found.category, crypto.decrypt(found.value_encrypted))
+        except RestError as exc:
+            raise ApiError(
+                exc.code, status_code=exc.status, secret=settings.secret, **exc.detail
+            ) from None
+    try:
+        return await asyncio.to_thread(
+            fetch_pages, settings.request, auth, settings.pagination, only_first=only_first
+        )
+    except RestError as exc:
+        raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None
+
+
+def _shown_rest(text: str | None) -> RestBody | None:
+    """La requête et le secret affichés, envoyés en JSON dans un formulaire (import,
+    compte rendu des erreurs)."""
+    if text is None:
+        return None
+    try:
+        return RestBody.model_validate_json(text)
+    except ValidationError:
+        raise ApiError("validation_failed", status_code=422, field="rest") from None
+
+
+def _rest_shown_differs(decl: ImportDeclaration, shown: RestBody | None) -> bool:
+    """Le journal signale un import fait avec une requête, un secret ou une pagination non
+    enregistrés."""
+    if shown is None:
+        return False
+    request = (
+        _api_document(_api_request(decl.format, shown.request))
+        if shown.request is not None
+        else None
+    )
+    pagination = pagination_document(_api_pagination(decl.format, shown.pagination))
+    return (
+        request != decl.request
+        or shown.secret.strip() != decl.secret
+        or pagination != decl.pagination
+    )
 
 
 def _detected(decl: ImportDeclaration, raw: bytes) -> ImportDeclaration:
@@ -291,6 +553,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             "example_name": shown_example_name(imp.declaration),
             "example_size": len(imp.example),
             "paths": files.import_paths(folder(owner), imp.declaration),
+            **_rest_fields(imp.declaration),
         }
 
     def read_one(owner: str, slug: str) -> Callable[[Path], Import]:
@@ -361,7 +624,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
         imp: Import = await handle.read(read_one(owner, slug))
         last = await last_of(conn, branch_id, owner)
-        return detail(owner, imp, last.get(slug))
+        return {**detail(owner, imp, last.get(slug)), **await _rest_state(conn, imp.declaration)}
 
     async def update(
         request: Request,
@@ -754,6 +1017,201 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             "stratégie de suppression de l'import", change,
         )  # fmt: skip
 
+    async def save_call(
+        fmt: str,
+        request: Request,
+        conn: Any,
+        crypto: Any,
+        user: Any,
+        workdir: Any,
+        space_id: uuid.UUID,
+        branch_id: uuid.UUID,
+        slug: str,
+        body: RestBody,
+    ) -> dict[str, object]:
+        """Enregistre le contrat, l'opération, la requête, la **référence** du secret et
+        le réglage de pagination d'un format d'API dans la déclaration. La requête et la
+        pagination sont vérifiées avant d'écrire (forme, et syntaxe pour GraphQL) ; le
+        secret n'est pas lu."""
+        owner = owner_of(request)
+        shown = _api_document(_api_request(fmt, body.request)) if body.request is not None else None
+        pagination = pagination_document(_api_pagination(fmt, body.pagination))
+        contract = body.contract.strip()
+        expected, wrong = _CONTRACT_FORMAT[fmt]
+        handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
+
+        def write(root: Path) -> Import:
+            imp = read_one(owner, slug)(root)
+            if imp.declaration.format != fmt:
+                raise ApiError(_FORMAT_REQUIRED[fmt], status_code=400, slug=slug)
+            if contract:
+                found = read_contract(root, contract)
+                if found is None:
+                    raise ApiError("import_contract_not_found", status_code=404, detail=contract)
+                if found.format != expected:
+                    raise ApiError(wrong, status_code=422, key=contract)
+            decl = replace(
+                imp.declaration,
+                contract=contract,
+                operation=body.operation.strip(),
+                request=shown,
+                secret=body.secret.strip(),
+                pagination=pagination,
+            )
+            return files.write_import(
+                root, folder(owner), decl, imp.template, imp.example, create=False
+            )
+
+        what = "appel REST" if fmt == REST else "appel GraphQL"
+        imp, _rev = await handle.write(f"{what} de l'import {slug} {adapter.of(owner)}", write)
+        return {**detail(owner, imp), **await _rest_state(conn, imp.declaration)}
+
+    async def test_call(
+        fmt: str,
+        request: Request,
+        conn: Any,
+        crypto: Any,
+        user: Any,
+        workdir: Any,
+        space_id: uuid.UUID,
+        branch_id: uuid.UUID,
+        slug: str,
+        body: RestBody | None,
+    ) -> dict[str, object]:
+        """« Tester » d'un format d'API : le serveur fait l'appel décrit (la requête et le
+        secret affichés, sinon ceux enregistrés) avec urban-http, et rend le statut, la
+        durée et la réponse JSON (secret masqué), qui remplit l'aperçu à la place du
+        fichier d'exemple. Rien n'est écrit : « Enregistrer » garde la réponse comme
+        exemple. Avec une pagination (ticket 1d19915c), la **première page** seulement :
+        `next` dit la page suivante trouvée (numéro, décalage, curseur ou adresse, secret
+        masqué), None s'il n'y en a pas. Le chemin des éléments, avec ou sans pagination, y
+        est vérifié : la réponse est alors son tableau, et `count` ses éléments (un
+        enregistrement par élément, comme l'essai et l'import)."""
+        owner = owner_of(request)
+        handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
+        imp, settings = await handle.read(_api_read(read_one(owner, slug), body, fmt=fmt))
+        assert settings is not None  # format d'API vérifié à la lecture
+        collected = await _rest_fetch(conn, crypto, settings, only_first=True)
+        answer = collected.response
+        records = read_example(imp.declaration, answer.content.encode("utf-8")).records
+        return {
+            "status": answer.status,
+            "reason": answer.reason,
+            "duration_ms": answer.duration_ms,
+            "content_type": answer.content_type,
+            "content": answer.content,
+            "count": len(records),
+            "target": settings.target,
+            "pagination": settings.pagination.mode,
+            "next": collected.next,
+        }
+
+    @router.put("/{slug}/rest")
+    async def set_rest(
+        request: Request,
+        conn: ConnDep,
+        crypto: CryptoDep,
+        user: Writer,
+        workdir: DraftWorkdirDep,
+        space_id: uuid.UUID,
+        branch_id: uuid.UUID,
+        slug: str,
+        body: RestBody,
+    ) -> dict[str, object]:
+        """Format « API REST » (ticket cca4fc61) : enregistre le contrat (clé d'un contrat
+        d'import OpenAPI), l'opération, la requête JSON et la **référence** du secret dans
+        la déclaration. La requête est vérifiée avant d'écrire ; le secret n'est pas lu."""
+        return await save_call(
+            REST, request, conn, crypto, user, workdir, space_id, branch_id, slug, body
+        )
+
+    @router.post("/{slug}/rest/tester")
+    async def test_rest(
+        request: Request,
+        conn: ConnDep,
+        crypto: CryptoDep,
+        user: Reader,
+        workdir: DraftWorkdirDep,
+        space_id: uuid.UUID,
+        branch_id: uuid.UUID,
+        slug: str,
+        body: RestBody | None = None,
+    ) -> dict[str, object]:
+        """« Tester » (ticket cca4fc61) : voir `test_call`. Statut hors 2xx, réponse non
+        JSON, délai dépassé, hôte injoignable : refus nommé (statut ou cause)."""
+        return await test_call(
+            REST, request, conn, crypto, user, workdir, space_id, branch_id, slug, body
+        )
+
+    @router.put("/{slug}/graphql")
+    async def set_graphql(
+        request: Request,
+        conn: ConnDep,
+        crypto: CryptoDep,
+        user: Writer,
+        workdir: DraftWorkdirDep,
+        space_id: uuid.UUID,
+        branch_id: uuid.UUID,
+        slug: str,
+        body: RestBody,
+    ) -> dict[str, object]:
+        """Format « GraphQL » (ticket 28032759) : enregistre le contrat (clé d'un contrat
+        d'import GraphQL), le champ racine de `Query` choisi, la requête (adresse, requête
+        GraphQL lisible d'une seule opération `query`, variables) et la **référence** du
+        secret. La vérification par rapport au contrat se fait avant chaque appel."""
+        return await save_call(
+            GRAPHQL, request, conn, crypto, user, workdir, space_id, branch_id, slug, body
+        )
+
+    @router.post("/{slug}/graphql/tester")
+    async def test_graphql(
+        request: Request,
+        conn: ConnDep,
+        crypto: CryptoDep,
+        user: Reader,
+        workdir: DraftWorkdirDep,
+        space_id: uuid.UUID,
+        branch_id: uuid.UUID,
+        slug: str,
+        body: RestBody | None = None,
+    ) -> dict[str, object]:
+        """« Tester » (ticket 28032759) : la requête est vérifiée par rapport au contrat
+        (422 `import_graphql_invalid` sinon, aucun appel), puis le serveur fait le `POST`
+        `{"query", "variables"}` avec urban-http ; le contenu de `data` remplit l'aperçu.
+        Réponse avec `errors` (même avec un `data` partiel) : 502 `import_graphql_errors`
+        qui les liste, rien n'est importé."""
+        return await test_call(
+            GRAPHQL, request, conn, crypto, user, workdir, space_id, branch_id, slug, body
+        )
+
+    @router.post("/{slug}/graphql/verification")
+    async def check_graphql(
+        request: Request,
+        conn: ConnDep,
+        crypto: CryptoDep,
+        user: Reader,
+        workdir: DraftWorkdirDep,
+        space_id: uuid.UUID,
+        branch_id: uuid.UUID,
+        slug: str,
+        body: RestBody,
+    ) -> dict[str, object]:
+        """Vérifie la requête GraphQL affichée par rapport au contrat affiché, sans appel
+        (ticket 28032759) : l'écran le dit sous la requête et attend avant « Tester ».
+        Requête mal formée ou illisible : refus nommé (400) ; erreurs par rapport au
+        contrat (champ inconnu, argument manquant, variable du mauvais type) : `errors`,
+        chacune avec son message et sa place (ligne, colonne)."""
+        owner = owner_of(request)
+        handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
+        _imp, settings = await handle.read(_api_read(read_one(owner, slug), body, fmt=GRAPHQL))
+        if (
+            settings is None
+            or settings.schema is None
+            or not isinstance(settings.request, GraphQLRequest)
+        ):
+            return {"checked": False, "errors": []}
+        return {"checked": True, "errors": request_errors(settings.schema, settings.request)}
+
     @router.post("/{slug}/essai")
     async def try_template(
         request: Request,
@@ -773,14 +1231,23 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         owner = owner_of(request)
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
 
-        def read(root: Path) -> tuple[ImportTarget, list[Any], Import, set[Any]]:
+        def read(
+            root: Path,
+        ) -> tuple[ImportTarget, list[Any], Import, set[Any], _RestCall | None]:
             target, current = adapter.current(root, owner)
             created = read_created(root, folder(owner), slug)
-            return target, current, read_one(owner, slug)(root), created
+            imp, settings = _api_read(read_one(owner, slug), body.rest)(root)
+            return target, current, imp, created, settings
 
-        target, current, imp, created = await handle.read(read)
+        target, current, imp, created, settings = await handle.read(read)
         deletion = body.deletion or imp.declaration.deletion
-        example = _example_of(imp, body.reading, _pending(body.example))
+        if settings is not None:
+            # Formats d'API : l'essai refait l'appel décrit (tickets cca4fc61, 28032759),
+            # toutes les pages cumulées (ticket 1d19915c).
+            answer = (await _rest_fetch(conn, crypto, settings)).response
+            example = _example_of(imp, None, answer.content.encode("utf-8"))
+        else:
+            example = _example_of(imp, body.reading, _pending(body.example))
         return run_template(target, current, body.template, example, deletion, created)
 
     @router.post("/{slug}/erreurs.csv")
@@ -795,12 +1262,16 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         slug: str,
         template: Annotated[str | None, Form()] = None,
         file: UploadFile | None = None,
+        rest: Annotated[str | None, Form()] = None,
     ) -> Response:
         """Le compte rendu des erreurs en CSV (ticket 941de5c4) : une ligne par
         erreur — numéro de la ligne source, message, puis la ligne source complète.
         Le template donné (essai) ou celui enregistré ; le fichier déposé (import
-        refusé) ou le fichier d'exemple. Toutes les erreurs ; rien n'est écrit."""
+        refusé) ou le fichier d'exemple — pour les formats d'API, la réponse d'un
+        nouvel appel (`rest` : la requête et le secret affichés). Toutes les erreurs ;
+        rien n'est écrit."""
         owner = owner_of(request)
+        shown_rest = _shown_rest(rest)
         raw: bytes | None = None
         if file is not None:
             raw = await file.read(MAX_IMPORT_BYTES + 1)
@@ -808,11 +1279,15 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
                 raise ApiError("import_file_too_large", status_code=413, limit=MAX_IMPORT_BYTES)
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
 
-        def read(root: Path) -> tuple[ImportTarget, Import]:
+        def read(root: Path) -> tuple[ImportTarget, Import, _RestCall | None]:
             target, _current = adapter.current(root, owner)
-            return target, read_one(owner, slug)(root)
+            api = _api_read(read_one(owner, slug), shown_rest, needed=raw is None)
+            return target, *api(root)
 
-        target, imp = await handle.read(read)
+        target, imp, settings = await handle.read(read)
+        if raw is None and settings is not None:
+            answer = (await _rest_fetch(conn, crypto, settings)).response
+            raw = answer.content.encode("utf-8")
         example = _example_of(imp, None, raw)
         source = imp.template if template is None else template
         done = await asyncio.to_thread(transform, target, source, example)
@@ -838,6 +1313,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         template: Annotated[str | None, Form(max_length=MAX_TEMPLATE_LENGTH)] = None,
         deletion: Annotated[Deletion | None, Form()] = None,
         reading: Annotated[str | None, Form()] = None,
+        rest: Annotated[str | None, Form()] = None,
     ) -> dict[str, object]:
         """Importer : applique l'import (template enregistré, réglages de lecture,
         stratégie de suppression) à un fichier déposé — ou, sans fichier, au fichier
@@ -864,7 +1340,18 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         - **contenu affiché** (ticket c8cdafe4) : `template`, `deletion` et `reading`
           (JSON des réglages de lecture), en option, remplacent ceux enregistrés pour
           cet import seulement — l'écran importe ce qu'il montre sans enregistrer ;
-          rien de la déclaration n'est écrit. Le journal le signale (`unsaved`)."""
+          rien de la déclaration n'est écrit. Le journal le signale (`unsaved`) ;
+        - **« API REST »** (ticket cca4fc61) : sans fichier, le serveur refait l'appel
+          décrit (`rest` : la requête et le secret affichés, JSON ; sinon ceux
+          enregistrés) et la réponse passe par le template comme un fichier. Appel en
+          échec (statut, délai, hôte injoignable, réponse non JSON) ou secret supprimé :
+          refus nommé, rien n'est importé ;
+        - **« GraphQL »** (ticket 28032759) : de même ; la requête est d'abord vérifiée
+          par rapport au contrat, et une réponse avec `errors` n'importe rien ;
+        - **pagination** (ticket 1d19915c) : toutes les pages sont lues puis cumulées en une
+          réponse ; une page en erreur ou la limite de pages atteinte n'importe rien ; le
+          journal note le nombre de pages lues (`pages`). Le chemin des éléments, avec ou
+          sans pagination, désigne les enregistrements : un par élément de son tableau."""
         owner = owner_of(request)
         shown_reading: ReadingBody | None = None
         if reading is not None:
@@ -872,6 +1359,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
                 shown_reading = ReadingBody.model_validate_json(reading)
             except ValidationError:
                 raise ApiError("validation_failed", status_code=422, field="reading") from None
+        shown_rest = _shown_rest(rest)
         raw: bytes | None = None
         file_name = ""
         if file is not None:
@@ -881,19 +1369,27 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             file_name = file.filename or ""
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
 
-        def read(root: Path) -> tuple[ImportTarget, list[Any], Import]:
+        def read(root: Path) -> tuple[ImportTarget, list[Any], Import, _RestCall | None]:
             target, current = adapter.current(root, owner)
-            return target, current, read_one(owner, slug)(root)
+            api = _api_read(read_one(owner, slug), shown_rest, needed=raw is None)
+            return target, current, *api(root)
 
-        target, current, imp = await handle.read(read)
+        target, current, imp, settings = await handle.read(read)
         unsaved = (
             (template is not None and template != imp.template)
             or (deletion is not None and deletion != imp.declaration.deletion)
             or shown_reading is not None
+            or _rest_shown_differs(imp.declaration, shown_rest)
         )
         applied = template if template is not None else imp.template
         strategy: str = deletion or imp.declaration.deletion
-        if raw is None:
+        pages: int | None = None
+        if raw is None and settings is not None:
+            collected = await _rest_fetch(conn, crypto, settings)
+            raw, file_name = collected.response.content.encode("utf-8"), settings.target
+            if settings.pagination.paged:
+                pages = collected.pages
+        elif raw is None:
             raw, file_name = imp.example, shown_example_name(imp.declaration)
         example = _example_of(imp, shown_reading, raw)
         if not example.records:
@@ -903,6 +1399,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         journal: dict[str, Any] = {"file": file_name, "deletion": strategy}
         if unsaved:
             journal["unsaved"] = True
+        if pages is not None:
+            journal["pages"] = pages
         if not done.writable:
             refused = report(target, current, done)
             await record_import(
@@ -1037,6 +1535,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             "at": run.at,
             "by": run.by,
             "file": run.detail.get("file", ""),
+            # Pages lues d'une API paginée (ticket 1d19915c) ; None : sans pagination.
+            "pages": run.detail.get("pages"),
             "deletion": deletion,
             "deletion_label": DELETION_LABELS.get(deletion, deletion),
             "outcome": run.detail.get("outcome", ""),

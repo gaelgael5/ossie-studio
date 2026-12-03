@@ -73,6 +73,20 @@ function folderBody(path: string) {
         { path: 'mixte/contrat.full.openapi.yaml', source: 'mixte/pets.yaml', title: 'API Animaux', version: '1.0', operations: 2 },
       ],
     }
+  // Contrats Avro (ticket a4aa2865) : un schéma par type nommé, la copie intégrale.
+  if (path === 'avro')
+    return {
+      path,
+      folders: [],
+      objects: [
+        { ...OBJ, file: 'order.schema.yaml', title: 'Order', badges: [], visibility: 'public', visibility_source: '' },
+        { ...OBJ, file: 'avro-commande.schema.yaml', title: 'Commande', kind: 'record', parser: 'avro', badges: [], visibility: '', visibility_source: '' },
+      ],
+      documents: [],
+      contracts: [
+        { path: 'avro/contrat.full.avro.avsc', source: 'avro/commande.avsc', title: 'com.acme.Commande', version: '', operations: 0, format: 'avro' },
+      ],
+    }
   if (path === '') return { path, folders: [{ path: 'src', items: 1, files: 2 }], objects: [], documents: [] }
   if (path === 'src')
     return { path, folders: [{ path: 'src/Domain', items: 2, files: 2 }], objects: [], documents: [] }
@@ -1162,6 +1176,23 @@ describe('RawExplorer', () => {
     expect(screen.getByText('Order')).toBeInTheDocument()
     expect(screen.queryByText('Pet')).not.toBeInTheDocument()
     expect(screen.queryByText('Guide')).not.toBeInTheDocument()
+  })
+
+  it('filtre Type : contrats Avro, schémas et copie intégrale (ticket a4aa2865)', async () => {
+    mockApi()
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app&path=avro')
+    expect(await screen.findByRole('button', { name: /^AVRO\s*contrat\.full\.avro\.avsc/ })).toBeInTheDocument()
+    const select = screen.getByRole('combobox', { name: 'Type' })
+    expect(within(select).getByRole('option', { name: 'Contrats Avro' })).toBeInTheDocument()
+    await user.selectOptions(select, 'avro')
+    expect(screen.getByTestId('loc').textContent).toContain('ffamily=avro')
+    expect(screen.getByText('Commande')).toBeInTheDocument()
+    expect(screen.queryByText('Order')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^AVRO\s*contrat\.full\.avro\.avsc/ })).toBeInTheDocument()
+    await user.selectOptions(select, 'wsdl')
+    expect(screen.queryByText('Commande')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^AVRO/ })).not.toBeInTheDocument()
   })
 
   it('contrat OpenAPI complet : vignette au nom en dur, vue lisible, objets ouvrables (ticket e79d008f)', async () => {

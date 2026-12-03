@@ -13,10 +13,283 @@ Dans le dossier d'imports de la cible (`referentiels/<nom>/imports/`,
 
 | Fichier | Contenu |
 |---|---|
-| `<slug>.yaml` | la déclaration : libellé, format (csv, json, xlsx), lecture (séparateur, encodage, en-tête, feuille), correspondances colonne → propriété, **stratégie de suppression** (`deletion`) |
+| `<slug>.yaml` | la déclaration : libellé, format (csv, json, xlsx, rest, graphql), lecture (séparateur, encodage, en-tête, feuille), correspondances colonne → propriété, **stratégie de suppression** (`deletion`), contrat d'import lu (`contract`, formats d'API) |
 | `<slug>.jslt` | le template JSLT : une ligne du fichier → un élément |
 | `<slug>.exemple.<format>` | le fichier d'exemple |
 | `<slug>.provenance.yaml` | tenu par l'import : `created`, les clés des éléments qu'il a créés |
+
+## Contrats d'import (ticket 7b164d3f, epic « Imports par API »)
+
+Gael : « il ne faut pas le mettre avec les autres contrats ». Les contrats des API lues
+par les imports (OpenAPI 3.x ou Swagger 2.0, GraphQL SDL ou introspection) vivent dans
+un répertoire dédié, jamais dans `contrats/` (espace Contrats), raw ou l'index des
+contrats exposés. Module `imports/contracts.py`, routes `api/import_contracts.py`, page
+« Connecteurs Imports » du menu Réglages.
+
+```
+contrats-imports/<clé en minuscules>/     ← proposition, en attente de validation
+  contrat.yaml                            ← clé, nom, format (openapi | graphql), versions
+  versions/<version>.<ext>                ← fichiers déposés, tels quels
+```
+
+Le chemin et le nom du manifeste tiennent dans une seule constante (`MANIFEST_LAYOUT`).
+Un import cite son contrat par sa clé : `contract: <CLÉ>` dans `<slug>.yaml`
+(`ImportDeclaration.contract`, rempli par les formats d'API). La page compte les imports
+qui citent chaque contrat (référentiels et types de la cartographie) et refuse la
+suppression d'un contrat cité, en nommant ces imports. Droits : `referentiels:write` ou
+`cartographie:write` pour écrire (une seule suffit), `…:read` pour lire.
+
+## Format « API REST » (ticket cca4fc61, epic « Imports par API »)
+
+Gael : « le fichier d'exemple est remplacé par une liste de sélection dans laquelle on peut
+choisir un contrat […] À côté du choix du contrat, on choisit le secret […] En dessous
+apparaît un JSON de requêtage […] l'équivalent d'appel REST, un curl. On va utiliser le
+package urban-http pour faire les appels. »
+
+Format `rest` d'une déclaration. Modules `imports/rest_request.py` (la requête JSON) et
+`imports/rest.py` (l'appel, les opérations d'un contrat) ; routes `PUT …/{slug}/rest`,
+`POST …/{slug}/rest/tester`, `GET …/contrats-imports/{clé}/operations`.
+
+```yaml
+label: Pays depuis l'API
+format: rest
+contract: CTR-PAYS          # clé d'un contrat d'import OpenAPI
+operation: GET /pays        # opération choisie dans le contrat
+secret: jeton-pays          # RÉFÉRENCE du secret (slug), jamais sa valeur
+request:                    # la requête, forme du modèle d'urban-http
+  method: GET
+  url: https://api.exemple.fr/v1/pays
+  query: [[limit, '20']]
+  headers: [[Accept, application/json]]
+  options: {timeout_ms: 30000}
+```
+
+- **Requête JSON** : `method`, `url` (http ou https), `query` et `headers` en paires
+  `[nom, valeur]` (un objet est aussi lu), `body` (texte, ou JSON envoyé en JSON),
+  `options.timeout_ms` (120 s au plus). Les autres options d'urban-http sont refusées
+  (certificat, netrc, proxy, socket… lisent des fichiers du serveur ou détournent l'appel),
+  l'en-tête `Authorization` aussi : l'authentification vient du secret.
+- **Opérations** : `openapi_to_curl` d'urban-http sur la dernière version disponible du
+  contrat, relu par `parse_curl` ; la requête est préremplie avec les paramètres d'exemple.
+- **Secret** : catégories `api_token` (jeton, `Authorization: Bearer`) et `api_basic`
+  (identifiant et mot de passe, `Authorization: Basic`), portées par `AuthSpec`
+  d'urban-http (`rest.SECRET_AUTH`). Les autres catégories (jetons de forge, mots de passe
+  de base, OIDC…) sont refusées : envoyées à une adresse choisie dans un import, elles
+  y seraient divulguées. Secret supprimé : `import_rest_secret_missing`, aucun appel ne part.
+- **L'appel part toujours du serveur** : Tester, essai (`…/essai`) et import (`…/import`
+  sans fichier) refont l'appel ; la réponse JSON passe par le template comme un fichier
+  JSON. Pas de redirection suivie (urllib renverrait `Authorization` à l'hôte cible).
+  Échecs nommés (502) : `import_rest_status` (statut, motif, extrait), `import_rest_not_json`,
+  `import_rest_timeout`, `import_rest_unreachable` (cause) ; rien n'est importé ni journalisé.
+- **Le secret ne sort jamais** : la déclaration porte son slug ; toute occurrence de sa
+  valeur dans une réponse (une API qui renvoie les en-têtes reçus) est remplacée par `***`
+  avant l'aperçu, l'essai, l'import et les messages ; le journal nomme l'appel (méthode et
+  adresse sans paramètres) ; les logs donnent méthode, hôte, chemin, statut et durée.
+- **Écran** : la réponse de « Tester » remplit l'aperçu (fichier d'exemple en attente,
+  `<slug>.exemple.json` à l'enregistrement) ; le curl équivalent est calculé dans le
+  navigateur à chaque frappe, le secret y est écrit `***`. La requête est vérifiée comme
+  par le serveur (`frontend/src/imports/restRequest.ts`) : mal formée, l'erreur s'affiche
+  sous le champ et « Tester », l'essai, l'import et « Enregistrer » attendent. « Importer
+  depuis l'API » remplace les deux imports de fichier.
+- **Pagination** : réglage `pagination` à côté de la requête (numéro de page, décalage,
+  curseur, en-tête `Link`) ; voir « Pagination des imports par API » plus bas. Sans
+  réglage : un appel, une réponse.
+- **Chemin des éléments** (`pagination.items`, réglable même sans pagination) : renseigné,
+  il désigne les enregistrements, un par élément du tableau désigné (`{"items": [...]}` et
+  `items` : un enregistrement par élément d'`items`) ; vide : la réponse telle quelle (un
+  tableau à la racine donne un enregistrement par élément, un objet en donne un seul).
+  Voir « Le chemin des éléments désigne les enregistrements » plus bas.
+
+## Format « GraphQL » (ticket 28032759, epic « Imports par API »)
+
+Gael : « Une fois qu'on a fait ça on implémente également pour faire un appel GraphQL. »
+Reprend le format « API REST » sans le copier : mêmes règles de sécurité, même appel
+(urban-http), même écran (secret, curl, « Tester » : `frontend/src/imports/ApiSourceParts.tsx`).
+
+Format `graphql` d'une déclaration. Modules `imports/graphql_request.py` (la requête :
+adresse, requête GraphQL, variables) et `imports/graphql_api.py` (le contrat, la
+vérification, l'appel) ; le schéma d'un contrat se construit par
+`parsers/graphql.executable_schema` (graphql-core). Routes `PUT …/{slug}/graphql`,
+`POST …/{slug}/graphql/tester`, `POST …/{slug}/graphql/verification` ; `GET
+…/contrats-imports/{clé}/operations` rend, pour un contrat GraphQL, les champs racine de
+`Query`.
+
+```yaml
+label: Pays depuis GraphQL
+format: graphql
+contract: CTR-GQL           # clé d'un contrat d'import GraphQL (SDL ou introspection)
+operation: pays             # champ racine de Query choisi dans le contrat
+secret: jeton-pays          # RÉFÉRENCE du secret (slug), jamais sa valeur
+request:
+  url: https://api.exemple.fr/graphql   # un contrat GraphQL ne porte pas l'adresse
+  query: |
+    query($limite: Int) {
+      pays(limite: $limite) {
+        code
+        nom
+      }
+    }
+  variables: {limite: 20}
+  headers: [[X-Tenant, demo]]   # facultatif ; jamais Authorization
+  options: {timeout_ms: 30000}
+```
+
+- **L'appel** : un `POST` JSON de corps `{"query": …, "variables": …}` et
+  `Accept: application/json` (`graphql_api.to_rest`), envoyé par l'appel REST
+  (`rest.send`). **urban-http n'a pas eu à évoluer** : c'est la forme qu'il construit
+  lui-même pour le mode `graphql` de Postman. Les règles du format REST valent donc
+  telles quelles :
+  - secrets `api_token` et `api_basic` seulement ;
+  - en-tête `Authorization` refusé (`import_rest_authorization_header`) ;
+  - pas de redirection suivie ;
+  - seule option : `options.timeout_ms`, 120 s au plus ;
+  - réponse plafonnée (`import_rest_too_large`) ;
+  - secret masqué (`***`) dans le curl, la réponse, les messages, le journal et les logs
+    (log `import_rest_call`) ;
+  - l'appel part toujours du serveur.
+- **Requête** : une seule opération (`import_graphql_single_operation`), de type `query`
+  seulement : un import ne fait que lire (`import_graphql_query_only`). La syntaxe est
+  vérifiée à la lecture (`import_graphql_syntax`, avec ligne et colonne), à
+  l'enregistrement compris. Les variables sont un objet JSON.
+- **Contrat** : choisir un champ racine de `Query` préremplit la requête : arguments
+  obligatoires en variables avec des valeurs d'exemple, champs scalaires du type rendu.
+  Le contrat doit être GraphQL (`import_graphql_contract_not_graphql`) ; s'il ne se
+  construit pas, `import_graphql_contract_invalid` et l'appel ne part pas.
+- **Vérification avant l'appel** (`graphql_api.request_errors`) : `validate` de
+  graphql-core (champ inconnu, argument manquant…), puis les variables par rapport à leurs
+  types déclarés. Elle a lieu à « Tester », à l'essai et à l'import : en cas d'erreur,
+  `import_graphql_invalid` (422) liste les erreurs et **aucun appel ne part**.
+  `…/graphql/verification` donne ces erreurs sans appel (`{"checked", "errors"}`) ;
+  l'écran les affiche sous la requête, avec leur ligne et leur colonne, et « Tester »,
+  l'essai et l'import attendent. L'enregistrement reste possible, car le contrat peut
+  changer après coup.
+- **Réponse** : une réponse qui porte `errors` est refusée (`import_graphql_errors`, 502,
+  avec le statut, le nombre d'erreurs et leurs messages), même avec un `data` partiel ou
+  un statut hors 2xx : **rien n'est importé ni journalisé**. Sans `data` ni `errors` :
+  `import_graphql_not_graphql`. Autres statuts : `import_rest_status`.
+- **Ce que l'aperçu reçoit** (`graphql_api.content_of`) : le contenu de `data`. Avec un
+  seul champ racine, sa valeur (une liste donne une ligne par élément ; `null` ne donne
+  aucune ligne). Avec plusieurs champs, `data` tel quel (une seule ligne). **Avec un
+  chemin des éléments** (`pagination.items`, lu dans `data` : `pays.nodes`), le tableau
+  qu'il désigne, un enregistrement par élément : il prend le pas sur cette règle, avec ou
+  sans pagination. Sans chemin, la règle reste telle quelle.
+- **Pagination** : connexion Relay (`pageInfo.endCursor` passé en variable) ; voir
+  « Pagination des imports par API » plus bas. `graphql_api.fetch_page(request, auth)`
+  fait **un** appel et rend une page (`Page` : l'échange brut, `data` masquée et `data`
+  brute, d'où se lit le curseur).
+- **Écran** : contrat (GraphQL seulement), secret, champ de Query, adresse, requête,
+  variables, curl (`POST`, secret `***`) et « Tester », dont la réponse remplit l'aperçu
+  comme pour REST. La requête affichée part en vérification un instant après la frappe.
+  Formulaires et corps de l'essai, de l'import et d'`erreurs.csv` : le champ `rest`, commun
+  aux formats d'API.
+
+## Pagination des imports par API (ticket 1d19915c, epic « Imports par API »)
+
+Gael : « gère la pagination dès le début ». Une API qui renvoie ses résultats par pages
+est lue page après page ; **toutes les pages sont importées comme une seule réponse**.
+Modules `imports/pagination.py` (le réglage, sans appel) et `imports/api_pages.py` (**une
+seule boucle**, `_collect`, pour REST et GraphQL : seuls diffèrent les pas qui trouvent la
+page suivante, `_rest_step` et `_relay_step`). Écran : `frontend/src/imports/apiPagination.ts`
+(vérification, document, requête de la première page) et `ApiPagination.tsx` (le réglage,
+sous la requête).
+
+```yaml
+pagination:              # absent : « Aucune », un appel, une réponse (comme avant)
+  mode: page             # none | page | offset | cursor | link (rest) ; none | relay (graphql)
+  items: data.results    # chemin des éléments : les enregistrements, cumulés de page en page ;
+                         # vide : la réponse elle-même (REST paginé : elle doit être le tableau)
+  param: page            # page, offset, cursor : le paramètre envoyé
+  first: 1               # page : première valeur, 0 ou 1
+  size_param: per_page   # page : facultatifs, les deux ou aucun ; offset : obligatoires
+  size: 50               # 10 000 au plus
+  cursor: meta.next      # cursor : chemin du curseur suivant dans la réponse
+  page_info: pays.pageInfo  # relay : chemin de pageInfo dans data
+  variable: after        # relay : la variable qui reçoit endCursor (déclarée par la requête)
+  max_pages: 100         # 1 000 au plus ; l'atteindre avec une page suivante est une erreur
+```
+
+Sans pagination, avec un chemin des éléments : `pagination: {mode: none, items: …}`, seule
+clé gardée de ce mode ; sans chemin, rien n'est écrit (comme avant). Une déclaration écrite
+avant se lit telle quelle, sans migration.
+
+La déclaration n'écrit que les clés du mode (`pagination_document`). Chemins JSON : notation
+pointée, un `$.` en tête toléré, un nombre désigne un rang de tableau. Un réglage mal formé
+est refusé à l'enregistrement et aux appels (`import_api_pagination_invalid`, avec le champ) ;
+l'écran le vérifie de même : erreur sous le réglage, « Tester », l'essai, l'import et
+« Enregistrer » attendent.
+
+- **Modes** :
+  - `page` : `param` vaut `first`, puis `first + 1`… ;
+  - `offset` : `param` vaut 0, puis le nombre d'éléments déjà lus ; `size_param` = `size` ;
+  - `cursor` : le curseur lu au chemin `cursor` repart dans `param` ;
+  - `link` : l'adresse `rel="next"` de l'en-tête `Link` (RFC 8288, adresse relative
+    résolue) ; lu dans `HttpResponse.headers` d'urban-http, **qui n'a pas eu à évoluer** ;
+  - `relay` : `hasNextPage` vrai, et `endCursor` passé dans `$variable`. La requête doit
+    déclarer la variable (`query($after: String)`), sinon refus avant tout appel
+    (`import_api_relay_variable`).
+  - Le paramètre de page est posé dans `query` (à sa place s'il y est, ajouté sinon) et
+    retiré de l'adresse s'il y était écrit.
+- **Cumul** : les éléments de chaque page sont mis bout à bout dans **une seule
+  réponse**, le tableau du chemin des éléments ; il passe au template comme un fichier
+  JSON dont la racine est un tableau, un enregistrement par élément (voir plus bas) : le
+  template écrit sur une page reste inchangé. GraphQL : le chemin se lit dans `data`.
+- **Arrêt** : plus de page suivante (pas de curseur, pas de `rel="next"`, `hasNextPage`
+  faux), une page vide, ou une page plus courte que `size` (`page`, `offset`).
+- **Erreurs : rien n'est importé ni journalisé**, l'aperçu garde son contenu :
+  - `import_api_too_many_pages` : limite atteinte avec une page suivante annoncée (pages
+    lues, limite) ;
+  - `import_api_page_failed` : une page après la première en erreur (statut, délai, JSON
+    invalide, réponse trop lourde…) ; le message donne son numéro et la cause, le message
+    de l'erreur d'appel (`Page {{page}} : $t(errors.{{cause}})`) ;
+  - `import_api_pagination_loop` : un curseur (ou une adresse suivante) identique à celui
+    de la page qui vient d'être lue ;
+  - `import_api_items_missing`, `import_api_items_not_list` : le chemin des éléments
+    absent, ou pas un tableau (à Tester comme à l'essai et à l'import, avec ou sans
+    pagination ; sans pagination, la page est la 1) ;
+  - `import_api_cursor_invalid`, `import_api_page_info_missing` : curseur ni texte ni
+    nombre, `pageInfo` introuvable ;
+  - `import_api_total_too_large` : les pages dépassent 50 Mo au total (cinq fois la limite
+    d'une page, `api_pages.MAX_TOTAL_BYTES`) ; les limites de taille et de délai valent
+    aussi par page.
+- **Sécurité** : le secret part à chaque page, et seulement vers la même origine (schéma,
+  hôte, port) que la requête écrite. Une adresse `rel="next"` qui mène ailleurs est
+  refusée **avant tout appel vers elle** (`import_api_next_foreign`, avec schéma, hôte et
+  port). Un curseur ou une adresse suivante qui contient le jeton repart tel quel vers le
+  même hôte, mais n'est montré que masqué (`***`) : réponse, page suivante de « Tester »,
+  messages, logs (chemin masqué dans le log `import_rest_call`).
+- **Tester** n'appelle que la première page (`only_first`) : ses éléments remplissent
+  l'aperçu, un enregistrement par élément, et la ligne de statut dit « Page suivante
+  trouvée : … » (numéro, décalage, curseur ou adresse, masqués) ou « Une seule page. ».
+  Le chemin des éléments y est déjà vérifié.
+- **Curl** : celui de la première page (numéro de page ou décalage posés, taille
+  demandée), précédé d'une ligne `# Pagination : …` qui dit le mode.
+- **Journal** : une exécution paginée note le nombre de pages lues (`pages` du détail),
+  que la page de l'exécution affiche (« Pages lues »).
+
+### Le chemin des éléments désigne les enregistrements (décision de Gael, 3 décembre 2026)
+
+Le moteur lit une réponse JSON comme un fichier (`engine.read_example`) : un tableau à la
+racine donne un enregistrement par élément, un objet en donne **un seul**. Une liste
+imbriquée (`{"items": [...], "meta": …}`, toujours le cas en `cursor` et en `relay`)
+s'importait donc en un seul enregistrement. Gael : le chemin des éléments sert aussi de
+chemin des enregistrements, toujours.
+
+- **Renseigné** (avec ou sans pagination, REST comme GraphQL) : la réponse rendue par
+  `api_pages._collect` est le tableau qu'il désigne, cumulé de page en page (Tester :
+  celui de la première page). Elle passe par la lecture d'un fichier JSON dont la racine
+  est un tableau, **sans autre chemin de lecture** : Tester (son `count` et l'aperçu de sa
+  réponse), l'essai, l'import et `erreurs.csv` voient un enregistrement par élément, et le
+  template reçoit chaque élément. Le reste de la réponse (`meta`, `pageInfo`, `total`) ne
+  passe pas au template.
+- **GraphQL** : le chemin se lit dans `data` (`pays.nodes`) et prend le pas sur la règle
+  « un seul champ racine → sa valeur » (`content_of`), qui reste telle quelle sans chemin.
+- **Vide** : comportement inchangé (la réponse telle quelle ; GraphQL : `content_of`).
+- **Réglable en mode « Aucune »** : l'écran montre le champ dans tous les modes ; la
+  déclaration écrit `pagination: {mode: none, items: …}` (voir plus haut). Le curl n'a pas
+  de ligne `# Pagination` pour ce mode, et « Tester » ne dit rien de la page suivante.
+- **Erreurs** : chemin absent, ou qui ne désigne pas un tableau : `import_api_items_missing`
+  ou `import_api_items_not_list` (chemin, page, type trouvé) à Tester, à l'essai et à
+  l'import ; rien n'est importé ni journalisé.
 
 ## Fusion seulement, et stratégie de suppression (ticket 6d36073b)
 

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, cartoImports, sessionCapabilities } from '../apiClient'
-import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoComputed, CartoConstraint, CartoRelationComputed, CartoTypeDetail } from '../apiClient'
+import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoComputed, CartoConstraint, CartoDetailDocument, CartoRelationComputed, CartoTypeDetail } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -34,6 +34,7 @@ import { TypeInspector } from './TypeInspector'
 import type { SaveProblem } from './TypeInspector'
 import { ProblemSummary } from './ProblemSummary'
 import { RelationRepair, isRepairable } from './RelationRepair'
+import { DetailDocumentLinks, TypeDetailStandards, declaredDetails, detailsValue, orderedDetails } from './TypeDetailStandards'
 import { WikiHelp } from '../components/WikiHelp'
 import type { WikiTopic } from '../components/WikiHelp'
 
@@ -50,7 +51,8 @@ const ARCHIMATE = 'x-archimate'
 // le serveur le refuse ; on le dit avant l'envoi.
 // `x-details` : le document de détail d'un processus ou d'une décision (ticket 2b16e67b),
 // contrôlé par le serveur. Absent d'ici, il rendait tout type BPMN/DMN impossible à
-// enregistrer depuis son écran (bug 62320c92).
+// enregistrer depuis son écran (bug 62320c92). Il s'édite dans le bloc « Diagrammes
+// associables » du Résumé (ticket 2e089666).
 const TYPE_KEYS = new Set(['$schema', 'title', ARCHIMATE, 'type', 'properties', 'required', RELATIONS, 'x-details'])
 type Tab = 'summary' | 'properties' | 'relations' | 'imports'
 
@@ -313,7 +315,8 @@ function TypeEditor({
       // et leur template (ticket 859579bb).
       // La fiche d'un objet aussi : elle lit le schéma de son type (ticket dc564209).
       // Les valeurs proposées sur la fiche d'un objet suivent les contraintes (ticket 1a0b1abb).
-      ['carto-types', 'carto-type', 'carto-object', 'carto-link-choices', 'draft', 'draftChanges', 'referentielImport', 'referentielImportPreview'].map((k) =>
+      // La liste des objets aussi : les diagrammes associables de chacun (ticket 2e089666).
+      ['carto-types', 'carto-type', 'carto-object', 'carto-objects', 'carto-link-choices', 'draft', 'draftChanges', 'referentielImport', 'referentielImportPreview'].map((k) =>
         queryClient.invalidateQueries({ queryKey: [k] }),
       ),
     )
@@ -488,6 +491,22 @@ function TypeEditor({
     labelCancelled.current = false
     setLabelDraft(null)
   }
+  // Diagrammes associables (ticket 2e089666) : les standards de `x-details` du modèle en
+  // mémoire ; sans la clé, ceux que le serveur lit pour le fichier enregistré (un ancien
+  // processus métier sans `x-details` se détaille en BPMN), sauf si elle vient d'être
+  // retirée du YAML.
+  const savedDeclared = declaredDetails((detail.document as RefModel)['x-details'])
+  const modelDeclared = parsed.ok ? declaredDetails(parsed.model['x-details']) : undefined
+  const acceptedDetails = orderedDetails(
+    modelDeclared ?? (parsed.ok && savedDeclared !== undefined ? [] : (detail.details ?? [])),
+  )
+  const setDetails = (next: string[]) => {
+    if (parsed.ok) setText(modelText({ ...parsed.model, 'x-details': detailsValue(next) }))
+  }
+  const detailsRefused =
+    save.error instanceof ApiRequestError && Array.isArray(save.error.body.error_args?.documents)
+      ? (save.error.body.error_args.documents as CartoDetailDocument[])
+      : []
   const saveProblems =
     save.error instanceof ApiRequestError && Array.isArray(save.error.body.error_args?.problems)
       ? (save.error.body.error_args.problems as SaveProblem[])
@@ -635,6 +654,7 @@ function TypeEditor({
           ))}
         </ul>
       ) : null}
+      {detailsRefused.length > 0 ? <DetailDocumentLinks documents={detailsRefused} /> : null}
       {/* Regroupés par propriété et par cause (bug af5b30cf) : une ligne par objet
           rendait la page illisible sur un type de quelques dizaines d'objets. */}
       {saveProblems.length > 0 ? <ProblemSummary problems={saveProblems} typePath={detail.path} /> : null}
@@ -661,6 +681,15 @@ function TypeEditor({
       {tab === 'summary' ? (
         <>
           <ArchimateBand info={info} archimate={detail.archimate} title={title} />
+          {info?.kind !== 'relation' ? (
+            <TypeDetailStandards
+              allowed={info?.details ?? []}
+              accepted={acceptedDetails}
+              documents={detail.detail_documents ?? []}
+              readOnly={readOnly}
+              onChange={parsed.ok ? setDetails : null}
+            />
+          ) : null}
           <TypeObjects spaceId={spaceId} branchId={branchId} slug={detail.slug} readOnly={readOnly} categories={cats} />
         </>
       ) : null}

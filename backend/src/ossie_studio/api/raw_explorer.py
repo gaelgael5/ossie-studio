@@ -51,6 +51,7 @@ from ossie_studio.parsers.conventions import ConventionError, SchemaReadError, l
 from ossie_studio.parsers.openapi import OpenApiError, load_document, schema_files_of
 from ossie_studio.parsers.openapi_full import CONTRACTS_DIR, readable_contract
 from ossie_studio.sources.curation import is_schema_file
+from ossie_studio.sources.diagrams import diagram_file, search_diagrams
 from ossie_studio.sources.draft_changes import asset_names, group_changes
 from ossie_studio.sources.explorer import (
     DEFAULT_MODE,
@@ -59,6 +60,7 @@ from ossie_studio.sources.explorer import (
     MODES,
     SEARCH_LIMIT,
     ExplorerContract,
+    ExplorerDiagram,
     ExplorerDocument,
     ExplorerObject,
     ObjectTag,
@@ -143,6 +145,13 @@ def _contract_payload(contract: ExplorerContract) -> dict[str, object]:
         "operations": contract.operations,
         "format": contract.format,
     }
+
+
+def _diagram_payload(diagram: ExplorerDiagram) -> dict[str, object]:
+    """Un diagramme collecté (ticket ee2949c2) : sa copie sous `raw/diagrams/`, son
+    fichier d'origine et son rang, son format, son genre, son titre, ses éléments
+    nommés (et les participants d'une séquence), l'erreur qui le rend mal formé."""
+    return diagram.to_json()
 
 
 def _workdir_error(exc: WorkdirError) -> ApiError:
@@ -357,7 +366,32 @@ async def get_explorer_folder(
         ],
         "documents": [_document_payload(d) for d in sorted(folder.documents, key=lambda d: d.path)],
         "contracts": [_contract_payload(c) for c in folder.contracts],
+        "diagrams": [_diagram_payload(d) for d in folder.diagrams],
     }
+
+
+@router.get("/diagrams")
+async def search_explorer_diagrams(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: SourcesRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    q: str = "",
+    kind: str = "",
+    format: str = "",
+    source: str = "",
+) -> dict[str, object]:
+    """Les diagrammes collectés de la branche (ticket ee2949c2), cherchés dans l'index
+    des documents : `q` dans le titre, un élément nommé ou le texte (sans casse ni
+    accents), filtres `kind` (genre : `sequence`…), `format` (`plantuml`, `mermaid`) et
+    `source`. Le texte intégral d'un diagramme se lit par `/{slug}/diagram`."""
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    found = await search_diagrams(
+        conn, explorer.view, text=q[:200], kind=kind, fmt=format, source=source
+    )
+    return {"diagrams": [d.payload() for d in found[:SEARCH_LIMIT]], "total": len(found)}
 
 
 @router.get("/search")
@@ -1013,7 +1047,8 @@ async def get_explorer_contract(
     """Contrat complet (ticket e79d008f) : sa copie intégrale telle quelle (`yaml`,
     le texte quel que soit le format) et, pour OpenAPI, sa vue lisible (opérations,
     ce qu'on donne, ce qu'on reçoit), chaque objet relié à son schéma découpé quand
-    il existe. GraphQL et WSDL (ticket 072448de) : le texte brut seulement."""
+    il existe. GraphQL et WSDL (ticket 072448de), Avro (ticket a4aa2865) : le texte
+    brut seulement."""
     if not is_valid_source_slug(slug) or ".." in path.split("/") or path.startswith("/"):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
     explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
@@ -1051,6 +1086,41 @@ async def get_explorer_contract(
         }
         readable = readable_contract(doc, files)
     return {**_contract_payload(contract), "yaml": text, "readable": readable}
+
+
+@router.get("/{slug}/diagram")
+async def get_explorer_diagram(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: SourcesRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    path: str,
+) -> dict[str, object]:
+    """Un diagramme collecté (ticket ee2949c2) : ses faits et son texte intégral (la
+    copie telle quelle). Le rendu se fait dans le navigateur (Mermaid) ; un diagramme
+    PlantUML attend le lecteur interne : aucun serveur de rendu n'est appelé."""
+    if not is_valid_source_slug(slug):
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
+    try:
+        rel = diagram_file(slug, path)
+    except ValueError:
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=path) from None
+    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = explorer.source(slug)
+    diagram = next((d for d in entries.diagrams if d.path == path), None) if entries else None
+    if diagram is None:
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    try:
+        text = await workdir.read_file(space.id, branch_ref, space.repo_url, username, token, rel)
+    except WorkdirError as exc:
+        raise _workdir_error(exc) from None
+    if text is None:
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
+    return {**_diagram_payload(diagram), "text": text}
 
 
 @router.get("/{slug}/graph")

@@ -6,7 +6,7 @@ import { flowsBetween } from './SequenceInspector'
 // relations qui relient ces deux objets sont proposées (demande de Gael, 03/12/2026).
 
 const flow = (key: string, source: string, target: string): CartoSequenceFlowTool => ({
-  ref: `flux/${key}`, key, name: key, source, target, source_name: source, target_name: target,
+  ref: `flux/${key}`, key, type: 'flux', name: key, source, target, source_name: source, target_name: target,
 })
 const FLUX = [
   flow('REL-AB', 'application/APP-A', 'application/APP-B'),

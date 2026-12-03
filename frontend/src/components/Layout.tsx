@@ -12,13 +12,18 @@ import { Brand } from './Brand'
 import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
+import { IMPORT_CONTRACTS_PATH, IMPORT_CONTRACTS_READ } from '../imports/importContractPaths'
+import { OutdatedWatchesIndicator } from './BranchWatch'
 
-/** Un item du menu principal. `to` absent = module pas encore construit. */
+/** Un item du menu principal. `to` absent = module pas encore construit. Plusieurs
+ * capacités : une seule suffit. `branch` : page d'une branche (le brouillon s'y écrit),
+ * même rangée sous « Réglages ». */
 interface NavItem {
   key: string
   to?: string
-  capability?: string
+  capability?: string | string[]
   prefix: string
+  branch?: boolean
 }
 
 /** Un bloc du menu principal : un menu déroulant qui regroupe des items. */
@@ -44,6 +49,8 @@ const MAIN_NAV: NavEntry[] = [
     items: [
       { key: 'cartoTabTypes', to: '/cartographie/types', capability: 'cartographie:read', prefix: '/cartographie/types' },
       { key: 'cartoTabObjects', to: '/cartographie/objets', capability: 'cartographie:read', prefix: '/cartographie/objets' },
+      // Comment les types se relient : ce que permet ArchiMate, ce qui est relié (ticket 12fd37ad).
+      { key: 'cartoTabLiaisons', to: '/cartographie/liaisons', capability: 'cartographie:read', prefix: '/cartographie/liaisons' },
       { key: 'cartoTabModels', to: '/cartographie/modeles', capability: 'cartographie:read', prefix: '/cartographie/modeles' },
       // Les diagrammes de séquence, juste après les modèles (epic « Cartographie —
       // diagrammes de séquence »).
@@ -66,6 +73,9 @@ const MAIN_NAV: NavEntry[] = [
   // Espace Contrats (epic « Contrats », ticket 872a2cd7) : après les Modèles
   // (la Cartographie est remontée après les Référentiels le 01/12/2026).
   { key: 'navContrats', to: '/contrats', capability: 'contrats:read', prefix: '/contrats' },
+  // Définitions d'entreprise (epic b4ec4298, ticket 2b3be079) : une entrée propre, au
+  // même niveau que Référentiels, Cartographie et Contrats (Gael, 03/12/2026).
+  { key: 'navDefinitions', to: '/definitions', capability: 'definitions:read', prefix: '/definitions' },
   { key: 'navGovernance', to: '/governance/tags', capability: 'governance:read', prefix: '/governance' },
 ]
 
@@ -80,6 +90,15 @@ const SETTINGS_NAV: NavItem[] = [
   { key: 'navConnectors', to: '/oidc/connectors', capability: 'oidc:read', prefix: '/oidc' },
   { key: 'navForges', to: '/forges', capability: 'connections:read', prefix: '/forges' },
   { key: 'navParsingPlugins', to: '/parsing', capability: 'parsing:read', prefix: '/parsing' },
+  // Contrats d'import (ticket 7b164d3f, epic « Imports par API ») : rangés dans la
+  // branche, ils suivent les droits des imports (référentiels ou cartographie).
+  {
+    key: 'navImportConnectors',
+    to: IMPORT_CONTRACTS_PATH,
+    capability: IMPORT_CONTRACTS_READ,
+    prefix: IMPORT_CONTRACTS_PATH,
+    branch: true,
+  },
   { key: 'navProfiles', to: '/profiles', capability: 'profiles:read', prefix: '/profiles' },
   { key: 'navTeams', to: '/teams', capability: 'users:read', prefix: '/teams' },
   { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users' },
@@ -110,7 +129,8 @@ export function Layout({ children }: { children: ReactNode }) {
     )
   }
 
-  const can = (capability?: string) => !capability || caps.includes(capability)
+  const can = (capability?: string | string[]) =>
+    !capability || (Array.isArray(capability) ? capability : [capability]).some((c) => caps.includes(c))
 
   return (
     <CompanionProvider email={user.email}>
@@ -137,7 +157,7 @@ function AppShell({ children }: { children: ReactNode }) {
 // les pages personnelles. La barre du brouillon et de la publication n'y a pas
 // de sens ; elle n'y est pas affichée.
 const OUTSIDE_BRANCH_PREFIXES = [
-  ...SETTINGS_NAV.map((item) => item.prefix),
+  ...SETTINGS_NAV.filter((item) => !item.branch).map((item) => item.prefix),
   '/agent-connections',
   '/oauth/consent',
 ]
@@ -226,7 +246,7 @@ function AppNav({
   can,
 }: {
   userEmail: string
-  can: (capability?: string) => boolean
+  can: (capability?: string | string[]) => boolean
 }) {
   const { t } = useTranslation()
   const location = useLocation()
@@ -302,6 +322,8 @@ function AppNav({
       </div>
       <div className="topnav-right">
         <WorkspaceChips />
+        {/* Sources et espaces à mettre à jour (ticket ccb505f1), caché à zéro. */}
+        <OutdatedWatchesIndicator />
         <CompanionToggle />
         {branchDraft.shown ? (
           <DraftViewSelect spaceId={branchDraft.spaceId as string} branchId={branchDraft.branchId as string} />

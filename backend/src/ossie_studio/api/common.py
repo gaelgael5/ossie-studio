@@ -43,12 +43,22 @@ def require_capability(capability: str) -> Callable[..., Awaitable[User]]:
     équipes rattachées à l'espace) : toutes les routes sous `/api/spaces/{id}/…`
     en profitent sans rien changer à leur signature."""
 
+    return require_any_capability(capability)
+
+
+def require_any_capability(*capabilities: str) -> Callable[..., Awaitable[User]]:
+    """Comme `require_capability`, mais **une** des capacités suffit : la page
+    « Connecteurs Imports » du menu Réglages (ticket 7b164d3f) suit la capacité qui protège
+    les imports, celle des référentiels ou celle de la cartographie."""
+    scoped = any(c in SPACE_SCOPED for c in capabilities)
+
     async def dependency(request: Request, conn: ConnDep) -> User:
         user = await get_current_user(request, conn)
         if user is None:
             raise ApiError("unauthenticated", status_code=401)
-        space_id = await _space_from_path(request, conn) if capability in SPACE_SCOPED else None
-        if capability not in await load_capabilities(conn, user, space_id):
+        space_id = await _space_from_path(request, conn) if scoped else None
+        held = await load_capabilities(conn, user, space_id)
+        if not any(c in held for c in capabilities):
             raise ApiError("forbidden", status_code=403)
         return user
 
@@ -99,6 +109,8 @@ CartographieRead = Annotated[User, Depends(require_capability("cartographie:read
 CartographieWrite = Annotated[User, Depends(require_capability("cartographie:write"))]
 ContratsRead = Annotated[User, Depends(require_capability("contrats:read"))]
 ContratsWrite = Annotated[User, Depends(require_capability("contrats:write"))]
+DefinitionsRead = Annotated[User, Depends(require_capability("definitions:read"))]
+DefinitionsWrite = Annotated[User, Depends(require_capability("definitions:write"))]
 ProfilesRead = Annotated[User, Depends(require_capability("profiles:read"))]
 ProfilesWrite = Annotated[User, Depends(require_capability("profiles:write"))]
 UsersRead = Annotated[User, Depends(require_capability("users:read"))]

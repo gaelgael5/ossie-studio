@@ -35,13 +35,16 @@ dependencies = [
     "urban-archimate==0.2.4",
     "urban-bpmn==0.1.2",
     "urban-dmn==0.2.0",  # éditeur des décisions DMN, ticket 370d1409
-    "urban-sequence==0.2.0",  # éditeur et parseur des diagrammes de séquence
+    "urban-sequence==1.0.0",  # éditeur et parseur des diagrammes de séquence
     "openpyxl==3.1.5",
     "lxml>=5.3",  # schéma BPMN 2.0 (XSD) et XPath sur un fichier gardé tel quel
     "graphql-core==3.2.6",  # lecture des contrats GraphQL (SDL et introspection), ticket e98c93a1
     # Compagnon GitHub Copilot (epic Compagnons, ticket d990a3d2). Le paquet `github-copilot-sdk`
     # nommé au cadrage se déclare obsolète au profit de celui-ci (même éditeur, API 2.x).
     "microsoft-copilot-sdk==2.0.5",
+    # Appels des imports « API REST » (epic Imports par API, ticket cca4fc61) : modèle de
+    # requête, authentification Bearer / Basic, exécution par la bibliothèque standard.
+    "urban-http==0.1.1",
 ]
 
 [dependency-groups]
@@ -104,6 +107,7 @@ module = [
     "urban_bpmn",
     "urban_dmn",
     "urban_sequence",
+    "urban_http",
     "openpyxl",
     "openpyxl.*",
     "lxml",

@@ -1029,6 +1029,8 @@ test('menu : « Cartographie » juste après « Référentiels » (Gael, 01/12/2
   expect(within(menu).getAllByRole('menuitem').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
     ['Types', '/cartographie/types'],
     ['Objets', '/cartographie/objets'],
+    // Comment les types se relient (ticket 12fd37ad), après les objets.
+    ['Liaisons', '/cartographie/liaisons'],
     ['Modèles', '/cartographie/modeles'],
     // Les diagrammes de séquence, juste après les modèles.
     ['Séquences', '/cartographie/sequences'],
@@ -1081,4 +1083,27 @@ test('langue : dans le menu de l’utilisateur, plus dans le bandeau (ticket bce
   const menu = screen.getByRole('menu')
   // Ticket 27392178 : une culture à la place de la langue (`fr` se relit `fr-FR`).
   expect(within(menu).getByRole('combobox', { name: 'Culture' })).toHaveValue('fr-FR')
+})
+
+test('menu : « Définitions » juste après « Contrats », absent sans le droit de lire (ticket 2b3be079)', async () => {
+  await i18n.changeLanguage('fr')
+  const session = (capabilities: string[]) => ({
+    '/api/session': {
+      body: { bootstrap_required: false, authenticated: true, user: { email: 'gael@example.org', role: 'admin' }, capabilities },
+    },
+  })
+  mockFetch(session([...ADMIN_CAPS, 'contrats:read', 'definitions:read']))
+  const first = renderAt('/')
+  let nav = await screen.findByRole('navigation', { name: 'Ossie Studio' })
+  const entry = await within(nav).findByRole('link', { name: 'Définitions' })
+  expect(entry).toHaveAttribute('href', '/definitions')
+  const labels = [...nav.querySelectorAll('.topnav-menu > .topnav-item')].map((el) => el.textContent)
+  expect(labels.indexOf('Définitions')).toBe(labels.indexOf('Contrats') + 1)
+  first.unmount()
+  vi.unstubAllGlobals()
+  mockFetch(session([...ADMIN_CAPS, 'contrats:read']))
+  renderAt('/')
+  nav = await screen.findByRole('navigation', { name: 'Ossie Studio' })
+  await within(nav).findByRole('link', { name: 'Contrats' })
+  expect(within(nav).queryByRole('link', { name: 'Définitions' })).not.toBeInTheDocument()
 })

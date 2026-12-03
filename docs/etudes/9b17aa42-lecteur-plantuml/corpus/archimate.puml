@@ -1,0 +1,44 @@
+@startuml overwiew_flow
+
+skinparam nodesep 100
+skinparam ranksep 100
+
+!include <archimate/Archimate>
+
+' Elements
+
+Business_Function(f1, "F1. Expose api")
+
+Business_Function(f2, "F2. Protect git")
+
+Business_Function(f3, "F3. Execute git commands")
+
+Business_Function(f4, "F4. Handle locks")
+
+Business_Function(f5, "F5. Protect LFS api")
+
+Business_Function(f6, "F6. Store large objects")
+
+actor client as "developer"
+
+Rel_Flow_Down(client, f1, "connexion,\ngit command\nPOA?\nsigned link?\nobject?")
+Rel_Flow_Up(f1, client, "response")
+
+Rel_Flow_Left(f1, f2, "ssh pub key,\ngit command")
+Rel_Flow_Right(f2, f1, "proof of access\n(POA)")
+
+Rel_Flow_Down(f1, f5, "request, POA/signed link")
+Rel_Flow_Down(f5, f1, "response")
+
+
+Rel_Flow_Down(f5, f4, "command")
+Rel_Flow_Up(f4, f1, "response")
+Rel_Flow_Up(f6, f5, "exists")
+
+Rel_Flow_Down(f5, f6, "path,\nobject?")
+Rel_Flow_Up(f6, f5, "object")
+
+Rel_Flow_Down(f2, f3, "git\ncommand")
+Rel_Flow_Up(f3, f1, "\nresponse")
+
+@enduml

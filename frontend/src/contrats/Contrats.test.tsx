@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ContratPage } from './ContratPage'
 import { ContratsPage, suggestedContratKey } from './ContratsPage'
+import { contratDocumentPath } from './paths'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 vi.mock('../components/MarkdownEditor', async () => {
@@ -204,6 +205,20 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     expect(JSON.parse(post.body!)).toEqual({ key: 'CTR-API-FACTURATION', name: 'API Facturation', format: 'wsdl' })
   })
 
+  it('créer un contrat au format Avro (ticket a4aa2865)', async () => {
+    const calls = setup()
+    await userEvent.click(await screen.findByRole('button', { name: '+ Nouveau contrat' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau contrat' })
+    await userEvent.type(within(dialog).getByLabelText('Nom'), 'Évènements commandes')
+    const format = within(dialog).getByLabelText('Format')
+    expect(within(format).getByRole('option', { name: 'Avro' })).toBeInTheDocument()
+    await userEvent.selectOptions(format, 'avro')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le contrat' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
+    expect(JSON.parse(post.body!)).toMatchObject({ name: 'Évènements commandes', format: 'avro' })
+  })
+
   it('sans « Contrats : modifier », pas de création', async () => {
     setup({ capabilities: ['contrats:read'] })
     await screen.findByRole('link', { name: 'API Commandes' })
@@ -322,6 +337,13 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/texte'))).toBe(true))
     const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/texte'))!
     expect(JSON.parse(put.body!)).toEqual({ text: 'Un jeton est requis.' })
+  })
+
+  it('`?document=<clé>` ouvre ce document (« Employé dans » d’une définition, ticket c56a976a)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
+    const written = await screen.findByRole('region', { name: 'Authentification' })
+    expect(within(written).getByRole('button', { name: 'Rédiger' })).toBeInTheDocument()
+    expect(contratDocumentPath('CTR-COMMANDES', 'authentification')).toBe('/contrats/CTR-COMMANDES?document=authentification')
   })
 
   it('ajouter un document : clé, sujet, version facultative', async () => {

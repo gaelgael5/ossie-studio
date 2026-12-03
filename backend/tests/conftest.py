@@ -47,6 +47,8 @@ def make_settings(tmp_path: Path, database_url: str, master_key: str = TEST_MAST
         git_read_follows_forge=True,
         # Les passes de validation sont lancées par les tests de la file, jamais en fond.
         validation_worker=False,
+        # Les passes de surveillance des branches sont lancées par leurs tests (ccb505f1).
+        branch_watch_worker=False,
         _env_file=None,  # type: ignore[call-arg]
     )
 

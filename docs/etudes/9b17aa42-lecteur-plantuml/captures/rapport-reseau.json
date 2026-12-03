@@ -1,0 +1,280 @@
+{
+  "date": "2026-12-03T13:39:14.927Z",
+  "navigateur": "153.0.8010.12",
+  "pages": [
+    {
+      "page": "index.html",
+      "duree_ms": 2644,
+      "requetes_locales": 42,
+      "requetes_exterieures_bloquees": [],
+      "console": [],
+      "rapport": {
+        "cas": [
+          {
+            "cas": "1. Séquence : parcours OAuth d'un service d'identité",
+            "moteur": {
+              "rendu": true,
+              "ms": 405,
+              "avertissements": [],
+              "erreur": null
+            },
+            "traduction": {
+              "rendu": true,
+              "ms": 42,
+              "avertissements": 19,
+              "erreur": null
+            }
+          },
+          {
+            "cas": "2. C4 : diagramme de conteneurs « Internet Banking System »",
+            "moteur": {
+              "rendu": true,
+              "ms": 1065,
+              "avertissements": [
+                {
+                  "ligne": 2,
+                  "message": "include d'URL remplacé par la bibliothèque embarquée <C4/C4_Container> (C4-PlantUML 2.13.0) : le rendu peut différer si le dépôt visait une autre version"
+                }
+              ],
+              "erreur": null
+            },
+            "traduction": {
+              "rendu": true,
+              "ms": 266,
+              "avertissements": 5,
+              "erreur": null
+            }
+          },
+          {
+            "cas": "3. Composants : blocs de construction d'une application (vue arc42)",
+            "moteur": {
+              "rendu": true,
+              "ms": 66,
+              "avertissements": [],
+              "erreur": null
+            },
+            "traduction": {
+              "rendu": true,
+              "ms": 217,
+              "avertissements": 6,
+              "erreur": null
+            }
+          }
+        ],
+        "requetes_exterieures": []
+      }
+    },
+    {
+      "page": "banc-genres.html",
+      "duree_ms": 4209,
+      "requetes_locales": 38,
+      "requetes_exterieures_bloquees": [],
+      "console": [
+        "[error] formula=\\sum_{i=0}^{n-1} (a_i + b_i^2)",
+        "[error] Latex=\\sum_{i=0}^{n-1} (a_i + b_i^2)"
+      ],
+      "rapport": {
+        "genres": [
+          {
+            "genre": "classes",
+            "etat": "ok",
+            "ms": 474,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "objets",
+            "etat": "ok",
+            "ms": 95,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "etats",
+            "etat": "ok",
+            "ms": 103,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "entite-relation",
+            "etat": "ok",
+            "ms": 83,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "chen",
+            "etat": "ok",
+            "ms": 208,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "gantt",
+            "etat": "ok",
+            "ms": 97,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "mindmap",
+            "etat": "ok",
+            "ms": 123,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "wbs",
+            "etat": "ok",
+            "ms": 21,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "activite",
+            "etat": "ok",
+            "ms": 105,
+            "erreur": null,
+            "avertissements": [
+              {
+                "ligne": 0,
+                "message": "4 forme(s) SDL (:texte|, :texte<, :texte>) dessinée(s) comme des actions simples : cette version du moteur les refuse dans un if ou une boucle"
+              }
+            ]
+          },
+          {
+            "genre": "activite-2",
+            "etat": "ok",
+            "ms": 139,
+            "erreur": null,
+            "avertissements": [
+              {
+                "ligne": 0,
+                "message": "8 forme(s) SDL (:texte|, :texte<, :texte>) dessinée(s) comme des actions simples : cette version du moteur les refuse dans un if ou une boucle"
+              }
+            ]
+          },
+          {
+            "genre": "activite-3",
+            "etat": "ok",
+            "ms": 91,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "activite-ancienne",
+            "etat": "ok",
+            "ms": 37,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "cas-utilisation",
+            "etat": "ok",
+            "ms": 51,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "deploiement",
+            "etat": "ok",
+            "ms": 250,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "reseau-nwdiag",
+            "etat": "ko",
+            "ms": 1,
+            "erreur": "genre non pris en charge par le moteur",
+            "avertissements": []
+          },
+          {
+            "genre": "json",
+            "etat": "ok",
+            "ms": 56,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "yaml",
+            "etat": "ok",
+            "ms": 291,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "timing",
+            "etat": "ok",
+            "ms": 49,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "salt",
+            "etat": "ok",
+            "ms": 43,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "ditaa",
+            "etat": "ko",
+            "ms": 2,
+            "erreur": "genre non pris en charge par le moteur",
+            "avertissements": []
+          },
+          {
+            "genre": "ebnf",
+            "etat": "ok",
+            "ms": 29,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "regex",
+            "etat": "ok",
+            "ms": 35,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "chronologie",
+            "etat": "ko",
+            "ms": 9,
+            "erreur": "genre non reconnu par cette version du moteur : @startchronology",
+            "avertissements": []
+          },
+          {
+            "genre": "archimate",
+            "etat": "ok",
+            "ms": 214,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "formules",
+            "etat": "partiel",
+            "ms": 6,
+            "erreur": null,
+            "avertissements": []
+          },
+          {
+            "genre": "c4-dynamique",
+            "etat": "ok",
+            "ms": 711,
+            "erreur": null,
+            "avertissements": [
+              {
+                "ligne": 2,
+                "message": "include d'URL remplacé par la bibliothèque embarquée <C4/C4_Dynamic> (C4-PlantUML 2.13.0) : le rendu peut différer si le dépôt visait une autre version"
+              }
+            ]
+          }
+        ],
+        "requetes_exterieures": []
+      }
+    }
+  ]
+}

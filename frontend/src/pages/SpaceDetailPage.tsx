@@ -14,6 +14,7 @@ import { BaseBranchPicker } from '../components/BaseBranchPicker'
 import { BusyButton } from '../components/BusyButton'
 import { CredentialBlock } from '../components/CredentialBlock'
 import { SpacePlugins } from './SpacePlugins'
+import { WatchPanel } from '../components/BranchWatch'
 
 export function SpaceDetailPage() {
   const { t, i18n } = useTranslation()
@@ -396,6 +397,12 @@ export function SpaceDetailPage() {
                   <div className="empty-note">{t('noVersions')}</div>
                 )}
               </div>
+            </section>
+          ) : null}
+
+          {hasBase ? (
+            <section className="page-section">
+              <WatchPanel target={{ kind: 'space', spaceId }} />
             </section>
           ) : null}
 

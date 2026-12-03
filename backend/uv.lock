@@ -1229,6 +1229,7 @@ dependencies = [
     { name = "urban-archimate" },
     { name = "urban-bpmn" },
     { name = "urban-dmn" },
+    { name = "urban-http" },
     { name = "urban-json" },
     { name = "urban-json-editor" },
     { name = "urban-sequence" },
@@ -1283,9 +1284,10 @@ requires-dist = [
     { name = "urban-archimate", specifier = "==0.2.4" },
     { name = "urban-bpmn", specifier = "==0.1.2" },
     { name = "urban-dmn", specifier = "==0.2.0" },
+    { name = "urban-http", specifier = "==0.1.1" },
     { name = "urban-json", specifier = "==0.9.0" },
     { name = "urban-json-editor", specifier = "==0.4.0" },
-    { name = "urban-sequence", specifier = "==0.2.0" },
+    { name = "urban-sequence", specifier = "==1.0.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
 
@@ -2127,6 +2129,15 @@ wheels = [
 ]
 
 [[package]]
+name = "urban-http"
+version = "0.1.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/8c/43/5c338a8ea17d8d88adf8f873345455e1d06715e3e6d22460f0592abe6d2b/urban_http-0.1.1.tar.gz", hash = "sha256:0ef471a95a271a0076b268176c7acd6dc2e1fd1845186fe7f43a8223259f050e", size = 98426, upload-time = "2026-11-08T15:14:58.535Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6b/68/6d2a4d69f93b1ce655e8030e8371f326ee33a199b2fc6b93cb118e42f10b/urban_http-0.1.1-py3-none-any.whl", hash = "sha256:198d4763795b3c931b855d9353b513dac7054137f0616c8e9f867bb4d273860a", size = 63926, upload-time = "2026-11-08T15:14:57.067Z" },
+]
+
+[[package]]
 name = "urban-json"
 version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2152,14 +2163,14 @@ wheels = [
 
 [[package]]
 name = "urban-sequence"
-version = "0.2.0"
+version = "1.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/06/e7/e5fc8c4efcef9cc74d19f7a2859c1f3f7122ea3c35d77188a6112f919c0f/urban_sequence-0.2.0.tar.gz", hash = "sha256:06e523effdc4201e051d77b4f8694ec49c0c592bb449f0e4673eac31ea3f3bf3", size = 467884, upload-time = "2026-12-03T05:15:04.353Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4b/aa/0a501a6d2e20cf1ff35343f481eae68ddcb21785bcd856f3afe1806c7818/urban_sequence-1.0.0.tar.gz", hash = "sha256:6aebbccecbe0801a8e61c8ab587774c3efbd2b971c609439662c0981396c346d", size = 470624, upload-time = "2026-12-03T06:48:50.418Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/66/71/f3415fe039622a2d3dc7fe39b37d0b9ed10744a7e2540f2afa5bd8e57b43/urban_sequence-0.2.0-py3-none-any.whl", hash = "sha256:3dfe515e174d95478676593c7058b081247c1537a2dedc9afa6c0b6f333b5b99", size = 481531, upload-time = "2026-12-03T05:15:02.977Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/ba/1979eeba1f93b6323fe7a108ae8d4e2d07826af0a22131caba70adbdc6b4/urban_sequence-1.0.0-py3-none-any.whl", hash = "sha256:80efb14ffb77e400b7f7d7c918fb136555cb88a3ab3258b63a6549348f5c8f4f", size = 484455, upload-time = "2026-12-03T06:48:49.263Z" },
 ]
 
 [[package]]

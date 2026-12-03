@@ -21,7 +21,7 @@ from typing import Any
 import asyncpg
 
 from ossie_studio.cartographie.format import FORMAT_PATH, effective_details
-from ossie_studio.cartographie.model import object_ref, split_ref
+from ossie_studio.cartographie.model import OBJECTS_DIR, details_value, object_ref, split_ref
 from ossie_studio.doc_index import search
 from ossie_studio.doc_index.extract import ANY_TYPE, doc_key
 from ossie_studio.doc_index.search import IndexedDoc, Snapshot
@@ -32,6 +32,7 @@ CARTO_TYPES = ("carto_type", "carto_objet")
 TEXT_FACT = "carto_text"
 PROCESS_FACT = "process"
 DECISION_FACT = "decision"
+SEQUENCE_FACT = "sequence_text"
 
 
 def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
@@ -41,7 +42,16 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
     - un modèle, son graphique, un fichier de règles : leur texte (`carto_text`). Leurs
       problèmes dépendent de toute la cartographie : ils se calculent à la lecture ;
     - un processus BPMN : ce que sa liste en montre (`process`, `process_summary`) ;
-    - une décision DMN : de même (`decision`, `decision_summary`, ticket 970e183d)."""
+    - une décision DMN : de même (`decision`, `decision_summary`, ticket 970e183d) ;
+    - les deux fichiers d'une séquence, le diagramme et son annexe : leur texte exact
+      (`sequence_text`, ticket b81d7bf6 ; None s'il n'est pas en UTF-8). Ce que la liste
+      en montre dépend des deux fichiers, et sa version est l'empreinte des deux fichiers
+      tels quels (`document_type_stores.sequence_content`) : les fins de ligne restent
+      celles du fichier ;
+    - un objet (ticket c56a976a) : le texte utile de sa description (`glossary_text`,
+      `definitions.matching`), où l'on repère les termes du glossaire à la lecture
+      (« Employé dans » de la fiche d'une définition) ; rien sans description, ni pour
+      un objet illisible."""
     from ossie_studio.cartographie.decision import (
         DECISION_SUFFIX,
         DECISIONS_DIR,
@@ -55,6 +65,7 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
         RULES_SUFFIX,
     )
     from ossie_studio.cartographie.process import PROCESS_SUFFIX, PROCESSES_DIR, process_summary
+    from ossie_studio.cartographie.sequence import ANNEX_SUFFIX, SEQUENCE_SUFFIX, SEQUENCES_DIR
 
     folder, _, name = path.rpartition("/")
     if folder == MODELS_DIR and name.endswith((MODEL_SUFFIX, GRAPHIC_SUFFIX)):
@@ -74,7 +85,41 @@ def file_facts(path: str, data: bytes) -> dict[str, Any] | None:
         except UnicodeDecodeError:
             return {DECISION_FACT: {"readable": False}}
         return {DECISION_FACT: decision_summary(text)}
+    # Une séquence (ticket b81d7bf6) : le texte exact de ses deux fichiers.
+    if folder == SEQUENCES_DIR and name.endswith((SEQUENCE_SUFFIX, ANNEX_SUFFIX)):
+        try:
+            return {SEQUENCE_FACT: data.decode("utf-8")}
+        except UnicodeDecodeError:
+            return {SEQUENCE_FACT: None}
+    if is_object_file(path):
+        return _description_facts(data)
     return None
+
+
+def is_object_file(path: str) -> bool:
+    """`cartographie/objets/<type>/<fichier>.yaml` : un objet, au chemin que lit
+    `read_cartographie` (et que reconnaît l'index, `doc_index/extract.py`)."""
+    parts = path.split("/")
+    return (
+        len(parts) == 4
+        and f"{parts[0]}/{parts[1]}" == OBJECTS_DIR
+        and parts[3].endswith(".yaml")
+        and len(parts[3]) > len(".yaml")
+    )
+
+
+def _description_facts(data: bytes) -> dict[str, Any] | None:
+    """Le texte utile de la description d'un objet (ticket c56a976a) ; None sans
+    description ou pour un objet illisible."""
+    from ossie_studio.cartographie.errors import CartographieError
+    from ossie_studio.cartographie.model import parse_object
+    from ossie_studio.definitions.matching import text_facts as glossary_facts
+
+    try:
+        documentation = parse_object(decoded_text(data)).documentation
+    except (CartographieError, UnicodeDecodeError):
+        return None
+    return glossary_facts(documentation) or None
 
 
 @dataclass(frozen=True)
@@ -165,13 +210,14 @@ class IndexedCartographie:
         fields = self.types.get(type_slug)
         return str(fields.get("archimate") or "") if fields is not None else None
 
-    def details_of(self, type_slug: str) -> str:
-        """Comme `Cartographie.details_of`."""
+    def details_of(self, type_slug: str) -> tuple[str, ...]:
+        """Comme `Cartographie.details_of`. L'index garde `x-details` en liste (ticket
+        2e089666), None si la clé est absente."""
         fields = self.types.get(type_slug)
         if fields is None:
-            return ""
-        archimate, declared = str(fields.get("archimate") or ""), str(fields.get("details") or "")
-        return effective_details(archimate, declared, self.migrated)
+            return ()
+        archimate = str(fields.get("archimate") or "")
+        return effective_details(archimate, details_value(fields.get("details")), self.migrated)
 
     def by_path(self) -> dict[str, IndexedObject]:
         """Comme `Cartographie.by_path`."""

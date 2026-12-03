@@ -1,0 +1,441 @@
+import { Suspense, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { api, sessionCapabilities } from '../apiClient'
+import type {
+  DefinitionDatasetLink,
+  DefinitionDetail,
+  DefinitionFieldLink,
+  DefinitionFields,
+  DefinitionObjectLink,
+} from '../apiClient'
+import { errorMessages } from '../errors'
+import { BusyButton } from '../components/BusyButton'
+import { ErrorList } from '../components/ErrorList'
+import { IconButton } from '../components/IconButton'
+import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
+import { MarkdownView } from '../components/MarkdownView'
+import { NoBranchNote } from '../components/NoBranchNote'
+import { useSession } from '../hooks'
+import { lazyChunk } from '../lazyChunk'
+import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
+import { useWorkspace } from '../workspace'
+import { DefinitionDataEditor, DefinitionDataReading } from './DefinitionData'
+import { DefinitionObjectsEditor, DefinitionObjectsReading } from './DefinitionObjects'
+import { DefinitionUsagesSection } from './DefinitionUsages'
+import { DefinitionPropertiesReading } from './PropertyDefinition'
+import { DEFINITIONS_QUERY, definitionProblemText } from './DefinitionsPage'
+import { DEFINITIONS_PATH, definitionPath } from './paths'
+
+// Fiche d'une définition (epic « Définitions d'entreprise » b4ec4298, ticket 2b3be079) :
+// en lecture d'abord, « Modifier » passe en édition, « Supprimer » demande confirmation.
+// Le terme d'abord, la clé proposée depuis le terme et figée après la création (règle
+// des écrans : `LabelSlugFields`). La définition se rédige et se lit avec l'éditeur des
+// descriptions (BlockNote). Écritures dans le brouillon de la personne.
+
+const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
+const EDITOR_ID = 'definition'
+// Ce qui se relit après une écriture : la liste, la fiche et le brouillon.
+const INVALIDATED = [DEFINITIONS_QUERY, 'definition', 'draft', 'draftChanges']
+
+export function DefinitionPage() {
+  const { t } = useTranslation()
+  const ws = useWorkspace()
+  const { key } = useParams()
+  if (!ws.spaceId || !ws.branchId) {
+    return (
+      <main>
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+      </main>
+    )
+  }
+  return (
+    <UnsavedProvider>
+      <DefinitionScreen key={key ?? ''} spaceId={ws.spaceId} branchId={ws.branchId} definitionKey={key ?? null} />
+    </UnsavedProvider>
+  )
+}
+
+function DefinitionScreen({
+  spaceId,
+  branchId,
+  definitionKey,
+}: {
+  spaceId: string
+  branchId: string
+  definitionKey: string | null
+}) {
+  const { t } = useTranslation()
+  const detail = useQuery({
+    queryKey: ['definition', spaceId, branchId, definitionKey],
+    queryFn: () => api.getDefinition(spaceId, branchId, definitionKey!),
+    enabled: definitionKey !== null,
+  })
+  if (definitionKey !== null && !detail.data) {
+    return (
+      <main>
+        <div className="breadcrumb">
+          <Link to={DEFINITIONS_PATH}>{t('definitionsTitle')}</Link> › {definitionKey}
+        </div>
+        <ErrorList messages={detail.error ? errorMessages(t, detail.error) : []} />
+        {detail.isPending ? <p className="muted">{t('loading')}</p> : null}
+      </main>
+    )
+  }
+  return <DefinitionSheet spaceId={spaceId} branchId={branchId} detail={detail.data ?? null} />
+}
+
+function DefinitionSheet({
+  spaceId,
+  branchId,
+  detail,
+}: {
+  spaceId: string
+  branchId: string
+  detail: DefinitionDetail | null
+}) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const editable = sessionCapabilities(useSession().data).includes('definitions:write')
+  const isNew = detail === null
+  const [editing, setEditing] = useState(isNew)
+  const names = useLabelSlug(detail ? { label: detail.term, slug: detail.key } : undefined)
+  const [text, setText] = useState(detail?.text ?? '')
+  // Remonte l'éditeur (texte initial relu) quand on annule une modification.
+  const [editorRound, setEditorRound] = useState(0)
+  const [synonyms, setSynonyms] = useState<string[]>(detail?.synonyms ?? [])
+  const [domain, setDomain] = useState(detail?.domain ?? '')
+  const [owner, setOwner] = useState(detail?.owner ?? '')
+  // Objets de la cartographie concernés (ticket 8b25f7c6).
+  const [objects, setObjects] = useState<DefinitionObjectLink[]>(detail?.objects ?? [])
+  // Datasets de domaine et champs d'assets (ticket 68678a0d).
+  const [datasets, setDatasets] = useState<DefinitionDatasetLink[]>(detail?.datasets ?? [])
+  const [dataFields, setDataFields] = useState<DefinitionFieldLink[]>(detail?.fields ?? [])
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  // Les domaines déjà utilisés, proposés à la saisie.
+  const list = useQuery({
+    queryKey: [DEFINITIONS_QUERY, spaceId, branchId, '', ''],
+    queryFn: () => api.listDefinitions(spaceId, branchId),
+    enabled: editing,
+  })
+
+  const refs = objects.map((o) => o.ref)
+  const datasetRefs = datasets.map(({ domain, dataset }) => ({ domain, dataset }))
+  const fieldRefs = dataFields.map(({ source, asset, field }) => ({ source, asset, field }))
+  const dataKey = (d: DefinitionDatasetLink[], f: DefinitionFieldLink[]) =>
+    JSON.stringify([d.map((x) => [x.domain, x.dataset]), f.map((x) => [x.source, x.asset, x.field])])
+  const fields = (): DefinitionFields => ({
+    term: names.label.trim(),
+    text,
+    synonyms,
+    domain: domain.trim(),
+    owner: owner.trim(),
+    objects: refs,
+    datasets: datasetRefs,
+    fields: fieldRefs,
+  })
+  const dirty = isNew
+    ? Boolean(
+        names.label.trim() || text.trim() || synonyms.length || domain.trim() || owner.trim() || refs.length || datasets.length || dataFields.length,
+      )
+    : names.label !== detail.term ||
+      text !== detail.text ||
+      synonyms.join('\n') !== detail.synonyms.join('\n') ||
+      domain !== detail.domain ||
+      owner !== detail.owner ||
+      refs.join('\n') !== detail.objects.map((o) => o.ref).join('\n') ||
+      dataKey(datasets, dataFields) !== dataKey(detail.datasets, detail.fields)
+  const saveable = Boolean(names.label.trim()) && Boolean(text.trim()) && (!isNew || Boolean(names.finalSlug))
+
+  const invalidate = () => Promise.all(INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
+  const save = useMutation({
+    mutationFn: () =>
+      isNew
+        ? api.createDefinition(spaceId, branchId, { key: names.finalSlug, ...fields() })
+        : api.updateDefinition(spaceId, branchId, detail.key, fields()),
+    onSuccess: async (saved) => {
+      queryClient.setQueryData(['definition', spaceId, branchId, saved.key], saved)
+      if (isNew) {
+        release()
+        navigate(definitionPath(saved.key), { replace: true })
+        void invalidate()
+        return
+      }
+      setEditing(false)
+      await invalidate()
+    },
+  })
+  const remove = useMutation({
+    mutationFn: () => api.deleteDefinition(spaceId, branchId, detail?.key ?? ''),
+    onSuccess: async () => {
+      release()
+      navigate(DEFINITIONS_PATH)
+      void invalidate()
+    },
+    onError: () => setConfirmDelete(false),
+  })
+  const release = useUnsaved(
+    EDITOR_ID,
+    { label: detail?.term ?? t('definitionNewTitle'), dirty: editing && dirty, saveable },
+    () => save.mutateAsync(),
+  )
+  useSaveShortcut(() => EDITOR_ID)
+
+  const cancel = () => {
+    if (isNew) {
+      release()
+      navigate(DEFINITIONS_PATH)
+      return
+    }
+    names.load(detail.term, detail.key)
+    setText(detail.text)
+    setSynonyms(detail.synonyms)
+    setDomain(detail.domain)
+    setOwner(detail.owner)
+    setObjects(detail.objects)
+    setDatasets(detail.datasets)
+    setDataFields(detail.fields)
+    setEditorRound((n) => n + 1)
+    save.reset()
+    setEditing(false)
+  }
+
+  const title = isNew ? names.label.trim() || t('definitionNewTitle') : editing ? names.label : detail.term
+  return (
+    <main>
+      <div className="breadcrumb">
+        <Link to={DEFINITIONS_PATH}>{t('definitionsTitle')}</Link> › {isNew ? t('definitionNewTitle') : detail.term}
+      </div>
+      <div className="row page-head">
+        <div>
+          <h1 className="page-title">{title}</h1>
+          <div className="carto-type-head">
+            {!isNew ? <span className="pill carto-key">{detail.key}</span> : null}
+            {!isNew && detail.domain ? <span className="carto-layer-chip">{detail.domain}</span> : null}
+            {detail?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
+            {detail?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
+          </div>
+        </div>
+        {editable ? (
+          <div className="page-actions">
+            {!editing ? (
+              <>
+                <button type="button" className="btn" onClick={() => setEditing(true)}>
+                  {t('definitionEdit')}
+                </button>
+                {confirmDelete ? (
+                  <>
+                    <span className="muted small">{t('definitionDeleteConfirm')}</span>
+                    <BusyButton
+                      type="button"
+                      className="btn btn-danger"
+                      busy={remove.isPending}
+                      busyText={t('definitionDeleting')}
+                      onClick={() => remove.mutate()}
+                    >
+                      {t('definitionDeleteYes')}
+                    </BusyButton>
+                    <button type="button" className="btn" onClick={() => setConfirmDelete(false)}>
+                      {t('cancelEdit')}
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="btn" onClick={() => setConfirmDelete(true)}>
+                    {t('definitionDelete')}
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button type="button" className="btn" onClick={cancel}>
+                  {t('refCancel')}
+                </button>
+                <BusyButton
+                  type="button"
+                  className="btn btn-primary"
+                  busy={save.isPending}
+                  busyText={t('refSaveBusy')}
+                  disabled={!dirty || !saveable}
+                  onClick={() => save.mutate()}
+                >
+                  {isNew ? t('definitionCreate') : t('refSave')}
+                </BusyButton>
+              </>
+            )}
+          </div>
+        ) : null}
+      </div>
+      <ErrorList messages={[...(save.error ? errorMessages(t, save.error) : []), ...(remove.error ? errorMessages(t, remove.error) : [])]} />
+      {detail && detail.problems.length > 0 ? (
+        <ul className="carto-model-warn">
+          {detail.problems.map((p, i) => (
+            <li key={`${p.code}-${i}`}>{definitionProblemText(t, p)}</li>
+          ))}
+        </ul>
+      ) : null}
+      {editing ? (
+        <section className="panel carto-section stack" aria-label={t('definitionIdentity')}>
+          <LabelSlugFields
+            idPrefix="definition"
+            state={names}
+            labelText={t('definitionTerm')}
+            slugText={t('definitionKey')}
+            slugLocked={!isNew}
+          />
+          <div className="field">
+            <span className="field-label">
+              {t('definitionText')} <span className="text-danger">*</span>
+            </span>
+            <div className="carto-doc">
+              <Suspense fallback={<p className="muted">{t('loading')}</p>}>
+                <MarkdownEditor
+                  key={editorRound}
+                  initial={text}
+                  label={t('definitionText')}
+                  onReady={() => undefined}
+                  onChange={setText}
+                />
+              </Suspense>
+            </div>
+          </div>
+          <SynonymsEditor value={synonyms} onChange={setSynonyms} />
+          <div className="form-grid">
+            <div className="field">
+              <label className="field-label" htmlFor="definition-domain">
+                {t('definitionDomain')}
+              </label>
+              <input
+                id="definition-domain"
+                className="input"
+                list="definition-domains"
+                value={domain}
+                onChange={(e) => setDomain(e.target.value)}
+              />
+              <datalist id="definition-domains">
+                {(list.data?.domains ?? []).map((d) => (
+                  <option key={d} value={d} />
+                ))}
+              </datalist>
+              <span className="field-hint">{t('definitionDomainHint')}</span>
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor="definition-owner">
+                {t('definitionOwner')}
+              </label>
+              <input id="definition-owner" className="input" value={owner} onChange={(e) => setOwner(e.target.value)} />
+              <span className="field-hint">{t('definitionOwnerHint')}</span>
+            </div>
+          </div>
+          <DefinitionObjectsEditor spaceId={spaceId} branchId={branchId} value={objects} onChange={setObjects} />
+          <DefinitionDataEditor
+            spaceId={spaceId}
+            branchId={branchId}
+            datasets={datasets}
+            fields={dataFields}
+            onDatasets={setDatasets}
+            onFields={setDataFields}
+          />
+        </section>
+      ) : (
+        <DefinitionReading spaceId={spaceId} branchId={branchId} detail={detail!} />
+      )}
+    </main>
+  )
+}
+
+function DefinitionReading({ spaceId, branchId, detail }: { spaceId: string; branchId: string; detail: DefinitionDetail }) {
+  const { t } = useTranslation()
+  return (
+    <>
+      <section className="panel carto-section" aria-label={t('definitionText')}>
+        <h2 className="carto-detail-title">{t('definitionText')}</h2>
+        <div className="carto-doc">
+          <MarkdownView markdown={detail.text} label={t('definitionText')} />
+        </div>
+      </section>
+      <section className="panel carto-section" aria-label={t('definitionDetails')}>
+        <h2 className="carto-detail-title">{t('definitionDetails')}</h2>
+        <dl className="ref-import-run-facts">
+          <dt>{t('definitionSynonyms')}</dt>
+          <dd>
+            {detail.synonyms.length > 0 ? (
+              <span className="pg-chips">
+                {detail.synonyms.map((s) => (
+                  <span key={s} className="pg-tag">
+                    {s}
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span className="muted">—</span>
+            )}
+          </dd>
+          <dt>{t('definitionDomain')}</dt>
+          <dd>{detail.domain || <span className="muted">—</span>}</dd>
+          <dt>{t('definitionOwner')}</dt>
+          <dd>{detail.owner || <span className="muted">—</span>}</dd>
+        </dl>
+      </section>
+      <DefinitionObjectsReading objects={detail.objects} />
+      {/* Où le terme est employé, repéré à l'enregistrement des textes (ticket c56a976a). */}
+      <DefinitionUsagesSection spaceId={spaceId} branchId={branchId} definitionKey={detail.key} />
+      <DefinitionDataReading datasets={detail.datasets} fields={detail.fields} />
+      <DefinitionPropertiesReading properties={detail.properties ?? []} />
+    </>
+  )
+}
+
+/** Les synonymes et abréviations : une liste de textes, ajoutés un à un. */
+function SynonymsEditor({ value, onChange }: { value: string[]; onChange: (next: string[]) => void }) {
+  const { t } = useTranslation()
+  const [draft, setDraft] = useState('')
+  const add = () => {
+    const text = draft.trim()
+    if (!text) return
+    if (!value.some((v) => v.toLowerCase() === text.toLowerCase())) onChange([...value, text])
+    setDraft('')
+  }
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor="definition-synonym">
+        {t('definitionSynonyms')}
+      </label>
+      {value.length > 0 ? (
+        <span className="pg-chips pg-chips-edit">
+          {value.map((s, i) => (
+            <span key={s} className="pg-tag pg-chip">
+              {s}
+              <IconButton
+                icon="remove"
+                plain
+                label={t('definitionSynonymRemove', { value: s })}
+                onClick={() => onChange(value.filter((_, j) => j !== i))}
+              />
+            </span>
+          ))}
+        </span>
+      ) : null}
+      <div className="row">
+        <input
+          id="definition-synonym"
+          className="input"
+          value={draft}
+          placeholder={t('definitionSynonymPlaceholder')}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              add()
+            }
+          }}
+        />
+        <button type="button" className="btn btn-sm" disabled={!draft.trim()} onClick={add}>
+          {t('definitionSynonymAdd')}
+        </button>
+      </div>
+      <span className="field-hint">{t('definitionSynonymsHint')}</span>
+    </div>
+  )
+}

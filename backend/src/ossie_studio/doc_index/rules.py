@@ -231,9 +231,9 @@ class CartoRule:
     permise par les règles effectives du type source, clés en double…), puis, avec le
     même espace lu, les modèles (fichier, règles, graphique), les processus BPMN
     (ticket 8b97e443 ; sans le contrôle XSD, trop lourd pour chaque passe) et les
-    décisions DMN (ticket c68594d6), puis les diagrammes de séquence (ticket 587af259 :
-    l'en-tête Mermaid et les références de l'annexe ; la lecture complète du Mermaid
-    attend le parseur du paquet urban-sequence). Un fichier
+    décisions DMN (ticket c68594d6), puis les diagrammes de séquence (ticket b81d7bf6 : le
+    Mermaid lu par le parseur du paquet urban-sequence, les références de l'annexe, que
+    la règle des références de l'index ne contrôle pas pour une séquence). Un fichier
     de règles partagé par plusieurs modèles ne donne qu'une ligne par problème."""
 
     name = "carto"

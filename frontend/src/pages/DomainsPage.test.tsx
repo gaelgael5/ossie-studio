@@ -39,7 +39,7 @@ const MANUAL = {
 function setup(
   url: string,
   domains: unknown[] = [],
-  options: { detail?: unknown; impactsOnce?: boolean } = {},
+  options: { detail?: unknown; impactsOnce?: boolean; capabilities?: string[]; definitions?: unknown[] } = {},
 ) {
   let impacts = options.impactsOnce ?? false
   const calls: { method: string; path: string; body?: string }[] = []
@@ -69,7 +69,9 @@ function setup(
         }
       } else if (path.includes('/referentiel-link')) {
         body = { ok: true, fields: ['code'] }
-      } else if (path === '/api/session') body = { authenticated: true, capabilities: ['curation:read', 'curation:write'] }
+      } else if (path === '/api/session') body = { authenticated: true, capabilities: options.capabilities ?? ['curation:read', 'curation:write'] }
+      else if (path.startsWith('/api/spaces/s1/branches/b1/definitions?'))
+        body = { definitions: options.definitions ?? [], problems: [], domains: [], total: 1 }
       else if (path === BASE && method === 'GET') body = { domains }
       else if (path === BASE) body = { ...DETAIL, datasets: undefined }
       else if (path === `${BASE}/expedition` && method === 'PATCH') body = { ...DETAIL, ...JSON.parse(String(init?.body)) }
@@ -93,6 +95,32 @@ function setup(
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
+  it('les définitions qui citent un dataset, avec `definitions:read` (ticket 68678a0d)', async () => {
+    const actif = {
+      key: 'client-actif',
+      term: 'Client actif',
+      excerpt: 'A commandé dans les douze derniers mois.',
+      cited_datasets: ['Customer'],
+    }
+    const calls = setup('/domaines/expedition', [], {
+      capabilities: ['curation:read', 'definitions:read'],
+      definitions: [actif],
+    })
+    const link = await screen.findByRole('link', { name: 'Client actif' })
+    expect(link).toHaveAttribute('href', '/definitions/client-actif')
+    expect(link).toHaveAttribute('title', 'A commandé dans les douze derniers mois.')
+    expect(link.closest('div')).toHaveTextContent('Définition : Client actif')
+    expect(screen.getAllByRole('link', { name: 'Client actif' })).toHaveLength(1)
+    expect(calls.some((c) => c.path === '/api/spaces/s1/branches/b1/definitions?dataset_domain=expedition')).toBe(true)
+  })
+
+  it('sans `definitions:read` : ni définitions ni appel à leur API (ticket 68678a0d)', async () => {
+    const calls = setup('/domaines/expedition', [], { definitions: [{ key: 'a', term: 'A', excerpt: '', cited_datasets: ['Order'] }] })
+    expect(await screen.findByText('Datasets virtuels (2)')).toBeInTheDocument()
+    expect(screen.queryByText(/Définition :/)).not.toBeInTheDocument()
+    expect(calls.some((c) => c.path.includes('/definitions'))).toBe(false)
+  })
+
   it('liste vide puis création', async () => {
     const calls = setup('/domaines')
     expect(await screen.findByText(/Aucun domaine/)).toBeInTheDocument()

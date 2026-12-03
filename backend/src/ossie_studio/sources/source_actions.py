@@ -27,6 +27,7 @@ import httpx
 import structlog
 
 from ossie_studio.api.branches import space_credentials
+from ossie_studio.branch_watch.store import db_delete_source_watch, db_record_collect
 from ossie_studio.connections.service import (
     db_get_connection_by_slug,
     resolve_connection_token,
@@ -260,9 +261,11 @@ async def forget_source(
     l'index de collecte partent avec elle. Jamais appelée à la suppression d'une
     source publiée, qui n'existe encore que dans un brouillon (ticket 822c2080) :
     ces données sont partagées par la branche, et la source doit garder son index
-    tant que sa suppression n'est pas publiée."""
+    tant que sa suppression n'est pas publiée. Sa surveillance part aussi (ticket
+    ccb505f1) : le flux suivait la copie descendue."""
     await downloader.remove(space_id, slug)
     await db_delete_scan_files(conn, space_id=space_id, branch_slug=branch_slug, source_slug=slug)
+    await db_delete_source_watch(conn, space_id, slug)
 
 
 def removed_source_slugs(paths_deleted: Iterable[str]) -> list[str]:
@@ -473,6 +476,17 @@ async def collect(
             )
         except CollectionError as exc:
             raise collect_error(exc.code) from None
+        # Surveillance (ticket ccb505f1) : la copie collectée est à la tête de la branche,
+        # le signalement « À mettre à jour » tombe ; la cible suit le manifeste collecté.
+        await db_record_collect(
+            conn,
+            space_id=space_id,
+            source_slug=slug,
+            commit=report.source_commit,
+            connection_slug=manifest.connection,
+            repository=str(manifest.parameters.get("repository", "")),
+            branch=str(manifest.parameters.get("branch", "")),
+        )
     elif manifest.type in DB_TYPES:
         db = await db_get_db_connection_by_slug(conn, manifest.connection)
         if db is None or db.engine != manifest.type:

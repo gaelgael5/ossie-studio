@@ -33,7 +33,21 @@ gouvernance (ticket bb279dd6) : le texte de ses fichiers (`governance/files.py`)
 les modèles de la cartographie (ticket 3ad04bfc) : le texte des modèles, graphiques et
 règles, et ce que la liste des processus montre d'un BPMN (`cartographie/indexed.py`).
 Pour l'espace Contrats (ticket 050b96ea) : le texte des manifestes et des documents
-rédigés (`contrats/indexed.py`).
+rédigés (`contrats/indexed.py`). Pour le glossaire (ticket c56a976a) : le texte utile de
+la description d'un objet et d'un document rédigé (`glossary_text`,
+`definitions/matching.py`) ; la correspondance avec les termes se calcule à la lecture
+(`definitions/mentions.py`).
+
+**Diagrammes** (ticket ee2949c2) : une copie de diagramme PlantUML ou Mermaid de
+`raw/diagrams/` est un document `diagramme_raw` ; ses champs gardent le format, le
+genre, le fichier d'origine, ses éléments nommés et son texte, pour qu'une recherche sur
+un nom de composant trouve les diagrammes qui le citent (`sources/diagrams.py`).
+
+**Séquences** (ticket b81d7bf6) : une séquence de la cartographie est un couple de
+fichiers, chacun indexé comme le document `sequence` de sa clé : le diagramme Mermaid
+(`.mmd`) porte la clé ; l'annexe (`.extend.yaml`) porte le nom, l'objet détaillé et les
+références vers la cartographie. Pour la liste, l'index garde le texte exact des deux
+fichiers (`cartographie/indexed.py`).
 
 **Cartographie** (ticket 06171fd3, la recherche passe par l'index) : un type et un objet
 sont aussi lus par le service de la cartographie (`parse_type`, `parse_object`), aux
@@ -56,7 +70,11 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 17  # 17 : espace Contrats (ticket 050b96ea)
+# 18 : `x-details` d'un type gardé en liste (ticket 2e089666) ; diagrammes PlantUML et
+# Mermaid (ticket ee2949c2). 19 : diagrammes de séquence de la cartographie (ticket
+# b81d7bf6). 20 : texte utile des descriptions d'objets et des documents rédigés des
+# contrats, pour le glossaire (ticket c56a976a).
+INDEXER_VERSION = 20
 
 ANY_TYPE = "*"
 
@@ -155,8 +173,9 @@ def _carto_type(m: re.Match[str], data: bytes) -> IndexedFile:
             title=ctype.title,
             archimate=ctype.archimate,
             properties=len(ctype.properties),
-            # `x-details` tel qu'écrit (ticket 2b16e67b) ; l'effectif dépend du repère.
-            details=ctype.details,
+            # `x-details` tel qu'écrit, en liste (tickets 2b16e67b et 2e089666 ; None : clé
+            # absente) ; l'effectif dépend du repère.
+            details=list(ctype.details) if ctype.details is not None else None,
         )
     document = IndexedDocument(
         "carto_type", {"slug": slug}, _text(doc.get("title")) or slug, fields
@@ -286,6 +305,47 @@ def _decision(m: re.Match[str], data: bytes) -> IndexedFile:
     return IndexedFile([document], [doc_key("decision", key)], refs)
 
 
+def _sequence(m: re.Match[str], data: bytes) -> IndexedFile:
+    """Le diagramme d'une séquence (`<clé>.mmd`, ticket b81d7bf6) : le document `sequence`
+    de sa clé, qu'il porte ; lisible ou non par le parseur du paquet urban-sequence. Son
+    nom, l'objet qu'il détaille et ses liens vivent dans l'annexe (`_sequence_annex`)."""
+    from ossie_studio.cartographie.sequence import is_sequence_diagram
+
+    key = m["stem"].upper()
+    try:
+        readable = is_sequence_diagram(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        readable = False
+    fields = {"part": "diagram", "readable": readable}
+    document = IndexedDocument("sequence", {"key": key}, key, fields)
+    return IndexedFile([document], [doc_key("sequence", key)], [])
+
+
+def _sequence_annex(m: re.Match[str], data: bytes) -> IndexedFile:
+    """L'annexe d'une séquence (`<clé>.extend.yaml`, ticket b81d7bf6) : le même document
+    `sequence`, car c'est elle qui porte le nom (la recherche retrouve la séquence par son
+    nom) et l'objet détaillé. Elle cite l'objet détaillé, les objets liés au diagramme et
+    ceux des participants et des messages. La clé `sequence:<CLÉ>` reste au diagramme :
+    une annexe seule n'est pas une séquence.
+
+    Ces références ne passent pas par la règle des références de l'index (le type de
+    document ne la déclare pas) : la règle « carto » les contrôle déjà, avec le diagramme
+    (entrée orpheline, clé seule retrouvée), sans les signaler deux fois."""
+    from ossie_studio.cartographie.errors import CartographieError
+    from ossie_studio.cartographie.sequence import annex_sequence, parse_annex
+
+    key = m["stem"].upper()
+    try:
+        sequence = annex_sequence(parse_annex(data.decode("utf-8")))
+    except (CartographieError, UnicodeDecodeError):
+        fields: dict[str, Any] = {"part": "annex", "readable": False}
+        return IndexedFile([IndexedDocument("sequence", {"key": key}, key, fields)])
+    refs = [ref for d in sequence.designations() if (ref := carto_ref(d))]
+    fields = {"part": "annex", "readable": True, "detail_of": sequence.detail_of}
+    document = IndexedDocument("sequence", {"key": key}, sequence.name or key, fields)
+    return IndexedFile([document], [], refs)
+
+
 def _referentiel_modele(m: re.Match[str], data: bytes) -> IndexedFile:
     name = m["name"]
     doc = _mapping(_yaml(data))
@@ -339,6 +399,45 @@ def _raw_extend(m: re.Match[str], data: bytes) -> IndexedFile:
     keys = [doc_key("extension_raw", source, schema)]
     refs = [doc_key("schema_raw", source, schema)]
     return IndexedFile([document], keys, refs)
+
+
+DIAGRAM_DOCUMENT_TYPE = "diagramme_raw"
+# Texte d'un diagramme gardé dans l'index, au plus (un diagramme fait d'ordinaire
+# quelques Ko ; au-delà, le début suffit à la recherche).
+DIAGRAM_TEXT_MAX = 100_000
+
+
+def _raw_diagram(m: re.Match[str], data: bytes) -> IndexedFile:
+    """Une copie de diagramme (ticket ee2949c2) : un document par copie, relu par le
+    parseur de son format ; il porte son texte et ses éléments nommés."""
+    # Import local : les parseurs importent le socle des collectes.
+    from ossie_studio.parsers.diagrams import analyze_copy
+
+    source, path = m["source"], m["path"]
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return IndexedFile()
+    facts = analyze_copy(path, text)
+    if facts is None:
+        return IndexedFile()
+    name = facts.title or f"{facts.origin.rsplit('/', 1)[-1]} #{facts.block}"
+    fields: dict[str, Any] = {
+        "format": facts.format,
+        "kind": facts.kind,
+        "origin": facts.origin,
+        "block": facts.block,
+        "title": facts.title,
+        "elements": list(facts.elements),
+        "participants": [p.label for p in facts.participants],
+        "error": facts.error,
+        "text": text[:DIAGRAM_TEXT_MAX],
+    }
+    document = IndexedDocument(
+        DIAGRAM_DOCUMENT_TYPE, {"source": source, "path": path}, name, fields
+    )
+    keys = [doc_key(DIAGRAM_DOCUMENT_TYPE, source, path)]
+    return IndexedFile([document], keys, [doc_key("source", source)])
 
 
 def _module_view(m: re.Match[str], data: bytes) -> IndexedFile:
@@ -462,6 +561,11 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
     ),
     (re.compile(r"^cartographie/processus/(?P<stem>[a-z0-9-]+)\.bpmn$"), _processus),
     (re.compile(r"^cartographie/decisions/(?P<stem>[a-z0-9-]+)\.dmn$"), _decision),
+    (re.compile(r"^cartographie/sequences/(?P<stem>[a-z0-9-]+)\.mmd$"), _sequence),
+    (
+        re.compile(r"^cartographie/sequences/(?P<stem>[a-z0-9-]+)\.extend\.yaml$"),
+        _sequence_annex,
+    ),
     (
         re.compile(rf"^referentiels/(?P<name>{_SLUG})/modele\.schema\.yaml$"),
         _referentiel_modele,
@@ -469,6 +573,12 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
     (re.compile(rf"^referentiels/(?P<name>{_SLUG})/valeurs\.json$"), _referentiel_valeurs),
     (re.compile(rf"^referentiels/(?P<name>{_SLUG})/modele\.extend\.yaml$"), _referentiel_extend),
     (re.compile(rf"^sources/(?P<source>{_SLUG})/manifest\.yaml$"), _source),
+    (
+        re.compile(
+            rf"^sources/(?P<source>{_SLUG})/raw/diagrams/(?P<path>(?:[^/]+/)+[1-9][0-9]*\.(?:puml|mmd))$"
+        ),
+        _raw_diagram,
+    ),
     (
         re.compile(
             rf"^sources/(?P<source>{_SLUG})/raw/(?P<folder>(?:[^/]+/)*)(?P<stem>[^/]+)\.extend\.yaml$"

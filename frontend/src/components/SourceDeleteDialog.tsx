@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
 import { useSession } from '../hooks'
-import { ApiRequestError, errorMessages } from '../errors'
+import { ApiRequestError, errorMessages, isLostResponse } from '../errors'
 import { BusyButton } from './BusyButton'
 import { ErrorList } from './ErrorList'
 import { IconButton } from './IconButton'
@@ -18,8 +18,6 @@ import { IconButton } from './IconButton'
 // cochée, car c'est le seul geste qui garde le contenu et laisse publier ; décochée, la
 // publication sera refusée jusqu'à la migration ou au retrait de la version. La
 // suppression va dans le brouillon.
-
-const UNCERTAIN = new Set(['server_unreadable', 'server_unreachable', 'source_not_found'])
 
 export function SourceDeleteDialog({
   spaceId,
@@ -65,7 +63,8 @@ export function SourceDeleteDialog({
     // essai) répond « introuvable » : dans ces cas, la liste est relue pour montrer
     // l'état réel au lieu de laisser recommencer sur une source qui n'existe plus.
     onError: async (error) => {
-      if (error instanceof ApiRequestError && UNCERTAIN.has(error.body.error)) await onRefresh?.()
+      const gone = error instanceof ApiRequestError && error.body.error === 'source_not_found'
+      if (isLostResponse(error) || gone) await onRefresh?.()
     },
   })
   const data = impacts.data

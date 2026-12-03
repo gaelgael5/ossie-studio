@@ -18,6 +18,7 @@ import { TriRulesEditor, useTriRules } from '../components/TriRulesEditor'
 import { ClassBadges } from '../components/ClassBadges'
 import { useReadingMode } from '../readingMode'
 import { IconButton } from '../components/IconButton'
+import { WatchBadge } from '../components/BranchWatch'
 
 // Types que le serveur sait collecter (sources/manifest.py) : les bases en
 // étaient absentes, leur ligne n'avait pas de lien « Collecter » (0d85e746).
@@ -275,9 +276,12 @@ export function SourcesPage() {
                       <td className="muted">{source.ok ? whatIsRead(source, t) : ''}</td>
                       <td>
                         {source.ok ? (
-                          <span className="pill text-ok">
-                            {t('sourceValid')}
-                          </span>
+                          <div className="row">
+                            <span className="pill text-ok">
+                              {t('sourceValid')}
+                            </span>
+                            <WatchBadge watch={source.watch} />
+                          </div>
                         ) : (
                           <span className="text-danger">
                             {t(`fields.${source.error}`, {

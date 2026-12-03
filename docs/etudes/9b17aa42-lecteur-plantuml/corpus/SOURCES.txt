@@ -1,0 +1,161 @@
+Corpus du banc des genres (étude 9b17aa42) : un diagramme PlantUML réel par genre (quatre pour
+l'activité).
+Chaque fichier est une copie locale, non modifiée sauf mention, d'un fichier public.
+Il garde la licence de son dépôt d'origine (MIT, Apache-2.0 ou BSD-2-Clause), dont le
+texte se trouve dans ce dépôt d'origine. Copies faites le 3 décembre 2026.
+
+classes.puml
+  genre    : Classes
+  source   : microsoft/XStudio, agent/doc/UML/package_scanner_design.puml
+  adresse  : https://github.com/microsoft/XStudio/blob/main/agent/doc/UML/package_scanner_design.puml
+  licence  : MIT
+
+objets.puml
+  genre    : Objets
+  source   : bschwarz/puml-themes, examples/object-ex2.puml
+  adresse  : https://github.com/bschwarz/puml-themes/blob/master/examples/object-ex2.puml
+  licence  : MIT
+
+etats.puml
+  genre    : États
+  source   : tarantool/cartridge, rst/uml/state-machine.puml
+  adresse  : https://github.com/tarantool/cartridge/blob/master/rst/uml/state-machine.puml
+  licence  : BSD-2-Clause
+
+entite-relation.puml
+  genre    : Entité-relation
+  source   : alfa-yohannis/web-development-with-elixir, UAS/entity.puml
+  adresse  : https://github.com/alfa-yohannis/web-development-with-elixir/blob/main/UAS/entity.puml
+  licence  : MIT
+
+chen.puml
+  genre    : Entité-relation (notation de Chen)
+  source   : Gydanel/bd2-tpo, despegar_der.puml
+  adresse  : https://github.com/Gydanel/bd2-tpo/blob/main/despegar_der.puml
+  licence  : MIT
+
+gantt.puml
+  genre    : Gantt
+  source   : bschwarz/puml-themes, examples/gantt-ex.puml
+  adresse  : https://github.com/bschwarz/puml-themes/blob/master/examples/gantt-ex.puml
+  licence  : MIT
+
+mindmap.puml
+  genre    : Mindmap
+  source   : cfig/Android_boot_image_editor, doc/Pixel6_vbmeta.puml
+  adresse  : https://github.com/cfig/Android_boot_image_editor/blob/master/doc/Pixel6_vbmeta.puml
+  licence  : Apache-2.0
+
+wbs.puml
+  genre    : WBS
+  source   : bschwarz/puml-themes, examples/wbs-ex.puml
+  adresse  : https://github.com/bschwarz/puml-themes/blob/master/examples/wbs-ex.puml
+  licence  : MIT
+
+activite.puml
+  genre    : Activité (nouvelle syntaxe)
+  source   : phpDocumentor/phpDocumentor, docs/internals/flow.puml
+  adresse  : https://github.com/phpDocumentor/phpDocumentor/blob/master/docs/internals/flow.puml
+  licence  : MIT
+
+activite-2.puml
+  genre    : Activité (nouvelle syntaxe, 2e exemple)
+  source   : hyperledger-indy/indy-plenum, docs/source/diagrams/read-requests.puml
+  adresse  : https://github.com/hyperledger-indy/indy-plenum/blob/main/docs/source/diagrams/read-requests.puml
+  licence  : Apache-2.0
+
+activite-3.puml
+  genre    : Activité (nouvelle syntaxe, 3e exemple)
+  source   : kubernetes-sigs/cluster-api-provider-vsphere, docs/design/cloud-init-networking.puml
+  adresse  : https://github.com/kubernetes-sigs/cluster-api-provider-vsphere/blob/main/docs/design/cloud-init-networking.puml
+  licence  : Apache-2.0
+
+activite-ancienne.puml
+  genre    : Activité (ancienne syntaxe)
+  source   : jbangdev/jbang, pipelines.puml
+  adresse  : https://github.com/jbangdev/jbang/blob/main/pipelines.puml
+  licence  : MIT
+
+cas-utilisation.puml
+  genre    : Cas d'utilisation
+  source   : igor-suhorukov/openstreetmap_h3, Usecase.puml
+  adresse  : https://github.com/igor-suhorukov/openstreetmap_h3/blob/master/Usecase.puml
+  licence  : Apache-2.0
+
+deploiement.puml
+  genre    : Déploiement
+  source   : open-experiments/agent-exchange, docs/a2a-integration/diagrams/08-gcp-deployment.puml
+  adresse  : https://github.com/open-experiments/agent-exchange/blob/main/docs/a2a-integration/diagrams/08-gcp-deployment.puml
+  licence  : MIT
+
+reseau-nwdiag.puml
+  genre    : Réseau (nwdiag)
+  source   : resolvetosavelives/benchmarks, docs/azure_network_diagram.puml
+  adresse  : https://github.com/resolvetosavelives/benchmarks/blob/main/docs/azure_network_diagram.puml
+  licence  : MIT
+
+json.puml
+  genre    : JSON
+  source   : bschwarz/puml-themes, examples/json-ex.puml
+  adresse  : https://github.com/bschwarz/puml-themes/blob/master/examples/json-ex.puml
+  licence  : MIT
+
+yaml.puml
+  genre    : YAML
+  source   : microsoft/XStudio, gradle_plugin/doc/UML/gradle_plugin_yaml_config_design.puml
+  adresse  : https://github.com/microsoft/XStudio/blob/main/gradle_plugin/doc/UML/gradle_plugin_yaml_config_design.puml
+  licence  : MIT
+
+timing.puml
+  genre    : Timing
+  source   : alliecatowo/puml, docs/examples/timing/06_robust_states_value_annotations.puml
+  adresse  : https://github.com/alliecatowo/puml/blob/main/docs/examples/timing/06_robust_states_value_annotations.puml
+  licence  : MIT
+
+salt.puml
+  genre    : Salt (maquette d'écran)
+  source   : jaegertracing/jaeger-ui, docs/rfc/0009/cluster.puml
+  adresse  : https://github.com/jaegertracing/jaeger-ui/blob/main/docs/rfc/0009/cluster.puml
+  licence  : Apache-2.0
+
+ditaa.puml
+  genre    : ditaa
+  source   : MarkBind/markbind, docs/userGuide/diagrams/ditaa.puml
+  adresse  : https://github.com/MarkBind/markbind/blob/master/docs/userGuide/diagrams/ditaa.puml
+  licence  : MIT
+
+ebnf.puml
+  genre    : EBNF
+  source   : OmniOneID/did-doc-architecture, docs/concepts/plantuml/ebnf.puml
+  adresse  : https://github.com/OmniOneID/did-doc-architecture/blob/main/docs/concepts/plantuml/ebnf.puml
+  licence  : Apache-2.0
+
+regex.puml
+  genre    : Expression régulière
+  source   : exemple écrit pour l'étude (aucun exemple réel sous licence permissive trouvé)
+  licence  : même licence que ce dépôt
+
+chronologie.puml
+  genre    : Chronologie
+  source   : alliecatowo/puml, docs/examples/chronology/01_events.puml
+  adresse  : https://github.com/alliecatowo/puml/blob/main/docs/examples/chronology/01_events.puml
+  licence  : MIT
+
+archimate.puml
+  genre    : ArchiMate (bibliothèque archimate)
+  source   : epigrapho/gaalafis, documentation/design/diagrams/functions.puml
+  adresse  : https://github.com/epigrapho/gaalafis/blob/main/documentation/design/diagrams/functions.puml
+  licence  : MIT
+  note     : extrait du fichier d'origine (un seul bloc @startuml … @enduml)
+
+formules.puml
+  genre    : Formules (LaTeX)
+  source   : phoswald/sample-documentation, plantuml/docs/puml/math-latex.puml
+  adresse  : https://github.com/phoswald/sample-documentation/blob/master/plantuml/docs/puml/math-latex.puml
+  licence  : Apache-2.0
+
+c4-dynamique.puml
+  genre    : C4 dynamique
+  source   : plantuml-stdlib/C4-PlantUML, samples/C4_Dynamic Diagram Sample - message bus.puml
+  adresse  : https://github.com/plantuml-stdlib/C4-PlantUML/blob/master/samples/C4_Dynamic Diagram Sample - message bus.puml
+  licence  : MIT

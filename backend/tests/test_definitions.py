@@ -1,0 +1,361 @@
+"""La section « Définitions » : le glossaire métier dans le brouillon (ticket docflow
+2b3be079, epic « Définitions d'entreprise » b4ec4298).
+
+Un fichier par définition (`definitions/<clé>.yaml`), écrit dans le brouillon puis
+publié ; unicité des termes et des synonymes sans casse ni accents ; validation avant
+publication ; capacités `definitions:read` / `definitions:write`.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+
+from ossie_studio.authz.catalog import ALL_CAPABILITIES, SPACE_SCOPED
+from ossie_studio.authz.paths import write_capabilities
+from ossie_studio.definitions.format import (
+    Definition,
+    DefinitionError,
+    conflicts,
+    delete_definition,
+    dump_definition,
+    fold,
+    parse_definition,
+    read_definitions,
+    save_definition,
+)
+from ossie_studio.definitions.rules import DefinitionRule
+from tests.conftest import create_plain_user, login
+from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space, set_credential
+
+PASSWORD = "motdepasse-solide"
+
+ACTIF_PATH = "definitions/client-actif.yaml"
+ACTIF_FILE = "cle: client-actif\nterme: Client actif\ndefinition: x\n"
+
+CLIENT_ACTIF = {
+    "key": "client-actif",
+    "term": "Client actif",
+    "text": "Client ayant passé une commande dans les **12 derniers mois**.\n",
+    "synonyms": ["client en activité"],
+    "domain": "Ventes",
+    "owner": "Direction commerciale",
+}
+
+
+# --- Format ----------------------------------------------------------------------------------
+
+
+def test_fold_sans_casse_ni_accents() -> None:
+    assert fold("  Client   ACTIF ") == fold("client actif") == "client actif"
+    assert fold("Client en activité") == "client en activite"
+    assert fold("chiffre d\u2019affaires") == fold("Chiffre d'affaires")
+
+
+def test_ecriture_deterministe_et_relue(tmp_path: Path) -> None:
+    definition = Definition(
+        key="client-actif",
+        term="Client actif",
+        text="Ligne 1\n\nLigne 2\n",
+        synonyms=("client en activité",),
+        domain="Ventes",
+    )
+    text = dump_definition(definition)
+    assert text == (
+        "cle: client-actif\nterme: Client actif\ndefinition: |\n  Ligne 1\n\n  Ligne 2\n"
+        "synonymes:\n- client en activité\ndomaine: Ventes\n"
+    )
+    assert parse_definition(text) == (definition, ())
+    save_definition(tmp_path, definition, create=True)
+    assert (tmp_path / "definitions/client-actif.yaml").read_text(encoding="utf-8") == text
+
+
+def test_conflits_de_termes_et_de_synonymes() -> None:
+    actif = Definition("client-actif", "Client actif", "x", ("client en activité",))
+    assert [c.code for c in conflicts(Definition("b", "client ACTIF", "x"), [actif])] == [
+        "definition_term_duplicate"
+    ]
+    assert [c.code for c in conflicts(Definition("b", "Client en activite", "x"), [actif])] == [
+        "definition_term_is_synonym"
+    ]
+    assert [c.code for c in conflicts(Definition("b", "B", "x", ("Client Actif",)), [actif])] == [
+        "definition_synonym_is_term"
+    ]
+    # Elle-même (même clé) ne compte pas.
+    assert conflicts(actif, [actif]) == []
+
+
+def test_refus_a_l_ecriture(tmp_path: Path) -> None:
+    save_definition(tmp_path, Definition("client-actif", "Client actif", "x"), create=True)
+    cases: list[tuple[Definition, bool, str]] = [
+        (Definition("Mauvaise Clé", "T", "x"), True, "definition_key_invalid"),
+        (Definition("client-actif", "Autre", "x"), True, "definition_key_duplicate"),
+        (Definition("absente", "Autre", "x"), False, "definition_not_found"),
+        (Definition("vide", "  ", "x"), True, "definition_term_missing"),
+        (Definition("vide", "Vide", " \n"), True, "definition_text_missing"),
+        (Definition("double", "CLIENT ACTIF", "x"), True, "definition_term_duplicate"),
+    ]
+    for definition, create, code in cases:
+        with pytest.raises(DefinitionError) as refused:
+            save_definition(tmp_path, definition, create=create)
+        assert refused.value.code == code, definition
+    with pytest.raises(DefinitionError) as named:
+        save_definition(tmp_path, Definition("double", "client ACTIF", "x"), create=True)
+    assert named.value.args_dict == {
+        "key": "double",
+        "name": "client ACTIF",
+        "other": "Client actif",
+        "other_key": "client-actif",
+    }
+    delete_definition(tmp_path, "client-actif")
+    assert not (tmp_path / "definitions/client-actif.yaml").exists()
+
+
+def test_synonymes_nettoyes(tmp_path: Path) -> None:
+    written = save_definition(
+        tmp_path,
+        Definition(
+            "ca",
+            " CA ",
+            "Chiffre d'affaires",
+            (" ca ", "chiffre d'affaires", "", "Chiffre d\u2019affaires"),
+        ),
+        create=True,
+    )
+    assert (written.term, written.synonyms) == ("CA", ("chiffre d'affaires",))
+
+
+def _files(root: Path, files: dict[str, str]) -> Path:
+    for rel, content in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(content, encoding="utf-8")
+    return root
+
+
+def test_regle_de_validation_fichiers_modifies_a_la_main(tmp_path: Path) -> None:
+    """Fichier illisible (déjà signalé par la règle « fichier lisible »), terme vide,
+    clé ≠ nom du fichier, termes en double : erreurs sur le fichier en cause."""
+    root = _files(
+        tmp_path,
+        {
+            "definitions/casse.yaml": "cle: casse\nterme: [illisible\n",
+            "definitions/vide.yaml": "cle: vide\nterme: ''\ndefinition: x\n",
+            "definitions/ailleurs.yaml": "cle: autre\nterme: Ailleurs\ndefinition: x\n",
+            "definitions/a.yaml": "cle: a\nterme: Client actif\ndefinition: x\n",
+            "definitions/b.yaml": "cle: b\nterme: CLIENT ACTIF\ndefinition: x\n",
+        },
+    )
+    found = sorted((f.path, f.message_code, f.level) for f in DefinitionRule().check(root))
+    assert found == [
+        ("definitions/a.yaml", "definition_term_duplicate", "error"),
+        ("definitions/ailleurs.yaml", "definition_path_mismatch", "error"),
+        ("definitions/b.yaml", "definition_term_duplicate", "error"),
+        ("definitions/vide.yaml", "definition_term_missing", "error"),
+    ]
+    glossary = read_definitions(root)
+    # Triées par terme (le terme vide d'abord).
+    assert [d.key for d in glossary.definitions] == ["vide", "autre", "a", "b"]
+    assert any(p.code == "definition_unreadable" for p in glossary.problems)
+
+
+def test_capacites_et_droit_d_ecrire_un_chemin() -> None:
+    assert {"definitions:read", "definitions:write"} <= ALL_CAPABILITIES
+    assert {"definitions:read", "definitions:write"} <= SPACE_SCOPED
+    assert write_capabilities("definitions/client-actif.yaml") == ("definitions:write",)
+
+
+# --- API -------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
+    return await make_api_space(client, app, tmp_path)
+
+
+def _url(space: ApiSpace, rest: str = "") -> str:
+    return f"{space.base}/definitions{rest}"
+
+
+async def _draft(space: ApiSpace) -> dict[str, str]:
+    draft = (await space.client.get(f"{space.base}/draft")).json()
+    return {o["path"]: o["state"] for o in draft["objects"]}
+
+
+async def _create(space: ApiSpace, body: dict[str, Any]) -> Any:
+    return await space.client.post(_url(space), json=body)
+
+
+async def test_creer_puis_publier(app: FastAPI, space: ApiSpace) -> None:
+    """Critère 1 : la définition apparaît dans la liste, son fichier est dans le
+    brouillon ; après publication, elle est dans la branche."""
+    created = await _create(space, CLIENT_ACTIF)
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert (body["term"], body["synonyms"], body["domain"], body["state"]) == (
+        "Client actif",
+        ["client en activité"],
+        "Ventes",
+        "created",
+    )
+    listed = (await space.client.get(_url(space))).json()
+    assert [d["term"] for d in listed["definitions"]] == ["Client actif"]
+    assert listed["domains"] == ["Ventes"]
+    assert (await _draft(space)) == {"definitions/client-actif.yaml": "created"}
+    assert forge_read(space, "definitions/client-actif.yaml") is None
+    await set_credential(app, space)
+    published = await space.client.post(
+        f"{space.base}/draft/publish", json={"comment": "glossaire"}
+    )
+    assert published.status_code == 200, published.text
+    content = yaml.safe_load(forge_read(space, "definitions/client-actif.yaml") or "")
+    assert content["terme"] == "Client actif"
+    assert content["synonymes"] == ["client en activité"]
+
+
+async def test_recherche_et_filtre(space: ApiSpace) -> None:
+    """Critère 2 : « activite » trouve « Client actif » par le synonyme, sans accent."""
+    await _create(space, CLIENT_ACTIF)
+    await _create(
+        space, {"key": "salarie", "term": "Salarié", "text": "Personne employée.", "domain": "RH"}
+    )
+    found = (await space.client.get(_url(space), params={"q": "activite"})).json()
+    assert [d["key"] for d in found["definitions"]] == ["client-actif"]
+    by_text = (await space.client.get(_url(space), params={"q": "EMPLOYEE"})).json()
+    assert [d["key"] for d in by_text["definitions"]] == ["salarie"]
+    by_domain = (await space.client.get(_url(space), params={"domain": "rh"})).json()
+    assert [d["key"] for d in by_domain["definitions"]] == ["salarie"]
+    assert (by_domain["total"], by_domain["domains"]) == (2, ["RH", "Ventes"])
+
+
+async def test_unicite_refus_nomme(space: ApiSpace) -> None:
+    """Critères 3 et 4 : « client ACTIF » refusée en nommant la définition existante ;
+    un synonyme « Client actif » refusé."""
+    await _create(space, CLIENT_ACTIF)
+    same = await _create(space, {"key": "client-actif-2", "term": "client ACTIF", "text": "x"})
+    assert same.status_code == 409
+    assert same.json() == {
+        "error": "definition_term_duplicate",
+        "error_args": {
+            "key": "client-actif-2",
+            "name": "client ACTIF",
+            "other": "Client actif",
+            "other_key": "client-actif",
+        },
+    }
+    synonym = await _create(
+        space, {"key": "acheteur", "term": "Acheteur", "text": "x", "synonyms": ["Client actif"]}
+    )
+    assert (synonym.status_code, synonym.json()["error"]) == (409, "definition_synonym_is_term")
+    assert synonym.json()["error_args"]["other_key"] == "client-actif"
+    assert set(await _draft(space)) == {"definitions/client-actif.yaml"}
+
+
+async def test_modifier_et_supprimer(space: ApiSpace) -> None:
+    """Critère 5 : supprimer une définition marque son fichier supprimé dans le
+    brouillon (une fois publiée)."""
+    forge_edit(
+        space,
+        {ACTIF_PATH: ACTIF_FILE},
+    )
+    updated = await space.client.put(
+        _url(space, "/client-actif"),
+        json={"term": "Client actif", "text": "Nouveau texte", "domain": "Ventes"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert (updated.json()["text"], updated.json()["state"]) == ("Nouveau texte", "modified")
+    assert (await space.client.delete(_url(space, "/client-actif"))).status_code == 204
+    assert (await _draft(space)) == {"definitions/client-actif.yaml": "deleted"}
+    assert (await space.client.get(_url(space, "/client-actif"))).status_code == 404
+    assert (await space.client.get(_url(space))).json()["definitions"] == []
+
+
+async def test_fichier_illisible_bloque_la_publication(app: FastAPI, space: ApiSpace) -> None:
+    """Critère 6 : un fichier rendu illisible à la main est en erreur à la validation ;
+    la publication est refusée."""
+    await _create(space, CLIENT_ACTIF)
+    forge_edit(space, {"definitions/casse.yaml": "cle: casse\nterme: [illisible\n"})
+    log = (await space.client.get(f"{space.base}/draft/validation")).json()
+    entries = [e for e in log["entries"] if e["path"] == "definitions/casse.yaml"]
+    assert [(e["message_code"], e["blocking"]) for e in entries] == [("file_unreadable", True)]
+    listed = (await space.client.get(_url(space))).json()
+    assert [p["path"] for p in listed["problems"]] == ["definitions/casse.yaml"]
+    shown = await space.client.get(_url(space, "/casse"))
+    assert (shown.status_code, shown.json()["error"]) == (422, "definition_unreadable")
+    await set_credential(app, space)
+    refused = await space.client.post(f"{space.base}/draft/publish", json={"comment": "x"})
+    assert refused.status_code == 409, refused.text
+    assert "validation_errors" in refused.json()["error_args"]["reasons"]
+
+
+async def test_termes_en_double_a_la_main_erreur_de_validation(space: ApiSpace) -> None:
+    forge_edit(
+        space,
+        {
+            "definitions/a.yaml": "cle: a\nterme: Client actif\ndefinition: x\n",
+            "definitions/b.yaml": (
+                "cle: b\nterme: Autre\ndefinition: x\nsynonymes:\n- CLIENT ACTIF\n"
+            ),
+        },
+    )
+    log = (await space.client.get(f"{space.base}/draft/validation")).json()
+    found = sorted(
+        (e["path"], e["message_code"], e["blocking"])
+        for e in log["entries"]
+        if e["rule"] == "definitions"
+    )
+    assert found == [
+        ("definitions/a.yaml", "definition_term_is_synonym", True),
+        ("definitions/b.yaml", "definition_synonym_is_term", True),
+    ]
+
+
+async def _as(app: FastAPI, email: str, capabilities: list[str]) -> AsyncClient:
+    await create_plain_user(app, email, PASSWORD)
+    async with app.state.pool.acquire() as conn:
+        user_id = await conn.fetchval("SELECT id FROM users WHERE email = $1", email)
+        profile = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ($1, $2) RETURNING id",
+            email,
+            capabilities,
+        )
+        await conn.execute("UPDATE users SET profile_id = $2 WHERE id = $1", user_id, profile)
+    client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    await login(client, email, PASSWORD)
+    return client
+
+
+async def test_droits(app: FastAPI, space: ApiSpace) -> None:
+    """Critère 7 (côté serveur) : `definitions:read` seul lit ; sans lui, l'API répond 403."""
+    forge_edit(
+        space,
+        {ACTIF_PATH: ACTIF_FILE},
+    )
+    reader = await _as(app, "ana@example.org", ["spaces:read", "definitions:read"])
+    try:
+        assert (await reader.get(_url(space))).status_code == 200
+        assert (await reader.get(_url(space, "/client-actif"))).status_code == 200
+        assert (
+            await reader.post(_url(space), json=CLIENT_ACTIF | {"key": "x", "term": "X"})
+        ).status_code == 403
+        assert (
+            await reader.put(_url(space, "/client-actif"), json={"term": "T", "text": "x"})
+        ).status_code == 403
+        assert (await reader.delete(_url(space, "/client-actif"))).status_code == 403
+    finally:
+        await reader.aclose()
+    outsider = await _as(app, "bob@example.org", ["spaces:read", "cartographie:read"])
+    try:
+        assert (await outsider.get(_url(space))).status_code == 403
+        assert (await outsider.get(_url(space, "/client-actif"))).status_code == 403
+    finally:
+        await outsider.aclose()
+
+
+async def test_liste_vide(space: ApiSpace) -> None:
+    listed = (await space.client.get(_url(space))).json()
+    assert listed == {"definitions": [], "problems": [], "domains": [], "total": 0}

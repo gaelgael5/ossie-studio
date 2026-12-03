@@ -205,7 +205,7 @@ def test_sniff_wsdl_11_et_20() -> None:
 
 def test_les_parseurs_se_choisissent_sur_une_source_git() -> None:
     assert {"graphql", "wsdl"} <= {p.id for p in code_plugins()}
-    assert {p.id for p in contract_plugins()} == {"openapi", "graphql", "wsdl"}
+    assert {"openapi", "graphql", "wsdl"} <= {p.id for p in contract_plugins()}
     plugins = select_code_plugins(["csharp", "openapi", "graphql", "wsdl"])
     assert [p.id for p in plugins] == ["csharp", "openapi", "graphql", "wsdl"]
     # `openapi` et `graphql` partagent `**/*.json` : le contenu départage.

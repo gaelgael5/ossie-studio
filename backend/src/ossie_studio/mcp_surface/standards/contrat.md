@@ -1,7 +1,8 @@
 # Contracts space (contrat, contrat_version, contrat_document)
 
 A contract is **an API and its versions**, in one format: `openapi` (OpenAPI 3.x), `graphql`
-(SDL, or a JSON introspection result) or `wsdl` (WSDL 1.1). It lives in the Contracts space,
+(SDL, or a JSON introspection result), `wsdl` (WSDL 1.1) or `avro` (an `.avsc` schema or an
+`.avpr` protocol, JSON; the IDL `.avdl` is not read). It lives in the Contracts space,
 under `contrats/<key in lowercase>/`; Ossie computes every path from the identity (a given
 `path` is refused). Writing needs the capability `contrats:write`, reading `contrats:read`.
 
@@ -18,7 +19,7 @@ relationship refers to it). Content — `contrat.yaml`:
 ```yaml
 cle: CTR-COMMANDES
 nom: API Commandes
-format: openapi                 # openapi | graphql | wsdl, frozen
+format: openapi                 # openapi | graphql | wsdl | avro, frozen
 versions:
   - version: v1
     fichier: versions/v1.yaml   # deposited (written by contrat_version / deposit_contract)

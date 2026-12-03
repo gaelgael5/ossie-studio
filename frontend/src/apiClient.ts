@@ -35,23 +35,35 @@ export function governancePath(path: string): string {
 // dépassé) ou une coupure réseau ne dit pas si l'opération a abouti (ticket 00e3c301 :
 // la suppression d'une grosse source finissait côté serveur après le 504). Elles
 // deviennent des erreurs nommées, que l'écran traduit au lieu de « (unknown) ».
-async function send(input: string, init?: RequestInit): Promise<Response> {
+// Mêmes erreurs pour la réponse lue en flux du volet du compagnon
+// (`streamCompanionMessage`), qui ne passe pas par `apiFetch`.
+
+/** Une coupure réseau, avant la réponse ou pendant sa lecture : `server_unreachable`. */
+async function reached<T>(read: () => Promise<T>): Promise<T> {
   try {
-    return await fetch(input, init)
+    return await read()
   } catch (error) {
     if (error instanceof TypeError) throw new ApiRequestError({ error: 'server_unreachable' }, 0)
     throw error
   }
 }
 
-async function readJson(response: Response): Promise<unknown> {
-  const text = await response.text()
-  if (!text) return {}
+async function send(input: string, init?: RequestInit): Promise<Response> {
+  return reached(() => fetch(input, init))
+}
+
+/** Un texte rendu par le serveur qui n'est pas du JSON : `server_unreadable`, avec le statut. */
+function parseJson(text: string, status: number): unknown {
   try {
     return JSON.parse(text)
   } catch {
-    throw new ApiRequestError({ error: 'server_unreadable', error_args: { status: response.status } }, response.status)
+    throw new ApiRequestError({ error: 'server_unreadable', error_args: { status } }, status)
   }
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const text = await reached(() => response.text())
+  return text ? parseJson(text, response.status) : {}
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -80,7 +92,7 @@ async function apiUpload<T>(path: string, form: FormData, method = 'PUT'): Promi
 async function apiDownload(path: string, form: FormData): Promise<Blob> {
   const response = await send(withDraftView(governancePath(path), 'POST'), { method: 'POST', body: form })
   if (!response.ok) throw new ApiRequestError((await readJson(response)) as ApiErrorBody, response.status)
-  return response.blob()
+  return reached(() => response.blob())
 }
 
 export interface SessionUser {
@@ -470,6 +482,8 @@ export interface GitSpace {
   repo_url: string
   last_probe_status: string | null
   last_probe_at: string | null
+  /** Surveillance de la branche de base (ticket ccb505f1) ; null : pas de flux. */
+  watch?: WatchBadge | null
 }
 
 export interface SourceConnectionRef {
@@ -491,6 +505,62 @@ export interface SourceItem {
   triage_count?: number
   /** Niveau de classification de la source, dérivé de ses assets (ticket 5e8680d7). */
   classification?: { scheme: string; values: string[] }[]
+  /** Surveillance de la branche de la source (ticket ccb505f1) ; null : pas de flux. */
+  watch?: WatchBadge | null
+}
+
+/** Ce que les listes montrent d'un flux de surveillance : le badge « À mettre à jour ». */
+export interface WatchBadge {
+  enabled: boolean
+  outdated: boolean
+  /** Commits de retard ; absent ou null : « en retard », sans nombre (Azure DevOps). */
+  behind_by?: number | null
+  status: 'never_checked' | 'ok' | 'error'
+  error_code: string | null
+}
+
+/** Le bloc « Surveillance » d'une source ou d'un espace (ticket ccb505f1). */
+export interface BranchWatch {
+  forge: string
+  enabled: boolean
+  interval_minutes: number
+  min_interval_minutes: number
+  default_interval_minutes: number
+  /** GitLab : la vérification lit le flux Atom avec un « Jeton de flux GitLab ». */
+  needs_feed_token: boolean
+  feed_secret_slug: string | null
+  /** Les jetons de flux proposés (slug et libellé, jamais de valeur) ; vide sans droit. */
+  feed_secrets: { slug: string; label: string }[]
+  repository: string
+  branch: string
+  status: 'never_checked' | 'ok' | 'error'
+  error_code: string | null
+  last_checked_at: string | null
+  next_check_at: string | null
+  known_commit: string | null
+  remote_commit: string | null
+  behind_by: number | null
+  outdated: boolean
+  can_edit: boolean
+}
+
+export interface BranchWatchInput {
+  enabled: boolean
+  interval_minutes: number
+  feed_secret_slug: string | null
+}
+
+/** Un flux à mettre à jour, pour l'indicateur global de l'en-tête. */
+export interface OutdatedWatch {
+  kind: 'source' | 'space'
+  space_id: string
+  space_name: string
+  source_slug: string
+  label: string
+  repository: string
+  branch: string
+  behind_by: number | null
+  last_checked_at: string | null
 }
 export interface SourceInput {
   slug: string
@@ -719,7 +789,7 @@ export interface RawContractItem {
   title: string
   version: string
   operations: number
-  /** openapi | graphql | wsdl : le format de la copie (ticket 072448de). */
+  /** openapi | graphql | wsdl | avro : le format de la copie (tickets 072448de, a4aa2865). */
   format: ContratFormat
   /** Recherche seulement : la source qui le porte (`source` est le contrat d'origine). */
   in_source?: string
@@ -805,12 +875,57 @@ export interface SpacePlugins {
   unused: SpacePluginItem[]
 }
 
+/** Participant d'un diagramme de séquence (ticket ee2949c2). */
+export interface RawDiagramParticipant {
+  id: string
+  label: string
+  type: string
+}
+
+/** Diagramme PlantUML ou Mermaid collecté (ticket ee2949c2) : sa copie sous
+ * `raw/diagrams/<fichier>/<n>.<puml|mmd>`, son fichier d'origine et son rang. */
+export interface RawDiagramItem {
+  path: string
+  origin: string
+  block: number
+  format: 'plantuml' | 'mermaid'
+  /** sequence | flowchart | class | state | component | mindmap… ; other sinon. */
+  kind: string
+  title: string
+  elements: string[]
+  participants: RawDiagramParticipant[]
+  /** Cause d'un diagramme mal formé (diagram_unclosed, syntax…) ; vide sinon. */
+  error: string
+  error_detail: string
+}
+
+/** Un diagramme et son texte intégral. */
+export interface RawDiagramDetail extends RawDiagramItem {
+  text: string
+}
+
+/** Un diagramme trouvé dans l'index des documents (`/raw-explorer/diagrams`). */
+export interface IndexedRawDiagram {
+  source: string
+  path: string
+  origin: string
+  block: number
+  format: 'plantuml' | 'mermaid'
+  kind: string
+  title: string
+  elements: string[]
+  /** Libellés des participants d'une séquence. */
+  participants: string[]
+  error: string
+}
+
 export interface RawFolderContent {
   path: string
   folders: RawFolderItem[]
   objects: RawObjectItem[]
   documents: RawDocumentItem[]
   contracts?: RawContractItem[]
+  diagrams?: RawDiagramItem[]
 }
 
 export interface RawTarget {
@@ -1628,8 +1743,25 @@ export type FoundContract = {
   version: string
   openapi: string
   error: string
-  /** openapi | graphql | wsdl : l'id du parseur qui le prendrait (ticket e98c93a1). */
+  /** openapi | graphql | wsdl | avro : l'id du parseur qui le prendrait (tickets e98c93a1, a4aa2865). */
   format: string
+}
+
+/** Un diagramme trouvé par « Rechercher les diagrammes » (ticket ee2949c2). */
+export type FoundDiagram = {
+  path: string
+  /** Rang du diagramme dans son fichier (un fichier PlantUML peut en porter plusieurs). */
+  block: number
+  line: number
+  format: 'plantuml' | 'mermaid'
+  kind: string
+  title: string
+  /** Nombre d'éléments nommés. */
+  elements: number
+  /** supported | invalid (mal formé) */
+  status: 'supported' | 'invalid'
+  error: string
+  detail: string
 }
 
 // Domaines (tickets a7baaaa3, 36d35a88) : un domaine = un modèle Ossie.
@@ -1816,7 +1948,7 @@ export interface ArchimateTypeInfo {
   verbs: { out: string; in: string }
   /** Standards de détail (`x-details`) permis sur ce type, le premier par défaut
    * (ticket 53812186) ; absent ou vide : le type n'a pas de document de détail. */
-  details?: Exclude<CartoDetails, ''>[]
+  details?: CartoDetailStandard[]
 }
 
 export interface CartoCatalog {
@@ -1829,15 +1961,26 @@ export interface CartoCatalog {
   viewpoints?: { id: string; label: string; purpose?: string }[]
 }
 
-/** Standard du document qui détaille les objets d'un type (ticket 2b16e67b). */
-export type CartoDetails = 'bpmn' | 'dmn' | 'sequence' | ''
+/** Standard d'un document qui détaille les objets d'un type (`x-details`, ticket 2b16e67b). */
+export type CartoDetailStandard = 'bpmn' | 'dmn' | 'sequence'
+/** Le choix « Document de détail » de la fenêtre « Ajouter un type » ('' : aucun). */
+export type CartoDetails = CartoDetailStandard | ''
+
+/** Un document de détail rattaché à un objet d'un type (ticket 2e089666). */
+export interface CartoDetailDocument {
+  standard: CartoDetailStandard
+  key: string
+  name: string
+  /** L'objet détaillé, `type/CLÉ`. */
+  detail_of: string
+}
 
 export interface CartoTypeSummary {
   slug: string
   title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
-  details?: CartoDetails
+  /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
+  details?: CartoDetailStandard[]
   path: string
   properties: number
   objects: number
@@ -1849,8 +1992,10 @@ export interface CartoTypeDetail {
   slug: string
   title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
-  details?: CartoDetails
+  /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
+  details?: CartoDetailStandard[]
+  /** Les documents de détail rattachés à ses objets, tous standards (ticket 2e089666). */
+  detail_documents?: CartoDetailDocument[]
   path: string
   /** Le document du type (title, x-archimate, type, properties, required). */
   document: Record<string, unknown>
@@ -2005,8 +2150,8 @@ export interface CartoObjectSummary {
   ref: CartoRef
   type_title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
-  details?: CartoDetails
+  /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
+  details?: CartoDetailStandard[]
   name: string
   excerpt: string
   /** Les premières propriétés renseignées, pour la vignette. */
@@ -2081,8 +2226,8 @@ export interface CartoEnd {
   name: string | null
   type_title: string | null
   archimate: string | null
-  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
-  details?: CartoDetails
+  /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
+  details?: CartoDetailStandard[]
   is_relation: boolean
   exists: boolean
 }
@@ -2182,8 +2327,8 @@ export interface CartoObjectDetail {
   ref: CartoRef
   type_title: string
   archimate: string
-  /** Document de détail effectif du type (`x-details`, tickets 2b16e67b et 53812186) : 'bpmn', 'dmn', 'sequence' ou ''. */
-  details?: CartoDetails
+  /** Standards de détail effectifs du type (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : plusieurs possibles, vide : aucun. */
+  details?: CartoDetailStandard[]
   name: string
   documentation: string
   properties: Record<string, unknown>
@@ -2205,6 +2350,9 @@ export interface CartoObjectDetail {
   decisions?: string[]
   /** Les diagrammes de séquence qui détaillent l'objet (epic « Cartographie — diagrammes de séquence »). */
   sequences?: string[]
+  /** Les diagrammes de séquence qui citent l'objet parmi leurs objets liés
+   *  (`diagram.references`, ticket d5c307a2), distincts de ceux qui le détaillent. */
+  sequences_citing?: { key: string; name: string }[]
   /** Ses valeurs dans les référentiels liés à son type (ticket 43478978). */
   referentiel_links?: CartoObjectReferentielLink[]
   /** Les catégories des propriétés de son type : sections de la fiche (ticket 83c2cf15). */
@@ -2258,6 +2406,43 @@ export interface CartoPresentation {
   /** Treemap (ticket 9c0553e1) : la propriété des objets du deuxième niveau qui choisit
    *  la couleur de leur bloc. */
   couleur_par?: string
+}
+
+/** Page « Liaisons » (ticket 12fd37ad) : une extrémité d'une relation existante. */
+export interface CartoLiaisonEnd {
+  ref: CartoRef
+  key: string
+  name: string
+  type: string
+}
+
+/** Une relation existante d'une case « Réellement reliées » ; `permise` faux : les règles
+ *  ne la permettent plus (signalée à la lecture, `relation_not_allowed`). */
+export interface CartoLiaisonRelation {
+  ref: CartoRef
+  key: string
+  name: string
+  type: string
+  source: CartoLiaisonEnd
+  cible: CartoLiaisonEnd
+  permise: boolean
+}
+
+/** Ce que montre la page « Liaisons » (ticket 12fd37ad), calculé par le serveur avec les
+ *  règles en place (table d'Archi, règle effective). Les couples vides ne sont pas rendus. */
+export interface CartoLiaisons {
+  /** Les types d'objet de l'espace (axes), par libellé. */
+  types: { slug: string; title: string; archimate: string; layer: string }[]
+  /** Les 11 relations ArchiMate, ordre du catalogue : lettre de la table d'Archi et types
+   *  de relation de l'espace qui la spécialisent. */
+  relations: { name: string; lettre: string; types: string[] }[]
+  relation_types: { slug: string; title: string; archimate: string }[]
+  /** Par couple : les relations ArchiMate permises et les écarts de la règle effective —
+   *  types de l'espace désactivés par le type source, ou ajoutés hors ArchiMate. */
+  permises: { source: string; cible: string; archimate: string[]; desactives: string[]; ajoutes: string[] }[]
+  reliees: { source: string; cible: string; types: { slug: string; relations: CartoLiaisonRelation[] }[]; non_permises: number }[]
+  /** Relations dont une extrémité n'est pas un type d'objet (une relation) : hors matrice. */
+  hors_matrice: CartoLiaisonRelation[]
 }
 
 /** Les données d'une vue « Matrice » (ticket a6024b5f), calculées par le serveur :
@@ -2633,33 +2818,33 @@ export interface CompanionContext {
 
 /** Envoie un message et rend la réponse fragment par fragment. Un refus avant la
  * réponse (compte non relié, compagnon refusé…) lève `ApiRequestError` comme
- * `apiFetch`. Hors TanStack Query par nature (flux) : appelé depuis une mutation. */
+ * `apiFetch`. Hors TanStack Query par nature (flux) : appelé depuis une mutation.
+ * Une réponse illisible (page HTML 504 du proxy) ou perdue (coupure réseau, avant ou
+ * pendant le flux) lève les mêmes erreurs nommées qu'`apiFetch` (ticket 00e3c301) :
+ * le tour a pu aller au bout côté serveur, qui le stocke même interrompu. */
 async function streamCompanionMessage(
   id: string,
   body: { text: string; context?: CompanionContext },
   onEvent: (event: CompanionEvent) => void,
 ): Promise<void> {
-  const response = await fetch(`/api/companions/${encodeURIComponent(id)}/messages`, {
+  const response = await send(`/api/companions/${encodeURIComponent(id)}/messages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
-  if (!response.ok) {
-    const text = await response.text()
-    throw new ApiRequestError((text ? JSON.parse(text) : {}) as ApiErrorBody, response.status)
-  }
+  if (!response.ok) throw new ApiRequestError((await readJson(response)) as ApiErrorBody, response.status)
   if (!response.body) return
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ''
   for (;;) {
-    const { value, done } = await reader.read()
+    const { value, done } = await reached(() => reader.read())
     if (done) break
     buffer += value
     let cut = buffer.indexOf('\n\n')
     while (cut >= 0) {
       const line = buffer.slice(0, cut).trim()
       buffer = buffer.slice(cut + 2)
-      if (line.startsWith('data: ')) onEvent(JSON.parse(line.slice(6)) as CompanionEvent)
+      if (line.startsWith('data: ')) onEvent(parseJson(line.slice(6), response.status) as CompanionEvent)
       cut = buffer.indexOf('\n\n')
     }
   }
@@ -2790,9 +2975,142 @@ export interface CartoDecisionPreview {
   links: { points: number[][] }[]
 }
 
+// Définitions d'entreprise (epic b4ec4298, ticket 2b3be079) : le glossaire métier de
+// l'espace, un fichier `definitions/<clé>.yaml` par définition, écrit dans le brouillon.
+export interface DefinitionProblem {
+  path: string
+  code: string
+  args: Record<string, string>
+}
+
+export interface DefinitionSummary {
+  key: string
+  term: string
+  synonyms: string[]
+  domain: string
+  owner: string
+  /** Début du texte de la définition, sans la syntaxe Markdown. */
+  excerpt: string
+  path: string
+  problems: DefinitionProblem[]
+  state: 'created' | 'modified' | null
+  /** Filtre `dataset_domain` : les datasets de ce domaine qu'elle cite (ticket 68678a0d). */
+  cited_datasets?: string[]
+  /** Filtre `asset_source` + `asset_path` : les champs de cet asset qu'elle cite (ticket 68678a0d). */
+  cited_fields?: string[]
+}
+
+/** Un dataset de domaine cité par une définition (ticket 68678a0d). */
+export interface DefinitionDatasetRef {
+  domain: string
+  dataset: string
+}
+export interface DefinitionDatasetLink extends DefinitionDatasetRef {
+  domain_label: string
+  /** Faux : le dataset a disparu ; null : pas le droit de lire les données (`curation:read`). */
+  found: boolean | null
+}
+
+/** Un champ d'asset cité par une définition : `sources/<source>/assets/<asset>`, propriété `field` (ticket 68678a0d). */
+export interface DefinitionFieldRef {
+  source: string
+  asset: string
+  field: string
+}
+export interface DefinitionFieldLink extends DefinitionFieldRef {
+  asset_title: string
+  /** Nom métier du champ (vide s'il n'en a pas). */
+  field_label: string
+  found: boolean | null
+}
+
+/** Un objet de la cartographie cité par une définition (ticket 8b25f7c6). */
+export interface DefinitionObjectLink {
+  /** `type/CLÉ`. */
+  ref: string
+  type: string
+  key: string
+  type_title: string
+  name: string
+  relation: boolean
+  /** Faux : l'objet a disparu (supprimé, clé changée) ; null : pas le droit de lire la cartographie. */
+  found: boolean | null
+}
+
+export interface DefinitionDetail extends DefinitionSummary {
+  /** La définition, en Markdown. */
+  text: string
+  objects: DefinitionObjectLink[]
+  datasets: DefinitionDatasetLink[]
+  fields: DefinitionFieldLink[]
+  /** Les propriétés des types de la cartographie qui y renvoient (ticket 0a62d480) ;
+   *  vide sans `cartographie:read`. */
+  properties: DefinitionPropertyLink[]
+}
+
+/** Une propriété d'un type de la cartographie qui renvoie à une définition (ticket 0a62d480). */
+export interface DefinitionPropertyLink {
+  type: string
+  type_title: string
+  property: string
+  /** Libellé de la propriété (`title` du schéma), vide s'il n'en a pas. */
+  property_title: string
+}
+
+/** « Employé dans » (ticket c56a976a) : un objet de la cartographie dont la description
+ *  emploie le terme ou un synonyme. */
+export interface DefinitionUsageObject {
+  /** `type/CLÉ`. */
+  ref: string
+  type: string
+  key: string
+  type_title: string
+  name: string
+  relation: boolean
+}
+
+/** « Employé dans » (ticket c56a976a) : un document rédigé d'un contrat dont le texte
+ *  emploie le terme ou un synonyme. */
+export interface DefinitionUsageDocument {
+  contract: string
+  contract_name: string
+  /** Clé du document dans le contrat. */
+  key: string
+  subject: string
+}
+
+/** Où le terme d'une définition est employé, repéré dans l'index des documents (ticket
+ *  c56a976a). null : pas cherché (sans `cartographie:read` ou `contrats:read`, ou
+ *  glossaire sans aucun mot à repérer). */
+export interface DefinitionUsages {
+  objects: DefinitionUsageObject[] | null
+  documents: DefinitionUsageDocument[] | null
+}
+
+export interface DefinitionFields {
+  term: string
+  text: string
+  synonyms: string[]
+  domain: string
+  owner: string
+  /** Objets de la cartographie concernés, `type/CLÉ` (ticket 8b25f7c6). */
+  objects: string[]
+  /** Datasets de domaine et champs d'assets (ticket 68678a0d). */
+  datasets: DefinitionDatasetRef[]
+  fields: DefinitionFieldRef[]
+}
+
+export interface DefinitionList {
+  definitions: DefinitionSummary[]
+  /** Problèmes des fichiers qui ne se lisent pas comme une définition. */
+  problems: DefinitionProblem[]
+  domains: string[]
+  total: number
+}
+
 // Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses
 // versions, déposées ou marquées depuis raw, et ses documents.
-export type ContratFormat = 'openapi' | 'graphql' | 'wsdl'
+export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro'
 
 export interface ContratProblem {
   path: string
@@ -2906,6 +3224,50 @@ export interface ContratDocumentContent {
   text: string | null
 }
 
+// Contrats d'import, page « Connecteurs Imports » du menu Réglages (ticket 7b164d3f,
+// epic « Imports par API ») : les contrats des API dont l'application lit des données
+// pour ses imports, rangés hors de l'espace Contrats.
+export type ImportContractFormat = 'openapi' | 'graphql'
+
+/** Un import qui utilise un contrat (référence `contract` de sa déclaration). */
+export interface ImportContractUse {
+  target: 'referentiel' | 'cartographie'
+  /** Le nom du référentiel, ou le slug du type de la cartographie. */
+  owner: string
+  slug: string
+  label: string
+}
+
+export interface ImportContractItem {
+  key: string
+  name: string
+  format: ImportContractFormat
+  path: string
+  versions: { name: string; file: string; available: boolean }[]
+  uses: ImportContractUse[]
+  use_count: number
+  problems: ContratProblem[]
+  state: 'created' | 'modified' | null
+  revision?: string | null
+}
+
+export interface ImportContractAnalysis {
+  valid: boolean
+  error: { code: string; detail: string } | null
+  /** Format reconnu dans le fichier (null : ni OpenAPI ni GraphQL). */
+  format: ImportContractFormat | null
+  /** openapi | swagger | graphql */
+  spec?: string
+  /** Format du contrat complété ou remplacé (null : nouveau contrat). */
+  contract_format: ImportContractFormat | null
+  suggested_name: string
+  replaces: boolean
+  openapi?: string
+  title?: string
+  declared_version?: string
+  operations?: number
+}
+
 export interface CartoDecisionSummary {
   key: string
   name: string
@@ -2963,10 +3325,15 @@ export interface CartoSequenceSummary {
   readable: boolean
   /** L'objet détaillé ; null : non rattachée. */
   detail_of: { key: string; ref: CartoRef; name: string | null; exists: boolean } | null
+  /** D'où vient une séquence importée depuis raw (ticket 4ddec033) : la source et le
+   *  chemin de la copie sous `raw/diagrams/` ; à titre d'information (une copie). */
+  origin?: CartoSequenceOrigin | null
   /** Participants qui représentent un objet de la cartographie. */
   participants_linked: number
   /** Messages qui portent une relation Flux de la cartographie. */
   messages_linked: number
+  /** Objets liés au diagramme entier (`diagram.references`, ticket d5c307a2). */
+  references_count?: number
   /** Participants et messages du diagramme (0 pour une séquence illisible). */
   participants_count: number
   messages_count: number
@@ -2974,6 +3341,12 @@ export interface CartoSequenceSummary {
   preview: CartoSequencePreview | null
   dates: CartoDates | null
   state: 'created' | 'modified' | null
+}
+
+/** Un diagramme de séquence collecté dans raw : sa source et le chemin de sa copie. */
+export interface CartoSequenceOrigin {
+  source: string
+  path: string
 }
 
 /** L'aperçu d'une séquence dans la liste : les premiers participants et messages du
@@ -3015,16 +3388,39 @@ export interface CartoSequenceReference {
   type: string
 }
 
-/** Ce que reçoit l'éditeur `urban-sequence` à l'ouverture (`setSource({ mermaid, extend })`). */
+/** Un objet lié au diagramme entier tel qu'écrit dans l'annexe (`cle`, `type`), avec
+ *  l'objet trouvé (`ref`, null : introuvable) et son nom à jour (ticket d5c307a2). */
+export interface CartoSequenceDiagramReference {
+  cle: string
+  type: string
+  nom: string
+  ref: CartoRef | null
+}
+
+/** Le lien d'un participant ou d'un message (`items.<id>.reference`, ticket 481c0dc1) tel
+ *  qu'écrit (`cle`, `type`), avec l'objet trouvé (`ref`, null : introuvable) et son nom à
+ *  jour. */
+export interface CartoSequenceItemReference extends CartoSequenceDiagramReference {
+  item: string
+}
+
+/** Ce que reçoit l'éditeur `urban-sequence` à l'ouverture (`setSource({ mermaid, extend })`).
+ *  Une annexe écrite avant le ticket 481c0dc1 arrive avec `reference` à la place des
+ *  anciennes clés `objet` et `flux`. */
 export interface CartoSequenceContent {
   key: string
   mermaid: string
   extend: Record<string, unknown> | null
   references: CartoSequenceReference[]
+  /** Les objets liés au diagramme entier, noms à jour : l'éditeur les applique. */
+  diagram_references?: CartoSequenceDiagramReference[]
+  /** Les liens des participants et des messages, noms à jour : l'éditeur les applique. */
+  item_references?: CartoSequenceItemReference[]
 }
 
 /** Un objet de l'espace dans la boîte à outils d'une séquence : un clic en fait un
- *  participant (`items.<alias>.objet` = `ref`). `icon` : SVG d'un trait en `currentColor`. */
+ *  participant (`items.<alias>.reference` = `{ cle: key, type, nom: name }`). `icon` : SVG
+ *  d'un trait en `currentColor`. */
 export interface CartoSequenceObjectTool {
   ref: CartoRef
   key: string
@@ -3035,10 +3431,13 @@ export interface CartoSequenceObjectTool {
   icon: string
 }
 
-/** Une relation Flux de l'espace, que peut porter un message (`items.<id>.flux` = `ref`). */
+/** Une relation Flux de l'espace, que peut porter un message (`items.<id>.reference` =
+ *  `{ cle: key, type, nom: name }`). */
 export interface CartoSequenceFlowTool {
   ref: CartoRef
   key: string
+  /** Le type de la relation dans l'espace. */
+  type: string
   name: string
   source: string | null
   target: string | null
@@ -3148,10 +3547,21 @@ export interface ReferentielModelPreview {
   duplicates: string[]
 }
 
+/** Format d'un import ; « rest » : la réponse d'une API REST (ticket cca4fc61) ;
+ * « graphql » : le contenu de `data` d'une API GraphQL (ticket 28032759). */
+export type ImportFormat = 'csv' | 'json' | 'xlsx' | 'rest' | 'graphql'
+
+/** Les formats d'API : un appel fait par le serveur remplace le fichier d'exemple. */
+export const IMPORT_API_FORMATS: readonly ImportFormat[] = ['rest', 'graphql']
+
+export function isApiImportFormat(format: ImportFormat | undefined): format is 'rest' | 'graphql' {
+  return format !== undefined && IMPORT_API_FORMATS.includes(format)
+}
+
 export interface ReferentielImportSummary {
   slug: string
   label: string
-  format: 'csv' | 'json' | 'xlsx'
+  format: ImportFormat
   separator: string
   encoding: string
   header: boolean
@@ -3161,6 +3571,8 @@ export interface ReferentielImportSummary {
   deletion: ImportDeletion
   last_import: string | null
   last_import_by?: string | null
+  /** Clé du contrat d'import lu (formats d'API, tickets 7b164d3f et cca4fc61). */
+  contract?: string
 }
 
 export interface ReferentielImportDetail extends ReferentielImportSummary {
@@ -3169,6 +3581,77 @@ export interface ReferentielImportDetail extends ReferentielImportSummary {
   example_size: number
   paths: string[]
   template_problems?: TemplateProblem[]
+  /** Format « API REST » (ticket cca4fc61) : l'opération choisie dans le contrat, la
+   * requête JSON (forme d'urban-http) et la RÉFÉRENCE du secret (son slug, jamais sa
+   * valeur). Format « GraphQL » (ticket 28032759) : le champ racine de `Query` choisi,
+   * la requête (adresse, requête GraphQL, variables) et la référence du secret. */
+  operation?: string
+  request?: Record<string, unknown> | null
+  secret?: string
+  /** Le secret désigné n'existe plus : ni essai ni import ne partent. */
+  secret_missing?: boolean
+  secret_category?: string | null
+  /** Catégories de secrets utilisables, et l'authentification que chacune porte. */
+  secret_categories?: Record<string, 'bearer' | 'basic'>
+  /** Le réglage de pagination (ticket 1d19915c) ; null ou absent : « Aucune ». */
+  pagination?: Record<string, unknown> | null
+}
+
+/** Un format d'API tel que l'écran le montre : « API REST » (ticket cca4fc61) ou
+ * « GraphQL » (ticket 28032759, même forme ; `request` : adresse, requête, variables). */
+export interface ImportRest {
+  contract: string
+  operation: string
+  request: Record<string, unknown> | null
+  secret: string
+  /** Le réglage de pagination affiché (ticket 1d19915c) ; absent : « Aucune ». */
+  pagination?: Record<string, unknown>
+}
+
+/** « Tester » : la réponse de l'appel fait par le serveur, secret masqué. */
+export interface ImportRestTest {
+  status: number
+  reason: string
+  duration_ms: number
+  content_type: string
+  content: string
+  count: number
+  /** L'appel : méthode et adresse sans paramètres. */
+  target: string
+  /** Pagination (ticket 1d19915c) : le mode, et la page suivante trouvée sur la première
+   * page (numéro, décalage, curseur ou adresse, secret masqué) ; null : une seule page. */
+  pagination?: string
+  next?: string | null
+}
+
+/** Une opération d'un contrat d'import, avec sa requête préremplie : OpenAPI (méthode et
+ * chemin, requête JSON complète) ou GraphQL (champ racine de `Query` et son type ;
+ * `request` : `query` et `variables`, l'adresse reste à donner — ticket 28032759). */
+export interface ImportContractOperation {
+  id: string
+  method?: string
+  path?: string
+  summary: string
+  operation_id?: string
+  /** GraphQL : le nom du champ racine et son type (`[Pays!]!`). */
+  name?: string
+  type?: string
+  request: Record<string, unknown>
+}
+
+/** Une erreur d'une requête GraphQL par rapport au contrat (ou de la réponse). */
+export interface ImportGraphqlError {
+  message: string
+  path?: string
+  line: number | null
+  column: number | null
+}
+
+/** La vérification d'une requête GraphQL par rapport au contrat, sans appel. */
+export interface ImportGraphqlCheck {
+  /** Faux : pas de contrat choisi, seule la syntaxe a été vérifiée. */
+  checked: boolean
+  errors: ImportGraphqlError[]
 }
 
 export interface ImportReading {
@@ -3334,6 +3817,8 @@ export interface ImportShown {
   deletion?: ImportDeletion
   reading?: ImportReading
   example?: File
+  /** « API REST » : la requête et le secret affichés (ticket cca4fc61). */
+  rest?: ImportRest
 }
 
 export interface ImportReview {
@@ -3365,6 +3850,8 @@ export interface ImportRun {
   at: string
   by: string
   file: string
+  /** Pages lues d'une API paginée (ticket 1d19915c) ; null : sans pagination. */
+  pages?: number | null
   deletion: ImportDeletion
   deletion_label: string
   outcome: string
@@ -3633,6 +4120,35 @@ export const api = {
     apiFetch<{ sources: SourceItem[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/sources`,
     ),
+  // Surveillance des branches distantes (ticket ccb505f1) : jamais de collecte ni de
+  // mise à jour automatique, le signalement seul.
+  getSourceWatch: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<BranchWatch>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/watch`,
+    ),
+  saveSourceWatch: (spaceId: string, branchId: string, slug: string, body: BranchWatchInput) =>
+    apiFetch<BranchWatch>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/watch`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  checkSourceWatch: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<BranchWatch>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/watch/check`,
+      { method: 'POST' },
+    ),
+  getSpaceWatch: (spaceId: string) => apiFetch<BranchWatch>(`/api/spaces/${spaceId}/watch`),
+  saveSpaceWatch: (spaceId: string, body: BranchWatchInput) =>
+    apiFetch<BranchWatch>(`/api/spaces/${spaceId}/watch`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  checkSpaceWatch: (spaceId: string) =>
+    apiFetch<BranchWatch>(`/api/spaces/${spaceId}/watch/check`, { method: 'POST' }),
+  // Geste volontaire : réaligne la copie de l'espace sur sa base distante.
+  updateSpaceFromBase: (spaceId: string) =>
+    apiFetch<BranchWatch>(`/api/spaces/${spaceId}/watch/update`, { method: 'POST' }),
+  listOutdatedWatches: () =>
+    apiFetch<{ count: number; watches: OutdatedWatch[] }>('/api/watches/outdated'),
   declareSource: (spaceId: string, branchId: string, body: SourceInput) =>
     apiFetch<SourceItem>(`/api/spaces/${spaceId}/branches/${branchId}/sources`, {
       method: 'POST',
@@ -3733,6 +4249,24 @@ export const api = {
     apiFetch<RawContractDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/contract?path=${encodeURIComponent(path)}`,
     ),
+  // Diagramme collecté et son texte intégral (ticket ee2949c2).
+  getRawDiagram: (spaceId: string, branchId: string, slug: string, path: string) =>
+    apiFetch<RawDiagramDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/diagram?path=${encodeURIComponent(path)}`,
+    ),
+  // Diagrammes collectés cherchés dans l'index des documents (ticket ee2949c2) :
+  // titre, éléments nommés et texte, filtres genre / format / source.
+  searchRawDiagrams: (
+    spaceId: string,
+    branchId: string,
+    params: { q?: string; kind?: string; format?: string; source?: string },
+  ) => {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(params)) if (value) query.set(key, value)
+    return apiFetch<{ diagrams: IndexedRawDiagram[]; total: number }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/diagrams?${query.toString()}`,
+    )
+  },
   getRawDocumentContent: (spaceId: string, branchId: string, slug: string, path: string) =>
     apiFetch<{ path: string; title: string; markdown: string }>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/document/content?path=${encodeURIComponent(path)}`,
@@ -3940,6 +4474,12 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/openapi-search`,
       { method: 'POST' },
     ),
+  // « Rechercher les diagrammes » d'une source Git (ticket ee2949c2), comme les contrats.
+  searchSourceDiagrams: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<{ diagrams: FoundDiagram[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/sources/${encodeURIComponent(slug)}/diagrams-search`,
+      { method: 'POST' },
+    ),
   listReferentiels: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; referentiels: ReferentielSummary[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/referentiels`,
@@ -3960,6 +4500,9 @@ export const api = {
     apiFetch<{ readonly: boolean; types: CartoTypeSummary[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types`,
     ),
+  // Page « Liaisons » (ticket 12fd37ad) : relations permises et existantes entre les types.
+  getCartoLiaisons: (spaceId: string, branchId: string) =>
+    apiFetch<CartoLiaisons>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/liaisons`),
   // Le fichier que créerait l'ajout (chemin et contenu exacts) ; rien n'est écrit.
   previewCartoType: (spaceId: string, branchId: string, body: { label: string; slug: string; archimate: string; details?: CartoDetails }) =>
     apiFetch<CartoTypePreview>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/apercu`, {
@@ -4304,12 +4847,14 @@ export const api = {
   /** Une séquence : sa ligne de liste, ses problèmes, le Mermaid et l'annexe tels qu'ils sont rangés. */
   getCartoSequence: (spaceId: string, branchId: string, key: string) =>
     apiFetch<CartoSequenceDetail>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/${encodeURIComponent(key)}`),
-  checkCartoSequenceImport: (spaceId: string, branchId: string, body: { content: string; filename: string }) =>
+  // `name` : le nom proposé (titre d'un diagramme de raw) ; sinon celui du fichier.
+  checkCartoSequenceImport: (spaceId: string, branchId: string, body: { content: string; filename: string; name?: string }) =>
     apiFetch<CartoSequenceCheck>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/verifier`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  importCartoSequence: (spaceId: string, branchId: string, body: CartoSequenceBody & { content: string }) =>
+  // `origin` : le diagramme de raw importé (ticket 4ddec033), noté dans l'annexe.
+  importCartoSequence: (spaceId: string, branchId: string, body: CartoSequenceBody & { content: string; origin?: CartoSequenceOrigin }) =>
     apiFetch<CartoSequenceSummary & { revision: string | null }>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/sequences/importer`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -4463,6 +5008,86 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/documents/${encodeURIComponent(documentKey)}`,
       { method: 'DELETE' },
     ),
+  // --- Définitions d'entreprise (ticket 2b3be079) ----------------------------
+  /** `q` : terme, synonymes et texte, sans casse ni accents ; `domain` : ce domaine seul. */
+  /** `object` (`type/CLÉ`) : les définitions qui citent cet objet (fiche de l'objet, ticket 8b25f7c6) ;
+   *  `datasetDomain`, `assetSource` + `assetPath` : celles qui citent un dataset de ce domaine, un
+   *  champ de cet asset (ticket 68678a0d). */
+  listDefinitions: (
+    spaceId: string,
+    branchId: string,
+    filters: { q?: string; domain?: string; object?: string; datasetDomain?: string; assetSource?: string; assetPath?: string } = {},
+  ) => {
+    const params = new URLSearchParams()
+    if (filters.q) params.set('q', filters.q)
+    if (filters.domain) params.set('domain', filters.domain)
+    if (filters.object) params.set('object', filters.object)
+    if (filters.datasetDomain) params.set('dataset_domain', filters.datasetDomain)
+    if (filters.assetSource) params.set('asset_source', filters.assetSource)
+    if (filters.assetPath) params.set('asset_path', filters.assetPath)
+    const query = params.toString()
+    return apiFetch<DefinitionList>(`/api/spaces/${spaceId}/branches/${branchId}/definitions${query ? `?${query}` : ''}`)
+  },
+  getDefinition: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<DefinitionDetail>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`),
+  /** « Employé dans » : documents rédigés des contrats et objets de la cartographie dont le texte emploie le terme (ticket c56a976a). */
+  getDefinitionUsages: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<DefinitionUsages>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}/emplois`),
+  createDefinition: (spaceId: string, branchId: string, body: DefinitionFields & { key: string }) =>
+    apiFetch<DefinitionDetail>(`/api/spaces/${spaceId}/branches/${branchId}/definitions`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateDefinition: (spaceId: string, branchId: string, key: string, body: DefinitionFields) =>
+    apiFetch<DefinitionDetail>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteDefinition: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+    }),
+  // --- Contrats d'import (ticket 7b164d3f) ------------------------------------
+  listImportContracts: (spaceId: string, branchId: string) =>
+    apiFetch<{ contracts: ImportContractItem[]; problems: ContratProblem[]; formats: ImportContractFormat[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats-imports`,
+    ),
+  /** Les opérations d'un contrat d'import OpenAPI, requêtes préremplies (ticket cca4fc61). */
+  listImportContractOperations: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<{ key: string; operations: ImportContractOperation[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats-imports/${encodeURIComponent(key)}/operations`,
+    ),
+  analyzeImportContract: (spaceId: string, branchId: string, body: { filename: string; content: string; key?: string }) =>
+    apiFetch<ImportContractAnalysis>(`/api/spaces/${spaceId}/branches/${branchId}/contrats-imports/analyser`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createImportContract: (
+    spaceId: string,
+    branchId: string,
+    body: { key: string; name: string; version: string; filename: string; content: string },
+  ) =>
+    apiFetch<ImportContractItem>(`/api/spaces/${spaceId}/branches/${branchId}/contrats-imports`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  depositImportContractVersion: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    name: string,
+    body: { filename: string; content: string; replace: boolean },
+  ) =>
+    apiFetch<ImportContractItem>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats-imports/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  importContractDownloadUrl: (spaceId: string, branchId: string, key: string, name: string) =>
+    `/api/spaces/${spaceId}/branches/${branchId}/contrats-imports/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/telecharger`,
+  deleteImportContract: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/contrats-imports/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+    }),
   deleteCartoDecision: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ deleted: string; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/decisions/${encodeURIComponent(key)}`,
@@ -5179,7 +5804,7 @@ export interface ImportsApi {
   invalidates: string[]
   list: () => Promise<{ imports: ReferentielImportSummary[] }>
   get: (slug: string) => Promise<ReferentielImportDetail>
-  create: (body: { label: string; slug: string; format: 'csv' | 'json' | 'xlsx' }) => Promise<ReferentielImportDetail>
+  create: (body: { label: string; slug: string; format: ImportFormat }) => Promise<ReferentielImportDetail>
   /** « Résoudre le template » d'après le modèle et les colonnes (ticket 0598c41b). */
   resolve: (slug: string, reading?: ImportReading, example?: string) => Promise<{ template: string }>
   /** Réglages devinés sur un fichier d'exemple pas encore enregistré (ticket c7610715). */
@@ -5198,8 +5823,15 @@ export interface ImportsApi {
   setReading: (slug: string, reading: ImportReading) => Promise<ReferentielImportDetail>
   /** `example` : le fichier d'exemple en attente, en base64 (ticket c7610715). */
   preview: (slug: string, reading?: ImportReading, filter?: ImportPreviewFilter, example?: string) => Promise<ImportPreview>
-  /** L'essai, avec la stratégie de suppression donnée (sinon celle enregistrée). */
-  trial: (slug: string, template: string, deletion?: ImportDeletion, pending?: { example: string; reading: ImportReading }) => Promise<ImportTrial>
+  /** L'essai, avec la stratégie de suppression donnée (sinon celle enregistrée).
+   * `rest` : « API REST », la requête et le secret affichés (sinon ceux enregistrés). */
+  trial: (
+    slug: string,
+    template: string,
+    deletion?: ImportDeletion,
+    pending?: { example: string; reading: ImportReading },
+    rest?: ImportRest,
+  ) => Promise<ImportTrial>
   /** `review` : les lignes taguées ont été vues, celles de `refuse` ne sont pas écrites. */
   /** `shown` : le contenu affiché, non enregistré, à appliquer à cet import seulement
    * (ticket c8cdafe4) ; absent : ce qui est enregistré. */
@@ -5209,7 +5841,17 @@ export interface ImportsApi {
   saveTemplate: (slug: string, template: string) => Promise<ReferentielImportDetail>
   /** Le compte rendu des erreurs en CSV (ticket 941de5c4) : le template donné (sinon
    * l'enregistré), le fichier donné (sinon l'exemple). */
-  errorsCsv: (slug: string, options?: { template?: string; file?: File }) => Promise<Blob>
+  errorsCsv: (slug: string, options?: { template?: string; file?: File; rest?: ImportRest }) => Promise<Blob>
+  /** « API REST » (ticket cca4fc61) : enregistre contrat, opération, requête et secret. */
+  setRest: (slug: string, rest: ImportRest) => Promise<ReferentielImportDetail>
+  /** « Tester » : l'appel part du serveur (ceux affichés, sinon ceux enregistrés). */
+  testRest: (slug: string, rest?: ImportRest) => Promise<ImportRestTest>
+  /** « GraphQL » (ticket 28032759) : enregistre contrat, champ de Query, requête et secret. */
+  setGraphql: (slug: string, call: ImportRest) => Promise<ReferentielImportDetail>
+  /** « Tester » d'un import GraphQL : requête vérifiée, puis l'appel part du serveur. */
+  testGraphql: (slug: string, call?: ImportRest) => Promise<ImportRestTest>
+  /** Vérifie la requête GraphQL affichée par rapport au contrat, sans appel. */
+  checkGraphql: (slug: string, call: ImportRest) => Promise<ImportGraphqlCheck>
 }
 
 export function importsApi(
@@ -5246,15 +5888,27 @@ export function importsApi(
       // Une lecture : pas de fusion du brouillon avant écriture (comme le CSV).
       return apiDownload(one(slug, '/exemple/detection'), form).then(async (blob) => JSON.parse(await blob.text()) as ImportReading)
     },
-    trial: (slug, template, deletion, pending) =>
-      apiFetch(one(slug, '/essai'), { method: 'POST', body: JSON.stringify({ template, deletion, ...pending }) }),
+    trial: (slug, template, deletion, pending, rest) =>
+      apiFetch(one(slug, '/essai'), {
+        method: 'POST',
+        body: JSON.stringify({ template, deletion, ...pending, ...(rest ? { rest } : {}) }),
+      }),
     /** Importer : le fichier donné, ou sans fichier le fichier d'exemple (ticket a909dc66). */
     errorsCsv: (slug, options = {}) => {
       const form = new FormData()
       if (options.template !== undefined) form.append('template', options.template)
       if (options.file) form.append('file', options.file)
+      if (options.rest) form.append('rest', JSON.stringify(options.rest))
       return apiDownload(one(slug, '/erreurs.csv'), form)
     },
+    setRest: (slug, rest) => apiFetch(one(slug, '/rest'), { method: 'PUT', body: JSON.stringify(rest) }),
+    testRest: (slug, rest) =>
+      apiFetch(one(slug, '/rest/tester'), { method: 'POST', body: rest ? JSON.stringify(rest) : undefined }),
+    setGraphql: (slug, call) => apiFetch(one(slug, '/graphql'), { method: 'PUT', body: JSON.stringify(call) }),
+    testGraphql: (slug, call) =>
+      apiFetch(one(slug, '/graphql/tester'), { method: 'POST', body: call ? JSON.stringify(call) : undefined }),
+    checkGraphql: (slug, call) =>
+      apiFetch(one(slug, '/graphql/verification'), { method: 'POST', body: JSON.stringify(call) }),
     run: (slug, file, review, shown) => {
       const form = new FormData()
       if (file) form.append('file', file)
@@ -5265,6 +5919,7 @@ export function importsApi(
       if (shown?.template !== undefined) form.append('template', shown.template)
       if (shown?.deletion) form.append('deletion', shown.deletion)
       if (shown?.reading) form.append('reading', JSON.stringify(shown.reading))
+      if (shown?.rest) form.append('rest', JSON.stringify(shown.rest))
       return apiUpload(one(slug, '/import'), form, 'POST')
     },
     setDeletion: (slug, deletion) =>
