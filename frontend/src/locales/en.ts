@@ -738,6 +738,8 @@ export const en = {
     validation_definition_term_duplicate: 'definition {{key}}: the term “{{name}}” is also the term of “{{other}}” ({{other_key}})',
     validation_definition_term_is_synonym: 'definition {{key}}: the term “{{name}}” is a synonym of “{{other}}” ({{other_key}})',
     validation_definition_synonym_is_term: 'definition {{key}}: the synonym “{{name}}” is the term of “{{other}}” ({{other_key}})',
+    validation_definition_objects_invalid: 'definition {{key}}: related objects must be a list of “type/KEY”',
+    validation_definition_object_missing: 'definition {{key}}: object {{ref}} cannot be found in the cartography (deleted or key changed)',
     validation_contract_document_source_missing: 'contract {{contract}}, document {{document}}: the source “{{source}}” no longer exists. Open the contract to “Migrate into the Contracts space” or remove the document.',
     // Contrôles de publication des imports, de la gouvernance, des assets et domaines (ticket 108a4a81).
     validation_import_unreadable: 'import {{import}}: unreadable declaration or no format (csv, json, xlsx)',
@@ -1100,6 +1102,17 @@ export const en = {
     definitionSynonymPlaceholder: 'Revenue, active customer…',
     definitionSynonymAdd: 'Add',
     definitionSynonymsHint: 'Press Enter to add. A synonym cannot be the term of another definition.',
+    // Related cartography objects (ticket 8b25f7c6).
+    definitionObjects: 'Related objects',
+    definitionObjectsNone: 'No cartography object is linked.',
+    definitionObjectMissing: 'not found',
+    definitionObjectRelation: 'relation',
+    definitionObjectRemove: 'Remove “{{name}}”',
+    definitionObjectSearch: 'Add an object: name or key',
+    definitionObjectNoMatch: 'No object matches.',
+    definitionObjectResults: 'Objects found',
+    definitionObjectAdd: 'Add “{{name}}”',
+    definitionsOfObject: 'Definitions',
     // Contracts space (epic « Contrats », tickets 872a2cd7 and 68127c0e).
     navContrats: 'Contracts',
     contratsTitle: 'Contracts',
@@ -5156,6 +5169,9 @@ export const en = {
       definition_term_duplicate: 'The term “{{name}}” is already defined: see definition “{{other}}” ({{other_key}}).',
       definition_term_is_synonym: 'The term “{{name}}” is a synonym of definition “{{other}}” ({{other_key}}).',
       definition_synonym_is_term: 'The synonym “{{name}}” is the term of definition “{{other}}” ({{other_key}}).',
+      definition_objects_invalid: 'Related objects must be a list of “type/KEY” identifiers.',
+      definition_object_invalid: '“{{ref}}” does not designate a cartography object (“type/KEY” expected).',
+      definition_object_unknown: 'Object “{{ref}}” does not exist in the cartography.',
       import_contract_not_found: 'Import contract not found.',
       import_contract_in_use:
         'This contract is used by imports ({{count}}): {{names}}. Remove it from these imports before deleting it.',

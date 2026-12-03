@@ -70,7 +70,7 @@ def test_ecriture_deterministe_et_relue(tmp_path: Path) -> None:
         "cle: client-actif\nterme: Client actif\ndefinition: |\n  Ligne 1\n\n  Ligne 2\n"
         "synonymes:\n- client en activité\ndomaine: Ventes\n"
     )
-    assert parse_definition(text) == (definition, True)
+    assert parse_definition(text) == (definition, ())
     save_definition(tmp_path, definition, create=True)
     assert (tmp_path / "definitions/client-actif.yaml").read_text(encoding="utf-8") == text
 

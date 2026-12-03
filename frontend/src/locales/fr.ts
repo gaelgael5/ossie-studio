@@ -741,6 +741,8 @@ export const fr = {
     validation_definition_term_duplicate: 'définition {{key}} : le terme « {{name}} » est aussi celui de « {{other}} » ({{other_key}})',
     validation_definition_term_is_synonym: 'définition {{key}} : le terme « {{name}} » est un synonyme de « {{other}} » ({{other_key}})',
     validation_definition_synonym_is_term: 'définition {{key}} : le synonyme « {{name}} » est le terme de « {{other}} » ({{other_key}})',
+    validation_definition_objects_invalid: 'définition {{key}} : les objets concernés doivent être une liste de « type/CLÉ »',
+    validation_definition_object_missing: 'définition {{key}} : l’objet {{ref}} est introuvable dans la cartographie (supprimé ou clé changée)',
     validation_contract_document_source_missing: 'contrat {{contract}}, document {{document}} : la source « {{source}} » n’existe plus. Ouvrez le contrat pour « Migrer dans l’espace Contrats » ou retirer le document.',
     // Contrôles de publication des imports, de la gouvernance, des assets et domaines (ticket 108a4a81).
     validation_import_unreadable: 'import {{import}} : déclaration illisible ou sans format (csv, json, xlsx)',
@@ -1103,6 +1105,17 @@ export const fr = {
     definitionSynonymPlaceholder: 'CA, client en activité…',
     definitionSynonymAdd: 'Ajouter',
     definitionSynonymsHint: 'Entrée pour ajouter. Un synonyme ne peut pas être le terme d’une autre définition.',
+    // Objets de la cartographie concernés (ticket 8b25f7c6).
+    definitionObjects: 'Objets concernés',
+    definitionObjectsNone: 'Aucun objet de la cartographie n’est relié.',
+    definitionObjectMissing: 'introuvable',
+    definitionObjectRelation: 'relation',
+    definitionObjectRemove: 'Retirer « {{name}} »',
+    definitionObjectSearch: 'Ajouter un objet : nom ou clé',
+    definitionObjectNoMatch: 'Aucun objet ne correspond.',
+    definitionObjectResults: 'Objets trouvés',
+    definitionObjectAdd: 'Ajouter « {{name}} »',
+    definitionsOfObject: 'Définitions',
     // Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e).
     navContrats: 'Contrats',
     contratsTitle: 'Contrats',
@@ -5164,6 +5177,9 @@ export const fr = {
       definition_term_duplicate: 'Le terme « {{name}} » est déjà défini : voir la définition « {{other}} » ({{other_key}}).',
       definition_term_is_synonym: 'Le terme « {{name}} » est un synonyme de la définition « {{other}} » ({{other_key}}).',
       definition_synonym_is_term: 'Le synonyme « {{name}} » est le terme de la définition « {{other}} » ({{other_key}}).',
+      definition_objects_invalid: 'Les objets concernés doivent être une liste d’identifiants « type/CLÉ ».',
+      definition_object_invalid: '« {{ref}} » ne désigne pas un objet de la cartographie (« type/CLÉ » attendu).',
+      definition_object_unknown: 'L’objet « {{ref}} » n’existe pas dans la cartographie.',
       import_contract_not_found: 'Contrat d’import introuvable.',
       import_contract_in_use:
         'Ce contrat est utilisé par des imports ({{count}}) : {{names}}. Retirez-le de ces imports avant de le supprimer.',

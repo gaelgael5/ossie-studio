@@ -486,6 +486,10 @@ ERROR_CODES: tuple[str, ...] = (
     "definition_term_duplicate",
     "definition_term_is_synonym",
     "definition_synonym_is_term",
+    # Liens vers les objets de la cartographie (ticket 8b25f7c6).
+    "definition_objects_invalid",
+    "definition_object_invalid",
+    "definition_object_unknown",
     # Contrats d'import, page « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).
     "import_contract_not_found",
     "import_contract_in_use",

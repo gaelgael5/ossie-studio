@@ -2996,9 +2996,23 @@ export interface DefinitionSummary {
   state: 'created' | 'modified' | null
 }
 
+/** Un objet de la cartographie cité par une définition (ticket 8b25f7c6). */
+export interface DefinitionObjectLink {
+  /** `type/CLÉ`. */
+  ref: string
+  type: string
+  key: string
+  type_title: string
+  name: string
+  relation: boolean
+  /** Faux : l'objet a disparu (supprimé, clé changée) ; null : pas le droit de lire la cartographie. */
+  found: boolean | null
+}
+
 export interface DefinitionDetail extends DefinitionSummary {
   /** La définition, en Markdown. */
   text: string
+  objects: DefinitionObjectLink[]
 }
 
 export interface DefinitionFields {
@@ -3007,6 +3021,8 @@ export interface DefinitionFields {
   synonyms: string[]
   domain: string
   owner: string
+  /** Objets de la cartographie concernés, `type/CLÉ` (ticket 8b25f7c6). */
+  objects: string[]
 }
 
 export interface DefinitionList {
@@ -4919,10 +4935,12 @@ export const api = {
     ),
   // --- Définitions d'entreprise (ticket 2b3be079) ----------------------------
   /** `q` : terme, synonymes et texte, sans casse ni accents ; `domain` : ce domaine seul. */
-  listDefinitions: (spaceId: string, branchId: string, filters: { q?: string; domain?: string } = {}) => {
+  /** `object` (`type/CLÉ`) : les définitions qui citent cet objet (fiche de l'objet, ticket 8b25f7c6). */
+  listDefinitions: (spaceId: string, branchId: string, filters: { q?: string; domain?: string; object?: string } = {}) => {
     const params = new URLSearchParams()
     if (filters.q) params.set('q', filters.q)
     if (filters.domain) params.set('domain', filters.domain)
+    if (filters.object) params.set('object', filters.object)
     const query = params.toString()
     return apiFetch<DefinitionList>(`/api/spaces/${spaceId}/branches/${branchId}/definitions${query ? `?${query}` : ''}`)
   },

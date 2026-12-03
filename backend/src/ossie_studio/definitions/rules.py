@@ -8,6 +8,10 @@ une autre définition sont des **erreurs** : la publication est refusée. C'est 
 contrainte d'unicité qu'on aurait posée en base, devenue une règle de validation (règle
 « Git source de vérité »).
 
+Un lien vers une cible disparue est un **avertissement**, sur le fichier de la
+définition : objet de la cartographie supprimé ou dont la clé a changé (ticket
+8b25f7c6). La définition garde la référence ; la publication n'est pas bloquée.
+
 Les définitions ne sont pas un type de document du registre (`mcp_surface`) : un constat
 garde le niveau que la règle lui donne (`doc_index.rules.level_for`).
 """
@@ -17,9 +21,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from ossie_studio.definitions.format import read_definitions
+from ossie_studio.definitions.links import missing_objects
 from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, ParseableRule, _digest
 
 RULE = "definitions"
+OBJECT_MISSING = "definition_object_missing"
 
 _PARSEABLE = ParseableRule()
 
@@ -29,7 +35,8 @@ class DefinitionRule:
 
     def check(self, view: Path) -> list[Finding]:
         out: list[Finding] = []
-        for problem in read_definitions(view).problems:
+        glossary = read_definitions(view)
+        for problem in glossary.problems:
             file = view / problem.path
             try:
                 data = file.read_bytes()
@@ -41,6 +48,13 @@ class DefinitionRule:
                 Finding("error", problem.path, self.name, problem.code, dict(problem.args),
                         _digest(file))
             )  # fmt: skip
+        for definition in glossary.definitions:
+            path = glossary.paths[definition.key]
+            for ref in missing_objects(view, definition.objects):
+                out.append(
+                    Finding("warning", path, self.name, OBJECT_MISSING,
+                            {"key": definition.key, "ref": ref}, _digest(view / path))
+                )  # fmt: skip
         return out
 
 

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { DefinitionDetail, DefinitionFields } from '../apiClient'
+import type { DefinitionDetail, DefinitionFields, DefinitionObjectLink } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -15,6 +15,7 @@ import { useSession } from '../hooks'
 import { lazyChunk } from '../lazyChunk'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
+import { DefinitionObjectsEditor, DefinitionObjectsReading } from './DefinitionObjects'
 import { DEFINITIONS_QUERY, definitionProblemText } from './DefinitionsPage'
 import { DEFINITIONS_PATH, definitionPath } from './paths'
 
@@ -98,6 +99,8 @@ function DefinitionSheet({
   const [synonyms, setSynonyms] = useState<string[]>(detail?.synonyms ?? [])
   const [domain, setDomain] = useState(detail?.domain ?? '')
   const [owner, setOwner] = useState(detail?.owner ?? '')
+  // Objets de la cartographie concernés (ticket 8b25f7c6).
+  const [objects, setObjects] = useState<DefinitionObjectLink[]>(detail?.objects ?? [])
   const [confirmDelete, setConfirmDelete] = useState(false)
   // Les domaines déjà utilisés, proposés à la saisie.
   const list = useQuery({
@@ -106,14 +109,23 @@ function DefinitionSheet({
     enabled: editing,
   })
 
-  const fields = (): DefinitionFields => ({ term: names.label.trim(), text, synonyms, domain: domain.trim(), owner: owner.trim() })
+  const refs = objects.map((o) => o.ref)
+  const fields = (): DefinitionFields => ({
+    term: names.label.trim(),
+    text,
+    synonyms,
+    domain: domain.trim(),
+    owner: owner.trim(),
+    objects: refs,
+  })
   const dirty = isNew
-    ? Boolean(names.label.trim() || text.trim() || synonyms.length || domain.trim() || owner.trim())
+    ? Boolean(names.label.trim() || text.trim() || synonyms.length || domain.trim() || owner.trim() || refs.length)
     : names.label !== detail.term ||
       text !== detail.text ||
       synonyms.join('\n') !== detail.synonyms.join('\n') ||
       domain !== detail.domain ||
-      owner !== detail.owner
+      owner !== detail.owner ||
+      refs.join('\n') !== detail.objects.map((o) => o.ref).join('\n')
   const saveable = Boolean(names.label.trim()) && Boolean(text.trim()) && (!isNew || Boolean(names.finalSlug))
 
   const invalidate = () => Promise.all(INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
@@ -161,6 +173,7 @@ function DefinitionSheet({
     setSynonyms(detail.synonyms)
     setDomain(detail.domain)
     setOwner(detail.owner)
+    setObjects(detail.objects)
     setEditorRound((n) => n + 1)
     save.reset()
     setEditing(false)
@@ -292,6 +305,7 @@ function DefinitionSheet({
               <span className="field-hint">{t('definitionOwnerHint')}</span>
             </div>
           </div>
+          <DefinitionObjectsEditor spaceId={spaceId} branchId={branchId} value={objects} onChange={setObjects} />
         </section>
       ) : (
         <DefinitionReading detail={detail!} />
@@ -333,6 +347,7 @@ function DefinitionReading({ detail }: { detail: DefinitionDetail }) {
           <dd>{detail.owner || <span className="muted">—</span>}</dd>
         </dl>
       </section>
+      <DefinitionObjectsReading objects={detail.objects} />
     </>
   )
 }

@@ -61,6 +61,7 @@ import { objectColor } from '../propertyGrid/controls'
 import { lazyChunk } from '../lazyChunk'
 import { WikiHelp } from '../components/WikiHelp'
 import { useCompanionSelection } from '../companion/CompanionProvider'
+import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
 // (/cartographie/objets/<clé>) ou à créer (/cartographie/objets/nouveau) :
@@ -657,6 +658,8 @@ function ObjectEditor({
             <SequencesCitingSection sequences={detail.sequences_citing ?? []} />
           ) : null}
           {detail && (detail.models?.length ?? 0) > 0 ? <ModelsSection models={detail.models} /> : null}
+          {/* Les définitions qui citent l'objet (ticket 8b25f7c6) : avec `definitions:read`, s'il y en a. */}
+          {detail ? <ObjectDefinitionsSection spaceId={spaceId} branchId={branchId} objectRef={detail.ref} /> : null}
           {isRelation && detail ? <RuleSection catalog={catalog} detail={detail} /> : null}
           <FileSection detail={detail} typeSlug={type} keyValue={key} />
           </>

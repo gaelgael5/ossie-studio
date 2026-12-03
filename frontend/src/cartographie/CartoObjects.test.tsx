@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
@@ -205,6 +205,12 @@ function setup(
           rules: [{ property: 'nom', template: '$.source.nom', mode: 'chaque_enregistrement', origin: 'couple' }],
         }
       else if (path.endsWith('/calculs') && method === 'PUT') body = { ...PRISE, revision: 'draft:3' }
+      // Les définitions qui citent APP-BOUTIQUE (ticket 8b25f7c6).
+      else if (path.startsWith('/api/spaces/s1/branches/b1/definitions?')) {
+        const cited = path.endsWith('object=application%2FAPP-BOUTIQUE')
+        const actif = { key: 'client-actif', term: 'Client actif', synonyms: [], domain: '', owner: '', excerpt: 'Un client qui commande.', path: 'definitions/client-actif.yaml', problems: [], state: null }
+        body = { definitions: cited ? [actif] : [], problems: [], domains: [], total: 1 }
+      }
       else if (path.startsWith(`${BASE}/objets/`)) {
         // Toute autre fiche (relation ouverte, objet créé) : une fiche sans relation.
         const [type, key] = path.split('/').slice(-2).map(decodeURIComponent)
@@ -697,6 +703,18 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     // La séquence qui détaille l'objet sans le citer n'y est pas.
     expect(within(section).queryByRole('link', { name: 'SEQ-COMMANDE' })).not.toBeInTheDocument()
     expect(within(section).getAllByRole('link')).toHaveLength(1)
+  })
+
+  it('les définitions qui citent l’objet, avec `definitions:read` seulement (ticket 8b25f7c6)', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', { capabilities: ['cartographie:read', 'definitions:read'] })
+    const section = await screen.findByRole('region', { name: 'Définitions' })
+    expect(within(section).getByRole('link', { name: 'Client actif' })).toHaveAttribute('href', '/definitions/client-actif')
+    vi.unstubAllGlobals()
+    cleanup()
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', { capabilities: ['cartographie:read'] })
+    await screen.findByRole('region', { name: 'Fichier' })
+    expect(screen.queryByRole('region', { name: 'Définitions' })).not.toBeInTheDocument()
+    expect(calls.some((c) => c.path.includes('/definitions'))).toBe(false)
   })
 
   it('aucune séquence ne cite l’objet : pas de section « Séquences liées »', async () => {

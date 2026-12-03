@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ObjectDefinitionsSection } from './DefinitionObjects'
 import { DefinitionPage } from './DefinitionPage'
 import { DefinitionsPage } from './DefinitionsPage'
 import { definitionFilePage } from './paths'
@@ -59,7 +60,25 @@ interface Options {
   at?: string
   list?: unknown[]
   refuse?: { status: number; error: string; error_args: Record<string, unknown> }
+  detail?: Record<string, unknown>
 }
+
+// Objets de la cartographie (ticket 8b25f7c6).
+const CARTO_OBJECTS = [
+  { ref: 'application/APP-CRM', type: 'application', key: 'APP-CRM', type_title: 'Application', name: 'CRM', is_relation: false },
+  { ref: 'application/APP-ERP', type: 'application', key: 'APP-ERP', type_title: 'Application', name: 'ERP', is_relation: false },
+  { ref: 'flux/REL-ENVOIE', type: 'flux', key: 'REL-ENVOIE', type_title: 'Flux', name: 'Envoie les commandes', is_relation: true },
+]
+const CRM_LINK = {
+  ref: 'application/APP-CRM',
+  type: 'application',
+  key: 'APP-CRM',
+  type_title: 'Application',
+  name: 'CRM',
+  relation: false,
+  found: true,
+}
+const ACTIF_DETAIL = { ...ACTIF, text: 'Un client qui a commandé dans les douze derniers mois.', objects: [] }
 
 function setup(options: Options = {}) {
   const calls: { method: string; path: string; body?: string }[] = []
@@ -87,13 +106,15 @@ function setup(options: Options = {}) {
           body = { error: options.refuse.error, error_args: options.refuse.error_args, detail: options.refuse.error }
         } else {
           const req = JSON.parse(String(init?.body)) as { key: string; term: string; text: string }
-          body = { ...summary(req.key, req.term), text: req.text, state: 'created' }
+          body = { ...summary(req.key, req.term), text: req.text, objects: [], state: 'created' }
         }
       } else if (path === `${BASE}/client-actif` && method === 'DELETE') {
         status = 204
         body = ''
       } else if (path === `${BASE}/client-actif`) {
-        body = { ...ACTIF, text: 'Un client qui a commandé dans les douze derniers mois.' }
+        body = options.detail ?? ACTIF_DETAIL
+      } else if (path === '/api/spaces/s1/branches/b1/cartographie/objets') {
+        body = { readonly: false, objects: CARTO_OBJECTS }
       }
       return Promise.resolve({
         ok: status < 400,
@@ -191,6 +212,7 @@ describe('Section Définitions — fiche (ticket 2b3be079)', () => {
       synonyms: ['client en activité'],
       domain: 'Ventes',
       owner: '',
+      objects: [],
     })
   })
 
@@ -246,5 +268,103 @@ describe('Section Définitions — chemins (ticket 2b3be079)', () => {
     expect(definitionFilePage('definitions/client-actif.yaml')).toBe('/definitions/client-actif')
     expect(definitionFilePage('definitions/sous/client.yaml')).toBeNull()
     expect(definitionFilePage('contrats/x/contrat.yaml')).toBeNull()
+  })
+})
+
+describe('Définitions — objets de la cartographie concernés (ticket 8b25f7c6)', () => {
+  it('la fiche montre les objets reliés : nom, type, clé ; une relation ; un objet introuvable', async () => {
+    setup({
+      at: '/definitions/client-actif',
+      detail: {
+        ...ACTIF_DETAIL,
+        objects: [
+          CRM_LINK,
+          { ref: 'flux/REL-ENVOIE', type: 'flux', key: 'REL-ENVOIE', type_title: 'Flux', name: 'Envoie les commandes', relation: true, found: true },
+          { ref: 'application/APP-SUPPRIMEE', type: 'application', key: 'APP-SUPPRIMEE', type_title: 'Application', name: '', relation: false, found: false },
+        ],
+      },
+    })
+    const rubric = await screen.findByRole('region', { name: 'Objets concernés' })
+    expect(within(rubric).getByRole('link', { name: 'CRM' })).toHaveAttribute('href', '/cartographie/objets/application/APP-CRM')
+    expect(within(rubric).getAllByText('Application').length).toBeGreaterThan(0)
+    expect(within(rubric).getByRole('link', { name: 'Envoie les commandes' })).toHaveAttribute(
+      'href',
+      '/cartographie/objets/flux/REL-ENVOIE',
+    )
+    expect(within(rubric).getByText(/relation/)).toBeInTheDocument()
+    const missing = within(rubric).getByText('application/APP-SUPPRIMEE').closest('li') as HTMLElement
+    expect(within(missing).getByText('introuvable')).toBeInTheDocument()
+    expect(within(missing).queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('en édition : chercher un objet par son nom, l’ajouter, enregistrer', async () => {
+    const calls = setup({ at: '/definitions/client-actif', capabilities: ['definitions:read', 'definitions:write', 'cartographie:read'] })
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Ajouter un objet : nom ou clé' }), 'crm')
+    const results = await screen.findByRole('list', { name: 'Objets trouvés' })
+    expect(within(results).queryByText('ERP')).not.toBeInTheDocument()
+    await userEvent.click(within(results).getByRole('button', { name: 'Ajouter « CRM »' }))
+    expect(screen.getByRole('button', { name: 'Retirer « CRM »' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(JSON.parse(put.body!).objects).toEqual(['application/APP-CRM'])
+  })
+
+  it('en édition : retirer un objet relié (même introuvable)', async () => {
+    const calls = setup({ at: '/definitions/client-actif', detail: { ...ACTIF_DETAIL, objects: [CRM_LINK] } })
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    // Sans `cartographie:read`, pas de recherche : on retire seulement.
+    expect(screen.queryByRole('searchbox', { name: 'Ajouter un objet : nom ou clé' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Retirer « CRM »' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!).objects).toEqual([])
+  })
+})
+
+describe('Fiche d’un objet : la rubrique « Définitions » (ticket 8b25f7c6)', () => {
+  function renderSection(capabilities: string[], citing: unknown[]) {
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string) => {
+        calls.push(path)
+        const body =
+          path === '/api/session'
+            ? { authenticated: true, capabilities }
+            : { definitions: citing, problems: [], domains: [], total: 3 }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    const view = render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ObjectDefinitionsSection spaceId="s1" branchId="b1" objectRef="application/APP-CRM" />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    return { calls, view }
+  }
+
+  it('les définitions qui citent l’objet : terme (lien vers la fiche) et début du texte', async () => {
+    const { calls } = renderSection(['cartographie:read', 'definitions:read'], [ACTIF])
+    const rubric = await screen.findByRole('region', { name: 'Définitions' })
+    expect(within(rubric).getByRole('link', { name: 'Client actif' })).toHaveAttribute('href', '/definitions/client-actif')
+    expect(within(rubric).getByText(/douze derniers mois/)).toBeInTheDocument()
+    expect(calls).toContain(`${BASE}?object=application%2FAPP-CRM`)
+  })
+
+  it('absente s’il n’y en a aucune', async () => {
+    const { calls } = renderSection(['cartographie:read', 'definitions:read'], [])
+    await waitFor(() => expect(calls).toContain(`${BASE}?object=application%2FAPP-CRM`))
+    expect(screen.queryByRole('region', { name: 'Définitions' })).not.toBeInTheDocument()
+  })
+
+  it('absente sans `definitions:read`, sans appel à l’API des définitions', async () => {
+    const { calls } = renderSection(['cartographie:read'], [ACTIF])
+    await waitFor(() => expect(calls).toContain('/api/session'))
+    expect(screen.queryByRole('region', { name: 'Définitions' })).not.toBeInTheDocument()
+    expect(calls.some((c) => c.startsWith(BASE))).toBe(false)
   })
 })

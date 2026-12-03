@@ -21,6 +21,8 @@ synonymes:
 - client en activité
 domaine: Ventes
 responsable: Direction commerciale
+objets:                       ← objets de la cartographie concernés (ticket 8b25f7c6)
+- application/APP-CRM
 ```
 
 **Unicité**, comparée sans casse ni accents (`fold`) : deux définitions n'ont pas le même
@@ -42,6 +44,7 @@ from typing import Any
 import yaml
 
 from ossie_studio.cartographie.summary import excerpt
+from ossie_studio.definitions.links import find_object, is_object_ref
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.slugs import is_valid_slug
 
@@ -72,6 +75,8 @@ class Definition:
     synonyms: tuple[str, ...] = ()
     domain: str = ""
     owner: str = ""
+    # Objets de la cartographie concernés, `type/CLÉ` (ticket 8b25f7c6).
+    objects: tuple[str, ...] = ()
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "terme": self.term, "definition": self.text}
@@ -81,6 +86,8 @@ class Definition:
             out["domaine"] = self.domain
         if self.owner:
             out["responsable"] = self.owner
+        if self.objects:
+            out["objets"] = list(self.objects)
         return out
 
     def matches(self, needle: str) -> bool:
@@ -147,22 +154,37 @@ def _text(value: Any) -> str:
     return str(value)
 
 
-def parse_definition(text: str) -> tuple[Definition, bool]:
-    """La définition d'un fichier, lue sans la contrôler, et vrai si ses synonymes sont
-    bien une liste de textes. Lève DefinitionError « definition_unreadable » pour un YAML
-    illisible ou qui n'est pas un objet."""
+def _texts(raw: Any) -> tuple[tuple[str, ...], bool]:
+    """Une liste de textes (vides écartés), et vrai si c'en est bien une (absente compris)."""
+    items: list[Any] = raw if isinstance(raw, list) else []
+    ok = raw is None or (
+        isinstance(raw, list) and all(not isinstance(s, (dict, list)) for s in items)
+    )
+    return tuple(s for s in (_text(i).strip() for i in items) if s), ok
+
+
+SYNONYMS_INVALID = "definition_synonyms_invalid"
+OBJECTS_INVALID = "definition_objects_invalid"
+
+
+def parse_definition(text: str) -> tuple[Definition, tuple[str, ...]]:
+    """La définition d'un fichier, lue sans la contrôler, et les codes des rubriques mal
+    formées (synonymes ou objets qui ne sont pas une liste de textes, objet qui n'est pas
+    un `type/CLÉ`). Lève DefinitionError « definition_unreadable » pour un YAML illisible
+    ou qui n'est pas un objet."""
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise DefinitionError("definition_unreadable", detail=str(exc)) from None
     if not isinstance(data, dict):
         raise DefinitionError("definition_unreadable", detail="objet attendu")
-    raw = data.get("synonymes")
-    items: list[Any] = raw if isinstance(raw, list) else []
-    synonyms_ok = raw is None or (
-        isinstance(raw, list) and all(not isinstance(s, (dict, list)) for s in items)
-    )
-    synonyms = tuple(s for s in (_text(i).strip() for i in items) if s)
+    synonyms, synonyms_ok = _texts(data.get("synonymes"))
+    objects, objects_ok = _texts(data.get("objets"))
+    invalid: list[str] = []
+    if not synonyms_ok:
+        invalid.append(SYNONYMS_INVALID)
+    if not objects_ok or not all(is_object_ref(o) for o in objects):
+        invalid.append(OBJECTS_INVALID)
     definition = Definition(
         key=_text(data.get("cle")),
         term=_text(data.get("terme")).strip(),
@@ -170,8 +192,9 @@ def parse_definition(text: str) -> tuple[Definition, bool]:
         synonyms=synonyms,
         domain=_text(data.get("domaine")).strip(),
         owner=_text(data.get("responsable")).strip(),
+        objects=objects,
     )
-    return definition, synonyms_ok
+    return definition, tuple(invalid)
 
 
 def dump_definition(definition: Definition) -> str:
@@ -180,10 +203,11 @@ def dump_definition(definition: Definition) -> str:
 
 
 def check_definition(
-    definition: Definition, path: str, synonyms_ok: bool = True
+    definition: Definition, path: str, invalid: tuple[str, ...] = ()
 ) -> list[DefinitionProblem]:
-    """Les problèmes d'une définition seule (clé, chemin, terme, texte, synonymes) ; ceux
-    qui dépendent des autres définitions sont vus par `read_definitions`."""
+    """Les problèmes d'une définition seule (clé, chemin, terme, texte, rubriques mal
+    formées) ; ceux qui dépendent des autres définitions sont vus par `read_definitions`,
+    les objets disparus par la règle de publication (`definitions.rules`)."""
     args = {"key": definition.key or _stem(path)}
     out: list[DefinitionProblem] = []
     if not is_valid_key(definition.key):
@@ -194,8 +218,7 @@ def check_definition(
         out.append(DefinitionProblem(path, "definition_term_missing", args))
     if not definition.text.strip():
         out.append(DefinitionProblem(path, "definition_text_missing", args))
-    if not synonyms_ok:
-        out.append(DefinitionProblem(path, "definition_synonyms_invalid", args))
+    out.extend(DefinitionProblem(path, code, args) for code in invalid)
     return out
 
 
@@ -271,7 +294,7 @@ def read_definitions(root: Path) -> Glossary:
     out = Glossary()
     for path in definition_files(root):
         try:
-            definition, synonyms_ok = parse_definition((root / path).read_text(encoding="utf-8"))
+            definition, invalid = parse_definition((root / path).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError) as exc:
             out.problems.append(
                 DefinitionProblem(
@@ -284,7 +307,7 @@ def read_definitions(root: Path) -> Glossary:
                 DefinitionProblem(path, exc.code, {"key": _stem(path), **exc.args_dict})
             )
             continue
-        out.problems.extend(check_definition(definition, path, synonyms_ok))
+        out.problems.extend(check_definition(definition, path, invalid))
         if definition.key in out.paths:
             out.problems.append(
                 DefinitionProblem(path, "definition_key_duplicate", {"key": definition.key})
@@ -324,7 +347,7 @@ def summary_excerpt(definition: Definition) -> str:
 
 def _cleaned(definition: Definition) -> Definition:
     """Les espaces en bord retirés ; les synonymes vides, en double ou égaux au terme
-    écartés (comparés sans casse ni accents)."""
+    écartés (comparés sans casse ni accents) ; les objets vides ou en double écartés."""
     term = definition.term.strip()
     seen = {fold(term)}
     synonyms: list[str] = []
@@ -334,6 +357,7 @@ def _cleaned(definition: Definition) -> Definition:
             seen.add(fold(text))
             synonyms.append(text)
     text = definition.text if definition.text.strip() else ""
+    objects = tuple(dict.fromkeys(o.strip() for o in definition.objects if o.strip()))
     return replace(
         definition,
         key=definition.key.strip(),
@@ -342,6 +366,7 @@ def _cleaned(definition: Definition) -> Definition:
         synonyms=tuple(synonyms),
         domain=definition.domain.strip(),
         owner=definition.owner.strip(),
+        objects=objects,
     )
 
 
@@ -349,7 +374,9 @@ def save_definition(root: Path, definition: Definition, *, create: bool) -> Defi
     """Écrit le fichier d'une définition et rend la définition écrite. Refuse
     (DefinitionError, rien d'écrit) une clé invalide, déjà prise à la création ou
     introuvable à la modification, un terme ou un texte vides, un terme ou un synonyme qui
-    heurte une autre définition (le refus la nomme)."""
+    heurte une autre définition (le refus la nomme), un objet qui n'est pas un `type/CLÉ`
+    ou qu'on ajoute alors qu'il n'existe pas. Un objet déjà cité et disparu depuis reste
+    cité (la validation l'avertit) : la définition s'enregistre quand même."""
     definition = _cleaned(definition)
     key = definition.key
     if not is_valid_key(key):
@@ -367,6 +394,13 @@ def save_definition(root: Path, definition: Definition, *, create: bool) -> Defi
     clash = conflicts(definition, found.definitions)
     if clash:
         raise DefinitionError(clash[0].code, **clash[0].args(key))
+    before = found.get(key)
+    kept = set(before.objects) if before is not None and not create else set()
+    for ref in definition.objects:
+        if not is_object_ref(ref):
+            raise DefinitionError("definition_object_invalid", key=key, ref=ref)
+        if ref not in kept and find_object(root, ref) is None:
+            raise DefinitionError("definition_object_unknown", key=key, ref=ref)
     target = root / definition_path(key)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(dump_definition(definition), encoding="utf-8")
