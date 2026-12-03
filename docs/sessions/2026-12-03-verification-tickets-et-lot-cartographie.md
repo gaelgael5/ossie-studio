@@ -54,10 +54,10 @@ sur la branche de travail, conflits résolus, tests ciblés relancés, push, sta
 | 4ddec033 Import d'une séquence depuis raw (copie, clé `origine`) | en_review | 7f8a7aa |
 | ccb505f1 Surveillance des branches distantes | en_review | 4182fac |
 | d5c307a2 Objets liés au diagramme (`diagram.references`) — créé ce jour | en_review | ed433be |
-| cca4fc61 Format d'import « API REST » (urban-http 0.1.1) | en_review | d46732d |
-| 28032759 Format d'import « GraphQL » | en_dev | agent en cours |
-| 481c0dc1 Tracé d'un message et `reference` sur les items (réécrit pour 1.0.0) | en_dev | agent en cours |
-| 1d19915c Pagination des imports par API (REST et GraphQL) — créé ce jour | nouveau | après 28032759 |
+| cca4fc61 Format d'import « API REST » (urban-http 0.1.1) | en_review | d46732d, cabe591 |
+| 28032759 Format d'import « GraphQL » | en_review | c8a20dc |
+| 481c0dc1 Tracé d'un message et `reference` sur les items (réécrit pour 1.0.0) | en_review | b140165 |
+| 1d19915c Pagination des imports par API (REST et GraphQL) — créé ce jour | en_dev | c781122 ; correction du chemin des enregistrements en cours |
 | 9f2bbf44 Secrets « clé d'API » et « OAuth2 client credentials » — créé ce jour | nouveau | attend urban-http |
 
 - **urban-sequence 0.2.0 → 1.0.0** (6adde21) : la clé réservée `link {ref,label}` devient
@@ -72,6 +72,17 @@ sur la branche de travail, conflits résolus, tests ciblés relancés, push, sta
   - imports par API : pagination dès la première version ; secrets limités à Bearer, Basic,
     clé d'API et OAuth2 client credentials ; « Réglages » ou « Cartographie : modifier »
     suffit pour gérer les contrats d'import.
+  - imports par API : le **chemin des éléments** désigne aussi les enregistrements, avec ou
+    sans pagination, pour REST et GraphQL. Raison : le moteur d'import compte un objet JSON
+    pour un seul enregistrement, donc `{"items": [...]}` ou `pays.nodes` ne donnaient qu'un
+    enregistrement. Sans chemin, rien ne change. Ticket 1d19915c mis à jour (version 2) ;
+  - 481c0dc1 : l'info-bulle du marqueur affiche « nom (type) », par exemple
+    « Boutique (application) » ; un lien déjà cassé n'empêche pas d'enregistrer, mais un
+    **nouveau** lien vers un objet absent est refusé.
+- **Garde-fou des API de forge** : la suite complète a pris pour un appel un exemple
+  `/api/v3` d'une docstring de `imports/rest.py` ; remplacé par `/api/v1` (cabe591).
+- **Suites complètes après fusion du lot** (avant la correction de 1d19915c) : frontend
+  1 275 tests passés (173 fichiers) ; backend 2 793 passés, plus le garde-fou ci-dessus corrigé.
 - **Tickets écrits dans d'autres backlogs** (Gael les traite dans les dépôts concernés) :
   - `urban-http` (backlog créé ce jour, modèle « Projet agile ») : epic « Authentifications
     supplémentaires » (67f4b60f), clé d'API (ab42104e), OAuth2 client credentials (8e4b2e05),
@@ -91,8 +102,10 @@ sur la branche de travail, conflits résolus, tests ciblés relancés, push, sta
 6. a512d8c3 : créer un ticket pour la réserve de gouvernance (`mergeViewBeforeWrite`) ?
 
 ## Reste à faire
-- Intégrer 28032759 puis lancer 1d19915c ; intégrer 481c0dc1.
-- Une passe complète des suites backend et frontend après toutes les fusions.
+- 1d19915c : intégrer la correction du chemin des enregistrements, tester, passer en review.
+- 9f2bbf44 : attend la version d'urban-http qui porte la clé d'API et OAuth2 (Gael).
+- À la sortie d'urban-sequence avec 66c47235 : monter la version et poser les deux variables
+  des barres d'activation dans `styles.css`.
 
 ## Pratique (environnement cloud)
 - PostgreSQL local : `pg_ctlcluster 16 main start`, rôle `ossie` / `ossie` (superuser),
