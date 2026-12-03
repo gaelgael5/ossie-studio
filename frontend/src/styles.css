@@ -7597,8 +7597,17 @@ body.split-dragging {
   cursor: pointer;
   font: inherit;
   font-size: 0.85rem;
-  padding: 3px 10px;
+  padding: 3px 8px;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+}
+/* Robot-bulle à la place du texte (03/12/2026). */
+.topnav-companion-icon {
+  width: 20px;
+  height: 20px;
+  display: block;
 }
 .topnav-companion.active {
   background: var(--primary);
