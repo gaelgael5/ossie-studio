@@ -9,6 +9,9 @@ import { BusyButton } from '../components/BusyButton'
 import { IconButton } from '../components/IconButton'
 import { ErrorList } from '../components/ErrorList'
 import { ImportReport, TaggedLines } from './ImportReport'
+import { keyOf, refusalOf, replayTrial, useAddToReferentiel, useTagReferentiels } from './AddToReferentiel'
+import { sessionCapabilities } from '../apiClient'
+import { useSession } from '../hooks'
 
 // « Importer » (ticket a909dc66), dans le sous-onglet Template JSLT : écrire les
 // valeurs du fichier (l'exemple ou un autre) dans les modifications de la personne.
@@ -62,6 +65,27 @@ export function ImportRunPanel({
   // Les lignes taguées à revoir, et celles que la personne refuse.
   const [review, setReview] = useState<ImportTrial | null>(null)
   const [refuse, setRefuse] = useState<Set<string>>(new Set())
+  // « Ajouter au référentiel » (ticket dbec182b) : après l'ajout, les lignes taguées sont
+  // revérifiées ; celles qui ne sont plus en erreur disparaissent (et leur case « Refuser »
+  // avec elles). Plus aucune : la revue se ferme, l'import se relance sans avertissement.
+  // L'espace et la branche de la cible, lus dans l'adresse de ses imports (le panneau sert
+  // aux référentiels comme à la cartographie, hors du fournisseur d'espace dans les tests).
+  const [, spaceId, branchId] = /^\/api\/spaces\/([^/]+)\/branches\/([^/]+)\//.exec(imports.base) ?? []
+  const session = useSession()
+  const canAdd = sessionCapabilities(session.data).includes('referentiels:write') && !readOnly
+  const [cleared, setCleared] = useState(false)
+  const referentiels = useTagReferentiels(spaceId ?? '', branchId ?? '', review?.tagged_lines ?? [], canAdd && !!spaceId && !!branchId)
+  const addValue = useAddToReferentiel(spaceId ?? '', branchId ?? '', (referentiel, value) => {
+    if (!review) return
+    const next = replayTrial(review, new Map([[referentiel, new Set([value])]]))
+    const kept = new Set((next.tagged_lines ?? []).map((l) => l.where))
+    setRefuse((prev) => new Set([...prev].filter((where) => kept.has(where))))
+    if (kept.size === 0) {
+      setReview(null)
+      setCleared(true)
+      run.reset()
+    } else setReview(next)
+  })
   const run = useMutation({
     // Le fichier d'exemple en attente part comme fichier importé : le serveur n'a
     // que l'exemple enregistré.
@@ -70,6 +94,7 @@ export function ImportRunPanel({
     onMutate: () => {
       setDone(null)
       setRefused(null)
+      setCleared(false)
     },
     onSuccess: async (result) => {
       setDone(result)
@@ -189,8 +214,19 @@ export function ImportRunPanel({
         <section className="panel stack ref-import-review" aria-label={t('refImportReviewTitle')}>
           <h5>{t('refImportReviewTitle')}</h5>
           <p className="small">{t('refImportReviewHelp', { count: review.tagged ?? 0 })}</p>
+          <ErrorList messages={addValue.error ? errorMessages(t, addValue.error) : []} />
           <TaggedLines
             lines={review.tagged_lines ?? []}
+            add={
+              canAdd
+                ? {
+                    refusal: (tag) => refusalOf(referentiels.get(tag.referentiel)),
+                    busy: (tag) =>
+                      addValue.isPending && addValue.variables?.tag.referentiel === tag.referentiel && addValue.variables.tag.value === tag.value,
+                    onAdd: (tag) => addValue.mutate({ tag, key: keyOf(referentiels.get(tag.referentiel)) }),
+                  }
+                : undefined
+            }
             refuse={{
               refused: refuse,
               onToggle: (where) =>
@@ -217,6 +253,11 @@ export function ImportRunPanel({
             </BusyButton>
           </div>
         </section>
+      ) : null}
+      {cleared ? (
+        <p className="text-ok" role="status">
+          {t('refImportAddCleared')}
+        </p>
       ) : null}
       {done ? (
         <div className="stack">

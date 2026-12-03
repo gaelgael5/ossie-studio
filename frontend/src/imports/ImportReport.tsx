@@ -59,9 +59,13 @@ export function TagText({ tag }: { tag: ImportTag }) {
 export function TaggedLines({
   lines,
   refuse,
+  add,
 }: {
   lines: ImportTaggedLine[]
   refuse?: { refused: Set<string>; onToggle: (where: string) => void }
+  /** « Ajouter au référentiel » (ticket dbec182b) : `refusal` dit pourquoi une valeur ne
+   *  peut pas être ajoutée seule (null : elle peut ; undefined : pas encore su). */
+  add?: { refusal: (tag: ImportTag) => string | null | undefined; busy: (tag: ImportTag) => boolean; onAdd: (tag: ImportTag) => void }
 }) {
   const { t } = useTranslation()
   if (lines.length === 0) return null
@@ -89,12 +93,48 @@ export function TaggedLines({
               <span key={i}>
                 {i > 0 ? ' · ' : ''}
                 <TagText tag={tag} />
+                {add ? <AddButton tag={tag} add={add} /> : null}
               </span>
             ))}
           </span>
         </li>
       ))}
     </ul>
+  )
+}
+
+function AddButton({
+  tag,
+  add,
+}: {
+  tag: ImportTag
+  add: { refusal: (tag: ImportTag) => string | null | undefined; busy: (tag: ImportTag) => boolean; onAdd: (tag: ImportTag) => void }
+}) {
+  const { t } = useTranslation()
+  const refusal = add.refusal(tag)
+  if (refusal === undefined) return null
+  if (refusal) {
+    return (
+      <span className="muted small" title={t(`refImportAddRefused_${refusal}`)}>
+        {' '}
+        {t('refImportAddImpossible')}
+        <span className="sr-only">{t(`refImportAddRefused_${refusal}`)}</span>
+      </span>
+    )
+  }
+  return (
+    <>
+      {' '}
+      <button
+        type="button"
+        className="btn btn-sm"
+        disabled={add.busy(tag)}
+        aria-label={t('refImportAddValueOf', { value: tag.value, referentiel: tag.title })}
+        onClick={() => add.onAdd(tag)}
+      >
+        {t('refImportAddValue')}
+      </button>
+    </>
   )
 }
 
