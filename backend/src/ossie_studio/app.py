@@ -58,6 +58,7 @@ from ossie_studio.api.governance import certifications_router as api_certificati
 from ossie_studio.api.governance import router as api_governance_router
 from ossie_studio.api.jslt_editor import JSLT_EDITOR_PATH
 from ossie_studio.api.jslt_editor import router as api_jslt_editor_router
+from ossie_studio.api.licences import router as api_licences_router
 from ossie_studio.api.mail import router as api_mail_router
 from ossie_studio.api.oauth import router as api_oauth_router
 from ossie_studio.api.oidc import router as api_oidc_router
@@ -264,6 +265,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # API JSON consommée par le frontend React.
     app.include_router(api_session_router)
+    app.include_router(api_licences_router)
     app.include_router(api_secrets_router)
     app.include_router(api_mail_router)
     app.include_router(api_signup_settings_router)
