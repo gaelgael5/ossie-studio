@@ -122,6 +122,7 @@ from ossie_studio.mcp_surface.server import build_session_manager
 from ossie_studio.oauth.routes import OAuthEndpoints
 from ossie_studio.oauth.service import db_purge_oauth, resolve_oauth_token
 from ossie_studio.oidc.login_routes import router as oidc_login_router
+from ossie_studio.read_timing import ReadTimingLabelMiddleware
 from ossie_studio.signup import public_url
 from ossie_studio.sources.collect import SourceCollector
 from ossie_studio.sources.download import SourceDownloader
@@ -389,4 +390,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Ajouté en dernier, donc le plus à l'extérieur : `/mcp` est aiguillé avant
     # la session et le routeur de l'IHM (voir mcp_surface/guard.py).
     app.add_middleware(McpSurfaceMiddleware)
+    # Étiquette des mesures de lecture (ticket b1063fe5) : gabarit de la route HTTP.
+    app.add_middleware(ReadTimingLabelMiddleware)
     return app

@@ -34,6 +34,7 @@ from mcp.types import (
 from pydantic import ValidationError
 from starlette.applications import Starlette
 
+from ossie_studio import read_timing
 from ossie_studio.mcp_surface.authz import allowed_primitives, authorize, caller_user
 from ossie_studio.mcp_surface.branch import check_branch
 from ossie_studio.mcp_surface.caller import McpCaller, current_caller
@@ -116,6 +117,8 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
         if name not in BY_ID:
             log.info("mcp_call", primitive=name, outcome="unknown_tool", **caller.log_fields())
             raise MCPError(INVALID_PARAMS, f"Unknown tool: {name}")
+        # Les lectures de la primitive portent son nom (événements `read_timing`).
+        read_timing.label_as(f"mcp:{name}")
         started = time.perf_counter()
         outcome = "ok"
         # Écriture : les chemins du brouillon touchés (jamais le contenu).
