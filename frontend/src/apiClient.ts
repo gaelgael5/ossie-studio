@@ -4118,6 +4118,8 @@ export const api = {
       nouvellesRelations: Record<string, unknown>[]
       /** Les objets modifiés dans l'inspecteur du diagramme (ticket 5468fbed). */
       objets?: { ref: string; name: string; documentation: string; properties: Record<string, unknown> }[]
+      /** Retirer d'abord les éléments disparus de la cartographie (ticket c152f66b). */
+      retirer_disparus?: boolean
     },
   ) =>
     apiFetch<CartoModelSummary & { revision: string | null; created_relations: string[] }>(
