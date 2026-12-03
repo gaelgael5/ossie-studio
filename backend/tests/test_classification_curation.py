@@ -186,7 +186,6 @@ async def test_retirer_puis_retablir_une_valeur_posee_par_regle(sp: ApiSpace, ap
             "sources/app/raw/customer.schema.yaml": _files()["sources/app/raw/customer.schema.yaml"]
             + "\n"
         },
-        mirror=True,
     )
     assert (await _explorer_classes(sp))["Email"] == []
 
