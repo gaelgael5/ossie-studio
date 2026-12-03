@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -21,7 +21,6 @@ import type { SequenceView } from './SequenceEditor'
 import { SequenceInspector } from './SequenceInspector'
 import { SequenceToolbox } from './SequenceToolbox'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
-import { linkTargets, withDerivedLinks, withLinkPatch, withoutDerivedLinks } from './sequenceLinks'
 import { participantAlias, sequenceErrorOf } from './urbanSequence'
 import type { SequenceBlockType, SequenceElement, SequenceItem, SequenceModel, SequencePatch } from './urbanSequence'
 
@@ -109,15 +108,6 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     queryFn: () => api.getCartoSequenceToolbox(spaceId, branchId, sequenceKey),
     enabled: editing,
   })
-  // L'annexe donnée au composant : celle du fichier, plus le `link` de chaque participant
-  // ou message relié, pour son marqueur sur le dessin (voir sequenceLinks.ts). Calculée
-  // une fois par ouverture : l'arrivée de la boîte à outils ne recrée pas l'éditeur.
-  const editorExtend = useMemo(
-    () => withDerivedLinks(t, content.data?.extend ?? null, linkTargets(content.data?.references)),
-    [content.data, t],
-  )
-  // Les objets et relations connus, pour le libellé d'un lien posé pendant l'édition.
-  const targets = useMemo(() => linkTargets(content.data?.references, tools.data), [content.data, tools.data])
   const objects = useQuery({
     queryKey: ['carto-objects', spaceId, branchId],
     queryFn: () => api.listCartoObjects(spaceId, branchId),
@@ -138,8 +128,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     mutationFn: () => {
       if (!element.current) throw new Error('éditeur absent')
       const source = element.current.getSource()
-      // Les `link` calculés pour le marqueur ne vont pas dans le fichier.
-      const extend: Record<string, unknown> = withoutDerivedLinks({ ...source.extend })
+      const extend: Record<string, unknown> = { ...source.extend }
       for (const kept of SERVER_KEYS) delete extend[kept]
       return api.saveCartoSequence(spaceId, branchId, sequenceKey, { mermaid: source.mermaid, extend })
     },
@@ -184,16 +173,14 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   const apply = useCallback(
     (id: string, patch: SequencePatch) => {
       setActionError(null)
-      // Un lien changé dans la grille (`objet`, `flux`) met aussi à jour le marqueur.
-      const full = patch.extend ? { ...patch, extend: withLinkPatch(t, patch.extend, targets) } : patch
       try {
-        if (applyRef.current) applyRef.current(id, full)
-        else element.current?.update(id, full)
+        if (applyRef.current) applyRef.current(id, patch)
+        else element.current?.update(id, patch)
       } catch (e) {
         setActionError(actionMessage(t, e))
       }
     },
-    [t, targets],
+    [t],
   )
   /** Une action de la boîte à outils ou du panneau, sur le dessin. */
   const act = (run: (editor: SequenceElement) => void) => {
@@ -218,7 +205,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
     act((editor) => {
       const alias = participantAlias(tool.key, taken(editor))
       editor.insertParticipant({ id: alias, label: tool.name, type: 'participant' })
-      editor.update(alias, { extend: withLinkPatch(t, { objet: tool.ref }, targets) })
+      editor.update(alias, { extend: { objet: tool.ref } })
     })
   const addParticipant = (type: 'participant' | 'actor') =>
     act((editor) => {
@@ -379,7 +366,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                     {content.data ? (
                       <SequenceEditor
                         mermaid={content.data.mermaid}
-                        extend={editorExtend}
+                        extend={content.data.extend}
                         view={view}
                         readOnly={!editing}
                         onChanged={() => {

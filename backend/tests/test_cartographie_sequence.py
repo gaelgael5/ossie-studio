@@ -140,20 +140,6 @@ def test_rangement_et_lecture_du_couple_de_fichiers(root: Path) -> None:
     }
 
 
-def test_references_portent_le_libelle_du_marqueur(root: Path) -> None:
-    """Ticket 481c0dc1 : chaque référence porte de quoi écrire le marqueur de lien du
-    dessin, le libellé du type d'un objet, et les deux extrémités d'une relation Flux."""
-    _put(root, "SEQ-COMMANDE", CONTRACT, ANNEX)
-    read = read_sequence(root, "SEQ-COMMANDE")
-    assert read.sequence is not None
-    refs = {o["ref"]: o for o in referenced_objects(read.sequence, read_cartographie(root))}
-    app = refs["application/APP-BOUTIQUE"]
-    assert app["type_label"]
-    assert "source_name" not in app
-    flow = refs["flux/FLX-COMMANDE"]
-    assert (flow["source_name"], flow["target_name"]) == ("Boutique", "ERP")
-
-
 def test_sans_annexe_et_non_rattachee(root: Path) -> None:
     """L'annexe est facultative : une séquence importée telle quelle n'est pas rattachée."""
     _put(root, "SEQ-BRUTE", CONTRACT, None)

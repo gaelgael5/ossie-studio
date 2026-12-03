@@ -332,25 +332,8 @@ def referenced_objects(sequence: Sequence, space: Cartographie) -> list[dict[str
         if found is None or found[1].ref in out:
             continue
         obj = found[1]
-        ctype = space.types.get(obj.type)
-        entry: dict[str, Any] = {
-            "ref": obj.ref,
-            "cle": obj.key,
-            "nom": obj.name,
-            "type": obj.type,
-            "type_label": ctype.title if ctype else obj.type,
-        }
-        if obj.source or obj.target:
-            # Une relation (Flux d'un message) : ses deux extrémités, pour le marqueur.
-            entry["source_name"] = _name_of(space, obj.source)
-            entry["target_name"] = _name_of(space, obj.target)
-        out[obj.ref] = entry
+        out[obj.ref] = {"ref": obj.ref, "cle": obj.key, "nom": obj.name, "type": obj.type}
     return list(out.values())
-
-
-def _name_of(space: Cartographie, ref: str | None) -> str | None:
-    found = space.find(ref) if ref else None
-    return found[1].name if found else None
 
 
 def sequences_detailing(root: Path, ref: str) -> list[str]:

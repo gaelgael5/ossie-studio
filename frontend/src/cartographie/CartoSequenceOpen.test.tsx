@@ -34,16 +34,6 @@ const EXTEND = {
 }
 const SAVED_MERMAID = `${MERMAID}  boutique-->>client: confirmation\n`
 const SAVED_ITEMS = { client: { objet: 'acteur/ACT-CLIENT' }, 'm-1a2b': { flux: 'flux/FLX-COMMANDE' } }
-// Les marqueurs de lien (ticket 481c0dc1) : `link` calculé par Ossie, jamais enregistré.
-const CLIENT_LINK = { ref: 'acteur/ACT-CLIENT', label: 'Client final · Acteur' }
-const FLOW_LINK = { ref: 'flux/FLX-COMMANDE', label: 'Commande passée (Client final → Boutique)' }
-// Ce que rend le composant : l'annexe avec les `link` calculés, et un `link` posé par un
-// autre outil (référence différente de `objet`), qui est gardé.
-const SOURCE_ITEMS = {
-  client: { objet: 'acteur/ACT-CLIENT', link: CLIENT_LINK },
-  'm-1a2b': { flux: 'flux/FLX-COMMANDE', link: FLOW_LINK },
-  boutique: { link: { ref: 'ailleurs/X-1', label: 'Autre outil' } },
-}
 
 class FakeSequence extends HTMLElement {
   static last: FakeSequence | null = null
@@ -75,7 +65,7 @@ class FakeSequence extends HTMLElement {
     ]
   }
   getSource() {
-    return { mermaid: SAVED_MERMAID, extend: { version: 1 as const, nom: 'Passage de commande', detaille: 'interaction/INT-COMMANDE', items: SOURCE_ITEMS } }
+    return { mermaid: SAVED_MERMAID, extend: { version: 1 as const, nom: 'Passage de commande', detaille: 'interaction/INT-COMMANDE', items: SAVED_ITEMS } }
   }
   getModel() {
     return { autonumber: false, participants: [...this.participants], items: [...this.items] }
@@ -147,14 +137,6 @@ class FakeSequence extends HTMLElement {
     }
     this.changed()
   }
-  /** Le geste de la 0.2.0 : tirer d'un participant à un autre insère le message, émet
-   * une seule modification, puis le sélectionne (`urban-sequence-select`), comme un clic. */
-  drawMessage(from: string, to: string) {
-    const id = 'm-trace'
-    this.items.push({ kind: 'message', id, from, to, arrow: 'solid-arrow', label: '', number: null, extend: {} })
-    this.changed()
-    this.emitSelect([id])
-  }
   /** Un clic dans le dessin : l'événement annulable, avec `apply`. */
   emitSelect(ids: string[]) {
     this.selected = ids
@@ -200,11 +182,8 @@ const SUMMARY = {
 }
 const DETAIL = { ...SUMMARY, problems: [], content: MERMAID, annex: 'version: 1\n' }
 const REFERENCES = [
-  { ref: 'acteur/ACT-CLIENT', cle: 'ACT-CLIENT', nom: 'Client final', type: 'acteur', type_label: 'Acteur' },
-  {
-    ref: 'flux/FLX-COMMANDE', cle: 'FLX-COMMANDE', nom: 'Commande passée', type: 'flux', type_label: 'Flux',
-    source_name: 'Client final', target_name: 'Boutique',
-  },
+  { ref: 'acteur/ACT-CLIENT', cle: 'ACT-CLIENT', nom: 'Client final', type: 'acteur' },
+  { ref: 'flux/FLX-COMMANDE', cle: 'FLX-COMMANDE', nom: 'Commande passée', type: 'flux' },
 ]
 const flow = (key: string, name: string) => ({
   ref: `flux/${key}`, key, name, source: 'acteur/ACT-CLIENT', target: 'application/APP-BOUTIQUE', source_name: 'Client final', target_name: 'Boutique',
@@ -290,11 +269,7 @@ describe('Cartographie — ouvrir et enregistrer une séquence', () => {
   it('le composant reçoit le Mermaid et l’annexe tels qu’ils sont rangés ; boîte à outils intégrée masquée', async () => {
     setup()
     const element = await editor()
-    // L'annexe telle qu'elle est rangée, plus le `link` de chaque élément relié (marqueur).
-    expect(element.opened).toEqual({
-      mermaid: MERMAID,
-      extend: { ...EXTEND, items: { client: { objet: 'acteur/ACT-CLIENT', link: CLIENT_LINK }, 'm-1a2b': { flux: 'flux/FLX-COMMANDE', link: FLOW_LINK } } },
-    })
+    expect(element.opened).toEqual({ mermaid: MERMAID, extend: EXTEND })
     expect(element.atConnect).toEqual({ readonly: false, toolbox: 'none' })
     expect(typeof element.delegates.textEditor).toBe('function')
     expect(screen.getByRole('heading', { level: 1, name: 'Passage de commande' })).toBeInTheDocument()
@@ -326,11 +301,7 @@ describe('Cartographie — ouvrir et enregistrer une séquence', () => {
     const put = calls.find((c) => c.method === 'PUT')!
     expect(put.path).toBe(`${BASE}/sequences/SEQ-COMMANDE`)
     // Le serveur garde le nom et le rattachement de l'annexe actuelle.
-    // Les `link` calculés ne partent pas ; celui d'un autre outil reste.
-    expect(JSON.parse(put.body!)).toEqual({
-      mermaid: SAVED_MERMAID,
-      extend: { version: 1, items: { ...SAVED_ITEMS, boutique: { link: { ref: 'ailleurs/X-1', label: 'Autre outil' } } } },
-    })
+    expect(JSON.parse(put.body!)).toEqual({ mermaid: SAVED_MERMAID, extend: { version: 1, items: SAVED_ITEMS } })
     await waitFor(() => expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument())
   })
 
@@ -369,14 +340,6 @@ describe('Cartographie — séquence en lecture seule', () => {
     for (const name of ['Enregistrer', 'Rattacher…', 'Changer l’objet détaillé…', 'Détacher', 'Supprimer la séquence']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
-  })
-
-  it('les marqueurs de lien restent visibles : le composant reçoit les `link` calculés', async () => {
-    setup({ capabilities: READER })
-    const element = await editor()
-    const items = (element.opened?.extend as { items: Record<string, { link?: unknown }> }).items
-    expect(items.client.link).toEqual(CLIENT_LINK)
-    expect(items['m-1a2b'].link).toEqual(FLOW_LINK)
   })
 
   it('une sélection montre ses propriétés sans rien de modifiable, noms à jour', async () => {
@@ -435,11 +398,7 @@ describe('Cartographie — boîte à outils d’une séquence', () => {
     await user.click(screen.getByRole('button', { name: 'Ajouter Panier comme participant' }))
     expect(element.calls).toEqual([
       ['insertParticipant', { id: 'OBJ_PANIER', label: 'Panier', type: 'participant' }],
-      [
-        'update',
-        'OBJ_PANIER',
-        { extend: { objet: 'document-metier/OBJ-PANIER', link: { ref: 'document-metier/OBJ-PANIER', label: 'Panier · Document métier' } } },
-      ],
+      ['update', 'OBJ_PANIER', { extend: { objet: 'document-metier/OBJ-PANIER' } }],
     ])
     expect(screen.getByText('modifié, non enregistré')).toBeInTheDocument()
     // Le participant ajouté est sélectionné : le panneau le montre, avec son objet.
@@ -499,24 +458,6 @@ describe('Cartographie — boîte à outils d’une séquence', () => {
 })
 
 describe('Cartographie — panneau de propriétés d’une séquence', () => {
-  it('un message tracé au dessin est sélectionné : la grille le montre aussitôt, et se relie à une relation Flux', async () => {
-    const calls = setup()
-    const element = await readyEditor()
-    act(() => element.drawMessage('boutique', 'client'))
-    expect(element.selectPrevented).toBe(true)
-    const panel = () => within(inspector()).getByRole('region', { name: 'Propriétés de m-trace' })
-    expect(within(panel()).getByRole('button', { name: 'Modifier Libellé' })).toBeInTheDocument()
-    expect(screen.getByText('modifié, non enregistré')).toBeInTheDocument()
-    const user = userEvent.setup()
-    await user.click(within(panel()).getByRole('button', { name: 'Modifier Relation Flux' }))
-    await user.selectOptions(within(panel()).getByRole('combobox', { name: 'Relation Flux' }), 'flux/FLX-RETOUR')
-    expect(element.applied).toEqual([
-      ['m-trace', { extend: { flux: 'flux/FLX-RETOUR', link: { ref: 'flux/FLX-RETOUR', label: 'Retour (Client final → Boutique)' } } }],
-    ])
-    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
-  })
-
   it('la fenêtre intégrée est empêchée ; un message montre ses propriétés', async () => {
     setup()
     const element = await readyEditor()
@@ -539,10 +480,7 @@ describe('Cartographie — panneau de propriétés d’une séquence', () => {
     const panel = () => within(inspector()).getByRole('region', { name: 'Propriétés de m-1a2b' })
     await user.click(within(panel()).getByRole('button', { name: 'Modifier Relation Flux' }))
     await user.selectOptions(within(panel()).getByRole('combobox', { name: 'Relation Flux' }), 'flux/FLX-PAIEMENT')
-    // Le marqueur suit : `link` posé avec la relation, libellé comme dans la grille.
-    expect(element.applied).toEqual([
-      ['m-1a2b', { extend: { flux: 'flux/FLX-PAIEMENT', link: { ref: 'flux/FLX-PAIEMENT', label: 'Paiement (Client final → Boutique)' } } }],
-    ])
+    expect(element.applied).toEqual([['m-1a2b', { extend: { flux: 'flux/FLX-PAIEMENT' } }]])
     expect(await within(panel()).findByRole('link', { name: 'Ouvrir la relation Flux Paiement' })).toHaveAttribute(
       'href',
       '/cartographie/objets/flux/FLX-PAIEMENT',
@@ -561,7 +499,7 @@ describe('Cartographie — panneau de propriétés d’une séquence', () => {
     await user.click(within(panel()).getByRole('button', { name: 'Modifier Flèche' }))
     await user.selectOptions(within(panel()).getByRole('combobox', { name: 'Flèche' }), 'dotted-arrow')
     expect(element.applied).toEqual([
-      ['m-1a2b', { extend: { flux: null, link: null } }],
+      ['m-1a2b', { extend: { flux: null } }],
       ['m-1a2b', { arrow: 'dotted-arrow' }],
     ])
   })
@@ -578,7 +516,7 @@ describe('Cartographie — panneau de propriétés d’une séquence', () => {
     await user.click(within(panel()).getByRole('radio', { name: 'Boutique · Application' }))
     expect(element.applied).toEqual([
       ['boutique', { type: 'actor' }],
-      ['boutique', { extend: { objet: 'application/APP-BOUTIQUE', link: { ref: 'application/APP-BOUTIQUE', label: 'Boutique · Application' } } }],
+      ['boutique', { extend: { objet: 'application/APP-BOUTIQUE' } }],
     ])
     expect(within(panel()).getByRole('link', { name: 'Ouvrir la fiche de Boutique' })).toHaveAttribute(
       'href',
