@@ -609,6 +609,31 @@ def test_ce_que_themes_contient_d_autre(tmp_path: Path) -> None:
     assert (tmp_path / "themes/sans-manifeste/note.md").is_file()
 
 
+def test_repertoire_sans_aucun_fichier_n_est_pas_un_theme(tmp_path: Path) -> None:
+    """Git ne garde pas un répertoire vide : celui qu'un thème supprimé dans le brouillon
+    laisse dans la copie de travail n'est ni un thème ni un problème, et son slug reste
+    libre (ticket eae7f3df)."""
+    _theme(tmp_path)
+    (tmp_path / f"themes/{SLUG}/brouillons").mkdir()
+    delete_theme(tmp_path, SLUG)
+    # La copie de travail est refaite : les fichiers supprimés, leurs répertoires restés.
+    (tmp_path / f"themes/{SLUG}/brouillons").mkdir(parents=True)
+    assert (read_themes(tmp_path).themes, _problems(tmp_path)) == ([], [])
+    assert read_theme(tmp_path, SLUG) is None
+    assert themes_referencing(tmp_path, CRM) == []
+    for call in (
+        lambda: delete_theme(tmp_path, SLUG),
+        lambda: update_theme(tmp_path, SLUG, label="X"),
+        lambda: add_references(tmp_path, SLUG, [CRM]),
+        lambda: local_documents(tmp_path, SLUG),
+    ):
+        with pytest.raises(ThemeError) as refused:
+            call()
+        assert _code(refused) == "theme_not_found"
+    assert create_theme(tmp_path, SLUG, "Parcours client") == Theme(SLUG, "Parcours client")
+    assert [t.slug for t in read_themes(tmp_path).themes] == [SLUG]
+
+
 # --- Documents locaux au thème ---------------------------------------------------------------
 
 

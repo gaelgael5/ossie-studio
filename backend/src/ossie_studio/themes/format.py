@@ -376,12 +376,27 @@ def dump_manifest(theme: Theme) -> str:
 # --- Lecture ---------------------------------------------------------------------------------
 
 
+def _is_trace(folder: Path) -> bool:
+    """Un répertoire qui ne contient aucun fichier, à aucun niveau. Git ne garde pas un
+    répertoire vide : celui-ci n'est qu'une trace de la copie de travail (un thème supprimé
+    dans le brouillon y laisse son répertoire, vidé de ses fichiers ; ticket eae7f3df).
+    Ce n'est ni un thème ni un problème : il est ignoré, et son slug reste libre."""
+    return (
+        folder.is_dir()
+        and not folder.is_symlink()
+        and not any(not p.is_dir() or p.is_symlink() for p in folder.rglob("*"))
+    )
+
+
 def _folder(root: Path, slug: str) -> Path | None:
-    """Le répertoire du thème, s'il existe (un lien symbolique n'en est pas un)."""
+    """Le répertoire du thème, s'il existe (un lien symbolique n'en est pas un, un
+    répertoire sans aucun fichier non plus : `_is_trace`)."""
     if not is_valid_slug(slug):
         return None
     folder = root / theme_dir(slug)
-    return folder if folder.is_dir() and not folder.is_symlink() else None
+    if not folder.is_dir() or folder.is_symlink() or _is_trace(folder):
+        return None
+    return folder
 
 
 def _load(root: Path, slug: str) -> tuple[Theme, list[ThemeProblem]]:
@@ -402,12 +417,17 @@ def _sort_key(theme: Theme) -> tuple[str, str]:
 
 
 def _entries_of(root: Path) -> list[Path]:
-    """Ce que contient `themes/`, par nom ; ni fichier caché ni lien symbolique."""
+    """Ce que contient `themes/`, par nom ; ni fichier caché, ni lien symbolique, ni
+    répertoire sans aucun fichier (`_is_trace`)."""
     base = root / THEMES_DIR
     if not base.is_dir():
         return []
     return sorted(
-        (p for p in base.iterdir() if not p.name.startswith(".") and not p.is_symlink()),
+        (
+            p
+            for p in base.iterdir()
+            if not p.name.startswith(".") and not p.is_symlink() and not _is_trace(p)
+        ),
         key=lambda p: p.name,
     )
 
@@ -506,11 +526,13 @@ def _existing(root: Path, slug: str) -> Theme:
 def create_theme(root: Path, slug: str, label: str, description: str = "") -> Theme:
     """Crée le thème : son répertoire et son manifeste, sans référence. Refuse
     (ThemeError, rien d'écrit) un slug invalide (minuscules, chiffres, tirets), un slug
-    déjà pris — le répertoire existe, quel que soit l'état de son manifeste —, un label
-    vide ou trop long."""
+    déjà pris — le répertoire existe, quel que soit l'état de son manifeste ; un
+    répertoire sans aucun fichier ne compte pas (`_is_trace`) —, un label vide ou trop
+    long."""
     if not is_valid_slug(slug):
         raise ThemeError("theme_slug_invalid", slug=slug)
-    if (root / theme_dir(slug)).exists() or (root / theme_dir(slug)).is_symlink():
+    folder = root / theme_dir(slug)
+    if (folder.exists() or folder.is_symlink()) and not _is_trace(folder):
         raise ThemeError("theme_slug_taken", slug=slug)
     label = _checked_label(label, slug)
     return _write(root, Theme(slug, label, description.strip()))
