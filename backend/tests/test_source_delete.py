@@ -22,10 +22,10 @@ from ossie_studio.sources.service import (
     _write_manifest_fn,
     read_sources_tree,
 )
+from tests.raw_helpers import forge_collect, raw_in_repo
 from tests.space_fixture import (
     ApiSpace,
     draft_write,
-    forge_edit,
     forge_read,
     make_api_space,
     set_credential,
@@ -83,7 +83,7 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
 
 
 async def test_suppression_par_le_brouillon_retire_les_assets(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+    await forge_collect(sp.app, sp, _files())
     cur = f"{sp.base}/sources/app/curation"
     r = await sp.client.post(f"{cur}/retain", json={"path": "order.schema.yaml", "fields": None})
     assert r.status_code == 200, r.text
@@ -98,8 +98,9 @@ async def test_suppression_par_le_brouillon_retire_les_assets(sp: ApiSpace) -> N
     assert r.status_code == 204, r.text
     assert (await sp.client.get(f"{sp.base}/sources")).json()["sources"] == []
     assert (await sp.client.get(f"{sp.base}/curation-assets")).json()["assets"] == []
-    # Brouillon : le manifeste et le raw publiés portent une marque de suppression ;
-    # l'asset créé dans le brouillon puis supprimé n'y laisse rien.
+    # Brouillon : le manifeste publié porte une marque de suppression (le raw n'est
+    # qu'en base, ticket 1e5b3664) ; l'asset créé dans le brouillon puis supprimé n'y
+    # laisse rien.
     draft = (await sp.client.get(f"{sp.base}/draft")).json()["objects"]
     states = {o["path"]: o["state"] for o in draft if o["path"].startswith("sources/app/")}
     assert states.get("sources/app/manifest.yaml") == "deleted"
@@ -111,7 +112,7 @@ async def test_assets_publies_marques_supprimes_dans_le_brouillon(sp: ApiSpace) 
     files = _files()
     files["sources/app/assets/order.schema.yaml"] = files["sources/app/raw/order.schema.yaml"]
     files["sources/app/assets/order.extend.yaml"] = "description: Commande.\n"
-    forge_edit(sp, files)
+    await forge_collect(sp.app, sp, files)
     r = await sp.client.delete(f"{sp.base}/sources/app")
     assert r.status_code == 204, r.text
     draft = (await sp.client.get(f"{sp.base}/draft")).json()["objects"]
@@ -133,7 +134,7 @@ def _orphans() -> dict[str, str]:
 
 
 async def test_orphelins_listes_puis_supprimes_dans_le_brouillon(sp: ApiSpace) -> None:
-    forge_edit(sp, _orphans())
+    await forge_collect(sp.app, sp, _orphans())
     r = await sp.client.get(f"{sp.base}/sources/orphan-assets")
     assert r.status_code == 200, r.text
     assert r.json()["sources"] == [
@@ -164,7 +165,7 @@ async def test_orphelins_listes_puis_supprimes_dans_le_brouillon(sp: ApiSpace) -
 async def test_une_source_vivante_nest_jamais_supprimee_par_ce_geste(sp: ApiSpace) -> None:
     files = _files()
     files["sources/app/assets/order.schema.yaml"] = files["sources/app/raw/order.schema.yaml"]
-    forge_edit(sp, files)
+    await forge_collect(sp.app, sp, files)
     assert (await sp.client.get(f"{sp.base}/sources/orphan-assets")).json()["sources"] == []
     r = await sp.client.delete(f"{sp.base}/sources/orphan-assets/app")
     assert r.status_code == 404
@@ -173,12 +174,18 @@ async def test_une_source_vivante_nest_jamais_supprimee_par_ce_geste(sp: ApiSpac
 
 def test_validation_distingue_la_source_supprimee(tmp_path: Path) -> None:
     from ossie_studio.drafts.validation import OrphanAssetRule
+    from ossie_studio.sources.raw_reads import RawState
 
     src = _source(tmp_path, with_asset=True)
+    # Raw lu en base (ticket 8e38a05e) : l'objet n'y est plus, le fichier de la vue
+    # n'y change rien.
+    gone = RawState(files={"app": {}})
+    assert [f.message_code for f in OrphanAssetRule(gone).check(tmp_path)] == ["asset_orphan"]
+    present = RawState(files={"app": {"order.schema.yaml": "x"}})
     (src / "raw" / "order.schema.yaml").unlink()
-    assert [f.message_code for f in OrphanAssetRule().check(tmp_path)] == ["asset_orphan"]
+    assert OrphanAssetRule(present).check(tmp_path) == []
     (src / "manifest.yaml").unlink()
-    found = OrphanAssetRule().check(tmp_path)
+    found = OrphanAssetRule(gone).check(tmp_path)
     assert [(f.message_code, f.args) for f in found] == [
         ("asset_source_missing", {"source": "app"})
     ]
@@ -214,19 +221,21 @@ async def test_source_publiee_index_garde_jusqu_a_la_publication(
         removed.append(slug)
 
     monkeypatch.setattr(app.state.source_downloader, "remove", remove)
-    forge_edit(sp, _files())
+    await forge_collect(sp.app, sp, _files())
     await _index_app(app, sp)
 
     r = await sp.client.delete(f"{sp.base}/sources/app")
     assert r.status_code == 204, r.text
-    # Suppression dans le brouillon seulement : index et code restent (partagés).
-    assert await _scan_count(app, sp) == 1 and removed == []
+    # Suppression dans le brouillon seulement : l'index reste (partagé) ; le code
+    # descendu part tout de suite, comme le raw (ticket 1e5b3664).
+    assert await _scan_count(app, sp) == 1 and removed == ["app"]
 
     await set_credential(app, sp)
     r = await sp.client.post(f"{sp.base}/draft/publish", json={"comment": "retire app"})
     assert r.status_code == 200, r.text
     assert forge_read(sp, "sources/app/manifest.yaml") is None
-    assert await _scan_count(app, sp) == 0 and removed == ["app"]
+    # La publication retire de nouveau le code (sans effet) avec l'index.
+    assert await _scan_count(app, sp) == 0 and set(removed) == {"app"}
 
 
 async def test_source_jamais_publiee_nettoyee_tout_de_suite(
@@ -263,25 +272,14 @@ def test_sources_retirees_par_une_publication() -> None:
 
 
 # --- Collecte d'une source supprimée dans le brouillon (ticket 8d1c07a3) --------------------
-
-
-def test_ecriture_de_collecte_refusee_si_la_source_a_disparu(tmp_path: Path) -> None:
-    from ossie_studio.parsers.base import OutputAction
-    from ossie_studio.sources.collect import CollectionError, _apply_actions
-
-    src = _source(tmp_path, with_asset=False)
-    action = OutputAction(path="b.schema.yaml", content="{}\n")
-    _apply_actions(tmp_path, "app", [action], [], require_manifest=True)
-    assert (src / "raw" / "b.schema.yaml").is_file()
-    shutil.rmtree(src)
-    with pytest.raises(CollectionError) as caught:
-        _apply_actions(tmp_path, "app", [action], [], require_manifest=True)
-    assert caught.value.code == "source_not_found"
-    assert not src.exists()
+#
+# Le refus d'écrire le raw d'une source disparue se teste désormais à la collecte en base
+# (`test_collect_service.test_collecte_d_une_source_non_declaree_n_inscrit_rien`) :
+# `_mirror_raw`, qui recopiait raw dans le brouillon, n'existe plus (ticket 1e5b3664).
 
 
 async def test_collecte_refusee_apres_suppression_dans_le_brouillon(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+    await forge_collect(sp.app, sp, _files())
     r = await sp.client.delete(f"{sp.base}/sources/app")
     assert r.status_code == 204, r.text
     before = (await sp.client.get(f"{sp.base}/draft")).json()["objects"]
@@ -289,6 +287,29 @@ async def test_collecte_refusee_apres_suppression_dans_le_brouillon(sp: ApiSpace
     assert r.status_code == 404, r.text
     assert r.json()["error"] == "source_not_found"
     assert (await sp.client.get(f"{sp.base}/draft")).json()["objects"] == before
+
+
+# --- Raw retiré de la base à la suppression (ticket 1e5b3664) -------------------------------
+
+
+async def test_suppression_retire_le_raw_de_la_base_annuler_ne_le_rend_pas(
+    sp: ApiSpace,
+) -> None:
+    """Décision de Gael : supprimer une source retire tout de suite son raw de la base,
+    pour l'espace. Annuler la suppression rend la source au brouillon, sans ses objets :
+    il faut la recollecter."""
+    await forge_collect(sp.app, sp, _files())
+    assert await raw_in_repo(sp.app, sp, "app")
+    r = await sp.client.delete(f"{sp.base}/sources/app")
+    assert r.status_code == 204, r.text
+    assert await raw_in_repo(sp.app, sp, "app") == {}
+
+    r = await sp.client.post(f"{sp.base}/draft/revert", json={"prefixes": ["sources/app/"]})
+    assert r.status_code == 200, r.text
+    assert [s["slug"] for s in (await sp.client.get(f"{sp.base}/sources")).json()["sources"]] == [
+        "app"
+    ]
+    assert await raw_in_repo(sp.app, sp, "app") == {}
 
 
 # --- Ce qui dépend d'une source (ticket 298a55a5) ----------------------------------------
@@ -364,7 +385,7 @@ def test_impacts_assets_contrats_et_domaines(tmp_path: Path) -> None:
 
 
 async def test_route_des_impacts(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+    await forge_collect(sp.app, sp, _files())
     r = await sp.client.get(f"{sp.base}/sources/app/impacts")
     assert r.status_code == 200, r.text
     assert r.json() == {"assets": [], "contracts": [], "datasets": []}
@@ -397,7 +418,7 @@ async def test_un_autre_utilisateur_voit_toujours_la_source(app: FastAPI, sp: Ap
     from ossie_studio.sources.service import read_sources_tree
     from tests.conftest import create_plain_user
 
-    forge_edit(sp, _published_with_asset())
+    await forge_collect(sp.app, sp, _published_with_asset())
     r = await sp.client.delete(f"{sp.base}/sources/app")
     assert r.status_code == 204, r.text
     await create_plain_user(app, "autre@example.org", "mot-de-passe-solide")
@@ -421,11 +442,13 @@ async def test_un_autre_utilisateur_voit_toujours_la_source(app: FastAPI, sp: Ap
 async def test_conflit_asset_modifie_ailleurs_garder_ou_supprimer(
     app: FastAPI, sp: ApiSpace
 ) -> None:
-    forge_edit(sp, _published_with_asset())
+    await forge_collect(sp.app, sp, _published_with_asset())
     r = await sp.client.delete(f"{sp.base}/sources/app")
     assert r.status_code == 204, r.text
     # Un autre publie une modification de l'asset entre-temps.
-    forge_edit(sp, {"sources/app/assets/order.extend.yaml": "description: Commande client.\n"})
+    await forge_collect(
+        sp.app, sp, {"sources/app/assets/order.extend.yaml": "description: Commande client.\n"}
+    )
     await set_credential(app, sp)
     ready = await _readiness(app, sp)
     assert "sources/app/assets/order.extend.yaml" in ready["conflicts"]  # type: ignore[operator]
@@ -459,7 +482,7 @@ async def test_contrat_lie_bloque_la_publication(app: FastAPI, sp: ApiSpace) -> 
             versions=(ContractVersion(name="v1", source="app", path="api/openapi.yaml"),),
         )
     )
-    forge_edit(sp, files)
+    await forge_collect(sp.app, sp, files)
     impacts = (await sp.client.get(f"{sp.base}/sources/app/impacts")).json()
     assert [c["item"] for c in impacts["contracts"]] == ["v1"]
     r = await sp.client.delete(f"{sp.base}/sources/app")

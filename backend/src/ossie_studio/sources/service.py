@@ -10,7 +10,7 @@ import structlog
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
 from ossie_studio.roundtrip import write_document
-from ossie_studio.sources.exclusion_prune import prune_excluded_raw
+from ossie_studio.sources.exclusion_prune import db_prune_excluded_raw
 from ossie_studio.sources.manifest import (
     GIT_TYPE,
     ManifestError,
@@ -24,6 +24,7 @@ from ossie_studio.sources.paths import (
     SOURCES_DIR,
     safe_source_path,
 )
+from ossie_studio.sources.raw_store import db_delete_raw
 
 log = structlog.get_logger(__name__)
 
@@ -107,10 +108,6 @@ def _write_manifest_fn(manifest: SourceManifest, *, must_be_new: bool) -> Callab
         write_document(
             target / MANIFEST_FILENAME, manifest.to_mapping(), lambda _m: dump_manifest(manifest)
         )
-        if manifest.type == GIT_TYPE:
-            # Dans la même écriture : un objet venu d'un répertoire exclu sort
-            # aussitôt du brouillon (ticket docflow 64e7b42f).
-            prune_excluded_raw(workdir, manifest.slug, _exclusions(manifest))
 
     return write
 
@@ -120,15 +117,34 @@ def _exclusions(manifest: SourceManifest) -> list[str]:
     return [str(v) for v in value] if isinstance(value, list) else []
 
 
+async def _prune_excluded_in_db(
+    workdir: DraftWorkdir, space: GitSpace, manifest: SourceManifest
+) -> None:
+    """Un objet venu d'un répertoire exclu sort aussitôt du raw de l'espace, en base
+    (tickets 64e7b42f et 8e38a05e) : tout de suite, comme la suppression d'une source,
+    sans attendre la collecte suivante ni la publication. Après l'écriture du
+    manifeste : un manifeste refusé ne retire rien. Le raw étant celui de l'espace,
+    toutes ses branches perdent ces objets. Raw n'est plus dans le brouillon (ticket
+    1e5b3664) : il n'y a rien à y retirer."""
+    if manifest.type != GIT_TYPE:
+        return
+    async with workdir.db() as conn:
+        removed = await db_prune_excluded_raw(conn, space.id, manifest.slug, _exclusions(manifest))
+    if removed:
+        log.info(
+            "raw_excluded_pruned", space_id=str(space.id), slug=manifest.slug, count=len(removed)
+        )
+
+
 def _remove_source_fn(slug: str) -> Callable[[Path], None]:
-    """Supprime la source entière — manifeste, raw **et assets** (ticket 74367161,
-    Gael : « si les assets sont créés dans la source elle-même, c'est que je ne peux
-    pas réellement supprimer la source »). Garder les assets (ticket ce21a9e8)
-    laissait des orphelins sous une source qui n'existe plus. La perte qui avait
-    motivé ce choix (bug 206d434c) ne se reproduit plus : la suppression vit dans le
-    brouillon (rien ne quitte la branche avant publication), puis dans l'historique
-    Git une fois publiée ;
-    la fenêtre de suppression annonce les assets enrichis avant d'écrire."""
+    """Supprime la source entière du brouillon — manifeste, ancres des modules **et
+    assets** (ticket 74367161, Gael : « si les assets sont créés dans la source
+    elle-même, c'est que je ne peux pas réellement supprimer la source »). Garder les
+    assets (ticket ce21a9e8) laissait des orphelins sous une source qui n'existe plus.
+    La perte qui avait motivé ce choix (bug 206d434c) ne se reproduit plus : la
+    suppression vit dans le brouillon (rien ne quitte la branche avant publication),
+    puis dans l'historique Git une fois publiée ; la fenêtre de suppression annonce les
+    assets enrichis avant d'écrire. Un `raw/` resté d'avant l'epic part avec le reste."""
 
     def write(workdir: Path) -> None:
         target = safe_source_path(workdir, slug)
@@ -181,6 +197,7 @@ async def declare_source(
         f"déclare la source {manifest.slug}",
         _write_manifest_fn(manifest, must_be_new=True),
     )
+    await _prune_excluded_in_db(workdir, space, manifest)
     log.info("source_declared", space_id=str(space.id), slug=manifest.slug, type=manifest.type)
 
 
@@ -205,6 +222,7 @@ async def update_source(
         f"modifie la source {manifest.slug}",
         _write_manifest_fn(manifest, must_be_new=False),
     )
+    await _prune_excluded_in_db(workdir, space, manifest)
     log.info("source_updated", space_id=str(space.id), slug=manifest.slug)
 
 
@@ -229,6 +247,12 @@ async def delete_source(
         f"supprime la source {slug}",
         _remove_source_fn(slug),
     )
+    # Son raw quitte la base tout de suite, pour tout l'espace (ticket 1e5b3664, décision
+    # de Gael) : annuler la suppression avant publication rend la source au brouillon,
+    # mais il faut la recollecter pour retrouver ses objets. Après l'écriture : une
+    # source introuvable ne retire rien.
+    async with workdir.db() as conn:
+        await db_delete_raw(conn, space.id, slug)
     log.info("source_deleted", space_id=str(space.id), slug=slug)
 
 

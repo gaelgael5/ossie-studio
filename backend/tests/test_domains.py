@@ -38,7 +38,8 @@ from ossie_studio.domains.documents import (
 )
 from ossie_studio.parsers.conventions import dump_schema, load_schema
 from ossie_studio.sources.explorer import SchemaRef, clear_caches
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect
+from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_curation_assets import _files
 
 _SCHEMA = json.loads(
@@ -379,7 +380,7 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
 
 
 async def test_creer_regrouper_ouvrir_retirer_supprimer(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+    await forge_collect(sp.app, sp, _files())
     cur = f"{sp.base}/sources/app/curation"
     r = await sp.client.post(
         f"{cur}/retain-many", json={"paths": ["order.schema.yaml", "customer.schema.yaml"]}
@@ -436,7 +437,7 @@ async def test_creer_regrouper_ouvrir_retirer_supprimer(sp: ApiSpace) -> None:
 
 
 async def test_regrouper_dans_un_domaine_neuf_en_un_commit(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+    await forge_collect(sp.app, sp, _files())
     cur = f"{sp.base}/sources/app/curation"
     r = await sp.client.post(f"{cur}/retain-many", json={"paths": ["order.schema.yaml"]})
     assert r.status_code == 200, r.text

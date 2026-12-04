@@ -148,14 +148,15 @@ async def test_six_projets_six_modules(
     projects = {module_key(p): p for p in modules}
     assert module_of(origin, projects) == module_key(API)
 
-    # Le compte rendu de collecte : chaque .csproj traité ; les vues créées.
+    # Le compte rendu de collecte : chaque .csproj traité ; plus aucune vue produite
+    # (les liens se calculent depuis le module, ticket 1e5b3664).
     statuses = {f.path: f.statut for f in report.files}
     assert statuses[API] == "traité"
-    assert (raw / f"{module_key(API)}.view.yaml").is_file()
+    assert not list(raw.glob("*.view.yaml"))
 
     # Critère 6 : collecte sans changement, aucun module réécrit.
     again = await _collect(collector, space, src)
-    assert again.local_commit is None
+    assert (again.added, again.modified, again.deleted) == (0, 0, 0)
     assert {f.path: f.statut for f in again.files}[API] == "inchangé"
 
     # Un projet modifié : seul son module est réécrit.

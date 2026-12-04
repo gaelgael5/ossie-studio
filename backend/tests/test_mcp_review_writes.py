@@ -1,6 +1,9 @@
 """Règles de tri et application d'une revue par l'agent (epic « Primitives MCP
 d'écriture », ticket 2) : même service que l'écran, dans le brouillon de la
-personne ; décisions contrôlées contre la revue lue ; garde review_stale."""
+personne ; décisions contrôlées contre la revue lue ; garde review_stale.
+
+Raw en base (ticket 8e38a05e) : la revue compare la dernière collecte à celle d'avant,
+comme l'écran ; aucun fichier sous raw/ dans le dépôt pour la calculer."""
 
 from __future__ import annotations
 
@@ -19,7 +22,13 @@ from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from ossie_studio.spaces.service import db_get_space
 from tests.mcp_helpers import call_tool, mcp_client, tool_names
-from tests.space_fixture import ApiSpace, admin_workdir, draft_write, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect, store_raw
+from tests.space_fixture import (
+    ApiSpace,
+    admin_workdir,
+    forge_edit,
+    make_api_space,
+)
 
 AGENT = "agent-revue"
 KEY = "cle-revue"
@@ -39,8 +48,8 @@ def _asset(raw: dict[str, Any], name: str) -> dict[str, Any]:
 
 @pytest.fixture
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
-    """Source « ventes » publiée : deux objets bruts retenus comme assets. Un
-    agent connecté pour l'administrateur et une clé, avec un profil
+    """Source « ventes » publiée : deux objets bruts (en base seulement) retenus comme
+    assets. Un agent connecté pour l'administrateur et une clé, avec un profil
     « Revue » (toutes les lectures + l'écriture commune + apply_review)."""
     api_space = await make_api_space(client, app, tmp_path)
     manifest = SourceManifest(
@@ -50,7 +59,8 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
         connection="gh",
         parameters={"repository": "o/r", "branch": "main", "parsers": ["csharp"]},
     )
-    forge_edit(
+    await forge_collect(
+        app,
         api_space,
         {
             "sources/ventes/manifest.yaml": dump_manifest(manifest),
@@ -122,11 +132,12 @@ async def _draft_paths(app: FastAPI, space: ApiSpace) -> set[str]:
     return {o["path"] for o in draft["objects"]}
 
 
-async def _collected_in_draft(app: FastAPI, space: ApiSpace) -> dict[str, Any]:
-    """Une collecte change le brut dans le brouillon de la personne (la branche
-    publiée ne bouge pas) : rend la revue, comparée à la branche publiée
-    (ticket docflow aad1d3c6, plus de point de reprise)."""
-    # name change de type (changed), email apparaît (appeared)
+async def _collected(app: FastAPI, space: ApiSpace) -> dict[str, Any]:
+    """Une collecte change le brut, en base (la branche publiée ne bouge pas) : rend la
+    revue, la dernière collecte comparée à celle d'avant, comme à l'écran (ticket
+    8e38a05e ; plus de point de reprise, ticket docflow aad1d3c6)."""
+    # name change de type (changed), email apparaît (appeared), legacy (retenu)
+    # disparaît, order apparaît.
     customer = {
         **CUSTOMER,
         "properties": {
@@ -135,9 +146,12 @@ async def _collected_in_draft(app: FastAPI, space: ApiSpace) -> dict[str, Any]:
             "email": {"type": "string"},
         },
     }
-    await draft_write(app, space, "sources/ventes/raw/customer.schema.yaml", customer)
-    await draft_write(app, space, "sources/ventes/raw/legacy.schema.yaml", None)  # retenu disparu
-    await draft_write(app, space, "sources/ventes/raw/order.schema.yaml", {"title": "Order"})
+    collected: dict[str, str | None] = {
+        "sources/ventes/raw/customer.schema.yaml": json.dumps(customer),
+        "sources/ventes/raw/legacy.schema.yaml": None,
+        "sources/ventes/raw/order.schema.yaml": json.dumps({"title": "Order"}),
+    }
+    await store_raw(app, uuid.UUID(space.space_id), collected)
     return await _ok(app, AGENT, "get_review", _ids(space, branch="draft"))
 
 
@@ -252,7 +266,7 @@ async def test_regle_invalide_refusee_en_la_nommant(app: FastAPI, space: ApiSpac
 
 
 async def test_revue_appliquee_dans_le_brouillon(app: FastAPI, space: ApiSpace) -> None:
-    review = await _collected_in_draft(app, space)
+    review = await _collected(app, space)
     by_path = {o["path"]: o for o in review["objects"]}
     assert by_path["customer.schema.yaml"]["status"] == "retained-touched"
     changes = {f["name"]: f["change"] for f in by_path["customer.schema.yaml"]["fields"]}
@@ -311,7 +325,9 @@ async def test_revue_appliquee_dans_le_brouillon(app: FastAPI, space: ApiSpace) 
 
 async def test_revue_perimee_refusee_sans_ecriture(app: FastAPI, space: ApiSpace) -> None:
     first = await _ok(app, AGENT, "get_review", _ids(space, branch="draft"))
-    forge_edit(space, {"sources/ventes/raw/order.schema.yaml": json.dumps({"title": "Order"})})
+    # La branche publiée bouge. Une collecte ne la fait plus bouger : elle n'écrit
+    # qu'en base (ticket 1e5b3664).
+    forge_edit(space, {"notes/autre.md": "publié ailleurs\n"})
     before = await _draft_paths(app, space)
     stale = await _refusal(app, AGENT, "apply_review", _ids(space, head_sha=first["head_sha"]))
     assert stale["error"] == "review_stale"
@@ -324,7 +340,7 @@ async def test_revue_perimee_refusee_sans_ecriture(app: FastAPI, space: ApiSpace
 async def test_decision_qui_ne_correspond_pas_a_la_revue_refusee(
     app: FastAPI, space: ApiSpace
 ) -> None:
-    review = await _collected_in_draft(app, space)
+    review = await _collected(app, space)
     before = await _draft_paths(app, space)
     refused = await _refusal(
         app,
@@ -445,6 +461,7 @@ async def test_routes_de_l_ecran_inchangees(
         f"{base}/review/apply", json={"head_sha": review["head_sha"], "advance": False}
     )
     assert legacy.status_code == 422  # l'option `advance` n'existe plus
-    forge_edit(space, {"sources/ventes/raw/order.schema.yaml": json.dumps({"title": "Order"})})
+    # La branche publiée bouge (une collecte ne la fait plus bouger, ticket 1e5b3664).
+    forge_edit(space, {"notes/autre.md": "publié ailleurs\n"})
     stale = await client.post(f"{base}/review/apply", json={"head_sha": review["head_sha"]})
     assert stale.status_code == 409 and stale.json()["error"] == "review_stale"

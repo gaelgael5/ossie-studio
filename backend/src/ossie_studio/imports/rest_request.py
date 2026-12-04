@@ -114,6 +114,12 @@ def is_http_url(url: str) -> bool:
     return parts.scheme in ("http", "https") and bool(parts.hostname)
 
 
+def is_header_name(name: str) -> bool:
+    """Un nom d'en-tête HTTP (RFC 9110, « token ») : sert aussi au nom de l'en-tête d'une
+    clé d'API (`api_auth`, ticket 9f2bbf44)."""
+    return bool(_HEADER_NAME.fullmatch(name))
+
+
 def check_url(value: Any, code: str = INVALID) -> str:
     """Une adresse http ou https, avec un hôte ; `code` (champ `url`) sinon."""
     if not isinstance(value, str) or len(value) > _MAX_URL or not is_http_url(value.strip()):

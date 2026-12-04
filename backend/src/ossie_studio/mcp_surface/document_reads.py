@@ -20,6 +20,11 @@ la seule valeur demandée, jamais tout `valeurs.json`.
   (un filtre non déclaré est refusé en le nommant) ; paginée. Chaque document porte
   son identité, son nom, son fichier, sa version et sa synthèse. Elle remplace les
   onze lectures par domaine (cartographie, modèles, référentiels, gouvernance).
+- **Raw** (epic « Raw hors du dépôt de travail », ticket 69c297b7) : les types de
+  document raw se lisent en base, par espace (`raw_documents.py`) — mêmes identités,
+  mêmes champs, même chemin ; leur version est l'empreinte de leur contenu ; ni la
+  branche ni le brouillon n'y changent rien (jamais `unpublished`), sauf les ancres
+  d'une vue de module, travail humain du brouillon.
 - **Droits** : les deux primitives supposent `spaces:read` ; pour une connexion OAuth, la
   capacité de lecture du type de document (celle de l'écran) est vérifiée sur l'espace visé.
   Une clé d'API n'a pas de personne : son profil agent, qui lui donne
@@ -39,6 +44,7 @@ from ossie_studio.authz.catalog import SPACE_SCOPED
 from ossie_studio.doc_index import search
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface import internal_referentiels as internal
+from ossie_studio.mcp_surface import raw_documents
 from ossie_studio.mcp_surface.branch import BranchArgs, BranchView, open_branch
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.document_type_base import (
@@ -50,8 +56,10 @@ from ossie_studio.mcp_surface.document_type_base import (
     Location,
 )
 from ossie_studio.mcp_surface.document_types import DocumentType, get_document_type
+from ossie_studio.mcp_surface.raw_documents import RawReader
 from ossie_studio.mcp_surface.write_errors import DOMAIN_ERRORS, DomainError, translate
 from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.sources.paths import is_valid_source_slug
 
 
 class ReadDocumentArgs(BranchArgs):
@@ -110,14 +118,35 @@ async def require_read(
         )
 
 
+async def _carrying(
+    ctx: PrimitiveContext, bv: BranchView, doc_type: DocumentType, identity: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Les identités des documents du type qui portent l'identité partielle : par
+    l'index des documents (ticket 06171fd3) ; pour un document raw, gardé en base et non
+    plus dans le dépôt (ticket 69c297b7), par sa liste."""
+    if doc_type.raw_reader is None or doc_type.index_lister is None:
+        found = await search.find(ctx.conn, await bv.indexed_view(), doc_type.name, identity)
+        return [d.identity for d in found]
+    source = identity.get("source")
+    if source is not None and not (isinstance(source, str) and is_valid_source_slug(source)):
+        return []
+    snap = await raw_documents.raw_snapshot(ctx.conn, bv, source)
+    query = ListQuery({"source": source} if source is not None else {}, {})
+    try:
+        items = doc_type.index_lister(snap, query)
+    except DOMAIN_ERRORS:
+        return []  # source inconnue : aucun document ne porte l'identité
+    return [i.identity for i in items if all(i.identity.get(k) == v for k, v in identity.items())]
+
+
 async def _complete_identity(
     ctx: PrimitiveContext, bv: BranchView, doc_type: DocumentType, identity: dict[str, Any]
 ) -> dict[str, Any]:
     """Une identité partielle (une clé de cartographie sans son type, par exemple)
-    complétée par l'index des documents (ticket 06171fd3) : le seul document du type qui
-    la porte ; aucun, introuvable ; plusieurs, refus qui les nomme."""
-    found = await search.find(ctx.conn, await bv.indexed_view(), doc_type.name, identity)
-    candidates = list({json.dumps(d.identity, sort_keys=True): d.identity for d in found}.values())
+    complétée : le seul document du type qui la porte ; aucun, introuvable ; plusieurs,
+    refus qui les nomme."""
+    found = await _carrying(ctx, bv, doc_type, identity)
+    candidates = list({json.dumps(d, sort_keys=True): d for d in found}.values())
     if len(candidates) == 1:
         return dict(candidates[0])
     if not candidates:
@@ -163,7 +192,10 @@ async def read_document(ctx: PrimitiveContext, args: ReadDocumentArgs) -> dict[s
         except DOMAIN_ERRORS as exc:
             raise document_error(exc, doc_type.standard) from None
 
-    location, found = await bv.read(read)
+    if doc_type.raw_reader is not None:
+        location, found = await _read_raw(ctx, bv, doc_type, doc_type.raw_reader, identity, args)
+    else:
+        location, found = await bv.read(read)
     if found is None:
         raise PrimitiveError(
             "document_not_found",
@@ -181,9 +213,33 @@ async def read_document(ctx: PrimitiveContext, args: ReadDocumentArgs) -> dict[s
         "identity": location.identity,
         "path": found.path,
         "version": found.version,
-        "unpublished": bv.unpublished(found.path),
+        "unpublished": _unpublished(bv, found.path),
         "content": found.content,
     }
+
+
+async def _read_raw(
+    ctx: PrimitiveContext,
+    bv: BranchView,
+    doc_type: DocumentType,
+    reader: RawReader,
+    identity: dict[str, Any],
+    args: ReadDocumentArgs,
+) -> tuple[Location, Document | None]:
+    """Un document raw, lu en base (ticket 69c297b7) : l'emplacement se calcule comme
+    pour tout document (l'identité donne le chemin, aucun fichier n'est lu)."""
+    try:
+        location = doc_type.locate(None, identity, args.path)
+        return location, await reader(ctx.conn, bv, location)
+    except DOMAIN_ERRORS as exc:
+        raise document_error(exc, doc_type.standard) from None
+
+
+def _unpublished(bv: BranchView, path: str) -> bool:
+    """Vrai pour un fichier du brouillon de la personne ; jamais pour un fichier raw
+    pris en base (raw est par espace, ticket 69c297b7 : même réponse en `draft` et en
+    vue publiée)."""
+    return bv.unpublished(path) and not raw_documents.from_database(path)
 
 
 def _given_value(value: Any) -> bool:
@@ -301,7 +357,11 @@ def _listed(
         "path": item.path,
         "version": version,
     }
-    if any(bv.unpublished(p) for p in (item.path, *item.related)):
+    # Même marque qu'à la lecture, pour tout type : un fichier raw est pris en base (types
+    # raw, copie d'un contrat ou d'un document marqué depuis raw — ticket fe9b62bd), jamais
+    # `unpublished`, même s'il en reste une copie dans le dépôt (d'avant la bascule,
+    # ticket 1e5b3664).
+    if any(_unpublished(bv, p) for p in (item.path, *item.related)):
         out["unpublished"] = True
     if item.changes_under is not None:
         out["unpublished_changes"] = bv.unpublished_under(item.changes_under)
@@ -338,6 +398,9 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
         snap = await search.snapshot(
             ctx.conn, key, doc_type.index_types, facts_prefix=doc_type.index_facts
         )
+        if doc_type.index_raw:
+            # Raw en base, par espace (ticket 69c297b7) : plus dans le dépôt.
+            snap = await raw_documents.with_space_raw(ctx.conn, bv.space.id, snap)
         try:
             items = index_lister(snap, query)
         except DOMAIN_ERRORS as exc:
@@ -345,9 +408,14 @@ async def list_documents(ctx: PrimitiveContext, args: ListDocumentsArgs) -> dict
         hidden = internal.internal_names_indexed(snap.files) if guard else set()
         return {"view": bv.view, "document_type": doc_type.name, **page_of(items, None, hidden)}
 
+    # Sans liste par l'index, celle des fichiers : tout type en a l'une ou l'autre (un
+    # type qui lit raw n'a que celle de l'index, raw vivant en base).
+    lister = doc_type.lister
+    assert lister is not None, doc_type.name
+
     def read(root: Path) -> dict[str, Any]:
         try:
-            items = doc_type.lister(root, query)
+            items = lister(root, query)
         except DOMAIN_ERRORS as exc:
             raise document_error(exc, doc_type.standard) from None
         return page_of(items, root, internal.internal_names(root) if guard else set())

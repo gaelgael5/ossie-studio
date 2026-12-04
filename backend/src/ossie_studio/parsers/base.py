@@ -1,9 +1,10 @@
 """Contrat commun à tous les plugins de parsing.
 
-Un **plugin** transforme des fichiers d'une source en artefacts rangés dans la
-copie de travail (`raw/` pour l'instant). Le socle garantit l'orchestration — il
-construit la liste des fichiers, lance les plugins **en série**, applique leurs
-actions avec un **écrivain unique**, et confie un seul commit local. Le plugin,
+Un **plugin** transforme des fichiers d'une source en artefacts raw, inscrits en
+base pour l'espace (ticket 1e5b3664 : plus rien dans la copie de travail). Le socle
+garantit l'orchestration — il construit la liste des fichiers, lance les plugins
+**en série**, applique leurs actions avec un **écrivain unique**, et inscrit le
+nouvel état raw en une fois. Le plugin,
 lui, **décide** (en consultant son propre index dans la destination et le crc du
 fichier) mais **n'écrit jamais** : il rend une liste d'actions `{path, content}`.
 

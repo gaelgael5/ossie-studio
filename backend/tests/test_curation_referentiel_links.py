@@ -20,7 +20,8 @@ from ossie_studio.referentiels.repo import model_path
 from ossie_studio.sources.curation import read_enrichment
 from ossie_studio.sources.explorer import clear_caches
 from ossie_studio.spaces.branch_service import KIND_CHILD, db_create_branch
-from tests.space_fixture import ApiSpace, admin_workdir, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect
+from tests.space_fixture import ApiSpace, admin_workdir, make_api_space
 from tests.test_raw_explorer import _git_files
 
 STATUTS: dict[str, Any] = {
@@ -71,7 +72,7 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     )
     files[model_path("statuts-commande")] = dump_model(STATUTS)
     files[model_path("delais-pays-canal")] = dump_model(DELAIS)
-    forge_edit(space, files)
+    await forge_collect(space.app, space, files)
     retained = await space.client.post(
         f"{space.base}/sources/app/curation/retain", json={"path": ASSET, "fields": None}
     )
@@ -207,8 +208,10 @@ async def test_delier_tout_le_groupe(sp: ApiSpace) -> None:
 
 async def test_la_cle_grandit_le_lien_devient_partiel(app: FastAPI, sp: ApiSpace) -> None:
     await _link(sp, "statuts-commande", {"statut": "code"})
-    forge_edit(
-        sp, {model_path("statuts-commande"): dump_model({**STATUTS, "x-key": ["code", "libelle"]})}
+    await forge_collect(
+        sp.app,
+        sp,
+        {model_path("statuts-commande"): dump_model({**STATUTS, "x-key": ["code", "libelle"]})},
     )
     link = (await _props(sp))["statut"]
     assert (link["status"], link["missing"], link["linked_keys"], link["key_size"]) == (
@@ -224,7 +227,7 @@ async def test_la_cle_grandit_le_lien_devient_partiel(app: FastAPI, sp: ApiSpace
 
 async def test_referentiel_supprime_lien_casse(app: FastAPI, sp: ApiSpace) -> None:
     await _link(sp, "statuts-commande", {"statut": "code"})
-    forge_edit(sp, {model_path("statuts-commande"): None})
+    await forge_collect(sp.app, sp, {model_path("statuts-commande"): None})
     assert (await _props(sp))["statut"]["status"] == "broken"
     assert (await _draft_file(app, sp, EXTEND))["fields"]["statut"]["referentiel"]
 

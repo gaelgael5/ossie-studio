@@ -590,7 +590,6 @@ export interface CollectProgressInfo {
 
 export interface CollectReport {
   source_commit: string
-  local_commit: string | null
   added: number
   modified: number
   deleted: number
@@ -984,6 +983,16 @@ export interface RawHistoryCommit {
   changes: RawHistoryChange[]
 }
 
+/** Onglet « Changements » : ce que la dernière collecte a changé dans un objet, par
+ * rapport à la collecte d'avant (raw en base, ticket e9016242). */
+export interface RawObjectChanges {
+  file: string
+  state: 'new' | 'modified' | 'unchanged'
+  /** Date de la dernière collecte de la source (ISO). */
+  collected_at: string
+  changes: RawHistoryChange[]
+}
+
 export interface RawObjectDetail {
   file: string
   title: string
@@ -1360,10 +1369,18 @@ export interface DraftChangedFile {
 export interface DraftSourceChanges {
   slug: string
   label: string
-  raw: DraftChangedObject[]
+  /** Fichiers d'un `raw/` resté dans le dépôt dont le brouillon écrit la suppression
+   * (ticket 1e5b3664 : raw vit en base, le bloc Sources ne montre plus ses objets). */
+  raw_removed: number
   assets: DraftChangedObject[]
   orphans: DraftChangedObject[]
   other: DraftChangedFile[]
+}
+
+/** Les sources dont la vue garde des fichiers sous `raw/`, et leur total (0 : pas d'avis). */
+export interface LeftoverRaw {
+  files: number
+  sources: { source: string; files: number }[]
 }
 
 export interface DraftChanges {
@@ -3600,10 +3617,14 @@ export interface ReferentielImportDetail extends ReferentielImportSummary {
   /** Le secret désigné n'existe plus : ni essai ni import ne partent. */
   secret_missing?: boolean
   secret_category?: string | null
-  /** Catégories de secrets utilisables, et l'authentification que chacune porte. */
-  secret_categories?: Record<string, 'bearer' | 'basic'>
+  /** Catégories de secrets utilisables, et l'authentification que chacune porte (clé
+   * d'API et client OAuth2 : ticket 9f2bbf44). */
+  secret_categories?: Record<string, 'bearer' | 'basic' | 'apikey' | 'oauth2'>
   /** Le réglage de pagination (ticket 1d19915c) ; null ou absent : « Aucune ». */
   pagination?: Record<string, unknown> | null
+  /** Les réglages NON secrets de l'authentification (ticket 9f2bbf44) : nom et emplacement
+   * d'une clé d'API, adresse du jeton OAuth2… ; null ou absent : aucun. */
+  auth?: Record<string, unknown> | null
 }
 
 /** Un format d'API tel que l'écran le montre : « API REST » (ticket cca4fc61) ou
@@ -3615,6 +3636,8 @@ export interface ImportRest {
   secret: string
   /** Le réglage de pagination affiché (ticket 1d19915c) ; absent : « Aucune ». */
   pagination?: Record<string, unknown>
+  /** Les réglages non secrets de l'authentification affichés (ticket 9f2bbf44). */
+  auth?: Record<string, unknown> | null
 }
 
 /** « Tester » : la réponse de l'appel fait par le serveur, secret masqué. */
@@ -4185,6 +4208,15 @@ export const api = {
     apiFetch(`/api/spaces/${spaceId}/branches/${branchId}/sources/orphan-assets/${encodeURIComponent(slug)}`, {
       method: 'DELETE',
     }),
+  // Raw resté dans un dépôt d'avant l'epic « Raw hors du dépôt de travail » (ticket
+  // 1e5b3664) : l'avis de la page Publier, et sa suppression dans le brouillon.
+  listLeftoverRaw: (spaceId: string, branchId: string) =>
+    apiFetch<LeftoverRaw>(`/api/spaces/${spaceId}/branches/${branchId}/draft/leftover-raw`),
+  removeLeftoverRaw: (spaceId: string, branchId: string) =>
+    apiFetch<{ removed: number; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/draft/leftover-raw`,
+      { method: 'DELETE' },
+    ),
   deleteSource: (spaceId: string, branchId: string, slug: string) =>
     apiFetch(`/api/spaces/${spaceId}/branches/${branchId}/sources/${slug}`, {
       method: 'DELETE',
@@ -4251,6 +4283,10 @@ export const api = {
   getRawObjectHistory: (spaceId: string, branchId: string, slug: string, file: string) =>
     apiFetch<{ commits: RawHistoryCommit[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/object/history?file=${encodeURIComponent(file)}`,
+    ),
+  getRawObjectChanges: (spaceId: string, branchId: string, slug: string, file: string) =>
+    apiFetch<RawObjectChanges>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/object/changes?file=${encodeURIComponent(file)}`,
     ),
   listSpacePlugins: (spaceId: string, branchId: string) =>
     apiFetch<SpacePlugins>(`/api/spaces/${spaceId}/branches/${branchId}/plugins`),

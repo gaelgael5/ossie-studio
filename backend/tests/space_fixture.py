@@ -25,6 +25,7 @@ class ApiSpace:
     branch_id: str
     url: str
     tmp: Path
+    app: FastAPI | None = None
 
     @property
     def base(self) -> str:
@@ -108,7 +109,7 @@ async def make_api_space(client: AsyncClient, app: FastAPI, tmp: Path) -> ApiSpa
         f"/api/spaces/{space_id}/branches/base", json={"new_ref": "work/principale"}
     )
     assert base.status_code == 201, base.text
-    return ApiSpace(client, str(space_id), base.json()["id"], url, tmp)
+    return ApiSpace(client, str(space_id), base.json()["id"], url, tmp, app)
 
 
 async def admin_workdir(app: FastAPI, space: ApiSpace) -> DraftWorkdir:

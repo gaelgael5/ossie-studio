@@ -53,6 +53,7 @@ from ossie_studio.sources.paths import (
     ASSETS_DIR,
     MANIFEST_FILENAME,
     SOURCES_DIR,
+    VIEWS_DIR,
     safe_source_path,
 )
 from ossie_studio.sources.text_search import query_words, text_matches
@@ -110,8 +111,9 @@ class ModuleFacts:
     """Ce que l'explorateur retient d'un objet module (cartographie applicative) :
     son fichier de projet, sa nature, ses cibles, ses dépendances
     (`(projet, $id du module ou "")`, "" pour une dépendance externe) et les
-    ancres choisies de ses liens, lues dans son `.view.yaml` (ticket a1fd0663) :
-    `(module d'arrivée, départ, arrivée)`, chaque ancre `auto` ou `côté:position`."""
+    ancres choisies de ses liens, lues dans son `.view.yaml` (ticket a1fd0663), rangé
+    hors de raw sous `views/` (ticket 1e5b3664) : `(module d'arrivée, départ,
+    arrivée)`, chaque ancre `auto` ou `côté:position`."""
 
     project: str
     nature: str
@@ -912,7 +914,7 @@ def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
             {p.name for p in assets_dir.iterdir() if p.is_file()} if assets_dir.is_dir() else set()
         ),
         full_schema=lambda name: _full_schema(raw_dir / name),
-        anchors=lambda name: view_anchors(raw_dir / _view_name(name)),
+        anchors=lambda name: view_anchors(source_dir / VIEWS_DIR / _view_name(name)),
         functions=lambda name: extend_counts(raw_dir / _extend_name(name)),
         documents=_read_docs(raw_dir),
         contracts=_read_contracts(raw_dir),
@@ -926,10 +928,13 @@ def build_source_entries(
     meta: SourceMeta,
     layer: RawLayer | None,
     base_blobs: dict[str, str] | None = None,
+    current_blobs: dict[str, str] | None = None,
 ) -> SourceEntries:
     """Les entrées d'une source, depuis ce qu'on a lu de sa couche raw (`layer` None :
-    pas de `raw/`, source jamais collectée). `base_blobs` : les schémas de la tête
-    publiée (nom → blob), base des badges « nouveau » / « modifié » ; None : aucun."""
+    pas de `raw/`, source jamais collectée). `base_blobs` : les schémas de la version
+    de référence (nom → empreinte), base des badges « nouveau » / « modifié » ; None :
+    aucun. `current_blobs` : les empreintes actuelles à leur comparer, quand elles ne
+    sont pas le blob git du contenu (raw en base : sha256, ticket e9016242)."""
     if layer is None:
         return SourceEntries(slug, meta.label, meta.type, meta.database, False, [], [])
     rules: list[TriRule] = compile_rules(meta.rules) if meta.rules else []
@@ -943,9 +948,10 @@ def build_source_entries(
             badges.append(BADGE_RETAINED)
         if base_blobs is not None:
             known = base_blobs.get(name)
+            current = (current_blobs or {}).get(name, summary.blob)
             if known is None:
                 badges.append(BADGE_NEW)
-            elif known != summary.blob:
+            elif known != current:
                 badges.append(BADGE_MODIFIED)
         excluded_by = ""
         if rules and not summary.error:
@@ -1108,8 +1114,8 @@ class SearchCriteria:
     kind: str = ""
     badge: str = ""
     hide_excluded: bool = False
-    # « Objets modifiés » (ticket c8185c47) : nouveaux OU modifiés depuis la
-    # revue ; le filtre État n'en prend qu'un à la fois.
+    # « Objets modifiés » (ticket c8185c47) : nouveaux OU modifiés à la dernière
+    # collecte (ticket e9016242) ; le filtre État n'en prend qu'un à la fois.
     changed: bool = False
     # Famille (ticket 915c76d2) : schema | openapi | markdown ; "" : toutes. Ne
     # déclenche pas une recherche à elle seule (elle filtre aussi un dossier,

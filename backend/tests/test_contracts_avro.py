@@ -27,6 +27,7 @@ from ossie_studio.contrats.format import (
     detect_format,
     expose_version,
     raw_contract_format,
+    read_content,
     read_contract,
     read_contracts,
     save_contract,
@@ -35,6 +36,7 @@ from ossie_studio.contrats.format import (
     version_content_path,
 )
 from ossie_studio.contrats.operations import contract_operations, file_operations
+from ossie_studio.contrats.raw import db_raw_contracts, db_with_contents, split_raw_path
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers import avro, openapi
 from ossie_studio.parsers.base import ParserError
@@ -48,7 +50,6 @@ from ossie_studio.parsers.registry import (
 )
 from ossie_studio.sources.collect import SourceCollector
 from ossie_studio.sources.explorer import FAMILIES, FAMILY_AVRO, collect_source_entries
-from tests.draft_helpers import view_dir
 from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_collect_service import _base_branch, _make_bare_with, _push, _raw, setup
 from tests.test_contracts_graphql_wsdl import _SDL
@@ -360,7 +361,6 @@ async def _collect(collector: SourceCollector, space: GitSpace, url: str):  # ty
         source_branch="main",
         source_username="x",
         source_token=None,
-        author_name="a@a",
         author_email="a@a",
         force=False,
         parsers=["avro", "openapi"],
@@ -505,7 +505,7 @@ def test_deposer_un_avsc_et_un_avpr(tmp_path: Path) -> None:
     )
     assert (root / "contrats/ctr-evenements/versions/v2.avpr").read_text("utf-8") == _PROTOCOLE_AVPR
     assert read_contracts(root).problems == []
-    assert contract_operations(root, written) == ["annuler", "consulter", "passer"]
+    assert contract_operations(root, None, written) == ["annuler", "consulter", "passer"]
 
     assert detect_format("commande.avsc", _COMMANDE_AVSC.encode()) == "avro"
     assert detect_format("commande.json", _COMMANDE_AVSC.encode()) is None
@@ -541,7 +541,9 @@ async def test_exposer_un_contrat_avro_trouve_dans_git(
     setup: tuple[SourceCollector, GitSpace, Path, Path],
 ) -> None:
     """Critère 6 (raw) : la collecte tient la copie intégrale, l'explorateur la liste avec
-    son format ; marquée « exposée », la version se lit dans cette copie, qui suit Git."""
+    son format ; marquée « exposée », la version se lit dans cette copie, qui suit Git.
+    L'espace Contrats la lit en base (ticket fe9b62bd) : la vue ne porte que le
+    manifeste de la source."""
     collector, space, tmp_path, _ = setup
     await _base_branch(collector, space)
     url, work = _make_bare_with(tmp_path, "src", _repo_files())
@@ -557,33 +559,40 @@ async def test_exposer_un_contrat_avro_trouve_dans_git(
         ("schemas/commande.contrat.full.avro.avsc", "avro", "schemas/commande.avsc", 0),
     ]
 
-    def espace() -> Path:
-        root = tmp_path / "espace"
-        source = root / "sources" / "api"
-        source.mkdir(parents=True, exist_ok=True)
-        (source / "manifest.yaml").write_text("slug: api\n", encoding="utf-8")
-        (source / "raw").unlink(missing_ok=True)
-        (source / "raw").symlink_to(view_dir(tmp_path, space) / "sources" / "api" / "raw")
-        return root
+    root = tmp_path / "espace"
+    (root / "sources" / "api").mkdir(parents=True)
+    (root / "sources" / "api" / "manifest.yaml").write_text("slug: api\n", encoding="utf-8")
 
-    root = espace()
-    assert raw_contract_format(root, "api", "schemas/commande.avsc") == "avro"
+    async def content(c: Contract) -> str:
+        """Le contenu de la version tel que l'écran le lit : l'objet en base."""
+        async with collector._pool.acquire() as conn:
+            raw = await db_raw_contracts(conn, space.id)
+            rel = version_content_path(root, raw, c, c.versions[0])
+            found = split_raw_path(rel) if rel is not None else None
+            assert rel is not None and found is not None
+            data = read_content(root, await db_with_contents(conn, space.id, raw, [found]), rel)
+        assert data is not None
+        return data.decode("utf-8")
+
+    async with collector._pool.acquire() as conn:
+        raw = await db_raw_contracts(conn, space.id)
+    assert raw_contract_format(root, raw, "api", "schemas/commande.avsc") == "avro"
     contract = Contract("CTR-COMMANDES", "Commandes (Avro)", "avro")
     assert save_contract(root, contract, create=True) == []
-    assert suggest_exposed_name(root, contract, "api", "schemas/commande.avsc") == "v1"
-    exposed = expose_version(root, contract, "v1", "api", "schemas/commande.avsc")
-    rel = version_content_path(root, exposed, exposed.versions[0])
-    assert rel is not None and (root / rel).read_text("utf-8") == _COMMANDE_AVSC
+    assert suggest_exposed_name(root, raw, contract, "api", "schemas/commande.avsc") == "v1"
+    exposed = expose_version(root, raw, contract, "v1", "api", "schemas/commande.avsc")
+    assert await content(exposed) == _COMMANDE_AVSC
     assert [p.name for p in (root / "contrats/ctr-commandes").iterdir()] == ["contrat.yaml"]
 
     changed = {**_COMMANDE, "doc": "Version 2."}
     (work / "schemas/commande.avsc").write_text(json.dumps(changed), encoding="utf-8")
     _push(work)
     await _collect(collector, space, url)
-    root = espace()
-    rel = version_content_path(root, exposed, exposed.versions[0])
-    assert rel is not None and "Version 2." in (root / rel).read_text("utf-8")
-    assert read_contracts(root).problems == []
+    assert "Version 2." in await content(exposed)
+    async with collector._pool.acquire() as conn:
+        raw = await db_raw_contracts(conn, space.id)
+    assert read_contracts(root, raw).problems == []
+    assert not (root / "sources/api/raw").exists()
 
 
 # --- API -------------------------------------------------------------------------

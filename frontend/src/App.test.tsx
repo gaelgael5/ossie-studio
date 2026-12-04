@@ -905,7 +905,6 @@ test('détail source : collecte une source Git et affiche le rapport', async () 
     'POST /api/spaces/sp1/branches/br1/sources/api-boutique/collect?force=false': {
       body: {
         source_commit: 'abcdef123456',
-        local_commit: 'fedcba654321',
         added: 2,
         modified: 1,
         deleted: 0,
@@ -926,11 +925,9 @@ test('détail source : collecte une source Git et affiche le rapport', async () 
   await userEvent.click(screen.getByRole('button', { name: 'Collecter' }))
   await waitFor(() => expect(screen.getByText('Dernière collecte')).toBeInTheDocument())
   expect(screen.getByText(/Code source au commit abcdef1/)).toBeInTheDocument()
-  // La collecte est allée dans le brouillon → un lien mène à l'écran de publication.
-  expect(screen.getByRole('link', { name: 'Publier la branche' })).toHaveAttribute(
-    'href',
-    '/spaces/sp1/branches/br1/publish',
-  )
+  // La collecte n'écrit que dans la base (ticket 1e5b3664) : rien à publier.
+  expect(screen.getByText(/Inscrit en base/)).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Publier la branche' })).not.toBeInTheDocument()
 })
 
 test('plugins de parsing : liste et réglage d’un paramètre', async () => {

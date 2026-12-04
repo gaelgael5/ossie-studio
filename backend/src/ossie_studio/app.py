@@ -67,6 +67,7 @@ from ossie_studio.api.governance import router as api_governance_router
 from ossie_studio.api.import_contracts import router as api_import_contracts_router
 from ossie_studio.api.jslt_editor import JSLT_EDITOR_PATH
 from ossie_studio.api.jslt_editor import router as api_jslt_editor_router
+from ossie_studio.api.leftover_raw import router as api_leftover_raw_router
 from ossie_studio.api.licences import router as api_licences_router
 from ossie_studio.api.mail import router as api_mail_router
 from ossie_studio.api.oauth import router as api_oauth_router
@@ -192,6 +193,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pool = await create_pool(settings.asyncpg_dsn())
         app.state.pool = pool
+        # Le collecteur tient le raw des sources en base (ticket 8f46251b).
+        app.state.source_collector = SourceCollector(app.state.source_downloader, pool)
         # Serveur d'autorisation de la surface MCP (a besoin du pool).
         app.state.oauth_endpoints = OAuthEndpoints(pool, app.state.crypto)
         await run_migrations(pool)
@@ -261,7 +264,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.draft_views = DraftViewManager(app.state.workdir_manager)
     app.state.source_downloader = SourceDownloader(settings.sources_volume_path)
-    app.state.source_collector = SourceCollector(app.state.source_downloader)
     app.state.collect_jobs = CollectJobs()
     # Commit que connaît Ossie-studio pour un flux surveillé (ticket ccb505f1).
     app.state.branch_known = KnownCommits(app.state.workdir_manager, app.state.source_downloader)
@@ -363,6 +365,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_credentials_router)
     app.include_router(api_drafts_router)
     app.include_router(api_draft_revert_router)
+    app.include_router(api_leftover_raw_router)
     app.include_router(api_publish_router)
     app.include_router(api_shelf_router)
     app.include_router(api_reviews_router)

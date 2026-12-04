@@ -33,6 +33,7 @@ function setup(frozen = false) {
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <DraftRevertProvider spaceId="s1" branchId="b1" files={FILES} frozen={frozen} onDone={onDone}>
         <RevertButton selection={{ all: true }} name="" text="Tout annuler" />
+        <RevertButton selection={{ prefixes: ['sources/app/'] }} name="APP" />
         <DraftBlocks files={FILES} conflicts={new Set()} onOpen={vi.fn()} />
       </DraftRevertProvider>
     </QueryClientProvider>,
@@ -62,6 +63,7 @@ describe('Annuler des modifications du brouillon (ticket 0016cb80)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Annuler la modification : modele.schema.yaml' }))
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByRole('alert')).toHaveTextContent('1 objet a été créé dans le brouillon : il sera perdu définitivement.')
+    expect(within(dialog).queryByText(/recollectez/)).not.toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler 1 modification' }))
     await waitFor(() => expect(posts).toEqual([{ paths: ['referentiels/neuf/modele.schema.yaml'] }]))
   })
@@ -82,6 +84,20 @@ describe('Annuler des modifications du brouillon (ticket 0016cb80)', () => {
     expect(screen.getByText('4 objets reviennent à la version publiée.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Annuler 4 modifications' }))
     await waitFor(() => expect(posts).toEqual([{ all: true }]))
+  })
+
+  it('défaire la suppression d’une source : le bouton et la fenêtre disent qu’il faudra la recollecter', async () => {
+    // Ticket 1e5b3664 : le raw de la source a quitté la base à sa suppression.
+    const { posts } = setup()
+    await userEvent.click(screen.getByRole('button', { name: 'Annuler la suppression : APP (il faudra la recollecter)' }))
+    const dialog = screen.getByRole('dialog')
+    expect(
+      within(dialog).getByText(
+        'La source app revient dans le brouillon sans ses objets raw, retirés de la base à sa suppression : recollectez-la pour les retrouver.',
+      ),
+    ).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler 2 modifications' }))
+    await waitFor(() => expect(posts).toEqual([{ prefixes: ['sources/app/'] }]))
   })
 
   it('publication en attente : aucun geste proposé', () => {

@@ -10,17 +10,22 @@ quitte jamais le serveur.
   `parse_curl` puis écrites comme requête JSON (`rest_request`) ;
 - **Authentification** : le secret choisi est porté par le modèle d'urban-http
   (`AuthSpec`) : un jeton en `Authorization: Bearer`, un identifiant et un mot de passe
-  en `Authorization: Basic`. Seules les catégories de secret faites pour ces appels sont
-  acceptées (`SECRET_AUTH`) : un jeton de forge, un mot de passe de base ou un secret
-  OIDC envoyés à une adresse choisie dans un import seraient divulgués à cette adresse ;
+  en `Authorization: Basic`, une clé d'API en en-tête ou en paramètre d'URL, un client
+  OAuth2 (flux client credentials : urban-http obtient le jeton, le garde dans son cache
+  en mémoire et l'envoie en `Authorization: Bearer` ; ticket 9f2bbf44). Les réglages non
+  secrets (nom et emplacement de la clé, adresse du jeton…) viennent de la déclaration
+  (`api_auth`). Seules les catégories de secret faites pour ces appels sont acceptées
+  (`SECRET_AUTH`) : un jeton de forge, un mot de passe de base ou un secret OIDC envoyés à
+  une adresse choisie dans un import seraient divulgués à cette adresse ;
 - **Appel** : `execute` d'urban-http (bibliothèque standard), sans redirection suivie
   (urllib renverrait l'en-tête `Authorization` à l'hôte de destination) ;
 - **Réponse** : JSON attendu, statut 2xx ; sinon un refus nommé (statut et motif, cause
-  de l'échec réseau, délai dépassé, réponse non JSON). Toute occurrence du secret dans la
-  réponse (une API qui renvoie les en-têtes reçus) est remplacée par `***` avant d'aller
-  plus loin : aperçu, essai, import et messages d'erreur n'en voient jamais la valeur ;
+  de l'échec réseau, délai dépassé, réponse non JSON, jeton OAuth2 refusé). Toute
+  occurrence du secret dans la réponse (une API qui renvoie les en-têtes reçus) est
+  remplacée par `***` avant d'aller plus loin : aperçu, essai, import et messages d'erreur
+  n'en voient jamais la valeur. Le jeton OAuth2 obtenu est un secret comme les autres ;
 - **Journal applicatif** : méthode, hôte, chemin, statut et durée ; ni en-têtes, ni
-  paramètres, ni corps ;
+  paramètres (une clé d'API peut y être), ni corps ;
 - **En deux temps** : `send` fait l'appel (refus réseau, délai, journal), `decode` lit la
   réponse (taille, JSON, masquage). L'import « GraphQL » (`graphql_api`, ticket 28032759)
   reprend les deux et juge la réponse à sa façon (`errors`, `data`) ;
@@ -40,7 +45,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urlsplit, urlunsplit
 
 import structlog
 import yaml
@@ -50,7 +55,9 @@ from urban_http import (
     ExecuteResult,
     HttpRequestModel,
     HttpResponse,
+    OAuth2TokenError,
     RequestOptions,
+    auth_secrets,
     execute,
     openapi_to_curl,
     parse_curl,
@@ -58,6 +65,7 @@ from urban_http import (
 
 from ossie_studio.contrats.format import FORMAT_OPENAPI, Contract
 from ossie_studio.crypto import SecretValue
+from ossie_studio.imports.api_auth import NO_AUTH_SETTINGS, AuthSettings
 from ossie_studio.imports.contracts import version_content_path
 from ossie_studio.imports.rest_request import (
     DEFAULT_TIMEOUT_MS,
@@ -76,11 +84,17 @@ MASK = "***"
 
 BEARER = "bearer"
 BASIC = "basic"
-# Catégories de secret qu'un import « API REST » peut utiliser, et comment urban-http
-# les porte. Une autre catégorie est refusée (`import_rest_secret_unsupported`).
+APIKEY = "apikey"
+OAUTH2 = "oauth2"
+# Catégories de secret qu'un import par API (« API REST », « GraphQL ») peut utiliser, et
+# comment urban-http les porte ; l'écran en tire la liste des secrets et le curl. Une autre
+# catégorie est refusée (`import_rest_secret_unsupported`). Ces quatre-là seulement
+# (ticket 9f2bbf44) : tout autre secret partirait vers une adresse choisie dans un import.
 SECRET_AUTH: dict[str, str] = {
     "api_token": BEARER,
     "api_basic": BASIC,
+    "api_key": APIKEY,
+    "api_oauth2_client": OAUTH2,
 }
 
 
@@ -98,35 +112,78 @@ class RestError(Exception):
 # --- Authentification -----------------------------------------------------------------------
 
 
-def auth_for(category: str, value: SecretValue) -> AuthSpec:
+def _incomplete(category: str, field: str) -> RestError:
+    return RestError("import_api_auth_incomplete", 422, category=category, field=field)
+
+
+def auth_for(
+    category: str, value: SecretValue, settings: AuthSettings = NO_AUTH_SETTINGS
+) -> AuthSpec:
     """Le secret porté par urban-http : jeton → Bearer ; `identifiant:mot de passe` →
-    Basic. Catégorie hors `SECRET_AUTH` → RestError « import_rest_secret_unsupported »."""
+    Basic ; clé d'API → en-tête ou paramètre nommé par les réglages (`settings`, lus dans
+    la déclaration) ; `identifiant du client:secret du client` → OAuth2 client credentials,
+    avec l'adresse du jeton, la portée et l'audience des réglages. Catégorie hors
+    `SECRET_AUTH` → RestError « import_rest_secret_unsupported » ; réglage exigé par la
+    catégorie absent (nom de la clé, adresse du jeton) → « import_api_auth_incomplete »."""
     kind = SECRET_AUTH.get(category)
     if kind is None:
         raise RestError("import_rest_secret_unsupported", 422, category=category)
+    if kind == APIKEY and not settings.name:
+        raise _incomplete(category, "auth.name")
+    if kind == OAUTH2 and not settings.token_url:
+        raise _incomplete(category, "auth.token_url")
     clear = value.reveal()
     if kind == BEARER:
         return AuthSpec(kind="bearer", token=clear)
+    if kind == APIKEY:
+        location = "query" if settings.location == "query" else "header"
+        return AuthSpec(kind="apikey", name=settings.name, location=location, value=clear)
+    if kind == OAUTH2:
+        client_id, _, client_secret = clear.partition(":")
+        return AuthSpec(
+            kind="oauth2-client-credentials",
+            token_url=settings.token_url,
+            client_id=client_id,
+            client_secret=client_secret,
+            scope=settings.scope or None,
+            audience=settings.audience or None,
+            client_auth="body" if settings.client_auth == "body" else "basic",
+        )
     user, _, password = clear.partition(":")
     return AuthSpec(kind="basic", username=user, password=password)
 
 
-def secret_forms(auth: AuthSpec | None) -> list[str]:
-    """Les formes sous lesquelles le secret peut revenir dans une réponse : la valeur,
-    la paire Basic et son encodage base64, chacune aussi échappée comme en JSON."""
-    if auth is None:
-        return []
+def _pair(left: str | None, right: str | None) -> list[str]:
+    """Une paire `a:b` envoyée en Basic, et son encodage base64."""
+    pair = f"{left or ''}:{right or ''}"
+    return [pair, base64.b64encode(pair.encode()).decode("ascii")]
+
+
+def secret_forms(auth: AuthSpec | None, access_token: str | None = None) -> list[str]:
+    """Les formes sous lesquelles le secret peut revenir dans une réponse, un curseur ou
+    une adresse : les valeurs secrètes que rend urban-http (`auth_secrets` : jeton, clé,
+    mot de passe et forme Basic, secret du client), la paire Basic, le jeton OAuth2 obtenu
+    (`access_token`, connu après l'appel) ; chacune aussi échappée comme en JSON et encodée
+    comme dans une URL (une clé portée en paramètre revient dans l'adresse de la page
+    suivante qu'une API annonce)."""
+    values: list[str] = list(auth_secrets(auth)) if auth is not None else []
+    if auth is not None and auth.kind == "basic":
+        values += _pair(auth.username, auth.password)
+    if auth is not None and auth.kind == "oauth2-client-credentials":
+        # Envoyée au point d'accès du jeton (identifiant du client en `Basic`).
+        values += _pair(auth.client_id, auth.client_secret)
+    if access_token:
+        values.append(access_token)
     forms: list[str] = []
-    if auth.kind == "bearer" and auth.token:
-        forms.append(auth.token)
-    if auth.kind == "basic":
-        pair = f"{auth.username or ''}:{auth.password or ''}"
-        forms += [pair, base64.b64encode(pair.encode()).decode("ascii")]
-        if auth.password:
-            forms.append(auth.password)
-    escaped = [json.dumps(f, ensure_ascii=False)[1:-1] for f in forms]
+    for value in values:
+        forms += [
+            value,
+            json.dumps(value, ensure_ascii=False)[1:-1],
+            quote(value, safe=""),
+            quote_plus(value, safe=""),
+        ]
     # Les plus longues d'abord : la paire avant le mot de passe qu'elle contient.
-    return sorted({f for f in [*forms, *escaped] if f}, key=len, reverse=True)
+    return sorted({f for f in forms if f}, key=len, reverse=True)
 
 
 def scrub_text(text: str, forms: list[str]) -> str:
@@ -238,6 +295,42 @@ def _timeout(request: RestRequest) -> RestError:
     return RestError("import_rest_timeout", timeout_ms=request.timeout_ms)
 
 
+# Les refus du point d'accès du jeton OAuth2 (codes stables d'urban-http) et ceux de
+# l'import qui les traduisent (ticket 9f2bbf44).
+TOKEN_ERRORS: dict[str, str] = {
+    "oauth2_token_http_error": "import_api_oauth2_token_http_error",
+    "oauth2_token_invalid_response": "import_api_oauth2_token_invalid_response",
+    "oauth2_token_unreachable": "import_api_oauth2_token_unreachable",
+}
+
+
+def _token_cause(exc: OAuth2TokenError) -> str:
+    """La cause d'un refus du point d'accès du jeton telle qu'urban-http la donne (« réponse
+    non JSON », « access_token absent », la cause réseau…) : son message, sans le code, le
+    statut ni le champ `error`, rendus à part. urban-http n'y écrit jamais un secret."""
+    parts = str(exc).split(" — ")[1:]
+    known = {f"statut {exc.status}" if exc.status is not None else "", exc.error or ""}
+    return " — ".join(p for p in parts if p not in known)
+
+
+def token_error(exc: OAuth2TokenError, auth: AuthSpec | None, forms: list[str]) -> RestError:
+    """Le refus nommé d'un jeton OAuth2 non obtenu : l'hôte du point d'accès du jeton, le
+    statut et le champ `error` de sa réponse (`invalid_client`…) ou la cause ; aucun appel
+    à l'API n'est parti. Masqué par précaution, comme tout ce qui vient d'un serveur."""
+    host = urlsplit(auth.token_url or "").hostname or "" if auth is not None else ""
+    code = TOKEN_ERRORS.get(exc.code, "import_api_oauth2_token_unreachable")
+    detail: dict[str, object] = {"host": host}
+    if exc.status is not None:
+        detail["http_status"] = exc.status
+    if code == "import_api_oauth2_token_http_error":
+        detail["error"] = scrub_text(exc.error or "", forms)
+    else:
+        # Le motif du refus du jeton (détail du paquet, masqué).
+        detail["problem"] = scrub_text(_token_cause(exc), forms)
+    log.info("import_api_oauth2_token_refused", host=host, code=exc.code, status=exc.status)
+    return RestError(code, 502, **detail)
+
+
 def send(
     request: RestRequest,
     auth: AuthSpec | None,
@@ -245,14 +338,18 @@ def send(
     run: Callable[[HttpRequestModel], ExecuteResult] = execute,
 ) -> Exchange:
     """Fait l'appel décrit avec urban-http (`run`, remplaçable dans les tests), sans
-    juger la réponse. RestError : délai dépassé, hôte injoignable. Journal applicatif :
-    méthode, hôte, chemin, statut et durée."""
+    juger la réponse. RestError : délai dépassé, hôte injoignable, jeton OAuth2 refusé
+    (`token_error`). Journal applicatif : méthode, hôte, chemin, statut et durée. Le jeton
+    OAuth2 utilisé (`ExecuteResult.access_token`) rejoint les formes masquées de l'échange :
+    une API qui le renverrait ne le montre pas."""
     forms = secret_forms(auth)
     model = to_model(request, auth)
     parts = urlsplit(request.url)
     started = time.monotonic()
     try:
         result = run(model)
+    except OAuth2TokenError as exc:
+        raise token_error(exc, auth, forms) from None
     except TimeoutError:
         raise _timeout(request) from None
     except urllib.error.URLError as exc:
@@ -267,6 +364,8 @@ def send(
         raise RestError("import_rest_unreachable", host=parts.hostname or "", cause=cause) from None
     duration = int((time.monotonic() - started) * 1000)
     response = result.response
+    if result.access_token:
+        forms = secret_forms(auth, result.access_token)
     log.info(
         "import_rest_call",
         method=request.method,

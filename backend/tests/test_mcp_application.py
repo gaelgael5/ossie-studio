@@ -29,7 +29,8 @@ from ossie_studio.parsers.conventions import dump_schema, schema_file
 from ossie_studio.sources.collect_core import TechEntry, TechManifest, dump_tech_manifest
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from tests.mcp_helpers import call_tool
-from tests.space_fixture import ApiSpace, draft_write, forge_edit, make_api_space
+from tests.raw_helpers import collect_raw, forge_and_collect
+from tests.space_fixture import ApiSpace, draft_write, make_api_space
 
 KEY = "app-key"
 AGENT = "app-agent"
@@ -148,7 +149,8 @@ async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     # Une source sans module : liste vide, pas d'erreur.
     files["sources/vide/manifest.yaml"] = _manifest("vide")
     files["sources/vide/raw/seul.schema.yaml"] = _class("Seul")
-    forge_edit(api_space, files)
+    # Raw en base, rien sous raw/ dans le dépôt (ticket 69c297b7).
+    await forge_and_collect(app, api_space, files)
     async with app.state.pool.acquire() as conn:
         lecture = await conn.fetchval("SELECT id FROM agent_profiles WHERE slug = 'lecture'")
         admin_id = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
@@ -443,8 +445,8 @@ async def test_lire_un_point_d_entree(app: FastAPI, space: ApiSpace) -> None:
     assert read["content"]["contract_operations"][0]["operationId"] == "lire"
     assert read["version"] == listed["version"]
     assert read["path"] == f"{RAW}/commandescontroller.extend.yaml"
-    # Une nouvelle publication qui ne touche pas au code : même identité, même version.
-    forge_edit(space, {f"{RAW}/autre.schema.yaml": _class("Autre")})
+    # Une nouvelle collecte qui ne touche pas à ce code : même identité, même version.
+    await collect_raw(app, space, {f"{RAW}/autre.schema.yaml": _class("Autre")})
     again = await _ok(app, KEY, "list_documents", _entries(space, contract_status="linked"))
     assert again["documents"][0]["identity"] == listed["identity"]
     assert again["documents"][0]["version"] == listed["version"]
@@ -496,7 +498,7 @@ async def test_erreurs_nommees_et_source_sans_module(app: FastAPI, space: ApiSpa
 
 async def test_toutes_les_methodes_sans_troncature(app: FastAPI, space: ApiSpace) -> None:
     many = {"methods": [{"name": f"M{i:03d}", "visibility": "public"} for i in range(205)]}
-    forge_edit(space, {f"{RAW}/commande.extend.yaml": dump_functions(many)})
+    await collect_raw(app, space, {f"{RAW}/commande.extend.yaml": dump_functions(many)})
     data = await _ok(app, KEY, "read_document", _ext(space, "commande.schema.yaml"))
     assert len(data["content"]["methods"]) == 205
 
@@ -504,19 +506,28 @@ async def test_toutes_les_methodes_sans_troncature(app: FastAPI, space: ApiSpace
 # --- Critère 7 : OAuth (vue brouillon) et clé d'API (vue publiée) ----------------------------
 
 
-async def test_le_brouillon_de_la_personne_compte(app: FastAPI, space: ApiSpace) -> None:
-    path, _text = _module("Worker")
+async def test_raw_ne_depend_pas_du_brouillon(app: FastAPI, space: ApiSpace) -> None:
+    """Raw vit en base, par espace (ticket 69c297b7) : un module apporté par une
+    collecte se voit en vue publiée comme dans le brouillon, sans marque « non publié » ;
+    un schéma écrit à la main sous raw/ dans le brouillon n'est pas lu."""
     extra = module_schema(
         project="src/Boutique.Batch/Boutique.Batch.csproj",
         name="Boutique.Batch",
         language="csharp",
         nature="console",
     )
-    await draft_write(app, space, f"{RAW}/{extra['$id']}", extra)
+    await collect_raw(app, space, {f"{RAW}/{extra['$id']}": dump_schema(extra)})
+    by_hand = module_schema(
+        project="src/Boutique.Main/Boutique.Main.csproj",
+        name="Boutique.Main",
+        language="csharp",
+        nature="console",
+    )
+    await draft_write(app, space, f"{RAW}/{by_hand['$id']}", by_hand)
     draft_args = {**_raw(space, kind="module"), "branch": "draft"}
     draft = await _ok(app, AGENT, "list_documents", draft_args)
     published = await _ok(app, KEY, "list_documents", _raw(space, kind="module"))
+    assert draft["documents"] == published["documents"]
     batch = next(m for m in draft["documents"] if m["title"] == "Boutique.Batch")
-    assert batch["unpublished"] is True and batch["nature"] == "console"
-    assert "Boutique.Batch" not in {m["title"] for m in published["documents"]}
-    assert path  # le module Worker reste dans les deux vues
+    assert "unpublished" not in batch and batch["nature"] == "console"
+    assert "Boutique.Main" not in {m["title"] for m in draft["documents"]}

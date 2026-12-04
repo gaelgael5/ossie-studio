@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { EMPTY_AUTH } from './apiAuth'
+import { graphqlCurl } from './graphqlRequest'
 import { emptyRestRequest, parseRestRequest, requestUrl, restCurl, shellQuote } from './restRequest'
 
 // Requête JSON et équivalent curl d'un import « API REST » (ticket cca4fc61).
@@ -106,5 +108,50 @@ describe('restCurl : l’équivalent curl, le secret jamais écrit', () => {
   it('outils : guillemets du shell, adresse avec paramètres', () => {
     expect(shellQuote("a'b")).toBe(`'a'\\''b'`)
     expect(requestUrl(parsed({ url: 'https://h/x?a=1', query: [['b', 'deux mots']] }))).toBe('https://h/x?a=1&b=deux+mots')
+  })
+})
+
+// Clé d'API et client OAuth2 (ticket 9f2bbf44) : l'en-tête ou le paramètre nommé par les
+// réglages non secrets, la valeur toujours ***.
+describe('restCurl : clé d’API et client OAuth2', () => {
+  const header = { ...EMPTY_AUTH, name: 'X-API-Key' }
+  const query = { ...EMPTY_AUTH, name: 'api_key', location: 'query' as const }
+
+  it('clé d’API en en-tête : -H "X-API-Key: ***", pas d’Authorization', () => {
+    const curl = restCurl(parsed(PAYS), 'apikey', header)
+    expect(curl).toContain("-H 'X-API-Key: ***'")
+    expect(curl).not.toContain('Authorization')
+    expect(curl).toContain("curl 'https://api.exemple.fr/v1/pays?limit=20'")
+  })
+
+  it('clé d’API en paramètre : ?api_key=*** dans l’adresse, aucun en-tête', () => {
+    const curl = restCurl(parsed(PAYS), 'apikey', query)
+    expect(curl).toContain("curl 'https://api.exemple.fr/v1/pays?limit=20&api_key=***'")
+    expect(curl).not.toContain('X-API-Key')
+    expect(curl).not.toContain('Authorization')
+    expect(restCurl(parsed({ ...PAYS, query: [] }), 'apikey', query)).toContain("'https://api.exemple.fr/v1/pays?api_key=***'")
+  })
+
+  it('déjà écrit dans la requête : pas doublé (comme le serveur)', () => {
+    const inUrl = restCurl(parsed({ ...PAYS, query: [['api_key', 'public']] }), 'apikey', query)
+    expect(inUrl).toContain("'https://api.exemple.fr/v1/pays?api_key=public'")
+    expect(inUrl).not.toContain('***')
+    const inHeaders = restCurl(parsed({ ...PAYS, headers: [['X-API-Key', 'public']] }), 'apikey', header)
+    expect(inHeaders.match(/X-API-Key/g)).toHaveLength(1)
+  })
+
+  it('nom pas encore saisi : ni en-tête ni paramètre', () => {
+    const curl = restCurl(parsed(PAYS), 'apikey', EMPTY_AUTH)
+    expect(curl).not.toContain('***')
+  })
+
+  it('client OAuth2 : Authorization: Bearer *** (le jeton) ; GraphQL de même', () => {
+    const settings = { ...EMPTY_AUTH, token_url: 'https://auth.exemple.fr/token' }
+    expect(restCurl(parsed(PAYS), 'oauth2', settings)).toContain("-H 'Authorization: Bearer ***'")
+    const gql = graphqlCurl({ url: 'https://api.exemple.fr/graphql', query: '{ pays { code } }' }, 'apikey', query)
+    expect(gql).toContain("'https://api.exemple.fr/graphql?api_key=***'")
+    expect(graphqlCurl({ url: 'https://api.exemple.fr/graphql', query: '{ pays { code } }' }, 'oauth2', settings)).toContain(
+      "-H 'Authorization: Bearer ***'",
+    )
   })
 })

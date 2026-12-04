@@ -6,7 +6,9 @@ import type { ImportRestTest, ReferentielImportDetail } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { ImportContractPicker } from './ImportContractDialog'
-import { ApiSecretPanel, ApiSecretSelect, ApiTestRow, CurlBlock, useApiSecret } from './ApiSourceParts'
+import { ApiAuthFields, ApiSecretPanel, ApiSecretSelect, ApiTestRow, CurlBlock, authNote, useApiSecret } from './ApiSourceParts'
+import { authForKind, checkAuth } from './apiAuth'
+import type { AuthDraft } from './apiAuth'
 import { ApiPaginationFields, paginationNote, withPaginationNote } from './ApiPagination'
 import { checkPagination, firstPageRequest, paginationDocument } from './apiPagination'
 import type { PaginationDraft } from './apiPagination'
@@ -20,7 +22,8 @@ import type { RestParse } from './restRequest'
 // « Tester » demande l'appel au SERVEUR (jamais depuis le navigateur) ; sa réponse
 // remplit l'aperçu. Secret, curl et « Tester » : `ApiSourceParts`, partagés avec le
 // format « GraphQL » (ticket 28032759) ; réglage de pagination : `ApiPagination`
-// (ticket 1d19915c), le curl est alors celui de la première page.
+// (ticket 1d19915c), le curl est alors celui de la première page. Clé d'API et client
+// OAuth2 (ticket 9f2bbf44) : leurs réglages non secrets sous le secret (`ApiAuthFields`).
 
 /** Ce que l'écran tient en attente jusqu'à « Enregistrer ». */
 export interface RestDraft {
@@ -31,6 +34,8 @@ export interface RestDraft {
   secret: string
   /** Le réglage de pagination (ticket 1d19915c). */
   pagination: PaginationDraft
+  /** Les réglages non secrets de l'authentification (ticket 9f2bbf44). */
+  auth: AuthDraft
 }
 
 export function RestSource({
@@ -78,9 +83,16 @@ export function RestSource({
         : t(`errors.${parsed.problem.code}`, { field: parsed.problem.field })
   const paginationProblems = checkPagination(draft.pagination, 'rest')
   const paging = paginationProblems.length === 0 ? paginationDocument(draft.pagination) : null
+  const authProblems = checkAuth(draft.auth, secret.auth)
   const curl = parsed.ok
-    ? withPaginationNote(restCurl(firstPageRequest(parsed.request, paging), secret.auth), paginationNote(t, paging))
+    ? withPaginationNote(
+        withPaginationNote(restCurl(firstPageRequest(parsed.request, paging), secret.auth, draft.auth), paginationNote(t, paging)),
+        authNote(t, secret.auth, draft.auth),
+      )
     : ''
+  // Choisir un autre secret : seuls les réglages de sa catégorie restent.
+  const choose = (slug: string, category?: string) =>
+    onDraft({ ...draft, secret: slug, auth: authForKind(draft.auth, secret.kindOf(slug, category)) })
   return (
     <section className="stack import-rest" aria-label={t('refImportRestTitle')}>
       <div className="form-grid">
@@ -92,9 +104,16 @@ export function RestSource({
           readOnly={readOnly}
           onChange={(key) => onDraft({ ...draft, contract: key, operation: key === draft.contract ? draft.operation : '' })}
         />
-        <ApiSecretSelect state={secret} readOnly={readOnly} onChange={(slug) => onDraft({ ...draft, secret: slug })} />
+        <ApiSecretSelect state={secret} readOnly={readOnly} onChange={(slug) => choose(slug)} />
       </div>
-      <ApiSecretPanel state={secret} onChange={(slug) => onDraft({ ...draft, secret: slug })} />
+      <ApiSecretPanel state={secret} onChange={choose} />
+      <ApiAuthFields
+        auth={secret.auth}
+        draft={draft.auth}
+        readOnly={readOnly}
+        problems={authProblems}
+        onChange={(auth) => onDraft({ ...draft, auth })}
+      />
       {draft.contract ? (
         <div className="field">
           <label className="field-label" htmlFor={`${id}-operation`}>
@@ -160,7 +179,7 @@ export function RestSource({
       <ApiTestRow
         onTest={onTest}
         testing={testing}
-        disabled={!parsed.ok || secret.missing || paginationProblems.length > 0}
+        disabled={!parsed.ok || secret.missing || paginationProblems.length > 0 || authProblems.length > 0}
         tested={tested}
         testError={testError}
       />

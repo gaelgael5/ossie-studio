@@ -15,6 +15,7 @@ from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.cartographie.sequence import annex_path, sequence_path
 from tests.conftest import create_plain_user, login
+from tests.raw_helpers import forge_collect, store_raw
 from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space
 from tests.test_raw_explorer import _manifest
 
@@ -285,13 +286,16 @@ RAW_CLASSES = "@startuml\nclass Commande\nclass Ligne\nCommande *-- Ligne\n@endu
 RAW_PLANTUML = "@startuml\nactor Client\nClient -> Boutique : commande\n@enduml\n"
 
 
-async def test_importer_depuis_raw_une_copie_avec_son_origine(space: ApiSpace) -> None:
+async def test_importer_depuis_raw_une_copie_avec_son_origine(
+    app: FastAPI, space: ApiSpace
+) -> None:
     """Critères : les diagrammes de séquence collectés sont listés (Mermaid et PlantUML),
     ni un flowchart ni un diagramme de classes ; l'import d'un `.mmd` crée une séquence
     identique dont l'origine (source, chemin de la copie) est dans l'annexe et dans la
-    fiche ; le diagramme change ensuite dans Git : la séquence ne change pas ;
-    l'enregistrement de l'éditeur garde l'origine."""
-    forge_edit(
+    fiche ; le diagramme change ensuite (recollecte, raw en base) : la séquence ne
+    change pas ; l'enregistrement de l'éditeur garde l'origine."""
+    await forge_collect(
+        app,
         space,
         {
             "sources/app/manifest.yaml": _manifest("app"),
@@ -339,10 +343,14 @@ async def test_importer_depuis_raw_une_copie_avec_son_origine(space: ApiSpace) -
     [item] = (await space.client.get(_url(space))).json()["sequences"]
     assert item["origin"] == origin
 
-    # Le diagramme change dans Git : la séquence importée, une copie, ne bouge pas.
-    forge_edit(space, {f"{RAW}/docs/commande.mmd/1.mmd": RAW_SEQUENCE + "  C->>API: GET\n"})
-    changed = forge_read(space, f"{RAW}/docs/commande.mmd/1.mmd")
-    assert changed is not None and changed.endswith("C->>API: GET\n")
+    # Le diagramme change à une recollecte : la séquence importée, une copie, ne bouge pas.
+    await store_raw(
+        app, space.space_id, {f"{RAW}/docs/commande.mmd/1.mmd": RAW_SEQUENCE + "  C->>API: GET\n"}
+    )
+    changed = await space.client.get(
+        f"{raw}/app/diagram", params={"path": "docs/commande.mmd/1.mmd"}
+    )
+    assert changed.json()["text"].endswith("C->>API: GET\n")
     after = (await space.client.get(_url(space, "/SEQ-COMMANDE"))).json()
     assert after["content"] == RAW_SEQUENCE
 

@@ -3,16 +3,20 @@
 Découpage de l'API (latitude du ticket) : un résumé des sources, l'arbre des
 dossiers d'une source, le contenu d'un dossier, une recherche. Un dossier se
 charge seul : l'écran ne reçoit jamais toute une source d'un coup. Tout est
-servi depuis l'index des documents (ticket ae14a99b, `sources/explorer_service.py`),
-recalculé seulement quand les fichiers des sources ou de la gouvernance ont changé.
+servi depuis l'index des documents et le raw en base (tickets ae14a99b et e9016242,
+`sources/explorer_service.py`), recalculé seulement quand les fichiers des sources ou
+de la gouvernance de la vue, ou le raw de l'espace (une collecte), ont changé. Les
+contenus (schéma, module, contrat, diagramme, document) se lisent en base : raw n'est
+plus lu dans le dépôt de travail (epic « Raw hors du dépôt de travail »).
 
 Accès : capacité `sources:read` — l'explorateur est un onglet de la page
 « Sources » et ne fait que lire ce que cette page déclare et collecte ; une
 capacité distincte n'apporterait rien tant qu'il ne modifie rien.
 
 Une seule écriture (ticket a1fd0663) : l'ancre d'un lien de la vue
-« Application », dans le `.view.yaml` du module de départ, dans le brouillon de
-la personne — capacité `sources:collect` (celle qui produit raw).
+« Application », dans le `.view.yaml` du module de départ, rangé hors de raw sous
+`sources/<source>/views/` (ticket 1e5b3664), dans le brouillon de la personne —
+capacité `sources:collect` (celle qui produit raw).
 """
 
 from __future__ import annotations
@@ -45,13 +49,14 @@ from ossie_studio.governance.classification_rules import (
     parse_classification_removals,
 )
 from ossie_studio.governance.tag_rules import parse_rule
-from ossie_studio.parsers.application import key_of, set_view_link, view_file
+from ossie_studio.parsers.application import custom_links, key_of, set_view_link
 from ossie_studio.parsers.base import STATUT_ERREUR
 from ossie_studio.parsers.conventions import ConventionError, SchemaReadError, load_schema
+from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.parsers.openapi import OpenApiError, load_document, schema_files_of
 from ossie_studio.parsers.openapi_full import CONTRACTS_DIR, readable_contract
 from ossie_studio.sources.curation import is_schema_file
-from ossie_studio.sources.diagrams import diagram_file, search_diagrams
+from ossie_studio.sources.diagrams import diagram_raw_path, search_diagrams
 from ossie_studio.sources.draft_changes import asset_names, group_changes
 from ossie_studio.sources.explorer import (
     DEFAULT_MODE,
@@ -80,12 +85,20 @@ from ossie_studio.sources.explorer import (
 from ossie_studio.sources.explorer_application import application_view, module_detail, module_files
 from ossie_studio.sources.explorer_classes import classified_fields, field_counts, rule_usage
 from ossie_studio.sources.explorer_detail import document_detail, object_detail
-from ossie_studio.sources.explorer_history import schema_changes
+from ossie_studio.sources.explorer_history import collection_changes, schema_changes
 from ossie_studio.sources.explorer_relations import resolve_source
-from ossie_studio.sources.explorer_service import ExplorerIndex, ensure_index, reference_graph
+from ossie_studio.sources.explorer_service import (
+    ExplorerIndex,
+    ensure_index,
+    raw_text,
+    raw_texts,
+    reference_graph,
+)
 from ossie_studio.sources.explorer_tags import apply_tag_rules, dependents_losing, index_removals
 from ossie_studio.sources.manifest import ManifestError, parse_manifest
+from ossie_studio.sources.module_views import module_view_path
 from ossie_studio.sources.paths import is_valid_source_slug
+from ossie_studio.sources.raw_store import db_get_raw_collection, db_get_raw_object
 from ossie_studio.sources.scan_service import ScanFile, db_list_scan_files
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
@@ -267,7 +280,13 @@ async def list_draft_changes(
 ) -> dict[str, object]:
     """Vue « Modifications » (ticket docflow aad1d3c6) : mon brouillon rangé par
     source — objets raw, assets, autres fichiers — avec les titres et dossiers
-    de l'explorateur, plus les assets orphelins de ma vue."""
+    de l'explorateur, plus les assets orphelins de ma vue.
+
+    Raw n'est plus une modification du brouillon (epic « Raw hors du dépôt de
+    travail ») : le groupe des objets raw ne montre que ce que la collecte recopie
+    encore dans le brouillon jusqu'à la bascule (ticket 1e5b3664), qui le videra ;
+    ce qui a changé à la dernière collecte se voit dans l'Explorateur (badges,
+    onglet « Changements »)."""
     explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
     graph = reference_graph(explorer, DEFAULT_MODE)
     draft = await db_get_draft(conn, workdir.user_id, branch_id)
@@ -383,13 +402,13 @@ async def search_explorer_diagrams(
     format: str = "",
     source: str = "",
 ) -> dict[str, object]:
-    """Les diagrammes collectés de la branche (ticket ee2949c2), cherchés dans l'index
-    des documents : `q` dans le titre, un élément nommé ou le texte (sans casse ni
-    accents), filtres `kind` (genre : `sequence`…), `format` (`plantuml`, `mermaid`) et
-    `source`. Le texte intégral d'un diagramme se lit par `/{slug}/diagram`."""
+    """Les diagrammes collectés des sources de la branche (ticket ee2949c2), raw en
+    base : `q` dans le titre, un élément nommé ou le texte (sans casse ni accents),
+    filtres `kind` (genre : `sequence`…), `format` (`plantuml`, `mermaid`) et `source`.
+    Le texte intégral d'un diagramme se lit par `/{slug}/diagram`."""
     explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
     found = await search_diagrams(
-        conn, explorer.view, text=q[:200], kind=kind, fmt=format, source=source
+        conn, space_id, explorer.sources, text=q[:200], kind=kind, fmt=format, source=source
     )
     return {"diagrams": [d.payload() for d in found[:SEARCH_LIMIT]], "total": len(found)}
 
@@ -758,8 +777,9 @@ async def get_explorer_object(
     file: str,
     mode: str = DEFAULT_MODE,
 ) -> dict[str, object]:
-    """Détail d'un objet : son schéma (lu sans matérialiser la vue) et ses
-    références résolues dans tout l'espace."""
+    """Détail d'un objet : son schéma (lu en base, celui de la dernière collecte) et
+    ses références résolues dans tout l'espace ; le manifeste et l'asset (travail
+    humain) se lisent dans la vue, sans la matérialiser."""
     if not is_valid_source_slug(slug) or not is_schema_file(file):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
     _check_mode(mode)
@@ -768,11 +788,9 @@ async def get_explorer_object(
     obj = next((o for o in entries.objects if o.file == file), None) if entries else None
     if entries is None or obj is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
+    text = await raw_text(conn, space_id, slug, file)
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
-        text = await workdir.read_file(
-            space.id, branch_ref, space.repo_url, username, token, f"sources/{slug}/raw/{file}"
-        )
         manifest_text = await workdir.read_file(
             space.id, branch_ref, space.repo_url, username, token, f"sources/{slug}/manifest.yaml"
         )
@@ -879,7 +897,10 @@ async def put_module_link(
 ) -> dict[str, object]:
     """Ancres d'un lien de la vue « Application » (ticket a1fd0663) : écrites dans
     le `.view.yaml` du module de départ, dans le brouillon de la personne ; seule
-    l'entrée de ce lien change. `auto` aux deux bouts = ancre calculée."""
+    l'entrée de ce lien change. `auto` aux deux bouts = ancre calculée : le lien perd
+    son entrée, et le fichier part quand il ne garde plus aucune ancre choisie. Ce
+    fichier est du travail humain, hors de raw (`sources/<source>/views/`, ticket
+    1e5b3664) ; les liens eux-mêmes se calculent depuis le module."""
     if not is_valid_source_slug(slug) or not is_schema_file(body.module):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=body.module)
     explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
@@ -892,18 +913,20 @@ async def put_module_link(
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=body.module)
     if body.target not in {target for _project, target in module.module.dependencies if target}:
         raise ApiError("module_link_not_found", status_code=404, target=body.target)
-    path = f"sources/{slug}/raw/{view_file(key_of(body.module))}"
+    path = module_view_path(slug, key_of(body.module))
     link = {"from": _anchor(body.start), "to": _anchor(body.end)}
-    written: list[str] = []
 
     def write(root: Path) -> None:
         file = root / path
         text = file.read_text(encoding="utf-8") if file.is_file() else None
         updated = set_view_link(text, body.target, link)
-        if updated is not None:
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(updated, encoding="utf-8")
-            written.append(updated)
+        if updated is None:
+            return
+        if not custom_links(updated):
+            file.unlink(missing_ok=True)
+            return
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(updated, encoding="utf-8")
 
     space, username, token = await space_credentials(conn, crypto, space_id)
     try:
@@ -938,25 +961,17 @@ async def get_explorer_module(
 ) -> dict[str, object]:
     """Aperçu d'un module : fichier de projet, nature, cibles, dépendances, points
     d'entrée (verbe, route, méthode, état au contrat) et méthodes publiques par
-    classe, lus dans les `.extend.yaml` du module et de ses objets."""
+    classe, lus dans les `.extend.yaml` du module et de ses objets (en base)."""
     if not is_valid_source_slug(slug) or not is_schema_file(file):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
-    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
     entries = explorer.source(slug)
     if entries is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
     names = module_files(entries, file)
     if not names:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    texts: dict[str, str | None] = {}
-    try:
-        for name in names:
-            texts[name] = await workdir.read_file(
-                space.id, branch_ref, space.repo_url, username, token, f"sources/{slug}/raw/{name}"
-            )
-    except WorkdirError as exc:
-        raise _workdir_error(exc) from None
+    texts = await raw_texts(conn, space_id, slug, names)
     detail = module_detail(entries, file, texts.get)
     if detail is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
@@ -1009,6 +1024,40 @@ async def get_explorer_object_history(
     return {"commits": out}
 
 
+@router.get("/{slug}/object/changes")
+async def get_explorer_object_changes(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: SourcesRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    file: str,
+) -> dict[str, object]:
+    """Onglet « Changements » d'un objet (ticket e9016242) : ce que la dernière collecte
+    de la source a changé dans son schéma, par rapport à la collecte d'avant (seule
+    version précédente gardée, raw en base). `state` : `new` (tout est ajout),
+    `modified`, ou `unchanged` (aucun changement) ; `collected_at` : la date de la
+    dernière collecte de la source."""
+    if not is_valid_source_slug(slug) or not is_schema_file(file):
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    entries = explorer.source(slug)
+    if entries is None or not any(o.file == file for o in entries.objects):
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
+    versions = await db_get_raw_object(conn, space_id, slug, file)
+    collection = await db_get_raw_collection(conn, space_id, slug)
+    if versions is None or collection is None:
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
+    return {
+        "file": file,
+        "state": versions.current.state,
+        "collected_at": collection.collected_at.isoformat(),
+        "changes": collection_changes(versions.previous, versions.current.content),
+    }
+
+
 @router.get("/{slug}/document")
 async def get_explorer_document(
     conn: ConnDep,
@@ -1051,23 +1100,12 @@ async def get_explorer_contract(
     brut seulement."""
     if not is_valid_source_slug(slug) or ".." in path.split("/") or path.startswith("/"):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
-    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
     entries = explorer.source(slug)
     contract = next((c for c in entries.contracts if c.path == path), None) if entries else None
     if entries is None or contract is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    try:
-        text = await workdir.read_file(
-            space.id,
-            branch_ref,
-            space.repo_url,
-            username,
-            token,
-            f"sources/{slug}/raw/{CONTRACTS_DIR}/{path}",
-        )
-    except WorkdirError as exc:
-        raise _workdir_error(exc) from None
+    text = await raw_text(conn, space_id, slug, f"{CONTRACTS_DIR}/{path}")
     if text is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
     if contract.format != "openapi":
@@ -1105,19 +1143,15 @@ async def get_explorer_diagram(
     if not is_valid_source_slug(slug):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
     try:
-        rel = diagram_file(slug, path)
+        rel = diagram_raw_path(path)
     except ValueError:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path) from None
-    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
     entries = explorer.source(slug)
     diagram = next((d for d in entries.diagrams if d.path == path), None) if entries else None
     if diagram is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    try:
-        text = await workdir.read_file(space.id, branch_ref, space.repo_url, username, token, rel)
-    except WorkdirError as exc:
-        raise _workdir_error(exc) from None
+    text = await raw_text(conn, space_id, slug, rel)
     if text is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
     return {**_diagram_payload(diagram), "text": text}
@@ -1163,18 +1197,12 @@ async def get_explorer_document_content(
     ressources non copiées (signalées par l'index)."""
     if not is_valid_source_slug(slug) or ".." in path.split("/") or path.startswith("/"):
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
-    explorer, branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
     entries = explorer.source(slug)
     doc = next((d for d in entries.documents if d.path == path), None) if entries else None
     if doc is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
-    space, username, token = await space_credentials(conn, crypto, space_id)
-    try:
-        text = await workdir.read_file(
-            space.id, branch_ref, space.repo_url, username, token, f"sources/{slug}/raw/docs/{path}"
-        )
-    except WorkdirError as exc:
-        raise _workdir_error(exc) from None
+    text = await raw_text(conn, space_id, slug, f"{DOCS_DIR}/{path}")
     if text is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=path)
     return {"path": doc.path, "title": doc.title, "markdown": text}

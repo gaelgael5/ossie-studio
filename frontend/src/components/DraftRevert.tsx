@@ -13,6 +13,11 @@ import type { DraftFile } from './DraftTree'
 // le brouillon est perdu définitivement — la confirmation liste ce qui sera perdu et le
 // dit. Le geste est porté par un contexte pour que l'arbre, les blocs et la vue par source
 // le proposent sans recevoir chacun l'appel et la fenêtre.
+//
+// Défaire la suppression d'une source rend son manifeste et ses assets, pas ses objets
+// raw : ils ont quitté la base à la suppression (ticket 1e5b3664, décision de Gael). Le
+// bouton d'une source supprimée et la fenêtre de confirmation disent qu'il faudra la
+// recollecter.
 
 export interface RevertSelection {
   paths?: string[]
@@ -27,7 +32,37 @@ export function selected(files: readonly DraftFile[], s: RevertSelection): Draft
   )
 }
 
-const Ctx = createContext<((s: RevertSelection) => void) | null>(null)
+const SOURCE_MANIFEST = /^sources\/([^/]+)\/manifest\.yaml$/
+
+/** Les sources dont ces fichiers défont la suppression : leur manifeste est supprimé dans
+ *  le brouillon. */
+export function deletedSources(files: readonly DraftFile[]): string[] {
+  return files.flatMap((f) => {
+    const found = f.state === 'deleted' ? SOURCE_MANIFEST.exec(f.path) : null
+    return found ? [found[1]] : []
+  })
+}
+
+/** La sélection vise une seule source (son dossier ou son manifeste), supprimée dans le
+ *  brouillon ? Les blocs et « Tout annuler » gardent leur libellé : la fenêtre le dit. */
+function restoresOneSource(files: readonly DraftFile[], s: RevertSelection): boolean {
+  const prefixes = s.prefixes ?? []
+  const paths = s.paths ?? []
+  const target =
+    prefixes.length === 1 && paths.length === 0
+      ? /^sources\/([^/]+)\/$/.exec(prefixes[0])
+      : paths.length === 1 && prefixes.length === 0
+        ? SOURCE_MANIFEST.exec(paths[0])
+        : null
+  return target !== null && deletedSources(files).includes(target[1])
+}
+
+interface RevertContext {
+  ask: (s: RevertSelection) => void
+  files: readonly DraftFile[]
+}
+
+const Ctx = createContext<RevertContext | null>(null)
 
 /** Le geste « Annuler » sur un objet, un dossier ou un bloc ; absent hors du fournisseur
  *  (lecture seule, écrans qui n'écrivent pas le brouillon). */
@@ -42,11 +77,11 @@ export function RevertButton({
   text?: string
 }) {
   const { t } = useTranslation()
-  const ask = useContext(Ctx)
-  if (!ask) return null
-  const label = text ?? t('draftRevertOne', { name })
+  const ctx = useContext(Ctx)
+  if (!ctx) return null
+  const label = text ?? t(restoresOneSource(ctx.files, selection) ? 'draftRevertSource' : 'draftRevertOne', { name })
   return (
-    <button type="button" className="btn btn-sm draft-revert" aria-label={label} title={label} onClick={() => ask(selection)}>
+    <button type="button" className="btn btn-sm draft-revert" aria-label={label} title={label} onClick={() => ctx.ask(selection)}>
       {text ?? '↶'}
     </button>
   )
@@ -84,8 +119,9 @@ export function DraftRevertProvider({
   })
   const taken = asked ? selected(files, asked) : []
   const lost = taken.filter((f) => f.state === 'created')
+  const recollect = deletedSources(taken)
   return (
-    <Ctx.Provider value={frozen ? null : (s) => { revert.reset(); setAsked(s) }}>
+    <Ctx.Provider value={frozen ? null : { ask: (s) => { revert.reset(); setAsked(s) }, files }}>
       {children}
       {asked ? (
         <div className="modal-backdrop">
@@ -105,6 +141,11 @@ export function DraftRevertProvider({
             {lost.length > 0 ? (
               <p className="text-warn" role="alert">
                 {t('draftRevertLost', { count: lost.length })}
+              </p>
+            ) : null}
+            {recollect.length > 0 ? (
+              <p className="text-warn">
+                {t('draftRevertRecollect', { count: recollect.length, sources: recollect.join(', ') })}
               </p>
             ) : null}
             <ErrorList messages={revert.error ? errorMessages(t, revert.error) : []} />

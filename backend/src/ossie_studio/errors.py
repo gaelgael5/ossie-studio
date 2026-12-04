@@ -542,6 +542,12 @@ ERROR_CODES: tuple[str, ...] = (
     "import_api_too_many_pages",
     "import_api_total_too_large",
     "import_api_page_failed",
+    # Imports par API : clé d'API et OAuth2 client credentials (ticket 9f2bbf44).
+    "import_api_auth_invalid",
+    "import_api_auth_incomplete",
+    "import_api_oauth2_token_http_error",
+    "import_api_oauth2_token_invalid_response",
+    "import_api_oauth2_token_unreachable",
     "companion_unknown",
     "companion_not_accepted",
     "companion_token_missing",

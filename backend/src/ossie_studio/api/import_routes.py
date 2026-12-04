@@ -41,6 +41,12 @@ from ossie_studio.doc_index.queue import IMPORT, request_pass
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.errors import ApiError
 from ossie_studio.imports import files
+from ossie_studio.imports.api_auth import (
+    NO_AUTH_SETTINGS,
+    AuthSettings,
+    auth_document,
+    parse_auth,
+)
 from ossie_studio.imports.api_pages import Collected, fetch_pages
 from ossie_studio.imports.columns import (
     compare,
@@ -145,6 +151,9 @@ class RestBody(BaseModel):
     secret: str = Field(default="", max_length=64)
     # Le réglage de pagination (ticket 1d19915c, `pagination`) ; absent : « Aucune ».
     pagination: dict[str, Any] | None = None
+    # Les réglages non secrets de l'authentification (ticket 9f2bbf44, `api_auth`) : nom
+    # et emplacement d'une clé d'API, adresse du jeton OAuth2… ; absents : aucun.
+    auth: dict[str, Any] | None = None
 
 
 class RenameBody(BaseModel):
@@ -303,6 +312,7 @@ def _rest_fields(decl: ImportDeclaration) -> dict[str, Any]:
         "operation": decl.operation,
         "request": decl.request,
         "secret": decl.secret,
+        "auth": decl.auth,
         "pagination": decl.pagination,
     }
 
@@ -338,6 +348,15 @@ def _api_pagination(fmt: str, data: dict[str, Any] | None) -> Pagination:
         raise ApiError(exc.code, status_code=400, field=exc.field) from None
 
 
+def _api_auth(data: dict[str, Any] | None) -> AuthSettings:
+    """Les réglages non secrets de l'authentification (ticket 9f2bbf44) ; mal formés : refus
+    nommé (400, `import_api_auth_invalid`) avec le champ en cause, aucun appel ne part."""
+    try:
+        return parse_auth(data)
+    except RestRequestError as exc:
+        raise ApiError(exc.code, status_code=400, field=exc.field) from None
+
+
 def _api_document(request: ApiRequest) -> dict[str, Any]:
     """La requête telle que la déclaration l'écrit."""
     if isinstance(request, GraphQLRequest):
@@ -355,6 +374,8 @@ class _RestCall:
     schema: GraphQLSchema | None = None
     # La pagination (ticket 1d19915c) ; « Aucune » : un appel, une réponse.
     pagination: Pagination = NO_PAGINATION
+    # Les réglages non secrets de l'authentification (ticket 9f2bbf44).
+    auth: AuthSettings = NO_AUTH_SETTINGS
 
     @property
     def target(self) -> str:
@@ -365,20 +386,22 @@ class _RestCall:
 
 
 def _rest_settings(decl: ImportDeclaration, shown: RestBody | None) -> _RestCall:
-    """La requête, le secret et le contrat à utiliser : ceux affichés, sinon ceux
-    enregistrés."""
+    """La requête, le secret (et ses réglages non secrets) et le contrat à utiliser : ceux
+    affichés, sinon ceux enregistrés."""
     if shown is not None:
         return _RestCall(
             _api_request(decl.format, shown.request),
             shown.secret.strip(),
             shown.contract.strip(),
             pagination=_api_pagination(decl.format, shown.pagination),
+            auth=_api_auth(shown.auth),
         )
     return _RestCall(
         _api_request(decl.format, decl.request),
         decl.secret,
         decl.contract,
         pagination=_api_pagination(decl.format, decl.pagination),
+        auth=_api_auth(decl.auth),
     )
 
 
@@ -440,7 +463,7 @@ async def _rest_fetch(
         if found is None:
             raise ApiError("import_rest_secret_missing", status_code=409, secret=settings.secret)
         try:
-            auth = auth_for(found.category, crypto.decrypt(found.value_encrypted))
+            auth = auth_for(found.category, crypto.decrypt(found.value_encrypted), settings.auth)
         except RestError as exc:
             raise ApiError(
                 exc.code, status_code=exc.status, secret=settings.secret, **exc.detail
@@ -479,6 +502,7 @@ def _rest_shown_differs(decl: ImportDeclaration, shown: RestBody | None) -> bool
         request != decl.request
         or shown.secret.strip() != decl.secret
         or pagination != decl.pagination
+        or auth_document(_api_auth(shown.auth)) != decl.auth
     )
 
 
@@ -1029,13 +1053,14 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         slug: str,
         body: RestBody,
     ) -> dict[str, object]:
-        """Enregistre le contrat, l'opération, la requête, la **référence** du secret et
-        le réglage de pagination d'un format d'API dans la déclaration. La requête et la
-        pagination sont vérifiées avant d'écrire (forme, et syntaxe pour GraphQL) ; le
-        secret n'est pas lu."""
+        """Enregistre le contrat, l'opération, la requête, la **référence** du secret, ses
+        réglages non secrets (ticket 9f2bbf44) et le réglage de pagination d'un format
+        d'API dans la déclaration. La requête, les réglages et la pagination sont vérifiés
+        avant d'écrire (forme, et syntaxe pour GraphQL) ; le secret n'est pas lu."""
         owner = owner_of(request)
         shown = _api_document(_api_request(fmt, body.request)) if body.request is not None else None
         pagination = pagination_document(_api_pagination(fmt, body.pagination))
+        auth = auth_document(_api_auth(body.auth))
         contract = body.contract.strip()
         expected, wrong = _CONTRACT_FORMAT[fmt]
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
@@ -1057,6 +1082,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
                 request=shown,
                 secret=body.secret.strip(),
                 pagination=pagination,
+                auth=auth,
             )
             return files.write_import(
                 root, folder(owner), decl, imp.template, imp.example, create=False

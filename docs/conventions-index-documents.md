@@ -119,9 +119,9 @@ dans le registre (`mcp_surface/document_types.py`, champ `validation`).
   `warning` informatif). Ajouter une règle revient à la déclarer ici, sans toucher à
   la publication.
 - **Niveau** : le niveau déclaré est le plus haut que la règle peut donner pour ce
-  type. Un fichier raw (`sources/<source>/raw/…`) ne bloque jamais, qu'il ait un type
-  ou non. Un fichier hors registre (déclaration d'import, extension d'un type…) garde
-  le niveau de la règle.
+  type. Un fichier raw (`sources/<source>/raw/…`) n'est plus validé : il n'entre pas
+  dans l'index (ticket 1e5b3664, plus bas). Un fichier hors registre (déclaration
+  d'import, extension d'un type…) garde le niveau de la règle.
 - **Document seul** : fichier lisible (`parseable`, celui d'avant, appelé fichier par
   fichier), description d'un dataset (`dataset_description`). Réutilisé pour la même
   empreinte et la même version des règles (`RULES_VERSION`).
@@ -143,7 +143,8 @@ dans le registre (`mcp_surface/document_types.py`, champ `validation`).
 | `source`, `regles_tri` | `source_manifest` |
 | `referentiel_modele`, `referentiel_valeur` | `referentiel` |
 | `schema_asset` | `broken_ref` (bloquant), `orphan_asset` (informatif) |
-| `schema_raw`, `extension_raw`, `point_entree`, `vue_module` | informatif seulement |
+| `schema_raw`, `extension_raw`, `point_entree` | aucune (raw vit en base, hors de l'index) |
+| `vue_module` | `parseable`, informatif |
 
 **Règle d'or** (Gael) : « tu ne peux pousser que des choses valides et conformes ».
 - Le journal de validation (page de publication, `get_validation_log`, conditions de
@@ -239,7 +240,8 @@ terme (fait : l'Explorateur raw lit l'index des documents, ticket ae14a99b, plus
   `doc_index_content.facts`, migration `0058`) : pour un fichier de
   `sources/<source>/`, ce que l'Explorateur et la curation en lisent, calculé par leurs
   propres fonctions. Rôles : `source_manifest`, `raw_schema` (résumé `_summarize` et
-  ce que lisent la rétention et les règles de tri), `raw_view` (ancres), `raw_extend`
+  ce que lisent la rétention et les règles de tri), `module_view` (ancres choisies,
+  sous `views/` depuis le ticket 1e5b3664 ; c'était `raw_view` sous `raw/`), `raw_extend`
   (compteurs, synthèse, points d'entrée seulement), `tech_manifest`, `docs`,
   `contracts`, `asset_schema`. Jamais de contenu entier. `INDEXER_VERSION` 4.
 - **Une seule règle, deux sources de faits** : `collect_source_entries` passe par
@@ -250,7 +252,9 @@ terme (fait : l'Explorateur raw lit l'index des documents, ticket ae14a99b, plus
   listés par l'index (`index_facts: "sources/"` dans le registre). Les listes de
   `mcp_surface/document_type_lists.py` passent par un fournisseur de sources
   (`_FileSources` ou `_IndexSources`) : le même code de liste pour les deux.
-- `read_document` d'un point d'entrée lit toujours les fichiers.
+  Ticket 1e5b3664 : ces types n'ont plus de liste sur fichiers (`lister` vide), raw
+  vivant en base ; `_FileSources` ne sert plus qu'aux sources et aux règles de tri.
+- `read_document` d'un point d'entrée lit raw en base (`raw_reader`).
 
 ## Recherche par l'index (2/6) : modèles et valeurs des référentiels (ticket c854ad1e)
 
@@ -397,7 +401,11 @@ noms : `list_sequences` ne lit pas de sous-dossier ni d'autre extension).
 
 - Le `<clé du module>.view.yaml` d'une source est reconnu par l'index : document
   `vue_module` d'identité `{source, module}`, qui cite le schéma raw de son module
-  (`INDEXER_VERSION` 11). Règle : `parseable`, informatif (fichier raw).
+  (`INDEXER_VERSION` 11). Règle : `parseable`, informatif.
+- Ticket 1e5b3664 : le fichier ne garde que les ancres choisies à l'écran, travail
+  humain rangé hors de raw, sous `sources/<source>/views/` (fait `module_view`) ; les
+  liens se calculent à la lecture depuis le schéma du module, en base. Un `.view.yaml`
+  resté sous `raw/` n'est plus lu.
 
 
 ## Termes du glossaire dans l'index : « Employé dans » (ticket c56a976a)
@@ -415,3 +423,23 @@ noms : `list_sequences` ne lit pas de sous-dossier ni d'autre extension).
   aussi dans l'index. Aucun fichier de `contrats/` ni de `cartographie/` n'est relu, et
   rien n'est écrit dans le dépôt : un terme ajouté au glossaire apparaît sans réenregistrer
   les textes. `INDEXER_VERSION` 20.
+
+## Raw hors de l'index (ticket 1e5b3664)
+
+Raw vit en base, par espace (`raw_objects`) ; ses faits y sont gardés
+(`raw_objects.facts`, réinjectés par `sources/raw_index.with_raw`). L'index des
+documents ne prend plus aucun fichier sous `sources/<source>/raw/` d'une vue :
+
+- **Filtre à l'entrée** (`doc_index/service.indexable`) : à la comparaison (`compare_view`)
+  comme à l'enregistrement d'une écriture du brouillon (`record_draft_write`) ; une
+  suppression écrite sous `raw/` n'y entre pas non plus. Les ancres des vues de
+  module n'y sont plus : elles vivent sous `views/` (type `vue_module`).
+- **Motifs retirés** (`doc_index/extract.py`) : `schema_raw`, `extension_raw`,
+  `diagramme_raw` (la copie d'un diagramme reste lue pour l'Explorateur, rangée dans les
+  faits, sans document) ; `INDEXER_VERSION` 21 : chaque vue se recompare et perd les
+  fichiers raw qu'elle gardait (les faits raw en base sont recalculés une fois).
+- **Validation** : plus de niveau propre aux fichiers raw (`rules.level_for`) ;
+  `ParseableRule` et `BrokenRefRule` ne lisent plus `raw/` ; les types raw ne déclarent
+  aucune règle.
+- Un `raw/` resté dans un dépôt d'avant l'epic se retire depuis la page Publier
+  (`conventions-publication.md`).

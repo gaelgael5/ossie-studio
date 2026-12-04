@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace as dataclass_replace
 from pathlib import Path
 from typing import Any
@@ -68,8 +68,10 @@ from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import model_key
 from ossie_studio.referentiels.repo import read_referentiel, write_referentiel
 from ossie_studio.referentiels.values import check_values, key_of
+from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import read_tri_rules_raw, set_tri_rules_fn
 from ossie_studio.sources.curation_actions import clean_tri_rules
+from ossie_studio.sources.paths import source_rel_dir
 from ossie_studio.sources.tri import validate_tri_rules
 
 # Champs d'un objet de cartographie (format du fichier), dans l'ordre d'écriture.
@@ -813,6 +815,12 @@ class ReadOnlyStore:
     def read(self, root: Path, location: Location) -> Document | None:
         return _file_document(root, location.path, _readable)
 
+    @staticmethod
+    def readable(data: bytes, version: str, path: str) -> Document:
+        """Un document lu comme `read` le rend, à partir de son contenu : ce qui sert à
+        relire un fichier de raw gardé en base (ticket 69c297b7)."""
+        return Document(_readable(data), version, path)
+
     def _refused(self) -> DocumentError:
         return read_only(self.label, self.actions)
 
@@ -859,38 +867,58 @@ class ModuleViewStore:
 
     def read(self, root: Path, location: Location) -> Document | None:
         assert location.path is not None
-        folder, _sep, name = location.path.rpartition("/")
-        schema_file = root / folder / f"{application.key_of(name)}{SCHEMA_SUFFIX}"
-        if not schema_file.is_file():
-            return None
-        try:
-            schema = load_schema(schema_file.read_bytes())
-        except SchemaReadError:
-            schema = {}
-        if not application.is_module(schema):
-            return None
-        links = [t for t in application.module_links(schema) if (root / folder / t).is_file()]
+        # Les ancres sous `views/`, le module et ses cibles sous `raw/` (ticket 1e5b3664).
+        raw = root / source_rel_dir(str(location.identity["source"])) / RAW_DIR
+        schema_file = raw / f"{location.identity['module']}{SCHEMA_SUFFIX}"
         file = root / location.path
         data = file.read_bytes() if file.is_file() else None
-        text = data.decode("utf-8", errors="replace") if data is not None else None
-        stored = application.view_document(text)
-        if stored is None:
-            raise DocumentError(
-                "view_invalid",
-                "$",
-                f"Le fichier {location.path} est illisible ou mal formé : le corriger à la main "
-                "(describe_standard « vue-module » décrit le format). L'Explorateur l'affiche "
-                "avec les ancres par défaut en attendant.",
-                path=location.path,
-            )
-        content = {**stored, "links": application.view_links(text, links)}
-        return Document(content, git_blob_sha(data) if data is not None else "", location.path)
+        return module_view_document(
+            location.path,
+            schema_file.read_bytes() if schema_file.is_file() else None,
+            lambda target: (raw / target).is_file(),
+            (data, git_blob_sha(data)) if data is not None else None,
+        )
 
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
         raise read_only(self.label, self.actions, MODULE_VIEW_READ_ONLY)
 
     def delete(self, root: Path, location: Location) -> None:
         raise read_only(self.label, self.actions, MODULE_VIEW_READ_ONLY)
+
+
+def module_view_document(
+    path: str,
+    schema: bytes | None,
+    present: Callable[[str], bool],
+    view: tuple[bytes, str] | None,
+) -> Document | None:
+    """La vue d'un module telle que l'Explorateur la dessine, d'où que viennent ses
+    fichiers (le dépôt, ou raw en base — ticket 69c297b7) : `schema` le schéma du module
+    (None : absent), `present` dit si un fichier de raw de la même source existe (la
+    cible d'un lien), `view` le `.view.yaml` et sa version (None : pas encore de
+    fichier, tout en `auto`). None si le module n'existe pas."""
+    if schema is None:
+        return None
+    try:
+        module = load_schema(schema)
+    except SchemaReadError:
+        module = {}
+    if not application.is_module(module):
+        return None
+    links = [t for t in application.module_links(module) if present(t)]
+    text = view[0].decode("utf-8", errors="replace") if view is not None else None
+    stored = application.view_document(text)
+    if stored is None:
+        raise DocumentError(
+            "view_invalid",
+            "$",
+            f"Le fichier {path} est illisible ou mal formé : le corriger à la main "
+            "(describe_standard « vue-module » décrit le format). L'Explorateur l'affiche "
+            "avec les ancres par défaut en attendant.",
+            path=path,
+        )
+    content = {**stored, "links": application.view_links(text, links)}
+    return Document(content, view[1] if view is not None else "", path)
 
 
 # --- Profils de relations (epic « lectures communes », ticket 970c90ae) --------------------

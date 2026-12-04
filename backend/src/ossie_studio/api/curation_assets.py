@@ -39,8 +39,9 @@ from ossie_studio.sources.explorer import DEFAULT_MODE
 from ossie_studio.sources.explorer_graph import ReferenceGraph
 from ossie_studio.sources.explorer_service import ensure_index, reference_graph
 from ossie_studio.sources.paths import ASSETS_DIR, is_valid_source_slug, source_rel_dir
+from ossie_studio.sources.raw_reads import RawState, db_raw_texts
 from ossie_studio.sources.referentiel_links import LinkTarget, read_targets
-from ossie_studio.sources.referentiel_values import value_checks
+from ossie_studio.sources.referentiel_values import cited_paths, value_checks
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -102,6 +103,26 @@ async def _load_with(
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
     return assets, reference_graph(explorer, DEFAULT_MODE), schemes, targets, more
+
+
+async def _read_view[T](
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    fn: Callable[[Path], T],
+) -> T:
+    """`fn` lu dans la vue de la personne sur la branche."""
+    branch = await db_get_branch(conn, branch_id)
+    if branch is None or branch.space_id != space_id:
+        raise ApiError("branch_not_found", status_code=404)
+    space, username, token = await space_credentials(conn, crypto, space_id)
+    try:
+        return await workdir.read_branch(space.id, branch.git_ref, space.repo_url, username,
+                                         token, fn)  # fmt: skip
+    except WorkdirError as exc:
+        raise _workdir_error(exc) from None
 
 
 def _summary_payload(summary: AssetSummary) -> dict[str, object]:
@@ -204,17 +225,26 @@ async def get_curation_asset(
 
     def checks(root: Path, assets: AssetMap, targets: dict[str, LinkTarget]) -> Any:
         # Valeurs déclarées dans raw comparées aux référentiels liés (ticket 4cbb5f50),
-        # et niveaux de certification (ticket bee7bfb1).
+        # et niveaux de certification (ticket bee7bfb1). Une énumération citée vit dans
+        # le raw de l'espace, en base (ticket 8e38a05e) : elle est lue d'abord, la
+        # comparaison suit ; sans énumération citée, elle se fait ici.
         found = assets.get((source, path))
-        values = value_checks(root, source, found, targets) if found is not None else {}
-        return values, read_certs(root)
+        cited = cited_paths(found, targets) if found is not None else set()
+        values = value_checks(root, source, found, targets) if found and not cited else {}
+        return values, cited, read_certs(root)
 
-    assets, graph, schemes, targets, (found_checks, certs) = await _load_with(
+    assets, graph, schemes, targets, (found_checks, cited, certs) = await _load_with(
         conn, crypto, workdir, space_id, branch_id, checks
     )
     asset = assets.get((source, path))
     if asset is None:
         raise ApiError("asset_not_retained", status_code=404, path=path)
+    if cited:
+        raw = RawState(texts=await db_raw_texts(conn, space_id, {source: cited}))
+        found_checks = await _read_view(
+            conn, crypto, workdir, space_id, branch_id,
+            lambda root: value_checks(root, source, asset, targets, raw=raw.text),
+        )  # fmt: skip
     view = asset_view((source, path), asset, assets, graph, targets, found_checks)
     return {
         **_summary_payload(summarize({(source, path): asset}, graph, schemes, targets)[0]),

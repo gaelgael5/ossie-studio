@@ -58,7 +58,7 @@ const DETAIL = {
   secret: 'jeton-pays',
   secret_missing: false,
   secret_category: 'api_token',
-  secret_categories: { api_token: 'bearer', api_basic: 'basic' },
+  secret_categories: { api_token: 'bearer', api_basic: 'basic', api_key: 'apikey', api_oauth2_client: 'oauth2' },
 }
 // Ce que « Tester » rend : le contenu de `data` (champ unique `pays` déballé).
 const RESPONSE = '[\n  {"code": "FR", "nom": "France"},\n  {"code": "DE", "nom": "Allemagne"}\n]'
@@ -145,6 +145,8 @@ function setup(
           secrets: [
             { slug: 'jeton-pays', label: 'Jeton pays', category: 'api_token', updated_at: '', used_by: 0 },
             { slug: 'forge', label: 'Forge', category: 'github', updated_at: '', used_by: 0 },
+            { slug: 'cle-pays', label: 'Clé pays', category: 'api_key', updated_at: '', used_by: 0 },
+            { slug: 'client-pays', label: 'Client pays', category: 'api_oauth2_client', updated_at: '', used_by: 0 },
           ],
           categories: { api_token: 'Jeton d’API (Bearer)', api_basic: 'Identifiant et mot de passe d’API (Basic)', github: 'GitHub' },
           category_inputs: { api_token: 'masked', api_basic: 'user_token', github: 'masked' },
@@ -446,5 +448,45 @@ describe('Imports par API — pagination GraphQL Relay (ticket 1d19915c)', () =>
     expect(screen.getByRole('alert')).toHaveTextContent('Réglage de pagination à corriger : Variable du curseur.')
     expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
+  })
+})
+
+// Clé d'API et client OAuth2 (ticket 9f2bbf44) : mêmes réglages non secrets qu'en REST,
+// envoyés à « Tester », à l'import et à l'enregistrement, jamais à la vérification.
+describe('Imports par API — clé d’API et client OAuth2 en GraphQL (ticket 9f2bbf44)', () => {
+  it('client OAuth2 enregistré : réglages relus, curl Bearer et sa ligne ; changer de secret pour une clé d’API en paramètre', async () => {
+    const auth = { token_url: 'https://auth.exemple.fr/oauth/token', scope: 'pays:lire', client_auth: 'basic' }
+    const calls = setup({ detail: { secret: 'client-pays', secret_category: 'api_oauth2_client', auth } })
+    const user = userEvent.setup()
+    await screen.findByText('Requête conforme au contrat.')
+    const oauth = screen.getByRole('group', { name: 'Client OAuth2 : obtention du jeton' })
+    expect(within(oauth).getByLabelText('Adresse du jeton')).toHaveValue('https://auth.exemple.fr/oauth/token')
+    expect(within(oauth).getByLabelText('Portée (scope)')).toHaveValue('pays:lire')
+    expect(within(oauth).getByLabelText('Envoi de l’identifiant du client')).toHaveValue('basic')
+    expect(curlBlock()).toHaveTextContent("-H 'Authorization: Bearer ***'")
+    expect(curlBlock()).toHaveTextContent(
+      '# Le jeton Bearer est obtenu par le serveur auprès de https://auth.exemple.fr/oauth/token (client credentials).',
+    )
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
+    await user.type(within(oauth).getByLabelText('Audience'), 'https://api.exemple.fr')
+    await user.click(screen.getByRole('button', { name: 'Tester' }))
+    await waitFor(() => expect(calls.some((c) => c.path === `${ONE}/graphql/tester`)).toBe(true))
+    const shown = { ...auth, audience: 'https://api.exemple.fr' }
+    expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql/tester`)!).auth).toEqual(shown)
+    expect(calls.filter((c) => c.path === `${ONE}/graphql/verification`).every((c) => !('auth' in sentBody(c)))).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${ONE}/graphql`)).toBe(true))
+    expect(sentBody(calls.find((c) => c.path === `${ONE}/graphql`)!).auth).toEqual(shown)
+
+    // Une clé d'API : les réglages du client OAuth2 ne la suivent pas ; son nom est exigé.
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Secret' }), 'cle-pays')
+    expect(screen.queryByRole('group', { name: 'Client OAuth2 : obtention du jeton' })).toBeNull()
+    const key = screen.getByRole('group', { name: 'Clé d’API : où l’envoyer' })
+    expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
+    await user.selectOptions(within(key).getByLabelText('Emplacement'), 'query')
+    await user.type(within(key).getByLabelText('Nom du paramètre'), 'api_key')
+    expect(curlBlock()).toHaveTextContent("curl -X POST 'https://api.exemple.fr/graphql?api_key=***'")
+    expect(curlBlock()).not.toHaveTextContent('Authorization')
+    expect(curlBlock()).not.toHaveTextContent('auth.exemple.fr')
   })
 })

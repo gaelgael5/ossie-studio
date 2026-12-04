@@ -2,7 +2,7 @@ import { type ReactNode, useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { AssetButton, AssetEditorProvider, EnrichTab, EyeCell } from './RawAssetEditor'
-import { ChangesTab, useObjectChanges } from './RawChanges'
+import { ChangesTab, changeText, useObjectChanges } from './RawChanges'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type {
@@ -486,18 +486,6 @@ function ReferencesGrid({
       )}
     </div>
   )
-}
-
-function changeText(
-  t: (k: string, o?: Record<string, unknown>) => string,
-  c: RawHistoryChange,
-): string {
-  return t(`rawChange.${c.code}`, {
-    field: c.field,
-    before: c.before,
-    after: c.after,
-    state: c.required ? t('rawRequired') : t('rawOptional'),
-  })
 }
 
 function HistoryList({

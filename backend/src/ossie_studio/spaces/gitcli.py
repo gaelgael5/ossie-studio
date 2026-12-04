@@ -57,21 +57,13 @@ async def run_git(args: list[str], cwd: Path, env: dict[str, str]) -> tuple[int,
     return proc.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace")
 
 
-async def show_files(
-    cwd: Path, env: dict[str, str], rev: str, paths: list[str]
-) -> dict[str, str | None]:
-    """Contenu de chaque chemin à `rev` (None s'il n'y existe pas), en UN seul
-    processus `git cat-file --batch` : une collecte touche des milliers de
-    fichiers, un `git show` par fichier coûterait des dizaines de secondes."""
-    blobs = await show_blobs(cwd, env, rev, paths)
-    return {p: (b.decode("utf-8", "replace") if b is not None else None) for p, b in blobs.items()}
-
-
 async def show_blobs(
     cwd: Path, env: dict[str, str], rev: str, paths: list[str]
 ) -> dict[str, bytes | None]:
-    """`show_files` en octets, tels quels (l'index des documents garde les empreintes
-    des octets publiés, ticket 00e3c301)."""
+    """Octets de chaque chemin à `rev`, tels quels (None s'il n'y existe pas ; l'index
+    des documents garde les empreintes des octets publiés, ticket 00e3c301), en UN seul
+    processus `git cat-file --batch` : une vue touche des milliers de fichiers, un
+    `git show` par fichier coûterait des dizaines de secondes."""
     if not paths:
         return {}
     proc = await asyncio.create_subprocess_exec(

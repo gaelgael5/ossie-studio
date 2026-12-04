@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
@@ -20,6 +21,17 @@ type SecretItem = {
 // que le serveur range ensemble.
 const USER_TOKEN = 'user_token'
 
+/** Les libellés des deux champs d'une catégorie « user_token » : ceux d'une catégorie qui a
+ * les siens (client OAuth2, ticket 9f2bbf44 : identifiant et secret du client), sinon
+ * « Utilisateur d'API » et « Jeton ». */
+function pairLabels(t: TFunction, category: string) {
+  return {
+    user: t(`secretApiUser_${category}`, { defaultValue: t('secretApiUser') }),
+    value: t(`secretApiToken_${category}`, { defaultValue: t('secretApiToken') }),
+    hint: t(`secretApiUserHint_${category}`, { defaultValue: t('secretApiUserHint') }),
+  }
+}
+
 function SecretRow({
   secret,
   categoryName,
@@ -35,6 +47,7 @@ function SecretRow({
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
+  const labels = pairLabels(t, secret.category)
   const [label, setLabel] = useState(secret.label)
   const [newValue, setNewValue] = useState('')
   const [newUser, setNewUser] = useState('')
@@ -96,8 +109,8 @@ function SecretRow({
           {pair ? (
             <input
               className="input"
-              aria-label={t('secretApiUser')}
-              placeholder={t('secretApiUser')}
+              aria-label={labels.user}
+              placeholder={labels.user}
               value={newUser}
               onChange={(e) => setNewUser(e.target.value)}
             />
@@ -105,7 +118,7 @@ function SecretRow({
           <input
             type="password"
             className="input"
-            aria-label={pair ? t('secretApiToken') : t('newValuePlaceholder')}
+            aria-label={pair ? labels.value : t('newValuePlaceholder')}
             placeholder={t('newValuePlaceholder')}
             value={newValue}
             onChange={(e) => setNewValue(e.target.value)}
@@ -175,6 +188,7 @@ export function SecretsPage() {
   const defaultCategory = category || Object.keys(categories)[0] || ''
   const inputs = list.data?.category_inputs ?? {}
   const isPair = inputs[defaultCategory] === USER_TOKEN
+  const pairLabel = pairLabels(t, defaultCategory)
 
   const create = useMutation({
     // La catégorie AFFICHÉE (la première par défaut) : sans toucher la liste,
@@ -240,15 +254,15 @@ export function SecretsPage() {
               {isPair ? (
                 <div className="field">
                   <label className="field-label" htmlFor="api-user">
-                    {t('secretApiUser')}
+                    {pairLabel.user}
                   </label>
                   <input id="api-user" className="input" autoComplete="off" value={apiUser} onChange={(e) => setApiUser(e.target.value)} />
-                  <span className="field-hint">{t('secretApiUserHint')}</span>
+                  <span className="field-hint">{pairLabel.hint}</span>
                 </div>
               ) : null}
               <div className="field">
                 <label className="field-label" htmlFor="value">
-                  {isPair ? t('secretApiToken') : t('valueLabel')}
+                  {isPair ? pairLabel.value : t('valueLabel')}
                 </label>
                 <input
                   id="value"

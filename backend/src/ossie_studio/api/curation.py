@@ -32,13 +32,11 @@ from ossie_studio.sources.curation import (
     EnrichView,
     ReviewDecisions,
     ReviewObject,
-    build_review,
-    get_object_detail,
+    curation_objects,
     is_schema_file,
-    list_curation,
-    published_raw,
     read_enrichment,
-    read_source_trees,
+    read_object_detail,
+    read_source_assets,
     read_tri_rules,
     read_tri_rules_raw,
 )
@@ -49,6 +47,7 @@ from ossie_studio.sources.curation_actions import (
 )
 from ossie_studio.sources.manifest import ManifestError
 from ossie_studio.sources.paths import is_valid_source_slug, source_rel_dir
+from ossie_studio.sources.raw_reads import db_raw_docs, db_raw_schemas
 from ossie_studio.sources.tri import TRI_KINDS, TRI_TARGETS
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
@@ -186,6 +185,8 @@ async def list_source_curation(
         raise ApiError("curation_path_invalid", status_code=400)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
+    # Les objets raw de la source en base (ticket 8e38a05e), les assets dans la vue.
+    raws = await db_raw_docs(conn, space.id, slug)
     try:
         objects = await workdir.read_branch(
             space.id,
@@ -193,7 +194,9 @@ async def list_source_curation(
             space.repo_url,
             username,
             token,
-            lambda wc: list_curation(wc, slug, read_tri_rules(wc, slug), show_excluded),
+            lambda wc: curation_objects(
+                raws, read_source_assets(wc, slug), read_tri_rules(wc, slug), show_excluded
+            ),
         )
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
@@ -231,6 +234,7 @@ async def get_source_curation_object(
     _check(slug, path)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
+    raw = (await db_raw_schemas(conn, space.id, slug, [path])).get(path)
     try:
         detail = await workdir.read_branch(
             space.id,
@@ -238,7 +242,7 @@ async def get_source_curation_object(
             space.repo_url,
             username,
             token,
-            lambda wc: get_object_detail(wc, slug, path, read_tri_rules(wc, slug)),
+            lambda wc: read_object_detail(wc, slug, path, raw, read_tri_rules(wc, slug)),
         )
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
@@ -643,7 +647,7 @@ async def get_source_review(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    _: CurationReview,
+    user: CurationReview,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
@@ -652,22 +656,13 @@ async def get_source_review(
         raise ApiError("curation_path_invalid", status_code=400)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
-    raw_rel = f"{source_rel_dir(slug)}/{RAW_DIR}"
     try:
-        head_sha, published_texts, bundle = await workdir.review_inputs(
-            space.id,
-            branch_slug,
-            space.repo_url,
-            username,
-            token,
-            raw_rel,
-            lambda wc: (read_source_trees(wc, slug), read_tri_rules(wc, slug)),
+        # Base : la collecte d'avant, en base (ticket 8e38a05e).
+        head_sha, result = await curation_actions.read_review(
+            _target(workdir, space, branch_slug, username, token, user), slug
         )
     except WorkdirError as exc:
         raise _workdir_error(exc) from None
-    (raw_view, assets), rules = bundle
-    # Base : la branche publiée (ticket docflow aad1d3c6, plus de point de reprise).
-    result = build_review(published_raw(raw_view, published_texts), raw_view, assets, rules)
     return {
         "head_sha": head_sha,
         "objects": [_review_object_payload(o) for o in result.objects],

@@ -30,7 +30,14 @@ from ossie_studio.sources.explorer import (
     FAMILY_WSDL,
     collect_source_entries,
 )
-from tests.test_collect_service import _base_branch, _make_bare_with, _push, _raw, setup
+from tests.test_collect_service import (
+    _base_branch,
+    _make_bare_with,
+    _nothing_written,
+    _push,
+    _raw,
+    setup,
+)
 
 __all__ = ["setup"]  # fixture importée : pytest la trouve dans ce module
 
@@ -341,7 +348,6 @@ async def _collect(collector: SourceCollector, space: GitSpace, url: str):  # ty
         source_branch="main",
         source_username="x",
         source_token=None,
-        author_name="a@a",
         author_email="a@a",
         force=False,
         parsers=["graphql", "wsdl"],
@@ -441,8 +447,7 @@ async def test_rechercher_les_contrats_graphql_et_wsdl(
         ("soap/v2.wsdl", "wsdl", "unsupported"),
     ]
     assert found[2].title == "Commandes"
-    with pytest.raises(AssertionError, match="aucune vue"):
-        _raw(tmp_path, space)
+    await _nothing_written(collector, tmp_path, space)
 
 
 async def test_copies_integrales_vues_par_l_explorateur(

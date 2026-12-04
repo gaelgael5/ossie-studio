@@ -18,7 +18,7 @@ import yaml
 from fastapi import FastAPI
 from httpx import AsyncClient
 
-from ossie_studio.doc_index.extract import DIAGRAM_DOCUMENT_TYPE, index_file
+from ossie_studio.doc_index.extract import index_file
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers import mermaid, plantuml
 from ossie_studio.parsers.diagrams import (
@@ -48,8 +48,16 @@ from ossie_studio.sources.explorer import (
     subtree_file_counts,
 )
 from ossie_studio.sources.raw_facts import file_facts
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
-from tests.test_collect_service import _base_branch, _make_bare_with, _push, _raw, setup
+from tests.raw_helpers import forge_collect
+from tests.space_fixture import ApiSpace, make_api_space
+from tests.test_collect_service import (
+    _base_branch,
+    _make_bare_with,
+    _nothing_written,
+    _push,
+    _raw,
+    setup,
+)
 from tests.test_raw_explorer import _manifest
 
 __all__ = ["setup"]  # fixture importée : pytest la trouve dans ce module
@@ -235,7 +243,10 @@ def test_mermaid_mal_forme_garde_le_texte() -> None:
 # --- copies relues : Explorateur et index ---------------------------------------------
 
 
-def test_copie_relue_pour_l_explorateur_et_l_index() -> None:
+def test_copie_relue_pour_l_explorateur() -> None:
+    """Les faits d'une copie, gardés en base avec le raw de sa source (ticket e9016242).
+    Raw n'entre plus dans l'index des documents (ticket 1e5b3664) : plus de document
+    `diagramme_raw`."""
     facts = analyze_copy("docs/commande.mmd/1.mmd", _SEQUENCE)
     assert facts is not None
     assert (facts.origin, facts.block, facts.format, facts.kind) == (
@@ -248,14 +259,9 @@ def test_copie_relue_pour_l_explorateur_et_l_index() -> None:
     path = "sources/app/raw/diagrams/docs/commande.mmd/1.mmd"
     found = file_facts(path, _SEQUENCE.encode())
     assert found is not None and found["raw_diagram"]["title"] == "Commande"
-    indexed = index_file(path, _SEQUENCE.encode())
-    (doc,) = indexed.documents
-    assert doc.document_type == DIAGRAM_DOCUMENT_TYPE
-    assert doc.identity == {"source": "app", "path": "docs/commande.mmd/1.mmd"}
-    assert doc.name == "Commande"
-    assert doc.fields["participants"] == ["Client", "API Commandes"]
-    assert doc.fields["text"] == _SEQUENCE
-    assert "source:app" in indexed.refs
+    labels = [p["label"] for p in found["raw_diagram"]["participants"]]
+    assert labels == ["Client", "API Commandes"]
+    assert index_file(path, _SEQUENCE.encode()).documents == []
 
 
 # --- collecte ------------------------------------------------------------------------
@@ -273,7 +279,6 @@ async def _collect(collector: SourceCollector, space: GitSpace, url: str):  # ty
         source_branch="main",
         source_username="x",
         source_token=None,
-        author_name="a@a",
         author_email="a@a",
         force=False,
         parsers=["plantuml", "mermaid"],
@@ -411,8 +416,7 @@ async def test_rechercher_les_diagrammes(
     ]
     assert found[0].title == "Passage de commande"
     assert found[2].error == CAUSE_UNCLOSED
-    with pytest.raises(AssertionError, match="aucune vue"):
-        _raw(tmp_path, space)
+    await _nothing_written(collector, tmp_path, space)
 
 
 # --- API -----------------------------------------------------------------------------
@@ -423,12 +427,14 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     return await make_api_space(client, app, tmp_path)
 
 
-async def test_api_dossier_vue_et_recherche_dans_l_index(sp: ApiSpace) -> None:
+async def test_api_dossier_vue_et_recherche_dans_l_index(sp: ApiSpace, app: FastAPI) -> None:
     """Critères : la vue lit le texte intégral (même mal formé, avec son erreur), un
-    diagramme de séquence porte ses participants, une recherche dans l'index sur un
-    nom de participant trouve le diagramme."""
+    diagramme de séquence porte ses participants, une recherche sur un nom de
+    participant trouve le diagramme. Raw en base (ticket e9016242) : le dépôt n'a aucun
+    fichier sous raw/."""
     raw = "sources/app/raw/diagrams"
-    forge_edit(
+    await forge_collect(
+        app,
         sp,
         {
             "sources/app/manifest.yaml": _manifest("app"),

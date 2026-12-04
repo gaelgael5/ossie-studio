@@ -12,6 +12,11 @@ contrat dans la partie contrat ».
 - **source présente mais raw disparu** (`contract_version_raw_missing`) : inchangé,
   simple signalement de l'espace Contrats — une recollecte peut le faire revenir.
 
+Raw vit en base (epic « Raw hors du dépôt de travail », ticket fe9b62bd) : la règle ne
+regarde que les manifestes des sources, dans la vue (travail humain, dans Git) ; elle lit
+les contrats sans raw (`read_contracts(view)`), l'objet absent de la base n'étant
+signalé que par l'espace Contrats.
+
 Le type `contrat` du registre ne déclare pas cette règle : un constat garde alors le
 niveau que la règle lui donne (`doc_index.rules.level_for`), ici l'erreur.
 """
@@ -32,7 +37,7 @@ class ContractSourceRule:
 
     def check(self, view: Path) -> list[Finding]:
         out: list[Finding] = []
-        read = read_contracts(view)
+        read = read_contracts(view, raw=None)  # les sources seules : raw n'importe pas ici
         for contract in read.contracts:
             rel = read.paths[contract.key]
             digest = _digest(view / rel)

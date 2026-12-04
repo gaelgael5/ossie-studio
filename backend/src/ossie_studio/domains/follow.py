@@ -14,9 +14,9 @@ asset → dataset dérivé, sans refaire de comparaison avec raw :
 - le lien de référentiel d'un champ suit celui de sa propriété (ticket 65235f64) ;
 - un champ ajouté à l'asset n'est **jamais** ajouté seul : `asset_states` le
   propose (« champs disponibles »), `add_fields` le reprend sur demande ;
-- un asset dont l'objet raw a disparu (orphelin) ou qui a été retiré ne change
-  rien au dataset : `asset_states` le dit, l'écran du domaine le signale. Rien
-  n'est supprimé.
+- un asset dont l'objet raw a disparu (orphelin : absent du raw de l'espace, en
+  base, ticket 8e38a05e) ou qui a été retiré ne change rien au dataset :
+  `asset_states` le dit, l'écran du domaine le signale. Rien n'est supprimé.
 
 Moment : à chaque écriture d'un asset dans la Curation (`follow_source`), dans le
 même enregistrement du brouillon : un domaine n'est jamais en retard sur ses
@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ossie_studio.domains.derive import asset_properties, datatype_of, field_from_property
 from ossie_studio.domains.documents import (
@@ -45,9 +45,11 @@ from ossie_studio.domains.documents import (
 )
 from ossie_studio.parsers.conventions import SchemaReadError
 from ossie_studio.sources.asset_files import load_asset
-from ossie_studio.sources.collect_core import RAW_DIR
-from ossie_studio.sources.paths import safe_assets_path, safe_source_path
+from ossie_studio.sources.paths import safe_assets_path
 from ossie_studio.sources.referentiel_links import link_of
+
+if TYPE_CHECKING:
+    from ossie_studio.sources.raw_reads import RawState
 
 # Natures d'un effet signalé (`Change.kind`).
 DATATYPE = "datatype"
@@ -256,9 +258,11 @@ def _available(ds: Dataset, asset: dict[str, Any]) -> list[AvailableField]:
     ]
 
 
-def asset_states(root: Path, domain: Domain) -> dict[str, AssetState]:
+def asset_states(root: Path, domain: Domain, raw: RawState) -> dict[str, AssetState]:
     """État de l'asset de chaque dataset dérivé (nom du dataset → état), et les
-    champs disponibles de ceux dont l'asset est présent. Lecture seule."""
+    champs disponibles de ceux dont l'asset est présent. L'asset est lu dans la vue
+    `root`, son objet raw cherché dans le raw de l'espace en base (`raw`). Lecture
+    seule."""
     loaders: dict[str, Callable[[str], dict[str, Any] | None]] = {}
     out: dict[str, AssetState] = {}
     for ds in domain.datasets:
@@ -270,11 +274,8 @@ def asset_states(root: Path, domain: Domain) -> dict[str, AssetState]:
         if asset is None:
             out[ds.name] = AssetState(ASSET_MISSING)
             continue
-        try:
-            raw_present = (safe_source_path(root, source) / RAW_DIR / path).is_file()
-        except ValueError:
-            raw_present = False
-        out[ds.name] = AssetState(ASSET_OK if raw_present else ASSET_ORPHAN, _available(ds, asset))
+        state = ASSET_OK if raw.has(source, path) else ASSET_ORPHAN
+        out[ds.name] = AssetState(state, _available(ds, asset))
     return out
 
 

@@ -15,7 +15,8 @@ from ossie_studio.parsers.application import dump_functions, module_key, module_
 from ossie_studio.parsers.conventions import dump_schema, schema_file
 from ossie_studio.parsers.openapi_full import CONTRACTS_INDEX, ContractEntry, dump_contracts_index
 from ossie_studio.sources.explorer import clear_caches
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect, store_raw
+from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_raw_explorer import _manifest, _tech
 
 RAW = "sources/app/raw"
@@ -110,7 +111,7 @@ def _fresh_caches() -> None:
 @pytest.fixture
 async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     space = await make_api_space(client, app, tmp_path)
-    forge_edit(space, _files())
+    await forge_collect(app, space, _files())
     return space
 
 
@@ -199,7 +200,7 @@ async def test_module_inconnu_404_et_droits(app: FastAPI, sp: ApiSpace) -> None:
     assert refused.status_code == 401
 
 
-async def test_contrat_operations_reliees_au_code(sp: ApiSpace) -> None:
+async def test_contrat_operations_reliees_au_code(sp: ApiSpace, app: FastAPI) -> None:
     """Ticket 90ed0967 : « n au contrat » par module, « x / y opérations reliées
     au code » par contrat (lu dans l'index de l'Explorateur)."""
     op = {"file": "api/contrat.full.openapi.yaml", "verb": "GET", "path": "/commandes/{id}"}
@@ -238,8 +239,9 @@ async def test_contrat_operations_reliees_au_code(sp: ApiSpace) -> None:
         ]
     }
     entry = ContractEntry("api/contrat.full.openapi.yaml", "api/openapi.yaml", "Boutique", "1", 3)
-    forge_edit(
-        sp,
+    await store_raw(
+        app,
+        sp.space_id,
         {
             f"{RAW}/commandescontroller.extend.yaml": dump_functions(controller),
             f"{RAW}/{CONTRACTS_INDEX}": dump_contracts_index({entry.path: entry}),

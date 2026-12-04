@@ -13,6 +13,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from ossie_studio.contrats.raw import raw_scope
 from ossie_studio.doc_index.extract import index_file
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.drafts.store import git_blob_sha
@@ -23,6 +24,7 @@ from ossie_studio.mcp_surface.contrat_documents import (
     contrats_indexed,
 )
 from ossie_studio.mcp_surface.document_type_base import Item, ListQuery
+from ossie_studio.sources.collect_core import checksum
 from tests.space_fixture import ApiSpace, forge_edit
 from tests.test_contrats_expose import _root
 from tests.test_mcp_contrats import _call, space  # noqa: F401
@@ -89,7 +91,8 @@ async def test_un_document_marque_depuis_raw_n_apparait_qu_une_fois(
     space: ApiSpace,  # noqa: F811
 ) -> None:
     """Critère 3 : une seule entrée, sous le contrat qui l'expose, avec sa source et son
-    chemin ; son texte reste celui d'un document de raw, il n'est pas indexé ici."""
+    chemin ; son texte reste celui d'un document de raw, il n'est pas indexé ici. Il est
+    en base (ticket fe9b62bd) : sa version est son empreinte en base."""
     forge_edit(space, _FILES)
     docs = await _list(app, space, "contrat_document", search="lisez-moi")
     [readme] = docs
@@ -100,7 +103,7 @@ async def test_un_document_marque_depuis_raw_n_apparait_qu_une_fois(
         "docs/README.md",
     )
     assert readme["path"] == "sources/depot/raw/docs/docs/README.md"
-    assert readme["version"] == git_blob_sha("# Dépôt\n".encode())
+    assert readme["version"] == checksum("# Dépôt\n".encode())
     assert await _list(app, space, "contrat_document", search="Dépôt") == []
 
 
@@ -139,19 +142,34 @@ def _shown(items: list[Item]) -> list[tuple[Any, ...]]:
 
 def test_meme_liste_avec_ou_sans_index(tmp_path: Path) -> None:
     """Les listes tirées de l'index rendent exactement celles des fichiers ; la version
-    est l'empreinte du fichier (calculée par la liste quand on lit les fichiers)."""
-    root = _root(tmp_path)
+    est l'empreinte du fichier (calculée par la liste quand on lit les fichiers), celle
+    de l'objet en base pour un document marqué depuis raw (dans la portée raw des
+    primitives) — comme sans portée, où ni l'une ni l'autre ne le voit."""
+    root, raw = _root(tmp_path)
     for rel, text in _FILES.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text)
     snap = _snapshot(root)
     listers = [(contrats, contrats_indexed), (contrat_documents, contrat_documents_indexed)]
-    for on_files, on_index in listers:
-        for query in (ListQuery({}, {}), ListQuery({"key": "CTR-COMMANDES"}, {})):
-            from_files, from_index = on_files(root, query), on_index(snap, query)
-            assert from_files and _shown(from_index) == _shown(from_files)
-            assert [i.version for i in from_index] == [
-                git_blob_sha((root / i.path).read_bytes()) for i in from_files
-            ]
+    for scoped in (True, False):
+        for on_files, on_index in listers:
+            for query in (ListQuery({}, {}), ListQuery({"key": "CTR-COMMANDES"}, {})):
+                if scoped:
+                    with raw_scope(raw):
+                        from_files, from_index = on_files(root, query), on_index(snap, query)
+                else:
+                    from_files, from_index = on_files(root, query), on_index(snap, query)
+                assert from_files and _shown(from_index) == _shown(from_files)
+                assert [i.version for i in from_index] == [
+                    i.version
+                    if i.path.startswith("sources/")
+                    else git_blob_sha((root / i.path).read_bytes())
+                    for i in from_files
+                ]
+    with raw_scope(raw):
+        docs = contrat_documents_indexed(snap, ListQuery({}, {}))
+    assert [d.version for d in docs if d.path.startswith("sources/")] == [
+        checksum("# Dépôt\n".encode())
+    ]
     [commandes, _stock] = contrats(root, ListQuery({}, {}))
     assert commandes.text.endswith("idempotence garantie.\n")
