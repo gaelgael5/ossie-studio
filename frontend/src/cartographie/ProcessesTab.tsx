@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoProcessSummary, CartoTypeSummary } from '../apiClient'
+import type { CartoProcessSummary, CartoTypeSummary, ThemeReference } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -32,6 +32,7 @@ export function ProcessesTab({
   branchId,
   processes,
   editable,
+  onTheme = null,
   onNew,
   onImport,
   onAttach,
@@ -40,6 +41,8 @@ export function ProcessesTab({
   branchId: string
   processes: CartoProcessSummary[]
   editable: boolean
+  /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
+  onTheme?: ((reference: ThemeReference, title: string) => void) | null
   onNew: () => void
   onImport: () => void
   onAttach: (process: CartoProcessSummary) => void
@@ -119,6 +122,7 @@ export function ProcessesTab({
             accepting={accepting}
             deleting={remove.isPending && remove.variables === p.key}
             onDelete={editable ? () => remove.mutate(p.key) : null}
+            onTheme={onTheme ? () => onTheme({ type: 'processus', id: p.key }, p.name) : null}
             onAttach={editable ? () => onAttach(p) : null}
           />
         ))}
@@ -142,12 +146,14 @@ function ProcessCard({
   accepting,
   deleting,
   onDelete,
+  onTheme,
   onAttach,
 }: {
   process: CartoProcessSummary
   accepting: CartoTypeSummary[] | undefined
   deleting: boolean
   onDelete: (() => void) | null
+  onTheme: (() => void) | null
   onAttach: (() => void) | null
 }) {
   const { t, i18n } = useTranslation()
@@ -200,7 +206,7 @@ function ProcessCard({
           <span className="mono muted small carto-model-author">{dates?.updated_by ?? ''}</span>
         )}
         <span className="carto-model-actions">
-          {onDelete ? (
+          {onDelete || onTheme ? (
             <button
               type="button"
               className="btn btn-sm"
@@ -215,12 +221,29 @@ function ProcessCard({
             {t('cartoModelOpen')}
           </Link>
         </span>
-        {onDelete && menu !== 'closed' ? (
+        {(onDelete || onTheme) && menu !== 'closed' ? (
           <div className="carto-model-menu" role="menu">
             {menu === 'open' ? (
-              <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setMenu('confirm')}>
-                {t('cartoDeleteProcess')}
-              </button>
+              <>
+                {onTheme ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setMenu('closed')
+                      onTheme()
+                    }}
+                  >
+                    {t('themeAddToThemes')}
+                  </button>
+                ) : null}
+                {onDelete ? (
+                  <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setMenu('confirm')}>
+                    {t('cartoDeleteProcess')}
+                  </button>
+                ) : null}
+              </>
             ) : (
               <>
                 <BusyButton
@@ -228,7 +251,7 @@ function ProcessCard({
                   className="btn btn-sm btn-danger"
                   busy={deleting}
                   busyText={t('cartoDeleteBusy')}
-                  onClick={onDelete}
+                  onClick={onDelete ?? undefined}
                 >
                   {t('cartoDeleteModelYes')}
                 </BusyButton>

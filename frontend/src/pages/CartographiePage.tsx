@@ -29,6 +29,7 @@ import { AttachDecisionDialog, ImportDecisionDialog, NewDecisionDialog } from '.
 import { SequencesTab, SEQUENCES_TAB_PATH } from '../cartographie/SequencesTab'
 import { AttachSequenceDialog, ImportSequenceDialog, NewSequenceDialog } from '../cartographie/SequenceDialogs'
 import { detailChoices } from '../cartographie/detailStandards'
+import { useAddToThemes } from '../themes/AddToThemesDialog'
 import { WikiHelp } from '../components/WikiHelp'
 import type { WikiTopic } from '../components/WikiHelp'
 
@@ -92,6 +93,9 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
   const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
   // L'import d'une séquence « depuis raw » (ticket 4ddec033) lit raw : `sources:read`.
   const canReadRaw = sessionCapabilities(session.data).includes('sources:read')
+  // « Ajouter dans un thème » depuis le menu « … » d'une vignette (ticket c3b4d25d) : sans
+  // `themes:write`, `open` est nul et l'entrée n'est pas montrée.
+  const themes = useAddToThemes(spaceId, branchId)
   const [adding, setAdding] = useState(false)
   const [newModel, setNewModel] = useState(false)
   const [processDialog, setProcessDialog] = useState<'new' | 'import' | null>(null)
@@ -279,6 +283,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           models={models.data.models}
           objects={objects.data.objects}
           editable={editable}
+          onTheme={themes.open}
           onNew={() => setNewModel(true)}
         />
       ) : null}
@@ -288,6 +293,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           branchId={branchId}
           processes={processes.data.processes}
           editable={editable}
+          onTheme={themes.open}
           onNew={() => setProcessDialog('new')}
           onImport={() => setProcessDialog('import')}
           onAttach={setAttaching}
@@ -299,6 +305,7 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           branchId={branchId}
           decisions={decisions.data.decisions}
           editable={editable}
+          onTheme={themes.open}
           onNew={() => setDecisionDialog('new')}
           onImport={() => setDecisionDialog('import')}
           onAttach={setAttachingDecision}
@@ -310,11 +317,13 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
           branchId={branchId}
           sequences={sequences.data.sequences}
           editable={editable}
+          onTheme={themes.open}
           onNew={() => setSequenceDialog('new')}
           onImport={() => setSequenceDialog('import')}
           onAttach={setAttachingSequence}
         />
       ) : null}
+      {themes.dialog}
       {sequenceDialog === 'new' ? (
         <NewSequenceDialog
           spaceId={spaceId}

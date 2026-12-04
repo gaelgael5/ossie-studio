@@ -371,3 +371,76 @@ document référencé.
   dans l'éditeur. La garde des modifications non enregistrées et le raccourci
   d'enregistrement sont ceux des autres éditeurs (`useUnsaved`, `useSaveShortcut`,
   identifiant `themes.document`).
+
+## Ajouter dans un thème (ticket c3b4d25d)
+
+Gael : « Sur les documents qui sont dans les espaces, sur le bouton … avoir un nouveau menu
+"Ajouter dans un thème". On peut ajouter un document dans plusieurs thèmes. »
+
+L'écran d'un thème ajoute des éléments **au thème** (`AddElementsDialog`). Cette entrée
+fait le chemin inverse : elle part **de l'élément** et le range dans des thèmes, plusieurs
+à la fois.
+
+### Où est l'entrée
+
+| Élément | Où | Référence |
+|---|---|---|
+| Modèle, séquence, processus BPMN, décision DMN | menu « … » de sa vignette, dans la liste | `carto_modele` `<slug>` ; `sequence`, `processus`, `decision` `<CLÉ>` |
+| Objet de la cartographie (relation comprise) | bouton dans l'en-tête de sa fiche, avant « Modifier l'objet » | `carto_objet` `<type>/<CLÉ>` |
+| Document de la Documentation, de toute nature | bouton dans la barre d'actions du document ouvert | `documentation` `<répertoire>/<slug>` |
+
+- L'entrée demande **`themes:write`**, et rien d'autre : elle est là même sans le droit de
+  modifier la cartographie ou la Documentation, et absente sans `themes:write`. Le menu
+  « … » d'une vignette apparaît dès qu'il a une entrée — « Ajouter dans un thème »,
+  « Supprimer », ou les deux.
+- Pas d'entrée pour un objet en cours de création ou d'édition, ni pour un document d'un
+  répertoire virtuel de la Documentation (un contrat, identité en `@…` : ce n'est pas un
+  document de la Documentation).
+- Un objet et un document n'ont pas de menu « … » : leurs actions sont des boutons, et
+  l'entrée en est un de plus.
+
+### La fenêtre (`themes/AddToThemesDialog.tsx`)
+
+- Tous les thèmes de l'espace, triés par label, avec une recherche (label, slug,
+  description, sans casse ni accents) et **une case par thème**. Les thèmes qui
+  contiennent déjà l'élément sont cochés.
+- Cocher ajoute, **décocher retire** — le lien seulement, jamais l'original : la règle de
+  « Retirer du thème ». Rien n'est écrit avant de valider. Le bouton de validation dit ce
+  qui va changer (« Ajouter à 2 thèmes, retirer de 1 thème ») ; sans changement il est
+  inactif, et l'autre bouton ferme.
+- **« Nouveau thème »** : label, slug prérempli, description (`LabelSlugFields`, comme la
+  création d'un thème). Le thème créé **reçoit directement l'élément** (création, puis
+  ajout de la référence) et apparaît coché ; ce qui était coché par ailleurs attend
+  toujours la validation.
+- **Sans aucun thème**, la fenêtre s'ouvre sur la création.
+- `useAddToThemes(spaceId, branchId)` rend de quoi ouvrir la fenêtre sur un élément
+  (`open`, nul sans `themes:write`) et la fenêtre ; `AddToThemesEntry` est le bouton prêt
+  à poser dans une barre d'actions. La fenêtre est rendue au bout du document
+  (`createPortal`) : la barre ou la vignette qui porte l'entrée ne la contraint pas.
+
+### API et service
+
+Sous `/api/spaces/{space_id}/branches/{branch_id}/themes`. Le segment `-` ne peut pas être
+le slug d'un thème : ces routes ne se confondent avec aucune route `/{slug}/…`, et un thème
+« Appartenances » garde les siennes.
+
+| Méthode et chemin | Droit | Corps | Réponse |
+|---|---|---|---|
+| `GET /-/appartenances?type=&id=` | `themes:read` | — | `{themes: [{slug, label, description, contains}]}` — tous les thèmes lisibles, par label ; `contains` : l'élément y est |
+| `PUT /-/appartenances` | `themes:write` | `{type, id, themes: [slug, …]}` | la même liste, relue, et `revision` |
+
+- `PUT` dit **où l'élément doit être** : il est ajouté aux thèmes cités qui ne l'ont pas,
+  retiré de ceux qui l'ont et ne sont pas cités (une liste vide le retire de tous). **Une
+  seule écriture dans le brouillon, tout ou rien** ; seuls les manifestes changent, jamais
+  l'élément. Un thème déjà dans l'état voulu n'est pas réécrit ; sans aucun changement,
+  `revision` est nul.
+- Refus : thème cité introuvable (`theme_not_found`, 404), sans manifeste ou illisible ;
+  pour un **ajout**, référence de type inconnu, d'identité mal formée ou vers un élément
+  qui n'existe pas (`theme_reference_*`, 422). Une référence déjà là, même cassée ou mal
+  écrite, reste où elle est citée et se retire ailleurs.
+- On ne range que ce qu'on peut lire, comme pour `POST /{slug}/references` : un élément de
+  la cartographie demande `cartographie:read`, un document `documentation:read` (403).
+- Un thème au manifeste illisible n'est pas dans la liste, et n'est pas réécrit.
+- Le service est `themes.format.set_memberships(root, reference, slugs)` ; il rend ce qui a
+  changé (`MembershipChange` : les slugs des thèmes qui ont reçu l'élément, de ceux qui
+  l'ont perdu).

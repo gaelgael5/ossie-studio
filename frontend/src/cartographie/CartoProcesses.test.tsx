@@ -238,5 +238,26 @@ describe('Cartographie — écran Processus (ticket 7e061c3e)', () => {
     expect(screen.queryByRole('button', { name: '⇪ Importer un fichier BPMN' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Nouveau processus' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
+    // Ni droit de modifier, ni droit d'écrire les thèmes : pas de menu « … » (ticket c3b4d25d).
+    expect(screen.queryByRole('button', { name: 'Actions du processus' })).not.toBeInTheDocument()
+  })
+
+  it('« … » propose « Ajouter dans un thème » avec le seul droit d’écrire les thèmes (ticket c3b4d25d)', async () => {
+    const calls = setup({ capabilities: ['cartographie:read', 'themes:write'] })
+    await screen.findByRole('link', { name: 'Traitement des retours' })
+    const user = userEvent.setup()
+    const retours = card('Traitement des retours')
+    await user.click(within(retours).getByRole('button', { name: 'Actions du processus' }))
+    // La seule entrée : pas de « Supprimer » sans le droit de modifier la cartographie.
+    expect(within(retours).getAllByRole('menuitem')).toHaveLength(1)
+    await user.click(within(retours).getByRole('menuitem', { name: 'Ajouter dans un thème' }))
+    expect(
+      await screen.findByRole('dialog', { name: 'Ajouter « Traitement des retours » dans un thème' }),
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.path === '/api/spaces/s1/branches/b1/themes/-/appartenances?type=processus&id=PRC-RETOURS'),
+      ).toBe(true),
+    )
   })
 })

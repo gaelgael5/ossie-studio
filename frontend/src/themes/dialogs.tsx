@@ -28,7 +28,7 @@ interface Where {
   branchId: string
 }
 
-function DescriptionField({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
+export function DescriptionField({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
   const { t } = useTranslation()
   return (
     <div className="field">

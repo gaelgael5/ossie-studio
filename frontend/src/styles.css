@@ -8351,3 +8351,29 @@ a.theme-row-label:hover {
   align-items: flex-start;
   gap: 6px;
 }
+
+/* « Ajouter dans un thème » depuis un élément (ticket c3b4d25d) : la recherche et « Nouveau
+   thème » sur une ligne, puis les thèmes à cocher, qui défilent. */
+.theme-pick-bar {
+  gap: 8px;
+}
+.theme-pick-bar > .input {
+  flex: 1;
+  min-width: 0;
+}
+.theme-pick-list {
+  max-height: min(46vh, 420px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+}
+.theme-pick-list > .theme-add-list,
+.theme-pick-list > p {
+  margin: 0;
+}
+/* Le menu « … » d'une vignette qui a plusieurs entrées : l'une sous l'autre. */
+.carto-model-menu:has(> [role='menuitem'] ~ [role='menuitem']) {
+  flex-direction: column;
+  align-items: stretch;
+}

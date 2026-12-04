@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoSequenceSummary, CartoTypeSummary } from '../apiClient'
+import type { CartoSequenceSummary, CartoTypeSummary, ThemeReference } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -36,6 +36,7 @@ export function SequencesTab({
   branchId,
   sequences,
   editable,
+  onTheme = null,
   onNew,
   onImport,
   onAttach,
@@ -44,6 +45,8 @@ export function SequencesTab({
   branchId: string
   sequences: CartoSequenceSummary[]
   editable: boolean
+  /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
+  onTheme?: ((reference: ThemeReference, title: string) => void) | null
   onNew: () => void
   onImport: () => void
   onAttach: (sequence: CartoSequenceSummary) => void
@@ -109,6 +112,7 @@ export function SequencesTab({
             accepting={accepting}
             deleting={remove.isPending && remove.variables === s.key}
             onDelete={editable ? () => remove.mutate(s.key) : null}
+            onTheme={onTheme ? () => onTheme({ type: 'sequence', id: s.key }, s.name) : null}
             onAttach={editable ? () => onAttach(s) : null}
           />
         ))}
@@ -132,12 +136,14 @@ function SequenceCard({
   accepting,
   deleting,
   onDelete,
+  onTheme,
   onAttach,
 }: {
   sequence: CartoSequenceSummary
   accepting: CartoTypeSummary[] | undefined
   deleting: boolean
   onDelete: (() => void) | null
+  onTheme: (() => void) | null
   onAttach: (() => void) | null
 }) {
   const { t, i18n } = useTranslation()
@@ -193,7 +199,7 @@ function SequenceCard({
           <span className="mono muted small carto-model-author">{dates?.updated_by ?? ''}</span>
         )}
         <span className="carto-model-actions">
-          {onDelete ? (
+          {onDelete || onTheme ? (
             <button
               type="button"
               className="btn btn-sm"
@@ -208,12 +214,29 @@ function SequenceCard({
             {t('cartoModelOpen')}
           </Link>
         </span>
-        {onDelete && menu !== 'closed' ? (
+        {(onDelete || onTheme) && menu !== 'closed' ? (
           <div className="carto-model-menu" role="menu">
             {menu === 'open' ? (
-              <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setMenu('confirm')}>
-                {t('cartoDeleteSequence')}
-              </button>
+              <>
+                {onTheme ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setMenu('closed')
+                      onTheme()
+                    }}
+                  >
+                    {t('themeAddToThemes')}
+                  </button>
+                ) : null}
+                {onDelete ? (
+                  <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setMenu('confirm')}>
+                    {t('cartoDeleteSequence')}
+                  </button>
+                ) : null}
+              </>
             ) : (
               <>
                 <BusyButton
@@ -221,7 +244,7 @@ function SequenceCard({
                   className="btn btn-sm btn-danger"
                   busy={deleting}
                   busyText={t('cartoDeleteBusy')}
-                  onClick={onDelete}
+                  onClick={onDelete ?? undefined}
                 >
                   {t('cartoDeleteModelYes')}
                 </BusyButton>
