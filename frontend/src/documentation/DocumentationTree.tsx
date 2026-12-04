@@ -179,11 +179,12 @@ export function DocumentationTree({
     }
     const expandable = node.children.length > 0
     const isOpen = !closed.has(node.id)
+    const virtual = Boolean(node.directory?.virtual)
     return (
       <li
         key={key}
         role="treeitem"
-        aria-label={node.title}
+        aria-label={virtual ? t('documentationTreeVirtual', { title: node.title }) : node.title}
         aria-level={level}
         aria-expanded={expandable ? isOpen : undefined}
         aria-selected={active}
@@ -209,7 +210,7 @@ export function DocumentationTree({
           ) : (
             <span className="carto-tree-toggle carto-tree-leaf" aria-hidden="true" />
           )}
-          <DirectoryIcon />
+          <DirectoryIcon virtual={virtual} />
           <span
             className="doc-tree-label doc-tree-directory"
             onClick={() => {

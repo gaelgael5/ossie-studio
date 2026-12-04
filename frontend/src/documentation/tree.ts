@@ -21,13 +21,15 @@ export function hasFilter(filters: DocFilters): boolean {
   return filters.natures.length > 0 || filters.text.trim() !== ''
 }
 
-/** Le texte cherché porte sur le titre, l'identité et, pour un lien, son URL — sans casse
- *  ni accents. */
+/** Le texte cherché porte sur le titre, l'identité, pour un lien son URL et, pour un
+ *  document de contrat, le nom du contrat — sans casse ni accents. */
 export function matchesFilters(document: DocumentationDocument, filters: DocFilters): boolean {
   if (filters.natures.length > 0 && !filters.natures.includes(document.nature)) return false
   const text = asciiLower(filters.text.trim())
   if (!text) return true
-  return [document.title, document.id, document.url ?? ''].some((value) => asciiLower(value).includes(text))
+  return [document.title, document.id, document.url ?? '', document.contract?.name ?? ''].some((value) =>
+    asciiLower(value).includes(text),
+  )
 }
 
 export interface DirectoryNode {
@@ -75,10 +77,16 @@ function byTitle(a: { title: string; id: string }, b: { title: string; id: strin
   return a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true }) || a.id.localeCompare(b.id)
 }
 
+/** L'ordre dans un répertoire : les vrais répertoires, les répertoires virtuels, les documents. */
+function rank(node: TreeNode): number {
+  return node.kind === 'document' ? 2 : node.directory?.virtual ? 1 : 0
+}
+
 /**
- * Les nœuds de la racine. Dans chaque répertoire : les sous-répertoires d'abord, puis les
- * documents, chacun trié par nom affiché. Avec un filtre, un répertoire sans document
- * retenu disparaît ; sans filtre, les répertoires vides restent (on peut y créer).
+ * Les nœuds de la racine. Dans chaque répertoire : les sous-répertoires d'abord (les
+ * virtuels après les vrais), puis les documents, chacun trié par nom affiché. Avec un
+ * filtre, un répertoire sans document retenu disparaît ; sans filtre, les répertoires
+ * vides restent (on peut y créer).
  */
 export function buildTree(
   directories: DocumentationDirectory[],
@@ -115,7 +123,7 @@ export function buildTree(
     childrenOf(parentOf(entry.id)).push(entry)
   }
   const sort = (list: TreeNode[]) => {
-    list.sort((a, b) => (a.kind === b.kind ? byTitle(a, b) : a.kind === 'directory' ? -1 : 1))
+    list.sort((a, b) => rank(a) - rank(b) || byTitle(a, b))
     for (const item of list) if (item.kind === 'directory') sort(item.children)
   }
   sort(root)

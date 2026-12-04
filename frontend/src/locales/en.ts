@@ -1185,6 +1185,16 @@ export const en = {
     documentationTree: 'Documentation tree',
     documentationTrail: 'Location',
     documentationTreeDocument: '{{title}} ({{nature}})',
+    // Virtual folders: documented contracts (ticket cdebc9cc).
+    documentationContractsDirectory: 'Contracts',
+    documentationVirtualDirectory: 'Virtual folder',
+    documentationTreeVirtual: '{{title}} (virtual folder)',
+    documentationVirtualContractsNote:
+      'Virtual folder: the contracts that have documents. Their documentation stays in the Contracts space; it is only shown here. Nothing can be created, moved or deleted in it.',
+    documentationVirtualContractNote:
+      'Virtual folder: the documents of this contract, shown here without being copied. They are added and removed from the contract.',
+    documentationOpenContract: 'Open the contract',
+    documentationContractDocumentMeta: 'Document of the contract “{{contract}}”',
     documentationProblems: 'Files the documentation does not recognise',
     documentationProblemsBadge: 'to fix',
     documentationProblemsCount_one: '{{count}} problem in this file',

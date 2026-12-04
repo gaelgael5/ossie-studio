@@ -3174,6 +3174,9 @@ export interface DocumentationDocument {
   origin?: DocumentationOrigin
   /** État dans le brouillon. */
   state: 'created' | 'modified' | null
+  /** Document d'un contrat, montré dans un répertoire virtuel (ticket cdebc9cc) : posé
+   *  par l'écran, jamais par le serveur. */
+  contract?: { key: string; name: string; document: string }
 }
 
 export interface DocumentationDocumentDetail extends DocumentationDocument {
@@ -3190,6 +3193,28 @@ export interface DocumentationDirectory {
   /** Nom affiché ; vide : le slug en tient lieu. */
   title: string
   state: 'created' | 'modified' | null
+  /** Répertoire virtuel (ticket cdebc9cc), posé par l'écran : « Contrats », ou un contrat. */
+  virtual?: 'contracts' | 'contract'
+  /** Répertoire virtuel d'un contrat : sa clé. */
+  contract?: string
+}
+
+/** Un document d'un contrat, tel que l'arborescence de la Documentation le reçoit. */
+export interface DocumentationContractDocument {
+  key: string
+  subject: string
+  /** Rédigé dans le contrat : `local` ; marqué depuis raw : `raw_copy`. */
+  nature: 'local' | 'raw_copy'
+  source: string
+  path: string
+  available: boolean
+}
+
+/** Un contrat qui a au moins un document (ticket cdebc9cc). */
+export interface DocumentationContract {
+  key: string
+  name: string
+  documents: DocumentationContractDocument[]
 }
 
 export interface DocumentationTree {
@@ -3197,6 +3222,8 @@ export interface DocumentationTree {
   documents: DocumentationDocument[]
   /** Problèmes des fichiers que rien ne rattache à un document. */
   problems: DocumentationProblem[]
+  /** Les contrats documentés ; vide sans le droit de lire l'espace Contrats. */
+  contracts?: DocumentationContract[]
 }
 
 // Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses

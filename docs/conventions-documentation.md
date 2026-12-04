@@ -138,6 +138,27 @@ Un même original se copie autant de fois qu'on veut ; chaque copie a son emplac
   si le document n'est pas une copie de raw ; `409 documentation_document_exists` si
   l'emplacement est pris.
 
+### Répertoires virtuels : les contrats documentés (ticket cdebc9cc)
+
+La documentation d'un contrat **reste où elle est** (`contrats/<clé>/documents/`, ou raw
+pour un document marqué). L'arborescence la montre en plus, sans rien écrire sous
+`documentation/` :
+
+- `GET ""` rend aussi `contracts` : les contrats qui ont **au moins un document**, avec
+  leurs documents (`documentation/virtual.py`). Vide pour qui n'a pas `contrats:read`.
+- L'écran en fait un répertoire virtuel « Contrats » (`documentation/virtual.ts`), un
+  sous-répertoire par contrat, placé après les vrais répertoires. Pictogramme : le dossier
+  en pointillé.
+- Identités, dans l'URL comme ailleurs : `@contrats`, `@contrats/<clé>`,
+  `@contrats/<clé>/<document>` — un vrai répertoire ne peut pas commencer par `@`.
+- Nature d'un document de contrat : rédigé → `local` ; marqué depuis raw → `raw_copy`.
+  Les filtres et les pictogrammes s'appliquent tels quels.
+- On n'y crée, ne déplace ni ne supprime rien. Un document s'ouvre avec le composant de
+  l'espace Contrats (`contrats/ContratDocumentView.tsx`) et ses routes : il se rédige là
+  où il se rédige dans l'espace Contrats (`contrats:write`, document rédigé).
+
+Les thèmes reprendront ce mécanisme (une entrée de plus dans la réponse, un préfixe `@…`).
+
 ### Ce qui ne change pas
 
 La documentation des contrats et les descriptions de propriétés restent où elles sont :

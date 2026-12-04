@@ -1,0 +1,100 @@
+"""Répertoires virtuels de l'espace Documentation (ticket docflow cdebc9cc, epic
+« Documentation » 7609b4d5).
+
+Gael : « Les contrats qui contiennent des documents sont visibles en virtuel comme pour
+les thèmes. » La documentation d'un contrat **reste où elle est** — ses documents rédigés
+sous `contrats/<clé>/documents/`, ses documents marqués depuis raw dans raw : rien n'est
+copié ni écrit sous `documentation/`. L'arborescence la montre en plus, calculée à la
+lecture : un contrat qui a au moins un document, et ses documents.
+
+Un document rédigé a la nature « local » ; un document marqué depuis raw, la nature
+« copie de raw » (il vient d'une source et se lit seulement) : les pictogrammes et les
+filtres de l'espace Documentation s'y appliquent tels quels.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ossie_studio.contrats.format import (
+    ContractError,
+    contract_manifests,
+    document_content_path,
+    parse_contract,
+)
+from ossie_studio.contrats.raw import RawContracts
+from ossie_studio.documentation.format import NATURE_LOCAL, NATURE_RAW_COPY
+
+
+@dataclass(frozen=True)
+class ContractDocumentEntry:
+    key: str
+    subject: str
+    nature: str
+    # Document marqué depuis raw : sa source et son chemin ; vides pour un document rédigé.
+    source: str
+    path: str
+    # Faux : le fichier rédigé manque, ou la cible dans raw a disparu.
+    available: bool
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "subject": self.subject,
+            "nature": self.nature,
+            "source": self.source,
+            "path": self.path,
+            "available": self.available,
+        }
+
+
+@dataclass(frozen=True)
+class ContractDirectory:
+    """Un contrat documenté : sa clé, son nom et ses documents, dans l'ordre du manifeste."""
+
+    key: str
+    name: str
+    documents: tuple[ContractDocumentEntry, ...]
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "name": self.name,
+            "documents": [d.payload() for d in self.documents],
+        }
+
+
+def contract_directories(root: Path, raw: RawContracts | None) -> list[ContractDirectory]:
+    """Les contrats qui ont au moins un document, par ordre de dossier. Seuls les
+    manifestes sont lus (ni versions, ni contenus) ; un manifeste illisible est passé —
+    l'espace Contrats le signale déjà."""
+    out: list[ContractDirectory] = []
+    seen: set[str] = set()
+    for path in contract_manifests(root):
+        try:
+            contract = parse_contract((root / path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ContractError):
+            continue
+        if contract.key in seen or not contract.documents:
+            continue
+        seen.add(contract.key)
+        out.append(
+            ContractDirectory(
+                key=contract.key,
+                name=contract.name,
+                documents=tuple(
+                    ContractDocumentEntry(
+                        key=d.key,
+                        subject=d.subject,
+                        nature=NATURE_LOCAL if d.written else NATURE_RAW_COPY,
+                        source=d.source,
+                        path=d.path,
+                        available=document_content_path(root, raw, contract, d) is not None,
+                    )
+                    for d in contract.documents
+                ),
+            )
+        )
+    return out

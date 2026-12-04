@@ -1188,6 +1188,16 @@ export const fr = {
     documentationTree: 'Arborescence de la documentation',
     documentationTrail: 'Emplacement',
     documentationTreeDocument: '{{title}} ({{nature}})',
+    // Répertoires virtuels : les contrats documentés (ticket cdebc9cc).
+    documentationContractsDirectory: 'Contrats',
+    documentationVirtualDirectory: 'Répertoire virtuel',
+    documentationTreeVirtual: '{{title}} (répertoire virtuel)',
+    documentationVirtualContractsNote:
+      'Répertoire virtuel : les contrats qui ont des documents. Leur documentation reste dans l’espace Contrats ; elle est seulement montrée ici. On n’y crée, ne déplace ni ne supprime rien.',
+    documentationVirtualContractNote:
+      'Répertoire virtuel : les documents de ce contrat, montrés ici sans être copiés. Ils s’ajoutent et se retirent depuis le contrat.',
+    documentationOpenContract: 'Ouvrir le contrat',
+    documentationContractDocumentMeta: 'Document du contrat « {{contract}} »',
     documentationProblems: 'Fichiers que la documentation ne reconnaît pas',
     documentationProblemsBadge: 'à corriger',
     documentationProblemsCount_one: '{{count}} problème dans ce fichier',

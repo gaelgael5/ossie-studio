@@ -1,5 +1,7 @@
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import type { DocumentationDirectory, DocumentationDocument } from '../apiClient'
+import { contratPath } from '../contrats/paths'
 import { DirectoryTrail } from './DocumentPane'
 import { DocumentStateBadges, linkUrl } from './DocumentationTree'
 import { DirectoryIcon, NatureIcon } from './NatureIcon'
@@ -7,7 +9,9 @@ import { type TreeNode, directoryTitle } from './tree'
 
 // Un répertoire, à droite de l'arborescence (ticket ecd59686) : ce qu'il contient, en
 // liste — sous-répertoires puis documents, chacun avec son pictogramme. Les filtres de
-// l'arborescence s'y appliquent aussi.
+// l'arborescence s'y appliquent aussi. Un répertoire virtuel (ticket cdebc9cc) se lit
+// seulement : on n'y crée, ne renomme ni ne supprime rien ; celui d'un contrat mène au
+// contrat.
 
 export function DirectoryPane({
   directory,
@@ -34,15 +38,16 @@ export function DirectoryPane({
 }) {
   const { t } = useTranslation()
   const title = directory ? directoryTitle(directory) : t('documentationTitle')
+  const virtual = Boolean(directory?.virtual)
   return (
     <section className="doc-pane" aria-label={title}>
       {directory ? <DirectoryTrail directory={directory.parent} directories={directories} onOpen={onOpenDirectory} /> : null}
       <div className="row doc-pane-head">
-        <DirectoryIcon />
+        <DirectoryIcon virtual={virtual} />
         <h2 className="doc-pane-title">{title}</h2>
         {directory?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
         {directory?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
-        {directory && editable ? (
+        {directory && editable && !virtual ? (
           <div className="row doc-pane-actions">
             <button type="button" className="btn" onClick={onRename}>
               {t('documentationRename')}
@@ -52,10 +57,22 @@ export function DirectoryPane({
             </button>
           </div>
         ) : null}
+        {directory?.contract ? (
+          <div className="row doc-pane-actions">
+            <Link className="btn" to={contratPath(directory.contract)}>
+              {t('documentationOpenContract')}
+            </Link>
+          </div>
+        ) : null}
       </div>
-      {directory ? (
+      {directory && !virtual ? (
         <p className="muted small doc-pane-meta">
           {t('documentationDirectory')} · <span className="mono">{`documentation/${directory.id}`}</span>
+        </p>
+      ) : null}
+      {virtual ? (
+        <p className="info-note">
+          {t(directory?.contract ? 'documentationVirtualContractNote' : 'documentationVirtualContractsNote')}
         </p>
       ) : null}
       {content.length === 0 ? (
@@ -83,12 +100,13 @@ export function DirectoryPane({
                   >
                     <td>
                       <span className="row doc-list-name">
-                        <DirectoryIcon />
+                        <DirectoryIcon virtual={Boolean(node.directory?.virtual)} />
                         <span className="link-strong">{node.title}</span>
                       </span>
                     </td>
                     <td className="muted">
-                      {t('documentationDirectory')} · {t('documentationCountDocuments', { count: node.count })}
+                      {t(node.directory?.virtual ? 'documentationVirtualDirectory' : 'documentationDirectory')} ·{' '}
+                      {t('documentationCountDocuments', { count: node.count })}
                     </td>
                   </tr>
                 ) : (

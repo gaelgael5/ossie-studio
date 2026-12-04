@@ -51,9 +51,18 @@ async def _create(space: ApiSpace, body: dict[str, Any]) -> Any:
     return await space.client.post(_url(space, "/documents"), json=body)
 
 
+# Une arborescence vide ; `contracts` : les contrats documentés (ticket cdebc9cc).
+EMPTY_TREE: dict[str, list[object]] = {
+    "directories": [],
+    "documents": [],
+    "problems": [],
+    "contracts": [],
+}
+
+
 async def test_espace_sans_documentation(space: ApiSpace) -> None:
     """Critère 1 : un espace sans `documentation/` rend une arborescence vide."""
-    assert await _tree(space) == {"directories": [], "documents": [], "problems": []}
+    assert await _tree(space) == EMPTY_TREE
     missing = await space.client.get(_url(space, "/documents/guide"))
     assert (missing.status_code, missing.json()["error"]) == (404, "documentation_not_found")
 
@@ -229,7 +238,7 @@ async def test_repertoires_et_deplacement(space: ApiSpace) -> None:
         _url(space, "/repertoires/archives"), params={"recursive": "true"}
     )
     assert confirmed.status_code == 204, confirmed.text
-    assert await _tree(space) == {"directories": [], "documents": [], "problems": []}
+    assert await _tree(space) == EMPTY_TREE
     assert await _draft(space) == {}
 
 

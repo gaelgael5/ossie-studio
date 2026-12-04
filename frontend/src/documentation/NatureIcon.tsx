@@ -7,7 +7,7 @@ import type { DocumentationNature } from '../apiClient'
 // Dessinés comme les icônes des boutons (trait, couleur du texte), une teinte par nature.
 // « Local au thème » (epic Thèmes) : une entrée de plus dans `SHAPES`.
 
-type Shape = DocumentationNature | 'directory'
+type Shape = DocumentationNature | 'directory' | 'virtual'
 
 const PAGE = <path d="M11.5 2.5H5v14h9.5V5.5zM11.5 2.5v3h3" />
 
@@ -34,6 +34,8 @@ const SHAPES: Record<Shape, ReactNode> = {
     </>
   ),
   directory: <path d="M2.5 15.5v-11h5l1.5 2h7.5v9z" />,
+  // Le même dossier, en pointillé : son contenu vit ailleurs, il est seulement montré ici.
+  virtual: <path d="M2.5 15.5v-11h5l1.5 2h7.5v9z" strokeDasharray="2.4 2.2" />,
 }
 
 function Pictogram({ shape, label }: { shape: Shape; label: string | null }) {
@@ -66,7 +68,15 @@ export function NatureIcon({ nature, decorative = false }: { nature: Documentati
   return <Pictogram shape={nature} label={decorative ? null : t(`documentationNature.${nature}`)} />
 }
 
-/** Le dossier d'un répertoire : décoratif, la ligne dit déjà ce qu'elle est. */
-export function DirectoryIcon() {
-  return <Pictogram shape="directory" label={null} />
+/**
+ * Le dossier d'un répertoire : décoratif, la ligne dit déjà ce qu'elle est. `virtual` : un
+ * répertoire virtuel (ticket cdebc9cc), en pointillé et nommé — c'est ce qui le distingue.
+ */
+export function DirectoryIcon({ virtual = false }: { virtual?: boolean }) {
+  const { t } = useTranslation()
+  return virtual ? (
+    <Pictogram shape="virtual" label={t('documentationVirtualDirectory')} />
+  ) : (
+    <Pictogram shape="directory" label={null} />
+  )
 }

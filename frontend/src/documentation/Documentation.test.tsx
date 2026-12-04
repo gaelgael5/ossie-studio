@@ -38,6 +38,7 @@ vi.mock('../components/MarkdownEditor', () => ({
 }))
 
 const BASE = '/api/spaces/s1/branches/b1/documentation'
+const CONTRATS = '/api/spaces/s1/branches/b1/contrats'
 
 interface Dir {
   id: string
@@ -103,6 +104,8 @@ interface Options {
   directories?: unknown[]
   documents?: unknown[]
   problems?: unknown[]
+  /** Les contrats documentés (répertoire virtuel, ticket cdebc9cc). */
+  contracts?: unknown[]
   refuse?: { status: number; error: string; error_args: Record<string, unknown> }
 }
 
@@ -128,7 +131,23 @@ function setup(options: Options = {}) {
         body = { error: options.refuse!.error, error_args: options.refuse!.error_args, detail: options.refuse!.error }
       }
       if (path === '/api/session') body = { authenticated: true, capabilities }
-      else if (path === BASE) body = { directories, documents, problems: options.problems ?? [] }
+      else if (path === BASE) body = { directories, documents, problems: options.problems ?? [], contracts: options.contracts ?? [] }
+      else if (path.startsWith(`${CONTRATS}/`)) {
+        // Le document d'un contrat, lu par l'API de l'espace Contrats.
+        const [contract, , key] = path.slice(CONTRATS.length + 1).split('/')
+        const written = key === 'authentification'
+        body = {
+          key,
+          subject: written ? 'S’authentifier' : 'Guide',
+          version: '',
+          origin: written ? 'written' : 'raw',
+          source: written ? '' : 'crm',
+          path: written ? '' : 'guides/crm.md',
+          editable: written,
+          available: true,
+          text: `# Texte de ${contract}/${key}\n`,
+        }
+      }
       else if (path === `${BASE}/documents` && method === 'POST') {
         if (options.refuse) refused()
         else {
@@ -547,5 +566,116 @@ describe('Espace Documentation — copie de raw et son original (ticket b390e4c0
     })
     expect(await screen.findByText('L’original a changé depuis cette copie.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Rafraîchir' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Espace Documentation — contrats documentés en répertoires virtuels (ticket cdebc9cc)', () => {
+  const COMMANDES = {
+    key: 'CTR-COMMANDES',
+    name: 'Commandes',
+    documents: [
+      { key: 'authentification', subject: 'S’authentifier', nature: 'local', source: '', path: '', available: true },
+      { key: 'guide', subject: 'Guide', nature: 'raw_copy', source: 'crm', path: 'guides/crm.md', available: true },
+    ],
+  }
+  const CONTRACTS = [COMMANDES, { key: 'CTR-VIDE', name: 'Sans document', documents: [] }]
+
+  it('un répertoire virtuel « Contrats », un sous-répertoire par contrat documenté, ses documents dedans', async () => {
+    setup({ contracts: CONTRACTS })
+    const root = await item(/^Documentation/)
+    // Les vrais répertoires, puis le répertoire virtuel, puis les documents de la racine.
+    const firstLevel = within(root).getAllByRole('treeitem').filter((el) => el.getAttribute('aria-level') === '2')
+    expect(firstLevel.map((el) => el.getAttribute('aria-label'))).toEqual([
+      'Architecture',
+      'Vide',
+      'Contrats (répertoire virtuel)',
+      'Wiki (Lien externe)',
+    ])
+    // Un pictogramme à part pour le virtuel ; les documents gardent celui de leur nature.
+    const contrats = await item(/^Contrats/)
+    expect(within(contrats).getAllByRole('img', { name: 'Répertoire virtuel' })).toHaveLength(2)
+    expect(within(await item(/^Architecture/)).queryByRole('img', { name: 'Répertoire virtuel' })).not.toBeInTheDocument()
+    expect(within(await item(/^Commandes/)).getAllByRole('treeitem').map((el) => el.getAttribute('aria-label'))).toEqual([
+      'Guide (Copie d’un document de source)',
+      'S’authentifier (Document local)',
+    ])
+    // Un contrat sans document n'apparaît pas.
+    expect(within(screen.getByRole('tree')).queryByRole('treeitem', { name: /Sans document/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('status', { name: '' })).toHaveTextContent('5 documents')
+  })
+
+  it('aucun contrat documenté : pas de répertoire « Contrats »', async () => {
+    setup({ contracts: [{ key: 'CTR-VIDE', name: 'Sans document', documents: [] }] })
+    await item(/^Principes/)
+    expect(within(screen.getByRole('tree')).queryByRole('treeitem', { name: /^Contrats/ })).not.toBeInTheDocument()
+  })
+
+  it('un document de contrat s’affiche comme dans l’espace Contrats, sans déplacement ni suppression', async () => {
+    const calls = setup({ contracts: CONTRACTS, capabilities: ['documentation:read', 'documentation:write', 'contrats:read', 'contrats:write'] })
+    await userEvent.click(within(await item(/^S’authentifier/)).getByText('S’authentifier'))
+    expect(address()).toBe('/documentation?doc=%40contrats%2FCTR-COMMANDES%2Fauthentification')
+    expect(await screen.findByRole('heading', { level: 2, name: 'S’authentifier' })).toBeInTheDocument()
+    expect(await screen.findByLabelText('lecture S’authentifier')).toHaveTextContent('Texte de CTR-COMMANDES/authentification')
+    expect(calls.some((c) => c.path === `${CONTRATS}/CTR-COMMANDES/documents/authentification`)).toBe(true)
+    expect(screen.getByText(/Document du contrat « Commandes »/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ouvrir le contrat' })).toHaveAttribute('href', '/contrats/CTR-COMMANDES?document=authentification')
+    // Rédigé dans le contrat : il se rédige ici comme là-bas ; il ne se range pas d'ici.
+    expect(screen.getByRole('button', { name: 'Rédiger' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Déplacer' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Supprimer' })).not.toBeInTheDocument()
+    // Aucune lecture ni écriture sous `documentation/` pour ce document.
+    expect(calls.some((c) => c.path.startsWith(`${BASE}/documents/`))).toBe(false)
+  })
+
+  it('un document marqué depuis raw se lit seulement ; sans le droit d’écrire les contrats, rien ne se rédige', async () => {
+    setup({ contracts: CONTRACTS, at: '/documentation?doc=@contrats/CTR-COMMANDES/guide' })
+    expect(await screen.findByLabelText('lecture Guide')).toHaveTextContent('Texte de CTR-COMMANDES/guide')
+    expect(screen.getByText('Lecture seule (depuis raw)')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Rédiger' })).not.toBeInTheDocument()
+    expect(await item(/^Guide \(/)).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('dans un répertoire virtuel on ne crée, ne renomme ni ne supprime rien', async () => {
+    setup({ contracts: CONTRACTS, at: '/documentation?dir=@contrats/CTR-COMMANDES' })
+    expect(await screen.findByRole('heading', { level: 2, name: 'Commandes' })).toBeInTheDocument()
+    expect(screen.getByText(/les documents de ce contrat, montrés ici sans être copiés/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ouvrir le contrat' })).toHaveAttribute('href', '/contrats/CTR-COMMANDES')
+    expect(screen.queryByRole('button', { name: 'Renommer' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Supprimer' })).not.toBeInTheDocument()
+    const list = screen.getByRole('table', { name: 'Contenu de « Commandes »' })
+    expect(within(list).getByText('S’authentifier')).toBeInTheDocument()
+    // Un nouveau document se range à la racine, jamais dans le répertoire virtuel.
+    await userEvent.click(screen.getByRole('button', { name: '+ Document' }))
+    const dialog = screen.getByRole('dialog')
+    const directory = within(dialog).getByLabelText('Répertoire')
+    expect(directory).toHaveValue('')
+    expect(within(directory).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Racine de la documentation',
+      'Architecture',
+      'Vide',
+    ])
+  })
+
+  it('les filtres s’appliquent aussi aux documents des contrats', async () => {
+    setup({ contracts: CONTRACTS })
+    await item(/^S’authentifier/)
+    await userEvent.click(screen.getByRole('button', { name: 'Copies' }))
+    await waitFor(() => expect(within(screen.getByRole('tree')).queryByRole('treeitem', { name: /^S’authentifier/ })).not.toBeInTheDocument())
+    expect(await item(/^Guide \(/)).toBeInTheDocument()
+    expect(await item(/^Guide du CRM/)).toBeInTheDocument()
+    expect(screen.getByText('2 sur 5 documents')).toBeInTheDocument()
+    // Le nom du contrat se cherche aussi.
+    await userEvent.click(screen.getByRole('button', { name: 'Copies' }))
+    await userEvent.type(screen.getByRole('searchbox', { name: /Rechercher un document/ }), 'commandes')
+    await waitFor(() => expect(within(screen.getByRole('tree')).queryByRole('treeitem', { name: /^Principes/ })).not.toBeInTheDocument())
+    expect(await item(/^S’authentifier/)).toBeInTheDocument()
+    expect(await item(/^Guide \(/)).toBeInTheDocument()
+    expect(screen.getByText('2 sur 5 documents')).toBeInTheDocument()
+  })
+
+  it('un document de contrat retiré entre-temps ramène à son contrat, sinon au répertoire « Contrats »', async () => {
+    setup({ contracts: CONTRACTS, at: '/documentation?doc=@contrats/CTR-COMMANDES/disparu' })
+    expect(await screen.findByText(/« @contrats\/CTR-COMMANDES\/disparu » n’existe plus/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Commandes' })).toBeInTheDocument()
   })
 })

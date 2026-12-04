@@ -10,6 +10,7 @@ import { errorMessages } from '../errors'
 import { useSession } from '../hooks'
 import { UnsavedProvider, useSwitchGuard } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
+import { ContractDocumentPane } from './ContractDocumentPane'
 import { DirectoryPane } from './DirectoryPane'
 import { DocumentPane, problemText } from './DocumentPane'
 import { DocumentationTree, rowKey } from './DocumentationTree'
@@ -26,6 +27,7 @@ import {
 import { DOCUMENTATION_QUERY } from './paths'
 import { NATURES, ancestorsOf, buildTree, findDirectoryNode, hasFilter, matchesFilters, nearestDirectory, parentOf } from './tree'
 import { useDocumentationView } from './view'
+import { contractEntries, isVirtualId } from './virtual'
 
 // Espace « Documentation » (epic 7609b4d5, ticket ecd59686). Gael, 04/12/2026 : « Nous
 // allons ajouter un espace documentation dans les menus principaux. Dedans on aura la
@@ -33,6 +35,8 @@ import { useDocumentationView } from './view'
 // À gauche, l'arborescence de `documentation/` et ses filtres (nature, texte) ; à droite,
 // le document ouvert ou le contenu du répertoire choisi. La vue (sélection, filtres,
 // répertoires repliés) est portée par l'URL : un lien partagé la retrouve.
+// Les contrats documentés s'y ajoutent en répertoires virtuels (ticket cdebc9cc) : montrés,
+// filtrés et ouverts comme le reste, sans qu'on puisse y créer, déplacer ni supprimer.
 
 /** Ce que la garde des modifications non enregistrées surveille sur cet écran. */
 const UNSAVED_PREFIXES = ['documentation.']
@@ -74,8 +78,15 @@ function DocumentationScreen({ spaceId, branchId }: { spaceId: string; branchId:
     queryKey: [DOCUMENTATION_QUERY, spaceId, branchId],
     queryFn: () => api.getDocumentationTree(spaceId, branchId),
   })
-  const directories = useMemo(() => tree.data?.directories ?? [], [tree.data])
-  const documents = useMemo(() => tree.data?.documents ?? [], [tree.data])
+  // Les vrais répertoires et documents : ce qu'on peut créer, ranger, supprimer.
+  const realDirectories = useMemo(() => tree.data?.directories ?? [], [tree.data])
+  const realDocuments = useMemo(() => tree.data?.documents ?? [], [tree.data])
+  const virtual = useMemo(
+    () => contractEntries(tree.data?.contracts ?? [], t('documentationContractsDirectory')),
+    [tree.data, t],
+  )
+  const directories = useMemo(() => [...realDirectories, ...virtual.directories], [realDirectories, virtual])
+  const documents = useMemo(() => [...realDocuments, ...virtual.documents], [realDocuments, virtual])
   const filters = useMemo(() => ({ natures: view.natures, text: view.text }), [view.natures, view.text])
   const filtered = hasFilter(filters)
   const nodes = useMemo(() => buildTree(directories, documents, filters), [directories, documents, filters])
@@ -89,6 +100,8 @@ function DocumentationScreen({ spaceId, branchId }: { spaceId: string; branchId:
   const directoryId = document ? document.directory : nearestDirectory(view.doc ? parentOf(view.doc) : view.dir, directories)
   const directory = directories.find((d) => d.id === directoryId) ?? null
   const selected = document ? rowKey('document', document.id) : rowKey('directory', directoryId)
+  // Où ranger ce qu'on crée : le répertoire regardé, sauf s'il est virtuel (la racine alors).
+  const targetDirectory = isVirtualId(directoryId) ? '' : directoryId
 
   /** Ouvrir un nœud déplie ses parents : on le voit dans l'arborescence. */
   const opened = (id: string) => view.closed.filter((dir) => !ancestorsOf(id).includes(dir))
@@ -208,7 +221,16 @@ function DocumentationScreen({ spaceId, branchId }: { spaceId: string; branchId:
           right={
             <div className="panel doc-main">
               {gone ? <p className="info-note">{t('documentationDocumentGone', { id: view.doc })}</p> : null}
-              {document ? (
+              {document?.contract ? (
+                <ContractDocumentPane
+                  key={document.id}
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  document={document}
+                  directories={directories}
+                  onOpenDirectory={openDirectory}
+                />
+              ) : document ? (
                 <DocumentPane
                   key={document.id}
                   spaceId={spaceId}
@@ -243,8 +265,8 @@ function DocumentationScreen({ spaceId, branchId }: { spaceId: string; branchId:
         <NewDocumentDialog
           {...where}
           nature={dialog.kind === 'newLink' ? 'link' : 'local'}
-          directories={directories}
-          directory={directoryId}
+          directories={realDirectories}
+          directory={targetDirectory}
           onClose={close}
           onCreated={(created) => {
             close()
@@ -255,8 +277,8 @@ function DocumentationScreen({ spaceId, branchId }: { spaceId: string; branchId:
       {dialog?.kind === 'newDirectory' ? (
         <NewDirectoryDialog
           {...where}
-          directories={directories}
-          parent={directoryId}
+          directories={realDirectories}
+          parent={targetDirectory}
           onClose={close}
           onCreated={(created) => {
             close()
@@ -269,7 +291,7 @@ function DocumentationScreen({ spaceId, branchId }: { spaceId: string; branchId:
         <MoveDocumentDialog
           {...where}
           document={dialog.document}
-          directories={directories}
+          directories={realDirectories}
           onClose={close}
           onMoved={(moved) => {
             close()
@@ -295,8 +317,8 @@ function DocumentationScreen({ spaceId, branchId }: { spaceId: string; branchId:
         <DeleteDirectoryDialog
           {...where}
           directory={directory}
-          directories={directories}
-          documents={documents}
+          directories={realDirectories}
+          documents={realDocuments}
           onClose={close}
           onDeleted={() => {
             close()

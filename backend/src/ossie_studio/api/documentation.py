@@ -17,6 +17,11 @@ le dit (`origin.state` : `changed`) et la personne décide de rafraîchir
 (`POST /rafraichissements`) — jamais de mise à jour automatique. Un même original peut
 être copié plusieurs fois : chaque copie se rafraîchit pour elle-même.
 
+Contrats documentés (ticket cdebc9cc) : l'arborescence rend aussi `contracts`, les
+contrats qui ont au moins un document (`documentation.virtual`) — pour qui peut lire
+l'espace Contrats. L'écran en fait un répertoire virtuel ; rien n'est écrit sous
+`documentation/`, et un document de contrat s'ouvre par les routes de l'espace Contrats.
+
 L'identité d'un document (`<répertoire>/<slug>`) et celle d'un répertoire contiennent des
 `/` : elles se lisent en fin de chemin (`/documents/{id}`, `/repertoires/{id}`) ; un geste
 qui porte sur un document (déplacer) reçoit son identité dans le corps.
@@ -66,10 +71,12 @@ from ossie_studio.documentation.format import (
     save_local,
     save_raw_copy,
 )
+from ossie_studio.documentation.virtual import contract_directories
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.parsers.markdown import DOCS_DIR
+from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.raw_store import RawObject, db_get_raw_object
 from ossie_studio.spaces.workdir import WorkdirError
@@ -220,7 +227,8 @@ def _directory(directory: Directory) -> dict[str, Any]:
     }
 
 
-def _tree(root: Path, raw: RawContracts | None) -> dict[str, Any]:
+def _tree(root: Path, raw: RawContracts | None, *, contracts: bool = False) -> dict[str, Any]:
+    """`contracts` : joindre les contrats documentés (répertoire virtuel, ticket cdebc9cc)."""
     tree: Tree = read_tree(root)
     attached = {path for d in tree.documents for path in d.files}
     return {
@@ -229,6 +237,7 @@ def _tree(root: Path, raw: RawContracts | None) -> dict[str, Any]:
         # Les problèmes qui ne tiennent à aucun document lu : nom invalide, fichier d'un
         # autre genre, annexe restée seule, manifeste de répertoire illisible.
         "problems": _problems([p for p in tree.problems if p.path not in attached]),
+        "contracts": [c.payload() for c in contract_directories(root, raw)] if contracts else [],
     }
 
 
@@ -310,9 +319,15 @@ async def get_tree(
     répertoires (nom affiché, parent), les documents (nature, titre, emplacement, état
     dans le brouillon ; pour une copie de raw, sa liaison et l'état de l'original) et les
     problèmes vus à la lecture. Un espace sans `documentation/` rend une arborescence
-    vide. Les filtres (nature, texte) se font à l'écran."""
+    vide. Les filtres (nature, texte) se font à l'écran.
+
+    `contracts` : les contrats qui ont au moins un document, avec leurs documents — vide
+    pour qui ne peut pas lire l'espace Contrats (`contrats:read`)."""
     target = await _target(conn, crypto, workdir, space_id, branch_id, user)
-    payload = await _read(target, lambda root: _tree(root, target.contracts_raw))
+    contracts = "contrats:read" in await load_capabilities(conn, user, space_id)
+    payload = await _read(
+        target, lambda root: _tree(root, target.contracts_raw, contracts=contracts)
+    )
     states = await _states(conn, workdir, branch_id)
     return {
         **payload,
