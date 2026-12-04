@@ -97,7 +97,7 @@ le brouillon de la personne :
 
 | Route | Rôle |
 |---|---|
-| `GET ""` | arborescence : répertoires, documents (nature, titre, état du brouillon), problèmes de lecture |
+| `GET ""` | arborescence : répertoires, documents (nature, titre, état du brouillon), problèmes de lecture ; en plus, ce que l'écran montre en répertoires virtuels : `contracts`, `themes` |
 | `POST /documents` | crée un document local ou un lien externe |
 | `GET` / `PUT` / `DELETE /documents/{id}` | lit, modifie (texte d'un local, titre et URL d'un lien), supprime |
 | `POST /deplacements` | range un document dans un autre répertoire |
@@ -157,7 +157,89 @@ pour un document marqué). L'arborescence la montre en plus, sans rien écrire s
   l'espace Contrats (`contrats/ContratDocumentView.tsx`) et ses routes : il se rédige là
   où il se rédige dans l'espace Contrats (`contrats:write`, document rédigé).
 
-Les thèmes reprendront ce mécanisme (une entrée de plus dans la réponse, un préfixe `@…`).
+Les thèmes reprennent ce mécanisme (une entrée de plus dans la réponse, un préfixe `@…`) :
+section suivante.
+
+### Répertoires thématiques (ticket 5c0bd047)
+
+Un thème **ne déplace rien** (`docs/conventions-themes.md`). L'arborescence montre les
+thèmes en plus, « comme si c'était dans la documentation », sans rien écrire sous
+`documentation/` : un répertoire virtuel « Thèmes », dedans un répertoire par thème,
+organisé **comme l'écran du thème** — un sous-répertoire par type, dans le même ordre —,
+avec **tous** ses éléments : objets de la cartographie, modèles, séquences, processus,
+décisions, documents référencés, documents locaux au thème.
+
+**Serveur.** `GET ""` rend aussi `themes` (`documentation/virtual.py::theme_directories`),
+triés par label ; `[]` pour qui n'a pas `themes:read` ; un thème vide y est, un thème dont
+le manifeste ne se lit pas n'y est pas :
+
+```json
+"themes": [{
+  "slug": "parcours-client", "label": "Parcours client",
+  "elements": [{"type": "carto_objet", "id": "application/APP-CRM", "title": "CRM", "exists": true,
+                "object_type": "application", "object_type_title": "Application", "relation": false}],
+  "documents": [{"slug": "notes", "title": "Notes de cadrage",
+                 "path": "themes/parcours-client/notes.md", "state": "created"}]
+}]
+```
+
+- `elements` et `documents` sont **exactement** ceux de `GET /themes/{slug}` : la règle
+  est écrite une fois, dans `themes/shown.py` (`Sight`, `shown_element`, `theme_content`),
+  et les deux API l'appellent. `exists` : `true` trouvé, `false` référence cassée, `null`
+  élément qu'on n'a pas le droit de lire (rien d'autre n'en est dit). Un document porte
+  en plus `nature` (et `url` pour un lien), un objet `object_type`, `object_type_title`,
+  `relation`.
+- `state` d'un document local : son état dans le brouillon (`created`, `modified`, `null`).
+- Rien n'est copié ni mis en cache : un élément ajouté à un thème est dans la réponse
+  suivante.
+
+**Écran** (`documentation/virtual.ts::themeEntries`) — les répertoires et les lignes ont
+la forme de ceux de l'arborescence ; le tri, le texte cherché et la sélection s'y
+appliquent sans cas à part :
+
+| Identité | Ce que c'est |
+|---|---|
+| `@themes` | le répertoire « Thèmes » (absent s'il n'y a aucun thème) |
+| `@themes/<slug>` | un thème |
+| `@themes/<slug>/<type>` | ses éléments d'un type (`carto_objet`, `carto_modele`, `sequence`, `processus`, `decision`, `documentation`) ; `autre` pour les références de type inconnu |
+| `@themes/<slug>/<type>/<identité>` | une référence — l'identité est celle de l'élément, elle peut porter des `/` (`application/APP-CRM`) |
+| `@themes/<slug>/documentation/@local/<document>` | un document local au thème |
+| `@themes/<slug>/autre/<type>/<identité>` | une référence de type inconnu |
+
+- Le répertoire d'une ligne se lit dans `document.directory`, **jamais** d'après son
+  identité (`parentOf(id)`), qui porte des `/` de plus.
+- Ordre : après les vrais répertoires, avec « Contrats » ; les répertoires par type dans
+  l'ordre de l'écran du thème (`themes/groups.ts::themeGroups`, retenu par `order`).
+- Signalétique : `documentation/EntryIcon.tsx` — le pictogramme de la nature pour un
+  document, celui de l'élément (`themes/ElementIcon.tsx`) pour le reste, celui du
+  document local au thème ; les badges d'état sont ceux de l'arborescence. Un document
+  référencé reprend ce que l'arborescence sait de l'original (nature, état dans le
+  brouillon, original d'une copie).
+- **Ce qui s'ouvre où.** Un document de la Documentation référencé s'affiche ici, avec
+  `DocumentPane` et ses actions (c'est le vrai document) ; son fil d'emplacement est celui
+  de la ligne du thème. Un document local au thème se lit ici (`ThemeEntryPane`), et mène
+  à l'écran du thème pour le reste. Tout autre élément **ne s'affiche pas ici** : le
+  choisir montre ce qu'il est et un lien « Ouvrir l'objet / le modèle / … » vers son
+  propre écran (`themes/paths.ts::themeElementPath`), posé avec `OriginLink` — le retour
+  de cet écran ramène à la Documentation, sur ce thème, dépliage et filtres retrouvés
+  (`docs/conventions-navigation.md`). Le répertoire d'un thème mène à l'écran du thème,
+  de la même façon.
+- **Référence cassée ou non visible** : la ligne porte l'identité écrite dans le thème
+  et le badge « référence cassée » ou « non visible » ; aucun lien vers l'élément, aucune
+  lecture, aucune erreur. Elle se retire depuis le thème.
+- **Filtres.** Une nature ne retient que des documents : un objet, un modèle, une
+  séquence, un processus, une décision, une référence cassée n'ont pas de nature
+  (`natureOf`) et s'effacent dès qu'un filtre de nature est posé. Le texte cherché
+  s'applique à toutes les lignes (titre, identité de l'élément, nom du type d'un objet,
+  label du thème).
+- **Comptes.** Le compteur de l'arborescence compte les documents de l'espace : une
+  référence d'un thème n'en est pas un de plus (`countsAsDocument`) ; un document local au
+  thème en est un. Un répertoire thématique se compte en éléments.
+- On n'y crée, ne renomme, ne déplace ni ne supprime rien : ce qu'on crée depuis un
+  répertoire thématique se range à la racine. Les éléments s'ajoutent et se retirent
+  depuis le thème.
+- Toute écriture sur un thème passe par `themes/dialogs.tsx::useThemesRefresh`, qui fait
+  relire l'arborescence de la Documentation : l'élément ajouté y est sans autre action.
 
 ### Ce qui ne change pas
 
