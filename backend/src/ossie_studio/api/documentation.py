@@ -22,6 +22,12 @@ contrats qui ont au moins un document (`documentation.virtual`) — pour qui peu
 l'espace Contrats. L'écran en fait un répertoire virtuel ; rien n'est écrit sous
 `documentation/`, et un document de contrat s'ouvre par les routes de l'espace Contrats.
 
+Répertoires thématiques (ticket 5c0bd047, epic « Thèmes ») : l'arborescence rend aussi
+`themes`, les thèmes de l'espace avec **tous** leurs éléments et leurs documents locaux
+(`documentation.virtual`, sous la forme de l'écran d'un thème) — pour qui peut lire les
+thèmes. Là encore l'écran en fait des répertoires virtuels, et rien n'est écrit sous
+`documentation/`.
+
 L'identité d'un document (`<répertoire>/<slug>`) et celle d'un répertoire contiennent des
 `/` : elles se lisent en fin de chemin (`/documents/{id}`, `/repertoires/{id}`) ; un geste
 qui porte sur un document (déplacer) reçoit son identité dans le corps.
@@ -71,7 +77,7 @@ from ossie_studio.documentation.format import (
     save_local,
     save_raw_copy,
 )
-from ossie_studio.documentation.virtual import contract_directories
+from ossie_studio.documentation.virtual import contract_directories, theme_directories
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
@@ -80,6 +86,8 @@ from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.paths import is_valid_source_slug
 from ossie_studio.sources.raw_store import RawObject, db_get_raw_object
 from ossie_studio.spaces.workdir import WorkdirError
+from ossie_studio.themes.format import THEMES_DIR
+from ossie_studio.themes.shown import Sight
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/documentation")
 
@@ -169,17 +177,23 @@ async def _target(
     return replace(target, scope="documentation")
 
 
-async def _states(conn: ConnDep, workdir: DraftWorkdirDep, branch_id: uuid.UUID) -> dict[str, str]:
+async def _states(
+    conn: ConnDep,
+    workdir: DraftWorkdirDep,
+    branch_id: uuid.UUID,
+    folders: tuple[str, ...] = (DOCUMENTATION_DIR,),
+) -> dict[str, str]:
     """État dans le brouillon (« created », « modified », « deleted ») des fichiers de
-    `documentation/`, par chemin."""
+    `documentation/`, par chemin. `folders` : les dossiers lus (l'arborescence y joint
+    `themes/`, pour les documents locaux aux thèmes)."""
     draft = await db_get_draft(conn, workdir.user_id, branch_id)
     if draft is None:
         return {}
-    prefix = f"{DOCUMENTATION_DIR}/"
+    prefixes = tuple(f"{folder}/" for folder in folders)
     return {
         path: state
         for path, state in await db_list_object_states(conn, draft.id)
-        if path.startswith(prefix)
+        if path.startswith(prefixes)
     }
 
 
@@ -227,8 +241,13 @@ def _directory(directory: Directory) -> dict[str, Any]:
     }
 
 
-def _tree(root: Path, raw: RawContracts | None, *, contracts: bool = False) -> dict[str, Any]:
-    """`contracts` : joindre les contrats documentés (répertoire virtuel, ticket cdebc9cc)."""
+def _tree(
+    root: Path, raw: RawContracts | None, *, contracts: bool = False, themes: Sight | None = None
+) -> dict[str, Any]:
+    """`contracts` : joindre les contrats documentés (répertoire virtuel, ticket cdebc9cc).
+    `themes` : joindre les thèmes et leur contenu (répertoires thématiques, ticket
+    5c0bd047), avec ce que la personne peut lire de leurs éléments ; None : sans les
+    thèmes."""
     tree: Tree = read_tree(root)
     attached = {path for d in tree.documents for path in d.files}
     return {
@@ -238,6 +257,7 @@ def _tree(root: Path, raw: RawContracts | None, *, contracts: bool = False) -> d
         # autre genre, annexe restée seule, manifeste de répertoire illisible.
         "problems": _problems([p for p in tree.problems if p.path not in attached]),
         "contracts": [c.payload() for c in contract_directories(root, raw)] if contracts else [],
+        "themes": theme_directories(root, themes) if themes is not None else [],
     }
 
 
@@ -256,6 +276,12 @@ def _state_of(files: list[str], states: dict[str, str]) -> str | None:
 
 def _with_state(item: dict[str, Any], states: dict[str, str]) -> dict[str, Any]:
     return {**item, "state": _state_of(list(item["files"]), states)}
+
+
+def _theme_with_states(theme: dict[str, Any], states: dict[str, str]) -> dict[str, Any]:
+    """Un thème de l'arborescence, avec l'état dans le brouillon de ses documents locaux."""
+    documents = [{**d, "state": _state_of([str(d["path"])], states)} for d in theme["documents"]]
+    return {**theme, "documents": documents}
 
 
 def _directory_with_state(item: dict[str, Any], states: dict[str, str]) -> dict[str, Any]:
@@ -322,17 +348,27 @@ async def get_tree(
     vide. Les filtres (nature, texte) se font à l'écran.
 
     `contracts` : les contrats qui ont au moins un document, avec leurs documents — vide
-    pour qui ne peut pas lire l'espace Contrats (`contrats:read`)."""
+    pour qui ne peut pas lire l'espace Contrats (`contrats:read`).
+
+    `themes` : les thèmes de l'espace, triés par label, chacun `{slug, label, elements,
+    documents}` sous la forme de l'écran d'un thème — `elements` : toutes ses références
+    (`type`, `id`, `title`, ce que le type ajoute ; `exists` faux pour une référence
+    cassée, nul sans le droit de lire l'élément) ; `documents` : ses documents locaux
+    (`slug`, `title`, `path`, `state`). Vide pour qui ne peut pas lire les thèmes
+    (`themes:read`)."""
     target = await _target(conn, crypto, workdir, space_id, branch_id, user)
-    contracts = "contrats:read" in await load_capabilities(conn, user, space_id)
+    capabilities = await load_capabilities(conn, user, space_id)
+    contracts = "contrats:read" in capabilities
+    themes = Sight.of(capabilities) if "themes:read" in capabilities else None
     payload = await _read(
-        target, lambda root: _tree(root, target.contracts_raw, contracts=contracts)
+        target, lambda root: _tree(root, target.contracts_raw, contracts=contracts, themes=themes)
     )
-    states = await _states(conn, workdir, branch_id)
+    states = await _states(conn, workdir, branch_id, (DOCUMENTATION_DIR, THEMES_DIR))
     return {
         **payload,
         "directories": [_directory_with_state(d, states) for d in payload["directories"]],
         "documents": [_with_state(d, states) for d in payload["documents"]],
+        "themes": [_theme_with_states(t, states) for t in payload["themes"]],
     }
 
 
