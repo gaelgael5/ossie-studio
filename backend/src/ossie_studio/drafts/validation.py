@@ -98,7 +98,7 @@ def _digest(file: Path) -> str:
 # pas : un `valeurs.json` ou un `.extend.yaml` de domaine illisible passait la
 # publication sans un mot (ticket 661efd1c). L'espace Contrats (ticket 872a2cd7) aussi,
 # les contrats d'import (ticket 7b164d3f), les définitions d'entreprise (ticket
-# 2b3be079) et l'espace Documentation (enabler e51e0eab).
+# 2b3be079), l'espace Documentation (enabler e51e0eab) et les thèmes (enabler c652580c).
 _WORK_FOLDERS = (
     "sources",
     "governance",
@@ -109,6 +109,7 @@ _WORK_FOLDERS = (
     IMPORT_CONTRACTS_DIR,
     "definitions",
     "documentation",
+    "themes",
 )
 
 

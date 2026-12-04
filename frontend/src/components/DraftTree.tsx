@@ -195,6 +195,8 @@ const BLOCKS: readonly { key: string; dir: string | null }[] = [
   { key: 'governance', dir: 'governance' },
   { key: 'referentiels', dir: 'referentiels' },
   { key: 'sources', dir: 'sources' },
+  // Thèmes (enabler c652580c) : `themes/<slug>/manifest.yaml` et ses documents locaux.
+  { key: 'themes', dir: 'themes' },
   { key: 'other', dir: null },
 ]
 

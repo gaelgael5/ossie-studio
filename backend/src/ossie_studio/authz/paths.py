@@ -32,6 +32,8 @@ _BY_DOMAIN: dict[str, str] = {
     "definitions": "definitions:write",
     # L'espace Documentation (enabler e51e0eab) : `documentation/<chemin>/<slug>.md`.
     "documentation": "documentation:write",
+    # Les thèmes (enabler c652580c) : `themes/<slug>/manifest.yaml` et ses documents locaux.
+    "themes": "themes:write",
     # Les modèles (page « Modèles ») sont écrits par la curation.
     "domaines": "curation:write",
 }
