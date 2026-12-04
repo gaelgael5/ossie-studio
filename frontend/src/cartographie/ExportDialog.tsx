@@ -124,6 +124,14 @@ export function ExportDialog({
                 ? ` ${t('exportSkipped', { list: skipped.map(([what, n]) => t(`exportSkipped_${what}`, { count: n })).join(', ') })}`
                 : ''}
             </p>
+            {/* Un dessin (SVG, ticket aa46a2bf) se montre aussi tel qu'il sera ouvert. */}
+            {data.filename.endsWith('.svg') && data.text ? (
+              <img
+                className="diagram-export-preview"
+                alt={t('exportPreview')}
+                src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(data.text)}`}
+              />
+            ) : null}
             <CodeViewer value={data.text} label={data.filename} maxHeight={360} />
             <div className="row">
               <button type="button" className="btn btn-primary" onClick={() => downloadText(data.filename, data.text)}>

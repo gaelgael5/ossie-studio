@@ -22,6 +22,7 @@ import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp } from '../components/WikiHelp'
 import { VanishedBanner, forEditor, vanishedOf, vanishedOfError } from './VanishedItems'
 import { ExportDialog } from './ExportDialog'
+import { modelExportLoader } from './svgExport'
 
 // Page d'un modèle de la cartographie (on y arrive par « Ouvrir », ticket 5a05c7bb) :
 // le diagramme occupe la page (ticket f5421cc7). Ossie lit le modèle et le passe
@@ -288,7 +289,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           title={t('exportModelTitle', { name: data?.name ?? slug })}
           queryKey={['carto-model', spaceId, branchId, slug]}
           loadFormats={() => api.cartoModelExportFormats(spaceId, branchId)}
-          loadExport={(choice) => api.exportCartoModel(spaceId, branchId, slug, choice)}
+          loadExport={modelExportLoader(spaceId, branchId, slug)}
           onClose={() => setExporting(false)}
         />
       ) : null}

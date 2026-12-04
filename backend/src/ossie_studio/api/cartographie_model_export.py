@@ -53,6 +53,14 @@ FORMATS: dict[str, dict[str, Any]] = {
     },
 }
 _STATUS = {"export_view_unknown": 404}
+# Formats rendus par le navigateur (ticket aa46a2bf) : le SVG est le dessin du composant
+# `urban-archimate`, que seul l'écran sait produire ; annoncés ici pour que la fenêtre les
+# propose (`client`), jamais servis par `/export` (« export_format_unknown »).
+FORMAT_SVG = "svg"
+GENRE_VIEW = "view"
+CLIENT_FORMATS: dict[str, dict[str, Any]] = {
+    FORMAT_SVG: {"genres": [GENRE_VIEW], "versions": ["1.1"], "client": True},
+}
 
 
 def _export(
@@ -120,6 +128,7 @@ async def export_formats(_user: CartographieRead) -> dict[str, Any]:
     """Les formats d'export proposés, avec leurs genres et leurs versions."""
     return {
         "formats": {
-            k: {"genres": v["genres"], "versions": v["versions"]} for k, v in FORMATS.items()
+            **{k: {"genres": v["genres"], "versions": v["versions"]} for k, v in FORMATS.items()},
+            **CLIENT_FORMATS,
         }
     }
