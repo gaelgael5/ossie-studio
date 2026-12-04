@@ -33,8 +33,9 @@ from tests.space_fixture import (
     set_credential,
 )
 
-OBJ = "sources/s/raw/O.schema.yaml"
-OTHER = "sources/s/raw/P.schema.yaml"
+# Des assets : raw n'est plus dans le brouillon ni dans l'index (ticket 1e5b3664).
+OBJ = "sources/s/assets/O.schema.yaml"
+OTHER = "sources/s/assets/P.schema.yaml"
 BASE = "work/principale"
 AUTHOR = "auteur@x.org"
 PASSWORD = "motdepasse-solide"
@@ -255,7 +256,7 @@ async def test_traiter_corriger_puis_accepter(
         (OBJ, "created"),
         (OTHER, "created"),
     ]
-    assert review["files"][0]["document_type"] == "schema_raw"
+    assert review["files"][0]["document_type"] == "schema_asset"
     assert review["corrections"] == 0 and review["golden"]["ok"] is True
     diff = await client.get(f"{sp.base}/draft/publications/review/diff", params={"path": OBJ})
     assert diff.json() == {"path": OBJ, "base": None, "mine": json.dumps({"a": 1})}

@@ -210,7 +210,8 @@ async def test_collecte_fonctions_du_module_et_des_classes(
         ("Vider", "/paniers/{id}")
     ]
     # Collecte sans changement : rien n'est réécrit.
-    assert (await _collect(collector, space, src)).local_commit is None
+    again = await _collect(collector, space, src)
+    assert (again.added, again.modified, again.deleted) == (0, 0, 0)
     # Program.cs supprimé : le module n'a plus de fonction libre.
     (work / PROGRAM).unlink()
     # Le contrôleur perd toutes ses méthodes : son .extend.yaml part, son schéma reste.

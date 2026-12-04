@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace as dataclass_replace
 from pathlib import Path
 from typing import Any
@@ -39,9 +39,12 @@ from ossie_studio.cartographie.process_tools import is_linked
 from ossie_studio.cartographie.sequence import (
     annex_path,
     delete_sequence,
+    has_legacy_links,
     parse_annex,
     save_sequence,
+    sequence_of,
     sequence_path,
+    with_references,
 )
 from ossie_studio.cartographie.space import (
     Cartographie,
@@ -65,8 +68,10 @@ from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import model_key
 from ossie_studio.referentiels.repo import read_referentiel, write_referentiel
 from ossie_studio.referentiels.values import check_values, key_of
+from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import read_tri_rules_raw, set_tri_rules_fn
 from ossie_studio.sources.curation_actions import clean_tri_rules
+from ossie_studio.sources.paths import source_rel_dir
 from ossie_studio.sources.tri import validate_tri_rules
 
 # Champs d'un objet de cartographie (format du fichier), dans l'ordre d'écriture.
@@ -379,29 +384,48 @@ class DecisionStore:
         delete_decision(root, location.identity["key"])
 
 
-def sequence_document(root: Path, key: str) -> Document | None:
-    """Une séquence comme document : `{mermaid, extend}` (le Mermaid tel quel, l'annexe
-    lue ; `extend` vaut `None` si l'annexe est illisible). Sa version couvre les deux
-    fichiers : changer l'un ou l'autre la change."""
-    mermaid_file = root / sequence_path(key)
-    if not mermaid_file.is_file():
-        return None
-    mermaid = mermaid_file.read_bytes()
-    annex_file = root / annex_path(key)
-    annex = annex_file.read_bytes() if annex_file.is_file() else b""
+def sequence_content(mermaid: bytes, annex: bytes) -> tuple[dict[str, Any], str]:
+    """Une séquence telle qu'écrite, des octets de ses deux fichiers (annexe absente :
+    vide) : le contenu `{mermaid, extend}` (le Mermaid tel quel, l'annexe lue ; `extend`
+    vaut `None` si l'annexe est illisible) et sa version, qui couvre les deux fichiers :
+    changer l'un ou l'autre la change. Partagé par la lecture des fichiers et la liste
+    tirée de l'index des documents (ticket b81d7bf6)."""
+    text = mermaid.decode("utf-8", errors="replace")
     try:
         extend: dict[str, Any] | None = parse_annex(annex.decode("utf-8"))
     except (CartographieError, UnicodeDecodeError):
         extend = None
-    content = {"mermaid": mermaid.decode("utf-8", errors="replace"), "extend": extend}
-    return Document(content, git_blob_sha(mermaid + b"\0" + annex), sequence_path(key))
+    return {"mermaid": text, "extend": extend}, git_blob_sha(mermaid + b"\0" + annex)
+
+
+def sequence_document(root: Path, key: str, *, convert: bool = True) -> Document | None:
+    """Une séquence comme document (`sequence_content`). Une annexe écrite avant le
+    ticket 481c0dc1 est rendue avec la référence équivalente à la place de `objet` et
+    `flux` (`with_references` ; `convert=False` : telle qu'écrite) ; le fichier ne change
+    qu'à l'écriture."""
+    mermaid_file = root / sequence_path(key)
+    if not mermaid_file.is_file():
+        return None
+    annex_file = root / annex_path(key)
+    annex = annex_file.read_bytes() if annex_file.is_file() else b""
+    content, version = sequence_content(mermaid_file.read_bytes(), annex)
+    extend = content["extend"]
+    if convert and extend is not None and has_legacy_links(extend):
+        try:
+            content["extend"] = with_references(
+                extend, sequence_of(content["mermaid"], extend), read_cartographie(root)
+            )
+        except CartographieError:
+            pass  # Mermaid illisible : l'annexe telle qu'écrite
+    return Document(content, version, sequence_path(key))
 
 
 class SequenceStore:
     """Un diagramme de séquence (epic « Cartographie — diagrammes de séquence ») : le
     contenu est `{mermaid, extend}`, le Mermaid tel quel et son annexe, écrits par le même
     validateur que l'écran (`save_sequence`). Une séquence peut rester non rattachée,
-    comme à l'import."""
+    comme à l'import. Le lien d'un item est sa `reference` ; une écriture qui envoie encore
+    `objet` ou `flux` est acceptée et convertie (ticket 481c0dc1)."""
 
     def read(self, root: Path, location: Location) -> Document | None:
         return sequence_document(root, location.identity["key"])
@@ -791,6 +815,12 @@ class ReadOnlyStore:
     def read(self, root: Path, location: Location) -> Document | None:
         return _file_document(root, location.path, _readable)
 
+    @staticmethod
+    def readable(data: bytes, version: str, path: str) -> Document:
+        """Un document lu comme `read` le rend, à partir de son contenu : ce qui sert à
+        relire un fichier de raw gardé en base (ticket 69c297b7)."""
+        return Document(_readable(data), version, path)
+
     def _refused(self) -> DocumentError:
         return read_only(self.label, self.actions)
 
@@ -837,38 +867,58 @@ class ModuleViewStore:
 
     def read(self, root: Path, location: Location) -> Document | None:
         assert location.path is not None
-        folder, _sep, name = location.path.rpartition("/")
-        schema_file = root / folder / f"{application.key_of(name)}{SCHEMA_SUFFIX}"
-        if not schema_file.is_file():
-            return None
-        try:
-            schema = load_schema(schema_file.read_bytes())
-        except SchemaReadError:
-            schema = {}
-        if not application.is_module(schema):
-            return None
-        links = [t for t in application.module_links(schema) if (root / folder / t).is_file()]
+        # Les ancres sous `views/`, le module et ses cibles sous `raw/` (ticket 1e5b3664).
+        raw = root / source_rel_dir(str(location.identity["source"])) / RAW_DIR
+        schema_file = raw / f"{location.identity['module']}{SCHEMA_SUFFIX}"
         file = root / location.path
         data = file.read_bytes() if file.is_file() else None
-        text = data.decode("utf-8", errors="replace") if data is not None else None
-        stored = application.view_document(text)
-        if stored is None:
-            raise DocumentError(
-                "view_invalid",
-                "$",
-                f"Le fichier {location.path} est illisible ou mal formé : le corriger à la main "
-                "(describe_standard « vue-module » décrit le format). L'Explorateur l'affiche "
-                "avec les ancres par défaut en attendant.",
-                path=location.path,
-            )
-        content = {**stored, "links": application.view_links(text, links)}
-        return Document(content, git_blob_sha(data) if data is not None else "", location.path)
+        return module_view_document(
+            location.path,
+            schema_file.read_bytes() if schema_file.is_file() else None,
+            lambda target: (raw / target).is_file(),
+            (data, git_blob_sha(data)) if data is not None else None,
+        )
 
     def write(self, root: Path, location: Location, content: Any, *, create: bool) -> list[str]:
         raise read_only(self.label, self.actions, MODULE_VIEW_READ_ONLY)
 
     def delete(self, root: Path, location: Location) -> None:
         raise read_only(self.label, self.actions, MODULE_VIEW_READ_ONLY)
+
+
+def module_view_document(
+    path: str,
+    schema: bytes | None,
+    present: Callable[[str], bool],
+    view: tuple[bytes, str] | None,
+) -> Document | None:
+    """La vue d'un module telle que l'Explorateur la dessine, d'où que viennent ses
+    fichiers (le dépôt, ou raw en base — ticket 69c297b7) : `schema` le schéma du module
+    (None : absent), `present` dit si un fichier de raw de la même source existe (la
+    cible d'un lien), `view` le `.view.yaml` et sa version (None : pas encore de
+    fichier, tout en `auto`). None si le module n'existe pas."""
+    if schema is None:
+        return None
+    try:
+        module = load_schema(schema)
+    except SchemaReadError:
+        module = {}
+    if not application.is_module(module):
+        return None
+    links = [t for t in application.module_links(module) if present(t)]
+    text = view[0].decode("utf-8", errors="replace") if view is not None else None
+    stored = application.view_document(text)
+    if stored is None:
+        raise DocumentError(
+            "view_invalid",
+            "$",
+            f"Le fichier {path} est illisible ou mal formé : le corriger à la main "
+            "(describe_standard « vue-module » décrit le format). L'Explorateur l'affiche "
+            "avec les ancres par défaut en attendant.",
+            path=path,
+        )
+    content = {**stored, "links": application.view_links(text, links)}
+    return Document(content, view[1] if view is not None else "", path)
 
 
 # --- Profils de relations (epic « lectures communes », ticket 970c90ae) --------------------

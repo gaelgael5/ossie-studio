@@ -12,6 +12,11 @@ avec le même validateur que l'écran (`contrats.format`) :
   dans raw par la collecte ;
 - `contrat_document` (identité `{key, document}`) : écrire = rédiger un document
   (markdown) ; un document marqué depuis raw se lit mais ne s'écrit pas.
+
+Ce qui est marqué depuis raw se lit en base (epic « Raw hors du dépôt de travail », ticket
+fe9b62bd), dans la portée que pose chaque primitive (`contrats.raw.db_raw_scope`) : le
+chemin rendu garde sa forme (`sources/<source>/raw/…`), le contenu vient de l'objet en
+base et sa version est son empreinte en base (un objet raw ne s'écrit pas ici).
 """
 
 from __future__ import annotations
@@ -51,6 +56,7 @@ from ossie_studio.contrats.format import (
     version_content_path,
 )
 from ossie_studio.contrats.indexed import DOCUMENT_FACT, MANIFEST_FACT, is_manifest
+from ossie_studio.contrats.raw import RawContracts, scoped_raw, split_raw_path
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface.document_type_base import (
@@ -64,7 +70,9 @@ from ossie_studio.mcp_surface.document_type_base import (
 from ossie_studio.problems import Problem
 
 STANDARD = "contrat"
-FORMAT: ListFilter = ListFilter("format", "Format of the contract: 'openapi', 'graphql' or 'wsdl'.")
+FORMAT: ListFilter = ListFilter(
+    "format", "Format of the contract: 'openapi', 'graphql', 'wsdl' or 'avro'."
+)
 
 
 def _bad(doc_type: str, field: str, value: Any, expected: str) -> DocumentError:
@@ -98,7 +106,7 @@ _MESSAGES = {
     "contract_key_duplicate": "Un contrat porte déjà la clé {d}.",
     "contract_key_invalid": "Clé de contrat invalide : {d} (majuscules, chiffres, tirets).",
     "contract_name_missing": "Le contrat doit avoir un nom (`nom`).",
-    "contract_format_unknown": "Format inconnu : {d} (openapi, graphql ou wsdl).",
+    "contract_format_unknown": "Format inconnu : {d} (openapi, graphql, wsdl ou avro).",
     "contract_unreadable": "Le manifeste du contrat est illisible : {d}.",
     "contract_version_taken": "La version {d} existe déjà : la retirer d'abord.",
     "contract_version_not_found": "La version {d} n'existe pas dans ce contrat.",
@@ -162,7 +170,7 @@ def locate_version(root: Path | None, identity: Mapping[str, Any]) -> Location:
     contract = read_contract(root, key) if root is not None else None
     version = contract.version(name) if contract is not None else None
     if root is not None and contract is not None and version is not None:
-        path = version_content_path(root, contract, version)
+        path = version_content_path(root, scoped_raw(), contract, version)
     return Location("contrat_version", {"key": key, "version": name}, path)
 
 
@@ -175,15 +183,38 @@ def locate_document(root: Path | None, identity: Mapping[str, Any]) -> Location:
     contract = read_contract(root, key) if root is not None else None
     document = contract.document(doc_key) if contract is not None else None
     if root is not None and contract is not None and document is not None and not document.written:
-        path = document_content_path(root, contract, document)
+        path = document_content_path(root, scoped_raw(), contract, document)
     return Location("contrat_document", {"key": key, "document": doc_key}, path)
 
 
 # --- Validateurs (le service de l'écran) -----------------------------------------------------
 
 
+def _raw_version(path: str) -> str | None:
+    """La version d'un objet raw : son empreinte en base (None hors raw ou hors portée)."""
+    found = split_raw_path(path)
+    raw = scoped_raw()
+    return raw.checksum(*found) if found is not None and raw is not None else None
+
+
 def _file(root: Path, path: str | None, parse: Any) -> Document | None:
-    if path is None or not (root / path).is_file():
+    """Le document au chemin donné : un fichier de la vue, ou un objet raw lu en base.
+
+    Le contenu d'un objet raw se charge à la demande : une lecture est refaite une fois
+    chargé (`contrats.raw.reread`). Une écriture ne peut pas l'attendre ; elle voit le
+    document (sa version, son empreinte en base) sans contenu, ce qui suffit à le
+    supprimer ou à refuser de le réécrire (un objet raw ne s'écrit pas ici)."""
+    if path is None:
+        return None
+    found = split_raw_path(path)
+    if found is not None:
+        raw = scoped_raw()
+        version = _raw_version(path)
+        if raw is None or version is None:
+            return None
+        data = raw.content(*found)
+        return Document(parse(data) if data is not None else None, version, path)
+    if not (root / path).is_file():
         return None
     data = (root / path).read_bytes()
     return Document(parse(data), git_blob_sha(data), path)
@@ -228,8 +259,9 @@ class ContratStore:
                 expected=location.identity["key"],
                 received=contract.key,
             )
+        raw = scoped_raw()
         _check_new_raw_targets(
-            root, contract, None if create else read_contract(root, contract.key)
+            root, raw, contract, None if create else read_contract(root, contract.key)
         )
         # Un document rédigé ajouté reçoit son fichier (vide), comme à l'écran.
         for document in contract.documents:
@@ -242,7 +274,7 @@ class ContratStore:
             raise _problem(problems[0])
         return [
             _message(p.code, p.detail)
-            for p in check_contract(root, contract)
+            for p in check_contract(root, contract, raw=raw)
             if p.code.endswith("raw_missing") or p.code.endswith("source_missing")
         ]
 
@@ -253,15 +285,20 @@ class ContratStore:
             raise _refusal(exc, "key") from None
 
 
-def _check_new_raw_targets(root: Path, contract: Contract, before: Contract | None) -> None:
-    """Une version ou un document **ajouté** depuis raw doit y exister (et, pour une
-    version, être du format du contrat) : c'est ce que l'écran propose (« Exposer… »).
-    Une entrée déjà là dont la cible a disparu reste seulement signalée."""
+def _check_new_raw_targets(
+    root: Path, raw: RawContracts | None, contract: Contract, before: Contract | None
+) -> None:
+    """Une version ou un document **ajouté** depuis raw doit y exister, en base (et, pour
+    une version, être du format du contrat) : c'est ce que l'écran propose (« Exposer… »).
+    Une entrée déjà là dont la cible a disparu reste seulement signalée. Hors portée raw
+    (aucune primitive), rien n'est vérifiable ici : l'espace Contrats le signalera."""
+    if raw is None:
+        return
     for rank, version in enumerate(contract.versions):
         known = before is not None and before.version(version.name) == version
         if version.deposited or known or not (version.source and version.path):
             continue
-        found = raw_contract_format(root, version.source, version.path)
+        found = raw_contract_format(root, raw, version.source, version.path)
         if found is None:
             code = (
                 "contract_version_raw_missing"
@@ -278,7 +315,7 @@ def _check_new_raw_targets(root: Path, contract: Contract, before: Contract | No
         known = before is not None and before.document(document.key) == document
         if document.written or known or not (document.source and document.path):
             continue
-        if raw_document_path(root, document.source, document.path) is None:
+        if raw_document_path(root, raw, document.source, document.path) is None:
             raise _problem(
                 Problem(
                     "", "contract_document_raw_missing", document.path, rank, f"documents[{rank}]"
@@ -369,15 +406,17 @@ class _FileContrats:
             return ""
 
     def raw_document(self, source: str, path: str) -> str | None:
-        return raw_document_path(self.root, source, path)
+        return raw_document_path(self.root, scoped_raw(), source, path)
 
     def version(self, path: str) -> str | None:
-        return None  # celle du fichier, calculée par la liste
+        # Celle du fichier, calculée par la liste ; celle de l'objet en base pour raw.
+        return _raw_version(path)
 
 
 class _IndexContrats:
     """Les contrats d'une vue, lus dans l'index : le texte des manifestes et des documents
-    rédigés (`contrats.indexed`), et la présence des copies tenues dans raw."""
+    rédigés (`contrats.indexed`), et la présence des copies tenues dans raw — en base
+    dans la portée raw des primitives, dans l'index sinon."""
 
     def __init__(self, snap: Snapshot) -> None:
         self._files = snap.files
@@ -407,9 +446,15 @@ class _IndexContrats:
         rel = raw_document_rel(source, path)
         if rel is None or source_manifest_path(source) not in self._files:
             return None
+        raw, found = scoped_raw(), split_raw_path(rel)
+        if raw is not None and found is not None:
+            return rel if raw.has(*found) else None
         return rel if rel in self._files else None
 
     def version(self, path: str) -> str | None:
+        raw_version = _raw_version(path)
+        if raw_version is not None:
+            return raw_version
         found = self._files.get(path)
         return found[0] if found is not None else None
 
@@ -447,14 +492,16 @@ def _contrats(provider: _Contrats, query: ListQuery) -> list[Item]:
 
 
 def contrat_versions(root: Path, query: ListQuery) -> list[Item]:
-    """Les versions des contrats : déposées, ou marquées depuis raw (source, chemin)."""
+    """Les versions des contrats : déposées, ou marquées depuis raw (source, chemin ; la
+    copie en base)."""
     wanted = _given(query, "key")
+    raw = scoped_raw()
     out = []
     for key, contract in sorted(load_contracts(root).items()):
         if wanted and key != wanted:
             continue
         for version in contract.versions:
-            path = version_content_path(root, contract, version) or (
+            path = version_content_path(root, raw, contract, version) or (
                 f"{contract_dir(key)}/{version.file}" if version.deposited else ""
             )
             summary: dict[str, Any] = {
@@ -464,7 +511,13 @@ def contrat_versions(root: Path, query: ListQuery) -> list[Item]:
             if not version.deposited:
                 summary.update(source=version.source, chemin=version.path)
             out.append(
-                Item({"key": key, "version": version.name}, f"{key} {version.name}", path, summary)
+                Item(
+                    {"key": key, "version": version.name},
+                    f"{key} {version.name}",
+                    path,
+                    summary,
+                    version=_raw_version(path) if path else None,
+                )
             )
     return out
 

@@ -65,6 +65,7 @@ from ossie_studio.cartographie.model import (
 from ossie_studio.cartographie.rules import viewpoints
 from ossie_studio.cartographie.space import Cartographie, read_cartographie, save_object
 from ossie_studio.cartographie.space import delete_object as delete_space_object
+from ossie_studio.cartographie.vanished import placeholders, prune_vanished, vanished
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.repo_files import DiskFiles, RepoFiles
 from ossie_studio.roundtrip import write_document
@@ -1047,6 +1048,24 @@ def models_retaining(root: Path, ref: str) -> list[tuple[str, str]]:
     return out
 
 
+def models_by_document(root: Path) -> dict[str, list[tuple[str, str]]]:
+    """Pour chaque document d'objet, les modèles (slug, nom) qui le retiennent (document
+    chargé et clé retenue), lus une fois pour un lot (aperçu d'import, ticket c2639308).
+    Un modèle illisible est ignoré, comme dans `models_retaining`."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    for slug in list_diagrams(root):
+        try:
+            diagram = parse_diagram((root / diagram_path(slug)).read_text(encoding="utf-8"))
+        except (CartographieError, UnicodeDecodeError):
+            continue
+        retained = set(diagram.elements) | set(diagram.relationships)
+        for doc in dict.fromkeys(diagram.documents):
+            type_slug = doc.rsplit("/", 2)[-2] if doc.count("/") >= 2 else ""
+            if any(object_path(type_slug, key) == doc for key in retained):
+                out.setdefault(doc, []).append((slug, diagram.name or diagram.id))
+    return out
+
+
 def delete_object(root: Path, ref: str, cat: Catalog | None = None) -> None:
     """Supprime un objet (`type/CLÉ`) : refusé tant qu'un modèle le retient
     (« object_in_model », avec les modèles), puis comme `space.delete_object`
@@ -1373,6 +1392,7 @@ def save_drawing(
     new_relations: list[Any],
     cat: Catalog | None = None,
     changes: list[ObjectChange] | None = None,
+    prune: bool = False,
 ) -> tuple[list[str], list[Problem]]:
     """Enregistre ce que rend le composant : les nouvelles relations tracées (chacune
     créée comme tout objet : clé unique, schéma du type, relation permise), puis le
@@ -1385,7 +1405,11 @@ def save_drawing(
     Une nouvelle relation refusée l'est avec sa clé (« model_relation_refused »), un
     objet modifié refusé aussi (« model_object_refused ») ; l'appelant écrit tout dans
     une seule opération du brouillon, si bien qu'un refus, à quelque étape que ce
-    soit, n'écrit rien."""
+    soit, n'écrit rien.
+
+    `prune` : retirer d'abord les éléments disparus de la cartographie (bouton
+    « Retirer les éléments disparus », ticket c152f66b) ; sans lui, un modèle qui en
+    cite est refusé (« model_invalid ») avec leur liste en `disparus`."""
     cat = cat or catalog()
     path = diagram_path(slug)
     if not is_valid_slug(slug) or not (root / path).is_file():
@@ -1424,7 +1448,21 @@ def save_drawing(
         document = object_path(relation.type, relation.key)
         if document not in diagram.documents:
             diagram.documents.append(document)
-    warnings = save_diagram(root, slug, diagram, graphic_from(graphique), create=False, cat=cat)
+    if prune:  # geste de la personne : « Retirer les éléments disparus » (ticket c152f66b)
+        diagram = prune_vanished(diagram, vanished(diagram, read_cartographie(root, cat)))
+    try:
+        warnings = save_diagram(root, slug, diagram, graphic_from(graphique), create=False, cat=cat)
+    except CartographieError as exc:
+        # Un objet supprimé pendant que le modèle était ouvert : le refus nomme les
+        # éléments disparus, pour que l'écran propose de les retirer au lieu d'un code.
+        gone = (
+            vanished(diagram, read_cartographie(root, cat)) if exc.code == "model_invalid" else []
+        )
+        if gone:
+            raise CartographieError(
+                "model_invalid", problems=exc.problems, disparus=[v.payload() for v in gone]
+            ) from None
+        raise
     return [relation.key for relation in created], warnings
 
 
@@ -1451,21 +1489,44 @@ def _new_relation(data: Any, index: int) -> CartoObject:
 # --- Le modèle hydraté (entrée du composant) ----------------------------------------------
 
 
-def hydrate(read: DiagramRead, space: Cartographie) -> dict[str, Any]:
+def hydrate(read: DiagramRead, space: Cartographie, cat: Catalog | None = None) -> dict[str, Any]:
     """Le modèle hydraté que reçoit `urban-archimate` : chaque référence (règles,
     graphique, schémas des types présents, objets) porte son contenu en `data`.
 
     Un modèle « à nettoyer » s'ouvre quand même : un document sans objet retenu n'est
     pas transmis (le composant le refuserait), et l'enregistrement le retire du
-    modèle. Tout autre problème refuse l'ouverture (« model_invalid », avec eux)."""
-    blocking = [p for p in read.errors if p.code not in CLEANED_ON_OPEN]
-    if blocking or read.diagram is None or read.rules is None:
-        raise CartographieError("model_invalid", status=409, problems=blocking, slug=read.slug)
+    modèle. Un modèle qui cite des objets disparus de la cartographie s'ouvre aussi
+    (ticket c152f66b) : chacun est transmis sous un document de remplacement, et
+    nommé dans `disparus` ; l'écran le signale et propose de le retirer. Tout autre
+    problème refuse l'ouverture (« model_invalid », avec eux)."""
+    if read.diagram is None or read.rules is None:
+        raise CartographieError("model_invalid", status=409, problems=read.errors, slug=read.slug)
     diagram = read.diagram
+    gone = vanished(diagram, space)
+    blocking = [p for p in read.errors if p.code not in CLEANED_ON_OPEN]
+    if gone:
+        # Les problèmes qui restent une fois les disparus retirés : seuls ceux-là
+        # refusent l'ouverture ; ceux des autres fichiers (règles) sont gardés tels quels.
+        pruned = prune_vanished(diagram, gone)
+        others = [p for p in blocking if p.path != read.path]
+        rest = check_diagram(pruned, read.path, read.slug, space, cat or catalog())
+        blocking = others + [p for p in rest if p.code not in CLEANED_ON_OPEN]
+    if blocking:
+        raise CartographieError("model_invalid", status=409, problems=blocking, slug=read.slug)
     by_path = {p: o for p, o in space.objects.values()}
     retained = set(diagram.elements) | set(diagram.relationships)
-    objects = [(doc, by_path[doc]) for doc in diagram.documents if by_path[doc].key in retained]
-    used = list(dict.fromkeys(obj.type for _doc, obj in objects))
+    gone_keys = {v.key for v in gone}
+    objects = [
+        (doc, by_path[doc])
+        for doc in diagram.documents
+        if doc in by_path and by_path[doc].key in retained and by_path[doc].key not in gone_keys
+    ]
+    replacements, undrawn = placeholders(diagram, gone, set(space.types))
+    used = list(
+        dict.fromkeys(
+            [obj.type for _doc, obj in objects] + [d["data"]["type"] for d in replacements]
+        )
+    )
     out: dict[str, Any] = {"id": diagram.id}
     if diagram.name:
         out["nom"] = diagram.name
@@ -1479,9 +1540,14 @@ def hydrate(read: DiagramRead, space: Cartographie) -> dict[str, Any]:
         for slug in used
         if slug in space.types
     ]
-    out["documents"] = [{"chemin": doc, "data": model_document(space, obj)} for doc, obj in objects]
-    stored = diagram.document()
+    out["documents"] = [
+        {"chemin": doc, "data": model_document(space, obj)} for doc, obj in objects
+    ] + replacements
+    shown = prune_vanished(diagram, [v for v in gone if v.key in undrawn]) if undrawn else diagram
+    stored = shown.document()
     for key in ("elements", "relationships", "vues"):
         if key in stored:
             out[key] = stored[key]
+    if gone:
+        out["disparus"] = [{**v.payload(), "dessine": v.key not in undrawn} for v in gone]
     return out

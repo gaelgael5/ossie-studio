@@ -512,6 +512,48 @@ def _process(key: str) -> str:
     return with_detail(new_process_xml(key, "Vente"), "PRC-PRISE-COMMANDE", "processus-de-vente")
 
 
+async def test_type_x_details_en_liste(app: FastAPI, space: ApiSpace) -> None:
+    """Ticket 2e089666 : un agent lit et écrit `x-details` en liste ; retirer un standard
+    dont un document est rattaché à un objet du type est refusé, le document nommé."""
+    detail = {"document_type": "processus", "identity": {"key": "PRC-VENTE-DETAIL"}}
+    error, body = await _write(app, space, [{**detail, "content": _process("PRC-VENTE-DETAIL")}])
+    assert not error, body
+    identity = {"slug": "processus-de-vente"}
+
+    async def read() -> dict[str, Any]:
+        error, doc = await _call(
+            app,
+            "read_document",
+            space,
+            document_type="carto_type",
+            identity=identity,
+            branch="draft",
+        )
+        assert not error, doc
+        return doc
+
+    current = await read()
+    assert current["content"]["x-details"] == "bpmn"  # migré, valeur seule
+    content = {**current["content"], "x-details": ["bpmn", "dmn"]}
+    entry = {"document_type": "carto_type", "identity": identity, "content": content}
+    error, body = await _write(app, space, [{**entry, "version": current["version"]}])
+    assert not error, body
+    current = await read()
+    assert current["content"]["x-details"] == ["bpmn", "dmn"]
+    text = await _draft(app, space, "cartographie/types/processus-de-vente.schema.yaml") or b""
+    assert b"x-details:\n- bpmn\n- dmn\n" in text
+    removed = {**entry, "content": {**content, "x-details": ["dmn"]}, "version": current["version"]}
+    error, refused = await _write(app, space, [removed])
+    assert error
+    [problem] = refused["errors"]
+    assert (problem["path"], problem["code"]) == (
+        "$.documents[0].content.x-details",
+        "carto_type_details_in_use",
+    )
+    assert "bpmn PRC-VENTE-DETAIL" in problem["message"]
+    assert (await read())["content"]["x-details"] == ["bpmn", "dmn"]
+
+
 async def test_bpmn_ecrit_puis_modifie_par_xpath(app: FastAPI, space: ApiSpace) -> None:
     """Critère 8 : XPath modifie le XML ; non conforme à BPMN 2.0 refusé ; règle souple
     non respectée → avertissement, l'écriture a lieu."""

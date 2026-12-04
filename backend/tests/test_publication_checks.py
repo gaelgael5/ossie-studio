@@ -18,6 +18,7 @@ from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.repo import imports_dir, model_path
 from ossie_studio.sources.asset_files import write_asset
 from ossie_studio.sources.asset_rules import AssetChecksRule
+from ossie_studio.sources.raw_reads import RawState
 from tests.test_raw_explorer import _manifest
 
 PAYS: dict[str, Any] = {
@@ -152,7 +153,9 @@ def test_assets_classifications_invalides_et_liens_casses_en_avertissement(tmp_p
 
 def test_domaine_asset_orphelin_et_lien_de_dataset_manuel(tmp_path: Path) -> None:
     _asset(tmp_path)
-    (tmp_path / "sources/app/raw/order.schema.yaml").unlink()
+    # Son objet n'est plus dans le raw de l'espace, en base (ticket 8e38a05e) ; le
+    # fichier qui reste sous `raw/` dans la vue n'y change rien.
+    raw = RawState(files={"app": {}})
     derived = Dataset(
         "Order", "raw:app/order.schema.yaml", False, True,
         asset=AssetRef("app", "order.schema.yaml"), description="Commandes",
@@ -164,7 +167,9 @@ def test_domaine_asset_orphelin_et_lien_de_dataset_manuel(tmp_path: Path) -> Non
                             referentiel={"schema": model_path("disparu"), "property": "code"})],
     )  # fmt: skip
     write_domain(tmp_path, Domain(name="ventes", datasets=[derived, manual]))
-    found = DomainRule().check(tmp_path)
+    # État raw inconnu (règle non liée par la passe) : pas d'orphelin affirmé.
+    assert "domain_assets_orphan" not in {f.message_code for f in DomainRule().check(tmp_path)}
+    found = DomainRule().bind(raw).check(tmp_path)
     by_code = {f.message_code: f for f in found}
     assert by_code["domain_assets_orphan"].level == "warning"
     assert by_code["domain_assets_orphan"].args["datasets"] == "Order"

@@ -262,8 +262,10 @@ async def apply_review(ctx: PrimitiveContext, args: ApplyReviewArgs) -> dict[str
         remove_objects=list(dict.fromkeys(args.remove_objects)),
         retain_objects=list(dict.fromkeys(args.retain_objects)),
     )
-    # La revue que l'agent a lue (même calcul que get_review) : ses décisions
-    # doivent toutes y correspondre, sinon rien n'est écrit.
+    # La revue que l'agent a lue (même calcul que get_review et que l'écran :
+    # `curation_actions.read_review`, raw en base, ticket 8e38a05e) : ses décisions
+    # doivent toutes y correspondre, sinon rien n'est écrit. L'application lit les
+    # mêmes objets raw en base (`CurationTarget.raw_schemas`).
     head_sha, review = await reads.compute_review(bv, args.source)
     if head_sha != args.head_sha:
         raise PrimitiveError("review_stale")

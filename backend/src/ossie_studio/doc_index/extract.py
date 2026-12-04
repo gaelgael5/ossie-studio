@@ -23,17 +23,29 @@ validation le dira, ticket des règles). Un fichier que rien ne reconnaît non p
 `INDEXER_VERSION` : à augmenter quand l'extraction change ; un contenu indexé par une
 version plus ancienne est réindexé.
 
-**Faits** (ticket 4618ee38) : pour un fichier de `sources/<source>/`, l'index garde
-aussi ce que l'Explorateur et la curation en lisent (`sources/raw_facts.py`) ; les
-listes de schémas raw, d'assets, d'extensions et de points d'entrée se calculent sans
-relire les fichiers. Pour un référentiel (ticket c854ad1e) : le modèle, les valeurs
+**Faits** (ticket 4618ee38) : pour un fichier de `sources/<source>/` (manifeste,
+assets), l'index garde aussi ce que l'Explorateur et la curation en lisent
+(`sources/raw_facts.py`) ; les listes d'assets et de sources se calculent sans relire
+les fichiers. Raw n'entre plus dans l'index (epic « Raw hors du dépôt de travail »,
+ticket 1e5b3664) : il vit en base, avec ses faits (`sources/raw_index.py`), et un
+`sources/<source>/raw/` resté dans un dépôt n'est pas indexé (`service.indexable`).
+Pour un référentiel (ticket c854ad1e) : le modèle, les valeurs
 entières et la lisibilité de ses déclarations d'import (`referentiels/indexed.py`).
 Pour un domaine (ticket fc5bb3b4) : ses documents lus (`domains/indexed.py`). Pour la
 gouvernance (ticket bb279dd6) : le texte de ses fichiers (`governance/files.py`). Pour
 les modèles de la cartographie (ticket 3ad04bfc) : le texte des modèles, graphiques et
 règles, et ce que la liste des processus montre d'un BPMN (`cartographie/indexed.py`).
 Pour l'espace Contrats (ticket 050b96ea) : le texte des manifestes et des documents
-rédigés (`contrats/indexed.py`).
+rédigés (`contrats/indexed.py`). Pour le glossaire (ticket c56a976a) : le texte utile de
+la description d'un objet et d'un document rédigé (`glossary_text`,
+`definitions/matching.py`) ; la correspondance avec les termes se calcule à la lecture
+(`definitions/mentions.py`).
+
+**Séquences** (ticket b81d7bf6) : une séquence de la cartographie est un couple de
+fichiers, chacun indexé comme le document `sequence` de sa clé : le diagramme Mermaid
+(`.mmd`) porte la clé ; l'annexe (`.extend.yaml`) porte le nom, l'objet détaillé et les
+références vers la cartographie. Pour la liste, l'index garde le texte exact des deux
+fichiers (`cartographie/indexed.py`).
 
 **Cartographie** (ticket 06171fd3, la recherche passe par l'index) : un type et un objet
 sont aussi lus par le service de la cartographie (`parse_type`, `parse_object`), aux
@@ -56,7 +68,13 @@ from ossie_studio.cartographie.model import parse_object, parse_type
 from ossie_studio.cartographie.summary import excerpt, shown_properties
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 
-INDEXER_VERSION = 17  # 17 : espace Contrats (ticket 050b96ea)
+# 18 : `x-details` d'un type gardé en liste (ticket 2e089666) ; diagrammes PlantUML et
+# Mermaid (ticket ee2949c2). 19 : diagrammes de séquence de la cartographie (ticket
+# b81d7bf6). 20 : texte utile des descriptions d'objets et des documents rédigés des
+# contrats, pour le glossaire (ticket c56a976a). 21 : raw n'est plus indexé (ticket
+# 1e5b3664) ; la nouvelle version fait comparer de nouveau chaque vue, qui perd ainsi
+# les fichiers raw qu'elle gardait d'avant.
+INDEXER_VERSION = 21
 
 ANY_TYPE = "*"
 
@@ -155,8 +173,9 @@ def _carto_type(m: re.Match[str], data: bytes) -> IndexedFile:
             title=ctype.title,
             archimate=ctype.archimate,
             properties=len(ctype.properties),
-            # `x-details` tel qu'écrit (ticket 2b16e67b) ; l'effectif dépend du repère.
-            details=ctype.details,
+            # `x-details` tel qu'écrit, en liste (tickets 2b16e67b et 2e089666 ; None : clé
+            # absente) ; l'effectif dépend du repère.
+            details=list(ctype.details) if ctype.details is not None else None,
         )
     document = IndexedDocument(
         "carto_type", {"slug": slug}, _text(doc.get("title")) or slug, fields
@@ -286,6 +305,47 @@ def _decision(m: re.Match[str], data: bytes) -> IndexedFile:
     return IndexedFile([document], [doc_key("decision", key)], refs)
 
 
+def _sequence(m: re.Match[str], data: bytes) -> IndexedFile:
+    """Le diagramme d'une séquence (`<clé>.mmd`, ticket b81d7bf6) : le document `sequence`
+    de sa clé, qu'il porte ; lisible ou non par le parseur du paquet urban-sequence. Son
+    nom, l'objet qu'il détaille et ses liens vivent dans l'annexe (`_sequence_annex`)."""
+    from ossie_studio.cartographie.sequence import is_sequence_diagram
+
+    key = m["stem"].upper()
+    try:
+        readable = is_sequence_diagram(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        readable = False
+    fields = {"part": "diagram", "readable": readable}
+    document = IndexedDocument("sequence", {"key": key}, key, fields)
+    return IndexedFile([document], [doc_key("sequence", key)], [])
+
+
+def _sequence_annex(m: re.Match[str], data: bytes) -> IndexedFile:
+    """L'annexe d'une séquence (`<clé>.extend.yaml`, ticket b81d7bf6) : le même document
+    `sequence`, car c'est elle qui porte le nom (la recherche retrouve la séquence par son
+    nom) et l'objet détaillé. Elle cite l'objet détaillé, les objets liés au diagramme et
+    ceux des participants et des messages. La clé `sequence:<CLÉ>` reste au diagramme :
+    une annexe seule n'est pas une séquence.
+
+    Ces références ne passent pas par la règle des références de l'index (le type de
+    document ne la déclare pas) : la règle « carto » les contrôle déjà, avec le diagramme
+    (entrée orpheline, clé seule retrouvée), sans les signaler deux fois."""
+    from ossie_studio.cartographie.errors import CartographieError
+    from ossie_studio.cartographie.sequence import annex_sequence, parse_annex
+
+    key = m["stem"].upper()
+    try:
+        sequence = annex_sequence(parse_annex(data.decode("utf-8")))
+    except (CartographieError, UnicodeDecodeError):
+        fields: dict[str, Any] = {"part": "annex", "readable": False}
+        return IndexedFile([IndexedDocument("sequence", {"key": key}, key, fields)])
+    refs = [ref for d in sequence.designations() if (ref := carto_ref(d))]
+    fields = {"part": "annex", "readable": True, "detail_of": sequence.detail_of}
+    document = IndexedDocument("sequence", {"key": key}, sequence.name or key, fields)
+    return IndexedFile([document], [], refs)
+
+
 def _referentiel_modele(m: re.Match[str], data: bytes) -> IndexedFile:
     name = m["name"]
     doc = _mapping(_yaml(data))
@@ -330,19 +390,9 @@ def _schema_file(document_type: str) -> Extractor:
     return extract
 
 
-def _raw_extend(m: re.Match[str], data: bytes) -> IndexedFile:
-    """L'extension d'un objet raw (fonctions, points d'entrée) : elle cite son schéma
-    (`<clé>.schema.yaml` du même dossier)."""
-    source, stem = m["source"], m["stem"]
-    schema = f"{m['folder']}{stem}.schema.yaml"
-    document = IndexedDocument("extension_raw", {"source": source, "name": schema}, stem)
-    keys = [doc_key("extension_raw", source, schema)]
-    refs = [doc_key("schema_raw", source, schema)]
-    return IndexedFile([document], keys, refs)
-
-
 def _module_view(m: re.Match[str], data: bytes) -> IndexedFile:
-    """La vue d'un module (ticket 34bfd05b) : elle cite le schéma raw de son module."""
+    """La vue d'un module (ticket 34bfd05b), ses ancres choisies rangées hors de raw
+    (`views/`, ticket 1e5b3664) : elle cite le schéma raw de son module."""
     source, key = m["source"], m["key"]
     document = IndexedDocument("vue_module", {"source": source, "module": key}, key)
     keys = [doc_key("vue_module", source, key)]
@@ -462,6 +512,11 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
     ),
     (re.compile(r"^cartographie/processus/(?P<stem>[a-z0-9-]+)\.bpmn$"), _processus),
     (re.compile(r"^cartographie/decisions/(?P<stem>[a-z0-9-]+)\.dmn$"), _decision),
+    (re.compile(r"^cartographie/sequences/(?P<stem>[a-z0-9-]+)\.mmd$"), _sequence),
+    (
+        re.compile(r"^cartographie/sequences/(?P<stem>[a-z0-9-]+)\.extend\.yaml$"),
+        _sequence_annex,
+    ),
     (
         re.compile(rf"^referentiels/(?P<name>{_SLUG})/modele\.schema\.yaml$"),
         _referentiel_modele,
@@ -470,20 +525,8 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
     (re.compile(rf"^referentiels/(?P<name>{_SLUG})/modele\.extend\.yaml$"), _referentiel_extend),
     (re.compile(rf"^sources/(?P<source>{_SLUG})/manifest\.yaml$"), _source),
     (
-        re.compile(
-            rf"^sources/(?P<source>{_SLUG})/raw/(?P<folder>(?:[^/]+/)*)(?P<stem>[^/]+)\.extend\.yaml$"
-        ),
-        _raw_extend,
-    ),
-    (
-        re.compile(rf"^sources/(?P<source>{_SLUG})/raw/(?P<key>module-{_SLUG})\.view\.yaml$"),
+        re.compile(rf"^sources/(?P<source>{_SLUG})/views/(?P<key>module-{_SLUG})\.view\.yaml$"),
         _module_view,
-    ),
-    (
-        re.compile(
-            rf"^sources/(?P<source>{_SLUG})/raw/(?P<name>(?!docs/)(?:[^/]+/)*[^/]+{_SCHEMA})$"
-        ),
-        _schema_file("schema_raw"),
     ),
     (
         re.compile(

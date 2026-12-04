@@ -28,7 +28,7 @@ from ossie_studio.imports.declaration import parse_declaration
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.problems import Problem
 from ossie_studio.referentiels.errors import ReferentielError
-from ossie_studio.referentiels.model import load_model
+from ossie_studio.referentiels.model import load_model, model_internal
 from ossie_studio.referentiels.repo import (
     IMPORTS_DIR,
     MODEL_FILE,
@@ -139,6 +139,13 @@ class IndexedReferentiels:
                 problems = [Problem(**p) for p in error["problems"]]
                 raise ReferentielError(error["code"], error["status"], problems, **error["detail"])
         return Referentiel(name, model, values, [])
+
+    def internal(self, name: str) -> bool:
+        """Comme `is_internal(root, name)`, depuis l'index : le modèle seul ; absent ou
+        illisible, faux (ticket a1a25b99)."""
+        facts = self._facts(name, MODEL_FILE, "referentiel_model") or {}
+        model = facts.get("model")
+        return bool(facts.get("ok")) and isinstance(model, dict) and model_internal(model)
 
     def path_version(self, name: str, rel: str) -> str | None:
         found = self._by_name.get(name, {}).get(rel)

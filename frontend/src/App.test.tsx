@@ -905,7 +905,6 @@ test('détail source : collecte une source Git et affiche le rapport', async () 
     'POST /api/spaces/sp1/branches/br1/sources/api-boutique/collect?force=false': {
       body: {
         source_commit: 'abcdef123456',
-        local_commit: 'fedcba654321',
         added: 2,
         modified: 1,
         deleted: 0,
@@ -926,11 +925,9 @@ test('détail source : collecte une source Git et affiche le rapport', async () 
   await userEvent.click(screen.getByRole('button', { name: 'Collecter' }))
   await waitFor(() => expect(screen.getByText('Dernière collecte')).toBeInTheDocument())
   expect(screen.getByText(/Code source au commit abcdef1/)).toBeInTheDocument()
-  // La collecte est allée dans le brouillon → un lien mène à l'écran de publication.
-  expect(screen.getByRole('link', { name: 'Publier la branche' })).toHaveAttribute(
-    'href',
-    '/spaces/sp1/branches/br1/publish',
-  )
+  // La collecte n'écrit que dans la base (ticket 1e5b3664) : rien à publier.
+  expect(screen.getByText(/Inscrit en base/)).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Publier la branche' })).not.toBeInTheDocument()
 })
 
 test('plugins de parsing : liste et réglage d’un paramètre', async () => {
@@ -1029,6 +1026,7 @@ test('menu : « Cartographie » juste après « Référentiels » (Gael, 01/12/2
   expect(within(menu).getAllByRole('menuitem').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
     ['Types', '/cartographie/types'],
     ['Objets', '/cartographie/objets'],
+    // « Liaisons » n'est plus au menu : un bouton de la liste des types y mène (03/12/2026).
     ['Modèles', '/cartographie/modeles'],
     // Les diagrammes de séquence, juste après les modèles.
     ['Séquences', '/cartographie/sequences'],
@@ -1081,4 +1079,52 @@ test('langue : dans le menu de l’utilisateur, plus dans le bandeau (ticket bce
   const menu = screen.getByRole('menu')
   // Ticket 27392178 : une culture à la place de la langue (`fr` se relit `fr-FR`).
   expect(within(menu).getByRole('combobox', { name: 'Culture' })).toHaveValue('fr-FR')
+})
+
+test('réglages : plus de menu dans le bandeau, un lien du menu de l’utilisateur mène à la page qui les rassemble (04/12/2026)', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': {
+      body: {
+        bootstrap_required: false,
+        authenticated: true,
+        user: { email: 'gael@example.org', role: 'admin' },
+        capabilities: [...ADMIN_CAPS, 'settings:read', 'audit:read'],
+      },
+    },
+  })
+  renderAt('/')
+  const nav = await screen.findByRole('navigation', { name: 'Ossie Studio' })
+  expect(within(nav).queryByRole('button', { name: /^Réglages/ })).not.toBeInTheDocument()
+  await userEvent.setup().click(await screen.findByRole('button', { name: /gael@example\.org/ }))
+  const link = within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Réglages' })
+  expect(link).toHaveAttribute('href', '/reglages')
+  await userEvent.setup().click(link)
+  expect(await screen.findByRole('heading', { level: 1, name: 'Réglages' })).toBeInTheDocument()
+  const application = screen.getByRole('region', { name: 'Application' })
+  expect(within(application).getByRole('link', { name: /^Paramètres/ })).toHaveAttribute('href', '/parametres')
+  expect(within(screen.getByRole('region', { name: 'Connexions et intégrations' })).getByRole('link', { name: /^Secrets/ })).toHaveAttribute('href', '/secrets')
+})
+
+test('menu : « Définitions » juste après « Référentiels », absent sans le droit de lire (ticket 2b3be079)', async () => {
+  await i18n.changeLanguage('fr')
+  const session = (capabilities: string[]) => ({
+    '/api/session': {
+      body: { bootstrap_required: false, authenticated: true, user: { email: 'gael@example.org', role: 'admin' }, capabilities },
+    },
+  })
+  mockFetch(session([...ADMIN_CAPS, 'referentiels:read', 'contrats:read', 'definitions:read']))
+  const first = renderAt('/')
+  let nav = await screen.findByRole('navigation', { name: 'Ossie Studio' })
+  const entry = await within(nav).findByRole('link', { name: 'Définitions' })
+  expect(entry).toHaveAttribute('href', '/definitions')
+  const labels = [...nav.querySelectorAll('.topnav-menu > .topnav-item')].map((el) => el.textContent)
+  expect(labels.indexOf('Définitions')).toBe(labels.indexOf('Référentiels') + 1)
+  first.unmount()
+  vi.unstubAllGlobals()
+  mockFetch(session([...ADMIN_CAPS, 'contrats:read']))
+  renderAt('/')
+  nav = await screen.findByRole('navigation', { name: 'Ossie Studio' })
+  await within(nav).findByRole('link', { name: 'Contrats' })
+  expect(within(nav).queryByRole('link', { name: 'Définitions' })).not.toBeInTheDocument()
 })

@@ -4,13 +4,15 @@ Contrats et formats GraphQL / WSDL »).
 Un contrat est une API avec ses versions : déposées (rangées sous `contrats/`) ou
 marquées depuis raw (la copie que la collecte tient à jour, jamais recopiée). Les
 contrôles se font à la lecture ; une cible de raw disparue est signalée, pas
-supprimée.
+supprimée. Raw est en base (epic « Raw hors du dépôt de travail », ticket fe9b62bd) :
+la vue ne porte que le manifeste de la source, jamais de fichier sous
+`sources/<source>/raw/`.
 """
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -21,12 +23,16 @@ from ossie_studio.contrats.format import (
     ContractVersion,
     add_document,
     check_deposit,
+    clean_version_name,
     contract_dir,
     delete_contract,
     deposit_version,
     detect_format,
     dump_contract,
+    next_version_name,
     parse_contract,
+    propose_version,
+    read_content,
     read_contracts,
     remove_document,
     remove_version,
@@ -34,6 +40,12 @@ from ossie_studio.contrats.format import (
     save_document_text,
     suggest_version_name,
     version_content_path,
+)
+from ossie_studio.contrats.raw import (
+    RawContracts,
+    db_raw_contracts,
+    db_with_contents,
+    split_raw_path,
 )
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers.contract_copies import (
@@ -43,8 +55,8 @@ from ossie_studio.parsers.contract_copies import (
     copy_names,
 )
 from ossie_studio.sources.collect import SourceCollector
-from ossie_studio.sources.exclusion_prune import prune_excluded_raw
-from tests.draft_helpers import view_dir
+from ossie_studio.sources.exclusion_prune import prune_excluded
+from ossie_studio.sources.raw_store import db_list_raw_objects
 from tests.test_collect_service import _base_branch, _make_bare_with, _push, setup
 from tests.test_contracts_graphql_wsdl import _SDL, _WSDL11
 
@@ -82,29 +94,42 @@ _COMMANDES = Contract(
 
 
 def _source(root: Path, slug: str) -> Path:
-    """Une source Git de l'espace : son manifeste et son répertoire raw."""
+    """Une source Git de l'espace dans la vue : son seul manifeste (raw est en base)."""
     base = root / "sources" / slug
-    (base / "raw").mkdir(parents=True, exist_ok=True)
+    base.mkdir(parents=True, exist_ok=True)
     (base / "manifest.yaml").write_text(f"slug: {slug}\ntype: git\n", encoding="utf-8")
-    return base / "raw"
+    return base
 
 
-def _raw_contract(raw: Path, source_path: str, content: str) -> None:
-    """Ce que la collecte tient dans raw : la copie intégrale et son index."""
+def _raw_contract(source_path: str, content: str) -> dict[str, str]:
+    """Ce que la collecte tient en base pour un contrat OpenAPI : la copie intégrale et
+    son index (chemins relatifs à raw/)."""
     [rel] = copy_names([source_path]).values()
-    (raw / "contracts" / rel).parent.mkdir(parents=True, exist_ok=True)
-    (raw / "contracts" / rel).write_text(content, encoding="utf-8")
     index = {"version": 1, "contracts": [{"path": rel, "source": source_path}]}
-    (raw / OPENAPI_COPIES.index).write_text(json.dumps(index), encoding="utf-8")
+    return {f"contracts/{rel}": content, OPENAPI_COPIES.index: json.dumps(index)}
+
+
+_V2 = _OPENAPI_V1.replace("1.0.0", "2.0.0")
+
+
+def _raw(**changes: str | None) -> RawContracts:
+    """Le raw de la source `depot-commandes`, en base : la copie de la v2 et le README
+    (`changes` : chemin relatif à raw/ → contenu, None pour le retirer)."""
+    files = {
+        **_raw_contract("api/v2/openapi.yaml", _V2),
+        "docs/docs/README.md": "# Commandes\n",
+    }
+    for rel, content in changes.items():
+        files.pop(rel, None)
+        if content is not None:
+            files[rel] = content
+    return RawContracts.from_files({"depot-commandes": files})
 
 
 def _space(tmp_path: Path) -> Path:
     """Un contrat complet : v1 déposée, v2 marquée depuis Git, trois documents."""
     root = tmp_path / "espace"
-    raw = _source(root, "depot-commandes")
-    _raw_contract(raw, "api/v2/openapi.yaml", _OPENAPI_V1.replace("1.0.0", "2.0.0"))
-    (raw / "docs" / "docs").mkdir(parents=True)
-    (raw / "docs" / "docs" / "README.md").write_text("# Commandes\n", encoding="utf-8")
+    _source(root, "depot-commandes")
     base = root / contract_dir("CTR-COMMANDES")
     (base / "versions").mkdir(parents=True)
     (base / "versions" / "v1.yaml").write_text(_OPENAPI_V1, encoding="utf-8")
@@ -115,8 +140,8 @@ def _space(tmp_path: Path) -> Path:
     return root
 
 
-def _codes(root: Path) -> list[tuple[str, str]]:
-    return [(p.code, p.detail) for p in read_contracts(root).problems]
+def _codes(root: Path, raw: RawContracts | None = None) -> list[tuple[str, str]]:
+    return [(p.code, p.detail) for p in read_contracts(root, raw or _raw()).problems]
 
 
 # --- lecture ---------------------------------------------------------------------
@@ -125,15 +150,24 @@ def _codes(root: Path) -> list[tuple[str, str]]:
 def test_contrat_depose_et_marque_se_lit_sans_erreur(tmp_path: Path) -> None:
     """Critère 1 (lecture) : versions déposée et marquée, documents rédigés et marqués."""
     root = _space(tmp_path)
-    read = read_contracts(root)
+    raw = _raw()
+    read = read_contracts(root, raw)
     assert read.problems == []
     assert read.contracts == [_COMMANDES]
     v1, v2 = _COMMANDES.versions
-    assert version_content_path(root, _COMMANDES, v1) == "contrats/ctr-commandes/versions/v1.yaml"
-    # La v2 se lit dans la copie que la collecte tient dans raw.
-    assert version_content_path(root, _COMMANDES, v2) == (
-        "sources/depot-commandes/raw/contracts/api/v2/contrat.full.openapi.yaml"
+    assert version_content_path(root, raw, _COMMANDES, v1) == (
+        "contrats/ctr-commandes/versions/v1.yaml"
     )
+    # La v2 se lit dans la copie que la collecte tient en base ; son chemin garde la
+    # forme `sources/<source>/raw/…`, et son contenu est celui de l'objet en base.
+    rel = version_content_path(root, raw, _COMMANDES, v2)
+    assert rel == "sources/depot-commandes/raw/contracts/api/v2/contrat.full.openapi.yaml"
+    assert read_content(root, raw, rel) == _V2.encode("utf-8")
+    assert not (root / "sources/depot-commandes/raw").exists()
+    # Raw inconnu ici (aucun accès à la base) : rien n'est vérifié ni signalé — inconnu
+    # n'est pas absent.
+    assert read_contracts(root).problems == []
+    assert version_content_path(root, None, _COMMANDES, v2) is None
 
 
 def test_manifeste_tel_que_decrit_par_le_ticket() -> None:
@@ -146,17 +180,23 @@ def test_manifeste_tel_que_decrit_par_le_ticket() -> None:
 def test_cible_git_disparue_signalee_le_contrat_reste(tmp_path: Path) -> None:
     """Critère 3 : la version est signalée, rien n'est supprimé."""
     root = _space(tmp_path)
-    raw = root / "sources/depot-commandes/raw"
-    (raw / OPENAPI_COPIES.index).write_text('{"version": 1, "contracts": []}', encoding="utf-8")
-    (raw / "docs/docs/README.md").unlink()
-    assert _codes(root) == [
+    # L'objet n'est plus en base (la collecte ne l'a plus trouvé) : signalé.
+    raw = _raw(
+        **{OPENAPI_COPIES.index: '{"version": 1, "contracts": []}'}, **{"docs/docs/README.md": None}
+    )
+    assert _codes(root, raw) == [
         ("contract_version_raw_missing", "api/v2/openapi.yaml"),
         ("contract_document_raw_missing", "docs/README.md"),
     ]
-    assert read_contracts(root).contracts == [_COMMANDES]
-    # La source elle-même a disparu : signalé aussi.
+    assert read_contracts(root, raw).contracts == [_COMMANDES]
+    # Signalement non bloquant : le manifeste s'écrit toujours.
+    assert save_contract(root, _COMMANDES, create=False) == []
+    # La source elle-même a disparu de la vue (son raw a beau être en base) : erreur.
     (root / "sources/depot-commandes/manifest.yaml").unlink()
     assert ("contract_version_source_missing", "depot-commandes") in _codes(root)
+    assert ("contract_version_source_missing", "depot-commandes") in [
+        (p.code, p.detail) for p in read_contracts(root).problems
+    ]
 
 
 @pytest.mark.parametrize(
@@ -237,9 +277,9 @@ def test_creer_deposer_rediger_retirer(tmp_path: Path) -> None:
     assert replaced
 
     for key in ("auth", "erreurs", "quotas", "faq"):
-        add_document(root, "CTR-COLIS", ContractDocument(key, f"Sujet {key}"))
+        add_document(root, RawContracts(), "CTR-COLIS", ContractDocument(key, f"Sujet {key}"))
     with pytest.raises(ContractError) as exc:
-        add_document(root, "CTR-COLIS", ContractDocument("auth", "Encore"))
+        add_document(root, RawContracts(), "CTR-COLIS", ContractDocument("auth", "Encore"))
     assert exc.value.code == "contract_document_duplicate"
     # Ajouté, un document rédigé a son fichier (vide), pour être rédigé ensuite.
     assert (root / "contrats/ctr-colis/documents/faq.md").read_text("utf-8") == ""
@@ -308,9 +348,7 @@ def test_noms_des_copies_par_format() -> None:
         "api/s.graphql": "api/s.graphql.contrat.full.graphql",
         "api/s.json": "api/s.json.contrat.full.graphql.json",
     }
-    assert copy_names(["c.wsdl"], kind=WSDL_COPIES) == {
-        "c.wsdl": "contrat.full.wsdl"
-    }
+    assert copy_names(["c.wsdl"], kind=WSDL_COPIES) == {"c.wsdl": "contrat.full.wsdl"}
 
 
 # --- avec une vraie collecte -----------------------------------------------------
@@ -328,7 +366,6 @@ async def _collect(collector: SourceCollector, space: GitSpace, url: str):  # ty
         source_branch="main",
         source_username="x",
         source_token=None,
-        author_name="a@a",
         author_email="a@a",
         force=False,
         parsers=["openapi", "graphql", "wsdl"],
@@ -340,7 +377,8 @@ async def test_la_version_git_suit_la_collecte(
 ) -> None:
     """Critères 1 et 2 : la version marquée suit le contrat Git d'une collecte à
     l'autre, sans aucune écriture dans `contrats/` ; le fichier déposé n'est jamais
-    collecté dans raw."""
+    collecté dans raw. Le contenu se lit en base (ticket fe9b62bd) : la vue ne porte
+    que le manifeste de la source."""
     collector, space, tmp_path, _ = setup
     await _base_branch(collector, space)
     url, work = _make_bare_with(
@@ -357,58 +395,71 @@ async def test_la_version_git_suit_la_collecte(
         "CTR-SOAP", "SOAP", "wsdl", (ContractVersion("v1", source="api", path="soap/c.wsdl"),)
     )
 
-    def espace() -> Path:
-        """L'espace tel que l'écran le lit : `contrats/` et la source, dont raw est
-        celui que la collecte vient d'écrire dans le brouillon (lien, rien de copié)."""
-        root = tmp_path / "espace"
-        source = root / "sources" / "api"
-        source.mkdir(parents=True, exist_ok=True)
-        (source / "manifest.yaml").write_text("slug: api\n", encoding="utf-8")
-        (source / "raw").unlink(missing_ok=True)
-        (source / "raw").symlink_to(view_dir(tmp_path, space) / "sources" / "api" / "raw")
-        return root
+    # L'espace tel que l'écran le lit : `contrats/` et le manifeste de la source ; raw
+    # est celui que la collecte vient d'inscrire en base.
+    root = tmp_path / "espace"
+    _source(root, "api")
 
-    def content(root: Path, c: Contract) -> str:
-        rel = version_content_path(root, c, c.versions[0])
-        assert rel is not None
-        return (root / rel).read_text(encoding="utf-8")
+    async def content(c: Contract) -> str:
+        async with collector._pool.acquire() as conn:
+            raw = await db_raw_contracts(conn, space.id)
+            rel = version_content_path(root, raw, c, c.versions[0])
+            assert rel is not None
+            found = split_raw_path(rel)
+            assert found is not None
+            loaded = await db_with_contents(conn, space.id, raw, [found])
+        data = read_content(root, loaded, rel)
+        assert data is not None
+        return data.decode("utf-8")
 
-    root = espace()
     assert save_contract(root, contract, create=True) == []
-    assert "version: 1.0.0" in content(root, contract)
-    assert content(root, soap) == _WSDL11
+    assert "version: 1.0.0" in await content(contract)
+    assert await content(soap) == _WSDL11
     manifest = (root / "contrats/ctr-commandes/contrat.yaml").read_bytes()
 
     (work / "api/v2/openapi.yaml").write_text(_OPENAPI_V1.replace("1.0.0", "1.1.0"), "utf-8")
     _push(work)
     await _collect(collector, space, url)
-    root = espace()
-    assert "version: 1.1.0" in content(root, contract)
-    assert read_contracts(root).problems == []
-    # Aucune écriture dans `contrats/` ; rien de `contrats/` dans raw.
+    assert "version: 1.1.0" in await content(contract)
+    async with collector._pool.acquire() as conn:
+        raw = await db_raw_contracts(conn, space.id)
+        objects = await db_list_raw_objects(conn, space.id, "api", with_content=False)
+    assert read_contracts(root, raw).problems == []
+    # Aucune écriture dans `contrats/` ; rien de `contrats/` dans raw ; aucun fichier
+    # raw dans la vue lue.
     assert (root / "contrats/ctr-commandes/contrat.yaml").read_bytes() == manifest
-    assert not any("contrats" in p.parts for p in (root / "sources/api/raw").rglob("*"))
+    assert not any("contrats" in PurePosixPath(o.path).parts for o in objects)
+    assert not (root / "sources/api/raw").exists()
 
 
-def test_exclure_un_repertoire_retire_les_copies_de_tous_les_formats(tmp_path: Path) -> None:
-    root = tmp_path / "espace"
-    raw = _source(root, "depot")
+def test_exclure_un_repertoire_retire_les_copies_de_tous_les_formats() -> None:
+    # La règle de l'exclusion, sur l'état raw d'une source en base (ticket 1e5b3664).
+    files: dict[str, str] = {}
     for kind, source in ((GRAPHQL_COPIES, "api/s.graphql"), (WSDL_COPIES, "soap/c.wsdl")):
         [rel] = copy_names([source], kind=kind).values()
-        (raw / "contracts" / rel).parent.mkdir(parents=True, exist_ok=True)
-        (raw / "contracts" / rel).write_text("x", encoding="utf-8")
+        files[f"contracts/{rel}"] = "x"
         index = {"version": 1, "contracts": [{"path": rel, "source": source}]}
-        (raw / kind.index).write_text(json.dumps(index), encoding="utf-8")
-    removed = prune_excluded_raw(root, "depot", ["api"])
-    assert removed == ["contracts/api/contrat.full.graphql"]
-    assert (raw / "contracts/soap/contrat.full.wsdl").is_file()
+        files[kind.index] = json.dumps(index)
+    pruned = prune_excluded(files, ["api"])
+    assert pruned.removed == ["contracts/api/contrat.full.graphql"]
+    assert "contracts/soap/contrat.full.wsdl" in files
+    assert set(pruned.rewritten) == {GRAPHQL_COPIES.index}
 
 
 def test_nom_de_version_propose() -> None:
+    """Ticket ac698745 : la version lue dans le fichier (`info.version` telle quelle,
+    nettoyée), sinon la suivante de la dernière du contrat."""
     openapi = Contract("CTR-A", "A", "openapi", (ContractVersion("v1", file="versions/v1.yaml"),))
-    assert suggest_version_name(openapi, _OPENAPI_V1.replace("1.0.0", "4.2.0").encode()) == "v4"
+    declared = _OPENAPI_V1.replace("1.0.0", "2.3.0").encode()
+    assert propose_version(openapi, declared) == ("2.3.0", "file")
     # Version déclarée déjà prise : proposée quand même (remplacement à confirmer).
-    assert suggest_version_name(openapi, _OPENAPI_V1.encode()) == "v1"
+    assert suggest_version_name(openapi, _OPENAPI_V1.encode()) == "1.0.0"
+    # Caractères refusés dans un nom de version : nettoyés.
+    beta = _OPENAPI_V1.replace("1.0.0", "'2.0 Beta'").encode()
+    assert propose_version(openapi, beta) == ("2.0-beta", "file")
+    # Vide ou absente : version suivante.
+    empty = _OPENAPI_V1.replace("1.0.0", "''").encode()
+    assert propose_version(openapi, empty) == ("v2", "next")
     graphql = Contract(
         "CTR-G",
         "G",
@@ -418,4 +469,23 @@ def test_nom_de_version_propose() -> None:
             ContractVersion("v3", source="s", path="p"),
         ),
     )
-    assert suggest_version_name(graphql, _SDL.encode()) == "v2"
+    # La plus haute est v3 : v4.
+    assert propose_version(graphql, _SDL.encode()) == ("v4", "next")
+
+
+def test_version_suivante() -> None:
+    def versions(*names: str) -> Contract:
+        return Contract(
+            "C",
+            "C",
+            "graphql",
+            tuple(ContractVersion(n, file=f"versions/{n}.graphql") for n in names),
+        )
+
+    assert next_version_name(versions()) == "v1"
+    assert next_version_name(versions("v1", "v2")) == "v3"
+    assert next_version_name(versions("1.4.0")) == "1.5.0"
+    assert next_version_name(versions("1.4", "1.10")) == "1.11"
+    assert next_version_name(versions("beta")) == "v1"
+    assert clean_version_name("  ") == ""
+    assert clean_version_name("V2.0") == "v2.0"

@@ -307,23 +307,30 @@ async def test_adresse_publique_de_la_page_prioritaire_et_sans_redemarrage(
     client: AsyncClient, app: FastAPI, ready: FakeListmonk
 ) -> None:
     """Ticket 8d42cd94 : l'adresse réglée sur la page sert aussitôt aux liens des mails et
-    à l'URL de retour OIDC ; vidée, la configuration (PUBLIC_BASE_URL) reprend."""
+    à l'URL de retour OIDC ; vidée, la configuration (PUBLIC_BASE_URL) reprend. Réglée sur
+    la page Paramètres depuis le 03/12/2026 (route `/api/public-url`)."""
     from ossie_studio.signup import public_url
 
     await login_admin(client)
-    current = (await client.get("/api/signup/settings")).json()
-    fields = ("signup_enabled", "allowed_domains", "profile_id", "reset_enabled", "link_minutes")
-    body = {k: current[k] for k in fields}
-    bad = await client.put(
-        "/api/signup/settings", json={**body, "public_url": "https://x.fr/chemin"}
-    )
+    bad = await client.put("/api/public-url", json={"public_url": "https://x.fr/chemin"})
+    assert bad.status_code == 400
     assert "signup_public_url_invalid" in bad.json()["error_args"]["fields"]
-    saved = await client.put(
-        "/api/signup/settings", json={**body, "public_url": "https://ossie.exemple.org/"}
-    )
+    saved = await client.put("/api/public-url", json={"public_url": "https://ossie.exemple.org/"})
     assert saved.json()["public_url"] == "https://ossie.exemple.org"
     assert saved.json()["public_url_source"] == "page"
     assert app.state.settings.public_base_url == "https://ossie.exemple.org"
+    assert (await client.get("/api/public-url")).json()["public_url"] == (
+        "https://ossie.exemple.org"
+    )
+    # La page Inscriptions la montre en lecture, et son enregistrement n'y touche plus.
+    current = (await client.get("/api/signup/settings")).json()
+    assert current["public_url_effective"] == "https://ossie.exemple.org"
+    fields = ("signup_enabled", "allowed_domains", "profile_id", "reset_enabled", "link_minutes")
+    body = {k: current[k] for k in fields}
+    kept = await client.put("/api/signup/settings", json=body)
+    assert kept.json()["public_url"] == "https://ossie.exemple.org"
+    stale = await client.put("/api/signup/settings", json={**body, "public_url": ""})
+    assert stale.status_code == 422  # le champ n'existe plus sur cette route
     await client.post("/api/logout")
     await client.post(
         "/api/auth/signup",
@@ -333,6 +340,6 @@ async def test_adresse_publique_de_la_page_prioritaire_et_sans_redemarrage(
     assert link.startswith("https://ossie.exemple.org/inscription/confirmer?jeton=")
     # Vidée : la configuration reprend (ici vide), puis l'adresse relevée.
     await login_admin(client)
-    cleared = await client.put("/api/signup/settings", json={**body, "public_url": ""})
+    cleared = await client.put("/api/public-url", json={"public_url": ""})
     assert cleared.json()["public_url_source"] == "relevee"
     assert app.state.settings.public_base_url == public_url.configured(app) == ""

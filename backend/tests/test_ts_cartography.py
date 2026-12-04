@@ -233,7 +233,6 @@ async def _collect(collector: SourceCollector, space: GitSpace, url: str):  # ty
         source_branch="main",
         source_username="x",
         source_token=None,
-        author_name="a@a",
         author_email="a@a",
         force=False,
         parsers=["typescript"],
@@ -272,7 +271,8 @@ async def test_collecte_modules_et_fonctions(
     assert {o.title for o in members[api_id]} == {"CommandesController", "Interne"}
     assert [o.title for o in members[schema_file(module_key(DOMAIN))]] == ["Commande"]
     # Sans changement : rien n'est réécrit.
-    assert (await _collect(collector, space, url)).local_commit is None
+    again = await _collect(collector, space, url)
+    assert (again.added, again.modified, again.deleted) == (0, 0, 0)
     # Le paquet web retiré : son module part.
     (work / WEB).unlink()
     _push(work)
@@ -307,7 +307,6 @@ async def test_modules_seulement_avec_le_parseur_du_langage(
             source_branch="main",
             source_username="x",
             source_token=None,
-            author_name="a@a",
             author_email="a@a",
             force=False,
             parsers=parsers,

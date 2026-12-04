@@ -14,9 +14,10 @@ Décisions de Gael (25 novembre 2026) :
   collecte ; le `<clé>.schema.yaml` reste du JSON Schema standard, **sans
   aucune méthode** ;
 - **`.view`** : `<clé du module>.view.yaml`, la personnalisation de l'affichage
-  (ancres des connecteurs pour commencer). Gael : « le fichier view est un
-  fichier qui n'est pas entièrement régénéré. Dedans on y fait des ajouts ou des
-  suppressions sur les objets qui arrivent ou les objets qui sont supprimés. »
+  (ancres des connecteurs pour commencer). Depuis la bascule de raw en base (ticket
+  1e5b3664), il ne garde que les ancres **choisies** à l'écran, travail humain rangé
+  dans Git hors de raw (`sources/<source>/views/`, voir `sources/module_views.py`) ;
+  les liens se calculent à la lecture depuis le module (`module_links`, `view_links`).
 
 **Appartenance** d'un objet à un module : elle n'est pas écrite (le module serait
 réécrit à chaque classe ajoutée). C'est une règle, appliquée à la lecture : le
@@ -278,36 +279,20 @@ def custom_links(text: str | None) -> dict[str, dict[str, Any]]:
 
 def set_view_link(text: str | None, target: str, link: Mapping[str, Any]) -> str | None:
     """Change l'entrée d'**un seul** lien d'un `.view.yaml` (ticket a1fd0663) ; les
-    autres entrées restent telles quelles, le fichier n'est jamais régénéré.
-    Rend le nouveau texte, ou None si rien ne change. Lève ConventionError
-    (« view_invalid ») si le fichier est illisible (il n'est pas écrasé) ou si
-    l'entrée donnée est mal formée."""
+    autres entrées restent telles quelles, le fichier n'est jamais régénéré. Il ne garde
+    que les ancres choisies (ticket 1e5b3664) : un lien remis à `auto` aux deux bouts
+    perd son entrée. Rend le nouveau texte, ou None si rien ne change. Lève
+    ConventionError (« view_invalid ») si le fichier est illisible (il n'est pas
+    écrasé) ou si l'entrée donnée est mal formée."""
     current = _read_view(text)
     if current is None:
         raise ConventionError("view_invalid", "unreadable .view.yaml: fix it by hand first")
-    updated = {**current, "links": {**current["links"], target: dict(link)}}
+    links = {key: entry for key, entry in current["links"].items() if key != target}
+    if dict(link) != DEFAULT_LINK:
+        links[target] = dict(link)
+    updated = {**current, "links": links}
     validate_view(updated)
+    if updated == current:
+        return None
     new_text = dump_schema(updated)
     return None if text is not None and new_text == text else new_text
-
-
-def sync_view(text: str | None, links: Iterable[str]) -> str | None:
-    """Met à jour un `.view.yaml` **par ajouts et suppressions**, jamais en le
-    régénérant : entrées des liens disparus retirées, entrées des liens nouveaux
-    ajoutées avec la valeur par défaut, les autres gardées telles quelles.
-
-    Rend le nouveau texte, ou None s'il n'y a rien à écrire (aucun changement, ou
-    fichier illisible : on ne l'écrase pas, il reste à corriger à la main)."""
-    current = _read_view(text)
-    if current is None:
-        return None
-    wanted = set(links)
-    stored: dict[str, Any] = current["links"]
-    kept = {target: entry for target, entry in stored.items() if target in wanted}
-    for target in wanted - set(kept):
-        kept[target] = dict(DEFAULT_LINK)
-    updated = {**current, "links": kept}
-    new_text = dump_schema(updated)
-    if text is not None and (updated == current or new_text == text):
-        return None
-    return new_text

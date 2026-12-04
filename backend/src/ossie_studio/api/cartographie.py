@@ -25,6 +25,7 @@ from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.catalog import ArchimateType, catalog
 from ossie_studio.cartographie.categories import Category, TypeCategories, cleaned
 from ossie_studio.cartographie.computed import Computed, RelationComputed
+from ossie_studio.cartographie.detail_documents import attached_documents
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.format import effective_details
 from ossie_studio.cartographie.indexed import IndexedCartographie
@@ -39,6 +40,7 @@ from ossie_studio.cartographie.model import (
     check_type,
     details_allowed,
     dump_type,
+    ordered_details,
     parse_relations,
     properties_schema,
     type_path,
@@ -54,6 +56,8 @@ from ossie_studio.cartographie.space import (
     repair_relations,
     save_type,
 )
+from ossie_studio.contrats.raw import db_raw_contracts
+from ossie_studio.definitions.properties import check_property_definitions
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.drafts.workdir import DraftWorkdir
@@ -81,9 +85,10 @@ class TypeBody(BaseModel):
     label: str = ""
     slug: str = ""
     archimate: str = ""
-    # Document de détail (`x-details`, tickets 2b16e67b et 53812186) : « », `bpmn`, `dmn`
-    # ou `sequence`, selon le type ArchiMate (`DETAIL_BASES`).
-    details: str = ""
+    # Documents de détail (`x-details`, tickets 2b16e67b, 53812186 et 2e089666) : `bpmn`,
+    # `dmn` ou `sequence`, selon le type ArchiMate (`DETAIL_BASES`) ; une valeur seule ou
+    # une liste ; « » ou vide : aucun.
+    details: str | list[str] = ""
 
 
 class CategoryBody(BaseModel):
@@ -176,7 +181,12 @@ async def cartographie_target(
     if branch is None or branch.space_id != space_id:
         raise ApiError("branch_not_found", status_code=404)
     space, username, token = await space_credentials(conn, crypto, space_id)
-    return CartographieTarget(workdir, space, branch.git_ref, username, token, user.email)
+    # Le raw de l'espace en base (ticket fe9b62bd) : relations Flux → contrats marqués
+    # depuis raw, et espace Contrats. Une empreinte par requête tant que raw ne change pas.
+    raw = await db_raw_contracts(conn, space_id)
+    return CartographieTarget(
+        workdir, space, branch.git_ref, username, token, user.email, contracts_raw=raw
+    )
 
 
 async def draft_states(
@@ -253,7 +263,7 @@ def _summaries(space: IndexedCartographie) -> list[dict[str, Any]]:
             "slug": slug,
             "title": str(fields.get("title") or ""),
             "archimate": str(fields.get("archimate") or ""),
-            "details": space.details_of(slug),
+            "details": list(space.details_of(slug)),
             "path": type_path(slug),
             "properties": int(fields.get("properties") or 0),
             "objects": counts.get(slug, 0),
@@ -308,7 +318,9 @@ def _candidate(body: TypeBody) -> CartoType:
     ]
     if fields:
         raise ApiError("invalid_request", status_code=400, fields=fields)
-    return CartoType(slug=slug, title=label, archimate=archimate, details=body.details.strip())
+    return CartoType(
+        slug=slug, title=label, archimate=archimate, details=ordered_details(body.details) or None
+    )
 
 
 @router.post("/types/apercu")
@@ -353,7 +365,7 @@ async def create_type(
         "title": created.title,
         "archimate": created.archimate,
         # Un type créé suit toujours `x-details` (le repère est posé s'il le faut).
-        "details": effective_details(created.archimate, created.details, migrated=True),
+        "details": list(effective_details(created.archimate, created.details, migrated=True)),
         "path": type_path(created.slug),
         "properties": len(created.properties),
         "objects": 0,
@@ -395,6 +407,7 @@ def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
         raise ApiError(
             "invalid_request", status_code=400, fields=["schema_relations"], keys=unreadable
         )
+    declared = schema.get(DETAILS_KEY)
     return CartoType(
         slug=slug,
         title=str(schema.get("title") or "").strip(),
@@ -403,7 +416,9 @@ def _from_schema(slug: str, schema: dict[str, Any]) -> CartoType:
         required=[str(r) for r in required],
         disabled=disabled,
         added=added,
-        details="" if schema.get(DETAILS_KEY) is None else str(schema[DETAILS_KEY]),
+        # Absent : les standards actuels sont gardés ; une liste vide les retire tous
+        # (ticket 2e089666).
+        details=None if declared in (None, "") else ordered_details(declared),
     )
 
 
@@ -424,7 +439,19 @@ def _constraints_payload(space: Cartographie, slug: str) -> list[dict[str, objec
     return sorted(out, key=lambda c: str(c["property"]))
 
 
-def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str, object]:
+def _read_type(root: Path, slug: str) -> tuple[Cartographie, list[dict[str, str]]]:
+    """La cartographie de la vue et les documents de détail rattachés aux objets du type
+    (ticket 2e089666), en une lecture."""
+    space = read_cartographie(root)
+    return space, [d.payload() for d in attached_documents(root, space, slug)]
+
+
+def _detail(
+    space: Cartographie,
+    slug: str,
+    states: dict[str, str],
+    documents: list[dict[str, str]] | None = None,
+) -> dict[str, object]:
     ctype = space.types.get(slug)
     if ctype is None:
         raise ApiError("carto_type_not_found", status_code=404, slug=slug)
@@ -437,8 +464,12 @@ def _detail(space: Cartographie, slug: str, states: dict[str, str]) -> dict[str,
         "slug": slug,
         "title": ctype.title,
         "archimate": ctype.archimate,
-        # Le document de détail effectif (ticket 2b16e67b) : `bpmn`, `dmn` ou « ».
-        "details": space.details_of(slug),
+        # Les standards de détail effectifs (tickets 2b16e67b et 2e089666) : `bpmn`, `dmn`,
+        # `sequence`, plusieurs ou aucun.
+        "details": list(space.details_of(slug)),
+        # Les documents de détail rattachés à ses objets (ticket 2e089666) : le bloc
+        # « Diagrammes associables » en donne le nombre par standard et mène à chacun.
+        "detail_documents": documents or [],
         "path": path,
         "document": ctype.document(),
         "yaml": dump_type(ctype),
@@ -521,13 +552,13 @@ async def get_type(
 ) -> dict[str, object]:
     """Un type de l'espace (vue de la personne) : son document, son YAML, le nombre
     de ses objets et, pour chaque propriété ajoutée, le nombre d'objets qui
-    l'utilisent."""
+    l'utilisent ; les documents de détail rattachés à ses objets."""
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
-        space = await target.cartographie()
+        space, documents = await target.read(lambda root: _read_type(root, slug))
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
-    return _detail(space, slug, await draft_states(conn, workdir, branch_id))
+    return _detail(space, slug, await draft_states(conn, workdir, branch_id), documents)
 
 
 def _save_type_following(
@@ -544,6 +575,9 @@ def _save_type_following(
     """Enregistre le type ; une propriété renommée l'est aussi dans ses objets
     (save_type) et ses imports, dans le même commit du brouillon (ticket 859579bb)."""
     before = read_cartographie(root).types.get(ctype.slug)
+    # Le renvoi d'une propriété à une définition du glossaire (ticket 0a62d480) : une clé
+    # que l'enregistrement introduit doit désigner une définition du brouillon.
+    check_property_definitions(root, ctype.slug, settings)
     saved = save_type(
         root,
         ctype,
@@ -611,13 +645,13 @@ async def save_type_route(
                 body.proprietes,
             ),
         )
-        space = await target.cartographie()
+        space, documents = await target.read(lambda root: _read_type(root, slug))
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     states = await draft_states(conn, workdir, branch_id)
-    return {**_detail(space, slug, states), "revision": revision}
+    return {**_detail(space, slug, states, documents), "revision": revision}
 
 
 @router.post("/types/{slug}/relations/correction")
@@ -638,14 +672,14 @@ async def repair_type_relations(
         fixed, revision = await target.write(
             f"corrige les relations du type {slug}", lambda root: repair_relations(root, slug)
         )
-        space = await target.cartographie()
+        space, documents = await target.read(lambda root: _read_type(root, slug))
     except CartographieError as exc:
         raise api_error(exc) from None
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     states = await draft_states(conn, workdir, branch_id)
     return {
-        **_detail(space, slug, states),
+        **_detail(space, slug, states, documents),
         "fixed": [problem_payload(p) for p in fixed],
         "revision": revision,
     }

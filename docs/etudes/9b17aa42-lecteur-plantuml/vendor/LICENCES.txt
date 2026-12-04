@@ -1,0 +1,24 @@
+Bibliothèques standard PlantUML embarquées par la démonstration (étude 9b17aa42).
+
+Le moteur @plantuml/core ne télécharge pas lui-même les bibliothèques (!include <C4/…>) :
+il appelle PLANTUML_STDLIB_LOADER, que lecteur-plantuml.js limite à ce dossier.
+Les deux fichiers ci-dessous sont des paquets prêts à charger dans le navigateur.
+
+Provenance
+  Fichiers copiés tels quels du paquet npm @matfsw/docusaurus-plantuml-plugin 1.8.18
+  (licence MIT), qui les génère depuis le dépôt plantuml/plantuml-stdlib
+  (commit bdbb819f). Copie faite le 3 décembre 2026.
+
+c4.min.js
+  contenu  : C4-PlantUML 2.13.0 (https://github.com/plantuml-stdlib/C4-PlantUML)
+  licence  : MIT
+  sha256   : 045e5bf1b197b0cd77517970c362dbb1d2819d45e0fff8b2b6cd3c49d024dd58
+
+archimate.min.js
+  contenu  : Archimate-PlantUML 3.2.2 (https://github.com/plantuml-stdlib/Archimate-PlantUML)
+  licence  : MIT
+  sha256   : cdbbc39ab7920a793b873f023cd6cdde30f80ff27c7ceceadef14717c2bd2ab6
+
+Le moteur lui-même (@plantuml/core 1.2026.10, licence MIT ; Graphviz compilé via Viz.js,
+licence EPL) n'est pas copié ici : preparer.sh l'installe dans node_modules/, à la version
+fixée par package-lock.json.

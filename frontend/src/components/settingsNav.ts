@@ -1,0 +1,63 @@
+import { IMPORT_CONTRACTS_PATH, IMPORT_CONTRACTS_READ } from '../imports/importContractPaths'
+
+/** Un item du menu principal. `to` absent = module pas encore construit. Plusieurs
+ * capacités : une seule suffit. `branch` : page d'une branche (le brouillon s'y écrit),
+ * même rangée sous « Réglages ». */
+export interface NavItem {
+  key: string
+  to?: string
+  capability?: string | string[]
+  prefix: string
+  branch?: boolean
+}
+
+/** La rubrique d'un réglage sur la page « Réglages ». */
+export type SettingsGroup = 'application' | 'access' | 'integrations'
+
+export interface SettingsItem extends NavItem {
+  to: string
+  group: SettingsGroup
+}
+
+/**
+ * La page qui rassemble tous les réglages (Gael, 04/12/2026 : « Enlève le menu
+ * Réglages. Le lien est désormais présent dans le menu de l'utilisateur. Ça amène sur
+ * une page de paramétrage qui contiendra tous les items de paramétrage »).
+ */
+export const SETTINGS_PATH = '/reglages'
+
+export const SETTINGS_GROUPS: SettingsGroup[] = ['application', 'access', 'integrations']
+
+// Tous les réglages, dans l'ordre de la page « Réglages » ; chacun n'y paraît que pour
+// qui a le droit de le lire.
+export const SETTINGS_NAV: SettingsItem[] = [
+  { key: 'navParameters', to: '/parametres', capability: 'settings:read', prefix: '/parametres', group: 'application' },
+  // Serveur de mail Listmonk (epic Inscription, ticket 97b00ec2).
+  { key: 'navMailServer', to: '/serveur-mail', capability: 'settings:read', prefix: '/serveur-mail', group: 'application' },
+  // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
+  { key: 'navSignup', to: '/inscriptions', capability: 'settings:read', prefix: '/inscriptions', group: 'application' },
+  { key: 'navHistory', to: '/historique', capability: 'audit:read', prefix: '/historique', group: 'application' },
+  // Licences des composants embarqués (ticket d66ecb98) : ouverte à tous.
+  { key: 'navLicences', to: '/licences', prefix: '/licences', group: 'application' },
+  { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users', group: 'access' },
+  { key: 'navTeams', to: '/teams', capability: 'users:read', prefix: '/teams', group: 'access' },
+  { key: 'navProfiles', to: '/profiles', capability: 'profiles:read', prefix: '/profiles', group: 'access' },
+  { key: 'navConnectors', to: '/oidc/connectors', capability: 'oidc:read', prefix: '/oidc', group: 'access' },
+  { key: 'navAgentProfiles', to: '/agent-profiles', capability: 'agent_profiles:read', prefix: '/agent-profiles', group: 'access' },
+  { key: 'navApiKeys', to: '/api-keys', capability: 'api_keys:read', prefix: '/api-keys', group: 'access' },
+  // Compagnons acceptés sur l'application (epic « Compagnons », ticket b4ebfb45).
+  { key: 'navCompanions', to: '/compagnons', capability: 'companions:read', prefix: '/compagnons', group: 'access' },
+  { key: 'navSecrets', to: '/secrets', capability: 'secrets:read', prefix: '/secrets', group: 'integrations' },
+  { key: 'navForges', to: '/forges', capability: 'connections:read', prefix: '/forges', group: 'integrations' },
+  { key: 'navParsingPlugins', to: '/parsing', capability: 'parsing:read', prefix: '/parsing', group: 'integrations' },
+  // Contrats d'import (ticket 7b164d3f, epic « Imports par API ») : rangés dans la
+  // branche, ils suivent les droits des imports (référentiels ou cartographie).
+  {
+    key: 'navImportConnectors',
+    to: IMPORT_CONTRACTS_PATH,
+    capability: IMPORT_CONTRACTS_READ,
+    prefix: IMPORT_CONTRACTS_PATH,
+    branch: true,
+    group: 'integrations',
+  },
+]

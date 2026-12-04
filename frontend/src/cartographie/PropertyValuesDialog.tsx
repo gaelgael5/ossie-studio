@@ -1,34 +1,57 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { api } from '../apiClient'
 import { errorMessages } from '../errors'
-import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { Dialog } from './DialogParts'
+import {
+  type Candidate,
+  type Scalar,
+  CompleteSection,
+  CreateSection,
+  asKey,
+  candidates,
+  compared,
+  keyType,
+  useReferentielCodes,
+} from './ExhaustiveReferentiel'
 
 // « Voir l'exhaustivité de la propriété » (ticket f16cdab5, Gael : « une synthèse de
 // toutes les valeurs de la propriété. je peux cocher les cases et avec un bouton
 // transformer ça en nouveau référentiel d'architecture pour après spécifier la
 // contrainte »). Les valeurs viennent du serveur (objets du type, brouillon compris) ;
-// le référentiel créé a pour clé `code`, du type de la propriété, pour que la
-// contrainte qui suit soit acceptée (le champ « Contrainte » refuse une clé d'un autre
-// type que la propriété).
+// la section du bas (créer ou compléter un référentiel) est dans ExhaustiveReferentiel.
 
-type Scalar = string | number | boolean
-
-/** La clé du référentiel : du type de la propriété (un tableau : celui de ses éléments). */
-function keyType(propertyType: string): 'string' | 'integer' | 'number' {
-  return propertyType === 'integer' || propertyType === 'number' ? propertyType : 'string'
+interface Row {
+  value: Scalar
+  count: number
+  /** Les autres graphies regroupées sous cette ligne (sans la casse). */
+  others: string[]
 }
 
-/** La valeur telle qu'elle s'écrit dans le référentiel ; null : impossible (un texte
- *  dans une propriété numérique ne peut pas devenir une clé numérique). */
-function asKey(value: Scalar, type: 'string' | 'integer' | 'number'): Scalar | null {
-  if (type === 'string') return String(value)
-  if (typeof value !== 'number') return null
-  return type === 'integer' && !Number.isInteger(value) ? null : value
+/** Les valeurs qui ne diffèrent que par la casse en une ligne (ticket 3a0d04cc, Gael :
+ * « avoir une coche pour être case sensitive » ; « Imad ELHAMDI » et « Imad Elhamdi »
+ * sont la même personne). La ligne prend la graphie la plus fréquente, à égalité la
+ * première dans l'ordre des caractères (« Java » avant « java ») ; son nombre est la
+ * somme. Les accents comptent toujours (« Gaël » ≠ « Gael ») : seule la casse est
+ * ignorée, ce que fait `toLocaleLowerCase` (« É » = « é »). */
+export function groupByCase(rows: { value: Scalar; count: number }[]): Row[] {
+  const groups = new Map<string, { value: Scalar; count: number }[]>()
+  for (const r of rows) {
+    const key = typeof r.value === 'string' ? `s:${r.value.toLocaleLowerCase()}` : JSON.stringify(r.value)
+    groups.set(key, [...(groups.get(key) ?? []), r])
+  }
+  return [...groups.values()].map((variants) => {
+    const [first, ...rest] = [...variants].sort((a, b) =>
+      b.count !== a.count ? b.count - a.count : String(a.value) < String(b.value) ? -1 : 1,
+    )
+    return {
+      value: (first as { value: Scalar }).value,
+      count: variants.reduce((sum, v) => sum + v.count, 0),
+      others: rest.map((v) => String(v.value)),
+    }
+  })
 }
 
 export function PropertyValuesDialog({
@@ -40,6 +63,7 @@ export function PropertyValuesDialog({
   propertyType,
   canCreate,
   onCreated,
+  onCompleted,
   onClose,
 }: {
   spaceId: string
@@ -52,47 +76,48 @@ export function PropertyValuesDialog({
   /** Droit d'écrire les référentiels : sans lui, la synthèse se lit seulement. */
   canCreate: boolean
   onCreated: (referentiel: string) => void
+  /** Un référentiel existant complété (ticket 63337cf5) : la contrainte est pré-remplie
+   *  vers lui, la fenêtre reste ouverte pour montrer ce qui a été ajouté. */
+  onCompleted?: (referentiel: string) => void
   onClose: () => void
 }) {
   const { t } = useTranslation()
-  const queryClient = useQueryClient()
   const values = useQuery({
     queryKey: ['carto-property-values', spaceId, branchId, typeSlug, property],
     queryFn: () => api.getCartoPropertyValues(spaceId, branchId, typeSlug, property),
   })
-  const rows = useMemo(() => values.data?.values ?? [], [values.data])
+  const type = keyType(propertyType)
+  // « Sensible à la casse » (ticket 3a0d04cc) : cochée par défaut, la liste est celle du
+  // serveur ; décochée, les graphies d'une même valeur sont regroupées. Seulement pour
+  // une propriété texte : un nombre ou un booléen n'a pas de casse.
+  const caseApplies = type === 'string' && propertyType !== 'boolean'
+  const [caseSensitive, setCaseSensitive] = useState(true)
+  const rows = useMemo<Row[]>(() => {
+    const raw = values.data?.values ?? []
+    return caseSensitive || !caseApplies ? raw.map((r) => ({ ...r, others: [] })) : groupByCase(raw)
+  }, [values.data, caseSensitive, caseApplies])
   // Les valeurs décochées (toutes cochées au départ) : un index stable même si la
   // liste est relue.
   const [unchecked, setUnchecked] = useState<Set<string>>(new Set())
   const id = (v: Scalar) => JSON.stringify(v)
-  const type = keyType(propertyType)
   const picked = rows.filter((r) => !unchecked.has(id(r.value)))
   const keys = [...new Map(picked.map((r) => asKey(r.value, type)).filter((k): k is Scalar => k !== null).map((k) => [id(k), k])).values()]
-  const pair = useLabelSlug({ label: propertyTitle })
-  const create = useMutation({
-    mutationFn: async () => {
-      const slug = pair.finalSlug
-      const ref = await api.createReferentiel(spaceId, branchId, { label: pair.label.trim(), slug })
-      if (type !== 'string') {
-        const model = ref.model as Record<string, unknown>
-        const props = (model.properties ?? {}) as Record<string, Record<string, unknown>>
-        await api.saveReferentielModel(spaceId, branchId, slug, {
-          ...model,
-          properties: { ...props, code: { ...props.code, type } },
-        })
-      }
-      await api.saveReferentielValues(spaceId, branchId, slug, keys.map((code) => ({ code })))
-      return slug
-    },
-    onSuccess: async (slug) => {
-      await Promise.all(
-        ['carto-constraint-targets', 'referentiels', 'draft', 'draftChanges'].map((k) =>
-          queryClient.invalidateQueries({ queryKey: [k] }),
-        ),
-      )
-      onCreated(slug)
-    },
+  const [mode, setMode] = useState<'create' | 'complete'>('create')
+  const [target, setTarget] = useState<Candidate | null>(null)
+  const targets = useQuery({
+    queryKey: ['carto-constraint-targets', spaceId, branchId, typeSlug],
+    queryFn: () => api.getCartoConstraintTargets(spaceId, branchId, typeSlug),
+    enabled: canCreate,
   })
+  const list = candidates(targets.data, type)
+  const codes = useReferentielCodes(spaceId, branchId, mode === 'complete' ? target : null)
+  const present = codes ? new Set(codes.map((c) => compared(c, caseSensitive))) : null
+  const missing = present ? keys.filter((k) => !present.has(compared(k, caseSensitive))) : null
+  const mark = (value: Scalar) => {
+    const k = asKey(value, type)
+    if (!present || k === null) return null
+    return present.has(compared(k, caseSensitive)) ? t('cartoExhaustivePresent') : t('cartoExhaustiveToAdd')
+  }
   const allChecked = unchecked.size === 0
   const title = t('cartoExhaustiveTitle', { name: propertyTitle })
   return (
@@ -110,6 +135,20 @@ export function PropertyValuesDialog({
               .filter(Boolean)
               .join(' · ')}
           </p>
+          {caseApplies && rows.length > 0 ? (
+            <label className="row small">
+              <input
+                type="checkbox"
+                checked={caseSensitive}
+                onChange={() => {
+                  setCaseSensitive((v) => !v)
+                  // La liste change de lignes : toutes les cases repartent cochées.
+                  setUnchecked(new Set())
+                }}
+              />
+              {t('cartoExhaustiveCaseSensitive')}
+            </label>
+          ) : null}
           {rows.length === 0 ? (
             <p className="empty-note">{t('cartoExhaustiveNone')}</p>
           ) : (
@@ -127,12 +166,14 @@ export function PropertyValuesDialog({
                     </th>
                     <th>{t('cartoExhaustiveValue')}</th>
                     <th className="num">{t('cartoExhaustiveCount')}</th>
+                    {present ? <th>{t('cartoExhaustiveState')}</th> : null}
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((r) => {
                     const key = id(r.value)
                     const label = String(r.value)
+                    const state = mark(r.value)
                     return (
                       <tr key={key}>
                         <td className="carto-exhaustive-check">
@@ -150,8 +191,14 @@ export function PropertyValuesDialog({
                             }
                           />
                         </td>
-                        <td>{label}</td>
+                        <td>
+                          {label}
+                          {r.others.length > 0 ? (
+                            <div className="muted small">{t('cartoExhaustiveAlso', { values: r.others.join(', ') })}</div>
+                          ) : null}
+                        </td>
                         <td className="num">{r.count}</td>
+                        {present ? <td className="small muted">{state}</td> : null}
                       </tr>
                     )
                   })}
@@ -160,28 +207,48 @@ export function PropertyValuesDialog({
             </div>
           )}
           {canCreate && rows.length > 0 ? (
-            <section className="stack carto-exhaustive-create" aria-label={t('cartoExhaustiveCreateTitle')}>
-              <h3 className="carto-detail-title">{t('cartoExhaustiveCreateTitle')}</h3>
-              <p className="field-hint">{t('cartoExhaustiveCreateHint')}</p>
-              <LabelSlugFields
-                idPrefix="carto-exhaustive-ref"
-                state={pair}
-                labelText={t('cartoExhaustiveRefLabel')}
-                slugText={t('cartoExhaustiveRefSlug')}
-              />
-              <ErrorList messages={create.error ? errorMessages(t, create.error) : []} />
-              <div className="row">
-                <BusyButton
-                  type="button"
-                  className="btn btn-primary"
-                  busy={create.isPending}
-                  busyText={t('cartoExhaustiveCreateBusy')}
-                  disabled={keys.length === 0 || !pair.label.trim() || !pair.finalSlug}
-                  onClick={() => create.mutate()}
-                >
-                  {t('cartoExhaustiveCreate', { count: keys.length })}
-                </BusyButton>
+            <section className="stack carto-exhaustive-create" aria-label={t('cartoExhaustiveRefSection')}>
+              <h3 className="carto-detail-title">{t('cartoExhaustiveRefSection')}</h3>
+              <div className="row" role="radiogroup" aria-label={t('cartoExhaustiveRefSection')}>
+                <label className="row small">
+                  <input type="radio" checked={mode === 'create'} onChange={() => setMode('create')} />
+                  {t('cartoExhaustiveModeCreate')}
+                </label>
+                <label className="row small">
+                  <input
+                    type="radio"
+                    checked={mode === 'complete'}
+                    disabled={list.length === 0}
+                    onChange={() => setMode('complete')}
+                  />
+                  {t('cartoExhaustiveModeComplete')}
+                </label>
+                {targets.data && list.length === 0 ? (
+                  <span className="muted small">{t('cartoExhaustiveCompleteNoTarget')}</span>
+                ) : null}
               </div>
+              {mode === 'create' ? (
+                <CreateSection
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  type={type}
+                  keys={keys}
+                  propertyTitle={propertyTitle}
+                  onCreated={onCreated}
+                />
+              ) : (
+                <CompleteSection
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  list={list}
+                  target={target}
+                  onTarget={setTarget}
+                  keys={keys}
+                  missing={missing}
+                  caseSensitive={caseSensitive}
+                  onCompleted={onCompleted ?? onCreated}
+                />
+              )}
             </section>
           ) : null}
         </>

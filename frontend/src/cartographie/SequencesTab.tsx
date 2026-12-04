@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoSequenceSummary } from '../apiClient'
+import type { CartoSequenceSummary, CartoTypeSummary } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -11,6 +11,7 @@ import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { cartoObjectPath } from './ObjectsTab'
 import { SequencePreview } from './SequencePreview'
+import { AttachableTypes, useTypesAccepting } from './detailStandards'
 
 // Écran Séquences de la Cartographie (epic « Cartographie — diagrammes de séquence »),
 // repris de l'écran Décisions : les diagrammes de séquence en vignettes, avec l'aperçu de
@@ -61,6 +62,8 @@ export function SequencesTab({
       )
     },
   })
+  // Les types auxquels une séquence se rattache (ticket 2e089666) : en tête et sur chaque vignette.
+  const accepting = useTypesAccepting(spaceId, branchId, 'sequence')
   const needle = asciiLower(search.trim())
   const shown = sequences
     .filter((s) => !needle || asciiLower(`${s.name} ${s.key} ${s.detail_of?.name ?? ''}`).includes(needle))
@@ -68,6 +71,7 @@ export function SequencesTab({
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key))
   return (
     <>
+      <AttachableTypes standard="sequence" types={accepting} />
       <div className="panel carto-filters carto-object-filters">
         <div className="carto-filter-row">
           <input
@@ -102,6 +106,7 @@ export function SequencesTab({
           <SequenceCard
             key={s.key}
             sequence={s}
+            accepting={accepting}
             deleting={remove.isPending && remove.variables === s.key}
             onDelete={editable ? () => remove.mutate(s.key) : null}
             onAttach={editable ? () => onAttach(s) : null}
@@ -124,11 +129,13 @@ export function SequencesTab({
 
 function SequenceCard({
   sequence,
+  accepting,
   deleting,
   onDelete,
   onAttach,
 }: {
   sequence: CartoSequenceSummary
+  accepting: CartoTypeSummary[] | undefined
   deleting: boolean
   onDelete: (() => void) | null
   onAttach: (() => void) | null
@@ -165,12 +172,15 @@ function SequenceCard({
         ) : (
           <p className="carto-model-warn">{t('cartoSequenceUnattached')}</p>
         )}
+        <AttachableTypes standard="sequence" types={accepting} compact />
         {sequence.errors > 0 ? <p className="carto-model-warn">{t('cartoModelProblems', { count: sequence.errors })}</p> : null}
         <div className="carto-chips">
           <span className="carto-prop-chip">{t('cartoSequenceParticipantsCount', { count: sequence.participants_count })}</span>
           <span className="carto-prop-chip">{t('cartoSequenceMessagesCount', { count: sequence.messages_count })}</span>
           <span className="carto-prop-chip">{t('cartoSequenceParticipantsLinked', { count: sequence.participants_linked })}</span>
           <span className="carto-prop-chip">{t('cartoSequenceMessagesLinked', { count: sequence.messages_linked })}</span>
+          {/* Les objets liés au diagramme entier (`diagram.references`, ticket d5c307a2). */}
+          <span className="carto-prop-chip">{t('cartoSequenceObjectsLinked', { count: sequence.references_count ?? 0 })}</span>
         </div>
       </div>
       <div className="carto-card-foot">

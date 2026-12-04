@@ -7,6 +7,11 @@ perdu…) et les signale par une `PrimitiveError` nommée.
 
 Les lectures d'une branche passent par `branch.open_branch` (vue `draft` ou
 `published`, marque `unpublished` de ce qui vient du brouillon).
+
+Raw vit en base, par espace (epic « Raw hors du dépôt de travail », tickets 8e38a05e et
+69c297b7) : la curation de l'agent (détail d'un asset, revue) lit l'objet raw en base par
+le service de l'écran (`sources/curation_actions.py`), l'asset et les règles de tri dans
+la vue lue ; rien n'est lu sous `sources/<source>/raw/` du dépôt.
 """
 
 from __future__ import annotations
@@ -33,18 +38,16 @@ from ossie_studio.mcp_surface.branch import (
 )
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.models import SpaceBranch, User
+from ossie_studio.sources import curation_actions
 from ossie_studio.sources.asset_files import extend_name
-from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import (
     ReviewResult,
-    build_review,
-    get_object_detail,
     is_schema_file,
-    published_raw,
     read_enrichment,
-    read_source_trees,
+    read_object_detail,
     read_tri_rules,
 )
+from ossie_studio.sources.curation_actions import CurationTarget
 from ossie_studio.sources.paths import ASSETS_DIR
 from ossie_studio.spaces.branch_service import db_list_branches
 from ossie_studio.spaces.service import db_list_spaces, list_visible_spaces
@@ -71,6 +74,13 @@ def person_workdir(ctx: PrimitiveContext, user: User, branch: SpaceBranch) -> Dr
 
 def _source_exists(root: Path, directory: str) -> bool:
     return (root / directory).is_dir()
+
+
+def curation_target(bv: BranchView) -> CurationTarget:
+    """La branche lue, pour les lectures du service de la curation (`curation_actions`),
+    comme à l'écran : la vue lue (`bv.workdir`, avec ou sans le brouillon) et le raw de
+    l'espace en base. Une lecture n'écrit rien : aucun auteur."""
+    return CurationTarget(bv.workdir, bv.space, bv.branch.git_ref, bv.username, bv.token, "")
 
 
 # --- Se repérer -----------------------------------------------------------------------
@@ -196,17 +206,25 @@ async def read_asset(ctx: PrimitiveContext, args: ObjectArgs) -> dict[str, Any]:
 
 async def asset_payload(bv: BranchView, source: str, path: str) -> dict[str, Any]:
     """Ce qu'on sait d'un asset : enrichissement métier de l'objet et de ses
-    champs, statut (orphelin, non publié). `path` : nom du schéma sous `assets/`."""
+    champs, statut (orphelin, non publié). `path` : nom du schéma sous `assets/`.
+
+    Comme le détail d'un objet à l'écran Curation (ticket 8e38a05e) : les champs de
+    l'objet raw viennent du raw de l'espace en base (`CurationTarget.raw_schemas`),
+    l'asset et les règles de tri de la vue lue. **Orphelin** : aucun objet raw lisible
+    de ce nom en base pour la source — ce que disent aussi la liste des assets
+    (`list_documents`, type `schema_asset`) et l'écran."""
     directory = source_dir(source)
     if not is_schema_file(path):
         raise PrimitiveError("asset_not_retained", path=path)
+    # Lu avant la vue : la connexion n'est pas tenue pendant la lecture de la vue.
+    raw = (await curation_target(bv).raw_schemas(source, [path])).get(path)
 
     def read(root: Path) -> Any:
         if not _source_exists(root, directory):
             return None
         rules = read_tri_rules(root, source)
         return (
-            get_object_detail(root, source, path, rules),
+            read_object_detail(root, source, path, raw, rules),
             read_enrichment(root, source, path),
         )
 
@@ -244,32 +262,24 @@ async def asset_payload(bv: BranchView, source: str, path: str) -> dict[str, Any
 
 
 async def compute_review(bv: BranchView, slug: str) -> tuple[str, ReviewResult]:
-    """(tête publiée, revue) d'une source, dans la vue lue. La base est la branche
-    publiée : ce que mon brouillon ajoute, change ou laisse en écart avec mes
-    assets (ticket docflow aad1d3c6, plus de point de reprise). Calcul partagé
-    par la lecture `get_review` et l'écriture `apply_review` : l'agent applique
-    ses décisions à exactement ce qu'il a lu."""
-    directory = source_dir(slug)
+    """(tête publiée, revue) d'une source : la revue de l'écran Curation, par le même
+    calcul (`curation_actions.read_review`, ticket 8e38a05e). Le brut vient du raw de
+    l'espace en base : la collecte d'avant comparée à la dernière ; les assets et les
+    règles de tri, de la vue lue. La tête publiée n'est plus la base de la comparaison :
+    elle garde l'application des décisions (`review_stale`). Partagé par la lecture
+    `get_review` et l'écriture `apply_review` : l'agent lit, valide et applique la revue
+    que l'écran montre."""
+    source_dir(slug)
     try:
-        head_sha, published_texts, bundle = await bv.workdir.review_inputs(
-            bv.space.id,
-            bv.branch.git_ref,
-            bv.space.repo_url,
-            bv.username,
-            bv.token,
-            f"{directory}/{RAW_DIR}",
-            lambda root: (read_source_trees(root, slug), read_tri_rules(root, slug)),
-        )
+        return await curation_actions.read_review(curation_target(bv), slug)
     except WorkdirError as exc:
         raise PrimitiveError(exc.code) from None
-    (raw_view, assets), rules = bundle
-    review = build_review(published_raw(raw_view, published_texts), raw_view, assets, rules)
-    return head_sha, review
 
 
 def review_payload(head_sha: str, review: ReviewResult) -> dict[str, Any]:
-    # `base_sha` et `up_to_date` (point de reprise) ont disparu du contrat : la
-    # base est toujours la tête publiée, `head_sha`.
+    # `base_sha` et `up_to_date` (point de reprise) ont disparu du contrat. `head_sha` :
+    # la tête publiée, à rendre à `apply_review` (garde `review_stale`) ; la base de la
+    # comparaison est la collecte d'avant, en base.
     return {
         "head_sha": head_sha,
         "objects": [asdict(o) for o in review.objects],
@@ -278,5 +288,10 @@ def review_payload(head_sha: str, review: ReviewResult) -> dict[str, Any]:
 
 async def get_review(ctx: PrimitiveContext, args: SourceArgs) -> dict[str, Any]:
     bv = await open_branch(ctx, args)
+    # Raw est par espace, mais une vue ne voit que le raw des sources qu'elle déclare
+    # (ticket 69c297b7) : une source absente de la vue n'a pas de revue.
+    directory = source_dir(args.source)
+    if not await bv.read(lambda root: _source_exists(root, directory)):
+        raise PrimitiveError("source_not_found", source=args.source)
     head_sha, review = await compute_review(bv, args.source)
     return {"view": bv.view, "source": args.source, **review_payload(head_sha, review)}

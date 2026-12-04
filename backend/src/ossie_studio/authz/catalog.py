@@ -62,6 +62,13 @@ CATALOG: tuple[Domain, ...] = (
     # 68127c0e). `read` voit l'espace et les badges « Exposé » de l'explorateur raw ;
     # `write` crée, dépose, rédige, expose.
     Domain("contrats", ("contrats:read", "contrats:write")),
+    # Définitions d'entreprise : le glossaire métier de l'espace (epic b4ec4298, ticket
+    # 2b3be079). `read` voit la section ; `write` crée, modifie, supprime.
+    Domain("definitions", ("definitions:read", "definitions:write")),
+    # Documentation : l'espace des documents de l'espace de travail (epic 7609b4d5, enabler
+    # e51e0eab). `read` voit l'arborescence et les documents ; `write` crée, modifie,
+    # déplace, supprime, copie depuis raw.
+    Domain("documentation", ("documentation:read", "documentation:write")),
     Domain("governance", ("governance:read", "governance:write", "governance:certify")),
     Domain("sources", ("sources:read", "sources:declare", "sources:collect")),
     Domain("parsing", ("parsing:read", "parsing:manage")),
@@ -77,6 +84,10 @@ CATALOG: tuple[Domain, ...] = (
     Domain("audit", ("audit:read",)),
     # Paramètres généraux de l'application, page « Paramètres » (ticket ae8fc4b6).
     Domain("settings", ("settings:read", "settings:write")),
+    # Compagnons acceptés sur l'application et leur réglage (epic « Compagnons »,
+    # ticket b4ebfb45) : ouvrir un agent IA sur l'application est une décision
+    # d'administration, distincte des autres paramètres.
+    Domain("companions", ("companions:read", "companions:write")),
 )
 
 ALL_CAPABILITIES: frozenset[str] = frozenset(
@@ -86,7 +97,8 @@ ALL_CAPABILITIES: frozenset[str] = frozenset(
 # Capacités « déclinables par espace » : une équipe rattachée à un espace peut
 # les donner sur cet espace seulement. Ce sont les gestes faits DANS un espace
 # (sa lecture, ses branches, sa publication, ses versions, et le travail qu'il
-# porte : référentiels, cartographie, contrats, sources, curation, gouvernance). Toutes
+# porte : référentiels, cartographie, contrats, définitions, documentation, sources,
+# curation, gouvernance). Toutes
 # les autres sont globales : administration (secrets, connexions, OIDC, profils,
 # utilisateurs, parseurs, profils agents, clés d'API, connexions d'agents) et
 # création d'un espace, qui ne se fait pas depuis l'intérieur d'un espace.
@@ -104,7 +116,16 @@ SPACE_SCOPED: frozenset[str] = frozenset(
         cap
         for domain in CATALOG
         if domain.key
-        in ("referentiels", "cartographie", "contrats", "sources", "curation", "governance")
+        in (
+            "referentiels",
+            "cartographie",
+            "contrats",
+            "definitions",
+            "documentation",
+            "sources",
+            "curation",
+            "governance",
+        )
         for cap in domain.capabilities
     }
 )

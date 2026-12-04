@@ -11,6 +11,9 @@ import type { DiagramSelection } from './ModelInspector'
 // de styles.css. En lecture seule, ni boîte à outils ni modification.
 // Ticket 5468fbed : le panneau de propriétés du composant est masqué (`no-properties`) ;
 // la sélection remonte à l'inspecteur d'Ossie.
+// Bug 6b5aa6d4 : un modèle rechargé (après « Enregistrer ») recrée l'élément ; l'ancien,
+// retiré du document, ne répond plus (« composant non attaché au document »). `onDetached`
+// le signale dès son retrait, sans attendre l'`onReady` du suivant.
 
 interface Props {
   hydrated: Record<string, unknown>
@@ -20,17 +23,20 @@ interface Props {
   onChanged?: () => void
   /** Une fois le modèle chargé : l'élément, pour l'enregistrement (ticket c3dd045c). */
   onReady?: (element: ArchimateElement) => void
+  /** L'élément retiré du document (modèle rechargé, page quittée) : ne plus l'appeler.
+   *  Le suivant arrive par `onReady`, une fois son modèle chargé (bug 6b5aa6d4). */
+  onDetached?: () => void
   /** L'élément ou la relation sélectionné (vide : rien de sélectionné). */
   onSelection?: (selection: DiagramSelection) => void
 }
 
-export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady, onSelection }: Props) {
+export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady, onDetached, onSelection }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ delegates, onChanged, onReady, onSelection })
-  latest.current = { delegates, onChanged, onReady, onSelection }
+  const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection })
+  latest.current = { delegates, onChanged, onReady, onDetached, onSelection }
 
   useEffect(() => {
     let cancelled = false
@@ -70,6 +76,7 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
     return () => {
       cancelled = true
       container?.replaceChildren()
+      latest.current.onDetached?.()
     }
   }, [hydrated, readOnly])
 

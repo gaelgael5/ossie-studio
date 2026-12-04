@@ -37,6 +37,11 @@ class Primitive:
     # confirmation à la personne ; idempotent = le rejeu ne change rien.
     destructive: bool = False
     idempotent: bool = False
+    # Publie (fait entrer un changement dans la version de référence). Jamais
+    # donné à un compagnon, quel que soit son profil agent : garde-fou voulu au
+    # cadrage de l'epic « Compagnons » (Gael, 02/12/2026). Aucune primitive ne
+    # publie aujourd'hui ; le drapeau rend la règle vraie le jour où il en viendra une.
+    publishes: bool = False
 
 
 # L'ordre fixe l'affichage. Une primitive ajoutée ici n'est donnée à aucun
@@ -230,9 +235,13 @@ CATALOG: tuple[Primitive, ...] = (
         access="read",
         capability="curation:review",
         description=(
-            "Show what needs a decision on a source, compared with the published branch: "
-            "retained objects whose raw changed or no longer matches the asset, retained "
-            "objects that disappeared from raw, new objects of the user's draft."
+            "Show what needs a decision on a source, the same review as the Curation screen: "
+            "the raw of the source's last collection compared with its previous collection "
+            "(raw is kept per space, whatever the branch that collected it), against the "
+            "assets of the branch read. Retained objects whose raw changed or no longer "
+            "matches the asset, retained objects that disappeared from raw, new objects of "
+            "the last collection. head_sha is the published head: give it to apply_review, "
+            "refused with review_stale if the published branch moved since."
         ),
     ),
     # --- Écriture : curation (toujours dans le brouillon de la personne)
@@ -291,9 +300,11 @@ CATALOG: tuple[Primitive, ...] = (
         capability="curation:review",
         description=(
             "Apply decisions to the review read with get_review on branch='draft' (same "
-            "head_sha): refresh changed fields, add appeared fields, remove disappeared fields "
-            "or objects, retain new objects. Undecided changes are left as they are. Every "
-            "decision must match the review. Written to the user's draft."
+            "head_sha; the review of the Curation screen, last collection compared with the "
+            "previous one): refresh changed fields, add appeared fields, remove disappeared "
+            "fields or objects, retain new objects, from the raw of the last collection. "
+            "Undecided changes are left as they are. Every decision must match the review. "
+            "Written to the user's draft."
         ),
         person_only=True,
         destructive=True,
@@ -341,7 +352,8 @@ CATALOG: tuple[Primitive, ...] = (
         capability="sources:declare",
         description=(
             "Delete a source from the branch, with its downloaded code and collection index. "
-            "Written to the user's draft."
+            "Written to the user's draft; its raw objects leave the space at once (undoing "
+            "the deletion brings the source back without them: collect it again)."
         ),
         person_only=True,
         destructive=True,
@@ -352,7 +364,8 @@ CATALOG: tuple[Primitive, ...] = (
         access="write",
         capability="sources:collect",
         description=(
-            "Collect a source: read it and write its raw schemas to the user's draft. Long task: "
+            "Collect a source: read it and store its raw schemas for the space (the user's "
+            "draft is not changed). Long task: "
             "returns the report if it finishes quickly, otherwise its state; then follow it "
             "with get_collect_status. A collection already running is not started again."
         ),
@@ -367,9 +380,9 @@ CATALOG: tuple[Primitive, ...] = (
         capability="contrats:write",
         description=(
             "Deposit a file as a new version of a contract of the Contracts space, in the "
-            "contract's format (OpenAPI 3.x, GraphQL or WSDL 1.1); a file of another format is "
-            "refused. Never replaces an existing version: remove it first. Nothing is written "
-            "to raw. Written to the user's draft."
+            "contract's format (OpenAPI 3.x, GraphQL, WSDL 1.1 or Avro); a file of another "
+            "format is refused. Never replaces an existing version: remove it first. Nothing "
+            "is written to raw. Written to the user's draft."
         ),
         person_only=True,
     ),
@@ -526,6 +539,7 @@ BY_ID: Mapping[str, Primitive] = {p.id: p for p in CATALOG}
 ALL_PRIMITIVES: frozenset[str] = frozenset(BY_ID)
 READ_PRIMITIVES: frozenset[str] = frozenset(p.id for p in CATALOG if p.access == "read")
 PERSON_ONLY: frozenset[str] = frozenset(p.id for p in CATALOG if p.person_only)
+PUBLISHING: frozenset[str] = frozenset(p.id for p in CATALOG if p.publishes)
 
 
 def is_known_primitive(primitive_id: str) -> bool:

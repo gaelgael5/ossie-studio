@@ -7,9 +7,20 @@ trois fichiers, dans le dossier d'imports que fixe sa cible (pour un référenti
                                   ligne d'en-tête, pour le CSV ; feuille du
                                   classeur ; correspondances colonne → propriété),
                                   stratégie de suppression, nom d'origine du
-                                  fichier d'exemple
-    <slug>.jslt                   le template JSLT
-    <slug>.exemple.csv | .json    le fichier d'exemple (octets tels quels)
+                                  fichier d'exemple, clé du contrat d'import lu
+                                  (`contract`, formats d'API) ; pour le format
+                                  « API REST » (`rest`, ticket cca4fc61) et
+                                  « GraphQL » (`graphql`, ticket 28032759),
+                                  l'opération, la requête, la référence du secret,
+                                  les réglages non secrets de son authentification
+                                  (`auth`, ticket 9f2bbf44 : nom et emplacement
+                                  d'une clé d'API, adresse du jeton OAuth2…) et le
+                                  réglage de pagination (ticket 1d19915c), qui
+                                  porte le chemin des éléments (les
+                                  enregistrements, même sans pagination)
+    <slug>.jslt                  le template JSLT
+    <slug>.exemple.csv | .json    le fichier d'exemple (octets tels quels) ; pour les
+                                  formats d'API, la dernière réponse enregistrée
 
 et, tenu par l'import lui-même, `<slug>.provenance.yaml` : les clés des éléments que
 cet import a créés (voir `provenance`).
@@ -25,12 +36,17 @@ se lit comme `all`.
 from __future__ import annotations
 
 import codecs
+import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import yaml
 
+from ossie_studio.imports.api_auth import parse_auth
 from ossie_studio.imports.errors import ImportsError
+from ossie_studio.imports.graphql_request import parse_graphql_request
+from ossie_studio.imports.pagination import parse_pagination
+from ossie_studio.imports.rest_request import RestRequestError, parse_request
 from ossie_studio.problems import Problem
 
 # Stratégies de suppression des éléments absents du fichier (ticket 6d36073b).
@@ -39,10 +55,25 @@ CREATED = "created"
 ALL = "all"
 DELETIONS = (KEEP, CREATED, ALL)
 
-ImportFormat = Literal["csv", "json", "xlsx"]
-FORMATS: tuple[ImportFormat, ...] = ("csv", "json", "xlsx")
+ImportFormat = Literal["csv", "json", "xlsx", "rest", "graphql"]
+FORMATS: tuple[ImportFormat, ...] = ("csv", "json", "xlsx", "rest", "graphql")
 # Formats lus en lignes et colonnes : la coche « première ligne = en-tête » s'y applique.
 TABULAR: tuple[ImportFormat, ...] = ("csv", "xlsx")
+# Format « API REST » (ticket cca4fc61) : le serveur appelle l'API décrite (requête JSON,
+# secret) ; la réponse JSON passe par le template comme un fichier JSON.
+REST: ImportFormat = "rest"
+# Format « GraphQL » (ticket 28032759) : même principe, la requête est une requête GraphQL
+# et ses variables ; le contenu de `data` passe par le template comme un fichier JSON.
+GRAPHQL: ImportFormat = "graphql"
+# Les formats d'API : un appel fait par le serveur remplace le fichier d'exemple.
+API_FORMATS: tuple[ImportFormat, ...] = (REST, GRAPHQL)
+# Extension du fichier d'exemple quand elle diffère du format : la dernière réponse
+# d'une API est un fichier JSON.
+_EXAMPLE_EXTENSIONS: dict[str, str] = {REST: "json", GRAPHQL: "json"}
+# Longueur gardée d'une opération (`GET /pays/{code}`).
+_MAX_OPERATION = 500
+# Slug d'un secret (`secretstore.service.SLUG_PATTERN`, sans dépendre de la base).
+_SECRET_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 @dataclass(frozen=True)
@@ -66,6 +97,29 @@ class ImportDeclaration:
     # sous `example_name`, ce nom-ci est celui que la personne reconnaît. Vide : inconnu
     # (déposé avant la correction, ou pas de fichier d'exemple).
     example_file: str = ""
+    # Le contrat d'import que l'import lit (ticket 7b164d3f) : la clé d'un contrat de
+    # « Connecteurs Imports », menu Réglages (`imports/contracts.py`). Vide pour un import
+    # de fichier ; les formats d'API (ticket cca4fc61) le remplissent. Il compte les
+    # imports qui utilisent un contrat et refuse la suppression d'un contrat utilisé.
+    contract: str = ""
+    # Format « API REST » (ticket cca4fc61) : l'opération choisie dans le contrat
+    # (`GET /pays`), la requête JSON (`rest_request`, forme d'urban-http) et la
+    # **référence** du secret (son slug, jamais sa valeur). Vides pour un fichier.
+    # Format « GraphQL » (ticket 28032759) : le champ racine de `Query` choisi (`pays`),
+    # la requête (`graphql_request` : adresse, requête GraphQL, variables) et le secret.
+    operation: str = ""
+    request: dict[str, Any] | None = None
+    secret: str = ""
+    # Formats d'API : le réglage de pagination (ticket 1d19915c, `pagination`), à côté de
+    # la requête ; None : « Aucune », un appel, une réponse. Il porte le chemin des
+    # éléments (`items`), qui désigne les enregistrements même sans pagination
+    # (`{mode: none, items: …}`) : une déclaration d'avant se lit telle quelle.
+    pagination: dict[str, Any] | None = None
+    # Formats d'API : les réglages **non secrets** de l'authentification (ticket 9f2bbf44,
+    # `api_auth`) : nom et emplacement d'une clé d'API ; adresse du jeton, portée,
+    # audience et envoi de l'identifiant d'un client OAuth2. Jamais une valeur secrète.
+    # None : aucun réglage (jeton Bearer, Basic, sans secret).
+    auth: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -80,7 +134,7 @@ class Import:
 
 
 def example_name(slug: str, fmt: ImportFormat) -> str:
-    return f"{slug}.exemple.{fmt}"
+    return f"{slug}.exemple.{_EXAMPLE_EXTENSIONS.get(fmt, fmt)}"
 
 
 # Longueur gardée d'un nom de fichier d'origine.
@@ -122,6 +176,33 @@ def check_declaration(decl: ImportDeclaration) -> list[Problem]:
             problems.append(Problem("encoding", "import_encoding_unknown", decl.encoding))
     if decl.deletion not in DELETIONS:
         problems.append(Problem("deletion", "import_deletion_unknown", decl.deletion))
+    if decl.format in API_FORMATS:
+        problems.extend(_api_problems(decl))
+    return problems
+
+
+def _api_problems(decl: ImportDeclaration) -> list[Problem]:
+    problems: list[Problem] = []
+    if decl.request is not None:
+        try:
+            if decl.format == GRAPHQL:
+                parse_graphql_request(decl.request)
+            else:
+                parse_request(decl.request)
+        except RestRequestError as exc:
+            problems.append(Problem("request", exc.code, exc.field))
+    try:
+        parse_pagination(decl.pagination, decl.format)
+    except RestRequestError as exc:
+        problems.append(Problem("pagination", exc.code, exc.field))
+    if decl.secret and not _SECRET_SLUG.fullmatch(decl.secret):
+        problems.append(Problem("secret", "import_rest_secret_invalid", decl.secret))
+    try:
+        parse_auth(decl.auth)
+    except RestRequestError as exc:
+        problems.append(Problem("auth", exc.code, exc.field))
+    if len(decl.operation) > _MAX_OPERATION:
+        problems.append(Problem("operation", "import_rest_operation_invalid"))
     return problems
 
 
@@ -145,6 +226,19 @@ def declaration_document(decl: ImportDeclaration) -> dict[str, Any]:
         data["deletion"] = decl.deletion
     if decl.example_file:
         data["example_file"] = decl.example_file
+    if decl.contract:
+        data["contract"] = decl.contract
+    if decl.format in API_FORMATS:
+        if decl.operation:
+            data["operation"] = decl.operation
+        if decl.secret:
+            data["secret"] = decl.secret
+        if decl.auth is not None:
+            data["auth"] = decl.auth
+        if decl.request is not None:
+            data["request"] = decl.request
+        if decl.pagination is not None:
+            data["pagination"] = decl.pagination
     return data
 
 
@@ -158,6 +252,9 @@ def parse_declaration(slug: str, text: str) -> ImportDeclaration:
     if not isinstance(data, dict) or data.get("format") not in FORMATS:
         raise ImportsError("import_unreadable", slug=slug)
     header = data.get("header", True)
+    request = data.get("request")
+    pagination = data.get("pagination")
+    auth = data.get("auth")
     raw_mapping = data.get("mapping")
     mapping = (
         {str(k): "" if v is None else str(v) for k, v in raw_mapping.items()}
@@ -176,4 +273,10 @@ def parse_declaration(slug: str, text: str) -> ImportDeclaration:
         # Un import enregistré en remplacement garde son comportement (ticket 6d36073b).
         deletion=str(data.get("deletion") or (ALL if data.get("mode") == "replace" else KEEP)),
         example_file=str(data.get("example_file") or ""),
+        contract=str(data.get("contract") or ""),
+        operation=str(data.get("operation") or ""),
+        request=request if isinstance(request, dict) else None,
+        secret=str(data.get("secret") or ""),
+        pagination=pagination if isinstance(pagination, dict) else None,
+        auth=auth if isinstance(auth, dict) else None,
     )

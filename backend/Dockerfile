@@ -17,6 +17,23 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY src ./src
 RUN uv sync --frozen --no-dev
+# Page « Licences » (ticket d66ecb98) : la licence de chaque paquet Python réellement
+# installé, lue dans leurs métadonnées. Générée ici pour qu'une dépendance ajoutée
+# apparaisse sans autre geste ; une licence introuvable est écrite dans le journal du
+# build, sans le faire échouer.
+RUN /app/.venv/bin/python -m ossie_studio.licences /app/licences.json
+
+# Moteur du compagnon GitHub Copilot (epic « Compagnons ») : la CLI Copilot n'est pas
+# dans le paquet Python, le SDK la télécharge (sommes SHA-256 vérifiées). Téléchargée
+# ici, au build, pour l'architecture de l'image, et jamais à l'exécution : le premier
+# message d'une personne n'attend pas 200 Mo, et un conteneur sans accès à GitHub
+# Releases démarre quand même.
+ENV COPILOT_CLI_EXTRACT_DIR=/opt/copilot-runtime \
+    COPILOT_SKIP_CLI_DOWNLOAD=1
+# Le SDK extrait la CLI en droits réservés à root : l'utilisateur `app` doit pouvoir
+# la lire et l'exécuter (X : exécutable seulement ce qui l'était déjà).
+RUN COPILOT_SKIP_CLI_DOWNLOAD=0 /app/.venv/bin/python -m copilot download-runtime \
+    && chmod -R a+rX /opt/copilot-runtime
 
 USER app
 EXPOSE 8000

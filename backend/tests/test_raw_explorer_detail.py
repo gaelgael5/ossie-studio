@@ -19,6 +19,7 @@ from ossie_studio.sources.explorer import (
     clear_caches,
 )
 from ossie_studio.sources.explorer_detail import SpaceObjects, document_detail, object_detail
+from tests.raw_helpers import forge_collect, recollect, store_raw
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 from tests.test_raw_explorer import _git_files, _manifest, _schema
 
@@ -184,7 +185,7 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     return await make_api_space(client, app, tmp_path)
 
 
-async def test_api_objet_document_historique(sp: ApiSpace) -> None:
+async def test_api_objet_document_historique(sp: ApiSpace, app: FastAPI) -> None:
     files = _git_files()
     files["sources/app/raw/order.schema.yaml"] = dump_schema(
         {
@@ -204,7 +205,17 @@ async def test_api_objet_document_historique(sp: ApiSpace) -> None:
     files["sources/app/assets/order.schema.yaml"] = dump_schema(
         {"$id": "order.schema.yaml", "title": "Order", "properties": {"customer": {}}}
     )
-    forge_edit(sp, files)
+    # Raw recopié dans le dépôt (avant la bascule) pour l'onglet Historique, qui lit
+    # encore Git ; le schéma de la base diffère : c'est lui que montre l'aperçu.
+    order = load_schema(files["sources/app/raw/order.schema.yaml"])
+    forge_edit(
+        sp,
+        {
+            **files,
+            "sources/app/raw/order.schema.yaml": dump_schema({**order, "description": "Dépôt."}),
+        },
+    )
+    await store_raw(app, sp.space_id, files)
     base = f"{sp.base}/raw-explorer/app"
     r = await sp.client.get(f"{base}/object", params={"file": "order.schema.yaml"})
     assert r.status_code == 200, r.text
@@ -228,11 +239,12 @@ async def test_api_objet_document_historique(sp: ApiSpace) -> None:
     assert r.status_code == 404
 
 
-async def test_api_objet_lit_le_brouillon(sp: ApiSpace, app: FastAPI) -> None:
-    forge_edit(sp, _git_files())
+async def test_api_objet_lit_la_base_pas_le_brouillon(sp: ApiSpace, app: FastAPI) -> None:
+    """Raw hors du dépôt (ticket e9016242) : un schéma raw écrit dans le brouillon n'est
+    plus lu ; l'aperçu montre celui de la dernière collecte, en base."""
+    await forge_collect(app, sp, _git_files())
     base = f"{sp.base}/raw-explorer/app"
     assert (await sp.client.get(f"{base}/tree")).status_code == 200
-    # Le brouillon modifie le schéma : l'aperçu montre la version du brouillon.
     async with app.state.pool.acquire() as conn:
         user_id = await conn.fetchval("SELECT id FROM users LIMIT 1")
         draft = await conn.fetchval(
@@ -251,7 +263,51 @@ async def test_api_objet_lit_le_brouillon(sp: ApiSpace, app: FastAPI) -> None:
         )
     r = await sp.client.get(f"{base}/object", params={"file": "order.schema.yaml"})
     assert r.status_code == 200, r.text
-    assert load_schema(r.json()["json"])["title"] == "OrderDraft"
+    assert load_schema(r.json()["json"])["title"] == "Order"
+
+
+async def test_api_document_lu_en_base(sp: ApiSpace, app: FastAPI) -> None:
+    """Le texte d'un document Markdown vient de la base : le dépôt n'a pas de raw/."""
+    await forge_collect(app, sp, _git_files())
+    base = f"{sp.base}/raw-explorer/app"
+    r = await sp.client.get(f"{base}/document/content", params={"path": "docs/guide.md"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"path": "docs/guide.md", "title": "Guide", "markdown": "# Guide\n"}
+    r = await sp.client.get(f"{base}/document/content", params={"path": "docs/absent.md"})
+    assert r.status_code == 404
+
+
+async def test_api_changements_depuis_la_collecte_precedente(sp: ApiSpace, app: FastAPI) -> None:
+    """Onglet « Changements » (ticket e9016242) : la différence entre la version de la
+    collecte d'avant et l'actuelle ; tout est ajout pour un objet nouveau ; aucune ligne
+    pour un objet inchangé."""
+    await forge_collect(app, sp, _git_files())
+    url = f"{sp.base}/raw-explorer/app/object/changes"
+    r = await sp.client.get(url, params={"file": "order.schema.yaml"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["state"] == "new" and body["collected_at"]
+    assert body["changes"] == [
+        {"code": "created"},
+        {"code": "field_added", "field": "f0"},
+        {"code": "field_added", "field": "f1"},
+        {"code": "field_added", "field": "f2"},
+    ]
+    await recollect(app, sp.space_id, "app")
+    r = await sp.client.get(url, params={"file": "order.schema.yaml"})
+    assert (r.json()["state"], r.json()["changes"]) == ("unchanged", [])
+    # Le fichier change côté source et la source est recollectée.
+    await store_raw(
+        app, sp.space_id, {"sources/app/raw/order.schema.yaml": _schema("Order", fields=2)}
+    )
+    r = await sp.client.get(url, params={"file": "order.schema.yaml"})
+    assert r.json()["state"] == "modified"
+    assert r.json()["changes"] == [{"code": "field_removed", "field": "f2"}]
+    r = await sp.client.get(url, params={"file": "status.schema.yaml"})
+    assert (r.json()["state"], r.json()["changes"]) == ("unchanged", [])
+    for bad in ("absent.schema.yaml", "../x.schema.yaml", "manifest-csharp.yaml"):
+        r = await sp.client.get(url, params={"file": bad})
+        assert r.status_code == 404, bad
 
 
 def test_visibilite_lue_jamais_deduite() -> None:

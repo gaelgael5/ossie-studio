@@ -89,6 +89,9 @@ interface SheetContextValue {
   /** Une action au bout de chaque ligne de premier niveau (historique d'une
    *  propriété, ticket 81d9e8be). */
   rowAction?: (name: string, label: string) => ReactNode
+  /** Un repère à côté du nom de certaines propriétés de premier niveau (renvoi à une
+   *  définition du glossaire, ticket 0a62d480) ; null : rien. */
+  nameAddon?: (name: string) => ReactNode
 }
 
 const SheetContext = createContext<SheetContextValue>({
@@ -525,11 +528,13 @@ function Row({
   const conditionError = sheet.conditionErrors.get(path)
   // L'action de la ligne (historique…) : propriétés de premier niveau seulement.
   const action = sheet.rowAction && !path.includes('.') ? sheet.rowAction(path, label) : null
+  // Le repère après le nom (renvoi au glossaire) : premier niveau seulement.
+  const addon = sheet.nameAddon && !path.includes('.') ? sheet.nameAddon(path) : null
   // En formulaire, l'aide est déjà en clair : pas d'icône.
   const showHelp = !form && Boolean(help)
   return (
     <div className={`pg-row${modified ? ' modified' : ''}${messages.length > 0 ? ' invalid' : ''}`} data-testid={`pg-row-${path}`}>
-      {(showHelp && help) || conditionError ? (
+      {(showHelp && help) || conditionError || addon ? (
         // Le nom se coupe en points de suspension, les icônes restent visibles.
         <span className="pg-name has-help">
           <span className="pg-name-text" title={label}>
@@ -539,6 +544,7 @@ function Row({
           </span>
           {conditionError ? <ConditionWarning message={conditionError} /> : null}
           {showHelp && help ? <HelpIcon name={label} text={help} /> : null}
+          {addon}
         </span>
       ) : (
         <span className="pg-name" title={hint || label}>
@@ -917,6 +923,9 @@ export interface PropertySheetProps {
   /** Une action au bout de chaque ligne de premier niveau, visible au survol et au
    *  focus de la ligne (historique d'une propriété, ticket 81d9e8be). */
   rowAction?: (name: string, label: string) => ReactNode
+  /** Un repère à côté du nom des propriétés de premier niveau (renvoi à une définition
+   *  du glossaire, ticket 0a62d480). */
+  nameAddon?: (name: string) => ReactNode
 }
 
 export function PropertySheet({
@@ -938,6 +947,7 @@ export function PropertySheet({
   base,
   visibility,
   rowAction,
+  nameAddon,
 }: PropertySheetProps) {
   const { t, i18n } = useTranslation()
   const [editing, setEditing] = useState<string | null>(null)
@@ -973,6 +983,7 @@ export function PropertySheet({
       base: base ?? {},
       conditionErrors: new Map(Object.entries(visibility?.errors ?? {})),
       rowAction,
+      nameAddon,
       toggleFold: (name: string) =>
         setFolded((current) => {
           const next = new Set(current)
@@ -981,7 +992,7 @@ export function PropertySheet({
           return next
         }),
     }),
-    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded, settings, base, visibility?.errors, rowAction],
+    [data, onChange, saved, problems, locked, starred, marks, readOnly, editing, variant, foldable, folded, settings, base, visibility?.errors, rowAction, nameAddon],
   )
   // Une propriété cachée par sa condition n'est pas rendue ; sa valeur reste dans l'objet.
   const hiddenKey = (visibility?.hidden ?? []).join('\u0000')

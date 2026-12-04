@@ -43,7 +43,7 @@ from ossie_studio.cartographie.diagram import (
 )
 from ossie_studio.cartographie.model import is_valid_key, object_path, type_path
 from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
-from ossie_studio.cartographie.sequence import sequence_path
+from ossie_studio.cartographie.sequence import SEQUENCES_DIR, sequence_path
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.contrats.format import CONTRATS_DIR
 from ossie_studio.domains.documents import DOMAINS_DIR
@@ -60,7 +60,7 @@ from ossie_studio.governance.repo import (
     scheme_path,
     tag_path,
 )
-from ossie_studio.mcp_surface import contrat_documents
+from ossie_studio.mcp_surface import contrat_documents, raw_documents
 from ossie_studio.mcp_surface import document_type_domains as domains
 from ossie_studio.mcp_surface import document_type_lists as lists
 from ossie_studio.mcp_surface import document_type_stores as stores
@@ -74,7 +74,8 @@ from ossie_studio.mcp_surface.document_type_base import (
     RuleDeclaration,
     Store,
 )
-from ossie_studio.parsers.application import extend_file, key_of, view_file
+from ossie_studio.mcp_surface.raw_documents import RawReader
+from ossie_studio.parsers.application import extend_file, key_of
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.model import load_model, model_key
 from ossie_studio.referentiels.repo import REFERENTIELS_DIR, model_path, values_path
@@ -82,6 +83,7 @@ from ossie_studio.slugs import is_valid_slug
 from ossie_studio.sources.asset_files import is_extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import is_schema_file
+from ossie_studio.sources.module_views import module_view_path
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
     MANIFEST_FILENAME,
@@ -109,7 +111,10 @@ class DocumentType:
     read_capability: str  # pour lire
     locator: Locator
     store: Store  # le validateur : le service de l'écran
-    lister: Lister  # la liste du type de document (list_documents), par le service de l'écran
+    # La liste du type de document (list_documents), par le service de l'écran sur les
+    # fichiers ; None quand elle ne se fait que par l'index (`index_lister`) : les types
+    # qui lisent raw, en base (epic « Raw hors du dépôt de travail », ticket 1e5b3664).
+    lister: Lister | None = None
     # Les champs du contenu qui portent l'identité : ils ne changent jamais (Gael :
     # « il faut recréer un objet et supprimer le précédent »).
     identity_paths: tuple[str, ...] = ()
@@ -149,6 +154,13 @@ class DocumentType:
     # 4618ee38) : `sources/` pour les schémas raw, assets, extensions, points d'entrée ;
     # ou plusieurs préfixes (ticket 3ad04bfc : un modèle lit ses règles ailleurs).
     index_facts: str | tuple[str, ...] | None = None
+    # La liste lit raw (epic « Raw hors du dépôt de travail », ticket 69c297b7) : les
+    # fichiers de `sources/<source>/raw/` de l'instantané viennent de la base
+    # (`raw_documents.with_space_raw`), plus du dépôt.
+    index_raw: bool = False
+    # Le document vit dans raw, en base (ticket 69c297b7) : read_document le lit par ce
+    # lecteur, jamais dans le dépôt ; une identité partielle se complète par la liste.
+    raw_reader: RawReader | None = None
 
     def locate(
         self, root: Path | None, identity: Mapping[str, Any], path: str | None = None
@@ -438,8 +450,9 @@ _MODULE_KEY = re.compile(r"^module-[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 def _module_view(root: Path | None, identity: Mapping[str, Any]) -> Location:
-    """La vue d'un module : `<source>/raw/<clé du module>.view.yaml` (ticket 34bfd05b).
-    Le module se donne par sa clé (`module-…`) ou par le nom de son schéma raw."""
+    """La vue d'un module : `<source>/views/<clé du module>.view.yaml` (ticket 34bfd05b ;
+    hors de raw depuis le ticket 1e5b3664, `module_view_path`). Le module se donne par sa
+    clé (`module-…`) ou par le nom de son schéma raw."""
     source = identity["source"]
     if not isinstance(source, str) or not is_valid_source_slug(source):
         raise _bad(
@@ -458,8 +471,7 @@ def _module_view(root: Path | None, identity: Mapping[str, Any]) -> Location:
             "la clé d'un module (« module-… », list_documents de schema_raw avec "
             "filters {kind: 'module'})",
         )
-    path = f"{source_rel_dir(source)}/{RAW_DIR}/{view_file(key)}"
-    return Location("vue_module", {"source": source, "module": key}, path)
+    return Location("vue_module", {"source": source, "module": key}, module_view_path(source, key))
 
 
 def _schema_file(doc_type: str, folder: str) -> Locator:
@@ -502,10 +514,10 @@ _KEY = "uppercase letters, digits and dashes"
 # les références et les règles entre fichiers. » Le moteur est `doc_index/rules.py`.
 _READABLE = RuleDeclaration("parseable", "document")
 _REFERENCES = RuleDeclaration("references", "references")
-# Le raw : « pas de contrainte, puisque c'est juste de la récupération » (au plus une
-# information).
+# Le raw n'est plus validé (ticket 1e5b3664) : il vit en base, hors de l'index ; les
+# types qui le lisent (schéma raw, extension raw, point d'entrée) ne déclarent aucune
+# règle. Reste la vue d'un module, au plus une information.
 _RAW_READABLE = RuleDeclaration("parseable", "document", "warning")
-_RAW_REFERENCES = RuleDeclaration("references", "references", "warning")
 _CARTO = RuleDeclaration("carto", "cross_file")
 _GOVERNANCE = RuleDeclaration("governance", "cross_file")
 _DOMAIN = RuleDeclaration("domain", "cross_file")
@@ -654,6 +666,9 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     ),
     DocumentType(
         name="sequence",
+        # Pas de `references` (ticket b81d7bf6) : l'annexe cite ses objets dans l'index, mais
+        # la règle « carto » les contrôle déjà avec le diagramme (entrée orpheline, clé
+        # seule retrouvée) ; une référence cassée n'est pas signalée deux fois.
         validation=(_CARTO,),
         description=(
             "A sequence diagram: pure Mermaid (sequenceDiagram) and its annex (description, "
@@ -671,6 +686,10 @@ DOCUMENT_TYPES: tuple[DocumentType, ...] = (
         locator=_sequence,
         store=stores.SequenceStore(),
         lister=lists.sequences,
+        index_lister=lists.sequences_indexed,
+        # Le filtre `detail_of` retrouve l'objet détaillé dans la cartographie de l'index.
+        index_types=("carto_type", "carto_objet"),
+        index_facts=f"{SEQUENCES_DIR}/",
         list_filters=(lists.SEQUENCE_DETAIL_OF,),
     ),
     DocumentType(
@@ -1062,7 +1081,7 @@ DOCUMENT_TYPES = (
         validation=(_READABLE,),
         description=(
             "A contract of the Contracts space (an API and its versions, one format: openapi, "
-            "graphql or wsdl): its manifest — name, format, versions (deposited file, or a "
+            "graphql, wsdl or avro): its manifest — name, format, versions (deposited file, or a "
             "contract found in a Git source: 'source' + 'chemin', nothing is copied) and the "
             "list of its documents (key, subject, optional version; written here, or a "
             "collected markdown: 'source' + 'chemin'). A file is deposited with the document "
@@ -1129,14 +1148,15 @@ DOCUMENT_TYPES = (
         locator=contrat_documents.locate_document,
         store=contrat_documents.ContratDocumentStore(),
         lister=contrat_documents.contrat_documents,
-        # Par l'index aussi (ticket 050b96ea) ; les sources pour la copie d'un document
-        # marqué depuis raw.
+        # Par l'index aussi (ticket 050b96ea) ; les sources pour leur manifeste (la source
+        # d'un document marqué depuis raw est déclarée). La copie elle-même, sa présence et
+        # sa version, se lisent en base dans la portée raw des primitives (ticket fe9b62bd) :
+        # la liste n'a pas besoin de `index_raw`.
         index_lister=contrat_documents.contrat_documents_indexed,
         index_facts=(f"{CONTRATS_DIR}/", f"{SOURCES_DIR}/"),
     ),
     DocumentType(
         name="schema_raw",
-        validation=(_RAW_READABLE, RuleDeclaration("broken_ref", "cross_file", "warning")),
         description=(
             "A raw schema collected from a source (one per object: table, entity, API "
             "schema). Read-only: produced by collect_source."
@@ -1149,9 +1169,10 @@ DOCUMENT_TYPES = (
         read_capability="sources:read",
         locator=_schema_file("schema_raw", RAW_DIR),
         store=stores.ReadOnlyStore("schéma raw", ("collect_source",)),
-        lister=lists.raw_schemas,
         index_lister=lists.raw_schemas_indexed,
         index_facts=f"{SOURCES_DIR}/",
+        index_raw=True,
+        raw_reader=raw_documents.read_raw_file,
         list_filters=(lists.RAW_KIND, lists.RAW_MODULE),
         writable=False,
         produced_by=("collect_source",),
@@ -1159,7 +1180,6 @@ DOCUMENT_TYPES = (
     ),
     DocumentType(
         name="extension_raw",
-        validation=(_RAW_READABLE, _RAW_REFERENCES),
         description=(
             "The extension of a raw object, written by the parser next to its schema: the "
             "methods of a class, the free functions of a module, their entry points (HTTP "
@@ -1174,16 +1194,16 @@ DOCUMENT_TYPES = (
         read_capability="sources:read",
         locator=_raw_extension,
         store=stores.ReadOnlyStore("extension raw", ("collect_source",)),
-        lister=lists.raw_extensions,
         index_lister=lists.raw_extensions_indexed,
         index_facts=f"{SOURCES_DIR}/",
+        index_raw=True,
+        raw_reader=raw_documents.read_raw_file,
         list_filters=(lists.RAW_MODULE,),
         writable=False,
         produced_by=("collect_source",),
     ),
     DocumentType(
         name="point_entree",
-        validation=(_RAW_READABLE,),
         description=(
             "An entry point of the code: an HTTP route (verb and route), a background task or "
             "a message consumer, with the method and the class or module that carries it, its "
@@ -1214,10 +1234,11 @@ DOCUMENT_TYPES = (
         capability="sources:collect",
         read_capability="sources:read",
         locator=_entry_point,
-        store=lists.EntryPointStore("point d'entrée", ("collect_source",)),
-        lister=lists.entry_points,
+        store=stores.ReadOnlyStore("point d'entrée", ("collect_source",)),
         index_lister=lists.entry_points_indexed,
         index_facts=f"{SOURCES_DIR}/",
+        index_raw=True,
+        raw_reader=raw_documents.read_entry_point,
         list_filters=(lists.ENTRY_MODULE, lists.ENTRY_CONTRACT, lists.ENTRY_KIND),
         writable=False,
         produced_by=("collect_source",),
@@ -1227,12 +1248,13 @@ DOCUMENT_TYPES = (
         validation=(_RAW_READABLE,),
         description=(
             "The display settings of a module in the Explorer 'Application' view "
-            "(its view file, next to the module schema in raw/): for each link from the module "
-            "to another module of "
+            "(its view file under sources/<source>/views/, which keeps only the anchors "
+            "chosen by a user): for each link from the module to another module of "
             "the source, the anchors of the connector ('auto' or a side of the box with a "
-            "position). read_document gives the effective content: the stored anchors, and "
-            "'auto' for a link without an entry or when the file is absent. Read-only: the "
-            "anchors are chosen in the Explorer, the links come from collect_source."
+            "position). read_document gives the effective content: the links of the module "
+            "as collected, with the chosen anchors and 'auto' for a link without an entry or "
+            "when the file is absent. Read-only: the anchors are chosen in the Explorer, the "
+            "links come from collect_source."
         ),
         label="vue de module",
         identity=(
@@ -1250,7 +1272,10 @@ DOCUMENT_TYPES = (
         read_capability="sources:read",
         locator=_module_view,
         store=stores.ModuleViewStore(),
-        lister=lists.module_views,
+        index_lister=lists.module_views_indexed,
+        index_facts=f"{SOURCES_DIR}/",
+        index_raw=True,
+        raw_reader=raw_documents.read_module_view,
         writable=False,
         produced_by=("collect_source",),
         read_only_reason=stores.MODULE_VIEW_READ_ONLY,
@@ -1278,9 +1303,11 @@ DOCUMENT_TYPES = (
         store=stores.ReadOnlyStore(
             "schéma d'asset", ("retain_asset", "enrich_asset", "refresh_assets")
         ),
-        lister=lists.asset_schemas,
         index_lister=lists.asset_schemas_indexed,
         index_facts=f"{SOURCES_DIR}/",
+        # Rétention et orphelin d'après raw en base, comme l'écran Curation (ticket
+        # 8e38a05e) : un asset est orphelin quand son objet raw n'est plus en base.
+        index_raw=True,
         writable=False,
         produced_by=("retain_asset", "enrich_asset", "refresh_assets"),
         is_schema=True,

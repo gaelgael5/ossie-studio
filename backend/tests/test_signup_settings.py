@@ -146,6 +146,8 @@ async def test_sans_droit_de_modifier(client: AsyncClient, app: FastAPI) -> None
     await create_plain_user(app, "lecteur@ossie.test", "motdepasse-solide-1")
     await login(client, "lecteur@ossie.test", "motdepasse-solide-1")
     assert (await client.put("/api/signup/settings", json={})).status_code == 403
+    # L'adresse publique, réglée sur la page Paramètres (03/12/2026), suit le même droit.
+    assert (await client.put("/api/public-url", json={"public_url": ""})).status_code == 403
 
 
 async def test_sans_adresse_de_l_application_rien_n_est_propose_puis_la_page_la_releve(

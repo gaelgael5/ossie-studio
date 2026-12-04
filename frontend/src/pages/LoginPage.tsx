@@ -199,6 +199,9 @@ export function LoginPage() {
             {t('loginNoAccount')} <Link to="/inscription">{t('loginSignup')}</Link>
           </p>
         ) : null}
+        <p className="login-extra small">
+          <Link to="/licences">{t('navLicences')}</Link>
+        </p>
       </>
     )
   } else if (step.kind === 'choose') {

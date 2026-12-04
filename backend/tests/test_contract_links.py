@@ -260,7 +260,8 @@ async def test_collecte_relie_le_code_au_contrat(
     assert "contract" not in points["Toutes"]  # route inconnue
     assert points["Vider"]["contract"]["status"] == "linked"  # minimal API, module
     # Sans changement : rien n'est réécrit.
-    assert (await _collect(collector, space, url)).local_commit is None
+    again = await _collect(collector, space, url)
+    assert (again.added, again.modified, again.deleted) == (0, 0, 0)
 
     # Le contrat seul change : le code n'est pas relu, l'état suit le contrat.
     (work / "api/openapi.yaml").write_text(CONTRACT_YAML + STATUT_OP, encoding="utf-8")

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import i18n from '../i18n'
-import { problemMessage } from './PublicationValidation'
+import { documentPath, problemMessage } from './PublicationValidation'
 import type { PublicationProblem } from '../apiClient'
 
 const t = i18n.t.bind(i18n)
@@ -17,5 +17,12 @@ describe('problemMessage (règle carto)', () => {
 
   it('un code sans message reste lisible tel quel', () => {
     expect(problemMessage(t, carto('code_inconnu', {}))).toBe('code_inconnu')
+  })
+})
+
+describe('documentPath', () => {
+  it('le diagramme ou l’annexe d’une séquence mène à la page de la séquence (ticket b81d7bf6)', () => {
+    expect(documentPath('sequence', { key: 'SEQ-COMMANDE' })).toBe('/cartographie/sequences/SEQ-COMMANDE')
+    expect(documentPath('sequence', {})).toBeNull()
   })
 })

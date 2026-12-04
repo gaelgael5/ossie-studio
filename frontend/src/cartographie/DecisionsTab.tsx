@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoDecisionSummary } from '../apiClient'
+import type { CartoDecisionSummary, CartoTypeSummary } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -11,6 +11,7 @@ import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { DecisionPreview } from './DecisionPreview'
 import { cartoObjectPath } from './ObjectsTab'
+import { AttachableTypes, useTypesAccepting } from './detailStandards'
 
 // Écran Décisions de la Cartographie (epic « Cartographie — décisions DMN », ticket
 // c5a78542), sur le modèle de l'écran Processus (Gael, 30/11 : « ok ») : les décisions DMN
@@ -57,6 +58,8 @@ export function DecisionsTab({
       )
     },
   })
+  // Les types auxquels une décision se rattache (ticket 2e089666) : en tête et sur chaque vignette.
+  const accepting = useTypesAccepting(spaceId, branchId, 'dmn')
   const needle = asciiLower(search.trim())
   const shown = decisions
     .filter((d) => !needle || asciiLower(`${d.name} ${d.key} ${d.detail_of?.name ?? ''}`).includes(needle))
@@ -64,6 +67,7 @@ export function DecisionsTab({
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key))
   return (
     <>
+      <AttachableTypes standard="dmn" types={accepting} />
       <div className="panel carto-filters carto-object-filters">
         <div className="carto-filter-row">
           <input
@@ -98,6 +102,7 @@ export function DecisionsTab({
           <DecisionCard
             key={d.key}
             decision={d}
+            accepting={accepting}
             deleting={remove.isPending && remove.variables === d.key}
             onDelete={editable ? () => remove.mutate(d.key) : null}
             onAttach={editable ? () => onAttach(d) : null}
@@ -120,11 +125,13 @@ export function DecisionsTab({
 
 function DecisionCard({
   decision,
+  accepting,
   deleting,
   onDelete,
   onAttach,
 }: {
   decision: CartoDecisionSummary
+  accepting: CartoTypeSummary[] | undefined
   deleting: boolean
   onDelete: (() => void) | null
   onAttach: (() => void) | null
@@ -161,6 +168,7 @@ function DecisionCard({
         ) : (
           <p className="carto-model-warn">{t('cartoDecisionUnattached')}</p>
         )}
+        <AttachableTypes standard="dmn" types={accepting} compact />
         {decision.errors > 0 ? <p className="carto-model-warn">{t('cartoModelProblems', { count: decision.errors })}</p> : null}
         <div className="carto-chips">
           <span className="carto-prop-chip">{t('cartoDmnDecisionsCount', { count: decision.decisions })}</span>

@@ -42,6 +42,17 @@ export function ParametersPage() {
             </tr>
           </thead>
           <tbody>
+            <PublicUrlRow
+              canWrite={canWrite}
+              onSaved={(msg) => {
+                setMessages([])
+                setNotice(msg)
+              }}
+              onError={(msgs) => {
+                setNotice('')
+                setMessages(msgs)
+              }}
+            />
             {(settings.data?.settings ?? []).map((setting) => (
               <SettingRow
                 key={setting.key}
@@ -159,6 +170,93 @@ function SettingRow({
                 className="btn btn-sm"
                 disabled={reset.isPending}
                 onClick={() => reset.mutate()}
+              >
+                {t('parametersResetButton')}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </td>
+    </tr>
+  )
+}
+
+/**
+ * L'adresse publique de l'application (ticket 8d42cd94) : liens des mails, URL de retour
+ * OIDC, surface MCP. Réglée ici depuis le 03/12/2026 (Gael : « bouge ce paramètre dans
+ * le menu Réglages / Paramètres ») ; elle était sur la page Inscriptions. Un texte, pas
+ * un entier : sa propre route (`/api/public-url`). Vide : la configuration du serveur
+ * (PUBLIC_BASE_URL) décide ; effet immédiat, sans redémarrage.
+ */
+function PublicUrlRow({
+  canWrite,
+  onSaved,
+  onError,
+}: {
+  canWrite: boolean
+  onSaved: (notice: string) => void
+  onError: (messages: string[]) => void
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const state = useQuery({ queryKey: ['public-url'], queryFn: api.getPublicUrl })
+  const saved = state.data?.public_url ?? ''
+  const [value, setValue] = useState(saved)
+  useEffect(() => setValue(saved), [saved])
+  const save = useMutation({
+    mutationFn: (next: string) => api.savePublicUrl(next.trim()),
+    onSuccess: async (data, next) => {
+      queryClient.setQueryData(['public-url'], data)
+      // La page Inscriptions montre l'adresse utilisée : elle se relit.
+      await queryClient.invalidateQueries({ queryKey: ['signup-settings'] })
+      onSaved(next.trim() ? t('parametersSaved') : t('parametersReset'))
+    },
+    onError: (err) => onError(errorMessages(t, err)),
+  })
+  const label = t('signupPublicUrl')
+  const data = state.data
+  return (
+    <tr>
+      <td>
+        <strong>{label}</strong>
+        <div className="muted small">{t('signupPublicUrlHint')}</div>
+        {data ? (
+          <div className="muted small">
+            {data.public_url_effective
+              ? t(`signupPublicUrlUsed_${data.public_url_source}`, { url: data.public_url_effective })
+              : t('signupPublicUrlUsed_none')}
+          </div>
+        ) : null}
+      </td>
+      <td>
+        <input
+          className="input"
+          aria-label={label}
+          placeholder={data?.public_url_configured || 'https://studio.exemple.fr'}
+          value={value}
+          readOnly={!canWrite}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </td>
+      <td>
+        {canWrite ? (
+          <div className="row" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              aria-label={t('parametersPublicUrlSave')}
+              disabled={save.isPending || !data || value.trim() === saved}
+              onClick={() => save.mutate(value)}
+            >
+              {t('saveValue')}
+            </button>
+            {saved ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-label={t('parametersPublicUrlReset')}
+                disabled={save.isPending}
+                onClick={() => save.mutate('')}
               >
                 {t('parametersResetButton')}
               </button>

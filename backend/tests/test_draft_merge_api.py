@@ -145,35 +145,40 @@ async def test_objet_hors_brouillon_404(app: FastAPI, sp: ApiSpace) -> None:
 
 # --- Impacts (même fixture d'espace) -------------------------------------------
 
-RAW = "sources/s/raw/User.schema.yaml"
 ASSET = "sources/s/assets/User.schema.yaml"
+REFERRER = "sources/s/assets/Order.schema.yaml"
+_REFERS = json.dumps({"properties": {"u": {"$ref": "User.schema.yaml"}}})
 
 
 async def test_impacts_puis_verifie(app: FastAPI, sp: ApiSpace) -> None:
-    forge_edit(sp, {RAW: json.dumps({"title": "User"}), ASSET: json.dumps({"title": "User"})})
-    await _draft_write(app, sp, RAW, {"title": "User", "v": 2})
+    """Un asset modifié au brouillon impacte l'asset qui le référence ; raw n'en crée
+    plus (ticket 1e5b3664 : il n'est plus dans le brouillon)."""
+    forge_edit(sp, {ASSET: json.dumps({"title": "User"}), REFERRER: _REFERS})
+    await _draft_write(app, sp, ASSET, {"title": "User", "v": 2})
     impacts = (await sp.client.get(f"{sp.base}/draft/impacts")).json()
     assert impacts == {
-        "impacts": [{"path": ASSET, "reads": [RAW], "rules": ["raw_asset"], "verified": False}],
+        "impacts": [{"path": REFERRER, "reads": [ASSET], "rules": ["ref"], "verified": False}],
         "pending": 1,
     }
-    ok = await sp.client.post(f"{sp.base}/draft/impacts/verify", json={"path": ASSET})
+    ok = await sp.client.post(f"{sp.base}/draft/impacts/verify", json={"path": REFERRER})
     assert ok.status_code == 200, ok.text
     assert (await sp.client.get(f"{sp.base}/draft/impacts")).json()["pending"] == 0
     # L'objet lu change encore : la vérification tombe.
-    await _draft_write(app, sp, RAW, {"title": "User", "v": 3})
+    await _draft_write(app, sp, ASSET, {"title": "User", "v": 3})
     assert (await sp.client.get(f"{sp.base}/draft/impacts")).json()["pending"] == 1
 
 
 async def test_corriger_l_impact_le_fait_entrer_au_brouillon(app: FastAPI, sp: ApiSpace) -> None:
-    forge_edit(sp, {RAW: json.dumps({"title": "User"}), ASSET: json.dumps({"title": "User"})})
-    await _draft_write(app, sp, RAW, {"title": "User", "v": 2})
-    await _draft_write(app, sp, ASSET, {"title": "User", "corrige": True})
+    forge_edit(sp, {ASSET: json.dumps({"title": "User"}), REFERRER: _REFERS})
+    await _draft_write(app, sp, ASSET, {"title": "User", "v": 2})
+    await _draft_write(
+        app, sp, REFERRER, {"properties": {"u": {"$ref": "User.schema.yaml"}}, "corrige": True}
+    )
     assert (await sp.client.get(f"{sp.base}/draft/impacts")).json() == {"impacts": [], "pending": 0}
 
 
 async def test_verifier_un_impact_inconnu_404(app: FastAPI, sp: ApiSpace) -> None:
-    await _draft_write(app, sp, RAW, {"title": "User"})
+    await _draft_write(app, sp, ASSET, {"title": "User"})
     response = await sp.client.post(
         f"{sp.base}/draft/impacts/verify", json={"path": "x.schema.yaml"}
     )
@@ -185,8 +190,9 @@ async def test_verifier_un_impact_inconnu_404(app: FastAPI, sp: ApiSpace) -> Non
 
 async def test_journal_par_type_de_document(app: FastAPI, sp: ApiSpace) -> None:
     """Ticket d7139b17 : le niveau dépend du type de document. Un `$ref` cassé bloque
-    sur un asset, informe sur un raw ; un asset sans son raw informe."""
-    forge_edit(sp, {RAW: json.dumps({"title": "User"})})
+    sur un asset ; un asset sans son raw informe. Un raw resté dans le brouillon ne
+    produit plus aucune entrée (ticket 1e5b3664)."""
+    forge_edit(sp, {"sources/s/raw/User.schema.yaml": json.dumps({"title": "User"})})
     await _draft_write(
         app,
         sp,
@@ -201,7 +207,7 @@ async def test_journal_par_type_de_document(app: FastAPI, sp: ApiSpace) -> None:
     )
     log = (await sp.client.get(f"{sp.base}/draft/validation")).json()
     rules = {(e["rule"], e["document_type"], e["level"], e["blocking"]) for e in log["entries"]}
-    assert ("broken_ref", "schema_raw", "warning", False) in rules
+    assert not [e for e in log["entries"] if "/raw/" in e["path"]]
     assert ("broken_ref", "schema_asset", "error", True) in rules
     assert ("orphan_asset", "schema_asset", "warning", False) in rules
     assert log["blocking"] == 1

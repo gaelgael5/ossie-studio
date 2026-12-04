@@ -20,6 +20,7 @@ from ossie_studio.api.agent_profiles import router as api_agent_profiles_router
 from ossie_studio.api.api_keys import router as api_api_keys_router
 from ossie_studio.api.app_settings import router as api_settings_router
 from ossie_studio.api.audit import router as api_audit_router
+from ossie_studio.api.branch_watch import router as api_branch_watch_router
 from ossie_studio.api.branches import router as api_branches_router
 from ossie_studio.api.cartographie import (
     ARCHIMATE_EDITOR_PATH,
@@ -30,7 +31,11 @@ from ossie_studio.api.cartographie import (
 from ossie_studio.api.cartographie import router as api_cartographie_router
 from ossie_studio.api.cartographie_decisions import router as api_cartographie_decisions_router
 from ossie_studio.api.cartographie_imports import router as api_cartographie_imports_router
+from ossie_studio.api.cartographie_liaisons import router as api_cartographie_liaisons_router
 from ossie_studio.api.cartographie_models import router as api_cartographie_models_router
+from ossie_studio.api.cartographie_object_columns import (
+    router as api_cartographie_object_columns_router,
+)
 from ossie_studio.api.cartographie_objects import router as api_cartographie_objects_router
 from ossie_studio.api.cartographie_processes import router as api_cartographie_processes_router
 from ossie_studio.api.cartographie_referentiels import (
@@ -42,24 +47,34 @@ from ossie_studio.api.classification_rules import (
 )
 from ossie_studio.api.classification_rules import router as api_classification_rules_router
 from ossie_studio.api.classifications import router as api_classifications_router
+from ossie_studio.api.companions import router as api_companions_router
+from ossie_studio.api.companions_admin import router as api_companions_admin_router
+from ossie_studio.api.companions_me import router as api_companions_me_router
 from ossie_studio.api.connections import router as api_connections_router
 from ossie_studio.api.contrats import router as api_contrats_router
+from ossie_studio.api.contrats_migrate import router as api_contrats_migrate_router
 from ossie_studio.api.credentials import router as api_credentials_router
 from ossie_studio.api.curation import router as api_curation_router
 from ossie_studio.api.curation_assets import router as api_curation_assets_router
 from ossie_studio.api.curation_links import router as api_curation_links_router
 from ossie_studio.api.db_connections import router as api_db_connections_router
+from ossie_studio.api.definitions import router as api_definitions_router
 from ossie_studio.api.domains import router as api_domains_router
+from ossie_studio.api.draft_revert import router as api_draft_revert_router
 from ossie_studio.api.drafts import router as api_drafts_router
 from ossie_studio.api.governance import certifications_router as api_certifications_router
 from ossie_studio.api.governance import router as api_governance_router
+from ossie_studio.api.import_contracts import router as api_import_contracts_router
 from ossie_studio.api.jslt_editor import JSLT_EDITOR_PATH
 from ossie_studio.api.jslt_editor import router as api_jslt_editor_router
+from ossie_studio.api.leftover_raw import router as api_leftover_raw_router
+from ossie_studio.api.licences import router as api_licences_router
 from ossie_studio.api.mail import router as api_mail_router
 from ossie_studio.api.oauth import router as api_oauth_router
 from ossie_studio.api.oidc import router as api_oidc_router
 from ossie_studio.api.parsing import router as api_parsing_router
 from ossie_studio.api.profiles import router as api_profiles_router
+from ossie_studio.api.public_url import router as api_public_url_router
 from ossie_studio.api.publish import router as api_publish_router
 from ossie_studio.api.raw_explorer import router as api_raw_explorer_router
 from ossie_studio.api.referentiel_imports import router as api_referentiel_imports_router
@@ -82,11 +97,19 @@ from ossie_studio.api.tag_rules import router as api_tag_rules_router
 from ossie_studio.api.teams import router as api_teams_router
 from ossie_studio.api.users import router as api_users_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
+from ossie_studio.branch_watch.scheduler import BranchWatcher
+from ossie_studio.branch_watch.service import KnownCommits
 from ossie_studio.cartographie import format as _carto_format  # noqa: F401 — migration au brouillon
+from ossie_studio.companions.catalog import GITHUB_COPILOT
+from ossie_studio.companions.copilot import CopilotRuntime
+from ossie_studio.companions.service import db_purge_companion_tokens, resolve_companion_token
+from ossie_studio.companions.sessions import CompanionSessions
 from ossie_studio.config import Settings
+from ossie_studio.contrats import rules as _contract_rules  # noqa: F401 — règle de publication des contrats
 from ossie_studio.crypto import CryptoService
 from ossie_studio.db import create_pool
 from ossie_studio.db.migrate import run_migrations
+from ossie_studio.definitions import rules as _definition_rules  # noqa: F401 — règle de publication des définitions
 from ossie_studio.doc_index.passes import Validation
 from ossie_studio.domains import rules as _domain_rules  # noqa: F401 — règle de publication des domaines
 from ossie_studio.editor_assets import NoCacheAssets
@@ -100,6 +123,7 @@ from ossie_studio.mcp_surface.server import build_session_manager
 from ossie_studio.oauth.routes import OAuthEndpoints
 from ossie_studio.oauth.service import db_purge_oauth, resolve_oauth_token
 from ossie_studio.oidc.login_routes import router as oidc_login_router
+from ossie_studio.read_timing import ReadTimingLabelMiddleware
 from ossie_studio.signup import public_url
 from ossie_studio.sources.collect import SourceCollector
 from ossie_studio.sources.download import SourceDownloader
@@ -144,6 +168,15 @@ async def _purge_once(app: FastAPI) -> None:
             log.info("oauth_purged", **counts)
     except Exception:
         log.warning("oauth_purge_failed", exc_info=True)
+    # Compagnons : sessions inactives fermées (jeton MCP révoqué), jetons périmés supprimés.
+    try:
+        await app.state.companion_sessions.close_idle()
+        async with app.state.pool.acquire() as conn:
+            purged = await db_purge_companion_tokens(conn)
+        if purged:
+            log.info("companion_tokens_purged", count=purged)
+    except Exception:
+        log.warning("companion_purge_failed", exc_info=True)
 
 
 async def _purge_forever(app: FastAPI) -> None:
@@ -160,6 +193,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pool = await create_pool(settings.asyncpg_dsn())
         app.state.pool = pool
+        # Le collecteur tient le raw des sources en base (ticket 8f46251b).
+        app.state.source_collector = SourceCollector(app.state.source_downloader, pool)
         # Serveur d'autorisation de la surface MCP (a besoin du pool).
         app.state.oauth_endpoints = OAuthEndpoints(pool, app.state.crypto)
         await run_migrations(pool)
@@ -187,11 +222,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if settings.validation_worker
             else None
         )
+        # Sessions de compagnon (epic « Compagnons ») : une par personne, fermées à l'arrêt.
+        app.state.companion_sessions = CompanionSessions(
+            pool, app.state.crypto, app.state.companion_runtimes
+        )
+        # Surveillance des branches distantes (ticket ccb505f1) : une passe par minute ;
+        # le rythme de chaque flux vit en base. La fabrique HTTP est relue à chaque passe.
+        app.state.branch_watcher = BranchWatcher(
+            pool, app.state.crypto, lambda: app.state.http_client_factory(), app.state.branch_known
+        )
+        watcher = (
+            asyncio.create_task(app.state.branch_watcher.forever())
+            if settings.branch_watch_worker
+            else None
+        )
         async with app.state.mcp_session_manager.run():
             yield
+        await app.state.companion_sessions.close_all()
         purge.cancel()
         if worker is not None:
             worker.cancel()
+        if watcher is not None:
+            watcher.cancel()
         await pool.close()
 
     app = FastAPI(title="Ossie Studio", lifespan=lifespan)
@@ -212,13 +264,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.draft_views = DraftViewManager(app.state.workdir_manager)
     app.state.source_downloader = SourceDownloader(settings.sources_volume_path)
-    app.state.source_collector = SourceCollector(app.state.source_downloader)
     app.state.collect_jobs = CollectJobs()
+    # Commit que connaît Ossie-studio pour un flux surveillé (ticket ccb505f1).
+    app.state.branch_known = KnownCommits(app.state.workdir_manager, app.state.source_downloader)
     # Surface MCP : un résolveur par sorte de jeton (clés d'API, puis OAuth) ;
     # un jeton qu'aucun ne reconnaît est refusé (fermé par défaut).
-    mcp_resolvers: list[CallerResolver] = [resolve_api_key, resolve_oauth_token]
+    mcp_resolvers: list[CallerResolver] = [
+        resolve_api_key,
+        resolve_oauth_token,
+        resolve_companion_token,
+    ]
     app.state.mcp_resolvers = mcp_resolvers
     app.state.mcp_session_manager = build_session_manager(app)
+    # Moteurs des compagnons du catalogue. La fabrique HTTP est relue à chaque
+    # appel : les tests la remplacent après la création de l'application.
+    app.state.companion_runtimes = {
+        GITHUB_COPILOT: CopilotRuntime(lambda: app.state.http_client_factory()),
+    }
 
     @app.get("/api/health")
     async def health(request: Request) -> Response:
@@ -234,9 +296,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # API JSON consommée par le frontend React.
     app.include_router(api_session_router)
+    app.include_router(api_licences_router)
     app.include_router(api_secrets_router)
     app.include_router(api_mail_router)
     app.include_router(api_signup_settings_router)
+    app.include_router(api_public_url_router)
     app.include_router(api_signup_router)
     app.include_router(api_oidc_router)
     app.include_router(api_connections_router)
@@ -247,14 +311,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_referentiels_router)
     app.include_router(api_cartographie_router)
     app.include_router(api_cartographie_objects_router)
+    app.include_router(api_cartographie_object_columns_router)
     app.include_router(api_cartographie_referentiels_router)
     app.include_router(api_cartographie_models_router)
     app.include_router(api_cartographie_processes_router)
     app.include_router(api_cartographie_decisions_router)
     app.include_router(api_cartographie_sequences_router)
+    app.include_router(api_cartographie_liaisons_router)
     app.include_router(api_contrats_router)
+    app.include_router(api_contrats_migrate_router)
+    # Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079).
+    app.include_router(api_definitions_router)
     app.include_router(api_referentiel_imports_router)
     app.include_router(api_cartographie_imports_router)
+    # Contrats d'import, « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).
+    app.include_router(api_import_contracts_router)
     # Éditeur de template JSLT (urban-json-editor, comme Miles) : ses assets sous /api,
     # seul préfixe relayé par le nginx du front ; jamais par un CDN.
     app.include_router(api_jslt_editor_router)
@@ -269,6 +340,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # de séquence »).
     urban_sequence.mount(app, SEQUENCE_EDITOR_PATH)
     app.include_router(api_sources_router)
+    app.include_router(api_branch_watch_router)
     app.include_router(api_space_plugins_router)
     app.include_router(api_parsing_router)
     app.include_router(api_curation_router)
@@ -292,6 +364,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_space_teams_router)
     app.include_router(api_credentials_router)
     app.include_router(api_drafts_router)
+    app.include_router(api_draft_revert_router)
+    app.include_router(api_leftover_raw_router)
     app.include_router(api_publish_router)
     app.include_router(api_shelf_router)
     app.include_router(api_reviews_router)
@@ -299,6 +373,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_api_keys_router)
     app.include_router(api_oauth_router)
     app.include_router(api_agent_connections_router)
+    app.include_router(api_companions_router)
+    app.include_router(api_companions_admin_router)
+    app.include_router(api_companions_me_router)
     # Flux OIDC : navigations du navigateur (redirections), pas de l'API JSON.
     app.include_router(oidc_login_router)
     # Bug 926b3dc1 : les composants d'édition sont revalidés à chaque chargement, pour
@@ -316,4 +393,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Ajouté en dernier, donc le plus à l'extérieur : `/mcp` est aiguillé avant
     # la session et le routeur de l'IHM (voir mcp_surface/guard.py).
     app.add_middleware(McpSurfaceMiddleware)
+    # Étiquette des mesures de lecture (ticket b1063fe5) : gabarit de la route HTTP.
+    app.add_middleware(ReadTimingLabelMiddleware)
     return app

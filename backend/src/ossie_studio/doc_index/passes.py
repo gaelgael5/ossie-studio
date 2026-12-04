@@ -12,6 +12,10 @@ Ce que fait une passe :
 
 Les règles : celles que chaque type de document déclare dans le registre, appliquées
 par `rules.py` (ticket d7139b17) : document seul, références, règles entre fichiers.
+Raw vit en base, hors de la vue (ticket 8e38a05e) : la passe charge l'état raw de
+l'espace et le donne aux règles qui le lisent (assets orphelins, domaines, valeurs
+des référentiels) ; un raw changé (collecte, exclusion) relance les règles entre
+fichiers même si la vue n'a pas bougé.
 
 Une passe qui échoue libère la file, marque la vue comme non validée et l'écrit dans
 le journal d'audit (auteur « system ») ; la demande suivante démarre.
@@ -23,7 +27,7 @@ import asyncio
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import asyncpg
@@ -33,6 +37,7 @@ from ossie_studio.app_settings.service import VALIDATION_INTERVAL_MINUTES, value
 from ossie_studio.audit.service import UPDATED, AuditEntry, record
 from ossie_studio.config import Settings
 from ossie_studio.connections.service import db_get_connection, resolve_connection_token
+from ossie_studio.contrats.raw import db_raw_contracts, raw_scope
 from ossie_studio.crypto import CryptoService
 from ossie_studio.doc_index import queue, store
 from ossie_studio.doc_index.rules import (
@@ -45,8 +50,9 @@ from ossie_studio.doc_index.rules import (
 from ossie_studio.doc_index.service import blob_reader, compare_view, tree_listing
 from ossie_studio.doc_index.store import EN_ERREUR, VALIDE, View, ViewKey
 from ossie_studio.drafts.store import git_blob_sha
-from ossie_studio.drafts.validation import Finding, run_rules
+from ossie_studio.drafts.validation import Finding, raw_wanted, run_rules
 from ossie_studio.forges.registry import get_strategy
+from ossie_studio.sources.raw_reads import db_raw_state, db_raw_texts
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.service import db_get_space
 from ossie_studio.spaces.views import DraftState, DraftViewManager, ViewContext
@@ -84,17 +90,23 @@ def _blocking(problems: list[Problem]) -> bool:
     return any(p.get("level") == "error" for p in problems)
 
 
-# Vues dont une passe complète a tourné depuis le démarrage du processus. Une passe
-# sans fichier changé n'est raccourcie que pour elles : après un déploiement, les
-# règles entre fichiers ont pu changer, la première passe relance tout.
-_FULL_PASS_DONE: set[ViewKey] = set()
+# Vues dont une passe complète a tourné depuis le démarrage du processus, avec
+# l'empreinte du raw de l'espace qu'elle a lu. Une passe sans fichier changé n'est
+# raccourcie que pour elles, et si le raw n'a pas changé depuis : après un
+# déploiement, les règles entre fichiers ont pu changer, la première passe relance
+# tout ; après une collecte, un asset a pu devenir orphelin sans que la vue bouge.
+_FULL_PASS_DONE: dict[ViewKey, str] = {}
 
 
 async def _unchanged(
-    conn: asyncpg.Connection, key: ViewKey, touched: int, trigger: str | None = None
+    conn: asyncpg.Connection,
+    key: ViewKey,
+    touched: int,
+    trigger: str | None = None,
+    raw_fingerprint: str = "",
 ) -> PassResult | None:
     """Le résultat inchangé de la vue si rien n'est à revalider ; sinon None."""
-    if touched or key not in _FULL_PASS_DONE:
+    if touched or _FULL_PASS_DONE.get(key) != raw_fingerprint:
         return None
     view = await store.db_ensure_view(conn, key)
     files = await store.db_view_files(conn, view.id)
@@ -208,18 +220,32 @@ class Validation:
                 comparison = await compare_view(
                     conn, key, head, listing, blob_reader(root, env), known
                 )
-                unchanged = await _unchanged(conn, key, comparison.touched, request.trigger)
+                raw = await db_raw_state(conn, key.space_id)
+                fingerprint = raw.fingerprint()
+                unchanged = await _unchanged(
+                    conn, key, comparison.touched, request.trigger, fingerprint
+                )
+                # Les contrats marqués depuis raw (relations Flux) se lisent en base
+                # (ticket fe9b62bd) : les règles les trouvent dans la portée.
+                contracts_raw = await db_raw_contracts(conn, key.space_id)
             if unchanged is not None:
                 # Rien n'a bougé depuis la dernière passe complète de ce processus :
                 # les règles rendraient le même verdict. Sans ce raccourci, une passe
                 # « pour rien » relisait toute la vue (6 s pour 2 700 fichiers) en
                 # tenant le verrou de la vue, et les pages attendaient (bug c6a4ab74).
                 return unchanged
-            findings = await asyncio.to_thread(run_rules, root, view_rules())
+            rules = view_rules()
+            # Le contenu des seuls fichiers raw que les règles liront (ticket 8e38a05e).
+            wanted = await asyncio.to_thread(raw_wanted, root, rules)
+            if wanted:
+                async with self.pool.acquire() as conn:
+                    raw = replace(raw, texts=await db_raw_texts(conn, key.space_id, wanted))
+            with raw_scope(contracts_raw):  # `to_thread` copie le contexte : le fil la voit
+                findings = await asyncio.to_thread(run_rules, root, rules, raw)
             async with self.pool.acquire() as conn, conn.transaction():
                 view = await store.db_ensure_view(conn, key)
                 result = await validate_view(conn, view, root, findings, progress, request.trigger)
-            _FULL_PASS_DONE.add(key)
+            _FULL_PASS_DONE[key] = fingerprint
             return result
 
         if key.user_id is None:

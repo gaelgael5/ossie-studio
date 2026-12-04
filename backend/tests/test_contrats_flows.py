@@ -19,7 +19,9 @@ from httpx import AsyncClient
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.model import parse_type, properties_schema
 from ossie_studio.cartographie.space import read_cartographie
+from ossie_studio.contrats.raw import RawContracts, raw_scope
 from ossie_studio.doc_index.rules import CartoRule
+from tests.raw_helpers import raw_copies, source_manifest, store_source_raw
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 _V1 = """openapi: 3.0.3
@@ -156,6 +158,72 @@ async def test_fiche_du_contrat_liste_les_flux_et_les_operations(space: ApiSpace
     ]
     listed = (await space.client.get(f"{space.base}/contrats")).json()
     assert listed["contracts"][0]["flow_count"] == 1
+
+
+# --- Version marquée depuis raw (ticket fe9b62bd) ---------------------------------------
+
+_MARKED = (
+    "cle: CTR-COMMANDES\nnom: API Commandes\nformat: openapi\nversions:\n"
+    "- version: v1\n  fichier: versions/v1.yaml\n"
+    "- version: v2\n  source: depot\n  chemin: api/openapi.yaml\n"
+)
+_V3 = _V2.replace("get:", "put:")  # la recollecte a changé l'opération
+_GET = [{"contrat": "CTR-COMMANDES", "operation": "GET /commandes/{id}"}]
+
+
+def _marked_files() -> dict[str, str]:
+    """La v2 marquée depuis raw : la vue ne porte que le manifeste de la source."""
+    files = {k: v for k, v in _FILES.items() if not k.endswith("v2.yaml")}
+    return {**files, **source_manifest("depot"), "contrats/ctr-commandes/contrat.yaml": _MARKED}
+
+
+def _raw(content: str) -> RawContracts:
+    return RawContracts.from_files(
+        {"depot": raw_copies({"api/openapi.yaml": ("openapi", content)})}
+    )
+
+
+def test_operation_d_une_version_marquee_verifiee_en_base(tmp_path: Path) -> None:
+    """L'opération citée se vérifie sur le contenu en base de la version marquée ; sans
+    raw connu (aucune portée), elle n'est pas vérifiable : rien n'est signalé."""
+    root = tmp_path / "espace"
+    _write(root, {**_marked_files(), "cartographie/objets/flux/rel-envoie.yaml": _flow(_GET)})
+    assert not (root / "sources/depot/raw").exists()
+    assert _flow_problems(root) == []
+    with raw_scope(_raw(_V2)):
+        assert _flow_problems(root) == []
+    with raw_scope(_raw(_V3)):
+        assert _flow_problems(root) == [
+            ("flow_operation_unknown", "CTR-COMMANDES · GET /commandes/{id}")
+        ]
+        findings = [f for f in CartoRule().check(root) if f.message_code.startswith("flow_")]
+        assert [(f.level, f.message_code) for f in findings] == [
+            ("warning", "flow_operation_unknown")
+        ]
+
+
+async def test_flux_vers_une_version_marquee_suit_la_base(app: FastAPI, space: ApiSpace) -> None:
+    """La fiche du contrat et celle du flux vérifient l'opération sur l'objet en base, et
+    suivent la recollecte."""
+    forge_edit(space, {**_marked_files(), "contrats/ctr-commandes/versions/v2.yaml": None})
+    await store_source_raw(
+        app, space.space_id, "depot", raw_copies({"api/openapi.yaml": ("openapi", _V2)})
+    )
+    assert (await _save_flow(space, _GET)).status_code == 201
+    detail = (await space.client.get(f"{space.base}/contrats/CTR-COMMANDES")).json()
+    assert detail["operations"] == ["GET /commandes/{id}", "POST /commandes"]
+    assert [(f["operation"], f["broken"]) for f in detail["flows"]] == [("GET /commandes/{id}", "")]
+    fiche = (await space.client.get(f"{space.base}/cartographie/objets/flux/REL-ENVOIE")).json()
+    assert [p["code"] for p in fiche["problems"]] == []
+
+    await store_source_raw(
+        app, space.space_id, "depot", raw_copies({"api/openapi.yaml": ("openapi", _V3)})
+    )
+    detail = (await space.client.get(f"{space.base}/contrats/CTR-COMMANDES")).json()
+    assert detail["operations"] == ["POST /commandes", "PUT /commandes/{id}"]
+    assert [f["broken"] for f in detail["flows"]] == ["flow_operation_unknown"]
+    fiche = (await space.client.get(f"{space.base}/cartographie/objets/flux/REL-ENVOIE")).json()
+    assert [p["code"] for p in fiche["problems"]] == ["flow_operation_unknown"]
 
 
 def test_publication_avertit_sans_bloquer(tmp_path: Path) -> None:

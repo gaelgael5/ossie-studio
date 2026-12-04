@@ -70,6 +70,25 @@ procédure de mise à jour dans `archi/README.md`). Code : `cartographie/rules.p
   autorise tous ; le regroupement, la jonction et toutes les relations sont permis
   partout.
 
+### La page « Liaisons » (ticket 12fd37ad)
+
+`/cartographie/liaisons` (menu « Cartographie ▾ », après Objets), lecture avec
+`cartographie:read`. Une matrice des **types d'objet** de l'espace (lignes : source,
+colonnes : cible ; les types de relation remplissent les cases), rendue par la grille de
+la vue « Matrice » (`MatrixGrid`, `MatrixView.tsx`). Route `GET …/cartographie/liaisons`
+(`api/cartographie_liaisons.py`), calcul `cartographie/liaisons.py`, sur la vue de la
+personne (brouillon compris) ; aucune règle n'y est refaite :
+
+- onglet « Permises par ArchiMate » : par couple, `allowed_relations` des deux types de
+  base (lettres de la table d'Archi : `c g i r v a n t f s o`), et les écarts de la règle
+  effective (`desactives`, `ajoutes`) ; une lettre est en gras quand un type de relation de
+  l'espace la porte pour ce couple, « + » signale un couple ajouté hors ArchiMate. Le
+  détail d'une case mène à « Nouvelle relation » entre deux objets du couple ;
+- onglet « Réellement reliées » : par couple et par type de relation, les relations
+  existantes ; une relation signalée `relation_not_allowed` à la lecture est mise en
+  évidence. Une relation dont une extrémité est une relation est listée à part
+  (`hors_matrice`).
+
 ## Un type de l'espace
 
 `cartographie/types/<slug>.schema.yaml` — un type ArchiMate et un nom donné par la
@@ -92,9 +111,19 @@ properties:
 - `title` : le libellé ; le **slug** (nom du fichier) suit la règle de l'application
   et est **figé** (renommer change `title`, pas le fichier) ;
 - `x-archimate` : le type ArchiMate, **figé** ;
-- `x-details` (facultatif) : le standard du document qui détaille les objets du type,
-  **figé** à la création ; absent, le type n'a pas de document de détail. Chaque standard
-  n'est permis que sur certains types ArchiMate (`DETAIL_BASES`, `cartographie/model.py`) :
+- `x-details` (facultatif) : les standards des documents qui détaillent les objets du
+  type ; absent, le type n'a pas de document de détail. Une valeur seule s'écrit telle
+  quelle (`x-details: dmn`) ; un type qui en accepte plusieurs porte une liste
+  (ticket 2e089666) :
+
+  ```yaml
+  x-details:
+  - bpmn
+  - dmn
+  ```
+
+  Chaque standard n'est permis que sur certains types ArchiMate (`DETAIL_BASES`,
+  `cartographie/model.py`) :
 
   | `x-details` | Document | Types ArchiMate |
   |---|---|---|
@@ -106,7 +135,19 @@ properties:
   Le catalogue servi à l'écran donne, pour chaque type ArchiMate, les standards permis
   (`details`) : la fenêtre « Ajouter un type » les propose, le premier par défaut. Un type
   sur Processus métier écrit avant le repère `cartographie/format.yaml` se lit `bpmn`
-  (tickets 2b16e67b et 53812186) ;
+  (tickets 2b16e67b et 53812186).
+
+  **Diagrammes associables** (ticket 2e089666, qui lève le gel à la création) : le bloc de
+  l'onglet « Résumé » de l'écran d'un type liste les standards acceptés, avec le nombre de
+  documents rattachés à des objets du type (`detail_documents` du détail d'un type,
+  `cartographie/detail_documents.py`) ; on en ajoute (seuls ceux permis pour le type
+  ArchiMate de base sont proposés) ou on en retire, puis on enregistre le type. Retirer un
+  standard qui a des documents rattachés est refusé (`carto_type_details_in_use`, 409,
+  `documents` : standard, clé, nom, objet détaillé) : on les détache ou on les supprime
+  d'abord. Un document qui omet `x-details` garde les standards actuels ; une liste vide
+  les retire tous. Les réponses de l'API (`details` des types et des objets) donnent la
+  liste des standards effectifs. Les écrans Processus, Décisions et Séquences disent en
+  tête « Se rattache à : » et les types qui acceptent leur standard ;
 - `properties` / `required` : seulement les **propriétés ajoutées** (mêmes types
   que le modèle d'un référentiel : texte, date, liste de valeurs, nombre, booléen,
   objet, tableau ; noms en minuscules, chiffres et `_`) ; la base — clé, nom,
@@ -371,8 +412,14 @@ tel qu'il est écrit : objets et relations retenus, vues, nœuds, connexions). L
 est un document à part (`carto_graphique`), jamais mêlé au modèle.
 
 **Le composant** est servi par l'application sous `/api/archimate`
-(`urban_archimate.mount`, paquet `urban-archimate==0.2.3`) : `urban-archimate.js` et
-le schéma.
+(`urban_archimate.mount`, paquet `urban-archimate==0.2.4`) : `urban-archimate.js` et
+le schéma. Comme tous les composants embarqués (`/api/bpmn`, `/api/dmn`, `/api/sequence`,
+`/api/jslt-editor`), il est servi en `Cache-Control: no-cache` (`editor_assets.py`) et
+chargé avec le repère de construction du frontend (`?v=`, `assetBuild.ts`) : une montée
+de paquet est reprise au rechargement, même sans nouvelle construction du frontend
+(`tests/test_editor_assets.py`). Un modèle rechargé (après « Enregistrer ») recrée
+l'élément ; l'ancien, retiré du document, n'est plus appelé (`onDetached` de
+`ModelDiagram`, bug 6b5aa6d4).
 
 ## Un processus BPMN
 
@@ -403,7 +450,7 @@ Epic « Cartographie — processus BPMN » (docflow f97e7afe), enabler 1d35290d.
 - **Contrôles à la lecture** (`read_process`, identifiant en cause et élément BPMN) :
   `process_unreadable` (message de l'analyseur), `process_not_bpmn`,
   `process_no_diagram`, `process_id_mismatch`, `process_reference_unknown`,
-  `process_detail_not_business_process`,
+  `process_detail_not_bpmn` (le type de l'objet détaillé n'a pas `bpmn` dans `x-details`),
   `process_collaboration_not_business_collaboration`, `process_collaboration_multiple`.
   Supprimer un objet référencé reste permis : la référence est signalée à la lecture.
 - **Écriture** (`save_process`) : refus nommés `process_key_invalid`, `process_exists`,
@@ -502,50 +549,133 @@ de document, rattachement écrit dans le document, import possible non rattaché
   version: 1
   nom: Passage de commande                          # le nom de la séquence
   detaille: interaction-applicative/INT-COMMANDE    # l'objet Interaction détaillé
+  origine:                                          # importée depuis raw (facultatif)
+    source: depot-commandes                         # la source
+    chemin: docs/commande.mmd/1.mmd                 # la copie sous raw/diagrams/
+  diagram:                                          # entrée du diagramme entier (composant)
+    references:                                     # objets liés, sans rôle (facultatif)
+      - cle: APP-ERP                                # clé de l'objet
+        type: application                           # son type dans Ossie
+        nom: ERP                                    # nom lisible (la source : l'objet)
   items:
     C:                                              # alias d'un participant
       description: Le **site** de vente.            # (clé du composant)
-      objet: application/APP-BOUTIQUE               # l'objet qu'il représente
+      reference:                                    # l'objet qu'il représente (composant)
+        cle: APP-BOUTIQUE
+        type: application
+        nom: Boutique
     m-7f3a:                                         # id d'un message
-      flux: flux/FLX-COMMANDE                       # la relation Flux qu'il porte
+      reference:                                    # la relation Flux qu'il porte (composant)
+        cle: FLX-COMMANDE
+        type: flux
+        nom: Commande passée
   ```
 
-  Les références s'écrivent `<type>/<CLÉ>`, comme les extrémités d'une relation. L'annexe
-  est réécrite sur son texte (seules les lignes qui changent bougent : descriptions,
-  commentaires et clés inconnues sont gardés).
+  `detaille` s'écrit `<type>/<CLÉ>`, comme les extrémités d'une relation. L'annexe est
+  réécrite sur son texte (seules les lignes qui changent bougent : descriptions,
+  commentaires et clés inconnues sont gardés). `nom`, `detaille` et `origine` sont les clés
+  d'Ossie à la racine.
+- **Lien d'un participant ou d'un message** (`items.<id>.reference`, ticket 481c0dc1,
+  urban-sequence 1.0.0) : la clé du composant `reference` de l'entrée d'annexe de l'item,
+  au format `{ cle, type, nom }` des objets liés au diagramme. Sur un **participant**,
+  l'objet qu'il représente (tout type) ; sur un **message**, la relation qu'il porte, qui
+  doit reposer sur Flow. Le composant dessine un **marqueur** sur l'item lié (info-bulle :
+  « nom (type) »). Même résolution que les objets liés (par type et clé, à défaut par la clé
+  seule), même règle des noms (la source est l'objet Ossie : le serveur rend les noms à
+  jour, l'éditeur les applique à l'ouverture). Un seul endroit pour un lien : `reference`.
+- **Anciennes clés `objet` et `flux`** (avant le ticket 481c0dc1 : `objet:
+  application/APP-BOUTIQUE` sur un participant, `flux: flux/FLX-COMMANDE` sur un message) :
+  encore **lues** comme la `reference` équivalente (contrôles, fiche des objets, liste),
+  mais jamais écrites. L'ouverture dans l'éditeur rend l'annexe convertie
+  (`with_references` : `{ cle, type, nom }` de l'objet trouvé ; pour un objet introuvable,
+  `{ cle, type }` tels qu'écrits) ; **toute écriture** de l'annexe (enregistrer, rattacher,
+  surface MCP) la convertit de même, à la place de l'ancienne clé, le reste du texte
+  inchangé (descriptions, `nom`, `detaille`, `origine`, `diagram`). Une ancienne clé
+  rangée sur une entrée qui porte déjà `reference` est retirée. Aucun fichier n'est
+  réécrit sans écriture demandée.
+- **Objets liés au diagramme** (`diagram.references`, ticket d5c307a2, urban-sequence
+  1.0.0) : une **liste d'objets liés, sans rôle**, dans l'entrée du composant pour le
+  diagramme entier, au format du composant `{ cle, type, nom }` — même convention que les
+  rattachements BPMN et DMN (`cle` = clé de l'objet, `type` = son type dans Ossie, `nom` =
+  nom lisible). Elle **s'ajoute à `detaille` sans le remplacer** : `detaille` reste le seul
+  objet détaillé (contrôlé par `x-details`, changé par « Rattacher ») et peut aussi figurer
+  parmi les objets liés. L'objet se retrouve par son type et sa clé, à défaut par sa clé
+  seule si elle n'existe que dans un type (comme le BPMN). La source du nom est l'objet
+  Ossie : à l'ouverture, le serveur rend les noms à jour et l'éditeur les applique. Le
+  composant retire l'entrée `diagram` quand elle est vide (dernier objet retiré). Tout type
+  d'objet est permis.
+- **Origine** (`origine`, ticket 4ddec033) : une séquence importée depuis raw note d'où
+  elle vient — la source et le chemin de la copie sous `raw/diagrams/`
+  (`<fichier d'origine>/<n>.<puml|mmd>`, voir les parseurs PlantUML et Mermaid). À titre
+  d'information seulement : l'import fait une **copie indépendante**, la séquence se
+  modifie librement et ne suit pas le diagramme de raw (un changement dans Git ne la
+  touche pas ; aucun suivi ni réimport proposé). Une origine incomplète est ignorée à la
+  lecture.
 - **Participants** : un objet de **n'importe quel type** (Gael, 2 décembre 2026 : « on
   laisse ouvert » ; ticket de rappel « Participants d'une séquence : quels types d'objets
   autoriser »).
 - **Contrôles à la lecture** (item en cause) : `sequence_unreadable` (avec la ligne donnée
   par le parseur), `sequence_not_mermaid`, `sequence_annex_unreadable`, `sequence_annex_version_unknown`,
   `sequence_detail_unknown`, `sequence_detail_not_sequence` (le type de l'objet ne porte
-  pas `x-details: sequence`), `sequence_object_unknown`,
-  `sequence_object_not_on_participant` (`objet` ailleurs que sur un participant du
-  diagramme), `sequence_flow_unknown`, `sequence_flow_not_flow` (la relation ne repose pas
-  sur Flow), `sequence_flow_not_on_message`, et en avertissement `sequence_item_orphan`
+  pas `x-details: sequence`), `sequence_object_unknown` (objet d'un participant
+  introuvable), `sequence_object_not_on_participant` (ancienne clé `objet` ailleurs que sur
+  un participant du diagramme), `sequence_flow_unknown` (relation d'un message
+  introuvable), `sequence_flow_not_flow` (le message est lié à un objet qui n'est pas une
+  relation reposant sur Flow), `sequence_flow_not_on_message` (ancienne clé `flux` ailleurs
+  que sur un message), `sequence_item_reference_invalid` (`reference` d'un item sans `cle`
+  ou sans `type`, détail : l'id de l'item), et en avertissement `sequence_item_orphan`
   (entrée d'annexe sans item du diagramme : gardée par le composant, sans effet ; ne bloque
-  ni l'écriture ni la publication).
+  ni l'écriture ni la publication). Pour les objets liés au diagramme (champ `diagram`) :
+  `sequence_reference_unknown` (objet introuvable, détail `type/CLÉ`),
+  `sequence_reference_invalid` (référence sans `cle` ou sans `type`, détail : sa place
+  dans la liste à partir de 1) et `sequence_diagram_invalid` (`diagram` ou sa liste
+  `references` mal formés). Ces trois-là sont **signalés à la lecture, jamais refusés à
+  l'enregistrement** (`SAVE_WARNINGS`) : supprimer un objet référencé reste permis, comme en
+  BPMN ; la règle « carto » de la publication les remonte comme les autres références
+  cassées. Pour les liens des items, `sequence_object_unknown`, `sequence_flow_unknown` et
+  `sequence_item_reference_invalid` ne bloquent l'enregistrement que s'ils sont **nouveaux**
+  (`KEPT_ON_SAVE`) : un lien déjà cassé dans le fichier actuel (objet supprimé depuis,
+  même code, même détail, même item) n'empêche pas d'enregistrer le reste ; poser un lien
+  vers un objet absent reste refusé.
 - **Écriture** (`save_sequence`) : refus nommés `sequence_key_invalid`, `sequence_exists`,
   `sequence_not_found`, `sequence_not_mermaid`, `sequence_annex_unreadable`,
   `sequence_invalid` ; rien n'est écrit en cas de refus. Supprimer retire les deux
   fichiers, jamais les objets cités.
+- **Fiche d'un objet** : `sequences` (les séquences qui le détaillent, `sequences_detailing`)
+  et `sequences_citing` (celles qui le citent parmi les objets liés au diagramme, ticket
+  d5c307a2, ou par la `reference` d'un participant ou d'un message, ticket 481c0dc1) : deux
+  sections distinctes.
+- **Surface MCP** (document de type `sequence`, `mcp_surface/document_type_stores.py`,
+  standard `standards/sequence.md`) : lit et écrit `reference` ; une annexe à anciennes
+  clés est rendue convertie à la lecture (le fichier n'est pas réécrit), et toute écriture
+  la convertit. `list_documents` lit les séquences dans l'index des documents.
+- **Index des documents** (ticket b81d7bf6) : le diagramme et l'annexe sont indexés comme
+  le document `sequence` de leur clé ; l'annexe porte le nom et les références (voir
+  `conventions-index-documents.md`, « Diagrammes de séquence dans l'index »).
 
 ### L'éditeur d'une séquence
 
-Le composant `urban-sequence` (paquet `urban-sequence==0.1.0`) est servi par l'application
+Le composant `urban-sequence` (paquet `urban-sequence==1.0.0`) est servi par l'application
 sous `/api/sequence` (`urban_sequence.mount`, sans cache comme les autres éditeurs). Routes
 sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartographie_sequences.py`) :
 
-- **Ouvrir** (`GET …/{clé}/contenu`) : `{ mermaid, extend }` pour `setSource`, et les objets
-  et relations cités avec leur nom à jour.
+- **Ouvrir** (`GET …/{clé}/contenu`) : `{ mermaid, extend }` pour `setSource` (`extend`
+  converti si l'annexe porte encore `objet` ou `flux`), les objets et relations cités avec
+  leur nom à jour (`references`), les objets liés au diagramme tels qu'écrits avec l'objet
+  trouvé et son nom à jour (`diagram_references` : `{ cle, type, nom, ref }`, `ref` null
+  pour un objet introuvable) et, de même, les liens des items (`item_references` :
+  `{ item, cle, type, nom, ref }`), que l'éditeur applique à l'annexe avant `setSource`.
 - **Boîte à outils** (`GET …/{clé}/outils`) : **tous les objets de l'espace** (types des
-  participants non restreints) et toutes les relations Flux, que porte un message.
+  participants non restreints) et toutes les relations Flux, que porte un message (avec
+  leur `type`, pour former la `reference`).
 - **Enregistrer** (`PUT …/{clé}`) : ce que rend `getSource()`, contrôlé comme toute
-  séquence ; `nom` et `detaille` absents de l'annexe rendue sont repris de l'annexe
-  actuelle. Le composant conserve les clés inconnues de l'annexe, à la racine comme sous
-  un item.
-- **Liste** : nombres de participants et de messages, et un aperçu (premiers participants
-  et messages) lu par le parseur, pour la vignette.
+  séquence ; `nom`, `detaille` et `origine` absents de l'annexe rendue sont repris de
+  l'annexe actuelle. Le composant conserve les clés inconnues de l'annexe, à la racine comme sous
+  un item. Les objets liés (`diagram`) partent avec l'annexe et sont écrits tels quels ;
+  une annexe rendue sans `diagram` le retire du fichier.
+- **Liste** : nombres de participants et de messages, nombre d'objets liés au diagramme
+  (`references_count`), et un aperçu (premiers participants et messages) lu par le
+  parseur, pour la vignette.
 
 Écran (`CartoSequencePage.tsx`, `SequenceEditor.tsx`, `SequenceToolbox.tsx`,
 `SequenceInspector.tsx`, `SequenceDescription.tsx`, chargeur `urbanSequence.ts`) :
@@ -556,16 +686,53 @@ sous `/api/spaces/{space}/branches/{branch}/cartographie/sequences` (`api/cartog
   signalées, lecture seule sans `cartographie:write` (`readonly`) ;
 - **boîte à outils** : tous les objets de `…/outils` (recherche) ; un clic ajoute un
   participant lié à l'objet (alias Mermaid tiré de la clé, `OBJ-PANIER` → `OBJ_PANIER`,
-  `_2` en cas de doublon ; `extend.objet` = `type/CLÉ`) ; participant ou acteur libre,
-  message, note, et les blocs autour de la sélection (`wrap`) ;
+  `_2` en cas de doublon ; `extend.reference` = `{ cle, type, nom }`, le marqueur paraît
+  aussitôt) ; participant ou acteur libre, message, note, et les blocs autour de la
+  sélection (`wrap`) ;
+- **message tracé au dessin** (ticket 481c0dc1) : tirer d'un participant à un autre crée
+  un message ; le composant le sélectionne aussitôt, la grille le montre ; « Enregistrer »
+  écrit le Mermaid ;
 - **propriétés** : chaque sélection (`urban-sequence-select`) est interceptée
   (`preventDefault`) et montrée dans la `PropertySheet` d'Ossie ; les changements repartent
   par `apply(id, patch)` — participant (libellé, type, objet lié), message (émetteur,
   destinataire, libellé, flèche, relation Flux liée, lien vers sa fiche), note, bloc ;
-  **description** Markdown par BlockNote (aussi posé comme délégué `textEditor`) ;
-- `nom` et `detaille` ne partent pas à l'enregistrement : le serveur garde ceux de
-  l'annexe actuelle (un rattachement fait pendant l'édition n'est pas défait) ;
+  **description** Markdown par BlockNote (aussi posé comme délégué `textEditor`). Lier ou
+  délier un participant ou un message envoie `apply(id, { extend: { reference } })`
+  (`{ cle, type, nom }`, ou `null` pour retirer) : le marqueur du composant suit sans
+  recharger. Une `reference` incomplète est montrée comme telle, pour être remplacée ou
+  retirée ; un objet introuvable reste affiché par sa désignation. En lecture seule : ni
+  tracé ni changement de lien, les marqueurs restent visibles ;
+- **objets liés** (`SequenceLinks.tsx`, ticket d5c307a2) : sans sélection, sous le résumé
+  de la séquence, la zone « Objets liés » liste `diagram.references` (nom, type, clé, lien
+  vers la fiche ; « introuvable » pour un objet supprimé ; une référence incomplète est
+  listée pour être retirée). « Ajouter » ouvre le choix parmi tous les objets de `…/outils`,
+  rangés par type comme la boîte à outils, les objets déjà liés marqués ; « Retirer » sur
+  chaque ligne. Chaque changement passe par `updateDiagram({ extend: { references } })`
+  (`null` pour la liste vide) : la page est marquée modifiée, « Enregistrer » écrit
+  l'annexe. Un objet déjà présent (même retrouvé par sa clé seule) ne s'ajoute pas : rien
+  n'est envoyé au composant. En lecture seule : la liste, sans « Ajouter » ni « Retirer » ;
+- **fiche d'un objet** : la section « Séquences liées » (`sequences_citing`) liste les
+  séquences qui le citent (objets liés au diagramme, participants, messages), avec un lien
+  vers chacune, à côté de « Détail
+  séquence » (celles qui le détaillent) ; même composant que la section des modèles ;
+- `nom`, `detaille` et `origine` ne partent pas à l'enregistrement (`SERVER_KEYS`) : le
+  serveur garde ceux de l'annexe actuelle (un rattachement fait pendant l'édition n'est
+  pas défait) ; `diagram` part avec l'annexe ;
 - **import** : un `.mmd`, ou un PlantUML (`.puml`, `.plantuml`, `.txt` commençant par
   `@startuml`) converti dans le navigateur par `fromPlantUml` du composant, ses
-  avertissements montrés avant l'import ;
+  avertissements montrés avant l'import ; vérification (`POST …/verifier`, nom proposé
+  `name` ou celui du fichier, clé `SEQ-<NOM>`) puis import (`POST …/importer`) ;
+- **import depuis raw** (ticket 4ddec033, `RawSequencePicker.tsx`) : à côté de « Depuis
+  un fichier », « Depuis raw » ouvre une fenêtre de sélection des diagrammes de séquence
+  collectés (`GET /raw-explorer/diagrams?kind=sequence`, genre `sequence`, Mermaid ou
+  PlantUML) : titre, source, chemin d'origine, format, nombre de participants ; recherche
+  par titre, chemin ou participant, filtre par source ; sans diagramme, la fenêtre le dit
+  et renvoie vers l'import d'un fichier. Le texte intégral (`GET
+  /raw-explorer/{source}/diagram?path=`) suit le chemin d'un fichier (conversion
+  PlantUML, avertissements, vérification, nom proposé = titre du diagramme ou nom du
+  fichier d'origine) ; l'import envoie aussi `origin: {source, path}`, contrôlé par
+  `diagram_file` (refus `carto_sequence_origin_invalid`) et écrit sous `origine`. Le choix
+  demande `cartographie:write` (l'import) et `sources:read` (lire raw) ; la page de la
+  séquence affiche « Importée depuis raw : <source> / <chemin> » (lien « voir dans raw »
+  avec `sources:read`) ;
 - **vignette** de la liste (`SequencePreview.tsx`) dessinée depuis l'aperçu du serveur.

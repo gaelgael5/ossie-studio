@@ -35,16 +35,36 @@ export type SequenceArrow = (typeof SEQUENCE_ARROWS)[number]
 export const SEQUENCE_BLOCKS = ['alt', 'opt', 'loop', 'par', 'critical', 'break', 'rect'] as const
 export type SequenceBlockType = (typeof SEQUENCE_BLOCKS)[number]
 
-/** Entrée d'annexe d'un item : description Markdown et clés libres de l'hôte (Ossie :
- * `objet` sur un participant, `flux` sur un message). Le composant les conserve. */
+/** Référence vers un objet de l'hôte (`ObjectReference`, mêmes champs qu'urban-bpmn et
+ * urban-dmn) : `cle` = clé de l'objet dans Ossie, `type` = son type, `nom` = nom lisible. */
+export interface SequenceObjectReference {
+  cle: string
+  type: string
+  nom?: string
+}
+
+/** Entrée d'annexe d'un item (`ExtendEntry`) : description Markdown, référence vers un
+ * objet de l'hôte (Ossie : l'objet qu'un participant représente, la relation Flux qu'un
+ * message porte, ticket 481c0dc1 ; le composant dessine un marqueur dont l'info-bulle est
+ * le nom) et clés libres de l'hôte, que le composant conserve. */
 export interface SequenceExtendEntry {
   description?: string
+  reference?: SequenceObjectReference
   [hostKey: string]: unknown
 }
 
-/** Annexe `.extend.yaml` ; à la racine, Ossie range aussi `nom` et `detaille`. */
+/** Entrée d'annexe du diagramme entier (`DiagramExtend`) : ses références vers des objets
+ * de l'hôte (Ossie : les objets liés, ticket d5c307a2) et des clés libres de l'hôte. */
+export interface SequenceDiagramExtend {
+  references?: SequenceObjectReference[]
+  [hostKey: string]: unknown
+}
+
+/** Annexe `.extend.yaml` ; à la racine, Ossie range aussi `nom`, `detaille` et `origine`.
+ * `diagram` : l'entrée du diagramme entier, absente tant qu'elle est vide. */
 export interface SequenceExtend {
   version: 1
+  diagram?: SequenceDiagramExtend
   items: Record<string, SequenceExtendEntry>
   [hostKey: string]: unknown
 }
@@ -97,6 +117,14 @@ export interface SequenceModel {
   autonumber: boolean | { start: number; step: number }
   participants: SequenceParticipant[]
   items: SequenceItem[]
+  /** L'entrée d'annexe du diagramme entier (objet, peut être vide). */
+  extend: SequenceDiagramExtend
+}
+
+/** Ce que modifie `updateDiagram(patch)` (`DiagramPatch`) : fusion clé à clé dans l'entrée
+ * d'annexe du diagramme, `null` retire une clé (l'entrée vide disparaît de l'annexe). */
+export interface SequenceDiagramPatch {
+  extend: Record<string, unknown>
 }
 
 /** Ce que modifie `update(id, patch)` (`UpdatePatch`). `extend` : fusion clé à clé dans
@@ -147,6 +175,9 @@ export interface SequenceElement extends HTMLElement {
   moveUp: (id: string) => void
   moveDown: (id: string) => void
   update: (id: string, patch: SequencePatch) => void
+  /** Modifie l'entrée d'annexe du diagramme entier (le Mermaid ne change pas) ; émet
+   * `urban-sequence-change` et s'annule comme toute modification. */
+  updateDiagram: (patch: SequenceDiagramPatch) => void
   select: (ids: string[]) => void
   getSelection: () => SequenceItem[]
 }

@@ -1,6 +1,7 @@
 """Format raw des modules, des fonctions et du fichier `.view` (epic « Cartographie
 applicative dans raw », enabler 6c97ad98) : les trois formes, leur validation,
-l'écriture déterministe, la mise à jour partielle des `.view` à la collecte, et
+l'écriture déterministe, les liens calculés depuis le module avec les seules ancres
+choisies dans le `.view` (ticket 1e5b3664 : plus de mise à jour à la collecte), et
 l'Explorateur qui n'en liste que les objets."""
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import yaml
 
 from ossie_studio.parsers.application import (
     DEFAULT_LINK,
+    custom_links,
     dump_functions,
     extend_file,
     is_extend_name,
@@ -23,13 +25,12 @@ from ossie_studio.parsers.application import (
     module_links,
     module_of,
     module_schema,
-    sync_view,
+    set_view_link,
     validate_functions,
     validate_view,
     view_file,
     view_links,
 )
-from ossie_studio.parsers.base import OutputAction
 from ossie_studio.parsers.conventions import (
     ConventionError,
     dump_schema,
@@ -38,7 +39,6 @@ from ossie_studio.parsers.conventions import (
     validate_schema,
 )
 from ossie_studio.sources.explorer import build_source_index
-from ossie_studio.sources.module_views import sync_module_views
 from tests.test_raw_explorer import _git_files, _write
 
 DOC = Path(__file__).resolve().parents[2] / "docs" / "conventions-schemas-generes.md"
@@ -154,7 +154,11 @@ def test_fonctions_ecriture_deterministe() -> None:
     assert "functions" not in load_schema(first)
 
 
-# --- Critères 4, 5 et 6 : le `.view` mis à jour par ajouts et suppressions -----------------
+# --- Critères 4, 5 et 6 : les liens suivent le module, le `.view` garde les ancres ----------
+#
+# Ticket 1e5b3664 : la collecte ne synchronise plus les `.view` (`sync_view` et
+# `sync_module_views` n'existent plus) ; les liens affichés se calculent depuis le module,
+# et le fichier ne garde que les ancres choisies.
 
 A_ID = schema_file(module_key(API))
 D_ID = schema_file(module_key(DOMAIN))
@@ -173,81 +177,27 @@ def test_vue_absente_valeurs_par_defaut() -> None:
     assert view_links(_view({D_ID: MOVED}), [D_ID, I_ID]) == {D_ID: MOVED, I_ID: DEFAULT_LINK}
 
 
-def test_sync_view_ajoute_retire_garde() -> None:
-    text = _view({D_ID: MOVED, I_ID: dict(DEFAULT_LINK)})
-    # Rien ne change : rien à écrire.
-    assert sync_view(text, [D_ID, I_ID]) is None
-    # Lien disparu : son entrée seule est retirée ; l'ancre déplacée reste.
-    assert load_schema(sync_view(text, [D_ID]) or "") == {"links": {D_ID: MOVED}}
-    # Lien nouveau : entrée ajoutée par défaut, les autres gardées.
-    grown = load_schema(sync_view(_view({D_ID: MOVED}), [D_ID, I_ID]) or "")
-    assert grown == {"links": {D_ID: MOVED, I_ID: DEFAULT_LINK}}
+def test_les_liens_suivent_le_module_les_ancres_restent() -> None:
+    text = _view({D_ID: MOVED, I_ID: MOVED})
+    api = _module(API, (DOMAIN, INFRA))
+    assert view_links(text, module_links(api)) == {D_ID: MOVED, I_ID: MOVED}
+    # Infra disparaît du module : son lien n'est plus dessiné, sans réécrire le fichier.
+    assert view_links(text, module_links(_module(API, (DOMAIN,)))) == {D_ID: MOVED}
+    # Un lien nouveau prend l'ancre par défaut, sans entrée dans le fichier.
+    assert view_links(_view({D_ID: MOVED}), module_links(api)) == {D_ID: MOVED, I_ID: DEFAULT_LINK}
+
+
+def test_seules_les_ancres_choisies_sont_ecrites() -> None:
+    # Un fichier d'avant la bascule peut porter des entrées par défaut : ignorées.
+    assert custom_links(_view({D_ID: MOVED, I_ID: dict(DEFAULT_LINK)})) == {D_ID: MOVED}
+    added = set_view_link(None, D_ID, MOVED)
+    assert added is not None and load_schema(added) == {"links": {D_ID: MOVED}}
+    # Remise à `auto` : l'entrée part ; `auto` sur un lien sans entrée n'écrit rien.
+    assert set_view_link(added, D_ID, DEFAULT_LINK) == _view({})
+    assert set_view_link(None, I_ID, DEFAULT_LINK) is None
     # Fichier illisible : jamais écrasé.
-    assert sync_view("links: [", [D_ID]) is None
-
-
-def _snapshot(*modules: tuple[str, str], views: dict[str, str] | None = None) -> dict[str, str]:
-    files = dict(modules)
-    files.update(views or {})
-    return files
-
-
-def test_collecte_suppression_d_un_module() -> None:
-    api_id, api = _raw_module(API, (DOMAIN, INFRA))
-    existing = _snapshot(
-        _raw_module(API, (DOMAIN, INFRA)),
-        _raw_module(DOMAIN),
-        _raw_module(INFRA),
-        views={
-            view_file(key_of(api_id)): _view({D_ID: MOVED, I_ID: dict(DEFAULT_LINK)}),
-            view_file(key_of(I_ID)): _view({}),
-        },
-    )
-    # Boutique.Infra disparaît, et la dépendance d'Api vers lui avec.
-    _, api_without_infra = _raw_module(API, (DOMAIN,))
-    writes, deletes = sync_module_views(existing, [OutputAction(api_id, api_without_infra)], [I_ID])
-    by_path = {w.path: w.content for w in writes}
-    assert load_schema(by_path[view_file(key_of(api_id))]) == {"links": {D_ID: MOVED}}
-    assert view_file(key_of(I_ID)) in deletes
-    assert api  # le module Api garde son ancre déplacée vers Domain
-
-
-def test_collecte_ajout_d_un_module() -> None:
-    api_id, _ = _raw_module(API, (DOMAIN,))
-    existing = _snapshot(
-        _raw_module(API, (DOMAIN,)),
-        _raw_module(DOMAIN),
-        views={
-            view_file(key_of(api_id)): _view({D_ID: MOVED}),
-            view_file(key_of(D_ID)): _view({}),
-        },
-    )
-    infra_id, infra = _raw_module(INFRA)
-    _, api_with_infra = _raw_module(API, (DOMAIN, INFRA))
-    writes, deletes = sync_module_views(
-        existing, [OutputAction(infra_id, infra), OutputAction(api_id, api_with_infra)], []
-    )
-    by_path = {w.path: w.content for w in writes}
-    assert load_schema(by_path[view_file(key_of(api_id))]) == {
-        "links": {D_ID: MOVED, I_ID: DEFAULT_LINK}
-    }
-    assert load_schema(by_path[view_file(key_of(infra_id))]) == {"links": {}}
-    # Le `.view` de Domain, inchangé, n'est pas réécrit.
-    assert view_file(key_of(D_ID)) not in by_path
-    assert deletes == []
-
-
-def test_collecte_sans_changement_ne_reecrit_rien() -> None:
-    api_id, api = _raw_module(API, (DOMAIN,))
-    existing = _snapshot(
-        (api_id, api),
-        _raw_module(DOMAIN),
-        views={view_file(key_of(api_id)): _view({D_ID: MOVED}),
-               view_file(key_of(D_ID)): _view({})},
-    )  # fmt: skip
-    writes, deletes = sync_module_views(existing, [OutputAction(api_id, api)], [])
-    assert [w.path for w in writes] == [api_id]
-    assert deletes == []
+    with pytest.raises(ConventionError):
+        set_view_link("links: [", D_ID, MOVED)
 
 
 # --- Critère 7 : l'Explorateur ignore `.extend.yaml` et `.view.yaml` ------------------------

@@ -19,10 +19,11 @@ portée, niveau). Ce module les applique :
   108a4a81), rangées par type de document.
 
 **Niveau** (`level_for`) : le niveau déclaré pour le type du fichier est le plus haut
-que la règle peut donner. Un fichier raw (`sources/<source>/raw/…`) n'a jamais de
-problème bloquant, qu'il ait un type ou non (« c'est juste de la récupération »). Un
-fichier que le registre ne connaît pas (déclaration d'import, fichier d'extension d'un
-type…) garde le niveau de la règle.
+que la règle peut donner. Un fichier que le registre ne connaît pas (déclaration
+d'import, fichier d'extension d'un type…) garde le niveau de la règle. Raw n'est plus
+validé (epic « Raw hors du dépôt de travail », ticket 1e5b3664) : il vit en base, hors
+de l'index ; un `sources/<source>/raw/` resté dans un dépôt n'y entre pas
+(`service.indexable`) et ne produit aucune entrée.
 
 **Règle d'or** (côté publication, `drafts/preparation.py`) : un problème bloquant
 bloque, qu'il soit dans le brouillon ou non, qu'il ait existé avant ou non.
@@ -31,7 +32,6 @@ bloque, qu'il soit dans le brouillon ou non, qu'il ait existé avant ou non.
 from __future__ import annotations
 
 import hashlib
-import re
 from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
@@ -71,7 +71,6 @@ RULES_VERSION = 2
 
 ERROR: Level = "error"
 WARNING: Level = "warning"
-RAW_PATH = re.compile(r"^sources/[^/]+/raw/")
 
 Problem = dict[str, Any]
 
@@ -100,8 +99,6 @@ def declared(rule: str, documents: list[dict[str, Any]]) -> bool:
 
 def level_for(rule: str, level: str, path: str, documents: list[dict[str, Any]]) -> str:
     """Le niveau d'un constat de `rule` (de niveau propre `level`) sur ce fichier."""
-    if RAW_PATH.match(path):
-        return WARNING
     decls = _declarations()
     levels = [decls[t][rule] for t in _types(documents) if rule in decls.get(t, {})]
     if levels and ERROR not in levels:
@@ -231,9 +228,9 @@ class CartoRule:
     permise par les règles effectives du type source, clés en double…), puis, avec le
     même espace lu, les modèles (fichier, règles, graphique), les processus BPMN
     (ticket 8b97e443 ; sans le contrôle XSD, trop lourd pour chaque passe) et les
-    décisions DMN (ticket c68594d6), puis les diagrammes de séquence (ticket 587af259 :
-    l'en-tête Mermaid et les références de l'annexe ; la lecture complète du Mermaid
-    attend le parseur du paquet urban-sequence). Un fichier
+    décisions DMN (ticket c68594d6), puis les diagrammes de séquence (ticket b81d7bf6 : le
+    Mermaid lu par le parseur du paquet urban-sequence, les références de l'annexe, que
+    la règle des références de l'index ne contrôle pas pour une séquence). Un fichier
     de règles partagé par plusieurs modèles ne donne qu'une ligne par problème."""
 
     name = "carto"

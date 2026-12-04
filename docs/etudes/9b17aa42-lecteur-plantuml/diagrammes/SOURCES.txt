@@ -1,0 +1,23 @@
+Diagrammes de la démonstration (étude 9b17aa42) : trois diagrammes PlantUML réels.
+Chaque fichier est une copie locale, non modifiée, d'un fichier public. Il garde la
+licence de son dépôt d'origine, dont le texte se trouve dans ce dépôt d'origine.
+Copies faites le 3 décembre 2026. Ils ne sont jamais envoyés à un service de rendu :
+la démonstration les lit depuis ce dossier et les dessine dans le navigateur.
+
+sequence-govuk-address-api.puml
+  genre    : Séquence
+  source   : govuk-one-login/ipv-cri-address-api, doc/api.puml
+  adresse  : https://github.com/govuk-one-login/ipv-cri-address-api/blob/main/doc/api.puml
+  licence  : MIT
+
+c4-bigbank-container.puml
+  genre    : C4 (conteneurs), avec include d'URL vers C4-PlantUML
+  source   : plantuml-stdlib/C4-PlantUML, samples/C4_Container Diagram Sample - bigbankplc.puml
+  adresse  : https://github.com/plantuml-stdlib/C4-PlantUML/blob/master/samples/C4_Container%20Diagram%20Sample%20-%20bigbankplc.puml
+  licence  : MIT
+
+composants-pitstop-building-blocks.puml
+  genre    : Composants (vue arc42 « building blocks »)
+  source   : EdwinVW/pitstop, docs/arc42/diagrams/05-building-blocks-L1.puml
+  adresse  : https://github.com/EdwinVW/pitstop/blob/main/docs/arc42/diagrams/05-building-blocks-L1.puml
+  licence  : Apache-2.0

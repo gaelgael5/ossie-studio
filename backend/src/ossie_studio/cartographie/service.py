@@ -9,10 +9,12 @@ le brouillon de la personne ; l'écriture va dans son **brouillon**
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
+from ossie_studio.contrats.raw import RawContracts, raw_scope
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
@@ -32,11 +34,22 @@ class CartographieTarget:
     # Préfixe du message de commit : « cartographie », ou « contrats » pour l'espace
     # Contrats (ticket 872a2cd7), qui écrit dans le brouillon de la même façon.
     scope: str = "cartographie"
+    # Le raw de l'espace, en base (ticket fe9b62bd) : les relations Flux qui citent une
+    # opération d'un contrat marqué depuis raw se vérifient sur son contenu, et l'espace
+    # Contrats y lit ses versions et documents marqués. Posé pour les lectures et les
+    # écritures de la cible (`contrats.raw.raw_scope`).
+    contracts_raw: RawContracts | None = None
+
+    def _raw(self) -> AbstractContextManager[object]:
+        if self.contracts_raw is None:
+            return nullcontext()
+        return raw_scope(self.contracts_raw)
 
     async def read[T](self, fn: Callable[[Path], T]) -> T:
-        return await self.workdir.read_branch(
-            self.space.id, self.branch_ref, self.space.repo_url, self.username, self.token, fn
-        )
+        with self._raw():
+            return await self.workdir.read_branch(
+                self.space.id, self.branch_ref, self.space.repo_url, self.username, self.token, fn
+            )
 
     async def signature(self, prefix: str) -> tuple[str, list[str]]:
         """Empreinte de ce que la lecture verrait sous `prefix`, et chemins du
@@ -59,15 +72,16 @@ class CartographieTarget:
         """Applique `fn` dans le brouillon ; rend ce qu'elle rend et la révision du
         brouillon (None si rien n'a changé). Un refus de `fn` arrive avant écriture."""
         results: list[T] = []
-        revision = await self.workdir.commit_to_branch(
-            self.space.id,
-            self.branch_ref,
-            self.space.repo_url,
-            self.username,
-            self.token,
-            self.author,
-            self.author,
-            f"{self.scope} : {intent}",
-            lambda root: results.append(fn(root)),
-        )
+        with self._raw():
+            revision = await self.workdir.commit_to_branch(
+                self.space.id,
+                self.branch_ref,
+                self.space.repo_url,
+                self.username,
+                self.token,
+                self.author,
+                self.author,
+                f"{self.scope} : {intent}",
+                lambda root: results.append(fn(root)),
+            )
         return results[-1], revision

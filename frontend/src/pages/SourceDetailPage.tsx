@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -14,6 +14,8 @@ import { useWorkspace } from '../workspace'
 import { exclusionsOf } from '../sourceExclusions'
 import { SourceExclusions } from '../components/SourceExclusions'
 import { SourceContractsSearch } from '../components/SourceContractsSearch'
+import { SourceDiagramsSearch } from '../components/SourceDiagramsSearch'
+import { WatchBadge, WatchPanel } from '../components/BranchWatch'
 
 const COLLECTABLE_TYPES = ['git', 'postgres', 'sqlserver', 'snowflake']
 
@@ -48,6 +50,17 @@ export function SourceDetailPage() {
   // et Revue n'existent plus : la curation se fait dans l'explorateur raw
   // (epic « Curation dans l'explorateur raw ») ; leurs liens y sont redirigés.
   const [searchParams] = useSearchParams()
+  // Lien de l'indicateur « À mettre à jour » (ticket ccb505f1) : la source vit dans
+  // l'espace nommé par ?espace=, qui devient l'espace de travail.
+  // Appliqué une fois : changer ensuite d'espace dans l'en-tête reste possible.
+  const askedSpace = searchParams.get('espace')
+  const appliedSpace = useRef<string | null>(null)
+  useEffect(() => {
+    if (!askedSpace || appliedSpace.current === askedSpace) return
+    if (!ws.spaces.some((s) => s.id === askedSpace)) return
+    appliedSpace.current = askedSpace
+    if (askedSpace !== ws.spaceId) ws.setSpace(askedSpace)
+  }, [askedSpace, ws])
   const [tab, setTab] = useState<Tab | null>(() => {
     const asked = searchParams.get('tab')
     return asked && LINKABLE_TABS.includes(asked as Tab) ? (asked as Tab) : null
@@ -79,8 +92,6 @@ export function SourceDetailPage() {
   // Collecte en tâche de fond : suivie par le serveur, elle survit à un rechargement.
   const collect = useSourceCollect(ws.spaceId, ws.branchId, slug)
   const report = collect.report
-  // La collecte va dans mon brouillon : on la publie depuis l'écran de publication.
-  const publishHref = `/spaces/${ws.spaceId}/branches/${ws.branchId}/publish`
 
   const legacyTab = searchParams.get('tab')
   if (legacyTab === 'curation' || legacyTab === 'revue') {
@@ -105,7 +116,9 @@ export function SourceDetailPage() {
       </div>
       <div className="page-head">
         <div>
-          <h1 className="page-title">{source?.ok ? source.label : slug}</h1>
+          <h1 className="page-title">
+            {source?.ok ? source.label : slug} <WatchBadge watch={source?.watch} />
+          </h1>
           {source?.ok ? <p className="page-sub mono">{sourceMeta(source, t)}</p> : null}
         </div>
         <div className="page-actions">
@@ -199,7 +212,20 @@ export function SourceDetailPage() {
         />
       ) : null}
       {effectiveTab === 'overview' && source?.ok && source.type === 'git' ? (
+        <WatchPanel
+          target={{ kind: 'source', spaceId: ws.spaceId as string, branchId: ws.branchId as string, slug }}
+        />
+      ) : null}
+      {effectiveTab === 'overview' && source?.ok && source.type === 'git' ? (
         <SourceContractsSearch
+          spaceId={ws.spaceId as string}
+          branchId={ws.branchId as string}
+          source={source}
+        />
+      ) : null}
+      {/* « Rechercher les diagrammes » (ticket ee2949c2), comme les contrats. */}
+      {effectiveTab === 'overview' && source?.ok && source.type === 'git' ? (
+        <SourceDiagramsSearch
           spaceId={ws.spaceId as string}
           branchId={ws.branchId as string}
           source={source}
@@ -225,7 +251,7 @@ export function SourceDetailPage() {
       {effectiveTab === 'collectes' ? (
         <div className="master-detail">
           <div className="stack">
-            {report ? <ReportCard report={report} publishHref={publishHref} rawExplorerHref={rawExplorerHref} /> : null}
+            {report ? <ReportCard report={report} rawExplorerHref={rawExplorerHref} /> : null}
             {!report ? <div className="empty-note">{t('collectHint')}</div> : null}
           </div>
           <div className="panel">
@@ -266,11 +292,9 @@ export function SourceDetailPage() {
 
 export function ReportCard({
   report,
-  publishHref,
   rawExplorerHref,
 }: {
   report: CollectReport
-  publishHref: string
   rawExplorerHref: string
 }) {
   const { t } = useTranslation()
@@ -297,11 +321,10 @@ export function ReportCard({
         t('stepRead'),
         t('stepReadDetail', { retained: report.retained, unchanged: report.unchanged, read: report.read }),
       )}
+      {/* La collecte n'écrit que dans la base, jamais dans le brouillon (ticket 1e5b3664). */}
       {step(
-        t('stepCommit'),
-        report.local_commit
-          ? t('stepCommitDetail', { commit: report.local_commit.slice(0, 7) })
-          : t('collectNoChange'),
+        t('stepStored'),
+        report.added + report.modified + report.deleted > 0 ? t('stepStoredDetail') : t('collectNoChange'),
       )}
       <div className="row" style={{ margin: '12px 0' }}>
         {counter(report.added, t('cAdded'))}
@@ -361,11 +384,6 @@ export function ReportCard({
         <Link to={rawExplorerHref} className="btn btn-sm">
           {t('openRawExplorer')}
         </Link>
-        {report.local_commit ? (
-          <Link to={publishHref} className="btn btn-sm btn-primary">
-            {t('publishBranch')}
-          </Link>
-        ) : null}
       </div>
     </div>
   )

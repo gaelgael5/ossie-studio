@@ -9,7 +9,6 @@ import { ReportCard } from './SourceDetailPage'
 
 const REPORT: CollectReport = {
   source_commit: 'abcdef0123',
-  local_commit: '1234567abc',
   added: 3,
   modified: 0,
   deleted: 0,
@@ -27,7 +26,7 @@ const REPORT: CollectReport = {
 function renderReport(report: CollectReport) {
   return render(
     <MemoryRouter>
-      <ReportCard report={report} publishHref="/publish" rawExplorerHref="/raw" />
+      <ReportCard report={report} rawExplorerHref="/raw" />
     </MemoryRouter>,
   )
 }

@@ -48,17 +48,23 @@ describe('Relation Flux → contrats (ticket 38b57b11)', () => {
   it('liste les contrats du flux, avec lien et opération', async () => {
     setup([{ contrat: 'CTR-COMMANDES', operation: 'POST /commandes' }, { contrat: 'CTR-CLIENTS' }])
     expect(await screen.findByRole('link', { name: 'CTR-COMMANDES' })).toHaveAttribute('href', '/contrats/CTR-COMMANDES')
-    expect(screen.getByText('· POST /commandes')).toBeInTheDocument()
-    expect(screen.getByText('(contrat entier)')).toBeInTheDocument()
+    expect(await screen.findByLabelText('Opération du contrat CTR-COMMANDES')).toHaveValue('POST /commandes')
+    expect(screen.getByLabelText('Opération du contrat CTR-CLIENTS')).toHaveValue('')
   })
 
-  it('choisir une opération : seules celles du contrat choisi sont proposées', async () => {
+  it('choisir un contrat l’ajoute aussitôt, sans autre bouton (Gael, 02/12 : « l’enregistrement ne s’active pas »)', async () => {
     const onChange = setup([{ contrat: 'CTR-CLIENTS' }])
     await userEvent.click(await screen.findByRole('button', { name: '+ Ajouter un contrat' }))
     const contract = screen.getByLabelText('Contrat')
     await waitFor(() => expect(within(contract).getAllByRole('option')).toHaveLength(3))
     await userEvent.selectOptions(contract, 'CTR-COMMANDES')
-    const operation = screen.getByLabelText('Opération')
+    expect(onChange).toHaveBeenCalledWith([{ contrat: 'CTR-CLIENTS' }, { contrat: 'CTR-COMMANDES' }])
+    expect(screen.queryByRole('button', { name: 'Ajouter' })).not.toBeInTheDocument()
+  })
+
+  it('l’opération se choisit sur la ligne : seules celles du contrat sont proposées', async () => {
+    const onChange = setup([{ contrat: 'CTR-CLIENTS' }, { contrat: 'CTR-COMMANDES' }])
+    const operation = await screen.findByLabelText('Opération du contrat CTR-COMMANDES')
     await waitFor(() => expect(within(operation).getAllByRole('option')).toHaveLength(3))
     expect(within(operation).getAllByRole('option').map((o) => o.textContent)).toEqual([
       'Toutes les opérations (contrat entier)',
@@ -66,7 +72,6 @@ describe('Relation Flux → contrats (ticket 38b57b11)', () => {
       'POST /commandes',
     ])
     await userEvent.selectOptions(operation, 'POST /commandes')
-    await userEvent.click(screen.getByRole('button', { name: 'Ajouter' }))
     expect(onChange).toHaveBeenCalledWith([{ contrat: 'CTR-CLIENTS' }, { contrat: 'CTR-COMMANDES', operation: 'POST /commandes' }])
   })
 

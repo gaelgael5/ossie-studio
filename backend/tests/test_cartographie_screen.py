@@ -101,7 +101,7 @@ async def test_ajouter_atelier_sur_interaction_metier(space: ApiSpace) -> None:
         "slug": "atelier",
         "title": "Atelier",
         "archimate": "BusinessInteraction",
-        "details": "",
+        "details": [],
         "path": "cartographie/types/atelier.schema.yaml",
         "properties": 0,
         "objects": 0,

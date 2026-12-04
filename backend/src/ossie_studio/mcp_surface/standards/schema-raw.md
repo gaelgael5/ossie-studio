@@ -9,6 +9,12 @@ Identity: `source` (slug of the source, `list_documents(document_type: source)`)
 file name, as `list_documents(document_type: schema_raw)` gives it, e.g. `customer.schema.yaml`). Ossie
 computes where it is: `sources/<source>/raw/<name>`.
 
+Where it is kept: raw is kept by Ossie for the space, not in the user's draft — the objects of a
+source are those of its last collection, whatever branch ran it, for the sources the branch
+declares. `branch` (draft or published) does not change what you read, a raw document is never
+`unpublished`, and its `version` is a fingerprint of its content: it changes when a collection
+changes the object.
+
 Content — a JSON Schema 2020-12 document, as the parser of the source wrote it (`title`, `type`,
 `properties`, `required`, `$ref` to other raw schemas, `x-kind`...).
 

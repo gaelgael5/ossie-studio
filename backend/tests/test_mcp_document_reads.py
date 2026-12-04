@@ -16,8 +16,10 @@ from httpx import AsyncClient
 
 from ossie_studio.cartographie.process import new_process_xml, with_detail
 from ossie_studio.mcp_surface.caller import McpCaller
+from ossie_studio.sources.collect_core import checksum
 from tests.conftest import create_plain_user
 from tests.mcp_helpers import call_tool
+from tests.raw_helpers import forge_and_collect
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 KEY = "doc-reads-key"
@@ -370,7 +372,9 @@ RAW_SCHEMA = {"title": "Client", "type": "object", "properties": {"id": {"type":
 async def test_schemas_raw_et_assets_se_lisent_sans_s_ecrire(app: FastAPI, space: ApiSpace) -> None:
     """Critères 3 et 4 : l'écriture est refusée en nommant l'action ; list_document_types
     les montre lisibles, non écrivables ; read_document les lit."""
-    forge_edit(
+    # Raw en base, rien sous raw/ dans le dépôt (ticket 69c297b7).
+    await forge_and_collect(
+        app,
         space,
         {
             "sources/ventes/manifest.yaml": "label: Ventes\ntype: postgresql\nparameters: {}\n",
@@ -381,6 +385,7 @@ async def test_schemas_raw_et_assets_se_lisent_sans_s_ecrire(app: FastAPI, space
     read = await _read(app, space, "schema_raw", raw_id)
     assert read["content"] == RAW_SCHEMA
     assert read["path"] == "sources/ventes/raw/customer.schema.yaml"
+    assert read["version"] == checksum(json.dumps(RAW_SCHEMA).encode("utf-8"))
     for kind, actions in (
         ("schema_raw", ["collect_source"]),
         ("schema_asset", ["retain_asset", "enrich_asset", "refresh_assets"]),

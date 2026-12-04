@@ -16,6 +16,7 @@ import type {
   RawBadge,
   ContratExposure,
   RawContractItem,
+  RawDiagramItem,
   RawDocumentItem,
   RawExplorerMode,
   RawExplorerSource,
@@ -38,6 +39,7 @@ import { setReadingMode, useReadingMode } from '../readingMode'
 import { RawGraph } from './RawGraph'
 import { RawDocumentPage, RawExclusive } from './RawExclusive'
 import { CONTRACT_GLYPHS, RawContractPage, fullContractName, isContractSelection } from './RawContractPage'
+import { DIAGRAM_GLYPHS, RawDiagramPage, diagramName, isDiagramSelection } from './RawDiagramPage'
 import { ExposedBadges, useContratExposures } from '../contrats/Exposure'
 import {
   DEFAULT_EXCLUSIONS,
@@ -126,6 +128,14 @@ function storeMode(mode: RawExplorerMode): void {
     // stockage indisponible (navigation privée) : le mode reste dans l'adresse
   }
 }
+
+/** Un diagramme montré en vignette ou en ligne (ticket ee2949c2) : d'un dossier, ou
+ * trouvé par la recherche dans l'index des documents (il dit alors sa source). */
+type DiagramEntry = Pick<RawDiagramItem, 'path' | 'origin' | 'block' | 'format' | 'kind' | 'title' | 'error'> & {
+  source?: string
+}
+
+const DIAGRAM_FAMILIES = ['plantuml', 'mermaid'] as const
 
 function lastSegment(path: string): string {
   return path.includes('/') ? path.slice(path.lastIndexOf('/') + 1) : path
@@ -478,6 +488,32 @@ export function RawExplorer({
     retry: false,
   })
 
+  // Diagrammes (ticket ee2949c2) : une recherche de texte les cherche aussi dans
+  // l'index des documents (titre, éléments nommés, texte) : un nom de participant ou
+  // de composant trouve les diagrammes qui le citent. Les autres critères ne portent
+  // que sur les objets : avec eux, aucun diagramme.
+  const diagramFamily = (DIAGRAM_FAMILIES as readonly string[]).includes(familyFilter) ? familyFilter : ''
+  const diagramSearch =
+    !!fText.trim() &&
+    !kindFilter &&
+    !badgeFilter &&
+    !tagFilter &&
+    visFilter.length === 0 &&
+    !changedFilter &&
+    (!familyFilter || !!diagramFamily)
+  const diagramResults = useQuery({
+    queryKey: ['rawDiagramSearch', spaceId, branchId, fText, diagramFamily, filterSources.join(',')],
+    queryFn: () =>
+      api.searchRawDiagrams(spaceId, branchId, {
+        q: fText,
+        format: diagramFamily,
+        source: filterSources.length === 1 ? filterSources[0] : '',
+      }),
+    enabled: diagramSearch && !!current && current.collected && filterSources.length > 0,
+    staleTime: STALE_MS,
+    retry: false,
+  })
+
   const changeMode = (next: RawExplorerMode) => {
     storeMode(next)
     // Les dossiers diffèrent d'un mode à l'autre : on repart de la racine.
@@ -553,11 +589,12 @@ export function RawExplorer({
   const presentTags = withChosen(facets?.tags ?? [], [tagFilter]).sort()
   // Pendant une recherche, le serveur a déjà appliqué tous les critères.
   // Famille d'un objet, comme côté serveur (object_family) : un contrat OpenAPI vient
-  // d'un parseur openapi, un contrat GraphQL ou WSDL de son parseur (ticket e98c93a1).
+  // d'un parseur openapi, un contrat GraphQL, WSDL (ticket e98c93a1) ou Avro (ticket
+  // a4aa2865) de son parseur.
   const familyOf = (o: RawObjectItem) => {
     const parser = o.parser ?? ''
     if (parser.startsWith('openapi')) return 'openapi'
-    return parser === 'graphql' || parser === 'wsdl' ? parser : 'schema'
+    return parser === 'graphql' || parser === 'wsdl' || parser === 'avro' ? parser : 'schema'
   }
   const shownObjects = searching
     ? objects
@@ -571,12 +608,29 @@ export function RawExplorer({
     searching || (familyFilter && familyFilter !== 'markdown') ? [] : (folder.data?.documents ?? [])
   // Contrat complet (ticket e79d008f) : de la famille de son format (OpenAPI, GraphQL,
   // WSDL ; ticket 072448de).
+  // Pendant une recherche, ceux que le texte trouve (Gael, 02/12/2026 : rechercher sur
+  // les noms des contrats d'origine) ; le serveur applique déjà la famille.
   const shownContracts = searching
-    ? []
+    ? (results.data?.contracts ?? [])
     : (folder.data?.contracts ?? []).filter((c) => !familyFilter || (c.format ?? 'openapi') === familyFilter)
-  const hasContent = searching ? !!results.data : !!folder.data
+  // Diagrammes (ticket ee2949c2) : de la famille de leur format.
+  const shownDiagrams: DiagramEntry[] = searching
+    ? diagramSearch
+      ? (diagramResults.data?.diagrams ?? []).filter((d) => filterSources.includes(d.source))
+      : []
+    : (folder.data?.diagrams ?? []).filter((d) => !familyFilter || d.format === familyFilter)
+  /** Ouvre la vue d'un diagramme ; un résultat de recherche ouvre aussi sa source. */
+  const openDiagram = (d: DiagramEntry) => {
+    if (searching && d.source) {
+      const folderOf = mode === 'origin' ? parentOf(d.origin) : d.format
+      go({ source: d.source, path: folderOf || null, open: d.path, sel: null })
+    } else go({ open: d.path, sel: null })
+  }
+  const hasContent = searching
+    ? !!results.data && (!diagramSearch || !!diagramResults.data || !!diagramResults.error)
+    : !!folder.data
 
-  const messages = [sources.error, tree.error, results.error]
+  const messages = [sources.error, tree.error, results.error, diagramResults.error]
     .filter((e): e is Error => !!e)
     .flatMap((e) => errorMessages(t, e))
   if (
@@ -633,6 +687,19 @@ export function RawExplorer({
   // vignettes » et le bouton retour du navigateur retrouvent tout.
   if (opened && current?.collected) {
     const back = () => go({ open: null, sel: opened })
+    if (isDiagramSelection(opened)) {
+      return (
+        <RawDiagramPage
+          spaceId={spaceId}
+          branchId={branchId}
+          slug={sourceSlug}
+          path={opened}
+          // Pas de sélection au retour : l'aperçu latéral ne montre que les
+          // objets et les documents.
+          onBack={() => go({ open: null, sel: null })}
+        />
+      )
+    }
     if (isContractSelection(opened)) {
       return (
         <RawContractPage
@@ -895,6 +962,12 @@ export function RawExplorer({
                   <option value="openapi">{t('rawFamily.openapi')}</option>
                   <option value="graphql">{t('rawFamily.graphql')}</option>
                   <option value="wsdl">{t('rawFamily.wsdl')}</option>
+                  <option value="avro">{t('rawFamily.avro')}</option>
+                  {DIAGRAM_FAMILIES.map((family) => (
+                    <option key={family} value={family}>
+                      {t(`rawFamily.${family}`)}
+                    </option>
+                  ))}
                 </select>
                 {kinds.length > 1 ? (
                   <select
@@ -993,10 +1066,19 @@ export function RawExplorer({
                   {!results.data ? (
                     <span className="spinner" aria-hidden="true" />
                   ) : (
-                    t(results.data.truncated ? 'rawCriteriaSummaryLimit' : 'rawCriteriaSummary', {
-                      count: results.data.results.length,
-                    })
-                  )}{' '}
+                    <>
+                      {t(results.data.truncated ? 'rawCriteriaSummaryLimit' : 'rawCriteriaSummary', {
+                        count: results.data.results.length,
+                      })}
+                      {results.data.contracts?.length
+                        ? ` ${t('rawCriteriaContracts', { count: results.data.contracts.length })}`
+                        : null}
+                    </>
+                  )}
+                  {/* Diagrammes trouvés dans l'index des documents (ticket ee2949c2). */}
+                  {shownDiagrams.length > 0
+                    ? ` · ${t('rawCriteriaDiagrams', { count: shownDiagrams.length })}`
+                    : null}{' '}
                   {singleSource && scopeIn ? (
                     <span className="raw-scope-chip" title={scopeIn}>
                       {t('rawScopeIn', { folder: folderLabel(scopeIn) })}
@@ -1075,7 +1157,8 @@ export function RawExplorer({
             shownFolders.length +
               shownObjects.length +
               shownDocuments.length +
-              shownContracts.length ===
+              shownContracts.length +
+              shownDiagrams.length ===
               0 ? (
             <div className="empty-note">
               {searching ? t('rawSearchNone') : t('rawFolderEmpty')}
@@ -1086,6 +1169,8 @@ export function RawExplorer({
               objects={shownObjects}
               documents={shownDocuments}
               contracts={shownContracts}
+              diagrams={shownDiagrams}
+              onOpenDiagram={openDiagram}
               selected={selected}
               currentSource={sourceSlug}
               showSource={searching && !singleSource}
@@ -1093,7 +1178,9 @@ export function RawExplorer({
               folderLabel={folderLabel}
               onOpenFolder={(p) => go({ path: p, sel: null })}
               onSelect={selectObject}
-              onOpenItem={(file) => go({ open: file, sel: file })}
+              onOpenItem={(file, inSource) =>
+                go({ ...(inSource && inSource !== sourceSlug ? { source: inSource } : {}), open: file, sel: file })
+              }
               excludedBy={excludedBy}
               exposedBy={exposedBy}
               refMenu={(o) => (
@@ -1114,6 +1201,8 @@ export function RawExplorer({
               objects={shownObjects}
               documents={shownDocuments}
               contracts={shownContracts}
+              diagrams={shownDiagrams}
+              onOpenDiagram={openDiagram}
               selected={selected}
               currentSource={sourceSlug}
               showSource={searching && !singleSource}
@@ -1123,7 +1212,9 @@ export function RawExplorer({
               folderLabel={folderLabel}
               onOpenFolder={(p) => go({ path: p, sel: null })}
               onSelect={selectObject}
-              onOpenItem={(file) => go({ open: file, sel: file })}
+              onOpenItem={(file, inSource) =>
+                go({ ...(inSource && inSource !== sourceSlug ? { source: inSource } : {}), open: file, sel: file })
+              }
               exposedBy={exposedBy}
               refMenu={(o) => (
                 <RefMenu
@@ -1162,7 +1253,7 @@ export function RawExplorer({
             branchId={branchId}
             slug={sourceSlug}
             mode={mode}
-            selected={selected}
+            selected={isDiagramSelection(selected) ? '' : selected}
             folderObjects={objects.filter((o) => (o.source ?? sourceSlug) === sourceSlug)}
             onOpen={openTarget}
             onCollapse={() => togglePreview(false)}
@@ -1384,6 +1475,9 @@ interface ContentProps {
   objects: RawObjectItem[]
   documents: RawDocumentItem[]
   contracts?: RawContractItem[]
+  /** Diagrammes PlantUML et Mermaid (ticket ee2949c2) : un clic ouvre leur vue. */
+  diagrams?: DiagramEntry[]
+  onOpenDiagram?: (diagram: DiagramEntry) => void
   selected: string
   /** Source ouverte : la sélection (`sel`) ne porte que sur elle. */
   currentSource: string
@@ -1395,7 +1489,8 @@ interface ContentProps {
   onSelect: (file: string, source?: string) => void
   excludedBy?: (path: string) => string | null
   /** Double-clic : vue exclusive d'un objet, ou document en pleine page. */
-  onOpenItem?: (file: string) => void
+  /** `inSource` : la source qui porte l'élément, quand elle n'est pas la source ouverte. */
+  onOpenItem?: (file: string, inSource?: string) => void
   /** Compteur « référencé par » d'un objet, avec son menu déroulant. */
   refMenu?: (obj: RawObjectItem) => ReactNode
   /** Ce que l'espace Contrats expose d'un chemin d'origine (ticket 072448de). */
@@ -1407,6 +1502,8 @@ function Tiles({
   objects,
   documents,
   contracts = [],
+  diagrams = [],
+  onOpenDiagram,
   selected,
   currentSource,
   showSource,
@@ -1461,13 +1558,18 @@ function Tiles({
                 key={c.path}
                 type="button"
                 className="raw-tile raw-tile-contract"
-                onClick={() => onOpenItem?.(c.path)}
+                onClick={() => onOpenItem?.(c.path, c.in_source)}
               >
                 <span className={`raw-glyph raw-glyph-oas raw-glyph-${format}`}>{CONTRACT_GLYPHS[format]}</span>
                 {/* Le nom en dur est le repère (Gael : « pour comprendre que c'est
                     un répertoire qui expose un contrat OAS ») : toujours en entier ;
                     le radical, quand le dossier a plusieurs contrats, en dessous. */}
                 <span className="raw-tile-name mono">{fullName}</span>
+                {/* Recherche : les contrats viennent de dossiers différents, le dossier
+                    (nom du contrat d'origine) les distingue. */}
+                {c.in_source && lastSegment(c.path) === fullName && c.path.includes('/') ? (
+                  <span className="raw-tile-sub mono">{c.path.slice(0, -fullName.length - 1)}</span>
+                ) : null}
                 {lastSegment(c.path) !== fullName ? (
                   <span className="raw-tile-sub mono">
                     {lastSegment(c.path).slice(0, -fullName.length - 1)}
@@ -1487,6 +1589,39 @@ function Tiles({
               </button>
               )
             })}
+          </div>
+        </section>
+      ) : null}
+      {diagrams.length > 0 ? (
+        <section>
+          <h2 className="panel-label">{t('rawSectionDiagrams')}</h2>
+          <div className="raw-tiles">
+            {diagrams.map((d) => (
+              // Un clic ouvre la vue du diagramme (rendu et texte source).
+              <button
+                key={`${d.source ?? ''}/${d.path}`}
+                type="button"
+                className="raw-tile raw-tile-diagram"
+                onClick={() => onOpenDiagram?.(d)}
+              >
+                <span className={`raw-glyph raw-glyph-diagram raw-glyph-${d.format}`}>
+                  {DIAGRAM_GLYPHS[d.format]}
+                </span>
+                <span className="raw-tile-name">{d.title || diagramName(d)}</span>
+                {showSource && d.source ? (
+                  <span className="raw-tile-source">{sourceLabel(d.source)}</span>
+                ) : null}
+                <span className="raw-tile-sub">
+                  {t(`rawDiagram.kind.${d.kind}`, { defaultValue: d.kind })}
+                  {d.title ? ` · ${diagramName(d)}` : ''}
+                </span>
+                {d.error ? (
+                  <span className="raw-badges">
+                    <span className="raw-badge raw-badge-error">{t('rawDiagram.invalidBadge')}</span>
+                  </span>
+                ) : null}
+              </button>
+            ))}
           </div>
         </section>
       ) : null}
@@ -1581,6 +1716,8 @@ function ListView({
   objects,
   documents,
   contracts = [],
+  diagrams = [],
+  onOpenDiagram,
   selected,
   currentSource,
   showSource,
@@ -1687,7 +1824,7 @@ function ListView({
             <tr
               key={`oas:${c.path}`}
               className="row-clickable"
-              onClick={() => onOpenItem?.(c.path)}
+              onClick={() => onOpenItem?.(c.path, c.in_source)}
             >
               <td>
                 <span className={`raw-glyph-sm raw-glyph-oas raw-glyph-${c.format ?? 'openapi'}`}>
@@ -1700,6 +1837,32 @@ function ListView({
               <td className="muted">{t('rawContractTileSub', { count: c.operations })}</td>
               <td className="mono">{c.source}</td>
               <td />
+              <td />
+            </tr>
+          ))}
+          {diagrams.map((d) => (
+            <tr
+              key={`dgm:${d.source ?? ''}/${d.path}`}
+              className="row-clickable"
+              onClick={() => onOpenDiagram?.(d)}
+            >
+              <td>
+                <span className={`raw-glyph-sm raw-glyph-diagram raw-glyph-${d.format}`}>
+                  {DIAGRAM_GLYPHS[d.format]}
+                </span>{' '}
+                {d.title || diagramName(d)}
+                {showSource && d.source ? (
+                  <span className="raw-tile-source"> · {sourceLabel(d.source)}</span>
+                ) : null}
+              </td>
+              <td className="muted">{t(`rawDiagram.kind.${d.kind}`, { defaultValue: d.kind })}</td>
+              <td className="muted">{t(`rawFamily.${d.format}`)}</td>
+              <td className="mono">{d.origin}</td>
+              <td>
+                {d.error ? (
+                  <span className="raw-badge raw-badge-error">{t('rawDiagram.invalidBadge')}</span>
+                ) : null}
+              </td>
               <td />
             </tr>
           ))}

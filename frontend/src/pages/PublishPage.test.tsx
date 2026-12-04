@@ -19,8 +19,9 @@ const CHANGES = {
     {
       slug: 's',
       label: 'Source S',
-      raw: [{ file: 'O.schema.yaml', title: 'Commande', state: 'modified', folder: 'api', path: 'sources/s/raw/O.schema.yaml' }],
-      assets: [],
+      // Raw vit en base (ticket 1e5b3664) : plus d'objets raw, un nombre de fichiers retirés.
+      raw_removed: 2,
+      assets: [{ file: 'O.schema.yaml', title: 'Commande', state: 'modified', folder: null, path: 'sources/s/assets/O.schema.yaml' }],
       orphans: [{ file: 'ghost.schema.yaml', title: 'ghost.schema.yaml', state: 'orphan', folder: null, path: null }],
       other: [
         { path: 'sources/s/manifest.yaml', state: 'created' },
@@ -55,15 +56,15 @@ export const STATE = {
       ],
     },
     {
-      path: 'sources/s/raw/O.schema.yaml',
-      document_type: 'schema_raw',
-      identity: { source: 's', name: 'O' },
+      path: 'sources/s/assets/O.schema.yaml',
+      document_type: 'schema_asset',
+      identity: { source: 's', name: 'O.schema.yaml' },
       name: 'O',
       draft: 'modified',
       status: 'warning',
       detected: false,
       problems: [
-        { level: 'warning', rule: 'parseable', message_code: 'file_unreadable', args: {}, blocking: false, published: false },
+        { level: 'warning', rule: 'orphan_asset', message_code: 'asset_orphan', args: {}, blocking: false, published: false },
       ],
     },
   ],
@@ -106,6 +107,7 @@ function mockApi(
     withdraw?: unknown
     queue?: unknown
     draft?: unknown
+    leftover?: unknown
     restore?: unknown
     restoreError?: { status: number; body: unknown }
   } = {},
@@ -132,6 +134,7 @@ function mockApi(
           marker: '⟨ à choisir ⟩', auto: 0, texts: { base: 'a: 1\n', theirs: 'a: 3\n', mine: 'a: 2\n', proposed: null },
         }
       else if (path.endsWith('/draft')) body = options.draft ?? DRAFT
+      else if (path.endsWith('/draft/leftover-raw')) body = options.leftover ?? { files: 0, sources: [] }
       else if (path.endsWith('/readiness'))
         body = { ...readiness, validation: { errors: 1, errors_outside_draft: 1, to_validate: 0, queue: QUEUE_IDLE } }
       else if (path.includes('/draft/validation/state')) body = options.state ?? STATE
@@ -489,17 +492,18 @@ describe('PublishPage', () => {
     expect(calls.some((c) => c.method === 'POST' && c.path.endsWith('/review/accept'))).toBe(true)
   })
 
-  it('bloc Sources : la vue par source, chargée à l’ouverture ; le titre ouvre la fusion, en lecture seule pour un raw (ticket 173c6ed6)', async () => {
+  it('bloc Sources : la vue par source, chargée à l’ouverture ; le titre ouvre la fusion, que le serveur dit en lecture seule ou non (tickets 173c6ed6, 1e5b3664)', async () => {
     const calls = mockApi({ ok: true, reasons: [], conflicts: [] })
     const user = userEvent.setup()
     renderPage()
     await user.click(await screen.findByRole('button', { name: 'Déplier Sources' }))
     expect(calls.filter((c) => c.path.endsWith('/raw-explorer/changes'))).toHaveLength(1)
     expect(await screen.findByRole('region', { name: 'Source S' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'O.schema.yaml' })).toHaveAttribute('href', expect.stringContaining('/sources?'))
-    // Objets raw rangés par leur dossier d'origine (bug 3a451428).
-    const raw = screen.getByRole('list', { name: 'Objets raw (1)' })
-    expect(within(raw).getByRole('button', { name: 'Replier api' })).toHaveTextContent('1 fichier · 1 modifié')
+    expect(screen.getByRole('link', { name: 'O.schema.yaml' })).toHaveAttribute('href', expect.stringContaining('/curation?'))
+    // Plus d'objets raw (ticket 1e5b3664) : le retrait d'un raw/ resté, en un nombre, annulable.
+    expect(screen.queryByRole('list', { name: /Objets raw/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Raw retiré du dépôt : 2 fichiers sous raw/')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Annuler la modification : retrait de raw/ (Source S)' })).toBeInTheDocument()
     // Orphelin : hors du brouillon, pas de fusion à ouvrir.
     expect(screen.queryByRole('button', { name: 'ghost.schema.yaml' })).not.toBeInTheDocument()
     // Autres fichiers en arbre, sans répéter sources/s/ (bug 7cfa1921).
@@ -525,7 +529,6 @@ describe('PublishPage', () => {
     // Une erreur hors brouillon, déjà publiée : mentionnée, et elle bloque.
     expect(screen.getAllByText('déjà en erreur dans la version publiée').length).toBeGreaterThan(0)
     expect(screen.getByText('hors brouillon')).toBeInTheDocument()
-    expect(screen.getByText('ne bloque pas (raw)')).toBeInTheDocument()
     expect(
       screen.getByText('1 fichier en erreur, dont 1 hors de votre brouillon : il faut le corriger pour publier.'),
     ).toBeInTheDocument()
@@ -536,6 +539,16 @@ describe('PublishPage', () => {
     // Changer de filtre relit la liste.
     await user.click(screen.getByRole('button', { name: 'En erreur 1' }))
     await waitFor(() => expect(calls.some((c) => c.path.includes('/validation/state?filter=errors'))).toBe(true))
+  })
+
+  it('raw resté dans le dépôt : l’avis « Retirer sources/*/raw/ du dépôt » (ticket 1e5b3664)', async () => {
+    mockApi({ ok: true, reasons: [], conflicts: [] }, { leftover: { files: 3, sources: [{ source: 's', files: 3 }] } })
+    renderPage()
+    expect(
+      await screen.findByText(
+        'Votre dépôt garde 3 fichiers sous sources/*/raw/ : raw vit désormais en base, plus rien ne les lit.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('bloc Sources : sans la vue par source (droit absent), l’arbre des fichiers', async () => {

@@ -3,12 +3,12 @@
 
 Exposer écrit, dans l'espace Contrats, une version ou un document qui pointe vers
 raw : rien n'est copié dans `contrats/`. « Ne plus exposer » retire l'entrée, raw
-reste tel quel.
+reste tel quel. Raw est en base (ticket fe9b62bd) : aucun fichier sous
+`sources/<source>/raw/` dans le dépôt, seul le manifeste de la source y est.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -26,51 +26,42 @@ from ossie_studio.contrats.format import (
     save_contract,
     suggest_exposed_name,
 )
-from ossie_studio.parsers.contract_copies import COPY_KINDS, copy_names
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from ossie_studio.contrats.raw import RawContracts
+from tests.raw_helpers import raw_copies, source_manifest, store_source_raw
+from tests.space_fixture import ApiSpace, forge_edit, forge_read, make_api_space
 from tests.test_contracts_graphql_wsdl import _WSDL11
 
 _OPENAPI = "openapi: 3.0.3\ninfo:\n  title: API Commandes\n  version: 2.4.0\npaths: {}\n"
 
 
-def _raw_files(source: str, files: dict[str, tuple[str, str]]) -> dict[str, str]:
-    """Ce que la collecte tient dans raw : copies intégrales (par format) et index."""
-    out: dict[str, str] = {f"sources/{source}/manifest.yaml": f"slug: {source}\ntype: git\n"}
-    by_format: dict[str, list[dict[str, object]]] = {}
-    for path, (fmt, content) in files.items():
-        kind = COPY_KINDS[fmt]
-        [rel] = copy_names([path], kind=kind).values()
-        out[f"sources/{source}/raw/contracts/{rel}"] = content
-        version = "2.4.0" if fmt == "openapi" else ""
-        by_format.setdefault(fmt, []).append({"path": rel, "source": path, "version": version})
-    for fmt, rows in by_format.items():
-        out[f"sources/{source}/raw/{COPY_KINDS[fmt].index}"] = json.dumps(
-            {"version": 1, "contracts": rows}
-        )
-    return out
-
-
-def _root(tmp_path: Path) -> Path:
-    root = tmp_path / "espace"
-    files = _raw_files(
-        "depot",
+def _raw_files() -> dict[str, str]:
+    """Ce que la collecte tient en base pour la source `depot` : copies intégrales (par
+    format), leurs index et un markdown (chemins relatifs à raw/)."""
+    files = raw_copies(
         {"api/v2/openapi.yaml": ("openapi", _OPENAPI), "soap/c.wsdl": ("wsdl", _WSDL11)},
+        versions={"api/v2/openapi.yaml": "2.4.0"},
     )
-    files["sources/depot/raw/docs/docs/README.md"] = "# Dépôt\n"
-    for rel, content in files.items():
+    files["docs/docs/README.md"] = "# Dépôt\n"
+    return files
+
+
+def _root(tmp_path: Path) -> tuple[Path, RawContracts]:
+    """La vue (le seul manifeste de la source) et le raw de l'espace, en base."""
+    root = tmp_path / "espace"
+    for rel, content in source_manifest("depot").items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(content, encoding="utf-8")
-    return root
+    return root, RawContracts.from_files({"depot": _raw_files()})
 
 
 def test_exposer_une_version_rien_n_est_copie(tmp_path: Path) -> None:
     """Critère 1 (format) : la version pointe vers raw ; rien sous `contrats/` hors du
     manifeste."""
-    root = _root(tmp_path)
+    root, raw = _root(tmp_path)
     contract = Contract("CTR-COMMANDES", "API Commandes", "openapi")
     assert save_contract(root, contract, create=True) == []
-    assert suggest_exposed_name(root, contract, "depot", "api/v2/openapi.yaml") == "v2"
-    expose_version(root, contract, "v2", "depot", "api/v2/openapi.yaml")
+    assert suggest_exposed_name(root, raw, contract, "depot", "api/v2/openapi.yaml") == "v2"
+    expose_version(root, raw, contract, "v2", "depot", "api/v2/openapi.yaml")
     written = read_contract(root, "CTR-COMMANDES")
     assert written is not None and written.versions[0].source == "depot"
     assert [p.name for p in (root / "contrats/ctr-commandes").iterdir()] == ["contrat.yaml"]
@@ -85,27 +76,37 @@ def test_exposer_une_version_rien_n_est_copie(tmp_path: Path) -> None:
 
 def test_exposer_un_wsdl_dans_un_contrat_openapi_refuse(tmp_path: Path) -> None:
     """Critère 3 (côté serveur) : un autre format est refusé."""
-    root = _root(tmp_path)
+    root, raw = _root(tmp_path)
     contract = Contract("CTR-COMMANDES", "API Commandes", "openapi")
     save_contract(root, contract, create=True)
     with pytest.raises(ContractError) as exc:
-        expose_version(root, contract, "v1", "depot", "soap/c.wsdl")
+        expose_version(root, raw, contract, "v1", "depot", "soap/c.wsdl")
     assert (exc.value.code, exc.value.detail) == ("contract_version_format_mismatch", "wsdl")
     with pytest.raises(ContractError) as exc:
-        expose_version(root, contract, "v1", "depot", "absent.yaml")
+        expose_version(root, raw, contract, "v1", "depot", "absent.yaml")
     assert exc.value.code == "contract_version_raw_missing"
+    # Une source absente de la vue est refusée, même si du raw lui reste en base.
+    other = RawContracts.from_files({"autre": _raw_files()})
+    with pytest.raises(ContractError) as exc:
+        expose_version(root, other, contract, "v1", "autre", "api/v2/openapi.yaml")
+    assert exc.value.code == "contract_version_source_missing"
 
 
 def test_exposer_un_document(tmp_path: Path) -> None:
     """Critère 4 (format) : le document pointe vers raw ; un markdown absent est refusé."""
-    root = _root(tmp_path)
+    root, raw = _root(tmp_path)
     save_contract(root, Contract("CTR-A", "A", "openapi"), create=True)
     add_document(
-        root, "CTR-A", ContractDocument("readme", "README", source="depot", path="docs/README.md")
+        root,
+        raw,
+        "CTR-A",
+        ContractDocument("readme", "README", source="depot", path="docs/README.md"),
     )
     assert not (root / "contrats/ctr-a/documents").exists()
     with pytest.raises(ContractError) as exc:
-        add_document(root, "CTR-A", ContractDocument("absent", "X", source="depot", path="nope.md"))
+        add_document(
+            root, raw, "CTR-A", ContractDocument("absent", "X", source="depot", path="nope.md")
+        )
     assert exc.value.code == "contract_document_raw_missing"
     assert [(e.kind, e.item) for e in exposures(root)] == [("document", "readme")]
 
@@ -116,12 +117,8 @@ def test_exposer_un_document(tmp_path: Path) -> None:
 @pytest.fixture
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     space = await make_api_space(client, app, tmp_path)
-    files = _raw_files(
-        "depot",
-        {"api/v2/openapi.yaml": ("openapi", _OPENAPI), "soap/c.wsdl": ("wsdl", _WSDL11)},
-    )
-    files["sources/depot/raw/docs/docs/README.md"] = "# Dépôt\n"
-    forge_edit(space, files)
+    forge_edit(space, dict(source_manifest("depot")))
+    await store_source_raw(app, space.space_id, "depot", _raw_files())
     return space
 
 
@@ -151,8 +148,13 @@ async def test_exposer_creer_ne_plus_exposer(space: ApiSpace) -> None:
     assert exposed.status_code == 201, exposed.text
     [version] = exposed.json()["versions"]
     assert (version["origin"], version["available"]) == ("raw", True)
+    # Affichée et téléchargée telle qu'en base : aucun fichier raw dans le dépôt.
     shown = (await space.client.get(_url(space, "/CTR-COMMANDES/versions/v2"))).json()
-    assert "version: 2.4.0" in shown["text"]
+    assert shown["text"] == _OPENAPI
+    downloaded = await space.client.get(_url(space, "/CTR-COMMANDES/versions/v2/telecharger"))
+    assert downloaded.status_code == 200, downloaded.text
+    assert downloaded.content == _OPENAPI.encode("utf-8")
+    assert forge_read(space, "sources/depot/raw/contracts/api/v2/contrat.full.openapi.yaml") is None
 
     doc = await space.client.post(
         _url(space, "/CTR-COMMANDES/documents"),
