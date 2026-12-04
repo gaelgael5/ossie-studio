@@ -65,7 +65,8 @@ l'ordre du registre, séparés par `/` — `docs/conventions-index-documents.md`
 - **Référence cassée** : l'élément a été supprimé ailleurs, ou son identité a changé (un
   document de la Documentation déplacé change de chemin, donc d'identité). La référence
   reste dans le manifeste, le thème reste lisible ; `broken_references` les liste. Rien
-  n'est retiré ni remplacé d'office : la validation avant publication les contrôlera.
+  n'est retiré ni remplacé d'office : la validation avant publication les signale, sans
+  bloquer (voir « Index, validation, primitives MCP »).
 - On n'**ajoute** qu'une référence vers un élément qui existe.
 
 ### Documents locaux au thème
@@ -86,7 +87,8 @@ Lecture : `read_themes` (thèmes triés par label, problèmes), `read_theme`,
 `reference_exists`, `broken_references`, `themes_referencing` (les thèmes qui contiennent
 un élément), `local_documents`, `read_local_document`. Écriture, dans la copie de travail
 du brouillon : `create_theme`, `update_theme` (label, description), `delete_theme`,
-`add_references`, `remove_reference`, `save_local_document`, `delete_local_document`.
+`add_references`, `remove_reference`, `save_theme` (le thème entier d'un seul geste, pour
+les primitives communes), `save_local_document`, `delete_local_document`.
 
 Refus à l'écriture (`ThemeError`, rien n'est écrit) : slug invalide (`theme_slug_invalid`)
 ou déjà pris (`theme_slug_taken`), label vide ou trop long, thème introuvable
@@ -112,3 +114,73 @@ sauvegarde du brouillon).
 
 `themes/` est un dossier du travail versionné : un `manifest.yaml` illisible bloque la
 publication par la règle commune « fichier lisible » (`drafts/validation.py`).
+
+## Index, validation, primitives MCP (ticket 12843b76)
+
+Les thèmes sont des documents Ossie comme les autres : indexés, validés avant publication,
+lus et écrits par les agents. Deux types de document : `theme` (identité `{slug}`) et
+`theme_document` (identité `{theme, document}`). Le modèle est celui de l'espace
+Documentation (`conventions-documentation.md`, ticket e00feca5).
+
+### Index et validation
+
+Le détail est dans `conventions-index-documents.md` (« Thèmes dans l'index »). En bref :
+
+- le manifeste est indexé comme le document `theme` de son slug et **cite les éléments
+  qu'il référence** ; un document local comme le document `theme_document` ; le label et
+  le titre se cherchent ; les listes se lisent dans l'index ;
+- la règle `themes` (`themes/rules.py`) reprend ce que signale le service.
+  **Bloquent la publication** : un manifeste qui n'est pas un objet, un manifeste sans
+  label, une rubrique des références mal formée, un document local qui n'est pas en UTF-8.
+  **Signalés sans bloquer** : une référence écrite à la main de type inconnu, d'identité
+  mal formée ou en double, et ce qui sous `themes/` n'est pas d'un thème (répertoire sans
+  manifeste ou au nom invalide, sous-répertoire, copie de raw, lien externe, fichier d'un
+  autre genre ou au nom invalide) ;
+- **une référence cassée** — l'élément a été supprimé ailleurs, ou son identité a changé —
+  est signalée sans bloquer (`theme_reference_broken`, sur le manifeste), comme une
+  relation Flux vers un contrat disparu (ticket 38b57b11). Gael : « ça fait partie des
+  vérifications avant la publication ». Le thème reste lisible ; la référence se retire à
+  l'écran ou par un agent, rien n'est réparé d'office. Un document de la Documentation
+  déplacé change d'identité : sa référence est cassée, et signalée comme telle.
+
+### Primitives MCP (`mcp_surface/theme_documents.py`)
+
+Décision de Gael : lecture et écriture, comme pour les autres genres ; un agent écrit dans
+le brouillon de la personne, jamais en publication ; retirer une référence ne supprime
+jamais l'original, pour un agent comme pour un humain. Le validateur est le service
+(`format.py`) : mêmes contrôles, mêmes refus nommés. Capacités : `themes:read` pour lire,
+`themes:write` pour écrire. Standard pour l'agent : `describe_standard theme`
+(`mcp_surface/standards/theme.md`).
+
+| Type | Contenu lu (`read_document`) | Écriture par un agent |
+|---|---|---|
+| `theme` | `{label, description, references: [{type, id}]}` | création, remplacement, `patch_document` (`$.label`, `$.description`, `$.references[i]`), suppression |
+| `theme_document` | `{title, markdown}` | création, remplacement, `patch_document` (`$.markdown`), suppression |
+
+- Une **référence** est `{type, id}` : le type de document de l'élément et son identité,
+  telle que `list_documents` la donne — ce qu'écrit le manifeste.
+- **Écrire un thème** passe par `save_theme` : le contenu donné devient le thème, tout ou
+  rien. Une référence **nouvelle** doit désigner un élément qui existe
+  (`theme_reference_unknown`, le refus vise la référence à son rang :
+  `$.references[2]`) ; une référence déjà là est gardée même cassée ; une référence
+  absente de la liste est retirée — **seul le manifeste est écrit, jamais l'élément**.
+- **Référence cassée** : à la lecture, elle porte `broken: true`. C'est un état calculé,
+  jamais écrit dans le manifeste : une écriture l'accepte tel que relu et n'en tient pas
+  compte. Une écriture qui laisse des références cassées dans le thème rend un
+  avertissement par référence.
+- Les références restent **triées** (par type, puis par identité) quel que soit l'ordre
+  donné : relire le thème avant de désigner une référence par son rang.
+- Le **titre** d'un document local est le premier titre de niveau 1 de son Markdown : il
+  ne s'écrit pas à part (un `title` différent est refusé plutôt qu'ignoré), comme pour un
+  document local de l'espace Documentation.
+- Un **document local** demande que son thème existe (`theme_not_found`). Une copie de raw
+  ou un lien externe écrits à la main dans le répertoire d'un thème ne se lisent ni ne
+  s'écrivent par ces primitives (`theme_document_unsupported`).
+- Un manifeste **absent ou illisible** ne se lit pas (`theme_manifest_missing`,
+  `theme_unreadable`) : il n'est pas réécrit ; le thème se supprime depuis l'écran.
+- **Listes** (`list_documents`) : pour `theme`, le slug, le label, `description`,
+  `reference_count`, `references_by_type` et `documents` (les slugs des documents
+  locaux) ; filtre `contains` (`{type, id}` : les thèmes qui référencent un élément, le
+  pendant de `themes_referencing`). Pour `theme_document`, le thème, le slug, le titre et
+  `theme_label`. L'état des références (cassées ou non) n'est pas dans la liste : il se
+  lit avec le thème.
