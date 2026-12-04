@@ -1,0 +1,84 @@
+# Session du 4 décembre 2026 — Epics « Documentation » puis « Thèmes », sans Gael
+
+Suite de `2026-12-04-backlog-sans-gael.md` (demande de Gael : « faire les epics sur les
+thèmes » ; l'epic Thèmes s'appuie sur l'epic Documentation, livré d'abord). Les **règles de
+Gael restent valables** : fusion sur `dev` décidée par Gael, pas de PR sans sa demande, jamais
+`--force` ni rebase, pas deux suites pytest en même temps, passage en Done décidé par Gael,
+clôtures avec Gael uniquement.
+
+Branche : `claude/eloquent-newton-m6qqf0` (poussée). `origin/dev` y a été fusionné au début
+(`db12083`).
+
+## Epic Documentation — 7609b4d5
+Les six tickets sont faits, poussés et au statut **en_review** dans docflow ; chaque fiche a sa
+section « Réalisation » (fait, écarts, questions). Le ticket 7 (clôture, 83e37395) attend Gael.
+
+| # | Ticket | Commits | Ce qui existe |
+|---|---|---|---|
+| 1 | e51e0eab — format et rangement | `de6385b` | `documentation/<chemin>/<slug>.md` ; natures local, copie de raw, lien externe ; service commun, droits `documentation:read` / `documentation:write` |
+| 2 | ecd59686 — espace Documentation | `bb4a035`, `5adca53`, `37747b3`, `5320b2b` | menu principal, arborescence, pictogrammes par nature, filtres, documents locaux (éditeur visuel), liens externes, répertoires |
+| 3 | b390e4c0 — copier un document de raw | `b6a865a`, `4e76258`, `94259cb` | « Copier dans la documentation » depuis l'Explorateur, choix du répertoire ; copie en lecture seule ; indicateur « original modifié » et « Rafraîchir » ; « original disparu » |
+| 4 | cdebc9cc — contrats en répertoires virtuels | `0263f07` | répertoire virtuel « Contrats », un sous-répertoire par contrat documenté ; rien n'est écrit sous `documentation/` ; lecture et rédaction du document du contrat sur place |
+| 5 | 0a5b6031 — retour à l'origine | `2715fd5`, `8eaf18b` | paramètre d'URL `retour` (adresse complète de l'écran d'origine) ; briques `OriginLink`, `OriginBack`, `BackLink`, `useOrigin` ; branché sur la Documentation, la fiche d'un contrat et les cinq écrans de cartographie |
+| 6 | e00feca5 — index, validation, MCP | `77d7d9c`, `50ab1c2`, `d5bb122` | documents dans l'index, règles de validation avant publication, primitives MCP, standard `documentation.md` |
+
+Conventions écrites : `docs/conventions-documentation.md`, `docs/conventions-navigation.md`.
+
+### Vérifications (epic Documentation)
+- Tests ciblés à chaque ticket (backend et frontend), `tsc`, `eslint` (seul l'avertissement
+  préexistant de `CurationPage.tsx`), ruff et mypy sur les fichiers touchés.
+- Contrôle visuel dans le navigateur (serveur de développement + API simulée) pour les
+  tickets 2 à 5.
+- Suite backend complète de fin d'epic : **À COMPLÉTER**.
+- Suite frontend complète de fin d'epic (tête `8eaf18b`) : **1 505 passés** (194 fichiers).
+
+## Epic Thèmes — b0b790f8
+**À COMPLÉTER**
+
+## Questions ouvertes pour Gael
+Toutes sont aussi écrites dans la fiche docflow du ticket concerné.
+
+Documentation 1 — format (e51e0eab) :
+1. Un répertoire a un slug (son nom dans le dépôt) et un nom affiché : est-ce bien ce que tu
+   veux, ou le nom du répertoire suffit-il ?
+2. Le titre d'un document local est son premier titre de niveau 1. D'accord ?
+3. Un lien externe n'accepte que `http` et `https`. D'accord ?
+4. Un fichier que rien ne reconnaît sous `documentation/` est signalé, jamais supprimé. D'accord ?
+
+Documentation 2 — écran (ecd59686) :
+5. Une copie de raw garde « Déplacer » et « Supprimer » (seul son contenu est en lecture
+   seule). Est-ce voulu ?
+6. L'aperçu Mermaid ne s'affiche pas dans le conteneur de travail (la version installée de
+   l'éditeur n'a pas la fonction d'aperçu) : à vérifier sur un poste réel.
+
+Documentation 3 — copie de raw (b390e4c0) :
+7. Droits : copier demande `documentation:write` **et** `sources:read` ; rafraîchir ne demande
+   que `documentation:write`. D'accord ?
+
+Documentation 4 — contrats virtuels (cdebc9cc) :
+8. Un document de contrat marqué « raw » porte le pictogramme « copie de raw ». D'accord ?
+9. Le répertoire « Contrats » est rangé après les répertoires réels, avant les documents de la
+   racine. D'accord ?
+
+Documentation 5 — retour (0a5b6031) :
+10. « Position dans la liste » : la ligne sélectionnée est ramenée à l'écran, sans mémoriser
+    le défilement au pixel. Suffisant ?
+
+Documentation 6 — index, validation, MCP (e00feca5) :
+11. Un agent peut-il supprimer une copie de raw ?
+12. Faut-il exposer les répertoires aux agents (créer, renommer) ?
+13. La recherche ne porte pas sur le texte Markdown des documents (titre, chemin et nature
+    seulement). Suffisant ?
+14. Un original modifié depuis la copie n'est pas signalé à la validation avant publication
+    (il l'est à l'écran). Faut-il un avertissement ?
+
+Thèmes 1 — format (c652580c) :
+15. L'identité d'un document de la Documentation est son chemin : le déplacer casse les
+    références des thèmes (elles sont signalées, pas réparées). Faut-il une identité stable,
+    ou une réparation automatique au déplacement ?
+16. Un document « local au thème » a-t-il besoin d'une nature à part, ou le pictogramme suffit ?
+17. Les clés d'API d'espace (`credentials/service.py`, `_SPACE_READS`) ne donnent pas
+    `themes:read`, `documentation:read` ni `definitions:read`. À ajouter ?
+
+## Pour la suite
+**À COMPLÉTER**
