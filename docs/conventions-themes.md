@@ -213,7 +213,9 @@ les paramètres qui ne sont pas les siens ne sont jamais touchés.
 **Un seul point pose les liens vers l'écran d'un élément** : `themeElementPath(reference)`
 (`themes/paths.ts`) rend l'adresse de l'écran propre d'une référence `{type, id}`, ou
 `null` pour un type inconnu ; le composant `ElementLink` est le seul à s'en servir pour
-poser un lien. Le « retour arrière » vers le thème se branche là.
+poser un lien. Ce lien retient d'où l'on vient (`OriginLink`,
+`conventions-navigation.md`) : l'écran ouvert ramène au thème, avec son filtre et ses
+répertoires repliés.
 
 | `type` | Écran |
 |---|---|

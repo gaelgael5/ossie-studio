@@ -54,6 +54,7 @@ revenir à cette adresse restaure la vue : filtres, élément sélectionné, dé
 | Origine | Vers |
 |---|---|
 | Documentation (document ou répertoire d'un contrat) | fiche d'un contrat |
+| écran d'un thème (`ElementLink`, le seul composant qui pose ces liens) | objet, modèle, séquence, processus, décision, document de la Documentation |
 
 Écrans qui savent revenir à une origine :
 
@@ -63,8 +64,10 @@ revenir à cette adresse restaure la vue : filtres, élément sélectionné, dé
 | Documentation | `OriginBack` |
 | objet de cartographie | `BackLink` (« ← Retour aux objets ») ; l'origine suit le détour par la fiche d'une relation ; après suppression, retour à l'origine |
 | modèle, séquence, processus, décision | `BackLink` (« ← Modèles », « ← Séquences », …) |
+| écran d'un thème | `OriginBack` |
 
 « Position dans la liste » : au retour, la ligne sélectionnée de l'arborescence est ramenée
 à l'écran.
 
-Les thèmes reprennent ce mécanisme : leurs éléments s'ouvrent avec `OriginLink`.
+Les écrans d'origine qui ont un nom sur le bouton de retour (« ← Documentation »,
+« ← Thèmes ») sont déclarés dans `ORIGIN_LABELS` ; les autres donnent « ← Retour ».

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BackLink } from '../navigation/origin'
 import { ThemePage } from './ThemePage'
 import { ThemesPage } from './ThemesPage'
 
@@ -236,8 +237,17 @@ function setup(options: Options = {}) {
               </>
             }
           />
-          {/* L'écran propre d'un élément : il suffit de savoir qu'on y est. */}
-          <Route path="*" element={<Where />} />
+          {/* L'écran propre d'un élément : il suffit de savoir qu'on y est, et qu'il a
+              son bouton de retour (celui des écrans de la cartographie, ticket 0a5b6031). */}
+          <Route
+            path="*"
+            element={
+              <>
+                <BackLink to="/cartographie">← Liste</BackLink>
+                <Where />
+              </>
+            }
+          />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -431,12 +441,14 @@ describe('Menu Thèmes — l’écran d’un thème (ticket eae7f3df)', () => {
       'Documents',
     ])
     const link = async (dir: string, name: string) => within(await directory(dir)).getByRole('link', { name })
-    expect(await link('Objets de cartographie', 'CRM')).toHaveAttribute('href', '/cartographie/objets/application/APP-CRM')
-    expect(await link('Modèles', 'Vue client')).toHaveAttribute('href', '/cartographie/modeles/vue-client')
-    expect(await link('Séquences', 'Passer une commande')).toHaveAttribute('href', '/cartographie/sequences/SEQ-COMMANDE')
-    expect(await link('Processus', 'Facturer')).toHaveAttribute('href', '/cartographie/processus/PRC-FACTURER')
-    expect(await link('Décisions', 'Accorder une remise')).toHaveAttribute('href', '/cartographie/decisions/DEC-REMISE')
-    expect(await link('Documents', 'Guide')).toHaveAttribute('href', '/documentation?doc=architecture%2Fguide')
+    // Chaque lien retient d'où l'on vient : l'écran ouvert ramène au thème.
+    const BACK = 'retour=%2Fthemes%2Fparcours-client'
+    expect(await link('Objets de cartographie', 'CRM')).toHaveAttribute('href', `/cartographie/objets/application/APP-CRM?${BACK}`)
+    expect(await link('Modèles', 'Vue client')).toHaveAttribute('href', `/cartographie/modeles/vue-client?${BACK}`)
+    expect(await link('Séquences', 'Passer une commande')).toHaveAttribute('href', `/cartographie/sequences/SEQ-COMMANDE?${BACK}`)
+    expect(await link('Processus', 'Facturer')).toHaveAttribute('href', `/cartographie/processus/PRC-FACTURER?${BACK}`)
+    expect(await link('Décisions', 'Accorder une remise')).toHaveAttribute('href', `/cartographie/decisions/DEC-REMISE?${BACK}`)
+    expect(await link('Documents', 'Guide')).toHaveAttribute('href', `/documentation?doc=architecture%2Fguide&${BACK}`)
     // La signalétique : un pictogramme par type, ceux de la Documentation pour les documents.
     expect(within(await row('Objets de cartographie', 'CRM')).getByRole('img', { name: 'Objet de la cartographie' })).toBeInTheDocument()
     expect(within(await row('Modèles', 'Vue client')).getByRole('img', { name: 'Modèle' })).toBeInTheDocument()
@@ -447,7 +459,7 @@ describe('Menu Thèmes — l’écran d’un thème (ticket eae7f3df)', () => {
     expect(within(await row('Documents', 'Wiki')).getByRole('img', { name: 'Lien externe' })).toBeInTheDocument()
     // Un clic ouvre l'écran propre de l'élément.
     await userEvent.click(await link('Séquences', 'Passer une commande'))
-    expect(address()).toBe('/cartographie/sequences/SEQ-COMMANDE')
+    expect(address()).toBe(`/cartographie/sequences/SEQ-COMMANDE?${BACK}`)
   })
 
   it('critère 4 — retirer un objet : la confirmation dit que l’original n’est pas supprimé, seule la référence part', async () => {
@@ -530,6 +542,19 @@ describe('Menu Thèmes — l’écran d’un thème (ticket eae7f3df)', () => {
     expect(address()).toBe('/themes/parcours-client?retour=abc&q=client&replie=carto_modele')
     await userEvent.click(toggle)
     expect(address()).toBe('/themes/parcours-client?retour=abc&q=client')
+  })
+
+  it('thème › objet › retour : on revient sur le thème, même filtre et mêmes répertoires repliés (ticket 0a5b6031)', async () => {
+    const view = '/themes/parcours-client?q=c&replie=carto_modele'
+    setup({ at: view })
+    const crm = within(await directory('Objets de cartographie')).getByRole('link', { name: 'CRM' })
+    await userEvent.click(crm)
+    expect(address()).toBe(`/cartographie/objets/application/APP-CRM?retour=${encodeURIComponent(view)}`)
+    // L'écran de l'objet : son bouton de retour mène au thème, et le dit.
+    await userEvent.click(screen.getByRole('link', { name: '← Thèmes' }))
+    expect(address()).toBe(view)
+    expect(await screen.findByRole('searchbox', { name: 'Filtrer les éléments du thème' })).toHaveValue('c')
+    expect(within(await directory('Modèles')).getByRole('button', { name: /^Modèles/ })).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('une adresse partagée retrouve la vue : filtre, répertoire replié, document local ouvert', async () => {

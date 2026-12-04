@@ -30,6 +30,13 @@ describe('documentPath', () => {
     expect(documentPath('documentation', { path: 'architecture/guide' })).toBe('/documentation?doc=architecture%2Fguide')
     expect(documentPath('documentation', {})).toBeNull()
   })
+
+  it('le manifeste d’un thème mène à son écran, un document local au thème à l’écran ouvert sur lui (ticket 12843b76)', () => {
+    expect(documentPath('theme', { slug: 'parcours-client' })).toBe('/themes/parcours-client')
+    expect(documentPath('theme_document', { theme: 'parcours-client', document: 'notes' })).toBe('/themes/parcours-client?doc=notes')
+    expect(documentPath('theme', {})).toBeNull()
+    expect(documentPath('theme_document', { theme: 'parcours-client' })).toBeNull()
+  })
 })
 
 describe('problemMessage (règle documentation, ticket e00feca5)', () => {

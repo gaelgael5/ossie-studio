@@ -11,6 +11,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { DirectoryIcon, ThemeLocalIcon } from '../documentation/NatureIcon'
 import { ApiRequestError, errorMessages, translateError } from '../errors'
 import { useSession } from '../hooks'
+import { OriginBack } from '../navigation/origin'
 import { useWorkspace } from '../workspace'
 import { AddElementsDialog } from './AddElementsDialog'
 import { ElementIcon } from './ElementIcon'
@@ -87,6 +88,7 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   if (!theme) {
     return (
       <main className="theme-screen">
+        <OriginBack />
         <nav className="breadcrumb" aria-label={t('themeTrail')}>
           <Link to={THEMES_PATH}>{t('themesTitle')}</Link> › {slug}
         </nav>
@@ -124,6 +126,8 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
 
   return (
     <main className="theme-screen">
+      {/* Ouvert depuis un autre écran (un répertoire thématique de la Documentation) : le retour y ramène. */}
+      <OriginBack />
       <nav className="breadcrumb" aria-label={t('themeTrail')}>
         <Link to={THEMES_PATH}>{t('themesTitle')}</Link> › {theme.label}
       </nav>

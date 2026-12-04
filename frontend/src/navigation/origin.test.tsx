@@ -84,6 +84,7 @@ describe('Retour à l’origine — adresses (ticket 0a5b6031)', () => {
   it('le nom d’une origine vient de son chemin', () => {
     expect(originLabelKey('/documentation?doc=a')).toBe('navDocumentation')
     expect(originLabelKey('/documentations')).toBeNull()
+    expect(originLabelKey('/themes/parcours-client?q=crm')).toBe('navThemes')
     expect(originLabelKey('/ailleurs')).toBeNull()
   })
 })

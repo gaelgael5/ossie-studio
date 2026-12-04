@@ -19,6 +19,11 @@ export function themePath(slug: string): string {
   return `${THEMES_PATH}/${encodeURIComponent(slug)}`
 }
 
+/** L'écran d'un thème, ouvert sur un de ses documents locaux (`doc` : voir `view.ts`). */
+export function themeDocumentPath(slug: string, document: string): string {
+  return `${themePath(slug)}?doc=${encodeURIComponent(document)}`
+}
+
 /** Les types d'éléments d'un thème, dans l'ordre de ses répertoires. */
 export const THEME_ELEMENT_TYPES: ThemeElementType[] = [
   'carto_objet',
@@ -48,8 +53,7 @@ const SCREENS: Record<ThemeElementType, (id: string) => string> = {
  * référence mal écrite à la main ne mène nulle part).
  *
  * **Tous** les liens d'un thème vers un élément passent par cette fonction (ils sont posés
- * par `ElementLink`) : le « retour arrière » vers le thème se branche ici, et nulle part
- * ailleurs.
+ * par `ElementLink`, qui y ajoute le « retour arrière » vers le thème).
  */
 export function themeElementPath(reference: ThemeReference): string | null {
   return isThemeElementType(reference.type) ? SCREENS[reference.type](reference.id) : null
@@ -61,4 +65,10 @@ const THEME_FILE = /^themes\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\/|$)/
 export function themeSlugOfPath(path: string): string | null {
   const match = THEME_FILE.exec(path)
   return match ? match[1] : null
+}
+
+/** L'écran du thème auquel appartient un fichier du dépôt, ou null (page de publication). */
+export function themeFilePage(path: string): string | null {
+  const slug = themeSlugOfPath(path)
+  return slug ? themePath(slug) : null
 }

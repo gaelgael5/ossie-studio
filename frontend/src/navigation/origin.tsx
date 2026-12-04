@@ -23,7 +23,10 @@ export const ORIGIN_PARAM = 'retour'
 
 /** Les écrans d'où l'on part, par préfixe d'adresse : le nom affiché sur le retour. Un
  *  écran absent d'ici reste une origine valable, nommée « Retour ». */
-const ORIGIN_LABELS: { prefix: string; label: string }[] = [{ prefix: '/documentation', label: 'navDocumentation' }]
+const ORIGIN_LABELS: { prefix: string; label: string }[] = [
+  { prefix: '/documentation', label: 'navDocumentation' },
+  { prefix: '/themes', label: 'navThemes' },
+]
 
 /**
  * L'origine, si c'est une adresse de l'application : un chemin qui commence par un seul
