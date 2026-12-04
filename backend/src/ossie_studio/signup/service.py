@@ -34,6 +34,7 @@ from ossie_studio.mail import service as mail
 from ossie_studio.mail.service import HttpFactory, MailError
 from ossie_studio.models import ROLE_USER
 from ossie_studio.security import hash_password, waste_time_like_a_verification
+from ossie_studio.signup import domain_rules
 from ossie_studio.signup import settings as signup_settings
 from ossie_studio.users.service import search_key
 
@@ -257,6 +258,9 @@ async def confirm_signup(conn: asyncpg.Connection, token: str) -> uuid.UUID:
             search_key(row["display_name"], row["email"]),
             row["language"],
         )
+        # Arrivée par domaine (ticket 462a6bf1) : dans la même transaction que la
+        # création, donc jamais avant la confirmation de l'adresse.
+        await domain_rules.db_apply_rule(conn, user_id, row["email"])
     log.info("signup_confirmed", user_id=str(user_id))
     assert isinstance(user_id, uuid.UUID)
     return user_id

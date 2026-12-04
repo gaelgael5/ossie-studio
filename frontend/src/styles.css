@@ -1975,6 +1975,13 @@ td .raw-ref-menu {
   white-space: nowrap;
 }
 /* Hérité d'une classe mère : même couleur, contour pointillé. */
+/* Tag d'un contrat sorti du vocabulaire de la Gouvernance : signalé (ticket c4377242). */
+.raw-tag.raw-tag-unknown {
+  color: var(--warn-fg);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+}
+
 .raw-tag.inherited {
   background: transparent;
   border: 1px dashed var(--chip-fg);
@@ -8433,4 +8440,24 @@ a.theme-row-label:hover {
 .doc-tree-unlinked {
   color: var(--muted);
   font-weight: 400;
+}
+
+/* Filtre des propriétés d'un contrat OpenAPI (04/12/2026). */
+.oas-filter {
+  margin-block: 8px;
+  max-width: 40rem;
+}
+.oas-filter-results {
+  max-height: 16rem;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+}
+.oas-filter-hit {
+  text-align: left;
+}
+.oas-prop-list li.oas-prop-match {
+  background: var(--warn-bg);
+  border-radius: var(--radius-sm);
 }

@@ -1162,6 +1162,12 @@ describe('RawExplorer', () => {
     expect(screen.getByTestId('loc').textContent).toContain('open=order.schema.yaml')
     expect(await screen.findByRole('tab', { name: 'Champs (3)' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Références (4)' })).toBeInTheDocument()
+    // Les tags de l'objet, comme sur la vignette : en tête de fiche et dans leur panneau
+    // (Gael, 04/12/2026 : « dans la vignette l'objet est tagué, mais on ne voit pas le tag »).
+    const head = document.querySelector('.raw-exclusive-head') as HTMLElement
+    expect(within(head).getByText('technique/service')).toBeInTheDocument()
+    expect(within(head).getByText('technique/entite')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Tags de gouvernance (posés par règle)' })).toBeInTheDocument()
     // Précédent désactivé sur le premier objet du dossier, suivant actif.
     expect(screen.getByRole('button', { name: '‹ Objet précédent' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Objet suivant ›' })).toBeEnabled()

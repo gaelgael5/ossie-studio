@@ -2926,6 +2926,26 @@ export interface SignupSettingsBody {
   link_minutes: number
 }
 
+/** Ce qu'une équipe donne sur un espace (epic 0b93ce3a, ticket 462a6bf1). */
+export interface TeamSpaceAccess {
+  space_id: string
+  space: string
+  profile: string
+}
+
+/** Règle d'arrivée par domaine : le nouveau compte du domaine entre dans l'équipe. */
+export interface DomainRule {
+  domain: string
+  team_id: string
+  team_name: string
+  spaces: TeamSpaceAccess[]
+}
+
+export interface DomainRules {
+  rules: DomainRule[]
+  teams: { id: string; name: string; spaces: TeamSpaceAccess[] }[]
+}
+
 export interface MailServerBody {
   enabled: boolean
   url: string
@@ -3417,6 +3437,20 @@ export interface ContratSummary {
   state: 'created' | 'modified' | null
   /** Nombre de relations Flux qui le citent (ticket 38b57b11). */
   flow_count?: number
+  /** Tags gouvernés posés (ticket c4377242) ; la fiche en donne le détail. */
+  tags?: string[]
+}
+
+/** Tag gouverné posé sur un contrat ; `known` faux s'il a quitté le vocabulaire. */
+export interface ContratTag {
+  tag: string
+  known: boolean
+}
+
+/** Tag posé par règle sur le fichier raw de versions « depuis raw » (en lecture). */
+export interface ContratInheritedTag {
+  tag: string
+  versions: string[]
 }
 
 /** Une relation Flux qui cite un contrat (ticket 38b57b11). */
@@ -3451,7 +3485,9 @@ export interface ContratDocumentItem {
   problems: ContratProblem[]
 }
 
-export interface ContratDetail extends ContratSummary {
+export interface ContratDetail extends Omit<ContratSummary, 'tags'> {
+  tags: ContratTag[]
+  tag_vocabulary: string[]
   versions: ContratVersionItem[]
   document_list: ContratDocumentItem[]
   /** Les opérations du contrat, toutes versions confondues (ticket 38b57b11). */
@@ -4266,6 +4302,9 @@ export const api = {
     }),
   // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
   getSignupSettings: () => apiFetch<SignupSettings>('/api/signup/settings'),
+  getDomainRules: () => apiFetch<DomainRules>('/api/signup/domain-rules'),
+  saveDomainRules: (rules: { domain: string; team_id: string }[]) =>
+    apiFetch<DomainRules>('/api/signup/domain-rules', { method: 'PUT', body: JSON.stringify({ rules }) }),
   saveSignupSettings: (body: SignupSettingsBody) =>
     apiFetch<SignupSettings>('/api/signup/settings', { method: 'PUT', body: JSON.stringify(body) }),
   getSignupOptions: () => apiFetch<{ inscription: boolean; mot_de_passe_oublie: boolean }>('/api/auth/signup-options'),
@@ -5233,6 +5272,15 @@ export const api = {
     }),
   getContrat: (spaceId: string, branchId: string, key: string) =>
     apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`),
+  saveContratTags: (spaceId: string, branchId: string, key: string, tags: string[]) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/tags`, {
+      method: 'PUT',
+      body: JSON.stringify({ tags }),
+    }),
+  getContratInheritedTags: (spaceId: string, branchId: string, key: string) =>
+    apiFetch<{ tags: ContratInheritedTag[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/tags-herites`,
+    ),
   renameContrat: (spaceId: string, branchId: string, key: string, name: string) =>
     apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}`, {
       method: 'PATCH',

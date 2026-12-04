@@ -11,6 +11,7 @@ import { MarkdownView } from '../components/MarkdownView'
 import { DOCUMENTATION_QUERY } from '../documentation/paths'
 import { errorMessages } from '../errors'
 import { lazyChunk } from '../lazyChunk'
+import { INHERITED_TAGS_KEY } from './ContractTagsSection'
 
 const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 
@@ -21,7 +22,8 @@ const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 
 // Les lectures qu'une écriture de l'espace Contrats périme ; l'arborescence de la
 // Documentation en fait partie : elle montre les contrats documentés.
-const INVALIDATED = ['contrats', 'contrat', 'contrat-version', 'contrat-document', 'draft', 'draftChanges', DOCUMENTATION_QUERY]
+// Les tags hérités des versions (ticket c4377242) suivent les versions du contrat.
+const INVALIDATED = ['contrats', 'contrat', 'contrat-version', 'contrat-document', INHERITED_TAGS_KEY, 'draft', 'draftChanges', DOCUMENTATION_QUERY]
 
 export function useInvalidateContrats() {
   const queryClient = useQueryClient()

@@ -23,6 +23,8 @@ import { CopyToDocumentation } from '../documentation/CopyToDocumentation'
 import {
   ExposureLegend,
   FieldType,
+  TagBadges,
+  TagsSection,
   TargetLink,
   Technical,
   VirtualBadge,
@@ -180,6 +182,9 @@ export function RawExclusive(props: ExclusiveProps) {
           <div className="raw-badges">
             <span className="pill">{t(`rawKind.${d.kind}`, { defaultValue: d.kind })}</span>
             <VisibilityBadge visibility={d.visibility} source={d.visibility_source} />
+            {/* Les tags, comme sur la vignette et l'aperçu (Gael, 04/12/2026 : « dans la
+                vignette l'objet est tagué, mais [sur la fiche] on ne voit pas le tag »). */}
+            <TagBadges tags={d.tags} />
             {d.badges.map((b) => (
               <span key={b} className={`raw-badge raw-badge-${b}`}>
                 {t(`rawBadge.${b}`)}
@@ -235,6 +240,11 @@ export function RawExclusive(props: ExclusiveProps) {
                 <p className="muted">{t('rawNoDescription')}</p>
               )}
             </section>
+            {d.tags.length > 0 || (d.removed_tags ?? []).length > 0 ? (
+              <section className="panel">
+                <TagsSection detail={d} slug={slug} onOpen={props.onOpenTarget} />
+              </section>
+            ) : null}
             <section className="panel">
               <FieldsTable detail={d} slug={slug} onOpen={props.onOpenTarget} />
             </section>

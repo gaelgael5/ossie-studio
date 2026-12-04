@@ -63,6 +63,8 @@ const CONTRACT = {
   state: null,
   operations: [],
   flows: [],
+  tags: [],
+  tag_vocabulary: [],
   flow_count: 0,
   versions: [],
   document_list: [

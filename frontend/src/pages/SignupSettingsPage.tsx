@@ -9,6 +9,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { useSession } from '../hooks'
+import { DomainRulesSection } from './DomainRulesSection'
 
 // Page « Inscriptions » (epic Inscription, ticket 1061cd69, Gael : « un paramétrage dans
 // l'application pour accepter les inscriptions avec la possibilité de reset de mot de
@@ -128,6 +129,9 @@ export function SignupSettingsPage() {
               </div>
             </div>
           </section>
+          {/* Arrivée des nouveaux comptes (epic 0b93ce3a) : comparée aux domaines permis
+              enregistrés, pas à ceux en cours de saisie. */}
+          <DomainRulesSection readOnly={readOnly} allowedDomains={data.allowed_domains} />
           <section className="panel stack" aria-label={t('signupResetSection')}>
             <h2 className="carto-detail-title">{t('signupResetSection')}</h2>
             <label className="row mail-enabled">

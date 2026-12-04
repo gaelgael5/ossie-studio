@@ -75,7 +75,8 @@ export function ExposurePanel({
   source: string
   /** Chemin d'origine du contrat ou du markdown dans le dépôt. */
   path: string
-  target: { kind: 'version'; format: ContratFormat } | { kind: 'document'; title: string }
+  /** `title` d'une version : le titre du contrat collecté, nom proposé d'un nouveau contrat. */
+  target: { kind: 'version'; format: ContratFormat; title?: string } | { kind: 'document'; title: string }
 }) {
   const { t } = useTranslation()
   const invalidate = useInvalidate()
@@ -110,7 +111,11 @@ export function ExposurePanel({
           ) : null}
         </span>
       ))}
-      {canWrite ? (
+      {/* Un fichier collecté n'est la version que d'un seul contrat (Gael, 04/12/2026 :
+          « après l'ajout du contrat, j'ai encore un bouton Exposer ») : exposé, le bouton
+          disparaît ; « Ne plus exposer » le rend. Un markdown peut documenter plusieurs
+          contrats : le bouton reste. */}
+      {canWrite && !(target.kind === 'version' && mine.length > 0) ? (
         <button type="button" className="btn btn-sm" onClick={() => setExposing(true)}>
           {target.kind === 'version' ? t('exposeContract') : t('exposeDocument')}
         </button>
@@ -123,6 +128,7 @@ export function ExposurePanel({
           source={source}
           path={path}
           format={target.format}
+          title={target.title ?? ''}
           onClose={() => setExposing(false)}
         />
       ) : null}
@@ -146,6 +152,7 @@ function ExposeContractDialog({
   source,
   path,
   format,
+  title,
   onClose,
 }: {
   spaceId: string
@@ -153,6 +160,7 @@ function ExposeContractDialog({
   source: string
   path: string
   format: ContratFormat
+  title: string
   onClose: () => void
 }) {
   const { t } = useTranslation()
@@ -165,7 +173,10 @@ function ExposeContractDialog({
   const sameFormat = (contracts.data?.contracts ?? []).filter((c) => c.format === format)
   const [mode, setMode] = useState<'existing' | 'new'>('existing')
   const [chosen, setChosen] = useState('')
-  const [name, setName] = useState('')
+  // Nouveau contrat : nommé d'après le titre du contrat collecté (Gael, 04/12/2026 : « quand
+  // je clique sur nouveau contrat je voudrais qu'il y ait le nom du contrat qu'on a dans les
+  // raws ») ; la clé se déduit du nom tant qu'on ne la modifie pas.
+  const [name, setName] = useState(title.trim())
   const [key, setKey] = useState('')
   const [keyTouched, setKeyTouched] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
@@ -180,7 +191,8 @@ function ExposeContractDialog({
     mutationFn: () =>
       api.exposeContratVersion(spaceId, branchId, {
         key: target.trim(),
-        name: name.trim(),
+        // Le nom ne sert qu'à créer un contrat : vers un contrat existant, rien.
+        name: effectiveMode === 'new' ? name.trim() : '',
         create: effectiveMode === 'new',
         version: shownVersion.trim(),
         source,

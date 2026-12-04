@@ -135,9 +135,14 @@ class Contract:
     format: str
     versions: tuple[ContractVersion, ...] = ()
     documents: tuple[ContractDocument, ...] = ()
+    # Tags gouvernés posés sur le contrat (epic 7eb448d6, ticket c4377242), forme
+    # normalisée ; contrôlés à l'écriture (`contrats/tags.py`), signalés à la lecture.
+    tags: tuple[str, ...] = ()
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "nom": self.name, "format": self.format}
+        if self.tags:
+            out["tags"] = list(self.tags)
         if self.versions:
             out["versions"] = [v.mapping() for v in self.versions]
         if self.documents:
@@ -216,12 +221,17 @@ def parse_contract(text: str) -> Contract:
     if not isinstance(data, dict):
         raise ContractError("contract_unreadable", "objet attendu")
     raw_versions, raw_documents = data.get("versions"), data.get("documents")
+    raw_tags = data.get("tags")
     versions: list[Any] = raw_versions if isinstance(raw_versions, list) else []
     documents: list[Any] = raw_documents if isinstance(raw_documents, list) else []
     return Contract(
         key=_text(data.get("cle")),
         name=_text(data.get("nom")),
         format=_text(data.get("format")),
+        # Une clé `tags` absente ou mal formée : aucun tag (un contrat d'avant reste lisible).
+        tags=tuple(_text(t) for t in raw_tags if isinstance(t, str))
+        if isinstance(raw_tags, list)
+        else (),
         versions=tuple(
             ContractVersion(
                 name=_text(row.get("version")),
@@ -407,13 +417,18 @@ def _next_free(contract: Contract) -> str:
 def suggest_exposed_name(
     root: Path, raw: RawContracts, contract: Contract, source: str, path: str
 ) -> str:
-    """Le nom proposé pour exposer un contrat collecté : la majeure de sa version
-    déclarée (OpenAPI, lue dans l'index des copies en base), sinon `v1` puis la suivante
-    libre — la règle du dépôt."""
+    """Le nom proposé pour exposer un contrat collecté : sa version déclarée (OpenAPI,
+    lue dans l'index des copies en base), nettoyée comme au dépôt (`0.1` reste `0.1`) ;
+    déjà prise dans le contrat, ou rien de déclaré : la version suivante de la dernière.
+
+    Gael, 04/12/2026 : « il faut aussi remplir la version automatiquement » — la majeure
+    seule (`0.1` → `v0`) proposée jusque-là ne disait pas la version du contrat ; même
+    règle que le dépôt d'un fichier (ticket ac698745)."""
     declared = raw_contract_declared_version(root, raw, contract.format, source, path)
-    if contract.format == FORMAT_OPENAPI and declared.strip():
-        return openapi.proposed_version_name(declared)
-    return _next_free(contract)
+    name = clean_version_name(declared) if contract.format == FORMAT_OPENAPI else ""
+    if name and contract.version(name) is None:
+        return name
+    return next_version_name(contract)
 
 
 # D'où vient le nom proposé au dépôt (ticket ac698745) : lu dans le fichier, ou version
@@ -461,7 +476,8 @@ def propose_version(contract: Contract, raw: bytes) -> tuple[str, str]:
     format en porte une (OpenAPI 3.x et Swagger 2.0 : `info.version`, nettoyée selon la
     règle des noms) — si elle existe déjà, c'est un remplacement à confirmer ; sinon la
     version suivante de la dernière du contrat. Remplace la majeure préfixée de `v` qui
-    était proposée avant (`4.0.0` → `v4`) ; l'exposition depuis raw garde cette règle."""
+    était proposée avant (`4.0.0` → `v4`) ; l'exposition depuis raw suit la même règle
+    depuis le 04/12/2026."""
     if contract.format == FORMAT_OPENAPI:
         try:
             declared = openapi.analyze(raw).declared_version
@@ -745,6 +761,9 @@ def expose_version(
         raise ContractError("contract_version_taken", name)
     if not source_exists(root, source):
         raise ContractError("contract_version_source_missing", source)
+    exposed = exposed_version(root, source, path)
+    if exposed is not None:
+        raise ContractError("contract_version_already_exposed", exposed.contract_key)
     found = raw_contract_format(root, raw, source, path)
     if found is None:
         raise ContractError("contract_version_raw_missing", path)
@@ -782,6 +801,17 @@ class Exposure:
             "format": self.format,
             "item": self.item,
         }
+
+
+def exposed_version(root: Path, source: str, path: str) -> Exposure | None:
+    """Le contrat de l'espace qui expose déjà ce contrat collecté comme version, s'il y
+    en a un. Un fichier collecté n'est la version que d'un seul contrat (Gael,
+    04/12/2026 : « après l'ajout du contrat, j'ai encore un bouton Exposer » — l'exposer
+    une seconde fois créait un contrat en double). Un markdown, lui, peut documenter
+    plusieurs contrats."""
+    return next(
+        (e for e in exposures(root, source) if e.kind == "version" and e.path == path), None
+    )
 
 
 def exposures(root: Path, source: str | None = None) -> list[Exposure]:

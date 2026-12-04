@@ -29,6 +29,7 @@ function setup(settings: object = SETTINGS) {
     vi.fn((path: string, init?: RequestInit) => {
       let body: unknown = {}
       if (path === '/api/session') body = { user: { email: 'a@b.c' }, capabilities: ['settings:read', 'settings:write'] }
+      else if (path === '/api/signup/domain-rules') body = { rules: [], teams: [] }
       else if (path === '/api/signup/settings') {
         if (init?.method === 'PUT') puts.push(JSON.parse(String(init.body)))
         body = settings

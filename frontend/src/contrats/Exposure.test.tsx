@@ -78,6 +78,8 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
     const calls = setup({ kind: 'version', format: 'openapi' }, 'api/v2/openapi.yaml')
     const badge = await screen.findByRole('link', { name: 'Exposé · CTR-COMMANDES' })
     expect(badge).toHaveAttribute('href', '/contrats/CTR-COMMANDES')
+    // Déjà la version d'un contrat : plus de « Exposer… » (pas de contrat en double).
+    expect(screen.queryByRole('button', { name: 'Exposer…' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Ne plus exposer' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true))
     expect(calls.find((c) => c.method === 'DELETE')!.path).toBe(`${BASE}/CTR-COMMANDES/versions/v2`)
@@ -110,6 +112,19 @@ describe('Exposer depuis l’explorateur raw (ticket 072448de)', () => {
     const dialog = screen.getByRole('dialog', { name: 'Exposer ce contrat' })
     expect(await within(dialog).findByText('Aucun contrat de ce format : créez-en un.')).toBeInTheDocument()
     expect(within(dialog).getByLabelText('Nom')).toBeInTheDocument()
+  })
+
+  it('nouveau contrat : nommé d’après le titre du contrat collecté, clé déduite', async () => {
+    const calls = setup({ kind: 'version', format: 'graphql', title: 'API Colis' }, 'api/schema.graphql')
+    await userEvent.click(await screen.findByRole('button', { name: 'Exposer…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Exposer ce contrat' })
+    expect(await within(dialog).findByLabelText('Nom')).toHaveValue('API Colis')
+    expect(within(dialog).getByLabelText('Clé')).toHaveValue('CTR-API-COLIS')
+    await waitFor(() => expect(within(dialog).getByLabelText('Nom de la version')).not.toHaveValue(''))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Exposer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    const post = JSON.parse(calls.find((c) => c.method === 'POST')!.body!) as { key: string; name: string; create: boolean }
+    expect([post.key, post.name, post.create]).toEqual(['CTR-API-COLIS', 'API Colis', true])
   })
 
   it('exposer un document à côté d’un contrat', async () => {

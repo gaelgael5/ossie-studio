@@ -55,6 +55,8 @@ const LIST = [
 
 const DETAIL = {
   ...summary('CTR-COMMANDES', 'API Commandes', 'openapi'),
+  tags: [],
+  tag_vocabulary: [],
   operations: ['POST /commandes'],
   // Relation Flux → contrats (ticket 38b57b11) : les flux qui le citent.
   flows: [
@@ -124,7 +126,7 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
       else if (path === BASE && method === 'GET') body = { contracts: LIST, problems: [], formats: ['openapi', 'graphql', 'wsdl'] }
       else if (path === BASE && method === 'POST') {
         const req = JSON.parse(String(init?.body)) as { key: string; name: string; format: string }
-        body = { ...summary(req.key, req.name, req.format), versions: [], document_list: [], state: 'created' }
+        body = { ...summary(req.key, req.name, req.format), tags: [], tag_vocabulary: [], versions: [], document_list: [], state: 'created' }
       } else if (path.includes('/raw-explorer/search')) {
         const q = new URL(path, 'http://t').searchParams.get('q') ?? ''
         body = { results: [], contracts: q.includes('pickup') ? [RAW_PICKUP] : [], tree_counts: {}, truncated: false, facets: { tags: [], visibilities: [], kinds: [], badges: [] } }
@@ -140,7 +142,7 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
       } else if (path.startsWith(`${BASE}/CTR-COMMANDES`)) body = DETAIL
       // Fiche d'un contrat qui vient d'être créé : vide.
       else if (path.startsWith(`${BASE}/CTR-`)) {
-        body = { ...summary(path.split('/').pop() ?? '', 'Nouveau', 'wsdl'), versions: [], document_list: [], operations: [], flows: [] }
+        body = { ...summary(path.split('/').pop() ?? '', 'Nouveau', 'wsdl'), tags: [], tag_vocabulary: [], versions: [], document_list: [], operations: [], flows: [] }
       }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),

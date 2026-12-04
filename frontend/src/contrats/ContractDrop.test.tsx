@@ -14,7 +14,7 @@ vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId:
 const DETAIL = {
   key: 'CTR-A', name: 'API A', format: 'openapi', path: 'contrats/ctr-a/contrat.yaml',
   versions_deposited: 1, versions_raw: 0, versions_signaled: 0, documents: 0, problems: [],
-  operations: [], flows: [], flow_count: 0,
+  operations: [], flows: [], flow_count: 0, tags: [], tag_vocabulary: [],
   versions: [{ name: 'v2', origin: 'deposited', file: 'versions/v2.yaml', source: '', path: '', available: true, problems: [] }],
   document_list: [],
 }

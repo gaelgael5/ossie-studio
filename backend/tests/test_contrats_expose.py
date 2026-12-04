@@ -19,6 +19,7 @@ from ossie_studio.contrats.format import (
     Contract,
     ContractDocument,
     ContractError,
+    ContractVersion,
     add_document,
     expose_version,
     exposures,
@@ -60,7 +61,8 @@ def test_exposer_une_version_rien_n_est_copie(tmp_path: Path) -> None:
     root, raw = _root(tmp_path)
     contract = Contract("CTR-COMMANDES", "API Commandes", "openapi")
     assert save_contract(root, contract, create=True) == []
-    assert suggest_exposed_name(root, raw, contract, "depot", "api/v2/openapi.yaml") == "v2"
+    # La version déclarée (2.4.0), comme au dépôt d'un fichier (Gael, 04/12/2026).
+    assert suggest_exposed_name(root, raw, contract, "depot", "api/v2/openapi.yaml") == "2.4.0"
     expose_version(root, raw, contract, "v2", "depot", "api/v2/openapi.yaml")
     written = read_contract(root, "CTR-COMMANDES")
     assert written is not None and written.versions[0].source == "depot"
@@ -72,6 +74,20 @@ def test_exposer_une_version_rien_n_est_copie(tmp_path: Path) -> None:
         "CTR-COMMANDES",
         "v2",
     )
+
+
+def test_version_proposee_deja_prise_la_suivante(tmp_path: Path) -> None:
+    root, raw = _root(tmp_path)
+    taken = Contract(
+        "CTR-COMMANDES",
+        "API Commandes",
+        "openapi",
+        versions=(ContractVersion("2.4.0", file="versions/2.4.0.yaml"),),
+    )
+    assert suggest_exposed_name(root, raw, taken, "depot", "api/v2/openapi.yaml") == "2.5.0"
+    # Rien de déclaré (contrat absent de raw) : la suivante de la dernière.
+    empty = Contract("CTR-X", "X", "openapi")
+    assert suggest_exposed_name(root, raw, empty, "depot", "absent.yaml") == "v1"
 
 
 def test_exposer_un_wsdl_dans_un_contrat_openapi_refuse(tmp_path: Path) -> None:
@@ -133,7 +149,7 @@ async def test_exposer_creer_ne_plus_exposer(space: ApiSpace) -> None:
         _url(space, "/exposer/nom-propose"),
         params={"source": "depot", "path": "api/v2/openapi.yaml"},
     )
-    assert proposed.json() == {"name": "v2", "format": "openapi"}
+    assert proposed.json() == {"name": "2.4.0", "format": "openapi"}
     exposed = await space.client.post(
         _url(space, "/exposer"),
         json={
@@ -154,6 +170,21 @@ async def test_exposer_creer_ne_plus_exposer(space: ApiSpace) -> None:
     downloaded = await space.client.get(_url(space, "/CTR-COMMANDES/versions/v2/telecharger"))
     assert downloaded.status_code == 200, downloaded.text
     assert downloaded.content == _OPENAPI.encode("utf-8")
+    # Déjà exposé : une seconde exposition, en créant un autre contrat ou dans le même,
+    # est refusée (Gael, 04/12/2026 : les contrats en double) ; aucun contrat créé.
+    for again in (
+        {"key": "CTR-COMMANDES-2", "name": "Bis", "create": True, "version": "v1"},
+        {"key": "CTR-COMMANDES", "name": "", "create": False, "version": "v9"},
+    ):
+        refused = await space.client.post(
+            _url(space, "/exposer"),
+            json={**again, "source": "depot", "path": "api/v2/openapi.yaml"},
+        )
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["error"] == "contract_version_already_exposed"
+        assert refused.json()["error_args"]["detail"] == "CTR-COMMANDES"
+    keys = [c["key"] for c in (await space.client.get(_url(space))).json()["contracts"]]
+    assert keys == ["CTR-COMMANDES"]
     assert forge_read(space, "sources/depot/raw/contracts/api/v2/contrat.full.openapi.yaml") is None
 
     doc = await space.client.post(

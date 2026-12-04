@@ -23,7 +23,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from fastapi import APIRouter, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.cartographie import cartographie_target
 from ossie_studio.api.common import ContratsRead, ContratsWrite
@@ -45,6 +45,7 @@ from ossie_studio.contrats.format import (
     detect_format,
     document_content_path,
     expose_version,
+    exposed_version,
     exposures,
     is_valid_document_key,
     is_valid_version_name,
@@ -63,6 +64,7 @@ from ossie_studio.contrats.format import (
 )
 from ossie_studio.contrats.operations import ContractIndex, FlowUse, contract_operations, flow_uses
 from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_path
+from ossie_studio.contrats.tags import inherited_tags, resolve_tags, tags_payload, vocabulary
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
@@ -70,6 +72,7 @@ from ossie_studio.models import User
 from ossie_studio.parsers import openapi
 from ossie_studio.parsers.openapi_full import readable_contract
 from ossie_studio.problems import Problem
+from ossie_studio.sources.explorer_service import ensure_index
 from ossie_studio.spaces.workdir import WorkdirError
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/contrats")
@@ -77,6 +80,8 @@ router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/contrats"
 # Un contrat d'API pèse quelques centaines de Ko ; au-delà, c'est une erreur.
 MAX_VERSION_BYTES = 5_000_000
 MAX_DOCUMENT_BYTES = 1_000_000
+# Tags posés sur un contrat : une poignée en pratique ; au-delà, une erreur.
+MAX_TAGS = 100
 
 # Code d'erreur → statut HTTP (les autres : 422).
 _STATUS = {
@@ -86,6 +91,7 @@ _STATUS = {
     "contract_key_duplicate": 409,
     "contract_document_duplicate": 409,
     "contract_version_taken": 409,
+    "contract_version_already_exposed": 409,
 }
 
 
@@ -140,6 +146,13 @@ class DocumentUpdateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     subject: str
     version: str = ""
+
+
+class TagsBody(BaseModel):
+    """Les tags gouvernés du contrat, liste entière (ticket c4377242)."""
+
+    model_config = ConfigDict(extra="forbid")
+    tags: list[str] = Field(default_factory=list, max_length=MAX_TAGS)
 
 
 class DocumentTextBody(BaseModel):
@@ -257,6 +270,7 @@ def _summary(
         "versions_raw": sum(1 for v in versions if v["origin"] == "raw"),
         "versions_signaled": sum(1 for v in versions if v["problems"]),
         "documents": len(contract.documents),
+        "tags": list(contract.tags),
         "problems": [p.payload() for p in problems],
     }
 
@@ -272,6 +286,10 @@ def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
         "operations": contract_operations(root, raw, contract),
         "flows": [_flow_payload(u) for u in flows],
         "flow_count": len({u.ref for u in flows}),
+        # Tags gouvernés (ticket c4377242) : posés, chacun signalé s'il a quitté le
+        # vocabulaire, et le vocabulaire de la vue pour en ajouter.
+        "tags": tags_payload(root, contract),
+        "tag_vocabulary": vocabulary(root),
         "versions": [
             _version_payload(root, raw, contract, i, problems)
             for i in range(len(contract.versions))
@@ -471,6 +489,10 @@ async def expose_contract_version(
 
     def write(root: Path, raw: RawContracts) -> None:
         if body.create:
+            # Refusé avant de créer le contrat : sinon un contrat vide resterait.
+            exposed = exposed_version(root, body.source, body.path)
+            if exposed is not None:
+                raise ContractError("contract_version_already_exposed", exposed.contract_key)
             fmt = raw_contract_format(root, raw, body.source, body.path)
             if fmt is None:
                 raise ContractError("contract_version_raw_missing", body.path)
@@ -527,6 +549,56 @@ async def get_contract(
         conn, crypto, workdir, space_id, branch_id, user, lambda r, raw: _detail(r, raw, key)
     )
     return _with_state(detail, await _states(conn, workdir, branch_id))
+
+
+@router.put("/{key}/tags")
+async def save_contract_tags(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    body: TagsBody,
+) -> dict[str, object]:
+    """Remplace les tags gouvernés du contrat (ticket c4377242) : chacun doit être dans
+    le vocabulaire de la Gouvernance de la vue."""
+
+    def write(root: Path, _raw: RawContracts) -> None:
+        contract = replace(_require(root, key), tags=resolve_tags(root, body.tags))
+        problems = save_contract(root, contract, create=False)
+        if problems:
+            raise _problems_error(problems)
+
+    return await _write(
+        conn, crypto, workdir, space_id, branch_id, user, f"tags du contrat {key}", key, write
+    )
+
+
+@router.get("/{key}/tags-herites")
+async def get_inherited_tags(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+) -> dict[str, object]:
+    """Les tags que les règles posent sur le fichier raw des versions « depuis raw »
+    (ticket c4377242), en lecture. À part de la fiche : ils demandent l'index de
+    l'Explorateur, que les écritures du contrat n'ont pas à recalculer."""
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        contract = await target.read(lambda root: _require(root, key))
+        explorer = await ensure_index(
+            conn, workdir, target.space, target.branch_ref, target.username, target.token
+        )
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    sources = {s.slug: s for s in explorer.sources}
+    return {"tags": inherited_tags(contract, sources)}
 
 
 @router.patch("/{key}")
