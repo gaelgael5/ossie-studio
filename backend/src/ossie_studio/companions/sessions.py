@@ -31,6 +31,7 @@ from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import BY_ID
 from ossie_studio.companions.confirmations import Confirmations
 from ossie_studio.companions.errors import CompanionError
+from ossie_studio.companions.mcp_session import attach_external_mcp
 from ossie_studio.companions.personalization import db_get_personalization
 from ossie_studio.companions.runtime import (
     CompanionEvent,
@@ -188,6 +189,10 @@ class CompanionSessions:
             role_instructions=custom.role_instructions,
             personal_instructions=custom.personal_instructions,
         )
+        # MCP supplémentaires (ticket e1c4c9ae) : ceux que la personne a activés parmi le
+        # catalogue validé, lus ici, une fois. Un MCP sans accès utilisable, refusé ou
+        # injoignable est ignoré ; rien de tout cela n'empêche la session de s'ouvrir.
+        spec = await attach_external_mcp(self._pool, self._crypto, spec, confirmations)
         try:
             session = await runtime.open(spec)
         except BaseException:

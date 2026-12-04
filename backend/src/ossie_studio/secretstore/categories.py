@@ -40,6 +40,18 @@ SECRET_CATEGORIES: dict[str, str] = {
 # fait au nom d'une personne (lot 2 des compagnons) ajoute sa catégorie ici.
 PERSONAL_CATEGORIES: tuple[str, ...] = ("api_token", "api_basic", "api_key", "api_oauth2_client")
 
+# MCP supplémentaires des compagnons (ticket e1c4c9ae). `mcp_token` : le jeton d'accès à
+# un serveur MCP, envoyé en `Authorization: Bearer` au seul MCP où il est branché ; une
+# personne peut le posséder (son accès personnel), l'administrateur peut en partager un.
+# `mcp_oauth` : la connexion OAuth que le serveur obtient pour une personne — créée par
+# le serveur à son nom, jamais saisie (elle n'est donc pas dans `PERSONAL_CATEGORIES`).
+# `mcp_oauth_client` : le secret de l'application OAuth enregistrée chez l'éditeur d'un
+# MCP, réglé par l'administrateur. Aucune ne part vers l'adresse d'un import.
+SECRET_CATEGORIES["mcp_token"] = "Jeton d'un serveur MCP (Bearer)"  # noqa: S105 — un libellé
+SECRET_CATEGORIES["mcp_oauth"] = "Connexion OAuth à un serveur MCP"
+SECRET_CATEGORIES["mcp_oauth_client"] = "Application OAuth d'un serveur MCP"
+PERSONAL_CATEGORIES += ("mcp_token",)
+
 USER_TOKEN = "user_token"  # noqa: S105 — nom d'une forme de saisie, pas un secret
 
 # Forme de saisie de la valeur, par catégorie. « masked » : un champ texte

@@ -13,6 +13,7 @@ import {
   personalInstructionsTooLong,
 } from '../companion/personalization/PersonalInstructionsSection'
 import { RoleSection } from '../companion/personalization/RoleSection'
+import { McpSection } from '../companion/personalization/McpSection'
 import { draftOf, type PersonalizationDraft, type SectionProps } from '../companion/personalization/sections'
 import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 
@@ -31,7 +32,7 @@ const QUERY_KEY = ['companion-personalization']
 
 // Les sections de la page, dans l'ordre. Les tickets suivants de l'epic (skills cochées,
 // MCP activés) ajoutent ici leur composant : voir `sections.ts`.
-const SECTIONS: ((props: SectionProps) => ReactElement | null)[] = [RoleSection, PersonalInstructionsSection]
+const SECTIONS: ((props: SectionProps) => ReactElement | null)[] = [RoleSection, PersonalInstructionsSection, McpSection]
 
 export function CompanionPersonalizationPage() {
   const { t } = useTranslation()

@@ -85,6 +85,10 @@ const writes = (calls: { path: string; method: string; body?: Body }[]) =>
 const roleInstructions = (label: string) => screen.getByLabelText(`Consignes du rôle « ${label} » (lecture seule)`)
 const personal = () => screen.getByLabelText('Consignes personnelles')
 const saveButton = () => screen.getByRole('button', { name: 'Enregistrer' })
+// Les champs de texte des deux sections de ce ticket (les sections ajoutées depuis, comme
+// les MCP supplémentaires du ticket e1c4c9ae, ont les leurs et leurs propres tests).
+const textboxes = () =>
+  ['Rôle', 'Mes consignes'].flatMap((name) => within(screen.getByRole('region', { name })).queryAllByRole('textbox'))
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -179,13 +183,13 @@ describe('Personnalisation du compagnon', () => {
     expect(saveButton()).toBeDisabled()
     expect(writes(calls)).toEqual([])
     // Aucun autre champ ne porte un rôle : ni libellé, ni description, ni consignes à saisir.
-    expect(screen.getAllByRole('textbox')).toEqual([view, personal()])
+    expect(textboxes()).toEqual([view, personal()])
   })
 
   it('rôle sans consignes : dit simplement', async () => {
     setup({ roles: [VIDE], role_id: 'r3' })
     expect(await screen.findByText('Le rôle « Vide » n’a pas de consignes.')).toBeInTheDocument()
-    expect(screen.getAllByRole('textbox')).toEqual([personal()])
+    expect(textboxes()).toEqual([personal()])
   })
 
   it('rôle supprimé par l’administrateur : la page invite à en choisir un, les consignes personnelles restent', async () => {
@@ -280,11 +284,16 @@ describe('Personnalisation du compagnon', () => {
     expect(server).toMatchObject({ role_id: null, personal_instructions: 'Tutoie-moi.' })
   })
 
-  it('deux sections, et aucune section vide ni « à venir »', async () => {
+  it('les sections de la page, et aucune section vide ni « à venir »', async () => {
     setup()
     await screen.findByText(INVITE)
-    expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(['Rôle', 'Mes consignes'])
-    expect(screen.queryByText(/à venir|bientôt|skill|MCP/i)).not.toBeInTheDocument()
+    // La troisième section est celle des MCP supplémentaires (ticket e1c4c9ae).
+    expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual([
+      'Rôle',
+      'Mes consignes',
+      'MCP supplémentaires',
+    ])
+    expect(screen.queryByText(/à venir|bientôt|skill/i)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Mes connexions agents' })).toHaveAttribute('href', '/agent-connections')
   })
 
@@ -294,7 +303,8 @@ describe('Personnalisation du compagnon', () => {
     await user.click(await screen.findByRole('radio', { name: /^Analyste/ }))
     await user.click(saveButton())
     await screen.findByText(SAVED)
-    expect([...new Set(calls.map((c) => c.path))]).toEqual([ME])
+    // La section des MCP supplémentaires (ticket e1c4c9ae) lit « les miens », elle aussi.
+    expect([...new Set(calls.map((c) => c.path))]).toEqual([ME, '/api/me/companion-mcp'])
     expect(writes(calls).every((body) => Object.keys(body ?? {}).every((k) => !/user|email/.test(k)))).toBe(true)
   })
 

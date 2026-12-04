@@ -28,18 +28,24 @@ export function WriteConfirmation({ request }: { request: WriteRequest }) {
   })
   const state = request.accepted ?? answered
   const entries = Object.entries(request.arguments)
+  // Un outil d'un MCP supplémentaire (ticket e1c4c9ae) : l'appel part chez un tiers, hors
+  // du brouillon. La carte le dit, et nomme ce MCP par le libellé de son catalogue.
+  const title = t(request.server ? 'companionConfirmExternalTitle' : 'companionConfirmTitle')
   return (
     <div
       className={`companion-confirm-card${request.destructive ? ' companion-confirm-destructive' : ''}`}
       role="group"
-      aria-label={t('companionConfirmTitle')}
+      aria-label={title}
     >
       <p className="companion-confirm-head">
-        <strong>{t('companionConfirmTitle')}</strong>
+        <strong>{title}</strong>
         {request.destructive ? <span className="badge badge-warn">{t('companionConfirmDestructive')}</span> : null}
       </p>
       <p>
-        {t(`mcpPrim.${request.tool}`, { defaultValue: request.tool })} <code>{request.tool}</code>
+        {request.server
+          ? t('companionConfirmExternal', { server: request.server })
+          : t(`mcpPrim.${request.tool}`, { defaultValue: request.tool })}{' '}
+        <code>{request.tool}</code>
       </p>
       {entries.length > 0 ? (
         <dl className="companion-confirm-args">
@@ -51,7 +57,7 @@ export function WriteConfirmation({ request }: { request: WriteRequest }) {
           ))}
         </dl>
       ) : null}
-      <p className="muted small">{t('companionConfirmDraft')}</p>
+      <p className="muted small">{t(request.server ? 'companionConfirmExternalNote' : 'companionConfirmDraft')}</p>
       <ErrorList messages={decide.error ? errorMessages(t, decide.error) : []} />
       {state === null || state === undefined ? (
         <div className="row">

@@ -1,0 +1,687 @@
+"""MCP supplémentaires des compagnons (epic « Compagnons — lot 2 », ticket e1c4c9ae).
+
+Deux jeux de routes :
+
+- `/api/admin/companion-mcp` — le back-office : voir les propositions, les valider ou
+  les refuser (avec un motif), ajouter une entrée directement, lire la liste des outils
+  d'un serveur, cocher ceux qui sont autorisés (aucun par défaut) et marquer « lecture
+  seule » ceux qui partent sans confirmation, retirer une entrée. Lecture :
+  `companions:read` ; le reste : `companions:write`.
+- `/api/me/companion-mcp` — chacun pour soi : proposer une URL, voir ses propositions,
+  activer ou désactiver un MCP du catalogue, y brancher son accès. Ces routes ne
+  prennent **jamais** d'identifiant d'utilisateur : elles n'agissent que pour l'appelant.
+
+Aucune route ne rend un jeton : on ne rend que l'**état** d'un accès. Aucune ne touche
+une session en cours : tout se lit à l'ouverture d'une session (`mcp_session.py`).
+
+Chaque changement du catalogue est une ligne du journal d'audit (jamais une valeur de
+secret : le journal les refuse).
+"""
+
+from __future__ import annotations
+
+import secrets as random
+import uuid
+from typing import Annotated, Any, Literal
+
+import asyncpg
+import structlog
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict
+
+from ossie_studio.api.common import CompanionsRead, CompanionsWrite, CurrentUser
+from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
+from ossie_studio.companions.mcp_access import (
+    Access,
+    check_status,
+    probe,
+    resolve_access,
+    view_state,
+)
+from ossie_studio.companions.mcp_catalog import (
+    LABEL_MAX,
+    PENDING_MAX,
+    REASON_MAX,
+    TOKEN_CATEGORY,
+    TOKEN_FORM,
+    TOKEN_MAX,
+    TOOLS_MAX,
+    VALIDATED,
+    Activation,
+    AlreadyInCatalogError,
+    AlreadyProposedError,
+    McpServer,
+    NotPendingError,
+    TooManyProposalsError,
+    clean_label,
+    clean_text,
+    clean_tools,
+    db_add_validated,
+    db_catalog_label,
+    db_delete_proposal,
+    db_delete_server,
+    db_get_activation,
+    db_get_server,
+    db_has_pending,
+    db_list_activations,
+    db_list_proposals,
+    db_list_servers,
+    db_propose,
+    db_record_check,
+    db_refuse,
+    db_set_access,
+    db_set_enabled,
+    db_set_tools,
+    db_update_server,
+    db_validate,
+)
+from ossie_studio.companions.mcp_client import OPERATION_TIMEOUT, ToolListing, list_tools
+from ossie_studio.companions.mcp_net import URL_MAX, McpUrlError, clean_url, host_of
+from ossie_studio.crypto import CryptoService, SecretValue
+from ossie_studio.deps import ConnDep, get_crypto
+from ossie_studio.errors import ApiError
+from ossie_studio.models import User
+from ossie_studio.secretstore.access import (
+    db_list_selectable_secrets,
+    db_usable_secret,
+    secret_actor,
+)
+from ossie_studio.secretstore.service import (
+    SecretSlugTakenError,
+    db_create_secret,
+    db_replace_secret_value,
+)
+
+log = structlog.get_logger(__name__)
+
+admin_router = APIRouter(prefix="/api/admin/companion-mcp", tags=["companions"])
+me_router = APIRouter(prefix="/api/me/companion-mcp", tags=["companions"])
+router = APIRouter()
+
+CryptoDep = Annotated[CryptoService, Depends(get_crypto)]
+
+AUDIT_TYPE = "companion_mcp"
+
+LIMITS = {
+    "label": LABEL_MAX,
+    "url": URL_MAX,
+    "reason": REASON_MAX,
+    "token": TOKEN_MAX,
+    "proposals": PENDING_MAX,
+    "tools": TOOLS_MAX,
+}
+
+# Ce que la sonde d'une adresse a montré → le refus rendu à l'écran.
+_PROBE_REFUSALS = {
+    "blocked": "companion_mcp_url_private",
+    "unreachable": "companion_mcp_unreachable",
+    "redirect": "companion_mcp_redirect",
+    "too_large": "companion_mcp_not_mcp",
+    "not_mcp": "companion_mcp_not_mcp",
+}
+
+
+class ServerBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Rien d'autre qu'un libellé et une URL : ni type de transport, ni commande. Un MCP
+    # local n'a pas de forme ici (tout autre champ est refusé).
+    label: str = ""
+    url: str = ""
+
+
+class SettingsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = ""
+    open_access: bool = False
+
+
+class DecisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["validate", "refuse"]
+    reason: str = ""
+
+
+class ToolChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    read_only: bool = False
+
+
+class ToolsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tools: list[ToolChoice] = []
+
+
+class ActivationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
+class AccessBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    secret_slug: str
+
+
+class TokenBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = ""
+
+
+# --- Aides ---------------------------------------------------------------------------------
+
+
+def _not_found() -> ApiError:
+    return ApiError("companion_mcp_not_found", status_code=404)
+
+
+def _label(raw: str) -> str:
+    label = clean_label(raw)
+    if not label:
+        raise ApiError("companion_mcp_label_required", status_code=400)
+    if len(label) > LABEL_MAX:
+        raise ApiError("companion_mcp_label_too_long", status_code=400, max=LABEL_MAX)
+    return label
+
+
+def _url(raw: str) -> str:
+    try:
+        return clean_url(raw)
+    except McpUrlError as exc:
+        raise ApiError(exc.code, status_code=400, max=URL_MAX) from None
+
+
+def _refuse_probe(listing: ToolListing) -> ApiError:
+    return ApiError(_PROBE_REFUSALS.get(listing.outcome, "companion_mcp_not_mcp"), status_code=400)
+
+
+async def _require_reachable(url: str) -> None:
+    """L'adresse doit répondre comme un MCP **maintenant** : soit elle donne sa liste
+    d'outils, soit elle demande un accès (cas le plus courant). Tout le reste — adresse
+    interne, injoignable, redirection, page qui n'est pas un MCP — est refusé avec un
+    message. L'appel part sans aucun accès."""
+    listing = await list_tools(url, None, first_page_only=True)
+    if listing.outcome not in ("ok", "denied"):
+        raise _refuse_probe(listing)
+
+
+async def _in_catalog(conn: asyncpg.Connection, url: str) -> None:
+    existing = await db_catalog_label(conn, url)
+    if existing is not None:
+        raise ApiError("companion_mcp_already_in_catalog", status_code=409, label=existing)
+
+
+def _tools_payload(server: McpServer) -> list[dict[str, Any]]:
+    return [{"name": tool.name, "read_only": tool.read_only} for tool in server.tools]
+
+
+def _server_payload(server: McpServer) -> dict[str, Any]:
+    """Une ligne, pour le back-office."""
+    return {
+        "id": str(server.id),
+        "label": server.label,
+        "url": server.url,
+        "status": server.status,
+        "refusal_reason": server.refusal_reason,
+        "proposed_by": server.proposer_label,
+        "proposed_at": server.proposed_at.isoformat(),
+        "decided_at": server.decided_at.isoformat() if server.decided_at else None,
+        "open_access": server.open_access,
+        "tools": _tools_payload(server),
+        # Personnes qui ont activé ce MCP : affiché avant de le retirer.
+        "users": server.users,
+        # Son nom dans les sessions et les journaux (jamais le libellé libre).
+        "session_name": server.session_name,
+    }
+
+
+def _proposal_payload(server: McpServer) -> dict[str, Any]:
+    """Une proposition, pour son auteur."""
+    return {
+        "id": str(server.id),
+        "label": server.label,
+        "url": server.url,
+        "status": server.status,
+        "refusal_reason": server.refusal_reason,
+        "proposed_at": server.proposed_at.isoformat(),
+    }
+
+
+def _entry_payload(activation: Activation, access: Access) -> dict[str, Any]:
+    """Une entrée du catalogue, pour la personne : ce qu'elle en a fait, et l'**état** de
+    son accès — jamais le jeton."""
+    server = activation.server
+    secret = access.secret
+    return {
+        "id": str(server.id),
+        "label": server.label,
+        "url": server.url,
+        "tools": _tools_payload(server),
+        "open": server.open_access,
+        "enabled": activation.enabled,
+        "access": {
+            "state": view_state(access, activation),
+            "kind": access.kind,
+            "secret": (
+                {"slug": secret.slug, "label": secret.label, "mine": secret.owner_id is not None}
+                if secret is not None
+                else None
+            ),
+            "checked_at": activation.checked_at.isoformat() if activation.checked_at else None,
+        },
+    }
+
+
+async def _mine(conn: asyncpg.Connection, crypto: CryptoService, user: User) -> dict[str, Any]:
+    """Tout ce que la section de la page de personnalisation montre à la personne."""
+    actor = await secret_actor(conn, user)
+    entries = []
+    for activation in await db_list_activations(conn, user.id):
+        access = await resolve_access(
+            conn, crypto, actor, activation.server, activation.secret_slug
+        )
+        entries.append(_entry_payload(activation, access))
+    choices = await db_list_selectable_secrets(conn, actor, TOKEN_CATEGORY, personal=True)
+    return {
+        "catalog": entries,
+        "proposals": [_proposal_payload(p) for p in await db_list_proposals(conn, user.id)],
+        # Les jetons que la personne peut brancher : les siens et ceux que
+        # l'administrateur partage. Slug et libellé, jamais de valeur.
+        "secrets": [
+            {"slug": s.slug, "label": s.label, "mine": s.owner_id is not None} for s in choices
+        ],
+        "limits": LIMITS,
+    }
+
+
+async def _entry(conn: asyncpg.Connection, user: User, server_id: uuid.UUID) -> Activation:
+    """L'entrée du catalogue visée ; une proposition (même la sienne) ou une ligne
+    inconnue répondent pareil : introuvable."""
+    activation = await db_get_activation(conn, user.id, server_id)
+    if activation is None:
+        raise _not_found()
+    return activation
+
+
+async def _verify(
+    conn: asyncpg.Connection, crypto: CryptoService, user: User, server_id: uuid.UUID
+) -> None:
+    """Vérifie l'accès de la personne auprès du serveur et note le résultat. Sans accès
+    utilisable, rien n'est appelé : l'état « absent » se lit sur le secret lui-même."""
+    activation = await _entry(conn, user, server_id)
+    access = await resolve_access(
+        conn, crypto, await secret_actor(conn, user), activation.server, activation.secret_slug
+    )
+    if not access.usable:
+        return
+    status = await probe(activation.server, access, max_seconds=OPERATION_TIMEOUT)
+    await db_record_check(conn, user.id, server_id, status)
+    log.info("companion_mcp_access_checked", server=activation.server.session_name, status=status)
+
+
+# --- Back-office ---------------------------------------------------------------------------
+
+
+@admin_router.get("")
+async def list_servers(conn: ConnDep, _user: CompanionsRead) -> dict[str, Any]:
+    return {
+        "servers": [_server_payload(server) for server in await db_list_servers(conn)],
+        "limits": LIMITS,
+    }
+
+
+@admin_router.post("", status_code=201)
+async def add_server(body: ServerBody, conn: ConnDep, user: CompanionsWrite) -> dict[str, Any]:
+    """Ajout direct au catalogue : l'entrée est validée d'emblée, sans outil autorisé."""
+    label, url = _label(body.label), _url(body.url)
+    await _in_catalog(conn, url)
+    await _require_reachable(url)
+    try:
+        async with audited(conn, user, CREATED, AUDIT_TYPE) as entry:
+            server, absorbed = await db_add_validated(conn, user.id, label, url)
+            entry.target(server.id, server.label)
+            entry.detail = {"url": server.url, "status": VALIDATED, "absorbed": absorbed}
+    except AlreadyInCatalogError as exc:
+        raise ApiError(
+            "companion_mcp_already_in_catalog", status_code=409, label=exc.label
+        ) from None
+    log.info("companion_mcp_added", server=server.session_name, host=host_of(url))
+    return _server_payload(server)
+
+
+@admin_router.put("/{server_id}")
+async def update_server(
+    server_id: uuid.UUID, body: SettingsBody, conn: ConnDep, user: CompanionsWrite
+) -> dict[str, Any]:
+    label = _label(body.label)
+    before = await db_get_server(conn, server_id)
+    if before is None:
+        raise _not_found()
+    changed = [
+        name
+        for name, old, new in (
+            ("label", before.label, label),
+            ("open_access", before.open_access, body.open_access),
+        )
+        if old != new
+    ]
+    if not changed:
+        return _server_payload(before)
+    detail: dict[str, Any] = {"changed": changed}
+    if "label" in changed:
+        detail["previous_label"] = before.label
+    async with audited(conn, user, UPDATED, AUDIT_TYPE, server_id, label, detail):
+        server = await db_update_server(
+            conn,
+            server_id,
+            label=label,
+            open_access=body.open_access,
+            oauth_client_id=before.oauth_client_id,
+            oauth_secret_slug=before.oauth_secret_slug,
+        )
+        if server is None:  # retiré entre la lecture et l'écriture
+            raise _not_found()
+    log.info("companion_mcp_updated", server=server.session_name, changed=changed)
+    return _server_payload(server)
+
+
+@admin_router.put("/{server_id}/decision")
+async def decide(
+    server_id: uuid.UUID, body: DecisionBody, conn: ConnDep, user: CompanionsWrite
+) -> dict[str, Any]:
+    """Valide ou refuse une proposition. La décision vaut pour toutes les demandes de la
+    même URL ; un refus porte un motif, que l'auteur lira."""
+    reason = clean_text(body.reason)
+    if body.decision == "refuse":
+        if not reason:
+            raise ApiError("companion_mcp_reason_required", status_code=400)
+        if len(reason) > REASON_MAX:
+            raise ApiError("companion_mcp_reason_too_long", status_code=400, max=REASON_MAX)
+    try:
+        async with audited(conn, user, UPDATED, AUDIT_TYPE, server_id) as entry:
+            if body.decision == "validate":
+                done = await db_validate(conn, server_id, user.id)
+            else:
+                done = await db_refuse(conn, server_id, user.id, reason)
+            if done is None:
+                raise _not_found()
+            server, others = done
+            entry.target(server.id, server.label)
+            entry.detail = {"decision": server.status, "url": server.url, "others": others}
+            if body.decision == "refuse":
+                entry.detail["reason"] = reason
+    except NotPendingError:
+        raise ApiError("companion_mcp_not_pending", status_code=409) from None
+    except AlreadyInCatalogError as exc:
+        raise ApiError(
+            "companion_mcp_already_in_catalog", status_code=409, label=exc.label
+        ) from None
+    log.info("companion_mcp_decided", server=server.session_name, decision=server.status)
+    return _server_payload(server)
+
+
+@admin_router.post("/{server_id}/tools/read")
+async def read_tools(
+    server_id: uuid.UUID, conn: ConnDep, crypto: CryptoDep, user: CompanionsWrite
+) -> dict[str, Any]:
+    """Lit la liste des outils que le serveur expose, avec l'accès que l'administrateur
+    a lui-même branché sur ce MCP (ou sans accès s'il n'en a pas). Rien n'est coché par
+    cette lecture : elle ne fait que montrer ce qu'il y a à cocher."""
+    server = await db_get_server(conn, server_id)
+    if server is None:
+        raise _not_found()
+    activation = await db_get_activation(conn, user.id, server_id)
+    access = await resolve_access(
+        conn,
+        crypto,
+        await secret_actor(conn, user),
+        server,
+        activation.secret_slug if activation is not None else None,
+    )
+    listing = await list_tools(server.url, access.token)
+    if activation is not None and access.usable:
+        await db_record_check(conn, user.id, server_id, check_status(listing))
+    if listing.outcome == "denied":
+        code = (
+            "companion_mcp_access_required"
+            if access.token is None
+            else "companion_mcp_access_refused"
+        )
+        raise ApiError(code, status_code=409)
+    if not listing.ok:
+        raise _refuse_probe(listing)
+    allowed = {tool.name: tool for tool in server.tools}
+    exposed = {tool.name for tool in listing.tools}
+    return {
+        "tools": [
+            {
+                "name": tool.name,
+                "description": tool.description,
+                # Ce que dit le serveur : une indication, que l'administrateur confirme
+                # ou non en cochant « lecture seule ».
+                "read_only_hint": tool.read_only_hint,
+                "allowed": tool.name in allowed,
+                "read_only": tool.name in allowed and allowed[tool.name].read_only,
+            }
+            for tool in listing.tools
+        ],
+        # Cochés auparavant, mais que le serveur n'expose plus : ils restent sans effet
+        # tant qu'ils sont absents, et l'administrateur peut les décocher.
+        "missing": sorted(name for name in allowed if name not in exposed),
+        "ignored": listing.ignored,
+        "truncated": listing.truncated,
+    }
+
+
+@admin_router.put("/{server_id}/tools")
+async def set_tools(
+    server_id: uuid.UUID, body: ToolsBody, conn: ConnDep, user: CompanionsWrite
+) -> dict[str, Any]:
+    """Les outils autorisés de ce MCP : la liste donnée remplace l'ancienne. Un outil
+    absent de la liste ne peut pas être appelé, même si le serveur l'expose."""
+    tools = clean_tools([(choice.name, choice.read_only) for choice in body.tools])
+    if tools is None:
+        raise ApiError("companion_mcp_tool_invalid", status_code=400, max=TOOLS_MAX)
+    before = await db_get_server(conn, server_id)
+    if before is None:
+        raise _not_found()
+    if before.status != VALIDATED:
+        raise ApiError("companion_mcp_not_in_catalog", status_code=409)
+    if before.tools == tools:
+        return _server_payload(before)
+    detail = {
+        "change": "tools",
+        "tools": [tool.name for tool in tools],
+        "read_only": [tool.name for tool in tools if tool.read_only],
+    }
+    async with audited(conn, user, UPDATED, AUDIT_TYPE, server_id, before.label, detail):
+        server = await db_set_tools(conn, server_id, tools)
+        if server is None:
+            raise _not_found()
+    log.info("companion_mcp_tools_set", server=server.session_name, tools=len(tools))
+    return _server_payload(server)
+
+
+@admin_router.delete("/{server_id}")
+async def delete_server(
+    server_id: uuid.UUID, conn: ConnDep, user: CompanionsWrite
+) -> dict[str, Any]:
+    """Retire la ligne. Une entrée du catalogue disparaît pour tout le monde : les
+    sessions suivantes ne la voient plus ; celles qui sont ouvertes ne changent pas."""
+    async with audited(conn, user, DELETED, AUDIT_TYPE, server_id) as entry:
+        deleted = await db_delete_server(conn, server_id)
+        if deleted is None:
+            raise _not_found()
+        server, users = deleted
+        entry.target(server.id, server.label)
+        entry.detail = {"url": server.url, "status": server.status, "users": users}
+    log.info("companion_mcp_deleted", server=server.session_name, users=users)
+    return {"ok": True, "users": users}
+
+
+# --- Chacun pour soi -----------------------------------------------------------------------
+
+
+@me_router.get("")
+async def my_mcp(conn: ConnDep, crypto: CryptoDep, user: CurrentUser) -> dict[str, Any]:
+    return await _mine(conn, crypto, user)
+
+
+@me_router.post("/proposals", status_code=201)
+async def propose(
+    body: ServerBody, conn: ConnDep, crypto: CryptoDep, user: CurrentUser
+) -> dict[str, Any]:
+    """Propose un MCP : il attend la validation de l'administrateur, et n'est utilisable
+    par personne d'ici là — pas même par son auteur."""
+    label, url = _label(body.label), _url(body.url)
+    # Les refus qui ne demandent aucun appel sortant d'abord.
+    await _in_catalog(conn, url)
+    if await db_has_pending(conn, user.id, url):
+        raise ApiError("companion_mcp_already_proposed", status_code=409)
+    await _require_reachable(url)
+    try:
+        async with audited(conn, user, CREATED, AUDIT_TYPE) as entry:
+            server = await db_propose(conn, user.id, label, url)
+            entry.target(server.id, server.label)
+            entry.detail = {"url": server.url, "status": server.status}
+    except AlreadyInCatalogError as exc:
+        raise ApiError(
+            "companion_mcp_already_in_catalog", status_code=409, label=exc.label
+        ) from None
+    except AlreadyProposedError:
+        raise ApiError("companion_mcp_already_proposed", status_code=409) from None
+    except TooManyProposalsError:
+        raise ApiError(
+            "companion_mcp_too_many_proposals", status_code=409, max=PENDING_MAX
+        ) from None
+    log.info("companion_mcp_proposed", server=server.session_name, host=host_of(url))
+    return await _mine(conn, crypto, user)
+
+
+@me_router.delete("/proposals/{server_id}")
+async def withdraw_proposal(
+    server_id: uuid.UUID, conn: ConnDep, crypto: CryptoDep, user: CurrentUser
+) -> dict[str, Any]:
+    """La personne retire sa propre proposition (en attente, ou refusée)."""
+    async with audited(conn, user, DELETED, AUDIT_TYPE, server_id) as entry:
+        mine = [p for p in await db_list_proposals(conn, user.id) if p.id == server_id]
+        if not mine or not await db_delete_proposal(conn, user.id, server_id):
+            raise _not_found()
+        entry.target(server_id, mine[0].label)
+        entry.detail = {"url": mine[0].url, "status": mine[0].status, "withdrawn": True}
+    return await _mine(conn, crypto, user)
+
+
+@me_router.put("/servers/{server_id}/activation")
+async def set_activation(
+    server_id: uuid.UUID,
+    body: ActivationBody,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CurrentUser,
+) -> dict[str, Any]:
+    """Active ou désactive un MCP du catalogue. Vaut pour la prochaine session."""
+    if not await db_set_enabled(conn, user.id, server_id, body.enabled):
+        raise _not_found()
+    log.info("companion_mcp_activation", enabled=body.enabled)
+    return await _mine(conn, crypto, user)
+
+
+@me_router.put("/servers/{server_id}/access")
+async def choose_access(
+    server_id: uuid.UUID, body: AccessBody, conn: ConnDep, crypto: CryptoDep, user: CurrentUser
+) -> dict[str, Any]:
+    """Branche un secret que la personne peut utiliser — le sien, ou un jeton partagé par
+    l'administrateur — puis le vérifie auprès du serveur."""
+    await _entry(conn, user, server_id)
+    secret = await db_usable_secret(conn, await secret_actor(conn, user), body.secret_slug.strip())
+    if secret is None or secret.category != TOKEN_CATEGORY:
+        # Inconnu, d'un autre, ou d'une catégorie qui ne part pas vers un MCP : la même
+        # réponse.
+        raise ApiError("companion_mcp_secret_unavailable", status_code=400)
+    if not await db_set_access(conn, user.id, server_id, secret.slug):
+        raise _not_found()
+    await _verify(conn, crypto, user, server_id)
+    return await _mine(conn, crypto, user)
+
+
+@me_router.post("/servers/{server_id}/access/token")
+async def enter_token(
+    server_id: uuid.UUID, body: TokenBody, conn: ConnDep, crypto: CryptoDep, user: CurrentUser
+) -> dict[str, Any]:
+    """Saisit un jeton : il devient un secret de la personne (catégorie `mcp_token`),
+    branché sur ce MCP, puis vérifié. Le jeton n'est jamais rendu."""
+    token = body.token.strip()
+    if not token:
+        raise ApiError("companion_mcp_token_required", status_code=400)
+    if not TOKEN_FORM.fullmatch(token):
+        raise ApiError("companion_mcp_token_invalid", status_code=400, max=TOKEN_MAX)
+    activation = await _entry(conn, user, server_id)
+    server = activation.server
+    encrypted = crypto.encrypt(SecretValue(token))
+    current = (
+        await db_usable_secret(conn, await secret_actor(conn, user), activation.secret_slug)
+        if activation.secret_slug is not None
+        else None
+    )
+    reusable = (
+        current is not None
+        and current.owner_id == user.id
+        and current.category == TOKEN_CATEGORY
+        and await _only_here(conn, user, current.slug)
+    )
+    if reusable and current is not None:
+        # Le jeton de ce MCP change : le secret de la personne garde son nom.
+        detail = {"change": "value_replaced", "personal": True}
+        async with audited(conn, user, UPDATED, "secret", current.slug, current.label, detail):
+            await db_replace_secret_value(conn, current.slug, encrypted, user.id)
+            await db_set_access(conn, user.id, server_id, current.slug)
+    else:
+        label = f"{server.label} (MCP)"
+        for _ in range(5):
+            slug = f"mcp-{server.session_name[1:]}-{random.token_hex(3)}"
+            try:
+                detail = {"category": TOKEN_CATEGORY, "personal": True}
+                async with audited(conn, user, CREATED, "secret", slug, label, detail):
+                    await db_create_secret(conn, slug, label, TOKEN_CATEGORY, encrypted, user.id)
+                    await db_set_access(conn, user.id, server_id, slug)
+                break
+            except SecretSlugTakenError:
+                continue
+        else:
+            raise ApiError("secret_slug_taken", status_code=409, slug=slug)
+    await _verify(conn, crypto, user, server_id)
+    return await _mine(conn, crypto, user)
+
+
+async def _only_here(conn: asyncpg.Connection, user: User, slug: str) -> bool:
+    """Ce secret n'est branché que sur un MCP de la personne (le remplacer ne casse pas
+    l'accès à un autre)."""
+    count: int = await conn.fetchval(
+        "SELECT count(*) FROM companion_mcp_activations WHERE user_id = $1 AND secret_slug = $2",
+        user.id,
+        slug,
+    )
+    return count <= 1
+
+
+@me_router.delete("/servers/{server_id}/access")
+async def remove_access(
+    server_id: uuid.UUID, conn: ConnDep, crypto: CryptoDep, user: CurrentUser
+) -> dict[str, Any]:
+    """Débranche l'accès. Le secret reste dans « Mes secrets », où il se supprime."""
+    await _entry(conn, user, server_id)
+    await db_set_access(conn, user.id, server_id, None)
+    return await _mine(conn, crypto, user)
+
+
+@me_router.post("/servers/{server_id}/check")
+async def check_access(
+    server_id: uuid.UUID, conn: ConnDep, crypto: CryptoDep, user: CurrentUser
+) -> dict[str, Any]:
+    """Revérifie l'accès de la personne auprès du serveur."""
+    await _verify(conn, crypto, user, server_id)
+    return await _mine(conn, crypto, user)
+
+
+router.include_router(admin_router)
+router.include_router(me_router)
