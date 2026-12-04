@@ -2977,6 +2977,14 @@ export interface DomainRules {
 }
 
 /** Formats d'export d'un diagramme (epic fcb186f5) : genres et versions de chacun. */
+/** Page de bienvenue à la première entrée (ticket def81316) : `domain` seulement s'il a une
+ * règle ; les espaces réellement ouverts, avec le profil sur chacun. */
+export interface WelcomeState {
+  show: boolean
+  domain: string | null
+  spaces: { space_id: string; space: string; profile: string }[]
+}
+
 export interface DiagramExportFormats {
   formats: Record<string, { genres: string[]; versions: string[] }>
 }
@@ -4294,6 +4302,9 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
   logout: () => apiFetch<{ ok: boolean }>('/api/logout', { method: 'POST' }),
+  // Page de bienvenue (ticket def81316) : toujours le compte de la session.
+  getWelcome: () => apiFetch<WelcomeState>('/api/me/bienvenue'),
+  markWelcomeSeen: () => apiFetch<{ ok: boolean }>('/api/me/bienvenue/vue', { method: 'POST' }),
   publicConnectors: () => apiFetch<LoginConnector[]>('/api/auth/connectors'),
   // Premier temps de la connexion : quoi demander ensuite pour cet email.
   analyzeLoginEmail: (email: string) =>

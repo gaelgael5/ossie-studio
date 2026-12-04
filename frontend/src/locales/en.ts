@@ -352,6 +352,12 @@ export const en = {
     passwordHint: '12 characters minimum',
 
     homeLoggedInAs: 'Signed in as {{email}} ({{role}}).',
+    welcomeTitle: 'Welcome to Ossie',
+    welcomeDomainIntro: 'Your domain {{domain}} gives you access to:',
+    welcomeIntro: 'You have access to:',
+    welcomeSpaceLine: '{{space}} — {{profile}}',
+    welcomeNoSpace: 'You do not have access to any space yet: ask an administrator for access.',
+    welcomeContinue: 'Continue',
     manageSecrets: 'Manage secrets',
     manageConnectors: 'OIDC connectors',
     homeFeedbackTitle: 'Bugs and feature requests',

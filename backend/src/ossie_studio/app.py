@@ -109,6 +109,7 @@ from ossie_studio.api.tag_rules import router as api_tag_rules_router
 from ossie_studio.api.teams import router as api_teams_router
 from ossie_studio.api.themes import router as api_themes_router
 from ossie_studio.api.users import router as api_users_router
+from ossie_studio.api.welcome import router as api_welcome_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
 from ossie_studio.branch_watch.scheduler import BranchWatcher
 from ossie_studio.branch_watch.service import KnownCommits
@@ -381,6 +382,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_domains_router)
     app.include_router(api_profiles_router)
     app.include_router(api_users_router)
+    app.include_router(api_welcome_router)
     app.include_router(api_teams_router)
     app.include_router(api_space_teams_router)
     app.include_router(api_credentials_router)
