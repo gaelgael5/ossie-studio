@@ -559,9 +559,14 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
       // La propriété obligatoire du type, sans quoi l'enregistrement est refusé à l'écran.
       await user.click(await screen.findByRole('button', { name: 'Modifier criticite' }))
       await user.click(screen.getByRole('radio', { name: 'haute' }))
+      // La fiche est complète : « Créer » s'active. On l'attend avant de cliquer.
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Créer' })).toBeEnabled())
       return user
     }
     const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST').map((c) => c.path)
+    // Deux écritures à la suite, puis un changement d'écran : plus long qu'une étape
+    // ordinaire quand toute la suite tourne en parallèle.
+    const SLOW = { timeout: 3000 }
 
     it('l’objet est créé à sa place, ajouté au thème, et l’on revient au thème (critère 1)', async () => {
       const calls = setup(FROM_THEME)
@@ -570,8 +575,8 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
       const user = await fill()
       await user.click(screen.getByRole('button', { name: 'Créer' }))
       // D'abord l'objet, à son emplacement habituel ; ensuite seulement sa référence.
-      await waitFor(() => expect(posts(calls)).toEqual([`${BASE}/objets`, REFERENCES]))
-      expect(await screen.findByText('thème parcours-client')).toBeInTheDocument()
+      await waitFor(() => expect(posts(calls)).toEqual([`${BASE}/objets`, REFERENCES]), SLOW)
+      expect(await screen.findByText('thème parcours-client', {}, SLOW)).toBeInTheDocument()
       expect(JSON.parse(calls.find((c) => c.path === REFERENCES)!.body!)).toEqual({
         references: [{ type: 'carto_objet', id: 'application/APP-NOUVELLE' }],
       })
@@ -601,8 +606,8 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
       const user = await fill()
       await user.click(screen.getByRole('button', { name: 'Créer' }))
       // Deux écritures puis la lecture de la fiche : chaque étape est attendue à part.
-      await waitFor(() => expect(posts(calls)).toEqual([`${BASE}/objets`, REFERENCES]))
-      expect(await screen.findByRole('heading', { name: 'Fiche APP-NOUVELLE' })).toBeInTheDocument()
+      await waitFor(() => expect(posts(calls)).toEqual([`${BASE}/objets`, REFERENCES]), SLOW)
+      expect(await screen.findByRole('heading', { name: 'Fiche APP-NOUVELLE' }, SLOW)).toBeInTheDocument()
       expect(screen.getByRole('alert')).toHaveTextContent('n’a pas pu être ajouté au thème « Parcours client »')
       expect(posts(calls)).toEqual([`${BASE}/objets`, REFERENCES])
       // Le retour ramène au thème, d'où l'objet s'ajoute avec « Ajouter ».
