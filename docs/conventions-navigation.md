@@ -54,6 +54,7 @@ revenir à cette adresse restaure la vue : filtres, élément sélectionné, dé
 | Origine | Vers |
 |---|---|
 | Documentation (document ou répertoire d'un contrat) | fiche d'un contrat |
+| Documentation (répertoire thématique : ligne d'un élément, répertoire d'un thème — ticket 5c0bd047) | objet, modèle, séquence, processus, décision ; écran du thème |
 | écran d'un thème (`ElementLink`, le seul composant qui pose ces liens) | objet, modèle, séquence, processus, décision, document de la Documentation |
 
 Écrans qui savent revenir à une origine :

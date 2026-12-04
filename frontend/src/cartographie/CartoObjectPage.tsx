@@ -63,6 +63,7 @@ import { objectColor } from '../propertyGrid/controls'
 import { lazyChunk } from '../lazyChunk'
 import { WikiHelp } from '../components/WikiHelp'
 import { AddToThemesEntry, useCanEditThemes } from '../themes/AddToThemesDialog'
+import { useThemesRefresh } from '../themes/dialogs'
 import { useCompanionSelection } from '../companion/CompanionProvider'
 import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
 import { THEMES_QUERY, THEME_PARAM, themePath } from '../themes/paths'
@@ -226,6 +227,7 @@ function ObjectEditor({
     retry: false,
   })
   const themeLabel = themeOrigin.data?.label ?? themeSlug
+  const refreshThemes = useThemesRefresh()
   const relateTargets = useQuery({
     queryKey: ['carto-relation-targets', spaceId, branchId, relateFrom],
     queryFn: () => api.listRelationTargets(spaceId, branchId, relateFrom!),
@@ -349,7 +351,8 @@ function ObjectEditor({
           // et l'on y revient. Si l'ajout échoue, l'objet existe : sa fiche s'ouvre et le dit.
           try {
             await api.addThemeReferences(spaceId, branchId, themeSlug, [{ type: 'carto_objet', id: saved.ref }])
-            void queryClient.invalidateQueries({ queryKey: [THEMES_QUERY] })
+            // Ce que toute écriture sur un thème fait relire (thèmes, brouillon, Documentation).
+            void refreshThemes()
             navigate(origin?.to ?? themePath(themeSlug), { replace: true })
           } catch {
             navigate(withOrigin(cartoObjectPath(saved.ref), origin?.to), { replace: true, state: { themeFailed: themeLabel ?? themeSlug } })

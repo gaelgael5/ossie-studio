@@ -26,9 +26,10 @@ import {
   RenameDirectoryDialog,
 } from './dialogs'
 import { DOCUMENTATION_QUERY } from './paths'
+import { ThemeEntryPane } from './ThemeEntryPane'
 import { NATURES, ancestorsOf, buildTree, findDirectoryNode, hasFilter, matchesFilters, nearestDirectory, parentOf } from './tree'
 import { useDocumentationView } from './view'
-import { contractEntries, isVirtualId } from './virtual'
+import { contractEntries, countsAsDocument, isVirtualId, referencedDocumentId, themeEntries } from './virtual'
 
 // Espace « Documentation » (epic 7609b4d5, ticket ecd59686). Gael, 04/12/2026 : « Nous
 // allons ajouter un espace documentation dans les menus principaux. Dedans on aura la
@@ -38,6 +39,9 @@ import { contractEntries, isVirtualId } from './virtual'
 // répertoires repliés) est portée par l'URL : un lien partagé la retrouve.
 // Les contrats documentés s'y ajoutent en répertoires virtuels (ticket cdebc9cc) : montrés,
 // filtrés et ouverts comme le reste, sans qu'on puisse y créer, déplacer ni supprimer.
+// Les thèmes de même, en répertoires thématiques (ticket 5c0bd047), avec tous leurs
+// éléments : un document s'affiche ici, un autre élément s'ouvre dans son propre écran —
+// d'où l'on revient ici, la vue étant dans l'adresse.
 
 /** Ce que la garde des modifications non enregistrées surveille sur cet écran. */
 const UNSAVED_PREFIXES = ['documentation.']
@@ -82,19 +86,32 @@ function DocumentationScreen({ spaceId, branchId }: { spaceId: string; branchId:
   // Les vrais répertoires et documents : ce qu'on peut créer, ranger, supprimer.
   const realDirectories = useMemo(() => tree.data?.directories ?? [], [tree.data])
   const realDocuments = useMemo(() => tree.data?.documents ?? [], [tree.data])
-  const virtual = useMemo(
-    () => contractEntries(tree.data?.contracts ?? [], t('documentationContractsDirectory')),
-    [tree.data, t],
-  )
+  const virtual = useMemo(() => {
+    const contracts = contractEntries(tree.data?.contracts ?? [], t('documentationContractsDirectory'))
+    const themes = themeEntries(tree.data?.themes ?? [], realDocuments, {
+      root: t('documentationThemesDirectory'),
+      type: (type) => t(`themeTypeDirectory.${type}`),
+    })
+    return {
+      directories: [...contracts.directories, ...themes.directories],
+      documents: [...contracts.documents, ...themes.documents],
+    }
+  }, [tree.data, realDocuments, t])
   const directories = useMemo(() => [...realDirectories, ...virtual.directories], [realDirectories, virtual])
   const documents = useMemo(() => [...realDocuments, ...virtual.documents], [realDocuments, virtual])
   const filters = useMemo(() => ({ natures: view.natures, text: view.text }), [view.natures, view.text])
   const filtered = hasFilter(filters)
   const nodes = useMemo(() => buildTree(directories, documents, filters), [directories, documents, filters])
   const closed = useMemo(() => new Set(view.closed), [view.closed])
-  const shown = useMemo(() => documents.filter((d) => matchesFilters(d, filters)).length, [documents, filters])
+  // Le compte des documents : une référence d'un thème n'en est pas un de plus.
+  const counted = useMemo(() => documents.filter(countsAsDocument), [documents])
+  const shown = useMemo(() => counted.filter((d) => matchesFilters(d, filters)).length, [counted, filters])
 
   const document = view.doc ? documents.find((d) => d.id === view.doc) : undefined
+  // Un document de la Documentation qu'un thème référence : c'est lui qu'on ouvre, la
+  // ligne du thème restant choisie.
+  const referenced = document ? referencedDocumentId(document) : null
+  const original = referenced === null ? undefined : realDocuments.find((d) => d.id === referenced)
   // Un document qui n'existe plus (supprimé entre-temps, lien périmé) : on montre le
   // répertoire le plus proche encore là, avec un mot pour le dire.
   const gone = Boolean(view.doc) && tree.isSuccess && !tree.isFetching && !document
@@ -194,11 +211,12 @@ function DocumentationScreen({ spaceId, branchId }: { spaceId: string; branchId:
                 </div>
                 <span className="muted small" role="status">
                   {filtered
-                    ? t('documentationCountFiltered', { count: documents.length, shown })
-                    : t('documentationCountDocuments', { count: documents.length })}
+                    ? t('documentationCountFiltered', { count: counted.length, shown })
+                    : t('documentationCountDocuments', { count: counted.length })}
                 </span>
               </div>
-              {filtered && shown === 0 ? (
+              {/* Rien à montrer : aucune ligne retenue, document ou élément d'un thème. */}
+              {filtered && nodes.length === 0 ? (
                 <div className="empty-note doc-no-match">
                   <p>{t('documentationNoMatch')}</p>
                   <button type="button" className="btn btn-sm" onClick={() => setView({ text: '', natures: [] })}>
@@ -225,6 +243,31 @@ function DocumentationScreen({ spaceId, branchId }: { spaceId: string; branchId:
               {gone ? <p className="info-note">{t('documentationDocumentGone', { id: view.doc })}</p> : null}
               {document?.contract ? (
                 <ContractDocumentPane
+                  key={document.id}
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  document={document}
+                  directories={directories}
+                  onOpenDirectory={openDirectory}
+                />
+              ) : document && original ? (
+                // Un document référencé par un thème : le vrai document, avec ses actions ;
+                // son emplacement affiché est celui de la ligne choisie, dans le thème.
+                <DocumentPane
+                  key={document.id}
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  document={{ ...original, directory: document.directory }}
+                  directories={directories}
+                  editable={editable}
+                  startEditing={false}
+                  onOpenDirectory={(id) => guarded(() => openDirectory(id))}
+                  onEditLink={() => setDialog({ kind: 'editLink', document: original })}
+                  onMove={() => setDialog({ kind: 'move', document: original })}
+                  onDelete={() => setDialog({ kind: 'deleteDocument', document: original })}
+                />
+              ) : document?.theme ? (
+                <ThemeEntryPane
                   key={document.id}
                   spaceId={spaceId}
                   branchId={branchId}
@@ -308,7 +351,8 @@ function DocumentationScreen({ spaceId, branchId }: { spaceId: string; branchId:
           onClose={close}
           onDeleted={() => {
             close()
-            openDirectory(dialog.document.directory)
+            // Le répertoire d'où on l'a supprimé : le sien, ou celui du thème qui le référençait.
+            openDirectory(directoryId)
           }}
         />
       ) : null}

@@ -1,5 +1,5 @@
-"""Répertoires virtuels de l'espace Documentation (ticket docflow cdebc9cc, epic
-« Documentation » 7609b4d5).
+"""Répertoires virtuels de l'espace Documentation (tickets docflow cdebc9cc, epic
+« Documentation » 7609b4d5, et 5c0bd047, epic « Thèmes »).
 
 Gael : « Les contrats qui contiennent des documents sont visibles en virtuel comme pour
 les thèmes. » La documentation d'un contrat **reste où elle est** — ses documents rédigés
@@ -10,6 +10,14 @@ lecture : un contrat qui a au moins un document, et ses documents.
 Un document rédigé a la nature « local » ; un document marqué depuis raw, la nature
 « copie de raw » (il vient d'une source et se lit seulement) : les pictogrammes et les
 filtres de l'espace Documentation s'y appliquent tels quels.
+
+Les thèmes suivent le même principe (`theme_directories`). Gael : « Dans la documentation
+on doit aussi être capable de voir les thèmes comme des répertoires thématiques que l'on
+peut explorer comme si c'était dans la documentation. » Un thème reste sous
+`themes/<slug>/` et ses éléments à leur emplacement habituel : l'arborescence reçoit, pour
+chaque thème, **tous** ses éléments — objets de la cartographie, modèles, séquences,
+processus, décisions, documents référencés — et ses documents locaux, sous la forme que
+reçoit l'écran d'un thème (`themes.shown`).
 """
 
 from __future__ import annotations
@@ -26,6 +34,9 @@ from ossie_studio.contrats.format import (
 )
 from ossie_studio.contrats.raw import RawContracts
 from ossie_studio.documentation.format import NATURE_LOCAL, NATURE_RAW_COPY
+from ossie_studio.themes.elements import ElementReader
+from ossie_studio.themes.format import read_themes
+from ossie_studio.themes.shown import Sight, theme_content
 
 
 @dataclass(frozen=True)
@@ -98,3 +109,16 @@ def contract_directories(root: Path, raw: RawContracts | None) -> list[ContractD
             )
         )
     return out
+
+
+def theme_directories(root: Path, sight: Sight) -> list[dict[str, Any]]:
+    """Les thèmes de l'espace, triés par label, chacun avec son contenu tel que l'écran
+    d'un thème le reçoit : `elements` (ses références, avec le titre de l'élément ;
+    `exists` faux pour une référence cassée, nul sans le droit de lire l'élément) et
+    `documents` (ses documents locaux). Un thème vide est rendu, vide. Un thème au
+    manifeste absent ou illisible est passé — le menu « Thèmes » le signale déjà."""
+    reader = ElementReader(root)
+    return [
+        {"slug": theme.slug, "label": theme.label, **theme_content(root, theme, sight, reader)}
+        for theme in read_themes(root).themes
+    ]

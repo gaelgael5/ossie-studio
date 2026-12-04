@@ -75,8 +75,10 @@ Des fichiers Markdown **à plat** dans le répertoire du thème, au format des d
 locaux de la Documentation (`docs/conventions-documentation.md`) : le `.md` ne contient
 rien de propre à Ossie, son titre est son premier titre de niveau 1 (à défaut son slug),
 son identité est son slug dans le thème. Ils sont lus et écrits par
-`documentation/format.py`, avec `themes/<slug>` pour répertoire de base. Ils
-n'apparaissent pas dans l'espace Documentation, et partent avec le thème.
+`documentation/format.py`, avec `themes/<slug>` pour répertoire de base. Ils ne sont
+pas rangés sous `documentation/` : l'espace Documentation les montre, en lecture, dans le
+répertoire thématique de leur thème (`docs/conventions-documentation.md`, ticket
+5c0bd047). Ils partent avec le thème.
 
 Un thème ne range ni sous-répertoire, ni copie de raw, ni lien externe : ces natures
 restent celles de l'espace Documentation, qu'un thème **référence**.
@@ -172,7 +174,10 @@ l'existence d'un élément de la cartographie se lisent avec `cartographie:read`
 document avec `documentation:read`. Sans ce droit, la référence est rendue seule
 (`exists: null`), la recherche ne propose pas ce type (`types` liste ceux qu'on peut
 chercher) et l'ajout d'un tel élément est refusé (403). Retirer une référence ne demande
-que `themes:write`.
+que `themes:write`. La règle est écrite une fois, dans `themes/shown.py` (`Sight`,
+`shown_element`, `theme_content`) : l'écran d'un thème et l'arborescence de la
+Documentation, qui montre les thèmes en répertoires thématiques (ticket 5c0bd047), rendent
+les mêmes éléments.
 
 **Répertoire vide** : Git ne garde pas un répertoire vide, mais la copie de travail peut
 en laisser un après la suppression d'un thème. Un répertoire sans aucun fichier sous

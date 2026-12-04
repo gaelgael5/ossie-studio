@@ -1,12 +1,13 @@
 import type { DocumentationDirectory, DocumentationDocument, DocumentationNature } from '../apiClient'
 import { asciiLower } from '../slug'
+import { natureOf } from './virtual'
 
 // L'arborescence de l'espace Documentation (ticket ecd59686), calculée à l'écran d'après
 // la réponse du serveur : répertoires imbriqués, documents rangés dedans, filtres par
 // nature et par texte. Fonctions pures : l'écran ne fait que les afficher.
 
-/** Les natures d'un document, dans l'ordre des filtres. « Local au thème » viendra avec
- *  l'epic Thèmes : une nature de plus dans cette liste, un pictogramme de plus. */
+/** Les natures d'un document, dans l'ordre des filtres. Un document local à un thème
+ *  (ticket 5c0bd047) est un document local : son pictogramme seul le distingue. */
 export const NATURES: DocumentationNature[] = ['local', 'raw_copy', 'link']
 
 export interface DocFilters {
@@ -21,15 +22,30 @@ export function hasFilter(filters: DocFilters): boolean {
   return filters.natures.length > 0 || filters.text.trim() !== ''
 }
 
-/** Le texte cherché porte sur le titre, l'identité, pour un lien son URL et, pour un
- *  document de contrat, le nom du contrat — sans casse ni accents. */
+/** Ce qui se cherche d'une ligne : son titre, son identité, pour un lien son URL, pour un
+ *  document de contrat le nom du contrat. D'une ligne de thème (ticket 5c0bd047) : son
+ *  titre, l'identité de l'élément, le nom du type d'un objet, le label du thème. */
+function searched(document: DocumentationDocument): string[] {
+  const entry = document.theme
+  if (!entry) return [document.title, document.id, document.url ?? '', document.contract?.name ?? '']
+  const own = entry.kind === 'local' ? [entry.document.slug] : [entry.element.id, entry.element.object_type_title ?? '']
+  return [document.title, document.url ?? '', entry.label, ...own]
+}
+
+/**
+ * Un filtre de nature ne retient que les documents de cette nature : une ligne de thème qui
+ * n'est pas un document (objet, modèle, séquence, processus, décision, référence cassée ou
+ * non visible) n'en a pas, et s'efface dès qu'un filtre de nature est posé. Le texte cherché
+ * s'applique à toutes les lignes, sans casse ni accents.
+ */
 export function matchesFilters(document: DocumentationDocument, filters: DocFilters): boolean {
-  if (filters.natures.length > 0 && !filters.natures.includes(document.nature)) return false
+  if (filters.natures.length > 0) {
+    const nature = natureOf(document)
+    if (nature === null || !filters.natures.includes(nature)) return false
+  }
   const text = asciiLower(filters.text.trim())
   if (!text) return true
-  return [document.title, document.id, document.url ?? '', document.contract?.name ?? ''].some((value) =>
-    asciiLower(value).includes(text),
-  )
+  return searched(document).some((value) => asciiLower(value).includes(text))
 }
 
 export interface DirectoryNode {
@@ -82,6 +98,12 @@ function rank(node: TreeNode): number {
   return node.kind === 'document' ? 2 : node.directory?.virtual ? 1 : 0
 }
 
+/** La place qu'un répertoire se donne parmi ses voisins (les répertoires par type d'un
+ *  thème : l'ordre de l'écran du thème) ; sans elle, l'ordre des noms. */
+function place(node: TreeNode): number {
+  return node.kind === 'directory' ? (node.directory?.order ?? 0) : 0
+}
+
 /**
  * Les nœuds de la racine. Dans chaque répertoire : les sous-répertoires d'abord (les
  * virtuels après les vrais), puis les documents, chacun trié par nom affiché. Avec un
@@ -113,7 +135,10 @@ export function buildTree(
   for (const document of documents) {
     if (!matchesFilters(document, filters)) continue
     childrenOf(document.directory).push({ kind: 'document', id: document.id, title: document.title, document })
-    for (const ancestor of [...ancestorsOf(document.id)]) node(ancestor).count += 1
+    // Son répertoire et ceux du dessus : pas d'après son identité, qui peut porter des `/`
+    // de plus (une ligne de thème se termine par l'identité de l'élément).
+    const above = document.directory ? [...ancestorsOf(document.directory), document.directory] : []
+    for (const ancestor of above) node(ancestor).count += 1
   }
   // Les répertoires se rattachent à leur parent une fois tous connus (un répertoire
   // déduit d'un document peut créer ses parents en chemin).
@@ -123,7 +148,7 @@ export function buildTree(
     childrenOf(parentOf(entry.id)).push(entry)
   }
   const sort = (list: TreeNode[]) => {
-    list.sort((a, b) => rank(a) - rank(b) || byTitle(a, b))
+    list.sort((a, b) => rank(a) - rank(b) || place(a) - place(b) || byTitle(a, b))
     for (const item of list) if (item.kind === 'directory') sort(item.children)
   }
   sort(root)

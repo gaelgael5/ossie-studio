@@ -24,7 +24,9 @@ Droits sur les éléments, comme pour les objets cités d'une définition
 (`api/definitions.py`) : le titre et l'existence d'un élément de la cartographie se
 lisent avec `cartographie:read`, ceux d'un document avec `documentation:read`. Sans ce
 droit, la référence est rendue seule (`exists` nul, sans titre), la recherche ne propose
-pas ce type et on n'en ajoute pas.
+pas ce type et on n'en ajoute pas. Cette règle et la forme du contenu d'un thème sont dans
+`themes.shown` : les répertoires thématiques de la Documentation les reprennent (ticket
+5c0bd047).
 
 La recherche de la fenêtre « Ajouter » (`/candidats`) lit l'index des documents, qui
 connaît déjà les six types et leur nom : aucun index de plus.
@@ -42,7 +44,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -62,9 +64,8 @@ from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.spaces.workdir import WorkdirError
-from ossie_studio.themes.elements import ElementReader, candidates, index_types
+from ossie_studio.themes.elements import candidates, index_types
 from ossie_studio.themes.format import (
-    DOCUMENTATION,
     REFERENCE_TYPES,
     THEMES_DIR,
     Reference,
@@ -86,6 +87,7 @@ from ossie_studio.themes.format import (
     theme_dir,
     update_theme,
 )
+from ossie_studio.themes.shown import Sight, theme_content
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/themes")
 
@@ -171,26 +173,8 @@ def _error(exc: ThemeError) -> ApiError:
     return ApiError(exc.code, status_code=_STATUS.get(exc.code, 422), **exc.args_dict)
 
 
-@dataclass(frozen=True)
-class Sight:
-    """Ce que la personne peut lire des éléments référencés : la cartographie (objets,
-    modèles, séquences, processus, décisions) et la Documentation."""
-
-    cartographie: bool = True
-    documentation: bool = True
-
-    def sees(self, kind: str) -> bool:
-        return self.documentation if kind == DOCUMENTATION else self.cartographie
-
-    @property
-    def types(self) -> list[str]:
-        """Les types d'éléments qu'elle peut chercher et ajouter, dans l'ordre du format."""
-        return [kind for kind in REFERENCE_TYPES if self.sees(kind)]
-
-
 async def _sight(conn: ConnDep, user: User, space_id: uuid.UUID) -> Sight:
-    capabilities = await load_capabilities(conn, user, space_id)
-    return Sight("cartographie:read" in capabilities, "documentation:read" in capabilities)
+    return Sight.of(await load_capabilities(conn, user, space_id))
 
 
 async def _target(
@@ -276,30 +260,14 @@ def _list(root: Path) -> dict[str, Any]:
     }
 
 
-def _element(reader: ElementReader, reference: Reference, sight: Sight) -> dict[str, Any]:
-    """Une référence du thème : avec son titre si l'élément existe ; cassée (`exists`
-    faux) sinon ; seule (`exists` nul) pour qui ne lit pas l'espace de l'élément."""
-    bare: dict[str, Any] = {"type": reference.type, "id": reference.id, "title": ""}
-    if reference.type in REFERENCE_TYPES and not sight.sees(reference.type):
-        return {**bare, "exists": None}
-    element = reader.element(reference)
-    if element is None:
-        return {**bare, "exists": False}
-    return {**element.payload(), "exists": True}
-
-
 def _detail(root: Path, slug: str, sight: Sight) -> dict[str, Any]:
     theme = _existing(root, slug)
-    reader = ElementReader(root)
     return {
         "slug": theme.slug,
         "label": theme.label,
         "description": theme.description,
         "path": manifest_path(slug),
-        "elements": [_element(reader, r, sight) for r in theme.references],
-        "documents": [
-            {"slug": d.id, "title": d.title, "path": d.file} for d in local_documents(root, slug)
-        ],
+        **theme_content(root, theme, sight),
         "problems": _problems(read_themes(root).problems_of(slug)),
     }
 

@@ -51,12 +51,14 @@ async def _create(space: ApiSpace, body: dict[str, Any]) -> Any:
     return await space.client.post(_url(space, "/documents"), json=body)
 
 
-# Une arborescence vide ; `contracts` : les contrats documentés (ticket cdebc9cc).
+# Une arborescence vide ; `contracts` : les contrats documentés (ticket cdebc9cc) ; `themes` :
+# les répertoires thématiques (ticket 5c0bd047).
 EMPTY_TREE: dict[str, list[object]] = {
     "directories": [],
     "documents": [],
     "problems": [],
     "contracts": [],
+    "themes": [],
 }
 
 

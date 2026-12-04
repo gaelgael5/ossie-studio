@@ -1237,6 +1237,25 @@ export const fr = {
       'Répertoire virtuel : les documents de ce contrat, montrés ici sans être copiés. Ils s’ajoutent et se retirent depuis le contrat.',
     documentationOpenContract: 'Ouvrir le contrat',
     documentationContractDocumentMeta: 'Document du contrat « {{contract}} »',
+    // Répertoires thématiques : les thèmes et tous leurs éléments (ticket 5c0bd047).
+    documentationThemesDirectory: 'Thèmes',
+    documentationVirtualThemesNote:
+      'Répertoire virtuel : les thèmes de l’espace, un répertoire par thème. Leurs éléments restent à leur place ; ils sont seulement montrés ici. On n’y crée, ne déplace ni ne supprime rien.',
+    documentationVirtualThemeNote:
+      'Répertoire virtuel : les éléments de ce thème, montrés ici sans être copiés ni déplacés. Ils s’ajoutent et se retirent depuis le thème.',
+    documentationOpenTheme: 'Ouvrir le thème',
+    documentationThemeMeta: 'Thème « {{theme}} »',
+    documentationThemeElementNote:
+      'Cet élément reste à sa place : le thème n’en garde qu’un raccourci. Il s’ouvre dans son propre écran, et le retour ramène ici.',
+    documentationThemeOpen: {
+      carto_objet: 'Ouvrir l’objet',
+      relation: 'Ouvrir la relation',
+      carto_modele: 'Ouvrir le modèle',
+      sequence: 'Ouvrir la séquence',
+      processus: 'Ouvrir le processus',
+      decision: 'Ouvrir la décision',
+      documentation: 'Ouvrir le document',
+    },
     documentationProblems: 'Fichiers que la documentation ne reconnaît pas',
     documentationProblemsBadge: 'à corriger',
     documentationProblemsCount_one: '{{count}} problème dans ce fichier',
