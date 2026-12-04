@@ -236,8 +236,9 @@ l'application » (8d42cd94), ajouté à l'epic le 1er décembre, y est ajouté a
 - **Limites dites par l'agent** : le rendu est un remplacement simple des variables, pas le
   moteur de Listmonk ; aucun essai contre un vrai Listmonk ; contrôle dans Chromium seulement.
 - Vérifications après fusion : 50 tests backend ciblés, 44 tests frontend ciblés, `tsc`,
-  `eslint`, `ruff`, `mypy` propres. Les suites complètes de fin d'epic ont tourné **avant**
-  cette fusion.
+  `eslint`, `ruff`, `mypy` propres. Les suites complètes de fin d'epic avaient tourné
+  **avant** cette fusion ; elles ont été relancées ensuite (voir « Fusion de `dev` en fin de
+  session ») et couvrent maintenant cet aperçu.
 
 ## Fusion de `dev` en fin de session
 À la demande de Gael, `origin/dev` (`5e2cb43`) est fusionnée dans la branche (`8495ecd`),
@@ -249,8 +250,9 @@ s'ouvrent en place sous leur tuile, et le bloc « À propos » du menu de l'util
 - Vérifié après fusion : `tsc` et `eslint` propres, **suite frontend complète : 1 606 tests
   dans 200 fichiers**. Elle couvre aussi l'aperçu des modèles de messages, qui n'avait eu
   que des tests ciblés.
-- La suite backend complète n'a pas été relancée : `dev` ne touche aucun fichier du backend.
-  Elle date donc d'avant l'aperçu des modèles de messages (tests ciblés seulement, 50).
+- **Suite backend complète relancée** à la demande de Gael, sur `773eedc` (la branche avec
+  `dev` fusionnée) : **3 248 tests passés** en 35 min 53 s, aucun échec. Elle couvre l'aperçu
+  des modèles de messages, qui n'avait eu que 50 tests ciblés.
 - La branche est à jour par rapport à `dev` : 0 commit de retard.
 
 ## Pour la suite
