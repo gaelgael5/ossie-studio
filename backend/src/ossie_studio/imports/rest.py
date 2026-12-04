@@ -325,8 +325,7 @@ def token_error(exc: OAuth2TokenError, auth: AuthSpec | None, forms: list[str]) 
     if code == "import_api_oauth2_token_http_error":
         detail["error"] = scrub_text(exc.error or "", forms)
     else:
-        # « problem » et non « cause » : `import_api_page_failed` (api_pages) prend déjà
-        # `cause` pour le code de l'erreur d'une page suivante.
+        # Le motif du refus du jeton (détail du paquet, masqué).
         detail["problem"] = scrub_text(_token_cause(exc), forms)
     log.info("import_api_oauth2_token_refused", host=host, code=exc.code, status=exc.status)
     return RestError(code, 502, **detail)

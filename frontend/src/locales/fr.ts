@@ -5352,7 +5352,7 @@ export const fr = {
         'Limite de {{limit}} pages atteinte ({{pages}} pages lues) avec une page suivante annoncée : rien n’est importé. Relevez la limite ou filtrez la requête.',
       import_api_total_too_large:
         'Les pages lues dépassent {{limit}} octets au total ({{pages}} pages lues) : rien n’est importé. Filtrez la requête.',
-      import_api_page_failed: 'Page {{page}} : $t(errors.{{cause}})',
+      import_api_page_failed: 'Page {{page}} : $t(errors.{{page_error}})',
       import_api_auth_invalid: 'Réglage d’authentification invalide : le champ « {{field}} » ne convient pas.',
       import_api_auth_incomplete:
         'Le secret « {{secret}} » (catégorie {{category}}) demande le réglage « {{field}} » dans la déclaration : aucun appel n’est parti, rien n’est importé.',

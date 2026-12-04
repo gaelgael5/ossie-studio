@@ -113,7 +113,9 @@ def _route(api: PagedApi, path: str, query: dict[str, list[str]], body: Any, aut
                 target = f"{path}?page=3"  # référence relative (RFC 8288)
             headers["Link"] = f'<{api.url}{path}?page=3>; rel="last", <{target}>; rel="next"'
         return 200, ITEMS[(page - 1) * 2 : page * 2], headers
-    if path in ("/panne", "/pas-json", "/lente"):  # la page 2 échoue
+    if path in ("/panne", "/pas-json", "/lente", "/coupure"):  # la page 2 échoue
+        if page == 2 and path == "/coupure":
+            return 0, None, {}  # connexion fermée sans réponse (voir `_answer`)
         if page == 2 and path == "/panne":
             return 500, {"message": "panne"}, {}
         if page == 2 and path == "/pas-json":
@@ -148,6 +150,9 @@ def _serve(api_of: Callable[[], PagedApi]) -> ThreadingHTTPServer:
             )
             auth = self.headers.get("Authorization") or ""
             status, payload, headers = _route(api, parts.path, parse_qs(parts.query), body, auth)
+            if status == 0:  # coupure : rien n'est répondu, la connexion se ferme
+                self.close_connection = True
+                return
             data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -471,6 +476,9 @@ def test_limite_de_pages_atteinte(api: PagedApi) -> None:
         ("/panne", "import_rest_status", {"http_status": 500}),
         ("/pas-json", "import_rest_not_json", {"excerpt": "<html>maintenance</html>"}),
         ("/lente", "import_rest_timeout", {"timeout_ms": 300}),
+        # L'erreur d'appel porte son propre `cause` (motif réseau) : il reste à côté du
+        # code de la page, sans collision (avant : TypeError, donc une erreur 500).
+        ("/coupure", "import_rest_unreachable", {"host": "127.0.0.1"}),
     ],
 )
 def test_page_en_erreur_au_milieu(
@@ -480,8 +488,10 @@ def test_page_en_erreur_au_milieu(
     with pytest.raises(RestError) as refused:
         _rest(api, path, PAGE, request={"options": {"timeout_ms": 300}})
     assert refused.value.code == "import_api_page_failed"
-    assert (refused.value.detail["page"], refused.value.detail["cause"]) == (2, cause)
+    assert (refused.value.detail["page"], refused.value.detail["page_error"]) == (2, cause)
     assert {k: refused.value.detail[k] for k in args} == args
+    if cause == "import_rest_unreachable":
+        assert isinstance(refused.value.detail["cause"], str) and refused.value.detail["cause"]
 
 
 def test_page_suivante_vers_un_autre_hote_refusee(apis: tuple[PagedApi, PagedApi]) -> None:
@@ -826,7 +836,13 @@ async def test_aucune_pagination_avec_chemin_graphql_par_l_api(
     ("path", "setting", "code", "args"),
     [
         ("/cinq", {**PAGE, "max_pages": 2}, "import_api_too_many_pages", {"pages": 2}),
-        ("/panne", PAGE, "import_api_page_failed", {"page": 2, "cause": "import_rest_status"}),
+        ("/panne", PAGE, "import_api_page_failed", {"page": 2, "page_error": "import_rest_status"}),
+        (
+            "/coupure",
+            PAGE,
+            "import_api_page_failed",
+            {"page": 2, "page_error": "import_rest_unreachable"},
+        ),
         ("/curseur-boucle", CURSOR, "import_api_pagination_loop", {"page": 2, "value": "c2"}),
         ("/lien-ailleurs", LINK, "import_api_next_foreign", {"page": 1}),
     ],

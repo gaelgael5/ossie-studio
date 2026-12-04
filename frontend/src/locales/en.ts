@@ -5342,7 +5342,7 @@ export const en = {
         'Limit of {{limit}} pages reached ({{pages}} pages read) with a next page announced: nothing was imported. Raise the limit or filter the query.',
       import_api_total_too_large:
         'The pages read exceed {{limit}} bytes in total ({{pages}} pages read): nothing was imported. Filter the query.',
-      import_api_page_failed: 'Page {{page}}: $t(errors.{{cause}})',
+      import_api_page_failed: 'Page {{page}}: $t(errors.{{page_error}})',
       import_api_auth_invalid: 'Invalid authentication setting: the field “{{field}}” is not valid.',
       import_api_auth_incomplete:
         'The secret “{{secret}}” (category {{category}}) needs the setting “{{field}}” in the declaration: no call was made, nothing is imported.',

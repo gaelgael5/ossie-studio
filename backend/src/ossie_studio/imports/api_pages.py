@@ -19,10 +19,10 @@ le réglage est lu par `pagination`.
   décalage) ;
 - **Erreurs, rien n'est importé** : la limite de pages atteinte avec une page suivante
   encore annoncée (`import_api_too_many_pages`, nombre de pages lues) ; une page en erreur
-  après la première (`import_api_page_failed` : son numéro et la cause, l'erreur de
-  l'appel) ; un curseur qui revient à la même valeur (`import_api_pagination_loop`) ; un
-  chemin des éléments absent ou qui ne désigne pas un tableau ; la réponse cumulée trop
-  lourde (`import_api_total_too_large`) ;
+  après la première (`import_api_page_failed` : son numéro, et le code de l'erreur de
+  l'appel dans `page_error`, ses paramètres à côté) ; un curseur qui revient à la même
+  valeur (`import_api_pagination_loop`) ; un chemin des éléments absent ou qui ne
+  désigne pas un tableau ; la réponse cumulée trop lourde (`import_api_total_too_large`) ;
 - **Sécurité** (règles du format REST) : le secret part à chaque page, et seulement vers
   la même origine (schéma, hôte, port) que la requête écrite : une adresse `rel="next"`
   qui va ailleurs est refusée **avant** tout appel (`import_api_next_foreign`). Les
@@ -140,8 +140,15 @@ def _collect[R: (RestRequest, GraphQLRequest)](
         except RestError as exc:
             if number == 1:
                 raise
+            # Le code de l'erreur de la page va dans `page_error`, pas dans `cause` : une
+            # erreur d'appel porte déjà son propre `cause` (`import_rest_unreachable`), que
+            # le message imbriqué `$t(errors.{{page_error}})` affiche.
             raise RestError(
-                "import_api_page_failed", exc.status, page=number, cause=exc.code, **exc.detail
+                "import_api_page_failed",
+                exc.status,
+                page=number,
+                page_error=exc.code,
+                **exc.detail,
             ) from None
         total += len(page.sent.response.body)
         duration += page.sent.duration_ms

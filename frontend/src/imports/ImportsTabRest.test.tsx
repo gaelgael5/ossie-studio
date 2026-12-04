@@ -563,7 +563,7 @@ describe('Imports par API — pagination (ticket 1d19915c)', () => {
           error: 'import_api_page_failed',
           error_args: {
             page: 3,
-            cause: 'import_rest_status',
+            page_error: 'import_rest_status',
             http_status: 500,
             reason: 'Internal Server Error',
             duration_ms: 5,

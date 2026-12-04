@@ -244,8 +244,9 @@ l'écran le vérifie de même : erreur sous le réglage, « Tester », l'essai, 
   - `import_api_too_many_pages` : limite atteinte avec une page suivante annoncée (pages
     lues, limite) ;
   - `import_api_page_failed` : une page après la première en erreur (statut, délai, JSON
-    invalide, réponse trop lourde…) ; le message donne son numéro et la cause, le message
-    de l'erreur d'appel (`Page {{page}} : $t(errors.{{cause}})`) ;
+    invalide, réponse trop lourde, hôte injoignable…) ; le message donne son numéro et le
+    message de l'erreur d'appel, dont le code est dans `page_error` et les paramètres à
+    côté (`Page {{page}} : $t(errors.{{page_error}})`) ;
   - `import_api_pagination_loop` : un curseur (ou une adresse suivante) identique à celui
     de la page qui vient d'être lue ;
   - `import_api_items_missing`, `import_api_items_not_list` : le chemin des éléments
@@ -349,8 +350,7 @@ auth:
   `import_api_oauth2_token_http_error` (hôte, statut, champ `error` de la réponse :
   `invalid_client`…), `import_api_oauth2_token_invalid_response` (hôte, statut, motif :
   réponse non JSON, `access_token` absent…), `import_api_oauth2_token_unreachable` (hôte,
-  motif). Le motif s'appelle `problem`, pas `cause` : `import_api_page_failed` prend déjà
-  `cause`. Log `import_api_oauth2_token_refused` (hôte, code, statut).
+  motif, dans `problem`). Log `import_api_oauth2_token_refused` (hôte, code, statut).
 - **Masquage** (`rest.secret_forms`) : la clé, l'identifiant et le secret du client (et
   leur paire en base64), et le **jeton OAuth2** obtenu, sont remplacés par `***` partout
   où une réponse pourrait les renvoyer : aperçu, réponse de « Tester », essai, import,
