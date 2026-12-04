@@ -30,6 +30,8 @@ _BY_DOMAIN: dict[str, str] = {
     "contrats": "contrats:write",
     # Le glossaire métier (section « Définitions », ticket 2b3be079).
     "definitions": "definitions:write",
+    # L'espace Documentation (enabler e51e0eab) : `documentation/<chemin>/<slug>.md`.
+    "documentation": "documentation:write",
     # Les modèles (page « Modèles ») sont écrits par la curation.
     "domaines": "curation:write",
 }
