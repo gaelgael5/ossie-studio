@@ -178,7 +178,7 @@ export function NewProcessDialog({
           disabled={!ready}
           onClick={() => create.mutate()}
         >
-          {t('cartoModelCreate')}
+          {t(onCreated ? 'cartoModelCreateOnly' : 'cartoModelCreate')}
         </BusyButton>
       </div>
     </Dialog>

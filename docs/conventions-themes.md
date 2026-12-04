@@ -338,8 +338,8 @@ document ou un lien ; le document local au thème ne demande que `themes:write`)
   avant la validation.
 - Les fenêtres de création (`NewModelDialog`, `NewSequenceDialog`, `NewProcessDialog`,
   `NewDecisionDialog`, `NewDocumentDialog`) acceptent `onCreated` : donné, l'élément créé
-  est remis à l'appelant et l'écran reste où il est ; absent, l'élément s'ouvre, comme
-  avant. `themes/CreateElement.tsx` leur fournit ce que leur onglet lit (clés déjà prises,
+  est remis à l'appelant, l'écran reste où il est et le bouton dit « Créer » ; absent,
+  l'élément s'ouvre (« Créer et ouvrir »), comme avant. `themes/CreateElement.tsx` leur fournit ce que leur onglet lit (clés déjà prises,
   objets détaillables), avec les **mêmes clés de lecture**.
 - **Objet de la cartographie** : sa création n'est pas une fenêtre mais un écran (sa fiche,
   qui dépend du type). « Créer › Objet de la cartographie » ouvre donc cet écran avec

@@ -2465,6 +2465,8 @@ export const fr = {
     cartoModelViewpointNone: 'aucun',
     cartoModelFiles: 'Fichiers créés :',
     cartoModelCreate: 'Créer et ouvrir',
+    // Créé depuis un thème : l'élément est ajouté au thème, il ne s'ouvre pas (ticket 628de858).
+    cartoModelCreateOnly: 'Créer',
     cartoModelCreateBusy: 'Création…',
     cartoModelSlugTaken: 'Ce slug est déjà pris par un modèle.',
     cartoObjectModels: 'Modèles',

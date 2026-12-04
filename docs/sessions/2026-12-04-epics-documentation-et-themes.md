@@ -130,8 +130,6 @@ Thèmes 3 — créer depuis un thème (628de858) :
     écriture unique côté serveur ?
 29. Un document local au thème se lit et se modifie dans l'écran du thème (il n'a pas
     d'autre écran). D'accord ?
-30. Depuis un thème, le bouton d'une séquence, d'un processus ou d'une décision dit encore
-    « Créer et ouvrir » alors que l'élément ne s'ouvre pas. Faut-il « Créer » ?
 
 ## Pour la suite
 **À COMPLÉTER**

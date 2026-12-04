@@ -226,7 +226,9 @@ describe('Thèmes — créer un élément depuis un thème (ticket 628de858)', (
     await user.type(within(dialog).getByLabelText('Nom'), 'Retour produit')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('SEQ-RETOUR-PRODUIT')
     expect(within(dialog).getByText('Rangée dans cartographie/sequences/seq-retour-produit.mmd')).toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
+    // Depuis un thème l'élément ne s'ouvre pas : le bouton dit « Créer », pas « Créer et ouvrir ».
+    expect(within(dialog).queryByRole('button', { name: 'Créer et ouvrir' })).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Créer' }))
     // On reste dans le thème, où la séquence apparaît dans son répertoire.
     const directory = await screen.findByRole('region', { name: 'Séquences' })
     expect(within(directory).getByText('Titre de SEQ-RETOUR-PRODUIT')).toBeInTheDocument()
@@ -280,7 +282,7 @@ describe('Thèmes — créer un élément depuis un thème (ticket 628de858)', (
     const user = await choose('Séquence')
     const dialog = await screen.findByRole('dialog', { name: 'Nouvelle séquence' })
     await user.type(within(dialog).getByLabelText('Nom'), 'Retour produit')
-    await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Créer' }))
     // La fenêtre reste ouverte et dit le refus ; le thème n'a rien reçu.
     expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
     expect(written(calls)).toEqual([`POST ${CARTO}/sequences`])
@@ -294,7 +296,7 @@ describe('Thèmes — créer un élément depuis un thème (ticket 628de858)', (
     const user = await choose('Séquence')
     const dialog = await screen.findByRole('dialog', { name: 'Nouvelle séquence' })
     await user.type(within(dialog).getByLabelText('Nom'), 'Retour produit')
-    await user.click(within(dialog).getByRole('button', { name: 'Créer et ouvrir' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Créer' }))
     const alert = await screen.findByText('L’élément est créé à son emplacement habituel, mais il n’a pas pu être ajouté au thème.')
     expect(screen.queryByRole('region', { name: 'Séquences' })).not.toBeInTheDocument()
     await user.click(within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Ajouter au thème' }))

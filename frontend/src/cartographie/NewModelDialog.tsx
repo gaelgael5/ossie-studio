@@ -158,7 +158,7 @@ export function NewModelDialog({ spaceId, branchId, catalog, rules, taken, onClo
             busyText={t('cartoModelCreateBusy')}
             disabled={!ready}
           >
-            {t('cartoModelCreate')}
+            {t(onCreated ? 'cartoModelCreateOnly' : 'cartoModelCreate')}
           </BusyButton>
         </div>
       </form>
