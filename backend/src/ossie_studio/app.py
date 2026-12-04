@@ -96,6 +96,7 @@ from ossie_studio.api.spaces import router as api_spaces_router
 from ossie_studio.api.tag_rules import removals_router as api_tag_removals_router
 from ossie_studio.api.tag_rules import router as api_tag_rules_router
 from ossie_studio.api.teams import router as api_teams_router
+from ossie_studio.api.themes import router as api_themes_router
 from ossie_studio.api.users import router as api_users_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
 from ossie_studio.branch_watch.scheduler import BranchWatcher
@@ -324,6 +325,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079).
     app.include_router(api_definitions_router)
     app.include_router(api_documentation_router)
+    # Menu « Thèmes » : la liste et l'écran d'un thème (epic « Thèmes », ticket eae7f3df).
+    app.include_router(api_themes_router)
     app.include_router(api_referentiel_imports_router)
     app.include_router(api_cartographie_imports_router)
     # Contrats d'import, « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).
