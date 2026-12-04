@@ -1081,6 +1081,31 @@ test('langue : dans le menu de l’utilisateur, plus dans le bandeau (ticket bce
   expect(within(menu).getByRole('combobox', { name: 'Culture' })).toHaveValue('fr-FR')
 })
 
+test('réglages : plus de menu dans le bandeau, un lien du menu de l’utilisateur mène à la page qui les rassemble (04/12/2026)', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': {
+      body: {
+        bootstrap_required: false,
+        authenticated: true,
+        user: { email: 'gael@example.org', role: 'admin' },
+        capabilities: [...ADMIN_CAPS, 'settings:read', 'audit:read'],
+      },
+    },
+  })
+  renderAt('/')
+  const nav = await screen.findByRole('navigation', { name: 'Ossie Studio' })
+  expect(within(nav).queryByRole('button', { name: /^Réglages/ })).not.toBeInTheDocument()
+  await userEvent.setup().click(await screen.findByRole('button', { name: /gael@example\.org/ }))
+  const link = within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Réglages' })
+  expect(link).toHaveAttribute('href', '/reglages')
+  await userEvent.setup().click(link)
+  expect(await screen.findByRole('heading', { level: 1, name: 'Réglages' })).toBeInTheDocument()
+  const application = screen.getByRole('region', { name: 'Application' })
+  expect(within(application).getByRole('link', { name: /^Paramètres/ })).toHaveAttribute('href', '/parametres')
+  expect(within(screen.getByRole('region', { name: 'Connexions et intégrations' })).getByRole('link', { name: /^Secrets/ })).toHaveAttribute('href', '/secrets')
+})
+
 test('menu : « Définitions » juste après « Référentiels », absent sans le droit de lire (ticket 2b3be079)', async () => {
   await i18n.changeLanguage('fr')
   const session = (capabilities: string[]) => ({

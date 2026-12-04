@@ -35,7 +35,7 @@ export function SettingsCrumb() {
   const { t } = useTranslation()
   return (
     <>
-      <Link to="/">{t('home')}</Link> › {t('navSettings')}
+      <Link to="/">{t('home')}</Link> › <Link to="/reglages">{t('navSettings')}</Link>
     </>
   )
 }

@@ -12,19 +12,9 @@ import { Brand } from './Brand'
 import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
-import { IMPORT_CONTRACTS_PATH, IMPORT_CONTRACTS_READ } from '../imports/importContractPaths'
+import { SETTINGS_NAV, SETTINGS_PATH, type NavItem } from './settingsNav'
 import { OutdatedWatchesIndicator } from './BranchWatch'
 
-/** Un item du menu principal. `to` absent = module pas encore construit. Plusieurs
- * capacités : une seule suffit. `branch` : page d'une branche (le brouillon s'y écrit),
- * même rangée sous « Réglages ». */
-interface NavItem {
-  key: string
-  to?: string
-  capability?: string | string[]
-  prefix: string
-  branch?: boolean
-}
 
 /** Un bloc du menu principal : un menu déroulant qui regroupe des items. */
 interface NavGroup {
@@ -80,37 +70,6 @@ const MAIN_NAV: NavEntry[] = [
   { key: 'navGovernance', to: '/governance/tags', capability: 'governance:read', prefix: '/governance' },
 ]
 
-// Regroupées sous « Réglages » (menu déroulant).
-const SETTINGS_NAV: NavItem[] = [
-  { key: 'navParameters', to: '/parametres', capability: 'settings:read', prefix: '/parametres' },
-  { key: 'navSecrets', to: '/secrets', capability: 'secrets:read', prefix: '/secrets' },
-  // Serveur de mail Listmonk (epic Inscription, ticket 97b00ec2).
-  { key: 'navMailServer', to: '/serveur-mail', capability: 'settings:read', prefix: '/serveur-mail' },
-  // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
-  { key: 'navSignup', to: '/inscriptions', capability: 'settings:read', prefix: '/inscriptions' },
-  { key: 'navConnectors', to: '/oidc/connectors', capability: 'oidc:read', prefix: '/oidc' },
-  { key: 'navForges', to: '/forges', capability: 'connections:read', prefix: '/forges' },
-  { key: 'navParsingPlugins', to: '/parsing', capability: 'parsing:read', prefix: '/parsing' },
-  // Contrats d'import (ticket 7b164d3f, epic « Imports par API ») : rangés dans la
-  // branche, ils suivent les droits des imports (référentiels ou cartographie).
-  {
-    key: 'navImportConnectors',
-    to: IMPORT_CONTRACTS_PATH,
-    capability: IMPORT_CONTRACTS_READ,
-    prefix: IMPORT_CONTRACTS_PATH,
-    branch: true,
-  },
-  { key: 'navProfiles', to: '/profiles', capability: 'profiles:read', prefix: '/profiles' },
-  { key: 'navTeams', to: '/teams', capability: 'users:read', prefix: '/teams' },
-  { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users' },
-  { key: 'navAgentProfiles', to: '/agent-profiles', capability: 'agent_profiles:read', prefix: '/agent-profiles' },
-  { key: 'navApiKeys', to: '/api-keys', capability: 'api_keys:read', prefix: '/api-keys' },
-  // Compagnons acceptés sur l'application (epic « Compagnons », ticket b4ebfb45).
-  { key: 'navCompanions', to: '/compagnons', capability: 'companions:read', prefix: '/compagnons' },
-  { key: 'navHistory', to: '/historique', capability: 'audit:read', prefix: '/historique' },
-  // Licences des composants embarqués (ticket d66ecb98) : ouverte à tous.
-  { key: 'navLicences', to: '/licences', prefix: '/licences' },
-]
 
 export function Layout({ children }: { children: ReactNode }) {
   const session = useSession()
@@ -158,6 +117,7 @@ function AppShell({ children }: { children: ReactNode }) {
 // les pages personnelles. La barre du brouillon et de la publication n'y a pas
 // de sens ; elle n'y est pas affichée.
 const OUTSIDE_BRANCH_PREFIXES = [
+  SETTINGS_PATH,
   ...SETTINGS_NAV.filter((item) => !item.branch).map((item) => item.prefix),
   '/agent-connections',
   '/oauth/consent',
@@ -280,7 +240,9 @@ function AppNav({
   })
 
   const isActive = (prefix: string) => location.pathname.startsWith(prefix)
-  const settingsItems = SETTINGS_NAV.filter((item) => can(item.capability))
+  // Plus de menu « Réglages » dans le bandeau (Gael, 04/12/2026) : un lien du menu de
+  // l'utilisateur mène à la page qui les rassemble tous.
+  const hasSettings = SETTINGS_NAV.some((item) => can(item.capability))
 
   return (
     <nav className="topnav" aria-label={t('appName')}>
@@ -317,9 +279,6 @@ function AppNav({
             </Link>
           )
         })}
-        {settingsItems.length > 0 ? (
-          <NavDropdown label={t('navSettings')} items={settingsItems} isActive={isActive} />
-        ) : null}
       </div>
       <div className="topnav-right">
         <WorkspaceChips />
@@ -365,6 +324,11 @@ function AppNav({
               <Link to="/agent-connections" role="menuitem" onClick={() => setUserOpen(false)}>
                 {t('navAgentConnections')}
               </Link>
+              {hasSettings ? (
+                <Link to={SETTINGS_PATH} role="menuitem" onClick={() => setUserOpen(false)}>
+                  {t('navSettings')}
+                </Link>
+              ) : null}
               {/* La langue vit dans le menu de l'utilisateur (ticket bce4852a, Gael :
                   « tu bascules le menu de langue dans le menu utilisateur »). Avant
                   connexion, elle reste dans le bandeau simple. */}
@@ -389,7 +353,7 @@ function AppNav({
   )
 }
 
-/** Un menu déroulant du menu principal (bloc « Collecte », « Réglages ») : actif
+/** Un menu déroulant du menu principal (bloc « Collecte », « Cartographie ») : actif
  * quand une de ses pages est ouverte ; se ferme au changement de page et au clic
  * en dehors. */
 function NavDropdown({

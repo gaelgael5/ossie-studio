@@ -7914,3 +7914,29 @@ body.split-dragging {
 .carto-filter-editor { min-width: 18rem; }
 .carto-filter-options { max-height: 14rem; overflow: auto; }
 .carto-filter-chips { flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
+
+/* Page « Réglages » (04/12/2026) : les éléments de paramétrage, une tuile par lien. */
+.settings-hub-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+.settings-hub-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+.settings-hub-item:hover,
+.settings-hub-item:focus-visible {
+  border-color: var(--primary);
+}
