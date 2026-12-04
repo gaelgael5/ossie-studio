@@ -3322,6 +3322,21 @@ export interface ThemeCandidates {
   groups: ThemeCandidateGroup[]
 }
 
+/** Un thème dans la fenêtre « Ajouter dans un thème » d'un élément (ticket c3b4d25d). */
+export interface ThemeMembership {
+  slug: string
+  label: string
+  description: string
+  /** L'élément est déjà dans ce thème. */
+  contains: boolean
+}
+
+export interface ThemeMemberships {
+  /** Tous les thèmes lisibles, triés par label. */
+  themes: ThemeMembership[]
+  revision?: string | null
+}
+
 // Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses
 // versions, déposées ou marquées depuis raw, et ses documents.
 export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro'
@@ -5402,6 +5417,18 @@ export const api = {
     apiFetch<ThemeDetail>(`/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/retraits`, {
       method: 'POST',
       body: JSON.stringify({ type: reference.type, id: reference.id }),
+    }),
+  /** « Ajouter dans un thème » (ticket c3b4d25d) : tous les thèmes, et ceux qui contiennent déjà l'élément. */
+  getThemeMemberships: (spaceId: string, branchId: string, reference: ThemeReference) =>
+    apiFetch<ThemeMemberships>(
+      `/api/spaces/${spaceId}/branches/${branchId}/themes/-/appartenances?${new URLSearchParams({ type: reference.type, id: reference.id }).toString()}`,
+    ),
+  /** Range l'élément dans les thèmes cités, et dans eux seuls : ajouté ici, retiré là, d'une
+   *  seule écriture. Retirer efface le lien, jamais l'élément. */
+  setThemeMemberships: (spaceId: string, branchId: string, reference: ThemeReference, themes: string[]) =>
+    apiFetch<ThemeMemberships>(`/api/spaces/${spaceId}/branches/${branchId}/themes/-/appartenances`, {
+      method: 'PUT',
+      body: JSON.stringify({ type: reference.type, id: reference.id, themes }),
     }),
   getThemeLocalDocument: (spaceId: string, branchId: string, slug: string, document: string) =>
     apiFetch<ThemeLocalDocumentDetail>(

@@ -774,6 +774,43 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     // Ticket dc564209 : sans le droit de modifier, le lien vers la page du type reste.
     expect(screen.getByRole('link', { name: 'Modifier le type ↗' })).toBeInTheDocument()
   })
+
+  it('« Ajouter dans un thème » dans l’en-tête de la fiche, même sans le droit de modifier l’objet (ticket c3b4d25d)', async () => {
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      capabilities: ['cartographie:read', 'themes:write'],
+    })
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Ajouter dans un thème' }))
+    expect(await screen.findByRole('dialog', { name: 'Ajouter « Boutique en ligne » dans un thème' })).toBeInTheDocument()
+    // La fenêtre s'ouvre sur l'objet : son type et sa clé.
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.path === '/api/spaces/s1/branches/b1/themes/-/appartenances?type=carto_objet&id=application%2FAPP-BOUTIQUE',
+        ),
+      ).toBe(true),
+    )
+    // Toujours rien pour modifier l'objet.
+    expect(screen.queryByRole('button', { name: 'Modifier l’objet' })).not.toBeInTheDocument()
+  })
+
+  it('critère 4 (ticket c3b4d25d) : sans droit d’écriture sur les thèmes, la fiche n’a pas « Ajouter dans un thème »', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      capabilities: ['cartographie:read', 'cartographie:write', 'themes:read'],
+    })
+    await screen.findByRole('button', { name: 'Modifier l’objet' })
+    expect(screen.queryByRole('button', { name: 'Ajouter dans un thème' })).not.toBeInTheDocument()
+  })
+
+  it('« Ajouter dans un thème » est à côté de « Modifier l’objet », et s’efface pendant l’édition (ticket c3b4d25d)', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      capabilities: ['cartographie:read', 'cartographie:write', 'themes:write'],
+    })
+    const user = userEvent.setup()
+    expect(await screen.findByRole('button', { name: 'Ajouter dans un thème' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Modifier l’objet' }))
+    expect(screen.queryByRole('button', { name: 'Ajouter dans un thème' })).not.toBeInTheDocument()
+  })
 })
 
 // --- Epic « Property grid » (ticket 83c2cf15) : fiche en lecture d'abord, JSON Forms -------

@@ -62,6 +62,7 @@ import { VIEW_FORMATS } from './viewFormats'
 import { objectColor } from '../propertyGrid/controls'
 import { lazyChunk } from '../lazyChunk'
 import { WikiHelp } from '../components/WikiHelp'
+import { AddToThemesEntry, useCanEditThemes } from '../themes/AddToThemesDialog'
 import { useCompanionSelection } from '../companion/CompanionProvider'
 import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
 
@@ -361,6 +362,18 @@ function ObjectEditor({
   const used = detail ? [...detail.relations.outgoing, ...detail.relations.incoming] : []
   const errorCount = new Set([...sheetErrors, ...fieldProblems.keys()]).size
   const color = objectColor(schema, properties)
+  // « Ajouter dans un thème » (ticket c3b4d25d) : pour un objet enregistré, hors édition.
+  // L'entrée dépend de `themes:write`, pas du droit d'écrire la cartographie.
+  const themable = useCanEditThemes()
+  const themeEntry =
+    detail && !editing ? (
+      <AddToThemesEntry
+        spaceId={spaceId}
+        branchId={branchId}
+        reference={{ type: 'carto_objet', id: detail.ref }}
+        title={detail.name}
+      />
+    ) : null
 
   return (
     <>
@@ -417,6 +430,7 @@ function ObjectEditor({
                     .join(' · ')}
                 </span>
               ) : null}
+              {themeEntry}
               {!isNew && !editing ? (
                 // Le crayon « Modifier l'objet » en tête, à côté de Supprimer (Gael, 01/12) :
                 // dans le bloc Propriétés, on ne le trouvait pas.
@@ -464,6 +478,9 @@ function ObjectEditor({
                 </>
               ) : null}
             </div>
+          ) : themable && themeEntry ? (
+            // En lecture seule sur la cartographie, on range encore l'objet dans un thème.
+            <div className="page-actions">{themeEntry}</div>
           ) : null}
         </div>
       </div>

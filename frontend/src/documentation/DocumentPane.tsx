@@ -10,11 +10,13 @@ import { MarkdownView } from '../components/MarkdownView'
 import { errorMessages, translateError } from '../errors'
 import { lazyChunk } from '../lazyChunk'
 import { useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
+import { AddToThemesEntry } from '../themes/AddToThemesDialog'
 import { DocumentStateBadges, linkUrl } from './DocumentationTree'
 import { NatureIcon } from './NatureIcon'
 import { useDocumentationRefresh } from './dialogs'
 import { DOCUMENTATION_QUERY } from './paths'
 import { ancestorsOf, directoryTitle } from './tree'
+import { isVirtualId } from './virtual'
 
 // Le document ouvert, à droite de l'arborescence (ticket ecd59686). Un document local se
 // lit et se rédige avec l'éditeur visuel des descriptions (BlockNote, Mermaid compris) ;
@@ -177,6 +179,17 @@ export function DocumentPane({
                   {t('documentationEdit')}
                 </button>
               ) : null}
+              {/* « Ajouter dans un thème » (ticket c3b4d25d) : un document de la Documentation,
+                  quelle que soit sa nature — pas celui d'un répertoire virtuel (un contrat). Le
+                  bouton dépend de `themes:write`, pas du droit d'écrire la Documentation. */}
+              {isVirtualId(document.id) ? null : (
+                <AddToThemesEntry
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  reference={{ type: 'documentation', id: document.id }}
+                  title={document.title}
+                />
+              )}
               {editable ? (
                 <>
                   <button type="button" className="btn" onClick={onMove}>

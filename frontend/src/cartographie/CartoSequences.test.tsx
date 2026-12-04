@@ -401,6 +401,23 @@ describe('Cartographie — écran Séquences', () => {
     expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Actions de la séquence' })).not.toBeInTheDocument()
   })
+
+  it('« … » propose « Ajouter dans un thème » avec le seul droit d’écrire les thèmes (ticket c3b4d25d)', async () => {
+    const calls = setup({ capabilities: ['cartographie:read', 'themes:write'] })
+    await screen.findByRole('link', { name: 'Paiement' })
+    const user = userEvent.setup()
+    const paiement = card('Paiement')
+    await user.click(within(paiement).getByRole('button', { name: 'Actions de la séquence' }))
+    // La seule entrée : pas de « Supprimer » sans le droit de modifier la cartographie.
+    expect(within(paiement).getAllByRole('menuitem')).toHaveLength(1)
+    await user.click(within(paiement).getByRole('menuitem', { name: 'Ajouter dans un thème' }))
+    expect(await screen.findByRole('dialog', { name: 'Ajouter « Paiement » dans un thème' })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.path === '/api/spaces/s1/branches/b1/themes/-/appartenances?type=sequence&id=SEQ-PAIEMENT'),
+      ).toBe(true),
+    )
+  })
 })
 
 describe('Cartographie — séquences : les types qui les acceptent (ticket 2e089666)', () => {
