@@ -6,9 +6,8 @@ dont les **règles de Gael restent valables** (fusion sur `dev` décidée par Ga
 sans sa demande, jamais `--force` ni rebase, pas deux suites pytest en même temps, passage
 en Done décidé par Gael).
 
-Branche : `claude/eloquent-newton-m6qqf0`. **Rien n'est poussé** : le push a été refusé par
-le contrôle de sécurité de la session (trois fois) ; à pousser par Gael ou avec son accord
-explicite. **Ticket 7 (clôture) : avec Gael uniquement.**
+Branche : `claude/eloquent-newton-m6qqf0`, poussée le 4 décembre à la demande de Gael.
+**Ticket 7 (clôture) : avec Gael uniquement.**
 
 ## L'epic en une phrase
 Raw (ce que la collecte produit) quitte le dépôt Git de travail et vit en base, par espace ;
