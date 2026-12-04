@@ -2304,6 +2304,9 @@ export const en = {
     companionUnlinkConfirmText: 'Unlink your account from {{label}}? The token is deleted; the stored conversation is kept.',
     companionUnlinkBusy: 'Unlinking…',
     companionRelink: 'Link another account',
+    // Vignette commune aux propositions de skills et de MCP (epic « Compagnons — lot 2 »).
+    companionValidationPending: 'Awaiting validation',
+    companionValidationRefused: 'Validation refused',
     navCompanionPersonalization: 'Companion personalization',
     companionPersonalizeLink: 'Personalize the companion',
     companionPersonalizationTitle: 'Companion personalization',

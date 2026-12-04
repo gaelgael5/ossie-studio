@@ -2310,6 +2310,9 @@ export const fr = {
     companionUnlinkConfirmText: 'Délier votre compte de {{label}} ? Le jeton est supprimé ; la conversation stockée est gardée.',
     companionUnlinkBusy: 'Déliaison…',
     companionRelink: 'Relier un autre compte',
+    // Vignette commune aux propositions de skills et de MCP (epic « Compagnons — lot 2 »).
+    companionValidationPending: 'En attente de validation',
+    companionValidationRefused: 'Validation refusée',
     navCompanionPersonalization: 'Personnalisation du compagnon',
     companionPersonalizeLink: 'Personnaliser le compagnon',
     companionPersonalizationTitle: 'Personnalisation du compagnon',
