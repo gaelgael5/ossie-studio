@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { fileProblemLine } from './problemLine'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, cartoImports, sessionCapabilities } from '../apiClient'
 import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoComputed, CartoConstraint, CartoDetailDocument, CartoRelationComputed, CartoTypeDetail } from '../apiClient'
@@ -632,7 +633,7 @@ function TypeEditor({
       </div>
       )}
       <ErrorList
-        messages={detail.problems.filter((p) => !isRepairable(p)).map((p) => t('cartoFileProblem', { code: p.code, field: p.field || p.detail }))}
+        messages={detail.problems.filter((p) => !isRepairable(p)).map((p) => fileProblemLine(t, p))}
       />
       <RelationRepair
         problems={detail.problems.filter(isRepairable)}

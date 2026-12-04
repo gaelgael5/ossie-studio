@@ -60,11 +60,12 @@ describe('Inscriptions', () => {
     await user.clear(minutes)
     await user.type(minutes, '30')
     expect(screen.getByText(/relevée chez l’administrateur : http:\/\/192.168.10.243:8083/)).toBeInTheDocument()
-    await user.type(screen.getByLabelText('Adresse publique de l’application'), 'https://studio.exemple.fr')
+    // L'adresse publique se règle sur la page Paramètres : ici, lecture et lien seulement.
+    expect(screen.queryByLabelText('Adresse publique de l’application')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'La régler dans Réglages › Paramètres' })).toHaveAttribute('href', '/parametres')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0]).toEqual({
-      public_url: 'https://studio.exemple.fr',
       signup_enabled: true,
       allowed_domains: ['Exemple.fr', 'filiale.exemple.fr'],
       profile_id: 'p1',

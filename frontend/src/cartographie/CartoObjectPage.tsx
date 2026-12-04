@@ -2,6 +2,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { objectProblemLine } from './problemLine'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
 import type { ConditionState } from '../apiClient'
@@ -468,7 +469,7 @@ function ObjectEditor({
       <ErrorList messages={save.error ? errorMessages(t, save.error) : []} />
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
       {detail && detail.problems.length > 0 ? (
-        <ErrorList messages={detail.problems.map((p) => t('cartoFileProblem', { code: p.code, field: p.field || p.detail }))} />
+        <ErrorList messages={detail.problems.map((p) => objectProblemLine(t, p))} />
       ) : null}
       {(() => {
         const identityBlock = (

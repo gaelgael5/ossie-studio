@@ -233,10 +233,20 @@ function CartographieScreen({ spaceId, branchId }: { spaceId: string; branchId: 
             {t('cartoNewModel')}
           </button>
         ) : null}
-        {editable && tab === 'types' ? (
-          <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
-            {t('cartoAdd')}
-          </button>
+        {tab === 'types' ? (
+          <div className="page-actions">
+            {/* Comment les types se relient (ticket 12fd37ad) : retiré du menu Cartographie,
+                atteint d'ici, à côté de « Ajouter » (Gael, 03/12/2026). Lecture seule : visible
+                sans le droit de modifier. */}
+            <Link to="/cartographie/liaisons" className="btn">
+              {t('cartoTabLiaisons')}
+            </Link>
+            {editable ? (
+              <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
+                {t('cartoAdd')}
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
       <ErrorList messages={errors} />

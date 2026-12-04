@@ -37,6 +37,15 @@ from ossie_studio.drafts.store import (
     db_replace_draft,
     db_set_objects,
 )
+from ossie_studio.read_timing import (
+    DRAFT_DB,
+    GIT_BLOB,
+    INDEX_COMPARE,
+    READ_FN,
+    measured_read,
+    note,
+    step,
+)
 from ossie_studio.spaces.gitcli import run_git, show_blobs
 from ossie_studio.spaces.views import (
     DraftState,
@@ -227,24 +236,39 @@ class DraftWorkdir:
         sa version de brouillon s'il l'a modifié (None s'il l'a supprimé), sinon
         celle de la tête publiée, lue dans les objets git de la copie. Pour les
         lectures fréquentes d'un seul fichier (aperçu de l'explorateur raw)."""
-        head = await self._manager.published_head(space_id, slug, repo_url, username, token)
-        if not self.published_only:
-            async with self._db() as conn:
-                draft = await db_get_draft(conn, self.user_id, self.branch_id)
-                if draft is not None:
-                    row = await conn.fetchrow(
-                        "SELECT content FROM draft_objects WHERE draft_id = $1 AND path = $2",
-                        draft.id,
-                        rel_path,
-                    )
-                    if row is not None:
-                        content = row["content"]
-                        return bytes(content).decode("utf-8", "replace") if content else None
-        return await self._manager.local_file_at(space_id, slug, head, rel_path)
+        async with measured_read(
+            "read_file",
+            space_id=str(space_id),
+            branch=slug,
+            published_only=self.published_only,
+        ):
+            head = await self._manager.published_head(space_id, slug, repo_url, username, token)
+            if not self.published_only:
+                with step(DRAFT_DB):
+                    async with self._db() as conn:
+                        draft = await db_get_draft(conn, self.user_id, self.branch_id)
+                        note(has_draft=draft is not None)
+                        row = (
+                            None
+                            if draft is None
+                            else await conn.fetchrow(
+                                "SELECT content FROM draft_objects "
+                                "WHERE draft_id = $1 AND path = $2",
+                                draft.id,
+                                rel_path,
+                            )
+                        )
+                if row is not None:
+                    content = row["content"]
+                    return bytes(content).decode("utf-8", "replace") if content else None
+            with step(GIT_BLOB):
+                return await self._manager.local_file_at(space_id, slug, head, rel_path)
 
     async def has_draft(self) -> bool:
         async with self._db() as conn:
-            return await db_get_draft(conn, self.user_id, self.branch_id) is not None
+            found = await db_get_draft(conn, self.user_id, self.branch_id) is not None
+        note(has_draft=found)  # la lecture mesurée en cours le dit (ticket b1063fe5)
+        return found
 
     async def _store(
         self, space_id: uuid.UUID, ctx: ViewContext, before: DraftState
@@ -352,6 +376,22 @@ class DraftWorkdir:
         bougé depuis (ou jamais comparée). Les écritures du brouillon la tiennent à
         jour d'elles-mêmes. Sans brouillon, ou en lecture publiée : la vue publiée
         (comme `read_branch`)."""
+        async with measured_read(
+            "indexed_view",
+            space_id=str(space_id),
+            branch=slug,
+            published_only=self.published_only,
+        ):
+            return await self._indexed_view(space_id, slug, repo_url, username, token)
+
+    async def _indexed_view(
+        self,
+        space_id: uuid.UUID,
+        slug: str,
+        repo_url: str,
+        username: str,
+        token: str | None,
+    ) -> ViewKey:
         published = ViewKey(space_id, self.branch_id)
         if self.published_only or not await self.has_draft():
             async with self._manager.read_copy(space_id, slug, repo_url, username, token) as (
@@ -360,22 +400,29 @@ class DraftWorkdir:
                 head,
             ):
                 async with self._db() as conn:
-                    if await _stale(conn, await db_get_view(conn, published), head):
-                        async with conn.transaction():
-                            await compare_published(conn, published, root, env, head)
+                    with step(INDEX_COMPARE):
+                        stale = await _stale(conn, await db_get_view(conn, published), head)
+                        note(compared="published" if stale else "none")
+                        if stale:
+                            async with conn.transaction():
+                                await compare_published(conn, published, root, env, head)
             return published
+        note(has_draft=True)
         key = ViewKey(space_id, self.branch_id, self.user_id)
 
         async def fn(ctx: ViewContext, state: DraftState) -> ViewKey:
             overrides = {o.path: o.content for o in state.objects}
             async with self._db() as conn:
-                base_stale = await _stale(conn, await db_get_view(conn, published), ctx.head)
-                mine_stale = await _stale(conn, await db_get_view(conn, key), ctx.head)
-                async with conn.transaction():
-                    if base_stale:
-                        await compare_published(conn, key, ctx.path, ctx.env, ctx.head)
-                    if mine_stale:
-                        await compare_draft(conn, key, ctx.path, ctx.env, ctx.head, overrides)
+                with step(INDEX_COMPARE):
+                    base_stale = await _stale(conn, await db_get_view(conn, published), ctx.head)
+                    mine_stale = await _stale(conn, await db_get_view(conn, key), ctx.head)
+                    sides = [n for n, s in (("published", base_stale), ("draft", mine_stale)) if s]
+                    note(compared="+".join(sides) or "none")
+                    async with conn.transaction():
+                        if base_stale:
+                            await compare_published(conn, key, ctx.path, ctx.env, ctx.head)
+                        if mine_stale:
+                            await compare_draft(conn, key, ctx.path, ctx.env, ctx.head, overrides)
             return key
 
         return await self.run_in_view(space_id, slug, repo_url, username, token, fn)
@@ -396,16 +443,17 @@ class DraftWorkdir:
         async def run(ctx: ViewContext) -> tuple[_T, None]:
             return await fn(ctx, await self._state()), None
 
-        return await self._views.run(
-            space_id=space_id,
-            slug=slug,
-            repo_url=repo_url,
-            username=username,
-            token=token,
-            user_id=self.user_id,
-            load=self._state,
-            fn=run,
-        )
+        async with measured_read("run_in_view", space_id=str(space_id), branch=slug):
+            return await self._views.run(
+                space_id=space_id,
+                slug=slug,
+                repo_url=repo_url,
+                username=username,
+                token=token,
+                user_id=self.user_id,
+                load=self._state,
+                fn=run,
+            )
 
     async def read_branch(
         self,
@@ -420,26 +468,52 @@ class DraftWorkdir:
     ) -> _T:
         """Lit la branche telle que la voit l'utilisateur (avec son brouillon),
         ou telle qu'elle est publiée (`published=True`, ou pas de brouillon)."""
-        if published or self.published_only or not await self.has_draft():
-            return await self._manager.read_branch(
-                space_id, slug, repo_url, username, token, read_fn
+        async with measured_read(
+            "read_branch",
+            space_id=str(space_id),
+            branch=slug,
+            published_only=published or self.published_only,
+        ):
+            if published or self.published_only or not await self.has_draft():
+                return await self._manager.read_branch(
+                    space_id, slug, repo_url, username, token, read_fn
+                )
+            note(has_draft=True)
+
+            async def fn(ctx: ViewContext) -> tuple[_T, DraftState | None]:
+                with step(READ_FN):
+                    return read_fn(ctx.path), None
+
+            return await self._views.run(
+                space_id=space_id,
+                slug=slug,
+                repo_url=repo_url,
+                username=username,
+                token=token,
+                user_id=self.user_id,
+                load=self._state,
+                fn=fn,
             )
 
-        async def fn(ctx: ViewContext) -> tuple[_T, DraftState | None]:
-            return read_fn(ctx.path), None
-
-        return await self._views.run(
-            space_id=space_id,
-            slug=slug,
-            repo_url=repo_url,
-            username=username,
-            token=token,
-            user_id=self.user_id,
-            load=self._state,
-            fn=fn,
-        )
-
     async def review_inputs(
+        self,
+        space_id: uuid.UUID,
+        slug: str,
+        repo_url: str,
+        username: str,
+        token: str | None,
+        tree_fn: Callable[[Path], _T],
+    ) -> tuple[str, _T]:
+        """Voir `_review_inputs` ; lecture mesurée (ticket b1063fe5)."""
+        async with measured_read(
+            "review_inputs",
+            space_id=str(space_id),
+            branch=slug,
+            published_only=self.published_only,
+        ):
+            return await self._review_inputs(space_id, slug, repo_url, username, token, tree_fn)
+
+    async def _review_inputs(
         self,
         space_id: uuid.UUID,
         slug: str,
@@ -458,7 +532,8 @@ class DraftWorkdir:
             )
 
         async def fn(ctx: ViewContext) -> tuple[tuple[str, _T], None]:
-            return (ctx.head, tree_fn(ctx.path)), None
+            with step(READ_FN):
+                return (ctx.head, tree_fn(ctx.path)), None
 
         return await self._views.run(
             space_id=space_id,

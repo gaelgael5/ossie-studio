@@ -39,7 +39,10 @@ class SignupSettings:
     link_minutes: int = DEFAULT_MINUTES
     # L'adresse de l'application vue par l'administrateur (liens des mails).
     app_url: str = ""
-    # L'adresse publique réglée sur la page (ticket 8d42cd94) ; vide : la configuration.
+    # L'adresse publique (ticket 8d42cd94) ; vide : la configuration. Rangée dans cette
+    # table, mais réglée sur la page Réglages > Paramètres depuis le 03/12/2026 (Gael) :
+    # l'enregistrement des Inscriptions n'y touche plus (`db_save`), seul
+    # `db_set_public_url` l'écrit.
     public_url: str = ""
 
 
@@ -122,10 +125,10 @@ async def db_save(
     pour les liens envoyés par mail quand `public_base_url` n'est pas configurée."""
     await conn.execute(
         "INSERT INTO signup_settings (id, signup_enabled, allowed_domains, profile_id, "
-        "reset_enabled, link_minutes, updated_by, updated_at, app_url, public_url) "
-        "VALUES (1, $1, $2, $3, $4, $5, $6, now(), $7, $8) ON CONFLICT (id) DO UPDATE SET "
+        "reset_enabled, link_minutes, updated_by, updated_at, app_url) "
+        "VALUES (1, $1, $2, $3, $4, $5, $6, now(), $7) ON CONFLICT (id) DO UPDATE SET "
         "signup_enabled = $1, allowed_domains = $2, profile_id = $3, reset_enabled = $4, "
-        "link_minutes = $5, updated_by = $6, updated_at = now(), public_url = $8, "
+        "link_minutes = $5, updated_by = $6, updated_at = now(), "
         "app_url = COALESCE(NULLIF($7, ''), signup_settings.app_url)",
         settings.signup_enabled,
         settings.allowed_domains,
@@ -134,7 +137,17 @@ async def db_save(
         settings.link_minutes,
         user_id,
         app_url,
-        settings.public_url,
+    )
+
+
+async def db_set_public_url(conn: asyncpg.Connection, value: str, user_id: uuid.UUID) -> None:
+    """L'adresse publique réglée sur la page Paramètres ; vide : la configuration.
+    La ligne unique est créée au besoin, avec les valeurs par défaut des Inscriptions."""
+    await conn.execute(
+        "INSERT INTO signup_settings (id, public_url, updated_by, updated_at) "
+        "VALUES (1, $1, $2, now()) ON CONFLICT (id) DO UPDATE SET public_url = $1",
+        value,
+        user_id,
     )
 
 

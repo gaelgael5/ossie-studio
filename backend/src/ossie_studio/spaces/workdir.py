@@ -12,6 +12,8 @@ from typing import TypeVar
 
 import structlog
 
+from ossie_studio import read_timing
+from ossie_studio.read_timing import ALIGN, COPY_LOCK_WAIT, READ_FN, locked, measured_read, step
 from ossie_studio.spaces.gitcli import (
     classify,
     default_branch,
@@ -210,13 +212,17 @@ class WorkdirManager:
             and key in self._aligned
             and (workdir / ".git").exists()
         ):
+            read_timing.note(aligned=False)
             return
-        self._aligned.discard(key)
-        await self._clone_or_refresh(workdir, repo_url, env)
-        if not await self._remote_branch_exists(workdir, ref, env):
-            raise WorkdirError("branch_not_found")
-        await self._checkout_branch(workdir, ref, env)
-        self._aligned.add(key)
+        # Réalignement réel (clone, fetch, checkout) : la mesure le distingue du cas courant.
+        read_timing.note(aligned=True)
+        with step(ALIGN):
+            self._aligned.discard(key)
+            await self._clone_or_refresh(workdir, repo_url, env)
+            if not await self._remote_branch_exists(workdir, ref, env):
+                raise WorkdirError("branch_not_found")
+            await self._checkout_branch(workdir, ref, env)
+            self._aligned.add(key)
 
     def _forget_aligned(self, workdir: Path) -> None:
         """Geste qui a fetché ou poussé dans cette copie sans la réaligner : la
@@ -346,7 +352,8 @@ class WorkdirManager:
         réaligne même si la copie vient de l'être."""
         ref = slug  # la clé de branche EST sa référence git (space_branches.git_ref)
         workdir = self._dir(space_id, slug)
-        async with self._lock(str(workdir)):
+        # Verrou par branche, partagé par tous les utilisateurs : son attente est mesurée.
+        async with locked(self._lock(str(workdir)), COPY_LOCK_WAIT):
             env = self._env(username, token)
             await self._align_for_read(workdir, repo_url, ref, env, force=force)
             head = await self._sha(workdir, "HEAD", env) or ""
@@ -529,10 +536,14 @@ class WorkdirManager:
         versionnés, ici les manifestes de sources)."""
         ref = slug  # la clé de branche EST sa référence git (space_branches.git_ref)
         workdir = self._dir(space_id, slug)
-        async with self._lock(str(workdir)):
+        async with (
+            measured_read("published_read_branch", space_id=str(space_id), branch=slug),
+            locked(self._lock(str(workdir)), COPY_LOCK_WAIT),
+        ):
             env = self._env(username, token)
             await self._align_for_read(workdir, repo_url, ref, env)
-            return read_fn(workdir)
+            with step(READ_FN):
+                return read_fn(workdir)
 
     async def review_inputs(
         self,
@@ -549,11 +560,15 @@ class WorkdirManager:
         relire (ticket docflow aad1d3c6, plus de point de reprise). Lecture seule."""
         ref = slug  # la clé de branche EST sa référence git (space_branches.git_ref)
         workdir = self._dir(space_id, slug)
-        async with self._lock(str(workdir)):
+        async with (
+            measured_read("published_review_inputs", space_id=str(space_id), branch=slug),
+            locked(self._lock(str(workdir)), COPY_LOCK_WAIT),
+        ):
             env = self._env(username, token)
             await self._align_for_read(workdir, repo_url, ref, env)
             head_sha = await self._sha(workdir, "HEAD", env) or ""
-            return head_sha, tree_fn(workdir)
+            with step(READ_FN):
+                return head_sha, tree_fn(workdir)
 
     async def file_history(
         self,
