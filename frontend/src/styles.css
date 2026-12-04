@@ -979,7 +979,8 @@ input[type='radio'] {
   color: var(--text);
   width: 100%;
 }
-.input:disabled {
+.input:disabled,
+.input[readonly] {
   background: var(--bg);
   color: var(--muted);
 }

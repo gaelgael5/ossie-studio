@@ -75,6 +75,9 @@ describe('Copier un document de raw dans la Documentation (ticket b390e4c0)', ()
       ]),
     )
     await userEvent.selectOptions(directory, 'guides/crm')
+    // Le titre est celui de l'original, figé ; le nom dans le dépôt s'en déduit.
+    expect(within(dialog).getByLabelText('Titre')).toHaveValue('Guide du CRM')
+    expect(within(dialog).getByLabelText('Titre')).toHaveAttribute('readonly')
     expect(within(dialog).getByLabelText('Nom dans le dépôt (slug)')).toHaveValue('guide-du-crm')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Copier' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())

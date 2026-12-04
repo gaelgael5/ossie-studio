@@ -61,10 +61,13 @@ interface Props {
   slugText: string
   /** Slug figé (édition d'un objet existant). */
   slugLocked?: boolean
+  /** Libellé figé : il vient d'ailleurs et ne se change pas ici (la copie d'un document
+   *  garde le titre de son original) ; le slug le suit et reste corrigeable. */
+  labelLocked?: boolean
 }
 
 /** Les deux champs, dans l'ordre imposé : libellé, puis slug. */
-export function LabelSlugFields({ idPrefix, state, labelText, slugText, slugLocked = false }: Props) {
+export function LabelSlugFields({ idPrefix, state, labelText, slugText, slugLocked = false, labelLocked = false }: Props) {
   const { t } = useTranslation()
   const labelId = `${idPrefix}-label`
   const slugId = `${idPrefix}-slug`
@@ -78,6 +81,7 @@ export function LabelSlugFields({ idPrefix, state, labelText, slugText, slugLock
           id={labelId}
           className="input"
           value={state.label}
+          readOnly={labelLocked}
           onChange={(e) => state.setLabel(e.target.value)}
         />
       </div>
