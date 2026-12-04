@@ -71,7 +71,8 @@ function isLongText(schema: Schema | undefined): boolean {
 export function controlOf(schema: Schema | undefined): Control {
   const type = typeOf(schema)
   const values = enumOf(schema)
-  if (values) return values.length <= SEGMENTED_MAX ? 'segmented' : 'select'
+  // Des choix rangés par groupe (`x-groups`) passent toujours par le sélecteur filtrable.
+  if (values) return values.length <= SEGMENTED_MAX && !schema?.['x-groups'] ? 'segmented' : 'select'
   if (type === 'boolean') return 'switch'
   if (type === 'integer') return scaleOf(schema) ? 'scale' : 'number'
   if (type === 'number') return 'number'

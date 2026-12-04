@@ -10,6 +10,7 @@ import { ErrorList } from '../components/ErrorList'
 import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { ModelPreview } from './ModelPreview'
+import { ExportDialog } from './ExportDialog'
 
 // Onglet Modèles de la Cartographie (ticket 5a05c7bb, maquette validée par Gael le
 // 26 novembre) : les modèles en vignettes, avec l'aperçu de leur première vue, une
@@ -52,6 +53,7 @@ export function ModelsTab({
   const [search, setSearch] = useState('')
   const [contains, setContains] = useState('')
   const [sort, setSort] = useState<Sort>('updated')
+  const [exporting, setExporting] = useState<CartoModelSummary | null>(null)
   const remove = useMutation({
     mutationFn: (slug: string) => api.deleteCartoModel(spaceId, branchId, slug),
     onSuccess: async () => {
@@ -109,6 +111,15 @@ export function ModelsTab({
         </div>
       </div>
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+      {exporting ? (
+        <ExportDialog
+          title={t('exportModelTitle', { name: exporting.name })}
+          queryKey={['carto-model', spaceId, branchId, exporting.slug]}
+          loadFormats={() => api.cartoModelExportFormats(spaceId, branchId)}
+          loadExport={(choice) => api.exportCartoModel(spaceId, branchId, exporting.slug, choice)}
+          onClose={() => setExporting(null)}
+        />
+      ) : null}
       {models.length > 0 && shown.length === 0 ? <p className="empty-note">{t('cartoModelsNone')}</p> : null}
       {models.length === 0 && !editable ? <p className="empty-note">{t('cartoModelsEmpty')}</p> : null}
       <div className="carto-grid carto-model-grid">
@@ -119,6 +130,7 @@ export function ModelsTab({
             deleting={remove.isPending && remove.variables === m.slug}
             onDelete={editable ? () => remove.mutate(m.slug) : null}
             onTheme={onTheme ? () => onTheme({ type: 'carto_modele', id: m.slug }, m.name) : null}
+            onExport={() => setExporting(m)}
           />
         ))}
         {editable ? (
@@ -137,11 +149,14 @@ function ModelCard({
   deleting,
   onDelete,
   onTheme,
+  onExport,
 }: {
   model: CartoModelSummary
   deleting: boolean
   onDelete: (() => void) | null
   onTheme: (() => void) | null
+  /** « Exporter… » (ticket db06b8e6) : ouvert à qui lit la cartographie. */
+  onExport: () => void
 }) {
   const { t, i18n } = useTranslation()
   const [menu, setMenu] = useState<'closed' | 'open' | 'confirm'>('closed')
@@ -184,25 +199,35 @@ function ModelCard({
         <span>{when}</span>
         <span className="mono muted small carto-model-author">{dates?.updated_by ?? ''}</span>
         <span className="carto-model-actions">
-          {onDelete || onTheme ? (
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label={t('cartoModelMenu')}
-              aria-expanded={menu !== 'closed'}
-              onClick={() => setMenu(menu === 'closed' ? 'open' : 'closed')}
-            >
-              {'…'}
-            </button>
-          ) : null}
+          {/* Le menu porte toujours « Exporter… » : l'export n'écrit rien. */}
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-label={t('cartoModelMenu')}
+            aria-expanded={menu !== 'closed'}
+            onClick={() => setMenu(menu === 'closed' ? 'open' : 'closed')}
+          >
+            {'…'}
+          </button>
           <Link to={cartoModelPath(model.slug)} className="btn btn-sm btn-primary">
             {t('cartoModelOpen')}
           </Link>
         </span>
-        {(onDelete || onTheme) && menu !== 'closed' ? (
+        {menu !== 'closed' ? (
           <div className="carto-model-menu" role="menu">
             {menu === 'open' ? (
               <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setMenu('closed')
+                    onExport()
+                  }}
+                >
+                  {t('exportMenu')}
+                </button>
                 {onTheme ? (
                   <button
                     type="button"

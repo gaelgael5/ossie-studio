@@ -67,6 +67,7 @@ import { useThemesRefresh } from '../themes/dialogs'
 import { useCompanionSelection } from '../companion/CompanionProvider'
 import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
 import { THEMES_QUERY, THEME_PARAM, themePath } from '../themes/paths'
+import { ImportedLine } from './ImportedBadge'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
 // (/cartographie/objets/<clé>) ou à créer (/cartographie/objets/nouveau) :
@@ -170,7 +171,8 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
           types={types.data.types}
           objects={objects.data.objects}
           detail={detail.data ?? null}
-          readOnly={!canWrite}
+          // Objet importé verrouillé par son type (ticket 77515264) : lecture seule.
+          readOnly={!canWrite || Boolean(detail.data?.locked)}
         />
       ) : null}
     </main>
@@ -293,6 +295,8 @@ function ObjectEditor({
   const fetchedComputed = typeDetail.data?.computed
   if (isNew && JSON.stringify(fetchedComputed ?? []) !== JSON.stringify(typeForComputed)) setTypeForComputed(fetchedComputed ?? [])
   const rawSchema = (isNew ? typeDetail.data?.object_schema : detail.schema) ?? null
+  // Création bloquée par le type (ticket 77515264) : dit, et rien ne s'enregistre.
+  const creationBlocked = isNew && Boolean(typeDetail.data?.verrous?.creation_bloquee)
   const schema = rawSchema && locked.size > 0 ? lockedSchema(rawSchema, locked) : rawSchema
   const summary = types.find((ty) => ty.slug === type)
   const archimate = isNew ? summary?.archimate ?? '' : detail.archimate
@@ -322,7 +326,8 @@ function ObjectEditor({
     (Boolean(name.trim()) || locked.has('nom')) &&
     missing.length === 0 &&
     sheetErrors.size === 0 &&
-    (!isNew || ((key !== '' || locked.has('cle')) && keyError === null && type !== ''))
+    (!isNew || ((key !== '' || locked.has('cle')) && keyError === null && type !== '')) &&
+    !creationBlocked
 
   const invalidate = () =>
     Promise.all(
@@ -432,6 +437,16 @@ function ObjectEditor({
             {t('cartoObjectForTheme', { theme: themeLabel })}
           </p>
         ) : null}
+        {creationBlocked ? (
+          <p className="info-note" role="alert">
+            {t('cartoCreationBlockedNote')}
+          </p>
+        ) : null}
+        {detail?.locked ? (
+          <p className="info-note" role="status">
+            {t('cartoObjectLockedNote')}
+          </p>
+        ) : null}
         {!isNew && navState?.themeFailed ? (
           <p className="info-note" role="alert">
             {t('cartoObjectThemeFailed', { theme: navState.themeFailed })}
@@ -453,6 +468,12 @@ function ObjectEditor({
                 {info ? <span className="muted">{t('cartoTypeBasedOn', { type: info.label })}</span> : null}
                 {detail?.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
                 {detail?.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
+                <ImportedLine imports={detail?.imported_by} />
+                {detail?.locked ? (
+                  <span className="badge badge-muted" title={t('cartoObjectLockedNote')}>
+                    🔒 {t('cartoLocksTitle')}
+                  </span>
+                ) : null}
                 {/* Ticket ba275df4 : l'aide de la fiche, visible aussi en lecture seule. */}
                 <WikiHelp topic="cartoObject" className="btn btn-sm" />
               </div>

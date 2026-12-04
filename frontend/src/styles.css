@@ -8461,3 +8461,99 @@ a.theme-row-label:hover {
   background: var(--warn-bg);
   border-radius: var(--radius-sm);
 }
+
+/* Sélecteur filtrable rangé par groupes de la grille de propriétés (04/12/2026). */
+.pg-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+.pg-picker-list {
+  max-height: 18rem;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px;
+}
+.pg-picker-group-head,
+.pg-picker-option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 2px 6px;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.pg-picker-group-head {
+  font-weight: 600;
+}
+.pg-picker-options {
+  padding-left: 16px;
+}
+.pg-picker-option:hover,
+.pg-picker-group-head:hover {
+  background: var(--chip-bg);
+}
+.pg-picker-option.selected {
+  font-weight: 600;
+  background: var(--chip-bg);
+}
+
+/* Fenêtre d'export d'un diagramme (ticket db06b8e6). */
+.diagram-export {
+  width: min(56rem, 100%);
+}
+
+/* Les éléments d'un thème en vignettes (04/12/2026). */
+.theme-tiles {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.theme-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.theme-tile.active {
+  outline: 2px solid var(--primary);
+}
+.theme-tile-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 90px;
+  overflow: hidden;
+}
+.theme-tile-thumb > svg:only-child {
+  width: 40px;
+  height: 40px;
+}
+.theme-tile-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.theme-tile-title {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.theme-layout {
+  margin-left: auto;
+}
+
+/* Marque « importé » d'un objet de la cartographie (ticket 3a6ab906). */
+.carto-badge-imported {
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+}
+.carto-imported-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

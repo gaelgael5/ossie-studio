@@ -32,6 +32,7 @@ import {
 import { type ThemeGroup, type ThemeRow, themeGroups, themeSize } from './groups'
 import { THEMES_PATH, THEMES_QUERY, THEME_PARAM } from './paths'
 import { useThemeView } from './view'
+import { type ThemePreviews, ThemeTiles, useThemePreviews } from './ThemeTiles'
 
 // L'écran d'un thème (epic « Thèmes », ticket eae7f3df). Gael : « Quand je fais valider ça
 // m'amène dans le thème. J'ai la possibilité de faire ajouter grâce à un bouton en haut.
@@ -113,6 +114,7 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   })
   const theme = query.data
   const groups = useMemo(() => (theme ? themeGroups(theme, view.text) : []), [theme, view.text])
+  const previews = useThemePreviews(spaceId, branchId, groups, view.layout === 'tiles')
   const closed = useMemo(() => new Set(view.closed), [view.closed])
   const where = { spaceId, branchId }
   const close = () => setDialog(null)
@@ -246,6 +248,20 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
               <span className="muted small" role="status">
                 {filtered ? t('themeCountFiltered', { count: size, shown }) : t('themeCount', { count: size })}
               </span>
+              <div className="row theme-layout" role="radiogroup" aria-label={t('themeLayout')}>
+                {(['tiles', 'list'] as const).map((layout) => (
+                  <button
+                    key={layout}
+                    type="button"
+                    role="radio"
+                    aria-checked={view.layout === layout}
+                    className={`btn btn-sm${view.layout === layout ? ' btn-primary' : ''}`}
+                    onClick={() => setView({ layout })}
+                  >
+                    {t(`themeLayout_${layout}`)}
+                  </button>
+                ))}
+              </div>
             </div>
             {filtered && shown === 0 ? (
               <div className="empty-note doc-no-match">
@@ -262,6 +278,8 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 open={!closed.has(group.type)}
                 onToggle={() => toggle(group.type)}
                 editable={editable}
+                layout={view.layout}
+                previews={previews}
                 openDocument={view.doc}
                 onOpenDocument={(doc) => setView({ doc: doc.slug }, true)}
                 onRemove={(row) =>
@@ -336,6 +354,8 @@ function TypeDirectory({
   open,
   onToggle,
   editable,
+  layout,
+  previews,
   openDocument,
   onOpenDocument,
   onRemove,
@@ -344,6 +364,8 @@ function TypeDirectory({
   open: boolean
   onToggle: () => void
   editable: boolean
+  layout: 'tiles' | 'list'
+  previews: ThemePreviews
   /** Le document local ouvert (son slug), pour le marquer. */
   openDocument: string
   onOpenDocument: (document: ThemeLocalDocument) => void
@@ -364,7 +386,20 @@ function TypeDirectory({
           <span className="muted small theme-dir-count">{group.rows.length}</span>
         </button>
       </h2>
-      {open ? (
+      {open && layout === 'tiles' ? (
+        <ThemeTiles
+          id={listId}
+          label={title}
+          group={group}
+          previews={previews}
+          editable={editable}
+          openDocument={openDocument}
+          onOpenDocument={onOpenDocument}
+          onRemove={onRemove}
+          stateBadges={(state) => <StateBadges state={state} />}
+        />
+      ) : null}
+      {open && layout === 'list' ? (
         <ul id={listId} className="theme-dir-list" aria-label={title}>
           {group.rows.map((row) => (
             <li key={row.key} className={`row theme-row${row.kind === 'local' && row.document.slug === openDocument ? ' active' : ''}`}>

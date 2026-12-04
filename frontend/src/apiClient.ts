@@ -2057,6 +2057,14 @@ export interface CartoTypeDetail {
   icones?: Record<string, { label: string; svg: string }>
   /** Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate. */
   definition?: string
+  /** Verrous du type (ticket 77515264). */
+  verrous?: CartoTypeLocks
+}
+
+/** Verrous d'un type de la cartographie (ticket 77515264). */
+export interface CartoTypeLocks {
+  objets_importes: boolean
+  creation_bloquee: boolean
 }
 
 /** Une étiquette des liens d'un type de relation (`x-etiquettes` d'urban-archimate) :
@@ -2161,7 +2169,17 @@ export function cartoRefPath(ref: CartoRef): string {
   return ref.split('/').map(encodeURIComponent).join('/')
 }
 
+/** Un import qui a créé un objet de la cartographie (sa provenance, ticket 3a6ab906). */
+export interface CartoImportedBy {
+  slug: string
+  label: string
+  /** Le type de la cartographie dont l'import dépend. */
+  type: string
+}
+
 export interface CartoObjectSummary {
+  /** Les imports qui ont créé l'objet ; vide : saisi à la main. */
+  imported_by?: CartoImportedBy[]
   key: string
   type: string
   ref: CartoRef
@@ -2354,6 +2372,10 @@ export interface CartoObjectDetail {
   path: string
   /** Le fichier de l'objet tel qu'il est stocké (ticket 7dc220a4). */
   yaml?: string | null
+  /** Les imports qui ont créé l'objet (ticket 3a6ab906) ; vide : saisi à la main. */
+  imported_by?: CartoImportedBy[]
+  /** Objet importé que son type verrouille (ticket 77515264) : la fiche est en lecture. */
+  locked?: boolean
   schema: Record<string, unknown> | null
   relations: { outgoing: CartoRelationSide[]; incoming: CartoRelationSide[] }
   dates: CartoDates | null
@@ -3273,6 +3295,22 @@ export interface DomainRule {
 export interface DomainRules {
   rules: DomainRule[]
   teams: { id: string; name: string; spaces: TeamSpaceAccess[] }[]
+}
+
+/** Formats d'export d'un diagramme (epic fcb186f5) : genres et versions de chacun. */
+export interface DiagramExportFormats {
+  formats: Record<string, { genres: string[]; versions: string[] }>
+}
+
+/** Un diagramme exporté : le texte, son nom de fichier et ce qui a été sauté. */
+export interface DiagramExport {
+  text: string
+  filename: string
+  view?: string
+  views?: { id: string; name: string }[]
+  nodes: number
+  connections: number
+  skipped: Record<string, number>
 }
 
 export interface MailServerBody {
@@ -5358,6 +5396,11 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/presentations`,
       { method: 'PUT', body: JSON.stringify({ presentations }) },
     ),
+  saveCartoTypeLocks: (spaceId: string, branchId: string, slug: string, locks: CartoTypeLocks) =>
+    apiFetch<{ verrous: CartoTypeLocks; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/verrous`,
+      { method: 'PUT', body: JSON.stringify(locks) },
+    ),
   saveCartoTypeDefinition: (spaceId: string, branchId: string, slug: string, definition: string) =>
     apiFetch<{ definition: string; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/definition`,
@@ -5475,6 +5518,18 @@ export const api = {
   listCartoModels: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; models: CartoModelSummary[]; rules: string[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles`,
+    ),
+  // Export d'un modèle (ticket db06b8e6) : formats proposés, puis le texte d'une vue.
+  cartoModelExportFormats: (spaceId: string, branchId: string) =>
+    apiFetch<DiagramExportFormats>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/export/formats`),
+  exportCartoModel: (spaceId: string, branchId: string, slug: string, c: { format: string; genre: string; version: string; view: string }) =>
+    apiFetch<DiagramExport>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/export?${new URLSearchParams({
+        format: c.format,
+        genre: c.genre,
+        version: c.version,
+        vue: c.view,
+      })}`,
     ),
   getCartoModel: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<CartoModelSummary & { problems: CartoProblem[] }>(
