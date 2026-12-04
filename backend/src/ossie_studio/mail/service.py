@@ -9,7 +9,8 @@ Ossie n'envoie ses mails que par Listmonk, en messages **transactionnels** (`POS
   Listmonk — une personne qui s'inscrit n'en est pas un ;
 - modèles : de type `tx`, versionnés dans `messages/<message>.<langue>.html` (première
   ligne : `<!-- sujet : … -->`), poussés par « Synchroniser les modèles » sous le nom
-  `ossie-<message>-<langue>` ; les variables arrivent dans `{{ .Tx.Data.* }}`.
+  `ossie-<message>-<langue>` ; les variables arrivent dans `{{ .Tx.Data.* }}`. L'aperçu
+  d'un modèle, rempli avec des valeurs d'exemple, est dans `preview.py`.
 
 L'identifiant d'API n'apparaît jamais dans une réponse, un journal ni une erreur : on
 ne range que le slug du secret, et on ne relaie de Listmonk que le statut et le motif.
@@ -22,6 +23,7 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from email.utils import formataddr
 from pathlib import Path
 from typing import Any
@@ -165,6 +167,46 @@ def load_template(message: str, language: str) -> Template:
 
 def all_templates() -> list[Template]:
     return [load_template(m, lang) for m in MESSAGES for lang in LANGUAGES]
+
+
+def find_template(message: str, language: str) -> Template | None:
+    """Le modèle d'un message dans une langue ; None s'il n'existe pas. Seuls les messages
+    et les langues connus sont lus : ce qu'on demande ne sert jamais de chemin de fichier."""
+    if message not in MESSAGES or language not in LANGUAGES:
+        return None
+    return load_template(message, language)
+
+
+# Où en est un modèle dans Listmonk, d'après la dernière synchronisation.
+SYNCED = "synced"  # poussé, et le modèle n'a pas changé depuis
+OUTDATED = "outdated"  # poussé, mais le modèle a changé depuis : à synchroniser de nouveau
+MISSING = "missing"  # jamais poussé
+
+
+@dataclass(frozen=True)
+class TemplateSync:
+    state: str
+    synced_at: datetime | None = None
+
+
+async def db_template_sync(conn: asyncpg.Connection) -> dict[tuple[str, str], TemplateSync]:
+    """L'état de chaque modèle d'Ossie, par (message, langue), dans l'ordre de `MESSAGES`.
+    L'empreinte rangée à la synchronisation dit si le contenu poussé est encore le bon."""
+    pushed = {
+        (r["message"], r["language"]): r
+        for r in await conn.fetch(
+            "SELECT message, language, fingerprint, synced_at FROM mail_templates"
+        )
+    }
+    states: dict[tuple[str, str], TemplateSync] = {}
+    for template in all_templates():
+        row = pushed.get((template.message, template.language))
+        if row is None:
+            states[template.message, template.language] = TemplateSync(MISSING)
+        else:
+            state = SYNCED if row["fingerprint"] == template.fingerprint else OUTDATED
+            states[template.message, template.language] = TemplateSync(state, row["synced_at"])
+    return states
 
 
 # --- Listmonk ------------------------------------------------------------------------------
