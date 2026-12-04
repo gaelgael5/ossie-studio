@@ -135,6 +135,7 @@ async def get_source_watch(
         watch,
         forge=await _forge_of(conn, manifest.connection),
         can_edit=await _can(conn, user, space_id, "sources:declare"),
+        user=user,
     )
 
 
@@ -142,7 +143,7 @@ async def get_source_watch(
 async def save_source_watch(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: SourcesDeclare,
+    user: SourcesDeclare,
     workdir: WorkdirDep,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
@@ -151,14 +152,16 @@ async def save_source_watch(
 ) -> dict[str, object]:
     manifest = await _git_manifest(conn, crypto, workdir, space_id, branch_id, slug)
     forge = await _forge_of(conn, manifest.connection)
+    current = await db_get_watch(conn, space_id, KIND_SOURCE, slug)
     feed_secret = await validate_settings(
         conn,
+        user,
         enabled=body.enabled,
         interval_minutes=body.interval_minutes,
         feed_secret_slug=body.feed_secret_slug,
+        saved_feed_secret_slug=current.feed_secret_slug if current else None,
         forge=forge,
     )
-    current = await db_get_watch(conn, space_id, KIND_SOURCE, slug)
     watch = await db_save_settings(
         conn,
         space_id=space_id,
@@ -178,7 +181,7 @@ async def save_source_watch(
             now=utcnow(),
         ),
     )
-    return await watch_payload(conn, watch, forge=forge, can_edit=True)
+    return await watch_payload(conn, watch, forge=forge, can_edit=True, user=user)
 
 
 async def _check_one(
@@ -200,7 +203,7 @@ async def _check_one(
 async def check_source_watch(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: SourcesDeclare,
+    user: SourcesDeclare,
     http_factory: HttpFactoryDep,
     known: KnownDep,
     space_id: uuid.UUID,
@@ -215,7 +218,7 @@ async def check_source_watch(
         conn, crypto, http_factory, known, await db_get_watch(conn, space_id, KIND_SOURCE, slug)
     )
     return await watch_payload(
-        conn, watch, forge=await _forge_of(conn, watch.connection_slug), can_edit=True
+        conn, watch, forge=await _forge_of(conn, watch.connection_slug), can_edit=True, user=user
     )
 
 
@@ -239,13 +242,17 @@ async def get_space_watch(
     if watch is not None and await known.refresh(conn, watch):
         watch = await db_get_watch(conn, space_id, KIND_SPACE)
     return await watch_payload(
-        conn, watch, forge=forge, can_edit=await _can(conn, user, space_id, "spaces:branch")
+        conn,
+        watch,
+        forge=forge,
+        can_edit=await _can(conn, user, space_id, "spaces:branch"),
+        user=user,
     )
 
 
 @router.put(_SPACE)
 async def save_space_watch(
-    conn: ConnDep, _: SpacesBranch, space_id: uuid.UUID, body: WatchBody
+    conn: ConnDep, user: SpacesBranch, space_id: uuid.UUID, body: WatchBody
 ) -> dict[str, object]:
     space = await db_get_space(conn, space_id)
     if space is None:
@@ -257,14 +264,16 @@ async def save_space_watch(
             "invalid_request", status_code=400, fields=["watch_no_base_branch"]
         ) from None
     forge = connection.forge
+    current = await db_get_watch(conn, space_id, KIND_SPACE)
     feed_secret = await validate_settings(
         conn,
+        user,
         enabled=body.enabled,
         interval_minutes=body.interval_minutes,
         feed_secret_slug=body.feed_secret_slug,
+        saved_feed_secret_slug=current.feed_secret_slug if current else None,
         forge=forge,
     )
-    current = await db_get_watch(conn, space_id, KIND_SPACE)
     watch = await db_save_settings(
         conn,
         space_id=space_id,
@@ -285,14 +294,14 @@ async def save_space_watch(
             now=utcnow(),
         ),
     )
-    return await watch_payload(conn, watch, forge=forge, can_edit=True)
+    return await watch_payload(conn, watch, forge=forge, can_edit=True, user=user)
 
 
 @router.post(f"{_SPACE}/check")
 async def check_space_watch(
     conn: ConnDep,
     crypto: CryptoDep,
-    _: SpacesBranch,
+    user: SpacesBranch,
     http_factory: HttpFactoryDep,
     known: KnownDep,
     space_id: uuid.UUID,
@@ -301,7 +310,7 @@ async def check_space_watch(
     watch = await _check_one(
         conn, crypto, http_factory, known, await db_get_watch(conn, space_id, KIND_SPACE)
     )
-    return await watch_payload(conn, watch, forge=forge, can_edit=True)
+    return await watch_payload(conn, watch, forge=forge, can_edit=True, user=user)
 
 
 @router.post(f"{_SPACE}/update")
@@ -309,7 +318,7 @@ async def update_space_from_base(
     request: Request,
     conn: ConnDep,
     crypto: CryptoDep,
-    _: SpacesBranch,
+    user: SpacesBranch,
     space_id: uuid.UUID,
 ) -> dict[str, object]:
     """Mettre l'espace à jour sur sa base : la copie de la branche de base rejoint la
@@ -335,7 +344,7 @@ async def update_space_from_base(
     if watch is not None and head:
         await db_align_known(conn, watch.id, head)
         watch = await db_get_watch(conn, space_id, KIND_SPACE)
-    return await watch_payload(conn, watch, forge=forge, can_edit=True)
+    return await watch_payload(conn, watch, forge=forge, can_edit=True, user=user)
 
 
 # --- Indicateur global --------------------------------------------------------------------

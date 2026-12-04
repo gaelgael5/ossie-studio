@@ -13,7 +13,7 @@ import json
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.crypto import SecretValue
 from ossie_studio.imports.contracts import create_contract, read_contract
@@ -45,6 +45,7 @@ from ossie_studio.imports.rest_request import RestRequestError, document_of, par
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.referentiels.repo import model_path, values_path
 from ossie_studio.referentiels.values import dump_values
+from tests.conftest import create_plain_user, login
 from tests.space_fixture import ApiSpace, forge_edit, make_api_space
 
 TOKEN = "jeton-ultra-secret-4242"
@@ -711,3 +712,225 @@ async def test_secret_basic_par_l_api(space: ApiSpace, fake_api: FakeApi) -> Non
     # L'API renvoie l'en-tête reçu : masqué dans la réponse rendue à l'écran.
     assert encoded not in tested.text and PASSWORD not in tested.text
     assert json.loads(tested.json()["content"])["headers"]["Authorization"] == "Basic ***"
+
+
+# --- Propriétaire et partage du secret (ticket docflow 8b109524) ---------------------------
+#
+# Un import est fait au nom de la personne qui le règle ou le lance : elle y met son
+# secret, un secret partagé ou, administratrice des secrets, un secret sans propriétaire ;
+# et le secret est vérifié pour elle à chaque appel.
+
+IMPORT_CAPS = ["spaces:read", "referentiels:read", "referentiels:write"]
+ANA_TOKEN = "jeton-d-ana-tres-secret-5151"
+Person = Callable[[str], Awaitable[AsyncClient]]
+
+
+@pytest.fixture
+async def person(app: FastAPI) -> AsyncIterator[Person]:
+    """Ouvre la session d'une personne qui importe sans administrer les secrets."""
+    opened: list[AsyncClient] = []
+
+    async def _person(email: str) -> AsyncClient:
+        await create_plain_user(app, email, PASSWORD)
+        async with app.state.pool.acquire() as conn:
+            profile = await conn.fetchval(
+                "INSERT INTO profiles (name, capabilities) VALUES ($1, $2) RETURNING id",
+                email,
+                IMPORT_CAPS,
+            )
+            await conn.execute("UPDATE users SET profile_id = $2 WHERE email = $1", email, profile)
+        http = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+        opened.append(http)
+        await login(http, email, PASSWORD)
+        return http
+
+    yield _person
+    for http in opened:
+        await http.aclose()
+
+
+async def _publish(app: FastAPI, space: ApiSpace, email: str | None = None) -> None:
+    """Pose sur la branche le brouillon de l'administrateur (ou de `email`) : les autres
+    personnes voient alors l'import."""
+    async with app.state.pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT o.path, o.content FROM draft_objects o JOIN drafts d ON d.id = o.draft_id "
+            "JOIN users u ON u.id = d.user_id WHERE o.content IS NOT NULL "
+            "AND CASE WHEN $1::text IS NULL THEN u.is_bootstrap ELSE u.email = $1 END",
+            email,
+        )
+    assert rows
+    forge_edit(space, {r["path"]: bytes(r["content"]).decode() for r in rows})
+
+
+def _missing(secret: str) -> dict[str, Any]:
+    return {"error": "import_rest_secret_missing", "error_args": {"secret": secret}}
+
+
+async def _choose(http: AsyncClient, space: ApiSpace, secret: str) -> Any:
+    """Enregistre l'import avec un autre secret, le reste de l'appel inchangé."""
+    detail = (await http.get(_ref(space, "/api"))).json()
+    return await http.put(
+        _ref(space, "/api/rest"),
+        json={
+            "contract": detail["contract"],
+            "operation": detail["operation"],
+            "request": detail["request"],
+            "secret": secret,
+        },
+    )
+
+
+async def _share(space: ApiSpace, slug: str, shared: bool) -> None:
+    changed = await space.client.put(f"/api/secrets/{slug}/shared", json={"shared": shared})
+    assert changed.status_code == 200, changed.text
+
+
+async def test_partage_retire_l_import_le_signale_et_ne_part_plus(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
+) -> None:
+    """Un secret de l'administrateur : réservé à lui tant qu'il ne le partage pas ;
+    partagé, tous s'en servent sans voir sa valeur ; le partage retiré, l'import qui le
+    désigne le signale et aucun appel ne part pour les autres."""
+    await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
+    await _publish(app, space)
+    ana = await person("ana@example.org")
+
+    detail = (await ana.get(_ref(space, "/api"))).json()
+    assert (detail["secret"], detail["secret_missing"]) == ("jeton-pays", True)
+    calls = len(fake_api.received)
+    refused = await ana.post(_ref(space, "/api/rest/tester"))
+    assert (refused.status_code, refused.json()) == (409, _missing("jeton-pays"))
+    assert len(fake_api.received) == calls
+
+    await _share(space, "jeton-pays", True)
+    assert (await ana.get(_ref(space, "/api"))).json()["secret_missing"] is False
+    choices = (await ana.get("/api/me/secrets/choices")).json()["secrets"]
+    assert [(c["slug"], c["mine"], c["shared"]) for c in choices] == [("jeton-pays", False, True)]
+    tested = await ana.post(_ref(space, "/api/rest/tester"))
+    assert tested.status_code == 200, tested.text
+    assert fake_api.received[-1]["headers"]["Authorization"] == f"Bearer {TOKEN}"
+    trial = await ana.post(_ref(space, "/api/essai"), json={"template": PAYS_TEMPLATE})
+    assert trial.status_code == 200, trial.text
+    done = await ana.post(_ref(space, "/api/import"))
+    assert (done.status_code, done.json()["new"]) == (200, 2)
+    for answer in (tested, trial, done):
+        assert TOKEN not in answer.text and TOKEN not in json.dumps(choices)
+
+    await _share(space, "jeton-pays", False)
+    assert (await ana.get(_ref(space, "/api"))).json()["secret_missing"] is True
+    assert (await ana.get("/api/me/secrets/choices")).json()["secrets"] == []
+    calls = len(fake_api.received)
+    for answer in (
+        await ana.post(_ref(space, "/api/rest/tester")),
+        await ana.post(_ref(space, "/api/essai"), json={"template": PAYS_TEMPLATE}),
+        await ana.post(_ref(space, "/api/import")),
+    ):
+        assert (answer.status_code, answer.json()) == (409, _missing("jeton-pays"))
+    assert len(fake_api.received) == calls
+    # L'administrateur, lui, s'en sert toujours.
+    assert (await space.client.get(_ref(space, "/api"))).json()["secret_missing"] is False
+    assert (await space.client.post(_ref(space, "/api/rest/tester"))).status_code == 200
+
+
+async def test_secret_d_une_personne_choisi_et_utilise_par_elle_seule(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
+) -> None:
+    await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
+    await _publish(app, space)
+    ana = await person("ana@example.org")
+    bob = await person("bob@example.org")
+    created = await ana.post(
+        "/api/me/secrets",
+        json={"slug": "jeton-ana", "label": "Mon jeton", "category": "api_token"}
+        | {"value": ANA_TOKEN},
+    )
+    assert created.status_code == 201, created.text
+
+    # Ana met son secret dans l'import : l'appel part avec lui.
+    saved = await _choose(ana, space, "jeton-ana")
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["secret"], saved.json()["secret_missing"]) == ("jeton-ana", False)
+    tested = await ana.post(_ref(space, "/api/rest/tester"))
+    assert tested.status_code == 200, tested.text
+    assert fake_api.received[-1]["headers"]["Authorization"] == f"Bearer {ANA_TOKEN}"
+    assert ANA_TOKEN not in saved.text + tested.text
+
+    # Bob et l'administrateur ne peuvent ni le choisir ni s'en servir : il répond comme un
+    # slug inconnu, et rien ne part.
+    calls = len(fake_api.received)
+    for http in (bob, space.client):
+        unknown = await _choose(http, space, "inconnu")
+        assert (unknown.status_code, unknown.json()) == (409, _missing("inconnu"))
+        chosen = await _choose(http, space, "jeton-ana")
+        assert (chosen.status_code, chosen.json()) == (409, _missing("jeton-ana"))
+        shown = {"request": {"url": f"{fake_api.url}/pays"}, "secret": "jeton-ana"}
+        tried = await http.post(_ref(space, "/api/rest/tester"), json=shown)
+        assert (tried.status_code, tried.json()) == (409, _missing("jeton-ana"))
+        assert (await http.get(_ref(space, "/api"))).json()["secret"] == "jeton-pays"
+    assert len(fake_api.received) == calls
+
+    # La déclaration d'Ana publiée : les autres voient l'import, qui signale le secret.
+    await _publish(app, space, "ana@example.org")
+    carl = await person("carl@example.org")
+    detail = (await carl.get(_ref(space, "/api"))).json()
+    assert (detail["secret"], detail["secret_missing"]) == ("jeton-ana", True)
+    refused = await carl.post(_ref(space, "/api/rest/tester"))
+    assert (refused.status_code, refused.json()) == (409, _missing("jeton-ana"))
+
+    # Ana supprimée : ses secrets partent avec elle, l'import le signale toujours.
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("DELETE FROM users WHERE email = 'ana@example.org'")
+        assert await conn.fetchval("SELECT count(*) FROM secrets WHERE slug = 'jeton-ana'") == 0
+    assert (await carl.get(_ref(space, "/api"))).json()["secret_missing"] is True
+    for answer in (
+        await carl.post(_ref(space, "/api/rest/tester")),
+        await carl.post(_ref(space, "/api/import")),
+    ):
+        assert (answer.status_code, answer.json()) == (409, _missing("jeton-ana"))
+    assert len(fake_api.received) == calls
+
+
+async def test_secret_d_avant_le_ticket_l_import_deja_regle_continue(
+    app: FastAPI, space: ApiSpace, fake_api: FakeApi, person: Person
+) -> None:
+    """Tolérance en attente d'une décision (rapport du ticket 8b109524) : un secret d'avant
+    le ticket, dont le partage n'a jamais été réglé, sert encore l'import qui le désigne
+    déjà, pour les personnes qui le lançaient. Il n'est pas pour autant proposé ni accepté
+    pour une nouvelle référence ; et dès que l'administrateur règle son partage, la règle
+    s'applique sans tolérance."""
+    await _declare(space, _ref(space), fake_api, "/pays", PAYS_TEMPLATE)
+    other = await space.client.post(
+        "/api/secrets",
+        json={"slug": "jeton-autre", "label": "Autre", "category": "api_token", "value": "v-autre"},
+    )
+    assert other.status_code == 201, other.text
+    async with app.state.pool.acquire() as conn:
+        await conn.execute("UPDATE secrets SET shared = NULL")
+    await _publish(app, space)
+    ana = await person("ana@example.org")
+
+    assert (await ana.get(_ref(space, "/api"))).json()["secret_missing"] is False
+    tested = await ana.post(_ref(space, "/api/rest/tester"))
+    assert tested.status_code == 200, tested.text
+    assert fake_api.received[-1]["headers"]["Authorization"] == f"Bearer {TOKEN}"
+    done = await ana.post(_ref(space, "/api/import"))
+    assert (done.status_code, done.json()["new"]) == (200, 2)
+
+    # Ni proposé, ni accepté pour une autre référence que celle déjà enregistrée.
+    assert (await ana.get("/api/me/secrets/choices")).json()["secrets"] == []
+    calls = len(fake_api.received)
+    chosen = await _choose(ana, space, "jeton-autre")
+    assert (chosen.status_code, chosen.json()) == (409, _missing("jeton-autre"))
+    shown = {"request": {"url": f"{fake_api.url}/pays"}, "secret": "jeton-autre"}
+    tried = await ana.post(_ref(space, "/api/rest/tester"), json=shown)
+    assert (tried.status_code, tried.json()) == (409, _missing("jeton-autre"))
+    assert len(fake_api.received) == calls
+
+    # Le partage réglé puis retiré : plus de tolérance.
+    await _share(space, "jeton-pays", True)
+    await _share(space, "jeton-pays", False)
+    assert (await ana.get(_ref(space, "/api"))).json()["secret_missing"] is True
+    refused = await ana.post(_ref(space, "/api/rest/tester"))
+    assert (refused.status_code, refused.json()) == (409, _missing("jeton-pays"))
+    assert len(fake_api.received) == calls

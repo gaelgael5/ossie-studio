@@ -32,7 +32,8 @@ from ossie_studio.companions.settings import (
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.mcp_surface.guard import public_base
-from ossie_studio.secretstore.service import db_list_secrets_by_category
+from ossie_studio.models import User
+from ossie_studio.secretstore.access import db_application_choices, db_application_secret
 
 log = structlog.get_logger(__name__)
 
@@ -78,20 +79,23 @@ async def _entry(
     }
 
 
-async def _payload(conn: asyncpg.Connection, request: Request) -> dict[str, Any]:
+async def _payload(conn: asyncpg.Connection, request: Request, user: User) -> dict[str, Any]:
     accepted = await db_list_accepted(conn)
-    secrets = await db_list_secrets_by_category(conn, GITHUB_OAUTH_CATEGORY)
+    companions = [await _entry(conn, request, c, accepted) for c in CATALOG]
     return {
-        "companions": [await _entry(conn, request, c, accepted) for c in CATALOG],
-        # Les secrets à choisir : slug et libellé, jamais la valeur.
-        "secrets": [{"slug": s.slug, "label": s.label} for s in secrets],
+        "companions": companions,
+        # Les secrets à choisir : slug et libellé, jamais la valeur. Ceux que `user` a
+        # le droit de choisir (ticket 8b109524), et ceux déjà en place.
+        "secrets": await db_application_choices(
+            conn, user, GITHUB_OAUTH_CATEGORY, saved=[c["secret_slug"] for c in companions]
+        ),
         "secret_category": GITHUB_OAUTH_CATEGORY,
     }
 
 
 @router.get("")
-async def list_companions(conn: ConnDep, request: Request, _user: CompanionsRead) -> dict[str, Any]:
-    return await _payload(conn, request)
+async def list_companions(conn: ConnDep, request: Request, user: CompanionsRead) -> dict[str, Any]:
+    return await _payload(conn, request, user)
 
 
 @router.put("/{companion_id}/settings")
@@ -99,9 +103,14 @@ async def save_settings(
     companion_id: str, body: SettingsBody, conn: ConnDep, request: Request, user: CompanionsWrite
 ) -> dict[str, Any]:
     companion = _companion(companion_id)
-    settings = CompanionSettings(
-        companion.id, body.client_id.strip(), (body.secret_slug or "").strip() or None
-    )
+    slug = (body.secret_slug or "").strip() or None
+    # Le secret déjà enregistré reste accepté ; un autre doit pouvoir être choisi par
+    # l'appelant (ticket 8b109524). Sinon il compte comme absent, comme un slug inconnu :
+    # il n'est pas enregistré.
+    saved = (await db_get_settings(conn, companion.id)).secret_slug
+    if slug and await db_application_secret(conn, user, slug, saved=saved) is None:
+        slug = None
+    settings = CompanionSettings(companion.id, body.client_id.strip(), slug)
     accepted = companion.id in await db_list_accepted(conn)
     # Un compagnon accepté le reste : son réglage ne peut pas redevenir incomplet.
     missing = await resolve_missing_fields(conn, companion, settings) if accepted else []
@@ -110,7 +119,7 @@ async def save_settings(
     detail = {"client_id": settings.client_id}
     async with audited(conn, user, UPDATED, "companion", companion.id, companion.label, detail):
         await db_save_settings(conn, settings, user.id)
-    return await _payload(conn, request)
+    return await _payload(conn, request, user)
 
 
 @router.put("/{companion_id}/acceptance")
@@ -140,4 +149,4 @@ async def set_acceptance(
         sessions: CompanionSessions = request.app.state.companion_sessions
         await sessions.close_companion(companion.id)
     log.info("companion_acceptance", companion_id=companion.id, accepted=body.accepted)
-    return await _payload(conn, request)
+    return await _payload(conn, request, user)
