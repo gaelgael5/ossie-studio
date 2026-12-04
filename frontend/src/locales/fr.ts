@@ -388,6 +388,18 @@ export const fr = {
     delete: 'Supprimer',
     save: 'Enregistrer',
     noSecrets: 'Aucun secret enregistré.',
+    // Propriétaire et partage des secrets (ticket 8b109524)
+    colShared: 'Partage',
+    secretSharedWithAll: 'Partagé avec tous',
+    secretSharedHint:
+      'Partagé : toute personne connectée peut choisir ce secret, sans jamais voir sa valeur. Vous seul le modifiez.',
+    navMySecrets: 'Mes secrets',
+    mySecretsTitle: 'Mes secrets',
+    mySecretsIntro:
+      'Vos secrets ne sont qu’à vous : vous seul les voyez et les choisissez, par exemple dans un import par API. Leur valeur n’est jamais affichée : elle est chiffrée en base et utilisée côté serveur.',
+    noMySecrets: 'Vous n’avez encore aucun secret.',
+    secretChoiceMine: '{{name}} — à moi',
+    secretChoiceShared: '{{name}} — partagé',
 
     connectorsTitle: 'Connecteurs OIDC',
     connectorsIntro:
@@ -2062,6 +2074,8 @@ export const fr = {
       comment_required: 'Le commentaire est obligatoire.',
       category_required: 'La catégorie est obligatoire.',
       secret_category_unknown: 'La catégorie est inconnue.',
+      secret_category_not_personal:
+        'Cette catégorie est réservée aux secrets de l’application, que gère l’administrateur.',
       secret_value_required: 'La valeur est obligatoire.',
       mail_url_invalid: 'L’adresse de Listmonk commence par http:// ou https://.',
       mail_url_required: 'L’adresse de Listmonk est obligatoire pour activer.',
@@ -3798,9 +3812,9 @@ export const fr = {
     refImportRestSecretNone: '— Sans secret —',
     refImportRestSecretHint:
       'Jeton (Bearer), identifiant et mot de passe (Basic), clé d’API ou client OAuth2. Seule sa référence est enregistrée ; l’appel part du serveur.',
-    refImportRestSecretGone: '{{secret}} (supprimé)',
+    refImportRestSecretGone: '{{secret}} (indisponible)',
     refImportRestSecretMissing:
-      'Le secret « {{secret}} » n’existe plus : ni l’essai ni l’import ne partent. Choisissez un autre secret ou recréez-le.',
+      'Le secret « {{secret}} » n’existe plus ou ne vous est pas accessible : ni l’essai ni l’import ne partent. Choisissez un autre secret, ou demandez à l’administrateur de le partager.',
     refImportRestSecretKind: 'Type de secret',
     refImportRestSecretKind_api_token: 'Jeton d’API (Bearer)',
     refImportRestSecretKind_api_basic: 'Identifiant et mot de passe (Basic)',
@@ -5818,7 +5832,8 @@ export const fr = {
       import_rest_authorization_header: 'L’en-tête « {{field}} » est refusé : l’authentification vient du secret choisi.',
       import_rest_format_required: 'Cet import n’est pas au format « API REST ».',
       import_rest_contract_not_openapi: 'Le contrat « {{key}} » n’est pas un contrat OpenAPI.',
-      import_rest_secret_missing: 'Le secret « {{secret}} » n’existe plus : aucun appel n’est parti, rien n’est importé.',
+      import_rest_secret_missing:
+        'Le secret « {{secret}} » n’existe plus ou ne vous est pas accessible : aucun appel n’est parti, rien n’est importé.',
       import_rest_secret_unsupported:
         'Le secret « {{secret}} » (catégorie {{category}}) ne peut pas authentifier un appel d’API : choisissez un jeton d’API (Bearer), un identifiant et mot de passe (Basic), une clé d’API ou un client OAuth2.',
       import_rest_status:

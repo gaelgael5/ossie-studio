@@ -1,0 +1,172 @@
+"""Qui peut choisir, et utiliser, un secret (ticket 8b109524).
+
+Trois sortes de secrets :
+
+- le secret **d'une personne** (`owner_id`) : elle seule le voit, le choisit, le modifie
+  et le supprime ;
+- le secret **sans propriétaire** : réservé à l'administrateur des secrets (capacités
+  `secrets:read` / `secrets:write`). C'est le cas de tous les secrets d'avant le ticket ;
+- le secret sans propriétaire **partagé** par l'administrateur (`shared`) : toute personne
+  connectée peut le choisir, jamais voir sa valeur ; l'administrateur seul le modifie.
+
+Deux familles d'usages :
+
+- les **objets de l'application** (`usages.SECRET_USAGES` : connexions aux forges et aux
+  bases, connecteurs OIDC, serveur de mail, réglage d'un compagnon, flux surveillés).
+  Réglés en administration, ils servent tout le monde et tournent sans personne au nom de
+  qui agir (connexion anonyme, tâche de fond, collecte). Ils n'acceptent qu'un secret
+  **sans propriétaire** que l'appelant peut choisir (`db_application_secret`). Une fois
+  enregistré, ce secret est celui de l'objet : `service.resolve_secret_value` le lit pour
+  l'application, et retirer le partage empêche seulement de le choisir de nouveau ;
+- les **usages faits au nom d'une personne** (les imports par API aujourd'hui, les
+  connexions du lot 2 des compagnons demain). Ils acceptent aussi le secret de la
+  personne, et le secret est vérifié **à chaque utilisation**, pour la personne qui agit
+  (`db_usable_secret`, `resolve_secret_value_for`). Retirer le partage ou supprimer le
+  secret donne donc une erreur explicite à l'utilisation suivante.
+
+Un secret que l'appelant ne peut pas choisir répond partout comme un slug inconnu : son
+existence n'est pas révélée.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+import asyncpg
+
+from ossie_studio.crypto import CryptoService, SecretValue
+from ossie_studio.models import Secret, User
+from ossie_studio.profiles.service import load_capabilities
+from ossie_studio.secretstore.service import (
+    SecretNotFoundError,
+    db_get_secret,
+    decrypt_secret,
+)
+from ossie_studio.secretstore.usages import db_delete_secret_if_unused
+
+
+@dataclass(frozen=True)
+class SecretActor:
+    """La personne au nom de qui un secret est choisi ou utilisé."""
+
+    user_id: uuid.UUID
+    # Administrateur des secrets : voit et choisit les secrets sans propriétaire. Une des
+    # deux capacités suffit (elles sont indépendantes : qui crée un secret avec « + » doit
+    # pouvoir le choisir aussitôt, même sans `secrets:read`).
+    admin: bool
+    # Peut modifier et supprimer un secret sans propriétaire (`secrets:write`).
+    admin_write: bool
+
+
+async def secret_actor(conn: asyncpg.Connection, user: User) -> SecretActor:
+    """Les droits de la personne sur les secrets, relus à chaque requête. Les capacités
+    `secrets:*` sont globales : l'espace de la route n'y change rien."""
+    held = await load_capabilities(conn, user)
+    write = "secrets:write" in held
+    return SecretActor(user.id, admin="secrets:read" in held or write, admin_write=write)
+
+
+def can_select(secret: Secret, actor: SecretActor, *, personal: bool) -> bool:
+    """`actor` peut-il choisir ce secret ? `personal` : pour un usage fait à son nom (il
+    accepte alors son propre secret) ; faux : pour un objet de l'application, qui ne prend
+    qu'un secret sans propriétaire."""
+    if secret.owner_id is not None:
+        return personal and secret.owner_id == actor.user_id
+    return secret.shared is True or actor.admin
+
+
+def can_use(secret: Secret, actor: SecretActor, *, saved: bool = False) -> bool:
+    """`actor` peut-il utiliser ce secret, pour un usage fait à son nom ? Oui s'il peut le
+    choisir.
+
+    Tolérance, EN ATTENTE D'UNE DÉCISION DE GAEL (rapport du ticket 8b109524) : un secret
+    d'avant le ticket, dont le partage n'a jamais été réglé (`shared` nul), reste
+    utilisable par une référence **déjà enregistrée** (`saved`). Des imports par API
+    existants citent un secret de l'administrateur et sont lancés par des personnes qui
+    ne le sont pas : appliquer la règle les casserait. Dès que l'administrateur règle le
+    partage de ce secret (partage, puis retrait), la règle s'applique sans tolérance."""
+    if can_select(secret, actor, personal=True):
+        return True
+    return saved and secret.owner_id is None and secret.shared is None
+
+
+async def db_list_selectable_secrets(
+    conn: asyncpg.Connection, actor: SecretActor, category: str = "", *, personal: bool
+) -> list[Secret]:
+    """Les secrets que `actor` peut choisir (`can_select`), d'une catégorie ou de toutes."""
+    rows = await conn.fetch(
+        "SELECT * FROM secrets WHERE ($1 = '' OR category = $1) AND ("
+        "(owner_id IS NULL AND (shared IS TRUE OR $2)) OR ($3 AND owner_id = $4)"
+        ") ORDER BY slug",
+        category,
+        actor.admin,
+        personal,
+        actor.user_id,
+    )
+    return [Secret.from_row(row) for row in rows]
+
+
+async def db_application_secret(
+    conn: asyncpg.Connection, user: User, slug: str, *, saved: str | None = None
+) -> Secret | None:
+    """Le secret qu'un objet de l'application peut enregistrer : un secret sans
+    propriétaire que `user` peut choisir. `saved` : le slug déjà enregistré sur l'objet ;
+    inchangé, il n'est pas choisi de nouveau et reste accepté. None sinon, comme pour un
+    slug inconnu."""
+    secret = await db_get_secret(conn, slug)
+    if secret is None or secret.owner_id is not None:
+        return None
+    if slug == saved:
+        return secret
+    return secret if can_select(secret, await secret_actor(conn, user), personal=False) else None
+
+
+async def db_application_choices(
+    conn: asyncpg.Connection, user: User, category: str, *, saved: Iterable[str | None] = ()
+) -> list[dict[str, str]]:
+    """Les secrets d'une catégorie qu'un écran d'administration propose pour un objet de
+    l'application : slug et libellé, jamais de valeur. Les secrets déjà enregistrés
+    (`saved`) restent dans la liste, pour que l'écran montre le réglage en place ; si
+    `user` ne peut pas les choisir, leur libellé n'est pas donné (le slug, déjà connu de
+    l'écran, en tient lieu)."""
+    secrets = await db_list_selectable_secrets(
+        conn, await secret_actor(conn, user), category, personal=False
+    )
+    choices = [{"slug": s.slug, "label": s.label} for s in secrets]
+    listed = {choice["slug"] for choice in choices}
+    for slug in dict.fromkeys(s for s in saved if s and s not in listed):
+        choices.append({"slug": slug, "label": slug})
+    return choices
+
+
+async def db_usable_secret(
+    conn: asyncpg.Connection, actor: SecretActor, slug: str, *, saved: bool = False
+) -> Secret | None:
+    """Le secret d'un usage fait au nom de `actor` (`can_use`) ; None s'il n'existe pas ou
+    ne lui est pas (ou plus) accessible."""
+    secret = await db_get_secret(conn, slug)
+    return secret if secret is not None and can_use(secret, actor, saved=saved) else None
+
+
+async def resolve_secret_value_for(
+    conn: asyncpg.Connection, crypto: CryptoService, slug: str, actor: SecretActor
+) -> SecretValue:
+    """La valeur d'un secret pour un usage fait au nom de `actor`, sous le type opaque.
+    Secret inconnu, secret d'un autre, partage retiré : `SecretNotFoundError`, la même
+    erreur explicite dans les trois cas (jamais une valeur vide)."""
+    secret = await db_usable_secret(conn, actor, slug)
+    if secret is None:
+        raise SecretNotFoundError(slug)
+    return decrypt_secret(crypto, secret)
+
+
+async def db_remove_secret_with_object(conn: asyncpg.Connection, user: User, slug: str) -> str:
+    """Suppression d'un secret demandée avec celle de l'objet qui le désignait (connexion,
+    connecteur OIDC) : « deleted », « in_use », « not_found », ou « kept » si `user` n'a
+    pas le droit de supprimer ce secret (`secrets:write`) — un secret sans propriétaire,
+    partagé ou non, ne part que par la main de l'administrateur."""
+    if not (await secret_actor(conn, user)).admin_write:
+        return "kept"
+    return await db_delete_secret_if_unused(conn, slug)

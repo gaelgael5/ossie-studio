@@ -22,7 +22,8 @@ from ossie_studio.errors import ApiError
 from ossie_studio.mail import service
 from ossie_studio.mail.preview import preview
 from ossie_studio.mail.service import MailError, MailServer
-from ossie_studio.secretstore.service import db_list_secrets_by_category
+from ossie_studio.models import User
+from ossie_studio.secretstore.access import db_application_choices
 
 router = APIRouter(prefix="/api/mail")
 
@@ -49,8 +50,11 @@ def _error(exc: MailError) -> ApiError:
     return ApiError(f"mail_{exc.code}", status_code=exc.status, **exc.detail)
 
 
-async def _payload(conn: Any, server: MailServer) -> dict[str, Any]:
-    secrets = await db_list_secrets_by_category(conn, service.LISTMONK_CATEGORY)
+async def _payload(conn: Any, server: MailServer, user: User) -> dict[str, Any]:
+    # Les secrets Listmonk que `user` peut choisir (ticket 8b109524), et celui en place.
+    secrets = await db_application_choices(
+        conn, user, service.LISTMONK_CATEGORY, saved=[server.secret_slug]
+    )
     sync = await service.db_template_sync(conn)
     return {
         "enabled": server.enabled,
@@ -59,7 +63,7 @@ async def _payload(conn: Any, server: MailServer) -> dict[str, Any]:
         "from_email": server.from_email,
         "from_name": server.from_name,
         # Les identifiants à choisir : slug et libellé, jamais la valeur.
-        "secrets": [{"slug": s.slug, "label": s.label} for s in secrets],
+        "secrets": secrets,
         "templates": {
             "expected": len(sync),
             # Synchronisé : poussé ET inchangé depuis. Un modèle qui a changé depuis sa
@@ -78,8 +82,8 @@ def _iso(moment: datetime | None) -> str | None:
 
 
 @router.get("/server")
-async def get_server(conn: ConnDep, _user: SettingsRead) -> dict[str, Any]:
-    return await _payload(conn, await service.db_get_server(conn))
+async def get_server(conn: ConnDep, user: SettingsRead) -> dict[str, Any]:
+    return await _payload(conn, await service.db_get_server(conn), user)
 
 
 @router.put("/server")
@@ -91,7 +95,7 @@ async def save_server(conn: ConnDep, user: SettingsWrite, body: ServerBody) -> d
         from_email=body.from_email.strip(),
         from_name=body.from_name.strip(),
     )
-    errors = await service.check_server(conn, server)
+    errors = await service.check_server(conn, server, user)
     if errors:
         raise ApiError("invalid_request", status_code=400, fields=errors)
     # Pas de clé « secret… » : le journal d'audit les refuse par principe, même un slug.
@@ -99,19 +103,23 @@ async def save_server(conn: ConnDep, user: SettingsWrite, body: ServerBody) -> d
     async with audited(conn, user, UPDATED, "mail_server", "listmonk", "Serveur de mail", detail):
         await service.db_save_server(conn, server, user.id)
     # Désactivé : les fonctions qui en dépendent cessent d'être proposées (ticket 3).
-    return await _payload(conn, server)
+    return await _payload(conn, server, user)
 
 
 @router.post("/server/test")
 async def test_server(
-    conn: ConnDep, crypto: CryptoDep, http: HttpDep, _user: SettingsWrite, body: ServerBody
+    conn: ConnDep, crypto: CryptoDep, http: HttpDep, user: SettingsWrite, body: ServerBody
 ) -> dict[str, Any]:
-    """Teste le réglage SAISI (pas forcément enregistré) : on éprouve avant d'enregistrer."""
+    """Teste le réglage SAISI (pas forcément enregistré) : on éprouve avant d'enregistrer.
+    Le secret saisi part vers l'adresse saisie : l'appelant doit avoir le droit de le
+    choisir (ticket 8b109524), sinon il répond comme un secret inconnu."""
     server = MailServer(
         enabled=True,
         url=service.normalized_url(body.url),
         secret_slug=(body.secret_slug or "").strip() or None,
     )
+    if server.secret_slug and not await service.db_listmonk_secret(conn, user, server.secret_slug):
+        raise _error(MailError("secret_invalid"))
     try:
         await service.test_connection(conn, crypto, http, server)
     except MailError as exc:
@@ -132,7 +140,7 @@ async def sync_templates(
             entry.detail = counts
     except MailError as exc:
         raise _error(exc) from None
-    return {**counts, **(await _payload(conn, server))}
+    return {**counts, **(await _payload(conn, server, user))}
 
 
 @router.get("/templates")

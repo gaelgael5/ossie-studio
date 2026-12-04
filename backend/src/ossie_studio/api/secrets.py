@@ -1,24 +1,45 @@
+"""Les secrets : ceux de l'administrateur, et ceux de chacun (ticket 8b109524).
+
+- `/api/secrets` : les secrets **sans propriétaire**, gérés par l'administrateur des
+  secrets (`secrets:read` / `secrets:write`), qui peut partager un secret avec tout le
+  monde (`PUT …/{slug}/shared`). Le secret d'une personne y répond comme un slug inconnu.
+- `/api/me/secrets` : « Mes secrets », pour toute personne connectée, sans capacité. Elle
+  crée, voit, modifie et supprime **ses** secrets ; celui d'un autre, ou de
+  l'administrateur, y répond comme un slug inconnu.
+- `/api/me/secrets/choices` : ce qu'un écran propose au choix — les secrets de la
+  personne, les secrets partagés et, pour l'administrateur, les secrets sans propriétaire
+  (`secretstore/access.py`).
+
+La valeur d'un secret n'est jamais renvoyée, partagé ou non. Chaque changement est une
+ligne du journal d'audit, sans la valeur.
+"""
+
 from __future__ import annotations
 
 import asyncio
 import base64
 import binascii
-from typing import Annotated
+import uuid
+from typing import Annotated, Literal
 
+import asyncpg
 import structlog
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
-from ossie_studio.api.common import SecretsRead, SecretsWrite
+from ossie_studio.api.common import CurrentUser, SecretsRead, SecretsWrite
 from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.deps import ConnDep, get_crypto
 from ossie_studio.errors import ApiError
-from ossie_studio.models import Secret
+from ossie_studio.models import Secret, User
+from ossie_studio.secretstore.access import db_list_selectable_secrets, secret_actor
 from ossie_studio.secretstore.categories import (
+    PERSONAL_CATEGORIES,
     SECRET_CATEGORIES,
     SECRET_CATEGORY_INPUTS,
     is_known_category,
+    is_personal_category,
 )
 from ossie_studio.secretstore.forms import combined_value, validate_new_secret, validate_value
 from ossie_studio.secretstore.service import (
@@ -26,10 +47,10 @@ from ossie_studio.secretstore.service import (
     SecretSlugTakenError,
     db_create_secret,
     db_delete_secret,
-    db_get_secret,
+    db_get_owned_secret,
     db_list_secrets,
-    db_list_secrets_by_category,
     db_replace_secret_value,
+    db_set_secret_shared,
     db_update_secret_label,
 )
 from ossie_studio.secretstore.usages import (
@@ -40,7 +61,9 @@ from ossie_studio.secretstore.usages import (
 
 log = structlog.get_logger(__name__)
 
+# Les secrets sans propriétaire (administrateur) et les secrets de chacun.
 router = APIRouter(prefix="/api/secrets")
+my_router = APIRouter(prefix="/api/me/secrets")
 
 CryptoDep = Annotated[CryptoService, Depends(get_crypto)]
 
@@ -129,6 +152,11 @@ class SecretLabelBody(BaseModel):
     label: str = ""
 
 
+class SecretSharedBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    shared: bool
+
+
 def _payload(secret: Secret) -> dict[str, object]:
     # La valeur n'est jamais renvoyée, ni chiffrée ni claire.
     return {
@@ -136,30 +164,32 @@ def _payload(secret: Secret) -> dict[str, object]:
         "label": secret.label,
         "category": secret.category,
         "updated_at": secret.updated_at.isoformat(),
+        # Partagé avec tout le monde par l'administrateur (jamais le secret d'une personne).
+        "shared": secret.shared is True,
     }
 
 
-@router.get("")
-async def list_secrets(conn: ConnDep, _: SecretsRead, category: str = "") -> dict[str, object]:
-    # Filtre optionnel par catégorie (pour alimenter les listes déroulantes des
-    # popups de connexion) ; catégorie inconnue → refus explicite.
-    if category.strip():
-        if not is_known_category(category):
-            raise ApiError("secret_category_unknown", status_code=400, category=category)
-        secrets = await db_list_secrets_by_category(conn, category)
-    else:
-        secrets = await db_list_secrets(conn)
-    rows = [{**_payload(s), "used_by": await db_count_secret_usages(conn, s.slug)} for s in secrets]
-    return {
-        "secrets": rows,
-        "categories": SECRET_CATEGORIES,
-        "category_inputs": SECRET_CATEGORY_INPUTS,
-    }
+def _owner_detail(owner_id: uuid.UUID | None) -> dict[str, object]:
+    """Ce que le journal d'audit ajoute pour le secret d'une personne."""
+    return {"personal": True} if owner_id is not None else {}
 
 
-@router.post("", status_code=201)
-async def create_secret(
-    conn: ConnDep, crypto: CryptoDep, user: SecretsWrite, body: SecretCreate
+def _require_known_category(category: str) -> None:
+    if category.strip() and not is_known_category(category):
+        raise ApiError("secret_category_unknown", status_code=400, category=category)
+
+
+# Les gestes sont les mêmes pour l'administrateur (`owner_id` nul : les secrets sans
+# propriétaire) et pour chacun (`owner_id` : les siens). Le secret d'un autre propriétaire
+# répond comme un slug inconnu.
+
+
+async def _create(
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    user: User,
+    body: SecretCreate,
+    owner_id: uuid.UUID | None,
 ) -> dict[str, object]:
     slug = body.slug.strip()
     # Pour une catégorie « keyfile », la valeur stockée est la clé ouverte.
@@ -177,23 +207,39 @@ async def create_secret(
         verified = await _verified_identity(body.category, value, body.verify)
     try:
         # Jamais la valeur dans l'audit : le slug, le libellé et la catégorie.
-        async with audited(
-            conn, user, CREATED, "secret", slug, body.label.strip(), {"category": body.category}
-        ):
+        detail = {"category": body.category, **_owner_detail(owner_id)}
+        async with audited(conn, user, CREATED, "secret", slug, body.label.strip(), detail):
             secret = await db_create_secret(
-                conn, slug, body.label.strip(), body.category, crypto.encrypt(SecretValue(value))
+                conn,
+                slug,
+                body.label.strip(),
+                body.category,
+                crypto.encrypt(SecretValue(value)),
+                owner_id,
             )
     except SecretSlugTakenError:
+        # Le slug est unique dans toute la table : le refus ne dit rien d'autre du secret
+        # qui le porte (ni propriétaire, ni libellé, ni catégorie).
         raise ApiError("secret_slug_taken", status_code=409, slug=slug) from None
-    log.info("secret_created", slug=slug, category=body.category, verified=bool(verified))
+    log.info(
+        "secret_created",
+        slug=slug,
+        category=body.category,
+        verified=bool(verified),
+        personal=owner_id is not None,
+    )
     return {**_payload(secret), **verified}
 
 
-@router.put("/{slug}/value")
-async def replace_value(
-    conn: ConnDep, crypto: CryptoDep, user: SecretsWrite, slug: str, body: SecretValueBody
+async def _replace_value(
+    conn: asyncpg.Connection,
+    crypto: CryptoService,
+    user: User,
+    slug: str,
+    body: SecretValueBody,
+    owner_id: uuid.UUID | None,
 ) -> dict[str, object]:
-    current = await db_get_secret(conn, slug)
+    current = await db_get_owned_secret(conn, slug, owner_id)
     if current is None:
         raise ApiError("secret_not_found", status_code=404, slug=slug)
     value, errors = combined_value(current.category, body.username, body.value)
@@ -201,10 +247,11 @@ async def replace_value(
     if errors:
         raise ApiError("invalid_request", status_code=400, fields=errors)
     try:
-        async with audited(
-            conn, user, UPDATED, "secret", slug, detail={"change": "value_replaced"}
-        ) as entry:
-            secret = await db_replace_secret_value(conn, slug, crypto.encrypt(SecretValue(value)))
+        detail = {"change": "value_replaced", **_owner_detail(owner_id)}
+        async with audited(conn, user, UPDATED, "secret", slug, detail=detail) as entry:
+            secret = await db_replace_secret_value(
+                conn, slug, crypto.encrypt(SecretValue(value)), owner_id
+            )
             reset = await db_reset_status_for_secret(conn, slug)
             entry.object_label = secret.label
     except SecretNotFoundError:
@@ -213,32 +260,166 @@ async def replace_value(
     return _payload(secret)
 
 
-@router.put("/{slug}/label")
-async def update_label(
-    conn: ConnDep, user: SecretsWrite, slug: str, body: SecretLabelBody
+async def _update_label(
+    conn: asyncpg.Connection,
+    user: User,
+    slug: str,
+    body: SecretLabelBody,
+    owner_id: uuid.UUID | None,
 ) -> dict[str, object]:
     if not body.label.strip():
         raise ApiError("invalid_request", status_code=400, fields=["label_required"])
     try:
-        async with audited(
-            conn, user, UPDATED, "secret", slug, body.label.strip(), {"change": "label"}
-        ):
-            secret = await db_update_secret_label(conn, slug, body.label.strip())
+        detail = {"change": "label", **_owner_detail(owner_id)}
+        async with audited(conn, user, UPDATED, "secret", slug, body.label.strip(), detail):
+            secret = await db_update_secret_label(conn, slug, body.label.strip(), owner_id)
     except SecretNotFoundError:
         raise ApiError("secret_not_found", status_code=404, slug=slug) from None
     return _payload(secret)
 
 
-@router.delete("/{slug}", status_code=204)
-async def delete_secret(conn: ConnDep, user: SecretsWrite, slug: str) -> None:
+async def _delete(
+    conn: asyncpg.Connection, user: User, slug: str, owner_id: uuid.UUID | None
+) -> None:
+    # Le secret d'un autre propriétaire : introuvable, avant de rien dire de ses usages.
+    if await db_get_owned_secret(conn, slug, owner_id) is None:
+        raise ApiError("secret_not_found", status_code=404, slug=slug)
     # Supprimer un secret utilisé casserait silencieusement les objets qui le
     # désignent : on refuse, en disant combien l'utilisent.
     usages = await db_list_secret_usages(conn, slug)
     if usages:
         raise ApiError("secret_in_use", status_code=409, slug=slug, count=len(usages))
-    async with audited(conn, user, DELETED, "secret", slug) as entry:
-        deleted = await db_delete_secret(conn, slug)
+    async with audited(
+        conn, user, DELETED, "secret", slug, detail=_owner_detail(owner_id)
+    ) as entry:
+        deleted = await db_delete_secret(conn, slug, owner_id)
         entry.skip = not deleted
     if not deleted:
         raise ApiError("secret_not_found", status_code=404, slug=slug)
     log.info("secret_deleted", slug=slug)
+
+
+# --- L'administrateur : les secrets sans propriétaire ------------------------------------
+
+
+@router.get("")
+async def list_secrets(conn: ConnDep, _: SecretsRead, category: str = "") -> dict[str, object]:
+    # Filtre optionnel par catégorie ; catégorie inconnue → refus explicite.
+    _require_known_category(category)
+    secrets = await db_list_secrets(conn, None, category.strip())
+    rows = [{**_payload(s), "used_by": await db_count_secret_usages(conn, s.slug)} for s in secrets]
+    return {
+        "secrets": rows,
+        "categories": SECRET_CATEGORIES,
+        "category_inputs": SECRET_CATEGORY_INPUTS,
+    }
+
+
+@router.post("", status_code=201)
+async def create_secret(
+    conn: ConnDep, crypto: CryptoDep, user: SecretsWrite, body: SecretCreate
+) -> dict[str, object]:
+    return await _create(conn, crypto, user, body, None)
+
+
+@router.put("/{slug}/value")
+async def replace_value(
+    conn: ConnDep, crypto: CryptoDep, user: SecretsWrite, slug: str, body: SecretValueBody
+) -> dict[str, object]:
+    return await _replace_value(conn, crypto, user, slug, body, None)
+
+
+@router.put("/{slug}/label")
+async def update_label(
+    conn: ConnDep, user: SecretsWrite, slug: str, body: SecretLabelBody
+) -> dict[str, object]:
+    return await _update_label(conn, user, slug, body, None)
+
+
+@router.put("/{slug}/shared")
+async def set_shared(
+    conn: ConnDep, user: SecretsWrite, slug: str, body: SecretSharedBody
+) -> dict[str, object]:
+    """Partage un secret sans propriétaire avec tout le monde, ou retire ce partage.
+    Partagé : toute personne connectée peut le choisir, sans jamais voir sa valeur.
+    Retiré : il redevient réservé à l'administrateur, et les usages faits au nom d'une
+    autre personne répondent par une erreur explicite à leur utilisation suivante."""
+    try:
+        detail = {"change": "shared" if body.shared else "unshared"}
+        async with audited(conn, user, UPDATED, "secret", slug, detail=detail) as entry:
+            secret = await db_set_secret_shared(conn, slug, body.shared)
+            entry.object_label = secret.label
+    except SecretNotFoundError:
+        raise ApiError("secret_not_found", status_code=404, slug=slug) from None
+    log.info("secret_sharing_changed", slug=slug, shared=body.shared)
+    return _payload(secret)
+
+
+@router.delete("/{slug}", status_code=204)
+async def delete_secret(conn: ConnDep, user: SecretsWrite, slug: str) -> None:
+    await _delete(conn, user, slug, None)
+
+
+# --- Chacun : « Mes secrets » --------------------------------------------------------------
+
+
+@my_router.get("")
+async def list_my_secrets(conn: ConnDep, user: CurrentUser) -> dict[str, object]:
+    secrets = await db_list_secrets(conn, user.id)
+    return {
+        "secrets": [_payload(s) for s in secrets],
+        # Les seules catégories qu'une personne peut posséder (`PERSONAL_CATEGORIES`).
+        "categories": {slug: SECRET_CATEGORIES[slug] for slug in PERSONAL_CATEGORIES},
+        "category_inputs": {slug: SECRET_CATEGORY_INPUTS[slug] for slug in PERSONAL_CATEGORIES},
+    }
+
+
+@my_router.get("/choices")
+async def list_secret_choices(
+    conn: ConnDep,
+    user: CurrentUser,
+    category: str = "",
+    usage: Literal["person", "application"] = "person",
+) -> dict[str, object]:
+    """Les secrets qu'un écran propose au choix. `usage` : « person » pour un usage fait
+    au nom de la personne (les siens, les secrets partagés et, pour l'administrateur, les
+    secrets sans propriétaire) ; « application » pour un objet réglé en administration,
+    qui ne prend qu'un secret sans propriétaire (les mêmes, sans les siens)."""
+    _require_known_category(category)
+    actor = await secret_actor(conn, user)
+    secrets = await db_list_selectable_secrets(
+        conn, actor, category.strip(), personal=usage == "person"
+    )
+    return {
+        "secrets": [{**_payload(s), "mine": s.owner_id is not None} for s in secrets],
+        "categories": SECRET_CATEGORIES,
+        "category_inputs": SECRET_CATEGORY_INPUTS,
+    }
+
+
+@my_router.post("", status_code=201)
+async def create_my_secret(
+    conn: ConnDep, crypto: CryptoDep, user: CurrentUser, body: SecretCreate
+) -> dict[str, object]:
+    if is_known_category(body.category) and not is_personal_category(body.category):
+        raise ApiError("invalid_request", status_code=400, fields=["secret_category_not_personal"])
+    return await _create(conn, crypto, user, body, user.id)
+
+
+@my_router.put("/{slug}/value")
+async def replace_my_value(
+    conn: ConnDep, crypto: CryptoDep, user: CurrentUser, slug: str, body: SecretValueBody
+) -> dict[str, object]:
+    return await _replace_value(conn, crypto, user, slug, body, user.id)
+
+
+@my_router.put("/{slug}/label")
+async def update_my_label(
+    conn: ConnDep, user: CurrentUser, slug: str, body: SecretLabelBody
+) -> dict[str, object]:
+    return await _update_label(conn, user, slug, body, user.id)
+
+
+@my_router.delete("/{slug}", status_code=204)
+async def delete_my_secret(conn: ConnDep, user: CurrentUser, slug: str) -> None:
+    await _delete(conn, user, slug, user.id)

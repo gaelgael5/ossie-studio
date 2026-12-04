@@ -84,6 +84,7 @@ from ossie_studio.api.referentiels import router as api_referentiels_router
 from ossie_studio.api.referentiels_read import router as api_referentiels_read_router
 from ossie_studio.api.relation_profiles import router as api_relation_profiles_router
 from ossie_studio.api.reviews import router as api_reviews_router
+from ossie_studio.api.secrets import my_router as api_my_secrets_router
 from ossie_studio.api.secrets import router as api_secrets_router
 from ossie_studio.api.session import router as api_session_router
 from ossie_studio.api.shelf import router as api_shelf_router
@@ -302,6 +303,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_session_router)
     app.include_router(api_licences_router)
     app.include_router(api_secrets_router)
+    app.include_router(api_my_secrets_router)
     app.include_router(api_mail_router)
     app.include_router(api_signup_settings_router)
     app.include_router(api_signup_domain_rules_router)

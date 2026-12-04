@@ -36,12 +36,8 @@ from ossie_studio.forges.base import ForgeError, commits_behind, repo_path
 from ossie_studio.forges.registry import get_strategy, is_known_forge
 from ossie_studio.models import Connection, User
 from ossie_studio.profiles.service import load_capabilities
-from ossie_studio.secretstore.service import (
-    SecretNotFoundError,
-    db_get_secret,
-    db_list_secrets_by_category,
-    resolve_secret_value,
-)
+from ossie_studio.secretstore.access import db_application_choices, db_application_secret
+from ossie_studio.secretstore.service import SecretNotFoundError, resolve_secret_value
 from ossie_studio.sources.download import SourceDownloader, SourceDownloadError
 from ossie_studio.spaces.branch_service import db_get_base
 from ossie_studio.spaces.gitcli import git_env, run_git
@@ -299,14 +295,18 @@ def next_check(
 
 async def validate_settings(
     conn: asyncpg.Connection,
+    user: User,
     *,
     enabled: bool,
     interval_minutes: int,
     feed_secret_slug: str | None,
+    saved_feed_secret_slug: str | None,
     forge: str | None,
 ) -> str | None:
     """Valide le réglage d'un flux AVANT d'écrire ; rend le jeton de flux à garder (None
-    pour une forge qui lit avec la connexion)."""
+    pour une forge qui lit avec la connexion). Le jeton déjà enregistré reste accepté ;
+    un autre doit pouvoir être choisi par `user` (ticket 8b109524), sinon il est refusé
+    comme un slug inconnu."""
     if interval_minutes < MIN_INTERVAL_MINUTES:
         raise ApiError("watch_interval_too_short", status_code=400, minimum=MIN_INTERVAL_MINUTES)
     if interval_minutes > MAX_INTERVAL_MINUTES:
@@ -323,7 +323,7 @@ async def validate_settings(
                 "invalid_request", status_code=400, fields=["watch_feed_secret_required"]
             )
         return None
-    secret = await db_get_secret(conn, slug)
+    secret = await db_application_secret(conn, user, slug, saved=saved_feed_secret_slug)
     if secret is None or secret.category != category:
         raise ApiError("invalid_request", status_code=400, fields=["watch_feed_secret_invalid"])
     return slug
@@ -355,17 +355,18 @@ async def watch_payload(
     *,
     forge: str | None,
     can_edit: bool,
+    user: User,
 ) -> dict[str, object]:
     """Le bloc « Surveillance » d'une fiche : réglage, dernière vérification, et pour
-    GitLab les jetons de flux au choix (slug et libellé, jamais de valeur)."""
+    GitLab les jetons de flux au choix (slug et libellé, jamais de valeur) : ceux que
+    `user` a le droit de choisir (ticket 8b109524), et celui déjà en place."""
     category = (
         get_strategy(forge).watch_secret_category() if forge and is_known_forge(forge) else None
     )
     feed_secrets = (
-        [
-            {"slug": s.slug, "label": s.label}
-            for s in await db_list_secrets_by_category(conn, category)
-        ]
+        await db_application_choices(
+            conn, user, category, saved=[watch.feed_secret_slug if watch else None]
+        )
         if category and can_edit
         else []
     )

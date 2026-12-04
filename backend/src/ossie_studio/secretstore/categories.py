@@ -31,6 +31,15 @@ SECRET_CATEGORIES: dict[str, str] = {
     "api_oauth2_client": "Client OAuth2 (client credentials)",
 }
 
+# Catégories qu'une personne peut posséder (« Mes secrets », ticket 8b109524) : celles
+# des usages faits **au nom d'une personne**, les seuls à accepter son propre secret
+# (`secretstore/access.py`). Aujourd'hui les imports par API (`imports/rest.py`,
+# `SECRET_AUTH`). Les autres catégories ne servent qu'aux objets réglés en administration
+# (connexions, OIDC, serveur de mail…), qui n'acceptent qu'un secret sans propriétaire :
+# un secret personnel de ces catégories ne servirait à rien. Un ticket qui ajoute un usage
+# fait au nom d'une personne (lot 2 des compagnons) ajoute sa catégorie ici.
+PERSONAL_CATEGORIES: tuple[str, ...] = ("api_token", "api_basic", "api_key", "api_oauth2_client")
+
 USER_TOKEN = "user_token"  # noqa: S105 — nom d'une forme de saisie, pas un secret
 
 # Forme de saisie de la valeur, par catégorie. « masked » : un champ texte
@@ -54,3 +63,7 @@ SECRET_CATEGORY_INPUTS["api_oauth2_client"] = USER_TOKEN
 
 def is_known_category(slug: str) -> bool:
     return slug in SECRET_CATEGORIES
+
+
+def is_personal_category(slug: str) -> bool:
+    return slug in PERSONAL_CATEGORIES

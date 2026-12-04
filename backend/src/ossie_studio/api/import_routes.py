@@ -120,7 +120,7 @@ from ossie_studio.imports.rest_request import (
     parse_request,
 )
 from ossie_studio.imports.target import ImportTarget
-from ossie_studio.secretstore.service import db_get_secret
+from ossie_studio.secretstore.access import db_usable_secret, secret_actor
 
 MAX_EXAMPLE_BYTES = 5 * 1024 * 1024
 MAX_IMPORT_BYTES = 10 * 1024 * 1024
@@ -287,6 +287,12 @@ def _summary(imp: Import, last: LastImport | None) -> dict[str, Any]:
 # L'appel part toujours du serveur (Tester, essai, import) : le secret, désigné par son
 # slug, n'est déchiffré qu'ici, au moment de l'appel, et n'est jamais renvoyé. Les deux
 # formats partagent ces aides ; seuls la requête, le contrat attendu et l'appel diffèrent.
+#
+# L'import est un usage fait **au nom de la personne** qui le règle ou le lance (ticket
+# 8b109524, `secretstore/access.py`) : elle peut y choisir son propre secret, un secret
+# partagé ou, administratrice des secrets, un secret sans propriétaire ; et le secret est
+# vérifié pour elle à chaque appel. Un secret qu'elle ne peut pas utiliser (celui d'un
+# autre, un partage retiré) répond comme un secret supprimé : `import_rest_secret_missing`.
 
 # Le format de contrat que chaque format d'API lit, et le refus d'un autre.
 _CONTRACT_FORMAT: dict[str, tuple[str, str]] = {
@@ -317,12 +323,17 @@ def _rest_fields(decl: ImportDeclaration) -> dict[str, Any]:
     }
 
 
-async def _rest_state(conn: Any, decl: ImportDeclaration) -> dict[str, Any]:
-    """Le secret désigné existe-t-il encore, et l'appel sait-il le porter ? Les catégories
-    utilisables, pour la liste de l'écran. Jamais la valeur."""
+async def _rest_state(conn: Any, user: Any, decl: ImportDeclaration) -> dict[str, Any]:
+    """Le secret désigné existe-t-il encore **pour `user`** (il peut l'utiliser), et l'appel
+    sait-il le porter ? Les catégories utilisables, pour la liste de l'écran. Jamais la
+    valeur."""
     if decl.format not in API_FORMATS:
         return {}
-    found = await db_get_secret(conn, decl.secret) if decl.secret else None
+    found = (
+        await db_usable_secret(conn, await secret_actor(conn, user), decl.secret, saved=True)
+        if decl.secret
+        else None
+    )
     return {
         "secret_missing": bool(decl.secret) and found is None,
         "secret_category": found.category if found is not None else None,
@@ -369,6 +380,9 @@ class _RestCall:
     request: ApiRequest
     secret: str
     contract: str = ""
+    # Le secret est celui que la déclaration enregistrée cite déjà (et non un secret
+    # affiché, pas encore enregistré) : voir la tolérance de `access.can_use`.
+    secret_saved: bool = True
     # GraphQL : le schéma du contrat, qui valide la requête avant l'appel (sans contrat :
     # la syntaxe seule, vérifiée à la lecture de la requête).
     schema: GraphQLSchema | None = None
@@ -393,6 +407,7 @@ def _rest_settings(decl: ImportDeclaration, shown: RestBody | None) -> _RestCall
             _api_request(decl.format, shown.request),
             shown.secret.strip(),
             shown.contract.strip(),
+            secret_saved=shown.secret.strip() == decl.secret,
             pagination=_api_pagination(decl.format, shown.pagination),
             auth=_api_auth(shown.auth),
         )
@@ -442,16 +457,17 @@ def _api_read(
 
 
 async def _rest_fetch(
-    conn: Any, crypto: Any, settings: _RestCall, *, only_first: bool = False
+    conn: Any, crypto: Any, user: Any, settings: _RestCall, *, only_first: bool = False
 ) -> Collected:
-    """Fait l'appel (dans un fil, urllib est bloquant) avec le secret désigné : toutes les
+    """Fait l'appel (dans un fil, urllib est bloquant) avec le secret désigné, au nom de
+    `user`, qui doit pouvoir l'utiliser (ticket 8b109524) : toutes les
     pages du réglage de pagination (ticket 1d19915c), cumulées en une réponse ; la première
     seulement pour « Tester » (`only_first`). Avec un chemin des éléments, la réponse est
     son tableau : lue comme un fichier JSON (`_example_of`), un enregistrement par élément.
     GraphQL : la requête est d'abord vérifiée par
-    rapport au contrat. Requête invalide ou secret supprimé depuis : refus nommé, aucun
-    appel ne part. Une page en erreur, la limite de pages atteinte : refus nommé, rien
-    n'est rendu (donc rien n'est importé)."""
+    rapport au contrat. Requête invalide, secret supprimé depuis ou que `user` ne peut pas
+    (ou plus) utiliser : refus nommé, aucun appel ne part. Une page en erreur, la limite de
+    pages atteinte : refus nommé, rien n'est rendu (donc rien n'est importé)."""
     try:
         if isinstance(settings.request, GraphQLRequest) and settings.schema is not None:
             check_request(settings.schema, settings.request, settings.contract)
@@ -459,7 +475,9 @@ async def _rest_fetch(
         raise ApiError(exc.code, status_code=exc.status, **exc.detail) from None
     auth = None
     if settings.secret:
-        found = await db_get_secret(conn, settings.secret)
+        found = await db_usable_secret(
+            conn, await secret_actor(conn, user), settings.secret, saved=settings.secret_saved
+        )
         if found is None:
             raise ApiError("import_rest_secret_missing", status_code=409, secret=settings.secret)
         try:
@@ -648,7 +666,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
         imp: Import = await handle.read(read_one(owner, slug))
         last = await last_of(conn, branch_id, owner)
-        return {**detail(owner, imp, last.get(slug)), **await _rest_state(conn, imp.declaration)}
+        state = await _rest_state(conn, user, imp.declaration)
+        return {**detail(owner, imp, last.get(slug)), **state}
 
     async def update(
         request: Request,
@@ -1056,8 +1075,14 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         """Enregistre le contrat, l'opération, la requête, la **référence** du secret, ses
         réglages non secrets (ticket 9f2bbf44) et le réglage de pagination d'un format
         d'API dans la déclaration. La requête, les réglages et la pagination sont vérifiés
-        avant d'écrire (forme, et syntaxe pour GraphQL) ; le secret n'est pas lu."""
+        avant d'écrire (forme, et syntaxe pour GraphQL) ; la valeur du secret n'est pas
+        lue. Un secret **choisi** (autre que celui déjà enregistré) doit pouvoir l'être par
+        `user` (ticket 8b109524) : sinon refus, le même que pour un slug inconnu."""
         owner = owner_of(request)
+        secret = body.secret.strip()
+        selectable = not secret or (
+            await db_usable_secret(conn, await secret_actor(conn, user), secret) is not None
+        )
         shown = _api_document(_api_request(fmt, body.request)) if body.request is not None else None
         pagination = pagination_document(_api_pagination(fmt, body.pagination))
         auth = auth_document(_api_auth(body.auth))
@@ -1069,6 +1094,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
             imp = read_one(owner, slug)(root)
             if imp.declaration.format != fmt:
                 raise ApiError(_FORMAT_REQUIRED[fmt], status_code=400, slug=slug)
+            if not selectable and secret != imp.declaration.secret:
+                raise ApiError("import_rest_secret_missing", status_code=409, secret=secret)
             if contract:
                 found = read_contract(root, contract)
                 if found is None:
@@ -1080,7 +1107,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
                 contract=contract,
                 operation=body.operation.strip(),
                 request=shown,
-                secret=body.secret.strip(),
+                secret=secret,
                 pagination=pagination,
                 auth=auth,
             )
@@ -1090,7 +1117,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
 
         what = "appel REST" if fmt == REST else "appel GraphQL"
         imp, _rev = await handle.write(f"{what} de l'import {slug} {adapter.of(owner)}", write)
-        return {**detail(owner, imp), **await _rest_state(conn, imp.declaration)}
+        return {**detail(owner, imp), **await _rest_state(conn, user, imp.declaration)}
 
     async def test_call(
         fmt: str,
@@ -1117,7 +1144,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         handle = await adapter.open(conn, crypto, workdir, space_id, branch_id, user)
         imp, settings = await handle.read(_api_read(read_one(owner, slug), body, fmt=fmt))
         assert settings is not None  # format d'API vérifié à la lecture
-        collected = await _rest_fetch(conn, crypto, settings, only_first=True)
+        collected = await _rest_fetch(conn, crypto, user, settings, only_first=True)
         answer = collected.response
         records = read_example(imp.declaration, answer.content.encode("utf-8")).records
         return {
@@ -1146,7 +1173,8 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
     ) -> dict[str, object]:
         """Format « API REST » (ticket cca4fc61) : enregistre le contrat (clé d'un contrat
         d'import OpenAPI), l'opération, la requête JSON et la **référence** du secret dans
-        la déclaration. La requête est vérifiée avant d'écrire ; le secret n'est pas lu."""
+        la déclaration. La requête est vérifiée avant d'écrire ; la valeur du secret n'est
+        pas lue."""
         return await save_call(
             REST, request, conn, crypto, user, workdir, space_id, branch_id, slug, body
         )
@@ -1270,7 +1298,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         if settings is not None:
             # Formats d'API : l'essai refait l'appel décrit (tickets cca4fc61, 28032759),
             # toutes les pages cumulées (ticket 1d19915c).
-            answer = (await _rest_fetch(conn, crypto, settings)).response
+            answer = (await _rest_fetch(conn, crypto, user, settings)).response
             example = _example_of(imp, None, answer.content.encode("utf-8"))
         else:
             example = _example_of(imp, body.reading, _pending(body.example))
@@ -1312,7 +1340,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
 
         target, imp, settings = await handle.read(read)
         if raw is None and settings is not None:
-            answer = (await _rest_fetch(conn, crypto, settings)).response
+            answer = (await _rest_fetch(conn, crypto, user, settings)).response
             raw = answer.content.encode("utf-8")
         example = _example_of(imp, None, raw)
         source = imp.template if template is None else template
@@ -1411,7 +1439,7 @@ def import_router(prefix: str, adapter: ImportAdapter) -> APIRouter:
         strategy: str = deletion or imp.declaration.deletion
         pages: int | None = None
         if raw is None and settings is not None:
-            collected = await _rest_fetch(conn, crypto, settings)
+            collected = await _rest_fetch(conn, crypto, user, settings)
             raw, file_name = collected.response.content.encode("utf-8"), settings.target
             if settings.pagination.paged:
                 pages = collected.pages

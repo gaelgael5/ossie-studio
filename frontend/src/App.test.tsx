@@ -138,7 +138,7 @@ test('forges : un jeton invalide affiche le message traduit', async () => {
         ],
       },
     },
-    '/api/secrets?category=github': {
+    '/api/me/secrets/choices?usage=application&category=github': {
       body: {
         secrets: [
           { slug: 'gh-ci', label: 'Jeton CI', category: 'github', updated_at: '2026-01-01T00:00:00Z', used_by: 0 },
@@ -157,7 +157,7 @@ test('forges : un jeton invalide affiche le message traduit', async () => {
         ],
       },
     },
-    '/api/secrets?category=snowflake': {
+    '/api/me/secrets/choices?usage=application&category=snowflake': {
       body: { secrets: [], categories: { snowflake: 'Snowflake' }, category_inputs: { snowflake: 'keyfile' } },
     },
     'POST /api/secrets': { status: 201, body: { slug: 'sf-mdp', identity: 'AGENT', server_version: '9.1.0' } },
@@ -217,7 +217,7 @@ test('forges : une connexion se réédite, slug figé, valeurs reprises', async 
     '/api/connections/forges': {
       body: { forges: [{ forge: 'gitlab', default_url: 'https://gitlab.com', url_required: false, secret_category: 'gitlab' }] },
     },
-    '/api/secrets?category=gitlab': {
+    '/api/me/secrets/choices?usage=application&category=gitlab': {
       body: {
         secrets: [
           { slug: 'gl-old', label: 'Ancien', category: 'gitlab', updated_at: '2026-01-01T00:00:00Z', used_by: 1 },
@@ -745,7 +745,7 @@ test('connecteurs OIDC : bloc des correspondances rôle → profil', async () =>
     '/api/oidc/connectors/discovery': {
       body: { c1: 'ok' },
     },
-    '/api/secrets?category=oidc': {
+    '/api/me/secrets/choices?usage=application&category=oidc': {
       body: {
         secrets: [
           { slug: 'oidc-idp', label: 'Secret IdP', category: 'oidc', updated_at: '2026-01-01T00:00:00Z', used_by: 1 },
@@ -1191,4 +1191,45 @@ test('menu : « Définitions » juste après « Référentiels », absent sans l
   nav = await screen.findByRole('navigation', { name: 'Ossie Studio' })
   await within(nav).findByRole('link', { name: 'Contrats' })
   expect(within(nav).queryByRole('link', { name: 'Définitions' })).not.toBeInTheDocument()
+})
+
+test('« Mes secrets » : dans le menu de l’utilisateur, ouvert sans aucune capacité (ticket 8b109524)', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': {
+      body: {
+        bootstrap_required: false,
+        authenticated: true,
+        user: { email: 'ana@example.org', role: 'user' },
+        capabilities: [],
+      },
+    },
+    '/api/me/secrets': {
+      body: {
+        secrets: [{ slug: 'jeton-ana', label: 'Mon jeton', category: 'api_token', updated_at: '', shared: false }],
+        categories: { api_token: 'Jeton d’API (Bearer)' },
+        category_inputs: { api_token: 'masked' },
+      },
+    },
+  })
+  renderAt('/')
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: /ana@example\.org/ }))
+  const link = within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Mes secrets' })
+  expect(link).toHaveAttribute('href', '/mes-secrets')
+  await user.click(link)
+  expect(await screen.findByRole('heading', { level: 1, name: 'Mes secrets' })).toBeInTheDocument()
+  expect(await screen.findByText('jeton-ana')).toBeInTheDocument()
+  // L'écran de l'administrateur, lui, n'est pas appelé.
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => url === '/api/secrets')).toBe(false)
+})
+
+test('« Mes secrets » : sans session, la page renvoie à la connexion (ticket 8b109524)', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': { body: { bootstrap_required: false, authenticated: false, user: null } },
+  })
+  renderAt('/mes-secrets')
+  expect(await screen.findByText('Connexion')).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Mes secrets' })).not.toBeInTheDocument()
 })

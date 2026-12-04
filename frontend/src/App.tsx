@@ -10,7 +10,7 @@ import { LoginPage } from './pages/LoginPage'
 import { LicencesPage } from './pages/LicencesPage'
 import { ForgotPasswordPage, ResetPasswordPage, SignupConfirmPage, SignupPage } from './pages/AccountPages'
 import { HomePage } from './pages/HomePage'
-import { SecretsPage } from './pages/SecretsPage'
+import { MySecretsPage, SecretsPage } from './pages/SecretsPage'
 import { CompanionsPage } from './pages/CompanionsPage'
 import { ForgesPage } from './pages/ForgesPage'
 import { SpacesPage } from './pages/SpacesPage'
@@ -281,6 +281,15 @@ function AppRoutes() {
                 canSeeAll={caps.includes('agent_connections:read')}
                 canRevokeAll={caps.includes('agent_connections:write')}
               />
+            </RequireLogin>
+          }
+        />
+        {/* « Mes secrets » (ticket 8b109524) : page personnelle, sans capacité. */}
+        <Route
+          path="/mes-secrets"
+          element={
+            <RequireLogin authenticated={Boolean(authenticated)}>
+              <MySecretsPage />
             </RequireLogin>
           }
         />

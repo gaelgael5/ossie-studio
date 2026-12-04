@@ -387,6 +387,18 @@ export const en = {
     delete: 'Delete',
     save: 'Save',
     noSecrets: 'No secret stored.',
+    // Secret owner and sharing (ticket 8b109524)
+    colShared: 'Sharing',
+    secretSharedWithAll: 'Shared with everyone',
+    secretSharedHint:
+      'Shared: any signed-in person can choose this secret, without ever seeing its value. Only you can change it.',
+    navMySecrets: 'My secrets',
+    mySecretsTitle: 'My secrets',
+    mySecretsIntro:
+      'Your secrets are yours alone: only you can see and choose them, for example in an API import. Their value is never shown: it is encrypted at rest and used server-side only.',
+    noMySecrets: 'You have no secret yet.',
+    secretChoiceMine: '{{name}} — mine',
+    secretChoiceShared: '{{name}} — shared',
 
     connectorsTitle: 'OIDC connectors',
     connectorsIntro:
@@ -2057,6 +2069,8 @@ export const en = {
       comment_required: 'The comment is required.',
       category_required: 'The category is required.',
       secret_category_unknown: 'The category is unknown.',
+      secret_category_not_personal:
+        'This category is reserved for application secrets, managed by the administrator.',
       secret_value_required: 'The value is required.',
       mail_url_invalid: 'The Listmonk address starts with http:// or https://.',
       mail_url_required: 'The Listmonk address is required to enable.',
@@ -3792,9 +3806,9 @@ export const en = {
     refImportRestSecretNone: '— No secret —',
     refImportRestSecretHint:
       'Token (Bearer), username and password (Basic), API key or OAuth2 client. Only its reference is saved; the call is made by the server.',
-    refImportRestSecretGone: '{{secret}} (deleted)',
+    refImportRestSecretGone: '{{secret}} (unavailable)',
     refImportRestSecretMissing:
-      'The secret “{{secret}}” no longer exists: neither the trial nor the import will run. Choose another secret or create it again.',
+      'The secret “{{secret}}” no longer exists or is not available to you: neither the trial nor the import will run. Choose another secret, or ask the administrator to share it.',
     refImportRestSecretKind: 'Secret type',
     refImportRestSecretKind_api_token: 'API token (Bearer)',
     refImportRestSecretKind_api_basic: 'Username and password (Basic)',
@@ -5809,7 +5823,8 @@ export const en = {
       import_rest_authorization_header: 'The “{{field}}” header is refused: authentication comes from the chosen secret.',
       import_rest_format_required: 'This import is not in the “REST API” format.',
       import_rest_contract_not_openapi: 'The contract “{{key}}” is not an OpenAPI contract.',
-      import_rest_secret_missing: 'The secret “{{secret}}” no longer exists: no call was made, nothing was imported.',
+      import_rest_secret_missing:
+        'The secret “{{secret}}” no longer exists or is not available to you: no call was made, nothing was imported.',
       import_rest_secret_unsupported:
         'The secret “{{secret}}” (category {{category}}) cannot authenticate an API call: choose an API token (Bearer), a username and password (Basic), an API key or an OAuth2 client.',
       import_rest_status:

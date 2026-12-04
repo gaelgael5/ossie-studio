@@ -36,8 +36,9 @@ from ossie_studio.errors import ApiError
 from ossie_studio.forges.base import ForgeError
 from ossie_studio.forges.registry import get_strategy, list_form_specs
 from ossie_studio.models import Connection
+from ossie_studio.secretstore.access import db_application_secret, db_remove_secret_with_object
 from ossie_studio.secretstore.service import db_get_secret, resolve_secret_value
-from ossie_studio.secretstore.usages import db_count_secret_usages, db_delete_secret_if_unused
+from ossie_studio.secretstore.usages import db_count_secret_usages
 from ossie_studio.slugs import is_valid_slug
 from ossie_studio.spaces.service import db_spaces_using_connection
 
@@ -209,8 +210,9 @@ async def create_connection(
     if slug and await db_connection_slug_exists(conn, slug):
         raise ApiError("connection_slug_taken", status_code=409, slug=slug)
 
-    # Le jeton est un secret de la catégorie de la forge, désigné par son slug.
-    secret = await db_get_secret(conn, body.secret_slug.strip())
+    # Le jeton est un secret de la catégorie de la forge, désigné par son slug, et que
+    # l'appelant a le droit de choisir (ticket 8b109524) : sinon, comme un slug inconnu.
+    secret = await db_application_secret(conn, user, body.secret_slug.strip())
     if secret is None or secret.category != body.forge:
         raise ApiError("connection_secret_invalid", status_code=400, slug=body.secret_slug.strip())
     token = (await resolve_secret_value(conn, crypto, secret.slug)).reveal()
@@ -261,7 +263,11 @@ async def update_connection(
     errors = validate_connection(body.label, current.forge, body.url, body.secret_slug)
     if errors:
         raise ApiError("invalid_request", status_code=400, fields=errors)
-    secret = await db_get_secret(conn, body.secret_slug.strip())
+    # Le secret déjà enregistré reste accepté ; un autre doit pouvoir être choisi par
+    # l'appelant (ticket 8b109524).
+    secret = await db_application_secret(
+        conn, user, body.secret_slug.strip(), saved=current.secret_slug
+    )
     if secret is None or secret.category != current.forge:
         raise ApiError("connection_secret_invalid", status_code=400, slug=body.secret_slug.strip())
     token = (await resolve_secret_value(conn, crypto, secret.slug)).reveal()
@@ -343,11 +349,12 @@ async def delete_connection(
         entry.skip = secret_slug is None
     if secret_slug is None:
         raise ApiError("connection_not_found", status_code=404)
-    # Le secret ne part que si demandé ET s'il n'est plus utilisé par rien
-    # d'autre (vérifié à l'instant, la connexion étant déjà supprimée).
+    # Le secret ne part que si demandé, s'il n'est plus utilisé par rien d'autre
+    # (vérifié à l'instant, la connexion étant déjà supprimée) ET si l'appelant a le
+    # droit de le supprimer (ticket 8b109524).
     if delete_secret:
         slug = secret_slug
         secret_outcome = await audited_secret_removal(
-            conn, user, slug, lambda: db_delete_secret_if_unused(conn, slug)
+            conn, user, slug, lambda: db_remove_secret_with_object(conn, user, slug)
         )
     log.info("connection_removed", secret=secret_outcome)

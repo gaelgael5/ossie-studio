@@ -81,6 +81,12 @@ class Secret:
     value_encrypted: bytes
     created_at: datetime
     updated_at: datetime
+    # Ticket 8b109524. `owner_id` : la personne à qui appartient le secret ; None : secret
+    # sans propriétaire, réservé à l'administrateur. `shared` : partagé avec tout le monde
+    # (True), réservé à l'administrateur (False), ou jamais réglé (None : secret d'avant
+    # le ticket ; voir `secretstore/access.py`).
+    owner_id: uuid.UUID | None = None
+    shared: bool | None = False
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> Secret:
@@ -92,6 +98,8 @@ class Secret:
             value_encrypted=row["value_encrypted"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            owner_id=row["owner_id"],
+            shared=row["shared"],
         )
 
 
