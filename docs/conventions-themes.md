@@ -112,3 +112,126 @@ sauvegarde du brouillon).
 
 `themes/` est un dossier du travail versionné : un `manifest.yaml` illisible bloque la
 publication par la règle commune « fichier lisible » (`drafts/validation.py`).
+
+## API et écran (ticket eae7f3df)
+
+Le menu **« Thèmes »** vient juste après « Documentation ». Il ouvre la liste des thèmes
+(`/themes`) puis l'écran d'un thème (`/themes/<slug>`). Tout s'écrit dans le brouillon de
+la personne et se publie avec le reste ; rien n'est écrit en base.
+
+### API (`api/themes.py`)
+
+Toutes les routes sont sous `/api/spaces/{space_id}/branches/{branch_id}/themes`. Lire
+demande `themes:read`, écrire `themes:write`. Une écriture rend le thème relu et la
+`revision` du brouillon. Les refus portent un code `theme_*` (`errors.py`) : 404 pour un
+thème ou un document introuvable, 409 pour un slug déjà pris, 422 pour le reste.
+
+| Méthode et chemin | Corps | Réponse |
+|---|---|---|
+| `GET ""` | — | `{themes: [{slug, label, description, path, references, documents, state}], problems: [{path, code, args}]}` — triés par label ; `references` et `documents` sont des nombres |
+| `POST ""` | `{slug, label, description?}` | 201, le thème (voir `GET /{slug}`) |
+| `GET /{slug}` | — | `{slug, label, description, path, state, elements, documents, problems}` |
+| `PUT /{slug}` | `{label?, description?}` | le thème ; le slug ne change pas |
+| `DELETE /{slug}` | — | 204 ; le répertoire du thème part, jamais un élément référencé |
+| `GET /{slug}/candidats?q=&type=&limit=` | — | `{types, groups: [{type, total, elements: [{type, id, title, in_theme, …}]}]}` |
+| `POST /{slug}/references` | `{references: [{type, id}, …]}` (1 à 500) | le thème ; tout ou rien |
+| `POST /{slug}/retraits` | `{type, id}` | le thème ; l'élément n'est pas touché |
+| `GET /{slug}/documents/{document}` | — | `{slug, title, path, state, text}` |
+| `DELETE /{slug}/documents/{document}` | — | 204 ; le document local est supprimé |
+
+- **`elements`** : les références dans l'ordre du format, chacune `{type, id, title,
+  exists}` plus ce que son type ajoute — `object_type`, `object_type_title`, `relation`
+  pour un objet ; `nature` (et `url` pour un lien) pour un document. `exists` vaut `false`
+  pour une **référence cassée** (élément disparu, référence mal écrite) et `null` quand la
+  personne n'a pas le droit de lire l'espace de l'élément (voir « Droits sur les
+  éléments ») ; le titre est alors vide.
+- **`documents`** : les documents locaux au thème, `{slug, title, path, state}`.
+- **`state`** : `created` si le manifeste est créé dans le brouillon, `modified` si un
+  fichier du répertoire du thème y a changé, sinon `null`. Pour un document local : l'état
+  de son fichier.
+- Un thème au manifeste absent ou illisible n'est pas dans la liste (il est dans
+  `problems`) ; `GET /{slug}` le refuse avec `theme_manifest_missing` ou
+  `theme_unreadable`. Il se supprime (`DELETE /{slug}`), rien d'autre.
+- L'identité d'une référence contient des `/` et peut être mal écrite : un retrait la
+  reçoit dans le corps, pas dans le chemin.
+
+**Recherche de la fenêtre « Ajouter »** (`/candidats`, `themes:write`) : elle lit
+**l'index des documents** (`doc_index`, `docs/conventions-index-documents.md`), qui
+connaît déjà les six types et leur nom — aucun index de plus, aucun parcours du dépôt.
+`q` : tous ses mots doivent se lire dans le titre, l'identité ou le nom du type d'un
+objet, sans casse ni accents ; `type` (répétable) restreint aux types cités ; `limit`
+(50 par défaut, 200 au plus) borne les éléments rendus **par type**, `total` dit combien
+correspondent. `in_theme` : l'élément est déjà dans le thème.
+
+**Droits sur les éléments**, comme pour les objets cités d'une définition : le titre et
+l'existence d'un élément de la cartographie se lisent avec `cartographie:read`, ceux d'un
+document avec `documentation:read`. Sans ce droit, la référence est rendue seule
+(`exists: null`), la recherche ne propose pas ce type (`types` liste ceux qu'on peut
+chercher) et l'ajout d'un tel élément est refusé (403). Retirer une référence ne demande
+que `themes:write`.
+
+**Répertoire vide** : Git ne garde pas un répertoire vide, mais la copie de travail peut
+en laisser un après la suppression d'un thème. Un répertoire sans aucun fichier sous
+`themes/` n'est ni un thème ni un problème, et son slug reste libre (`format._is_trace`).
+
+### Écran (`frontend/src/themes/`)
+
+- **Liste** (`ThemesPage`) : une vignette par thème — label, slug, description, nombre
+  d'éléments et de documents locaux, état dans le brouillon —, un filtre texte (label,
+  description, slug) et « Nouveau thème ». La création demande le label, propose le slug
+  (modifiable avant de valider) et une description ; valider ouvre le thème.
+- **Écran d'un thème** (`ThemePage`) : les éléments dans **un répertoire par type**, dans
+  l'ordre du format — Objets de cartographie, Modèles, Séquences, Processus, Décisions,
+  Documents —, triés par titre. Seuls les répertoires qui contiennent quelque chose sont
+  montrés ; un thème vide montre un état vide et le bouton « Ajouter ». Les documents
+  locaux au thème sont rangés dans « Documents », avec les documents référencés. Une
+  référence d'un type inconnu va dans « Autres références ».
+- **« Ajouter »** (`AddElementsDialog`) : une recherche sur tous les types, les résultats
+  par type, des cases à cocher. Ce qui est coché le reste d'une recherche à l'autre. Un
+  élément déjà dans le thème est coché et grisé.
+- **Un clic sur un élément** ouvre son écran propre. Un document local au thème n'a pas
+  d'autre écran : il se lit dans l'écran du thème.
+- **« Retirer du thème »** efface la référence, jamais l'élément, et la confirmation le
+  dit. Pour un document local, elle dit que le document sera supprimé. Une **référence
+  cassée** est montrée par son identité, sans lien, avec « Retirer du thème » pour seule
+  action. Un élément qu'on n'a pas le droit de lire est montré de même, « non visible ».
+- **Supprimer un thème** : la confirmation dit que les éléments référencés restent et que
+  les documents locaux partent avec lui.
+
+**La vue est dans l'URL** (`themes/view.ts`, sur le modèle de `documentation/view.ts`) ;
+les paramètres qui ne sont pas les siens ne sont jamais touchés.
+
+| Adresse | Paramètre | Ce qu'il porte |
+|---|---|---|
+| `/themes` | `q` | le filtre texte de la liste |
+| `/themes/<slug>` | `q` | le filtre texte des éléments |
+| `/themes/<slug>` | `replie` | les types dont le répertoire est replié, séparés par des virgules (`carto_objet`, `carto_modele`, `sequence`, `processus`, `decision`, `documentation`, `autre`) ; l'écran s'ouvre déplié |
+| `/themes/<slug>` | `doc` | le document local ouvert (son slug dans le thème) |
+
+**Un seul point pose les liens vers l'écran d'un élément** : `themeElementPath(reference)`
+(`themes/paths.ts`) rend l'adresse de l'écran propre d'une référence `{type, id}`, ou
+`null` pour un type inconnu ; le composant `ElementLink` est le seul à s'en servir pour
+poser un lien. Le « retour arrière » vers le thème se branche là.
+
+| `type` | Écran |
+|---|---|
+| `carto_objet` | `/cartographie/objets/<type>/<CLÉ>` |
+| `carto_modele` | `/cartographie/modeles/<slug>` |
+| `sequence` | `/cartographie/sequences/<CLÉ>` |
+| `processus` | `/cartographie/processus/<CLÉ>` |
+| `decision` | `/cartographie/decisions/<CLÉ>` |
+| `documentation` | `/documentation?doc=<identité>` |
+
+**Pictogrammes.** Un document reprend la signalétique de l'espace Documentation
+(`documentation/NatureIcon.tsx`) : document local, copie d'un document de source, lien
+externe. Le **document local au thème** y a sa propre entrée (`ThemeLocalIcon` : une page
+qui porte un dossier), qui le distingue d'un document référencé. Les éléments de la
+cartographie ont chacun le leur (`themes/ElementIcon.tsx`) : objet, relation, modèle,
+séquence, processus, décision. Rien ne distingue un objet ajouté d'un objet créé depuis le
+thème. Un répertoire de type porte le dossier de la Documentation.
+
+**Accessibilité.** Chaque répertoire de type est une région nommée, avec un bouton qui
+le replie (`aria-expanded`) et la liste de ses éléments ; chaque ligne porte un lien et
+son bouton « Retirer « … » du thème », nommé d'après l'élément. Tout s'atteint au
+clavier dans l'ordre de lecture. Les pictogrammes sont nommés (`role="img"`), sauf à côté
+d'un libellé qui dit déjà la même chose.

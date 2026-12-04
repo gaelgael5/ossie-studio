@@ -3226,6 +3226,102 @@ export interface DocumentationTree {
   contracts?: DocumentationContract[]
 }
 
+// Menu « Thèmes » (epic « Thèmes », ticket eae7f3df) : des répertoires thématiques de
+// raccourcis vers la cartographie et la documentation. Un thème vit sous `themes/<slug>/`.
+/** Les types d'éléments qu'un thème référence, dans l'ordre de ses répertoires. */
+export type ThemeElementType = 'carto_objet' | 'carto_modele' | 'sequence' | 'processus' | 'decision' | 'documentation'
+
+/** Une référence d'un thème : le type de document et l'identité de l'élément. */
+export interface ThemeReference {
+  /** Un `ThemeElementType` ; autre chose pour une référence mal écrite à la main. */
+  type: string
+  id: string
+}
+
+export interface ThemeProblem {
+  path: string
+  code: string
+  args: Record<string, unknown>
+}
+
+export interface ThemeSummary {
+  slug: string
+  label: string
+  description: string
+  /** Le manifeste, dans le dépôt de l'espace. */
+  path: string
+  /** Nombre de références. */
+  references: number
+  /** Nombre de documents locaux au thème. */
+  documents: number
+  state: 'created' | 'modified' | null
+}
+
+/** Ce qu'un élément porte en plus de son titre, selon son type. */
+interface ThemeElementExtra {
+  /** Objet de la cartographie : son type, et s'il est une relation. */
+  object_type?: string
+  object_type_title?: string
+  relation?: boolean
+  /** Document de la Documentation : sa nature, et l'adresse d'un lien externe. */
+  nature?: DocumentationNature
+  url?: string
+}
+
+/** Une référence d'un thème, avec ce que l'écran en montre. */
+export interface ThemeElement extends ThemeReference, ThemeElementExtra {
+  /** Vide pour une référence cassée ou qu'on n'a pas le droit de lire. */
+  title: string
+  /** Faux : référence cassée (élément disparu, référence mal écrite). Nul : la personne
+   *  n'a pas le droit de lire l'espace de l'élément. */
+  exists: boolean | null
+}
+
+/** Un document local au thème : un Markdown rangé dans le répertoire du thème. */
+export interface ThemeLocalDocument {
+  /** Son slug dans le thème. */
+  slug: string
+  title: string
+  path: string
+  state: 'created' | 'modified' | null
+}
+
+export interface ThemeLocalDocumentDetail extends ThemeLocalDocument {
+  text: string
+}
+
+export interface ThemeDetail {
+  slug: string
+  label: string
+  description: string
+  path: string
+  state: 'created' | 'modified' | null
+  /** Les références, par type dans l'ordre des répertoires puis par identité. */
+  elements: ThemeElement[]
+  documents: ThemeLocalDocument[]
+  problems: ThemeProblem[]
+  revision?: string | null
+}
+
+/** Un élément qu'on peut ajouter à un thème (fenêtre « Ajouter »). */
+export interface ThemeCandidate extends ThemeReference, ThemeElementExtra {
+  title: string
+  in_theme: boolean
+}
+
+export interface ThemeCandidateGroup {
+  type: ThemeElementType
+  /** Combien d'éléments de ce type correspondent ; `elements` peut en rendre moins. */
+  total: number
+  elements: ThemeCandidate[]
+}
+
+export interface ThemeCandidates {
+  /** Les types que la personne peut chercher et ajouter. */
+  types: ThemeElementType[]
+  groups: ThemeCandidateGroup[]
+}
+
 // Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses
 // versions, déposées ou marquées depuis raw, et ses documents.
 export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro'
@@ -5261,6 +5357,60 @@ export const api = {
   deleteDocumentationDirectory: (spaceId: string, branchId: string, id: string, recursive = false) =>
     apiFetch<void>(
       `/api/spaces/${spaceId}/branches/${branchId}/documentation/repertoires/${documentationIdPath(id)}${recursive ? '?recursive=true' : ''}`,
+      { method: 'DELETE' },
+    ),
+  // --- Menu « Thèmes » (ticket eae7f3df) --------------------------------------
+  /** Les thèmes de l'espace, triés par label, et les problèmes de lecture de `themes/`. */
+  listThemes: (spaceId: string, branchId: string) =>
+    apiFetch<{ themes: ThemeSummary[]; problems: ThemeProblem[] }>(`/api/spaces/${spaceId}/branches/${branchId}/themes`),
+  getTheme: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<ThemeDetail>(`/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}`),
+  createTheme: (spaceId: string, branchId: string, body: { slug: string; label: string; description: string }) =>
+    apiFetch<ThemeDetail>(`/api/spaces/${spaceId}/branches/${branchId}/themes`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** Le label, la description, ou les deux ; le slug ne change pas. */
+  updateTheme: (spaceId: string, branchId: string, slug: string, body: { label?: string; description?: string }) =>
+    apiFetch<ThemeDetail>(`/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  /** Supprime le thème et ses documents locaux ; jamais un élément référencé. */
+  deleteTheme: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    }),
+  /** La recherche de la fenêtre « Ajouter », tous types confondus (`types` : n'en chercher que certains). */
+  searchThemeCandidates: (spaceId: string, branchId: string, slug: string, query: string, types: string[] = []) => {
+    const params = new URLSearchParams()
+    if (query.trim()) params.set('q', query.trim())
+    for (const type of types) params.append('type', type)
+    const suffix = params.toString()
+    return apiFetch<ThemeCandidates>(
+      `/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/candidats${suffix ? `?${suffix}` : ''}`,
+    )
+  },
+  /** Ajoute des références au manifeste du thème (tout ou rien) ; rend le thème. */
+  addThemeReferences: (spaceId: string, branchId: string, slug: string, references: ThemeReference[]) =>
+    apiFetch<ThemeDetail>(`/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/references`, {
+      method: 'POST',
+      body: JSON.stringify({ references: references.map(({ type, id }) => ({ type, id })) }),
+    }),
+  /** « Retirer du thème » : efface la référence, jamais l'élément ; rend le thème. */
+  removeThemeReference: (spaceId: string, branchId: string, slug: string, reference: ThemeReference) =>
+    apiFetch<ThemeDetail>(`/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/retraits`, {
+      method: 'POST',
+      body: JSON.stringify({ type: reference.type, id: reference.id }),
+    }),
+  getThemeLocalDocument: (spaceId: string, branchId: string, slug: string, document: string) =>
+    apiFetch<ThemeLocalDocumentDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/documents/${encodeURIComponent(document)}`,
+    ),
+  /** Un document local n'existe que dans son thème : le retirer le supprime. */
+  deleteThemeLocalDocument: (spaceId: string, branchId: string, slug: string, document: string) =>
+    apiFetch<void>(
+      `/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/documents/${encodeURIComponent(document)}`,
       { method: 'DELETE' },
     ),
   // --- Contrats d'import (ticket 7b164d3f) ------------------------------------

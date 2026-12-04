@@ -7,7 +7,7 @@ import type { DocumentationNature } from '../apiClient'
 // Dessinés comme les icônes des boutons (trait, couleur du texte), une teinte par nature.
 // « Local au thème » (epic Thèmes) : une entrée de plus dans `SHAPES`.
 
-type Shape = DocumentationNature | 'directory' | 'virtual'
+type Shape = DocumentationNature | 'directory' | 'virtual' | 'theme_local'
 
 const PAGE = <path d="M11.5 2.5H5v14h9.5V5.5zM11.5 2.5v3h3" />
 
@@ -36,6 +36,14 @@ const SHAPES: Record<Shape, ReactNode> = {
   directory: <path d="M2.5 15.5v-11h5l1.5 2h7.5v9z" />,
   // Le même dossier, en pointillé : son contenu vit ailleurs, il est seulement montré ici.
   virtual: <path d="M2.5 15.5v-11h5l1.5 2h7.5v9z" strokeDasharray="2.4 2.2" />,
+  // Une page qui porte un dossier : un document rangé dans le répertoire d'un thème
+  // (epic Thèmes, ticket eae7f3df).
+  theme_local: (
+    <>
+      {PAGE}
+      <path d="M7 14v-4.5h2l1 1.25h2.5V14z" />
+    </>
+  ),
 }
 
 function Pictogram({ shape, label }: { shape: Shape; label: string | null }) {
@@ -66,6 +74,15 @@ function Pictogram({ shape, label }: { shape: Shape; label: string | null }) {
 export function NatureIcon({ nature, decorative = false }: { nature: DocumentationNature; decorative?: boolean }) {
   const { t } = useTranslation()
   return <Pictogram shape={nature} label={decorative ? null : t(`documentationNature.${nature}`)} />
+}
+
+/**
+ * Un document local à un thème (epic Thèmes, ticket eae7f3df) : il vit dans le répertoire
+ * du thème, pas dans la Documentation — c'est ce qui le distingue d'un document référencé.
+ */
+export function ThemeLocalIcon({ decorative = false }: { decorative?: boolean }) {
+  const { t } = useTranslation()
+  return <Pictogram shape="theme_local" label={decorative ? null : t('themeLocalDocument')} />
 }
 
 /**

@@ -8076,3 +8076,251 @@ body.split-dragging {
 .doc-copy-done {
   gap: 6px;
 }
+
+/* ---------- Menu « Thèmes » (epic « Thèmes », ticket eae7f3df) ---------- */
+/* La liste : des vignettes, comme les autres listes ; la description tient en trois lignes. */
+.themes-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.themes-grid-item {
+  display: flex;
+  min-width: 0;
+}
+.themes-grid-item > .carto-card {
+  flex: 1;
+  min-width: 0;
+}
+.themes-card-description {
+  margin: 0;
+  font-size: 0.88rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* L'écran d'un thème : ses éléments dans un répertoire par type. */
+.theme-head {
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.theme-meta {
+  margin: 6px 0 0;
+}
+.theme-description {
+  margin: 10px 0 0;
+  max-width: 80ch;
+  white-space: pre-line;
+}
+.theme-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+  align-items: start;
+}
+.theme-split-open {
+  grid-template-columns: minmax(380px, 5fr) minmax(0, 7fr);
+}
+@media (max-width: 900px) {
+  .theme-split-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.theme-content,
+.theme-doc-pane {
+  padding: 14px;
+  min-width: 0;
+}
+/* Côte à côte dans la grille : pas la marge de deux panneaux qui se suivent. */
+.theme-split > .panel + .panel {
+  margin-top: 0;
+}
+.theme-filter {
+  gap: 12px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.theme-filter > .input {
+  flex: 1 1 260px;
+}
+.theme-dir + .theme-dir {
+  margin-top: 6px;
+}
+.theme-dir-head {
+  margin: 0;
+  font-size: 1rem;
+}
+.theme-dir-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 4px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.theme-dir-toggle:hover {
+  background: var(--muted-bg);
+}
+.theme-dir-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.theme-dir-count {
+  margin-left: auto;
+  font-weight: 400;
+}
+.theme-dir-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 24px;
+}
+.theme-row {
+  gap: 8px;
+  align-items: center;
+  flex-wrap: nowrap;
+  padding: 4px 6px;
+  border-radius: var(--radius);
+  min-width: 0;
+}
+.theme-row:hover {
+  background: var(--muted-bg);
+}
+.theme-row.active {
+  background: var(--muted-bg);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.theme-row-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--link);
+  font-weight: 600;
+  text-decoration: none;
+}
+a.theme-row-label:hover {
+  text-decoration: underline;
+}
+/* Une référence qui ne mène nulle part : son identité, sans lien. */
+.theme-row-unlinked {
+  color: var(--muted);
+  font-weight: 400;
+}
+.theme-row .badge {
+  flex: none;
+}
+/* Quand la place manque, le type et l'identité s'effacent avant le titre. */
+.theme-row-label {
+  flex: 0 1 auto;
+}
+.theme-row-kind,
+.theme-row-id {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.theme-row-remove {
+  margin-left: auto;
+  flex: none;
+}
+/* Pictogrammes : une teinte par type, à côté de celles des natures de document. */
+.theme-icon-carto_objet,
+.theme-icon-relation {
+  color: var(--primary);
+}
+.theme-icon-carto_modele {
+  color: #6b4fa0;
+}
+.theme-icon-sequence {
+  color: #2b7a4b;
+}
+.theme-icon-processus {
+  color: #8a5a00;
+}
+.theme-icon-decision {
+  color: #a0463c;
+}
+.theme-icon-unknown {
+  color: var(--muted);
+}
+.doc-nature-theme_local {
+  color: #6b4fa0;
+}
+/* La fenêtre « Ajouter » : la recherche en haut, les résultats par type, qui défilent. */
+.doc-dialog:has(.theme-add-results) {
+  width: min(760px, 100%);
+}
+.theme-add-intro,
+.theme-add-count {
+  margin: 0;
+}
+.theme-add-types {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.theme-add-results {
+  max-height: min(52vh, 520px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+}
+.theme-add-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.theme-add-group + .theme-add-group {
+  margin-top: 12px;
+}
+.theme-add-group > legend {
+  padding: 0;
+  font-weight: 600;
+}
+.theme-add-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.theme-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  min-width: 0;
+}
+.theme-add-row:hover {
+  background: var(--muted-bg);
+}
+.theme-add-row > input,
+.theme-add-row > .badge,
+.theme-add-kind {
+  flex: none;
+}
+.theme-add-title,
+.theme-add-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Déjà dans le thème : coché et grisé. */
+.theme-add-row.is-in-theme {
+  color: var(--muted);
+  cursor: default;
+}
