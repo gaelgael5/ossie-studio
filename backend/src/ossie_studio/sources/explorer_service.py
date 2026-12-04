@@ -209,7 +209,7 @@ async def ensure_index(
     des documents et du raw en base. Le cas courant — rien n'a bougé — ne recalcule
     rien. Lève WorkdirError (à traduire par l'appelant). Une lecture mesurée : la vue,
     l'index et le raw en base dans un seul événement (ticket 558ea09f)."""
-    async with measured_read("raw_explorer_index", space_id=str(space.id), branch=branch_ref):
+    async with measured_read("explorer_index", space_id=str(space.id), branch=branch_ref):
         return await _ensure_index(conn, workdir, space, branch_ref, username, token)
 
 

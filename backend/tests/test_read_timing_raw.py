@@ -56,13 +56,13 @@ async def test_une_lecture_raw_seule_est_une_lecture_mesuree(recorder: Recorder)
 
 
 async def test_une_lecture_raw_rejoint_la_lecture_englobante(recorder: Recorder) -> None:
-    async with measured_read("raw_explorer_index", space_id="s"):
+    async with measured_read("explorer_index", space_id="s"):
         with step("index_compare"):
             await asyncio.sleep(0.01)
         await _lire_raw(0.01)
         await _lire_raw(0.01)
     [event] = recorder.events
-    assert event["read_function"] == "raw_explorer_index"
+    assert event["read_function"] == "explorer_index"
     assert event["index_compare_ms"] >= 10 and event["raw_db_ms"] >= 20
 
 
@@ -107,7 +107,7 @@ async def test_liste_de_l_explorateur_un_evenement_avec_l_index_et_le_raw(
     response = await sp.client.get(f"{sp.base}/raw-explorer")
     assert response.status_code == 200, response.text
     events = _of(recorder, "/raw-explorer")
-    assert [e["read_function"] for e in events] == ["raw_explorer_index"]
+    assert [e["read_function"] for e in events] == ["explorer_index"]
     [event] = events
     assert {"raw_db_ms", "index_compare_ms"} <= set(event)
 
@@ -124,7 +124,7 @@ async def test_apercu_d_un_objet_raw_mesure_en_base(
     response = await sp.client.get(f"{base}/object", params={"file": "order.schema.yaml"})
     assert response.status_code == 200, response.text
     events = _of(recorder, "/raw-explorer/{slug}/object")
-    assert {e["read_function"] for e in events} >= {"raw_explorer_index", "raw_text"}
+    assert {e["read_function"] for e in events} >= {"explorer_index", "raw_text"}
     raw_text = next(e for e in events if e["read_function"] == "raw_text")
     assert raw_text["raw_db_ms"] >= 0 and raw_text["outcome"] == "ok"
     assert all("raw_db_ms" in e for e in events if e["read_function"].startswith("raw_"))
