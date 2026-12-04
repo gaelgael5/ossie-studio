@@ -239,6 +239,20 @@ l'application » (8d42cd94), ajouté à l'epic le 1er décembre, y est ajouté a
   `eslint`, `ruff`, `mypy` propres. Les suites complètes de fin d'epic ont tourné **avant**
   cette fusion.
 
+## Fusion de `dev` en fin de session
+À la demande de Gael, `origin/dev` (`5e2cb43`) est fusionnée dans la branche (`8495ecd`),
+sans rebase. `dev` apportait deux commits, tous deux dans le frontend : les réglages qui
+s'ouvrent en place sous leur tuile, et le bloc « À propos » du menu de l'utilisateur.
+
+- Un conflit, dans `frontend/src/styles.css` : les deux côtés ajoutaient des règles au même
+  endroit. Les deux blocs sont gardés.
+- Vérifié après fusion : `tsc` et `eslint` propres, **suite frontend complète : 1 606 tests
+  dans 200 fichiers**. Elle couvre aussi l'aperçu des modèles de messages, qui n'avait eu
+  que des tests ciblés.
+- La suite backend complète n'a pas été relancée : `dev` ne touche aucun fichier du backend.
+  Elle date donc d'avant l'aperçu des modèles de messages (tests ciblés seulement, 50).
+- La branche est à jour par rapport à `dev` : 0 commit de retard.
+
 ## Pour la suite
 1. **Relecture par Gael** des douze tickets en review (six par epic), puis passage en Done —
    décidé par Gael.
