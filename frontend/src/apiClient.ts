@@ -3508,8 +3508,56 @@ export interface ContratVersionItem {
   file: string
   source: string
   path: string
+  /** Version par URL (ticket 88b24cc4) : l'URL gardée par une version déposée, vide sinon. */
+  url?: string
+  /** Date de la dernière récupération par URL (ISO 8601, UTC). */
+  fetched_at?: string
   available: boolean
   problems: ContratProblem[]
+}
+
+/** Lecture d'une URL (ticket 88b24cc4) : l'analyse du contrat trouvé, ou le choix d'une page Swagger UI. */
+export type ContratUrlAnalysis =
+  | { choices: { url: string; name: string }[] }
+  | (ContratVersionAnalysis & { url: string; choices?: undefined })
+
+/** État d'une copie lue par URL par rapport au serveur (ticket 88b24cc4). */
+export interface ContratUrlState {
+  state: 'current' | 'changed' | 'unreadable'
+  code: string | null
+}
+
+/** Une version d'un schéma complémentaire (ticket 937bfcea). */
+export interface ContratSchemaVersion {
+  name: string
+  file: string
+  url: string
+  fetched_at: string
+  available: boolean
+}
+
+/** Un schéma complémentaire rattaché à une opération du contrat (ticket 937bfcea). */
+export interface ContratSchema {
+  key: string
+  name: string
+  operation: string
+  format: string
+  recognition: string
+  versions: ContratSchemaVersion[]
+  next_version: string
+  problems: ContratProblem[]
+  /** Les relations Flux qui citent ce schéma (ticket 3d6e0c06). */
+  flows: ContratFlowUse[]
+}
+
+export interface ContratSchemaVersionContent {
+  schema: string
+  name: string
+  format: string
+  file: string
+  text: string
+  /** Le JSON Schema lu (JSON ou YAML), pour la lecture facile ; null pour les autres formats. */
+  document: unknown
 }
 
 export interface ContratDocumentItem {
@@ -3531,6 +3579,9 @@ export interface ContratDetail extends Omit<ContratSummary, 'tags'> {
   /** Les opérations du contrat, toutes versions confondues (ticket 38b57b11). */
   operations: string[]
   flows: ContratFlowUse[]
+  /** Schémas complémentaires (ticket 937bfcea) et les formats qu'on peut déclarer. */
+  schemas?: ContratSchema[]
+  schema_formats?: string[]
   revision?: string | null
 }
 
@@ -5360,12 +5411,85 @@ export const api = {
     branchId: string,
     key: string,
     name: string,
-    body: { filename: string; content: string; replace: boolean },
+    /** `url` : fichier récupéré après « Ouvrir » sur un contrat protégé (ticket 88b24cc4). */
+    body: { filename: string; content: string; replace: boolean; url?: string },
   ) =>
     apiFetch<ContratDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
       { method: 'PUT', body: JSON.stringify(body) },
     ),
+  // Version par URL (ticket 88b24cc4) : lue par le serveur.
+  analyzeContratUrl: (spaceId: string, branchId: string, key: string, url: string) =>
+    apiFetch<ContratUrlAnalysis>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/url/analyser`,
+      { method: 'POST', body: JSON.stringify({ url }) },
+    ),
+  addContratUrlVersion: (spaceId: string, branchId: string, key: string, name: string, url: string, replace: boolean) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/url`,
+      { method: 'PUT', body: JSON.stringify({ url, replace }) },
+    ),
+  refreshContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<ContratDetail & { changed: boolean }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/rafraichir`,
+      { method: 'POST' },
+    ),
+  contratUrlState: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<ContratUrlState>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/etat-url`,
+    ),
+  // Schémas complémentaires d'une opération (tickets 937bfcea, 91d29a37).
+  addContratSchema: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    body: { key: string; name: string; operation: string; format: string; recognition: string },
+  ) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  removeContratSchema: (spaceId: string, branchId: string, key: string, schema: string) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas/${encodeURIComponent(schema)}`,
+      { method: 'DELETE' },
+    ),
+  depositContratSchemaVersion: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    schema: string,
+    name: string,
+    body: { filename: string; content: string; replace: boolean },
+  ) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas/${encodeURIComponent(schema)}/versions/${encodeURIComponent(name)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  addContratSchemaUrlVersion: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    schema: string,
+    name: string,
+    url: string,
+    replace: boolean,
+  ) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas/${encodeURIComponent(schema)}/versions/${encodeURIComponent(name)}/url`,
+      { method: 'PUT', body: JSON.stringify({ url, replace }) },
+    ),
+  removeContratSchemaVersion: (spaceId: string, branchId: string, key: string, schema: string, name: string) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas/${encodeURIComponent(schema)}/versions/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+    ),
+  getContratSchemaVersion: (spaceId: string, branchId: string, key: string, schema: string, name: string) =>
+    apiFetch<ContratSchemaVersionContent>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas/${encodeURIComponent(schema)}/versions/${encodeURIComponent(name)}`,
+    ),
+  contratSchemaVersionDownloadUrl: (spaceId: string, branchId: string, key: string, schema: string, name: string) =>
+    `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas/${encodeURIComponent(schema)}/versions/${encodeURIComponent(name)}/telecharger`,
   // « Migrer dans l'espace Contrats » (ticket 8557af9d).
   migrateContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>
     apiFetch<ContratDetail>(

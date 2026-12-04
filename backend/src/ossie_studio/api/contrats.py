@@ -19,6 +19,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -115,6 +116,9 @@ class FileBody(BaseModel):
 
 class DepositBody(FileBody):
     replace: bool = False
+    # Version par URL protégée par un portail SSO (ticket 88b24cc4) : le fichier déposé
+    # après « Ouvrir » garde l'URL ; vide = celle de la version remplacée, s'il y en a.
+    url: str = ""
 
 
 class DocumentBody(BaseModel):
@@ -217,6 +221,9 @@ def _version_payload(
         "file": version.file,
         "source": version.source,
         "path": version.path,
+        # Version par URL (ticket 88b24cc4) : une version déposée qui garde son URL.
+        "url": version.url,
+        "fetched_at": version.fetched_at,
         "available": version_content_path(root, raw, contract, version) is not None,
         "problems": own,
     }
@@ -380,6 +387,11 @@ async def _raw_bytes(
         return found
     loaded = await db_with_contents(conn, space_id, raw, [where])
     return loaded.content(*where)
+
+
+def now_utc() -> str:
+    """L'instant d'une récupération par URL (ticket 88b24cc4), à la seconde, en UTC."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _checked(content: str, limit: int) -> bytes:
@@ -665,10 +677,16 @@ async def analyze_version(
     contract = await _read(
         conn, crypto, workdir, space_id, branch_id, user, lambda r, _raw: _require(r, key)
     )
-    detected = detect_format(body.filename, raw)
+    return analysis_payload(contract, body.filename, raw)
+
+
+def analysis_payload(contract: Contract, filename: str, raw: bytes) -> dict[str, object]:
+    """L'analyse d'un fichier avant dépôt (partagée avec la version par URL, ticket
+    88b24cc4) : format reconnu, accepté ou non, nom proposé, remplacement."""
+    detected = detect_format(filename, raw)
     error: dict[str, str] | None = None
     try:
-        check_deposit(contract.format, body.filename, raw)
+        check_deposit(contract.format, filename, raw)
     except ContractError as exc:
         error = {"code": exc.code, "detail": exc.detail}
     suggested, suggested_from = propose_version(contract, raw)
@@ -716,7 +734,10 @@ async def deposit_version_route(
         contract = _require(root, key)
         if contract.version(name) is not None and not body.replace:
             raise ApiError("contract_version_taken", status_code=409, version=name)
-        deposit_version(root, key, name, body.filename or f"{name}", raw)
+        deposit_version(
+            root, key, name, body.filename or f"{name}", raw,
+            url=body.url.strip() or None, fetched_at=now_utc(),
+        )  # fmt: skip
 
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,

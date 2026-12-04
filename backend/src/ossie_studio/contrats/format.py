@@ -42,11 +42,14 @@ import shutil
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
 from ossie_studio.cartographie.model import is_valid_key
 from ossie_studio.contrats.raw import RawContracts, raw_path, split_raw_path
+from ossie_studio.contrats.schema_model import SIGNALED as SCHEMA_SIGNALED
+from ossie_studio.contrats.schema_model import OperationSchema, parse_schemas, schema_problems
 from ossie_studio.parsers import avro, graphql, openapi, wsdl
 from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.problems import Problem
@@ -86,12 +89,19 @@ _DOCUMENT_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 @dataclass(frozen=True)
 class ContractVersion:
     """Une version : déposée (`file`, relatif au répertoire du contrat) ou marquée
-    depuis raw (`source` Git et `path` du contrat dans le dépôt)."""
+    depuis raw (`source` Git et `path` du contrat dans le dépôt).
+
+    Version par URL (ticket 88b24cc4) : une version déposée qui garde l'`url` d'où sa
+    copie a été lue et la date de la dernière récupération (`fetched_at`, ISO 8601 UTC).
+    La copie est toujours gardée sous `versions/` : la publication ne dépend jamais du
+    serveur distant (décision de Gael) ; pas de mise à jour automatique."""
 
     name: str
     file: str = ""
     source: str = ""
     path: str = ""
+    url: str = ""
+    fetched_at: str = ""
 
     @property
     def deposited(self) -> bool:
@@ -99,7 +109,12 @@ class ContractVersion:
 
     def mapping(self) -> dict[str, Any]:
         if self.file:
-            return {"version": self.name, "fichier": self.file}
+            out: dict[str, Any] = {"version": self.name, "fichier": self.file}
+            if self.url:
+                out["url"] = self.url
+                if self.fetched_at:
+                    out["recupere_le"] = self.fetched_at
+            return out
         return {"version": self.name, "source": self.source, "chemin": self.path}
 
 
@@ -138,6 +153,9 @@ class Contract:
     # Tags gouvernés posés sur le contrat (epic 7eb448d6, ticket c4377242), forme
     # normalisée ; contrôlés à l'écriture (`contrats/tags.py`), signalés à la lecture.
     tags: tuple[str, ...] = ()
+    # Schémas complémentaires rattachés à une opération (ticket 937bfcea,
+    # `contrats/schema_model.py`).
+    schemas: tuple[OperationSchema, ...] = ()
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "nom": self.name, "format": self.format}
@@ -147,7 +165,12 @@ class Contract:
             out["versions"] = [v.mapping() for v in self.versions]
         if self.documents:
             out["documents"] = [d.mapping() for d in self.documents]
+        if self.schemas:
+            out["schemas"] = [s.mapping() for s in self.schemas]
         return out
+
+    def schema(self, key: str) -> OperationSchema | None:
+        return next((s for s in self.schemas if s.key == key), None)
 
     def version(self, name: str) -> ContractVersion | None:
         return next((v for v in self.versions if v.name == name), None)
@@ -238,6 +261,8 @@ def parse_contract(text: str) -> Contract:
                 file=_text(row.get("fichier")),
                 source=_text(row.get("source")),
                 path=_text(row.get("chemin")),
+                url=_text(row.get("url")),
+                fetched_at=_text(row.get("recupere_le")),
             )
             for row in versions
             if isinstance(row, dict)
@@ -253,6 +278,7 @@ def parse_contract(text: str) -> Contract:
             for row in documents
             if isinstance(row, dict)
         ),
+        schemas=parse_schemas(data.get("schemas")),
     )
 
 
@@ -512,6 +538,11 @@ def _version_problems(
     has_raw = bool(version.source or version.path)
     if version.deposited == has_raw or (has_raw and not (version.source and version.path)):
         return [problem("contract_version_origin_invalid")]
+    # Une URL ne se pose que sur une version déposée : sa copie est toujours gardée.
+    if version.url and not version.deposited:
+        return [problem("contract_version_origin_invalid")]
+    if version.url and not is_http_url(version.url):
+        return [problem("contract_version_url_invalid", version.url)]
     if version.deposited:
         if version.file not in _expected_files(contract.format, version.name):
             return [problem("contract_version_file_invalid", version.file)]
@@ -597,7 +628,39 @@ def check_contract(
             continue
         keys.add(document.key)
         problems.extend(_document_problems(root, raw, contract, path, rank, document))
+    if contract.schemas:
+        problems.extend(
+            schema_problems(
+                root / contract_dir(contract.key),
+                path,
+                contract.schemas,
+                _operations_or_none(root, raw, contract),
+            )
+        )
     return problems
+
+
+def _operations_or_none(
+    root: Path, raw: RawContracts | None, contract: Contract
+) -> set[str] | None:
+    """Les opérations du contrat, toutes versions confondues ; None si une version n'est
+    pas lisible ici (marquée depuis raw, raw inconnu) : l'opération d'un schéma n'est
+    alors pas déclarée absente à tort."""
+    # Import tardif : `operations` lit ce module.
+    from ossie_studio.contrats.operations import version_operations
+
+    out: set[str] = set()
+    for version in contract.versions:
+        found = version_operations(root, raw, contract, version)
+        if found is None:
+            return None
+        out |= found
+    return out
+
+
+def is_http_url(url: str) -> bool:
+    parts = urlsplit(url)
+    return parts.scheme in ("http", "https") and bool(parts.hostname)
 
 
 @dataclass
@@ -697,7 +760,7 @@ def _blocking(problems: list[Problem]) -> list[Problem]:
     signalée à la lecture, jamais bloquante (la collecte peut la faire revenir) : écrire
     un manifeste n'a donc pas besoin de raw."""
     signaled = {"contract_version_source_missing", "contract_version_raw_missing",
-                "contract_document_raw_missing"}  # fmt: skip
+                "contract_document_raw_missing", *SCHEMA_SIGNALED}  # fmt: skip
     return [p for p in problems if p.code not in signaled]
 
 
@@ -719,13 +782,25 @@ def save_contract(root: Path, contract: Contract, *, create: bool) -> list[Probl
 
 
 def deposit_version(
-    root: Path, key: str, name: str, filename: str, raw: bytes
+    root: Path,
+    key: str,
+    name: str,
+    filename: str,
+    raw: bytes,
+    *,
+    url: str | None = None,
+    fetched_at: str = "",
 ) -> tuple[Contract, bool]:
     """Dépose un fichier comme version `name` du contrat (le remplace s'il existe) et
     met à jour le manifeste. Rend le contrat écrit et vrai si la version existait.
     Lève ContractError : contrat introuvable, nom de version invalide, version marquée
     depuis raw de même nom, fichier d'un autre format ou mal formé. Rien n'est écrit
-    dans raw."""
+    dans raw.
+
+    Version par URL (ticket 88b24cc4) : `url` la pose (lecture directe, ou fichier
+    déposé après « Ouvrir » quand un portail SSO protège le contrat) ; None garde celle
+    de la version remplacée — « la version garde son URL ». `fetched_at` date la copie
+    d'une version qui a une URL."""
     contract = read_contract(root, key)
     if contract is None:
         raise ContractError("contract_not_found", key)
@@ -735,7 +810,15 @@ def deposit_version(
     if existing is not None and not existing.deposited:
         raise ContractError("contract_version_not_deposited", name)
     extension = check_deposit(contract.format, filename, raw)
-    version = ContractVersion(name=name, file=version_file(name, extension))
+    kept = url if url is not None else (existing.url if existing is not None else "")
+    if kept and not is_http_url(kept):
+        raise ContractError("contract_version_url_invalid", kept)
+    version = ContractVersion(
+        name=name,
+        file=version_file(name, extension),
+        url=kept,
+        fetched_at=fetched_at if kept else "",
+    )
     if existing is not None and existing.file != version.file:
         _unlink_version_file(root, contract, existing)
     versions = [version if v.name == name else v for v in contract.versions]

@@ -1,0 +1,280 @@
+"""Lecture d'un contrat par URL, côté serveur (ticket docflow 88b24cc4) : les protections
+contre la lecture du réseau interne (SSRF) et la page Swagger UI. Aucun réseau réel :
+résolveur et transport sont des doublures."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator, Callable
+
+import httpx
+import pytest
+
+from ossie_studio.contrats.url_contract import (
+    UrlChoice,
+    UrlContract,
+    guess_filename,
+    read_contract_url,
+)
+from ossie_studio.contrats.url_fetch import (
+    Answer,
+    UrlFetchError,
+    check_url,
+    fetch,
+    is_public_address,
+)
+
+PUBLIC = "93.184.216.34"
+OTHER_PUBLIC = "93.184.216.35"
+SWAGGER = b'{"openapi": "3.0.3", "info": {"title": "A", "version": "1"}, "paths": {}}'
+
+
+def resolver(table: dict[str, list[str]]) -> Callable[[str, int], object]:
+    async def resolve(host: str, port: int) -> list[str]:
+        return table[host]
+
+    return resolve
+
+
+def client(handler: Callable[[httpx.Request], httpx.Response]) -> Callable[[], httpx.AsyncClient]:
+    return lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+
+
+async def _fetch(
+    url: str, handler: Callable[[httpx.Request], httpx.Response], **hosts: str
+) -> Answer:
+    table = {"api.exemple.test": [PUBLIC], "sso.exemple.test": [OTHER_PUBLIC]}
+    table.update({k.replace("_", "."): [v] for k, v in hosts.items()})
+    return await fetch(url, 10_000, resolver=resolver(table), client_factory=client(handler))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["ftp://api.exemple.test/a.json", "https://user:pw@api.exemple.test/a", "https:///a", "nope"],
+)
+def test_check_url_forme_refusee_contract_url_invalid(url: str) -> None:
+    with pytest.raises(UrlFetchError) as error:
+        check_url(url)
+    assert error.value.code == "contract_url_invalid"
+
+
+@pytest.mark.parametrize(
+    ("address", "public"),
+    [
+        (PUBLIC, True),
+        ("10.0.0.1", False),
+        ("127.0.0.1", False),
+        ("169.254.169.254", False),  # métadonnées des hébergeurs
+        ("100.64.0.1", False),  # réseau partagé (CGNAT)
+        ("::1", False),
+        ("fd00::1", False),
+        ("::ffff:10.0.0.1", False),  # IPv4 privée déguisée en IPv6
+        ("224.0.0.1", False),
+        ("pas-une-adresse", False),
+    ],
+)
+def test_is_public_address(address: str, public: bool) -> None:
+    assert is_public_address(address) is public
+
+
+async def test_fetch_se_connecte_a_l_adresse_verifiee_avec_le_nom_d_origine() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=SWAGGER, headers={"content-type": "application/json"})
+
+    answer = await _fetch("https://api.exemple.test/v2/swagger.json", handler)
+    assert answer.body == SWAGGER
+    assert answer.url == "https://api.exemple.test/v2/swagger.json"
+    [request] = seen
+    # Pas de seconde résolution du nom : la connexion part vers l'adresse vérifiée.
+    assert request.url.host == PUBLIC
+    assert request.headers["host"] == "api.exemple.test"
+    assert request.extensions["sni_hostname"] == "api.exemple.test"
+    assert "authorization" not in request.headers and "cookie" not in request.headers
+
+
+@pytest.mark.parametrize("address", ["10.1.2.3", "127.0.0.1", "169.254.169.254"])
+async def test_fetch_adresse_interne_refusee_sans_appel(address: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("aucun appel ne doit partir")
+
+    with pytest.raises(UrlFetchError) as error:
+        await _fetch("http://interne.test/a.json", handler, interne_test=address)
+    assert error.value.code == "contract_url_forbidden"
+
+
+async def test_fetch_ip_litterale_interne_refusee() -> None:
+    with pytest.raises(UrlFetchError) as error:
+        await _fetch("http://169.254.169.254/latest/meta-data", lambda r: httpx.Response(200))
+    assert error.value.code == "contract_url_forbidden"
+
+
+async def test_fetch_nom_qui_mele_public_et_prive_refuse() -> None:
+    table = {"mixte.test": [PUBLIC, "10.0.0.1"]}
+    with pytest.raises(UrlFetchError) as error:
+        await fetch(
+            "http://mixte.test/a.json",
+            10_000,
+            resolver=resolver(table),  # type: ignore[arg-type]
+            client_factory=client(lambda r: httpx.Response(200)),
+        )
+    assert error.value.code == "contract_url_forbidden"
+
+
+async def test_fetch_redirection_publique_suivie_et_revérifiee() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/old":
+            return httpx.Response(302, headers={"location": "https://sso.exemple.test/new.json"})
+        assert request.url.host == OTHER_PUBLIC
+        return httpx.Response(200, content=SWAGGER)
+
+    answer = await _fetch("https://api.exemple.test/old", handler)
+    assert answer.url == "https://sso.exemple.test/new.json"
+
+
+async def test_fetch_redirection_vers_le_reseau_interne_non_suivie_protected() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == PUBLIC:
+            return httpx.Response(302, headers={"location": "http://intranet.test/login"})
+        raise AssertionError("la redirection interne ne doit pas être suivie")
+
+    with pytest.raises(UrlFetchError) as error:
+        await _fetch("https://api.exemple.test/a.json", handler, intranet_test="10.0.0.5")
+    assert error.value.code == "contract_url_protected"
+
+
+async def test_fetch_trop_de_redirections() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"location": "/boucle"})
+
+    with pytest.raises(UrlFetchError) as error:
+        await _fetch("https://api.exemple.test/a", handler)
+    assert error.value.code == "contract_url_redirects"
+
+
+@pytest.mark.parametrize(("status", "code"), [(401, "contract_url_protected"),
+                                              (403, "contract_url_protected"),
+                                              (404, "contract_url_status")])  # fmt: skip
+async def test_fetch_statut_refuse(status: int, code: str) -> None:
+    with pytest.raises(UrlFetchError) as error:
+        await _fetch("https://api.exemple.test/a", lambda r: httpx.Response(status))
+    assert error.value.code == code
+
+
+async def test_fetch_reponse_trop_lourde_coupee() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        # Aucun Content-Length annoncé : la borne est lue sur le flux.
+        async def chunks() -> AsyncIterator[bytes]:
+            yield b"x" * 6000
+            yield b"y" * 6000
+
+        return httpx.Response(200, content=chunks())
+
+    with pytest.raises(UrlFetchError) as error:
+        await _fetch("https://api.exemple.test/a", handler)
+    assert error.value.code == "contract_file_too_large"
+
+
+@pytest.mark.parametrize(
+    ("exc", "code"),
+    [
+        (httpx.ConnectError("refus"), "contract_url_unreachable"),
+        (httpx.ReadTimeout("lent"), "contract_url_timeout"),
+    ],
+)
+async def test_fetch_echec_reseau_nomme(exc: Exception, code: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise exc
+
+    with pytest.raises(UrlFetchError) as error:
+        await _fetch("https://api.exemple.test/a", handler)
+    assert error.value.code == code
+
+
+# --- Page Swagger UI ---------------------------------------------------------------------
+
+
+def fake_fetcher(pages: dict[str, tuple[str, bytes]]) -> Callable[[str, int], object]:
+    async def fetcher(url: str, max_bytes: int) -> Answer:
+        if url not in pages:
+            raise UrlFetchError("contract_url_status", "404")
+        content_type, body = pages[url]
+        return Answer(url, content_type, body)
+
+    return fetcher
+
+
+_PAGE_TWO = b"""<!DOCTYPE html><html><body><div id="swagger-ui"></div><script>
+window.ui = SwaggerUIBundle({
+  urls: [{url: "/v1/openapi.json", name: "v1"},
+         {url: "https://api.exemple.test/v2/openapi.json", name: "v2"}],
+  dom_id: '#swagger-ui'
+})</script></body></html>"""
+
+
+async def test_swagger_ui_a_deux_contrats_propose_le_choix() -> None:
+    """Critère 2 : les deux sont proposés (URL relative lue par rapport à la page)."""
+    fetcher = fake_fetcher({"https://api.exemple.test/docs/": ("text/html", _PAGE_TWO)})
+    found = await read_contract_url("https://api.exemple.test/docs/", 10_000, fetcher=fetcher)  # type: ignore[arg-type]
+    assert isinstance(found, UrlChoice)
+    assert [(c.url, c.name) for c in found.candidates] == [
+        ("https://api.exemple.test/v1/openapi.json", "v1"),
+        ("https://api.exemple.test/v2/openapi.json", "v2"),
+    ]
+
+
+async def test_swagger_ui_avec_initializer_charge_le_contrat_unique() -> None:
+    page = b'<html><head><link href="swagger-ui.css"></head><script src="./swagger-initializer.js"></script></html>'  # noqa: E501
+    script = b'window.onload = function() { window.ui = SwaggerUIBundle({ url: "/api/swagger.json", dom_id: "#swagger-ui" }) }'  # noqa: E501
+    fetcher = fake_fetcher(
+        {
+            "https://api.exemple.test/swagger/index.html": ("text/html", page),
+            "https://api.exemple.test/swagger/swagger-initializer.js": (
+                "application/javascript",
+                script,
+            ),
+            "https://api.exemple.test/api/swagger.json": ("application/json", SWAGGER),
+        }
+    )
+    found = await read_contract_url(
+        "https://api.exemple.test/swagger/index.html",
+        10_000,
+        fetcher=fetcher,  # type: ignore[arg-type]
+    )
+    assert found == UrlContract(
+        "https://api.exemple.test/api/swagger.json", "swagger.json", SWAGGER
+    )
+
+
+async def test_swagger_ui_springdoc_config_url() -> None:
+    page = b"<html><script src='swagger-initializer.js'></script><div id='swagger-ui'></div></html>"
+    script = b'window.ui = SwaggerUIBundle({"configUrl" : "/v3/api-docs/swagger-config", dom_id: "#swagger-ui"})'  # noqa: E501
+    config = json.dumps(
+        {"urls": [{"url": "/v3/api-docs/a", "name": "a"}, {"url": "/v3/api-docs/b", "name": "b"}]}
+    )
+    fetcher = fake_fetcher(
+        {
+            "https://h.test/swagger-ui/index.html": ("text/html", page),
+            "https://h.test/swagger-ui/swagger-initializer.js": ("text/javascript", script),
+            "https://h.test/v3/api-docs/swagger-config": ("application/json", config.encode()),
+        }
+    )
+    found = await read_contract_url("https://h.test/swagger-ui/index.html", 10_000, fetcher=fetcher)  # type: ignore[arg-type]
+    assert isinstance(found, UrlChoice)
+    assert [c.name for c in found.candidates] == ["a", "b"]
+
+
+async def test_page_html_qui_n_est_pas_swagger_ui_protegee() -> None:
+    """Critère 3 : la page de connexion d'un portail SSO → « Ouvrir »."""
+    login = b"<!doctype html><html><form action='/login'><input name='password'></form></html>"
+    fetcher = fake_fetcher({"https://sso.test/x": ("text/html; charset=utf-8", login)})
+    with pytest.raises(UrlFetchError) as error:
+        await read_contract_url("https://sso.test/x", 10_000, fetcher=fetcher)  # type: ignore[arg-type]
+    assert error.value.code == "contract_url_protected"
+
+
+def test_guess_filename_extension_de_l_url_sinon_contenu() -> None:
+    assert guess_filename("https://h.test/a/openapi.yaml?x=1", b"") == "openapi.yaml"
+    assert guess_filename("https://h.test/v3/api-docs", SWAGGER) == "contrat.json"
