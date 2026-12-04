@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { ContratFormat, ContratSummary } from '../apiClient'
+import type { CartoObjectSummary, ContratFormat, ContratSummary } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -12,6 +12,7 @@ import { useSession } from '../hooks'
 import { asciiLower } from '../slug'
 import { useWorkspace } from '../workspace'
 import { contratPath } from './paths'
+import { ownerLabel, useCartoObjectIndex } from './ContractOwnerSection'
 
 // Espace Contrats (epic « Contrats — espace Contrats et formats GraphQL / WSDL », ticket
 // 872a2cd7). Gael : « l'upload des contrats doit se faire dans ce nouvel espace
@@ -46,6 +47,8 @@ function ContratsScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
     queryFn: () => api.listContrats(spaceId, branchId),
   })
   const contracts = list.data?.contracts ?? []
+  // Le propriétaire de chaque contrat, nommé d'après les objets de la cartographie (ticket 1ec36a9e).
+  const owners = useCartoObjectIndex(spaceId, branchId).index
   const needle = asciiLower(search.trim())
   const shown = contracts
     .filter((c) => !needle || asciiLower(`${c.name} ${c.key}`).includes(needle))
@@ -99,7 +102,7 @@ function ContratsScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
       ) : null}
       <div className="carto-grid">
         {shown.map((c) => (
-          <ContratCard key={c.key} contract={c} />
+          <ContratCard key={c.key} contract={c} owners={owners} />
         ))}
         {editable ? (
           <div className="carto-card carto-card-add">
@@ -114,7 +117,7 @@ function ContratsScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
   )
 }
 
-function ContratCard({ contract }: { contract: ContratSummary }) {
+function ContratCard({ contract, owners }: { contract: ContratSummary; owners: Map<string, CartoObjectSummary> }) {
   const { t } = useTranslation()
   return (
     <article className="carto-card carto-card-link carto-object-card">
@@ -141,6 +144,9 @@ function ContratCard({ contract }: { contract: ContratSummary }) {
           </span>
         ) : null}
       </div>
+      {contract.owner ? (
+        <p className="muted small">{t('contratOwnerChip', { owner: ownerLabel(contract.owner, owners.get(contract.owner)) })}</p>
+      ) : null}
       {contract.tags && contract.tags.length > 0 ? (
         <div className="raw-badges" aria-label={t('contratTags')}>
           {contract.tags.map((tag) => (

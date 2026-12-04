@@ -138,11 +138,17 @@ class Contract:
     # Tags gouvernés posés sur le contrat (epic 7eb448d6, ticket c4377242), forme
     # normalisée ; contrôlés à l'écriture (`contrats/tags.py`), signalés à la lecture.
     tags: tuple[str, ...] = ()
+    # Propriétaire (epic 7eb448d6, ticket 1ec36a9e) : un objet de la cartographie, désigné
+    # « type/CLÉ » ; vide : aucun. Contrôlé à l'écriture (`contrats/owner.py`) ; un objet
+    # disparu depuis est signalé par la page, jamais retiré d'ici.
+    owner: str = ""
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "nom": self.name, "format": self.format}
         if self.tags:
             out["tags"] = list(self.tags)
+        if self.owner:
+            out["proprietaire"] = self.owner
         if self.versions:
             out["versions"] = [v.mapping() for v in self.versions]
         if self.documents:
@@ -232,6 +238,8 @@ def parse_contract(text: str) -> Contract:
         tags=tuple(_text(t) for t in raw_tags if isinstance(t, str))
         if isinstance(raw_tags, list)
         else (),
+        # Propriétaire (ticket 1ec36a9e) : absent ou mal formé, aucun (contrat lisible).
+        owner=data["proprietaire"] if isinstance(data.get("proprietaire"), str) else "",
         versions=tuple(
             ContractVersion(
                 name=_text(row.get("version")),

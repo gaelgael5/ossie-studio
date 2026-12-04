@@ -20,6 +20,7 @@ import { PickRawContractDialog } from './PickRawContractDialog'
 import { ContractDropZone, type PickedFile } from './ContractDropZone'
 import { ContratDocumentView, useInvalidateContrats as useInvalidate } from './ContratDocumentView'
 import { ContractTagsSection } from './ContractTagsSection'
+import { ContractOwnerSection } from './ContractOwnerSection'
 
 // Fiche d'un contrat (ticket 872a2cd7) : ses versions (déposées, ou marquées depuis raw
 // avec leur source et leur chemin), « Déposer une version » sur le modèle de l'onglet
@@ -158,6 +159,7 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
               ))}
             </ul>
           ) : null}
+          <ContractOwnerSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <ContractTagsSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <VersionsSection
             spaceId={spaceId}

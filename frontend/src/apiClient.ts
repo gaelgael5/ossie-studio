@@ -3485,6 +3485,8 @@ export interface ContratSummary {
   flow_count?: number
   /** Tags gouvernés posés (ticket c4377242) ; la fiche en donne le détail. */
   tags?: string[]
+  /** Propriétaire (ticket 1ec36a9e) : `type/CLÉ` d'un objet de la cartographie ; null : aucun. */
+  owner?: string | null
 }
 
 /** Tag gouverné posé sur un contrat ; `known` faux s'il a quitté le vocabulaire. */
@@ -5347,6 +5349,11 @@ export const api = {
     apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/tags`, {
       method: 'PUT',
       body: JSON.stringify({ tags }),
+    }),
+  saveContratOwner: (spaceId: string, branchId: string, key: string, owner: string | null) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/proprietaire`, {
+      method: 'PUT',
+      body: JSON.stringify({ owner }),
     }),
   getContratInheritedTags: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ tags: ContratInheritedTag[] }>(
