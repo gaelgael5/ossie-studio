@@ -1182,6 +1182,10 @@ export const fr = {
     // Termes du glossaire repérés dans un texte en lecture (ticket 39a9960d).
     glossaryTermTip: '{{term}} : {{excerpt}}',
     glossaryTermLabel: '{{text}} — définition : {{tip}}',
+    // Retour à l'endroit d'origine (ticket 0a5b6031).
+    originBackTo: '← {{label}}',
+    originBackLabel: 'Retour',
+    originBackTitle: 'Revenir à « {{label}} », là où vous étiez',
     // Espace Documentation (epic 7609b4d5, ticket ecd59686).
     navDocumentation: 'Documentation',
     documentationTitle: 'Documentation',

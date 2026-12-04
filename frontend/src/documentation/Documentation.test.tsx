@@ -618,7 +618,11 @@ describe('Espace Documentation — contrats documentés en répertoires virtuels
     expect(await screen.findByLabelText('lecture S’authentifier')).toHaveTextContent('Texte de CTR-COMMANDES/authentification')
     expect(calls.some((c) => c.path === `${CONTRATS}/CTR-COMMANDES/documents/authentification`)).toBe(true)
     expect(screen.getByText(/Document du contrat « Commandes »/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Ouvrir le contrat' })).toHaveAttribute('href', '/contrats/CTR-COMMANDES?document=authentification')
+    // Le lien retient d'où l'on part (ticket 0a5b6031) : le retour ramènera ici.
+    expect(screen.getByRole('link', { name: 'Ouvrir le contrat' })).toHaveAttribute(
+      'href',
+      `/contrats/CTR-COMMANDES?document=authentification&retour=${encodeURIComponent(address()!)}`,
+    )
     // Rédigé dans le contrat : il se rédige ici comme là-bas ; il ne se range pas d'ici.
     expect(screen.getByRole('button', { name: 'Rédiger' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Déplacer' })).not.toBeInTheDocument()
@@ -639,7 +643,10 @@ describe('Espace Documentation — contrats documentés en répertoires virtuels
     setup({ contracts: CONTRACTS, at: '/documentation?dir=@contrats/CTR-COMMANDES' })
     expect(await screen.findByRole('heading', { level: 2, name: 'Commandes' })).toBeInTheDocument()
     expect(screen.getByText(/les documents de ce contrat, montrés ici sans être copiés/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Ouvrir le contrat' })).toHaveAttribute('href', '/contrats/CTR-COMMANDES')
+    expect(screen.getByRole('link', { name: 'Ouvrir le contrat' })).toHaveAttribute(
+      'href',
+      `/contrats/CTR-COMMANDES?retour=${encodeURIComponent('/documentation?dir=@contrats/CTR-COMMANDES')}`,
+    )
     expect(screen.queryByRole('button', { name: 'Renommer' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Supprimer' })).not.toBeInTheDocument()
     const list = screen.getByRole('table', { name: 'Contenu de « Commandes »' })

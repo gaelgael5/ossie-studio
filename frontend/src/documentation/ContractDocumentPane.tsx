@@ -1,10 +1,10 @@
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
 import { sessionCapabilities } from '../apiClient'
 import type { DocumentationDirectory, DocumentationDocument } from '../apiClient'
 import { ContratDocumentView } from '../contrats/ContratDocumentView'
 import { contratDocumentPath } from '../contrats/paths'
 import { useSession } from '../hooks'
+import { OriginLink } from '../navigation/origin'
 import { DirectoryTrail } from './DocumentPane'
 import { NatureIcon } from './NatureIcon'
 
@@ -12,7 +12,8 @@ import { NatureIcon } from './NatureIcon'
 // cdebc9cc). Il s'affiche comme dans l'espace Contrats — avec le même composant — et s'y
 // rédige là où il s'y rédige : un document rédigé, avec le droit d'écrire les contrats ;
 // un document marqué depuis raw se lit seulement. Il ne se déplace ni ne se supprime
-// d'ici : il reste dans son contrat.
+// d'ici : il reste dans son contrat. « Ouvrir le contrat » retient d'où l'on part : le
+// retour ramène ici, filtres et sélection compris (ticket 0a5b6031).
 
 export function ContractDocumentPane({
   spaceId,
@@ -39,9 +40,9 @@ export function ContractDocumentPane({
         <NatureIcon nature={document.nature} />
         <h2 className="doc-pane-title">{document.title}</h2>
         <div className="row doc-pane-actions">
-          <Link className="btn" to={contratDocumentPath(contract.key, contract.document)}>
+          <OriginLink className="btn" to={contratDocumentPath(contract.key, contract.document)}>
             {t('documentationOpenContract')}
-          </Link>
+          </OriginLink>
         </div>
       </div>
       <p className="muted small doc-pane-meta">

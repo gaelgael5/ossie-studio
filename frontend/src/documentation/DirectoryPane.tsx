@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
 import type { DocumentationDirectory, DocumentationDocument } from '../apiClient'
 import { contratPath } from '../contrats/paths'
+import { OriginLink } from '../navigation/origin'
 import { DirectoryTrail } from './DocumentPane'
 import { DocumentStateBadges, linkUrl } from './DocumentationTree'
 import { DirectoryIcon, NatureIcon } from './NatureIcon'
@@ -59,9 +59,9 @@ export function DirectoryPane({
         ) : null}
         {directory?.contract ? (
           <div className="row doc-pane-actions">
-            <Link className="btn" to={contratPath(directory.contract)}>
+            <OriginLink className="btn" to={contratPath(directory.contract)}>
               {t('documentationOpenContract')}
-            </Link>
+            </OriginLink>
           </div>
         ) : null}
       </div>

@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DocumentationDocument } from '../apiClient'
 import { Icon } from '../components/IconButton'
@@ -73,6 +73,12 @@ export function DocumentationTree({
   const keys = useMemo(() => [ROOT_KEY, ...flat.map((n) => rowKey(n.kind, n.id))], [flat])
   // La ligne qui prend le focus au clavier : celle qu'on a parcourue, sinon la sélection.
   const tabStop = keys.includes(focused) ? focused : keys.includes(selected) ? selected : ROOT_KEY
+  // La ligne choisie reste sous les yeux : à l'ouverture d'un lien, et au retour d'un
+  // autre écran, on retrouve sa place dans la liste (ticket 0a5b6031).
+  useEffect(() => {
+    const row = items.current.get(selected)?.querySelector('.doc-tree-row')
+    if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' })
+  }, [selected])
   const focus = (key: string) => {
     setFocused(key)
     items.current.get(key)?.focus()

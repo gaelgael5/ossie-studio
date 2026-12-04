@@ -8,6 +8,7 @@ import { NoBranchNote } from '../components/NoBranchNote'
 import { SplitPane } from '../components/SplitPane'
 import { errorMessages } from '../errors'
 import { useSession } from '../hooks'
+import { OriginBack } from '../navigation/origin'
 import { UnsavedProvider, useSwitchGuard } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
 import { ContractDocumentPane } from './ContractDocumentPane'
@@ -135,6 +136,7 @@ function DocumentationScreen({ spaceId, branchId }: { spaceId: string; branchId:
 
   return (
     <main className="doc-space">
+      <OriginBack />
       <div className="row page-head">
         <h1 className="page-title">{t('documentationTitle')}</h1>
         {empty ? null : creation}

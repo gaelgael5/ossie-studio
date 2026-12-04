@@ -8076,3 +8076,9 @@ body.split-dragging {
 .doc-copy-done {
   gap: 6px;
 }
+
+/* Retour à l'endroit d'origine (ticket 0a5b6031) : en haut à gauche de l'écran ouvert. */
+.origin-back {
+  display: inline-flex;
+  margin-bottom: 0.6rem;
+}

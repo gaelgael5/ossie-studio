@@ -1179,6 +1179,10 @@ export const en = {
     // Glossary terms spotted in a text shown for reading (ticket 39a9960d).
     glossaryTermTip: '{{term}}: {{excerpt}}',
     glossaryTermLabel: '{{text}} — definition: {{tip}}',
+    // Back to where one came from (ticket 0a5b6031).
+    originBackTo: '← {{label}}',
+    originBackLabel: 'Back',
+    originBackTitle: 'Back to “{{label}}”, where you were',
     // Documentation space (epic 7609b4d5, ticket ecd59686).
     navDocumentation: 'Documentation',
     documentationTitle: 'Documentation',

@@ -11,6 +11,7 @@ import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
+import { OriginBack, useOrigin } from '../navigation/origin'
 import { ContractReadableView } from '../pages/RawContractPage'
 import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
@@ -51,6 +52,8 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
   const editable = sessionCapabilities(session.data).includes('contrats:write')
   const navigate = useNavigate()
   const invalidate = useInvalidate()
+  // Ouvert depuis un autre écran (Documentation, thème) : on y revient (ticket 0a5b6031).
+  const origin = useOrigin()
   const [shownVersion, setShownVersion] = useState<string | null>(null)
   // `?document=<clé>` ouvre ce document (« Employé dans » d'une définition, ticket c56a976a).
   const [searchParams] = useSearchParams()
@@ -75,13 +78,14 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
     mutationFn: () => api.deleteContrat(spaceId, branchId, contratKey),
     onSuccess: async () => {
       await invalidate()
-      navigate(CONTRATS_PATH)
+      navigate(origin?.to ?? CONTRATS_PATH)
     },
   })
   const data = contract.data
   const contractProblems = (data?.problems ?? []).filter((p) => !p.field)
   return (
     <main>
+      <OriginBack />
       <div className="breadcrumb">
         <Link to={CONTRATS_PATH}>{t('contratsTitle')}</Link> › {data?.name ?? contratKey}
       </div>
