@@ -18,7 +18,7 @@ Branche : `claude/eloquent-newton-m6qqf0` (poussée). Au départ, la branche ét
 | 2 | 35bdf5ea — Catalogue des rôles d'agent | `a39a8a0`, `779013f` | en_review |
 | 3 | 89ec7140 — Page de personnalisation du compagnon | `6e406a4`, `d62fae9` (fusion `2dbc8e9`) | en_review |
 | 4 | e79a0079 — Skills : catalogue, choix, propositions | `97ff156`, `a8b78c3`, `43078cf` (fusion `cda5a7c`) | en_review |
-| 5 | e1c4c9ae — MCP supplémentaires | *en cours* | en_dev |
+| 5 | e1c4c9ae — MCP supplémentaires (jeton et OAuth) | `b9c77a4`, `b0dad62`, `be3d57f` (fusion `1ec2e35`) | en_review |
 | 6 | 4a13a2f4 — Clôture de l'epic | — | **avec Gael, non traité** |
 
 Chaque fiche docflow livrée a sa section « Réalisation » (fait, décisions, écarts, questions,
@@ -70,7 +70,33 @@ vérifications, non vérifié).
   description seulement), le nom du répertoire est contraint, `permission_handler` n'est
   pas modifié.
 
+### 5. MCP supplémentaires (e1c4c9ae)
+- Migration `0078_companion_mcp.sql` : le catalogue, les outils cochés, l'activation et
+  l'accès de chacun, les parcours OAuth en cours. Trois catégories de secrets : `mcp_token`,
+  `mcp_oauth`, `mcp_oauth_client`.
+- Utilisateur : section « MCP supplémentaires » de la page de personnalisation
+  (`/api/me/companion-mcp`) — proposer une URL, activer un MCP du catalogue, brancher son
+  accès (jeton saisi, secret choisi, ou « Se connecter » en OAuth), voir son état.
+- Administrateur : section « MCP supplémentaires » du back-office des compagnons
+  (`/api/admin/companion-mcp`) — valider ou refuser, ajouter directement, lire les outils du
+  serveur et cocher ceux qui sont autorisés, marquer « lecture seule », régler l'application
+  OAuth, retirer.
+- **Branchement sur la session** : un MCP n'est branché que s'il est validé, activé, avec au
+  moins un outil coché, un accès utilisable, et s'il répond à l'instant. Sinon il est ignoré,
+  signalé dans la page, et la session s'ouvre quand même. Le MCP d'Ossie-studio reste
+  toujours là, jamais remplacé.
+- **Garde-fous** : MCP distants seulement (aucune commande nulle part) ; appels sortants
+  gardés par `companions/mcp_net.py` (HTTPS, adresses privées refusées après résolution du
+  nom, aucune redirection, délais courts, réponses bornées) ; outil non coché refusé à trois
+  endroits ; tout appel externe confirmé dans le volet, sauf outil marqué « lecture seule »
+  par l'administrateur ; jetons jamais rendus ni journalisés.
+
 ### Hors tickets
+- À la fusion des MCP : `httpx2` et `httpcore2` déclarés dans `backend/pyproject.toml` (le
+  code des MCP les importe directement ; ils n'étaient installés que par ricochet).
+  `uv.lock` rafraîchi, aucune version changée.
+- `backend/tests/test_companion_skills_with_mcp.py` : une session qui a des skills **et**
+  des MCP garde les deux, et le contrôle des appels ne change pas (3 tests).
 - `frontend/src/companion/ValidationBadge.tsx` (commit `e926319`) : la vignette « En attente de
   validation », commune aux propositions de skills et de MCP. Posée une fois, avant les deux
   tickets, pour qu'ils partagent la même signalétique.
@@ -84,7 +110,7 @@ vérifications, non vérifié).
 ## Méthode
 Les cinq tickets ont été confiés à des agents dans des arbres de travail à part, puis relus
 et fusionnés ici (`git merge`, conflits résolus en gardant les deux côtés). Tickets 1 et 2 en
-parallèle, puis 3, puis 4 et 5 en parallèle. Piège rencontré : l'arbre de travail d'un agent
+parallèle, puis 3, puis 4 et 5 en parallèle (4 fusionné d'abord, puis 5 par-dessus). Piège rencontré : l'arbre de travail d'un agent
 est créé sur un vieux commit ; chaque consigne demande désormais de l'avancer d'abord
 (`git merge --ff-only <tête>`).
 
@@ -94,10 +120,21 @@ est créé sur un vieux commit ; chaque consigne demande désormais de l'avancer
   vue dans un vrai navigateur par l'agent (base jetable, tout arrêté ensuite).
 - Ticket 4 fusionné : backend 271 tests ciblés verts ; frontend 113 verts (10 fichiers). Le
   contenu envoyé au moteur est vérifié avec le vrai client du SDK et une connexion simulée.
+- Ticket 5 fusionné : backend 535 tests ciblés verts (19 fichiers), plus les 3 tests croisés.
 - `tsc` et `eslint` propres à chaque fusion.
-- Suites complètes de fin d'epic : *à venir*.
+- **Suites complètes de fin d'epic** :
+  - frontend : **1 752 tests verts** (213 fichiers) ; `eslint` sans erreur (un avertissement
+    ancien dans `CurationPage.tsx`, non touché) ;
+  - backend : **3 715 tests verts** en 46 minutes, sur l'état fusionné des cinq tickets
+    (commit `1ec2e35`).
 
 ## Non vérifié (à faire par Gael)
+- **Les MCP avec le vrai moteur, un vrai serveur MCP et un vrai serveur OAuth** : rien n'a
+  été essayé en vrai, tout est testé contre de faux serveurs. Trois suppositions restent à
+  constater : la forme du nom d'outil (`<serveur>-<outil>`), le respect de la liste d'outils
+  par le moteur, l'usage du jeton renouvelé. Si la première est fausse, l'appel est refusé,
+  il ne passe pas à tort. Les 12 essais sont dans la fiche e1c4c9ae ; les trois premiers se
+  font avec un simple jeton, sans OAuth.
 - **Le vrai moteur Copilot** : pas de jeton GitHub Copilot ici. La preuve s'arrête au moteur
   simulé et au contenu exact donné au SDK. À constater avec un vrai compte : une consigne
   vérifiable dans un rôle (« réponds toujours en commençant par OK »).
@@ -105,8 +142,8 @@ est créé sur un vieux commit ; chaque consigne demande désormais de l'avancer
   et que son outil `skill` ne demande pas une permission que notre gestionnaire refuse. Test
   pas à pas dans la fiche e79a0079 (skill `reponse-ok`, marqueur `OK-SKILL-42`).
 - L'écran « Mes secrets », la case « Partagé » et les écrans des skills n'ont pas été vus
-  dans un navigateur.
-- La migration 0075 n'a pas été jouée sur une copie de données réelles.
+  dans un navigateur ; ceux des MCP non plus.
+- Les migrations 0075, 0077 et 0078 n'ont pas été jouées sur une copie de données réelles.
 - Le français des écrans reste à valider.
 
 ## Questions pour Gael
@@ -151,4 +188,23 @@ est créé sur un vieux commit ; chaque consigne demande désormais de l'avancer
 19. Deux écarts au ticket : les instructions sont obligatoires, et le nom est contraint au
     format Agent Skills (minuscules, chiffres, tirets). D'accord ?
 20. Le SDK sait recevoir des skills fournies par un serveur MCP : un MCP supplémentaire
-    pourrait en proposer à une session qui a déjà des skills. Faut-il l'interdire ?
+    pourrait en proposer à une session qui a déjà des skills. Faut-il l'interdire ? Je n'ai
+    pas trouvé d'option du SDK pour le couper ; aujourd'hui ce serait signalé au journal.
+
+### MCP supplémentaires (e1c4c9ae)
+21. Case « serveur ouvert » (aucun accès personnel demandé), ajoutée hors ticket : la garder ?
+22. Un jeton MCP partagé par l'administrateur est utilisable par chacun sur n'importe quel
+    MCP validé. Faut-il le lier à un seul MCP ?
+23. Un retrait pour raison de sécurité doit-il fermer les sessions en cours ? Aujourd'hui non.
+24. Les appels sortants ignorent tout mandataire, pour que la garde d'adresses ne soit pas
+    contournée. La production sort-elle par un mandataire ? Si oui, ces appels échoueront.
+25. La garde d'adresses ne couvre pas les connexions faites par le moteur Copilot lui-même
+    vers l'URL validée. Acceptable ?
+26. Faut-il une limite de débit sur les gestes qui déclenchent un appel sortant
+    (proposition, vérification, départ OAuth) ?
+27. L'ouverture d'une session attend la vérification de chaque MCP activé (6 s au plus,
+    15 s pour un renouvellement OAuth). Acceptable ?
+28. Pré-remplir « lecture seule » d'après l'indication du serveur, ou partir d'une case vide ?
+29. Faut-il révoquer les jetons chez l'éditeur au débranchement ? Non fait.
+30. La valeur d'un secret OAuth reste modifiable par sa propriétaire dans « Mes secrets »
+    (sans danger : liée au MCP). Faut-il la verrouiller ?
