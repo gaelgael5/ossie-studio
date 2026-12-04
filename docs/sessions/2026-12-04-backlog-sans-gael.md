@@ -32,7 +32,8 @@ Branche : `claude/eloquent-newton-m6qqf0` (poussée).
 - Tests ciblés : `read_timing` et revue de curation après fusion (96), script de synthèse (24),
   imports et secrets (181), frontend des imports et des secrets (191).
 - Frontend complet : 1 435 passés ; eslint : l'avertissement préexistant de `CurationPage.tsx`.
-- Suite backend complète : voir le compte rendu de fin de session (lancée après intégration).
+- Suite backend complète après intégration (fusion de `dev`, deux tickets, correctif) :
+  **3 029 passés**.
 
 ## Questions ouvertes pour Gael
 Script de synthèse (25deec5e) :
