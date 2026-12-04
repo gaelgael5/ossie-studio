@@ -816,4 +816,9 @@ async def test_le_journal_garde_les_gestes_du_catalogue(
         "tools": ["create_page", "search"],
         "read_only": ["search"],
     }
-    assert lines[3]["detail"] == {"url": URL, "status": "validated", "users": 0}
+    assert lines[3]["detail"] == {
+        "url": URL,
+        "status": "validated",
+        "users": 0,
+        "connections": 0,
+    }

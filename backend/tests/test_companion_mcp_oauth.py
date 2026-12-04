@@ -863,6 +863,36 @@ async def test_debrancher_ou_remplacer_supprime_la_connexion(
     assert await _connections(app) == 0
 
 
+async def test_retirer_le_mcp_du_catalogue_emporte_les_connexions_pas_les_jetons_saisis(
+    app: FastAPI, admin: AsyncClient, engine: EngineRuntime, mcp: FakeMcp, auth: FakeAuthServer
+) -> None:
+    sid, user_id, ana = await _setup(app, admin)
+    await _connect(ana, auth, sid)
+    await _enable(ana, sid)
+    slug, _ = await _stored(app)
+    # Une autre personne y a saisi un jeton : c'est un secret qu'elle a créé, il lui reste.
+    _, bob = await _person_ready(app, "bob@example.org")
+    entered = await bob.post(f"{MINE}/servers/{sid}/access/token", json={"token": GOOD_TOKEN})
+    assert entered.status_code == 200, entered.text
+    assert len((await _open(app, engine, user_id)).extra_mcp) == 1
+    removed = await admin.delete(f"{ADMIN}/{sid}")
+    assert removed.status_code == 200, removed.text
+    # Les jetons obtenus par OAuth pour ce MCP ne restent pas en base après lui.
+    assert await _connections(app) == 0
+    assert await db_fetchval(app, "SELECT count(*) FROM secrets WHERE category = 'mcp_token'") == 1
+    detail = await db_fetchval(
+        app,
+        "SELECT detail FROM audit_log WHERE object_type = 'companion_mcp' AND action = 'deleted'",
+    )
+    assert detail["connections"] == 1 and slug not in json.dumps(detail)
+    # Plus rien pour personne, et la session suivante s'ouvre sans erreur.
+    assert all(e["id"] != sid for e in (await ana.get(MINE)).json()["catalog"])
+    await _reset(ana)
+    spec = await _open(app, engine, user_id)
+    assert spec.extra_mcp == ()
+    assert list(session_options(spec)["mcp"]["servers"]) == [MCP_SERVER]
+
+
 async def test_connexion_supprimee_dans_mes_secrets_la_session_s_ouvre_sans_le_mcp(
     app: FastAPI, admin: AsyncClient, engine: EngineRuntime, mcp: FakeMcp, auth: FakeAuthServer
 ) -> None:

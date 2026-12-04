@@ -489,10 +489,10 @@ async def db_set_tools(
 
 async def db_delete_server(
     conn: asyncpg.Connection, server_id: uuid.UUID
-) -> tuple[McpServer, int] | None:
+) -> tuple[McpServer, int, int] | None:
     """Retire la ligne (proposition, refus ou entrée du catalogue) ; rend ce qu'elle
-    était et le nombre de personnes qui l'avaient activée. Leurs activations partent
-    avec elle (CASCADE)."""
+    était, le nombre de personnes qui l'avaient activée et celui des connexions OAuth
+    supprimées. Les activations partent avec elle (CASCADE)."""
     async with conn.transaction():
         server = await db_get_server(conn, server_id)
         if server is None:
@@ -501,8 +501,18 @@ async def db_delete_server(
             "SELECT count(*) FROM companion_mcp_activations WHERE server_id = $1 AND enabled",
             server_id,
         )
+        # Les connexions OAuth obtenues pour ce MCP ne servent à rien d'autre : leurs
+        # jetons ne restent pas en base après lui. Un jeton saisi, lui, est un secret
+        # que la personne a créé : il reste dans « Mes secrets ».
+        dropped: str = await conn.execute(
+            "DELETE FROM secrets s USING companion_mcp_activations a "
+            "WHERE a.server_id = $1 AND a.secret_slug = s.slug "
+            "AND s.owner_id = a.user_id AND s.category = $2",
+            server_id,
+            OAUTH_CATEGORY,
+        )
         await conn.execute("DELETE FROM companion_mcp_servers WHERE id = $1", server_id)
-    return server, users
+    return server, users, int(dropped.split()[-1])
 
 
 async def db_delete_proposal(

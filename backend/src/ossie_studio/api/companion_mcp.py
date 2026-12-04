@@ -624,10 +624,18 @@ async def delete_server(
         deleted = await db_delete_server(conn, server_id)
         if deleted is None:
             raise _not_found()
-        server, users = deleted
+        server, users, connections = deleted
         entry.target(server.id, server.label)
-        entry.detail = {"url": server.url, "status": server.status, "users": users}
-    log.info("companion_mcp_deleted", server=server.session_name, users=users)
+        entry.detail = {
+            "url": server.url,
+            "status": server.status,
+            "users": users,
+            # Connexions OAuth des personnes, supprimées avec le MCP.
+            "connections": connections,
+        }
+    log.info(
+        "companion_mcp_deleted", server=server.session_name, users=users, connections=connections
+    )
     return {"ok": True, "users": users}
 
 
