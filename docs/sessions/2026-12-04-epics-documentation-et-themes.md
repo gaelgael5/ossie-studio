@@ -41,10 +41,11 @@ ticket 7 (clôture, 9218d1e5) attend Gael.
 |---|---|---|---|
 | 1 | c652580c — format et rangement | `b762697` | `themes/<slug>/manifest.yaml` (label, description, références) ; documents locaux au thème ; service commun, droits `themes:read` / `themes:write` |
 | 2 | eae7f3df — menu Thèmes | `210390d`, `ea849d5` (fusion `718e73d`), `b552864`, `1293c1a` | menu « Thèmes » après « Documentation » ; liste et création (label + slug) ; écran d'un thème en répertoires par type, pictogrammes ; fenêtre « Ajouter » (recherche multi-types, cases à cocher) ; « Retirer du thème » ; référence cassée marquée ; retour au thème depuis l'écran d'un élément |
-| 3 | 628de858 — créer depuis un thème | `1446c23`, `fbe7022` | bouton « Créer » (une entrée par catégorie) : l'élément est créé par la création habituelle de sa catégorie, à sa place, puis référencé ; document local au thème créé, lu et rédigé dans le thème |
+| 3 | 628de858 — créer depuis un thème | `1446c23`, `fbe7022`, `163452d`, `d7b49ea` | bouton « Créer » (une entrée par catégorie) : l'élément est créé par la création habituelle de sa catégorie, à sa place, puis référencé ; document local au thème créé, lu et rédigé dans le thème |
+| 4 | c3b4d25d — « Ajouter dans un thème » | `1419601`, `9e34777` (fusion `2271a10`) | entrée dans le menu « … » des modèles, séquences, processus et décisions, et dans la barre d'actions d'un objet et d'un document ; fenêtre des thèmes à cocher (plusieurs à la fois), décocher retire le lien ; créer un thème depuis la fenêtre ; une seule écriture à la validation |
 | 6 | 12843b76 — index, validation, MCP | `e11d102`, `ccc3345`, `86958bc` (fusion `89db166`) | types `theme` et `theme_document` dans l'index ; référence cassée signalée à la validation (avertissement) ; primitives MCP communes ; `INDEXER_VERSION` 23 ; la page Publier mène à l'écran du thème |
 
-**Tickets 4 et 5 : À COMPLÉTER**
+**Ticket 5 : À COMPLÉTER**
 
 Convention écrite : `docs/conventions-themes.md`.
 
@@ -53,7 +54,9 @@ Convention écrite : `docs/conventions-themes.md`.
   frontend passent.
 - Ticket 2 : après fusion, 150 tests backend ciblés ; tests frontend des thèmes verts.
 - Ticket 3 : 20 tests backend ciblés, 98 tests frontend ciblés ; `tsc`, `eslint`, `ruff`,
-  `mypy` propres.
+  `mypy` propres ; contrôle visuel dans le navigateur (menu « Créer », fenêtres, éditeur du
+  document local, écran de création d'un objet).
+- Ticket 4 : après fusion, 86 tests backend ciblés et 915 tests frontend ciblés.
 - **Suites complètes de fin d'epic : À COMPLÉTER**
 
 ## Questions ouvertes pour Gael
@@ -130,6 +133,17 @@ Thèmes 3 — créer depuis un thème (628de858) :
     écriture unique côté serveur ?
 29. Un document local au thème se lit et se modifie dans l'écran du thème (il n'a pas
     d'autre écran). D'accord ?
+
+Thèmes 4 — « Ajouter dans un thème » (c3b4d25d) :
+30. Les objets et les documents n'ont pas de menu « … » : l'entrée y est un bouton de la
+    barre d'actions. Cela convient-il, ou faut-il leur créer un menu « … » ?
+31. Un thème créé depuis la fenêtre reçoit l'élément tout de suite, sans attendre
+    « valider ». Est-ce voulu ?
+32. Décocher retire l'élément à la validation, sans confirmation de plus (le bouton annonce
+    « Ajouter à N thème(s), retirer de M thème(s) »). Suffisant ?
+33. L'entrée couvre les relations et tous les documents (local, copie de raw, lien), mais
+    pas les documents des répertoires virtuels (contrats). Est-ce le bon périmètre ?
+34. La description d'un thème n'apparaît qu'en infobulle dans la liste. Faut-il l'afficher ?
 
 ## Pour la suite
 **À COMPLÉTER**
