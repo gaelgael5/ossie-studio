@@ -40,13 +40,20 @@ ticket 7 (clôture, 9218d1e5) attend Gael.
 | # | Ticket | Commits | Ce qui existe |
 |---|---|---|---|
 | 1 | c652580c — format et rangement | `b762697` | `themes/<slug>/manifest.yaml` (label, description, références) ; documents locaux au thème ; service commun, droits `themes:read` / `themes:write` |
-| 6 | 12843b76 — index, validation, MCP | `e11d102`, `ccc3345`, `86958bc` (fusion `89db166`) | types `theme` et `theme_document` dans l'index ; référence cassée signalée à la validation (avertissement) ; primitives MCP communes ; `INDEXER_VERSION` 23 |
+| 2 | eae7f3df — menu Thèmes | `210390d`, `ea849d5` (fusion `718e73d`), `b552864`, `1293c1a` | menu « Thèmes » après « Documentation » ; liste et création (label + slug) ; écran d'un thème en répertoires par type, pictogrammes ; fenêtre « Ajouter » (recherche multi-types, cases à cocher) ; « Retirer du thème » ; référence cassée marquée ; retour au thème depuis l'écran d'un élément |
+| 3 | 628de858 — créer depuis un thème | `1446c23`, `fbe7022` | bouton « Créer » (une entrée par catégorie) : l'élément est créé par la création habituelle de sa catégorie, à sa place, puis référencé ; document local au thème créé, lu et rédigé dans le thème |
+| 6 | 12843b76 — index, validation, MCP | `e11d102`, `ccc3345`, `86958bc` (fusion `89db166`) | types `theme` et `theme_document` dans l'index ; référence cassée signalée à la validation (avertissement) ; primitives MCP communes ; `INDEXER_VERSION` 23 ; la page Publier mène à l'écran du thème |
 
-**Tickets 2 à 5 : À COMPLÉTER**
+**Tickets 4 et 5 : À COMPLÉTER**
+
+Convention écrite : `docs/conventions-themes.md`.
 
 ### Vérifications (epic Thèmes)
 - Ticket 6 : 52 nouveaux tests backend ; après fusion, 119 tests backend ciblés et 13 tests
   frontend passent.
+- Ticket 2 : après fusion, 150 tests backend ciblés ; tests frontend des thèmes verts.
+- Ticket 3 : 20 tests backend ciblés, 98 tests frontend ciblés ; `tsc`, `eslint`, `ruff`,
+  `mypy` propres.
 - **Suites complètes de fin d'epic : À COMPLÉTER**
 
 ## Questions ouvertes pour Gael
@@ -101,6 +108,30 @@ Thèmes 6 — index, validation, MCP (12843b76) :
     inconnu sous `themes/` est seulement signalé. D'accord ?
 20. Un agent peut aussi supprimer un thème, le renommer, modifier ou supprimer un document
     local (comme pour les autres genres). On garde, ou on limite aux gestes du ticket ?
+
+Thèmes 2 — menu et écran (eae7f3df) :
+21. Un élément que la personne n'a pas le droit de lire est montré par son identité seule,
+    marqué « non visible ». D'accord ?
+22. « Ajouter » ne propose que les types que la personne peut lire. D'accord ?
+23. Thème vide : « Ajouter » n'apparaît qu'une fois, dans l'état vide. D'accord ?
+24. Un répertoire de type sans élément n'est pas affiché. D'accord ?
+25. Un thème dont le manifeste est illisible ne peut être que supprimé. D'accord ?
+26. La copie de travail laisse un répertoire vide après la suppression d'un thème ; il est
+    ignoré (ni thème ni problème). Faut-il plutôt le nettoyer à la racine
+    (`spaces/workdir.py`) ?
+
+Thèmes 3 — créer depuis un thème (628de858) :
+27. **Point « s'arrêter et demander »** : l'objet de la cartographie ne se crée pas sans
+    quitter le thème (sa création est un écran entier). J'ai appliqué le repli nommé par le
+    ticket : l'écran de création s'ouvre, ajoute l'objet au thème et y revient. À valider,
+    ou préfères-tu une fenêtre réduite (type, clé, nom) dans le thème ?
+28. Créer puis référencer sont deux écritures. Si la seconde échoue, l'élément existe sans
+    être dans le thème (c'est dit, avec « Ajouter au thème »). Suffisant, ou faut-il une
+    écriture unique côté serveur ?
+29. Un document local au thème se lit et se modifie dans l'écran du thème (il n'a pas
+    d'autre écran). D'accord ?
+30. Depuis un thème, le bouton d'une séquence, d'un processus ou d'une décision dit encore
+    « Créer et ouvrir » alors que l'élément ne s'ouvre pas. Faut-il « Créer » ?
 
 ## Pour la suite
 **À COMPLÉTER**
