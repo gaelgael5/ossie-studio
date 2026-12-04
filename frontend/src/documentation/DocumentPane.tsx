@@ -114,6 +114,15 @@ export function DocumentPane({
       await refresh()
     },
   })
+  // Copie de raw (ticket b390e4c0) : quand l'original a changé, la personne décide de
+  // reprendre son contenu ; rien ne se rafraîchit seul.
+  const refreshCopy = useMutation({
+    mutationFn: () => api.refreshDocumentationCopy(spaceId, branchId, document.id),
+    onSuccess: async (refreshed) => {
+      queryClient.setQueryData(detailKey, refreshed)
+      await refresh()
+    },
+  })
   const stopEditing = () => {
     setDirty(false)
     setEditing(false)
@@ -192,11 +201,34 @@ export function DocumentPane({
           ))}
         </ul>
       ) : null}
-      <ErrorList messages={[...(detail.error ? errorMessages(t, detail.error) : []), ...(save.error ? errorMessages(t, save.error) : [])]} />
+      <ErrorList
+        messages={[detail.error, save.error, refreshCopy.error].flatMap((error) => (error ? errorMessages(t, error) : []))}
+      />
       {document.nature === 'raw_copy' ? (
         <p className="info-note">
           {t('documentationRawCopyNote', { source: document.origin?.source ?? '', path: document.origin?.path ?? '' })}
         </p>
+      ) : null}
+      {document.origin?.state === 'changed' ? (
+        <div className="row doc-origin-note doc-origin-changed" role="status">
+          <span>{t('documentationOriginChanged')}</span>
+          {editable ? (
+            <BusyButton
+              type="button"
+              className="btn btn-sm btn-primary"
+              busy={refreshCopy.isPending}
+              busyText={t('documentationRefreshing')}
+              onClick={() => refreshCopy.mutate()}
+            >
+              {t('documentationRefresh')}
+            </BusyButton>
+          ) : null}
+        </div>
+      ) : null}
+      {document.origin?.state === 'missing' ? (
+        <div className="row doc-origin-note doc-origin-missing" role="status">
+          {t('documentationOriginMissing', { source: document.origin.source })}
+        </div>
       ) : null}
       {isLink ? (
         <div className="panel doc-link-card stack">

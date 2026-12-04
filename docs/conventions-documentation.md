@@ -117,6 +117,27 @@ partagé ou un retour arrière la retrouve :
 Pictogrammes : `documentation/NatureIcon.tsx`, un par nature, à reprendre dans toute liste
 de documents. Un lien externe s'ouvre dans un nouvel onglet ; Ossie n'en lit pas le contenu.
 
+### Copier un document de raw (ticket b390e4c0)
+
+La copie se crée **à la main**, depuis la page d'un document de l'Explorateur raw :
+« Copier dans la documentation » demande le répertoire de destination et le nom (slug).
+Un même original se copie autant de fois qu'on veut ; chaque copie a son emplacement.
+
+| Route | Rôle | Droits |
+|---|---|---|
+| `POST /copies` `{source, path, directory, slug}` | copie le Markdown de raw et pose sa liaison (`.extend.yaml`) | `documentation:write` **et** `sources:read` |
+| `POST /rafraichissements` `{id}` | reprend le contenu actuel de l'original | `documentation:write` |
+
+- `path` est le chemin du document dans la source (celui que renvoie l'Explorateur raw).
+- Rien ne se rafraîchit seul : quand l'original a changé, l'écran affiche « original
+  modifié » et le bouton « Rafraîchir » ; c'est la personne qui décide.
+- Original disparu (document ou source retirés) : la copie reste lisible, l'écran dit
+  « original disparu », il n'y a plus de « Rafraîchir ».
+- Refus : `404 documentation_original_missing` à la copie si l'original n'existe pas ;
+  `409` au rafraîchissement si l'original a disparu ; `422 documentation_not_raw_copy`
+  si le document n'est pas une copie de raw ; `409 documentation_document_exists` si
+  l'emplacement est pris.
+
 ### Ce qui ne change pas
 
 La documentation des contrats et les descriptions de propriétés restent où elles sont :

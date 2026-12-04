@@ -5202,6 +5202,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ id, directory }),
     }),
+  /** « Copier dans la documentation » (ticket b390e4c0) : un document de raw (`path` : son
+   *  chemin dans le dépôt de la source) copié dans un répertoire, en gardant sa liaison. */
+  copyRawToDocumentation: (
+    spaceId: string,
+    branchId: string,
+    body: { source: string; path: string; directory: string; slug: string },
+  ) =>
+    apiFetch<DocumentationDocumentDetail>(`/api/spaces/${spaceId}/branches/${branchId}/documentation/copies`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** « Rafraîchir » : la copie reprend le contenu de son original, à la demande. */
+  refreshDocumentationCopy: (spaceId: string, branchId: string, id: string) =>
+    apiFetch<DocumentationDocumentDetail>(`/api/spaces/${spaceId}/branches/${branchId}/documentation/rafraichissements`, {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
   createDocumentationDirectory: (spaceId: string, branchId: string, body: { parent: string; slug: string; title: string }) =>
     apiFetch<DocumentationDirectory>(`/api/spaces/${spaceId}/branches/${branchId}/documentation/repertoires`, {
       method: 'POST',

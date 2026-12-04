@@ -28,6 +28,17 @@ export function DocumentStateBadges({ document }: { document: DocumentationDocum
     <>
       {document.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
       {document.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
+      {/* Copie de raw (ticket b390e4c0) : l'original a changé, ou n'existe plus. */}
+      {document.origin?.state === 'changed' ? (
+        <span className="badge badge-warn" title={t('documentationOriginChanged')}>
+          {t('documentationOriginChangedBadge')}
+        </span>
+      ) : null}
+      {document.origin?.state === 'missing' ? (
+        <span className="badge badge-muted" title={t('documentationOriginMissing', { source: document.origin.source })}>
+          {t('documentationOriginMissingBadge')}
+        </span>
+      ) : null}
       {document.problems.length > 0 ? (
         <span className="badge badge-danger" title={t('documentationProblemsCount', { count: document.problems.length })}>
           {t('documentationProblemsBadge')}

@@ -59,6 +59,7 @@ interface Doc {
   problems: unknown[]
   state: string | null
   url?: string
+  origin?: { source: string; path: string; state: string }
 }
 
 function dir(id: string, title: string, extra: Partial<Dir> = {}): Dir {
@@ -146,6 +147,13 @@ function setup(options: Options = {}) {
         const next = { ...moved, id, directory: req.directory }
         documents = documents.map((d) => (d.id === req.id ? next : d))
         body = { ...next, text: '', revision: 'r1' }
+      } else if (path === `${BASE}/rafraichissements` && method === 'POST') {
+        const req = JSON.parse(String(init?.body)) as { id: string }
+        const copy = documents.find((d) => d.id === req.id)!
+        const next = { ...copy, state: 'modified', origin: { ...copy.origin!, state: 'current' } }
+        documents = documents.map((d) => (d.id === req.id ? next : d))
+        TEXTS[req.id] = '# Guide du CRM\n\nVersion 2.\n'
+        body = { ...next, text: TEXTS[req.id], revision: 'r1' }
       } else if (path.startsWith(`${BASE}/documents/`)) {
         const id = decodeURIComponent(path.slice(`${BASE}/documents/`.length))
         const found = documents.find((d) => d.id === id)
@@ -495,5 +503,49 @@ describe('Espace Documentation — droits (ticket ecd59686)', () => {
     setup({ capabilities: ['documentation:read'], directories: [], documents: [] })
     expect(await screen.findByText('Cet espace n’a pas encore de documentation.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Document' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Espace Documentation — copie de raw et son original (ticket b390e4c0)', () => {
+  const copy = (state: string) =>
+    doc('architecture/guide-crm', 'raw_copy', 'Guide du CRM', { origin: { source: 'crm', path: 'guide.md', state } })
+
+  it('tant que l’original n’a pas changé : ni indicateur ni bouton Rafraîchir', async () => {
+    setup({ at: '/documentation?doc=architecture/guide-crm' })
+    expect(await screen.findByLabelText('lecture Guide du CRM')).toBeInTheDocument()
+    expect(screen.queryByText('L’original a changé depuis cette copie.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Rafraîchir' })).not.toBeInTheDocument()
+    expect(within(await item(/^Guide du CRM/)).queryByText('original modifié')).not.toBeInTheDocument()
+  })
+
+  it('l’original a changé : un indicateur et « Rafraîchir » ; après, le contenu est celui de l’original', async () => {
+    TEXTS['architecture/guide-crm'] = '# Guide du CRM\n\nCopié.\n'
+    const calls = setup({ at: '/documentation?doc=architecture/guide-crm', documents: [PRINCIPES, copy('changed'), WIKI] })
+    expect(await screen.findByText('L’original a changé depuis cette copie.')).toBeInTheDocument()
+    expect(within(await item(/^Guide du CRM/)).getByText('original modifié')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Rafraîchir' }))
+    await waitFor(() => expect(screen.queryByText('L’original a changé depuis cette copie.')).not.toBeInTheDocument())
+    expect(JSON.parse(calls.find((c) => c.path === `${BASE}/rafraichissements`)!.body!)).toEqual({ id: 'architecture/guide-crm' })
+    expect(await screen.findByLabelText('lecture Guide du CRM')).toHaveTextContent('Version 2.')
+    expect(screen.queryByRole('button', { name: 'Rafraîchir' })).not.toBeInTheDocument()
+    expect(within(await item(/^Guide du CRM/)).queryByText('original modifié')).not.toBeInTheDocument()
+  })
+
+  it('l’original a disparu : la copie reste lisible, l’indicateur le dit, pas de Rafraîchir', async () => {
+    setup({ at: '/documentation?doc=architecture/guide-crm', documents: [copy('missing')] })
+    expect(await screen.findByText(/L’original n’existe plus dans la source « crm »/)).toBeInTheDocument()
+    expect(await screen.findByLabelText('lecture Guide du CRM')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Rafraîchir' })).not.toBeInTheDocument()
+    expect(within(await item(/^Guide du CRM/)).getByText('original disparu')).toBeInTheDocument()
+  })
+
+  it('sans le droit d’écrire, l’indicateur reste mais pas le bouton', async () => {
+    setup({
+      capabilities: ['documentation:read'],
+      at: '/documentation?doc=architecture/guide-crm',
+      documents: [copy('changed')],
+    })
+    expect(await screen.findByText('L’original a changé depuis cette copie.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Rafraîchir' })).not.toBeInTheDocument()
   })
 })

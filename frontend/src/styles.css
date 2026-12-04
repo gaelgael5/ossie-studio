@@ -8054,3 +8054,25 @@ body.split-dragging {
 .doc-dialog {
   width: min(560px, 100%);
 }
+/* Copie de raw : l'original a changé (à rafraîchir) ou n'existe plus (ticket b390e4c0). */
+.doc-origin-note {
+  gap: 10px;
+  margin: 8px 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+.doc-origin-changed {
+  background: var(--warn-bg, #fff4e0);
+  border-color: #e0b25c;
+}
+.doc-origin-changed > .btn {
+  margin-left: auto;
+}
+.doc-origin-missing {
+  background: var(--muted-bg);
+  color: var(--muted);
+}
+.doc-copy-done {
+  gap: 6px;
+}

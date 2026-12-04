@@ -1254,6 +1254,21 @@ export const fr = {
     documentationDeleteDirectoryEmpty: 'Supprimer le répertoire « {{title}} » ? Il est vide.',
     documentationDeleteDirectoryFull: 'Le répertoire « {{title}} » n’est pas vide. Le supprimer supprime aussi :',
     documentationDeleteWithContent: 'Supprimer le répertoire et son contenu',
+    // Copie d'un document de raw (ticket b390e4c0).
+    documentationCopyAction: 'Copier dans la documentation',
+    documentationCopyTitle: 'Copier « {{title}} » dans la documentation',
+    documentationCopyIntro:
+      'La copie garde le lien avec ce document : la Documentation signalera quand il change. Elle se lit, elle ne se modifie pas.',
+    documentationCopySubmit: 'Copier',
+    documentationCopying: 'Copie…',
+    documentationCopied: 'Copié dans la documentation :',
+    documentationOriginChanged: 'L’original a changé depuis cette copie.',
+    documentationOriginChangedBadge: 'original modifié',
+    documentationOriginMissing:
+      'L’original n’existe plus dans la source « {{source}} ». La copie reste lisible ; elle ne peut plus être rafraîchie.',
+    documentationOriginMissingBadge: 'original disparu',
+    documentationRefresh: 'Rafraîchir',
+    documentationRefreshing: 'Rafraîchissement…',
     // Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e).
     navContrats: 'Contrats',
     contratsTitle: 'Contrats',

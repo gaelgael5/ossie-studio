@@ -1251,6 +1251,21 @@ export const en = {
     documentationDeleteDirectoryEmpty: 'Delete the folder “{{title}}”? It is empty.',
     documentationDeleteDirectoryFull: 'The folder “{{title}}” is not empty. Deleting it also deletes:',
     documentationDeleteWithContent: 'Delete the folder and its content',
+    // Copy of a raw document (ticket b390e4c0).
+    documentationCopyAction: 'Copy to the documentation',
+    documentationCopyTitle: 'Copy “{{title}}” to the documentation',
+    documentationCopyIntro:
+      'The copy keeps the link with this document: the Documentation will tell when it changes. It is read, it cannot be edited.',
+    documentationCopySubmit: 'Copy',
+    documentationCopying: 'Copying…',
+    documentationCopied: 'Copied to the documentation:',
+    documentationOriginChanged: 'The original has changed since this copy.',
+    documentationOriginChangedBadge: 'original changed',
+    documentationOriginMissing:
+      'The original no longer exists in the source “{{source}}”. The copy stays readable; it can no longer be refreshed.',
+    documentationOriginMissingBadge: 'original gone',
+    documentationRefresh: 'Refresh',
+    documentationRefreshing: 'Refreshing…',
     // Contracts space (epic « Contrats », tickets 872a2cd7 and 68127c0e).
     navContrats: 'Contracts',
     contratsTitle: 'Contracts',

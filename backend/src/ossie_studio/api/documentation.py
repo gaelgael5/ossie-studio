@@ -10,6 +10,13 @@ reste ; rien n'est écrit en base. Capacités : `documentation:read` pour lire,
 `documentation:write` pour créer, modifier, déplacer et supprimer. Les routes servent
 l'écran comme une clé d'API, sur le modèle de la section « Définitions ».
 
+Copies de raw (ticket b390e4c0) : « Copier dans la documentation » se fait depuis
+l'Explorateur raw, sur un document (`POST /copies`) ; la copie garde la liaison avec son
+original (source, chemin, empreinte). Quand une collecte change l'original, l'arborescence
+le dit (`origin.state` : `changed`) et la personne décide de rafraîchir
+(`POST /rafraichissements`) — jamais de mise à jour automatique. Un même original peut
+être copié plusieurs fois : chaque copie se rafraîchit pour elle-même.
+
 L'identité d'un document (`<répertoire>/<slug>`) et celle d'un répertoire contiennent des
 `/` : elles se lisent en fin de chemin (`/documents/{id}`, `/repertoires/{id}`) ; un geste
 qui porte sur un document (déplacer) reçoit son identité dans le corps.
@@ -27,9 +34,10 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.cartographie import cartographie_target
-from ossie_studio.api.common import DocumentationRead, DocumentationWrite
+from ossie_studio.api.common import DocumentationRead, DocumentationWrite, SourcesRead
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.cartographie.service import CartographieTarget
+from ossie_studio.contrats.format import source_exists
 from ossie_studio.contrats.raw import RawContracts
 from ossie_studio.deps import ConnDep
 from ossie_studio.documentation.format import (
@@ -41,6 +49,7 @@ from ossie_studio.documentation.format import (
     DocProblem,
     Document,
     DocumentationError,
+    Origin,
     Tree,
     create_directory,
     delete_directory,
@@ -55,10 +64,14 @@ from ossie_studio.documentation.format import (
     rename_directory,
     save_link,
     save_local,
+    save_raw_copy,
 )
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
+from ossie_studio.parsers.markdown import DOCS_DIR
+from ossie_studio.sources.paths import is_valid_source_slug
+from ossie_studio.sources.raw_store import RawObject, db_get_raw_object
 from ossie_studio.spaces.workdir import WorkdirError
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/documentation")
@@ -97,6 +110,22 @@ class UpdateDocumentBody(BaseModel):
     text: str | None = Field(default=None, max_length=MAX_TEXT_CHARS)
     title: str | None = None
     url: str | None = None
+
+
+class CopyBody(BaseModel):
+    """Un document de raw à copier : sa source et son chemin dans le dépôt de la source
+    (sans `docs/`), et l'emplacement de la copie dans la Documentation."""
+
+    model_config = ConfigDict(extra="forbid")
+    source: str
+    path: str
+    directory: str = ""
+    slug: str
+
+
+class RefreshBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
 
 
 class MoveBody(BaseModel):
@@ -408,6 +437,92 @@ async def delete_document_route(
     await _write(
         target, f"supprime le document {doc_id}", lambda root: delete_document(root, doc_id)
     )
+
+
+# --- Copies de raw (ticket b390e4c0) ---------------------------------------------------------
+
+
+async def _original(
+    conn: ConnDep, space_id: uuid.UUID, source: str, path: str, *, status_code: int
+) -> RawObject:
+    """Le document d'origine dans le raw de l'espace (en base) ; refusé s'il n'y est plus."""
+    found = (
+        await db_get_raw_object(conn, space_id, source, f"{DOCS_DIR}/{path}")
+        if is_valid_source_slug(source) and path
+        else None
+    )
+    if found is None:
+        raise ApiError("documentation_original_missing", status_code=status_code)
+    return found.current
+
+
+@router.post("/copies", status_code=201)
+async def copy_raw_document(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: DocumentationWrite,
+    _: SourcesRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    body: CopyBody,
+) -> dict[str, object]:
+    """« Copier dans la documentation » : copie un document de raw (un Markdown collecté
+    sous `docs/`) dans le répertoire choisi, avec sa liaison (source, chemin, empreinte
+    de la version copiée). La copie est en lecture seule. Le même original se copie
+    autant de fois qu'on veut, sous des slugs ou dans des répertoires différents.
+    Refusé si le document n'est plus dans raw, si la source n'est pas dans la vue, ou si
+    le slug est pris. Lire raw demande aussi `sources:read`."""
+    path = body.path.strip()
+    doc_id = join_id(body.directory.strip().strip("/"), body.slug.strip())
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+    original = await _original(conn, space_id, body.source, path, status_code=404)
+    origin = Origin(body.source, path, original.checksum)
+
+    def write(root: Path) -> Document:
+        if not source_exists(root, body.source):
+            raise ApiError("documentation_original_missing", status_code=404)
+        return save_raw_copy(root, doc_id, origin, original.content, create=True)
+
+    return await _write_document(
+        conn, workdir, branch_id, target,
+        f"copie le document {body.source}/{path} dans {doc_id}", write,
+    )  # fmt: skip
+
+
+@router.post("/rafraichissements")
+async def refresh_raw_copy(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: DocumentationWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    body: RefreshBody,
+) -> dict[str, object]:
+    """« Rafraîchir » : remplace le contenu d'une copie par celui de son original et met
+    à jour la liaison (l'empreinte de la version reprise), dans le brouillon. C'est la
+    personne qui le demande : rien ne se rafraîchit seul. Les autres copies du même
+    original ne bougent pas. Refusé si le document n'est pas une copie de raw, ou si
+    l'original n'existe plus (fichier ou source supprimés) : la copie reste lisible."""
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+
+    def origin_of(root: Path) -> Origin:
+        document, _text = read_document(root, body.id)
+        if document.nature != NATURE_RAW_COPY:
+            raise DocumentationError("documentation_not_raw_copy", id=body.id)
+        if document.origin is None or not source_exists(root, document.origin.source):
+            raise ApiError("documentation_original_missing", status_code=409)
+        return document.origin
+
+    origin = await _read(target, origin_of)
+    original = await _original(conn, space_id, origin.source, origin.path, status_code=409)
+    refreshed = Origin(origin.source, origin.path, original.checksum)
+    return await _write_document(
+        conn, workdir, branch_id, target,
+        f"rafraîchit la copie {body.id} depuis {origin.source}/{origin.path}",
+        lambda root: save_raw_copy(root, body.id, refreshed, original.content, create=False),
+    )  # fmt: skip
 
 
 # --- Répertoires ---------------------------------------------------------------------------

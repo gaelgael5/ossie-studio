@@ -28,7 +28,7 @@ interface Where {
   branchId: string
 }
 
-function DialogForm({
+export function DialogForm({
   title,
   onClose,
   onSubmit,
@@ -68,7 +68,7 @@ function DialogForm({
   )
 }
 
-function DialogFoot({
+export function DialogFoot({
   busy,
   busyText,
   submitText,
@@ -103,7 +103,7 @@ function DialogFoot({
 }
 
 /** Le choix d'un répertoire : la racine en tête, puis les répertoires par chemin lisible. */
-function DirectorySelect({
+export function DirectorySelect({
   id,
   label,
   choices,
