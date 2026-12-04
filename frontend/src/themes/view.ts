@@ -12,6 +12,10 @@ export const TEXT_PARAM = 'q'
 export const CLOSED_PARAM = 'replie'
 /** Le document local au thème ouvert (son slug dans le thème). */
 export const DOC_PARAM = 'doc'
+/** L'affichage : les vignettes par défaut ; `liste` (Gael, 04/12/2026 : « j'aimerais bien
+ *  avoir les vignettes »). */
+export const LAYOUT_PARAM = 'affichage'
+export const LAYOUT_LIST = 'liste'
 
 export interface ThemeView {
   text: string
@@ -19,6 +23,8 @@ export interface ThemeView {
   closed: string[]
   /** Document local ouvert ; vide : aucun. */
   doc: string
+  /** Vignettes (par défaut) ou liste. */
+  layout: 'tiles' | 'list'
 }
 
 function list(value: string | null): string[] {
@@ -30,6 +36,7 @@ export function readView(params: URLSearchParams): ThemeView {
     text: params.get(TEXT_PARAM) ?? '',
     closed: list(params.get(CLOSED_PARAM)),
     doc: params.get(DOC_PARAM) ?? '',
+    layout: params.get(LAYOUT_PARAM) === LAYOUT_LIST ? 'list' : 'tiles',
   }
 }
 
@@ -43,6 +50,7 @@ export function writeView(params: URLSearchParams, view: ThemeView): URLSearchPa
   set(TEXT_PARAM, view.text)
   set(CLOSED_PARAM, [...view.closed].sort().join(','))
   set(DOC_PARAM, view.doc)
+  set(LAYOUT_PARAM, view.layout === 'list' ? LAYOUT_LIST : '')
   return next
 }
 

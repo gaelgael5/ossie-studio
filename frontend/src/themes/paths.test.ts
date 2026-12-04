@@ -33,9 +33,12 @@ describe('themeElementPath — l’écran propre d’un élément', () => {
 describe('la vue de l’écran d’un thème dans l’URL', () => {
   it('se lit et s’écrit sans toucher aux paramètres des autres', () => {
     const params = new URLSearchParams('retour=abc&q=crm&replie=sequence,carto_objet&doc=notes')
-    expect(readView(params)).toEqual({ text: 'crm', closed: ['sequence', 'carto_objet'], doc: 'notes' })
-    const next = writeView(params, { text: '', closed: ['processus', 'carto_objet'], doc: '' })
+    expect(readView(params)).toEqual({ text: 'crm', closed: ['sequence', 'carto_objet'], doc: 'notes', layout: 'tiles' })
+    const next = writeView(params, { text: '', closed: ['processus', 'carto_objet'], doc: '', layout: 'tiles' })
     expect(next.toString()).toBe('retour=abc&replie=carto_objet%2Cprocessus')
+    // Les vignettes par défaut : seule la liste s'écrit dans l'URL.
+    expect(writeView(new URLSearchParams(), { text: '', closed: [], doc: '', layout: 'list' }).toString()).toBe('affichage=liste')
+    expect(readView(new URLSearchParams('affichage=liste')).layout).toBe('list')
     expect(writeView(new URLSearchParams(), readView(new URLSearchParams())).toString()).toBe('')
   })
 })

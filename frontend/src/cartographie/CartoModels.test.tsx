@@ -95,7 +95,7 @@ function setup(options: { capabilities?: string[]; at?: string } = {}) {
       else if (path === `${BASE}/modeles` && method === 'POST') {
         const req = JSON.parse(String(init?.body)) as { slug: string; label: string }
         body = { ...model(req.slug, req.label), state: 'created', dates: null, revision: 'draft:1' }
-      } else if (path === `${BASE}/modeles/export/formats`) body = { formats: { mermaid: { genres: ['flowchart'], versions: ['11', '10'] } } }
+      } else if (path === `${BASE}/modeles/export/formats`) body = { formats: { mermaid: { genres: ['flowchart'], versions: ['11', '10'] }, plantuml: { genres: ['archimate'], versions: ['1.2023+'] } } }
       else if (path.startsWith(`${BASE}/modeles/boutique-applicatif/export?`)) {
         const q = new URL(path, 'http://t').searchParams
         body = {
@@ -315,6 +315,14 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
     expect(await within(dialog).findByRole('button', { name: 'Télécharger boutique-applicatif-v2.mmd' })).toBeInTheDocument()
     const last = calls.filter((c) => c.path.includes('/export?')).pop()!
     expect(Object.fromEntries(new URL(last.path, 'http://t').searchParams)).toEqual({ format: 'mermaid', genre: 'flowchart', version: '10', vue: 'V2' })
+    // PlantUML (ticket 410c205e) : son type et sa version remplacent ceux de Mermaid.
+    await user.selectOptions(within(dialog).getByLabelText('Format'), 'plantuml')
+    expect(within(dialog).getByLabelText('Type')).toHaveDisplayValue('ArchiMate (bibliothèque PlantUML)')
+    expect(within(dialog).getByLabelText('Version')).toHaveDisplayValue('PlantUML 1.2023+')
+    await waitFor(() => {
+      const sent = calls.filter((c) => c.path.includes('/export?')).pop()!
+      expect(Object.fromEntries(new URL(sent.path, 'http://t').searchParams)).toEqual({ format: 'plantuml', genre: 'archimate', version: '1.2023+', vue: 'V2' })
+    })
     await user.click(within(dialog).getAllByRole('button', { name: 'Fermer' })[0])
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })

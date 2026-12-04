@@ -8507,3 +8507,42 @@ a.theme-row-label:hover {
 .diagram-export {
   width: min(56rem, 100%);
 }
+
+/* Les éléments d'un thème en vignettes (04/12/2026). */
+.theme-tiles {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.theme-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.theme-tile.active {
+  outline: 2px solid var(--primary);
+}
+.theme-tile-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 90px;
+  overflow: hidden;
+}
+.theme-tile-thumb > svg:only-child {
+  width: 40px;
+  height: 40px;
+}
+.theme-tile-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.theme-tile-title {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.theme-layout {
+  margin-left: auto;
+}

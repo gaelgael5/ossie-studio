@@ -22,6 +22,11 @@ from ossie_studio.cartographie.export_mermaid import (
     ExportError,
     model_to_mermaid,
 )
+from ossie_studio.cartographie.export_plantuml import (
+    GENRE_ARCHIMATE,
+    PLANTUML_VERSIONS,
+    model_to_plantuml,
+)
 from ossie_studio.cartographie.space import Cartographie
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
@@ -30,14 +35,29 @@ from ossie_studio.slugs import slugify
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie/modeles")
 
 FORMAT_MERMAID = "mermaid"
-# Ce que la fenêtre propose, par format : genres et versions (le premier est le défaut).
+FORMAT_PLANTUML = "plantuml"
+# Ce que la fenêtre propose, par format : genres et versions (le premier est le défaut), et
+# le générateur (ticket 410c205e : PlantUML avec la bibliothèque ArchiMate).
 FORMATS: dict[str, dict[str, Any]] = {
-    FORMAT_MERMAID: {"genres": [GENRE_FLOWCHART], "versions": list(MERMAID_VERSIONS), "ext": "mmd"},
+    FORMAT_MERMAID: {
+        "genres": [GENRE_FLOWCHART],
+        "versions": list(MERMAID_VERSIONS),
+        "ext": "mmd",
+        "build": model_to_mermaid,
+    },
+    FORMAT_PLANTUML: {
+        "genres": [GENRE_ARCHIMATE],
+        "versions": list(PLANTUML_VERSIONS),
+        "ext": "puml",
+        "build": model_to_plantuml,
+    },
 }
 _STATUS = {"export_view_unknown": 404}
 
 
-def _export(root: Path, space: Cartographie, slug: str, view: str, version: str) -> dict[str, Any]:
+def _export(
+    root: Path, space: Cartographie, slug: str, fmt: str, view: str, version: str
+) -> dict[str, Any]:
     read = read_diagram(root, slug, space)
     if read.diagram is None:
         # Un modèle illisible n'a rien à exporter : ses problèmes sont ceux de la lecture.
@@ -46,12 +66,13 @@ def _export(root: Path, space: Cartographie, slug: str, view: str, version: str)
     by_path = {path: obj for path, obj in space.objects.values()}
     objects = {by_path[d].key: by_path[d] for d in diagram.documents if d in by_path}
     archimate_of = {s: t.archimate for s, t in space.types.items()}
-    result = model_to_mermaid(diagram, objects, archimate_of, catalog(), view or None, version)
+    build = FORMATS[fmt]["build"]
+    result = build(diagram, objects, archimate_of, catalog(), view or None, version)
     chosen = next(v for v in diagram.views if v.id == result.view)
     suffix = f"-{slugify(chosen.name or chosen.id)}" if len(diagram.views) > 1 else ""
     return {
         "text": result.text,
-        "filename": f"{slug}{suffix}.{FORMATS[FORMAT_MERMAID]['ext']}",
+        "filename": f"{slug}{suffix}.{FORMATS[fmt]['ext']}",
         "view": result.view,
         "views": [{"id": v.id, "name": v.name} for v in diagram.views],
         "nodes": result.nodes,
@@ -70,8 +91,8 @@ async def export_model(
     branch_id: uuid.UUID,
     slug: str,
     format: str = FORMAT_MERMAID,
-    genre: str = GENRE_FLOWCHART,
-    version: str = MERMAID_VERSIONS[0],
+    genre: str = "",
+    version: str = "",
     vue: str = "",
 ) -> dict[str, Any]:
     """Le texte d'une vue du modèle dans le format, le genre et la version demandés, avec
@@ -79,12 +100,13 @@ async def export_model(
     offer = FORMATS.get(format)
     if offer is None:
         raise ApiError("export_format_unknown", status_code=422, detail=format)
-    if genre not in offer["genres"]:
+    # Sans genre ni version : ceux par défaut du format.
+    if genre and genre not in offer["genres"]:
         raise ApiError("export_genre_unknown", status_code=422, detail=genre)
 
     def read(root: Path, space: Cartographie) -> dict[str, Any]:
         try:
-            return _export(root, space, slug, vue, version)
+            return _export(root, space, slug, format, vue, version or offer["versions"][0])
         except ExportError as exc:
             raise ApiError(
                 exc.code, status_code=_STATUS.get(exc.code, 422), detail=exc.detail

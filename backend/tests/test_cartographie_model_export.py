@@ -9,6 +9,7 @@ import pytest
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.diagram import Connection, Diagram, Node, View
 from ossie_studio.cartographie.export_mermaid import ExportError, label_text, model_to_mermaid
+from ossie_studio.cartographie.export_plantuml import macro_of, model_to_plantuml
 from ossie_studio.cartographie.model import CartoObject
 from tests.space_fixture import ApiSpace
 from tests.test_cartographie_models import space  # noqa: F401 — même espace que les modèles
@@ -147,5 +148,66 @@ async def test_route_refus_nommes(space: ApiSpace) -> None:  # noqa: F811
     assert missing.status_code == 404
     formats = await space.client.get(_url(space, "/export/formats"))
     assert formats.json() == {
-        "formats": {"mermaid": {"genres": ["flowchart"], "versions": ["11", "10"]}}
+        "formats": {
+            "mermaid": {"genres": ["flowchart"], "versions": ["11", "10"]},
+            "plantuml": {"genres": ["archimate"], "versions": ["1.2023+"]},
+        }
     }
+
+
+# --- PlantUML (ticket 410c205e) -------------------------------------------------------
+
+
+def test_plantuml_bibliotheque_archimate() -> None:
+    objects = {
+        **_objects(),
+        "REL-ECRIT": CartoObject("REL-ECRIT", "acces", "Écrit", properties={"acces": "Write"}),
+        "J1": CartoObject("J1", "jonction", "", properties={"jonction": "Or"}),
+    }
+    arch = {**ARCHIMATE, "acces": "Access", "jonction": "Junction"}
+    diagram = _diagram(
+        [
+            Node("F1", frame="Ventes", children=[Node("N1", element="APP-CRM")]),
+            Node("N2", element="PRC-VENTE"),
+            Node("N3", element="J1"),
+            Node("T1", note="x"),
+        ],
+        [Connection("C1", "REL-SERT", "N1", "N2"), Connection("C2", "REL-ECRIT", "N2", "N1")],
+    )
+    result = model_to_plantuml(diagram, objects, arch, catalog())
+    lines = result.text.splitlines()
+    assert lines[:2] == ["@startuml", "!include <archimate/Archimate>"] and lines[-1] == "@enduml"
+    assert 'Grouping(n_F1, "Ventes") {' in lines
+    assert "  Application_Component(n_N1, \"CRM 'pro' <v2>\")" in lines
+    assert 'Business_Process(n_N2, "Vendre")' in lines
+    assert 'Junction_Or(n_N3, " ")' in lines
+    assert 'Rel_Serving(n_N1, n_N2, "")' in lines
+    assert 'Rel_Access_w(n_N2, n_N1, "Écrit")' in lines
+    assert (result.nodes, result.connections, result.skipped) == (3, 2, {"notes": 1})
+
+
+def test_plantuml_nom_des_macros() -> None:
+    assert macro_of("ApplicationComponent", "application") == "Application_Component"
+    assert macro_of("TechnologyService", "technology") == "Technology_Service"
+    assert macro_of("Node", "technology") == "Technology_Node"
+    assert macro_of("DataObject", "application") == "Application_DataObject"
+    assert macro_of("ImplementationEvent", "implementation") == "Implementation_Event"
+    assert macro_of("Location", "other") == "Other_Location"
+    assert macro_of("Grouping", "other") == "Grouping"
+    assert macro_of("Inconnu", "") is None
+
+
+def test_plantuml_version_inconnue() -> None:
+    with pytest.raises(ExportError):
+        model_to_plantuml(_diagram([], []), {}, {}, catalog(), version="0")
+
+
+async def test_route_export_plantuml(space: ApiSpace) -> None:  # noqa: F811
+    answer = await space.client.get(
+        _url(space, "/boutique-applicatif/export"), params={"format": "plantuml"}
+    )
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["filename"].endswith(".puml")
+    assert 'Application_Component(n_N1, "Boutique en ligne")' in body["text"]
+    assert 'Rel_Access_w(n_N1, n_N2, "Écrit la commande")' in body["text"]
