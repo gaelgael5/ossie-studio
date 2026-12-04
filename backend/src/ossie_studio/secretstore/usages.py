@@ -5,6 +5,11 @@ bases aujourd'hui, connecteurs OIDC demain). On tient un **registre** des tables
 qui portent un slug de secret : un ticket qui ajoute un usage ajoute une entrée
 ici, jamais une requête en dur ailleurs. La table des secrets ne connaît donc
 pas ses usagers, mais sait les compter et les lister.
+
+Ces tables sont les **objets de l'application** : réglés en administration, ils ne
+désignent qu'un secret sans propriétaire (ticket 8b109524, `secretstore/access.py`).
+Les imports par API désignent aussi un secret, mais dans un fichier de la branche et au
+nom de la personne qui les lance : ils ne sont pas dans ce registre.
 """
 
 from __future__ import annotations
@@ -35,6 +40,8 @@ SECRET_USAGES: tuple[SecretUsage, ...] = (
     # Jeton de flux GitLab d'un flux surveillé (ticket ccb505f1), libellé par sa source
     # ou son espace.
     SecretUsage("branch_watches", "feed_secret_slug", "branch_watch", "label"),
+    # Secret de l'application OAuth d'un MCP supplémentaire (ticket e1c4c9ae).
+    SecretUsage("companion_mcp_servers", "oauth_secret_slug", "companion_mcp", "label"),
 )
 
 # État que prend un usager éprouvé quand la valeur de son secret change : le
@@ -98,12 +105,15 @@ async def db_delete_secret_if_unused(conn: asyncpg.Connection, slug: str) -> str
     """Supprime le secret s'il n'est utilisé par rien : « deleted », « in_use » ou
     « not_found ». Vérification et suppression dans la même transaction ; la
     contrainte de clé étrangère (ON DELETE RESTRICT) est le garde-fou ultime
-    contre un usage apparu entre-temps."""
+    contre un usage apparu entre-temps. Seul un secret sans propriétaire part ainsi :
+    les objets du registre n'en désignent pas d'autre (ticket 8b109524)."""
     async with conn.transaction():
         if await db_count_secret_usages(conn, slug) > 0:
             return "in_use"
         try:
-            result: str = await conn.execute("DELETE FROM secrets WHERE slug = $1", slug)
+            result: str = await conn.execute(
+                "DELETE FROM secrets WHERE slug = $1 AND owner_id IS NULL", slug
+            )
         except asyncpg.ForeignKeyViolationError:
             return "in_use"
         return "deleted" if result != "DELETE 0" else "not_found"

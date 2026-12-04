@@ -13,6 +13,8 @@ test('la barre du brouillon est absente des Réglages et des pages personnelles'
     '/agent-profiles',
     '/api-keys',
     '/agent-connections',
+    '/mes-secrets',
+    '/companion-personalization',
     '/oauth/consent',
   ]) {
     expect(showsBranchDraftBar(path), path).toBe(false)

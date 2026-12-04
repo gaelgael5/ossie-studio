@@ -23,6 +23,8 @@ export type WriteRequest = {
   destructive: boolean
   /** Undefined : en attente de la personne. */
   accepted?: boolean
+  /** Libellé du MCP supplémentaire visé (ticket e1c4c9ae) ; absent : une primitive d'Ossie-studio. */
+  server?: string
 }
 
 /** La réponse en cours d'écriture, reconstituée fragment par fragment. */
@@ -104,6 +106,7 @@ export function applyEvent(reply: LiveReply, event: CompanionEvent): LiveReply {
             tool: event.tool ?? '',
             arguments: event.arguments ?? {},
             destructive: event.destructive === true,
+            ...(event.server ? { server: event.server } : {}),
           },
         ],
       }

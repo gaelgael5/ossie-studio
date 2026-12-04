@@ -10,7 +10,7 @@ import { LoginPage } from './pages/LoginPage'
 import { LicencesPage } from './pages/LicencesPage'
 import { ForgotPasswordPage, ResetPasswordPage, SignupConfirmPage, SignupPage } from './pages/AccountPages'
 import { HomePage } from './pages/HomePage'
-import { SecretsPage } from './pages/SecretsPage'
+import { MySecretsPage, SecretsPage } from './pages/SecretsPage'
 import { CompanionsPage } from './pages/CompanionsPage'
 import { ForgesPage } from './pages/ForgesPage'
 import { SpacesPage } from './pages/SpacesPage'
@@ -56,6 +56,8 @@ import { UsersPage } from './pages/UsersPage'
 import { AgentProfilesPage } from './pages/AgentProfilesPage'
 import { ConsentPage } from './pages/ConsentPage'
 import { AgentConnectionsPage } from './pages/AgentConnectionsPage'
+import { CompanionPersonalizationPage } from './pages/CompanionPersonalizationPage'
+import { COMPANION_PERSONALIZATION_PATH } from './companion/personalization/paths'
 import { loginWithNext, safeNext } from './safeNext'
 import { StatusPage } from './StatusPage'
 
@@ -281,6 +283,25 @@ function AppRoutes() {
                 canSeeAll={caps.includes('agent_connections:read')}
                 canRevokeAll={caps.includes('agent_connections:write')}
               />
+            </RequireLogin>
+          }
+        />
+        {/* « Mes secrets » (ticket 8b109524) : page personnelle, sans capacité. */}
+        <Route
+          path="/mes-secrets"
+          element={
+            <RequireLogin authenticated={Boolean(authenticated)}>
+              <MySecretsPage />
+            </RequireLogin>
+          }
+        />
+        {/* Personnalisation du compagnon (epic « Compagnons — lot 2 », ticket 89ec7140) :
+            page personnelle, à côté de « Mes connexions agents ». Aucun droit exigé. */}
+        <Route
+          path={COMPANION_PERSONALIZATION_PATH}
+          element={
+            <RequireLogin authenticated={Boolean(authenticated)}>
+              <CompanionPersonalizationPage />
             </RequireLogin>
           }
         />

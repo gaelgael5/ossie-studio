@@ -363,7 +363,12 @@ export function ConnectorsPage() {
     queryFn: api.connectorsDiscovery,
   })
   const profiles = useQuery({ queryKey: ['profiles'], queryFn: api.listProfiles })
-  const secrets = useQuery({ queryKey: ['secrets', 'oidc'], queryFn: () => api.listSecrets('oidc') })
+  // Les secrets que la personne peut choisir (ticket 8b109524) : les secrets partagés et,
+  // pour l'administrateur des secrets, tous les secrets sans propriétaire.
+  const secrets = useQuery({
+    queryKey: ['secrets', 'choices', 'oidc'],
+    queryFn: () => api.listSecretChoices('oidc', 'application'),
+  })
   const invalidate = async () => {
     await queryClient.invalidateQueries({ queryKey: ['connectors'] })
     await queryClient.invalidateQueries({ queryKey: ['secrets'] })

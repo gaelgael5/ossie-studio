@@ -33,11 +33,9 @@ import httpx
 import structlog
 
 from ossie_studio.crypto import CryptoService
-from ossie_studio.secretstore.service import (
-    SecretNotFoundError,
-    db_get_secret,
-    resolve_secret_value,
-)
+from ossie_studio.models import Secret, User
+from ossie_studio.secretstore.access import db_application_secret
+from ossie_studio.secretstore.service import SecretNotFoundError, resolve_secret_value
 
 log = structlog.get_logger(__name__)
 
@@ -99,18 +97,26 @@ def normalized_url(url: str) -> str:
     return url.strip().rstrip("/")
 
 
-async def check_server(conn: asyncpg.Connection, server: MailServer) -> list[str]:
+async def db_listmonk_secret(conn: asyncpg.Connection, user: User, slug: str) -> Secret | None:
+    """L'identifiant d'API que `user` peut régler : un secret Listmonk, celui déjà
+    enregistré ou un secret qu'il a le droit de choisir (ticket 8b109524). None sinon,
+    comme pour un slug inconnu."""
+    saved = (await db_get_server(conn)).secret_slug
+    secret = await db_application_secret(conn, user, slug, saved=saved)
+    return secret if secret is not None and secret.category == LISTMONK_CATEGORY else None
+
+
+async def check_server(conn: asyncpg.Connection, server: MailServer, user: User) -> list[str]:
     """Les champs fautifs d'un réglage. Activer exige l'adresse, l'identifiant (un secret
-    Listmonk existant) et l'expéditeur ; désactivé, seul ce qui est saisi est contrôlé."""
+    Listmonk existant, que `user` peut choisir) et l'expéditeur ; désactivé, seul ce qui
+    est saisi est contrôlé."""
     errors: list[str] = []
     if server.url and not re.match(r"^https?://[^\s/]+", server.url):
         errors.append("mail_url_invalid")
     if server.from_email and not _EMAIL.match(server.from_email):
         errors.append("mail_from_invalid")
-    if server.secret_slug:
-        secret = await db_get_secret(conn, server.secret_slug)
-        if secret is None or secret.category != LISTMONK_CATEGORY:
-            errors.append("mail_secret_invalid")
+    if server.secret_slug and await db_listmonk_secret(conn, user, server.secret_slug) is None:
+        errors.append("mail_secret_invalid")
     if server.enabled:
         if not server.url:
             errors.append("mail_url_required")

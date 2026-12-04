@@ -80,6 +80,15 @@ request:                    # la requête, forme du modèle d'urban-http
   OIDC…) sont refusées (`import_rest_secret_unsupported`) : envoyées à une adresse
   choisie dans un import, elles y seraient divulguées. Secret supprimé :
   `import_rest_secret_missing`, aucun appel ne part.
+- **À qui est le secret** (ticket 8b109524, `secretstore/access.py`) : l'import est fait
+  **au nom de la personne** qui le règle ou le lance. Elle y choisit un de ses secrets
+  (« Mes secrets »), un secret partagé par l'administrateur ou, si elle administre les
+  secrets, un secret sans propriétaire ; « + » lui crée un secret à elle. Le secret est
+  vérifié pour elle à chaque appel (Tester, essai, import) : le secret d'un autre, ou un
+  secret dont le partage a été retiré, répond comme un secret supprimé
+  (`import_rest_secret_missing`, `secret_missing` dans le détail de l'import), sans rien
+  dire de plus. Tolérance en attente d'une décision : un secret d'avant le ticket, dont
+  le partage n'a jamais été réglé, sert encore l'import qui le citait déjà.
 - **L'appel part toujours du serveur** : Tester, essai (`…/essai`) et import (`…/import`
   sans fichier) refont l'appel ; la réponse JSON passe par le template comme un fichier
   JSON. Pas de redirection suivie (urllib renverrait `Authorization` à l'hôte cible).

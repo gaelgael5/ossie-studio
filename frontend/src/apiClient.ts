@@ -2828,6 +2828,31 @@ export interface CompanionsAdmin {
   secret_category: string
 }
 
+/** Un rôle d'agent du catalogue (ticket 35bdf5ea) : un libellé, une description courte
+ * et des consignes (Markdown) données au compagnon au démarrage de sa session. */
+export interface CompanionRole {
+  id: string
+  label: string
+  description: string
+  instructions: string
+  /** Nombre d'utilisateurs qui ont choisi ce rôle. */
+  users: number
+  created_at: string
+  updated_at: string
+}
+
+export interface CompanionRoleInput {
+  label: string
+  description: string
+  instructions: string
+}
+
+export interface CompanionRolesAdmin {
+  roles: CompanionRole[]
+  /** Longueurs maximales de saisie, en caractères. */
+  limits: { label: number; description: number; instructions: number }
+}
+
 /** Un compagnon accepté, proposé à la personne connectée. */
 export interface CompanionAvailable {
   id: string
@@ -2849,6 +2874,310 @@ export interface MyCompanion {
 export interface MyCompanions {
   companions: MyCompanion[]
   agent_profiles: UsableAgentProfile[]
+}
+
+/** Un rôle du catalogue, tel que le voit l'utilisateur qui choisit le sien (ticket 89ec7140). */
+export interface CompanionRoleChoice {
+  id: string
+  label: string
+  description: string
+  /** Consignes du rôle (Markdown) : montrées en lecture seule, jamais modifiables ici. */
+  instructions: string
+}
+
+/** Ma personnalisation du compagnon (ticket 89ec7140) : le rôle choisi et mes consignes. */
+export interface CompanionPersonalization {
+  /** Null : aucun rôle (jamais choisi, ou supprimé par un administrateur). */
+  role_id: string | null
+  personal_instructions: string
+  roles: CompanionRoleChoice[]
+  /** Longueur maximale de mes consignes, en caractères. */
+  limits: { personal_instructions: number }
+  /** Skills publiques que j'ai cochées (ticket e79a0079) : mon compagnon les reçoit à sa prochaine session. */
+  skill_ids: string[]
+  /** Le catalogue des skills publiques où cocher. */
+  skills: CompanionSkillChoice[]
+}
+
+/** Ce que j'enregistre de ma personnalisation : un champ absent reste tel qu'il est. */
+export interface CompanionPersonalizationInput {
+  role_id?: string | null
+  personal_instructions?: string
+  /** La liste complète des skills cochées (ticket e79a0079). */
+  skill_ids?: string[]
+}
+
+/** Une skill publique, telle que la voit l'utilisateur qui coche les siennes (ticket e79a0079). */
+export interface CompanionSkillChoice {
+  id: string
+  name: string
+  description: string
+}
+
+/** Le contenu d'une skill (format Agent Skills : un `SKILL.md`) : un nom en minuscules,
+ * chiffres et tirets, une description qui dit quand l'utiliser, et ses instructions. */
+export interface CompanionSkillInput {
+  name: string
+  description: string
+  instructions: string
+}
+
+/** Une skill du catalogue, ou une proposition à valider, vue du back-office (ticket e79a0079). */
+export interface CompanionSkill extends CompanionSkillInput {
+  id: string
+  /** « public » : au catalogue ; « pending » : proposition qui attend l'administrateur. */
+  status: 'public' | 'pending'
+  /** La personne qui l'a proposée ; vide : créée par un administrateur, ou compte supprimé. */
+  author: string
+  /** Nombre d'utilisateurs qui ont coché cette skill. */
+  users: number
+  /** À renvoyer avec la décision : on ne décide pas d'un texte modifié depuis sa lecture. */
+  revision: number
+  created_at: string
+  updated_at: string
+}
+
+export interface CompanionSkillsAdmin {
+  skills: CompanionSkill[]
+  proposals: CompanionSkill[]
+  /** Longueurs maximales de saisie, en caractères. */
+  limits: { name: number; description: number; instructions: number; reason: number }
+}
+
+export interface CompanionSkillDecision {
+  accepted: boolean
+  revision: number
+  /** Motif d'un refus, montré à l'auteur ; facultatif. */
+  reason?: string
+}
+
+/** Une skill que j'ai proposée à l'administrateur, et son état (ticket e79a0079). */
+export interface CompanionSkillProposal extends CompanionSkillInput {
+  id: string
+  /** « validated » : elle est au catalogue, publique pour tous. */
+  status: 'pending' | 'validated' | 'refused'
+  refusal_reason: string
+  updated_at: string
+}
+
+export interface CompanionSkillProposals {
+  proposals: CompanionSkillProposal[]
+  /** Longueurs maximales de saisie, et nombre de propositions non validées que je peux garder. */
+  limits: { name: number; description: number; instructions: number; proposals: number }
+}
+
+// --- MCP supplémentaires des compagnons (ticket e1c4c9ae) -----------------------------------
+// Un MCP distant (une URL HTTPS, rien d'autre) proposé par un utilisateur, validé par
+// l'administrateur pour tout le monde, puis activé par chacun avec son propre accès. Le
+// jeton d'un accès n'est jamais rendu : l'API ne donne que son état.
+
+export type CompanionMcpStatus = 'pending' | 'validated' | 'refused'
+
+/** Un outil autorisé par l'administrateur ; `read_only` : il part sans confirmation. */
+export interface CompanionMcpTool {
+  name: string
+  read_only: boolean
+}
+
+/** Longueurs et nombres maximaux de saisie. */
+export interface CompanionMcpLimits {
+  label: number
+  url: number
+  reason: number
+  token: number
+  proposals: number
+  tools: number
+  client_id?: number
+}
+
+/** Une ligne du back-office : proposition, refus, ou entrée du catalogue. */
+export interface CompanionMcpServer {
+  id: string
+  label: string
+  url: string
+  status: CompanionMcpStatus
+  refusal_reason: string
+  /** Qui a proposé (« » : compte supprimé). */
+  proposed_by: string
+  proposed_at: string
+  decided_at: string | null
+  /** Serveur ouvert : il ne demande aucun accès personnel. */
+  open_access: boolean
+  /** L'application OAuth enregistrée chez l'éditeur (« » : aucune) et le slug du secret
+   * de l'administrateur qui porte son secret — jamais le secret lui-même. */
+  oauth_client_id?: string
+  oauth_secret_slug?: string | null
+  /** Un enregistrement automatique a été obtenu auprès de l'éditeur. */
+  oauth_registered?: boolean
+  tools: CompanionMcpTool[]
+  /** Nombre d'utilisateurs qui ont activé ce MCP. */
+  users: number
+  /** Son nom dans les sessions et les journaux. */
+  session_name: string
+}
+
+export interface CompanionMcpAdmin {
+  servers: CompanionMcpServer[]
+  limits: CompanionMcpLimits
+  /** L'adresse de retour OAuth d'Ossie-studio, à déclarer chez l'éditeur. */
+  callback_url?: string
+  /** Les secrets de l'administrateur qui peuvent porter le secret d'une application. */
+  oauth_secrets?: { slug: string; label: string }[]
+}
+
+/** Les réglages d'une entrée ; l'application OAuth absente reste inchangée. */
+export interface CompanionMcpSettings {
+  label: string
+  open_access: boolean
+  oauth_client_id?: string
+  oauth_secret_slug?: string
+}
+
+/** Un outil que le serveur expose, lu à la demande de l'administrateur. */
+export interface CompanionMcpRemoteTool {
+  name: string
+  description: string
+  /** Ce que dit le serveur : une indication, que l'administrateur confirme ou non. */
+  read_only_hint: boolean
+  allowed: boolean
+  read_only: boolean
+}
+
+export interface CompanionMcpToolListing {
+  tools: CompanionMcpRemoteTool[]
+  /** Outils cochés que le serveur n'expose plus. */
+  missing: string[]
+  /** Outils au nom inutilisable, non proposés. */
+  ignored: number
+  truncated: boolean
+}
+
+export type CompanionMcpAccessState =
+  | 'open'
+  | 'none'
+  | 'missing'
+  | 'unchecked'
+  | 'ok'
+  | 'refused'
+  | 'expired'
+  | 'unreachable'
+
+export interface CompanionMcpSecretChoice {
+  slug: string
+  label: string
+  /** Vrai : un secret à moi ; faux : partagé par l'administrateur. */
+  mine: boolean
+}
+
+/** Mon accès à un MCP du catalogue : son état, jamais le jeton. */
+export interface CompanionMcpAccess {
+  state: CompanionMcpAccessState
+  kind: '' | 'token' | 'oauth'
+  secret: CompanionMcpSecretChoice | null
+  checked_at: string | null
+}
+
+/** Une entrée du catalogue, et ce que j'en ai fait. */
+export interface CompanionMcpEntry {
+  id: string
+  label: string
+  url: string
+  tools: CompanionMcpTool[]
+  open: boolean
+  enabled: boolean
+  access: CompanionMcpAccess
+}
+
+/** Une de mes propositions : en attente, ou refusée avec son motif. */
+export interface CompanionMcpProposal {
+  id: string
+  label: string
+  url: string
+  status: CompanionMcpStatus
+  refusal_reason: string
+  proposed_at: string
+}
+
+export interface MyCompanionMcp {
+  catalog: CompanionMcpEntry[]
+  proposals: CompanionMcpProposal[]
+  /** Les jetons que je peux brancher : les miens et ceux que l'administrateur partage. */
+  secrets: CompanionMcpSecretChoice[]
+  limits: CompanionMcpLimits
+}
+
+/** La demande de confirmation d'un appel à un MCP supplémentaire porte son libellé. */
+export interface CompanionEvent {
+  server?: string
+}
+
+const COMPANION_MCP_ADMIN = '/api/admin/companion-mcp'
+const COMPANION_MCP_MINE = '/api/me/companion-mcp'
+
+/** Routes des MCP supplémentaires. Celles de `mine…` n'agissent que pour moi : elles
+ * ne prennent jamais l'identifiant d'un utilisateur. */
+export const companionMcpApi = {
+  admin: () => apiFetch<CompanionMcpAdmin>(COMPANION_MCP_ADMIN),
+  add: (body: { label: string; url: string }) =>
+    apiFetch<CompanionMcpServer>(COMPANION_MCP_ADMIN, { method: 'POST', body: JSON.stringify(body) }),
+  update: (id: string, body: CompanionMcpSettings) =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  decide: (id: string, decision: 'validate' | 'refuse', reason = '') =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/decision`, {
+      method: 'PUT',
+      body: JSON.stringify({ decision, reason }),
+    }),
+  readTools: (id: string) =>
+    apiFetch<CompanionMcpToolListing>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/tools/read`, {
+      method: 'POST',
+    }),
+  setTools: (id: string, tools: CompanionMcpTool[]) =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/tools`, {
+      method: 'PUT',
+      body: JSON.stringify({ tools }),
+    }),
+  remove: (id: string) =>
+    apiFetch<{ ok: boolean; users: number }>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  mine: () => apiFetch<MyCompanionMcp>(COMPANION_MCP_MINE),
+  propose: (body: { label: string; url: string }) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/proposals`, { method: 'POST', body: JSON.stringify(body) }),
+  withdraw: (id: string) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/proposals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  setEnabled: (id: string, enabled: boolean) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/activation`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+  chooseAccess: (id: string, secretSlug: string) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/access`, {
+      method: 'PUT',
+      body: JSON.stringify({ secret_slug: secretSlug }),
+    }),
+  enterToken: (id: string, token: string) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/access/token`, {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }),
+  removeAccess: (id: string) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/access`, {
+      method: 'DELETE',
+    }),
+  checkAccess: (id: string) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/check`, {
+      method: 'POST',
+    }),
+  /** « Se connecter » (OAuth) : rend l'adresse, chez l'éditeur, où envoyer le
+   * navigateur ; `returnTo` : la page où revenir ensuite. */
+  oauthStart: (id: string, returnTo: 'personalization' | 'admin') =>
+    apiFetch<{ url: string }>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/oauth/start`, {
+      method: 'POST',
+      body: JSON.stringify({ return_to: returnTo }),
+    }),
 }
 
 /** Un message de la conversation stockée (ticket 39c6c26c). */
@@ -4253,6 +4582,39 @@ function documentationIdPath(id: string): string {
   return id.split('/').map(encodeURIComponent).join('/')
 }
 
+/** Un secret tel que l'API le rend : jamais sa valeur. `shared` : partagé avec tout le monde
+ * par l'administrateur (ticket 8b109524). */
+export type SecretRow = {
+  slug: string
+  label: string
+  category: string
+  updated_at: string
+  shared: boolean
+}
+
+type SecretCatalog = {
+  categories: Record<string, string>
+  category_inputs: Record<string, string>
+}
+
+/** Ce qu'il faut pour créer un secret. */
+export type SecretCreateBody = {
+  slug: string
+  label: string
+  category: string
+  value?: string
+  key_file?: string
+  passphrase?: string
+  /** Catégories « user_token » (Listmonk) : l'utilisateur d'API ; `value` porte le jeton. */
+  username?: string
+  verify?: { engine: string; params: Record<string, string> }
+}
+
+type SecretCreated = { slug: string; identity?: string; server_version?: string }
+
+const secretValueBody = (value: string, username?: string) =>
+  JSON.stringify(username === undefined ? { value } : { value, username })
+
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
   // Fichier statique produit au build de l'image de l'interface, servi à côté du bundle.
@@ -4317,6 +4679,20 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ accepted }),
     }),
+  // Catalogue des rôles d'agent (ticket 35bdf5ea), section du back-office des compagnons.
+  getCompanionRoles: () => apiFetch<CompanionRolesAdmin>('/api/admin/companion-roles'),
+  getCompanionRole: (id: string) => apiFetch<CompanionRole>(`/api/admin/companion-roles/${encodeURIComponent(id)}`),
+  createCompanionRole: (body: CompanionRoleInput) =>
+    apiFetch<CompanionRole>('/api/admin/companion-roles', { method: 'POST', body: JSON.stringify(body) }),
+  updateCompanionRole: (id: string, body: CompanionRoleInput) =>
+    apiFetch<CompanionRole>(`/api/admin/companion-roles/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteCompanionRole: (id: string) =>
+    apiFetch<{ ok: boolean; users: number }>(`/api/admin/companion-roles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   getCompanions: () => apiFetch<CompanionAvailable[]>('/api/companions'),
   getMyCompanions: () => apiFetch<MyCompanions>('/api/me/companions'),
   setMyCompanionProfile: (id: string, agentProfileId: string | null) =>
@@ -4326,6 +4702,46 @@ export const api = {
     }),
   unlinkMyCompanion: (id: string) =>
     apiFetch<void>(`/api/me/companions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // Personnalisation du compagnon (ticket 89ec7140) : toujours celle de la personne connectée.
+  getMyCompanionPersonalization: () => apiFetch<CompanionPersonalization>('/api/me/companion-personalization'),
+  saveMyCompanionPersonalization: (body: CompanionPersonalizationInput) =>
+    apiFetch<CompanionPersonalization>('/api/me/companion-personalization', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  // Skills des compagnons (ticket e79a0079) : le catalogue du back-office, où
+  // l'administrateur valide ou refuse les propositions, puis mes propres propositions.
+  getCompanionSkills: () => apiFetch<CompanionSkillsAdmin>('/api/admin/companion-skills'),
+  getCompanionSkill: (id: string) => apiFetch<CompanionSkill>(`/api/admin/companion-skills/${encodeURIComponent(id)}`),
+  createCompanionSkill: (body: CompanionSkillInput) =>
+    apiFetch<CompanionSkill>('/api/admin/companion-skills', { method: 'POST', body: JSON.stringify(body) }),
+  updateCompanionSkill: (id: string, body: CompanionSkillInput) =>
+    apiFetch<CompanionSkill>(`/api/admin/companion-skills/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteCompanionSkill: (id: string) =>
+    apiFetch<{ ok: boolean; users: number }>(`/api/admin/companion-skills/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  decideCompanionSkill: (id: string, body: CompanionSkillDecision) =>
+    apiFetch<CompanionSkill>(`/api/admin/companion-skills/${encodeURIComponent(id)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getMyCompanionSkillProposals: () => apiFetch<CompanionSkillProposals>('/api/me/companion-skill-proposals'),
+  proposeCompanionSkill: (body: CompanionSkillInput) =>
+    apiFetch<CompanionSkillProposal>('/api/me/companion-skill-proposals', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  reproposeCompanionSkill: (id: string, body: CompanionSkillInput) =>
+    apiFetch<CompanionSkillProposal>(`/api/me/companion-skill-proposals/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  withdrawCompanionSkillProposal: (id: string) =>
+    apiFetch<void>(`/api/me/companion-skill-proposals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Départ du flux OAuth : une navigation du navigateur, pas un appel JSON. */
   companionLinkUrl: (id: string) => `/api/companions/${encodeURIComponent(id)}/oauth/start`,
   getCompanionConversation: (id: string) =>
@@ -4357,45 +4773,55 @@ export const api = {
     apiFetch<{ valid: boolean }>('/api/auth/password/check', { method: 'POST', body: JSON.stringify({ token }) }),
   resetPassword: (token: string, password: string) =>
     apiFetch<{ ok: boolean }>('/api/auth/password/reset', { method: 'POST', body: JSON.stringify({ token, password }) }),
+  // Les secrets sans propriétaire, gérés par l'administrateur des secrets.
   listSecrets: (category?: string) =>
-    apiFetch<{
-      secrets: {
-        slug: string
-        label: string
-        category: string
-        updated_at: string
-        used_by: number
-      }[]
-      categories: Record<string, string>
-      category_inputs: Record<string, string>
-    }>(`/api/secrets${category ? `?category=${encodeURIComponent(category)}` : ''}`),
-  createSecret: (body: {
-    slug: string
-    label: string
-    category: string
-    value?: string
-    key_file?: string
-    passphrase?: string
-    /** Catégories « user_token » (Listmonk) : l'utilisateur d'API ; `value` porte le jeton. */
-    username?: string
-    verify?: { engine: string; params: Record<string, string> }
-  }) =>
-    apiFetch<{ slug: string; identity?: string; server_version?: string }>('/api/secrets', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+    apiFetch<SecretCatalog & { secrets: (SecretRow & { used_by: number })[] }>(
+      `/api/secrets${category ? `?category=${encodeURIComponent(category)}` : ''}`,
+    ),
+  createSecret: (body: SecretCreateBody) =>
+    apiFetch<SecretCreated>('/api/secrets', { method: 'POST', body: JSON.stringify(body) }),
   replaceSecretValue: (slug: string, value: string, username?: string) =>
     apiFetch(`/api/secrets/${encodeURIComponent(slug)}/value`, {
       method: 'PUT',
-      body: JSON.stringify(username === undefined ? { value } : { value, username }),
+      body: secretValueBody(value, username),
     }),
   updateSecretLabel: (slug: string, label: string) =>
     apiFetch(`/api/secrets/${encodeURIComponent(slug)}/label`, {
       method: 'PUT',
       body: JSON.stringify({ label }),
     }),
+  /** Partage un secret avec tout le monde, ou retire ce partage (ticket 8b109524). */
+  setSecretShared: (slug: string, shared: boolean) =>
+    apiFetch<SecretRow>(`/api/secrets/${encodeURIComponent(slug)}/shared`, {
+      method: 'PUT',
+      body: JSON.stringify({ shared }),
+    }),
   deleteSecret: (slug: string) =>
     apiFetch(`/api/secrets/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
+  // « Mes secrets » (ticket 8b109524) : ceux de la personne connectée, sans capacité.
+  listMySecrets: () => apiFetch<SecretCatalog & { secrets: SecretRow[] }>('/api/me/secrets'),
+  createMySecret: (body: SecretCreateBody) =>
+    apiFetch<SecretCreated>('/api/me/secrets', { method: 'POST', body: JSON.stringify(body) }),
+  replaceMySecretValue: (slug: string, value: string, username?: string) =>
+    apiFetch(`/api/me/secrets/${encodeURIComponent(slug)}/value`, {
+      method: 'PUT',
+      body: secretValueBody(value, username),
+    }),
+  updateMySecretLabel: (slug: string, label: string) =>
+    apiFetch(`/api/me/secrets/${encodeURIComponent(slug)}/label`, {
+      method: 'PUT',
+      body: JSON.stringify({ label }),
+    }),
+  deleteMySecret: (slug: string) =>
+    apiFetch(`/api/me/secrets/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
+  /** Les secrets qu'un écran propose au choix (ticket 8b109524). `usage` « person » : pour un
+   * usage fait au nom de la personne (les siens, les secrets partagés et, pour l'administrateur,
+   * les secrets sans propriétaire) ; « application » : pour un objet réglé en administration,
+   * qui ne prend qu'un secret sans propriétaire (les mêmes, sans les siens). */
+  listSecretChoices: (category?: string, usage: 'person' | 'application' = 'person') =>
+    apiFetch<SecretCatalog & { secrets: (SecretRow & { mine: boolean })[] }>(
+      `/api/me/secrets/choices?usage=${usage}${category ? `&category=${encodeURIComponent(category)}` : ''}`,
+    ),
 
   listConnections: () =>
     apiFetch<{ connections: Connection[] }>('/api/connections'),

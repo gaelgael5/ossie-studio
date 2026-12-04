@@ -76,6 +76,75 @@ class SessionSpec:
     mcp_token: SecretValue = field(repr=False)
     # Fermé par défaut : sans décideur branché, aucun outil ne part.
     confirm: Confirmer = field(default=_no_confirmation, repr=False)
+    # Personnalisation de la personne (ticket 89ec7140), lue une fois à l'ouverture de
+    # la session : les consignes du rôle qu'elle a choisi, puis les siennes. Vides : le
+    # moteur ne reçoit que ses consignes de base. Assemblées par `instructions.py`.
+    role_instructions: str = field(default="", repr=False)
+    personal_instructions: str = field(default="", repr=False)
+    # Skills que la personne a cochées et qui sont encore publiques (ticket e79a0079),
+    # lues elles aussi une fois à l'ouverture. Chaque moteur les met sous la forme qu'il
+    # attend (Copilot : `copilot_skills.py`). Vide : le moteur ne charge aucune skill.
+    skills: tuple[SessionSkill, ...] = field(default=(), repr=False)
+    # MCP supplémentaires (ticket e1c4c9ae) : ceux que la personne a activés parmi le
+    # catalogue validé par l'administrateur, avec leurs outils autorisés et son accès.
+    # Lus une fois à l'ouverture (`mcp_session.py`). Vide : la session n'a que le MCP
+    # d'Ossie-studio, qui, lui, est toujours là (`mcp_url`, `mcp_token`).
+    extra_mcp: tuple[ExternalMcp, ...] = field(default=(), repr=False)
+
+
+@dataclass(frozen=True)
+class SessionSkill:
+    """Une skill donnée à une session, au format des Agent Skills : le contenu d'un
+    `SKILL.md`. Que du texte : une skill ne porte ni outil, ni fichier, ni droit."""
+
+    name: str
+    description: str = field(repr=False)
+    instructions: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class ExternalMcp:
+    """Un MCP distant branché sur la session en plus de celui d'Ossie-studio (ticket
+    e1c4c9ae). HTTP distant seulement : il n'existe ni commande ni type de transport."""
+
+    # Nom du serveur dans la session : tiré d'un identifiant (`x` + 8 chiffres
+    # hexadécimaux), jamais du libellé libre, jamais « ossie ».
+    name: str
+    # Libellé du catalogue, pour l'écran et les consignes.
+    label: str
+    url: str
+    # Les seuls outils que le compagnon peut appeler : ceux cochés par l'administrateur.
+    tools: frozenset[str]
+    # Parmi eux, ceux qu'il a marqués « lecture seule » : ils partent sans confirmation.
+    # Tout autre appel est confirmé dans le volet.
+    read_only: frozenset[str] = frozenset()
+    # L'accès de la personne (`Authorization: Bearer`) ; None : serveur ouvert.
+    token: SecretValue | None = field(default=None, repr=False)
+    # Accès OAuth : rend un jeton renouvelé quand le serveur refuse celui-ci en cours de
+    # session (None : rien à renouveler, ou renouvellement impossible).
+    renew: Callable[[], Awaitable[SecretValue | None]] | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class ExternalToolRequest(ToolRequest):
+    """Le compagnon veut appeler un outil d'un MCP supplémentaire (`server` : son nom
+    dans la session). Jamais confondu avec une primitive d'Ossie-studio, même homonyme."""
+
+    server: str = ""
+
+
+@dataclass(frozen=True)
+class ExternalConfirm(CompanionEvent):
+    """Demande de confirmation d'un appel à un MCP supplémentaire ; `server` : son
+    libellé, pour que la personne sache où part l'appel."""
+
+    server: str | None = None
+
+    def payload(self) -> dict[str, object]:
+        data = super().payload()
+        if self.server is not None:
+            data["server"] = self.server
+        return data
 
 
 class RuntimeSession(Protocol):

@@ -5,6 +5,10 @@ fournisseur et un jeton MCP émis pour elle ; elle reste vivante entre deux
 messages (le moteur garde le fil de la conversation) et se ferme sur inactivité,
 sur demande, ou à l'arrêt de l'application — en révoquant son jeton MCP.
 
+Les consignes de la personne (rôle choisi, consignes personnelles : ticket 89ec7140)
+sont lues à l'ouverture et valent pour toute la session : les changer n'agit que
+sur la session suivante.
+
 Un seul tour à la fois par session : un second message pendant qu'une réponse
 s'écrit est refusé (`companion_busy`) plutôt que mis en file, pour que l'écran
 n'affiche jamais deux réponses entremêlées.
@@ -27,6 +31,8 @@ from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import BY_ID
 from ossie_studio.companions.confirmations import Confirmations
 from ossie_studio.companions.errors import CompanionError
+from ossie_studio.companions.mcp_session import attach_external_mcp
+from ossie_studio.companions.personalization import db_get_personalization
 from ossie_studio.companions.runtime import (
     CompanionEvent,
     CompanionRuntime,
@@ -165,13 +171,32 @@ class CompanionSessions:
         token = _usable_token(link)
         await runtime.check_access(token)
         async with self._pool.acquire() as conn:
+            # Rôle choisi et consignes personnelles (ticket 89ec7140) : lus ici, une
+            # fois. Un changement — de la personne ou, pour un rôle, d'un administrateur
+            # — vaut pour la prochaine session, jamais pour celle qui est ouverte.
+            custom = await db_get_personalization(conn, user_id)
             mcp_token = await db_issue_mcp_token(conn, user_id, companion_id, mcp_url)
         confirmations = Confirmations(
             user_id, companion_id, lambda: self._allowed(user_id, companion_id)
         )
         spec = SessionSpec(
-            user_id, companion_id, token, mcp_url, mcp_token, confirm=confirmations.decide
+            user_id,
+            companion_id,
+            token,
+            mcp_url,
+            mcp_token,
+            confirm=confirmations.decide,
+            role_instructions=custom.role_instructions,
+            personal_instructions=custom.personal_instructions,
+            # Skills cochées et encore publiques (ticket e79a0079) : lues avec le reste de
+            # la personnalisation, donc une fois ; cocher, décocher, valider, modifier ou
+            # retirer une skill ne change que la session suivante.
+            skills=custom.skills,
         )
+        # MCP supplémentaires (ticket e1c4c9ae) : ceux que la personne a activés parmi le
+        # catalogue validé, lus ici, une fois. Un MCP sans accès utilisable, refusé ou
+        # injoignable est ignoré ; rien de tout cela n'empêche la session de s'ouvrir.
+        spec = await attach_external_mcp(self._pool, self._crypto, spec, confirmations)
         try:
             session = await runtime.open(spec)
         except BaseException:

@@ -822,3 +822,51 @@ async def test_supprimer_la_source_retire_son_flux(env: Env) -> None:
     assert r.status_code == 204, r.text
     async with env.app.state.pool.acquire() as conn:
         assert await db_get_watch(conn, uuid.UUID(env.space_id), KIND_SOURCE, "app") is None
+
+
+# --- Propriétaire et partage du jeton de flux (ticket docflow 8b109524) ----------------------
+
+
+async def test_jeton_de_flux_choisi_parmi_ceux_que_la_personne_peut_choisir(env: Env) -> None:
+    """Le flux est un objet de l'application : il ne prend qu'un secret sans propriétaire
+    que la personne peut choisir (partagé, ou n'importe lequel pour l'administrateur des
+    secrets). Sinon le jeton est refusé comme un slug inconnu. Le partage retiré, le flux
+    garde son jeton et continue de lire la forge."""
+    await declare_source(env, "gitlab", "g/app", "app", published=True)
+    await create_plain_user(env.app, "ana@example.org", "motdepasse-solide")
+    async with env.app.state.pool.acquire() as conn:
+        profile = await conn.fetchval(
+            "INSERT INTO profiles (name, capabilities) VALUES ('Déclarante', $1) RETURNING id",
+            ["spaces:read", "sources:read", "sources:declare"],
+        )
+        await conn.execute(
+            "UPDATE users SET profile_id = $1 WHERE email = 'ana@example.org'", profile
+        )
+    url = f"{env.sources}/app/watch"
+    settings = {"enabled": True, "interval_minutes": 60, "feed_secret_slug": "glfeed"}
+    async with AsyncClient(transport=ASGITransport(app=env.app), base_url="http://test") as ana:
+        await login(ana, "ana@example.org", "motdepasse-solide")
+        assert (await ana.get(url)).json()["feed_secrets"] == []
+        refused = await ana.put(url, json=settings)
+        unknown = await ana.put(url, json={**settings, "feed_secret_slug": "inconnu"})
+        assert refused.status_code == unknown.status_code == 400
+        assert refused.json() == unknown.json()
+        assert refused.json()["error_args"]["fields"] == ["watch_feed_secret_invalid"]
+
+        shared = await env.client.put("/api/secrets/glfeed/shared", json={"shared": True})
+        assert shared.status_code == 200, shared.text
+        assert (await ana.get(url)).json()["feed_secrets"] == [
+            {"slug": "glfeed", "label": "glfeed"}
+        ]
+        saved = await ana.put(url, json=settings)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["feed_secret_slug"] == "glfeed"
+
+        await env.client.put("/api/secrets/glfeed/shared", json={"shared": False})
+        # Le jeton en place reste montré et accepté tel quel ; le flux lit toujours la forge.
+        kept = await ana.put(url, json={**settings, "interval_minutes": 120})
+        assert kept.status_code == 200, kept.text
+        assert kept.json()["feed_secrets"] == [{"slug": "glfeed", "label": "glfeed"}]
+        checked = await ana.post(f"{url}/check")
+        assert (checked.status_code, checked.json()["status"]) == (200, "ok")
+        assert FEED_TOKEN not in refused.text + saved.text + kept.text + checked.text

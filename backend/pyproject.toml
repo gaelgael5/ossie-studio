@@ -28,6 +28,11 @@ dependencies = [
     "sqlglot==30.33.0",
     "defusedxml==0.7.1",
     "mcp>=2.3.0,<3",
+    # Client HTTP du SDK `mcp` 2.x, importé directement par la garde d'adresses des MCP
+    # supplémentaires (`companions/mcp_net.py`, ticket e1c4c9ae) : déclaré ici plutôt que
+    # de dépendre d'une installation indirecte.
+    "httpx2>=2.10,<3",
+    "httpcore2>=2.10,<3",
     "jsonschema>=4.23",
     "urban-json==0.9.0",
     "urban-json-editor==0.4.0",

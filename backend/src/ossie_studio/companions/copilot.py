@@ -31,7 +31,10 @@ from copilot.session_events import (
 )
 
 from ossie_studio.companions import errors
+from ossie_studio.companions.copilot_skills import SkillsFolder
 from ossie_studio.companions.errors import CompanionError
+from ossie_studio.companions.instructions import session_instructions
+from ossie_studio.companions.mcp_copilot import with_external_mcp
 from ossie_studio.companions.runtime import CompanionEvent, Confirmer, SessionSpec, ToolRequest
 from ossie_studio.crypto import SecretValue
 from ossie_studio.forges.github_copilot import check_copilot_access
@@ -78,8 +81,10 @@ def _event(event: Any) -> CompanionEvent | None:
 
 
 class CopilotSession:
-    def __init__(self, session: Any) -> None:
+    def __init__(self, session: Any, on_close: Callable[[], None] = lambda: None) -> None:
         self._session = session
+        # Ce qui part avec la session : le répertoire de ses skills (ticket e79a0079).
+        self._on_close = on_close
         self._queue: asyncio.Queue[CompanionEvent] = asyncio.Queue()
         loop = asyncio.get_running_loop()
         session.on(lambda e: loop.call_soon_threadsafe(self._push, e))
@@ -101,7 +106,10 @@ class CopilotSession:
                 return
 
     async def close(self) -> None:
-        await self._session.disconnect()
+        try:
+            await self._session.disconnect()
+        finally:
+            self._on_close()
 
 
 def permission_handler(confirm: Confirmer) -> Any:
@@ -121,6 +129,11 @@ def permission_handler(confirm: Confirmer) -> Any:
     return on_request
 
 
+# MCP supplémentaires de la personne (ticket e1c4c9ae) : `with_external_mcp` les ajoute
+# aux options ci-dessous — un serveur HTTP distant de plus par MCP, avec les seuls outils
+# cochés par l'administrateur — et revérifie chacun de leurs appels. Sans MCP
+# supplémentaire, les options sont exactement celles-ci ; `ossie` n'est jamais remplacé.
+@with_external_mcp
 def session_options(spec: SessionSpec) -> dict[str, Any]:
     """Options d'ouverture d'une session pour cette personne (testées sans moteur)."""
     return {
@@ -141,7 +154,9 @@ def session_options(spec: SessionSpec) -> dict[str, Any]:
         # qu'après confirmation dans le volet (ticket 33ce53bb).
         "permissions": {"on_request": permission_handler(spec.confirm)},
         "events": {"streaming": True},
-        "system_message": {"mode": "append", "content": INSTRUCTIONS},
+        # Consignes de base, puis celles du rôle choisi, puis celles de la personne
+        # (ticket 89ec7140) : fixées ici, à l'ouverture, pour toute la session.
+        "system_message": {"mode": "append", "content": session_instructions(INSTRUCTIONS, spec)},
     }
 
 
@@ -156,12 +171,21 @@ class CopilotRuntime:
 
     async def open(self, spec: SessionSpec) -> CopilotSession:
         client = await self._started()
+        # Skills cochées par la personne (ticket e79a0079) : écrites dans un répertoire
+        # propre à cette session, donné au moteur avec elle (`copilot_skills.py`). La
+        # session le supprime en se fermant, quelle que soit la raison ; une ouverture
+        # refusée ou abandonnée ne le laisse pas derrière elle.
+        folder = SkillsFolder()
         try:
-            session = await client.create_session(**session_options(spec))
-        except Exception as exc:
+            folder.write(spec.skills)
+            session = await client.create_session(**folder.options(session_options(spec)))
+        except BaseException as exc:
+            folder.remove()
+            if not isinstance(exc, Exception):
+                raise
             log.warning("companion_copilot_open_failed", error=type(exc).__name__)
             raise CompanionError(errors.COMPANION_PROVIDER_UNAVAILABLE) from exc
-        return CopilotSession(session)
+        return CopilotSession(session, on_close=folder.remove)
 
     async def _started(self) -> CopilotClient:
         async with self._starting:

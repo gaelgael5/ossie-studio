@@ -140,7 +140,7 @@ function setup(
       let body: unknown = {}
       let status = 200
       if (path === '/api/session') body = { capabilities: ['secrets:read', 'secrets:write'] }
-      else if (path === '/api/secrets')
+      else if (path === '/api/me/secrets/choices?usage=person')
         body = {
           secrets: [
             { slug: 'jeton-pays', label: 'Jeton pays', category: 'api_token', updated_at: '', used_by: 0 },

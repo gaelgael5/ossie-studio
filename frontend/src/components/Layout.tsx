@@ -12,6 +12,7 @@ import { Brand } from './Brand'
 import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
+import { COMPANION_PERSONALIZATION_PATH } from '../companion/personalization/paths'
 import { ABOUT_NAV, SETTINGS_NAV, SETTINGS_PATH, type NavItem } from './settingsNav'
 import { OutdatedWatchesIndicator } from './BranchWatch'
 
@@ -150,6 +151,8 @@ const OUTSIDE_BRANCH_PREFIXES = [
   ...SETTINGS_NAV.filter((item) => !item.branch).map((item) => item.prefix),
   ...ABOUT_NAV.map((item) => item.prefix),
   '/agent-connections',
+  '/mes-secrets',
+  COMPANION_PERSONALIZATION_PATH,
   '/oauth/consent',
 ]
 
@@ -245,6 +248,7 @@ function AppNav({
   const queryClient = useQueryClient()
   const [userOpen, setUserOpen] = useState(false)
   const branchDraft = useBranchDraft()
+  const companion = useCompanion()
   const userRef = useRef<HTMLDivElement>(null)
 
   // Fermer le menu de l'utilisateur au changement de route.
@@ -354,6 +358,15 @@ function AppNav({
               </Link>
               <Link to="/agent-connections" role="menuitem" onClick={() => setUserOpen(false)}>
                 {t('navAgentConnections')}
+              </Link>
+              {/* Personnalisation du compagnon (ticket 89ec7140) : absente sans compagnon accepté. */}
+              {companion?.companion ? (
+                <Link to={COMPANION_PERSONALIZATION_PATH} role="menuitem" onClick={() => setUserOpen(false)}>
+                  {t('navCompanionPersonalization')}
+                </Link>
+              ) : null}
+              <Link to="/mes-secrets" role="menuitem" onClick={() => setUserOpen(false)}>
+                {t('navMySecrets')}
               </Link>
               {hasSettings ? (
                 <Link to={SETTINGS_PATH} role="menuitem" onClick={() => setUserOpen(false)}>

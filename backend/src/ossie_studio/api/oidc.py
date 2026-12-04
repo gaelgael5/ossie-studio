@@ -45,8 +45,7 @@ from ossie_studio.oidc.service import (
     db_set_login_routing,
 )
 from ossie_studio.profiles.service import db_get_profile, db_list_profiles
-from ossie_studio.secretstore.service import db_get_secret
-from ossie_studio.secretstore.usages import db_delete_secret_if_unused
+from ossie_studio.secretstore.access import db_application_secret, db_remove_secret_with_object
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
 from ossie_studio.teams.service import db_list_teams_for_connector, db_set_team_claim
 from ossie_studio.users.service import db_count_pinned_users
@@ -201,12 +200,13 @@ async def create_connector(
         raise ApiError("oidc_connector_slug_taken", status_code=409, slug=connector_slug)
 
     # Le client secret est un secret de catégorie « oidc », désigné par son slug
-    # et jamais saisi ici. On vérifie qu'il existe et qu'il est bien de cette
-    # catégorie avant tout (local, pas de réseau).
+    # et jamais saisi ici. On vérifie qu'il existe, que l'appelant a le droit de le
+    # choisir (ticket 8b109524) et qu'il est bien de cette catégorie avant tout
+    # (local, pas de réseau).
     slug = body.client_secret_slug.strip()
     if not slug:
         raise ApiError("invalid_request", status_code=400, fields=["client_secret_required"])
-    secret = await db_get_secret(conn, slug)
+    secret = await db_application_secret(conn, user, slug)
     if secret is None or secret.category != OIDC_SECRET_CATEGORY:
         raise ApiError("oidc_secret_invalid", status_code=400, slug=slug)
 
@@ -247,8 +247,9 @@ async def delete_connector(
     if connector is None:
         raise ApiError("not_found", status_code=404)
     # Les comptes rattachés et leur couple (issuer, sub) sont conservés : seul le
-    # connecteur disparaît. Le secret ne part que si l'administrateur l'a demandé
-    # ET qu'aucun autre objet ne l'utilise (vérifié côté serveur, à l'instant).
+    # connecteur disparaît. Le secret ne part que si l'administrateur l'a demandé,
+    # qu'aucun autre objet ne l'utilise (vérifié côté serveur, à l'instant) ET que
+    # l'appelant a le droit de le supprimer (ticket 8b109524).
     secret_outcome = "kept"  # noqa: S105  (état journalisé, pas un secret)
     async with audited(
         conn,
@@ -263,7 +264,7 @@ async def delete_connector(
     if delete_secret:
         slug = connector.client_secret_slug
         secret_outcome = await audited_secret_removal(
-            conn, user, slug, lambda: db_delete_secret_if_unused(conn, slug)
+            conn, user, slug, lambda: db_remove_secret_with_object(conn, user, slug)
         )
     log.info("oidc_connector_deleted", issuer=connector.issuer, secret=secret_outcome)
 

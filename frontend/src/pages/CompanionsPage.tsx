@@ -11,6 +11,9 @@ import { ErrorList } from '../components/ErrorList'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { useSession } from '../hooks'
+import { CompanionRoles } from './CompanionRoles'
+import { CompanionSkills } from './CompanionSkills'
+import { CompanionMcpServers } from './CompanionMcpServers'
 
 // Back-office des compagnons (epic « Compagnons », ticket b4ebfb45 ; Gael : « en
 // back-office il faut pouvoir choisir les compagnons que l'on accepte sur
@@ -30,17 +33,19 @@ function formOf(c: CompanionAdmin): Form {
 export function CompanionsPage() {
   const { t } = useTranslation()
   const data = useQuery({ queryKey: QUERY_KEY, queryFn: api.getCompanionsAdmin })
+  const admin = data.data
   return (
     <main>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('companionsTitle')} subtitle={t('companionsIntro')} />
       <ErrorList messages={data.error ? errorMessages(t, data.error) : []} />
-      {data.data ? (
-        <div className="page-body stack">
-          {data.data.companions.map((c) => (
-            <CompanionPanel key={c.id} companion={c} admin={data.data} />
-          ))}
-        </div>
-      ) : null}
+      <div className="page-body stack">
+        {admin ? admin.companions.map((c) => <CompanionPanel key={c.id} companion={c} admin={admin} />) : null}
+        {/* Catalogue des rôles d'agent (ticket 35bdf5ea) : sa propre lecture, ses propres erreurs. */}
+        <CompanionRoles />
+        <CompanionSkills />
+        {/* MCP supplémentaires (ticket e1c4c9ae) : propositions à valider, catalogue, outils autorisés. */}
+        <CompanionMcpServers />
+      </div>
     </main>
   )
 }
