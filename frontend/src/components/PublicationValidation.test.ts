@@ -70,3 +70,54 @@ describe('problemMessage (règle documentation, ticket e00feca5)', () => {
     }
   })
 })
+
+describe('problemMessage (règle themes, ticket 12843b76)', () => {
+  const theme = (message_code: string, args: Record<string, string>, level = 'warning'): PublicationProblem =>
+    ({ level, rule: 'themes', message_code, args }) as PublicationProblem
+
+  it('une référence cassée nomme le thème, le genre de l’élément et son identité', () => {
+    const broken = theme('theme_reference_broken', { slug: 'atelier-facturation', type: 'carto_objet', id: 'application/APP-FACTURATION' })
+    expect(problemMessage(t, broken)).toBe(
+      'thème « atelier-facturation » : la référence vers l’objet de la cartographie « application/APP-FACTURATION » est cassée, cet élément n’existe plus (supprimé, déplacé ou renommé) ; retirez-la du thème',
+    )
+    const moved = theme('theme_reference_broken', { slug: 'atelier', type: 'documentation', id: 'architecture/guide' })
+    expect(problemMessage(t, moved)).toContain('la référence vers le document « architecture/guide » est cassée')
+  })
+
+  it('chaque genre d’élément référencé a son nom', () => {
+    for (const type of ['carto_objet', 'carto_modele', 'sequence', 'processus', 'decision', 'documentation']) {
+      const message = problemMessage(t, theme('theme_reference_broken', { slug: 's', type, id: 'x' }))
+      expect(message, type).not.toContain('validation_theme_kind_')
+      expect(message, type).toMatch(/la référence vers (l’|le |la )[^«$]+ « x » est cassée/)
+    }
+  })
+
+  it('un manifeste sans libellé est dit en clair', () => {
+    expect(problemMessage(t, theme('theme_label_missing', { slug: 'atelier' }, 'error'))).toBe(
+      'thème « atelier » : libellé manquant ; renommez le thème',
+    )
+  })
+
+  it('chaque constat de la règle a son libellé', () => {
+    const codes = [
+      'theme_reference_broken',
+      'theme_reference_type_unknown',
+      'theme_reference_id_invalid',
+      'theme_reference_duplicate',
+      'theme_unreadable',
+      'theme_label_missing',
+      'theme_references_invalid',
+      'theme_manifest_missing',
+      'theme_slug_invalid',
+      'theme_file_unknown',
+      'theme_directory_unsupported',
+      'theme_document_unsupported',
+      'theme_document_name_invalid',
+      'theme_document_unreadable',
+    ]
+    for (const code of codes) {
+      const args = { slug: 'atelier', type: 'sequence', id: 'SEQ-1', name: 'x', document: 'd', nature: 'link' }
+      expect(problemMessage(t, theme(code, args)), code).not.toBe(code)
+    }
+  })
+})
