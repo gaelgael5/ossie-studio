@@ -78,7 +78,7 @@ Markdown, lien et Markdown de même slug, fichier d'un autre genre) est **signal
 lecture** (`Tree.problems`), jamais supprimé.
 
 Les fonctions prennent le répertoire de base : les documents locaux à un thème (epic
-« Thèmes ») reprennent ce format sous `themes/<slug>/`.
+« Thèmes ») reprennent ce format sous `themes/<slug>/` (`docs/conventions-themes.md`).
 
 ### Droits
 
