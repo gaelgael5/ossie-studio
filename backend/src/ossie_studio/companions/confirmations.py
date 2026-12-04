@@ -21,7 +21,7 @@ from collections.abc import Awaitable, Callable
 
 import structlog
 
-from ossie_studio.companions.runtime import CompanionEvent, ToolRequest
+from ossie_studio.companions.runtime import CompanionEvent, ExternalToolRequest, ToolRequest
 from ossie_studio.mcp_surface.catalog import BY_ID
 
 log = structlog.get_logger(__name__)
@@ -44,22 +44,33 @@ class Confirmations:
         return self.outbox
 
     async def decide(self, request: ToolRequest) -> bool:
+        # Un outil d'un MCP supplémentaire (ticket e1c4c9ae) ne se décide jamais d'après
+        # le catalogue des primitives d'Ossie-studio, même s'il en porte le nom : sa
+        # règle est dans `mcp_session.external_confirmer`. Arrivé ici, il est refusé.
+        if isinstance(request, ExternalToolRequest):
+            return False
         primitive = BY_ID.get(request.tool)
         if primitive is None:
             return False
         if primitive.access == "read" or request.tool not in await self._allowed():
             return True
-        future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
-        self._pending[request.call_id] = future
-        await self.outbox.put(
+        return await self.ask(
+            request,
             CompanionEvent(
                 type="confirm",
                 tool=request.tool,
                 tool_call_id=request.call_id,
                 arguments=request.arguments,
                 destructive=primitive.destructive,
-            )
+            ),
         )
+
+    async def ask(self, request: ToolRequest, event: CompanionEvent) -> bool:
+        """Pose la question dans le volet (`event`) et attend la réponse de la personne.
+        Sans réponse à la fin du tour : refusé (`cancel_all`), jamais accepté par défaut."""
+        future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        self._pending[request.call_id] = future
+        await self.outbox.put(event)
         try:
             accepted = await future
         finally:
@@ -69,6 +80,8 @@ class Confirmations:
             companion_id=self._companion_id,
             user_id=str(self._user_id),
             primitive=request.tool,
+            # Nom de session du MCP supplémentaire, s'il s'agit de l'un d'eux.
+            server=getattr(request, "server", None),
             accepted=accepted,
         )
         await self.outbox.put(

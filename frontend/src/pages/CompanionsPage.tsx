@@ -13,6 +13,7 @@ import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { useSession } from '../hooks'
 import { CompanionRoles } from './CompanionRoles'
 import { CompanionSkills } from './CompanionSkills'
+import { CompanionMcpServers } from './CompanionMcpServers'
 
 // Back-office des compagnons (epic « Compagnons », ticket b4ebfb45 ; Gael : « en
 // back-office il faut pouvoir choisir les compagnons que l'on accepte sur
@@ -42,6 +43,8 @@ export function CompanionsPage() {
         {/* Catalogue des rôles d'agent (ticket 35bdf5ea) : sa propre lecture, ses propres erreurs. */}
         <CompanionRoles />
         <CompanionSkills />
+        {/* MCP supplémentaires (ticket e1c4c9ae) : propositions à valider, catalogue, outils autorisés. */}
+        <CompanionMcpServers />
       </div>
     </main>
   )

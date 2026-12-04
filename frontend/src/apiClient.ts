@@ -2944,6 +2944,220 @@ export interface CompanionSkillProposals {
   limits: { name: number; description: number; instructions: number; proposals: number }
 }
 
+// --- MCP supplémentaires des compagnons (ticket e1c4c9ae) -----------------------------------
+// Un MCP distant (une URL HTTPS, rien d'autre) proposé par un utilisateur, validé par
+// l'administrateur pour tout le monde, puis activé par chacun avec son propre accès. Le
+// jeton d'un accès n'est jamais rendu : l'API ne donne que son état.
+
+export type CompanionMcpStatus = 'pending' | 'validated' | 'refused'
+
+/** Un outil autorisé par l'administrateur ; `read_only` : il part sans confirmation. */
+export interface CompanionMcpTool {
+  name: string
+  read_only: boolean
+}
+
+/** Longueurs et nombres maximaux de saisie. */
+export interface CompanionMcpLimits {
+  label: number
+  url: number
+  reason: number
+  token: number
+  proposals: number
+  tools: number
+  client_id?: number
+}
+
+/** Une ligne du back-office : proposition, refus, ou entrée du catalogue. */
+export interface CompanionMcpServer {
+  id: string
+  label: string
+  url: string
+  status: CompanionMcpStatus
+  refusal_reason: string
+  /** Qui a proposé (« » : compte supprimé). */
+  proposed_by: string
+  proposed_at: string
+  decided_at: string | null
+  /** Serveur ouvert : il ne demande aucun accès personnel. */
+  open_access: boolean
+  /** L'application OAuth enregistrée chez l'éditeur (« » : aucune) et le slug du secret
+   * de l'administrateur qui porte son secret — jamais le secret lui-même. */
+  oauth_client_id?: string
+  oauth_secret_slug?: string | null
+  /** Un enregistrement automatique a été obtenu auprès de l'éditeur. */
+  oauth_registered?: boolean
+  tools: CompanionMcpTool[]
+  /** Nombre d'utilisateurs qui ont activé ce MCP. */
+  users: number
+  /** Son nom dans les sessions et les journaux. */
+  session_name: string
+}
+
+export interface CompanionMcpAdmin {
+  servers: CompanionMcpServer[]
+  limits: CompanionMcpLimits
+  /** L'adresse de retour OAuth d'Ossie-studio, à déclarer chez l'éditeur. */
+  callback_url?: string
+  /** Les secrets de l'administrateur qui peuvent porter le secret d'une application. */
+  oauth_secrets?: { slug: string; label: string }[]
+}
+
+/** Les réglages d'une entrée ; l'application OAuth absente reste inchangée. */
+export interface CompanionMcpSettings {
+  label: string
+  open_access: boolean
+  oauth_client_id?: string
+  oauth_secret_slug?: string
+}
+
+/** Un outil que le serveur expose, lu à la demande de l'administrateur. */
+export interface CompanionMcpRemoteTool {
+  name: string
+  description: string
+  /** Ce que dit le serveur : une indication, que l'administrateur confirme ou non. */
+  read_only_hint: boolean
+  allowed: boolean
+  read_only: boolean
+}
+
+export interface CompanionMcpToolListing {
+  tools: CompanionMcpRemoteTool[]
+  /** Outils cochés que le serveur n'expose plus. */
+  missing: string[]
+  /** Outils au nom inutilisable, non proposés. */
+  ignored: number
+  truncated: boolean
+}
+
+export type CompanionMcpAccessState =
+  | 'open'
+  | 'none'
+  | 'missing'
+  | 'unchecked'
+  | 'ok'
+  | 'refused'
+  | 'expired'
+  | 'unreachable'
+
+export interface CompanionMcpSecretChoice {
+  slug: string
+  label: string
+  /** Vrai : un secret à moi ; faux : partagé par l'administrateur. */
+  mine: boolean
+}
+
+/** Mon accès à un MCP du catalogue : son état, jamais le jeton. */
+export interface CompanionMcpAccess {
+  state: CompanionMcpAccessState
+  kind: '' | 'token' | 'oauth'
+  secret: CompanionMcpSecretChoice | null
+  checked_at: string | null
+}
+
+/** Une entrée du catalogue, et ce que j'en ai fait. */
+export interface CompanionMcpEntry {
+  id: string
+  label: string
+  url: string
+  tools: CompanionMcpTool[]
+  open: boolean
+  enabled: boolean
+  access: CompanionMcpAccess
+}
+
+/** Une de mes propositions : en attente, ou refusée avec son motif. */
+export interface CompanionMcpProposal {
+  id: string
+  label: string
+  url: string
+  status: CompanionMcpStatus
+  refusal_reason: string
+  proposed_at: string
+}
+
+export interface MyCompanionMcp {
+  catalog: CompanionMcpEntry[]
+  proposals: CompanionMcpProposal[]
+  /** Les jetons que je peux brancher : les miens et ceux que l'administrateur partage. */
+  secrets: CompanionMcpSecretChoice[]
+  limits: CompanionMcpLimits
+}
+
+/** La demande de confirmation d'un appel à un MCP supplémentaire porte son libellé. */
+export interface CompanionEvent {
+  server?: string
+}
+
+const COMPANION_MCP_ADMIN = '/api/admin/companion-mcp'
+const COMPANION_MCP_MINE = '/api/me/companion-mcp'
+
+/** Routes des MCP supplémentaires. Celles de `mine…` n'agissent que pour moi : elles
+ * ne prennent jamais l'identifiant d'un utilisateur. */
+export const companionMcpApi = {
+  admin: () => apiFetch<CompanionMcpAdmin>(COMPANION_MCP_ADMIN),
+  add: (body: { label: string; url: string }) =>
+    apiFetch<CompanionMcpServer>(COMPANION_MCP_ADMIN, { method: 'POST', body: JSON.stringify(body) }),
+  update: (id: string, body: CompanionMcpSettings) =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  decide: (id: string, decision: 'validate' | 'refuse', reason = '') =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/decision`, {
+      method: 'PUT',
+      body: JSON.stringify({ decision, reason }),
+    }),
+  readTools: (id: string) =>
+    apiFetch<CompanionMcpToolListing>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/tools/read`, {
+      method: 'POST',
+    }),
+  setTools: (id: string, tools: CompanionMcpTool[]) =>
+    apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}/tools`, {
+      method: 'PUT',
+      body: JSON.stringify({ tools }),
+    }),
+  remove: (id: string) =>
+    apiFetch<{ ok: boolean; users: number }>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  mine: () => apiFetch<MyCompanionMcp>(COMPANION_MCP_MINE),
+  propose: (body: { label: string; url: string }) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/proposals`, { method: 'POST', body: JSON.stringify(body) }),
+  withdraw: (id: string) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/proposals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  setEnabled: (id: string, enabled: boolean) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/activation`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+  chooseAccess: (id: string, secretSlug: string) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/access`, {
+      method: 'PUT',
+      body: JSON.stringify({ secret_slug: secretSlug }),
+    }),
+  enterToken: (id: string, token: string) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/access/token`, {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }),
+  removeAccess: (id: string) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/access`, {
+      method: 'DELETE',
+    }),
+  checkAccess: (id: string) =>
+    apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/check`, {
+      method: 'POST',
+    }),
+  /** « Se connecter » (OAuth) : rend l'adresse, chez l'éditeur, où envoyer le
+   * navigateur ; `returnTo` : la page où revenir ensuite. */
+  oauthStart: (id: string, returnTo: 'personalization' | 'admin') =>
+    apiFetch<{ url: string }>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/oauth/start`, {
+      method: 'POST',
+      body: JSON.stringify({ return_to: returnTo }),
+    }),
+}
+
 /** Un message de la conversation stockée (ticket 39c6c26c). */
 export interface CompanionMessage {
   id: number

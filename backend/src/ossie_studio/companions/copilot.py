@@ -34,6 +34,7 @@ from ossie_studio.companions import errors
 from ossie_studio.companions.copilot_skills import SkillsFolder
 from ossie_studio.companions.errors import CompanionError
 from ossie_studio.companions.instructions import session_instructions
+from ossie_studio.companions.mcp_copilot import with_external_mcp
 from ossie_studio.companions.runtime import CompanionEvent, Confirmer, SessionSpec, ToolRequest
 from ossie_studio.crypto import SecretValue
 from ossie_studio.forges.github_copilot import check_copilot_access
@@ -128,6 +129,11 @@ def permission_handler(confirm: Confirmer) -> Any:
     return on_request
 
 
+# MCP supplémentaires de la personne (ticket e1c4c9ae) : `with_external_mcp` les ajoute
+# aux options ci-dessous — un serveur HTTP distant de plus par MCP, avec les seuls outils
+# cochés par l'administrateur — et revérifie chacun de leurs appels. Sans MCP
+# supplémentaire, les options sont exactement celles-ci ; `ossie` n'est jamais remplacé.
+@with_external_mcp
 def session_options(spec: SessionSpec) -> dict[str, Any]:
     """Options d'ouverture d'une session pour cette personne (testées sans moteur)."""
     return {
