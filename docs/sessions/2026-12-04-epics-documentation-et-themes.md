@@ -49,8 +49,8 @@ section « Réalisation » (fait, écarts, questions). Le ticket 7 (clôture, 92
 Conventions écrites : `docs/conventions-themes.md`, et les sections ajoutées à
 `docs/conventions-documentation.md` (répertoires thématiques) et `docs/conventions-navigation.md`.
 
-Trois tickets ont été confiés à des agents dans des arbres de travail à part (2, 4+5, 6), puis
-fusionnés ici (`git merge`, conflits résolus en gardant les deux côtés). Le ticket 3 a été fait
+Quatre tickets ont été confiés à des agents dans des arbres de travail à part (2, 4, 5 et 6),
+puis fusionnés ici (`git merge`, conflits résolus en gardant les deux côtés). Le ticket 3 a été fait
 directement sur la branche.
 
 ### Vérifications (epic Thèmes)
@@ -195,5 +195,5 @@ ne pas décider seul :
 4. Réponses aux questions ci-dessus : chacune est aussi dans la fiche docflow de son ticket.
 5. À vérifier sur un poste réel : l'aperçu Mermaid dans l'éditeur (question 6).
 
-Rien n'a été écrit en base pour ces deux epics, à une exception près : `INDEXER_VERSION`
-passe à 23 (l'index des documents se reconstruit au démarrage). Aucune migration.
+Aucune migration de base pour ces deux epics. `INDEXER_VERSION` vaut maintenant 23 : l'index
+des documents se reconstruit au démarrage.
