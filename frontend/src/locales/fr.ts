@@ -4079,6 +4079,9 @@ export const fr = {
     refPanelItemRemove: 'Supprimer l’élément {{index}}',
     refPanelYes: 'oui',
     refPanelNo: 'non',
+    pgPickerFilter: 'Filtrer : {{name}}',
+    pgPickerFilterPlaceholder: 'Filtrer…',
+    pgPickerNone: 'Aucun choix ne correspond.',
     refPanelEmptyOption: '—',
     refPanelKeyLocked: '(clé, figée)',
     // Erreurs d'un objet de cartographie importé (ticket a38d1278).

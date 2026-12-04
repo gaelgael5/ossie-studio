@@ -592,7 +592,13 @@ describe('Cartographie — panneau de propriétés d’une séquence', () => {
     await user.click(within(panel()).getByRole('button', { name: 'Modifier Type' }))
     await user.click(within(panel()).getByRole('radio', { name: 'Acteur' }))
     await user.click(within(panel()).getByRole('button', { name: 'Modifier Objet de la cartographie' }))
-    await user.click(within(panel()).getByRole('radio', { name: 'Boutique · Application' }))
+    // Filtre en tête, objets rangés par type (Gael, 04/12/2026) : le groupe s'ouvre au clic,
+    // une saisie ouvre ceux où elle trouve.
+    const group = within(panel()).getByRole('button', { name: /^Application/ })
+    expect(group).toHaveAttribute('aria-expanded', 'false')
+    await user.type(within(panel()).getByLabelText('Filtrer : Objet de la cartographie'), 'bout')
+    expect(within(panel()).getByRole('button', { name: /^Application/ })).toHaveAttribute('aria-expanded', 'true')
+    await user.click(within(panel()).getByRole('option', { name: 'Boutique' }))
     expect(element.applied).toEqual([
       ['boutique', { type: 'actor' }],
       ['boutique', { extend: { reference: BOUTIQUE } }],
@@ -848,7 +854,7 @@ describe('Cartographie — liens des participants et des messages d’une séque
     expect(within(panel()).getByRole('link', { name: 'Ouvrir la fiche de Client final' })).toHaveAttribute('href', '/cartographie/objets/acteur/ACT-CLIENT')
     const user = userEvent.setup()
     await user.click(within(panel()).getByRole('button', { name: 'Modifier Objet de la cartographie' }))
-    await user.click(within(panel()).getByRole('radio', { name: 'Aucun objet' }))
+    await user.click(within(panel()).getByRole('option', { name: 'Aucun objet' }))
     expect(element.applied).toEqual([['client', { extend: { reference: null } }]])
     expect(element.find('client')?.extend).toEqual({})
     expect(within(panel()).queryByRole('link', { name: /^Ouvrir la fiche/ })).not.toBeInTheDocument()
@@ -912,7 +918,7 @@ describe('Cartographie — liens des participants et des messages d’une séque
     expect(within(panel()).queryByRole('link', { name: /^Ouvrir la fiche/ })).not.toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(within(panel()).getByRole('button', { name: 'Modifier Objet de la cartographie' }))
-    await user.click(within(panel()).getByRole('radio', { name: 'Aucun objet' }))
+    await user.click(within(panel()).getByRole('option', { name: 'Aucun objet' }))
     expect(element.applied).toEqual([['client', { extend: { reference: null } }]])
   })
 })

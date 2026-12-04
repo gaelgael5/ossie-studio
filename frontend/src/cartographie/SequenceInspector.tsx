@@ -155,15 +155,26 @@ export function patchOf(
 
 /** Un choix parmi des références (`type/CLÉ`) ; la valeur actuelle reste proposée même si
  *  elle n'est plus dans la liste (objet supprimé : le serveur le signale). */
-function refChoice(t: TFunction, current: string | undefined, choices: { ref: string; label: string }[], names: Map<string, string>, unset: string): Schema {
+function refChoice(
+  t: TFunction,
+  current: string | undefined,
+  choices: { ref: string; label: string; group?: string }[],
+  names: Map<string, string>,
+  unset: string,
+): Schema {
   const values = choices.map((c) => c.ref)
   const labels: Record<string, string> = Object.fromEntries(choices.map((c) => [c.ref, c.label]))
+  // Rangés par groupe (le type de l'objet) : la grille montre un filtre et une arborescence
+  // (Gael, 04/12/2026). Sans groupe : liste simple.
+  const groups: Record<string, string> = Object.fromEntries(choices.filter((c) => c.group).map((c) => [c.ref, c.group as string]))
   if (current && !values.includes(current)) {
     values.unshift(current)
     labels[current] = names.get(current) ?? t('cartoSeqUnknownRef', { ref: current })
   }
   if (values.length === 0) return { type: 'string', 'x-unset': unset }
-  return { type: 'string', enum: values, 'x-labels': labels, 'x-unset': unset }
+  const schema: Schema = { type: 'string', enum: values, 'x-labels': labels, 'x-unset': unset }
+  if (Object.keys(groups).length > 0) schema['x-groups'] = groups
+  return schema
 }
 
 /** Une extrémité de relation (`type/CLÉ`, ou clé seule) désigne-t-elle cet objet ? */
@@ -239,7 +250,7 @@ function ItemInspector({
     properties.objet = refChoice(
       t,
       refOf(values.objet),
-      (tools?.objets ?? []).map((o) => ({ ref: o.ref, label: t('cartoSeqObjectChoice', { name: o.name, type: o.type_label }) })),
+      (tools?.objets ?? []).map((o) => ({ ref: o.ref, label: o.name, group: o.type_label })),
       names,
       t('cartoSeqNoObject'),
     )

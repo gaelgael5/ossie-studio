@@ -53,6 +53,10 @@ const MAIN_NAV: NavEntry[] = [
       { key: 'cartoTabProcesses', to: '/cartographie/processus', capability: 'cartographie:read', prefix: '/cartographie/processus' },
       // Les décisions DMN, après les processus (epic « Cartographie — décisions DMN »).
       { key: 'cartoTabDecisions', to: '/cartographie/decisions', capability: 'cartographie:read', prefix: '/cartographie/decisions' },
+      // Thèmes (epic « Thèmes », ticket eae7f3df) : des répertoires thématiques de raccourcis
+      // vers la cartographie et la documentation. Sous « Cartographie », pas au menu du haut
+      // (Gael, 04/12/2026 : « il fallait l'ajouter dans Cartographie »).
+      { key: 'navThemes', to: '/themes', capability: 'themes:read', prefix: '/themes' },
     ],
   },
   // Bloc « Collecte » : les sources et leur curation (Gael).
@@ -71,9 +75,6 @@ const MAIN_NAV: NavEntry[] = [
   // espace documentation dans les menus principaux ») : après les Contrats, dont il
   // montrera aussi les documents.
   { key: 'navDocumentation', to: '/documentation', capability: 'documentation:read', prefix: '/documentation' },
-  // Thèmes (epic « Thèmes », ticket eae7f3df) : des répertoires thématiques de raccourcis
-  // vers la cartographie et la documentation — juste après la Documentation.
-  { key: 'navThemes', to: '/themes', capability: 'themes:read', prefix: '/themes' },
   { key: 'navGovernance', to: '/governance/tags', capability: 'governance:read', prefix: '/governance' },
 ]
 

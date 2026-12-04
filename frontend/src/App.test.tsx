@@ -1008,13 +1008,15 @@ test('menu : « Cartographie » juste après « Référentiels » (Gael, 01/12/2
         bootstrap_required: false,
         authenticated: true,
         user: { email: 'gael@example.org', role: 'admin' },
-        capabilities: [...ADMIN_CAPS, 'curation:read', 'cartographie:read', 'referentiels:read'],
+        capabilities: [...ADMIN_CAPS, 'curation:read', 'cartographie:read', 'referentiels:read', 'themes:read'],
       },
     },
   })
   renderAt('/')
   const nav = await screen.findByRole('navigation', { name: 'Ossie Studio' })
   const carto = await within(nav).findByRole('button', { name: /^Cartographie/ })
+  // « Thèmes » n'est pas au menu du haut : il est sous « Cartographie » (Gael, 04/12/2026).
+  expect(within(nav).queryByRole('link', { name: 'Thèmes' })).not.toBeInTheDocument()
   const labels = [...nav.querySelectorAll('.topnav-menu > .topnav-item, .topnav-menu > .topnav-dropdown > .topnav-item')]
     .map((el) => (el.textContent ?? '').replace(' ▾', ''))
     .filter((text) => ['Espaces', 'Référentiels', 'Cartographie', 'Modèles'].includes(text))
@@ -1032,6 +1034,7 @@ test('menu : « Cartographie » juste après « Référentiels » (Gael, 01/12/2
     ['Séquences', '/cartographie/sequences'],
     ['Processus', '/cartographie/processus'],
     ['Décisions', '/cartographie/decisions'],
+    ['Thèmes', '/themes'],
   ])
 })
 

@@ -39,6 +39,7 @@ import {
   sameValue,
   scaleOf,
 } from './controls'
+import { GroupedPicker, groupsOf } from './GroupedPicker'
 import { HelpIcon, helpOf } from './HelpIcon'
 import { objectUiSchema, withoutProperties } from './uischema'
 import type { Visibility } from './conditions'
@@ -302,6 +303,10 @@ function Editor({
   }
   if (control === 'select') {
     const unset = typeof schema['x-unset'] === 'string' ? (schema['x-unset'] as string) : t('refPanelEmptyOption')
+    // Choix rangés par groupe (`x-groups`) : filtre et arborescence au lieu d'une liste.
+    if (groupsOf(schema)) {
+      return <GroupedPicker schema={schema} value={value} label={label} required={required} unset={unset} onChoose={choose} />
+    }
     return (
       <select autoFocus aria-label={label} className="select pg-input" value={isEmpty(value) ? '' : String(value)} onChange={(e) => choose(enumValue(schema, e.target.value))}>
         <option value="">{unset}</option>
