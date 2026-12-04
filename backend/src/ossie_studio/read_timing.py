@@ -16,7 +16,14 @@ Mécanique : un `ContextVar` porte la mesure en cours.
 - `step` et `note` ne font rien hors d'une lecture mesurée : les mêmes chemins de code
   servent aux écritures, qui n'émettent rien (hors de l'epic) ;
 - l'étiquette est posée une fois par requête (`label_request` : gabarit de la route HTTP,
-  lu à l'émission, quand le routage est fait ; `label_as` : nom de la primitive MCP).
+  lu à l'émission, quand le routage est fait ; `label_as` : nom de la primitive MCP) ;
+- une étape imbriquée dans la même étape n'est comptée qu'une fois (une lecture du raw en
+  base qui en appelle une autre) ;
+- depuis la bascule raw (ticket 1e5b3664), le raw des sources se lit en base, plus dans
+  Git : `raw_db_read` compte ces lectures dans l'étape `raw_db`, dans la lecture en cours
+  ou, hors de toute lecture mesurée, dans une lecture à elle seule (ticket 558ea09f) ;
+  sans cela, une comparaison avant / après la bascule ferait disparaître le temps du raw
+  au lieu de le montrer en base.
 
 Contraintes du ticket : aucun travail ajouté pour la mesure (rien que l'horloge), aucun
 contenu ni secret dans l'événement (jamais l'environnement git, qui porte des
@@ -26,8 +33,9 @@ identifiants), et une mesure qui échoue ne fait jamais échouer la lecture.
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
-from collections.abc import AsyncIterator, Iterator, MutableMapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, MutableMapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -50,6 +58,7 @@ INDEX_COMPARE = "index_compare"
 READ_FN = "read_fn"
 DRAFT_DB = "draft_db"
 GIT_BLOB = "git_blob"
+RAW_DB = "raw_db"
 
 # Motifs de préparation du worktree d'une vue.
 WT_UP_TO_DATE = "up_to_date"
@@ -65,6 +74,8 @@ class _Timing:
     started: float = field(default_factory=time.perf_counter)
     steps: dict[str, float] = field(default_factory=dict)
     attrs: dict[str, Any] = field(default_factory=dict)
+    # Étapes en cours : une étape imbriquée dans elle-même n'est pas comptée deux fois.
+    open: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -142,16 +153,35 @@ async def measured_read(function: str, **attrs: Any) -> AsyncIterator[None]:
 @contextmanager
 def step(name: str) -> Iterator[None]:
     """Ajoute la durée du bloc à l'étape `name` de la lecture en cours (cumulée si
-    l'étape revient) ; sans lecture mesurée, ne fait rien."""
+    l'étape revient) ; sans lecture mesurée, ne fait rien. Dans la même étape déjà en
+    cours, ne compte rien de plus : la durée est déjà dans celle qui l'englobe."""
     timing = _current.get()
-    if timing is None:
+    if timing is None or name in timing.open:
         yield
         return
+    timing.open.add(name)
     started = time.perf_counter()
     try:
         yield
     finally:
+        timing.open.discard(name)
         timing.steps[name] = timing.steps.get(name, 0.0) + (time.perf_counter() - started)
+
+
+def raw_db_read[**P, R](fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
+    """Décore une lecture du raw en base (ticket 558ea09f) : sa durée va dans l'étape
+    `raw_db` de la lecture en cours ; hors de toute lecture mesurée, elle est une lecture
+    à elle seule (fonction : son nom). Les écritures du raw (collecte, retrait) ne sont
+    pas décorées ; une lecture faite pendant une écriture émet comme toute lecture
+    (règle de b1063fe5 : `read_branch` d'une collecte émet déjà)."""
+
+    @functools.wraps(fn)
+    async def measured(*args: P.args, **kwargs: P.kwargs) -> R:
+        async with measured_read(fn.__name__):
+            with step(RAW_DB):
+                return await fn(*args, **kwargs)
+
+    return measured
 
 
 @asynccontextmanager

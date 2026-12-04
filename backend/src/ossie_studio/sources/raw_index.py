@@ -32,6 +32,7 @@ from typing import Any
 
 import asyncpg
 
+from ossie_studio.read_timing import raw_db_read
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.paths import SOURCES_DIR
 from ossie_studio.sources.raw_store import db_raw_digest
@@ -120,6 +121,7 @@ async def db_refresh_raw_facts(
     return len(computed)
 
 
+@raw_db_read
 async def db_raw_index(
     conn: asyncpg.Connection, space_id: uuid.UUID, *, sources: Iterable[str] | None = None
 ) -> RawIndex:

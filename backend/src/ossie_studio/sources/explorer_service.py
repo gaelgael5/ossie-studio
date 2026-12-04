@@ -52,6 +52,7 @@ from ossie_studio.governance.relation_profiles import BUILTIN_PROFILES_VERSION, 
 from ossie_studio.governance.repo import schemes_from
 from ossie_studio.governance.tag_rules import active_rules_from, tag_removals_from
 from ossie_studio.models import GitSpace
+from ossie_studio.read_timing import measured_read, raw_db_read
 from ossie_studio.sources.explorer import INDEX_FORMAT, SourceEntries, build_source_entries
 from ossie_studio.sources.explorer_classes import apply_classification_rules
 from ossie_studio.sources.explorer_graph import ReferenceGraph
@@ -206,7 +207,20 @@ async def ensure_index(
 ) -> ExplorerIndex:
     """Les sources de l'Explorateur dans la vue que lit la personne, à jour de l'index
     des documents et du raw en base. Le cas courant — rien n'a bougé — ne recalcule
-    rien. Lève WorkdirError (à traduire par l'appelant)."""
+    rien. Lève WorkdirError (à traduire par l'appelant). Une lecture mesurée : la vue,
+    l'index et le raw en base dans un seul événement (ticket 558ea09f)."""
+    async with measured_read("raw_explorer_index", space_id=str(space.id), branch=branch_ref):
+        return await _ensure_index(conn, workdir, space, branch_ref, username, token)
+
+
+async def _ensure_index(
+    conn: asyncpg.Connection,
+    workdir: DraftWorkdir,
+    space: GitSpace,
+    branch_ref: str,
+    username: str,
+    token: str | None,
+) -> ExplorerIndex:
     seen, state = await workdir.view_signature(
         space.id, branch_ref, space.repo_url, username, token
     )
@@ -266,6 +280,7 @@ def reference_graph(index: ExplorerIndex, mode: str) -> ReferenceGraph:
 # --- Contenus raw lus par l'Explorateur (aperçus, téléchargement) ----------------------
 
 
+@raw_db_read
 async def raw_text(
     conn: asyncpg.Connection, space_id: uuid.UUID, slug: str, path: str
 ) -> str | None:
@@ -277,6 +292,7 @@ async def raw_text(
     return found.current.content if found is not None else None
 
 
+@raw_db_read
 async def raw_texts(
     conn: asyncpg.Connection, space_id: uuid.UUID, slug: str, paths: list[str]
 ) -> dict[str, str]:

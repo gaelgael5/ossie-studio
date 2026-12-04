@@ -51,6 +51,7 @@ STEPS = (
     "read_fn",
     "draft_db",
     "git_blob",
+    "raw_db",
 )
 STEP_NAMES = {
     "copy_lock_wait": "attente verrou copie",
@@ -62,6 +63,7 @@ STEP_NAMES = {
     "read_fn": "lecture disque",
     "draft_db": "brouillon en base",
     "git_blob": "blob git",
+    "raw_db": "raw en base",
 }
 OTHER = "other"  # part de la durée totale hors des étapes mesurées
 
@@ -115,6 +117,10 @@ définitions :
     proche : une durée réellement observée).
   part des étapes : moyenne, sur les lectures, de <étape>_ms / total_ms (une étape non
     franchie compte 0) ; « hors étapes » (other) est le reste de la durée totale.
+  raw_db : lecture du raw des sources en base, depuis la bascule raw (ticket 1e5b3664) ;
+    une campagne d'avant la bascule n'a pas cette étape (le raw s'y lisait dans Git :
+    worktree, read_fn, git_blob). Lectures du raw en base hors d'une lecture englobante :
+    leur propre ligne de fonction (raw_text, db_raw_contracts…), même étiquette.
   avec brouillon : has_draft vrai ; sans brouillon : has_draft faux ou absent (lecture
     publiée seule).
   motif du worktree : worktree_reason ; « none » = lecture sans worktree.

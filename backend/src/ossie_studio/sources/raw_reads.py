@@ -30,6 +30,7 @@ from typing import Any
 import asyncpg
 
 from ossie_studio.parsers.conventions import SchemaReadError, is_schema_name, load_schema
+from ossie_studio.read_timing import raw_db_read
 from ossie_studio.sources.raw_index import db_raw_index, raw_index_path
 from ossie_studio.sources.raw_store import (
     STATE_NEW,
@@ -71,6 +72,7 @@ class RawState:
         return digest.hexdigest()
 
 
+@raw_db_read
 async def db_raw_state(
     conn: asyncpg.Connection,
     space_id: uuid.UUID,
@@ -86,6 +88,7 @@ async def db_raw_state(
     return RawState(files=files, texts=await db_raw_texts(conn, space_id, texts or {}))
 
 
+@raw_db_read
 async def db_raw_texts(
     conn: asyncpg.Connection, space_id: uuid.UUID, wanted: Mapping[str, Iterable[str]]
 ) -> dict[tuple[str, str], str]:
@@ -110,6 +113,7 @@ def parse_raw(text: str | None) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+@raw_db_read
 async def db_raw_schemas(
     conn: asyncpg.Connection, space_id: uuid.UUID, slug: str, paths: Iterable[str]
 ) -> Schemas:
@@ -126,6 +130,7 @@ async def db_raw_schemas(
     return out
 
 
+@raw_db_read
 async def db_raw_docs(conn: asyncpg.Connection, space_id: uuid.UUID, slug: str) -> Schemas:
     """Les schémas posés à la racine du raw d'une source, réduits à ce que lisent l'état
     de rétention et les règles de tri (titre, `$id`, nature, fichiers d'origine, noms
@@ -144,6 +149,7 @@ async def db_raw_docs(conn: asyncpg.Connection, space_id: uuid.UUID, slug: str) 
     return out
 
 
+@raw_db_read
 async def db_review_raw(
     conn: asyncpg.Connection, space_id: uuid.UUID, slug: str, retained: Iterable[str]
 ) -> tuple[Schemas, Schemas]:

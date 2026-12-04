@@ -50,6 +50,7 @@ from ossie_studio.parsers.contract_copies import (
     parse_contracts_index,
 )
 from ossie_studio.parsers.markdown import DOCS_DIR
+from ossie_studio.read_timing import raw_db_read
 from ossie_studio.sources.collect_core import RAW_DIR, checksum
 from ossie_studio.sources.paths import SOURCES_DIR
 from ossie_studio.sources.raw_index import raw_index_path
@@ -288,6 +289,7 @@ async def _build(
     return _Catalog(digest=digest, copies=copies, files=files, operations=operations)
 
 
+@raw_db_read
 async def db_raw_contracts(conn: asyncpg.Connection, space_id: uuid.UUID) -> RawContracts:
     """Le raw de l'espace pour l'espace Contrats, sans contenus. Le catalogue est gardé
     tant que raw ne change pas : une lecture ordinaire ne coûte que son empreinte."""
@@ -303,6 +305,7 @@ async def db_raw_contracts(conn: asyncpg.Connection, space_id: uuid.UUID) -> Raw
     return RawContracts(catalog)
 
 
+@raw_db_read
 async def db_with_contents(
     conn: asyncpg.Connection, space_id: uuid.UUID, raw: RawContracts, wanted: Iterable[RawKey]
 ) -> RawContracts:
