@@ -23,7 +23,7 @@ Git (assets, contrats, documents, manifestes, ancres choisies des modules).
 | 2. Explorateur raw lit la base | e9016242 | `57b7aca` | en_review |
 | 3. Curation, orphelins, tri, exclusions | 8e38a05e | `3cfa41f`, `6aee35c`, `2da0ac3` | en_review |
 | 4. Contrats marqués depuis raw | fe9b62bd | `cc3d249` | en_review |
-| 6. Bascule (plus rien dans Git) | 1e5b3664 | `d8ce65c` (lot A), `437064a` + `28cd4f9` (lot B), `538b26c` | en_dev → en_review après suite verte |
+| 6. Bascule (plus rien dans Git) | 1e5b3664 | `d8ce65c` (lot A), `437064a` + `28cd4f9` (lot B), `538b26c` | en_review |
 
 Chaque fiche docflow a sa section « Réalisation », ses écarts et ses questions.
 
@@ -50,8 +50,8 @@ Chaque fiche docflow a sa section « Réalisation », ses écarts et ses questio
 - Après le ticket 6 : frontend complet 1 411 passés, `tsc` et eslint sans erreur (un
   avertissement préexistant dans `CurationPage.tsx`) ; mypy : 15 erreurs préexistantes dans
   4 fichiers hors epic (`api/classifications.py`, `api/referentiels.py`,
-  `api/cartographie_referentiels.py`, `property_controls.py`). Suite backend complète :
-  relancée après fusion (résultat dans la fiche du ticket 6).
+  `api/cartographie_referentiels.py`, `property_controls.py`). Suite backend complète
+  après fusion des lots A et B : **2 958 passés**.
 
 ## Questions ouvertes pour Gael (les plus structurantes ; détail dans chaque fiche)
 1. Ancres des modules dans `sources/<source>/views/` : emplacement validé ?
