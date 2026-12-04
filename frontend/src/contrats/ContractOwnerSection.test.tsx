@@ -1,0 +1,94 @@
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import '../i18n'
+import type { ContratDetail } from '../apiClient'
+import { ContractOwnerSection } from './ContractOwnerSection'
+
+// Ticket 1ec36a9e (epic 7eb448d6) : propriétaire d'un contrat = un objet de la cartographie.
+
+const BASE = '/api/spaces/s1/branches/b1'
+
+function contract(owner: string | null): ContratDetail {
+  return {
+    key: 'CTR-A', name: 'A', format: 'openapi', path: 'contrats/ctr-a/contrat.yaml',
+    versions_deposited: 0, versions_raw: 0, versions_signaled: 0, documents: 0, problems: [], state: null,
+    tags: [], tag_vocabulary: [], owner,
+    versions: [], document_list: [], operations: [], flows: [],
+  }
+}
+
+const object = (key: string, type: string, type_title: string, name: string, is_relation = false) => ({
+  key, type, ref: `${type}/${key}`, type_title, archimate: '', name, excerpt: '', properties: [], relations: 0,
+  is_relation, source: null, target: null, path: '', dates: null, state: null,
+})
+const OBJECTS = [
+  object('APP-01', 'application', 'Application', 'Portail client'),
+  object('PRC-01', 'processus', 'Processus', 'Vente'),
+  object('REL-01', 'flux', 'Flux', 'Une relation', true),
+]
+
+function setup(owner: string | null, capabilities = ['contrats:write', 'cartographie:read']) {
+  const puts: unknown[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      let body: unknown = {}
+      if (path === '/api/session') body = { authenticated: true, capabilities }
+      else if (path === `${BASE}/cartographie/objets`) body = { readonly: false, objects: OBJECTS }
+      else if (path === `${BASE}/contrats/CTR-A/proprietaire` && init?.method === 'PUT') {
+        const sent = JSON.parse(String(init.body)) as { owner: string | null }
+        puts.push(sent)
+        body = contract(sent.owner)
+      }
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+    }),
+  )
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter>
+        <ContractOwnerSection spaceId="s1" branchId="b1" contract={contract(owner)} editable />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return puts
+}
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('Propriétaire d’un contrat', () => {
+  it('choisit un objet dans le sélecteur groupé par type (relations exclues)', async () => {
+    const puts = setup(null)
+    const user = userEvent.setup()
+    expect(screen.getByText('Aucun propriétaire : choisissez un objet de la cartographie.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Choisir un propriétaire' }))
+    await user.click(await screen.findByRole('button', { name: /Application/ }))
+    expect(screen.queryByRole('button', { name: /Flux/ })).toBeNull()
+    await user.click(screen.getByRole('option', { name: 'APP-01 — Portail client' }))
+    await waitFor(() => expect(puts).toEqual([{ owner: 'application/APP-01' }]))
+  })
+
+  it('montre « type — nom » avec un lien vers la fiche, et retire', async () => {
+    const puts = setup('application/APP-01')
+    const link = await screen.findByRole('link', { name: 'Application — Portail client' })
+    expect(link).toHaveAttribute('href', '/cartographie/objets/application/APP-01')
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retirer le propriétaire' }))
+    await waitFor(() => expect(puts).toEqual([{ owner: null }]))
+  })
+
+  it('objet disparu de la cartographie : signalé, la référence citée', async () => {
+    setup('application/APP-99')
+    expect(await screen.findByText(/Propriétaire introuvable \(application\/APP-99\)/)).toBeInTheDocument()
+  })
+
+  it('sans le droit de lire la cartographie : la référence seule, sans signalement', async () => {
+    setup('application/APP-01', ['contrats:write'])
+    expect(await screen.findByText('application/APP-01')).toBeInTheDocument()
+    expect(screen.queryByText(/introuvable/)).toBeNull()
+  })
+})

@@ -32,6 +32,7 @@ import {
   withReference,
 } from './SequenceLinks'
 import { SequenceToolbox } from './SequenceToolbox'
+import { DiagramExportDialog, renderSequenceSvg } from './DiagramExport'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
 import { participantAlias, sequenceErrorOf } from './urbanSequence'
 import type {
@@ -107,6 +108,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   // La modification renvoyée au composant : `apply` de la dernière sélection.
   const applyRef = useRef<((id: string, patch: SequencePatch) => void) | null>(null)
   const [attaching, setAttaching] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [view, setView] = useState<SequenceView>('diagram')
   const [selection, setSelection] = useState<SequenceItem[]>([])
@@ -364,6 +366,17 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
         <div className="page-actions">
           {editing && dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <WikiHelp topic="cartoSequences" />
+          {/* Export (ticket d4cf683f) : ce qui est enregistré, pas les modifications en cours. */}
+          {data ? (
+            <button
+              type="button"
+              className="btn"
+              title={editing && dirty ? t('exportSavedOnly') : undefined}
+              onClick={() => setExporting(true)}
+            >
+              {t('exportMenu')}
+            </button>
+          ) : null}
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
           <BackLink to={SEQUENCES_TAB_PATH}>{t('cartoBackToSequences')}</BackLink>
           {canWrite && data ? (
@@ -537,6 +550,17 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
           sequence={data}
           choices={choices}
           onClose={() => setAttaching(false)}
+        />
+      ) : null}
+      {exporting ? (
+        <DiagramExportDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          kind="sequences"
+          diagramKey={sequenceKey}
+          name={name}
+          renderSvg={renderSequenceSvg}
+          onClose={() => setExporting(false)}
         />
       ) : null}
     </main>

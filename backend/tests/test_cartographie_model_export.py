@@ -151,8 +151,14 @@ async def test_route_refus_nommes(space: ApiSpace) -> None:  # noqa: F811
         "formats": {
             "mermaid": {"genres": ["flowchart"], "versions": ["11", "10"]},
             "plantuml": {"genres": ["archimate"], "versions": ["1.2023+"]},
+            # Rendu par l'écran (ticket aa46a2bf), jamais par `/export`.
+            "svg": {"genres": ["view"], "versions": ["1.1"], "client": True},
         }
     }
+    svg = await space.client.get(
+        _url(space, "/boutique-applicatif/export"), params={"format": "svg"}
+    )
+    assert (svg.status_code, svg.json()["error"]) == (422, "export_format_unknown")
 
 
 # --- PlantUML (ticket 410c205e) -------------------------------------------------------

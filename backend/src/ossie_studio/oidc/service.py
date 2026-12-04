@@ -8,6 +8,7 @@ import structlog
 from ossie_studio.models import ROLE_USER, OidcConnector
 from ossie_studio.oidc.claims import VerifiedClaims
 from ossie_studio.oidc.linking import LinkDecision, LinkOutcome, decide_link
+from ossie_studio.signup.domain_rules import db_apply_rule
 from ossie_studio.users.service import db_touch_login, search_key
 
 log = structlog.get_logger(__name__)
@@ -192,6 +193,16 @@ async def _db_provision_user(
             issuer,
             claims.subject,
         )
+        # Règle d'arrivée par domaine (epic 0b93ce3a, ticket 161e83c7) : la même définition
+        # que pour l'inscription (`db_apply_rule`), dans la transaction de la création.
+        # Seulement si le fournisseur dit l'adresse vérifiée : sans cela, n'importe qui
+        # pourrait se déclarer `@exemple.fr` chez un fournisseur et recevoir les accès du
+        # domaine. `decide_link` refuse déjà une première connexion non vérifiée ; la garde
+        # reste ici, au point d'application, pour ne pas dépendre de cet ordre.
+        # Origine `domain` : la synchro des groupes OIDC (`teams.service`) ne retire que
+        # l'origine `oidc`, jamais ce rattachement.
+        if claims.email_verified:
+            await db_apply_rule(conn, user_id, claims.email)
     log.info("oidc_user_provisioned", user_id=str(user_id), issuer=issuer)
     assert isinstance(user_id, uuid.UUID)
     return user_id

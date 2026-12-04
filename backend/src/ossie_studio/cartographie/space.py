@@ -1280,6 +1280,16 @@ def _canonical_ends(
     return replace(obj, source=ends[0], target=ends[1]), problems
 
 
+def keep_tags(obj: CartoObject, existing: CartoObject | None) -> CartoObject:
+    """L'objet à écrire, avec les tags déjà posés quand l'écriture ne les donne pas
+    (`tags` None : fiche, import, inspecteur du modèle, agent). Ticket 77a27410 : un import
+    qui met à jour un objet ne lui retire pas ses tags. Seule la route des tags les
+    remplace (liste explicite, vide comprise)."""
+    if obj.tags is not None or existing is None or existing.tags is None:
+        return obj
+    return replace(obj, tags=existing.tags)
+
+
 def save_object(
     root: Path, obj: CartoObject, *, create: bool, cat: Catalog | None = None
 ) -> CartoObject:
@@ -1302,6 +1312,7 @@ def save_object(
         raise CartographieError("object_key_taken", status=409, key=obj.key, type=obj.type)
     if not create and existing is None:
         raise CartographieError("object_not_found", status=404, key=obj.ref)
+    obj = keep_tags(obj, existing[1] if existing is not None else None)
     problems = computed_problems + check_object(obj, path, space.types.get(obj.type), cat)
     obj, end_problems = _canonical_ends(space, obj, path)
     problems += end_problems
@@ -1405,6 +1416,7 @@ def _check_batch(
             continue
         path = object_path(obj.type, obj.key)
         existing = space.objects.get(obj.ref)
+        obj = keep_tags(obj, existing[1] if existing is not None else None)
         if existing is not None and space.ends(existing[1]) != merged.ends(obj):
             problems.append(Problem(path, "relation_ends_frozen", obj.key, index=index))
             continue

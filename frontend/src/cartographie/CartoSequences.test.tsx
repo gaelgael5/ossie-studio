@@ -159,6 +159,14 @@ function setup(
         const key = decodeURIComponent(path.split('/').slice(-2)[0])
         const found = DETAILS[key] ?? written[key]
         body = { key, mermaid: found.content, extend: null, references: [] }
+      } else if (path === `${BASE}/sequences/export/formats`) {
+        body = { formats: { mermaid: { genres: ['sequenceDiagram'], versions: ['11', '10'] }, plantuml: { genres: ['sequence'], versions: ['1.2023+'] } } }
+      } else if (path.includes('/export?')) {
+        const format = new URLSearchParams(path.split('?')[1]).get('format')
+        body =
+          format === 'plantuml'
+            ? { text: '@startuml\nC -> B : Payer\n@enduml\n', filename: 'seq-paiement.puml', nodes: 2, connections: 1, skipped: { activations: 1 } }
+            : { text: 'sequenceDiagram\n', filename: 'seq-paiement.mmd', nodes: 2, connections: 1, skipped: {} }
       } else if (path.endsWith('/outils')) {
         body = { objets: [], flux: [] }
       } else if (path.startsWith(`${BASE}/sequences/`) && method === 'DELETE') {
@@ -399,7 +407,26 @@ describe('Cartographie — écran Séquences', () => {
     expect(screen.queryByRole('button', { name: '⇪ Importer un fichier Mermaid ou PlantUML' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Nouvelle séquence' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Actions de la séquence' })).not.toBeInTheDocument()
+    // « … » ne porte plus que « Exporter… » (ticket d4cf683f) : l'export n'écrit rien.
+    const user = userEvent.setup()
+    const paiement = card('Paiement')
+    await user.click(within(paiement).getByRole('button', { name: 'Actions de la séquence' }))
+    expect(within(paiement).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Exporter…'])
+  })
+
+  it('« Exporter… » : Mermaid puis PlantUML, avec ce qui est rendu au plus proche (ticket d4cf683f)', async () => {
+    const calls = setup({ capabilities: ['cartographie:read'] })
+    await screen.findByRole('link', { name: 'Paiement' })
+    const user = userEvent.setup()
+    const paiement = card('Paiement')
+    await user.click(within(paiement).getByRole('button', { name: 'Actions de la séquence' }))
+    await user.click(within(paiement).getByRole('menuitem', { name: 'Exporter…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Exporter la séquence « Paiement »' })
+    expect(await within(dialog).findByRole('button', { name: /seq-paiement\.mmd/ })).toBeInTheDocument()
+    await user.selectOptions(within(dialog).getByLabelText('Format'), 'plantuml')
+    expect(await within(dialog).findByText(/Non exporté ou rendu au plus proche : 1 activation\./)).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: 'Séquence' })).toBeInTheDocument()
+    expect(calls.some((c) => c.path.startsWith(`${BASE}/sequences/SEQ-PAIEMENT/export?format=plantuml&genre=sequence`))).toBe(true)
   })
 
   it('« … » propose « Ajouter dans un thème » avec le seul droit d’écrire les thèmes (ticket c3b4d25d)', async () => {
@@ -408,8 +435,8 @@ describe('Cartographie — écran Séquences', () => {
     const user = userEvent.setup()
     const paiement = card('Paiement')
     await user.click(within(paiement).getByRole('button', { name: 'Actions de la séquence' }))
-    // La seule entrée : pas de « Supprimer » sans le droit de modifier la cartographie.
-    expect(within(paiement).getAllByRole('menuitem')).toHaveLength(1)
+    // Pas de « Supprimer » sans le droit de modifier la cartographie.
+    expect(within(paiement).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Exporter…', 'Ajouter dans un thème'])
     await user.click(within(paiement).getByRole('menuitem', { name: 'Ajouter dans un thème' }))
     expect(await screen.findByRole('dialog', { name: 'Ajouter « Paiement » dans un thème' })).toBeInTheDocument()
     await waitFor(() =>

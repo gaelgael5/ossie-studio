@@ -68,6 +68,7 @@ import { useCompanionSelection } from '../companion/CompanionProvider'
 import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
 import { THEMES_QUERY, THEME_PARAM, themePath } from '../themes/paths'
 import { ImportedLine } from './ImportedBadge'
+import { ObjectTagsSection } from './ObjectTagsSection'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
 // (/cartographie/objets/<clé>) ou à créer (/cartographie/objets/nouveau) :
@@ -705,6 +706,8 @@ function ObjectEditor({
         )
         const sideBlocks = (
           <>
+          {/* Tags gouvernés (ticket 77a27410) : posés hors du mode édition, comme sur un contrat. */}
+          {detail ? <ObjectTagsSection spaceId={spaceId} branchId={branchId} objectRef={detail.ref} readOnly={readOnly} /> : null}
           {detail && pickedRelation ? (
             (() => {
               const side = [...detail.relations.outgoing, ...detail.relations.incoming].find((r) => r.ref === pickedRelation)

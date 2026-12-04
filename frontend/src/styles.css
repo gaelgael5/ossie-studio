@@ -8507,6 +8507,14 @@ a.theme-row-label:hover {
 .diagram-export {
   width: min(56rem, 100%);
 }
+/* Aperçu d'un export SVG (ticket aa46a2bf) : le fichier a son propre fond blanc. */
+.diagram-export-preview {
+  max-width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
 
 /* Les éléments d'un thème en vignettes (04/12/2026). */
 .theme-tiles {

@@ -180,6 +180,9 @@ export interface SequenceElement extends HTMLElement {
   updateDiagram: (patch: SequenceDiagramPatch) => void
   select: (ids: string[]) => void
   getSelection: () => SequenceItem[]
+  /** SVG autonome du diagramme (contrat : exportSvg) : thème actif, styles intégrés, sans
+   *  sélection ni repères d'édition (export, ticket d4cf683f). */
+  exportSvg: () => Promise<string>
 }
 
 export interface PlantUmlWarning {

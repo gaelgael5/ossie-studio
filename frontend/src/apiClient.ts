@@ -2177,6 +2177,12 @@ export interface CartoImportedBy {
   type: string
 }
 
+/** Tags gouvernés d'un objet (ticket 77a27410) : `known` faux, sorti du vocabulaire. */
+export interface CartoObjectTags {
+  tags: { tag: string; known: boolean }[]
+  vocabulary: string[]
+}
+
 export interface CartoObjectSummary {
   /** Les imports qui ont créé l'objet ; vide : saisi à la main. */
   imported_by?: CartoImportedBy[]
@@ -2191,6 +2197,8 @@ export interface CartoObjectSummary {
   excerpt: string
   /** Les premières propriétés renseignées, pour la vignette. */
   properties: { name: string; value: string }[]
+  /** Tags gouvernés (ticket 77a27410) ; absent : serveur d'avant. */
+  tags?: string[]
   relations: number
   is_relation: boolean
   /** Relation : ses extrémités, `type/CLÉ`. */
@@ -3298,6 +3306,14 @@ export interface DomainRules {
 }
 
 /** Formats d'export d'un diagramme (epic fcb186f5) : genres et versions de chacun. */
+/** Page de bienvenue à la première entrée (ticket def81316) : `domain` seulement s'il a une
+ * règle ; les espaces réellement ouverts, avec le profil sur chacun. */
+export interface WelcomeState {
+  show: boolean
+  domain: string | null
+  spaces: { space_id: string; space: string; profile: string }[]
+}
+
 export interface DiagramExportFormats {
   formats: Record<string, { genres: string[]; versions: string[] }>
 }
@@ -3806,6 +3822,8 @@ export interface ContratSummary {
   flow_count?: number
   /** Tags gouvernés posés (ticket c4377242) ; la fiche en donne le détail. */
   tags?: string[]
+  /** Propriétaire (ticket 1ec36a9e) : `type/CLÉ` d'un objet de la cartographie ; null : aucun. */
+  owner?: string | null
 }
 
 /** Tag gouverné posé sur un contrat ; `known` faux s'il a quitté le vocabulaire. */
@@ -4646,6 +4664,9 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
   logout: () => apiFetch<{ ok: boolean }>('/api/logout', { method: 'POST' }),
+  // Page de bienvenue (ticket def81316) : toujours le compte de la session.
+  getWelcome: () => apiFetch<WelcomeState>('/api/me/bienvenue'),
+  markWelcomeSeen: () => apiFetch<{ ok: boolean }>('/api/me/bienvenue/vue', { method: 'POST' }),
   publicConnectors: () => apiFetch<LoginConnector[]>('/api/auth/connectors'),
   // Premier temps de la connexion : quoi demander ensuite pour cet email.
   analyzeLoginEmail: (email: string) =>
@@ -5508,6 +5529,14 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`,
       { method: 'DELETE' },
     ),
+  // Ticket 77a27410 : tags gouvernés d'un objet (vocabulaire de la Gouvernance).
+  getCartoObjectTags: (spaceId: string, branchId: string, ref: CartoRef) =>
+    apiFetch<CartoObjectTags>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/tags`),
+  saveCartoObjectTags: (spaceId: string, branchId: string, ref: CartoRef, tags: string[]) =>
+    apiFetch<CartoObjectTags & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/tags`,
+      { method: 'PUT', body: JSON.stringify({ tags }) },
+    ),
   /** Suppression en masse (ticket b37d0fbe) : ce qui peut partir part, en un seul
    * enregistrement ; le reste est rendu avec sa raison et ce qui le retient. */
   deleteCartoObjects: (spaceId: string, branchId: string, refs: CartoRef[]) =>
@@ -5529,6 +5558,24 @@ export const api = {
         genre: c.genre,
         version: c.version,
         vue: c.view,
+      })}`,
+    ),
+  // Export d'une séquence ou d'un processus (tickets d4cf683f, 9a7e6794) : même fenêtre
+  // et même réponse que pour un modèle ; `kind` = `sequences` ou `processus`.
+  cartoDiagramExportFormats: (spaceId: string, branchId: string, kind: 'sequences' | 'processus') =>
+    apiFetch<DiagramExportFormats>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/${kind}/export/formats`),
+  exportCartoDiagram: (
+    spaceId: string,
+    branchId: string,
+    kind: 'sequences' | 'processus',
+    key: string,
+    c: { format: string; genre: string; version: string },
+  ) =>
+    apiFetch<DiagramExport>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/${kind}/${encodeURIComponent(key)}/export?${new URLSearchParams({
+        format: c.format,
+        genre: c.genre,
+        version: c.version,
       })}`,
     ),
   getCartoModel: (spaceId: string, branchId: string, slug: string) =>
@@ -5757,6 +5804,11 @@ export const api = {
     apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/tags`, {
       method: 'PUT',
       body: JSON.stringify({ tags }),
+    }),
+  saveContratOwner: (spaceId: string, branchId: string, key: string, owner: string | null) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/proprietaire`, {
+      method: 'PUT',
+      body: JSON.stringify({ owner }),
     }),
   getContratInheritedTags: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ tags: ContratInheritedTag[] }>(

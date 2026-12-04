@@ -20,6 +20,7 @@ import { ProcessEditor } from './ProcessEditor'
 import { PROCESSES_TAB_PATH } from './ProcessesTab'
 import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { RelateDialog } from './RelateDialog'
+import { DiagramExportDialog, renderProcessSvg } from './DiagramExport'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 import { WikiHelp } from '../components/WikiHelp'
 
@@ -81,6 +82,7 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
   const [dirty, setDirty] = useState(false)
   const [continued, setContinued] = useState(false)
   const [attaching, setAttaching] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [relating, setRelating] = useState<Relating | null>(null)
   const [picking, setPicking] = useState<Picking | null>(null)
   const process = useQuery({
@@ -203,6 +205,10 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
         <div className="page-actions">
           {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <WikiHelp topic="bpmn" />
+          {/* Export (ticket 9a7e6794) : ce qui est enregistré, pas les modifications en cours. */}
+          <button type="button" className="btn" title={dirty ? t('exportSavedOnly') : undefined} onClick={() => setExporting(true)}>
+            {t('exportMenu')}
+          </button>
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
           <BackLink to={PROCESSES_TAB_PATH}>{t('cartoBackToProcesses')}</BackLink>
           {canWrite && data && !asking ? (
@@ -307,6 +313,17 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
             picking.resolve(null)
             setPicking(null)
           }}
+        />
+      ) : null}
+      {exporting ? (
+        <DiagramExportDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          kind="processus"
+          diagramKey={processKey}
+          name={data?.name ?? processKey}
+          renderSvg={renderProcessSvg}
+          onClose={() => setExporting(false)}
         />
       ) : null}
     </main>

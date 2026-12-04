@@ -63,6 +63,7 @@ from ossie_studio.contrats.format import (
     version_content_path,
 )
 from ossie_studio.contrats.operations import ContractIndex, FlowUse, contract_operations, flow_uses
+from ossie_studio.contrats.owner import resolve_owner
 from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_path
 from ossie_studio.contrats.tags import inherited_tags, resolve_tags, tags_payload, vocabulary
 from ossie_studio.deps import ConnDep
@@ -153,6 +154,13 @@ class TagsBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     tags: list[str] = Field(default_factory=list, max_length=MAX_TAGS)
+
+
+class OwnerBody(BaseModel):
+    """Le propriétaire du contrat (ticket 1ec36a9e) : « type/CLÉ », ou None pour le retirer."""
+
+    model_config = ConfigDict(extra="forbid")
+    owner: str | None = Field(default=None, max_length=300)
 
 
 class DocumentTextBody(BaseModel):
@@ -271,6 +279,9 @@ def _summary(
         "versions_signaled": sum(1 for v in versions if v["problems"]),
         "documents": len(contract.documents),
         "tags": list(contract.tags),
+        # Propriétaire (ticket 1ec36a9e), « type/CLÉ » : l'écran le nomme et signale un
+        # objet disparu d'après la liste des objets de la cartographie.
+        "owner": contract.owner or None,
         "problems": [p.payload() for p in problems],
     }
 
@@ -573,6 +584,39 @@ async def save_contract_tags(
 
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user, f"tags du contrat {key}", key, write
+    )
+
+
+@router.put("/{key}/proprietaire")
+async def save_contract_owner(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    body: OwnerBody,
+) -> dict[str, object]:
+    """Choisit, change ou retire le propriétaire du contrat (ticket 1ec36a9e) : un objet
+    existant de la cartographie de la vue, désigné « type/CLÉ »."""
+
+    def write(root: Path, _raw: RawContracts) -> None:
+        owner = resolve_owner(read_cartographie(root), body.owner)
+        problems = save_contract(root, replace(_require(root, key), owner=owner), create=False)
+        if problems:
+            raise _problems_error(problems)
+
+    return await _write(
+        conn,
+        crypto,
+        workdir,
+        space_id,
+        branch_id,
+        user,
+        f"propriétaire du contrat {key}",
+        key,
+        write,
     )
 
 

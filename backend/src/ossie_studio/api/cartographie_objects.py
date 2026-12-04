@@ -175,6 +175,8 @@ def _summary(
         "name": obj.name,
         "excerpt": obj.excerpt,
         "properties": list(obj.properties),
+        # Tags gouvernés (ticket 77a27410) : badges de la vignette et filtre par tag.
+        "tags": list(obj.tags),
         "relations": len(space.users(obj.ref)),
         "is_relation": obj.is_relation,
         "source": space.resolve(obj.source) or obj.source,

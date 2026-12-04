@@ -69,6 +69,11 @@ export interface ArchimateElement extends HTMLElement {
   save: () => ArchimateSaveResult
   /** Redemande la boîte à outils (0.2.0). */
   refreshToolbox?: () => Promise<void>
+  /** Ouvre une vue du modèle chargé. */
+  setCurrentVue: (vueId: string) => Promise<void>
+  /** La façade de l'éditeur ; `getDiagram()` rend le visualiseur diagram-js (export SVG,
+   *  ticket aa46a2bf). Null tant que l'élément n'est pas dans la page. */
+  editor: { getDiagram: () => { get: (service: string) => unknown } } | null
 }
 
 /** Chargé une fois pour toute la page. */

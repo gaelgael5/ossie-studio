@@ -11,6 +11,7 @@ import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { ModelPreview } from './ModelPreview'
 import { ExportDialog } from './ExportDialog'
+import { modelExportLoader } from './svgExport'
 
 // Onglet Modèles de la Cartographie (ticket 5a05c7bb, maquette validée par Gael le
 // 26 novembre) : les modèles en vignettes, avec l'aperçu de leur première vue, une
@@ -116,7 +117,7 @@ export function ModelsTab({
           title={t('exportModelTitle', { name: exporting.name })}
           queryKey={['carto-model', spaceId, branchId, exporting.slug]}
           loadFormats={() => api.cartoModelExportFormats(spaceId, branchId)}
-          loadExport={(choice) => api.exportCartoModel(spaceId, branchId, exporting.slug, choice)}
+          loadExport={modelExportLoader(spaceId, branchId, exporting.slug)}
           onClose={() => setExporting(null)}
         />
       ) : null}
