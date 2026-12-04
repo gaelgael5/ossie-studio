@@ -268,6 +268,16 @@ Le **format métadonnées historique** (`objects/<Objet>.object`, `package.xml`)
 pas lu : il est reconnu et signalé par un avertissement (`sfdx_metadata_format`), sans
 erreur.
 
+### Classes Apex du même dépôt
+
+Les classes Apex (`.cls`) du dépôt sont lues par un autre parseur, `apex`, décrit
+dans [Conventions des schémas générés](conventions-schemas-generes.md) : ce sont
+des objets de code (`x-language: apex`), pas des objets Salesforce. Collectées dans
+la **même source** que les objets, leurs références pointent vers eux quelle que
+soit la casse du code : un champ `account` ou `ACCOUNT` d'une classe donne
+`$ref: Account.schema.yaml`. Une source d'org (extracteur `salesforce`) est une
+autre source : une classe Apex d'un dépôt ne s'y relie pas.
+
 ## Voie org : l'extracteur `salesforce`
 
 L'extracteur `salesforce` (`sources/salesforce_org.py` pour la lecture,

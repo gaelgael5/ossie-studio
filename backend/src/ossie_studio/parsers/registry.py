@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ossie_studio.parsers.apex import ApexParser
 from ossie_studio.parsers.avro import AvroParser
 from ossie_studio.parsers.base import Plugin
 from ossie_studio.parsers.csharp import CSharpParser
@@ -43,6 +44,10 @@ _MERMAID = MermaidParser()
 # Les objets Salesforce d'un dépôt au format source SFDX (ticket ebc1ff75) : reconnus à
 # leur place dans l'arbre (`objects/<Objet>/…-meta.xml`).
 _SFDX = SfdxParser()
+# Les classes Apex d'un dépôt Salesforce (ticket a2f5afa8) : un langage de plus pour les
+# parseurs de code. Un `.cls` hors d'un dossier `classes/` n'est pris que s'il porte une
+# déclaration de type Apex (c'est aussi l'extension d'une classe LaTeX).
+_APEX = ApexParser()
 
 # Plugins appliqués au **code** d'une source Git (choisis par le manifeste, défaut
 # : tous). `openapi` en fait partie depuis le ticket 56be38c6 : sans risque par
@@ -62,6 +67,7 @@ _CODE_PLUGINS: tuple[Plugin, ...] = (
     _PLANTUML,
     _MERMAID,
     _SFDX,
+    _APEX,
 )
 _ALL_PLUGINS: tuple[Plugin, ...] = (
     _CSHARP,
@@ -78,6 +84,7 @@ _ALL_PLUGINS: tuple[Plugin, ...] = (
     _PLANTUML,
     _MERMAID,
     _SFDX,
+    _APEX,
 )
 
 

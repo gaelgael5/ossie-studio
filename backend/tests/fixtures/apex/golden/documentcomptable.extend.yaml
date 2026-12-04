@@ -1,0 +1,10 @@
+methods:
+- name: total
+  returns:
+    schema:
+      type: number
+    type: Decimal
+  source:
+    file: force-app/main/default/classes/DocumentComptable.cls
+    line: 7
+  visibility: public

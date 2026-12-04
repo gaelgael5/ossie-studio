@@ -1,0 +1,49 @@
+methods:
+- description: Calcule le total toutes taxes comprises.
+  name: calculerTotal
+  parameters:
+  - name: taux
+    schema:
+      type: number
+    type: Decimal
+  returns:
+    schema:
+      type: number
+    type: Decimal
+  source:
+    file: force-app/main/default/classes/FactureService.cls
+    line: 51
+  visibility: public
+- description: Factures d'un compte, les plus récentes d'abord.
+  name: facturesDe
+  parameters:
+  - name: compteId
+    schema:
+      type: string
+    type: Id
+  - name: limite
+    schema:
+      format: int32
+      type: integer
+    type: Integer
+  returns:
+    schema:
+      items:
+        $ref: Facture__c.schema.yaml
+      type: array
+    type: List<Facture__c>
+  source:
+    file: force-app/main/default/classes/FactureService.cls
+    line: 60
+  static: true
+  visibility: public
+- name: journaliser
+  parameters:
+  - name: message
+    schema:
+      type: string
+    type: String
+  source:
+    file: force-app/main/default/classes/FactureService.cls
+    line: 64
+  visibility: protected

@@ -60,6 +60,10 @@ x-visibility: public
   collecte incrémentale exacte.
 - **Type non résolu** (bibliothèque externe, type absent de la source) →
   `x-unresolved-type` avec le nom tel qu'écrit, sans `$ref` cassé.
+- **Langage insensible à la casse** (Apex) : une référence portée par un schéma de
+  ce langage se relie à sa cible **sans tenir compte de la casse** — `account` et
+  `ACCOUNT` donnent `$ref: Account.schema.yaml`. Les autres langages gardent le nom
+  exact.
 
 Exemple (héritage) :
 
@@ -102,6 +106,9 @@ voir un objet `internal` ou `private`, pas le perdre.
 | TypeScript | membre `public` / `protected` / `private` ou `#nom` | même valeur (`private` pour `#nom`) |
 | Python | nom sans tiret bas | `public` |
 | Python | nom commençant par `_` ou `__` | `private` (`x-visibility-source: convention`) |
+| Apex | `public` / `protected` / `private` | même valeur |
+| Apex | `global`, `webservice` | `public` (`x-visibility-source: global` ou `webservice`) |
+| Apex | absence de mot-clef (classe interne, membre) | `private` |
 
 ## Métadonnées d'origine
 
@@ -112,7 +119,7 @@ module TypeScript ou Python ; absent pour une table ou un contrat),
 `x-language` ou `x-engine`, et
 `x-annotations` (attributs, décorateurs, annotations : `[Table]`, `@Entity`,
 `@Column`, `Field(...)`…). Ces annotations serviront à relier une classe à sa
-table.
+table. `x-test: true` marque une classe de test Apex (`@IsTest`).
 
 ## Objets Salesforce
 
@@ -399,6 +406,62 @@ Ticket 3343afe4, sur le même modèle :
   créé dans le fichier par `FastAPI()`, `APIRouter()`, `Flask()`, `Blueprint()`,
   `Celery()` ou nommé comme une application ou un routeur compte. Le préfixe d'un
   `include_router(..., prefix=...)` posé dans un autre fichier n'est pas recomposé.
+
+### Apex : classes d'un dépôt Salesforce, méthodes, points d'entrée REST
+
+Ticket a2f5afa8, sur le modèle C#. Le parseur `apex` lit les fichiers `.cls` ; le
+code n'est ni compilé ni exécuté. Grammaire : tree-sitter-sfapex (communautaire,
+licence MIT), fournie par le paquet `tree-sitter-language-pack`, épinglé — sa
+version entre dans celle du parseur.
+
+- **un schéma par type** : classe, interface, énumération, et chaque classe
+  **interne**. Clé : le nom en minuscules (`FactureService` → `factureservice`,
+  sa classe interne `Ligne` → `factureservice-ligne`). Une classe interne porte le
+  nom de la classe qui l'englobe dans `x-namespace` (Apex n'a pas d'espace de noms
+  dans le code) ;
+- **champs** : les variables et propriétés `public` ou `global`, hors `static`.
+  Toute variable Apex peut valoir `null` : rien n'est obligatoire, sauf une
+  variable `@InvocableVariable(required=true)` ;
+- **types** (noms comparés sans la casse) : `String`, `Id` → `string` ;
+  `Boolean` → `boolean` ; `Integer` → `integer` `int32` ; `Long` → `integer`
+  `int64` ; `Double` → `number` `double` ; `Decimal` → `number` ; `Date`,
+  `Datetime`, `Time` → `string` avec `date`, `date-time`, `time` ; `Blob` →
+  `string` `byte` ; `Object` → sans type ; `SObject` → `object` ; `List<T>`,
+  `Set<T>`, `T[]` → `array` ; `Map<K, V>` → `object` + `additionalProperties` ;
+- **références** : un type du même fichier → `$ref` ; tout autre nom (autre
+  classe, objet Salesforce, type de la plateforme) → `x-unresolved-type` avec le
+  nom tel qu'écrit, que le socle relie sans tenir compte de la casse à l'objet de
+  même nom de la source — `account` pointe vers le schéma `Account` écrit par le
+  parseur `sfdx`. `Schema.Account` désigne `Account`. Un nom simple ne vise qu'un
+  type de premier niveau ou un objet Salesforce ; une classe interne d'un autre
+  fichier se nomme `Externe.Interne`. Un objet absent de la source reste
+  `x-unresolved-type` ;
+- **description** : le commentaire ApexDoc (`/** … */`) qui précède la déclaration —
+  le texte de l'étiquette `@description` s'il y en a une, sinon ce qui précède la
+  première étiquette (`@param`, `@return`, `@author`…) ;
+- **annotations** (`x-annotations`, et `annotations` d'une méthode) : gardées sous
+  leur écriture de référence quelle que soit la casse du code (`@isTest` →
+  `IsTest`), avec leurs réglages tels qu'écrits (`urlMapping='/factures/*'`) ;
+- **classe de test** : une classe `@IsTest` et ses classes internes portent
+  **`x-test: true`** ;
+- **méthodes** (`<clé>.extend.yaml`) : `global`, `public`, `protected` ; jamais
+  `private` (ce qu'est une méthode sans mot-clef) ni un constructeur. Une méthode
+  d'interface a la visibilité de son interface. `@Future` → `async` ;
+- **points d'entrée** : HTTP pour les méthodes `@HttpGet`, `@HttpPost`, `@HttpPut`,
+  `@HttpPatch`, `@HttpDelete` d'une classe `@RestResource` — route =
+  `/services/apexrest` + son `urlMapping`, `route: null` s'il n'est pas un
+  littéral ; `task` pour une classe `Schedulable`, `Queueable` ou
+  `Database.Batchable` ;
+- **fichier qui ne s'analyse pas** : cause `syntax` au compte rendu, avec la ligne
+  (`ligne 2 : « ; » attendu`) ; rien n'est écrit pour lui, son dernier schéma
+  reste, les autres fichiers continuent. Seules les déclarations sont lues : une
+  erreur enfermée dans le corps d'une méthode n'empêche rien. Un même type défini
+  par deux fichiers (deux dossiers de paquets) : `sfdx_duplicate` sur les deux ;
+- **fichiers pris** : `**/*.cls`. C'est aussi l'extension d'une classe LaTeX ou
+  Visual Basic : hors d'un dossier `classes/`, un `.cls` n'est pris que s'il porte
+  une déclaration de type Apex ;
+- **non lu** : les triggers (`.trigger`), le corps des méthodes, les classes
+  d'une org (API Tooling). Pas d'objet module pour un projet Salesforce.
 
 ### Projet SQL Server : module `sql`, procédures et fonctions
 
