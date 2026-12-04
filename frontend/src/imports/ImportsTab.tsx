@@ -1,11 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import { useTranslation } from 'react-i18next'
-import { IMPORT_DELETIONS } from '../apiClient'
-import type { ImportDeletion, ImportsApi, ImportPreview, ImportPreviewFilter, ImportReading, ImportTrial, ReferentielImportDetail } from '../apiClient'
-import { errorMessages } from '../errors'
+import { IMPORT_DELETIONS, isApiImportFormat } from '../apiClient'
+import type {
+  ImportDeletion,
+  ImportFormat,
+  ImportRest,
+  ImportRestTest,
+  ImportsApi,
+  ImportPreview,
+  ImportPreviewFilter,
+  ImportReading,
+  ImportTrial,
+  ReferentielImportDetail,
+} from '../apiClient'
+import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
@@ -14,6 +25,12 @@ import { ImportRunPanel } from './ImportRunPanel'
 import { isMac } from './jsltKeys'
 import { TemplateEditor } from './TemplateEditor'
 import { IconButton } from '../components/IconButton'
+import { RestSource, type RestDraft } from './RestSource'
+import { emptyRestRequest, parseRestRequest } from './restRequest'
+import { GraphqlSource } from './GraphqlSource'
+import { graphqlDraftOf, graphqlTextChanged, parseGraphqlDraft, type GraphqlDraft } from './graphqlRequest'
+import { NO_PAGINATION, checkPagination, paginationDocument, paginationDraftOf, samePagination } from './apiPagination'
+import { EMPTY_AUTH, authChanged, authDocument, authDraftOf, checkAuth } from './apiAuth'
 
 // Onglet Imports (ticket cda9c43a). Gael : « mets la liste des fichiers d'import sous
 // forme de liste avec un bouton ajouter qui affiche une popup et une sélection dans la
@@ -29,6 +46,30 @@ const ENCODINGS = ['utf-8', 'cp1252', 'latin-1', 'utf-16']
 const PREVIEW_CUT = 50
 // Documentation du langage JSLT, liée depuis l'onglet du template (ticket 35342e93).
 const JSLT_DOC_URL = 'https://github.com/gaelgael5/Jslt'
+
+/** Le format tel que la liste et l'en-tête le montrent. */
+function formatLabel(t: (key: string) => string, format: ImportFormat): string {
+  if (format === 'rest') return t('refImportFormatRest')
+  if (format === 'graphql') return t('refImportFormatGraphql')
+  return format.toUpperCase()
+}
+
+/** La requête enregistrée, telle que la zone « API REST » l'affiche. */
+function savedRestText(detail: ReferentielImportDetail): string {
+  return detail.request ? JSON.stringify(detail.request, null, 2) : emptyRestRequest()
+}
+
+function restDraftOf(detail: ReferentielImportDetail): RestDraft {
+  return {
+    contract: detail.contract ?? '',
+    operation: detail.operation ?? '',
+    text: savedRestText(detail),
+    secret: detail.secret ?? '',
+    pagination: paginationDraftOf(detail.pagination),
+    auth: authDraftOf(detail.auth),
+  }
+}
+
 function AddImportDialog({
   imports,
   onClose,
@@ -41,7 +82,7 @@ function AddImportDialog({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const pair = useLabelSlug()
-  const [format, setFormat] = useState<'csv' | 'json' | 'xlsx'>('csv')
+  const [format, setFormat] = useState<ImportFormat>('csv')
   const create = useMutation({
     mutationFn: () =>
       imports.create({ label: pair.label.trim(), slug: pair.finalSlug, format }),
@@ -71,10 +112,14 @@ function AddImportDialog({
           <label className="field-label" htmlFor="new-import-format">
             {t('refImportFormat')}
           </label>
-          <select id="new-import-format" className="input" value={format} onChange={(e) => setFormat(e.target.value as 'csv' | 'json' | 'xlsx')}>
+          <select id="new-import-format" className="input" value={format} onChange={(e) => setFormat(e.target.value as ImportFormat)}>
             <option value="csv">CSV</option>
             <option value="json">JSON</option>
             <option value="xlsx">{t('refImportFormatXlsx')}</option>
+            {/* « API REST » (ticket cca4fc61) : la réponse d'une API remplace le fichier. */}
+            <option value="rest">{t('refImportFormatRest')}</option>
+            {/* « GraphQL » (ticket 28032759) : le contenu de `data` remplace le fichier. */}
+            <option value="graphql">{t('refImportFormatGraphql')}</option>
           </select>
         </div>
         <div className="row modal-foot">
@@ -158,6 +203,7 @@ function ExampleTab({
   pickError,
   deletion,
   onDeletion,
+  source,
 }: {
   imports: ImportsApi
   detail: ReferentielImportDetail
@@ -177,6 +223,9 @@ function ExampleTab({
   pickError: unknown
   deletion: ImportDeletion
   onDeletion: (deletion: ImportDeletion) => void
+  /** « API REST » (ticket cca4fc61) : le contrat, le secret, la requête et « Tester »
+   * prennent la place du dépôt du fichier d'exemple. */
+  source?: ReactNode
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -262,14 +311,24 @@ function ExampleTab({
           {t(`refImportDeletionHelp_${deletion}`)}
         </p>
       </div>
-      <p className="muted">
-        {pendingFile
-          ? t('refImportExamplePending', { name: pendingFile.name, size: pendingFile.size })
-          : detail.example_size > 0
-            ? t('refImportExampleCurrent', { name: detail.example_name, size: detail.example_size })
-            : t('refImportExampleNone')}
-      </p>
-      {!readOnly ? (
+      {source ?? (
+        <p className="muted">
+          {pendingFile
+            ? t('refImportExamplePending', { name: pendingFile.name, size: pendingFile.size })
+            : detail.example_size > 0
+              ? t('refImportExampleCurrent', { name: detail.example_name, size: detail.example_size })
+              : t('refImportExampleNone')}
+        </p>
+      )}
+      {source ? (
+        <p className="muted small">
+          {pendingFile
+            ? t('refImportRestPending', { size: pendingFile.size })
+            : detail.example_size > 0
+              ? t('refImportRestSaved', { size: detail.example_size })
+              : t('refImportRestNone')}
+        </p>
+      ) : !readOnly ? (
         <div className="field">
           <label className="field-label" htmlFor="import-example-file">
             {detail.example_size > 0 ? t('refImportExampleReplace') : t('refImportExampleDrop')}
@@ -485,6 +544,7 @@ function PreviewTab({
   onFilter,
   filtered,
   filterError,
+  emptyText,
 }: {
   preview: ImportPreview | undefined
   unreadable: boolean
@@ -495,6 +555,8 @@ function PreviewTab({
   onFilter: (next: ImportPreviewFilter) => void
   filtered: ImportPreview | undefined
   filterError: unknown
+  /** Ce que dit l'aperçu vide (« API REST » : « Tester » le remplit). */
+  emptyText?: string
 }) {
   const { t } = useTranslation()
   // Cases dépliées, « ligne:colonne » (ticket 49f41fa2).
@@ -541,7 +603,7 @@ function PreviewTab({
     return (
       <div className="stack">
         {clear}
-        <p className="empty-note">{t('refImportPreviewEmpty')}</p>
+        <p className="empty-note">{emptyText ?? t('refImportPreviewEmpty')}</p>
       </div>
     )
   const active = filtering(filter)
@@ -694,12 +756,96 @@ function ImportView({
   // attente, le fichier sert déjà à l'aperçu, à « Résoudre » et à « Tester ».
   const [pendingFile, setPendingFile] = useState<{ file: File; base64: string } | null>(null)
   const [pendingDeletion, setPendingDeletion] = useState<ImportDeletion | null>(null)
+  // Formats d'API (« API REST », ticket cca4fc61 ; « GraphQL », ticket 28032759) :
+  // contrat, opération, requête et secret en attente jusqu'à « Enregistrer », comme le
+  // template.
+  const [restDraft, setRestDraft] = useState<RestDraft | null>(null)
+  const [graphqlDraft, setGraphqlDraft] = useState<GraphqlDraft | null>(null)
+  const [tested, setTested] = useState<ImportRestTest | null>(null)
+  const [restSaveError, setRestSaveError] = useState<unknown>(null)
   useEffect(() => {
     if (data) {
       setReading({ separator: data.separator, encoding: data.encoding, header: data.header, sheet: data.sheet ?? '' })
       setTemplate((prev) => prev ?? data.template)
+      if (data.format === 'rest') setRestDraft((prev) => prev ?? restDraftOf(data))
+      if (data.format === 'graphql') setGraphqlDraft((prev) => prev ?? graphqlDraftOf(data))
     }
   }, [data])
+  const isRest = data?.format === 'rest'
+  const isGraphql = data?.format === 'graphql'
+  const isApi = isApiImportFormat(data?.format)
+  const rest = isRest && data ? (restDraft ?? restDraftOf(data)) : null
+  const restParsed = parseRestRequest(rest?.text ?? '')
+  const graphql = isGraphql && data ? (graphqlDraft ?? graphqlDraftOf(data)) : null
+  const graphqlParsed = graphql ? parseGraphqlDraft(graphql) : null
+  // Ce que les deux formats ont en commun : contrat, opération, secret, requête.
+  const call = rest ?? graphql
+  const callTextChanged =
+    !!data && (rest ? rest.text !== savedRestText(data) : !!graphql && graphqlTextChanged(graphql, graphqlDraftOf(data)))
+  const callParsedOk = rest ? restParsed.ok : !!graphqlParsed?.ok
+  const shownRequest = rest
+    ? restParsed.ok
+      ? restParsed.data
+      : null
+    : graphqlParsed?.ok
+      ? graphqlParsed.request
+      : null
+  // Le réglage de pagination (ticket 1d19915c) : vérifié comme par le serveur ; mal
+  // formé, rien ne part (Tester, essai, import, Enregistrer).
+  const callPagination = call?.pagination ?? NO_PAGINATION
+  const paginationProblems = call ? checkPagination(callPagination, isGraphql ? 'graphql' : 'rest') : []
+  const shownPagination = call && paginationProblems.length === 0 ? paginationDocument(callPagination) : null
+  const paginationChanged =
+    !!data && !!call && (paginationProblems.length > 0 || !samePagination(shownPagination, data.pagination))
+  // Les réglages non secrets de l'authentification (ticket 9f2bbf44) : mal formés, le
+  // serveur les refuserait, rien ne part ; ceux qu'exige la catégorie du secret sont dits
+  // dans la zone de l'appel (`RestSource`, `GraphqlSource`).
+  const callAuth = call?.auth ?? EMPTY_AUTH
+  const authProblems = call ? checkAuth(callAuth) : []
+  const shownAuth = authDocument(callAuth)
+  const restDirty =
+    !!data &&
+    !!call &&
+    (callTextChanged ||
+      paginationChanged ||
+      call.contract !== (data.contract ?? '') ||
+      call.operation !== (data.operation ?? '') ||
+      call.secret !== (data.secret ?? '') ||
+      authChanged(callAuth, data.auth))
+  const restShown: ImportRest | undefined =
+    call && data
+      ? {
+          contract: call.contract,
+          operation: call.operation,
+          secret: call.secret,
+          request: callTextChanged ? shownRequest : (data.request ?? null),
+          // Sans réglage (secret Bearer ou Basic, ou aucun) : la clé n'est pas envoyée, le
+          // serveur l'entend comme « aucun réglage ».
+          ...(shownAuth ? { auth: shownAuth } : {}),
+          // « Aucune » sans chemin des éléments : la clé n'est pas envoyée.
+          ...(shownPagination ? { pagination: shownPagination } : {}),
+        }
+      : undefined
+  // « GraphQL » : la requête affichée est vérifiée par rapport au contrat par le serveur,
+  // sans appel, un instant après la frappe ; ses erreurs s'affichent sous la requête. La
+  // pagination et les réglages de l'authentification n'y changent rien : ils ne sont pas envoyés.
+  const checkKey = useSettled(
+    isGraphql && restShown && callParsedOk ? JSON.stringify({ ...restShown, pagination: undefined, auth: undefined }) : '',
+    400,
+  )
+  const check = useQuery({
+    queryKey: ['importGraphqlCheck', spaceId, branchId, name, slug, checkKey],
+    queryFn: () => imports.checkGraphql(slug, JSON.parse(checkKey) as ImportRest),
+    enabled: checkKey !== '',
+    retry: false,
+  })
+  const checkError = checkKey !== '' && check.error instanceof ApiRequestError ? check.error : null
+  // La requête affichée est mal formée (JSON, adresse, variables, syntaxe GraphQL) : le
+  // serveur la refuserait, rien ne part (Tester, essai, import, Enregistrer).
+  const restBlocked =
+    (callTextChanged && (!callParsedOk || checkError?.status === 400)) || paginationProblems.length > 0 || authProblems.length > 0
+  // Invalide par rapport au contrat : elle s'enregistre, mais aucun appel ne part.
+  const callBlocked = restBlocked || (isGraphql && (checkError !== null || (check.data?.errors.length ?? 0) > 0))
   const effective =
     reading ?? (data ? { separator: data.separator, encoding: data.encoding, header: data.header, sheet: data.sheet ?? '' } : null)
   // L'aperçu suit les réglages affichés, avant même de les enregistrer.
@@ -745,16 +891,33 @@ function ImportView({
   const run = useMutation({
     // L'essai suit la stratégie de suppression affichée (ticket 6d36073b), et le
     // fichier d'exemple en attente avec ses réglages (ticket c7610715).
+    // « API REST » : le serveur refait l'appel (la requête et le secret affichés).
     mutationFn: (source: string) =>
       imports.trial(
         slug,
         source,
         pendingDeletion ?? undefined,
-        pendingFile && effective ? { example: pendingFile.base64, reading: effective } : undefined,
+        pendingFile && effective && !isApi ? { example: pendingFile.base64, reading: effective } : undefined,
+        restDirty ? restShown : undefined,
       ),
     onSuccess: (result, source) => {
       setTrial(result)
       setTrialSource(source)
+    },
+  })
+  // « Tester » (ticket cca4fc61) : l'appel part du serveur ; sa réponse JSON devient le
+  // fichier d'exemple en attente (aperçu, « Résoudre »), enregistré avec « Enregistrer ».
+  // En échec, l'aperçu garde son contenu.
+  const test = useMutation({
+    mutationFn: async () => {
+      const answer = isGraphql ? await imports.testGraphql(slug, restShown) : await imports.testRest(slug, restShown)
+      const file = new File([answer.content], 'reponse.json', { type: 'application/json' })
+      return { answer, file, base64: await toBase64(file) }
+    },
+    onMutate: () => setTested(null),
+    onSuccess: ({ answer, file, base64 }) => {
+      setTested(answer)
+      setPendingFile({ file, base64 })
     },
   })
   // « Résoudre le template » (ticket 0598c41b) : écrit d'après le modèle et les
@@ -790,7 +953,7 @@ function ImportView({
       (reading.sheet ?? '') !== (data.sheet ?? ''))
   const templateDirty = !!data && template !== null && template !== data.template
   const deletionDirty = !!data && pendingDeletion !== null && pendingDeletion !== data.deletion
-  const dirty = !readOnly && (readingDirty || templateDirty || deletionDirty || pendingFile !== null)
+  const dirty = !readOnly && (readingDirty || templateDirty || deletionDirty || pendingFile !== null || restDirty)
   // Choisir un fichier : ses réglages de lecture devinés tout de suite (comme le
   // dépôt les aurait devinés), le contenu gardé pour l'aperçu ; rien n'est écrit.
   const pick = useMutation({
@@ -805,9 +968,19 @@ function ImportView({
     {
       label: `${t('refTab_imports')} · ${data?.label ?? slug}`,
       dirty,
-      saveable: true,
+      saveable: !restBlocked,
     },
     async () => {
+      if (restDirty && restShown) {
+        // L'erreur est dite sur l'écran : l'enregistrement du haut ne la montre pas.
+        setRestSaveError(null)
+        try {
+          await (isGraphql ? imports.setGraphql(slug, restShown) : imports.setRest(slug, restShown))
+        } catch (error) {
+          setRestSaveError(error)
+          throw error
+        }
+      }
       // Le fichier d'abord : son dépôt redevine la lecture, que la personne a pu
       // corriger ensuite ; on réécrit donc la lecture affichée après lui.
       if (pendingFile) {
@@ -827,6 +1000,11 @@ function ImportView({
           queryClient.invalidateQueries({ queryKey: [k] }),
         ),
       )
+      // La requête enregistrée, relue (rangée par le serveur), redevient celle affichée.
+      if (restDirty) {
+        setRestDraft(null)
+        setGraphqlDraft(null)
+      }
     },
     () => {
       if (!data) return
@@ -834,6 +1012,9 @@ function ImportView({
       setTemplate(data.template)
       setPendingFile(null)
       setPendingDeletion(null)
+      if (data.format === 'rest') setRestDraft(restDraftOf(data))
+      if (data.format === 'graphql') setGraphqlDraft(graphqlDraftOf(data))
+      setRestSaveError(null)
     },
   )
   if (!data || !effective) {
@@ -860,6 +1041,40 @@ function ImportView({
           pickError={pick.error}
           deletion={pendingDeletion ?? data.deletion}
           onDeletion={setPendingDeletion}
+          source={
+            rest ? (
+              <RestSource
+                spaceId={spaceId}
+                branchId={branchId}
+                detail={data}
+                readOnly={readOnly}
+                draft={rest}
+                onDraft={setRestDraft}
+                parsed={restParsed}
+                onTest={() => test.mutate()}
+                testing={test.isPending}
+                tested={tested}
+                testError={test.error}
+              />
+            ) : graphql && graphqlParsed ? (
+              <GraphqlSource
+                spaceId={spaceId}
+                branchId={branchId}
+                detail={data}
+                readOnly={readOnly}
+                draft={graphql}
+                onDraft={setGraphqlDraft}
+                parsed={graphqlParsed}
+                check={checkKey !== '' ? check.data : undefined}
+                checkError={checkError}
+                onTest={() => test.mutate()}
+                testing={test.isPending}
+                tested={tested}
+                testError={test.error}
+                blocked={callBlocked}
+              />
+            ) : undefined
+          }
         />
       ) : sub === 'preview' ? (
         <>
@@ -874,6 +1089,9 @@ function ImportView({
             onFilter={setFilter}
             filtered={filtering(settled) ? filtered.data : undefined}
             filterError={filtering(settled) ? filtered.error : null}
+            emptyText={
+              isRest ? t('refImportRestPreviewEmpty') : isGraphql ? t('refImportGraphqlPreviewEmpty') : undefined
+            }
           />
         </>
       ) : (
@@ -894,7 +1112,9 @@ function ImportView({
             <TemplateEditor
               value={template ?? ''}
               onChange={setTemplate}
-              onRun={() => run.mutate(template ?? '')}
+              onRun={() => {
+                if (!callBlocked) run.mutate(template ?? '')
+              }}
               onOpenSource={() => setSub('example')}
               readOnly={readOnly}
               ariaLabel={t('refImportTemplate')}
@@ -920,10 +1140,13 @@ function ImportView({
                   : {
                       template: templateDirty ? template ?? '' : undefined,
                       deletion: deletionDirty ? pendingDeletion ?? undefined : undefined,
-                      reading: (readingDirty || pendingFile) && reading ? reading : undefined,
-                      example: pendingFile?.file,
+                      reading: (readingDirty || pendingFile) && reading && !isApi ? reading : undefined,
+                      // Formats d'API : pas de fichier envoyé, le serveur refait l'appel.
+                      example: isApi ? undefined : pendingFile?.file,
+                      rest: restDirty ? restShown : undefined,
                     }
               }
+              disabled={callBlocked}
               readOnly={readOnly}
               toolbarHost={toolbarHost}
               leading={
@@ -931,7 +1154,7 @@ function ImportView({
                   <IconButton
                     icon="play"
                     label={t('refImportRun', { keys: t(isMac() ? 'refImportRunKeysMac' : 'refImportRunKeys') })}
-                    disabled={run.isPending}
+                    disabled={run.isPending || callBlocked}
                     aria-busy={run.isPending}
                     onClick={() => run.mutate(template ?? '')}
                   />
@@ -957,7 +1180,20 @@ function ImportView({
             </p>
             <div className="stack">
               <h4>{t('refImportResult')}</h4>
-              {!hasExample ? <p className="empty-note">{t('refImportExampleNone')}</p> : null}
+              {!hasExample && !isApi ? <p className="empty-note">{t('refImportExampleNone')}</p> : null}
+              {callBlocked ? (
+                <p className="text-warn small">
+                  {t(
+                    paginationProblems.length > 0
+                      ? 'refImportApiPaginationBlocked'
+                      : authProblems.length > 0
+                        ? 'refImportApiAuthBlocked'
+                        : isGraphql
+                        ? 'refImportGraphqlBlocked'
+                        : 'refImportRestBlocked',
+                  )}
+                </p>
+              ) : null}
               {trial ? (
                 <ImportReport
                   report={trial}
@@ -965,7 +1201,12 @@ function ImportView({
                   itemPath={imports.itemPath}
                   // Le CSV refait l'essai avec le template essayé (ticket 941de5c4).
                   download={{
-                    fetch: () => imports.errorsCsv(slug, { template: trialSource, file: pendingFile?.file }),
+                    fetch: () =>
+                      imports.errorsCsv(slug, {
+                        template: trialSource,
+                        file: isApi ? undefined : pendingFile?.file,
+                        rest: restDirty ? restShown : undefined,
+                      }),
                     name: `erreurs-${slug}.csv`,
                   }}
                 />
@@ -982,7 +1223,7 @@ function ImportView({
     <div className="stack">
       <div className="row">
         <h3>{data.label}</h3>
-        <span className="badge badge-muted">{data.format.toUpperCase()}</span>
+        <span className="badge badge-muted">{formatLabel(t, data.format)}</span>
         <span className="muted mono small">{data.slug}</span>
         <span className="muted small">
           {data.last_import
@@ -1000,7 +1241,11 @@ function ImportView({
           </>
         ) : null}
       </div>
-      <ErrorList messages={[rename.error, remove.error, saveTemplate.error, run.error, resolve.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
+      <ErrorList
+        messages={[rename.error, remove.error, saveTemplate.error, run.error, resolve.error, restSaveError].flatMap((e) =>
+          e ? errorMessages(t, e) : [],
+        )}
+      />
       {renaming !== null ? (
         <div className="row">
           <input className="input" aria-label={t('fieldLabel')} value={renaming} onChange={(e) => setRenaming(e.target.value)} />
@@ -1037,7 +1282,7 @@ function ImportView({
             className={`tab${sub === key ? ' active' : ''}`}
             onClick={() => setSub(key)}
           >
-            {`${index + 1}. ${t(`refImportSub_${key}`)}`}
+            {`${index + 1}. ${t(key === 'example' && isApi ? `refImportSub_${data.format}` : `refImportSub_${key}`)}`}
           </button>
         ))}
       </div>
@@ -1103,7 +1348,7 @@ export function ImportsTab({
                 {imp.label}
               </button>
               <div className="muted small">
-                {imp.format.toUpperCase()} ·{' '}
+                {formatLabel(t, imp.format)} ·{' '}
                 {imp.last_import ? t('refImportLast', { date: shownDate(imp.last_import, i18n.language) }) : t('refImportNever')}
               </div>
             </li>

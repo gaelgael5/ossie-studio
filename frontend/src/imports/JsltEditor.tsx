@@ -15,10 +15,12 @@ let loading: Promise<void> | null = null;
 function loadComponent(): Promise<void> {
   if (loading === null) {
     loading = new Promise<void>((resolve, reject) => {
-      if (!document.querySelector(`link[href="${ASSETS}/jslt-editor.css"]`)) {
+      // La feuille de style porte le repère de construction, comme le module (bug 6b5aa6d4).
+      const href = withBuild(`${ASSETS}/jslt-editor.css`);
+      if (!document.querySelector(`link[href="${href}"]`)) {
         const css = document.createElement("link");
         css.rel = "stylesheet";
-        css.href = `${ASSETS}/jslt-editor.css`;
+        css.href = href;
         document.head.append(css);
       }
       const script = document.createElement("script");

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { DomainDataset, DomainDetail, DomainField, DomainSummary } from '../apiClient'
+import type { DefinitionSummary, DomainDataset, DomainDetail, DomainField, DomainSummary } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -17,6 +17,7 @@ import { ManualDatasetDialog } from './ManualDatasetDialog'
 import { LinkReferentielDialog, ReferentielLinkCell } from '../curation/ReferentielLink'
 import type { LinkableProperty } from '../curation/ReferentielLink'
 import { IconButton } from '../components/IconButton'
+import { CitingDefinitions, useDatasetDefinitions } from '../definitions/DefinitionData'
 
 // Domaines (tickets docflow a7baaaa3 et 36d35a88). Gael, 23/11/2026 : un
 // domaine = un modèle sémantique Ossie ; on y regroupe des assets retenus, un
@@ -347,6 +348,7 @@ function DatasetRows({
   onEdit,
   where,
   links,
+  definitionsOf,
 }: {
   datasets: DomainDataset[]
   canWrite: boolean
@@ -358,6 +360,8 @@ function DatasetRows({
   /** Nombre de relations et références d'un dataset : retirer le dataset les
    * retire aussi, l'écran le dit avant de confirmer (ticket 4e856094). */
   links: (name: string) => number
+  /** Les définitions qui citent un dataset (ticket 68678a0d, avec `definitions:read`). */
+  definitionsOf: (name: string) => DefinitionSummary[]
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState<Set<string>>(new Set())
@@ -430,6 +434,7 @@ function DatasetRows({
             </button>
           ) : null}
           </div>
+          <CitingDefinitions definitions={definitionsOf(d.name)} />
           {confirming === d.name ? (
             <div className="banner row" role="alertdialog" aria-label={t('domainRemoveDataset', { name: d.name })}>
               <span>{t('domainRemoveWithLinks', { name: d.name, count: links(d.name) })}</span>
@@ -647,6 +652,8 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
     queryKey: ['domain', spaceId, branchId, name],
     queryFn: () => api.getDomain(spaceId, branchId, name),
   })
+  // Les définitions qui citent les datasets du domaine (ticket 68678a0d).
+  const definitionsOf = useDatasetDefinitions(spaceId, branchId, name)
   const refresh = () =>
     Promise.all(
       ['domain', 'domains', 'draft', 'draftChanges'].map((key) =>
@@ -757,14 +764,14 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
             {consultable.length > 0 ? (
               <section className="panel stack stack-tight">
                 <h3>{t('domainConsultableTitle', { count: consultable.length })}</h3>
-                <DatasetRows datasets={consultable} canWrite={canWrite} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} where={{ spaceId, branchId, domain: name }} links={linksOf} />
+                <DatasetRows datasets={consultable} canWrite={canWrite} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
               </section>
             ) : null}
             {virtual.length > 0 ? (
               <section className="panel stack stack-tight">
                 <h3>{t('domainVirtualTitle', { count: virtual.length })}</h3>
                 <p className="muted small">{t('domainVirtualHint')}</p>
-                <DatasetRows datasets={virtual} canWrite={canWrite} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} where={{ spaceId, branchId, domain: name }} links={linksOf} />
+                <DatasetRows datasets={virtual} canWrite={canWrite} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
               </section>
             ) : null}
             <DomainLinks spaceId={spaceId} branchId={branchId} domain={domain} canWrite={canWrite} />

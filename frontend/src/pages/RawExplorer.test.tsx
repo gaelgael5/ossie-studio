@@ -73,6 +73,20 @@ function folderBody(path: string) {
         { path: 'mixte/contrat.full.openapi.yaml', source: 'mixte/pets.yaml', title: 'API Animaux', version: '1.0', operations: 2 },
       ],
     }
+  // Contrats Avro (ticket a4aa2865) : un schéma par type nommé, la copie intégrale.
+  if (path === 'avro')
+    return {
+      path,
+      folders: [],
+      objects: [
+        { ...OBJ, file: 'order.schema.yaml', title: 'Order', badges: [], visibility: 'public', visibility_source: '' },
+        { ...OBJ, file: 'avro-commande.schema.yaml', title: 'Commande', kind: 'record', parser: 'avro', badges: [], visibility: '', visibility_source: '' },
+      ],
+      documents: [],
+      contracts: [
+        { path: 'avro/contrat.full.avro.avsc', source: 'avro/commande.avsc', title: 'com.acme.Commande', version: '', operations: 0, format: 'avro' },
+      ],
+    }
   if (path === '') return { path, folders: [{ path: 'src', items: 1, files: 2 }], objects: [], documents: [] }
   if (path === 'src')
     return { path, folders: [{ path: 'src/Domain', items: 2, files: 2 }], objects: [], documents: [] }
@@ -173,8 +187,13 @@ function searchBody(u: URL) {
         counts[key] = (counts[key] ?? 0) + 1
       }
     }
+  // Contrats complets : trouvés par chaque mot du texte dans leur nom d'origine ou leur titre.
+  const words = q.split(/\s+/).filter(Boolean)
+  const haystack = `${PICKUP_CONTRACT.source} ${PICKUP_CONTRACT.title}`.toLowerCase()
+  const contracts = words.length && words.every((w) => haystack.includes(w)) ? [PICKUP_CONTRACT] : []
   return {
     results,
+    contracts,
     tree_counts,
     truncated: false,
     facets: {
@@ -184,6 +203,16 @@ function searchBody(u: URL) {
       badges: uniq(scope.flatMap((o) => o.badges)),
     },
   }
+}
+
+const PICKUP_CONTRACT = {
+  path: 'api/openapi_pickup_modules_ingress_v0.3.contrat.full.openapi.yaml',
+  source: 'docs/specs/openapi_pickup_modules_ingress_v0.3.yaml',
+  title: 'Pickup modules inbound events API',
+  version: '0.3',
+  operations: 4,
+  format: 'openapi',
+  in_source: 'crm',
 }
 
 const DECLARED = {
@@ -366,6 +395,14 @@ const REVIEW = {
   ],
 }
 const DETAIL_OVERRIDE = { value: {} as Record<string, unknown> }
+// Changements à la dernière collecte, raw en base (ticket e9016242).
+const UNCHANGED = {
+  file: 'order.schema.yaml',
+  state: 'unchanged',
+  collected_at: '2026-12-01T10:30:00+00:00',
+  changes: [] as { code: string; field?: string }[],
+}
+const COLLECT = { value: UNCHANGED }
 
 function mockApi(sources = SOURCES, declared: unknown = DECLARED) {
   const calls: string[] = []
@@ -405,6 +442,7 @@ function mockApi(sources = SOURCES, declared: unknown = DECLARED) {
       else if (u.pathname.endsWith('/contract')) body = CONTRACT
       else if (u.pathname.endsWith('/document/content'))
         body = { path: 'docs/guide.md', title: 'Guide', markdown: '# Guide\n\n<!-- note interne -->\n\n## Commandes\n\nUne Order se crée.' }
+      else if (u.pathname.endsWith('/object/changes')) body = COLLECT.value
       else if (u.pathname.endsWith('/object/history'))
         body = {
           commits: [
@@ -451,6 +489,7 @@ beforeEach(() => {
   STATUS_EXCLUDED.value = false
   STATUS_NEW.value = false
   DETAIL_OVERRIDE.value = {}
+  COLLECT.value = UNCHANGED
   setCurrentWorkspace('s1', 'b1')
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -505,6 +544,19 @@ describe('RawExplorer', () => {
     expect(screen.getByText(/1 objet\(s\) trouvé\(s\)/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Effacer les critères' }))
     expect(await screen.findByText('Status')).toBeInTheDocument()
+  })
+
+  it('la recherche trouve un contrat complet par les mots de son nom d’origine et l’ouvre dans sa source', async () => {
+    mockApi({ sources: [...SOURCES.sources, { ...SOURCES.sources[0], slug: 'crm', label: 'CRM' }] })
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app')
+    await user.type(await screen.findByLabelText('Rechercher un objet'), 'pickup ingress')
+    expect(await screen.findByText('Pickup modules inbound events API · 0.3')).toBeInTheDocument()
+    expect(screen.getByText(/et 1 contrat\(s\) complet\(s\)/)).toBeInTheDocument()
+    await user.click(screen.getByText('Pickup modules inbound events API · 0.3'))
+    const loc = screen.getByTestId('loc').textContent ?? ''
+    expect(loc).toContain('source=crm')
+    expect(loc).toContain('open=api%2Fopenapi_pickup_modules_ingress_v0.3.contrat.full.openapi.yaml')
   })
 
   it('filtre par nature dans le dossier courant', async () => {
@@ -967,6 +1019,31 @@ describe('RawExplorer', () => {
       remove_objects: [],
       retain_objects: [],
     })
+    // Rien n'a changé à la dernière collecte : l'onglet le dit.
+    expect(screen.getByText(/Aucun changement à la dernière collecte/)).toBeInTheDocument()
+  })
+
+  it('onglet Changements : ce que la dernière collecte a changé (ticket e9016242)', async () => {
+    COLLECT.value = {
+      ...UNCHANGED,
+      state: 'modified',
+      changes: [
+        { code: 'field_added', field: 'total' },
+        { code: 'field_removed', field: 'ancien' },
+      ],
+    }
+    const calls = mockApi()
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app&path=src%2FDomain&sel=order.schema.yaml')
+    await screen.findByText('Une commande du client.')
+    // Deux changements de la collecte, deux de la revue de la curation.
+    await user.click(await screen.findByRole('tab', { name: 'Changements (4)' }))
+    expect(screen.getByRole('heading', { name: 'Depuis la collecte précédente' })).toBeInTheDocument()
+    expect(screen.getByText(/^Modifié par la collecte du/)).toBeInTheDocument()
+    expect(screen.getByText('champ ajouté : total')).toBeInTheDocument()
+    expect(screen.getByText('champ retiré : ancien')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Revue de la curation' })).toBeInTheDocument()
+    expect(calls.some((u) => u.includes('/raw-explorer/app/object/changes?file=order.schema.yaml'))).toBe(true)
   })
 
   it('« masquer les écartés » cache les objets écartés et se retient dans le navigateur', async () => {
@@ -1134,6 +1211,23 @@ describe('RawExplorer', () => {
     expect(screen.getByText('Order')).toBeInTheDocument()
     expect(screen.queryByText('Pet')).not.toBeInTheDocument()
     expect(screen.queryByText('Guide')).not.toBeInTheDocument()
+  })
+
+  it('filtre Type : contrats Avro, schémas et copie intégrale (ticket a4aa2865)', async () => {
+    mockApi()
+    const user = userEvent.setup()
+    renderExplorer('/sources?tab=raw&source=app&path=avro')
+    expect(await screen.findByRole('button', { name: /^AVRO\s*contrat\.full\.avro\.avsc/ })).toBeInTheDocument()
+    const select = screen.getByRole('combobox', { name: 'Type' })
+    expect(within(select).getByRole('option', { name: 'Contrats Avro' })).toBeInTheDocument()
+    await user.selectOptions(select, 'avro')
+    expect(screen.getByTestId('loc').textContent).toContain('ffamily=avro')
+    expect(screen.getByText('Commande')).toBeInTheDocument()
+    expect(screen.queryByText('Order')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^AVRO\s*contrat\.full\.avro\.avsc/ })).toBeInTheDocument()
+    await user.selectOptions(select, 'wsdl')
+    expect(screen.queryByText('Commande')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^AVRO/ })).not.toBeInTheDocument()
   })
 
   it('contrat OpenAPI complet : vignette au nom en dur, vue lisible, objets ouvrables (ticket e79d008f)', async () => {

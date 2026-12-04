@@ -1,6 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import type { RawContractObject, RawContractOperation } from '../apiClient'
-import { buildBodyGraph, buildModelGraph, buildOperationGraph } from './RawContractPage'
+import {
+  CONTRACT_GLYPHS,
+  FULL_CONTRACT_NAMES,
+  buildBodyGraph,
+  buildModelGraph,
+  buildOperationGraph,
+  fullContractName,
+  isContractSelection,
+} from './RawContractPage'
+
+describe('copies intégrales Avro (ticket a4aa2865)', () => {
+  it('reconnaît les copies d’un schéma .avsc et d’un protocole .avpr', () => {
+    expect(fullContractName('schemas/commande.contrat.full.avro.avsc')).toBe('contrat.full.avro.avsc')
+    expect(fullContractName('protocole/contrat.full.avro.avpr')).toBe('contrat.full.avro.avpr')
+    expect(isContractSelection('protocole/contrat.full.avro.avpr')).toBe(true)
+    expect(isContractSelection('schemas/commande.avsc')).toBe(false)
+    const avro = FULL_CONTRACT_NAMES.filter((n) => n.format === 'avro').map((n) => n.name)
+    expect(avro).toEqual(['contrat.full.avro.avsc', 'contrat.full.avro.avpr'])
+    expect(CONTRACT_GLYPHS.avro).toBe('AVRO')
+  })
+})
 
 const labels = {
   body: 'envoyé',

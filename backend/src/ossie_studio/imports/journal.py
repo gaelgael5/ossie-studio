@@ -81,6 +81,7 @@ async def record_import(
     revision: str | None = None,
     kept_in_use: list[dict[str, Any]] | None = None,
     unsaved: bool = False,
+    pages: int | None = None,
 ) -> int:
     """Journalise une exécution ; rend son identifiant (celui de sa page des
     éléments gardés car utilisés, s'il y en a)."""
@@ -96,6 +97,9 @@ async def record_import(
         # Importé avec le template, la stratégie ou la lecture affichés, non
         # enregistrés (ticket c8cdafe4) : le fichier de l'import ne dit pas tout.
         detail["unsaved"] = True
+    if pages is not None:
+        # Pages lues d'une API paginée (ticket 1d19915c).
+        detail["pages"] = pages
     run_id = await record(
         conn,
         actor,

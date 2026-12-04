@@ -39,7 +39,7 @@ from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import TYPES_DIR, CartoObject, is_empty
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels.errors import ReferentielError
-from ossie_studio.referentiels.model import dump_model, model_key, model_tags
+from ossie_studio.referentiels.model import dump_model, model_internal, model_key, model_tags
 from ossie_studio.referentiels.repo import list_referentiels, read_referentiel
 from ossie_studio.referentiels.values import key_of
 from ossie_studio.schema_extend import ExtendUnreadable, read_extend, schema_path, write_sections
@@ -182,6 +182,12 @@ class ReferentielInfo:
     kinds: dict[str, str] = field(default_factory=dict)  # propriété de la clé → type
     titles: dict[str, str] = field(default_factory=dict)  # propriété de la clé → libellé
     error: str | None = None
+    # Ticket 63337cf5 (compléter un référentiel depuis l'exhaustivité) : un référentiel
+    # interne n'est pas proposé ; un référentiel dont d'autres propriétés obligatoires
+    # n'ont pas de valeur par défaut ne peut pas recevoir des codes seuls (il deviendrait
+    # invalide).
+    internal: bool = False
+    required_others: list[str] = field(default_factory=list)
 
     def payload(self) -> dict[str, Any]:
         return {
@@ -193,6 +199,8 @@ class ReferentielInfo:
                 for k in self.key
             ],
             "error": self.error,
+            "internal": self.internal,
+            "required_others": list(self.required_others),
         }
 
 
@@ -207,7 +215,23 @@ def _info(name: str, model: dict[str, Any]) -> ReferentielInfo:
         key=key,
         kinds={k: kind for k in key if (kind := property_kind(props.get(k))) is not None},
         titles={k: str(props[k].get("title") or k) for k in key if isinstance(props.get(k), dict)},
+        internal=model_internal(model),
+        required_others=_required_without_default(model, props, key),
     )
+
+
+def _required_without_default(
+    model: dict[str, Any], props: dict[str, Any], key: list[str]
+) -> list[str]:
+    """Les propriétés obligatoires hors clé qu'une valeur ajoutée par son seul code
+    laisserait vides (sans `default`)."""
+    required = model.get("required")
+    names = [r for r in required if isinstance(r, str)] if isinstance(required, list) else []
+    return [
+        n
+        for n in names
+        if n not in key and not (isinstance(props.get(n), dict) and "default" in props[n])
+    ]
 
 
 def read_info(root: Path, name: str) -> ReferentielInfo:

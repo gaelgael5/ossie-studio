@@ -88,7 +88,15 @@ export function ForgesPage() {
     await queryClient.invalidateQueries({ queryKey: ['connections'] })
     await queryClient.invalidateQueries({ queryKey: ['secrets'] })
   }
+  // Les erreurs de la page elle-même (suppression refusée). Celles d'une popup
+  // s'affichent dans la popup et partent avec elle (ticket fd8223ac, qui remplace
+  // l'effacement à la fermeture du bug 5f349b17) ; écart assumé avec la maquette qui les
+  // plaçait sous l'en-tête (ticket 654ad7cb).
   const onError = (err: unknown) => setMessages(errorMessages(t, err))
+  const closePopup = () => {
+    setPopupForge(null)
+    setEditing(null)
+  }
 
   const test = useMutation({ mutationFn: (id: string) => api.testConnection(id), onSuccess: invalidate })
   const remove = useMutation({
@@ -134,8 +142,7 @@ export function ForgesPage() {
               className="btn btn-primary"
               onClick={() => {
                 setMenuOpen((v) => !v)
-                setPopupForge(null)
-                setEditing(null)
+                if (popupForge || editing) closePopup()
               }}
             >
               {t('addForge')}
@@ -174,21 +181,15 @@ export function ForgesPage() {
         </div>
 
         {popupForge ? (
-          <ForgePopup
-            spec={popupForge}
-            onClose={() => setPopupForge(null)}
-            invalidate={invalidate}
-            onError={onError}
-          />
+          <ForgePopup key={popupForge.forge} spec={popupForge} onClose={closePopup} invalidate={invalidate} />
         ) : null}
         {editing && editingSpec ? (
           <ForgePopup
             key={editing.id}
             spec={editingSpec}
             editing={editing}
-            onClose={() => setEditing(null)}
+            onClose={closePopup}
             invalidate={invalidate}
-            onError={onError}
           />
         ) : null}
 

@@ -24,7 +24,9 @@ from typing import TypeVar
 
 import structlog
 
+from ossie_studio import read_timing
 from ossie_studio.drafts.store import DraftChange, DraftObject
+from ossie_studio.read_timing import DRAFT_LOAD, VIEW_LOCK_WAIT, WORKTREE, locked, step
 from ossie_studio.spaces.gitcli import run_git
 from ossie_studio.spaces.workdir import WorkdirError, WorkdirManager
 
@@ -96,19 +98,27 @@ class DraftViewManager:
         reflète alors déjà : seul le témoin est mis à jour)."""
         view = self._view_dir(space_id, slug, user_id)
         stamp = self._stamp_file(view)
-        async with self._lock(str(view)):
-            state = await load()
+        # Verrou de la vue, partagé avec les écritures de la personne : attente mesurée.
+        async with locked(self._lock(str(view)), VIEW_LOCK_WAIT):
+            with step(DRAFT_LOAD):
+                state = await load()
+            read_timing.note(draft_objects=len(state.objects))
             async with self._workdir.read_copy(space_id, slug, repo_url, username, token) as (
                 copy,
                 env,
                 head,
             ):
-                await self._ensure_worktree(copy, view, head, env)
-                current = stamp.read_text(encoding="utf-8") if stamp.exists() else ""
-                if current != state.stamp(head):
-                    await self._reset_to(view, head, env)
-                    _apply(view, state.objects)
-                    stamp.write_text(state.stamp(head), encoding="utf-8")
+                with step(WORKTREE):
+                    created = await self._ensure_worktree(copy, view, head, env)
+                    current = stamp.read_text(encoding="utf-8") if stamp.exists() else ""
+                    wanted = state.stamp(head)
+                    read_timing.note(
+                        worktree_reason=read_timing.worktree_reason(created, current, wanted)
+                    )
+                    if current != wanted:
+                        await self._reset_to(view, head, env)
+                        _apply(view, state.objects)
+                        stamp.write_text(wanted, encoding="utf-8")
             try:
                 result, new_state = await fn(ViewContext(path=view, env=env, head=head))
             except BaseException:
@@ -125,9 +135,10 @@ class DraftViewManager:
 
     async def _ensure_worktree(
         self, copy: Path, view: Path, head: str, env: dict[str, str]
-    ) -> None:
+    ) -> bool:
+        """Crée le worktree s'il manque ; True s'il vient d'être créé."""
         if not _prepare_view_dir(view):
-            return
+            return False
         await run_git(["worktree", "prune"], copy, env)
         code, _, err = await run_git(
             ["worktree", "add", "-q", "--detach", str(view), head], copy, env
@@ -136,6 +147,7 @@ class DraftViewManager:
             log.warning("draft_view_create_failed", view=str(view), err=err[:200])
             raise WorkdirError("git_failed")
         self._stamp_file(view).unlink(missing_ok=True)
+        return True
 
     @staticmethod
     async def _reset_to(view: Path, head: str, env: dict[str, str]) -> None:

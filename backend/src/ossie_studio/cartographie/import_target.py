@@ -41,6 +41,7 @@ from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.constraints import TYPE, Constraint, text_of
+from ossie_studio.cartographie.diagram import models_by_document
 from ossie_studio.cartographie.import_diagnosis import diagnose_endpoints
 from ossie_studio.cartographie.model import CartoObject, is_empty, object_path, object_ref
 from ossie_studio.cartographie.referentiel_links import KeyIndex, absent_values, shown
@@ -83,6 +84,9 @@ class CartoImportTarget:
     # Valeurs admises par les contraintes du type (ticket 1a0b1abb), lues tout de
     # suite dans la vue : (genre, cible) → valeurs, None si la cible ne se lit pas.
     allowed: dict[tuple[str, str], set[str] | None] = field(default_factory=dict)
+    # Les modèles qui retiennent chaque document d'objet, lus tout de suite dans la vue
+    # de la personne (ticket c2639308) : chemin → [(slug, nom)].
+    models: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
 
     def current(self) -> list[dict[str, Any]]:
         return [_document(o, self.space) for _p, o in self.space.objects_of(self.slug)]
@@ -227,6 +231,23 @@ class CartoImportTarget:
             },
         }
 
+    def models_citing(self, refs: list[str]) -> list[dict[str, Any]]:
+        """Les modèles qui citent un objet que l'import va supprimer (`refs`, des
+        `type/CLÉ`), chacun nommé une fois avec ces objets (ticket c2639308).
+
+        Un avertissement seulement : la décision du ticket 6d36073b tient, la présence
+        dans un modèle ne retient rien. La personne décide en connaissance de cause
+        (corriger le fichier, changer la stratégie, ou réparer les modèles ensuite,
+        ticket c152f66b) ; on ne réécrit jamais un modèle : rien ne prouve qu'une
+        nouvelle clé est l'ancienne."""
+        by_model: dict[str, dict[str, Any]] = {}
+        for ref in refs:
+            type_slug, _sep, key = ref.partition("/")
+            for slug, name in self.models.get(object_path(type_slug, key), []):
+                entry = by_model.setdefault(slug, {"slug": slug, "name": name, "objects": []})
+                entry["objects"].append(ref)
+        return sorted(by_model.values(), key=lambda m: (str(m["name"]).lower(), m["slug"]))
+
     def key(self, item: Any) -> Hashable | None:
         key = item.get("cle") if isinstance(item, dict) else None
         return key if isinstance(key, str) and key else None
@@ -288,4 +309,5 @@ def target_of(space: Cartographie, slug: str, root: Path | None = None) -> Carto
         allowed = {
             (c.kind, c.target): cindex.allowed(c.kind, c.target) for c in space.constraints[slug]
         }
-    return CartoImportTarget(space, slug, catalog(), index, allowed)
+    models = models_by_document(root) if root is not None else {}
+    return CartoImportTarget(space, slug, catalog(), index, allowed, models)

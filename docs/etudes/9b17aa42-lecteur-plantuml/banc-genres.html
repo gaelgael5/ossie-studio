@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Banc des genres PlantUML</title>
+<link rel="stylesheet" href="./demo.css">
+<style>
+  #vignettes { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+  #vignettes article.cas { margin: 0; padding: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Banc des genres : le moteur officiel sur un diagramme réel par genre</h1>
+  <p class="chapeau">Étude 9b17aa42. Chaque ligne passe un diagramme public, recopié dans <code>corpus/</code>
+    (sources et licences : <code>corpus/SOURCES.txt</code>), au lecteur recommandé. Retour à la
+    <a href="./index.html">démonstration</a>.</p>
+  <span id="reseau" class="reseau">Requêtes hors de cette page : mesure en cours…</span>
+  <table id="synthese" class="synthese">
+    <thead><tr><th>Genre</th><th>Diagramme réel</th><th>Moteur officiel</th><th>Temps</th><th>Avertissements de lecture</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <div id="vignettes"></div>
+</main>
+<script type="module" src="./banc-genres.js"></script>
+</body>
+</html>

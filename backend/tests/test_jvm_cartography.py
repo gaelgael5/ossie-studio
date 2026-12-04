@@ -296,7 +296,6 @@ async def _collect(collector: SourceCollector, space: GitSpace, url: str):  # ty
         source_branch="main",
         source_username="x",
         source_token=None,
-        author_name="a@a",
         author_email="a@a",
         force=False,
         parsers=["kotlin-java"],
@@ -332,7 +331,8 @@ async def test_collecte_modules_et_fonctions(
     statuts = {f.path: f.statut for f in report.files}
     assert statuts["api/build.gradle.kts"] == "traité"
     # Sans changement : rien n'est réécrit.
-    assert (await _collect(collector, space, url)).local_commit is None
+    again = await _collect(collector, space, url)
+    assert (again.added, again.modified, again.deleted) == (0, 0, 0)
     # Le sous-projet facturation retiré : son module part.
     (work / "services/facturation/build.gradle").unlink()
     _push(work)

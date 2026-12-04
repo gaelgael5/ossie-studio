@@ -1,0 +1,99 @@
+"""Règle de publication des définitions d'entreprise (ticket docflow 2b3be079).
+
+Le répertoire `definitions/` est vérifié avant publication, comme les autres dossiers du
+travail : un fichier illisible (déjà signalé par la règle « fichier lisible »,
+`drafts.validation.ParseableRule`), un terme ou une définition vides, une clé invalide,
+en double ou qui ne correspond pas au nom du fichier, un terme ou un synonyme qui heurte
+une autre définition sont des **erreurs** : la publication est refusée. C'est la
+contrainte d'unicité qu'on aurait posée en base, devenue une règle de validation (règle
+« Git source de vérité »).
+
+Un lien vers une cible disparue est un **avertissement**, sur le fichier de la
+définition : objet de la cartographie supprimé ou dont la clé a changé (ticket
+8b25f7c6), dataset de domaine retiré, asset ou champ d'asset supprimé (ticket 68678a0d).
+La définition garde la référence ; la publication n'est pas bloquée.
+
+Une propriété d'un type de la cartographie qui renvoie à une définition absente (supprimée,
+ticket 0a62d480) est aussi un **avertissement**, sur le fichier d'extension du type.
+
+Les définitions ne sont pas un type de document du registre (`mcp_surface`) : un constat
+garde le niveau que la règle lui donne (`doc_index.rules.level_for`).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ossie_studio.definitions.format import read_definitions
+from ossie_studio.definitions.links import DataReader, missing_objects
+from ossie_studio.definitions.properties import definition_exists, extend_file, property_refs
+from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, ParseableRule, _digest
+
+RULE = "definitions"
+OBJECT_MISSING = "definition_object_missing"
+DATASET_MISSING = "definition_dataset_missing"
+FIELD_MISSING = "definition_field_missing"
+PROPERTY_DEFINITION_MISSING = "property_definition_missing"
+
+_PARSEABLE = ParseableRule()
+
+
+class DefinitionRule:
+    name = RULE
+
+    def check(self, view: Path) -> list[Finding]:
+        out: list[Finding] = []
+        glossary = read_definitions(view)
+        for problem in glossary.problems:
+            file = view / problem.path
+            try:
+                data = file.read_bytes()
+            except OSError:
+                data = b""
+            if _PARSEABLE.check_file(problem.path, data) is not None:
+                continue  # déjà signalé : fichier illisible
+            out.append(
+                Finding("error", problem.path, self.name, problem.code, dict(problem.args),
+                        _digest(file))
+            )  # fmt: skip
+        reader = DataReader(view)
+        for definition in glossary.definitions:
+            path = glossary.paths[definition.key]
+            digest = _digest(view / path)
+            key = definition.key
+            for ref in missing_objects(view, definition.objects):
+                out.append(
+                    Finding("warning", path, self.name, OBJECT_MISSING,
+                            {"key": key, "ref": ref}, digest)
+                )  # fmt: skip
+            for d in definition.datasets:
+                if d.is_valid() and not reader.has_dataset(d):
+                    out.append(
+                        Finding("warning", path, self.name, DATASET_MISSING,
+                                {"key": key, "domain": d.domain, "dataset": d.dataset}, digest)
+                    )  # fmt: skip
+            for f in definition.fields:
+                if f.is_valid() and not reader.has_field(f):
+                    args = {"key": key, "source": f.source, "asset": f.asset, "field": f.field}
+                    out.append(Finding("warning", path, self.name, FIELD_MISSING, args, digest))
+        # Une propriété d'un type qui renvoie à une définition absente (ticket 0a62d480) :
+        # avertissement sur le fichier d'extension du type, où le renvoi est écrit.
+        for referring in property_refs(view):
+            if definition_exists(view, referring.key):
+                continue
+            extend = extend_file(referring.type)
+            args = {"type": referring.type, "property": referring.property, "key": referring.key}
+            out.append(
+                Finding("warning", extend, self.name, PROPERTY_DEFINITION_MISSING, args,
+                        _digest(view / extend))
+            )  # fmt: skip
+        return out
+
+
+def register() -> None:
+    """Ajoute la règle des définitions au journal du brouillon (idempotent)."""
+    if not any(isinstance(r, DefinitionRule) for r in VALIDATION_RULES):
+        VALIDATION_RULES.append(DefinitionRule())
+
+
+register()

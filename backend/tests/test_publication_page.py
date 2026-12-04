@@ -30,7 +30,9 @@ from tests.space_fixture import (
 )
 
 AGENT = "agent-publication"
-OBJ = "sources/s/raw/O.schema.yaml"
+# Un asset : raw n'entre plus dans l'index ni dans la validation (ticket 1e5b3664).
+OBJ = "sources/s/assets/O.schema.yaml"
+LEFTOVER = "sources/s/raw/R.schema.yaml"
 APP = "cartographie/objets/application/app-01.yaml"
 BROKEN = "sources/vieux/manifest.yaml"
 
@@ -127,11 +129,10 @@ async def test_la_page_n_attend_pas_la_passe(app: FastAPI, space: ApiSpace) -> N
 
 async def test_filtre_a_probleme_et_comptes(app: FastAPI, space: ApiSpace) -> None:
     """Critère 2 : « À problème » ne montre que les fichiers en erreur ou avec
-    information ; les comptes des puces sont justes."""
+    information ; les comptes des puces sont justes. Un raw resté dans le brouillon,
+    même cassé, n'a pas de ligne (ticket 1e5b3664)."""
     await draft_write(app, space, OBJ, {"title": "O"})
-    await draft_write(
-        app, space, "sources/s/raw/R.schema.yaml", {"properties": {"x": {"$ref": "No.schema.yaml"}}}
-    )
+    await draft_write(app, space, LEFTOVER, {"properties": {"x": {"$ref": "No.schema.yaml"}}})
     await draft_write(app, space, "cartographie/objets/application/app-02.yaml", ["pas un objet"])
     await _open_page(app, space)
     every = await _state(space, "all")
@@ -141,7 +142,8 @@ async def test_filtre_a_probleme_et_comptes(app: FastAPI, space: ApiSpace) -> No
     assert counts["problems"] == counts["errors"] + counts["warnings"] == problems["total"]
     assert counts["errors"] >= 1 and counts["warnings"] >= 1
     assert counts["all"] == len(every["files"])
-    assert counts["mine"] == 3 == (await _state(space, "mine"))["total"]
+    assert counts["mine"] == 2 == (await _state(space, "mine"))["total"]
+    assert LEFTOVER not in [f["path"] for f in every["files"]]
     statuses = [f["status"] for f in every["files"]]
     assert counts["valid"] == statuses.count("valid")
     # Les fichiers qui demandent une action d'abord.

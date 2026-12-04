@@ -131,8 +131,8 @@ describe('Cartographie — types en vignettes (ticket e7521e80)', () => {
     expect(screen.queryByRole('link', { name: 'Client' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Application' }))
     await user.type(screen.getByRole('searchbox', { name: 'Filtrer par nom…' }), 'interne')
-    // Le lien « Aide » de l'en-tête (ticket ba275df4) n'est pas une vignette.
-    const tiles = () => screen.getAllByRole('link').filter((a) => a.textContent !== 'Aide')
+    // Les liens « Aide » (ticket ba275df4) et « Liaisons » de l'en-tête ne sont pas des vignettes.
+    const tiles = () => screen.getAllByRole('link').filter((a) => !['Aide', 'Liaisons'].includes(a.textContent ?? ''))
     expect(tiles().map((a) => a.getAttribute('aria-label'))).toEqual(['Service interne'])
     await user.clear(screen.getByRole('searchbox', { name: 'Filtrer par nom…' }))
     await user.selectOptions(screen.getByRole('combobox'), 'BusinessActor')
@@ -274,5 +274,15 @@ describe('Cartographie — types en vignettes (ticket e7521e80)', () => {
     setup({ capabilities: ['cartographie:read'] })
     expect(await screen.findByRole('link', { name: 'Client' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Ajouter' })).not.toBeInTheDocument()
+    // « Liaisons » se lit sans droit de modifier : le bouton reste.
+    expect(screen.getByRole('link', { name: 'Liaisons' })).toHaveAttribute('href', '/cartographie/liaisons')
+  })
+
+  it('« Liaisons » à côté de « + Ajouter » (retiré du menu Cartographie, 03/12/2026)', async () => {
+    setup()
+    const add = (await screen.findAllByRole('button', { name: '+ Ajouter' }))[0]
+    const liaisons = screen.getByRole('link', { name: 'Liaisons' })
+    expect(liaisons).toHaveAttribute('href', '/cartographie/liaisons')
+    expect(liaisons.parentElement).toBe(add.parentElement)
   })
 })

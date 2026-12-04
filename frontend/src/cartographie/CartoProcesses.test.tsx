@@ -48,8 +48,8 @@ const PROCESSES = [
   process('PRC-RETOURS', 'Traitement des retours'),
 ]
 const OBJECTS = [
-  { key: 'PRC-PRISE-COMMANDE', name: 'Prise de commande', archimate: 'BusinessProcess', details: 'bpmn' },
-  { key: 'PRC-RETOURS-METIER', name: 'Retours', archimate: 'BusinessProcess', details: 'bpmn' },
+  { key: 'PRC-PRISE-COMMANDE', name: 'Prise de commande', archimate: 'BusinessProcess', details: ['bpmn'] },
+  { key: 'PRC-RETOURS-METIER', name: 'Retours', archimate: 'BusinessProcess', details: ['bpmn'] },
   { key: 'ROL-VENDEUR', name: 'Vendeur', archimate: 'BusinessRole' },
 ].map((o) => ({ ...o, type: 'processus-metier', ref: `processus-metier/${o.key}`, type_title: 'T', excerpt: '', properties: [], relations: 0, is_relation: false, source: null, target: null, path: 'p', dates: null, state: null }))
 

@@ -19,7 +19,7 @@ import { contratPath } from './paths'
 // Cartographie : nom, clé, format, versions (déposées / marquées depuis raw), documents,
 // versions signalées. Filtres : recherche, format. « + Nouveau contrat » : clé, nom, format.
 
-export const CONTRAT_FORMATS: ContratFormat[] = ['openapi', 'graphql', 'wsdl']
+export const CONTRAT_FORMATS: ContratFormat[] = ['openapi', 'graphql', 'wsdl', 'avro']
 
 export function ContratsPage() {
   const { t } = useTranslation()

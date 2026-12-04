@@ -2,22 +2,50 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api, sessionCapabilities } from '../apiClient'
-import type { DomainChange, ReviewObjectItem, ReviewResult } from '../apiClient'
+import type { DomainChange, RawHistoryChange, ReviewObjectItem, ReviewResult } from '../apiClient'
 import { errorMessages } from '../errors'
+import { formatDateTime } from '../format'
 import { DomainChangesNotice } from '../components/DomainChangesNotice'
 import { ErrorList } from '../components/ErrorList'
 import { useSession } from '../hooks'
 
-// Onglet « Changements » de l'aperçu (epic « Curation dans l'explorateur raw ») :
-// la revue de la source, réduite à l'objet affiché. Elle compare le brut de ma
-// vue à la branche publiée et à l'asset (ticket docflow aad1d3c6, plus de point
-// de reprise). Les décisions s'appliquent à cet objet seul, dans mon brouillon ;
-// la revue étant relative à l'asset, un changement appliqué disparaît de la liste.
+// Onglet « Changements » de l'aperçu, en deux temps :
+// 1. ce que la dernière collecte a changé dans l'objet, raw en base comparé à la
+//    collecte précédente (ticket docflow e9016242) — la même référence que les
+//    badges « nouveau / modifié », quelle que soit la vue ;
+// 2. la revue de la curation (epic « Curation dans l'explorateur raw »), réduite à
+//    l'objet affiché : le brut comparé à l'asset (ticket aad1d3c6). Les décisions
+//    s'appliquent à cet objet seul, dans mon brouillon ; un changement appliqué
+//    disparaît de la liste.
 
 const STALE_MS = 30_000
 
-/** Les changements de l'objet `file` par rapport à la branche publiée et à son asset. */
+/** Une ligne lisible d'un changement de schéma (collecte ou historique). */
+export function changeText(
+  t: (k: string, o?: Record<string, unknown>) => string,
+  c: RawHistoryChange,
+): string {
+  return t(`rawChange.${c.code}`, {
+    field: c.field,
+    before: c.before,
+    after: c.after,
+    state: c.required ? t('rawRequired') : t('rawOptional'),
+  })
+}
+
+/** Les changements de l'objet `file` à la dernière collecte (raw en base). */
+export function useCollectChanges(spaceId: string, branchId: string, slug: string, file: string) {
+  return useQuery({
+    queryKey: ['rawCollectChanges', spaceId, branchId, slug, file],
+    queryFn: () => api.getRawObjectChanges(spaceId, branchId, slug, file),
+    staleTime: STALE_MS,
+    retry: false,
+  })
+}
+
+/** Les changements de l'objet `file` : dernière collecte, puis revue de la curation. */
 export function useObjectChanges(spaceId: string, branchId: string, slug: string, file: string) {
+  const collect = useCollectChanges(spaceId, branchId, slug, file)
   const review = useQuery({
     queryKey: ['review', spaceId, branchId, slug],
     queryFn: () => api.getReview(spaceId, branchId, slug),
@@ -29,14 +57,85 @@ export function useObjectChanges(spaceId: string, branchId: string, slug: string
   // Objet nouveau de mon brouillon : « Créer un asset » couvre déjà le cas, le
   // répéter dans cet onglet serait du bruit.
   const item = found && found.status !== 'new' ? found : undefined
-  const count = !data
+  const reviewCount = !data
     ? undefined
     : !item
       ? 0
       : item.status === 'retained-touched'
         ? item.fields.length
         : 1
-  return { review, item, count }
+  // Objet absent de la base (pas encore collecté) : rien à compter de ce côté.
+  const collectCount = collect.isError
+    ? 0
+    : !collect.data
+      ? undefined
+      : collect.data.state === 'unchanged'
+        ? 0
+        : Math.max(collect.data.changes.length, 1)
+  const count =
+    reviewCount === undefined || collectCount === undefined ? undefined : reviewCount + collectCount
+  return { collect, review, item, count }
+}
+
+/** Partie « Depuis la collecte précédente » de l'onglet. */
+function CollectChanges({
+  spaceId,
+  branchId,
+  slug,
+  file,
+}: {
+  spaceId: string
+  branchId: string
+  slug: string
+  file: string
+}) {
+  const { t, i18n } = useTranslation()
+  const collect = useCollectChanges(spaceId, branchId, slug, file)
+  if (collect.isError) return <ErrorList messages={errorMessages(t, collect.error)} />
+  if (!collect.data) {
+    return (
+      <p aria-busy="true">
+        <span className="spinner spinner-sm" aria-hidden="true" /> {t('rawLoading')}
+      </p>
+    )
+  }
+  const { state, changes, collected_at } = collect.data
+  const date = formatDateTime(collected_at, i18n.language) ?? collected_at
+  if (state === 'unchanged') {
+    return <p className="muted">{t('rawCollectUnchanged', { date })}</p>
+  }
+  return (
+    <>
+      <p className="muted small">
+        {t(state === 'new' ? 'rawCollectNew' : 'rawCollectModified', { date })}
+      </p>
+      {changes.length === 0 ? (
+        <p className="muted small">{t('rawCollectNoReadableChange')}</p>
+      ) : (
+        <ul className="raw-changes">
+          {changes.map((c, i) => (
+            <li key={i}>{changeText(t, c)}</li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
+export function ChangesTab(props: { spaceId: string; branchId: string; slug: string; file: string }) {
+  const { t } = useTranslation()
+  return (
+    <div className="stack">
+      <section className="stack stack-tight">
+        <h3 className="small">{t('rawCollectChangesTitle')}</h3>
+        <CollectChanges {...props} />
+      </section>
+      <section className="stack stack-tight">
+        <h3 className="small">{t('rawReviewChangesTitle')}</h3>
+        <ReviewChanges {...props} />
+      </section>
+    </div>
+  )
 }
 
 function bodyFor(data: ReviewResult, item: ReviewObjectItem, checked: Record<string, boolean>) {
@@ -55,7 +154,8 @@ function bodyFor(data: ReviewResult, item: ReviewObjectItem, checked: Record<str
   }
 }
 
-export function ChangesTab({
+/** Partie « Revue de la curation » de l'onglet. */
+function ReviewChanges({
   spaceId,
   branchId,
   slug,

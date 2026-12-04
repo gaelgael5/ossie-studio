@@ -1,0 +1,236 @@
+[
+  {
+    "genre": "classes",
+    "libelle": "Classes",
+    "fichier": "corpus/classes.puml",
+    "synthetique": false,
+    "source": "microsoft/XStudio, agent/doc/UML/package_scanner_design.puml",
+    "licence": "MIT",
+    "url": "https://github.com/microsoft/XStudio/blob/main/agent/doc/UML/package_scanner_design.puml"
+  },
+  {
+    "genre": "objets",
+    "libelle": "Objets",
+    "fichier": "corpus/objets.puml",
+    "synthetique": false,
+    "source": "bschwarz/puml-themes, examples/object-ex2.puml",
+    "licence": "MIT",
+    "url": "https://github.com/bschwarz/puml-themes/blob/master/examples/object-ex2.puml"
+  },
+  {
+    "genre": "etats",
+    "libelle": "États",
+    "fichier": "corpus/etats.puml",
+    "synthetique": false,
+    "source": "tarantool/cartridge, rst/uml/state-machine.puml",
+    "licence": "BSD-2-Clause",
+    "url": "https://github.com/tarantool/cartridge/blob/master/rst/uml/state-machine.puml"
+  },
+  {
+    "genre": "entite-relation",
+    "libelle": "Entité-relation",
+    "fichier": "corpus/entite-relation.puml",
+    "synthetique": false,
+    "source": "alfa-yohannis/web-development-with-elixir, UAS/entity.puml",
+    "licence": "MIT",
+    "url": "https://github.com/alfa-yohannis/web-development-with-elixir/blob/main/UAS/entity.puml"
+  },
+  {
+    "genre": "chen",
+    "libelle": "Entité-relation (notation de Chen)",
+    "fichier": "corpus/chen.puml",
+    "synthetique": false,
+    "source": "Gydanel/bd2-tpo, despegar_der.puml",
+    "licence": "MIT",
+    "url": "https://github.com/Gydanel/bd2-tpo/blob/main/despegar_der.puml"
+  },
+  {
+    "genre": "gantt",
+    "libelle": "Gantt",
+    "fichier": "corpus/gantt.puml",
+    "synthetique": false,
+    "source": "bschwarz/puml-themes, examples/gantt-ex.puml",
+    "licence": "MIT",
+    "url": "https://github.com/bschwarz/puml-themes/blob/master/examples/gantt-ex.puml"
+  },
+  {
+    "genre": "mindmap",
+    "libelle": "Mindmap",
+    "fichier": "corpus/mindmap.puml",
+    "synthetique": false,
+    "source": "cfig/Android_boot_image_editor, doc/Pixel6_vbmeta.puml",
+    "licence": "Apache-2.0",
+    "url": "https://github.com/cfig/Android_boot_image_editor/blob/master/doc/Pixel6_vbmeta.puml"
+  },
+  {
+    "genre": "wbs",
+    "libelle": "WBS",
+    "fichier": "corpus/wbs.puml",
+    "synthetique": false,
+    "source": "bschwarz/puml-themes, examples/wbs-ex.puml",
+    "licence": "MIT",
+    "url": "https://github.com/bschwarz/puml-themes/blob/master/examples/wbs-ex.puml"
+  },
+  {
+    "genre": "activite",
+    "libelle": "Activité (nouvelle syntaxe)",
+    "fichier": "corpus/activite.puml",
+    "synthetique": false,
+    "source": "phpDocumentor/phpDocumentor, docs/internals/flow.puml",
+    "licence": "MIT",
+    "url": "https://github.com/phpDocumentor/phpDocumentor/blob/master/docs/internals/flow.puml"
+  },
+  {
+    "genre": "activite-2",
+    "libelle": "Activité (nouvelle syntaxe, 2e exemple)",
+    "fichier": "corpus/activite-2.puml",
+    "synthetique": false,
+    "source": "hyperledger-indy/indy-plenum, docs/source/diagrams/read-requests.puml",
+    "licence": "Apache-2.0",
+    "url": "https://github.com/hyperledger-indy/indy-plenum/blob/main/docs/source/diagrams/read-requests.puml"
+  },
+  {
+    "genre": "activite-3",
+    "libelle": "Activité (nouvelle syntaxe, 3e exemple)",
+    "fichier": "corpus/activite-3.puml",
+    "synthetique": false,
+    "source": "kubernetes-sigs/cluster-api-provider-vsphere, docs/design/cloud-init-networking.puml",
+    "licence": "Apache-2.0",
+    "url": "https://github.com/kubernetes-sigs/cluster-api-provider-vsphere/blob/main/docs/design/cloud-init-networking.puml"
+  },
+  {
+    "genre": "activite-ancienne",
+    "libelle": "Activité (ancienne syntaxe)",
+    "fichier": "corpus/activite-ancienne.puml",
+    "synthetique": false,
+    "source": "jbangdev/jbang, pipelines.puml",
+    "licence": "MIT",
+    "url": "https://github.com/jbangdev/jbang/blob/main/pipelines.puml"
+  },
+  {
+    "genre": "cas-utilisation",
+    "libelle": "Cas d'utilisation",
+    "fichier": "corpus/cas-utilisation.puml",
+    "synthetique": false,
+    "source": "igor-suhorukov/openstreetmap_h3, Usecase.puml",
+    "licence": "Apache-2.0",
+    "url": "https://github.com/igor-suhorukov/openstreetmap_h3/blob/master/Usecase.puml"
+  },
+  {
+    "genre": "deploiement",
+    "libelle": "Déploiement",
+    "fichier": "corpus/deploiement.puml",
+    "synthetique": false,
+    "source": "open-experiments/agent-exchange, docs/a2a-integration/diagrams/08-gcp-deployment.puml",
+    "licence": "MIT",
+    "url": "https://github.com/open-experiments/agent-exchange/blob/main/docs/a2a-integration/diagrams/08-gcp-deployment.puml"
+  },
+  {
+    "genre": "reseau-nwdiag",
+    "libelle": "Réseau (nwdiag)",
+    "fichier": "corpus/reseau-nwdiag.puml",
+    "synthetique": false,
+    "source": "resolvetosavelives/benchmarks, docs/azure_network_diagram.puml",
+    "licence": "MIT",
+    "url": "https://github.com/resolvetosavelives/benchmarks/blob/main/docs/azure_network_diagram.puml"
+  },
+  {
+    "genre": "json",
+    "libelle": "JSON",
+    "fichier": "corpus/json.puml",
+    "synthetique": false,
+    "source": "bschwarz/puml-themes, examples/json-ex.puml",
+    "licence": "MIT",
+    "url": "https://github.com/bschwarz/puml-themes/blob/master/examples/json-ex.puml"
+  },
+  {
+    "genre": "yaml",
+    "libelle": "YAML",
+    "fichier": "corpus/yaml.puml",
+    "synthetique": false,
+    "source": "microsoft/XStudio, gradle_plugin/doc/UML/gradle_plugin_yaml_config_design.puml",
+    "licence": "MIT",
+    "url": "https://github.com/microsoft/XStudio/blob/main/gradle_plugin/doc/UML/gradle_plugin_yaml_config_design.puml"
+  },
+  {
+    "genre": "timing",
+    "libelle": "Timing",
+    "fichier": "corpus/timing.puml",
+    "synthetique": false,
+    "source": "alliecatowo/puml, docs/examples/timing/06_robust_states_value_annotations.puml",
+    "licence": "MIT",
+    "url": "https://github.com/alliecatowo/puml/blob/main/docs/examples/timing/06_robust_states_value_annotations.puml"
+  },
+  {
+    "genre": "salt",
+    "libelle": "Salt (maquette d'écran)",
+    "fichier": "corpus/salt.puml",
+    "synthetique": false,
+    "source": "jaegertracing/jaeger-ui, docs/rfc/0009/cluster.puml",
+    "licence": "Apache-2.0",
+    "url": "https://github.com/jaegertracing/jaeger-ui/blob/main/docs/rfc/0009/cluster.puml"
+  },
+  {
+    "genre": "ditaa",
+    "libelle": "ditaa",
+    "fichier": "corpus/ditaa.puml",
+    "synthetique": false,
+    "source": "MarkBind/markbind, docs/userGuide/diagrams/ditaa.puml",
+    "licence": "MIT",
+    "url": "https://github.com/MarkBind/markbind/blob/master/docs/userGuide/diagrams/ditaa.puml"
+  },
+  {
+    "genre": "ebnf",
+    "libelle": "EBNF",
+    "fichier": "corpus/ebnf.puml",
+    "synthetique": false,
+    "source": "OmniOneID/did-doc-architecture, docs/concepts/plantuml/ebnf.puml",
+    "licence": "Apache-2.0",
+    "url": "https://github.com/OmniOneID/did-doc-architecture/blob/main/docs/concepts/plantuml/ebnf.puml"
+  },
+  {
+    "genre": "regex",
+    "libelle": "Expression régulière",
+    "fichier": "corpus/regex.puml",
+    "synthetique": true,
+    "source": "exemple écrit pour l'étude (aucun exemple réel sous licence permissive trouvé)",
+    "licence": "même licence que ce dépôt",
+    "url": null
+  },
+  {
+    "genre": "chronologie",
+    "libelle": "Chronologie",
+    "fichier": "corpus/chronologie.puml",
+    "synthetique": false,
+    "source": "alliecatowo/puml, docs/examples/chronology/01_events.puml",
+    "licence": "MIT",
+    "url": "https://github.com/alliecatowo/puml/blob/main/docs/examples/chronology/01_events.puml"
+  },
+  {
+    "genre": "archimate",
+    "libelle": "ArchiMate (bibliothèque archimate)",
+    "fichier": "corpus/archimate.puml",
+    "synthetique": false,
+    "source": "epigrapho/gaalafis, documentation/design/diagrams/functions.puml",
+    "licence": "MIT",
+    "url": "https://github.com/epigrapho/gaalafis/blob/main/documentation/design/diagrams/functions.puml"
+  },
+  {
+    "genre": "formules",
+    "libelle": "Formules (LaTeX)",
+    "fichier": "corpus/formules.puml",
+    "synthetique": false,
+    "source": "phoswald/sample-documentation, plantuml/docs/puml/math-latex.puml",
+    "licence": "Apache-2.0",
+    "url": "https://github.com/phoswald/sample-documentation/blob/master/plantuml/docs/puml/math-latex.puml"
+  },
+  {
+    "genre": "c4-dynamique",
+    "libelle": "C4 dynamique",
+    "fichier": "corpus/c4-dynamique.puml",
+    "synthetique": false,
+    "source": "plantuml-stdlib/C4-PlantUML, samples/C4_Dynamic Diagram Sample - message bus.puml",
+    "licence": "MIT",
+    "url": "https://github.com/plantuml-stdlib/C4-PlantUML/blob/master/samples/C4_Dynamic Diagram Sample - message bus.puml"
+  }
+]

@@ -10,6 +10,7 @@ import type { ConditionState } from '../apiClient'
 import { useConditions } from '../propertyGrid/conditions'
 import type { Schema } from '../propertyGrid/controls'
 import { type HistorySource, PropertyHistoryButton } from './ValueHistory'
+import { PropertyDefinitionLink, definitionOf } from '../definitions/PropertyDefinition'
 
 // Les propriétés d'un objet de cartographie tirées du schéma de son type (ticket
 // 6f71bcba) : les obligatoires, les attributs ArchiMate et les renseignées sont
@@ -123,6 +124,16 @@ export function FoldedProperties({
       ) : null,
     [historySpace, historyBranch, historyRef, schema, settings],
   )
+  // Le renvoi d'une propriété à une définition du glossaire (ticket 0a62d480) : un petit
+  // lien à côté du libellé (rien sans `definitions:read`, ni pour une définition absente).
+  const referring = Object.values(settings ?? {}).some((entry) => definitionOf(entry) !== '')
+  const nameAddon = useCallback(
+    (name: string) => {
+      const key = definitionOf(settings?.[name])
+      return key ? <PropertyDefinitionLink definitionKey={key} /> : null
+    },
+    [settings],
+  )
   // Les problèmes de l'écran (codes) deviennent les messages affichés sous les champs.
   const messages = useMemo(
     () =>
@@ -155,6 +166,7 @@ export function FoldedProperties({
           base={base}
           visibility={visibility}
           rowAction={history ? rowAction : undefined}
+          nameAddon={referring ? nameAddon : undefined}
         />
         </DisplayIcons>
       ) : null}

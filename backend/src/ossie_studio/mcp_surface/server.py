@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from contextlib import AbstractAsyncContextManager, nullcontext
 from importlib.metadata import version
 from typing import Any
 
@@ -34,6 +35,8 @@ from mcp.types import (
 from pydantic import ValidationError
 from starlette.applications import Starlette
 
+from ossie_studio import read_timing
+from ossie_studio.contrats.raw import db_raw_scope
 from ossie_studio.mcp_surface.authz import allowed_primitives, authorize, caller_user
 from ossie_studio.mcp_surface.branch import check_branch
 from ossie_studio.mcp_surface.caller import McpCaller, current_caller
@@ -116,6 +119,8 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
         if name not in BY_ID:
             log.info("mcp_call", primitive=name, outcome="unknown_tool", **caller.log_fields())
             raise MCPError(INVALID_PARAMS, f"Unknown tool: {name}")
+        # Les lectures de la primitive portent son nom (événements `read_timing`).
+        read_timing.label_as(f"mcp:{name}")
         started = time.perf_counter()
         outcome = "ok"
         # Écriture : les chemins du brouillon touchés (jamais le contenu).
@@ -169,8 +174,14 @@ def build_session_manager(app: Starlette) -> StreamableHTTPSessionManager:
             ctx = PrimitiveContext(
                 conn=conn, caller=caller, user=await caller_user(conn, caller), state=app.state
             )
+            # Le raw de l'espace en base (ticket fe9b62bd) : ce que les types de document
+            # de l'espace Contrats et la cartographie (relations Flux → contrats) en lisent.
+            scope: AbstractAsyncContextManager[object] = (
+                db_raw_scope(conn, space_id) if isinstance(space_id, uuid.UUID) else nullcontext()
+            )
             try:
-                return _result(await implementation.run(ctx, args))
+                async with scope:
+                    return _result(await implementation.run(ctx, args))
             except PrimitiveError as exc:
                 return _primitive_refusal(name, exc.code, exc.detail)
 

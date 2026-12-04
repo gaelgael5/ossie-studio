@@ -50,6 +50,7 @@ from ossie_studio.sources.curation_assets import read_assets
 from ossie_studio.sources.explorer import DEFAULT_MODE
 from ossie_studio.sources.explorer_graph import ReferenceGraph
 from ossie_studio.sources.explorer_service import ensure_index, reference_graph
+from ossie_studio.sources.raw_reads import db_raw_state
 from ossie_studio.sources.referentiel_links import LinkRefusedError, LinkTarget, read_targets
 from ossie_studio.spaces.branch_service import db_get_branch
 from ossie_studio.spaces.workdir import WorkdirError
@@ -463,10 +464,12 @@ async def get_branch_domain(
     name: str,
 ) -> dict[str, object]:
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+    # Un asset orphelin : son objet n'est plus dans le raw de l'espace, en base.
+    raw = await db_raw_state(conn, space_id)
 
     def read(root: Path) -> tuple[Domain, dict[str, LinkTarget], dict[str, AssetState]]:
         domain = _read_or_raise(root, name)
-        return domain, read_targets(root), asset_states(root, domain)
+        return domain, read_targets(root), asset_states(root, domain, raw)
 
     try:
         domain, targets, states = await ctx.read(read)

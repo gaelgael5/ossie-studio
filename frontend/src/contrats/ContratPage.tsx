@@ -1,7 +1,7 @@
-import { Suspense, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
 import type { ContratDetail, ContratDocumentItem, ContratProblem, ContratVersionAnalysis, ContratVersionItem } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
@@ -9,6 +9,7 @@ import { BusyButton } from '../components/BusyButton'
 import { CodeViewer } from '../components/CodeViewer'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
+import { downloadText } from '../components/downloadText'
 import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
 import { MarkdownView } from '../components/MarkdownView'
 import { NoBranchNote } from '../components/NoBranchNote'
@@ -16,8 +17,10 @@ import { useSession } from '../hooks'
 import { ContractReadableView } from '../pages/RawContractPage'
 import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
-import { CONTRATS_PATH } from './paths'
+import { CONTRAT_DOCUMENT_PARAM, CONTRATS_PATH } from './paths'
 import { lazyChunk } from '../lazyChunk'
+import { PickRawContractDialog } from './PickRawContractDialog'
+import { ContractDropZone, type PickedFile } from './ContractDropZone'
 
 const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 
@@ -61,8 +64,11 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
   const navigate = useNavigate()
   const invalidate = useInvalidate()
   const [shownVersion, setShownVersion] = useState<string | null>(null)
-  const [shownDocument, setShownDocument] = useState<string | null>(null)
-  const [depositing, setDepositing] = useState<{ name: string | null } | null>(null)
+  // `?document=<clé>` ouvre ce document (« Employé dans » d'une définition, ticket c56a976a).
+  const [searchParams] = useSearchParams()
+  const [shownDocument, setShownDocument] = useState<string | null>(searchParams.get(CONTRAT_DOCUMENT_PARAM))
+  const [depositing, setDepositing] = useState<{ name: string | null; file?: PickedFile } | null>(null)
+  const [pickingRaw, setPickingRaw] = useState(false)
   const [addingDocument, setAddingDocument] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -167,6 +173,8 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
             shown={shownVersion}
             onShow={setShownVersion}
             onDeposit={(name) => setDepositing({ name })}
+            onDropFile={(file) => setDepositing({ name: null, file })}
+            onPickRaw={() => setPickingRaw(true)}
           />
           {shownVersion ? (
             <VersionView spaceId={spaceId} branchId={branchId} contractKey={data.key} name={shownVersion} />
@@ -190,12 +198,25 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
               editable={editable}
             />
           ) : null}
+          {pickingRaw ? (
+            <PickRawContractDialog
+              spaceId={spaceId}
+              branchId={branchId}
+              contract={data}
+              onClose={() => setPickingRaw(false)}
+              onDone={(name) => {
+                setPickingRaw(false)
+                setShownVersion(name)
+              }}
+            />
+          ) : null}
           {depositing ? (
             <DepositDialog
               spaceId={spaceId}
               branchId={branchId}
               contract={data}
               replacing={depositing.name}
+              initialFile={depositing.file}
               onClose={() => setDepositing(null)}
               onDone={(name) => {
                 setDepositing(null)
@@ -229,6 +250,8 @@ function VersionsSection({
   shown,
   onShow,
   onDeposit,
+  onDropFile,
+  onPickRaw,
 }: {
   spaceId: string
   branchId: string
@@ -237,6 +260,10 @@ function VersionsSection({
   shown: string | null
   onShow: (name: string | null) => void
   onDeposit: (replacing: string | null) => void
+  /** Fichier déposé sur la fiche (ticket ac698745) : la fenêtre de dépôt s'ouvre avec lui. */
+  onDropFile: (file: PickedFile) => void
+  /** « Choisir dans les raws » : une version qui renvoie à un contrat collecté. */
+  onPickRaw: () => void
 }) {
   const { t } = useTranslation()
   const invalidate = useInvalidate()
@@ -247,17 +274,29 @@ function VersionsSection({
       await invalidate()
     },
   })
+  // « Migrer dans l'espace Contrats » (ticket 8557af9d) : la version marquée depuis raw
+  // devient une version déposée ; la source peut alors disparaître sans bloquer.
+  const migrate = useMutation({
+    mutationFn: (name: string) => api.migrateContratVersion(spaceId, branchId, contract.key, name),
+    onSuccess: invalidate,
+  })
   return (
     <section className="panel stack stack-tight" aria-label={t('contratVersions')}>
       <div className="row">
         <p className="panel-label">{t('contratVersions')}</p>
         {editable ? (
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => onDeposit(null)}>
-            {t('contratDepositVersion')}
-          </button>
+          <>
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => onDeposit(null)}>
+              {t('contratDepositVersion')}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={onPickRaw}>
+              {t('contratPickRaw')}
+            </button>
+          </>
         ) : null}
       </div>
-      <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+      {editable ? <ContractDropZone onFile={onDropFile} /> : null}
+      <ErrorList messages={[remove.error, migrate.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
       {contract.versions.length === 0 ? <p className="muted">{t('contratNoVersion')}</p> : null}
       {contract.versions.length > 0 ? (
         <div className="table-wrap">
@@ -281,6 +320,8 @@ function VersionsSection({
                   onShow={() => onShow(shown === v.name ? null : v.name)}
                   onReplace={() => onDeposit(v.name)}
                   onRemove={() => remove.mutate(v.name)}
+                  migrating={migrate.isPending && migrate.variables === v.name}
+                  onMigrate={() => migrate.mutate(v.name)}
                 />
               ))}
             </tbody>
@@ -300,6 +341,8 @@ function VersionRow({
   onShow,
   onReplace,
   onRemove,
+  migrating,
+  onMigrate,
 }: {
   version: ContratVersionItem
   shown: boolean
@@ -309,6 +352,8 @@ function VersionRow({
   onShow: () => void
   onReplace: () => void
   onRemove: () => void
+  migrating: boolean
+  onMigrate: () => void
 }) {
   const { t } = useTranslation()
   const [confirming, setConfirming] = useState(false)
@@ -344,6 +389,11 @@ function VersionRow({
             <button type="button" className="btn btn-sm" onClick={onReplace}>
               {t('contratReplace')}
             </button>
+          ) : null}
+          {editable && version.origin === 'raw' ? (
+            <BusyButton type="button" className="btn btn-sm" busy={migrating} busyText={t('contratMigrating')} onClick={onMigrate}>
+              {t('contratMigrate')}
+            </BusyButton>
           ) : null}
           {editable ? (
             confirming ? (
@@ -389,7 +439,14 @@ function VersionView({
   const showText = !readable || tab === 'text'
   return (
     <section className="panel oas" aria-label={t('contratVersionView', { name })}>
-      <p className="panel-label">{t('contratVersionView', { name })}</p>
+      <div className="row">
+        <p className="panel-label">{t('contratVersionView', { name })}</p>
+        {data ? (
+          <a className="btn btn-sm" href={api.contratVersionDownloadUrl(spaceId, branchId, contractKey, name)} download>
+            {t('contratDownload')}
+          </a>
+        ) : null}
+      </div>
       <ErrorList messages={version.error ? errorMessages(t, version.error) : []} />
       {data ? (
         <>
@@ -426,16 +483,12 @@ function VersionView({
   )
 }
 
-/** Lit un fichier choisi en texte (les contrats sont des fichiers texte). */
-function readFile(file: File): Promise<string> {
-  return file.text()
-}
-
 function DepositDialog({
   spaceId,
   branchId,
   contract,
   replacing,
+  initialFile,
   onClose,
   onDone,
 }: {
@@ -443,12 +496,14 @@ function DepositDialog({
   branchId: string
   contract: ContratDetail
   replacing: string | null
+  /** Déjà choisi par glisser-déposer sur la fiche : analysé à l'ouverture. */
+  initialFile?: PickedFile
   onClose: () => void
   onDone: (name: string) => void
 }) {
   const { t } = useTranslation()
   const invalidate = useInvalidate()
-  const [file, setFile] = useState<{ name: string; content: string } | null>(null)
+  const [file, setFile] = useState<PickedFile | null>(initialFile ?? null)
   const [analysis, setAnalysis] = useState<ContratVersionAnalysis | null>(null)
   const [name, setName] = useState(replacing ?? '')
   const [confirmReplace, setConfirmReplace] = useState(false)
@@ -460,6 +515,21 @@ function DepositDialog({
       if (!replacing) setName(result.suggested_name)
     },
   })
+  // Le fichier déposé sur la fiche est analysé une fois, à l'ouverture (par la même
+  // mutation que le fichier choisi dans la fenêtre).
+  const started = useRef(false)
+  const { mutate: analyzeFile } = analyze
+  useEffect(() => {
+    if (!initialFile || started.current) return
+    started.current = true
+    analyzeFile(initialFile)
+  }, [initialFile, analyzeFile])
+  const pick = (next: PickedFile) => {
+    setFile(next)
+    setAnalysis(null)
+    setConfirmReplace(false)
+    analyze.mutate(next)
+  }
   const exists = contract.versions.find((v) => v.name === name.trim())
   const replaces = exists !== undefined
   const deposit = useMutation({
@@ -484,23 +554,8 @@ function DepositDialog({
           <IconButton icon="close" label={t('close')} onClick={onClose} />
         </div>
         <p className="muted small">{t('contratDepositIntro', { format: t(`contratFormatLabel.${contract.format}`) })}</p>
-        <label className="field">
-          <span>{t('contratDepositFile')}</span>
-          <input
-            type="file"
-            aria-label={t('contratDepositFile')}
-            onChange={async (e) => {
-              const picked = e.target.files?.[0]
-              if (!picked) return
-              const content = await readFile(picked)
-              const next = { name: picked.name, content }
-              setFile(next)
-              setAnalysis(null)
-              setConfirmReplace(false)
-              analyze.mutate(next)
-            }}
-          />
-        </label>
+        <ContractDropZone onFile={pick} />
+        {file ? <p className="muted small mono">{file.name}</p> : null}
         <ErrorList messages={analyze.error ? errorMessages(t, analyze.error) : []} />
         {analysis ? (
           analysis.valid ? (
@@ -525,7 +580,12 @@ function DepositDialog({
                     setConfirmReplace(false)
                   }}
                 />
-                <span className="muted small">{t('contratVersionNameHelp')}</span>
+                <span className="muted small">
+                  {!replacing && analysis.suggested_from && name === analysis.suggested_name
+                    ? `${t(analysis.suggested_from === 'file' ? 'contratVersionFromFile' : 'contratVersionFromNext')} · `
+                    : ''}
+                  {t('contratVersionNameHelp')}
+                </span>
               </label>
               {blockedByRaw ? <p className="text-danger">{t('contratVersionTakenByRaw', { name: name.trim() })}</p> : null}
               {replaces && !blockedByRaw ? (
@@ -616,6 +676,10 @@ function DocumentsSection({
       await invalidate()
     },
   })
+  const migrate = useMutation({
+    mutationFn: (key: string) => api.migrateContratDocument(spaceId, branchId, contract.key, key),
+    onSuccess: invalidate,
+  })
   return (
     <section className="panel stack stack-tight" aria-label={t('contratDocuments')}>
       <div className="row">
@@ -626,7 +690,7 @@ function DocumentsSection({
           </button>
         ) : null}
       </div>
-      <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+      <ErrorList messages={[remove.error, migrate.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
       {contract.document_list.length === 0 ? <p className="muted">{t('contratNoDocument')}</p> : null}
       {contract.document_list.length > 0 ? (
         <div className="table-wrap">
@@ -650,6 +714,8 @@ function DocumentsSection({
                   removing={remove.isPending && remove.variables === d.key}
                   onShow={() => onShow(shown === d.key ? null : d.key)}
                   onRemove={() => remove.mutate(d.key)}
+                  migrating={migrate.isPending && migrate.variables === d.key}
+                  onMigrate={() => migrate.mutate(d.key)}
                 />
               ))}
             </tbody>
@@ -667,6 +733,8 @@ function DocumentRow({
   removing,
   onShow,
   onRemove,
+  migrating,
+  onMigrate,
 }: {
   document: ContratDocumentItem
   shown: boolean
@@ -674,6 +742,8 @@ function DocumentRow({
   removing: boolean
   onShow: () => void
   onRemove: () => void
+  migrating: boolean
+  onMigrate: () => void
 }) {
   const { t } = useTranslation()
   const [confirming, setConfirming] = useState(false)
@@ -702,6 +772,11 @@ function DocumentRow({
           <button type="button" className="btn btn-sm" disabled={!document.available} aria-pressed={shown} onClick={onShow}>
             {shown ? t('contratHide') : t('contratShow')}
           </button>
+          {editable && document.origin === 'raw' ? (
+            <BusyButton type="button" className="btn btn-sm" busy={migrating} busyText={t('contratMigrating')} onClick={onMigrate}>
+              {t('contratMigrate')}
+            </BusyButton>
+          ) : null}
           {editable ? (
             confirming ? (
               <>
@@ -757,6 +832,11 @@ function DocumentView({
       <div className="row">
         <p className="panel-label">{data?.subject ?? documentKey}</p>
         {data && !data.editable ? <span className="badge">{t('contratReadOnlyFromRaw')}</span> : null}
+        {data?.text ? (
+          <button type="button" className="btn btn-sm" onClick={() => downloadText(`${documentKey}.md`, data.text ?? '', 'text/markdown;charset=utf-8')}>
+            {t('contratDownload')}
+          </button>
+        ) : null}
         {editable && data?.editable ? (
           <button type="button" className="btn btn-sm" onClick={() => setWriting(true)}>
             {t('contratWriteDocument')}

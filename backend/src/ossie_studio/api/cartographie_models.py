@@ -96,6 +96,8 @@ class DrawingBody(BaseModel):
     graphique: dict[str, Any]
     nouvelles_relations: list[Any] = Field(default=[], alias="nouvellesRelations")
     objets: list[ObjectChangeBody] = []
+    # « Retirer les éléments disparus » (ticket c152f66b) : retirés avant l'écriture.
+    retirer_disparus: bool = False
 
 
 def _rules_name(path: str) -> str:
@@ -311,7 +313,13 @@ async def save_model(
 
     def write(root: Path) -> dict[str, Any]:
         created, warnings = save_drawing(
-            root, slug, body.modele, body.graphique, body.nouvelles_relations, changes=changes
+            root,
+            slug,
+            body.modele,
+            body.graphique,
+            body.nouvelles_relations,
+            changes=changes,
+            prune=body.retirer_disparus,
         )
         space = read_cartographie(root)
         return {

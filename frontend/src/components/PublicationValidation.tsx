@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { PublicationFile, PublicationFilter, PublicationProblem, PublicationState } from '../apiClient'
+import { definitionFilePage } from '../definitions/paths'
 
 // Page de publication (ticket 48618517) : la validation de la vue de la personne
 // (branche publiée + son brouillon), lue dans l'index. La page n'attend pas la passe :
@@ -32,6 +33,9 @@ export function documentPath(documentType: string | null, identity: Record<strin
       return text('slug') ? `/cartographie/modeles/${text('slug')}` : null
     case 'processus':
       return text('key') ? `/cartographie/processus/${text('key')}` : null
+    // Le diagramme ou l'annexe d'une séquence (ticket b81d7bf6) : la page de la séquence.
+    case 'sequence':
+      return text('key') ? `/cartographie/sequences/${text('key')}` : null
     case 'referentiel_modele':
     case 'referentiel_valeur':
       return text('referentiel') ? `/referentiels/${text('referentiel')}` : null
@@ -202,7 +206,8 @@ function FileRow({ file }: { file: PublicationFile }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const errors = file.problems.some((p) => p.blocking)
-  const to = documentPath(file.document_type, file.identity)
+  // Une définition n'est pas un type de document du registre : sa fiche se lit dans son chemin.
+  const to = documentPath(file.document_type, file.identity) ?? definitionFilePage(file.path)
   const typePage = cartoTypePath(file)
   return (
     <Fragment>
@@ -244,9 +249,6 @@ function FileRow({ file }: { file: PublicationFile }) {
           ) : null}
           {file.problems.some((p) => p.published) ? (
             <span className="pub-published-note">{t('pubAlreadyPublished')}</span>
-          ) : null}
-          {file.status === 'warning' && file.path.match(/^sources\/[^/]+\/raw\//) ? (
-            <span className="pub-published-note">{t('pubRawNeverBlocks')}</span>
           ) : null}
         </td>
       </tr>

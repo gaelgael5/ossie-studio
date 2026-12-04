@@ -15,7 +15,8 @@ from httpx import AsyncClient
 from ossie_studio.governance.classification_resolve import RuleValue, classify
 from ossie_studio.governance.repo import Level, Scheme
 from ossie_studio.sources.explorer import clear_caches
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect
+from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_classification_rules import _files, _gdpr
 
 GDPR = Scheme(
@@ -62,7 +63,7 @@ def _fresh() -> None:
 @pytest.fixture
 async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     space = await make_api_space(client, app, tmp_path)
-    forge_edit(space, _files())
+    await forge_collect(space.app, space, _files())
     await _gdpr(space)
     rule = {
         "name": "Emails",
@@ -152,7 +153,7 @@ async def _explorer_classes(sp: ApiSpace) -> dict[str, list[dict[str, Any]]]:
     }
 
 
-async def test_retirer_puis_retablir_une_valeur_posee_par_regle(sp: ApiSpace) -> None:
+async def test_retirer_puis_retablir_une_valeur_posee_par_regle(sp: ApiSpace, app: FastAPI) -> None:
     removal = {
         "object": "app/customer.schema.yaml",
         "field": "Email",
@@ -179,7 +180,8 @@ async def test_retirer_puis_retablir_une_valeur_posee_par_regle(sp: ApiSpace) ->
     assert listing == [removal]
 
     # Recollecte (le raw change sur la forge) : le retrait tient.
-    forge_edit(
+    await forge_collect(
+        sp.app,
         sp,
         {
             "sources/app/raw/customer.schema.yaml": _files()["sources/app/raw/customer.schema.yaml"]

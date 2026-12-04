@@ -54,6 +54,12 @@ profil agent, qui lui donne `read_schema`, suffit.
 
 `version` : l'empreinte Git du fichier dans la branche lue (même calcul que la
 publication et que la cartographie).
+
+**Raw en base** (epic « Raw hors du dépôt de travail », ticket 69c297b7) : un schéma
+`raw` ne se lit plus dans le dépôt mais en base, par espace (`raw_documents.py`) ; même
+chemin, même schéma. Sa `version` est l'empreinte (sha256) de son contenu, la même que
+rendent `list_documents` et `read_document` ; il n'est jamais `unpublished` (raw ne
+dépend ni de la branche ni du brouillon).
 """
 
 from __future__ import annotations
@@ -82,6 +88,8 @@ from ossie_studio.cartographie.referentiel_links import (
     parse_extend,
 )
 from ossie_studio.drafts.store import git_blob_sha
+from ossie_studio.mcp_surface import internal_referentiels as internal
+from ossie_studio.mcp_surface import raw_documents
 from ossie_studio.mcp_surface.branch import (
     BranchArgs,
     BranchView,
@@ -97,7 +105,7 @@ from ossie_studio.mcp_surface.reads import asset_payload
 from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.referentiels.model import model_key
-from ossie_studio.referentiels.repo import MODEL_FILE, REFERENTIELS_DIR
+from ossie_studio.referentiels.repo import MODEL_FILE, REFERENTIELS_DIR, is_internal
 from ossie_studio.slugs import is_valid_slug
 from ossie_studio.sources.asset_files import extend_name, is_extend_name, load_asset
 from ossie_studio.sources.collect_core import RAW_DIR
@@ -314,10 +322,15 @@ class _File:
     extras: dict[str, Any]
 
 
-def _read_file(target: Target, resolved: bool) -> Callable[[Path], _File]:
+def _read_file(
+    target: Target, resolved: bool, hide_internal: bool = True
+) -> Callable[[Path], _File]:
     def read(root: Path) -> _File:
         file = root / target.path
         if not file.is_file():
+            raise PrimitiveError("schema_not_found", path=target.path)
+        # Référentiel à usage interne : introuvable pour un agent (ticket a1a25b99).
+        if hide_internal and target.kind == "referentiel" and is_internal(root, target.name):
             raise PrimitiveError("schema_not_found", path=target.path)
         data = file.read_bytes()
         if len(data) > MAX_SCHEMA_BYTES:
@@ -331,6 +344,20 @@ def _read_file(target: Target, resolved: bool) -> Callable[[Path], _File]:
         return _File(schema, git_blob_sha(data), extras)
 
     return read
+
+
+async def _read_raw(ctx: PrimitiveContext, bv: BranchView, target: Target) -> _File:
+    """Un schéma raw, lu en base (ticket 69c297b7) : mêmes refus que par fichier."""
+    found = await raw_documents.raw_object(ctx.conn, bv, target.source, target.name)
+    if found is None:
+        raise PrimitiveError("schema_not_found", path=target.path)
+    if len(found.content.encode("utf-8")) > MAX_SCHEMA_BYTES:
+        raise PrimitiveError("schema_too_large", path=target.path)
+    try:
+        schema = load_schema(found.content)
+    except SchemaReadError:
+        raise PrimitiveError("schema_invalid", path=target.path) from None
+    return _File(schema, found.checksum, {})
 
 
 def _effective(target: Target, file: Path, text: str, raw: Any) -> tuple[Any, dict[str, Any]]:
@@ -381,6 +408,8 @@ def _referentiel_links(file: Path) -> list[ReferentielLink]:
 
 
 def _unpublished(bv: BranchView, target: Target) -> bool:
+    if target.kind == "raw":
+        return False  # raw est par espace, en base : jamais du brouillon (ticket 69c297b7)
     if target.kind == "asset":
         # Un asset est non publié si son schéma ou son `.extend.yaml` l'est.
         folder, _, name = target.path.rpartition("/")
@@ -428,7 +457,11 @@ async def read_schema(ctx: PrimitiveContext, args: ReadSchemaArgs) -> dict[str, 
     target = designate(args)
     await _require(ctx, args, target)
     bv = await _open(ctx, args, target)
-    found = await bv.read(_read_file(target, args.resolved))
+    hide = not internal.agents_may_see_internal(ctx.caller)
+    if target.kind == "raw":
+        found = await _read_raw(ctx, bv, target)
+    else:
+        found = await bv.read(_read_file(target, args.resolved, hide))
     extras = found.extras
     if target.kind == "asset" and args.resolved:
         # L'enrichissement métier et le statut de l'asset : ce que rendait read_asset.

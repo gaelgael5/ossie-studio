@@ -41,7 +41,11 @@ import asyncpg
 import structlog
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ossie_studio.authz.paths import REFERENTIEL_INTERNAL_WRITE, referentiel_name, write_capability
+from ossie_studio.authz.paths import (
+    REFERENTIEL_INTERNAL_WRITE,
+    referentiel_name,
+    write_capabilities,
+)
 from ossie_studio.crypto import CryptoService
 from ossie_studio.doc_index.queue import WRITE_BATCH, request_pass
 from ossie_studio.doc_index.service import tree_listing
@@ -345,11 +349,11 @@ def _refuse(paths: list[str]) -> None:
 
 def forbidden_paths(archived: list[DraftObject], capabilities: set[str]) -> list[str]:
     """Les chemins de l'archive que la personne n'a pas le droit d'écrire (domaine sans
-    écran compris)."""
+    écran compris) : aucune des capacités qui permettent de l'écrire."""
     return [
         o.path
         for o in archived
-        if (capability := write_capability(o.path)) is None or capability not in capabilities
+        if not any(capability in capabilities for capability in write_capabilities(o.path))
     ]
 
 

@@ -43,10 +43,12 @@ OBJECTS_DIR = f"{CARTO_DIR}/objets"
 TYPE_SUFFIX = ".schema.yaml"
 OBJECT_SUFFIX = ".yaml"
 ARCHIMATE_KEY = "x-archimate"
-# Le standard du document qui détaille les objets du type (ticket 2b16e67b, epic DMN) :
-# liste fermée ; absente, le type n'a pas de document de détail. Chaque standard n'est
-# permis que sur certains types ArchiMate (`DETAIL_BASES`), et la clé est figée à la
-# création (la changer rendrait orphelins les fichiers de détail existants).
+# Les standards des documents qui détaillent les objets du type (ticket 2b16e67b, epic
+# DMN) : valeurs d'une liste fermée ; absente, le type n'a pas de document de détail.
+# Chaque standard n'est permis que sur certains types ArchiMate (`DETAIL_BASES`). Un type
+# peut en accepter plusieurs (ticket 2e089666) : `x-details` porte alors une liste ; une
+# valeur seule reste écrite telle quelle (`x-details: dmn`). On en ajoute ou en retire
+# après la création ; retirer un standard qui a des documents rattachés est refusé.
 DETAILS_KEY = "x-details"
 BPMN, DMN, SEQUENCE = "bpmn", "dmn", "sequence"
 DETAIL_STANDARDS = (BPMN, DMN, SEQUENCE)
@@ -64,6 +66,27 @@ DETAIL_BASES: dict[str, tuple[str, ...]] = {
 def details_allowed(archimate: str) -> tuple[str, ...]:
     """Les standards de détail permis sur un type ArchiMate, dans l'ordre de la liste."""
     return tuple(s for s in DETAIL_STANDARDS if archimate in DETAIL_BASES[s])
+
+
+def details_value(value: Any) -> tuple[str, ...] | None:
+    """`x-details` tel qu'écrit, en liste : une valeur seule (`dmn`, forme d'avant le
+    ticket 2e089666) ou une liste (`[bpmn, dmn]`). None : clé absente (ou vide). Une
+    valeur écrite à la main est gardée telle quelle, pour être signalée si elle n'est pas
+    attendue (jamais devinée)."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, list | tuple):
+        return tuple(str(v) for v in value)
+    return (str(value),)
+
+
+def ordered_details(value: Any) -> tuple[str, ...]:
+    """Des standards choisis (à l'écran, par l'API) : sans doublon, dans l'ordre de la
+    liste fermée ; une valeur inconnue suit, telle quelle, pour être refusée."""
+    given = [v.strip() for v in details_value(value) or ()]
+    known = [s for s in DETAIL_STANDARDS if s in given]
+    unknown = [v for v in dict.fromkeys(given) if v and v not in DETAIL_STANDARDS]
+    return tuple(known + unknown)
 
 
 # Écarts aux relations permises par ArchiMate, côté type source (ticket 2643fd8f) :
@@ -137,13 +160,16 @@ class CartoType:
     # touchés.
     disabled: dict[str, list[str]] = field(default_factory=dict)
     added: dict[str, list[str]] = field(default_factory=dict)
-    # `x-details` tel qu'écrit (« » : absent) ; une valeur hors liste est signalée.
-    details: str = ""
+    # `x-details` tel qu'écrit, en liste (ticket 2e089666) : None, clé absente ; une valeur
+    # hors liste est signalée.
+    details: tuple[str, ...] | None = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {"title": self.title, ARCHIMATE_KEY: self.archimate}
         if self.details:
-            doc[DETAILS_KEY] = self.details
+            # Une valeur seule s'écrit comme avant (`x-details: bpmn`) : les types d'un
+            # espace existant gardent leurs octets ; plusieurs, en liste.
+            doc[DETAILS_KEY] = self.details[0] if len(self.details) == 1 else list(self.details)
         doc["type"] = "object"
         if self.properties:
             doc["properties"] = self.properties
@@ -226,14 +252,8 @@ def parse_type(slug: str, text: str) -> CartoType:
         required=[str(r) for r in required] if isinstance(required, list) else [],
         disabled=disabled,
         added=added,
-        details=_text_value(data.get(DETAILS_KEY)),
+        details=details_value(data.get(DETAILS_KEY)),
     )
-
-
-def _text_value(value: Any) -> str:
-    """Une valeur écrite à la main, gardée telle quelle pour être signalée si elle
-    n'est pas attendue (jamais devinée)."""
-    return "" if value is None else str(value)
 
 
 def dump_type(ctype: CartoType) -> str:
@@ -264,12 +284,14 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
     for name in ctype.required:
         if name not in ctype.properties:
             problems.append(Problem(where, "required_unknown", field=name))
-    if ctype.details and ctype.details not in DETAIL_STANDARDS:
-        problems.append(Problem(where, "type_details_unknown", ctype.details, field=DETAILS_KEY))
-    elif ctype.details and ctype.archimate not in DETAIL_BASES[ctype.details]:
-        problems.append(
-            Problem(where, "type_details_not_allowed", ctype.archimate, field=DETAILS_KEY)
-        )
+    # Chaque standard de la liste (ticket 2e089666) : inconnu, ou non permis sur le type
+    # ArchiMate (signalé une fois, le type ArchiMate en cause).
+    not_allowed = Problem(where, "type_details_not_allowed", ctype.archimate, field=DETAILS_KEY)
+    for value in dict.fromkeys(ctype.details or ()):
+        if value not in DETAIL_STANDARDS:
+            problems.append(Problem(where, "type_details_unknown", value, field=DETAILS_KEY))
+        elif ctype.archimate not in DETAIL_BASES[value] and not_allowed not in problems:
+            problems.append(not_allowed)
     return problems
 
 

@@ -1,0 +1,9 @@
+{
+  "name": "etude-9b17aa42-lecteur-plantuml",
+  "private": true,
+  "description": "Démonstration de l étude 9b17aa42 : lecteur PlantUML sans serveur de rendu",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@plantuml/core": "1.2026.10"
+  }
+}

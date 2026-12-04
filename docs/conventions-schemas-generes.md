@@ -444,6 +444,18 @@ La **personnalisation de l'affichage** du module dans la vue « Application » :
 pour commencer, les **ancres des connecteurs** de chaque lien qui part du module
 (indexé par le `$id` du module d'arrivée).
 
+Depuis la bascule de raw en base (ticket 1e5b3664), deux choses sont séparées :
+
+- les **liens** du module se calculent à la lecture, depuis son schéma collecté (en
+  base) : ils suivent la dernière collecte, rien ne les écrit ;
+- seules les **ancres choisies** à l'écran sont gardées, travail humain dans le dépôt,
+  hors de raw : `sources/<source>/views/<clé du module>.view.yaml`, avec les seuls liens
+  dont une ancre a été déplacée (un lien remis à `auto` aux deux bouts perd son entrée,
+  et le fichier disparaît quand il n'en garde plus). Un `.view.yaml` resté sous `raw/`
+  n'est plus lu.
+
+Le fichier, quand il existe :
+
 ```yaml
 links:
   module-src-boutique-domain-boutique-domain.schema.yaml:
@@ -458,16 +470,12 @@ links:
 
 - `auto` = ancre calculée par la vue ; sinon `side` (`top`, `right`, `bottom`,
   `left`) et `at` (position le long du côté, de 0 à 1) ;
-- **jamais régénéré en entier** : à la collecte, les entrées d'un lien disparu
-  sont retirées, celles d'un lien nouveau ajoutées avec `auto`, les autres
-  gardées telles quelles ; le `.view` d'un module disparu est retiré avec lui ;
-  un `.view` illisible n'est jamais écrasé ;
+- la collecte n'écrit plus de `.view` : un lien disparu n'est plus affiché, un lien
+  nouveau prend `auto` ;
 - un `.view` absent n'empêche rien : la vue prend les valeurs par défaut ;
 - écrit dans le brouillon de la personne quand elle déplace une ancre à l'écran
   (ticket a1fd0663, capacité `sources:collect`) : **seule l'entrée du lien
-  change** ; « Ancre calculée » remet l'entrée à `from: auto, to: auto` (elle
-  n'est pas supprimée : la collecte suivante la recréerait et changerait le
-  fichier).
+  change** ; « Ancre calculée » retire l'entrée.
 
 ## Exception : `raw/docs/`
 

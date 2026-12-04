@@ -95,7 +95,7 @@ function summary(detail: boolean) {
   }
 }
 const OBJECTS = [
-  ['DEC-REMISE', 'Remise accordée', 'BusinessProcess', 'decision', 'Décision', 'dmn'],
+  ['DEC-REMISE', 'Remise accordée', 'BusinessProcess', 'decision', 'Décision', ['dmn']],
   ['OBJ-CLIENT', 'Client', 'BusinessObject', 'document-metier', 'Document métier', null],
   ['OBJ-PANIER', 'Panier', 'BusinessObject', 'document-metier', 'Document métier', null],
 ].map(([key, name, archimate, type, type_title, details]) => ({

@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { cartoRefPath } from '../apiClient'
-import type { CartoCatalog, CartoObjectSummary, CartoTypeSummary } from '../apiClient'
+import type { CartoCatalog, CartoObjectColumn, CartoObjectSummary, CartoTypeSummary } from '../apiClient'
 import { asciiLower } from '../slug'
 import { ArchimateIcon } from './ArchimateIcon'
 import { shortDate } from './dates'
 import { RelateDialog } from './RelateDialog'
+import { ColumnCell, ColumnsMenu, DisplayIcons, FilterChips, FilterEditor, choices, useObjectColumns } from './ObjectFilters'
+import { type Condition, asCondition, compareColumn, filterObjects, prune, rawValue } from './objectFilters'
 
 // Onglet Objets de la Cartographie (ticket 6f71bcba) : les objets de l'espace en
 // vignettes, hors relations par défaut, avec une barre de filtre (nom ou clé, type
@@ -29,15 +31,25 @@ type Sort = 'name' | 'name_desc' | 'updated'
 type Display = 'cards' | 'list'
 type Grouping = 'none' | 'type'
 const VIEW_KEY = 'ossie.carto.objects.view'
+// Colonnes ajoutées et filtres avancés (ticket 7cbf87be) : gardés avec les autres choix.
+interface View {
+  display: Display
+  grouping: Grouping
+  sort: Sort
+  columns: string[]
+  filters: Condition[]
+}
 
-function readView(): { display: Display; grouping: Grouping; sort: Sort } {
-  const fallback = { display: 'cards' as Display, grouping: 'none' as Grouping, sort: 'name' as Sort }
+function readView(): View {
+  const fallback: View = { display: 'cards', grouping: 'none', sort: 'name', columns: [], filters: [] }
   try {
     const raw = JSON.parse(window.localStorage.getItem(VIEW_KEY) ?? '{}') as Record<string, unknown>
     return {
       display: raw.display === 'list' ? 'list' : 'cards',
       grouping: raw.grouping === 'type' ? 'type' : 'none',
       sort: raw.sort === 'name_desc' || raw.sort === 'updated' ? raw.sort : 'name',
+      columns: Array.isArray(raw.columns) ? raw.columns.filter((c): c is string => typeof c === 'string') : [],
+      filters: Array.isArray(raw.filters) ? raw.filters.map(asCondition).filter((c): c is Condition => c !== null) : [],
     }
   } catch {
     // Stockage indisponible (navigation privée…) : la vue par défaut, sans erreur.
@@ -45,7 +57,7 @@ function readView(): { display: Display; grouping: Grouping; sort: Sort } {
   }
 }
 
-function writeView(view: { display: Display; grouping: Grouping; sort: Sort }): void {
+function writeView(view: View): void {
   try {
     window.localStorage.setItem(VIEW_KEY, JSON.stringify(view))
   } catch {
@@ -116,8 +128,28 @@ export function ObjectsTab({
   const [sort, setSortState] = useState<Sort>(initial.sort)
   const [display, setDisplayState] = useState<Display>(initial.display)
   const [grouping, setGroupingState] = useState<Grouping>(initial.grouping)
-  const remember = (next: Partial<{ display: Display; grouping: Grouping; sort: Sort }>) =>
-    writeView({ display, grouping, sort, ...next })
+  const [savedColumns, setColumnsState] = useState<string[]>(initial.columns)
+  const [savedFilters, setFiltersState] = useState<Condition[]>(initial.filters)
+  const remember = (next: Partial<View>) =>
+    writeView({ display, grouping, sort, columns: savedColumns, filters: savedFilters, ...next })
+  const setColumns = (next: string[]) => {
+    setColumnsState(next)
+    remember({ columns: next })
+  }
+  const setFilters = (next: Condition[]) => {
+    setFiltersState(next)
+    remember({ filters: next })
+    setShown(PAGE)
+  }
+  const extra = useObjectColumns(spaceId, branchId, true)
+  const known = useMemo(() => new Set((extra.data?.properties ?? []).map((p) => p.name)), [extra.data])
+  // Une propriété retirée d'un type fait tomber sa colonne et son filtre, sans erreur ;
+  // tant que les propriétés ne sont pas lues, les filtres attendent (rien n'est retiré).
+  const columns = extra.data ? prune(savedColumns, known) : []
+  const filters = extra.data ? prune(savedFilters, known) : []
+  const values = extra.data?.values ?? {}
+  const allChoices = extra.data ? choices(t, extra.data.properties, types) : undefined
+  const [columnSort, setColumnSort] = useState<{ prop: string; dir: 1 | -1 } | null>(null)
   const setSort = (next: Sort) => {
     setSortState(next)
     remember({ sort: next })
@@ -142,8 +174,13 @@ export function ObjectsTab({
   const elementTypes = types.filter((ty) => !relationTypes.has(ty.archimate))
   const needle = asciiLower(search.trim())
   const pool = type === RELATIONS_FILTER ? relations : type ? elements.filter((o) => o.type === type) : elements
-  const matching = pool.filter((o) => !needle || asciiLower(`${o.name} ${o.key}`).includes(needle))
+  const searched = pool.filter((o) => !needle || asciiLower(`${o.name} ${o.key}`).includes(needle))
+  const matching = filterObjects(searched, filters, values)
   const sorted = [...matching].sort((a, b) => {
+    if (columnSort && display === 'list') {
+      const byColumn = compareColumn(rawValue(a, columnSort.prop, values), rawValue(b, columnSort.prop, values), columnSort.dir)
+      if (byColumn !== 0) return byColumn
+    }
     if (sort === 'updated') return updatedOf(b).localeCompare(updatedOf(a)) || a.name.localeCompare(b.name)
     const order = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key)
     return sort === 'name_desc' ? -order : order
@@ -226,6 +263,15 @@ export function ObjectsTab({
               </button>
             ))}
           </div>
+          <FilterEditor all={allChoices} objects={pool} values={values} onAdd={(c) => setFilters([...filters, c])} />
+          {display === 'list' ? (
+            <ColumnsMenu
+              properties={extra.data?.properties}
+              columns={columns}
+              typeTitles={new Map(types.map((ty) => [ty.slug, ty.title]))}
+              onChange={setColumns}
+            />
+          ) : null}
           <span className="carto-object-count">
             {t('cartoObjectsCount', { count: elements.length })} · {t('cartoRelationsCount', { count: relations.length })}
           </span>
@@ -242,8 +288,18 @@ export function ObjectsTab({
             onClick={() => choose(RELATIONS_FILTER)}
           />
         </div>
+        {allChoices ? <FilterChips conditions={filters} all={allChoices} onRemove={(i) => setFilters(filters.filter((_, j) => j !== i))} /> : null}
       </div>
-      {objects.length > 0 && visible.length === 0 ? <p className="empty-note">{t('cartoObjectsNone')}</p> : null}
+      {objects.length > 0 && visible.length === 0 ? (
+        <div className="empty-note">
+          {t('cartoObjectsNone')}
+          {filters.length > 0 ? (
+            <button type="button" className="btn btn-sm" onClick={() => setFilters([])}>
+              {t('cartoFiltersClear')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {objects.length === 0 && !editable ? <p className="empty-note">{t('cartoObjectsEmpty')}</p> : null}
       {groups.map((group, index) => {
         const last = index === groups.length - 1
@@ -273,7 +329,17 @@ export function ObjectsTab({
                 {addCard}
               </div>
             ) : (
-              <ObjectTable objects={group.items} icons={icons} label={group.type ? t('cartoGroupOf', { type: group.title }) : t('cartoObjectsTable')} />
+              <DisplayIcons icons={extra.data?.icons}>
+                <ObjectTable
+                  objects={group.items}
+                  icons={icons}
+                  label={group.type ? t('cartoGroupOf', { type: group.title }) : t('cartoObjectsTable')}
+                  columns={columns.map((name) => extra.data?.properties.find((p) => p.name === name)).filter((p) => p !== undefined)}
+                  values={values}
+                  sort={columnSort}
+                  onSort={(prop) => setColumnSort((cur) => (cur?.prop === prop ? { prop, dir: cur.dir === 1 ? -1 : 1 } : { prop, dir: 1 }))}
+                />
+              </DisplayIcons>
             )}
           </section>
         )
@@ -301,7 +367,24 @@ export function ObjectsTab({
 }
 
 /** La vue en liste (ticket 4a168989) : une ligne ouvre la fiche. */
-function ObjectTable({ objects, icons, label }: { objects: CartoObjectSummary[]; icons: Map<string, string>; label: string }) {
+function ObjectTable({
+  objects,
+  icons,
+  label,
+  columns,
+  values,
+  sort,
+  onSort,
+}: {
+  objects: CartoObjectSummary[]
+  icons: Map<string, string>
+  label: string
+  /** Colonnes ajoutées (ticket 7cbf87be), triables par leur en-tête. */
+  columns: CartoObjectColumn[]
+  values: Record<string, Record<string, unknown>>
+  sort: { prop: string; dir: 1 | -1 } | null
+  onSort: (prop: string) => void
+}) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   if (objects.length === 0) return null
@@ -315,6 +398,14 @@ function ObjectTable({ objects, icons, label }: { objects: CartoObjectSummary[];
             <th>{t('cartoObjectType')}</th>
             <th>{t('cartoRelationsTitle')}</th>
             <th>{t('cartoListUpdated')}</th>
+            {columns.map((c) => (
+              <th key={c.name} aria-sort={sort?.prop === c.name ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+                <button type="button" className="btn-link" onClick={() => onSort(c.name)}>
+                  {c.title}
+                  {sort?.prop === c.name ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}
+                </button>
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>
@@ -344,6 +435,11 @@ function ObjectTable({ objects, icons, label }: { objects: CartoObjectSummary[];
               </td>
               <td>{o.relations}</td>
               <td className="mono muted small">{o.dates ? shortDate(o.dates.updated_at, i18n.resolvedLanguage) : '—'}</td>
+              {columns.map((c) => (
+                <td key={c.name}>
+                  <ColumnCell column={c} value={values[o.ref]?.[c.name]} />
+                </td>
+              ))}
             </tr>
           ))}
         </tbody>

@@ -6,8 +6,13 @@ décisions DMN (`cartographie_decisions.py`).
 Une séquence = un fichier Mermaid gardé tel quel et son annexe (voir
 `cartographie.sequence`), écrits dans le brouillon de la personne, sur toute branche. Les
 dates viennent de l'historique Git de la branche ; une séquence du seul brouillon n'en a
-pas encore. L'import PlantUML (conversion par le composant `urban-sequence`) et la
-vignette (parseur du paquet) viendront avec le composant.
+pas encore. Le PlantUML est converti en Mermaid dans le navigateur (`fromPlantUml` du
+composant `urban-sequence`) avant la vérification et l'import.
+
+Import depuis raw (ticket 4ddec033) : l'écran choisit un diagramme de séquence collecté
+(`/raw-explorer/diagrams`, `/raw-explorer/{source}/diagram`) et l'importe comme un
+fichier ; l'import en fait une **copie** (rien ne suit le diagramme de raw) et note son
+origine (source, chemin de la copie) dans l'annexe, sous `origine`.
 """
 
 from __future__ import annotations
@@ -33,10 +38,13 @@ from ossie_studio.cartographie.sequence import (
     DETAIL_KEY,
     FLOW,
     NAME_KEY,
+    ORIGIN_KEY,
     SEQUENCES_DIR,
     SequenceRead,
     annex_path,
     delete_sequence,
+    diagram_references,
+    item_references,
     list_sequences,
     new_annex,
     new_sequence_mermaid,
@@ -45,14 +53,17 @@ from ossie_studio.cartographie.sequence import (
     read_sequence,
     referenced_objects,
     save_sequence,
+    sequence_of,
     sequence_path,
     with_detail,
+    with_references,
 )
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
 from ossie_studio.slugs import slugify
+from ossie_studio.sources.diagrams import diagram_file
 from ossie_studio.spaces.workdir import WorkdirError
 
 router = APIRouter(prefix="/api/spaces/{space_id}/branches/{branch_id}/cartographie/sequences")
@@ -69,14 +80,25 @@ class SequenceBody(BaseModel):
     detail_of: str | None = None  # l'objet détaillé, `type/CLÉ` ou clé (facultatif)
 
 
+class OriginBody(BaseModel):
+    """D'où vient une séquence importée depuis raw : la source et le chemin de la copie
+    sous `raw/diagrams/` (ticket 4ddec033)."""
+
+    model_config = ConfigDict(extra="forbid")
+    source: str
+    path: str
+
+
 class ImportBody(SequenceBody):
     content: str = ""  # le fichier Mermaid, tel quel
+    origin: OriginBody | None = None  # import depuis raw
 
 
 class CheckBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = ""
     filename: str = ""
+    name: str = ""  # le nom proposé (titre d'un diagramme de raw) ; sinon celui du fichier
 
 
 class AttachBody(BaseModel):
@@ -121,8 +143,10 @@ def _summary(read: SequenceRead, space: Cartographie) -> dict[str, Any]:
             "name": read.key,
             "readable": False,
             "detail_of": None,
+            "origin": None,
             "participants_linked": 0,
             "messages_linked": 0,
+            "references_count": 0,
             "participants_count": 0,
             "messages_count": 0,
             "preview": None,
@@ -132,8 +156,11 @@ def _summary(read: SequenceRead, space: Cartographie) -> dict[str, Any]:
         "name": sequence.name or read.key,
         "readable": True,
         "detail_of": _end(space, sequence.detail_of),
+        "origin": sequence.origin,
         "participants_linked": sequence.participants_linked,
         "messages_linked": sequence.messages_linked,
+        # Les objets liés au diagramme entier (`diagram.references`, ticket d5c307a2).
+        "references_count": sequence.references_count,
         "participants_count": sequence.participants_count,
         "messages_count": sequence.messages_count,
         "preview": sequence.preview(),
@@ -211,13 +238,14 @@ async def check_import(
     body: CheckBody,
 ) -> dict[str, object]:
     """Les vérifications d'un fichier Mermaid avant import (rien n'est écrit) : un
-    `sequenceDiagram`, de taille raisonnable ; nom (celui du fichier) et clé proposés."""
+    `sequenceDiagram`, de taille raisonnable ; nom (celui donné, sinon celui du fichier)
+    et clé proposés."""
     stem = body.filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     try:
         read_model(_checked(body.content))
     except CartographieError as exc:
         return {"valid": False, "error": {"code": exc.code, **exc.detail}}
-    name = stem or "Séquence"
+    name = body.name.strip() or stem or "Séquence"
     return {"valid": True, "error": None, "name": name, "suggested_key": suggested_key(name)}
 
 
@@ -286,6 +314,19 @@ async def create_sequence(
     )  # fmt: skip
 
 
+def _origin(given: OriginBody | None) -> tuple[str, str] | None:
+    """L'origine d'un import depuis raw, contrôlée : une source valide et le chemin d'une
+    copie de diagramme (pas de `..`). Refus nommé « sequence_origin_invalid »."""
+    if given is None:
+        return None
+    source, path = given.source.strip(), given.path.strip()
+    try:
+        diagram_file(source, path)
+    except ValueError:
+        raise api_error(CartographieError("sequence_origin_invalid")) from None
+    return source, path
+
+
 @router.post("/importer", status_code=201)
 async def import_sequence(
     conn: ConnDep,
@@ -298,15 +339,17 @@ async def import_sequence(
     body: ImportBody,
 ) -> dict[str, object]:
     """Importe un fichier Mermaid produit par un autre outil : gardé tel quel ; le nom et
-    le rattachement vont dans l'annexe. Un fichier qui n'est pas un `sequenceDiagram` est
-    refusé ; rien n'est écrit."""
+    le rattachement vont dans l'annexe, et l'origine d'un diagramme choisi dans raw (une
+    copie : la séquence ne suit pas le diagramme). Un fichier qui n'est pas un
+    `sequenceDiagram` est refusé ; rien n'est écrit."""
     key, name = body.key.strip(), body.name.strip()
     if not name:
         raise api_error(CartographieError("sequence_name_missing"))
     detail = (body.detail_of or "").strip() or None
+    origin = _origin(body.origin)
 
     def write(root: Path) -> None:
-        annex = new_annex(name, _designation(root, detail))
+        annex = new_annex(name, _designation(root, detail), origin)
         save_sequence(root, key, _checked(body.content), annex, create=True)
 
     return await _write(
@@ -379,18 +422,36 @@ async def sequence_content(
     key: str,
 ) -> dict[str, object]:
     """Ce que reçoit l'éditeur à l'ouverture (`setSource({ mermaid, extend })` du
-    composant), et les objets et relations cités avec leur nom à jour."""
+    composant), les objets et relations cités avec leur nom à jour, et les objets liés au
+    diagramme entier (`diagram.references`, ticket d5c307a2) et aux items (`reference`,
+    ticket 481c0dc1) avec l'objet trouvé et son nom à jour, que l'éditeur applique.
+    L'annexe d'une séquence écrite avant le ticket 481c0dc1 arrive avec la référence
+    équivalente à la place de `objet` et `flux` (`with_references`) : le composant dessine
+    ses marqueurs ; le fichier ne change qu'à l'enregistrement."""
 
     def read(root: Path) -> dict[str, Any]:
         space = read_cartographie(root)
         found = read_sequence(root, key, space)
         mermaid = (root / found.path).read_text(encoding="utf-8", errors="replace")
         sequence = found.sequence
+        if sequence is None:
+            return {
+                "key": key,
+                "mermaid": mermaid,
+                "extend": None,
+                "references": [],
+                "diagram_references": [],
+                "item_references": [],
+            }
+        extend = with_references(sequence.annex, sequence, space)
+        opened = sequence if extend is sequence.annex else sequence_of(sequence.mermaid, extend)
         return {
             "key": key,
             "mermaid": mermaid,
-            "extend": sequence.annex if sequence else None,
-            "references": referenced_objects(sequence, space) if sequence else [],
+            "extend": extend,
+            "references": referenced_objects(opened, space),
+            "diagram_references": diagram_references(opened, space),
+            "item_references": item_references(opened, space),
         }
 
     return await _read_space(conn, crypto, user, workdir, space_id, branch_id, read)
@@ -417,6 +478,8 @@ def toolbox(space: Cartographie) -> dict[str, Any]:
                     {
                         "ref": obj.ref,
                         "key": obj.key,
+                        # Le type de la relation : la `reference` d'un message (`cle`, `type`).
+                        "type": obj.type,
                         "name": obj.name,
                         "source": obj.source,
                         "target": obj.target,
@@ -477,14 +540,19 @@ async def save_sequence_route(
     body: SaveBody,
 ) -> dict[str, object]:
     """Enregistre ce que rend l'éditeur : le Mermaid tel quel et l'annexe, après le
-    contrôle de toute séquence ; refusé sinon, rien n'est écrit. Le nom et le rattachement
-    absents de l'annexe rendue sont repris de l'annexe actuelle."""
+    contrôle de toute séquence ; refusé sinon, rien n'est écrit. Le nom, le rattachement et
+    l'origine (import depuis raw) absents de l'annexe rendue sont repris de l'annexe
+    actuelle. Les objets liés au diagramme (`diagram.references`) partent avec l'annexe :
+    écrits tels quels, retirés quand le composant n'a plus d'entrée `diagram` ; un objet
+    lié introuvable n'empêche pas l'écriture (ticket d5c307a2). Les liens des items
+    (`reference`) aussi ; une ancienne clé `objet` ou `flux` est convertie, et un lien
+    cassé déjà écrit dans le fichier n'empêche pas l'écriture (ticket 481c0dc1)."""
 
     def write(root: Path) -> None:
         extend = body.extend
         if extend is not None:
             current = read_annex(root, key) if (root / sequence_path(key)).is_file() else {}
-            for kept in (NAME_KEY, DETAIL_KEY):
+            for kept in (NAME_KEY, DETAIL_KEY, ORIGIN_KEY):
                 if kept not in extend and kept in current:
                     extend = {**extend, kept: current[kept]}
         save_sequence(root, key, _checked(body.mermaid), extend, create=False)

@@ -140,15 +140,25 @@ async def test_fusion_auto_pendant_la_publication(app: FastAPI, sp: ApiSpace) ->
     assert load_schema(forge_read(sp, OBJ) or "{}") == {"a": 9, "b": 2}
 
 
+def _refers_to(name: str) -> str:
+    """Un asset qui référence l'asset `name` : modifier ce dernier l'impacte (raw n'en
+    crée plus, ticket 1e5b3664)."""
+    return json.dumps({"properties": {"r": {"$ref": f"{name}.schema.yaml"}}})
+
+
 async def test_impact_en_attente_bloque(app: FastAPI, sp: ApiSpace) -> None:
-    forge_edit(sp, {"sources/s/raw/U.schema.yaml": "{}", "sources/s/assets/U.schema.yaml": "{}"})
-    await draft_write(app, sp, "sources/s/raw/U.schema.yaml", {"v": 2})
+    forge_edit(
+        sp,
+        {"sources/s/assets/U.schema.yaml": _refers_to("A"), "sources/s/assets/A.schema.yaml": "{}"},
+    )
+    await draft_write(app, sp, "sources/s/assets/A.schema.yaml", {"v": 2})
     await set_credential(app, sp)
     assert "impacts_pending" in await _readiness(app, sp)
 
 
 async def test_regle_d_or_erreur_preexistante_bloque_raw_jamais(app: FastAPI, sp: ApiSpace) -> None:
-    """Ticket d7139b17. Critère 2 : un schéma raw cassé ne bloque jamais. Critère 4 : une
+    """Ticket d7139b17. Critère 2 : un schéma raw cassé ne bloque jamais (ticket 1e5b3664 :
+    un raw resté dans le brouillon ne produit plus aucune entrée). Critère 4 : une
     erreur présente dans la version publiée, dans un fichier que la personne n'a pas
     touché, bloque quand même sa publication."""
     await draft_write(app, sp, OBJ, {"a": 1})
@@ -190,12 +200,11 @@ async def test_message_contient_les_decisions(app: FastAPI, sp: ApiSpace) -> Non
     forge_edit(
         sp,
         {
-            "sources/s/raw/U.schema.yaml": "{}",
-            "sources/s/assets/U.schema.yaml": "{}",
-            "sources/s/raw/Seul.schema.yaml": "{}",
+            "sources/s/assets/U.schema.yaml": _refers_to("A"),
+            "sources/s/assets/A.schema.yaml": "{}",
         },
     )
-    await draft_write(app, sp, "sources/s/raw/U.schema.yaml", {"v": 2})
+    await draft_write(app, sp, "sources/s/assets/A.schema.yaml", {"v": 2})
     await draft_write(app, sp, "sources/s/assets/Orphelin.schema.yaml", {"t": 1})
     await set_credential(app, sp)
     await sp.client.post(

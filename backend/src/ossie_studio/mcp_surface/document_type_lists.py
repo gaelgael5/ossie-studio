@@ -30,11 +30,21 @@ from ossie_studio.cartographie.diagram import (
     rule_slugs,
     rules_path,
 )
-from ossie_studio.cartographie.indexed import DECISION_FACT, PROCESS_FACT, IndexedCartographie
+from ossie_studio.cartographie.indexed import (
+    DECISION_FACT,
+    PROCESS_FACT,
+    SEQUENCE_FACT,
+    IndexedCartographie,
+)
 from ossie_studio.cartographie.indexed import TEXT_FACT as CARTO_TEXT_FACT
-from ossie_studio.cartographie.model import object_path, split_ref, type_path
+from ossie_studio.cartographie.model import object_path, object_ref, split_ref, type_path
 from ossie_studio.cartographie.process import process_keys, process_path, process_summary
-from ossie_studio.cartographie.sequence import list_sequences, sequence_summary
+from ossie_studio.cartographie.sequence import (
+    annex_path,
+    sequence_keys,
+    sequence_path,
+    sequence_summary,
+)
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.governance import classification_rules as classification_rule_service
@@ -65,14 +75,17 @@ from ossie_studio.mcp_surface.document_type_base import (
 )
 from ossie_studio.mcp_surface.document_type_stores import (
     ClassificationRuleStore,
-    ReadOnlyStore,
     TagRuleStore,
+    sequence_content,
     sequence_document,
     value_version,
 )
-from ossie_studio.parsers.application import MODULE_KIND, VIEW_SUFFIX, custom_links, extend_file
+from ossie_studio.parsers.application import (
+    MODULE_KIND,
+    extend_file,
+    is_view_name,
+)
 from ossie_studio.parsers.application import key_of as raw_key_of
-from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 from ossie_studio.referentiels import published
 from ossie_studio.referentiels.errors import ReferentielError
 from ossie_studio.referentiels.indexed import IndexedReferentiels
@@ -91,11 +104,9 @@ from ossie_studio.sources.asset_files import extend_name
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.curation import (
     CurationObject,
-    list_curation,
-    read_tri_rules,
     read_tri_rules_raw,
 )
-from ossie_studio.sources.explorer import SourceEntries, collect_source_entries
+from ossie_studio.sources.explorer import SourceEntries
 from ossie_studio.sources.explorer_application import (
     application_view,
     members_by_module,
@@ -105,6 +116,7 @@ from ossie_studio.sources.paths import (
     ASSETS_DIR,
     MANIFEST_FILENAME,
     SOURCES_DIR,
+    VIEWS_DIR,
     is_valid_source_slug,
     source_rel_dir,
 )
@@ -352,6 +364,12 @@ class _FileCarto:
             return {"readable": False}
         return decision_summary(text)
 
+    def sequence(self, key: str) -> tuple[dict[str, Any], str | None] | None:
+        """Le contenu d'une séquence telle qu'écrite et sa version (les deux fichiers)."""
+        # Les nombres se lisent aussi sur les anciennes clés : pas de conversion ici.
+        document = sequence_document(self.root, key, convert=False)
+        return None if document is None else (document.content, document.version)
+
     def version(self, path: str) -> str | None:
         return None  # celle du fichier, calculée par la liste
 
@@ -386,6 +404,28 @@ class _IndexCarto:
         if not isinstance(summary, dict):
             raise LookupError(f"{path} : décision non gardée par l'index")
         return summary
+
+    def sequence(self, key: str) -> tuple[dict[str, Any], str | None] | None:
+        """Comme `_FileCarto.sequence`, du texte exact que l'index garde des deux fichiers
+        (ticket b81d7bf6). Un fichier qui n'est pas en UTF-8 : la séquence est illisible et
+        l'index ne sait pas refaire sa version."""
+        found = self._snap.files.get(sequence_path(key))
+        if found is None:
+            return None
+        mermaid = self._sequence_text(sequence_path(key), found)
+        annex_found = self._snap.files.get(annex_path(key))
+        annex = "" if annex_found is None else self._sequence_text(annex_path(key), annex_found)
+        if mermaid is None or annex is None:
+            return {"mermaid": "", "extend": None}, None
+        return sequence_content(mermaid.encode("utf-8"), annex.encode("utf-8"))
+
+    @staticmethod
+    def _sequence_text(path: str, found: tuple[str, dict[str, Any] | None]) -> str | None:
+        facts = found[1] or {}
+        if SEQUENCE_FACT not in facts:
+            raise LookupError(f"{path} : séquence non gardée par l'index")
+        text = facts[SEQUENCE_FACT]
+        return text if isinstance(text, str) else None
 
     def version(self, path: str) -> str | None:
         found = self._snap.files.get(path)
@@ -544,27 +584,42 @@ SEQUENCE_DETAIL_OF = ListFilter(
 )
 
 
-def sequences(root: Path, query: ListQuery) -> list[Item]:
-    """Les diagrammes de séquence, lus dans les fichiers (le Mermaid n'est pas analysé :
-    nom, objet détaillé et liens viennent de l'annexe). La version d'un élément est celle
-    du document (les deux fichiers)."""
+def _resolved(space: MapView, value: Any) -> str | None:
+    """L'objet (`type/CLÉ`) que désigne `value` dans la cartographie (clé seule comprise)."""
+    found = space.find(value if isinstance(value, str) else None)
+    return object_ref(found[1].type, found[1].key) if found is not None else None
+
+
+def _sequences(provider: _Carto, query: ListQuery) -> list[Item]:
+    """Les diagrammes de séquence : le Mermaid lu par le parseur du paquet urban-sequence
+    (nombres de participants et de messages), nom, objet détaillé et liens lus dans
+    l'annexe. La version d'un élément est celle du document (les deux fichiers), et l'annexe
+    est un autre fichier du document (non publiée, la séquence l'est). Dans les fichiers ou
+    dans l'index (ticket b81d7bf6), par le même calcul."""
     wanted = _given(query, "detail_of")
-    space = read_cartographie(root) if wanted else None
-    target = space.resolve(str(wanted)) if space is not None else None
+    space = provider.space() if wanted else None
+    target = _resolved(space, str(wanted)) if space is not None else None
     out = []
-    for key in list_sequences(root):
-        document = sequence_document(root, key)
-        if document is None:
+    for key in sequence_keys(provider.files):
+        found = provider.sequence(key)
+        if found is None:
             continue
-        mermaid, extend = document.content["mermaid"], document.content["extend"]
+        content, version = found
+        mermaid, extend = content["mermaid"], content["extend"]
         summary = sequence_summary(mermaid, None if extend is None else dump_yaml(extend))
         if wanted:
             detail = summary.get("detail_of")
-            if space is None or space.resolve(detail) != (target or wanted):
+            if space is None or _resolved(space, detail) != (target or wanted):
                 continue
-        name = summary.get("name") or key
-        out.append(Item({"key": key}, name, document.path, summary, version=document.version))
+        # Le nom va dans l'élément (la clé à défaut) : la synthèse ne le remplace pas.
+        name = summary.pop("name", None) or key
+        path, related = sequence_path(key), (annex_path(key),)
+        out.append(Item({"key": key}, name, path, summary, version=version, related=related))
     return out
+
+
+sequences = _carto_on_files(_sequences)
+sequences_indexed = _carto_on_index(_sequences)
 
 
 # --- Référentiels -------------------------------------------------------------------------
@@ -743,7 +798,9 @@ def _sources_list(provider: _Provider, query: ListQuery) -> list[Item]:
 
 
 class _FileSources:
-    """Les sources d'une vue, lues dans les fichiers."""
+    """Les sources d'une vue, lues dans les fichiers : manifestes et règles de tri.
+    Rien de raw : raw vit en base (epic « Raw hors du dépôt de travail ») ; les listes
+    qui le lisent passent par l'index et la base (`_IndexSources`)."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -758,26 +815,14 @@ class _FileSources:
     def tri_rules_raw(self, source: str) -> list[dict[str, Any]]:
         return read_tri_rules_raw(self.root, source)
 
-    def curation(self, source: str, rules: Any, show_excluded: bool) -> list[CurationObject]:
-        return list_curation(self.root, source, rules, show_excluded)
-
-    def tri_rules(self, source: str) -> list[TriRule]:
-        return read_tri_rules(self.root, source)
-
-    def application(self, source: str) -> _Application:
-        return _Application.read(self.root, source)
-
-    def extension(self, path: str) -> dict[str, Any] | None:
-        file = self.root / path
-        return _functions_summary(file) if file.is_file() else None
-
     def version(self, path: str) -> str | None:
         return None  # celle du fichier, calculée par la liste
 
 
 class _IndexSources:
     """Les sources d'une vue, lues dans l'index des documents (ticket 4618ee38) : les
-    mêmes règles, nourries par les faits que l'index garde de chaque fichier."""
+    mêmes règles, nourries par les faits que l'index garde de chaque fichier ; raw y
+    vient de la base (`raw_documents.with_space_raw`, ticket 69c297b7)."""
 
     def __init__(self, snap: Snapshot) -> None:
         self.files = snap.files
@@ -842,14 +887,12 @@ class _Application:
         self,
         source: str,
         entries: SourceEntries,
-        read: Callable[[str], str | None] | None = None,
-        load: Callable[[str], dict[str, Any]] | None = None,
+        load: Callable[[str], dict[str, Any]],
     ) -> None:
         view = application_view(entries)
         modules: list[dict[str, Any]] = view["modules"]
         self.source, self.entries, self.modules = source, entries, modules
-        # Les `.extend.yaml` de `raw/` : leur texte (fichiers) ou déjà lus (index).
-        self._read = read or (lambda _name: None)
+        # Les `.extend.yaml` de `raw/`, déjà lus (faits de l'index, raw en base).
         self._load = load
         by_id = {m["id"]: m for m in modules}
         members = members_by_module(entries)
@@ -882,17 +925,6 @@ class _Application:
         self.titles = {m["title"].casefold(): m["file"] for m in modules}
 
     @classmethod
-    def read(cls, root: Path, source: str) -> _Application:
-        """La cartographie applicative d'une source, lue dans les fichiers."""
-        raw = root / source_rel_dir(source) / RAW_DIR
-
-        def text(name: str) -> str | None:
-            file = raw / name
-            return file.read_text(encoding="utf-8") if file.is_file() else None
-
-        return cls(source, collect_source_entries(root, source), read=text)
-
-    @classmethod
     def indexed(cls, source: IndexedSource) -> _Application:
         """La cartographie applicative d'une source, lue dans l'index des documents."""
         return cls(source.slug, source.entries(), load=source.extension_document)
@@ -920,9 +952,14 @@ class _Application:
         « Application » (`module_detail`) : (identité, contenu)."""
         out = []
         for module in self.modules:
-            detail = module_detail(self.entries, module["file"], self._read, self._load) or {}
+            detail = module_detail(self.entries, module["file"], _no_text, self._load) or {}
             out += [_entry_point(p, module) for p in detail.get("entry_points", [])]
         return out
+
+
+def _no_text(_name: str) -> str | None:
+    """Aucun texte de `.extend.yaml` à relire : `module_detail` lit leurs faits."""
+    return None
 
 
 def _entry_point(
@@ -957,18 +994,14 @@ def _extension_path(source: str, owner: str) -> str:
     return f"{source_rel_dir(source)}/{RAW_DIR}/{extend_file(raw_key_of(owner))}"
 
 
-def entry_points(root: Path, query: ListQuery) -> list[Item]:
-    """Ce que rendait `list_entry_points` (ticket 15c43ed1) : les points d'entrée d'une
-    source, filtrables par module, par état au contrat et par nature."""
-    return _entry_points(_FileSources(root), query)
-
-
 def entry_points_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
-    """`entry_points`, tirée de l'index des documents (ticket 4618ee38)."""
+    """Ce que rendait `list_entry_points` (ticket 15c43ed1) : les points d'entrée d'une
+    source, filtrables par module, par état au contrat et par nature ; tirée de l'index
+    des documents (ticket 4618ee38) et de raw en base (ticket 69c297b7)."""
     return _entry_points(_IndexSources(snap), query)
 
 
-def _entry_points(provider: _Provider, query: ListQuery) -> list[Item]:
+def _entry_points(provider: _IndexSources, query: ListQuery) -> list[Item]:
     wanted_module = _module_filter(query)
     status = _given(query, "contract_status")
     nature = _given(query, "kind")
@@ -1000,16 +1033,22 @@ def _entry_points(provider: _Provider, query: ListQuery) -> list[Item]:
     return out
 
 
-class EntryPointStore(ReadOnlyStore):
-    """Un point d'entrée, lu comme la liste le calcule (une entrée du `.extend.yaml` de
-    son porteur ; sa version est celle de son contenu)."""
-
-    def read(self, root: Path, location: Location) -> Document | None:
-        source = str(location.identity["source"])
-        for identity, content in _Application.read(root, source).entry_points():
-            if {"source": source, **identity} == dict(location.identity):
-                return Document(content, value_version(content), location.path or "")
+def entry_point_indexed(snap: Snapshot, location: Location) -> Document | None:
+    """Un point d'entrée lu comme `entry_points_indexed` le liste : depuis les faits de
+    l'index, raw compris (pris en base, ticket 69c297b7)."""
+    provider = _IndexSources(snap)
+    source = str(location.identity["source"])
+    if source not in provider.slugs():
         return None
+    return _entry_point_document(provider.application(source), location)
+
+
+def _entry_point_document(app: _Application, location: Location) -> Document | None:
+    source = str(location.identity["source"])
+    for identity, content in app.entry_points():
+        if {"source": source, **identity} == dict(location.identity):
+            return Document(content, value_version(content), location.path or "")
+    return None
 
 
 def _module_filter(query: ListQuery) -> Any:
@@ -1023,19 +1062,16 @@ def _module_filter(query: ListQuery) -> Any:
     return wanted
 
 
-def raw_schemas(root: Path, query: ListQuery) -> list[Item]:
+def raw_schemas_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
     """Ce que rendait `list_raw_schemas` : chaque schéma collecté, son nombre de champs
     et s'il est retenu en asset. Un module porte en plus ce que rendait `list_modules`
-    (ticket dcc52af7) ; filtres `kind` (nature de l'objet) et `module` (ses objets)."""
-    return _raw_schemas(_FileSources(root), query)
-
-
-def raw_schemas_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
-    """`raw_schemas`, tirée de l'index des documents (ticket 4618ee38)."""
+    (ticket dcc52af7) ; filtres `kind` (nature de l'objet) et `module` (ses objets).
+    Tirée de l'index des documents (ticket 4618ee38) et de raw en base (ticket
+    69c297b7)."""
     return _raw_schemas(_IndexSources(snap), query)
 
 
-def _raw_schemas(provider: _Provider, query: ListQuery) -> list[Item]:
+def _raw_schemas(provider: _IndexSources, query: ListQuery) -> list[Item]:
     wanted_kind = _given(query, "kind")
     wanted_module = _module_filter(query)
     out = []
@@ -1065,75 +1101,62 @@ def _raw_schemas(provider: _Provider, query: ListQuery) -> list[Item]:
     return out
 
 
-def _functions_summary(file: Path) -> dict[str, Any]:
-    try:
-        data = load_schema(file.read_bytes())
-    except SchemaReadError:
-        data = None
-    if not isinstance(data, dict):
-        return {"readable": False}
-    return {
-        "methods": len(data.get("methods") or []),
-        "functions": len(data.get("functions") or []),
-        "entry_point": isinstance(data.get("entryPoint"), dict),
-    }
-
-
-def module_views(root: Path, query: ListQuery) -> list[Item]:
-    """Les modules d'une source dont la vue a des ancres choisies (au moins un lien qui
-    n'est pas tout en `auto`) : le type de document `vue_module` (ticket 34bfd05b). Une
-    vue illisible n'est pas listée (sa lecture dit ce qui ne va pas)."""
-    provider = _FileSources(root)
+def module_views_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
+    """Les modules d'une source dont la vue a des ancres choisies (type `vue_module`),
+    tirés de l'index des documents et de raw en base (ticket 69c297b7) : les ancres
+    choisies d'une vue sont les faits `module_view` de son fichier sous `views/` (les
+    liens qui ne sont pas tout en `auto`, ticket 1e5b3664), son titre celui du schéma
+    du module en base."""
+    provider = _IndexSources(snap)
     wanted = query.identity.get("module")
     wanted_key = raw_key_of(wanted) if isinstance(wanted, str) else None
     out = []
     for source in _sources(provider, query):
-        directory = f"{source_rel_dir(source)}/{RAW_DIR}"
-        folder = root / directory
-        if not folder.is_dir():
-            continue
-        for file in sorted(folder.glob(f"*{VIEW_SUFFIX}")):
-            key = raw_key_of(file.name)
+        directory = f"{source_rel_dir(source)}/{VIEWS_DIR}"
+        prefix = f"{directory}/"
+        names = sorted(
+            path[len(prefix) :]
+            for path in snap.files
+            if path.startswith(prefix) and is_view_name(path[len(prefix) :])
+        )
+        for name in names:
+            key = raw_key_of(name)
             if wanted_key is not None and key != wanted_key:
                 continue
-            try:
-                chosen = custom_links(file.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError):
-                continue
+            path = f"{directory}/{name}"
+            chosen = sorted(str(a[0]) for a in _fact(snap, path, "module_view") or [])
             if not chosen:
                 continue
-            title = ""
-            schema = folder / f"{key}.schema.yaml"
-            if schema.is_file():
-                try:
-                    data = load_schema(schema.read_bytes())
-                    title = str(data.get("title") or "") if isinstance(data, dict) else ""
-                except SchemaReadError:
-                    title = ""
+            schema = f"{source_rel_dir(source)}/{RAW_DIR}/{key}.schema.yaml"
+            doc = (_fact(snap, schema, "raw_schema") or {}).get("doc")
+            title = str(doc.get("title") or "") if isinstance(doc, dict) else ""
             out.append(
                 Item(
                     {"source": source, "module": key},
                     title or key,
-                    f"{directory}/{file.name}",
-                    {"title": title, "anchors": len(chosen), "links": sorted(chosen)},
+                    path,
+                    {"title": title, "anchors": len(chosen), "links": chosen},
+                    version=provider.version(path),
                 )
             )
     return out
 
 
-def raw_extensions(root: Path, query: ListQuery) -> list[Item]:
-    """Les objets raw qui ont une extension (`<clé>.extend.yaml` : méthodes d'une classe,
-    fonctions libres d'un module), ce que lisait `get_functions` (ticket 2c069134).
-    Filtre `module` : les objets d'un module (la règle de l'Explorateur)."""
-    return _raw_extensions(_FileSources(root), query)
+def _fact(snap: Snapshot, path: str, role: str) -> Any:
+    found = snap.files.get(path)
+    return (found[1] or {}).get(role) if found is not None else None
 
 
 def raw_extensions_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
-    """`raw_extensions`, tirée de l'index des documents (ticket 4618ee38)."""
+    """Les objets raw qui ont une extension (`<clé>.extend.yaml` : méthodes d'une
+    classe, fonctions libres d'un module), ce que lisait `get_functions` (ticket
+    2c069134). Filtre `module` : les objets d'un module (la règle de l'Explorateur).
+    Tirée de l'index des documents (ticket 4618ee38) et de raw en base (ticket
+    69c297b7)."""
     return _raw_extensions(_IndexSources(snap), query)
 
 
-def _raw_extensions(provider: _Provider, query: ListQuery) -> list[Item]:
+def _raw_extensions(provider: _IndexSources, query: ListQuery) -> list[Item]:
     wanted_module = _module_filter(query)
     out = []
     for source in _sources(provider, query):
@@ -1163,18 +1186,14 @@ def _raw_extensions(provider: _Provider, query: ListQuery) -> list[Item]:
     return out
 
 
-def asset_schemas(root: Path, query: ListQuery) -> list[Item]:
-    """Ce que rendait `list_assets` : chaque asset retenu, orphelin ou non (son raw a
-    disparu), et la règle de tri qui l'écarte."""
-    return _asset_schemas(_FileSources(root), query)
-
-
 def asset_schemas_indexed(snap: Snapshot, query: ListQuery) -> list[Item]:
-    """`asset_schemas`, tirée de l'index des documents (ticket 4618ee38)."""
+    """Ce que rendait `list_assets` : chaque asset retenu, orphelin ou non (son raw a
+    disparu de la base), et la règle de tri qui l'écarte ; tirée de l'index des
+    documents (ticket 4618ee38) et de raw en base (ticket 8e38a05e)."""
     return _asset_schemas(_IndexSources(snap), query)
 
 
-def _asset_schemas(provider: _Provider, query: ListQuery) -> list[Item]:
+def _asset_schemas(provider: _IndexSources, query: ListQuery) -> list[Item]:
     out = []
     for source in _sources(provider, query):
         directory = source_rel_dir(source)

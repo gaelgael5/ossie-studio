@@ -59,6 +59,7 @@ describe('Blocs de l’écran de publication (ticket 9774a263)', () => {
     ...FILES,
     { path: 'sources/colis/raw/a.schema.yaml', state: 'created' },
     { path: 'governance/classifications/x.yaml', state: 'deleted' },
+    { path: 'contrats-imports/crm/contrat.yaml', state: 'created' },
   ]
 
   it('un bloc par domaine, dans l’ordre, tous repliés ; « Autres » pour le reste', () => {
@@ -66,6 +67,7 @@ describe('Blocs de l’écran de publication (ticket 9774a263)', () => {
     const heads = screen.getAllByRole('button', { name: /^Déplier / })
     expect(heads.map((h) => h.getAttribute('aria-label'))).toEqual([
       'Déplier Cartographie',
+      'Déplier Contrats d’import',
       'Déplier Gouvernance',
       'Déplier Sources',
       'Déplier Autres',

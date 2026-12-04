@@ -280,14 +280,14 @@ async def test_modele_incoherent_refuse_a_l_ouverture(space: ApiSpace) -> None:
         space,
         {
             "cartographie/modeles/boutique-applicatif.modele.yaml": MODEL.replace(
-                "elements: [APP-BOUTIQUE,", "elements: [APP-ABSENT, APP-BOUTIQUE,"
+                "elements: [APP-BOUTIQUE,", "elements: [APP-BOUTIQUE, APP-BOUTIQUE,"
             )
         },
     )
     answer = await space.client.get(_url(space, "/boutique-applicatif/hydrate"))
     assert (answer.status_code, answer.json()["error"]) == (409, "carto_model_invalid")
     [problem] = answer.json()["error_args"]["problems"]
-    assert (problem["code"], problem["detail"]) == ("model_key_without_document", "APP-ABSENT")
+    assert (problem["code"], problem["detail"]) == ("model_key_repeated", "APP-BOUTIQUE")
 
 
 async def test_boite_a_outils_objets_existants_par_type(space: ApiSpace) -> None:

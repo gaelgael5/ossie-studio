@@ -54,7 +54,7 @@ const OBJECTS = [
   ['ACT-CLIENT', 'Client', 'BusinessActor', 'acteur', 'Acteur'],
   ['ROL-VENDEUR', 'Vendeur', 'BusinessRole', 'role', 'Rôle'],
 ].map(([key, name, archimate, type, type_title]) => ({
-  key, name, archimate, type, ref: `${type}/${key}`, type_title, excerpt: '', properties: [], relations: 0, is_relation: false,
+  key, name, archimate, type, ref: `${type}/${key}`, type_title, details: archimate === 'BusinessProcess' ? ['bpmn'] : [], excerpt: '', properties: [], relations: 0, is_relation: false,
   source: null, target: null, path: 'p', dates: null, state: null,
 }))
 const CATALOG = {

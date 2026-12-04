@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from ossie_studio.drafts.validation import LoggedFinding, blocking, run_rules
+from ossie_studio.sources.raw_reads import RawState
 
 
 def _put(view: Path, rel: str, text: str) -> None:
@@ -40,20 +41,52 @@ def test_ref_casse_erreur(tmp_path: Path) -> None:
     _put(tmp_path, "sources/s/manifest.yaml", MANIFEST)
     _put(
         tmp_path,
-        "sources/s/raw/Order.schema.yaml",
+        "sources/s/assets/Order.schema.yaml",
         json.dumps({"properties": {"u": {"$ref": "User.schema.yaml"}}}),
     )
     findings = run_rules(tmp_path)
     assert [(f.rule, f.args) for f in findings] == [
-        ("broken_ref", {"target": "sources/s/raw/User.schema.yaml"})
+        ("broken_ref", {"target": "sources/s/assets/User.schema.yaml"})
+    ]
+
+
+def test_raw_reste_dans_le_depot_aucune_entree(tmp_path: Path) -> None:
+    """Ticket 1e5b3664 : un `sources/<source>/raw/` resté dans un dépôt d'avant l'epic
+    n'est lu par aucune règle (fichier illisible, `$ref` cassé) ; il ne rend pas non
+    plus valide le `$ref` d'un asset qui le vise."""
+    _put(tmp_path, "sources/s/manifest.yaml", MANIFEST)
+    _put(tmp_path, "sources/s/raw/Casse.schema.yaml", "title: [ouvert\n")
+    _put(
+        tmp_path,
+        "sources/s/raw/Order.schema.yaml",
+        json.dumps({"properties": {"u": {"$ref": "Absent.schema.yaml"}}}),
+    )
+    assert run_rules(tmp_path) == []
+    _put(
+        tmp_path,
+        "sources/s/assets/Order.schema.yaml",
+        json.dumps({"properties": {"u": {"$ref": "../raw/Order.schema.yaml"}}}),
+    )
+    assert [(f.rule, f.path, f.args) for f in run_rules(tmp_path)] == [
+        (
+            "broken_ref",
+            "sources/s/assets/Order.schema.yaml",
+            {"target": "sources/s/raw/Order.schema.yaml"},
+        )
     ]
 
 
 def test_asset_orphelin_avertissement(tmp_path: Path) -> None:
     _put(tmp_path, "sources/s/manifest.yaml", MANIFEST)
     _put(tmp_path, "sources/s/assets/Seul.schema.yaml", "{}")
-    findings = run_rules(tmp_path)
+    # Son objet n'existe pas dans le raw de l'espace, en base (ticket 8e38a05e).
+    findings = run_rules(tmp_path, raw=RawState())
     assert [(f.level, f.rule) for f in findings] == [("warning", "orphan_asset")]
+    # Présent en base, sans aucun fichier sous `raw/` dans la vue : rien à signaler.
+    present = RawState(files={"s": {"Seul.schema.yaml": "x"}})
+    assert run_rules(tmp_path, raw=present) == []
+    # État raw inconnu (règle non liée) : rien n'est affirmé.
+    assert run_rules(tmp_path) == []
 
 
 def test_contenu_sain_aucune_entree(tmp_path: Path) -> None:
@@ -74,7 +107,7 @@ def test_regle_d_or_une_erreur_preexistante_bloque(tmp_path: Path) -> None:
     _put(tmp_path, "sources/vieux/manifest.yaml", "slug: [cassé")
     _put(
         tmp_path,
-        "sources/s/raw/Order.schema.yaml",
+        "sources/s/assets/Order.schema.yaml",
         json.dumps({"properties": {"u": {"$ref": "X.schema.yaml"}}}),
     )
     _put(tmp_path, "sources/s/assets/Seul.schema.yaml", "{}")
