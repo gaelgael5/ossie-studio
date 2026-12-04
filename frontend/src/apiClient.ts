@@ -5123,6 +5123,24 @@ export const api = {
         vue: c.view,
       })}`,
     ),
+  // Export d'une séquence ou d'un processus (tickets d4cf683f, 9a7e6794) : même fenêtre
+  // et même réponse que pour un modèle ; `kind` = `sequences` ou `processus`.
+  cartoDiagramExportFormats: (spaceId: string, branchId: string, kind: 'sequences' | 'processus') =>
+    apiFetch<DiagramExportFormats>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/${kind}/export/formats`),
+  exportCartoDiagram: (
+    spaceId: string,
+    branchId: string,
+    kind: 'sequences' | 'processus',
+    key: string,
+    c: { format: string; genre: string; version: string },
+  ) =>
+    apiFetch<DiagramExport>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/${kind}/${encodeURIComponent(key)}/export?${new URLSearchParams({
+        format: c.format,
+        genre: c.genre,
+        version: c.version,
+      })}`,
+    ),
   getCartoModel: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<CartoModelSummary & { problems: CartoProblem[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}`,

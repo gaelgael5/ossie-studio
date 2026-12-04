@@ -307,7 +307,7 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
     expect(within(dialog).getByLabelText('Format')).toHaveValue('mermaid')
     expect(within(dialog).getByLabelText('Type')).toHaveDisplayValue('Flowchart (ArchiMate)')
     expect(within(dialog).getByLabelText('Version')).toHaveDisplayValue('Mermaid 11')
-    expect(await within(dialog).findByText(/1 élément\(s\), 0 relation\(s\)\. Non exporté : 2 notes\./)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/1 élément\(s\), 0 relation\(s\)\. Non exporté ou rendu au plus proche : 2 notes\./)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Télécharger boutique-applicatif-v1.mmd' })).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'copier' })).toBeInTheDocument()
     await user.selectOptions(within(dialog).getByLabelText('Version'), '10')
