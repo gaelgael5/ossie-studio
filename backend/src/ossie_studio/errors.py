@@ -615,6 +615,9 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_turn_failed",
     "companion_oauth_denied",
     "companion_oauth_failed",
+    # Catalogue des rôles d'agent (epic « Compagnons — lot 2 », ticket 35bdf5ea).
+    "companion_role_not_found",
+    "companion_role_label_taken",
     # Surveillance des branches (ticket ccb505f1) : intervalle sous le minimum.
     "watch_interval_too_short",
 )

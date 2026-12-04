@@ -2806,6 +2806,31 @@ export interface CompanionsAdmin {
   secret_category: string
 }
 
+/** Un rôle d'agent du catalogue (ticket 35bdf5ea) : un libellé, une description courte
+ * et des consignes (Markdown) données au compagnon au démarrage de sa session. */
+export interface CompanionRole {
+  id: string
+  label: string
+  description: string
+  instructions: string
+  /** Nombre d'utilisateurs qui ont choisi ce rôle. */
+  users: number
+  created_at: string
+  updated_at: string
+}
+
+export interface CompanionRoleInput {
+  label: string
+  description: string
+  instructions: string
+}
+
+export interface CompanionRolesAdmin {
+  roles: CompanionRole[]
+  /** Longueurs maximales de saisie, en caractères. */
+  limits: { label: number; description: number; instructions: number }
+}
+
 /** Un compagnon accepté, proposé à la personne connectée. */
 export interface CompanionAvailable {
   id: string
@@ -4278,6 +4303,20 @@ export const api = {
     apiFetch<CompanionsAdmin>(`/api/admin/companions/${encodeURIComponent(id)}/acceptance`, {
       method: 'PUT',
       body: JSON.stringify({ accepted }),
+    }),
+  // Catalogue des rôles d'agent (ticket 35bdf5ea), section du back-office des compagnons.
+  getCompanionRoles: () => apiFetch<CompanionRolesAdmin>('/api/admin/companion-roles'),
+  getCompanionRole: (id: string) => apiFetch<CompanionRole>(`/api/admin/companion-roles/${encodeURIComponent(id)}`),
+  createCompanionRole: (body: CompanionRoleInput) =>
+    apiFetch<CompanionRole>('/api/admin/companion-roles', { method: 'POST', body: JSON.stringify(body) }),
+  updateCompanionRole: (id: string, body: CompanionRoleInput) =>
+    apiFetch<CompanionRole>(`/api/admin/companion-roles/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteCompanionRole: (id: string) =>
+    apiFetch<{ ok: boolean; users: number }>(`/api/admin/companion-roles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     }),
   getCompanions: () => apiFetch<CompanionAvailable[]>('/api/companions'),
   getMyCompanions: () => apiFetch<MyCompanions>('/api/me/companions'),

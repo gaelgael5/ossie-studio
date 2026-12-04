@@ -47,6 +47,7 @@ from ossie_studio.api.classification_rules import (
 )
 from ossie_studio.api.classification_rules import router as api_classification_rules_router
 from ossie_studio.api.classifications import router as api_classifications_router
+from ossie_studio.api.companion_roles import router as api_companion_roles_router
 from ossie_studio.api.companions import router as api_companions_router
 from ossie_studio.api.companions_admin import router as api_companions_admin_router
 from ossie_studio.api.companions_me import router as api_companions_me_router
@@ -382,6 +383,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_agent_connections_router)
     app.include_router(api_companions_router)
     app.include_router(api_companions_admin_router)
+    app.include_router(api_companion_roles_router)
     app.include_router(api_companions_me_router)
     # Flux OIDC : navigations du navigateur (redirections), pas de l'API JSON.
     app.include_router(oidc_login_router)

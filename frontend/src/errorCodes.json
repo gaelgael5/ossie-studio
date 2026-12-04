@@ -583,5 +583,7 @@
   "companion_turn_failed",
   "companion_oauth_denied",
   "companion_oauth_failed",
+  "companion_role_not_found",
+  "companion_role_label_taken",
   "watch_interval_too_short"
 ]
