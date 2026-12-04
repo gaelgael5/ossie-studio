@@ -5,6 +5,7 @@ import { api, sessionCapabilities } from '../apiClient'
 import type { AppSetting } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
+import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { useSession } from '../hooks'
 
 // Page « Paramètres » (Réglages, ticket ae8fc4b6) : les paramètres généraux de
@@ -23,13 +24,8 @@ export function ParametersPage() {
   const settings = useQuery({ queryKey: ['app-settings'], queryFn: api.listSettings })
 
   return (
-    <main>
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">{t('parametersTitle')}</h1>
-          <p className="page-sub">{t('parametersSubtitle')}</p>
-        </div>
-      </div>
+    <PageMain>
+      <PageHeader breadcrumb={<SettingsCrumb />} title={t('parametersTitle')} subtitle={t('parametersSubtitle')} />
       <ErrorList messages={messages} />
       {notice ? <p role="status">{notice}</p> : null}
       <div className="panel">
@@ -71,7 +67,7 @@ export function ParametersPage() {
           </tbody>
         </table>
       </div>
-    </main>
+    </PageMain>
   )
 }
 

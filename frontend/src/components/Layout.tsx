@@ -12,7 +12,7 @@ import { Brand } from './Brand'
 import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
-import { SETTINGS_NAV, SETTINGS_PATH, type NavItem } from './settingsNav'
+import { ABOUT_NAV, SETTINGS_NAV, SETTINGS_PATH, type NavItem } from './settingsNav'
 import { OutdatedWatchesIndicator } from './BranchWatch'
 
 
@@ -106,11 +106,32 @@ export function Layout({ children }: { children: ReactNode }) {
         <CompanionDock>
           <div className="page">
             <BranchDraftBar />
+            <SettingsBackLink />
             {children}
           </div>
         </CompanionDock>
       </AppShell>
     </CompanionProvider>
+  )
+}
+
+/**
+ * Sur une page de réglage ouverte à part (pas en place sur la page « Réglages ») : un
+ * bouton de retour vers les réglages (Gael, 04/12/2026 : « dans la page on doit avoir un
+ * bouton de retour vers la page des réglages »). Posé ici une fois pour toutes ; seulement
+ * sur la page d'entrée du réglage, pas sur ses sous-pages, qui ont leur propre retour.
+ */
+function SettingsBackLink() {
+  const { t } = useTranslation()
+  const { pathname } = useLocation()
+  const own = SETTINGS_NAV.some((item) => !item.section && item.to === pathname.replace(/\/$/, ''))
+  if (!own) return null
+  return (
+    <div className="settings-back">
+      <Link to={SETTINGS_PATH} className="btn btn-sm">
+        {t('settingsBack')}
+      </Link>
+    </div>
   )
 }
 
@@ -126,6 +147,7 @@ function AppShell({ children }: { children: ReactNode }) {
 const OUTSIDE_BRANCH_PREFIXES = [
   SETTINGS_PATH,
   ...SETTINGS_NAV.filter((item) => !item.branch).map((item) => item.prefix),
+  ...ABOUT_NAV.map((item) => item.prefix),
   '/agent-connections',
   '/oauth/consent',
 ]
@@ -250,6 +272,7 @@ function AppNav({
   // Plus de menu « Réglages » dans le bandeau (Gael, 04/12/2026) : un lien du menu de
   // l'utilisateur mène à la page qui les rassemble tous.
   const hasSettings = SETTINGS_NAV.some((item) => can(item.capability))
+  const aboutItems = ABOUT_NAV.filter((item) => item.to && can(item.capability))
 
   return (
     <nav className="topnav" aria-label={t('appName')}>
@@ -335,6 +358,21 @@ function AppNav({
                 <Link to={SETTINGS_PATH} role="menuitem" onClick={() => setUserOpen(false)}>
                   {t('navSettings')}
                 </Link>
+              ) : null}
+              {/* Bloc « À propos » (Gael, 04/12/2026) : Historique et Licences, qui ne sont
+                  pas des réglages. Les Licences sont ouvertes à tous : le bloc n'est jamais vide. */}
+              {aboutItems.length > 0 ? (
+                <>
+                  <hr className="menu-sep" />
+                  <div className="menu-section-title" role="presentation">
+                    {t('navAbout')}
+                  </div>
+                  {aboutItems.map((item) => (
+                    <Link key={item.key} to={item.to as string} role="menuitem" onClick={() => setUserOpen(false)}>
+                      {t(item.key)}
+                    </Link>
+                  ))}
+                </>
               ) : null}
               {/* La langue vit dans le menu de l'utilisateur (ticket bce4852a, Gael :
                   « tu bascules le menu de langue dans le menu utilisateur »). Avant

@@ -7,7 +7,7 @@ import type { MailServer } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { useSession } from '../hooks'
 import { MailTemplates } from './MailTemplates'
@@ -98,7 +98,7 @@ export function MailServerPage() {
   const expected = data?.templates.expected ?? 0
   const readOnly = !canWrite
   return (
-    <main>
+    <PageMain>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('mailTitle')} subtitle={t('mailIntro')} />
       <ErrorList messages={server.error ? errorMessages(t, server.error) : failure ? errorMessages(t, failure) : []} />
       {notice && !failure ? <p role="status" className="info-note">{notice}</p> : null}
@@ -317,6 +317,6 @@ export function MailServerPage() {
           </section>
         </div>
       ) : null}
-    </main>
+    </PageMain>
   )
 }
