@@ -177,6 +177,29 @@ Thèmes 5 — répertoires thématiques (5c0bd047) :
 42. Un document local au thème se lit dans la Documentation et se rédige dans l'écran du
     thème. Faut-il pouvoir le rédiger aussi depuis la Documentation ?
 
+Modèles de messages — aperçu (demande du 4 décembre, voir plus bas) :
+43. Les onglets s'appellent « Aperçu » et « Technique ». Est-ce bon ?
+44. Les valeurs d'exemple sont « Camille Exemple », des liens en `ossie.example` et 60
+    minutes, les mêmes en français et en anglais. Préfères-tu la vraie durée réglée et la
+    vraie adresse de l'application ?
+45. « Compte déjà existant » a deux formes (compte avec mot de passe, compte d'un
+    fournisseur d'identité). L'aperçu ne montre que la première. Veux-tu voir les deux ?
+46. « Technique » montre le nom dans Listmonk, le sujet et la source HTML avec ses
+    variables. Faut-il autre chose (liste des variables, bouton copier) ?
+47. La liste montre les dix modèles d'Ossie, y compris ceux pas encore poussés, marqués
+    « (à synchroniser) ». Ou seulement ceux déjà dans Listmonk ?
+48. L'écran montre le modèle tel qu'Ossie le pousse, pas relu depuis Listmonk : une retouche
+    faite directement dans Listmonk ne se voit pas. Suffisant ?
+49. À l'ouverture, rien n'est choisi. Préfères-tu un modèle déjà affiché ?
+50. Le compteur « N modèle(s) synchronisé(s) sur M » ne compte plus un modèle modifié depuis
+    sa dernière synchronisation (avant, il comptait tout modèle déjà poussé). D'accord ?
+51. Les noms en clair : « Mail de test », « Confirmation d'inscription », « Compte déjà
+    existant », « Réinitialisation du mot de passe », « Connexion par un fournisseur
+    d'identité ». À corriger ?
+52. La liste fermée n'affiche que la culture (« Français ») : le message est rappelé dans un
+    titre juste dessous. Pour l'avoir dans la liste fermée elle-même, il faut un composant
+    de liste sur mesure. En veux-tu un ?
+
 ### Les questions à trancher en premier
 Trois d'entre elles changent le comportement ou touchent un point que le ticket demandait de
 ne pas décider seul :
@@ -185,6 +208,31 @@ ne pas décider seul :
 - **18** — une référence cassée avertit sans bloquer la publication.
 - **15** — déplacer un document de la Documentation casse les références des thèmes
   (signalées, pas réparées). Identité stable ou réparation automatique ?
+
+## Hors epics — modèles de messages : aperçu
+Demande de Gael en fin de session : « Dans les réglages sur les modèles de message, je
+voudrais la possibilité de voir les templates que je synchronise […] sélectionner le template
+dans une liste déroulante […] voir en décalé, un peu comme sur un arbre, les cultures prises
+en charge […] je vois le template final, et avec un onglet je vois le template en mode
+technique. » Confiée à un sous-agent, relue puis fusionnée (`b405150`, `337c68d`, fusion
+`31c9cd9`). **Pas de ticket docflow** pour cette demande.
+
+- **Écran** (Réglages › Serveur de mail › Modèles de messages) : une liste déroulante rangée
+  par message, ses cultures en retrait ; l'onglet « Aperçu » montre le mail tel que le
+  destinataire le verra, rempli avec des valeurs d'exemple ; l'onglet « Technique » montre
+  le nom dans Listmonk, le sujet et la source. Lecture seule, droit de lecture des réglages.
+- **État de chaque modèle** d'après l'empreinte rangée à la synchronisation : synchronisé,
+  modifié depuis, jamais poussé.
+- **Serveur** : `GET /api/mail/templates` et `GET /api/mail/templates/{message}/{langue}` ;
+  le rendu d'exemple vit à un seul endroit (`mail/preview.py`).
+- **Isolement** : l'aperçu est dans un cadre sans aucune permission. Vérifié dans Chromium
+  avec un mail volontairement hostile : aucun script exécuté, aucun formulaire envoyé,
+  aucune fenêtre ouverte.
+- **Limites dites par l'agent** : le rendu est un remplacement simple des variables, pas le
+  moteur de Listmonk ; aucun essai contre un vrai Listmonk ; contrôle dans Chromium seulement.
+- Vérifications après fusion : 50 tests backend ciblés, 44 tests frontend ciblés, `tsc`,
+  `eslint`, `ruff`, `mypy` propres. Les suites complètes de fin d'epic ont tourné **avant**
+  cette fusion.
 
 ## Pour la suite
 1. **Relecture par Gael** des douze tickets en review (six par epic), puis passage en Done —
