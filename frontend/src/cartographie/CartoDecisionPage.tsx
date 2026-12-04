@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
+import { BackLink } from '../navigation/origin'
 import { api, sessionCapabilities } from '../apiClient'
 import type { CartoAttachAdmitted, CartoDmnMissing, CartoDmnTool, CartoObjectSummary, CartoProblem } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
@@ -222,9 +223,8 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
         <div className="page-actions">
           {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <WikiHelp topic="dmn" />
-          <Link to={DECISIONS_TAB_PATH} className="btn">
-            {t('cartoBackToDecisions')}
-          </Link>
+          {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
+          <BackLink to={DECISIONS_TAB_PATH}>{t('cartoBackToDecisions')}</BackLink>
           {canWrite && data && !asking ? (
             <button
               type="button"

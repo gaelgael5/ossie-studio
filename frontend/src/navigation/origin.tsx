@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 
@@ -15,7 +15,8 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom'
 // porter une origine : les retours s'enchaînent.
 //
 // Pour brancher un écran : `OriginLink` (ou `withOrigin`) sur les liens qui en sortent,
-// `OriginBack` en haut de l'écran ouvert, et sa vue dans ses paramètres d'URL.
+// sa vue dans ses paramètres d'URL, et sur l'écran ouvert `OriginBack` en haut à gauche —
+// ou `BackLink` à la place de son bouton de retour, s'il en a déjà un.
 
 /** Le paramètre d'URL qui porte l'adresse d'origine. */
 export const ORIGIN_PARAM = 'retour'
@@ -89,6 +90,27 @@ export function OriginBack() {
   if (!origin) return null
   return (
     <Link to={origin.to} className="btn btn-sm origin-back" title={t('originBackTitle', { label: origin.label })}>
+      {t('originBackTo', { label: origin.label })}
+    </Link>
+  )
+}
+
+/**
+ * Le bouton de retour d'un écran qui en a déjà un (« ← Modèles ») : ouvert d'ailleurs, il
+ * ramène à l'origine ; ouvert depuis son menu, il reste ce qu'il était (`to`, `children`).
+ */
+export function BackLink({ to, className = 'btn', children }: { to: string; className?: string; children: ReactNode }) {
+  const { t } = useTranslation()
+  const origin = useOrigin()
+  if (!origin) {
+    return (
+      <Link to={to} className={className}>
+        {children}
+      </Link>
+    )
+  }
+  return (
+    <Link to={origin.to} className={className} title={t('originBackTitle', { label: origin.label })}>
       {t('originBackTo', { label: origin.label })}
     </Link>
   )

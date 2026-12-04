@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { BackLink } from '../navigation/origin'
 import { api, sessionCapabilities } from '../apiClient'
 import type { CartoProblem, CartoSequenceDetail, CartoSequenceObjectTool, CartoSequenceOrigin } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
@@ -363,9 +364,8 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
         <div className="page-actions">
           {editing && dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <WikiHelp topic="cartoSequences" />
-          <Link to={SEQUENCES_TAB_PATH} className="btn">
-            {t('cartoBackToSequences')}
-          </Link>
+          {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
+          <BackLink to={SEQUENCES_TAB_PATH}>{t('cartoBackToSequences')}</BackLink>
           {canWrite && data ? (
             <>
               <button type="button" className="btn" onClick={() => setAttaching(true)}>

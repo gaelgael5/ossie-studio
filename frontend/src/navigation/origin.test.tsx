@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
-import { OriginBack, OriginLink, originLabelKey, safeOrigin, withOrigin } from './origin'
+import { BackLink, OriginBack, OriginLink, originLabelKey, safeOrigin, withOrigin } from './origin'
 
 // Retour à l'endroit d'origine (ticket 0a5b6031) : le mécanisme générique.
 
@@ -44,6 +44,16 @@ function app(at: string) {
             </>
           }
         />
+        <Route
+          path="/cartographie/modeles/:slug"
+          element={
+            <>
+              <BackLink to="/cartographie/modeles">← Modèles</BackLink>
+              <Where />
+            </>
+          }
+        />
+        <Route path="/cartographie/modeles" element={<Where />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -111,5 +121,18 @@ describe('Retour à l’origine — écrans (ticket 0a5b6031)', () => {
   it('une origine hors de l’application est ignorée', () => {
     app('/contrats/CTR-A?retour=https%3A%2F%2Failleurs.example')
     expect(screen.queryByRole('link', { name: /←/ })).not.toBeInTheDocument()
+  })
+
+  it('un écran qui a déjà son bouton de retour : il ramène à l’origine, sinon reste ce qu’il était', async () => {
+    app('/cartographie/modeles/m1')
+    await userEvent.click(screen.getByRole('link', { name: '← Modèles' }))
+    expect(address()).toBe('/cartographie/modeles')
+  })
+
+  it('le même bouton, l’écran ouvert depuis la Documentation', async () => {
+    app('/cartographie/modeles/m1?retour=%2Fdocumentation%3Fq%3Da')
+    expect(screen.queryByRole('link', { name: '← Modèles' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: '← Documentation' }))
+    expect(address()).toBe('/documentation?q=a')
   })
 })

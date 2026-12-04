@@ -32,6 +32,7 @@ revenir à cette adresse restaure la vue : filtres, élément sélectionné, dé
 | `OriginLink` | un lien vers un autre écran, qui retient l'écran où l'on est et sa vue |
 | `withOrigin(to, origine)` | la même chose pour une adresse construite à la main |
 | `OriginBack` | le bouton « ← … », à poser en haut de l'écran ouvert ; rien sans origine |
+| `BackLink` | pour un écran qui a déjà son bouton de retour (« ← Modèles ») : il ramène à l'origine, sinon reste ce qu'il était |
 | `useOrigin()` | l'origine lue dans l'URL (pour y revenir après une suppression, par exemple) |
 | `useHere()` | l'adresse de l'écran où l'on est, vue comprise |
 | `ORIGIN_LABELS` | le nom affiché d'une origine, par préfixe d'adresse (`/documentation` → « Documentation ») ; un écran absent de la liste s'appelle « Retour » |
@@ -40,19 +41,30 @@ revenir à cette adresse restaure la vue : filtres, élément sélectionné, dé
 
 1. **L'écran d'origine** porte sa vue dans ses paramètres d'URL (voir
    `documentation/view.ts`) et utilise `OriginLink` pour ses liens sortants.
-2. **L'écran ouvert** pose `<OriginBack />` en haut à gauche. S'il réécrit ses paramètres
-   d'URL, il conserve `retour` (ne pas repartir d'une liste de paramètres vide).
+2. **L'écran ouvert** pose `<OriginBack />` en haut à gauche, ou remplace son bouton de
+   retour par `<BackLink>`. S'il réécrit ses paramètres d'URL, il conserve `retour` (ne pas
+   repartir d'une liste de paramètres vide). S'il navigue vers un écran voisin dont on
+   revient (fiche d'une relation), il transmet l'origine avec `withOrigin`.
 3. Ajouter le nom de l'écran d'origine dans `ORIGIN_LABELS` s'il doit être nommé.
 
 ## Ce qui est branché
 
-| Origine | Écran ouvert |
+Écrans d'origine (leurs liens sortants retiennent la vue) :
+
+| Origine | Vers |
 |---|---|
 | Documentation (document ou répertoire d'un contrat) | fiche d'un contrat |
 
-La Documentation affiche elle-même `OriginBack` : ouverte depuis un autre écran, elle y
-ramène. « Position dans la liste » : au retour, la ligne sélectionnée de l'arborescence est
-ramenée à l'écran.
+Écrans qui savent revenir à une origine :
 
-Les thèmes reprendront ce mécanisme pour les objets, modèles, séquences, processus et
-décisions de la cartographie.
+| Écran | Retour |
+|---|---|
+| fiche d'un contrat | `OriginBack` ; après suppression du contrat, retour à l'origine |
+| Documentation | `OriginBack` |
+| objet de cartographie | `BackLink` (« ← Retour aux objets ») ; l'origine suit le détour par la fiche d'une relation ; après suppression, retour à l'origine |
+| modèle, séquence, processus, décision | `BackLink` (« ← Modèles », « ← Séquences », …) |
+
+« Position dans la liste » : au retour, la ligne sélectionnée de l'arborescence est ramenée
+à l'écran.
+
+Les thèmes reprennent ce mécanisme : leurs éléments s'ouvrent avec `OriginLink`.

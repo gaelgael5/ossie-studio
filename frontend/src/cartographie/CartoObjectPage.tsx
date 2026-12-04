@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { objectProblemLine } from './problemLine'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { BackLink, useOrigin, withOrigin } from '../navigation/origin'
 import { api, sessionCapabilities } from '../apiClient'
 import type { ConditionState } from '../apiClient'
 import { type HistorySource, HistoryBlock } from './ValueHistory'
@@ -153,9 +154,9 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
       <ErrorList messages={errors} />
       {!ready && errors.length === 0 ? <p className="muted">{t('loading')}</p> : null}
       {detail.error ? (
-        <Link to={objectsListPath()} className="btn btn-sm">
+        <BackLink to={objectsListPath()} className="btn btn-sm">
           {t('cartoBackToObjects')}
-        </Link>
+        </BackLink>
       ) : null}
       {ready ? (
         <ObjectEditor
@@ -197,6 +198,9 @@ function ObjectEditor({
   const location = useLocation()
   const navState = location.state as { from?: { ref: string; name: string }; relateTo?: string } | null
   const from = navState?.from
+  // Ouvert depuis un autre écran (thème, Documentation — ticket 0a5b6031) : le retour y
+  // ramène, y compris après un détour par la fiche d'une relation.
+  const origin = useOrigin()
   const [relating, setRelating] = useState(false)
   const isNew = detail === null
   // Une cible créée à la volée depuis « Nouvelle relation » (Gael, 01/12) : la création
@@ -335,7 +339,7 @@ function ObjectEditor({
     onSuccess: async () => {
       // Objet supprimé : plus rien à enregistrer, la garde ne retient pas.
       release()
-      navigate(objectsListPath())
+      navigate(origin?.to ?? objectsListPath())
       void invalidate()
     },
   })
@@ -365,15 +369,15 @@ function ObjectEditor({
         <div className="carto-object-bar">
           {from ? (
             <>
-              <Link to={cartoObjectPath(from.ref)} className="btn btn-sm">
+              <Link to={withOrigin(cartoObjectPath(from.ref), origin?.to)} className="btn btn-sm">
                 {`← ${from.name}`}
               </Link>
               <span className="muted small">{t('cartoOpenedFrom')}</span>
             </>
           ) : (
-            <Link to={objectsListPath()} className="btn btn-sm">
+            <BackLink to={objectsListPath()} className="btn btn-sm">
               {t('cartoBackToObjects')}
-            </Link>
+            </BackLink>
           )}
           <div className="breadcrumb">
             {t('cartoTitle')} › <Link to={objectsListPath()}>{t('cartoTabObjects')}</Link> ›{' '}
@@ -1137,6 +1141,7 @@ function RelationRow({
   onPick: () => void
 }) {
   const navigate = useNavigate()
+  const origin = useOrigin()
   const { t } = useTranslation()
   // Ticket 710c0d8c : l'œil déplie sous la ligne la description de la relation (et non de
   // l'objet lié : correction de Gael du 30/11).
@@ -1144,7 +1149,7 @@ function RelationRow({
   const otherName = relation.other.name ?? relation.other.key ?? ''
   const documentation = relation.documentation?.trim() ?? ''
   // La fiche de la relation garde d'où l'on vient : son retour y ramène.
-  const open = () => navigate(cartoObjectPath(relation.ref), { state: { from } })
+  const open = () => navigate(withOrigin(cartoObjectPath(relation.ref), origin?.to), { state: { from } })
   return (
     <div className="carto-relation-item">
       <div
