@@ -114,6 +114,15 @@ module TypeScript ou Python ; absent pour une table ou un contrat),
 `@Column`, `Field(...)`…). Ces annotations serviront à relier une classe à sa
 table.
 
+## Objets Salesforce
+
+Un objet Salesforce (`x-engine: salesforce`, `x-kind: sobject`) suit ces conventions
+et une extension qui lui est propre — famille, types normalisés, relations, picklists,
+record types, objet partiel — décrite dans
+[Conventions des schémas Salesforce](conventions-schemas-salesforce.md). Le même
+validateur l'applique. Le format est le même que l'objet vienne d'une org ou d'un
+dépôt SFDX.
+
 ## Enrichissement humain (assets) : `<clé>.extend.yaml`
 
 Le travail humain d'un asset curé **n'est pas écrit dans son schéma** : il vit
