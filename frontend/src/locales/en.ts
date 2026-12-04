@@ -1234,6 +1234,25 @@ export const en = {
       'Virtual folder: the documents of this contract, shown here without being copied. They are added and removed from the contract.',
     documentationOpenContract: 'Open the contract',
     documentationContractDocumentMeta: 'Document of the contract “{{contract}}”',
+    // Thematic folders: the themes and all their elements (ticket 5c0bd047).
+    documentationThemesDirectory: 'Themes',
+    documentationVirtualThemesNote:
+      'Virtual folder: the themes of the space, one folder per theme. Their elements stay where they are; they are only shown here. Nothing can be created, moved or deleted in it.',
+    documentationVirtualThemeNote:
+      'Virtual folder: the elements of this theme, shown here without being copied or moved. They are added and removed from the theme.',
+    documentationOpenTheme: 'Open the theme',
+    documentationThemeMeta: 'Theme “{{theme}}”',
+    documentationThemeElementNote:
+      'This element stays where it is: the theme only keeps a shortcut to it. It opens in its own screen, and going back returns here.',
+    documentationThemeOpen: {
+      carto_objet: 'Open the object',
+      relation: 'Open the relation',
+      carto_modele: 'Open the model',
+      sequence: 'Open the sequence',
+      processus: 'Open the process',
+      decision: 'Open the decision',
+      documentation: 'Open the document',
+    },
     documentationProblems: 'Files the documentation does not recognise',
     documentationProblemsBadge: 'to fix',
     documentationProblemsCount_one: '{{count}} problem in this file',

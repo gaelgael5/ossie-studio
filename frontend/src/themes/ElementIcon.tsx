@@ -76,7 +76,9 @@ export interface Drawable {
   nature?: DocumentationNature
 }
 
-function shapeOf(element: Drawable): Shape {
+/** Le genre d'un élément qui n'est pas un document : celui de son pictogramme et de son
+ *  nom (`themeElementKind.<genre>`). */
+export function shapeOf(element: Drawable): Shape {
   if (!isThemeElementType(element.type) || element.type === 'documentation') return 'unknown'
   return element.type === 'carto_objet' && element.relation ? 'relation' : element.type
 }

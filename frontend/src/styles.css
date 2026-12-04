@@ -8331,3 +8331,9 @@ a.theme-row-label:hover {
   color: var(--muted);
   cursor: default;
 }
+/* Répertoires thématiques de l'arborescence Documentation (ticket 5c0bd047) : une
+   référence cassée ou non visible montre son identité, sans la couleur d'un lien. */
+.doc-tree-unlinked {
+  color: var(--muted);
+  font-weight: 400;
+}

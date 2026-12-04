@@ -6,6 +6,7 @@ import type { ThemeDetail, ThemeElement, ThemeLocalDocument } from '../apiClient
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { DialogFoot, DialogForm } from '../documentation/dialogs'
+import { DOCUMENTATION_QUERY } from '../documentation/paths'
 import { errorMessages } from '../errors'
 import { THEMES_QUERY } from './paths'
 
@@ -15,8 +16,9 @@ import { THEMES_QUERY } from './paths'
 // ouverte. Chaque confirmation dit ce qui part et ce qui reste : on ne supprime jamais un
 // élément référencé depuis un thème.
 
-/** Ce qu'une écriture sur un thème fait relire : les thèmes et le brouillon. */
-const INVALIDATED = [THEMES_QUERY, 'draft', 'draftChanges']
+/** Ce qu'une écriture sur un thème fait relire : les thèmes, le brouillon, et l'arborescence
+ *  de la Documentation, qui montre les thèmes en répertoires thématiques (ticket 5c0bd047). */
+const INVALIDATED = [THEMES_QUERY, 'draft', 'draftChanges', DOCUMENTATION_QUERY]
 
 export function useThemesRefresh(): () => Promise<unknown> {
   const queryClient = useQueryClient()

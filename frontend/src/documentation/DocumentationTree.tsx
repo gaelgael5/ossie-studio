@@ -2,13 +2,17 @@ import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DocumentationDocument } from '../apiClient'
 import { Icon } from '../components/IconButton'
-import { DirectoryIcon, NatureIcon } from './NatureIcon'
+import { EntryIcon, entryKind } from './EntryIcon'
+import { DirectoryIcon } from './NatureIcon'
 import { type TreeNode, parentOf, visibleNodes } from './tree'
+import { leadsNowhere } from './virtual'
 
 // L'arborescence de l'espace Documentation (ticket ecd59686) : les répertoires et les
 // documents, chacun avec son pictogramme. La racine est une ligne comme les autres : la
 // choisir montre ce qu'elle contient. Au clavier : flèches haut et bas d'une ligne à
 // l'autre, droite et gauche pour déplier et replier, Entrée pour ouvrir.
+// Dans un répertoire thématique (ticket 5c0bd047), une ligne montre un élément du thème,
+// document ou non : son pictogramme et son nom sont ceux de l'élément (`EntryIcon`).
 
 /** La clé d'une ligne : un document et un répertoire peuvent porter la même identité. */
 export function rowKey(kind: 'directory' | 'document', id: string): string {
@@ -24,8 +28,21 @@ export function linkUrl(document: DocumentationDocument): string {
 
 export function DocumentStateBadges({ document }: { document: DocumentationDocument }) {
   const { t } = useTranslation()
+  // Ligne d'un répertoire thématique (ticket 5c0bd047) : une référence qui ne mène nulle
+  // part le dit, avec les mots de l'écran du thème.
+  const exists = document.theme?.kind === 'element' ? document.theme.element.exists : true
   return (
     <>
+      {exists === false ? (
+        <span className="badge badge-danger" title={t('themeBrokenHint')}>
+          {t('themeBroken')}
+        </span>
+      ) : null}
+      {exists === null ? (
+        <span className="badge badge-muted" title={t('themeHiddenHint')}>
+          {t('themeHidden')}
+        </span>
+      ) : null}
       {document.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
       {document.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
       {/* Copie de raw (ticket b390e4c0) : l'original a changé, ou n'existe plus. */}
@@ -114,7 +131,8 @@ export function DocumentationTree({
     } else if (event.key === 'ArrowLeft' && node) {
       handled()
       if (node.kind === 'directory' && node.children.length > 0 && !closed.has(node.id)) onToggle(node.id, false)
-      else focus(rowKey('directory', parentOf(node.id)))
+      // Le répertoire d'une ligne : pas d'après son identité, qui peut porter des `/` de plus.
+      else focus(rowKey('directory', node.kind === 'document' ? node.document.directory : parentOf(node.id)))
     } else if (event.key === 'Enter' || event.key === ' ') {
       handled()
       if (node) open(node)
@@ -131,16 +149,16 @@ export function DocumentationTree({
     const indent = { paddingLeft: `${(level - 1) * 18}px` }
     if (node.kind === 'document') {
       const url = linkUrl(node.document)
+      // Une référence de thème qui ne mène nulle part : son identité, sans la couleur d'un lien.
+      const labelClass = `doc-tree-label${leadsNowhere(node.document) ? ' doc-tree-unlinked mono' : ''}`
       return (
         <li
           key={key}
           role="treeitem"
-          // Le nom de la ligne : son titre et sa nature (sans lui, une ligne porterait
-          // aussi le texte de tout ce qu'elle contient).
-          aria-label={t('documentationTreeDocument', {
-            title: node.title,
-            nature: t(`documentationNature.${node.document.nature}`),
-          })}
+          // Le nom de la ligne : son titre et sa nature — pour une ligne de thème, ce
+          // qu'est l'élément (sans lui, une ligne porterait aussi le texte de tout ce
+          // qu'elle contient).
+          aria-label={t('documentationTreeDocument', { title: node.title, nature: entryKind(t, node.document) })}
           aria-level={level}
           aria-selected={active}
           tabIndex={tabStop === key ? 0 : -1}
@@ -152,10 +170,10 @@ export function DocumentationTree({
         >
           <div className={`row carto-tree-row doc-tree-row${active ? ' active' : ''}`} style={indent}>
             <span className="carto-tree-toggle carto-tree-leaf" aria-hidden="true" />
-            <NatureIcon nature={node.document.nature} />
+            <EntryIcon document={node.document} />
             {url ? (
               <a
-                className="doc-tree-label"
+                className={labelClass}
                 href={url}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -169,7 +187,7 @@ export function DocumentationTree({
               </a>
             ) : (
               <span
-                className="doc-tree-label"
+                className={labelClass}
                 onClick={() => {
                   setFocused(key)
                   onOpenDocument(node.document)

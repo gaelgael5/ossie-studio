@@ -3177,7 +3177,19 @@ export interface DocumentationDocument {
   /** Document d'un contrat, montré dans un répertoire virtuel (ticket cdebc9cc) : posé
    *  par l'écran, jamais par le serveur. */
   contract?: { key: string; name: string; document: string }
+  /** Ligne d'un répertoire thématique (ticket 5c0bd047) : l'élément du thème qu'elle
+   *  montre. Posé par l'écran, jamais par le serveur. Pour un élément qui n'est pas un
+   *  document, `nature` ne dit rien : lire `natureOf` (`documentation/virtual.ts`). */
+  theme?: DocumentationThemeEntry
 }
+
+/** Ce que montre une ligne d'un répertoire thématique : une référence du thème (objet,
+ *  modèle, séquence, processus, décision, document) ou un de ses documents locaux. */
+export type DocumentationThemeEntry = {
+  /** Le thème : son slug et son label. */
+  slug: string
+  label: string
+} & ({ kind: 'element'; element: ThemeElement } | { kind: 'local'; document: ThemeLocalDocument })
 
 export interface DocumentationDocumentDetail extends DocumentationDocument {
   /** Le Markdown (vide pour un lien externe). */
@@ -3193,10 +3205,16 @@ export interface DocumentationDirectory {
   /** Nom affiché ; vide : le slug en tient lieu. */
   title: string
   state: 'created' | 'modified' | null
-  /** Répertoire virtuel (ticket cdebc9cc), posé par l'écran : « Contrats », ou un contrat. */
-  virtual?: 'contracts' | 'contract'
+  /** Répertoire virtuel, posé par l'écran : « Contrats », ou un contrat (ticket cdebc9cc) ;
+   *  « Thèmes », un thème, ou un de ses répertoires par type (ticket 5c0bd047). */
+  virtual?: 'contracts' | 'contract' | 'themes' | 'theme' | 'theme_type'
   /** Répertoire virtuel d'un contrat : sa clé. */
   contract?: string
+  /** Répertoire d'un thème, ou d'un de ses types : le slug du thème. */
+  theme?: string
+  /** Sa place parmi ses voisins quand ce n'est pas celle de son nom : les répertoires par
+   *  type d'un thème gardent l'ordre de l'écran du thème. */
+  order?: number
 }
 
 /** Un document d'un contrat, tel que l'arborescence de la Documentation le reçoit. */
@@ -3224,6 +3242,18 @@ export interface DocumentationTree {
   problems: DocumentationProblem[]
   /** Les contrats documentés ; vide sans le droit de lire l'espace Contrats. */
   contracts?: DocumentationContract[]
+  /** Les thèmes et leur contenu ; vide sans le droit de lire les thèmes. */
+  themes?: DocumentationTheme[]
+}
+
+/** Un thème tel que l'arborescence de la Documentation le reçoit (ticket 5c0bd047) : son
+ *  contenu a la forme de celui de l'écran du thème (`ThemeDetail`). */
+export interface DocumentationTheme {
+  slug: string
+  label: string
+  /** Toutes ses références, par type dans l'ordre des répertoires puis par identité. */
+  elements: ThemeElement[]
+  documents: ThemeLocalDocument[]
 }
 
 // Menu « Thèmes » (epic « Thèmes », ticket eae7f3df) : des répertoires thématiques de

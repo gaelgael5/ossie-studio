@@ -2,16 +2,28 @@ import { useTranslation } from 'react-i18next'
 import type { DocumentationDirectory, DocumentationDocument } from '../apiClient'
 import { contratPath } from '../contrats/paths'
 import { OriginLink } from '../navigation/origin'
+import { themePath } from '../themes/paths'
 import { DirectoryTrail } from './DocumentPane'
 import { DocumentStateBadges, linkUrl } from './DocumentationTree'
-import { DirectoryIcon, NatureIcon } from './NatureIcon'
+import { EntryIcon, entryKind } from './EntryIcon'
+import { DirectoryIcon } from './NatureIcon'
 import { type TreeNode, directoryTitle } from './tree'
+import { isThemeDirectory, leadsNowhere } from './virtual'
 
 // Un répertoire, à droite de l'arborescence (ticket ecd59686) : ce qu'il contient, en
 // liste — sous-répertoires puis documents, chacun avec son pictogramme. Les filtres de
 // l'arborescence s'y appliquent aussi. Un répertoire virtuel (ticket cdebc9cc) se lit
 // seulement : on n'y crée, ne renomme ni ne supprime rien ; celui d'un contrat mène au
-// contrat.
+// contrat, celui d'un thème au thème (ticket 5c0bd047) — le retour ramène ici.
+
+/** Ce que dit un répertoire virtuel de lui-même, selon ce qu'il montre. */
+const VIRTUAL_NOTES: Record<NonNullable<DocumentationDirectory['virtual']>, string> = {
+  contracts: 'documentationVirtualContractsNote',
+  contract: 'documentationVirtualContractNote',
+  themes: 'documentationVirtualThemesNote',
+  theme: 'documentationVirtualThemeNote',
+  theme_type: 'documentationVirtualThemeNote',
+}
 
 export function DirectoryPane({
   directory,
@@ -64,17 +76,20 @@ export function DirectoryPane({
             </OriginLink>
           </div>
         ) : null}
+        {directory?.theme ? (
+          <div className="row doc-pane-actions">
+            <OriginLink className="btn" to={themePath(directory.theme)}>
+              {t('documentationOpenTheme')}
+            </OriginLink>
+          </div>
+        ) : null}
       </div>
       {directory && !virtual ? (
         <p className="muted small doc-pane-meta">
           {t('documentationDirectory')} · <span className="mono">{`documentation/${directory.id}`}</span>
         </p>
       ) : null}
-      {virtual ? (
-        <p className="info-note">
-          {t(directory?.contract ? 'documentationVirtualContractNote' : 'documentationVirtualContractsNote')}
-        </p>
-      ) : null}
+      {directory?.virtual ? <p className="info-note">{t(VIRTUAL_NOTES[directory.virtual])}</p> : null}
       {content.length === 0 ? (
         <p className="empty-note">{t(filtered ? 'documentationDirectoryNoMatch' : 'documentationDirectoryEmpty')}</p>
       ) : (
@@ -106,7 +121,8 @@ export function DirectoryPane({
                     </td>
                     <td className="muted">
                       {t(node.directory?.virtual ? 'documentationVirtualDirectory' : 'documentationDirectory')} ·{' '}
-                      {t('documentationCountDocuments', { count: node.count })}
+                      {/* Un thème rassemble des éléments de tous types, pas seulement des documents. */}
+                      {t(isThemeDirectory(node.directory) ? 'themeCount' : 'documentationCountDocuments', { count: node.count })}
                     </td>
                   </tr>
                 ) : (
@@ -141,18 +157,19 @@ function DocumentRow({ document, onOpen }: { document: DocumentationDocument; on
     >
       <td>
         <span className="row doc-list-name">
-          <NatureIcon nature={document.nature} />
+          <EntryIcon document={document} />
           {url ? (
             <a className="link-strong" href={url} target="_blank" rel="noopener noreferrer">
               {document.title}
             </a>
           ) : (
-            <span className="link-strong">{document.title}</span>
+            <span className={leadsNowhere(document) ? 'mono doc-tree-unlinked' : 'link-strong'}>{document.title}</span>
           )}
           <DocumentStateBadges document={document} />
         </span>
       </td>
-      <td className="muted">{t(`documentationNature.${document.nature}`)}</td>
+      {/* Une référence cassée ou non visible : son badge l'a déjà dit. */}
+      <td className="muted">{leadsNowhere(document) ? '' : entryKind(t, document)}</td>
     </tr>
   )
 }
