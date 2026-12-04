@@ -8,9 +8,10 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 
 // Mon accès à un MCP du catalogue (ticket e1c4c9ae) : son état, et de quoi le brancher —
-// saisir un jeton (il devient un de mes secrets), ou choisir un secret que je peux
-// utiliser (le mien, ou un jeton partagé par l'administrateur). Le jeton n'est jamais
-// réaffiché : le serveur ne le rend pas.
+// « Se connecter » (OAuth : je m'identifie chez l'éditeur du MCP, le serveur garde la
+// connexion obtenue comme un de mes secrets), saisir un jeton (il devient un de mes
+// secrets), ou choisir un secret que je peux utiliser (le mien, ou un jeton partagé par
+// l'administrateur). Aucun jeton n'est jamais réaffiché : le serveur ne le rend pas.
 //
 // Le même bloc sert dans ma page de personnalisation et dans le back-office, où
 // l'administrateur branche son propre accès pour lire la liste des outils. Il n'est pas
@@ -41,14 +42,22 @@ export function McpAccessBadge({ state }: { state: CompanionMcpAccessState }) {
   return <span className={TONE[state] ?? 'badge'}>{t(`companionMcpAccessState.${state}`)}</span>
 }
 
+/** Le départ vers l'éditeur du MCP (isolé pour les tests, comme dans `ConsentPage`). */
+export const mcpNavigation = {
+  go: (url: string) => window.location.assign(url),
+}
+
 export function McpAccess({
   entry,
   data,
   onChanged,
+  returnTo = 'personalization',
 }: {
   entry: CompanionMcpEntry
   data: MyCompanionMcp
   onChanged: (next: MyCompanionMcp) => void
+  /** La page où le parcours OAuth me ramène. */
+  returnTo?: 'personalization' | 'admin'
 }) {
   const { t } = useTranslation()
   const id = useId()
@@ -62,7 +71,18 @@ export function McpAccess({
       onChanged(next)
     },
   })
+  // « Se connecter » : le serveur ouvre le parcours et rend l'adresse de l'éditeur, où
+  // le navigateur part ; le retour se fait sur cette page (`McpOAuthReturn`).
+  const connect = useMutation({
+    mutationFn: () => companionMcpApi.oauthStart(entry.id, returnTo),
+    onSuccess: ({ url }) => {
+      // L'éditeur est toujours en HTTPS (le serveur refuse le reste) : revérifié ici.
+      if (typeof url === 'string' && url.startsWith('https://')) mcpNavigation.go(url)
+    },
+  })
+  const failure = act.error ?? connect.error
   const { access } = entry
+  const viaOAuth = access.kind === 'oauth'
   const secrets = data.secrets ?? []
   const others = secrets.filter((s) => s.slug !== access.secret?.slug)
   const sendToken = () => {
@@ -76,10 +96,17 @@ export function McpAccess({
       <p className="muted small">{t(`companionMcpAccessHint.${access.state}`)}</p>
       {access.secret ? (
         <p className="small">
-          {t(access.secret.mine ? 'companionMcpAccessMine' : 'companionMcpAccessShared', { label: access.secret.label })}
+          {t(
+            viaOAuth
+              ? 'companionMcpAccessOAuth'
+              : access.secret.mine
+                ? 'companionMcpAccessMine'
+                : 'companionMcpAccessShared',
+            { label: access.secret.label },
+          )}
         </p>
       ) : null}
-      <ErrorList messages={act.error ? errorMessages(t, act.error) : []} />
+      <ErrorList messages={failure ? errorMessages(t, failure) : []} />
       {access.secret || entry.open ? (
         <div className="row">
           <BusyButton
@@ -106,8 +133,24 @@ export function McpAccess({
       {entry.open && !access.secret ? null : (
         <>
           <div className="field">
+            <span className="field-label">{t('companionMcpOAuth')}</span>
+            <div className="row">
+              <BusyButton
+                type="button"
+                className="btn btn-sm"
+                busy={connect.isPending}
+                busyText={t('companionMcpOAuthBusy')}
+                disabled={act.isPending}
+                onClick={() => connect.mutate()}
+              >
+                {t(viaOAuth ? 'companionMcpOAuthReconnect' : 'companionMcpOAuthConnect')}
+              </BusyButton>
+            </div>
+            <span className="field-hint">{t('companionMcpOAuthHint')}</span>
+          </div>
+          <div className="field">
             <label className="field-label" htmlFor={`${id}-token`}>
-              {t(access.secret ? 'companionMcpTokenReplace' : 'companionMcpToken')}
+              {t(access.secret && !viaOAuth ? 'companionMcpTokenReplace' : 'companionMcpToken')}
             </label>
             <div className="field-inline">
               <input

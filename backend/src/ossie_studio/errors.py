@@ -643,6 +643,14 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_mcp_secret_unavailable",
     "companion_mcp_token_required",
     "companion_mcp_token_invalid",
+    "companion_mcp_oauth_unsupported",
+    "companion_mcp_oauth_metadata_invalid",
+    "companion_mcp_oauth_client_required",
+    "companion_mcp_oauth_client_invalid",
+    "companion_mcp_oauth_registration_failed",
+    "companion_mcp_oauth_denied",
+    "companion_mcp_oauth_state",
+    "companion_mcp_oauth_failed",
     # Surveillance des branches (ticket ccb505f1) : intervalle sous le minimum.
     "watch_interval_too_short",
 )

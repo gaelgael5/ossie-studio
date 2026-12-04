@@ -1,9 +1,11 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../i18n'
 import type { CompanionMcpRemoteTool, CompanionMcpServer, MyCompanionMcp } from '../apiClient'
+import { mcpNavigation } from '../companion/McpAccess'
 import { CompanionMcpServers } from './CompanionMcpServers'
 
 // Ticket e1c4c9ae : MCP supplémentaires, section du back-office des compagnons —
@@ -47,8 +49,17 @@ type Fake = {
   ignored: number
 }
 
-/** Un faux serveur qui tient le catalogue, avec les mêmes refus que le vrai. */
-function setup(initial: CompanionMcpServer[] = [], capabilities = ['companions:read', 'companions:write']) {
+const CALLBACK = 'https://ossie.test/api/companion-mcp/oauth/callback'
+const EDITOR = 'https://as.test/authorize?client_id=app&state=abc'
+const OAUTH_SECRETS = [{ slug: 'notion-oauth', label: 'Application Notion' }]
+
+/** Un faux serveur qui tient le catalogue, avec les mêmes refus que le vrai. `at` :
+ * l'adresse de la page (le retour du parcours OAuth y laisse son résultat). */
+function setup(
+  initial: CompanionMcpServer[] = [],
+  capabilities = ['companions:read', 'companions:write'],
+  at = '/compagnons',
+) {
   const fake: Fake = { servers: [...initial], remote: [], ignored: 0 }
   const calls: { path: string; method: string; body?: Record<string, unknown> }[] = []
   const mine = (): MyCompanionMcp => ({
@@ -75,8 +86,10 @@ function setup(initial: CompanionMcpServer[] = [], capabilities = ['companions:r
       calls.push({ path, method, body })
       if (path === '/api/session') return reply(200, { user: { email: 'a@b.c', capabilities }, capabilities })
       if (path === MINE) return reply(200, mine())
+      if (path.startsWith(MINE) && path.endsWith('/oauth/start')) return reply(200, { url: EDITOR })
       if (!path.startsWith(ADMIN)) return reply(200, {})
-      if (path === ADMIN && method === 'GET') return reply(200, { servers: fake.servers, limits: LIMITS })
+      if (path === ADMIN && method === 'GET')
+        return reply(200, { servers: fake.servers, limits: LIMITS, callback_url: CALLBACK, oauth_secrets: OAUTH_SECRETS })
       if (path === ADMIN) {
         const url = String(body?.url ?? '')
         if (!url.startsWith('https://')) return reply(400, { error: 'companion_mcp_url_not_https', error_args: { max: 500 } })
@@ -117,12 +130,21 @@ function setup(initial: CompanionMcpServer[] = [], capabilities = ['companions:r
         })
       }
       if (action === 'tools') return store({ ...found, tools: body?.tools as CompanionMcpServer['tools'] })
-      return store({ ...found, label: String(body?.label), open_access: body?.open_access === true })
+      return store({
+        ...found,
+        label: String(body?.label),
+        open_access: body?.open_access === true,
+        oauth_client_id: String(body?.oauth_client_id ?? found.oauth_client_id ?? ''),
+        oauth_secret_slug:
+          body?.oauth_secret_slug === undefined ? found.oauth_secret_slug : String(body.oauth_secret_slug) || null,
+      })
     }),
   )
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <CompanionMcpServers />
+      <MemoryRouter initialEntries={[at]}>
+        <CompanionMcpServers />
+      </MemoryRouter>
     </QueryClientProvider>,
   )
   return { calls, fake }
@@ -131,7 +153,10 @@ function setup(initial: CompanionMcpServer[] = [], capabilities = ['companions:r
 const writes = (calls: { path: string; method: string; body?: Record<string, unknown> }[]) =>
   calls.filter((c) => c.path.startsWith(ADMIN) && c.method !== 'GET')
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('MCP supplémentaires (back-office)', () => {
   it('catalogue vide : rien à valider, rien au catalogue', async () => {
@@ -322,8 +347,75 @@ describe('MCP supplémentaires (back-office)', () => {
 
     expect(await screen.findByText('MCP « Notion (équipe) » enregistré.')).toBeInTheDocument()
     expect(writes(calls)).toEqual([
-      { path: `${ADMIN}/s1`, method: 'PUT', body: { label: 'Notion (équipe)', open_access: true } },
+      {
+        path: `${ADMIN}/s1`,
+        method: 'PUT',
+        // L'application OAuth, laissée vide, reste vide.
+        body: { label: 'Notion (équipe)', open_access: true, oauth_client_id: '', oauth_secret_slug: '' },
+      },
     ])
+  })
+
+  it('application OAuth : l’adresse de retour à déclarer, l’identifiant et le secret choisi par son slug', async () => {
+    const { calls } = setup([mcp()])
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Régler' }))
+    const panel = screen.getByRole('region', { name: 'MCP « Notion »' })
+    const app = within(panel).getByRole('group', { name: 'Application OAuth (facultatif)' })
+    expect(within(app).getByText(CALLBACK)).toBeInTheDocument()
+    // Le secret se choisit dans une liste (slug et libellé) : sa valeur ne se saisit pas ici.
+    expect(within(app).queryByLabelText('Secret de l’application')).toHaveProperty('tagName', 'SELECT')
+
+    await user.type(within(app).getByLabelText('Identifiant de l’application (client ID)'), ' app-notion ')
+    await user.selectOptions(within(app).getByLabelText('Secret de l’application'), 'Application Notion')
+    await user.click(within(panel).getByRole('button', { name: 'Enregistrer les réglages' }))
+
+    expect(await screen.findByText('MCP « Notion » enregistré.')).toBeInTheDocument()
+    expect(writes(calls)).toEqual([
+      {
+        path: `${ADMIN}/s1`,
+        method: 'PUT',
+        body: { label: 'Notion', open_access: false, oauth_client_id: 'app-notion', oauth_secret_slug: 'notion-oauth' },
+      },
+    ])
+  })
+
+  it('sans application réglée, l’enregistrement automatique obtenu est signalé', async () => {
+    setup([mcp({ oauth_registered: true })])
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Régler' }))
+    const panel = screen.getByRole('region', { name: 'MCP « Notion »' })
+    expect(within(panel).getByText(/Ossie-studio s’est enregistré lui-même auprès de l’éditeur/)).toBeInTheDocument()
+  })
+
+  it('« Se connecter » depuis la fiche : le retour ramènera au back-office', async () => {
+    const go = vi.spyOn(mcpNavigation, 'go').mockImplementation(() => {})
+    const { calls } = setup([mcp()])
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Régler' }))
+    const panel = screen.getByRole('region', { name: 'MCP « Notion »' })
+    const access = await within(panel).findByRole('group', { name: 'Mon accès à Notion' })
+
+    await user.click(within(access).getByRole('button', { name: 'Se connecter' }))
+
+    await waitFor(() => expect(go).toHaveBeenCalledWith(EDITOR))
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([
+      { path: `${MINE}/servers/s1/oauth/start`, method: 'POST', body: { return_to: 'admin' } },
+    ])
+  })
+
+  it('retour de l’éditeur : le message s’affiche et la fiche du MCP se rouvre', async () => {
+    setup([mcp()], undefined, '/compagnons?mcp_connected=s1')
+    const notice = await screen.findByRole('group', { name: 'Retour de la connexion au MCP' })
+    expect(await within(notice).findByText('Vous êtes connecté à « Notion ».')).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'MCP « Notion »' })).toBeInTheDocument()
+  })
+
+  it('retour de l’éditeur refusé : la raison s’affiche, aucune fiche ne s’ouvre', async () => {
+    setup([mcp()], undefined, '/compagnons?mcp_error=companion_mcp_oauth_denied')
+    const notice = await screen.findByRole('group', { name: 'Retour de la connexion au MCP' })
+    expect(within(notice).getByText(/refusée ou abandonnée chez l’éditeur du MCP/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'MCP « Notion »' })).not.toBeInTheDocument()
   })
 
   it('retirer du catalogue : le nombre d’utilisateurs qui l’ont activé est dit avant, et rappelé après', async () => {

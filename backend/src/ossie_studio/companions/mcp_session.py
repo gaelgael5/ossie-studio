@@ -10,7 +10,7 @@ conditions :
 2. la personne l'a **activée** ;
 3. l'administrateur y a coché **au moins un outil** ;
 4. l'**accès** de la personne est utilisable (serveur ouvert, ou secret qu'elle peut
-   encore utiliser) ;
+   encore utiliser ; une connexion OAuth échue est renouvelée ici si elle peut l'être) ;
 5. le serveur **répond** et **accepte** cet accès, vérifié ici même.
 
 Tout MCP qui échoue à l'une d'elles est **ignoré**, et la session s'ouvre quand même ;
@@ -37,9 +37,10 @@ import structlog
 
 from ossie_studio.auth.service import db_get_user_by_id
 from ossie_studio.companions.confirmations import Confirmations
-from ossie_studio.companions.mcp_access import Access, probe, resolve_access
+from ossie_studio.companions.mcp_access import RENEWABLE, Access, resolve_access
 from ossie_studio.companions.mcp_catalog import (
     CHECK_OK,
+    CHECK_UNREACHABLE,
     RESERVED_SESSION_NAME,
     VALIDATED,
     Activation,
@@ -48,6 +49,7 @@ from ossie_studio.companions.mcp_catalog import (
 )
 from ossie_studio.companions.mcp_client import SESSION_CHECK_TIMEOUT
 from ossie_studio.companions.mcp_net import McpUrlError, clean_url
+from ossie_studio.companions.mcp_oauth import checked_access, session_renewer
 from ossie_studio.companions.runtime import (
     Confirmer,
     ExternalConfirm,
@@ -62,6 +64,46 @@ from ossie_studio.secretstore.access import secret_actor
 log = structlog.get_logger(__name__)
 
 SESSION_NAME = re.compile(r"^x[0-9a-f]{8}$")
+
+# Temps laissé, à l'ouverture d'une session, à une connexion OAuth pour être renouvelée
+# puis vérifiée. Passé ce délai le MCP est ignoré pour cette session ; le renouvellement
+# entamé va à son terme en dehors d'elle (l'interrompre perdrait un jeton de
+# renouvellement déjà consommé chez l'éditeur).
+SESSION_RENEW_TIMEOUT = 15.0
+_FINISHING: set[asyncio.Future[tuple[Access, str]]] = set()
+
+
+def _settled(task: asyncio.Future[tuple[Access, str]]) -> None:
+    _FINISHING.discard(task)
+    if not task.cancelled():
+        task.exception()  # consommée : rien à en dire après coup
+
+
+async def _ready(
+    pool: asyncpg.Pool,
+    crypto: CryptoService,
+    user_id: uuid.UUID,
+    activation: Activation,
+    access: Access,
+) -> tuple[Access, str]:
+    """L'accès prêt à servir et ce que le serveur en dit, vérifié maintenant."""
+    checking = checked_access(
+        pool.acquire,
+        crypto,
+        user_id,
+        activation.server,
+        access,
+        max_seconds=SESSION_CHECK_TIMEOUT,
+    )
+    if access.kind != "oauth":
+        return await checking
+    task = asyncio.ensure_future(checking)
+    _FINISHING.add(task)
+    task.add_done_callback(_settled)
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), SESSION_RENEW_TIMEOUT)
+    except TimeoutError:
+        return access, CHECK_UNREACHABLE
 
 
 def _external(activation: Activation, access: Access) -> ExternalMcp | None:
@@ -106,7 +148,10 @@ async def load_external_mcp(
             access = await resolve_access(
                 conn, crypto, actor, activation.server, activation.secret_slug
             )
-            external = _external(activation, access) if access.usable else None
+            # Une connexion OAuth échue mais renouvelable reste candidate : elle est
+            # renouvelée ci-dessous, avant la vérification.
+            startable = access.usable or access.state == RENEWABLE
+            external = _external(activation, access) if startable else None
             if external is None:
                 log.info(
                     "companion_mcp_skipped",
@@ -119,21 +164,29 @@ async def load_external_mcp(
         return ()
     # Vérification auprès de chaque serveur, en parallèle et sans tenir de connexion à
     # la base : délai court, pour ne pas retarder l'ouverture de la session.
-    statuses = await asyncio.gather(
-        *(
-            probe(activation.server, access, max_seconds=SESSION_CHECK_TIMEOUT)
-            for activation, access, _ in candidates
-        )
+    results = await asyncio.gather(
+        *(_ready(pool, crypto, user.id, activation, access) for activation, access, _ in candidates)
     )
     async with pool.acquire() as conn:
-        for (activation, _, _), status in zip(candidates, statuses, strict=True):
-            await db_record_check(conn, user.id, activation.server.id, status)
+        for (activation, _, _), (_, status) in zip(candidates, results, strict=True):
+            if status:
+                await db_record_check(conn, user.id, activation.server.id, status)
     kept: list[ExternalMcp] = []
-    for (_, _, external), status in zip(candidates, statuses, strict=True):
-        if status == CHECK_OK:
-            kept.append(external)
-        else:
-            log.info("companion_mcp_skipped", server=external.name, reason=status)
+    for (activation, _, external), (access, status) in zip(candidates, results, strict=True):
+        if status != CHECK_OK or not access.usable:
+            log.info("companion_mcp_skipped", server=external.name, reason=status or access.state)
+            continue
+        if access.kind == "oauth" and access.secret is not None and access.token is not None:
+            # Le jeton du moment (renouvelé s'il le fallait), et de quoi en redonner un
+            # au moteur s'il échoit pendant la session.
+            external = dataclasses.replace(
+                external,
+                token=access.token,
+                renew=session_renewer(
+                    pool, crypto, user.id, activation.server.id, access.secret.slug, access.token
+                ),
+            )
+        kept.append(external)
     return tuple(kept)
 
 

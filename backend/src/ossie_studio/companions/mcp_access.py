@@ -17,17 +17,21 @@ Garde-fous :
 
 from __future__ import annotations
 
+import json
+import time
+import uuid
 from dataclasses import dataclass, field
+from typing import Any
 
 import asyncpg
 import structlog
 
 from ossie_studio.companions.mcp_catalog import (
+    ACCESS_CATEGORIES,
     CHECK_OK,
     CHECK_REFUSED,
     CHECK_UNREACHABLE,
     OAUTH_CATEGORY,
-    TOKEN_CATEGORY,
     TOKEN_FORM,
     Activation,
     McpServer,
@@ -50,18 +54,94 @@ EXPIRED = "expired"
 UNREACHABLE = "unreachable"
 
 READY = "ready"
+# Connexion OAuth dont le jeton d'accès est échu mais qui porte de quoi le renouveler :
+# `mcp_oauth.renew` la renouvelle au moment de s'en servir.
+RENEWABLE = "renewable"
+
+# Marge avant l'échéance : un jeton qui échoit dans la minute est déjà tenu pour échu.
+EXPIRY_MARGIN = 60
+
+
+@dataclass(frozen=True)
+class OAuthGrant:
+    """Ce que le serveur a obtenu pour une personne auprès d'un MCP : la valeur de son
+    secret `mcp_oauth`. Lié au MCP (`server_id`), à l'émetteur et à l'application qui
+    l'ont délivré — jamais à une adresse : les points d'accès sont redécouverts à chaque
+    usage, on ne fait pas confiance à ce qu'un secret de la personne en dirait."""
+
+    server_id: uuid.UUID
+    issuer: str
+    client_id: str
+    access_token: str = field(repr=False)
+    refresh_token: str | None = field(default=None, repr=False)
+    # Échéance du jeton d'accès (secondes depuis l'époque) ; None : non annoncée.
+    expires_at: float | None = None
+    scope: str | None = None
+
+    @property
+    def expired(self) -> bool:
+        return self.expires_at is not None and self.expires_at - EXPIRY_MARGIN <= time.time()
+
+    def dump(self) -> SecretValue:
+        return SecretValue(
+            json.dumps(
+                {
+                    "v": 1,
+                    "server_id": str(self.server_id),
+                    "issuer": self.issuer,
+                    "client_id": self.client_id,
+                    "access_token": self.access_token,
+                    "refresh_token": self.refresh_token,
+                    "expires_at": self.expires_at,
+                    "scope": self.scope,
+                }
+            )
+        )
+
+
+def parse_grant(value: SecretValue) -> OAuthGrant | None:
+    """La connexion OAuth rangée dans un secret ; None si la valeur n'en est pas une
+    (secret vidé ou réécrit). Ne lève pas, ne journalise rien de la valeur."""
+    try:
+        raw: Any = json.loads(value.reveal())
+        if not isinstance(raw, dict) or raw.get("v") != 1:
+            return None
+        access, refresh, expires = raw["access_token"], raw.get("refresh_token"), raw["expires_at"]
+        if not isinstance(access, str) or not TOKEN_FORM.fullmatch(access):
+            return None
+        if refresh is not None and (
+            not isinstance(refresh, str) or not TOKEN_FORM.fullmatch(refresh)
+        ):
+            return None
+        if expires is not None and (
+            isinstance(expires, bool) or not isinstance(expires, int | float)
+        ):
+            return None
+        scope = raw.get("scope")
+        return OAuthGrant(
+            server_id=uuid.UUID(str(raw["server_id"])),
+            issuer=str(raw["issuer"]),
+            client_id=str(raw["client_id"]),
+            access_token=access,
+            refresh_token=refresh,
+            expires_at=float(expires) if expires is not None else None,
+            scope=scope if isinstance(scope, str) else None,
+        )
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 @dataclass(frozen=True)
 class Access:
     """L'accès de la personne à un MCP, relu maintenant. `state` : `open`, `none`,
-    `missing`, ou `ready` (un jeton est disponible)."""
+    `missing`, `expired`, `renewable`, ou `ready` (un jeton est disponible)."""
 
     state: str
     # « token » (jeton saisi ou partagé) ou « oauth » (connexion obtenue par le serveur).
     kind: str = ""
     secret: Secret | None = None
     token: SecretValue | None = field(default=None, repr=False)
+    grant: OAuthGrant | None = field(default=None, repr=False)
 
     @property
     def usable(self) -> bool:
@@ -80,7 +160,7 @@ async def resolve_access(
     if secret_slug is None:
         return Access(OPEN if server.open_access else NONE)
     secret = await db_usable_secret(conn, actor, secret_slug)
-    if secret is None or secret.category != TOKEN_CATEGORY:
+    if secret is None or secret.category not in ACCESS_CATEGORIES:
         # Inconnu, d'un autre, partage retiré, ou d'une catégorie qui ne part pas vers
         # un MCP : la même réponse, qui ne dit rien du secret.
         return Access(MISSING)
@@ -89,11 +169,29 @@ async def resolve_access(
     except DecryptionFailedError:
         log.warning("companion_mcp_secret_unreadable", server_id=str(server.id))
         return Access(MISSING)
+    if secret.category == OAUTH_CATEGORY:
+        return _oauth_access(actor, server, secret, token)
     value = token.reveal().strip()
     if not TOKEN_FORM.fullmatch(value):
         # Vide, ou avec un caractère qui n'a pas sa place dans un en-tête HTTP.
         return Access(MISSING)
     return Access(READY, kind="token", secret=secret, token=SecretValue(value))
+
+
+def _oauth_access(
+    actor: SecretActor, server: McpServer, secret: Secret, value: SecretValue
+) -> Access:
+    """Une connexion OAuth ne sert qu'à la personne pour qui elle a été obtenue, et
+    qu'au MCP pour lequel elle l'a été : jamais partagée, jamais portée sur un autre."""
+    grant = parse_grant(value)
+    if secret.owner_id != actor.user_id or grant is None or grant.server_id != server.id:
+        return Access(MISSING)
+    if not grant.expired:
+        return Access(
+            READY, kind="oauth", secret=secret, token=SecretValue(grant.access_token), grant=grant
+        )
+    state = RENEWABLE if grant.refresh_token else EXPIRED
+    return Access(state, kind="oauth", secret=secret, grant=grant)
 
 
 def check_status(listing: ToolListing) -> str:
@@ -116,7 +214,7 @@ async def probe(server: McpServer, access: Access, *, max_seconds: float) -> str
 
 def view_state(access: Access, activation: Activation) -> str:
     """L'état affiché : celui de l'accès relu, précisé par la dernière vérification."""
-    if access.state in (NONE, MISSING):
+    if access.state in (NONE, MISSING, EXPIRED):
         return access.state
     checked = activation.check_status
     if access.state == OPEN:

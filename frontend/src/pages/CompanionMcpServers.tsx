@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { useSearchParams } from 'react-router-dom'
 import { companionMcpApi, sessionCapabilities } from '../apiClient'
 import type {
+  CompanionMcpAdmin,
   CompanionMcpLimits,
   CompanionMcpServer,
   CompanionMcpToolListing,
@@ -14,6 +16,7 @@ import { BusyButton } from '../components/BusyButton'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { ErrorList } from '../components/ErrorList'
 import { MY_MCP_KEY, McpAccess } from '../companion/McpAccess'
+import { McpOAuthReturn } from '../companion/McpOAuthReturn'
 import { useSession } from '../hooks'
 
 // MCP supplémentaires des compagnons (epic « Compagnons — lot 2 », ticket e1c4c9ae ;
@@ -37,7 +40,10 @@ export function CompanionMcpServers() {
   const queryClient = useQueryClient()
   const readOnly = !sessionCapabilities(useSession().data).includes('companions:write')
   const admin = useQuery({ queryKey: QUERY_KEY, queryFn: companionMcpApi.admin })
-  const [mode, setMode] = useState<Mode>(null)
+  // Retour de « Se connecter » lancé depuis une fiche : la fiche se rouvre.
+  const [params] = useSearchParams()
+  const returned = params.get('mcp_connected')
+  const [mode, setMode] = useState<Mode>(returned ? { kind: 'open', id: returned } : null)
   const [notice, setNotice] = useState('')
   const servers = admin.data?.servers ?? []
   const pending = servers.filter((s) => s.status === 'pending')
@@ -84,6 +90,7 @@ export function CompanionMcpServers() {
         ) : null}
       </div>
       <p className="muted small">{t('companionMcpAdminIntro')}</p>
+      <McpOAuthReturn labelOf={(id) => servers.find((s) => s.id === id)?.label} />
       <ErrorList messages={failure ? errorMessages(t, failure) : []} />
       {notice ? (
         <p role="status" className="info-note">
@@ -125,6 +132,8 @@ export function CompanionMcpServers() {
           key={target.id}
           server={target}
           limits={admin.data?.limits}
+          callbackUrl={admin.data?.callback_url}
+          oauthSecrets={admin.data?.oauth_secrets}
           readOnly={readOnly}
           onSaved={(text) => done(text, { kind: 'open', id: target.id })}
           onClose={() => show(null)}
@@ -472,12 +481,16 @@ function RemoveDialog({
 function ServerPanel({
   server,
   limits,
+  callbackUrl,
+  oauthSecrets,
   readOnly,
   onSaved,
   onClose,
 }: {
   server: CompanionMcpServer
   limits?: CompanionMcpLimits
+  callbackUrl?: string
+  oauthSecrets?: CompanionMcpAdmin['oauth_secrets']
   readOnly: boolean
   onSaved: (notice: string) => void
   onClose: () => void
@@ -486,10 +499,28 @@ function ServerPanel({
   const queryClient = useQueryClient()
   const [label, setLabel] = useState(server.label)
   const [open, setOpen] = useState(server.open_access)
+  // L'application OAuth enregistrée chez l'éditeur, quand il en demande une : son
+  // identifiant, et le secret de l'administrateur qui porte son secret (par son slug).
+  const savedClientId = server.oauth_client_id ?? ''
+  const savedSecret = server.oauth_secret_slug ?? ''
+  const [clientId, setClientId] = useState(savedClientId)
+  const [secretSlug, setSecretSlug] = useState(savedSecret)
   const save = useMutation({
-    mutationFn: () => companionMcpApi.update(server.id, { label, open_access: open }),
+    mutationFn: () =>
+      companionMcpApi.update(server.id, {
+        label,
+        open_access: open,
+        oauth_client_id: clientId.trim(),
+        oauth_secret_slug: secretSlug,
+      }),
     onSuccess: (saved) => onSaved(t('companionMcpAdminSaved', { label: saved.label })),
   })
+  const unchanged =
+    label === server.label &&
+    open === server.open_access &&
+    clientId.trim() === savedClientId &&
+    secretSlug === savedSecret
+  const oauthTitle = t('companionMcpAdminOAuthTitle')
   // Mon propre accès à ce serveur : c'est avec lui que la liste des outils est lue.
   const mine = useQuery({ queryKey: MY_MCP_KEY, queryFn: companionMcpApi.mine, enabled: !readOnly })
   const entry = mine.data?.catalog?.find((e) => e.id === server.id)
@@ -531,6 +562,53 @@ function ServerPanel({
           <span>{t('companionMcpAdminOpenAccess')}</span>
         </label>
         <span className="field-hint">{t('companionMcpAdminOpenAccessHint')}</span>
+        <div className="stack-tight" role="group" aria-label={oauthTitle}>
+          <h4 className="field-label">{oauthTitle}</h4>
+          <p className="muted small">{t('companionMcpAdminOAuthIntro')}</p>
+          {callbackUrl ? (
+            <p className="small">
+              {t('companionMcpAdminOAuthCallback')} <code className="mono">{callbackUrl}</code>
+            </p>
+          ) : null}
+          <div className="field">
+            <label className="field-label" htmlFor="companion-mcp-oauth-client">
+              {t('companionMcpAdminOAuthClientId')}
+            </label>
+            <input
+              id="companion-mcp-oauth-client"
+              className="input mono"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={limits?.client_id}
+              value={clientId}
+              disabled={readOnly}
+              onChange={(e) => setClientId(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="companion-mcp-oauth-secret">
+              {t('companionMcpAdminOAuthSecret')}
+            </label>
+            <select
+              id="companion-mcp-oauth-secret"
+              className="select"
+              value={secretSlug}
+              disabled={readOnly}
+              onChange={(e) => setSecretSlug(e.target.value)}
+            >
+              <option value="">{t('companionMcpAdminOAuthSecretNone')}</option>
+              {(oauthSecrets ?? []).map((secret) => (
+                <option key={secret.slug} value={secret.slug}>
+                  {secret.label}
+                </option>
+              ))}
+            </select>
+            <span className="field-hint">{t('companionMcpAdminOAuthSecretHint')}</span>
+          </div>
+          {server.oauth_registered && !savedClientId ? (
+            <p className="muted small">{t('companionMcpAdminOAuthRegistered')}</p>
+          ) : null}
+        </div>
         {!readOnly ? (
           <div className="actions">
             <BusyButton
@@ -538,7 +616,7 @@ function ServerPanel({
               className="btn"
               busy={save.isPending}
               busyText={t('companionMcpAdminSaveBusy')}
-              disabled={label === server.label && open === server.open_access}
+              disabled={unchanged}
             >
               {t('companionMcpAdminSave')}
             </BusyButton>
@@ -551,6 +629,7 @@ function ServerPanel({
           <McpAccess
             entry={entry}
             data={mine.data}
+            returnTo="admin"
             onChanged={(next) => void queryClient.setQueryData<MyCompanionMcp>(MY_MCP_KEY, next)}
           />
         </>

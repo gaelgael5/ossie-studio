@@ -40,6 +40,8 @@ SECRET_USAGES: tuple[SecretUsage, ...] = (
     # Jeton de flux GitLab d'un flux surveillé (ticket ccb505f1), libellé par sa source
     # ou son espace.
     SecretUsage("branch_watches", "feed_secret_slug", "branch_watch", "label"),
+    # Secret de l'application OAuth d'un MCP supplémentaire (ticket e1c4c9ae).
+    SecretUsage("companion_mcp_servers", "oauth_secret_slug", "companion_mcp", "label"),
 )
 
 # État que prend un usager éprouvé quand la valeur de son secret change : le

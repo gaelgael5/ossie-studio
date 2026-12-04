@@ -1,9 +1,11 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../../i18n'
 import type { CompanionMcpAccess, CompanionMcpEntry, CompanionMcpProposal, MyCompanionMcp } from '../../apiClient'
+import { mcpNavigation } from '../McpAccess'
 import { McpSection } from './McpSection'
 
 // Ticket e1c4c9ae : section « MCP supplémentaires » de la page de personnalisation —
@@ -54,10 +56,15 @@ type Fake = MyCompanionMcp & {
   /** Ce que le serveur MCP répond à la vérification d'un accès. */
   verdict: CompanionMcpAccess['state']
   proposeError?: { error: string; error_args: Record<string, unknown> }
+  /** Le refus du départ OAuth (« Se connecter »), s'il y en a un. */
+  oauthError?: { error: string; error_args: Record<string, unknown> }
 }
 
-/** Un faux serveur qui tient « mes MCP » ; chaque écriture rend la charge complète. */
-function setup(initial: Partial<MyCompanionMcp> = {}, onSubmit = vi.fn()) {
+const EDITOR = 'https://as.test/authorize?client_id=app&state=abc'
+
+/** Un faux serveur qui tient « mes MCP » ; chaque écriture rend la charge complète.
+ * `at` : l'adresse de la page (le retour du parcours OAuth y laisse son résultat). */
+function setup(initial: Partial<Fake> = {}, onSubmit = vi.fn(), at = '/companion-personalization') {
   const fake: Fake = { catalog: [], proposals: [], secrets: [], limits: LIMITS, verdict: 'ok', ...initial }
   const calls: { path: string; method: string; body?: Record<string, unknown> }[] = []
   const payload = (): MyCompanionMcp => ({
@@ -88,6 +95,7 @@ function setup(initial: Partial<MyCompanionMcp> = {}, onSubmit = vi.fn()) {
         return reply(200, payload())
       }
       const action = rest.join('/')
+      if (action === 'oauth/start') return fake.oauthError ? reply(400, fake.oauthError) : reply(200, { url: EDITOR })
       if (action === 'activation') patch(id, (e) => ({ ...e, enabled: body?.enabled === true }))
       else if (action === 'access/token')
         // Le jeton devient un secret de la personne : seul son libellé revient, jamais sa valeur.
@@ -106,15 +114,17 @@ function setup(initial: Partial<MyCompanionMcp> = {}, onSubmit = vi.fn()) {
   )
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      {/* Comme dans la page : la section vit dans le formulaire de la personnalisation. */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          onSubmit()
-        }}
-      >
-        <McpSection />
-      </form>
+      <MemoryRouter initialEntries={[at]}>
+        {/* Comme dans la page : la section vit dans le formulaire de la personnalisation. */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            onSubmit()
+          }}
+        >
+          <McpSection />
+        </form>
+      </MemoryRouter>
     </QueryClientProvider>,
   )
   return { calls, fake, onSubmit }
@@ -122,7 +132,10 @@ function setup(initial: Partial<MyCompanionMcp> = {}, onSubmit = vi.fn()) {
 
 const writes = (calls: { path: string; method: string }[]) => calls.filter((c) => c.method !== 'GET')
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('Mes MCP supplémentaires', () => {
   it('rien au catalogue, aucune proposition : la section le dit et propose d’en proposer un', async () => {
@@ -294,6 +307,75 @@ describe('Mes MCP supplémentaires', () => {
     setup({ catalog: [entry({ tools: [] })] })
     const card = await screen.findByRole('group', { name: 'Notion' })
     expect(within(card).getByText(/Aucun outil n’est encore autorisé par l’administrateur/)).toBeInTheDocument()
+  })
+
+  it('« Se connecter » : le serveur ouvre le parcours, le navigateur part chez l’éditeur', async () => {
+    const go = vi.spyOn(mcpNavigation, 'go').mockImplementation(() => {})
+    const { calls } = setup({ catalog: [entry({ enabled: true })] })
+    const user = userEvent.setup()
+    const card = await screen.findByRole('group', { name: 'Notion' })
+
+    await user.click(within(card).getByRole('button', { name: 'Se connecter' }))
+
+    await waitFor(() => expect(go).toHaveBeenCalledWith(EDITOR))
+    expect(writes(calls)).toEqual([
+      { path: `${MINE}/servers/s1/oauth/start`, method: 'POST', body: { return_to: 'personalization' } },
+    ])
+  })
+
+  it('« Se connecter » refusé : la raison s’affiche, le navigateur ne part pas', async () => {
+    const go = vi.spyOn(mcpNavigation, 'go').mockImplementation(() => {})
+    setup({
+      catalog: [entry({ enabled: true })],
+      oauthError: { error: 'companion_mcp_oauth_unsupported', error_args: {} },
+    })
+    const user = userEvent.setup()
+    const card = await screen.findByRole('group', { name: 'Notion' })
+
+    await user.click(within(card).getByRole('button', { name: 'Se connecter' }))
+
+    expect(await within(card).findByText(/ne propose pas de connexion par OAuth utilisable ici/)).toBeInTheDocument()
+    expect(go).not.toHaveBeenCalled()
+  })
+
+  it('un accès par OAuth se montre comme tel, et se refait par « Se reconnecter »', async () => {
+    const secret = { slug: 'mcp-oauth-0a1b2c3d-aaaaaa', label: 'Notion (OAuth MCP)', mine: true }
+    setup({ catalog: [entry({ enabled: true, access: access({ state: 'expired', kind: 'oauth', secret }) })] })
+    const card = await screen.findByRole('group', { name: 'Notion' })
+    expect(within(card).getByText('Connecté par OAuth (secret « Notion (OAuth MCP) », à vous).')).toBeInTheDocument()
+    expect(within(card).getByText(/Votre accès a expiré : reconnectez-vous/)).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'Se reconnecter' })).toBeInTheDocument()
+    // Le champ du jeton ne propose pas de « remplacer » un jeton qui n'en est pas un.
+    expect(within(card).getByLabelText('Jeton d’accès')).toBeInTheDocument()
+  })
+
+  it('retour de l’éditeur réussi : un message, lu une fois puis retiré de l’adresse', async () => {
+    setup(
+      { catalog: [entry({ enabled: true, access: access({ state: 'ok', kind: 'oauth' }) })] },
+      vi.fn(),
+      '/companion-personalization?mcp_connected=s1',
+    )
+    const user = userEvent.setup()
+    const notice = await screen.findByRole('group', { name: 'Retour de la connexion au MCP' })
+    expect(await within(notice).findByText('Vous êtes connecté à « Notion ».')).toBeInTheDocument()
+
+    await user.click(within(notice).getByRole('button', { name: 'Fermer' }))
+
+    expect(screen.queryByRole('group', { name: 'Retour de la connexion au MCP' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['companion_mcp_oauth_denied', /refusée ou abandonnée chez l’éditeur du MCP/],
+    ['companion_mcp_oauth_state', /n’est plus valable .* recommencez depuis « Se connecter »/],
+    // Un texte qui n'est pas un refus de ce parcours (adresse écrite par quelqu'un
+    // d'autre) : l'échec générique, jamais un autre message de l'application.
+    ['account_disabled', /La connexion au MCP n’a pas abouti/],
+    ['<b>x</b>', /La connexion au MCP n’a pas abouti/],
+  ])('retour de l’éditeur refusé (%s) : la raison s’affiche', async (code, message) => {
+    setup({ catalog: [entry()] }, vi.fn(), `/companion-personalization?mcp_error=${encodeURIComponent(code)}`)
+    const notice = await screen.findByRole('group', { name: 'Retour de la connexion au MCP' })
+    expect(within(notice).getByText(message)).toBeInTheDocument()
+    expect(within(notice).queryByRole('status')).not.toBeInTheDocument()
   })
 
   it('aucune route ne prend d’identifiant d’utilisateur', async () => {

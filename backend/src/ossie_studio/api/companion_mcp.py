@@ -11,6 +11,9 @@ Deux jeux de routes :
   activer ou désactiver un MCP du catalogue, y brancher son accès. Ces routes ne
   prennent **jamais** d'identifiant d'utilisateur : elles n'agissent que pour l'appelant.
 
+S'y ajoute le retour du parcours OAuth (« Se connecter »), à une adresse fixe :
+`/api/companion-mcp/oauth/callback` (`mcp_oauth.py`).
+
 Aucune route ne rend un jeton : on ne rend que l'**état** d'un accès. Aucune ne touche
 une session en cours : tout se lit à l'ouverture d'une session (`mcp_session.py`).
 
@@ -23,23 +26,27 @@ from __future__ import annotations
 import secrets as random
 import uuid
 from typing import Annotated, Any, Literal
+from urllib.parse import urlencode
 
 import asyncpg
 import structlog
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.common import CompanionsRead, CompanionsWrite, CurrentUser
 from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.companions.mcp_access import (
+    RENEWABLE,
     Access,
     check_status,
-    probe,
     resolve_access,
     view_state,
 )
 from ossie_studio.companions.mcp_catalog import (
+    CLIENT_ID_MAX,
     LABEL_MAX,
+    OAUTH_CATEGORY,
     PENDING_MAX,
     REASON_MAX,
     TOKEN_CATEGORY,
@@ -77,11 +84,27 @@ from ossie_studio.companions.mcp_catalog import (
 )
 from ossie_studio.companions.mcp_client import OPERATION_TIMEOUT, ToolListing, list_tools
 from ossie_studio.companions.mcp_net import URL_MAX, McpUrlError, clean_url, host_of
+from ossie_studio.companions.mcp_oauth import (
+    CALLBACK_PATH,
+    CLIENT_ID_FORM,
+    CLIENT_SECRET_CATEGORY,
+    RETURN_ADMIN,
+    RETURN_PERSONALIZATION,
+    OAuthError,
+    checked_access,
+    renew,
+    using,
+)
+from ossie_studio.companions.mcp_oauth import finish as oauth_finish
+from ossie_studio.companions.mcp_oauth import start as oauth_begin
 from ossie_studio.crypto import CryptoService, SecretValue
 from ossie_studio.deps import ConnDep, get_crypto
 from ossie_studio.errors import ApiError
+from ossie_studio.mcp_surface.guard import public_base
 from ossie_studio.models import User
 from ossie_studio.secretstore.access import (
+    db_application_choices,
+    db_application_secret,
     db_list_selectable_secrets,
     db_usable_secret,
     secret_actor,
@@ -89,6 +112,8 @@ from ossie_studio.secretstore.access import (
 from ossie_studio.secretstore.service import (
     SecretSlugTakenError,
     db_create_secret,
+    db_delete_secret,
+    db_get_owned_secret,
     db_replace_secret_value,
 )
 
@@ -109,6 +134,14 @@ LIMITS = {
     "token": TOKEN_MAX,
     "proposals": PENDING_MAX,
     "tools": TOOLS_MAX,
+    "client_id": CLIENT_ID_MAX,
+}
+
+# Où le retour du parcours OAuth ramène la personne : deux pages connues, jamais une
+# adresse libre.
+_RETURN_PAGES = {
+    RETURN_PERSONALIZATION: "/companion-personalization",
+    RETURN_ADMIN: "/compagnons",
 }
 
 # Ce que la sonde d'une adresse a montré → le refus rendu à l'écran.
@@ -133,6 +166,18 @@ class SettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = ""
     open_access: bool = False
+    # L'application OAuth enregistrée chez l'éditeur du MCP, quand il n'accepte pas
+    # l'enregistrement automatique : son identifiant, et le slug du secret de
+    # l'administrateur qui porte son secret (jamais le secret lui-même). Absents :
+    # inchangés ; vides : retirés.
+    oauth_client_id: str | None = None
+    oauth_secret_slug: str | None = None
+
+
+class OAuthStartBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # La page où revenir après s'être identifié chez l'éditeur.
+    return_to: Literal["personalization", "admin"] = "personalization"
 
 
 class DecisionBody(BaseModel):
@@ -226,6 +271,11 @@ def _server_payload(server: McpServer) -> dict[str, Any]:
         "proposed_at": server.proposed_at.isoformat(),
         "decided_at": server.decided_at.isoformat() if server.decided_at else None,
         "open_access": server.open_access,
+        # L'application OAuth réglée par l'administrateur : son identifiant et le slug
+        # de son secret ; `oauth_registered` : un enregistrement automatique existe.
+        "oauth_client_id": server.oauth_client_id,
+        "oauth_secret_slug": server.oauth_secret_slug,
+        "oauth_registered": server.has_registration,
         "tools": _tools_payload(server),
         # Personnes qui ont activé ce MCP : affiché avant de le retirer.
         "users": server.users,
@@ -306,26 +356,63 @@ async def _verify(
     conn: asyncpg.Connection, crypto: CryptoService, user: User, server_id: uuid.UUID
 ) -> None:
     """Vérifie l'accès de la personne auprès du serveur et note le résultat. Sans accès
-    utilisable, rien n'est appelé : l'état « absent » se lit sur le secret lui-même."""
+    utilisable, rien n'est appelé : l'état « absent » se lit sur le secret lui-même.
+    Une connexion OAuth échue est renouvelée d'abord."""
     activation = await _entry(conn, user, server_id)
     access = await resolve_access(
         conn, crypto, await secret_actor(conn, user), activation.server, activation.secret_slug
     )
-    if not access.usable:
+    _, status = await checked_access(
+        using(conn), crypto, user.id, activation.server, access, max_seconds=OPERATION_TIMEOUT
+    )
+    if not status:
         return
-    status = await probe(activation.server, access, max_seconds=OPERATION_TIMEOUT)
     await db_record_check(conn, user.id, server_id, status)
     log.info("companion_mcp_access_checked", server=activation.server.session_name, status=status)
+
+
+def _callback_url(request: Request) -> str:
+    """L'adresse de retour du parcours OAuth : fixe, la même pour tous les MCP. C'est
+    elle que l'administrateur déclare chez l'éditeur."""
+    return f"{public_base(request)}{CALLBACK_PATH}"
+
+
+def _back(return_to: str | None, **params: str) -> RedirectResponse:
+    page = _RETURN_PAGES.get(return_to or "", _RETURN_PAGES[RETURN_PERSONALIZATION])
+    return RedirectResponse(f"{page}?{urlencode(params)}", status_code=303)
+
+
+async def _drop_connection(conn: asyncpg.Connection, user: User, slug: str | None) -> None:
+    """Supprime la connexion OAuth que la personne vient de débrancher ou de remplacer :
+    ce secret, créé par le serveur pour un seul MCP, ne sert à rien d'autre. Un jeton
+    saisi, lui, reste dans « Mes secrets »."""
+    if slug is None:
+        return
+    owned = await db_get_owned_secret(conn, slug, user.id)
+    if owned is None or owned.category != OAUTH_CATEGORY:
+        return
+    detail = {"category": OAUTH_CATEGORY, "personal": True}
+    async with audited(conn, user, DELETED, "secret", owned.slug, owned.label, detail):
+        await db_delete_secret(conn, owned.slug, user.id)
 
 
 # --- Back-office ---------------------------------------------------------------------------
 
 
 @admin_router.get("")
-async def list_servers(conn: ConnDep, _user: CompanionsRead) -> dict[str, Any]:
+async def list_servers(conn: ConnDep, request: Request, user: CompanionsRead) -> dict[str, Any]:
+    servers = await db_list_servers(conn)
     return {
-        "servers": [_server_payload(server) for server in await db_list_servers(conn)],
+        "servers": [_server_payload(server) for server in servers],
         "limits": LIMITS,
+        # L'adresse de retour à déclarer chez l'éditeur quand on y enregistre une
+        # application OAuth.
+        "callback_url": _callback_url(request),
+        # Les secrets de l'administrateur qui peuvent porter le secret d'une telle
+        # application : slug et libellé, jamais de valeur.
+        "oauth_secrets": await db_application_choices(
+            conn, user, CLIENT_SECRET_CATEGORY, saved=[s.oauth_secret_slug for s in servers]
+        ),
     }
 
 
@@ -356,11 +443,34 @@ async def update_server(
     before = await db_get_server(conn, server_id)
     if before is None:
         raise _not_found()
+    client_id = (
+        before.oauth_client_id if body.oauth_client_id is None else body.oauth_client_id.strip()
+    )
+    secret_slug = (
+        before.oauth_secret_slug
+        if body.oauth_secret_slug is None
+        else body.oauth_secret_slug.strip() or None
+    )
+    if client_id and not CLIENT_ID_FORM.fullmatch(client_id):
+        raise ApiError("companion_mcp_oauth_client_invalid", status_code=400, max=CLIENT_ID_MAX)
+    if secret_slug is not None:
+        if not client_id:
+            # Un secret d'application sans identifiant d'application ne veut rien dire.
+            raise ApiError("companion_mcp_oauth_client_invalid", status_code=400, max=CLIENT_ID_MAX)
+        # Un secret de l'administrateur, de la catégorie des applications OAuth : jamais
+        # le secret d'une personne, jamais un autre genre de secret.
+        secret = await db_application_secret(
+            conn, user, secret_slug, saved=before.oauth_secret_slug
+        )
+        if secret is None or secret.category != CLIENT_SECRET_CATEGORY:
+            raise ApiError("companion_mcp_secret_unavailable", status_code=400)
     changed = [
         name
         for name, old, new in (
             ("label", before.label, label),
             ("open_access", before.open_access, body.open_access),
+            ("oauth_client_id", before.oauth_client_id, client_id),
+            ("oauth_secret_slug", before.oauth_secret_slug, secret_slug),
         )
         if old != new
     ]
@@ -375,8 +485,8 @@ async def update_server(
             server_id,
             label=label,
             open_access=body.open_access,
-            oauth_client_id=before.oauth_client_id,
-            oauth_secret_slug=before.oauth_secret_slug,
+            oauth_client_id=client_id,
+            oauth_secret_slug=secret_slug,
         )
         if server is None:  # retiré entre la lecture et l'écriture
             raise _not_found()
@@ -437,6 +547,9 @@ async def read_tools(
         server,
         activation.secret_slug if activation is not None else None,
     )
+    if access.state == RENEWABLE and access.secret is not None:
+        # Sa connexion OAuth est échue : renouvelée avant de lire.
+        access, _ = await renew(using(conn), crypto, user.id, server, access.secret.slug)
     listing = await list_tools(server.url, access.token)
     if activation is not None and access.usable:
         await db_record_check(conn, user.id, server_id, check_status(listing))
@@ -592,14 +705,16 @@ async def choose_access(
 ) -> dict[str, Any]:
     """Branche un secret que la personne peut utiliser — le sien, ou un jeton partagé par
     l'administrateur — puis le vérifie auprès du serveur."""
-    await _entry(conn, user, server_id)
+    activation = await _entry(conn, user, server_id)
     secret = await db_usable_secret(conn, await secret_actor(conn, user), body.secret_slug.strip())
     if secret is None or secret.category != TOKEN_CATEGORY:
-        # Inconnu, d'un autre, ou d'une catégorie qui ne part pas vers un MCP : la même
+        # Inconnu, d'un autre, ou d'une catégorie qui ne se choisit pas ici (une
+        # connexion OAuth ne vaut que pour le MCP où elle a été obtenue) : la même
         # réponse.
         raise ApiError("companion_mcp_secret_unavailable", status_code=400)
     if not await db_set_access(conn, user.id, server_id, secret.slug):
         raise _not_found()
+    await _drop_connection(conn, user, activation.secret_slug)
     await _verify(conn, crypto, user, server_id)
     return await _mine(conn, crypto, user)
 
@@ -649,6 +764,7 @@ async def enter_token(
                 continue
         else:
             raise ApiError("secret_slug_taken", status_code=409, slug=slug)
+        await _drop_connection(conn, user, activation.secret_slug)
     await _verify(conn, crypto, user, server_id)
     return await _mine(conn, crypto, user)
 
@@ -668,10 +784,59 @@ async def _only_here(conn: asyncpg.Connection, user: User, slug: str) -> bool:
 async def remove_access(
     server_id: uuid.UUID, conn: ConnDep, crypto: CryptoDep, user: CurrentUser
 ) -> dict[str, Any]:
-    """Débranche l'accès. Le secret reste dans « Mes secrets », où il se supprime."""
-    await _entry(conn, user, server_id)
+    """Débranche l'accès. Un jeton saisi reste dans « Mes secrets », où il se supprime ;
+    une connexion OAuth est supprimée avec le débranchement (elle ne sert qu'ici)."""
+    activation = await _entry(conn, user, server_id)
     await db_set_access(conn, user.id, server_id, None)
+    await _drop_connection(conn, user, activation.secret_slug)
     return await _mine(conn, crypto, user)
+
+
+@me_router.post("/servers/{server_id}/oauth/start")
+async def oauth_start(
+    server_id: uuid.UUID,
+    body: OAuthStartBody,
+    conn: ConnDep,
+    crypto: CryptoDep,
+    request: Request,
+    user: CurrentUser,
+) -> dict[str, Any]:
+    """« Se connecter » : ouvre le parcours OAuth de la personne pour ce MCP du
+    catalogue et rend l'adresse, chez l'éditeur, où envoyer son navigateur. Une
+    proposition non validée répond « introuvable », comme partout."""
+    activation = await _entry(conn, user, server_id)
+    try:
+        url = await oauth_begin(
+            conn, crypto, user.id, activation.server, _callback_url(request), body.return_to
+        )
+    except OAuthError as exc:
+        raise ApiError(exc.code, status_code=400) from None
+    return {"url": url}
+
+
+@router.get(CALLBACK_PATH)
+async def oauth_callback(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    request: Request,
+    user: CurrentUser,
+    code: str = "",
+    state: str = "",
+    iss: str | None = None,
+    error: str = "",
+) -> RedirectResponse:
+    """Le retour de l'éditeur. L'état est consommé quoi qu'il arrive ; les jetons obtenus
+    deviennent un secret de la personne, branché sur le MCP, puis vérifié. La réponse
+    est toujours un retour vers la page, avec le résultat — jamais un jeton."""
+    try:
+        done = await oauth_finish(
+            conn, crypto, user, _callback_url(request), state=state, code=code, iss=iss, error=error
+        )
+    except OAuthError as exc:
+        log.info("companion_mcp_oauth_refused", code=exc.code)
+        return _back(exc.return_to, mcp_error=exc.code)
+    await _verify(conn, crypto, user, done.server.id)
+    return _back(done.return_to, mcp_connected=str(done.server.id))
 
 
 @me_router.post("/servers/{server_id}/check")

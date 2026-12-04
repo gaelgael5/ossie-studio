@@ -2900,6 +2900,7 @@ export interface CompanionMcpLimits {
   token: number
   proposals: number
   tools: number
+  client_id?: number
 }
 
 /** Une ligne du back-office : proposition, refus, ou entrée du catalogue. */
@@ -2915,6 +2916,12 @@ export interface CompanionMcpServer {
   decided_at: string | null
   /** Serveur ouvert : il ne demande aucun accès personnel. */
   open_access: boolean
+  /** L'application OAuth enregistrée chez l'éditeur (« » : aucune) et le slug du secret
+   * de l'administrateur qui porte son secret — jamais le secret lui-même. */
+  oauth_client_id?: string
+  oauth_secret_slug?: string | null
+  /** Un enregistrement automatique a été obtenu auprès de l'éditeur. */
+  oauth_registered?: boolean
   tools: CompanionMcpTool[]
   /** Nombre d'utilisateurs qui ont activé ce MCP. */
   users: number
@@ -2925,6 +2932,18 @@ export interface CompanionMcpServer {
 export interface CompanionMcpAdmin {
   servers: CompanionMcpServer[]
   limits: CompanionMcpLimits
+  /** L'adresse de retour OAuth d'Ossie-studio, à déclarer chez l'éditeur. */
+  callback_url?: string
+  /** Les secrets de l'administrateur qui peuvent porter le secret d'une application. */
+  oauth_secrets?: { slug: string; label: string }[]
+}
+
+/** Les réglages d'une entrée ; l'application OAuth absente reste inchangée. */
+export interface CompanionMcpSettings {
+  label: string
+  open_access: boolean
+  oauth_client_id?: string
+  oauth_secret_slug?: string
 }
 
 /** Un outil que le serveur expose, lu à la demande de l'administrateur. */
@@ -3014,7 +3033,7 @@ export const companionMcpApi = {
   admin: () => apiFetch<CompanionMcpAdmin>(COMPANION_MCP_ADMIN),
   add: (body: { label: string; url: string }) =>
     apiFetch<CompanionMcpServer>(COMPANION_MCP_ADMIN, { method: 'POST', body: JSON.stringify(body) }),
-  update: (id: string, body: { label: string; open_access: boolean }) =>
+  update: (id: string, body: CompanionMcpSettings) =>
     apiFetch<CompanionMcpServer>(`${COMPANION_MCP_ADMIN}/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(body),
@@ -3064,6 +3083,13 @@ export const companionMcpApi = {
   checkAccess: (id: string) =>
     apiFetch<MyCompanionMcp>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/check`, {
       method: 'POST',
+    }),
+  /** « Se connecter » (OAuth) : rend l'adresse, chez l'éditeur, où envoyer le
+   * navigateur ; `returnTo` : la page où revenir ensuite. */
+  oauthStart: (id: string, returnTo: 'personalization' | 'admin') =>
+    apiFetch<{ url: string }>(`${COMPANION_MCP_MINE}/servers/${encodeURIComponent(id)}/oauth/start`, {
+      method: 'POST',
+      body: JSON.stringify({ return_to: returnTo }),
     }),
 }
 

@@ -7,6 +7,7 @@ import { errorMessages } from '../../errors'
 import { BusyButton } from '../../components/BusyButton'
 import { ErrorList } from '../../components/ErrorList'
 import { MY_MCP_KEY, McpAccess, McpAccessBadge, accessInTrouble } from '../McpAccess'
+import { McpOAuthReturn } from '../McpOAuthReturn'
 import { ValidationBadge } from '../ValidationBadge'
 
 // Section « MCP supplémentaires » de la personnalisation (epic « Compagnons — lot 2 »,
@@ -40,6 +41,8 @@ export function McpSection() {
         <h2 className="section-title">{title}</h2>
       </div>
       <p className="muted small">{t('companionMcpIntro')}</p>
+      {/* Retour de « Se connecter » : réussi, ou refusé avec sa raison. */}
+      <McpOAuthReturn labelOf={(id) => catalog.find((entry) => entry.id === id)?.label} />
       <ErrorList messages={mine.error ? errorMessages(t, mine.error) : []} />
       {data ? (
         <>

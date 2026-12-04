@@ -14,6 +14,10 @@ n'est jamais remplacé ni modifié. Pour chaque MCP supplémentaire de la sessio
   volet). Tout ce qui ne vient pas d'un MCP supplémentaire connu de la session repart
   vers le contrôle d'origine, qui ne laisse passer que les outils d'Ossie-studio.
 
+- quand un de ces MCP refuse l'accès en cours de session, le moteur demande un jeton à
+  son hôte (`mcp.on_auth_request`) : un jeton renouvelé pour une connexion OAuth, une
+  annulation sinon (`external_auth_handler`).
+
 L'indication « lecture seule » que le serveur donne d'un outil (`request.read_only`)
 n'est pas lue : elle n'est pas fiable.
 """
@@ -24,8 +28,10 @@ import functools
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+import structlog
 from copilot.rpc import PermissionDecisionApproveOnce, PermissionDecisionReject
 
+from ossie_studio.companions.mcp_net import url_key
 from ossie_studio.companions.mcp_session import external_instructions
 from ossie_studio.companions.runtime import (
     Confirmer,
@@ -34,8 +40,11 @@ from ossie_studio.companions.runtime import (
     SessionSpec,
 )
 
+log = structlog.get_logger(__name__)
+
 OptionsBuilder = Callable[[SessionSpec], dict[str, Any]]
 PermissionHandler = Callable[[Any, Any], Awaitable[Any]]
+AuthHandler = Callable[[Any, Any], Awaitable[dict[str, Any]]]
 
 
 def server_config(server: ExternalMcp) -> dict[str, Any]:
@@ -76,6 +85,41 @@ def external_permission_handler(
     return on_request
 
 
+def external_auth_handler(servers: Mapping[str, ExternalMcp]) -> AuthHandler:
+    """Réponse au moteur quand un MCP lui refuse l'accès en cours de session et qu'il
+    demande un jeton à son hôte (`mcp.on_auth_request` du SDK).
+
+    Pour un MCP supplémentaire branché par OAuth, on redonne un jeton **renouvelé** (le
+    jeton de renouvellement gardé côté serveur) ; jamais de parcours interactif d'ici.
+    Dans tous les autres cas — serveur inconnu de la session, accès par jeton saisi,
+    adresse qui n'est pas celle du MCP branché, renouvellement impossible — la demande
+    est annulée : le moteur fait sans ce MCP, la session continue."""
+
+    async def on_auth_request(request: Any, _context: Any) -> dict[str, Any]:
+        cancelled: dict[str, Any] = {"kind": "cancelled"}
+        if not isinstance(request, Mapping):
+            return cancelled
+        name, url = request.get("serverName"), request.get("serverUrl")
+        server = servers.get(name) if isinstance(name, str) else None
+        if server is None or server.renew is None or not isinstance(url, str):
+            return cancelled
+        if url_key(url) != url_key(server.url):
+            # Le jeton d'une personne ne part que vers le MCP pour lequel il a été
+            # obtenu.
+            log.warning("companion_mcp_auth_request_refused", server=server.name)
+            return cancelled
+        try:
+            token = await server.renew()
+        except Exception as exc:
+            log.warning("companion_mcp_auth_renew_failed", server=name, error=type(exc).__name__)
+            return cancelled
+        if token is None:
+            return cancelled
+        return {"kind": "token", "accessToken": token.reveal(), "tokenType": "Bearer"}
+
+    return on_auth_request
+
+
 def with_external_mcp(build: OptionsBuilder) -> OptionsBuilder:
     """Ajoute aux options d'une session ses MCP supplémentaires (voir le module)."""
 
@@ -94,6 +138,9 @@ def with_external_mcp(build: OptionsBuilder) -> OptionsBuilder:
             return options
         for name, server in added.items():
             declared[name] = server_config(server)
+        # Un MCP qui refuse l'accès en cours de session : jeton renouvelé pour une
+        # connexion OAuth, demande annulée sinon (jamais laissée sans réponse).
+        options["mcp"].setdefault("on_auth_request", external_auth_handler(added))
         permissions = options["permissions"]
         options["permissions"] = {
             **permissions,
