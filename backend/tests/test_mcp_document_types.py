@@ -72,6 +72,7 @@ def test_le_registre_declare_les_genres_du_tableau() -> None:
         "contrat",
         "contrat_version",
         "contrat_document",
+        "documentation",
         "schema_raw",
         "extension_raw",
         "point_entree",

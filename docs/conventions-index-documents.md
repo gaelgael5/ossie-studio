@@ -145,6 +145,7 @@ dans le registre (`mcp_surface/document_types.py`, champ `validation`).
 | `schema_asset` | `broken_ref` (bloquant), `orphan_asset` (informatif) |
 | `schema_raw`, `extension_raw`, `point_entree` | aucune (raw vit en base, hors de l'index) |
 | `vue_module` | `parseable`, informatif |
+| `documentation` | `parseable` ; `documentation` (bloquant ou informatif selon le constat, voir plus bas) |
 
 **Règle d'or** (Gael) : « tu ne peux pousser que des choses valides et conformes ».
 - Le journal de validation (page de publication, `get_validation_log`, conditions de
@@ -443,3 +444,62 @@ documents ne prend plus aucun fichier sous `sources/<source>/raw/` d'une vue :
   aucune règle.
 - Un `raw/` resté dans un dépôt d'avant l'epic se retire depuis la page Publier
   (`conventions-publication.md`).
+
+## Espace Documentation dans l'index (ticket e00feca5)
+
+Un document de `documentation/` est fait d'un ou deux fichiers (`conventions-documentation.md`) :
+le Markdown d'un document local, le Markdown et l'annexe d'une copie de raw, le fichier
+d'un lien externe. Type de document `documentation`, identité `{path}` : le chemin du
+document dans l'arborescence, sans extension (`architecture/guide`). L'identité se lit dans
+le chemin par la règle du service (`documentation.format.document_of_path` : slugs,
+profondeur), pas par un motif recopié.
+
+- **Documents** : chaque fichier d'un document est indexé comme le document
+  `documentation` de son identité (`fields.part` : `markdown`, `annex` ou `link` ;
+  `fields.directory` : son répertoire ; `readable`). Le Markdown et le lien portent la clé
+  `documentation:<chemin>` et le titre (premier titre de niveau 1 du Markdown, `titre` du
+  lien, le slug à défaut) : la recherche et la page de publication retrouvent le document
+  par son titre. L'annexe porte la liaison avec l'original (`nature: raw_copy`, `source`,
+  `chemin`) ; une annexe seule n'est pas un document, elle ne porte pas la clé. Un lien
+  porte `nature: link` et son `url`. La nature d'un Markdown ne se lit pas dans ce seul
+  fichier (local sans annexe, copie de raw avec elle) : ses champs n'en disent rien, elle
+  se calcule à la lecture.
+- **Pas de référence** : un document ne cite aucune identité de la vue. L'original d'une
+  copie vit dans raw, en base, hors de l'index : la règle « documentation » le vérifie.
+- **Ce qui n'est pas un document** : le manifeste d'un répertoire (`repertoire.yaml`), un
+  fichier d'un autre genre, un nom qui n'est pas un slug, un répertoire au nom invalide ou
+  trop profond — indexés sans document (seulement `path:`).
+- **Faits** (`documentation/indexed.py`, fait `documentation`) : ce que la liste lit de
+  chaque fichier, fonction du seul fichier — le titre du Markdown (jamais son texte), la
+  liaison de l'annexe (source, chemin, empreinte), le titre et l'URL du lien, le nom
+  affiché du manifeste d'un répertoire.
+- **Liste** : `list_documents` lit les documents dans l'index (`index_lister`,
+  `index_facts` : `documentation/`). L'arborescence se reconstruit des faits
+  (`tree_from_index`), par la règle de `read_tree` : mêmes répertoires, mêmes documents,
+  même nature (le Markdown l'emporte sur un lien de même slug). Mêmes éléments et même
+  version que la lecture des fichiers ; la version d'une copie couvre ses deux fichiers
+  (elle se calcule de leurs empreintes), l'annexe est un fichier lié (`related`). Un
+  répertoire sans document n'est pas listé.
+- **Validation** (`documentation/rules.py`, règle `documentation`, entre fichiers) : la
+  règle lit l'arborescence par le service (`read_tree`) et range ses problèmes par niveau.
+  - *Erreur* : lien sans titre ou sans URL valide (`documentation_link_title_missing`,
+    `documentation_link_url_invalid`), fichier de lien qui n'en est pas un
+    (`documentation_link_unreadable`), Markdown qui n'est pas en UTF-8
+    (`documentation_unreadable`), annexe illisible ou incomplète
+    (`documentation_annex_invalid`), annexe sans son Markdown
+    (`documentation_annex_orphan`), deux documents de même slug
+    (`documentation_slug_duplicate`), manifeste de répertoire qui n'en est pas un
+    (`documentation_directory_unreadable`). Un YAML illisible est déjà signalé par
+    `parseable` : il ne l'est pas une seconde fois.
+  - *Avertissement* : fichier d'un autre genre (`documentation_file_unknown`), nom qui
+    n'est pas un slug (`documentation_name_invalid`), répertoire au nom invalide ou trop
+    profond (`documentation_directory_name_invalid`, `documentation_directory_too_deep` ;
+    un répertoire n'est pas un fichier de l'index, chacun de ses fichiers porte le
+    constat).
+  - *Original disparu d'une copie de raw* (`documentation_original_missing`) :
+    avertissement, sur l'annexe. Même mécanisme et même niveau que les références d'une
+    relation Flux vers un contrat (ticket 38b57b11) : raw est pris dans la portée que pose
+    la passe (`contrats.raw.raw_scope`, `scoped_raw`) ; hors portée, l'état est inconnu et
+    rien n'est signalé. Un original qui a seulement changé n'est pas un problème.
+- **Page de publication** : un problème sur un fichier d'un document mène à l'écran de la
+  Documentation, ouvert sur ce document. `INDEXER_VERSION` 22.

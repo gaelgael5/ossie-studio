@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { PublicationFile, PublicationFilter, PublicationProblem, PublicationState } from '../apiClient'
 import { definitionFilePage } from '../definitions/paths'
+import { documentationDocPath, documentationFilePage } from '../documentation/paths'
 
 // Page de publication (ticket 48618517) : la validation de la vue de la personne
 // (branche publiée + son brouillon), lue dans l'index. La page n'attend pas la passe :
@@ -59,6 +60,10 @@ export function documentPath(documentType: string | null, identity: Record<strin
       return '/governance/tag-rules'
     case 'regle_classification':
       return '/governance/classification-rules'
+    // Le Markdown, l'annexe ou le lien d'un document de l'espace Documentation (ticket e00feca5) :
+    // l'écran de la Documentation, ouvert sur ce document.
+    case 'documentation':
+      return typeof id.path === 'string' && id.path ? documentationDocPath(id.path) : null
     default:
       return null
   }
@@ -207,7 +212,11 @@ function FileRow({ file }: { file: PublicationFile }) {
   const [open, setOpen] = useState(false)
   const errors = file.problems.some((p) => p.blocking)
   // Une définition n'est pas un type de document du registre : sa fiche se lit dans son chemin.
-  const to = documentPath(file.document_type, file.identity) ?? definitionFilePage(file.path)
+  // Un fichier de l'espace Documentation que l'index n'a pas encore rattaché à son document aussi.
+  const to =
+    documentPath(file.document_type, file.identity) ??
+    definitionFilePage(file.path) ??
+    documentationFilePage(file.path)
   const typePage = cartoTypePath(file)
   return (
     <Fragment>
