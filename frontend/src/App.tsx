@@ -30,6 +30,7 @@ import { SourcesPage } from './pages/SourcesPage'
 import { CurationPage } from './pages/CurationPage'
 import { HistoryPage } from './pages/HistoryPage'
 import { ParametersPage } from './pages/ParametersPage'
+import { SettingsPage } from './pages/SettingsPage'
 import { DomainPage, DomainsPage } from './pages/DomainsPage'
 import { CartographiePage } from './pages/CartographiePage'
 import { CartoTypePage } from './cartographie/CartoTypePage'
@@ -167,6 +168,8 @@ function AppRoutes() {
         <Route path="/curation" element={gate('curation:read', <CurationPage />)} />
         <Route path="/historique" element={gate('audit:read', <HistoryPage />)} />
         <Route path="/parametres" element={gate('settings:read', <ParametersPage />)} />
+        {/* Tous les réglages (04/12/2026) : chacun filtré par son droit sur la page. */}
+        <Route path="/reglages" element={authenticated ? <SettingsPage /> : <Navigate to="/login" replace />} />
         <Route path="/referentiels" element={gate('referentiels:read', <ReferentielsPage />)} />
         <Route path="/referentiels/:name" element={gate('referentiels:read', <ReferentielsPage />)} />
         <Route path="/referentiels/:name/parametrage" element={gate('referentiels:read', <ReferentielsPage />)} />
