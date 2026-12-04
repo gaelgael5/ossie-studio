@@ -7,6 +7,9 @@ le catalogue (ou aucun) et ses consignes personnelles, qui s'ajoutent à celles 
 sans les remplacer. La personne ne modifie jamais les consignes d'un rôle : elle choisit
 un rôle, et écrit les siennes à côté.
 
+S'y ajoutent les skills publiques qu'elle a cochées (ticket e79a0079, `skills.py`) : elles
+font partie de la même page, du même enregistrement, et sont lues au même moment.
+
 Toujours lue et écrite pour une personne désignée par la session de l'IHM, ou par la
 session de compagnon qui s'ouvre pour elle : aucune fonction ne prend l'identifiant d'un
 autre compte venu de l'extérieur.
@@ -21,6 +24,9 @@ import uuid
 from dataclasses import dataclass
 
 import asyncpg
+
+from ossie_studio.companions.runtime import SessionSkill
+from ossie_studio.companions.skills import db_chosen_skills, db_set_chosen_skills
 
 # Borne des consignes personnelles, rendue à l'écran (`limits`). Plus courte que celle
 # d'un rôle (20 000) : ce sont des préférences ajoutées à un rôle, pas un second rôle.
@@ -44,6 +50,10 @@ class Personalization:
     # Les consignes du rôle telles qu'elles sont maintenant ; vides sans rôle.
     role_instructions: str
     personal_instructions: str
+    # Les skills cochées et encore publiques (ticket e79a0079), par nom : leurs
+    # identifiants pour la page, leur contenu pour la session du compagnon.
+    skill_ids: tuple[uuid.UUID, ...] = ()
+    skills: tuple[SessionSkill, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -56,14 +66,24 @@ class PersonalizationChange:
     role_id: uuid.UUID | None = None
     # None : inchangées. Vides : acceptées.
     personal_instructions: str | None = None
+    # None : inchangées. Sinon, la liste complète des skills cochées (vide : aucune).
+    skill_ids: tuple[uuid.UUID, ...] | None = None
 
     @property
     def empty(self) -> bool:
-        return not self.set_role and self.personal_instructions is None
+        return not self.changes_row and self.skill_ids is None
+
+    @property
+    def changes_row(self) -> bool:
+        """Le rôle ou les consignes personnelles changent (la ligne de la personne)."""
+        return self.set_role or self.personal_instructions is not None
 
 
 async def db_get_personalization(conn: asyncpg.Connection, user_id: uuid.UUID) -> Personalization:
     """La personnalisation de cette personne ; sans ligne : ni rôle ni consignes."""
+    chosen = await db_chosen_skills(conn, user_id)
+    skill_ids = tuple(skill_id for skill_id, _ in chosen)
+    skills = tuple(skill for _, skill in chosen)
     row = await conn.fetchrow(
         "SELECT r.id AS role_id, coalesce(r.instructions, '') AS role_instructions, "
         "p.personal_instructions "
@@ -72,19 +92,32 @@ async def db_get_personalization(conn: asyncpg.Connection, user_id: uuid.UUID) -
         user_id,
     )
     if row is None:
-        return Personalization(None, "", "")
-    return Personalization(row["role_id"], row["role_instructions"], row["personal_instructions"])
+        return Personalization(None, "", "", skill_ids, skills)
+    return Personalization(
+        row["role_id"], row["role_instructions"], row["personal_instructions"], skill_ids, skills
+    )
 
 
 async def db_save_personalization(
     conn: asyncpg.Connection, user_id: uuid.UUID, change: PersonalizationChange
 ) -> None:
-    """Enregistre ce qui change, en une seule écriture (tout ou rien).
+    """Enregistre ce qui change, en une seule transaction (tout ou rien).
 
     Lève RoleGoneError : c'est la clé étrangère qui tranche, pas une lecture préalable
-    (un rôle supprimé au même moment est refusé, jamais enregistré)."""
+    (un rôle supprimé au même moment est refusé, jamais enregistré). Lève
+    SkillError(SKILL_NOT_FOUND) si une skill cochée n'est pas, ou plus, publique."""
     if change.empty:
         return
+    async with conn.transaction():
+        if change.changes_row:
+            await _save_row(conn, user_id, change)
+        if change.skill_ids is not None:
+            await db_set_chosen_skills(conn, user_id, change.skill_ids)
+
+
+async def _save_row(
+    conn: asyncpg.Connection, user_id: uuid.UUID, change: PersonalizationChange
+) -> None:
     try:
         await conn.execute(
             "INSERT INTO companion_personalizations (user_id, role_id, personal_instructions) "

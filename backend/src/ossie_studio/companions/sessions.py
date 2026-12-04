@@ -187,6 +187,10 @@ class CompanionSessions:
             confirm=confirmations.decide,
             role_instructions=custom.role_instructions,
             personal_instructions=custom.personal_instructions,
+            # Skills cochées et encore publiques (ticket e79a0079) : lues avec le reste de
+            # la personnalisation, donc une fois ; cocher, décocher, valider, modifier ou
+            # retirer une skill ne change que la session suivante.
+            skills=custom.skills,
         )
         try:
             session = await runtime.open(spec)

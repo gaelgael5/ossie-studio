@@ -280,11 +280,16 @@ describe('Personnalisation du compagnon', () => {
     expect(server).toMatchObject({ role_id: null, personal_instructions: 'Tutoie-moi.' })
   })
 
-  it('deux sections, et aucune section vide ni « à venir »', async () => {
+  it('trois sections, et aucune section vide ni « à venir »', async () => {
     setup()
     await screen.findByText(INVITE)
-    expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(['Rôle', 'Mes consignes'])
-    expect(screen.queryByText(/à venir|bientôt|skill|MCP/i)).not.toBeInTheDocument()
+    // « Skills » : ajoutée par le ticket e79a0079 (ses tests : SkillsSection.test.tsx).
+    expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual([
+      'Rôle',
+      'Mes consignes',
+      'Skills',
+    ])
+    expect(screen.queryByText(/à venir|bientôt|MCP/i)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Mes connexions agents' })).toHaveAttribute('href', '/agent-connections')
   })
 
@@ -294,7 +299,8 @@ describe('Personnalisation du compagnon', () => {
     await user.click(await screen.findByRole('radio', { name: /^Analyste/ }))
     await user.click(saveButton())
     await screen.findByText(SAVED)
-    expect([...new Set(calls.map((c) => c.path))]).toEqual([ME])
+    // La page et sa section « Skills » (ticket e79a0079) : toujours « les miennes ».
+    expect([...new Set(calls.map((c) => c.path))]).toEqual([ME, '/api/me/companion-skill-proposals'])
     expect(writes(calls).every((body) => Object.keys(body ?? {}).every((k) => !/user|email/.test(k)))).toBe(true)
   })
 

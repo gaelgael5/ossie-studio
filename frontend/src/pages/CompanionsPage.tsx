@@ -12,6 +12,7 @@ import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { useSession } from '../hooks'
 import { CompanionRoles } from './CompanionRoles'
+import { CompanionSkills } from './CompanionSkills'
 
 // Back-office des compagnons (epic « Compagnons », ticket b4ebfb45 ; Gael : « en
 // back-office il faut pouvoir choisir les compagnons que l'on accepte sur
@@ -40,6 +41,7 @@ export function CompanionsPage() {
         {admin ? admin.companions.map((c) => <CompanionPanel key={c.id} companion={c} admin={admin} />) : null}
         {/* Catalogue des rôles d'agent (ticket 35bdf5ea) : sa propre lecture, ses propres erreurs. */}
         <CompanionRoles />
+        <CompanionSkills />
       </div>
     </main>
   )
