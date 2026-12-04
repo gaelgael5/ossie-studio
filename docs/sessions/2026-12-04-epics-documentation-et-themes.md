@@ -215,7 +215,10 @@ voudrais la possibilité de voir les templates que je synchronise […] sélecti
 dans une liste déroulante […] voir en décalé, un peu comme sur un arbre, les cultures prises
 en charge […] je vois le template final, et avec un onglet je vois le template en mode
 technique. » Confiée à un sous-agent, relue puis fusionnée (`b405150`, `337c68d`, fusion
-`31c9cd9`). **Pas de ticket docflow** pour cette demande.
+`31c9cd9`). **Ticket docflow b50ae69a**, créé après coup à la demande de Gael, rangé dans
+l'epic « Inscription » (a8c820ce) comme évolution du ticket 2 (97b00ec2, page « Serveur de
+mail »), statut « En review ». Il porte la demande, les critères, la réalisation et les
+questions 43 à 52.
 
 - **Écran** (Réglages › Serveur de mail › Modèles de messages) : une liste déroulante rangée
   par message, ses cultures en retrait ; l'onglet « Aperçu » montre le mail tel que le
