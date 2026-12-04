@@ -365,6 +365,19 @@ describe('Cartographie — onglet Objets (ticket 6f71bcba)', () => {
     expect(names()).toEqual(['Commande', 'Paiement en ligne', 'Prise de commande'])
   })
 
+  it('tags gouvernés : badges sur la vignette et filtre par tag (ticket 77a27410)', async () => {
+    setup('/cartographie/objets', {
+      extraObjects: [summary('APP-CRM', 'application', 'Application', 'ApplicationComponent', 'CRM', { tags: ['donnees/personnelles'] })],
+    })
+    await screen.findByRole('link', { name: 'CRM' })
+    expect(screen.getByText('donnees/personnelles', { selector: '.raw-tag' })).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByLabelText('Tag'), 'donnees/personnelles')
+    expect(names()).toEqual(['CRM'])
+    await user.selectOptions(screen.getByLabelText('Tag'), '')
+    expect(names()).toContain('Commande')
+  })
+
   it('pastille d’un type avec son compteur ; pastille des relations (critère 3)', async () => {
     setup('/cartographie/objets')
     await screen.findByRole('link', { name: 'Prise de commande' })

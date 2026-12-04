@@ -359,6 +359,9 @@ def object_document_schema(ctype: CartoType, base: ArchimateType | None) -> dict
     properties["nom"] = {"type": "string", "minLength": 1}
     properties["documentation"] = {"type": "string"}
     properties["proprietes"] = properties_schema(ctype, base)
+    # Tags gouvernés (ticket 77a27410) : leur appartenance au vocabulaire de la Gouvernance
+    # est vérifiée par la route qui les pose (`object_tags`), pas par ce schéma.
+    properties["tags"] = {"type": "array", "items": {"type": "string"}, "uniqueItems": True}
     return {
         "title": ctype.title,
         ARCHIMATE_KEY: ctype.archimate,
@@ -381,6 +384,11 @@ class CartoObject:
     properties: dict[str, Any] = field(default_factory=dict)
     source: str | None = None  # relation : `type/CLÉ` de l'objet (ou de la relation) source
     target: str | None = None  # relation : `type/CLÉ` de la cible
+    # Tags gouvernés (ticket 77a27410, clé `tags` du fichier). None : la clé est absente du
+    # fichier, ou l'auteur de l'écriture (import, fiche, modèle, agent) ne la donne pas — les
+    # écritures (`space.save_object`, `save_objects`) gardent alors les tags déjà posés : un
+    # import qui met à jour un objet ne doit pas effacer ceux posés à la main.
+    tags: tuple[str, ...] | None = None
 
     @property
     def ref(self) -> str:
@@ -403,7 +411,20 @@ class CartoObject:
         properties = {k: v for k, v in self.properties.items() if not is_empty(v)}
         if properties:
             doc["proprietes"] = properties
+        # Liste vide = clé absente (ticket 77a27410 : retirer le dernier tag fait disparaître
+        # la clé, jamais `tags: []`).
+        if self.tags:
+            doc["tags"] = list(self.tags)
         return doc
+
+
+def _parse_tags(value: Any) -> tuple[str, ...] | None:
+    # Une clé `tags` mal formée (écrite à la main) ne rend pas l'objet illisible, comme
+    # pour un contrat (`contrats/format.py`) : un objet illisible disparaîtrait des listes
+    # et des modèles pour un défaut de classement. Elle se lit comme absente.
+    if not isinstance(value, list):
+        return None
+    return tuple(v for v in value if isinstance(v, str))
 
 
 def parse_object(text: str) -> CartoObject:
@@ -424,6 +445,7 @@ def parse_object(text: str) -> CartoObject:
         properties=properties if isinstance(properties, dict) else {},
         source=str(source) if source is not None else None,
         target=str(target) if target is not None else None,
+        tags=_parse_tags(data.get("tags")),
     )
 
 

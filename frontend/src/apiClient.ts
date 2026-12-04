@@ -2177,6 +2177,12 @@ export interface CartoImportedBy {
   type: string
 }
 
+/** Tags gouvernés d'un objet (ticket 77a27410) : `known` faux, sorti du vocabulaire. */
+export interface CartoObjectTags {
+  tags: { tag: string; known: boolean }[]
+  vocabulary: string[]
+}
+
 export interface CartoObjectSummary {
   /** Les imports qui ont créé l'objet ; vide : saisi à la main. */
   imported_by?: CartoImportedBy[]
@@ -2191,6 +2197,8 @@ export interface CartoObjectSummary {
   excerpt: string
   /** Les premières propriétés renseignées, pour la vignette. */
   properties: { name: string; value: string }[]
+  /** Tags gouvernés (ticket 77a27410) ; absent : serveur d'avant. */
+  tags?: string[]
   relations: number
   is_relation: boolean
   /** Relation : ses extrémités, `type/CLÉ`. */
@@ -5081,6 +5089,14 @@ export const api = {
     apiFetch<{ deleted: string; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`,
       { method: 'DELETE' },
+    ),
+  // Ticket 77a27410 : tags gouvernés d'un objet (vocabulaire de la Gouvernance).
+  getCartoObjectTags: (spaceId: string, branchId: string, ref: CartoRef) =>
+    apiFetch<CartoObjectTags>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/tags`),
+  saveCartoObjectTags: (spaceId: string, branchId: string, ref: CartoRef, tags: string[]) =>
+    apiFetch<CartoObjectTags & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/tags`,
+      { method: 'PUT', body: JSON.stringify({ tags }) },
     ),
   /** Suppression en masse (ticket b37d0fbe) : ce qui peut partir part, en un seul
    * enregistrement ; le reste est rendu avec sa raison et ce qui le retient. */
