@@ -12,6 +12,7 @@ from ossie_studio.parsers.mermaid import MermaidParser
 from ossie_studio.parsers.openapi import OpenApiParser
 from ossie_studio.parsers.plantuml import PlantUmlParser
 from ossie_studio.parsers.python import PythonParser
+from ossie_studio.parsers.sfdx import SfdxParser
 from ossie_studio.parsers.sqlserver_project import SqlServerProjectParser
 from ossie_studio.parsers.typescript import TypeScriptParser
 from ossie_studio.parsers.wsdl import WsdlParser
@@ -39,6 +40,9 @@ _AVRO = AvroParser()
 # intégrale par diagramme, PlantUML reconnu aussi par son contenu (`.txt`).
 _PLANTUML = PlantUmlParser()
 _MERMAID = MermaidParser()
+# Les objets Salesforce d'un dépôt au format source SFDX (ticket ebc1ff75) : reconnus à
+# leur place dans l'arbre (`objects/<Objet>/…-meta.xml`).
+_SFDX = SfdxParser()
 
 # Plugins appliqués au **code** d'une source Git (choisis par le manifeste, défaut
 # : tous). `openapi` en fait partie depuis le ticket 56be38c6 : sans risque par
@@ -57,6 +61,7 @@ _CODE_PLUGINS: tuple[Plugin, ...] = (
     _AVRO,
     _PLANTUML,
     _MERMAID,
+    _SFDX,
 )
 _ALL_PLUGINS: tuple[Plugin, ...] = (
     _CSHARP,
@@ -72,6 +77,7 @@ _ALL_PLUGINS: tuple[Plugin, ...] = (
     _AVRO,
     _PLANTUML,
     _MERMAID,
+    _SFDX,
 )
 
 

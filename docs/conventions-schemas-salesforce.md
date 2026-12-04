@@ -224,6 +224,50 @@ dépôt n'a pas le fichier `<Objet>.object-meta.xml` est partiel lui aussi.
 La voie org n'écrit jamais `x-sf-partial` : elle décrit l'objet entier, tel que
 l'utilisateur de la collecte le voit.
 
+## Voie dépôt : le parseur `sfdx`
+
+Le parseur `sfdx` (`parsers/sfdx.py`) se choisit dans le manifeste d'une source Git,
+comme les parseurs de code. Il ne fait que lire des fichiers : il n'exécute aucun outil
+Salesforce et n'appelle aucune org.
+
+Ce qu'il lit, au **format source SFDX** :
+
+| Fichier | Ce qu'il apporte |
+|---|---|
+| `objects/<Objet>/<Objet>.object-meta.xml` | l'objet : libellé, description, champ nom |
+| `objects/<Objet>/fields/<Champ>.field-meta.xml` | un champ |
+| `objects/<Objet>/recordTypes/<Nom>.recordType-meta.xml` | un record type et ses valeurs de picklist |
+| `globalValueSets/<Jeu>.globalValueSet-meta.xml` | les valeurs d'une picklist qui nomme ce jeu |
+
+Les autres métadonnées d'un objet (vues de liste, règles de validation, mises en
+page…) ne sont pas lues.
+
+**Dossiers de paquets.** Ils viennent de `sfdx-project.json` (`packageDirectories`) ;
+un fichier hors de ces dossiers n'est pas lu. Sans `sfdx-project.json`, tout dossier
+`objects/` du dépôt est lu. Un objet réparti sur plusieurs dossiers de paquets donne
+**un** schéma ; un même champ défini dans deux dossiers est un doublon, signalé.
+
+**Un objet = plusieurs fichiers.** Le manifeste technique (`manifest-sfdx.yaml`) garde
+un checksum par fichier ; chaque fichier d'un objet a le schéma de l'objet pour
+destination. Un fichier modifié, ajouté ou retiré retransforme l'objet entier, et lui
+seul. Un jeu de valeurs global n'a pas de destination : quand il change, les objets qui
+le nomment sont retransformés. Le dossier d'un objet supprimé, son schéma part.
+
+**Ce qui est signalé** dans le compte rendu, une ligne par objet, sur le fichier en
+cause ; les autres objets sont produits, et l'objet en cause garde son dernier schéma :
+
+| Cause | Cas |
+|---|---|
+| `xml_invalid` | fichier XML mal formé, ou porteur d'une entité ou d'une DTD |
+| `global_value_set_missing` | une picklist nomme un jeu de valeurs absent du dépôt |
+| `global_value_set_unreadable` | une picklist nomme un jeu de valeurs illisible |
+| `sfdx_duplicate` | un composant défini deux fois (deux dossiers de paquets) |
+| `sfdx_project_invalid` | `sfdx-project.json` illisible (tous les dossiers `objects/` sont alors lus) |
+
+Le **format métadonnées historique** (`objects/<Objet>.object`, `package.xml`) n'est
+pas lu : il est reconnu et signalé par un avertissement (`sfdx_metadata_format`), sans
+erreur.
+
 ## Ce que le validateur refuse
 
 `validate_schema` applique ces règles à tout schéma qui porte `x-engine: salesforce`.

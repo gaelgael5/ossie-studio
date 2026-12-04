@@ -1,0 +1,145 @@
+$id: Facture__c.schema.yaml
+description: Facture émise à un client.
+properties:
+  Commentaire__c:
+    maxLength: 32768
+    type: string
+    x-sf-label: Commentaire
+    x-sf-type: long-textarea
+  Compte__c:
+    description: Client facturé.
+    type: string
+    x-references:
+      column: Id
+      table: Account
+    x-sf-label: Compte
+    x-sf-on-delete: cascade
+    x-sf-relationship-name: Factures__r
+    x-sf-type: master-detail
+  Contact__c:
+    type: string
+    x-references:
+      column: Id
+      table: Contact
+    x-sf-label: Contact de facturation
+    x-sf-on-delete: set-null
+    x-sf-relationship-name: Factures__r
+    x-sf-type: lookup
+  Envoyee__c:
+    type: boolean
+    x-default: 'false'
+    x-sf-label: Envoyée
+    x-sf-type: checkbox
+  Montant__c:
+    description: Montant de la facture avant taxes.
+    type: number
+    x-sf-help-text: Montant hors taxes, dans la devise de la facture.
+    x-sf-label: Montant HT
+    x-sf-precision: 16
+    x-sf-scale: 2
+    x-sf-type: currency
+  Motif__c:
+    enum:
+    - Erreur de saisie
+    - Doublon
+    - Geste commercial
+    type: string
+    x-sf-controlling-field: Statut__c
+    x-sf-label: Motif d'annulation
+    x-sf-restricted: true
+    x-sf-type: picklist
+    x-sf-values:
+    - controllingValues:
+      - Annulee
+      - Brouillon
+      label: Erreur de saisie
+      value: Erreur de saisie
+    - controllingValues:
+      - Annulee
+      label: Doublon
+      value: Doublon
+    - controllingValues:
+      - Annulee
+      - Payee
+      label: Geste commercial
+      value: Geste commercial
+  Name:
+    readOnly: true
+    type: string
+    x-sf-label: Numéro
+    x-sf-name-field: true
+    x-sf-type: autonumber
+  Reference__c:
+    maxLength: 30
+    type: string
+    x-sf-external-id: true
+    x-sf-label: Référence externe
+    x-sf-type: text
+  Statut__c:
+    enum:
+    - Brouillon
+    - Emise
+    - Payee
+    - Annulee
+    type: string
+    x-sf-label: Statut
+    x-sf-restricted: true
+    x-sf-type: picklist
+    x-sf-values:
+    - default: true
+      label: Brouillon
+      value: Brouillon
+    - label: Émise
+      value: Emise
+    - label: Payée
+      value: Payee
+    - label: Annulée
+      value: Annulee
+  Total_TTC__c:
+    readOnly: true
+    type: number
+    x-sf-formula: Montant__c * 1.2
+    x-sf-label: Total TTC
+    x-sf-precision: 16
+    x-sf-scale: 2
+    x-sf-type: currency
+required:
+- Compte__c
+- Montant__c
+title: Facture__c
+type: object
+x-engine: salesforce
+x-kind: sobject
+x-sf-family: custom
+x-sf-label: Facture
+x-sf-record-types:
+- active: true
+  label: Avoir
+  name: Avoir
+  picklists:
+    Motif__c:
+      values:
+      - Erreur de saisie
+      - Geste commercial
+    Statut__c:
+      default: Brouillon
+      values:
+      - Brouillon
+      - Emise
+- active: true
+  label: Facture standard
+  name: Standard
+  picklists:
+    Motif__c:
+      values:
+      - Doublon
+      - Erreur de saisie
+    Statut__c:
+      default: Brouillon
+      values:
+      - Annulee
+      - Brouillon
+      - Emise
+      - Payee
+x-unique-keys:
+- - Reference__c

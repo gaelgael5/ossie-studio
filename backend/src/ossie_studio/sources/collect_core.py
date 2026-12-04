@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -312,15 +313,28 @@ def schema_index_name(parser_id: str) -> str:
 
 
 def schema_plugin_run(
-    context: PluginContext, parser: Parser, *, index_name: str = ""
+    context: PluginContext,
+    parser: Parser,
+    *,
+    index_name: str = "",
+    stale: Callable[[TechManifest], set[str]] | None = None,
 ) -> PluginResult:
     """Adapte le moteur incrémental de schémas au contrat de plugin : lit l'index
     du plugin et ses sorties `.schema.yaml` dans `raw/`, applique `run_collection`, et
     rend des actions d'écriture (dont l'index régénéré). Les plugins de schémas
-    (démo, OpenAPI, C#…) délèguent ici ; chacun garde **son** fichier d'index."""
+    (démo, OpenAPI, C#…) délèguent ici ; chacun garde **son** fichier d'index.
+
+    `stale` (facultatif) : d'après le manifeste précédent, les fichiers à relire bien
+    que leur contenu n'ait pas changé — ceux dont le résultat dépend d'un **autre**
+    fichier, ajouté, modifié ou disparu (ticket ebc1ff75 : les fichiers d'un objet
+    SFDX dont un champ a été supprimé, ou qui nomme un jeu de valeurs modifié). Ils
+    sont relus comme s'ils étaient nouveaux."""
     index_name = index_name or schema_index_name(parser.id)
     prev_text = context.raw.read_index(index_name)
     previous = parse_tech_manifest(prev_text) if prev_text else TechManifest()
+    if stale is not None:
+        for source in stale(previous):
+            previous.entries.pop(source, None)
     existing = {
         path: content
         for path, content in context.raw.list_outputs().items()

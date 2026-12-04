@@ -517,10 +517,14 @@ def _xml(root: str, body: str) -> bytes:
 
 OBJECTS = "force-app/main/default/objects"
 
+# Second dossier de paquets du dépôt d'essai (ticket ebc1ff75) : un objet personnalisé
+# de plus, un champ ajouté à un autre objet standard, un second jeu de valeurs global.
+LOGISTICS = "packages/logistique/main/default"
+
 SFDX_REPO: dict[str, bytes] = {
     "sfdx-project.json": (
-        b'{"packageDirectories": [{"path": "force-app", "default": true}],'
-        b' "sourceApiVersion": "68.0"}\n'
+        b'{"packageDirectories": [{"path": "force-app", "default": true},'
+        b' {"path": "packages/logistique"}], "sourceApiVersion": "68.0"}\n'
     ),
     f"{OBJECTS}/Facture__c/Facture__c.object-meta.xml": _xml(
         "CustomObject",
@@ -817,6 +821,90 @@ SFDX_REPO: dict[str, bytes] = {
         <label>Grand compte</label>
     </customValue>
     <masterLabel>Segments</masterLabel>
+    <sorted>false</sorted>
+""",
+    ),
+    f"{LOGISTICS}/objects/Livraison__c/Livraison__c.object-meta.xml": _xml(
+        "CustomObject",
+        """
+    <deploymentStatus>Deployed</deploymentStatus>
+    <description>Livraison d'une facture à son client.</description>
+    <label>Livraison</label>
+    <nameField>
+        <label>Référence de livraison</label>
+        <type>Text</type>
+    </nameField>
+    <pluralLabel>Livraisons</pluralLabel>
+    <sharingModel>ReadWrite</sharingModel>
+""",
+    ),
+    f"{LOGISTICS}/objects/Livraison__c/fields/Facture__c.field-meta.xml": _xml(
+        "CustomField",
+        """
+    <fullName>Facture__c</fullName>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <description>Facture livrée.</description>
+    <label>Facture</label>
+    <referenceTo>Facture__c</referenceTo>
+    <relationshipLabel>Livraisons</relationshipLabel>
+    <relationshipName>Livraisons</relationshipName>
+    <required>false</required>
+    <type>Lookup</type>
+""",
+    ),
+    f"{LOGISTICS}/objects/Livraison__c/fields/Date_prevue__c.field-meta.xml": _xml(
+        "CustomField",
+        """
+    <fullName>Date_prevue__c</fullName>
+    <inlineHelpText>Date annoncée au client.</inlineHelpText>
+    <label>Date prévue</label>
+    <required>true</required>
+    <type>Date</type>
+""",
+    ),
+    f"{LOGISTICS}/objects/Livraison__c/fields/Zone__c.field-meta.xml": _xml(
+        "CustomField",
+        """
+    <fullName>Zone__c</fullName>
+    <label>Zone</label>
+    <required>false</required>
+    <type>Picklist</type>
+    <valueSet>
+        <restricted>true</restricted>
+        <valueSetName>Zones</valueSetName>
+    </valueSet>
+""",
+    ),
+    f"{LOGISTICS}/objects/Contact/fields/Livreur__c.field-meta.xml": _xml(
+        "CustomField",
+        """
+    <fullName>Livreur__c</fullName>
+    <defaultValue>false</defaultValue>
+    <description>Ce contact reçoit les livraisons.</description>
+    <label>Livreur</label>
+    <type>Checkbox</type>
+""",
+    ),
+    f"{LOGISTICS}/globalValueSets/Zones.globalValueSet-meta.xml": _xml(
+        "GlobalValueSet",
+        """
+    <customValue>
+        <fullName>Nord</fullName>
+        <default>true</default>
+        <label>Nord</label>
+    </customValue>
+    <customValue>
+        <fullName>Sud</fullName>
+        <default>false</default>
+        <label>Sud</label>
+    </customValue>
+    <customValue>
+        <fullName>Export</fullName>
+        <default>false</default>
+        <isActive>false</isActive>
+        <label>Export (fermée)</label>
+    </customValue>
+    <masterLabel>Zones</masterLabel>
     <sorted>false</sorted>
 """,
     ),

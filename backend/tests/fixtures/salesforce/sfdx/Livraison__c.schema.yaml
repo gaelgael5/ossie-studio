@@ -1,0 +1,50 @@
+$id: Livraison__c.schema.yaml
+description: Livraison d'une facture à son client.
+properties:
+  Date_prevue__c:
+    format: date
+    type: string
+    x-sf-help-text: Date annoncée au client.
+    x-sf-label: Date prévue
+    x-sf-type: date
+  Facture__c:
+    description: Facture livrée.
+    type: string
+    x-references:
+      column: Id
+      table: Facture__c
+    x-sf-label: Facture
+    x-sf-on-delete: set-null
+    x-sf-relationship-name: Livraisons__r
+    x-sf-type: lookup
+  Name:
+    maxLength: 80
+    type: string
+    x-sf-label: Référence de livraison
+    x-sf-name-field: true
+    x-sf-type: text
+  Zone__c:
+    enum:
+    - Nord
+    - Sud
+    type: string
+    x-sf-label: Zone
+    x-sf-restricted: true
+    x-sf-type: picklist
+    x-sf-values:
+    - default: true
+      label: Nord
+      value: Nord
+    - label: Sud
+      value: Sud
+    - active: false
+      label: Export (fermée)
+      value: Export
+required:
+- Date_prevue__c
+title: Livraison__c
+type: object
+x-engine: salesforce
+x-kind: sobject
+x-sf-family: custom
+x-sf-label: Livraison
