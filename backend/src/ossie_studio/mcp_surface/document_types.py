@@ -46,6 +46,7 @@ from ossie_studio.cartographie.process import PROCESSES_DIR, process_path
 from ossie_studio.cartographie.sequence import SEQUENCES_DIR, sequence_path
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.contrats.format import CONTRATS_DIR
+from ossie_studio.documentation.format import DOCUMENTATION_DIR
 from ossie_studio.domains.documents import DOMAINS_DIR
 from ossie_studio.governance import classification_rules as classification_rule_service
 from ossie_studio.governance import tag_rules as tag_rule_service
@@ -60,7 +61,7 @@ from ossie_studio.governance.repo import (
     scheme_path,
     tag_path,
 )
-from ossie_studio.mcp_surface import contrat_documents, raw_documents
+from ossie_studio.mcp_surface import contrat_documents, documentation_documents, raw_documents
 from ossie_studio.mcp_surface import document_type_domains as domains
 from ossie_studio.mcp_surface import document_type_lists as lists
 from ossie_studio.mcp_surface import document_type_stores as stores
@@ -523,6 +524,9 @@ _GOVERNANCE = RuleDeclaration("governance", "cross_file")
 _DOMAIN = RuleDeclaration("domain", "cross_file")
 _MANIFEST = RuleDeclaration("source_manifest", "cross_file")
 _REFERENTIEL = RuleDeclaration("referentiel", "cross_file")
+# L'espace Documentation (ticket e00feca5) : la règle donne elle-même le niveau de chaque
+# constat (`documentation/rules.py`), déclarée ici au plus haut.
+_DOCUMENTATION = RuleDeclaration("documentation", "cross_file")
 
 DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     DocumentType(
@@ -1154,6 +1158,47 @@ DOCUMENT_TYPES = (
         # la liste n'a pas besoin de `index_raw`.
         index_lister=contrat_documents.contrat_documents_indexed,
         index_facts=(f"{CONTRATS_DIR}/", f"{SOURCES_DIR}/"),
+    ),
+    # L'espace Documentation (ticket e00feca5) : Gael, les trois natures sont exposées, une
+    # copie de raw reste en lecture seule pour un agent comme pour un humain. Même
+    # validateur que l'écran (`documentation.format`).
+    DocumentType(
+        name="documentation",
+        # Pas de `references` : un document ne cite aucune identité de la vue. L'original
+        # d'une copie de raw vit en base : la règle « documentation » le vérifie.
+        validation=(_READABLE, _DOCUMENTATION),
+        description=(
+            "A document of the Documentation space, designated by its path in the tree. Three "
+            "natures, given by the content: 'local' (a Markdown written here), 'link' (an "
+            "external link: title and URL) and 'raw_copy' (the copy of a Markdown collected "
+            "from a source, with its link to the original and the state of that original). An "
+            "agent creates and modifies 'local' and 'link' documents; a 'raw_copy' is "
+            "read-only (it is created and refreshed from the screen) and can only be deleted. "
+            "The list gives each document's directory and the display names of the "
+            "directories leading to it."
+        ),
+        label="document de l'espace Documentation",
+        identity=(
+            IdentityField(
+                "path",
+                "Path of the document in the tree of the Documentation space, without extension.",
+                "slugs (lowercase, digits, hyphens) separated by '/': 'architecture/guide'",
+            ),
+        ),
+        # La nature d'un document ne change pas : le supprimer et le recréer.
+        frozen=("$.nature",),
+        standard=documentation_documents.STANDARD,
+        syntax="jsonpath",
+        capability="documentation:write",
+        read_capability="documentation:read",
+        locator=documentation_documents.locate,
+        store=documentation_documents.DocumentationStore(),
+        lister=documentation_documents.documents,
+        # Par l'index aussi : l'arborescence se reconstruit des faits de chaque fichier
+        # (`documentation/indexed.py`), sans parcourir le dépôt.
+        index_lister=documentation_documents.documents_indexed,
+        index_facts=f"{DOCUMENTATION_DIR}/",
+        list_filters=(documentation_documents.NATURE, documentation_documents.DIRECTORY),
     ),
     DocumentType(
         name="schema_raw",

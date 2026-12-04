@@ -47,6 +47,12 @@ fichiers, chacun indexé comme le document `sequence` de sa clé : le diagramme 
 références vers la cartographie. Pour la liste, l'index garde le texte exact des deux
 fichiers (`cartographie/indexed.py`).
 
+**Documentation** (ticket e00feca5) : un document de l'espace Documentation est fait d'un
+ou deux fichiers de `documentation/`, chacun indexé comme le document `documentation` de
+son identité (son chemin sans extension) : le Markdown et le fichier d'un lien externe
+portent la clé ; l'annexe d'une copie de raw porte la liaison avec l'original. Pour la
+liste, l'index garde ce qu'elle lit de chaque fichier (`documentation/indexed.py`).
+
 **Cartographie** (ticket 06171fd3, la recherche passe par l'index) : un type et un objet
 sont aussi lus par le service de la cartographie (`parse_type`, `parse_object`), aux
 mêmes chemins que `read_cartographie` ; leurs champs gardent ce qu'il en lit
@@ -73,8 +79,9 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # b81d7bf6). 20 : texte utile des descriptions d'objets et des documents rédigés des
 # contrats, pour le glossaire (ticket c56a976a). 21 : raw n'est plus indexé (ticket
 # 1e5b3664) ; la nouvelle version fait comparer de nouveau chaque vue, qui perd ainsi
-# les fichiers raw qu'elle gardait d'avant.
-INDEXER_VERSION = 21
+# les fichiers raw qu'elle gardait d'avant. 22 : documents de l'espace Documentation
+# (ticket e00feca5).
+INDEXER_VERSION = 22
 
 ANY_TYPE = "*"
 
@@ -346,6 +353,54 @@ def _sequence_annex(m: re.Match[str], data: bytes) -> IndexedFile:
     return IndexedFile([document], [], refs)
 
 
+def _documentation(m: re.Match[str], data: bytes) -> IndexedFile:
+    """Un fichier d'un document de l'espace Documentation (ticket e00feca5) : le document
+    `documentation` de son identité (`<répertoire>/<slug>`, son chemin sans extension).
+
+    - Le Markdown (`part: markdown`) porte la clé `documentation:<identité>` et le titre
+      (premier titre de niveau 1, le slug à défaut) : la recherche le retrouve par son
+      titre. Sa nature ne se lit pas dans ce seul fichier : local sans annexe, copie de raw
+      avec elle.
+    - L'annexe d'une copie de raw (`part: annex`, `nature: raw_copy`) porte la liaison avec
+      l'original (source et chemin). La clé reste au Markdown : une annexe seule n'est pas
+      un document.
+    - Un lien externe (`part: link`, `nature: link`) porte la clé, son titre et son URL.
+
+    Le manifeste d'un répertoire, un fichier d'un autre genre ou au nom invalide ne sont
+    pas des documents : indexés sans document, la règle « documentation » les signale."""
+    from ossie_studio.documentation.format import split_id
+    from ossie_studio.documentation.indexed import (
+        PART_ANNEX,
+        PART_DIRECTORY,
+        PART_LINK,
+        file_part,
+    )
+
+    part = file_part(m.string, data)
+    if part is None or part["part"] == PART_DIRECTORY:
+        return IndexedFile()
+    doc_id = part["id"]
+    directory, slug = split_id(doc_id)
+    fields: dict[str, Any] = {
+        "part": part["part"],
+        "directory": directory,
+        "readable": part["readable"],
+    }
+    name, keys = _text(part.get("title")) or slug, [doc_key("documentation", doc_id)]
+    if part["part"] == PART_ANNEX:
+        origin = _mapping(part.get("origin"))
+        fields.update(
+            nature="raw_copy",
+            source=_text(origin.get("source")),
+            chemin=_text(origin.get("chemin")),
+        )
+        keys = []
+    elif part["part"] == PART_LINK:
+        fields.update(nature="link", url=_text(part.get("url")))
+    document = IndexedDocument("documentation", {"path": doc_id}, name, fields)
+    return IndexedFile([document], keys, [])
+
+
 def _referentiel_modele(m: re.Match[str], data: bytes) -> IndexedFile:
     name = m["name"]
     doc = _mapping(_yaml(data))
@@ -552,6 +607,9 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
         re.compile(rf"^governance/relation-profiles/(?P<id>{_ID})\.yaml$"),
         _governance("profil_relation", "label"),
     ),
+    # L'espace Documentation (ticket e00feca5) : l'identité se lit dans le chemin par la
+    # règle du service (`document_of_path` : slugs, profondeur), pas par un motif recopié.
+    (re.compile(r"^documentation/.+$"), _documentation),
     (re.compile(rf"^domaines/(?P<name>{_SLUG})\.extend\.yaml$"), _domaine),
     (
         re.compile(rf"^domaines/(?P<name>{_SLUG})(?:\.virtuel)?\.ossie\.yaml$"),
@@ -574,6 +632,7 @@ def index_file(path: str, data: bytes) -> IndexedFile:
     # eux-mêmes des modules proches de l'index.
     from ossie_studio.cartographie.indexed import file_facts as carto_facts
     from ossie_studio.contrats.indexed import file_facts as contract_facts
+    from ossie_studio.documentation.indexed import file_facts as documentation_facts
     from ossie_studio.domains.indexed import file_facts as domain_facts
     from ossie_studio.governance.files import file_facts as governance_facts
     from ossie_studio.referentiels.indexed import file_facts as referentiel_facts
@@ -586,5 +645,6 @@ def index_file(path: str, data: bytes) -> IndexedFile:
         or governance_facts(path, data)
         or carto_facts(path, data)
         or contract_facts(path, data)
+        or documentation_facts(path, data)
     )
     return IndexedFile(found.documents, list(dict.fromkeys(keys)), refs, facts)

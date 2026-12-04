@@ -16,7 +16,8 @@ portée, niveau). Ce module les applique :
   gouvernance, domaines), plus la cartographie (`CartoRule`), les référentiels
   (`ReferentielRule`), les imports (`imports.rules.ImportRule`) et les
   avertissements sur les assets (`sources.asset_rules.AssetChecksRule`, ticket
-  108a4a81), rangées par type de document.
+  108a4a81) et l'espace Documentation (`documentation.rules.DocumentationRule`, ticket
+  e00feca5), rangées par type de document.
 
 **Niveau** (`level_for`) : le niveau déclaré pour le type du fichier est le plus haut
 que la règle peut donner. Un fichier que le registre ne connaît pas (déclaration
@@ -46,6 +47,7 @@ from ossie_studio.cartographie.sequence import list_sequences, read_sequence
 from ossie_studio.cartographie.space import read_cartographie
 from ossie_studio.doc_index.extract import ANY_TYPE
 from ossie_studio.doc_index.store import IndexedRow
+from ossie_studio.documentation.rules import DocumentationRule
 from ossie_studio.drafts.validation import (
     VALIDATION_RULES,
     Finding,
@@ -305,9 +307,10 @@ class ReferentielRule:
 
 
 def register() -> None:
-    """Ajoute les règles de la cartographie, des référentiels, des imports et des
-    assets aux règles lancées sur la vue (idempotent)."""
-    for rule in (CartoRule(), ReferentielRule(), ImportRule(), AssetChecksRule()):
+    """Ajoute les règles de la cartographie, des référentiels, des imports, des assets
+    et de l'espace Documentation aux règles lancées sur la vue (idempotent)."""
+    rules = (CartoRule(), ReferentielRule(), ImportRule(), AssetChecksRule(), DocumentationRule())
+    for rule in rules:
         if not any(r.name == rule.name for r in VALIDATION_RULES):
             VALIDATION_RULES.append(rule)
 

@@ -91,6 +91,14 @@ _FORMAT_CODES = frozenset(
         "contract_document_not_written",
         "contract_document_not_found",
         "contract_document_raw_missing",
+        # L'espace Documentation (ticket e00feca5) : une copie de raw en lecture seule, une
+        # nature qui ne change pas, un lien sans titre ou sans URL valide → le standard
+        # « documentation ».
+        "documentation_readonly",
+        "documentation_nature_mismatch",
+        "documentation_link_title_missing",
+        "documentation_link_url_invalid",
+        "documentation_title_too_long",
         "carto_type_not_found",
         "relation_not_allowed",
         "model_invalid",
@@ -211,6 +219,11 @@ def translate(
 def _document(exc: DocumentError, base: str, content_path: str) -> Refusal:
     if exc.field.startswith("$"):
         where = content_path + exc.field[1:]
+    elif exc.code == "write_identity_invalid":
+        # Un champ d'identité, même s'il porte le nom d'un argument : le `path` d'un
+        # document de l'espace Documentation (ticket e00feca5), la `version` d'une version
+        # de contrat.
+        where = jsonpath(base, "identity", exc.field)
     elif exc.field in ("path", "delete", "document_type", "version"):
         where = jsonpath(base, exc.field)
     else:

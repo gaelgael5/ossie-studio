@@ -401,6 +401,14 @@ def dump_directory(title: str) -> str:
     return dump_model({TITLE_KEY: title})
 
 
+def parse_directory(text: str) -> str | None:
+    """Le nom affiché écrit dans le manifeste d'un répertoire (vide s'il n'en donne pas),
+    None pour un manifeste illisible. Ce que l'index des documents en lit (ticket
+    e00feca5), fonction du seul fichier."""
+    data = _mapping(text)
+    return None if data is None else _text(data.get(TITLE_KEY)).strip()
+
+
 def _directory_title(root: Path, base: str, dir_id: str) -> tuple[str, bool, bool]:
     """(nom affiché, a un manifeste, manifeste lisible) d'un répertoire."""
     slug = dir_id.rpartition("/")[2]
