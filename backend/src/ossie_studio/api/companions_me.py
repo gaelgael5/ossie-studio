@@ -9,11 +9,17 @@ Le flux OAuth (départ, retour) est une suite de navigations du navigateur, pas 
 appels JSON : il finit toujours par un retour sur la page personnelle, avec un
 message (`companion_linked` ou `companion_error`). Un refus, un abandon ou un compte
 sans licence n'enregistre rien.
+
+À côté de la liaison : la personnalisation du compagnon (ticket 89ec7140 ; Gael : « Un
+utilisateur choisit un rôle. Dans sa page de personnalisation il voit en lecture seule
+le rôle qu'il a choisi et peut ajouter une personnalisation. »). Elle aussi est celle
+de la personne connectée, et rien d'autre.
 """
 
 from __future__ import annotations
 
 import secrets
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
@@ -32,6 +38,15 @@ from ossie_studio.api.oauth import usable_profile, usable_profiles
 from ossie_studio.companions import errors
 from ossie_studio.companions.catalog import BY_ID, CATALOG, Companion
 from ossie_studio.companions.errors import CompanionError
+from ossie_studio.companions.personalization import (
+    FIELD_PERSONAL_INSTRUCTIONS_TOO_LONG,
+    PERSONAL_INSTRUCTIONS_MAX,
+    PersonalizationChange,
+    RoleGoneError,
+    db_get_personalization,
+    db_save_personalization,
+)
+from ossie_studio.companions.roles import clean_instructions, db_list_roles
 from ossie_studio.companions.service import (
     db_delete_link,
     db_get_link,
@@ -144,6 +159,82 @@ async def unlink(companion_id: str, conn: ConnDep, request: Request, user: Curre
     await db_delete_link(conn, user.id, companion_id)
     await _sessions(request).reset(user.id, companion_id)
     log.info("companion_unlinked", companion_id=companion_id)
+
+
+# --- Ma personnalisation ----------------------------------------------------------------
+
+PERSONALIZATION = "/api/me/companion-personalization"
+
+
+class PersonalizationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Un champ absent reste tel qu'il est : changer de rôle ne touche pas aux consignes
+    # personnelles, et inversement. `role_id` nul : aucun rôle.
+    role_id: uuid.UUID | None = None
+    # Borne vérifiée dans la route, pour un refus nommé et traduit (jamais une troncature).
+    personal_instructions: str | None = None
+
+
+async def _personalization(conn: asyncpg.Connection, user: User) -> dict[str, Any]:
+    mine = await db_get_personalization(conn, user.id)
+    roles = await db_list_roles(conn)
+    return {
+        # Nul : aucun rôle choisi, ou rôle supprimé par un administrateur — la page
+        # invite alors à en choisir un.
+        "role_id": str(mine.role_id) if mine.role_id in {r.id for r in roles} else None,
+        "personal_instructions": mine.personal_instructions,
+        # Le catalogue où choisir, sans restriction par profil. Les consignes d'un rôle
+        # se lisent ici, jamais ne s'y modifient ; le nombre de personnes qui l'ont
+        # choisi reste une information du back-office.
+        "roles": [
+            {
+                "id": str(r.id),
+                "label": r.label,
+                "description": r.description,
+                "instructions": r.instructions,
+            }
+            for r in roles
+        ],
+        "limits": {"personal_instructions": PERSONAL_INSTRUCTIONS_MAX},
+    }
+
+
+@router.get(PERSONALIZATION)
+async def my_personalization(conn: ConnDep, user: CurrentUser) -> dict[str, Any]:
+    return await _personalization(conn, user)
+
+
+@router.patch(PERSONALIZATION)
+async def save_my_personalization(
+    body: PersonalizationBody, conn: ConnDep, user: CurrentUser
+) -> dict[str, Any]:
+    """Choisit un rôle, enregistre ses consignes personnelles, ou les deux. Aucune
+    session en cours n'est fermée ni modifiée : les consignes se lisent à l'ouverture
+    d'une session, le changement vaut donc pour la prochaine."""
+    personal = body.personal_instructions
+    if personal is not None:
+        personal = clean_instructions(personal)
+        if len(personal) > PERSONAL_INSTRUCTIONS_MAX:
+            raise ApiError(
+                "invalid_request", status_code=400, fields=[FIELD_PERSONAL_INSTRUCTIONS_TOO_LONG]
+            )
+    change = PersonalizationChange(
+        set_role="role_id" in body.model_fields_set,
+        role_id=body.role_id,
+        personal_instructions=personal,
+    )
+    try:
+        await db_save_personalization(conn, user.id, change)
+    except RoleGoneError:
+        # Rôle inconnu, ou supprimé pendant que la page était ouverte : rien n'est écrit.
+        raise ApiError("companion_role_not_found", status_code=409) from None
+    log.info(
+        "companion_personalization_saved",
+        role_changed=change.set_role,
+        has_role=change.role_id is not None,
+        instructions_changed=personal is not None,
+    )
+    return await _personalization(conn, user)
 
 
 # --- Flux OAuth -------------------------------------------------------------------------

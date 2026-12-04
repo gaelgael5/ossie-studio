@@ -77,11 +77,15 @@ def _one_line(text: str) -> str:
     return " ".join(text.replace("\x00", "").split())
 
 
+def clean_instructions(text: str) -> str:
+    """Des consignes telles qu'elles seront enregistrées : leur mise en forme est
+    gardée (c'est du Markdown), seules les fins de ligne sont unifiées."""
+    return text.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
 def clean_role(label: str, description: str, instructions: str) -> RoleInput:
-    """La saisie telle qu'elle sera enregistrée. Les consignes gardent leur mise en
-    forme (c'est du Markdown) : seules les fins de ligne sont unifiées."""
-    text = instructions.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n")
-    return RoleInput(_one_line(label), _one_line(description), text.strip())
+    """La saisie telle qu'elle sera enregistrée."""
+    return RoleInput(_one_line(label), _one_line(description), clean_instructions(instructions))
 
 
 def invalid_fields(role: RoleInput) -> list[str]:
