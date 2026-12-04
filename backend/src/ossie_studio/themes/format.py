@@ -523,17 +523,24 @@ def _existing(root: Path, slug: str) -> Theme:
     return _load(root, slug)[0]
 
 
+def _checked_free(root: Path, slug: str) -> None:
+    """Refuse (ThemeError) un slug invalide, ou déjà pris : le répertoire existe, quel que
+    soit l'état de son manifeste. Un répertoire sans aucun fichier ne compte pas
+    (`_is_trace`) : son slug reste libre."""
+    if not is_valid_slug(slug):
+        raise ThemeError("theme_slug_invalid", slug=slug)
+    folder = root / theme_dir(slug)
+    if (folder.exists() or folder.is_symlink()) and not _is_trace(folder):
+        raise ThemeError("theme_slug_taken", slug=slug)
+
+
 def create_theme(root: Path, slug: str, label: str, description: str = "") -> Theme:
     """Crée le thème : son répertoire et son manifeste, sans référence. Refuse
     (ThemeError, rien d'écrit) un slug invalide (minuscules, chiffres, tirets), un slug
     déjà pris — le répertoire existe, quel que soit l'état de son manifeste ; un
     répertoire sans aucun fichier ne compte pas (`_is_trace`) —, un label vide ou trop
     long."""
-    if not is_valid_slug(slug):
-        raise ThemeError("theme_slug_invalid", slug=slug)
-    folder = root / theme_dir(slug)
-    if (folder.exists() or folder.is_symlink()) and not _is_trace(folder):
-        raise ThemeError("theme_slug_taken", slug=slug)
+    _checked_free(root, slug)
     label = _checked_label(label, slug)
     return _write(root, Theme(slug, label, description.strip()))
 
@@ -625,10 +632,7 @@ def save_theme(
     `add_references`) ; une référence déjà là est gardée même cassée ; une référence
     absente de la liste est retirée — le lien seulement, jamais l'élément."""
     if create:
-        if not is_valid_slug(slug):
-            raise ThemeError("theme_slug_invalid", slug=slug)
-        if (root / theme_dir(slug)).exists() or (root / theme_dir(slug)).is_symlink():
-            raise ThemeError("theme_slug_taken", slug=slug)
+        _checked_free(root, slug)
         current: Theme | None = None
     else:
         current = _existing(root, slug)

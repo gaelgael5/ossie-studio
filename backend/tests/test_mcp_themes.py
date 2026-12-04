@@ -860,6 +860,18 @@ def test_save_theme_ecrit_le_theme_entier(tmp_path: Path) -> None:
     assert (tmp_path / GUIDE_FILE).read_text(encoding="utf-8") == GUIDE_TEXT
 
 
+def test_save_theme_cree_sur_un_repertoire_sans_aucun_fichier(tmp_path: Path) -> None:
+    """Un thème supprimé dans le brouillon laisse son répertoire, vidé de ses fichiers, dans
+    la copie de travail : son slug reste libre pour un agent comme à l'écran (même règle
+    que `create_theme`, ticket eae7f3df)."""
+    (tmp_path / "themes" / ATELIER / "brouillons").mkdir(parents=True)
+    created = save_theme(tmp_path, ATELIER, "Atelier", "", [], create=True)
+    assert read_theme(tmp_path, ATELIER) == created
+    with pytest.raises(ThemeError) as refused:
+        save_theme(tmp_path, ATELIER, "Atelier", "", [], create=True)
+    assert refused.value.code == "theme_slug_taken"
+
+
 def test_save_theme_refuse_sans_rien_ecrire(tmp_path: Path) -> None:
     _elements(tmp_path)
     create_theme(tmp_path, "pris", "Pris")
@@ -934,14 +946,13 @@ def test_le_validateur_lit_un_theme_et_marque_les_references_cassees(tmp_path: P
         "write_content_invalid",
         "$.references[0].broken",
     )
-    # Un manifeste absent ou illisible : un refus nommé, jamais une lecture vide.
-    for slug, text, code in (
-        ("sans-manifeste", None, "theme_manifest_missing"),
-        ("casse", "- liste\n", "theme_unreadable"),
+    # Un manifeste absent ou illisible : un refus nommé, jamais une lecture vide. (Un
+    # répertoire sans aucun fichier n'est pas un thème : celui-ci garde un document.)
+    for slug, file, text, code in (
+        ("sans-manifeste", "note.md", "# Note\n", "theme_manifest_missing"),
+        ("casse", "manifest.yaml", "- liste\n", "theme_unreadable"),
     ):
-        (tmp_path / "themes" / slug).mkdir(parents=True)
-        if text is not None:
-            _put(tmp_path, f"themes/{slug}/manifest.yaml", text)
+        _put(tmp_path, f"themes/{slug}/{file}", text)
         with pytest.raises(DocumentError) as refused:
             kind.store.read(tmp_path, kind.locate(tmp_path, {"slug": slug}))
         assert refused.value.code == code
