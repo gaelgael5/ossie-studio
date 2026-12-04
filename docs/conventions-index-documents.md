@@ -146,6 +146,7 @@ dans le registre (`mcp_surface/document_types.py`, champ `validation`).
 | `schema_raw`, `extension_raw`, `point_entree` | aucune (raw vit en base, hors de l'index) |
 | `vue_module` | `parseable`, informatif |
 | `documentation` | `parseable` ; `documentation` (bloquant ou informatif selon le constat, voir plus bas) |
+| `theme`, `theme_document` | `parseable` ; `themes` (bloquant ou informatif selon le constat ; une référence cassée est informative, voir plus bas) |
 
 **Règle d'or** (Gael) : « tu ne peux pousser que des choses valides et conformes ».
 - Le journal de validation (page de publication, `get_validation_log`, conditions de
@@ -503,3 +504,71 @@ profondeur), pas par un motif recopié.
     rien n'est signalé. Un original qui a seulement changé n'est pas un problème.
 - **Page de publication** : un problème sur un fichier d'un document mène à l'écran de la
   Documentation, ouvert sur ce document. `INDEXER_VERSION` 22.
+
+## Thèmes dans l'index (ticket 12843b76)
+
+Le répertoire d'un thème (`themes/<slug>/`, `conventions-themes.md`) range son manifeste et
+ses documents locaux. Deux types de document, sur le modèle de l'espace Documentation
+(ticket e00feca5) :
+
+- `theme`, identité `{slug}` : le manifeste (`manifest.yaml`) ;
+- `theme_document`, identité `{theme, document}` : un document local (`<document>.md`, à
+  plat dans le répertoire du thème).
+
+Le slug du thème et celui du document se lisent dans le chemin par la règle du service
+(`themes/indexed.py` : slugs, pas de sous-répertoire), pas par un motif recopié.
+
+- **Documents** : le manifeste porte la clé `theme:<slug>` et le label du thème (le slug à
+  défaut : manifeste illisible ou sans label) ; `fields` : `readable`, `references` (leur
+  nombre). Un document local porte la clé `theme_document:<thème>/<document>` et son titre
+  (premier titre de niveau 1, le slug à défaut) ; `fields` : `theme`, `readable`. La
+  recherche et la page de publication retrouvent le thème par son label.
+- **Références** : le manifeste cite chaque élément référencé par la clé que cet élément
+  porte dans l'index — `Reference.key`, `<type>:<identité>`
+  (`carto_objet:application/APP-CRM`, `sequence:SEQ-COMMANDE`,
+  `documentation:architecture/guide`). Supprimer l'élément fait donc revalider le manifeste
+  (`db_mark_dependents`). Une référence écrite à la main, de type inconnu ou d'identité mal
+  formée, ne désigne rien : elle n'est pas citée.
+- **Pas de règle `references`** : comme pour une séquence, le type ne la déclare pas. C'est
+  la règle « themes » qui signale une référence cassée, par le service des thèmes ; elle
+  ne l'est pas deux fois, et pas au niveau « erreur » de `reference_unknown`.
+- **Ce qui n'est pas un document** : un fichier à la racine de `themes/`, un répertoire
+  dont le nom n'est pas un slug, un sous-répertoire d'un thème, l'annexe d'une copie de
+  raw, un lien externe, un fichier d'un autre genre ou au nom invalide — indexés sans
+  document (seulement `path:`).
+- **Faits** (`themes/indexed.py`, fait `theme`) : ce que la liste lit de chaque fichier,
+  fonction du seul fichier — pour le manifeste, le thème tel que le service le lit
+  (`parse_manifest` : label, description, références dans l'ordre du format) ; pour un
+  document local, son titre (jamais son texte).
+- **Liste** : `list_documents` lit les thèmes et leurs documents locaux dans l'index
+  (`index_lister`, `index_facts` : `themes/`), reconstruits des faits (`themes_from_index`,
+  `local_documents_from_index`) : mêmes éléments, même ordre (par label) et même version
+  que la lecture des fichiers. Ce qui ne se lit pas dans un seul fichier se calcule sur les
+  fichiers de la vue : un Markdown accompagné d'une annexe est une copie de raw, pas un
+  document local. Un répertoire sans manifeste lisible n'est pas listé, ni ses documents.
+- **Validation** (`themes/rules.py`, règle `themes`, entre fichiers) : la règle lit les
+  thèmes par le service (`read_themes`, `broken_references`) et range ses constats par
+  niveau.
+  - *Référence cassée* (`theme_reference_broken`, arguments `slug`, `type`, `id`) :
+    **avertissement**, sur le manifeste, où la référence est écrite. Même mécanisme et même
+    niveau que les références d'une relation Flux vers un contrat (ticket 38b57b11) : le
+    service détecte, la règle signale, la publication avertit sans bloquer. L'élément a
+    été supprimé ailleurs, ou son identité a changé (un document de la Documentation
+    déplacé change de chemin, donc d'identité). Rien n'est retiré ni réparé d'office.
+  - *Erreur* : manifeste qui n'est pas un objet (`theme_unreadable`), manifeste sans label
+    (`theme_label_missing`), rubrique des références mal formée
+    (`theme_references_invalid`), document local qui n'est pas en UTF-8
+    (`theme_document_unreadable`). Un YAML illisible est déjà signalé par `parseable` : il
+    ne l'est pas une seconde fois.
+  - *Avertissement* : référence écrite à la main de type inconnu, d'identité mal formée ou
+    en double (`theme_reference_type_unknown`, `theme_reference_id_invalid`,
+    `theme_reference_duplicate` ; une référence mal formée garde ce constat, elle n'est pas
+    en plus « cassée ») ; ce qui n'est pas d'un thème et que l'écran ne montre pas —
+    répertoire sans manifeste ou au nom invalide (`theme_manifest_missing`,
+    `theme_slug_invalid`), sous-répertoire (`theme_directory_unsupported`), copie de raw ou
+    lien externe (`theme_document_unsupported`), fichier d'un autre genre ou au nom invalide
+    (`theme_file_unknown`, `theme_document_name_invalid`). Un répertoire n'est pas un
+    fichier de l'index : chacun de ses fichiers porte le constat.
+- **Page de publication** : chaque constat a son libellé (`validation_theme_*`, français et
+  anglais). Le lien vers l'écran des thèmes reste à poser dans `documentPath`
+  (`PublicationValidation.tsx`) quand la route de l'écran existe. `INDEXER_VERSION` 23.
