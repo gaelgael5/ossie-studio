@@ -301,6 +301,9 @@ def check_type(ctype: CartoType, catalog: Catalog) -> list[Problem]:
 # commande optionnelle ».
 FLOW_ARCHIMATE = "Flow"
 FLOW_CONTRACTS = "contrats"
+# Clé d'un schéma complémentaire (même règle que `contrats/schema_model.py`, recopiée :
+# l'espace Contrats lit la cartographie, pas l'inverse).
+_SCHEMA_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 def flow_contracts_schema() -> dict[str, Any]:
@@ -316,8 +319,15 @@ def flow_contracts_schema() -> dict[str, Any]:
             "properties": {
                 "contrat": {"type": "string", "title": "Contrat", "pattern": _KEY.pattern},
                 "operation": {"type": "string", "title": "Opération", "minLength": 1},
+                # Schéma complémentaire de cette opération et sa version (ticket 3d6e0c06) :
+                # facultatifs ; version absente = la dernière.
+                "schema": {"type": "string", "title": "Schéma", "pattern": _SCHEMA_KEY.pattern},
+                "version": {"type": "string", "title": "Version du schéma", "minLength": 1},
             },
             "required": ["contrat"],
+            # Refusé à l'écriture : un schéma n'a de sens que sous une opération, une
+            # version que sous un schéma (critère 2 du ticket 3d6e0c06).
+            "dependentRequired": {"schema": ["operation"], "version": ["schema"]},
             "additionalProperties": False,
         },
     }

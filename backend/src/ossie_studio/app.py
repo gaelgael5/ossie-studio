@@ -66,6 +66,8 @@ from ossie_studio.api.companions_me import router as api_companions_me_router
 from ossie_studio.api.connections import router as api_connections_router
 from ossie_studio.api.contrats import router as api_contrats_router
 from ossie_studio.api.contrats_migrate import router as api_contrats_migrate_router
+from ossie_studio.api.contrats_schemas import router as api_contrats_schemas_router
+from ossie_studio.api.contrats_url import router as api_contrats_url_router
 from ossie_studio.api.credentials import router as api_credentials_router
 from ossie_studio.api.curation import router as api_curation_router
 from ossie_studio.api.curation_assets import router as api_curation_assets_router
@@ -344,6 +346,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_liaisons_router)
     app.include_router(api_contrats_router)
     app.include_router(api_contrats_migrate_router)
+    # Version par URL (ticket 88b24cc4).
+    app.include_router(api_contrats_url_router)
+    # Schémas complémentaires d'une opération (tickets 937bfcea, 91d29a37).
+    app.include_router(api_contrats_schemas_router)
     # Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079).
     app.include_router(api_definitions_router)
     app.include_router(api_documentation_router)

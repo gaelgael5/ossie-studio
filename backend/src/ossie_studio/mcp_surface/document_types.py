@@ -63,6 +63,7 @@ from ossie_studio.governance.repo import (
 )
 from ossie_studio.mcp_surface import (
     contrat_documents,
+    contrat_schemas,
     documentation_documents,
     raw_documents,
     theme_documents,
@@ -1097,9 +1098,12 @@ DOCUMENT_TYPES = (
             "graphql, wsdl or avro): its manifest — name, format, versions (deposited file, or a "
             "contract found in a Git source: 'source' + 'chemin', nothing is copied) and the "
             "list of its documents (key, subject, optional version; written here, or a "
-            "collected markdown: 'source' + 'chemin'). A file is deposited with the document "
-            "type 'contrat_version' or deposit_contract; a document is written with "
-            "'contrat_document'."
+            "collected markdown: 'source' + 'chemin'), and its additional schemas ('schemas': "
+            "key, name, operation, format, optional recognition text, versions). A deposited "
+            "version may keep the 'url' it was read from ('recupere_le': date). A file is "
+            "deposited with the document type 'contrat_version' or deposit_contract (by URL: "
+            "deposit_contract_from_url); a document is written with 'contrat_document'; a "
+            "schema version with 'contrat_schema_version'."
         ),
         label="contrat",
         identity=(IdentityField("key", "Key of the contract.", f"{_KEY}, e.g. 'CTR-COMMANDES'"),),
@@ -1167,6 +1171,32 @@ DOCUMENT_TYPES = (
         # la liste n'a pas besoin de `index_raw`.
         index_lister=contrat_documents.contrat_documents_indexed,
         index_facts=(f"{CONTRATS_DIR}/", f"{SOURCES_DIR}/"),
+    ),
+    # Schémas complémentaires d'une opération (ticket 61508122) : le schéma se déclare dans
+    # le manifeste (`contrat`), ses fichiers s'écrivent ici, même validateur que l'écran.
+    DocumentType(
+        name="contrat_schema_version",
+        validation=(_READABLE,),
+        description=(
+            "A version of an additional schema of a contract operation (the schema is declared "
+            "in the contract's manifest, 'schemas'): the file as it is. Writing deposits a file "
+            "in the schema's format (JSON Schema is checked against its meta-schema; other "
+            "formats are not analysed); deleting removes the version. By URL: "
+            "deposit_contract_from_url with 'schema'."
+        ),
+        label="version de schéma complémentaire",
+        identity=(
+            IdentityField("key", "Key of the contract.", f"{_KEY}, e.g. 'CTR-COMMANDES'"),
+            IdentityField("schema", "Key of the schema.", "lowercase, digits, hyphens"),
+            IdentityField("version", "Version name.", "lowercase, digits, dots, hyphens: '1.0'"),
+        ),
+        standard="contrat",
+        syntax="jsonpath",
+        capability="contrats:write",
+        read_capability="contrats:read",
+        locator=contrat_schemas.locate_schema_version,
+        store=contrat_schemas.ContratSchemaVersionStore(),
+        lister=contrat_schemas.contrat_schema_versions,
     ),
     # L'espace Documentation (ticket e00feca5) : Gael, les trois natures sont exposées, une
     # copie de raw reste en lecture seule pour un agent comme pour un humain. Même

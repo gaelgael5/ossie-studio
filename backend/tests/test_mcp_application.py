@@ -462,7 +462,8 @@ async def test_un_point_d_entree_ne_s_ecrit_pas_et_primitives_retirees(
 ) -> None:
     assert not {"list_entry_points", "get_module"} & {p.id for p in CATALOG}
     # accept_validation_warning retirée (règle d'or, ticket d7139b17).
-    assert len(CATALOG) == 31
+    # deposit_contract_from_url ajoutée (version par URL, ticket 61508122).
+    assert len(CATALOG) == 32
     kinds = (await call_tool(app, KEY, "list_document_types", {})).structured_content[
         "document_types"
     ]

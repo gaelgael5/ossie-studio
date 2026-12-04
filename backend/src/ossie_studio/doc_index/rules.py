@@ -205,6 +205,10 @@ _CARTO_WARNINGS = (
     "type_extend_orphan",
     "flow_contract_unknown",
     "flow_operation_unknown",
+    # Le schéma complémentaire cité (ticket 3d6e0c06) : signalé de même.
+    "flow_schema_unknown",
+    "flow_schema_operation_mismatch",
+    "flow_schema_version_unknown",
     # Une entrée d'annexe d'une séquence sans item du diagramme : gardée, sans effet.
     "sequence_item_orphan",
 )
