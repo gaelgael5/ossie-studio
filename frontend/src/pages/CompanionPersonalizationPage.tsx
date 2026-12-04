@@ -13,6 +13,7 @@ import {
   personalInstructionsTooLong,
 } from '../companion/personalization/PersonalInstructionsSection'
 import { RoleSection } from '../companion/personalization/RoleSection'
+import { SkillsSection, publicSkillIds, sameSkillIds } from '../companion/personalization/SkillsSection'
 import { draftOf, type PersonalizationDraft, type SectionProps } from '../companion/personalization/sections'
 import { UnsavedProvider, useUnsaved } from '../referentiels/unsaved'
 
@@ -31,7 +32,7 @@ const QUERY_KEY = ['companion-personalization']
 
 // Les sections de la page, dans l'ordre. Les tickets suivants de l'epic (skills cochées,
 // MCP activés) ajoutent ici leur composant : voir `sections.ts`.
-const SECTIONS: ((props: SectionProps) => ReactElement | null)[] = [RoleSection, PersonalInstructionsSection]
+const SECTIONS: ((props: SectionProps) => ReactElement | null)[] = [RoleSection, PersonalInstructionsSection, SkillsSection]
 
 export function CompanionPersonalizationPage() {
   const { t } = useTranslation()
@@ -74,6 +75,8 @@ function PersonalizationForm({ data }: { data: CompanionPersonalization }) {
   const draft: PersonalizationDraft = {
     ...edited,
     role_id: data.roles.some((r) => r.id === edited.role_id) ? edited.role_id : null,
+    // Une skill retirée du catalogue n'est plus cochée (ticket e79a0079).
+    skill_ids: publicSkillIds(data, edited.skill_ids),
   }
   // N'est envoyé que ce qui change : changer de rôle ne touche pas aux consignes
   // personnelles, et inversement.
@@ -82,6 +85,7 @@ function PersonalizationForm({ data }: { data: CompanionPersonalization }) {
     ...(draft.personal_instructions !== stored.personal_instructions
       ? { personal_instructions: draft.personal_instructions }
       : {}),
+    ...(sameSkillIds(draft.skill_ids, stored.skill_ids) ? {} : { skill_ids: draft.skill_ids }),
   }
   const dirty = Object.keys(changes).length > 0
   const saveable = !personalInstructionsTooLong(draft, data)

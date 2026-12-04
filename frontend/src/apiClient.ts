@@ -2871,12 +2871,77 @@ export interface CompanionPersonalization {
   roles: CompanionRoleChoice[]
   /** Longueur maximale de mes consignes, en caractères. */
   limits: { personal_instructions: number }
+  /** Skills publiques que j'ai cochées (ticket e79a0079) : mon compagnon les reçoit à sa prochaine session. */
+  skill_ids: string[]
+  /** Le catalogue des skills publiques où cocher. */
+  skills: CompanionSkillChoice[]
 }
 
 /** Ce que j'enregistre de ma personnalisation : un champ absent reste tel qu'il est. */
 export interface CompanionPersonalizationInput {
   role_id?: string | null
   personal_instructions?: string
+  /** La liste complète des skills cochées (ticket e79a0079). */
+  skill_ids?: string[]
+}
+
+/** Une skill publique, telle que la voit l'utilisateur qui coche les siennes (ticket e79a0079). */
+export interface CompanionSkillChoice {
+  id: string
+  name: string
+  description: string
+}
+
+/** Le contenu d'une skill (format Agent Skills : un `SKILL.md`) : un nom en minuscules,
+ * chiffres et tirets, une description qui dit quand l'utiliser, et ses instructions. */
+export interface CompanionSkillInput {
+  name: string
+  description: string
+  instructions: string
+}
+
+/** Une skill du catalogue, ou une proposition à valider, vue du back-office (ticket e79a0079). */
+export interface CompanionSkill extends CompanionSkillInput {
+  id: string
+  /** « public » : au catalogue ; « pending » : proposition qui attend l'administrateur. */
+  status: 'public' | 'pending'
+  /** La personne qui l'a proposée ; vide : créée par un administrateur, ou compte supprimé. */
+  author: string
+  /** Nombre d'utilisateurs qui ont coché cette skill. */
+  users: number
+  /** À renvoyer avec la décision : on ne décide pas d'un texte modifié depuis sa lecture. */
+  revision: number
+  created_at: string
+  updated_at: string
+}
+
+export interface CompanionSkillsAdmin {
+  skills: CompanionSkill[]
+  proposals: CompanionSkill[]
+  /** Longueurs maximales de saisie, en caractères. */
+  limits: { name: number; description: number; instructions: number; reason: number }
+}
+
+export interface CompanionSkillDecision {
+  accepted: boolean
+  revision: number
+  /** Motif d'un refus, montré à l'auteur ; facultatif. */
+  reason?: string
+}
+
+/** Une skill que j'ai proposée à l'administrateur, et son état (ticket e79a0079). */
+export interface CompanionSkillProposal extends CompanionSkillInput {
+  id: string
+  /** « validated » : elle est au catalogue, publique pour tous. */
+  status: 'pending' | 'validated' | 'refused'
+  refusal_reason: string
+  updated_at: string
+}
+
+export interface CompanionSkillProposals {
+  proposals: CompanionSkillProposal[]
+  /** Longueurs maximales de saisie, et nombre de propositions non validées que je peux garder. */
+  limits: { name: number; description: number; instructions: number; proposals: number }
 }
 
 /** Un message de la conversation stockée (ticket 39c6c26c). */
@@ -4392,6 +4457,39 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  // Skills des compagnons (ticket e79a0079) : le catalogue du back-office, où
+  // l'administrateur valide ou refuse les propositions, puis mes propres propositions.
+  getCompanionSkills: () => apiFetch<CompanionSkillsAdmin>('/api/admin/companion-skills'),
+  getCompanionSkill: (id: string) => apiFetch<CompanionSkill>(`/api/admin/companion-skills/${encodeURIComponent(id)}`),
+  createCompanionSkill: (body: CompanionSkillInput) =>
+    apiFetch<CompanionSkill>('/api/admin/companion-skills', { method: 'POST', body: JSON.stringify(body) }),
+  updateCompanionSkill: (id: string, body: CompanionSkillInput) =>
+    apiFetch<CompanionSkill>(`/api/admin/companion-skills/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteCompanionSkill: (id: string) =>
+    apiFetch<{ ok: boolean; users: number }>(`/api/admin/companion-skills/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  decideCompanionSkill: (id: string, body: CompanionSkillDecision) =>
+    apiFetch<CompanionSkill>(`/api/admin/companion-skills/${encodeURIComponent(id)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getMyCompanionSkillProposals: () => apiFetch<CompanionSkillProposals>('/api/me/companion-skill-proposals'),
+  proposeCompanionSkill: (body: CompanionSkillInput) =>
+    apiFetch<CompanionSkillProposal>('/api/me/companion-skill-proposals', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  reproposeCompanionSkill: (id: string, body: CompanionSkillInput) =>
+    apiFetch<CompanionSkillProposal>(`/api/me/companion-skill-proposals/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  withdrawCompanionSkillProposal: (id: string) =>
+    apiFetch<void>(`/api/me/companion-skill-proposals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Départ du flux OAuth : une navigation du navigateur, pas un appel JSON. */
   companionLinkUrl: (id: string) => `/api/companions/${encodeURIComponent(id)}/oauth/start`,
   getCompanionConversation: (id: string) =>

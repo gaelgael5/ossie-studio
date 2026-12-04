@@ -17,7 +17,12 @@ import type { CompanionPersonalization, CompanionPersonalizationInput } from '..
 export type PersonalizationDraft = Required<CompanionPersonalizationInput>
 
 export function draftOf(data: CompanionPersonalization): PersonalizationDraft {
-  return { role_id: data.role_id, personal_instructions: data.personal_instructions }
+  return {
+    role_id: data.role_id,
+    personal_instructions: data.personal_instructions,
+    // Skills cochées (ticket e79a0079).
+    skill_ids: data.skill_ids ?? [],
+  }
 }
 
 export interface SectionProps {
