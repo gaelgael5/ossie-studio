@@ -7,7 +7,7 @@ import type { SignupSettings } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { useSession } from '../hooks'
 
 // Page « Inscriptions » (epic Inscription, ticket 1061cd69, Gael : « un paramétrage dans
@@ -66,14 +66,14 @@ export function SignupSettingsPage() {
   const data = settings.data
   const dirty = Boolean(form && data && JSON.stringify(form) !== JSON.stringify(formOf(data)))
   return (
-    <main>
+    <PageMain>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('signupTitle')} subtitle={t('signupIntro')} />
       <ErrorList messages={settings.error ? errorMessages(t, settings.error) : save.error ? errorMessages(t, save.error) : []} />
       {notice && !save.error && !dirty ? <p role="status" className="info-note">{notice}</p> : null}
       {data?.offered.suspended ? (
         <p className="carto-model-warn" role="note">
           {t(`signupSuspended_${data.offered.suspended}`)}{' '}
-          {data.offered.suspended === 'mail' ? <Link to="/serveur-mail">{t('navMailServer')}</Link> : null}
+          {data.offered.suspended === 'mail' ? <Link to="/reglages?section=serveur-mail">{t('navMailServer')}</Link> : null}
         </p>
       ) : null}
       {form && data ? (
@@ -152,7 +152,7 @@ export function SignupSettingsPage() {
                 {data.public_url_effective
                   ? t(`signupPublicUrlUsed_${data.public_url_source}`, { url: data.public_url_effective })
                   : t('signupPublicUrlUsed_none')}{' '}
-                <Link to="/parametres">{t('signupPublicUrlWhere')}</Link>
+                <Link to="/reglages?section=parametres">{t('signupPublicUrlWhere')}</Link>
               </span>
             </div>
             <div className="field">
@@ -196,6 +196,6 @@ export function SignupSettingsPage() {
           ) : null}
         </div>
       ) : null}
-    </main>
+    </PageMain>
   )
 }

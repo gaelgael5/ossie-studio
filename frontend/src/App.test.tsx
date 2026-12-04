@@ -1102,8 +1102,52 @@ test('réglages : plus de menu dans le bandeau, un lien du menu de l’utilisate
   await userEvent.setup().click(link)
   expect(await screen.findByRole('heading', { level: 1, name: 'Réglages' })).toBeInTheDocument()
   const application = screen.getByRole('region', { name: 'Application' })
-  expect(within(application).getByRole('link', { name: /^Paramètres/ })).toHaveAttribute('href', '/parametres')
+  expect(within(application).getByRole('link', { name: /^Paramètres/ })).toHaveAttribute('href', '/reglages?section=parametres')
   expect(within(screen.getByRole('region', { name: 'Connexions et intégrations' })).getByRole('link', { name: /^Secrets/ })).toHaveAttribute('href', '/secrets')
+})
+
+test('réglages : Paramètres s’ouvre en place sous sa tuile ; l’ancienne adresse y mène (04/12/2026)', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': {
+      body: {
+        bootstrap_required: false,
+        authenticated: true,
+        user: { email: 'gael@example.org', role: 'admin' },
+        capabilities: [...ADMIN_CAPS, 'settings:read'],
+      },
+    },
+    '/api/settings': { body: { settings: [] } },
+    '/api/public-url': {
+      body: { public_url: '', public_url_configured: '', public_url_effective: '', public_url_source: 'none' },
+    },
+  })
+  renderAt('/parametres')
+  const opened = await screen.findByRole('region', { name: 'Paramètres' })
+  // Intégrée : un titre de niveau 2, sans second fil d'Ariane ni second titre de page.
+  expect(within(opened).getByRole('heading', { level: 2, name: 'Paramètres' })).toBeInTheDocument()
+  expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['Réglages'])
+  const tile = screen.getByRole('link', { name: /^Paramètres/ })
+  expect(tile).toHaveAttribute('aria-expanded', 'true')
+  expect(tile).toHaveAttribute('href', '/reglages')  // un second clic referme
+  await userEvent.setup().click(tile)
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Paramètres' })).not.toBeInTheDocument())
+})
+
+test('réglages : une page ouverte à part a son bouton de retour vers les réglages (04/12/2026)', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': {
+      body: {
+        bootstrap_required: false,
+        authenticated: true,
+        user: { email: 'gael@example.org', role: 'admin' },
+        capabilities: ADMIN_CAPS,
+      },
+    },
+  })
+  renderAt('/users')
+  expect(await screen.findByRole('link', { name: '← Retour aux réglages' })).toHaveAttribute('href', '/reglages')
 })
 
 test('menu : « Définitions » juste après « Référentiels », absent sans le droit de lire (ticket 2b3be079)', async () => {

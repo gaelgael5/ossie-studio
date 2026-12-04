@@ -99,11 +99,32 @@ export function Layout({ children }: { children: ReactNode }) {
         <CompanionDock>
           <div className="page">
             <BranchDraftBar />
+            <SettingsBackLink />
             {children}
           </div>
         </CompanionDock>
       </AppShell>
     </CompanionProvider>
+  )
+}
+
+/**
+ * Sur une page de réglage ouverte à part (pas en place sur la page « Réglages ») : un
+ * bouton de retour vers les réglages (Gael, 04/12/2026 : « dans la page on doit avoir un
+ * bouton de retour vers la page des réglages »). Posé ici une fois pour toutes ; seulement
+ * sur la page d'entrée du réglage, pas sur ses sous-pages, qui ont leur propre retour.
+ */
+function SettingsBackLink() {
+  const { t } = useTranslation()
+  const { pathname } = useLocation()
+  const own = SETTINGS_NAV.some((item) => !item.section && item.to === pathname.replace(/\/$/, ''))
+  if (!own) return null
+  return (
+    <div className="settings-back">
+      <Link to={SETTINGS_PATH} className="btn btn-sm">
+        {t('settingsBack')}
+      </Link>
+    </div>
   )
 }
 

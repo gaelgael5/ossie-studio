@@ -5,7 +5,7 @@ import { api, type ApiKeyItem, type ApiKeyOptions } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
-import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { CopyButton } from '../components/CopyButton'
 
 // Clés d'API de service : un compte de service par clé, qui n'ouvre que la
@@ -293,7 +293,7 @@ export function ApiKeysPage() {
   const keys = list.data?.keys ?? []
 
   return (
-    <main>
+    <PageMain>
       <PageHeader
         breadcrumb={<SettingsCrumb />}
         title={t('apiKeysTitle')}
@@ -399,6 +399,6 @@ export function ApiKeysPage() {
         )}
         {keys.some((k) => k.state === 'revoked') ? <p className="small muted">{t('apiKeysRevokedNote')}</p> : null}
       </div>
-    </main>
+    </PageMain>
   )
 }

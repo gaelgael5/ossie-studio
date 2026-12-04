@@ -7940,3 +7940,23 @@ body.split-dragging {
 .settings-hub-item:focus-visible {
   border-color: var(--primary);
 }
+.settings-hub-item-open {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.settings-hub-item-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settings-hub-page-icon {
+  color: var(--muted);
+  font-weight: normal;
+}
+.settings-hub-opened {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.settings-back {
+  margin-bottom: 8px;
+}

@@ -7,7 +7,7 @@ import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
-import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { CopyButton } from '../components/CopyButton'
 
 function ConnectorMappings({
@@ -432,7 +432,7 @@ export function ConnectorsPage() {
   const discoveryStatus = discovery.data ?? {}
 
   return (
-    <main>
+    <PageMain>
       <PageHeader
         breadcrumb={<SettingsCrumb />}
         title={t('connectorsTitle')}
@@ -696,6 +696,6 @@ export function ConnectorsPage() {
         )}
       </div>
 
-    </main>
+    </PageMain>
   )
 }

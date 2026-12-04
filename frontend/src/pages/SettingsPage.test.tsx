@@ -28,12 +28,17 @@ describe('Page « Réglages » (04/12/2026)', () => {
     await i18n.changeLanguage('fr')
     setup(['settings:read', 'users:read'])
     const application = screen.getByRole('region', { name: 'Application' })
-    expect(within(application).getByRole('link', { name: /^Paramètres/ })).toHaveAttribute('href', '/parametres')
-    expect(within(application).getByRole('link', { name: /^Inscriptions/ })).toHaveAttribute('href', '/inscriptions')
+    // Ouverts en place, sous leur rubrique.
+    expect(within(application).getByRole('link', { name: /^Paramètres/ })).toHaveAttribute('href', '/reglages?section=parametres')
+    expect(within(application).getByRole('link', { name: /^Inscriptions/ })).toHaveAttribute('href', '/reglages?section=inscriptions')
     expect(within(application).getByText('Serveur Listmonk qui envoie les mails de l’application.')).toBeInTheDocument()
     // Sans audit:read, pas d'Historique ; les Licences sont ouvertes à tous.
     expect(within(application).queryByRole('link', { name: /^Historique/ })).not.toBeInTheDocument()
-    expect(within(application).getByRole('link', { name: /^Licences/ })).toHaveAttribute('href', '/licences')
+    // Une autre page : la tuile porte l'icône qui le dit.
+    const licences = within(application).getByRole('link', { name: /^Licences/ })
+    expect(licences).toHaveAttribute('href', '/licences')
+    expect(within(licences).getByRole('img', { name: 'Ouvre une autre page' })).toBeInTheDocument()
+    expect(within(application).getByRole('link', { name: /^Paramètres/ }).querySelector('[role="img"]')).toBeNull()
     const access = screen.getByRole('region', { name: 'Accès et identités' })
     expect(within(access).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/users', '/teams'])
   })

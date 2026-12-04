@@ -11,10 +11,7 @@ import { LicencesPage } from './pages/LicencesPage'
 import { ForgotPasswordPage, ResetPasswordPage, SignupConfirmPage, SignupPage } from './pages/AccountPages'
 import { HomePage } from './pages/HomePage'
 import { SecretsPage } from './pages/SecretsPage'
-import { MailServerPage } from './pages/MailServerPage'
 import { CompanionsPage } from './pages/CompanionsPage'
-import { SignupSettingsPage } from './pages/SignupSettingsPage'
-import { ConnectorsPage } from './pages/ConnectorsPage'
 import { ForgesPage } from './pages/ForgesPage'
 import { SpacesPage } from './pages/SpacesPage'
 import { SpaceDetailPage } from './pages/SpaceDetailPage'
@@ -29,7 +26,6 @@ import { GovernanceInvalidValuesPage } from './pages/GovernanceInvalidValuesPage
 import { SourcesPage } from './pages/SourcesPage'
 import { CurationPage } from './pages/CurationPage'
 import { HistoryPage } from './pages/HistoryPage'
-import { ParametersPage } from './pages/ParametersPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { DomainPage, DomainsPage } from './pages/DomainsPage'
 import { CartographiePage } from './pages/CartographiePage'
@@ -54,7 +50,6 @@ import { WorkspaceProvider } from './workspace'
 import { ProfilesPage } from './pages/ProfilesPage'
 import { TeamsPage } from './pages/TeamsPage'
 import { UsersPage } from './pages/UsersPage'
-import { ApiKeysPage } from './pages/ApiKeysPage'
 import { AgentProfilesPage } from './pages/AgentProfilesPage'
 import { ConsentPage } from './pages/ConsentPage'
 import { AgentConnectionsPage } from './pages/AgentConnectionsPage'
@@ -167,8 +162,10 @@ function AppRoutes() {
         <Route path="/sources/:slug" element={gate('sources:read', <SourceDetailPage />)} />
         <Route path="/curation" element={gate('curation:read', <CurationPage />)} />
         <Route path="/historique" element={gate('audit:read', <HistoryPage />)} />
-        <Route path="/parametres" element={gate('settings:read', <ParametersPage />)} />
-        {/* Tous les réglages (04/12/2026) : chacun filtré par son droit sur la page. */}
+        <Route path="/parametres" element={<Navigate to="/reglages?section=parametres" replace />} />
+        {/* Tous les réglages (04/12/2026) : chacun filtré par son droit sur la page ; les
+            anciennes adresses de Paramètres, Serveur de mail, Inscriptions, Connecteurs OIDC
+            et Clés d'API y mènent, réglage ouvert. */}
         <Route path="/reglages" element={authenticated ? <SettingsPage /> : <Navigate to="/login" replace />} />
         <Route path="/referentiels" element={gate('referentiels:read', <ReferentielsPage />)} />
         <Route path="/referentiels/:name" element={gate('referentiels:read', <ReferentielsPage />)} />
@@ -208,10 +205,10 @@ function AppRoutes() {
         <Route path="/domaines" element={gate('curation:read', <DomainsPage />)} />
         <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
         <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />
-        <Route path="/serveur-mail" element={gate('settings:read', <MailServerPage />)} />
+        <Route path="/serveur-mail" element={<Navigate to="/reglages?section=serveur-mail" replace />} />
         <Route path="/compagnons" element={gate('companions:read', <CompanionsPage />)} />
-        <Route path="/inscriptions" element={gate('settings:read', <SignupSettingsPage />)} />
-        <Route path="/oidc/connectors" element={gate('oidc:read', <ConnectorsPage />)} />
+        <Route path="/inscriptions" element={<Navigate to="/reglages?section=inscriptions" replace />} />
+        <Route path="/oidc/connectors" element={<Navigate to="/reglages?section=oidc" replace />} />
         <Route path="/forges" element={gate('connections:read', <ForgesPage />)} />
         <Route path="/parsing" element={gate('parsing:read', <ParsingPluginsPage />)} />
         {/* Contrats d'import, menu Réglages (ticket 7b164d3f) : droits des imports. */}
@@ -256,7 +253,7 @@ function AppRoutes() {
         <Route path="/teams" element={gate('users:read', <TeamsPage />)} />
         <Route path="/users" element={gate('users:read', <UsersPage />)} />
         <Route path="/agent-profiles" element={gate('agent_profiles:read', <AgentProfilesPage />)} />
-        <Route path="/api-keys" element={gate('api_keys:read', <ApiKeysPage />)} />
+        <Route path="/api-keys" element={<Navigate to="/reglages?section=api-keys" replace />} />
         <Route
           path="/oauth/consent"
           element={

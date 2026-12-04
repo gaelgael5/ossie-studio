@@ -1778,6 +1778,8 @@ export const en = {
     navCuration: 'Curation',
     navGovernance: 'Governance',
     navSettings: 'Settings',
+    settingsHubOtherPage: 'Opens another page',
+    settingsBack: '← Back to settings',
     settingsHubSubtitle: 'All the application’s settings, according to your rights.',
     settingsGroup_application: 'Application',
     settingsGroup_access: 'Access and identities',

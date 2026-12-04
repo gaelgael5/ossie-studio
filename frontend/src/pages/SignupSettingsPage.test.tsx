@@ -62,7 +62,7 @@ describe('Inscriptions', () => {
     expect(screen.getByText(/relevée chez l’administrateur : http:\/\/192.168.10.243:8083/)).toBeInTheDocument()
     // L'adresse publique se règle sur la page Paramètres : ici, lecture et lien seulement.
     expect(screen.queryByLabelText('Adresse publique de l’application')).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'La régler dans Réglages › Paramètres' })).toHaveAttribute('href', '/parametres')
+    expect(screen.getByRole('link', { name: 'La régler dans Réglages › Paramètres' })).toHaveAttribute('href', '/reglages?section=parametres')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0]).toEqual({
@@ -77,6 +77,6 @@ describe('Inscriptions', () => {
   it('acceptées mais suspendues faute de serveur de mail : la page le dit et renvoie au serveur de mail', async () => {
     setup({ ...SETTINGS, signup_enabled: true, profile_id: 'p1', offered: { signup: false, reset: false, suspended: 'mail' } })
     expect(await screen.findByText(/suspendues : le serveur de mail est désactivé/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Serveur de mail' })).toHaveAttribute('href', '/serveur-mail')
+    expect(screen.getByRole('link', { name: 'Serveur de mail' })).toHaveAttribute('href', '/reglages?section=serveur-mail')
   })
 })
