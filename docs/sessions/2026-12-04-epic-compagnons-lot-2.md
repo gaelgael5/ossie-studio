@@ -17,7 +17,7 @@ Branche : `claude/eloquent-newton-m6qqf0` (poussée). Au départ, la branche ét
 | 1 | 8b109524 — Secrets : propriétaire et partage (enabler) | `604ff52`, `2a3678c` (fusion `19d69a2`) | en_review |
 | 2 | 35bdf5ea — Catalogue des rôles d'agent | `a39a8a0`, `779013f` | en_review |
 | 3 | 89ec7140 — Page de personnalisation du compagnon | `6e406a4`, `d62fae9` (fusion `2dbc8e9`) | en_review |
-| 4 | e79a0079 — Skills : catalogue, choix, propositions | *en cours* | en_dev |
+| 4 | e79a0079 — Skills : catalogue, choix, propositions | `97ff156`, `a8b78c3`, `43078cf` (fusion `cda5a7c`) | en_review |
 | 5 | e1c4c9ae — MCP supplémentaires | *en cours* | en_dev |
 | 6 | 4a13a2f4 — Clôture de l'epic | — | **avec Gael, non traité** |
 
@@ -54,6 +54,22 @@ vérifications, non vérifié).
   à l'ouverture. Les garde-fous restent tenus par le code, pas par ce texte.
 - La page est construite par sections : skills et MCP y ajoutent la leur.
 
+### 4. Skills : catalogue, choix, propositions (e79a0079)
+- Migration `0077_companion_skills.sql` : `companion_skills` (état `public`, `pending`,
+  `refused` ; deux skills publiques jamais du même nom) et `companion_skill_choices` (les
+  skills cochées ; retirer une skill la décoche chez tous).
+- Administrateur : section « Skills » du back-office des compagnons
+  (`/api/admin/companion-skills`) — créer, modifier, retirer, valider ou refuser une
+  proposition avec un motif.
+- Utilisateur : section « Skills » de la page de personnalisation — cases à cocher sur le
+  catalogue public, et ses propositions (`/api/me/companion-skill-proposals`) avec leur état.
+- **Branchement sur la session** : les skills cochées et encore publiques sont écrites dans
+  un répertoire temporaire propre à la session, donné au moteur, supprimé à la fermeture
+  (`companions/copilot_skills.py`). Sans skill cochée, les options du moteur ne changent pas.
+- Une skill n'est que du texte : le `SKILL.md` est écrit champ par champ (nom et
+  description seulement), le nom du répertoire est contraint, `permission_handler` n'est
+  pas modifié.
+
 ### Hors tickets
 - `frontend/src/companion/ValidationBadge.tsx` (commit `e926319`) : la vignette « En attente de
   validation », commune aux propositions de skills et de MCP. Posée une fois, avant les deux
@@ -76,6 +92,8 @@ est créé sur un vieux commit ; chaque consigne demande désormais de l'avancer
 - Tickets 1 et 2 fusionnés : backend 252 tests ciblés verts ; frontend 272 verts (26 fichiers).
 - Ticket 3 fusionné : backend 146 tests ciblés verts ; frontend 143 verts (13 fichiers) ; page
   vue dans un vrai navigateur par l'agent (base jetable, tout arrêté ensuite).
+- Ticket 4 fusionné : backend 271 tests ciblés verts ; frontend 113 verts (10 fichiers). Le
+  contenu envoyé au moteur est vérifié avec le vrai client du SDK et une connexion simulée.
 - `tsc` et `eslint` propres à chaque fusion.
 - Suites complètes de fin d'epic : *à venir*.
 
@@ -83,7 +101,11 @@ est créé sur un vieux commit ; chaque consigne demande désormais de l'avancer
 - **Le vrai moteur Copilot** : pas de jeton GitHub Copilot ici. La preuve s'arrête au moteur
   simulé et au contenu exact donné au SDK. À constater avec un vrai compte : une consigne
   vérifiable dans un rôle (« réponds toujours en commençant par OK »).
-- L'écran « Mes secrets » et la case « Partagé » n'ont pas été vus dans un navigateur.
+- **Les skills avec le vrai moteur** : qu'il charge le répertoire, que le modèle s'en serve,
+  et que son outil `skill` ne demande pas une permission que notre gestionnaire refuse. Test
+  pas à pas dans la fiche e79a0079 (skill `reponse-ok`, marqueur `OK-SKILL-42`).
+- L'écran « Mes secrets », la case « Partagé » et les écrans des skills n'ont pas été vus
+  dans un navigateur.
 - La migration 0075 n'a pas été jouée sur une copie de données réelles.
 - Le français des écrans reste à valider.
 
@@ -117,3 +139,16 @@ est créé sur un vieux commit ; chaque consigne demande désormais de l'avancer
 12. Veut-on un bouton « appliquer maintenant » (qui efface la conversation en cours) ?
 13. Sans compagnon accepté, la page reste accessible par son adresse : faut-il la fermer ?
 14. Tout utilisateur connecté lit les consignes de tous les rôles : voulu ?
+
+### Skills (e79a0079)
+15. Une skill doit-elle pouvoir embarquer d'autres fichiers que `SKILL.md` (scripts,
+    modèles) ? Aujourd'hui non (point « s'arrêter et demander » du ticket).
+16. L'utilisateur doit-il pouvoir lire les instructions d'une skill publique avant de la
+    cocher ? Aujourd'hui : nom et description.
+17. Faut-il prévenir l'auteur d'une validation ou d'un refus ? Aujourd'hui il le voit sur
+    sa page.
+18. Une proposition refusée disparaît de la vue de l'administrateur : faut-il un historique ?
+19. Deux écarts au ticket : les instructions sont obligatoires, et le nom est contraint au
+    format Agent Skills (minuscules, chiffres, tirets). D'accord ?
+20. Le SDK sait recevoir des skills fournies par un serveur MCP : un MCP supplémentaire
+    pourrait en proposer à une session qui a déjà des skills. Faut-il l'interdire ?
