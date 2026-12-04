@@ -644,6 +644,48 @@ def save_theme(
     return _write(root, Theme(slug, label, description.strip(), wanted))
 
 
+# --- « Ajouter dans un thème » : les thèmes d'un élément (ticket c3b4d25d) -----------------
+
+
+@dataclass(frozen=True)
+class MembershipChange:
+    """Ce qu'a changé « Ajouter dans un thème » pour un élément : les thèmes qui l'ont
+    reçu et ceux qui l'ont perdu (leurs slugs, triés par label)."""
+
+    added: tuple[str, ...] = ()
+    removed: tuple[str, ...] = ()
+
+
+def set_memberships(root: Path, reference: Reference, slugs: Iterable[str]) -> MembershipChange:
+    """Fait que l'élément soit dans les thèmes cités, et dans eux seuls (« Ajouter dans un
+    thème », ticket c3b4d25d : la fenêtre coche les thèmes d'un élément, plusieurs à la
+    fois). Un thème cité qui ne contient pas l'élément le reçoit ; un thème qui le contient
+    et n'est pas cité le perd — le lien seulement, jamais l'élément, comme « Retirer du
+    thème ». Rend ce qui a changé ; un thème déjà dans l'état voulu n'est pas réécrit.
+
+    Tout ou rien, rien n'est écrit avant le dernier contrôle. Refuse (ThemeError) un thème
+    cité introuvable, sans manifeste ou illisible et, dès qu'un thème doit recevoir
+    l'élément, une référence de type inconnu, d'identité mal formée ou vers un élément qui
+    n'existe pas (les refus de `add_references`). Une référence déjà là, même cassée ou
+    mal écrite, reste où elle est citée et se retire ailleurs. Un thème illisible qui
+    n'est pas cité est laissé tel quel : on ne réécrit pas un manifeste qu'on n'a pas su
+    lire (`themes_referencing` ne le rend pas)."""
+    reference = Reference(reference.type.strip(), reference.id.strip())
+    wanted = {slug: _existing(root, slug) for slug in dict.fromkeys(s.strip() for s in slugs)}
+    receiving = sorted((t for t in wanted.values() if not t.has(reference)), key=_sort_key)
+    losing = [t for t in themes_referencing(root, reference) if t.slug not in wanted]
+    if receiving:
+        _checked_new(root, receiving[0].slug, reference)
+    for theme in receiving:
+        _write(root, replace(theme, references=_ordered([*theme.references, reference])))
+    for theme in losing:
+        kept = tuple(r for r in theme.references if r != reference)
+        _write(root, replace(theme, references=kept))
+    return MembershipChange(
+        added=tuple(t.slug for t in receiving), removed=tuple(t.slug for t in losing)
+    )
+
+
 # --- Documents locaux au thème (le format des documents locaux de la Documentation) -------
 
 # Les refus du service des documents, dits avec les codes du thème.

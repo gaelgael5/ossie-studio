@@ -32,6 +32,10 @@ connaît déjà les six types et leur nom : aucun index de plus.
 L'identité d'une référence contient des `/` et peut être mal écrite : un retrait la
 reçoit dans le corps (`POST /retraits`), comme le déplacement d'un document de la
 Documentation.
+
+« Ajouter dans un thème » (ticket c3b4d25d) part de l'élément, pas du thème : la fenêtre
+coche les thèmes où il doit être, plusieurs à la fois (`/-/appartenances`). Le segment `-`
+ne peut pas être le slug d'un thème : ces routes ne se confondent jamais avec `/{slug}`.
 """
 
 from __future__ import annotations
@@ -76,6 +80,7 @@ from ossie_studio.themes.format import (
     read_theme,
     read_themes,
     remove_reference,
+    set_memberships,
     theme_dir,
     update_theme,
 )
@@ -88,6 +93,8 @@ MAX_DESCRIPTION_CHARS = 10_000
 MAX_REFERENCES = 500
 CANDIDATES_LIMIT = 50
 CANDIDATES_MAX = 200
+# Les thèmes qu'on coche d'un coup pour un élément (« Ajouter dans un thème »).
+MAX_MEMBERSHIPS = 500
 
 # Code d'erreur → statut HTTP (les autres : 422).
 _STATUS = {
@@ -130,6 +137,13 @@ class ReferenceBody(BaseModel):
 class AddReferencesBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     references: list[ReferenceBody] = Field(min_length=1, max_length=MAX_REFERENCES)
+
+
+class MembershipsBody(ReferenceBody):
+    """« Ajouter dans un thème » : l'élément, et les thèmes où il doit être — tous, et eux
+    seuls (une liste vide le retire de tous)."""
+
+    themes: list[str] = Field(max_length=MAX_MEMBERSHIPS)
 
 
 def _error(exc: ThemeError) -> ApiError:
@@ -569,3 +583,80 @@ async def delete_local_document_route(
         f"supprime le document {document} du thème {slug}",
         lambda root: delete_local_document(root, slug, document),
     )
+
+
+# --- « Ajouter dans un thème » : les thèmes d'un élément (ticket c3b4d25d) -----------------
+#
+# Le segment `-` ne peut pas être le slug d'un thème (minuscules, chiffres, tirets entre
+# deux) : `/-/appartenances` ne se confond avec aucune route `/{slug}/…`, et un thème
+# « Appartenances » garde les siennes.
+
+
+def _memberships(root: Path, reference: Reference) -> dict[str, Any]:
+    """Tous les thèmes lisibles, triés par label ; `contains` : l'élément y est déjà."""
+    return {
+        "themes": [
+            {
+                "slug": theme.slug,
+                "label": theme.label,
+                "description": theme.description,
+                "contains": theme.has(reference),
+            }
+            for theme in read_themes(root).themes
+        ]
+    }
+
+
+@router.get("/-/appartenances")
+async def get_memberships(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ThemesRead,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    kind: Annotated[str, Query(alias="type")],
+    ident: Annotated[str, Query(alias="id")],
+) -> dict[str, object]:
+    """La fenêtre « Ajouter dans un thème » d'un élément (`type`, `id` : sa référence) :
+    tous les thèmes de la vue de la personne, triés par label, avec `contains` vrai pour
+    ceux qui le référencent déjà. Un thème au manifeste absent ou illisible n'y est pas.
+    Un espace sans thème rend une liste vide : la fenêtre propose d'en créer un."""
+    reference = Reference(kind.strip(), ident.strip())
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+    return await _read(target, lambda root: _memberships(root, reference))
+
+
+@router.put("/-/appartenances")
+async def set_memberships_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ThemesWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    body: MembershipsBody,
+) -> dict[str, object]:
+    """« Ajouter dans un thème » : l'élément est mis dans les thèmes cités, et dans eux
+    seuls — ajouté à ceux qui ne l'ont pas, retiré de ceux qui l'ont et ne sont pas cités.
+    Une seule écriture dans le brouillon, tout ou rien ; seuls les manifestes changent,
+    jamais l'élément. Rend la liste relue (voir `GET`) et la révision du brouillon.
+
+    Refusé : un thème cité introuvable ou illisible ; pour un ajout, un élément qui
+    n'existe pas (une référence déjà là, même cassée, se retire). On ne range que ce qu'on
+    peut lire, comme pour `POST /{slug}/references` : un élément de la cartographie
+    demande `cartographie:read`, un document `documentation:read` (403)."""
+    reference = Reference(body.type.strip(), body.id.strip())
+    sight = await _sight(conn, user, space_id)
+    if reference.type in REFERENCE_TYPES and not sight.sees(reference.type):
+        raise ApiError("forbidden", status_code=403)
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+
+    def write(root: Path) -> dict[str, Any]:
+        set_memberships(root, reference, body.themes)
+        return _memberships(root, reference)
+
+    payload, revision = await _write(
+        target, f"range {reference.key} dans {len(set(body.themes))} thème(s)", write
+    )
+    return {**payload, "revision": revision}
