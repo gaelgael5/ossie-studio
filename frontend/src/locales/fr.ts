@@ -1426,6 +1426,28 @@ export const fr = {
     themeCountElements_other: '{{count}} éléments',
     themeCountLocalDocuments_one: '{{count}} document local',
     themeCountLocalDocuments_other: '{{count}} documents locaux',
+    // Créer un élément depuis un thème, documents locaux au thème (ticket 628de858).
+    themeCreateElement: 'Créer',
+    themeCreateKind: {
+      carto_objet: 'Objet de la cartographie',
+      carto_modele: 'Modèle',
+      sequence: 'Séquence',
+      processus: 'Processus',
+      decision: 'Décision',
+      document: 'Document',
+      link: 'Lien externe',
+      local: 'Document local au thème',
+    },
+    themeNewLocalTitle: 'Nouveau document local au thème',
+    themeNewLocalIntro:
+      'Le document est rangé dans le répertoire du thème ({{path}}), pas dans la Documentation : il n’existe que dans ce thème et part avec lui.',
+    themeNewLocalTaken: 'Ce nom est déjà pris par un document de ce thème.',
+    themeCreateAttachFailed: 'L’élément est créé à son emplacement habituel, mais il n’a pas pu être ajouté au thème.',
+    themeCreateAttachRetry: 'Ajouter au thème',
+    themeCreateAttachRetrying: 'Ajout…',
+    cartoObjectForTheme: 'Une fois créé, cet objet sera ajouté au thème « {{theme}} ». Il est rangé à sa place habituelle, dans la cartographie.',
+    cartoObjectThemeFailed:
+      'L’objet est créé, mais il n’a pas pu être ajouté au thème « {{theme}} ». Ajoutez-le depuis le thème, avec « Ajouter ».',
     // Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e).
     navContrats: 'Contrats',
     contratsTitle: 'Contrats',

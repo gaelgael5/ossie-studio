@@ -139,6 +139,8 @@ thème ou un document introuvable, 409 pour un slug déjà pris, 422 pour le res
 | `POST /{slug}/references` | `{references: [{type, id}, …]}` (1 à 500) | le thème ; tout ou rien |
 | `POST /{slug}/retraits` | `{type, id}` | le thème ; l'élément n'est pas touché |
 | `GET /{slug}/documents/{document}` | — | `{slug, title, path, state, text}` |
+| `POST /{slug}/documents` | `{slug, title?, text?}` | 201, le document local (ticket 628de858) |
+| `PUT /{slug}/documents/{document}` | `{text}` | le document local, relu |
 | `DELETE /{slug}/documents/{document}` | — | 204 ; le document local est supprimé |
 
 - **`elements`** : les références dans l'ordre du format, chacune `{type, id, title,
@@ -309,3 +311,63 @@ jamais l'original, pour un agent comme pour un humain. Le validateur est le serv
   pendant de `themes_referencing`). Pour `theme_document`, le thème, le slug, le titre et
   `theme_label`. L'état des références (cassées ou non) n'est pas dans la liste : il se
   lit avec le thème.
+
+## Créer depuis un thème, documents locaux (ticket 628de858)
+
+Gael : « Je peux également ajouter d'autres objets de tout type. Vu du thème c'est moi qui
+les crée, mais en réalité ils sont bien rangés dans les bons répertoires aux bons
+endroits. »
+
+### Créer un élément depuis un thème
+
+Le bouton **« Créer »** de l'écran d'un thème (à côté de « Ajouter », et dans l'état vide)
+ouvre un menu : une entrée par catégorie. Une catégorie n'est proposée que si la personne
+peut l'écrire (`cartographie:write` pour la cartographie, `documentation:write` pour un
+document ou un lien ; le document local au thème ne demande que `themes:write`).
+
+- **Règle** : un élément créé depuis un thème est créé **par la création habituelle de sa
+  catégorie** — même fenêtre, mêmes champs, mêmes règles, même emplacement
+  (`cartographie/…`, `documentation/…`). Le thème ne reçoit ensuite que sa **référence**
+  (`POST /{slug}/references`). Rien ne distingue un élément créé depuis un thème d'un
+  élément ajouté par recherche.
+- **Deux écritures, dans cet ordre** : l'élément, puis la référence. Si l'élément n'est pas
+  enregistré, aucune référence n'est envoyée (le serveur la refuserait de toute façon :
+  `theme_reference_unknown`). Si la référence est refusée alors que l'élément existe,
+  l'écran le dit et propose **« Ajouter au thème »**, qui ne renvoie que la référence.
+- **Abandonner** (Annuler, Échap) ne laisse ni élément ni référence : rien n'est écrit
+  avant la validation.
+- Les fenêtres de création (`NewModelDialog`, `NewSequenceDialog`, `NewProcessDialog`,
+  `NewDecisionDialog`, `NewDocumentDialog`) acceptent `onCreated` : donné, l'élément créé
+  est remis à l'appelant et l'écran reste où il est ; absent, l'élément s'ouvre, comme
+  avant. `themes/CreateElement.tsx` leur fournit ce que leur onglet lit (clés déjà prises,
+  objets détaillables), avec les **mêmes clés de lecture**.
+- **Objet de la cartographie** : sa création n'est pas une fenêtre mais un écran (sa fiche,
+  qui dépend du type). « Créer › Objet de la cartographie » ouvre donc cet écran avec
+  `?theme=<slug>` (`THEME_PARAM`) et le retour à l'origine (`retour`,
+  `docs/conventions-navigation.md`). L'écran annonce que l'objet sera ajouté au thème ;
+  à l'enregistrement il ajoute la référence et **revient au thème** ; « Annuler » y
+  revient sans rien créer. Si la référence est refusée, la fiche de l'objet créé s'ouvre
+  et le dit.
+
+### Documents locaux au thème
+
+Un document **local au thème** est rangé dans le répertoire du thème
+(`themes/<slug>/<document>.md`), pas dans `documentation/` : il n'existe que dans ce thème
+et part avec lui. Il porte le pictogramme « local au thème », qui le distingue d'un
+document référencé.
+
+- **Créer** (`POST /{slug}/documents`) : `slug` (le nom du fichier, proposé d'après le
+  titre et modifiable avant de valider — `LabelSlugFields`), `title`, `text` facultatif.
+  Sans texte, le document commence par son titre (`# <titre>`). Refus : slug mal formé
+  (`theme_document_slug_invalid`, 422), nom déjà pris dans ce thème
+  (`theme_document_exists`, 409), thème introuvable (404). Une création refusée n'écrit
+  rien.
+- **Modifier** (`PUT /{slug}/documents/{document}`) : le texte entier. Le titre est le
+  premier titre de niveau 1 du texte ; il ne s'écrit pas à part.
+- Les deux demandent `themes:write` et écrivent dans le brouillon de la personne.
+- **À l'écran** : un document local se lit et se rédige **dans l'écran du thème** — il n'a
+  pas d'autre écran. Il s'ouvre en lecture ; « Modifier » passe à l'éditeur des documents
+  de la Documentation (`MarkdownEditor`) ; un document tout juste créé s'ouvre directement
+  dans l'éditeur. La garde des modifications non enregistrées et le raccourci
+  d'enregistrement sont ceux des autres éditeurs (`useUnsaved`, `useSaveShortcut`,
+  identifiant `themes.document`).

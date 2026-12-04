@@ -1,24 +1,36 @@
-import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { Suspense, useMemo, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
-import type { ThemeDetail, ThemeElement, ThemeLocalDocument, ThemeProblem } from '../apiClient'
+import type { ThemeDetail, ThemeElement, ThemeLocalDocument, ThemeProblem, ThemeReference } from '../apiClient'
+import { NEW_OBJECT_PATH } from '../cartographie/ObjectsTab'
+import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { Icon } from '../components/IconButton'
+import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
 import { MarkdownView } from '../components/MarkdownView'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { DirectoryIcon, ThemeLocalIcon } from '../documentation/NatureIcon'
 import { ApiRequestError, errorMessages, translateError } from '../errors'
 import { useSession } from '../hooks'
-import { OriginBack } from '../navigation/origin'
+import { lazyChunk } from '../lazyChunk'
+import { OriginBack, useHere, withOrigin } from '../navigation/origin'
+import { useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
 import { AddElementsDialog } from './AddElementsDialog'
+import { type CreateKind, CreateElementDialog, CreateMenu, type DialogKind, creatableKinds } from './CreateElement'
 import { ElementIcon } from './ElementIcon'
 import { ElementLink } from './ElementLink'
-import { DeleteThemeDialog, EditThemeDialog, RemoveElementDialog, RemoveLocalDocumentDialog } from './dialogs'
+import {
+  DeleteThemeDialog,
+  EditThemeDialog,
+  RemoveElementDialog,
+  RemoveLocalDocumentDialog,
+  useThemesRefresh,
+} from './dialogs'
 import { type ThemeGroup, type ThemeRow, themeGroups, themeSize } from './groups'
-import { THEMES_PATH, THEMES_QUERY } from './paths'
+import { THEMES_PATH, THEMES_QUERY, THEME_PARAM } from './paths'
 import { useThemeView } from './view'
 
 // L'écran d'un thème (epic « Thèmes », ticket eae7f3df). Gael : « Quand je fais valider ça
@@ -26,8 +38,16 @@ import { useThemeView } from './view'
 // […] Je les coche et les objets apparaissent dans des répertoires par types. »
 // Les éléments du thème sont rangés dans un répertoire par type ; un clic sur un élément
 // ouvre son écran propre (`ElementLink`). « Retirer du thème » efface le lien, jamais
-// l'élément. Un document local au thème, lui, se lit ici : il n'a pas d'autre écran.
+// l'élément. Un document local au thème, lui, se lit et se rédige ici : il n'a pas d'autre
+// écran. « Créer » (ticket 628de858) crée un élément de chaque catégorie à sa place
+// habituelle et l'ajoute au thème (`CreateElement`).
 // La vue (filtre, répertoires repliés, document local ouvert) est portée par l'URL.
+
+const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
+
+/** L'identifiant du document local en cours de rédaction, pour la garde des modifications
+ *  non enregistrées. */
+export const THEME_DOCUMENT_EDITOR_ID = 'themes.document'
 
 /** Les thèmes qu'on n'a pas su lire : ils ne s'ouvrent pas, ils se suppriment. */
 const UNREADABLE = ['theme_unreadable', 'theme_manifest_missing']
@@ -69,9 +89,22 @@ export function ThemePage() {
 function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: string; slug: string }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const editable = sessionCapabilities(useSession().data).includes('themes:write')
+  const capabilities = sessionCapabilities(useSession().data)
+  const editable = capabilities.includes('themes:write')
   const [view, setView] = useThemeView()
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  // « Créer » : la catégorie dont la fenêtre est ouverte, et le document local tout juste
+  // créé, qui s'ouvre dans l'éditeur.
+  const [creating, setCreating] = useState<DialogKind | null>(null)
+  const [fresh, setFresh] = useState('')
+  const here = useHere()
+  const refresh = useThemesRefresh()
+  // L'élément est enregistré à sa place : le thème reçoit sa référence. Un refus est dit
+  // ici (l'élément existe, il reste à l'ajouter).
+  const attach = useMutation({
+    mutationFn: (reference: ThemeReference) => api.addThemeReferences(spaceId, branchId, slug, [reference]),
+    onSuccess: () => refresh(),
+  })
   const query = useQuery({
     queryKey: [THEMES_QUERY, 'theme', spaceId, branchId, slug],
     queryFn: () => api.getTheme(spaceId, branchId, slug),
@@ -123,6 +156,18 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       {t('themeAdd')}
     </button>
   ) : null
+  const create = editable ? (
+    <CreateMenu
+      kinds={creatableKinds(capabilities)}
+      onChoose={(kind: CreateKind) => {
+        attach.reset()
+        // La création d'un objet est un écran (sa fiche dépend du type) : il s'ouvre, crée
+        // l'objet, l'ajoute au thème et ramène ici.
+        if (kind === 'carto_objet') navigate(withOrigin(`${NEW_OBJECT_PATH}?${THEME_PARAM}=${encodeURIComponent(slug)}`, here))
+        else setCreating(kind)
+      }}
+    />
+  ) : null
 
   return (
     <main className="theme-screen">
@@ -139,6 +184,7 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         {editable ? (
           <div className="row page-actions">
             {size > 0 ? add : null}
+            {size > 0 ? create : null}
             <button type="button" className="btn" onClick={() => setDialog({ kind: 'edit' })}>
               {t('themeEdit')}
             </button>
@@ -153,6 +199,21 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       </p>
       {theme.description ? <p className="theme-description">{theme.description}</p> : null}
       <ErrorList messages={query.error ? errorMessages(t, query.error) : []} />
+      {attach.error ? (
+        <div className="info-note theme-attach-failed" role="alert">
+          <p>{t('themeCreateAttachFailed')}</p>
+          <ErrorList messages={errorMessages(t, attach.error)} />
+          <BusyButton
+            type="button"
+            className="btn btn-sm"
+            busy={attach.isPending}
+            busyText={t('themeCreateAttachRetrying')}
+            onClick={() => attach.variables && attach.mutate(attach.variables)}
+          >
+            {t('themeCreateAttachRetry')}
+          </BusyButton>
+        </div>
+      ) : null}
       {theme.problems.length > 0 ? (
         <ul className="carto-model-warn" aria-label={t('themeProblems')}>
           {theme.problems.map((p) => (
@@ -165,7 +226,10 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
       {size === 0 ? (
         <div className="empty-note doc-empty">
           <p>{t(editable ? 'themeEmpty' : 'themeEmptyReadOnly')}</p>
-          {add}
+          <div className="row theme-empty-actions">
+            {add}
+            {create}
+          </div>
         </div>
       ) : (
         <div className={`theme-split${view.doc ? ' theme-split-open' : ''}`}>
@@ -216,6 +280,7 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
                 theme={theme}
                 document={document}
                 editable={editable}
+                startEditing={fresh === document.slug}
                 onClose={() => setView({ doc: '' }, true)}
                 onRemove={() => setDialog({ kind: 'removeLocal', document })}
               />
@@ -231,6 +296,19 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         </div>
       )}
       {dialog?.kind === 'add' ? <AddElementsDialog {...where} theme={theme} onClose={close} /> : null}
+      {creating ? (
+        <CreateElementDialog
+          {...where}
+          theme={theme}
+          kind={creating}
+          onClose={() => setCreating(null)}
+          onCreated={(reference) => attach.mutate(reference)}
+          onLocalCreated={(created) => {
+            setFresh(created.slug)
+            setView({ doc: created.slug }, true)
+          }}
+        />
+      ) : null}
       {dialog?.kind === 'edit' ? <EditThemeDialog {...where} theme={theme} onClose={close} /> : null}
       {dialog?.kind === 'delete' ? (
         <DeleteThemeDialog {...where} slug={slug} theme={theme} onClose={close} onDeleted={() => navigate(THEMES_PATH)} />
@@ -354,13 +432,15 @@ function ElementRow({ row }: { row: Extract<ThemeRow, { kind: 'element' }> }) {
   )
 }
 
-/** Un document local au thème, en lecture : il n'a pas d'autre écran que celui du thème. */
+/** Un document local au thème : il se lit et se rédige ici, avec l'éditeur des documents
+ *  de la Documentation — il n'a pas d'autre écran que celui du thème. */
 function LocalDocumentPane({
   spaceId,
   branchId,
   theme,
   document,
   editable,
+  startEditing,
   onClose,
   onRemove,
 }: {
@@ -369,15 +449,46 @@ function LocalDocumentPane({
   theme: ThemeDetail
   document: ThemeLocalDocument
   editable: boolean
+  /** Un document tout juste créé s'ouvre dans l'éditeur. */
+  startEditing: boolean
   onClose: () => void
   onRemove: () => void
 }) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const refresh = useThemesRefresh()
+  const detailKey = [THEMES_QUERY, 'document', spaceId, branchId, theme.slug, document.slug]
   const detail = useQuery({
-    queryKey: [THEMES_QUERY, 'document', spaceId, branchId, theme.slug, document.slug],
+    queryKey: detailKey,
     queryFn: () => api.getThemeLocalDocument(spaceId, branchId, theme.slug, document.slug),
   })
   const text = detail.data?.text ?? ''
+  const [editing, setEditing] = useState(startEditing && editable)
+  const [dirty, setDirty] = useState(false)
+  const handle = useRef<MarkdownEditorHandle | null>(null)
+  const save = useMutation({
+    mutationFn: () =>
+      api.updateThemeLocalDocument(spaceId, branchId, theme.slug, document.slug, handle.current?.getMarkdown() ?? text),
+    onSuccess: async (saved) => {
+      setDirty(false)
+      setEditing(false)
+      // Le thème est relu (titre, état), le texte enregistré reste celui qu'on montre.
+      await refresh()
+      queryClient.setQueryData(detailKey, saved)
+    },
+  })
+  const stopEditing = () => {
+    setDirty(false)
+    setEditing(false)
+    save.reset()
+  }
+  useUnsaved(
+    THEME_DOCUMENT_EDITOR_ID,
+    { label: document.title, dirty: editing && dirty, saveable: true },
+    () => save.mutateAsync(),
+    stopEditing,
+  )
+  useSaveShortcut(() => THEME_DOCUMENT_EDITOR_ID)
   return (
     <section className="panel theme-doc-pane" aria-label={document.title}>
       <div className="row doc-pane-head">
@@ -385,23 +496,62 @@ function LocalDocumentPane({
         <h2 className="doc-pane-title">{document.title}</h2>
         <StateBadges state={document.state} />
         <div className="row doc-pane-actions">
-          {editable ? (
-            <button type="button" className="btn" onClick={onRemove}>
-              {t('themeRemove')}
-            </button>
-          ) : null}
-          <button type="button" className="btn" onClick={onClose}>
-            {t('themeDocumentClose')}
-          </button>
+          {editing ? (
+            <>
+              <button type="button" className="btn" onClick={stopEditing}>
+                {t('cancelEdit')}
+              </button>
+              <BusyButton
+                type="button"
+                className="btn btn-primary"
+                busy={save.isPending}
+                busyText={t('documentationSaving')}
+                onClick={() => save.mutate()}
+              >
+                {t('save')}
+              </BusyButton>
+            </>
+          ) : (
+            <>
+              {editable && detail.isSuccess ? (
+                <button type="button" className="btn btn-primary" onClick={() => setEditing(true)}>
+                  {t('documentationEdit')}
+                </button>
+              ) : null}
+              {editable ? (
+                <button type="button" className="btn" onClick={onRemove}>
+                  {t('themeRemove')}
+                </button>
+              ) : null}
+              <button type="button" className="btn" onClick={onClose}>
+                {t('themeDocumentClose')}
+              </button>
+            </>
+          )}
         </div>
       </div>
       <p className="muted small doc-pane-meta">
         {t('themeLocalDocument')} · <span className="mono">{document.path}</span>
       </p>
-      <ErrorList messages={detail.error ? errorMessages(t, detail.error) : []} />
+      <ErrorList messages={[detail.error, save.error].flatMap((error) => (error ? errorMessages(t, error) : []))} />
       {detail.isLoading ? <p className="muted">{t('loading')}</p> : null}
       {detail.isSuccess ? (
-        text.trim() === '' ? (
+        editing ? (
+          <div className="doc-pane-editor">
+            <Suspense fallback={<p className="muted">{t('loading')}</p>}>
+              <MarkdownEditor
+                initial={text}
+                editable
+                label={t('documentationEditorLabel', { title: document.title })}
+                fill
+                onReady={(h) => {
+                  handle.current = h
+                }}
+                onChange={() => setDirty(true)}
+              />
+            </Suspense>
+          </div>
+        ) : text.trim() === '' ? (
           <p className="empty-note">{t('documentationEmptyDocument')}</p>
         ) : (
           <div className="doc-pane-reading">

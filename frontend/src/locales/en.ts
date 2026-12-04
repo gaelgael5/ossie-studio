@@ -1422,6 +1422,28 @@ export const en = {
     themeCountElements_other: '{{count}} elements',
     themeCountLocalDocuments_one: '{{count}} local document',
     themeCountLocalDocuments_other: '{{count}} local documents',
+    // Create an element from a theme, theme-local documents (ticket 628de858).
+    themeCreateElement: 'Create',
+    themeCreateKind: {
+      carto_objet: 'Cartography object',
+      carto_modele: 'Model',
+      sequence: 'Sequence',
+      processus: 'Process',
+      decision: 'Decision',
+      document: 'Document',
+      link: 'External link',
+      local: 'Theme-local document',
+    },
+    themeNewLocalTitle: 'New theme-local document',
+    themeNewLocalIntro:
+      'The document is stored in the theme’s directory ({{path}}), not in Documentation: it only exists in this theme and goes away with it.',
+    themeNewLocalTaken: 'This name is already taken by a document of this theme.',
+    themeCreateAttachFailed: 'The element was created in its usual place, but it could not be added to the theme.',
+    themeCreateAttachRetry: 'Add to the theme',
+    themeCreateAttachRetrying: 'Adding…',
+    cartoObjectForTheme: 'Once created, this object will be added to the theme “{{theme}}”. It is stored in its usual place, in the cartography.',
+    cartoObjectThemeFailed:
+      'The object was created, but it could not be added to the theme “{{theme}}”. Add it from the theme, with “Add”.',
     // Contracts space (epic « Contrats », tickets 872a2cd7 and 68127c0e).
     navContrats: 'Contracts',
     contratsTitle: 'Contracts',

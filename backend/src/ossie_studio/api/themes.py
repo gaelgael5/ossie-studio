@@ -52,6 +52,7 @@ from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.definitions.format import fold
 from ossie_studio.deps import ConnDep
 from ossie_studio.doc_index import search
+from ossie_studio.documentation.format import Document
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
@@ -76,6 +77,7 @@ from ossie_studio.themes.format import (
     read_theme,
     read_themes,
     remove_reference,
+    save_local_document,
     theme_dir,
     update_theme,
 )
@@ -88,6 +90,8 @@ MAX_DESCRIPTION_CHARS = 10_000
 MAX_REFERENCES = 500
 CANDIDATES_LIMIT = 50
 CANDIDATES_MAX = 200
+# Le texte d'un document local au thème : la limite des documents de la Documentation.
+MAX_TEXT_CHARS = 1_000_000
 
 # Code d'erreur → statut HTTP (les autres : 422).
 _STATUS = {
@@ -130,6 +134,23 @@ class ReferenceBody(BaseModel):
 class AddReferencesBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     references: list[ReferenceBody] = Field(min_length=1, max_length=MAX_REFERENCES)
+
+
+class CreateLocalDocumentBody(BaseModel):
+    """Un document local au thème à créer : son slug dans le thème (proposé par l'écran
+    depuis le titre) et son titre. Sans texte, il commence par son titre."""
+
+    model_config = ConfigDict(extra="forbid")
+    slug: str
+    title: str = ""
+    text: str | None = Field(default=None, max_length=MAX_TEXT_CHARS)
+
+
+class UpdateLocalDocumentBody(BaseModel):
+    """Le texte Markdown d'un document local au thème."""
+
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(max_length=MAX_TEXT_CHARS)
 
 
 def _error(exc: ThemeError) -> ApiError:
@@ -272,6 +293,18 @@ def _detail(root: Path, slug: str, sight: Sight) -> dict[str, Any]:
 def _file_state(path: str, states: dict[str, str]) -> str | None:
     state = states.get(path)
     return state if state in ("created", "modified") else None
+
+
+def _local_document(found: Document, text: str, states: dict[str, str]) -> dict[str, object]:
+    """Un document local au thème tel que l'écran l'ouvre : son slug dans le thème, son
+    titre, son fichier, son état dans le brouillon et son texte Markdown."""
+    return {
+        "slug": found.id,
+        "title": found.title,
+        "path": found.file,
+        "state": _file_state(found.file, states),
+        "text": text,
+    }
 
 
 def _theme_state(slug: str, states: dict[str, str]) -> str | None:
@@ -540,14 +573,78 @@ async def get_local_document(
     état dans le brouillon et son texte Markdown."""
     target = await _target(conn, crypto, workdir, space_id, branch_id, user)
     found, text = await _read(target, lambda root: read_local_document(root, slug, document))
+    return _local_document(found, text, await _states(conn, workdir, branch_id))
+
+
+async def _write_local_document(
+    conn: ConnDep,
+    workdir: DraftWorkdirDep,
+    branch_id: uuid.UUID,
+    target: CartographieTarget,
+    intent: str,
+    slug: str,
+    document: str,
+    text: str,
+    *,
+    create: bool,
+) -> dict[str, object]:
+    """Écrit un document local au thème dans le brouillon ; rend le document relu, son
+    état dans le brouillon et la révision du brouillon."""
+
+    def write(root: Path) -> tuple[Document, str]:
+        save_local_document(root, slug, document, text, create=create)
+        return read_local_document(root, slug, document)
+
+    (found, written), revision = await _write(target, intent, write)
     states = await _states(conn, workdir, branch_id)
-    return {
-        "slug": found.id,
-        "title": found.title,
-        "path": found.file,
-        "state": _file_state(found.file, states),
-        "text": text,
-    }
+    return {**_local_document(found, written, states), "revision": revision}
+
+
+@router.post("/{slug}/documents", status_code=201)
+async def create_local_document_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ThemesWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: CreateLocalDocumentBody,
+) -> dict[str, object]:
+    """Crée un document local au thème (ticket 628de858) : un fichier Markdown rangé dans
+    le répertoire du thème, `themes/<slug>/<document>.md`, et non dans `documentation/`.
+    Sans texte, il commence par son titre. Refusé si le thème n'existe pas, si le slug du
+    document est invalide ou déjà pris dans le thème."""
+    document = body.slug.strip()
+    title = body.title.strip()
+    text = body.text if body.text is not None else (f"# {title}\n" if title else "")
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+    return await _write_local_document(
+        conn, workdir, branch_id, target,
+        f"crée le document {document} du thème {slug}", slug, document, text, create=True,
+    )  # fmt: skip
+
+
+@router.put("/{slug}/documents/{document}")
+async def update_local_document_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ThemesWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    document: str,
+    body: UpdateLocalDocumentBody,
+) -> dict[str, object]:
+    """Enregistre le texte d'un document local au thème. Refusé si le thème ou le
+    document n'existe pas."""
+    target = await _target(conn, crypto, workdir, space_id, branch_id, user)
+    return await _write_local_document(
+        conn, workdir, branch_id, target,
+        f"modifie le document {document} du thème {slug}", slug, document, body.text,
+        create=False,
+    )  # fmt: skip
 
 
 @router.delete("/{slug}/documents/{document}", status_code=204)

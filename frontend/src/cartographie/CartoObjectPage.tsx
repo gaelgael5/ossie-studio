@@ -64,6 +64,7 @@ import { lazyChunk } from '../lazyChunk'
 import { WikiHelp } from '../components/WikiHelp'
 import { useCompanionSelection } from '../companion/CompanionProvider'
 import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
+import { THEMES_QUERY, THEME_PARAM, themePath } from '../themes/paths'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
 // (/cartographie/objets/<clé>) ou à créer (/cartographie/objets/nouveau) :
@@ -196,7 +197,12 @@ function ObjectEditor({
   const navigate = useNavigate()
   // D'où l'on vient (fiche d'un objet → fiche d'une relation) : le retour y ramène.
   const location = useLocation()
-  const navState = location.state as { from?: { ref: string; name: string }; relateTo?: string } | null
+  const navState = location.state as {
+    from?: { ref: string; name: string }
+    relateTo?: string
+    /** L'objet vient d'être créé depuis ce thème, mais n'a pas pu y être ajouté. */
+    themeFailed?: string
+  } | null
   const from = navState?.from
   // Ouvert depuis un autre écran (thème, Documentation — ticket 0a5b6031) : le retour y
   // ramène, y compris après un détour par la fiche d'une relation.
@@ -208,6 +214,9 @@ function ObjectEditor({
   // source, où la fenêtre se rouvre avec l'objet créé pour cible (`relateTo`).
   const [searchParams] = useSearchParams()
   const relateFrom = isNew ? searchParams.get('relier') : null
+  // Créé depuis un thème (ticket 628de858) : l'objet est rangé à sa place habituelle, puis
+  // ajouté au thème, où l'on revient. Abandonner ne laisse ni objet ni référence.
+  const themeSlug = isNew ? searchParams.get(THEME_PARAM) : null
   const relateTargets = useQuery({
     queryKey: ['carto-relation-targets', spaceId, branchId, relateFrom],
     queryFn: () => api.listRelationTargets(spaceId, branchId, relateFrom!),
@@ -326,6 +335,16 @@ function ObjectEditor({
         if (relateFrom) {
           // Créé pour être relié : retour à la source, la relation s'y poursuit.
           navigate(cartoObjectPath(relateFrom), { replace: true, state: { relateTo: saved.ref } })
+        } else if (themeSlug) {
+          // Créé depuis un thème : l'objet est enregistré, le thème reçoit sa référence,
+          // et l'on y revient. Si l'ajout échoue, l'objet existe : sa fiche s'ouvre et le dit.
+          try {
+            await api.addThemeReferences(spaceId, branchId, themeSlug, [{ type: 'carto_objet', id: saved.ref }])
+            void queryClient.invalidateQueries({ queryKey: [THEMES_QUERY] })
+            navigate(origin?.to ?? themePath(themeSlug), { replace: true })
+          } catch {
+            navigate(withOrigin(cartoObjectPath(saved.ref), origin?.to), { replace: true, state: { themeFailed: themeSlug } })
+          }
         } else navigate(cartoObjectPath(saved.ref), { replace: true })
         void invalidate()
         return
@@ -384,6 +403,16 @@ function ObjectEditor({
             {isNew ? t('cartoNewObjectTitle') : detail.key}
           </div>
         </div>
+        {themeSlug ? (
+          <p className="info-note" role="status">
+            {t('cartoObjectForTheme', { theme: themeSlug })}
+          </p>
+        ) : null}
+        {!isNew && navState?.themeFailed ? (
+          <p className="info-note" role="alert">
+            {t('cartoObjectThemeFailed', { theme: navState.themeFailed })}
+          </p>
+        ) : null}
         <div className="page-head">
           <div className="carto-object-title">
             <span className="carto-icon-tile carto-icon-tile-lg">
@@ -436,9 +465,10 @@ function ObjectEditor({
                     className="btn"
                     onClick={() => {
                       if (isNew) {
-                        // Annuler est un choix explicite : pas de question en sortant.
+                        // Annuler est un choix explicite : pas de question en sortant. Ouvert
+                        // depuis un autre écran (un thème), on y revient.
                         release()
-                        navigate(objectsListPath())
+                        navigate(origin?.to ?? objectsListPath())
                         return
                       }
                       setName(detail.name)

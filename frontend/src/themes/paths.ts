@@ -24,6 +24,10 @@ export function themeDocumentPath(slug: string, document: string): string {
   return `${themePath(slug)}?doc=${encodeURIComponent(document)}`
 }
 
+/** Le paramètre d'URL qui dit, à l'écran de création d'un objet, à quel thème l'ajouter
+ *  une fois créé (ticket 628de858). */
+export const THEME_PARAM = 'theme'
+
 /** Les types d'éléments d'un thème, dans l'ordre de ses répertoires. */
 export const THEME_ELEMENT_TYPES: ThemeElementType[] = [
   'carto_objet',

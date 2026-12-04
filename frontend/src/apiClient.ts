@@ -5407,6 +5407,19 @@ export const api = {
     apiFetch<ThemeLocalDocumentDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/documents/${encodeURIComponent(document)}`,
     ),
+  /** Crée un document local au thème, rangé dans `themes/<slug>/` (ticket 628de858) : sans
+   *  texte, il commence par son titre. */
+  createThemeLocalDocument: (spaceId: string, branchId: string, slug: string, body: { slug: string; title: string }) =>
+    apiFetch<ThemeLocalDocumentDetail & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/documents`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  /** Enregistre le texte d'un document local au thème. */
+  updateThemeLocalDocument: (spaceId: string, branchId: string, slug: string, document: string, text: string) =>
+    apiFetch<ThemeLocalDocumentDetail & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/documents/${encodeURIComponent(document)}`,
+      { method: 'PUT', body: JSON.stringify({ text }) },
+    ),
   /** Un document local n'existe que dans son thème : le retirer le supprime. */
   deleteThemeLocalDocument: (spaceId: string, branchId: string, slug: string, document: string) =>
     apiFetch<void>(

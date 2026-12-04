@@ -8331,3 +8331,23 @@ a.theme-row-label:hover {
   color: var(--muted);
   cursor: default;
 }
+
+/* « Créer » dans un thème (ticket 628de858) : le menu des catégories, sous le bouton. */
+.theme-create-menu {
+  min-width: 240px;
+}
+.theme-create-item {
+  justify-content: flex-start;
+  margin: 2px;
+  text-align: left;
+}
+.theme-empty-actions {
+  justify-content: center;
+  gap: 8px;
+}
+.theme-attach-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
