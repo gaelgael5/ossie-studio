@@ -99,6 +99,15 @@ _FORMAT_CODES = frozenset(
         "documentation_link_title_missing",
         "documentation_link_url_invalid",
         "documentation_title_too_long",
+        # Les thèmes (ticket 12843b76) : un label vide ou trop long, une référence de type
+        # inconnu, d'identité mal formée ou vers un élément qui n'existe pas, un fichier qui
+        # n'est pas un document local → le standard « theme ».
+        "theme_label_missing",
+        "theme_label_too_long",
+        "theme_reference_type_unknown",
+        "theme_reference_id_invalid",
+        "theme_reference_unknown",
+        "theme_document_unsupported",
         "carto_type_not_found",
         "relation_not_allowed",
         "model_invalid",

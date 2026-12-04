@@ -61,7 +61,12 @@ from ossie_studio.governance.repo import (
     scheme_path,
     tag_path,
 )
-from ossie_studio.mcp_surface import contrat_documents, documentation_documents, raw_documents
+from ossie_studio.mcp_surface import (
+    contrat_documents,
+    documentation_documents,
+    raw_documents,
+    theme_documents,
+)
 from ossie_studio.mcp_surface import document_type_domains as domains
 from ossie_studio.mcp_surface import document_type_lists as lists
 from ossie_studio.mcp_surface import document_type_stores as stores
@@ -92,6 +97,7 @@ from ossie_studio.sources.paths import (
     is_valid_source_slug,
     source_rel_dir,
 )
+from ossie_studio.themes.format import THEMES_DIR
 
 PathRule = Literal["forbidden", "allowed"]
 Syntax = Literal["jsonpath", "xpath"]
@@ -527,6 +533,9 @@ _REFERENTIEL = RuleDeclaration("referentiel", "cross_file")
 # L'espace Documentation (ticket e00feca5) : la règle donne elle-même le niveau de chaque
 # constat (`documentation/rules.py`), déclarée ici au plus haut.
 _DOCUMENTATION = RuleDeclaration("documentation", "cross_file")
+# Les thèmes (ticket 12843b76) : de même, la règle donne le niveau de chaque constat
+# (`themes/rules.py`) — une référence cassée avertit sans bloquer.
+_THEMES = RuleDeclaration("themes", "cross_file")
 
 DOCUMENT_TYPES: tuple[DocumentType, ...] = (
     DocumentType(
@@ -1199,6 +1208,75 @@ DOCUMENT_TYPES = (
         index_lister=documentation_documents.documents_indexed,
         index_facts=f"{DOCUMENTATION_DIR}/",
         list_filters=(documentation_documents.NATURE, documentation_documents.DIRECTORY),
+    ),
+    # Les thèmes (ticket 12843b76) : Gael, lecture et écriture comme pour les autres genres ;
+    # retirer une référence ne supprime jamais l'original. Même validateur que l'écran
+    # (`themes.format`).
+    DocumentType(
+        name="theme",
+        # Pas de `references` : le manifeste cite ses éléments dans l'index (le supprimer
+        # ailleurs fait revalider le thème), mais c'est la règle « themes » qui signale une
+        # référence cassée, en avertissement — elle ne l'est pas deux fois.
+        validation=(_READABLE, _THEMES),
+        description=(
+            "A theme: a thematic folder of shortcuts to elements that live at their usual "
+            "place. Its content is its label, its description and its references; a reference "
+            "{type, id} designates an object or relationship of the map (carto_objet), a model "
+            "(carto_modele), a sequence diagram (sequence), a BPMN process (processus), a DMN "
+            "decision (decision) or a document of the Documentation space (documentation) by "
+            "its document type and its identity. Adding a reference needs an element that "
+            "exists; removing a reference removes the link only, never the element. A "
+            "reference whose element no longer exists is returned with 'broken: true'. The "
+            "documents of its own are written with the document type 'theme_document'."
+        ),
+        label="thème",
+        identity=(
+            IdentityField(
+                "slug",
+                "Slug of the theme (the name of its folder; it never changes).",
+                "lowercase, digits, hyphens: 'atelier-facturation'",
+            ),
+        ),
+        standard=theme_documents.STANDARD,
+        syntax="jsonpath",
+        capability="themes:write",
+        read_capability="themes:read",
+        locator=theme_documents.locate_theme,
+        store=theme_documents.ThemeStore(),
+        lister=theme_documents.themes,
+        # Par l'index aussi : les thèmes se reconstruisent des faits de chaque fichier
+        # (`themes/indexed.py`), sans parcourir le dépôt.
+        index_lister=theme_documents.themes_indexed,
+        index_facts=f"{THEMES_DIR}/",
+        list_filters=(theme_documents.CONTAINS,),
+    ),
+    DocumentType(
+        name="theme_document",
+        validation=(_READABLE, _THEMES),
+        description=(
+            "A document local to a theme: a Markdown kept in the folder of the theme (it is "
+            "not shown in the Documentation space and it is deleted with the theme). Content: "
+            "{title, markdown}; the title is the first level-1 heading of the Markdown. The "
+            "theme must exist (document type 'theme')."
+        ),
+        label="document local à un thème",
+        identity=(
+            IdentityField("theme", "Slug of the theme.", "lowercase, digits, hyphens"),
+            IdentityField(
+                "document",
+                "Slug of the document in the theme.",
+                "lowercase, digits, hyphens: 'compte-rendu'",
+            ),
+        ),
+        standard=theme_documents.STANDARD,
+        syntax="jsonpath",
+        capability="themes:write",
+        read_capability="themes:read",
+        locator=theme_documents.locate_document,
+        store=theme_documents.ThemeDocumentStore(),
+        lister=theme_documents.theme_documents,
+        index_lister=theme_documents.theme_documents_indexed,
+        index_facts=f"{THEMES_DIR}/",
     ),
     DocumentType(
         name="schema_raw",

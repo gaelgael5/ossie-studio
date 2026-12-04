@@ -583,6 +583,41 @@ def remove_reference(root: Path, slug: str, reference: Reference) -> Theme:
     return _write(root, replace(theme, references=kept))
 
 
+def save_theme(
+    root: Path,
+    slug: str,
+    label: str,
+    description: str,
+    references: Iterable[Reference],
+    *,
+    create: bool,
+) -> Theme:
+    """Écrit le thème entier d'un seul geste — son label, sa description et la liste de ses
+    références — et rend le thème écrit (ticket 12843b76 : une primitive commune écrit un
+    document complet). Tout ou rien, rien n'est écrit avant le dernier contrôle.
+
+    À la création, les refus de `create_theme` (slug invalide ou déjà pris, label vide ou
+    trop long) ; à la modification, ceux de `update_theme` (thème introuvable, sans
+    manifeste ou illisible). Les références sont comparées à celles du thème : une
+    référence **nouvelle** doit désigner un élément qui existe (les refus de
+    `add_references`) ; une référence déjà là est gardée même cassée ; une référence
+    absente de la liste est retirée — le lien seulement, jamais l'élément."""
+    if create:
+        if not is_valid_slug(slug):
+            raise ThemeError("theme_slug_invalid", slug=slug)
+        if (root / theme_dir(slug)).exists() or (root / theme_dir(slug)).is_symlink():
+            raise ThemeError("theme_slug_taken", slug=slug)
+        current: Theme | None = None
+    else:
+        current = _existing(root, slug)
+    label = _checked_label(label, slug)
+    wanted = _ordered(Reference(r.type.strip(), r.id.strip()) for r in references)
+    for reference in wanted:
+        if current is None or not current.has(reference):
+            _checked_new(root, slug, reference)
+    return _write(root, Theme(slug, label, description.strip(), wanted))
+
+
 # --- Documents locaux au thème (le format des documents locaux de la Documentation) -------
 
 # Les refus du service des documents, dits avec les codes du thème.
