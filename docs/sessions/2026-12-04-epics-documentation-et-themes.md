@@ -34,7 +34,20 @@ Conventions écrites : `docs/conventions-documentation.md`, `docs/conventions-na
 - Suite frontend complète de fin d'epic (tête `8eaf18b`) : **1 505 passés** (194 fichiers).
 
 ## Epic Thèmes — b0b790f8
-**À COMPLÉTER**
+Chaque ticket fait est poussé et au statut **en_review**, avec sa section « Réalisation ». Le
+ticket 7 (clôture, 9218d1e5) attend Gael.
+
+| # | Ticket | Commits | Ce qui existe |
+|---|---|---|---|
+| 1 | c652580c — format et rangement | `b762697` | `themes/<slug>/manifest.yaml` (label, description, références) ; documents locaux au thème ; service commun, droits `themes:read` / `themes:write` |
+| 6 | 12843b76 — index, validation, MCP | `e11d102`, `ccc3345`, `86958bc` (fusion `89db166`) | types `theme` et `theme_document` dans l'index ; référence cassée signalée à la validation (avertissement) ; primitives MCP communes ; `INDEXER_VERSION` 23 |
+
+**Tickets 2 à 5 : À COMPLÉTER**
+
+### Vérifications (epic Thèmes)
+- Ticket 6 : 52 nouveaux tests backend ; après fusion, 119 tests backend ciblés et 13 tests
+  frontend passent.
+- **Suites complètes de fin d'epic : À COMPLÉTER**
 
 ## Questions ouvertes pour Gael
 Toutes sont aussi écrites dans la fiche docflow du ticket concerné.
@@ -80,6 +93,14 @@ Thèmes 1 — format (c652580c) :
 16. Un document « local au thème » a-t-il besoin d'une nature à part, ou le pictogramme suffit ?
 17. Les clés d'API d'espace (`credentials/service.py`, `_SPACE_READS`) ne donnent pas
     `themes:read`, `documentation:read` ni `definitions:read`. À ajouter ?
+
+Thèmes 6 — index, validation, MCP (12843b76) :
+18. Une référence cassée **avertit sans bloquer** la publication, comme pour Flux → contrats.
+    On garde, ou elle doit bloquer ?
+19. Un thème sans label bloque la publication ; un répertoire sans manifeste ou un fichier
+    inconnu sous `themes/` est seulement signalé. D'accord ?
+20. Un agent peut aussi supprimer un thème, le renommer, modifier ou supprimer un document
+    local (comme pour les autres genres). On garde, ou on limite aux gestes du ticket ?
 
 ## Pour la suite
 **À COMPLÉTER**
