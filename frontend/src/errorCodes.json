@@ -132,6 +132,8 @@
   "sf_mode_invalid",
   "sf_user_flow_required",
   "sf_not_user_connection",
+  "sf_quota_exhausted",
+  "sf_reconnect_required",
   "source_slug_taken",
   "source_not_found",
   "collect_branch_behind",

@@ -268,6 +268,80 @@ Le **format métadonnées historique** (`objects/<Objet>.object`, `package.xml`)
 pas lu : il est reconnu et signalé par un avertissement (`sfdx_metadata_format`), sans
 erreur.
 
+## Voie org : l'extracteur `salesforce`
+
+L'extracteur `salesforce` (`sources/salesforce_org.py` pour la lecture,
+`sources/salesforce_extract.py` pour la transformation) collecte une **source de type
+`salesforce`**, branchée sur une connexion Salesforce (compte technique ou connexion
+utilisateur). Il lit la structure de **tous** les objets que l'utilisateur de la
+connexion voit — personnalisés, standard, techniques — et **jamais un enregistrement**.
+Aucun filtre à la collecte : le tri se fait en curation.
+
+**Manifeste de la source.** Pas de base ni de schéma ; deux réglages facultatifs :
+
+| Clé | Rôle | Défaut |
+|---|---|---|
+| `quota_reserve_percent` | part du quota d'API de l'org que la collecte laisse libre (entier, 0 à 100) | `10` |
+| `record_type_values` | lire, par record type, les valeurs de picklist autorisées | `true` |
+
+**Ce qui est appelé**, et rien d'autre (version d'API : celle de la connexion) :
+
+| Appel | Ce qu'il apporte | Coût |
+|---|---|---|
+| `GET /sobjects` | la liste des objets | 1 appel |
+| `GET /tooling/query` sur `CustomObject` et `CustomField` | les descriptions (`describe` ne les porte pas) | 1 appel par page de 2 000 lignes |
+| `POST /composite` groupant des `GET /sobjects/<Objet>/describe` | la description de chaque objet | 1 appel pour 25 objets |
+| `POST /tooling/composite` groupant des `GET /tooling/sobjects/RecordType/<id>` | les valeurs de picklist par record type | 1 appel pour 25 record types |
+
+Le `POST` de la ressource *composite* ne fait que grouper des lectures. Pour une org de
+800 objets et 100 record types : 1 + 2 + 32 + 4, soit une quarantaine d'appels au lieu
+de 900. Les appels sont émis un par un, jamais en parallèle.
+
+**Quota.** Chaque réponse porte l'usage du quota de l'org sur 24 heures
+(`Sforce-Limit-Info`). Avant chaque appel, si ce qu'il reste est passé sous la réserve,
+la collecte s'arrête ; elle s'arrête de la même façon si Salesforce refuse un appel pour
+limite atteinte (`REQUEST_LIMIT_EXCEEDED`). Ce qui a été lu **en entier** est écrit ;
+les autres objets sont « en attente » dans la table de travail et **gardent leur dernier
+schéma**. La collecte suivante lit d'abord les objets jamais collectés : elle reprend
+sans tout refaire. Le compte rendu dit les appels consommés, le quota restant, l'arrêt
+et le nombre d'objets en attente.
+
+**Manifeste technique** (`manifest-salesforce.yaml`). `source` vaut le nom d'API de
+l'objet. Le checksum est calculé sur la description **normalisée** de l'objet — ordre
+stable des champs, des valeurs et des record types, ni horodatage ni adresse : un objet
+dont la structure n'a pas changé n'est pas retransformé. La version inscrite réunit
+celle de l'extracteur, celle du format et la **version d'API** de la connexion
+(`1.0-format1-api68.0`) : en changer une retransforme tous les objets. Un objet qui
+n'est plus dans l'org perd son schéma.
+
+**Jeton.** Un jeton d'accès échu en cours de collecte est redemandé **une fois**. S'il
+est refusé encore (accès révoqué), la collecte s'arrête sans rien écrire, la connexion
+passe en erreur et l'écran demande de la reconnecter (`sf_reconnect_required`).
+
+**Ce qui est signalé** dans le compte rendu :
+
+| Cause | Cas | Effet |
+|---|---|---|
+| `sf_describe_refused` | l'utilisateur de la connexion ne peut pas décrire l'objet | erreur sur l'objet ; il garde son dernier schéma, les autres continuent |
+| `sf_quota_reserved` | objet non lu : la réserve de quota est atteinte | « en attente » ; il garde son dernier schéma |
+| `sf_quota_exhausted` | objet non lu : Salesforce a refusé un appel (limite atteinte) | « en attente » ; il garde son dernier schéma |
+| `sf_record_type_values_unread` | les valeurs d'un record type n'ont pas pu être lues | avertissement ; l'objet est écrit sans elles |
+| `sf_descriptions_unread` | la Tooling API refuse les descriptions | avertissement ; les objets sont écrits sans elles |
+| `sf_composite_unavailable` | l'org refuse la ressource *composite* | avertissement ; une description par appel |
+| `sf_quota_unknown` | l'org ne communique pas l'usage de son quota | avertissement ; la réserve n'est pas surveillée |
+
+**Limites connues.**
+
+- Une relation n'a son `x-sf-relationship-name` que si l'objet **parent** a été lu
+  dans la même collecte (c'est lui qui nomme la relation). Après un arrêt sur quota, il
+  arrive à la collecte qui lit le parent.
+- Deux objets personnalisés de même nom et de suffixes différents (`Facture__c` et
+  `Facture__mdt`) ne se départagent pas dans la Tooling API : aucun des deux ne reçoit
+  de description.
+- La réutilisation « si non modifié depuis » (`If-Modified-Since`) n'est pas employée :
+  groupée par 25, elle n'économiserait aucun appel, et elle ne couvre ni les
+  descriptions ni les valeurs par record type.
+
 ## Ce que le validateur refuse
 
 `validate_schema` applique ces règles à tout schéma qui porte `x-engine: salesforce`.

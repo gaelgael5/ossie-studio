@@ -13,7 +13,8 @@ Jamais de flux *username-password*, jamais d'autre portée que `api` et
 `refresh_token`. Le jeton d'accès ne vit qu'en mémoire, le temps d'une opération ;
 le secret client et le jeton de rafraîchissement viennent de la table des secrets.
 Rien n'est écrit dans l'org : ce module n'émet que des `GET` de métadonnées (et le
-`POST` du point de jeton OAuth).
+`POST` du point de jeton OAuth). La collecte (`sources/salesforce_org.py`) y ajoute le
+`POST` de la ressource *composite*, qui ne fait que grouper des `GET`.
 
 Garde-fous : seule une adresse **My Domain** (`https://<domaine>.my.salesforce.com`)
 est acceptée ; l'adresse d'instance rendue par Salesforce doit être une adresse
@@ -84,6 +85,7 @@ SECRET_REJECTED = "sf_secret_rejected"  # noqa: S105 — un code d'erreur
 FLOW_DISABLED = "sf_flow_disabled"
 TOKEN_REVOKED = "sf_token_revoked"  # noqa: S105 — un code d'erreur
 API_DISABLED = "sf_api_disabled"
+QUOTA_EXHAUSTED = "sf_quota_exhausted"
 OAUTH_FAILED = "sf_oauth_failed"
 SESSION_REFUSED = "sf_session_refused"
 UNEXPECTED = "sf_unexpected_response"
@@ -387,11 +389,13 @@ class SalesforceSession:
         *,
         json: Any = None,
         params: Mapping[str, str] | None = None,
+        wait: float | None = None,
     ) -> httpx.Response:
         """Un appel d'API authentifié ; `path` part de la racine de l'instance. Un
         jeton refusé (401) est redemandé une fois ; refusé encore, l'appel échoue
         avec `sf_token_revoked` (connexion utilisateur : « reconnecter ») ou
-        `sf_session_refused` (compte technique)."""
+        `sf_session_refused` (compte technique). `wait` : délai, en secondes, propre à cet
+        appel (une description groupée est plus longue qu'une vérification)."""
         for _ in range(2):
             token = self._token or await self.login()
             try:
@@ -404,6 +408,7 @@ class SalesforceSession:
                     },
                     json=json,
                     params=dict(params) if params else None,
+                    timeout=REQUEST_TIMEOUT if wait is None else wait,
                 )
             except httpx.HTTPError:
                 raise DbEngineError(DOMAIN_UNREACHABLE) from None
@@ -490,6 +495,10 @@ def _api_error_code(status: int, body: Any) -> str:
         if isinstance(body, list)
         else set()
     )
+    if "REQUEST_LIMIT_EXCEEDED" in codes:
+        # Limite de requêtes de l'org atteinte : quota sur 24 heures épuisé, ou trop
+        # de requêtes longues en même temps.
+        return QUOTA_EXHAUSTED
     if codes & {"API_DISABLED_FOR_ORG", "API_CURRENTLY_DISABLED"} or status == 403:
         return API_DISABLED
     return UNEXPECTED

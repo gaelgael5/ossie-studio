@@ -1,0 +1,54 @@
+$id: Contact.schema.yaml
+properties:
+  AccountId:
+    type: string
+    x-references:
+      column: Id
+      table: Account
+    x-sf-label: Compte
+    x-sf-relationship-name: Contacts
+    x-sf-type: lookup
+  CreatedById:
+    type: string
+    x-references:
+      column: Id
+      table: User
+    x-sf-label: Créé par
+    x-sf-type: lookup
+  CreatedDate:
+    format: date-time
+    type: string
+    x-sf-label: Date de création
+    x-sf-type: datetime
+  Id:
+    type: string
+    x-sf-label: ID
+    x-sf-type: id
+  IsDeleted:
+    type: boolean
+    x-default: 'false'
+    x-sf-label: Supprimé
+    x-sf-type: checkbox
+  LastName:
+    maxLength: 80
+    type: string
+    x-sf-compound-field: Name
+    x-sf-label: Nom
+    x-sf-type: text
+  Name:
+    maxLength: 121
+    type: string
+    x-sf-label: Nom complet
+    x-sf-name-field: true
+    x-sf-type: text
+required:
+- LastName
+- Name
+title: Contact
+type: object
+x-engine: salesforce
+x-kind: sobject
+x-primary-key:
+- Id
+x-sf-family: standard
+x-sf-label: Contact

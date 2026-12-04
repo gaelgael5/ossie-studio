@@ -2082,6 +2082,8 @@ export const en = {
       value_int: 'The value must be an integer.',
       database_required: 'The database is required.',
       schemas_invalid: 'Schemas must be a list of strings.',
+      quota_reserve_percent_invalid: 'The quota reserve must be an integer between 0 and 100.',
+      record_type_values_invalid: 'The “values per record type” setting must be true or false.',
       exclusions_invalid: 'Exclusions must be a list of strings.',
       type_unknown: 'Unknown source type.',
       repo_required: 'The repository is required.',
@@ -5180,6 +5182,7 @@ export const en = {
     sourcesDeclare: '+ Declare a source',
     sourceTypeGit: 'Git repository',
     sourceTypeSql: 'Database (SQL)',
+    sourceTypeSalesforce: 'Salesforce org',
     tabSourcesDeclared: 'Declared sources',
     tabRawExplorer: 'Raw explorer',
     rawExplorerSoon: 'Coming soon (Raw explorer epic).',
@@ -5761,6 +5764,8 @@ export const en = {
     editGitSource: 'Edit Git source',
     newSqlSource: 'New source — database',
     editSqlSource: 'Edit source — database',
+    newSalesforceSource: 'New source — Salesforce org',
+    editSalesforceSource: 'Edit source — Salesforce org',
     fieldLabel: 'Label',
     fieldSlug: 'Slug',
     fieldConnection: 'Connection',
@@ -5801,6 +5806,16 @@ export const en = {
     chooseBranch: 'Choose a branch…',
     noForgeConnections: 'No forge connection — add one under Settings › Forges.',
     noDbConnections: 'No database connection — add one under Settings › Forges.',
+    noSalesforceConnections: 'No Salesforce connection — add one under Settings › Forges.',
+    salesforceAllObjects: 'all objects of the org',
+    salesforceSourceScope:
+      'All objects of the org are collected (custom, standard, technical): their structure only, never a record. Sorting happens afterwards, in curation.',
+    fieldQuotaReserve: 'API quota reserve (%)',
+    fieldQuotaReserveHint:
+      'Share of the org’s API call quota (per 24 hours) the collection leaves untouched. When less remains, the collection stops; the next one resumes without redoing everything. 10% by default.',
+    fieldRecordTypeValues: 'Read the picklist values allowed per record type',
+    fieldRecordTypeValuesHint:
+      'Costs one API call per group of 25 record types. Unchecked, record types are collected without their values.',
 
     // Source detail + incremental collection.
     declareAndCollect: 'Declare and collect',
@@ -5824,6 +5839,19 @@ export const en = {
     stepBranchUpToDateDetail: 'The viewed branch is aligned with the forge.',
     stepSourceDescended: 'Source downloaded',
     stepSourceDescendedDetail: 'Source code at commit {{commit}}.',
+    stepOrgRead: 'Org read',
+    stepOrgReadDetail_one:
+      '{{count}} Salesforce API call · org quota per 24 hours: {{remaining}} remaining out of {{limit}}.',
+    stepOrgReadDetail_other:
+      '{{count}} Salesforce API calls · org quota per 24 hours: {{remaining}} remaining out of {{limit}}.',
+    stepOrgReadDetailUnknown_one: '{{count}} Salesforce API call · remaining quota not reported by the org.',
+    stepOrgReadDetailUnknown_other: '{{count}} Salesforce API calls · remaining quota not reported by the org.',
+    collectQuotaStopped: 'Collection stopped to spare the org’s API quota (reserve: {{percent}}%).',
+    collectQuotaRefused: 'Collection stopped: Salesforce refused a call (API request limit reached).',
+    collectQuotaPending_one:
+      '{{count}} object is pending: it keeps its last schema and will be read by the next collection.',
+    collectQuotaPending_other:
+      '{{count}} objects are pending: they keep their last schema and will be read by the next collection.',
     stepRead: 'Incremental read',
     stepReadDetail: '{{retained}} schema(s) tracked, {{unchanged}} unchanged, {{read}} re-read.',
     stepStored: 'Stored in the database',
@@ -5882,6 +5910,13 @@ export const en = {
       unresolved_type: 'Type not found in the contract: the field that cites it is marked unresolved (x-unresolved-type).',
       external_import: 'External import not followed: what it brings (contract types, file included by a diagram) is missing.',
       diagram_unclosed: 'PlantUML block without an end: the @end… line closing the @start… is missing.',
+      sf_describe_refused: 'The connection’s user cannot describe this object.',
+      sf_quota_reserved: 'Not read this time: the collection stopped to spare the org’s API quota.',
+      sf_quota_exhausted: 'Not read this time: Salesforce refused the call (API request limit reached).',
+      sf_record_type_values_unread: 'Picklist values per record type not read: the object is written without them.',
+      sf_descriptions_unread: 'Object and field descriptions not read: objects are written without them.',
+      sf_composite_unavailable: 'The org refuses grouped calls: objects were described one by one.',
+      sf_quota_unknown: 'The org did not report its API quota usage: the reserve could not be watched.',
     },
     collectCauseHelp: {
       too_large: 'Raise “Maximum document size” in the Markdown parser settings, or exclude this file.',
@@ -5928,6 +5963,13 @@ export const en = {
       unresolved_type: 'The type shown is neither defined in the file nor a standard type. Add it to the contract if needed.',
       external_import: 'The file shown is not read: declare its types in the contract, or add the file to the source if it is a WSDL. A PlantUML !include is never followed: the diagram is kept without what it includes.',
       diagram_unclosed: 'Add the end line (@enduml, @endmindmap…) of the block shown. The text is kept as is and stays readable in the raw explorer.',
+      sf_describe_refused: 'The code returned by Salesforce is shown above. Other objects are collected; this one keeps its last schema if it had one. To collect it, give the connection’s user the right to read it.',
+      sf_quota_reserved: 'The object keeps its last schema. Run the collection again once the org’s quota is back (it is counted over 24 hours), or lower the reserve in the source settings.',
+      sf_quota_exhausted: 'The object keeps its last schema. The org’s 24-hour quota is used up, or too many long-running requests are running in the org at once: run the collection again later.',
+      sf_record_type_values_unread: 'The record type is shown above, with the code returned by Salesforce. These values are read through the Tooling API: check that the connection’s user can access it, then collect again.',
+      sf_descriptions_unread: 'The code returned by Salesforce is shown above. Descriptions are read through the Tooling API: check that the connection’s user can access it, then collect again.',
+      sf_composite_unavailable: 'The collection then uses one call per object instead of one per 25. The code returned by Salesforce is shown above.',
+      sf_quota_unknown: 'Everything was read, without being able to stop before the quota ran out. Watch API usage in the org’s setup.',
     },
     viewDiff: 'View diff',
     openRawExplorer: 'Open raw explorer',
@@ -6736,6 +6778,10 @@ export const en = {
       sf_user_flow_required: 'A user sign-in is opened with the "Sign in with Salesforce" button.',
       sf_not_user_connection:
         'This connection uses a technical account: there is nothing to reconnect.',
+      sf_reconnect_required:
+        'Salesforce no longer accepts the token of this source’s connection: the collection stopped without writing anything. Reconnect the connection (Settings › Forges, “Reconnect”), then run the collection again.',
+      sf_quota_exhausted:
+        'Salesforce refused the call: the org’s API request limit is reached (24-hour quota used up, or too many long-running requests at once). Nothing was written; run the collection again later.',
       space_name_taken: 'This space name is already taken.',
       space_repo_taken: 'This repository is already attached to space “{{space}}”.',
       space_probe_failed: 'Proving the five rights failed.',

@@ -605,6 +605,23 @@ export interface CollectReport {
   /** Avertissements qui n'empêchent pas la lecture du fichier (import externe non
    * suivi, type introuvable…), même forme que les erreurs (ticket e98c93a1). */
   notes?: { source: string; cause: string; detail?: string }[]
+  /** Org Salesforce (ticket 8ee7db0e) : usage de l'API par cette collecte. */
+  api_usage?: CollectApiUsage | null
+}
+/** Appels d'API consommés par la collecte d'une org Salesforce, et quota quotidien
+ * de l'org à la dernière réponse (`null` si l'org ne l'a pas communiqué).
+ * `stopped` : la collecte s'est arrêtée avant la fin — pour ménager le quota, ou
+ * (`refused`) parce que Salesforce a refusé un appel ; `pending` objets attendent la
+ * collecte suivante. */
+export interface CollectApiUsage {
+  calls: number
+  used: number | null
+  limit: number | null
+  remaining: number | null
+  reserve_percent: number
+  stopped: boolean
+  refused?: boolean
+  pending: number
 }
 /** Un commit publié qui a touché la source (l'historique est porté par Git). */
 export interface CollectionRun {

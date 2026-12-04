@@ -1,0 +1,60 @@
+$id: AccountHistory.schema.yaml
+properties:
+  AccountId:
+    type: string
+    x-references:
+      column: Id
+      table: Account
+    x-sf-label: Compte
+    x-sf-relationship-name: Histories
+    x-sf-type: lookup
+  CreatedById:
+    type: string
+    x-references:
+      column: Id
+      table: User
+    x-sf-label: Créé par
+    x-sf-type: lookup
+  CreatedDate:
+    format: date-time
+    type: string
+    x-sf-label: Date de création
+    x-sf-type: datetime
+  Field:
+    enum:
+    - created
+    - Name
+    type: string
+    x-sf-label: Champ modifié
+    x-sf-type: picklist
+    x-sf-values:
+    - label: Créé.
+      value: created
+    - label: Nom du compte
+      value: Name
+  Id:
+    type: string
+    x-sf-label: ID
+    x-sf-type: id
+  IsDeleted:
+    type: boolean
+    x-default: 'false'
+    x-sf-label: Supprimé
+    x-sf-type: checkbox
+  NewValue:
+    x-sf-label: Nouvelle valeur
+    x-sf-type: anytype
+  OldValue:
+    x-sf-label: Ancienne valeur
+    x-sf-type: anytype
+required:
+- AccountId
+- Field
+title: AccountHistory
+type: object
+x-engine: salesforce
+x-kind: sobject
+x-primary-key:
+- Id
+x-sf-family: technical
+x-sf-label: Historique de compte

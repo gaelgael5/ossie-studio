@@ -505,6 +505,316 @@ ACCOUNT_EXTRAS = DescribeExtras(
     field_descriptions={"Code_client__c": "Code du client dans la comptabilité."},
 )
 
+# ── L'org entière, pour l'extracteur d'org (ticket 8ee7db0e) ───────────────────
+# Aux trois objets ci-dessus s'ajoutent un objet standard à relation polymorphe
+# (`Task`), l'utilisateur (`User`) et deux objets techniques (`AccountHistory`,
+# `Facture__Share`). `Secret__c` est listé par l'org mais l'utilisateur de la
+# connexion ne peut pas le décrire.
+
+
+def _plain_fields() -> list[dict[str, Any]]:
+    """Champs système d'un objet sans champ nom (objet technique)."""
+    return [f for f in _system_fields(name={}) if f]
+
+
+def _child(child: str, column: str, name: str | None) -> dict[str, Any]:
+    return {
+        "cascadeDelete": False,
+        "childSObject": child,
+        "field": column,
+        "relationshipName": name,
+        "restrictedDelete": False,
+    }
+
+
+TASK_DESCRIBE: dict[str, Any] = {
+    "name": "Task",
+    "label": "Tâche",
+    "labelPlural": "Tâches",
+    "custom": False,
+    "keyPrefix": "00T",
+    "queryable": True,
+    "urls": {"sobject": "/services/data/v68.0/sobjects/Task"},
+    "childRelationships": [],
+    "recordTypeInfos": [],
+    "fields": [
+        *_plain_fields(),
+        api_field(
+            "Subject",
+            "combobox",
+            "Objet",
+            length=255,
+            picklistValues=[api_value("Call", "Appel"), api_value("Email", "E-mail")],
+        ),
+        # Relation polymorphe : la tâche porte sur un compte ou sur une facture.
+        api_field(
+            "WhatId",
+            "reference",
+            "Associé à",
+            length=18,
+            referenceTo=["Account", "Facture__c"],
+            relationshipName="What",
+            polymorphicForeignKey=True,
+            namePointing=True,
+        ),
+        api_field(
+            "WhoId",
+            "reference",
+            "Nom",
+            length=18,
+            referenceTo=["Contact"],
+            relationshipName="Who",
+        ),
+        api_field(
+            "OwnerId",
+            "reference",
+            "Attribué à",
+            length=18,
+            nillable=False,
+            defaultedOnCreate=True,
+            referenceTo=["User"],
+            relationshipName="Owner",
+        ),
+        api_field("ActivityDate", "date", "Échéance"),
+        api_field(
+            "Status",
+            "picklist",
+            "Statut",
+            length=255,
+            nillable=False,
+            defaultedOnCreate=True,
+            picklistValues=[
+                api_value("Not Started", "Non démarrée", default=True),
+                api_value("Completed", "Terminée"),
+            ],
+        ),
+    ],
+}
+
+USER_DESCRIBE: dict[str, Any] = {
+    "name": "User",
+    "label": "Utilisateur",
+    "labelPlural": "Utilisateurs",
+    "custom": False,
+    "keyPrefix": "005",
+    "queryable": True,
+    "urls": {"sobject": "/services/data/v68.0/sobjects/User"},
+    "childRelationships": [
+        _child("Account", "OwnerId", None),
+        _child("Task", "OwnerId", "Tasks"),
+        _child("User", "ManagerId", "ManagedUsers"),
+    ],
+    "recordTypeInfos": [],
+    "fields": [
+        *_system_fields(
+            name=api_field(
+                "Name",
+                "string",
+                "Nom complet",
+                length=121,
+                nameField=True,
+                nillable=False,
+                createable=False,
+                updateable=False,
+            )
+        ),
+        api_field("Username", "string", "Nom d'utilisateur", length=80, nillable=False),
+        api_field(
+            "IsActive",
+            "boolean",
+            "Actif",
+            nillable=False,
+            defaultedOnCreate=True,
+            defaultValue=False,
+        ),
+        api_field(
+            "ManagerId",
+            "reference",
+            "Responsable",
+            length=18,
+            referenceTo=["User"],
+            relationshipName="Manager",
+        ),
+    ],
+}
+
+ACCOUNT_HISTORY_DESCRIBE: dict[str, Any] = {
+    "name": "AccountHistory",
+    "label": "Historique de compte",
+    "labelPlural": "Historique de compte",
+    "custom": False,
+    "keyPrefix": "017",
+    "queryable": True,
+    "urls": {"sobject": "/services/data/v68.0/sobjects/AccountHistory"},
+    "childRelationships": [],
+    "recordTypeInfos": [],
+    "fields": [
+        *_plain_fields(),
+        api_field(
+            "AccountId",
+            "reference",
+            "Compte",
+            length=18,
+            nillable=False,
+            referenceTo=["Account"],
+            relationshipName="Account",
+            createable=False,
+            updateable=False,
+        ),
+        api_field(
+            "Field",
+            "picklist",
+            "Champ modifié",
+            length=255,
+            nillable=False,
+            picklistValues=[api_value("created", "Créé."), api_value("Name", "Nom du compte")],
+        ),
+        api_field("OldValue", "anyType", "Ancienne valeur"),
+        api_field("NewValue", "anyType", "Nouvelle valeur"),
+    ],
+}
+
+FACTURE_SHARE_DESCRIBE: dict[str, Any] = {
+    "name": "Facture__Share",
+    "label": "Partage : Facture",
+    "labelPlural": "Partage : Facture",
+    "custom": True,
+    "keyPrefix": None,
+    "queryable": True,
+    "urls": {"sobject": "/services/data/v68.0/sobjects/Facture__Share"},
+    "childRelationships": [],
+    "recordTypeInfos": [],
+    "fields": [
+        *[f for f in _plain_fields() if f["name"] in ("Id", "IsDeleted")],
+        api_field(
+            "ParentId",
+            "reference",
+            "ID parent",
+            length=18,
+            nillable=False,
+            referenceTo=["Facture__c"],
+            relationshipName="Parent",
+            updateable=False,
+        ),
+        api_field(
+            "UserOrGroupId",
+            "reference",
+            "ID utilisateur/groupe",
+            length=18,
+            nillable=False,
+            referenceTo=["Group", "User"],
+            relationshipName="UserOrGroup",
+            polymorphicForeignKey=True,
+            updateable=False,
+        ),
+        api_field(
+            "AccessLevel",
+            "picklist",
+            "Niveau d'accès",
+            length=40,
+            nillable=False,
+            picklistValues=[
+                api_value("Read", "Lecture seule"),
+                api_value("Edit", "Lecture/écriture"),
+                api_value("All", "Propriétaire"),
+            ],
+        ),
+    ],
+}
+
+# La description de chaque objet de l'org. Les parents y nomment leurs relations
+# enfants, y compris vers les objets ajoutés ici.
+ORG_DESCRIBES: dict[str, dict[str, Any]] = {
+    "Account": {
+        **ACCOUNT_DESCRIBE,
+        "childRelationships": [
+            *ACCOUNT_DESCRIBE["childRelationships"],
+            _child("AccountHistory", "AccountId", "Histories"),
+            _child("Contact", "AccountId", "Contacts"),
+            _child("Task", "WhatId", "Tasks"),
+        ],
+    },
+    "AccountHistory": ACCOUNT_HISTORY_DESCRIBE,
+    "Contact": {
+        **CONTACT_DESCRIBE,
+        "childRelationships": [
+            *CONTACT_DESCRIBE["childRelationships"],
+            _child("Task", "WhoId", "Tasks"),
+        ],
+    },
+    "Facture__c": {
+        **FACTURE_DESCRIBE,
+        "childRelationships": [
+            _child("Facture__Share", "ParentId", "Shares"),
+            _child("Task", "WhatId", "Tasks"),
+        ],
+    },
+    "Facture__Share": FACTURE_SHARE_DESCRIBE,
+    "Task": TASK_DESCRIBE,
+    "User": USER_DESCRIBE,
+}
+
+# Ce que rend `GET /sobjects` : tous les objets de l'org, dont un non descriptible.
+ORG_SOBJECTS: list[dict[str, Any]] = [
+    *(
+        {"name": name, "label": d["label"], "custom": d["custom"], "queryable": True}
+        for name, d in ORG_DESCRIBES.items()
+    ),
+    {"name": "Secret__c", "label": "Secret", "custom": True, "queryable": False},
+]
+
+FACTURE_OBJECT_ID = "01I5g000000AbCdEAK"
+
+# Tooling API : `CustomObject` et `CustomField` (descriptions), `RecordType` (valeurs
+# de picklist par record type). `TableEnumOrId` : nom de l'objet standard, ou
+# identifiant à 15 caractères de l'objet personnalisé.
+TOOLING_CUSTOM_OBJECTS: list[dict[str, Any]] = [
+    {
+        "Id": FACTURE_OBJECT_ID,
+        "DeveloperName": "Facture",
+        "NamespacePrefix": None,
+        "Description": "Facture émise à un client.",
+    },
+    {
+        "Id": "01I5g000000ZzZzEAK",
+        "DeveloperName": "Secret",
+        "NamespacePrefix": None,
+        "Description": None,
+    },
+]
+
+
+def _tooling_field(name: str, table: str, description: str | None = None) -> dict[str, Any]:
+    return {
+        "DeveloperName": name,
+        "NamespacePrefix": None,
+        "TableEnumOrId": table,
+        "Description": description,
+    }
+
+
+TOOLING_CUSTOM_FIELDS: list[dict[str, Any]] = [
+    _tooling_field("Montant", FACTURE_OBJECT_ID[:15], "Montant de la facture avant taxes."),
+    _tooling_field("Compte", FACTURE_OBJECT_ID[:15], "Client facturé."),
+    _tooling_field("Statut", FACTURE_OBJECT_ID[:15]),
+    _tooling_field("Motif", FACTURE_OBJECT_ID[:15]),
+    _tooling_field("Code_client", "Account", "Code du client dans la comptabilité."),
+    _tooling_field("Segment", "Account"),
+]
+
+TOOLING_RECORD_TYPES: dict[str, dict[str, Any]] = {
+    info["recordTypeId"]: {
+        "Id": info["recordTypeId"],
+        "Name": info["name"],
+        "SobjectType": "Facture__c",
+        "IsActive": info["active"],
+        "FullName": f"Facture__c.{info['developerName']}",
+        "Metadata": FACTURE_RECORD_TYPES[info["developerName"]],
+    }
+    for info in FACTURE_DESCRIBE["recordTypeInfos"]
+    if not info["master"]
+}
+
 # ── Voie dépôt : la même org au format source SFDX ─────────────────────────────
 
 _NS = 'xmlns="http://soap.sforce.com/2006/04/metadata"'

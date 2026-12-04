@@ -838,8 +838,9 @@ async def test_jeton_d_acces_echu_redemande_une_fois(org: FakeOrg) -> None:
         objects = await session.list_objects()
     assert [o["name"] for o in objects][:2] == ["Account", "Contact"]
     assert org.grants == ["client_credentials", "client_credentials"]
-    # Le quota lu dans les réponses est retenu, et les appels comptés.
-    assert session.usage == (120, 15000)
+    # Le quota lu dans les réponses est retenu (l'org simulée compte chaque appel
+    # servi), et les appels comptés.
+    assert session.usage == (org.used, 15000) and org.used > 120
     assert session.calls >= 5
 
 

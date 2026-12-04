@@ -1,0 +1,55 @@
+$id: Facture__Share.schema.yaml
+properties:
+  AccessLevel:
+    enum:
+    - Read
+    - Edit
+    - All
+    type: string
+    x-sf-label: Niveau d'accès
+    x-sf-type: picklist
+    x-sf-values:
+    - label: Lecture seule
+      value: Read
+    - label: Lecture/écriture
+      value: Edit
+    - label: Propriétaire
+      value: All
+  Id:
+    type: string
+    x-sf-label: ID
+    x-sf-type: id
+  IsDeleted:
+    type: boolean
+    x-default: 'false'
+    x-sf-label: Supprimé
+    x-sf-type: checkbox
+  ParentId:
+    type: string
+    x-references:
+      column: Id
+      table: Facture__c
+    x-sf-label: ID parent
+    x-sf-relationship-name: Shares
+    x-sf-type: lookup
+  UserOrGroupId:
+    type: string
+    x-references:
+    - column: Id
+      table: Group
+    - column: Id
+      table: User
+    x-sf-label: ID utilisateur/groupe
+    x-sf-type: lookup
+required:
+- AccessLevel
+- ParentId
+- UserOrGroupId
+title: Facture__Share
+type: object
+x-engine: salesforce
+x-kind: sobject
+x-primary-key:
+- Id
+x-sf-family: technical
+x-sf-label: 'Partage : Facture'

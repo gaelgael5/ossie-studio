@@ -143,6 +143,9 @@ ERROR_CODES: tuple[str, ...] = (
     "sf_mode_invalid",
     "sf_user_flow_required",
     "sf_not_user_connection",
+    # Collecte d'une org Salesforce (ticket 8ee7db0e).
+    "sf_quota_exhausted",
+    "sf_reconnect_required",
     "source_slug_taken",
     "source_not_found",
     "collect_branch_behind",

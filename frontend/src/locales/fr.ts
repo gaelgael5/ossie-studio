@@ -2087,6 +2087,8 @@ export const fr = {
       value_int: 'La valeur doit être un entier.',
       database_required: 'La base est obligatoire.',
       schemas_invalid: 'Les schémas doivent être une liste de chaînes.',
+      quota_reserve_percent_invalid: 'La réserve de quota doit être un entier entre 0 et 100.',
+      record_type_values_invalid: 'Le réglage « valeurs par record type » doit être vrai ou faux.',
       exclusions_invalid: 'Les exclusions doivent être une liste de chaînes.',
       type_unknown: 'Type de source inconnu.',
       repo_required: 'Le dépôt est obligatoire.',
@@ -5188,6 +5190,7 @@ export const fr = {
     sourcesDeclare: '+ Déclarer une source',
     sourceTypeGit: 'Dépôt Git',
     sourceTypeSql: 'Base de données (SQL)',
+    sourceTypeSalesforce: 'Org Salesforce',
     tabSourcesDeclared: 'Sources déclarées',
     tabRawExplorer: 'Explorateur raw',
     rawExplorerSoon: 'À venir (epic Explorateur raw).',
@@ -5769,6 +5772,8 @@ export const fr = {
     editGitSource: 'Modifier la source Git',
     newSqlSource: 'Nouvelle source — base de données',
     editSqlSource: 'Modifier la source — base de données',
+    newSalesforceSource: 'Nouvelle source — org Salesforce',
+    editSalesforceSource: 'Modifier la source — org Salesforce',
     fieldLabel: 'Libellé',
     fieldSlug: 'Slug',
     fieldConnection: 'Connexion',
@@ -5809,6 +5814,16 @@ export const fr = {
     chooseBranch: 'Choisir une branche…',
     noForgeConnections: 'Aucune connexion de forge — ajoutez-en une dans Réglages › Forges.',
     noDbConnections: 'Aucune connexion de base — ajoutez-en une dans Réglages › Forges.',
+    noSalesforceConnections: 'Aucune connexion Salesforce — ajoutez-en une dans Réglages › Forges.',
+    salesforceAllObjects: 'tous les objets de l’org',
+    salesforceSourceScope:
+      'Tous les objets de l’org sont collectés (personnalisés, standard, techniques) : leur structure seulement, jamais un enregistrement. Le tri se fait ensuite, en curation.',
+    fieldQuotaReserve: 'Réserve de quota d’API (%)',
+    fieldQuotaReserveHint:
+      'Part du quota d’appels de l’org (sur 24 heures) que la collecte laisse libre. Quand il en reste moins, la collecte s’arrête ; la suivante reprend sans tout refaire. 10 % par défaut.',
+    fieldRecordTypeValues: 'Lire les valeurs de picklist autorisées par record type',
+    fieldRecordTypeValuesHint:
+      'Coûte un appel d’API par groupe de 25 record types. Décoché, les record types sont collectés sans leurs valeurs.',
 
     // Détail d'une source + collecte incrémentale.
     declareAndCollect: 'Déclarer et collecter',
@@ -5832,6 +5847,19 @@ export const fr = {
     stepBranchUpToDateDetail: 'La branche regardée est alignée sur la forge.',
     stepSourceDescended: 'Source descendue',
     stepSourceDescendedDetail: 'Code source au commit {{commit}}.',
+    stepOrgRead: 'Org lue',
+    stepOrgReadDetail_one:
+      '{{count}} appel à l’API Salesforce · quota de l’org sur 24 heures : {{remaining}} restants sur {{limit}}.',
+    stepOrgReadDetail_other:
+      '{{count}} appels à l’API Salesforce · quota de l’org sur 24 heures : {{remaining}} restants sur {{limit}}.',
+    stepOrgReadDetailUnknown_one: '{{count}} appel à l’API Salesforce · quota restant non communiqué par l’org.',
+    stepOrgReadDetailUnknown_other: '{{count}} appels à l’API Salesforce · quota restant non communiqué par l’org.',
+    collectQuotaStopped: 'Collecte arrêtée pour ménager le quota d’API de l’org (réserve : {{percent}} %).',
+    collectQuotaRefused: 'Collecte arrêtée : Salesforce a refusé un appel (limite de requêtes d’API atteinte).',
+    collectQuotaPending_one:
+      '{{count}} objet est en attente : il garde son dernier schéma et sera lu à la prochaine collecte.',
+    collectQuotaPending_other:
+      '{{count}} objets sont en attente : ils gardent leur dernier schéma et seront lus à la prochaine collecte.',
     stepRead: 'Lecture incrémentale',
     stepReadDetail:
       '{{retained}} schéma(s) suivi(s), {{unchanged}} inchangé(s), {{read}} relu(s).',
@@ -5891,6 +5919,13 @@ export const fr = {
       unresolved_type: 'Type introuvable dans le contrat : le champ qui le cite est marqué non résolu (x-unresolved-type).',
       external_import: 'Import externe non suivi : ce qu’il apporte (types d’un contrat, fichier inclus par un diagramme) manque.',
       diagram_unclosed: 'Bloc PlantUML sans fin : il manque la ligne @end… qui ferme le @start….',
+      sf_describe_refused: 'L’utilisateur de la connexion ne peut pas décrire cet objet.',
+      sf_quota_reserved: 'Non lu cette fois : la collecte s’est arrêtée pour ménager le quota d’API de l’org.',
+      sf_quota_exhausted: 'Non lu cette fois : Salesforce a refusé l’appel (limite de requêtes d’API atteinte).',
+      sf_record_type_values_unread: 'Valeurs de picklist par record type non lues : l’objet est écrit sans elles.',
+      sf_descriptions_unread: 'Descriptions des objets et des champs non lues : les objets sont écrits sans elles.',
+      sf_composite_unavailable: 'L’org refuse le regroupement des appels : les objets ont été décrits un par un.',
+      sf_quota_unknown: 'L’org n’a pas communiqué l’usage de son quota d’API : la réserve n’a pas pu être surveillée.',
     },
     collectCauseHelp: {
       too_large: 'Augmentez « Taille maximale d’un document » dans les paramètres du parseur Markdown, ou excluez ce fichier.',
@@ -5937,6 +5972,13 @@ export const fr = {
       unresolved_type: 'Le type indiqué n’est ni défini dans le fichier ni un type standard. Ajoutez-le au contrat si besoin.',
       external_import: 'Le fichier indiqué n’est pas lu : déclarez ses types dans le contrat, ou ajoutez le fichier à la source s’il est un WSDL. Un !include PlantUML n’est jamais suivi : le diagramme est gardé sans ce qu’il inclut.',
       diagram_unclosed: 'Ajoutez la ligne de fin (@enduml, @endmindmap…) du bloc indiqué. Le texte est gardé tel quel et reste lisible dans l’explorateur raw.',
+      sf_describe_refused: 'Le code rendu par Salesforce est indiqué ci-dessus. Les autres objets sont collectés ; celui-ci garde son dernier schéma s’il en avait un. Pour le collecter, donnez à l’utilisateur de la connexion le droit de le lire.',
+      sf_quota_reserved: 'L’objet garde son dernier schéma. Relancez la collecte quand le quota de l’org est revenu (il se compte sur 24 heures), ou baissez la réserve dans les réglages de la source.',
+      sf_quota_exhausted: 'L’objet garde son dernier schéma. Le quota de l’org sur 24 heures est épuisé, ou trop de requêtes longues tournent en même temps dans l’org : relancez la collecte plus tard.',
+      sf_record_type_values_unread: 'Le record type est indiqué ci-dessus, avec le code rendu par Salesforce. Ces valeurs se lisent par la Tooling API : vérifiez que l’utilisateur de la connexion y a accès, puis recollectez.',
+      sf_descriptions_unread: 'Le code rendu par Salesforce est indiqué ci-dessus. Les descriptions se lisent par la Tooling API : vérifiez que l’utilisateur de la connexion y a accès, puis recollectez.',
+      sf_composite_unavailable: 'La collecte consomme alors un appel par objet, au lieu d’un pour 25. Le code rendu par Salesforce est indiqué ci-dessus.',
+      sf_quota_unknown: 'Tout a été lu, sans pouvoir s’arrêter avant l’épuisement du quota. Surveillez l’usage de l’API dans la configuration de l’org.',
     },
     viewDiff: 'Voir le diff',
     openRawExplorer: 'Ouvrir l’explorateur raw',
@@ -6748,6 +6790,10 @@ export const fr = {
         "Une connexion utilisateur s'ouvre par le bouton « Se connecter avec Salesforce ».",
       sf_not_user_connection:
         "Cette connexion utilise un compte technique : il n'y a pas à s'y reconnecter.",
+      sf_reconnect_required:
+        "Salesforce n'accepte plus le jeton de la connexion de cette source : la collecte s'est arrêtée sans rien écrire. Reconnectez la connexion (Réglages › Forges, « Se reconnecter »), puis relancez la collecte.",
+      sf_quota_exhausted:
+        "Salesforce a refusé l'appel : la limite de requêtes d'API de l'org est atteinte (quota sur 24 heures épuisé, ou trop de requêtes longues en même temps). Rien n'a été écrit ; relancez la collecte plus tard.",
       space_name_taken: "Ce nom d'espace est déjà pris.",
       space_repo_taken: "Ce dépôt est déjà rattaché à l'espace « {{space}} ».",
       space_probe_failed: "L'épreuve des cinq droits a échoué.",
