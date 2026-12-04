@@ -7630,6 +7630,28 @@ body.split-dragging {
 /* Page « Serveur de mail » (ticket 97b00ec2). */
 .mail-enabled { gap: 8px; align-items: center; font-weight: 600; }
 .mail-test-to { max-width: 320px; }
+/* Consultation des modèles de messages (modèles de messages : aperçu). */
+.mail-template-choice { max-width: 480px; }
+.mail-template p { margin: 0; }
+.mail-template-tabs { margin: 0; }
+/* Le mail dans son cadre isolé : il garde ses propres couleurs, rien n'en déborde. */
+.mail-template-frame {
+  display: block;
+  width: 100%;
+  max-width: 760px;
+  height: 480px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+/* La source : coupée aux espaces d'abord, au milieu d'un mot seulement s'il le faut. */
+.mail-template-source {
+  margin: 0;
+  max-height: 60vh;
+  overflow: auto;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
 
 .signup-minutes { max-width: 140px; }
 

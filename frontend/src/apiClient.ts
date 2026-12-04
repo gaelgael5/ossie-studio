@@ -2761,6 +2761,31 @@ export interface MailServer {
   templates: { expected: number; synced: { message: string; language: string; synced_at: string }[] }
 }
 
+/** Où en est un modèle de message dans Listmonk : poussé et inchangé depuis (`synced`),
+ *  poussé mais changé depuis (`outdated`), jamais poussé (`missing`). */
+export type MailTemplateState = 'synced' | 'outdated' | 'missing'
+
+/** Les modèles de messages (modèles de messages : aperçu) : chaque message et ses langues. */
+export interface MailTemplateList {
+  messages: {
+    message: string
+    templates: { language: string; state: MailTemplateState; synced_at: string | null }[]
+  }[]
+}
+
+/** Un modèle : tel qu'il est poussé dans Listmonk (`name`, `subject`, `body` avec ses
+ *  variables) et tel que le destinataire le verra (`preview`, valeurs d'exemple). */
+export interface MailTemplateDetail {
+  message: string
+  language: string
+  name: string
+  subject: string
+  body: string
+  state: MailTemplateState
+  synced_at: string | null
+  preview: { subject: string; html: string }
+}
+
 /** Un compagnon du catalogue tel que le voit le back-office (ticket b4ebfb45). */
 export interface CompanionAdmin {
   id: string
@@ -4201,6 +4226,9 @@ export const api = {
     apiFetch<{ ok: boolean }>('/api/mail/server/test', { method: 'POST', body: JSON.stringify(body) }),
   syncMailTemplates: () =>
     apiFetch<MailServer & { created: number; updated: number }>('/api/mail/templates/sync', { method: 'POST' }),
+  listMailTemplates: () => apiFetch<MailTemplateList>('/api/mail/templates'),
+  getMailTemplate: (message: string, language: string) =>
+    apiFetch<MailTemplateDetail>(`/api/mail/templates/${encodeURIComponent(message)}/${encodeURIComponent(language)}`),
   sendTestMail: (to: string) =>
     apiFetch<{ ok: boolean }>('/api/mail/test', { method: 'POST', body: JSON.stringify({ to }) }),
   // Compagnons (epic « Compagnons ») : back-office (ticket b4ebfb45) et compagnons proposés.
