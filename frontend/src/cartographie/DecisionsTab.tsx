@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoDecisionSummary } from '../apiClient'
+import type { CartoDecisionSummary, CartoTypeSummary, ThemeReference } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -11,6 +11,7 @@ import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { DecisionPreview } from './DecisionPreview'
 import { cartoObjectPath } from './ObjectsTab'
+import { AttachableTypes, useTypesAccepting } from './detailStandards'
 
 // Écran Décisions de la Cartographie (epic « Cartographie — décisions DMN », ticket
 // c5a78542), sur le modèle de l'écran Processus (Gael, 30/11 : « ok ») : les décisions DMN
@@ -31,6 +32,7 @@ export function DecisionsTab({
   branchId,
   decisions,
   editable,
+  onTheme = null,
   onNew,
   onImport,
   onAttach,
@@ -39,6 +41,8 @@ export function DecisionsTab({
   branchId: string
   decisions: CartoDecisionSummary[]
   editable: boolean
+  /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
+  onTheme?: ((reference: ThemeReference, title: string) => void) | null
   onNew: () => void
   onImport: () => void
   onAttach: (decision: CartoDecisionSummary) => void
@@ -57,6 +61,8 @@ export function DecisionsTab({
       )
     },
   })
+  // Les types auxquels une décision se rattache (ticket 2e089666) : en tête et sur chaque vignette.
+  const accepting = useTypesAccepting(spaceId, branchId, 'dmn')
   const needle = asciiLower(search.trim())
   const shown = decisions
     .filter((d) => !needle || asciiLower(`${d.name} ${d.key} ${d.detail_of?.name ?? ''}`).includes(needle))
@@ -64,6 +70,7 @@ export function DecisionsTab({
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key))
   return (
     <>
+      <AttachableTypes standard="dmn" types={accepting} />
       <div className="panel carto-filters carto-object-filters">
         <div className="carto-filter-row">
           <input
@@ -98,8 +105,10 @@ export function DecisionsTab({
           <DecisionCard
             key={d.key}
             decision={d}
+            accepting={accepting}
             deleting={remove.isPending && remove.variables === d.key}
             onDelete={editable ? () => remove.mutate(d.key) : null}
+            onTheme={onTheme ? () => onTheme({ type: 'decision', id: d.key }, d.name) : null}
             onAttach={editable ? () => onAttach(d) : null}
           />
         ))}
@@ -120,13 +129,17 @@ export function DecisionsTab({
 
 function DecisionCard({
   decision,
+  accepting,
   deleting,
   onDelete,
+  onTheme,
   onAttach,
 }: {
   decision: CartoDecisionSummary
+  accepting: CartoTypeSummary[] | undefined
   deleting: boolean
   onDelete: (() => void) | null
+  onTheme: (() => void) | null
   onAttach: (() => void) | null
 }) {
   const { t, i18n } = useTranslation()
@@ -161,6 +174,7 @@ function DecisionCard({
         ) : (
           <p className="carto-model-warn">{t('cartoDecisionUnattached')}</p>
         )}
+        <AttachableTypes standard="dmn" types={accepting} compact />
         {decision.errors > 0 ? <p className="carto-model-warn">{t('cartoModelProblems', { count: decision.errors })}</p> : null}
         <div className="carto-chips">
           <span className="carto-prop-chip">{t('cartoDmnDecisionsCount', { count: decision.decisions })}</span>
@@ -183,7 +197,7 @@ function DecisionCard({
           <span className="mono muted small carto-model-author">{dates?.updated_by ?? ''}</span>
         )}
         <span className="carto-model-actions">
-          {onDelete ? (
+          {onDelete || onTheme ? (
             <button
               type="button"
               className="btn btn-sm"
@@ -198,12 +212,29 @@ function DecisionCard({
             {t('cartoModelOpen')}
           </Link>
         </span>
-        {onDelete && menu !== 'closed' ? (
+        {(onDelete || onTheme) && menu !== 'closed' ? (
           <div className="carto-model-menu" role="menu">
             {menu === 'open' ? (
-              <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setMenu('confirm')}>
-                {t('cartoDeleteDecision')}
-              </button>
+              <>
+                {onTheme ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setMenu('closed')
+                      onTheme()
+                    }}
+                  >
+                    {t('themeAddToThemes')}
+                  </button>
+                ) : null}
+                {onDelete ? (
+                  <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setMenu('confirm')}>
+                    {t('cartoDeleteDecision')}
+                  </button>
+                ) : null}
+              </>
             ) : (
               <>
                 <BusyButton
@@ -211,7 +242,7 @@ function DecisionCard({
                   className="btn btn-sm btn-danger"
                   busy={deleting}
                   busyText={t('cartoDeleteBusy')}
-                  onClick={onDelete}
+                  onClick={onDelete ?? undefined}
                 >
                   {t('cartoDeleteModelYes')}
                 </BusyButton>

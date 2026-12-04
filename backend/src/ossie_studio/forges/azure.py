@@ -11,6 +11,7 @@ from ossie_studio.forges.base import (
     PR_CLOSED,
     PR_MERGED,
     PR_OPEN,
+    BranchHead,
     ForgeError,
     ForgeFormSpec,
     ForgeIdentity,
@@ -377,3 +378,41 @@ class AzureDevOpsStrategy:
         results = update.json().get("value", [])
         if results and not results[0].get("success", True):
             raise ForgeError("forge_refused", str(results[0].get("customMessage") or "")[:300])
+
+    # --- Surveillance des branches distantes (ticket ccb505f1) ------------------------
+
+    def watch_secret_category(self) -> str | None:
+        return None  # le jeton d'accès personnel de la connexion Azure DevOps
+
+    async def branch_head(
+        self, client: httpx.AsyncClient, url: str, token: str, repo: str, branch: str
+    ) -> BranchHead:
+        # Les références de la branche (`refs?filter=heads/<branche>`) : la tête seule,
+        # sans historique — le retard s'affiche alors « en retard », sans nombre.
+        response = await _send(
+            client,
+            "GET",
+            f"{_repo_api(url, repo)}/refs",
+            token,
+            params={"filter": f"heads/{branch}"},
+        )
+        status = response.status_code
+        if status in (401, 203) or 300 <= status < 400:
+            raise ForgeError("connection_token_invalid")
+        if status == 403:
+            raise ForgeError("forge_permission_denied")
+        if status == 404:
+            raise ForgeError("forge_repo_not_found")
+        if status >= 400:
+            raise ForgeError("connection_url_unreachable")
+        try:
+            refs = response.json().get("value", [])
+        except (ValueError, AttributeError):
+            raise ForgeError("connection_url_unreachable") from None
+        # Le filtre est un préfixe (heads/main rend aussi heads/main-2) : nom exact.
+        name = f"{_HEADS}{branch}"
+        found = [r for r in refs if isinstance(r, dict) and r.get("name") == name]
+        sha = str(found[0].get("objectId") or "") if found else ""
+        if not sha:
+            raise ForgeError("forge_branch_not_found")
+        return BranchHead(sha=sha)

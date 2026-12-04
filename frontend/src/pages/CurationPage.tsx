@@ -11,6 +11,7 @@ import type {
   CurationAssetDetail,
   CurationAssetProperty,
   CurationAssetSummary,
+  DefinitionSummary,
 } from '../apiClient'
 import { ClassBadges } from '../components/ClassBadges'
 import { CertificationBadge, CertificationPanel } from '../curation/Certification'
@@ -25,6 +26,7 @@ import { useSession } from '../hooks'
 import { useWorkspace } from '../workspace'
 import { LinkReferentielDialog, ReferentielLinkCell, useLinkTargets } from '../curation/ReferentielLink'
 import { ReferentielValuesNote } from '../curation/ReferentielValuesNote'
+import { CitingDefinitions, useFieldDefinitions } from '../definitions/DefinitionData'
 import { IconButton } from '../components/IconButton'
 import { lazyChunk } from '../lazyChunk'
 
@@ -477,6 +479,8 @@ function AssetPanel({
     queryKey: ['curationAsset', spaceId, branchId, summary.source, summary.path],
     queryFn: () => api.getCurationAsset(spaceId, branchId, summary.source, summary.path),
   })
+  // Les définitions qui citent les champs de l'asset (ticket 68678a0d).
+  const definitionsOf = useFieldDefinitions(spaceId, branchId, summary.source, summary.path)
   // Fenêtre de rédaction : `null` = la description de l'objet, sinon un champ.
   const [writing, setWriting] = useState<{ field: string | null; label: string } | null>(null)
   // Popup « Lier à un référentiel » (ticket 8269c642) : la propriété à lier.
@@ -585,6 +589,7 @@ function AssetPanel({
           canWrite={canWrite}
           onWrite={(p) => setWriting({ field: p.name, label: p.business_name || p.name })}
           onOpen={onOpen}
+          definitionsOf={definitionsOf}
           linkCell={(p) => (
             <div className="stack stack-tight">
               <ReferentielLinkCell
@@ -659,6 +664,7 @@ function PropertiesTable({
   onWrite,
   onOpen,
   linkCell,
+  definitionsOf,
 }: {
   properties: CurationAssetProperty[]
   canWrite: boolean
@@ -666,6 +672,8 @@ function PropertiesTable({
   onOpen: (source: string, path: string) => void
   /** Colonne « Référentiel » (ticket 8269c642). */
   linkCell: (p: CurationAssetProperty) => ReactNode
+  /** Les définitions qui citent un champ (ticket 68678a0d, avec `definitions:read`). */
+  definitionsOf: (field: string) => DefinitionSummary[]
 }) {
   const { t } = useTranslation()
   if (properties.length === 0) return <p className="muted">{t('curationNoProperty')}</p>
@@ -690,6 +698,7 @@ function PropertiesTable({
                   {t('curationRawName', { name: p.name })}
                   {p.missing ? ` · ${t('curationMissing')}` : ''}
                 </div>
+                <CitingDefinitions definitions={definitionsOf(p.name)} />
               </td>
               <td>
                 {p.ref ? (

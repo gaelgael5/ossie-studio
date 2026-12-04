@@ -223,3 +223,28 @@ l'archive à `POST …/draft/archive`, après confirmation.
   demandée.
 - Le relais nginx accepte 100 Mo sur `/api` (`client_max_body_size`) ; chaque route garde
   sa propre limite.
+
+## Raw hors du dépôt de travail (ticket 1e5b3664)
+
+Raw vit en base, par espace (`raw_objects`, voir `regle-git-source-de-verite.md`). La
+collecte n'écrit plus dans le brouillon, et raw n'est plus publié :
+
+- **Index et validation** : un fichier sous `sources/<source>/raw/` n'entre pas dans
+  l'index des documents (`doc_index.service.indexable`), donc n'a ni ligne sur la page
+  Publier, ni entrée au journal, ni niveau ; un `$ref` d'asset vers `../raw/…` est cassé
+  (`broken_ref`). Les ancres choisies des vues de module, travail humain, vivent hors
+  de raw (`sources/<source>/views/`) et se publient comme le reste.
+- **Impacts** : plus de règle raw → asset ; un `$ref` vers `raw/` n'impacte rien. Les
+  changements de raw d'une collecte se décident à la revue de curation, en base.
+- **Bloc Sources** : plus d'objets raw. Le brouillon qui retire un `raw/` resté dans le
+  dépôt se résume par source en un nombre de fichiers (`raw_removed`), avec « annuler ».
+- **Avis « Retirer sources/*/raw/ du dépôt »** (page Publier, `LeftoverRawNotice`) :
+  affiché quand la vue de la personne garde des fichiers sous `sources/*/raw/`
+  (`GET …/draft/leftover-raw` : total et nombre par source, droit `sources:read`). Le
+  bouton (droit `sources:declare`, celui qui ajoute ou supprime des dossiers de sources,
+  comme pour les assets orphelins) écrit la suppression de tous ces dossiers dans le
+  brouillon en **un seul** enregistrement (`DELETE …/draft/leftover-raw`, réponse
+  `removed`, `revision`), publiée ensuite comme le reste. La base n'est pas touchée.
+- **Publication** : le brouillon est publié tel quel. Après la bascule, seules les
+  suppressions de l'avis touchent `raw/` ; un brouillon d'avant qui y écrivait encore
+  publie ces écritures, que rien ne lit.

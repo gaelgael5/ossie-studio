@@ -117,6 +117,28 @@ describe('SourceContractsSearch', () => {
     expect(await screen.findByText('Aucun contrat trouvé dans le dépôt.')).toBeInTheDocument()
   })
 
+  it('liste les contrats Avro trouvés (ticket a4aa2865)', async () => {
+    const avro = (path: string, title: string) => ({
+      path,
+      status: 'supported',
+      title,
+      version: '',
+      openapi: '',
+      error: '',
+      format: 'avro',
+    })
+    setup(source(['avro']), {
+      contracts: [avro('protocole/commandes.avpr', 'Commandes'), avro('schemas/commande.avsc', 'com.acme.Commande')],
+    })
+    expect(screen.queryByText(/n’est choisi sur cette source/)).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Rechercher les contrats' }))
+    const row = (await screen.findByText('protocole/commandes.avpr')).closest('tr') as HTMLElement
+    expect(row).toHaveTextContent('Avro')
+    expect(row).toHaveTextContent('Commandes')
+    expect(screen.getAllByText('Avro')).toHaveLength(2)
+    expect(screen.queryByText(/non collecté/)).not.toBeInTheDocument()
+  })
+
   it('prévient quand aucun parseur de contrats n’est choisi sur la source', () => {
     setup(source(['csharp']))
     expect(screen.getByText(/n’est choisi sur cette source/)).toBeInTheDocument()
@@ -130,5 +152,7 @@ describe('contractParserChosen', () => {
     expect(contractParserChosen(source(['openapi']), 'wsdl')).toBe(false)
     expect(anyContractParserChosen(source(['wsdl']))).toBe(true)
     expect(anyContractParserChosen(source(['csharp']))).toBe(false)
+    expect(contractParserChosen(source(['avro']), 'avro')).toBe(true)
+    expect(anyContractParserChosen(source(['avro']))).toBe(true)
   })
 })

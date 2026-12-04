@@ -10,6 +10,13 @@ from pydantic import BaseModel, ConfigDict
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.api.common import CurrentUser, SpacesCreate, SpacesRead
 from ossie_studio.authz.catalog import SPACE_SCOPED
+from ossie_studio.branch_watch.service import KnownCommits, badge_payload
+from ossie_studio.branch_watch.store import (
+    KIND_SPACE,
+    BranchWatch,
+    db_get_watch,
+    db_list_watches,
+)
 from ossie_studio.connections.service import db_get_connection, resolve_connection_token
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import (
@@ -102,11 +109,19 @@ async def _run_probe(
 
 
 @router.get("")
-async def list_spaces(conn: ConnDep, user: CurrentUser) -> dict[str, object]:
+async def list_spaces(request: Request, conn: ConnDep, user: CurrentUser) -> dict[str, object]:
     # `spaces:read` du profil de base → tous les espaces ; sinon, seulement ceux
     # où une équipe de la personne est rattachée avec ce droit (droits par espace).
     spaces = await list_visible_spaces(conn, user)
-    return {"spaces": [_payload(s) for s in spaces]}
+    # Badge « À mettre à jour » de la surveillance de la base (ticket ccb505f1) ; une base
+    # réalignée sur la forge depuis la vérification n'est plus signalée.
+    known: KnownCommits = request.app.state.branch_known
+    watches: dict[uuid.UUID, BranchWatch] = {}
+    for watch in await db_list_watches(conn, kind=KIND_SPACE):
+        if watch.outdated and await known.refresh(conn, watch):
+            watch = await db_get_watch(conn, watch.space_id, KIND_SPACE) or watch
+        watches[watch.space_id] = watch
+    return {"spaces": [{**_payload(s), "watch": badge_payload(watches.get(s.id))} for s in spaces]}
 
 
 @router.get("/{space_id}/me")

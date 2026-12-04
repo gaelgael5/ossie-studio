@@ -1,8 +1,10 @@
+import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { api } from '../apiClient'
-import { errorMessages } from '../errors'
+import { api, sessionCapabilities } from '../apiClient'
+import { useSession } from '../hooks'
+import { ApiRequestError, errorMessages, isLostResponse } from '../errors'
 import { BusyButton } from './BusyButton'
 import { ErrorList } from './ErrorList'
 import { IconButton } from './IconButton'
@@ -10,9 +12,15 @@ import { IconButton } from './IconButton'
 // Supprimer une source : la fenêtre dit d'abord ce qui en dépend (ticket 298a55a5,
 // Gael : « à la suppression d'une source il faut faire le tour de l'application pour
 // lister les impacts »). Les assets partent avec la source (ticket 74367161) ; les
-// contrats et domaines qui s'y réfèrent seront signalés (avertissements, la
-// publication n'est pas bloquée). Décision : prévenir sans bloquer. La suppression va
-// dans le brouillon.
+// domaines qui s'y réfèrent seront signalés (avertissements). Un contrat marqué depuis
+// cette source bloquerait la publication (ticket 8557af9d) : la case « Migrer les
+// contrats liés », cochée par défaut, les copie d'abord dans l'espace Contrats — choix :
+// cochée, car c'est le seul geste qui garde le contenu et laisse publier ; décochée, la
+// publication sera refusée jusqu'à la migration ou au retrait de la version. La
+// suppression va dans le brouillon ; le raw de la source, lui, quitte la base tout de
+// suite, pour tout l'espace, et son code descendu est effacé (ticket 1e5b3664, décision
+// de Gael) : annuler la suppression rend la source, qu'il faut alors recollecter. La
+// fenêtre le dit.
 
 export function SourceDeleteDialog({
   spaceId,
@@ -21,6 +29,7 @@ export function SourceDeleteDialog({
   label,
   onClose,
   onDeleted,
+  onRefresh,
 }: {
   spaceId: string
   branchId: string
@@ -28,22 +37,42 @@ export function SourceDeleteDialog({
   label: string
   onClose: () => void
   onDeleted: () => void | Promise<void>
+  /** Relit la liste des sources sans fermer la fenêtre (issue incertaine, ticket 00e3c301). */
+  onRefresh?: () => void | Promise<void>
 }) {
   const { t } = useTranslation()
+  const session = useSession()
+  const canMigrate = sessionCapabilities(session.data).includes('contrats:write')
+  const [migrateFirst, setMigrateFirst] = useState(true)
   const impacts = useQuery({
     queryKey: ['source-impacts', spaceId, branchId, slug],
     queryFn: () => api.sourceImpacts(spaceId, branchId, slug),
   })
   const remove = useMutation({
-    mutationFn: () => api.deleteSource(spaceId, branchId, slug),
+    mutationFn: async () => {
+      // Migrer avant de supprimer : le contenu raw est encore en base.
+      for (const c of canMigrate && migrateFirst ? (impacts.data?.contracts ?? []) : []) {
+        if (c.kind === 'version') await api.migrateContratVersion(spaceId, branchId, c.contract, c.item)
+        else await api.migrateContratDocument(spaceId, branchId, c.contract, c.item)
+      }
+      await api.deleteSource(spaceId, branchId, slug)
+    },
     onSuccess: async () => {
       await onDeleted()
       onClose()
     },
+    // Ticket 00e3c301 : une réponse illisible (délai du proxy dépassé) ou une coupure
+    // ne dit pas si la suppression a abouti, et une source déjà supprimée (second
+    // essai) répond « introuvable » : dans ces cas, la liste est relue pour montrer
+    // l'état réel au lieu de laisser recommencer sur une source qui n'existe plus.
+    onError: async (error) => {
+      const gone = error instanceof ApiRequestError && error.body.error === 'source_not_found'
+      if (isLostResponse(error) || gone) await onRefresh?.()
+    },
   })
   const data = impacts.data
   const enriched = data?.assets.filter((a) => a.enriched).length ?? 0
-  const blocking = (data?.contracts.length ?? 0) + (data?.datasets.length ?? 0) > 0
+  const blocking = (data?.datasets.length ?? 0) > 0
   return (
     <div role="dialog" aria-label={t('sourceDeleteTitle', { name: label })} className="dialog-backdrop">
       <div className="panel dialog-panel stack">
@@ -85,6 +114,13 @@ export function SourceDeleteDialog({
                     </li>
                   ))}
                 </ul>
+                {canMigrate ? (
+                  <label className="row small">
+                    <input type="checkbox" checked={migrateFirst} onChange={(e) => setMigrateFirst(e.target.checked)} />
+                    {t('sourceDeleteMigrate')}
+                  </label>
+                ) : null}
+                {!canMigrate || !migrateFirst ? <p className="text-warn small">{t('sourceDeleteContractsBlock')}</p> : null}
               </section>
             ) : null}
             {data.datasets.length > 0 ? (

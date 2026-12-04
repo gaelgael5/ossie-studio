@@ -7,8 +7,9 @@ import type { SignupSettings } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { useSession } from '../hooks'
+import { DomainRulesSection } from './DomainRulesSection'
 
 // Page « Inscriptions » (epic Inscription, ticket 1061cd69, Gael : « un paramétrage dans
 // l'application pour accepter les inscriptions avec la possibilité de reset de mot de
@@ -17,7 +18,6 @@ import { useSession } from '../hooks'
 // booléens, jamais les domaines. Lecture : settings:read ; modification : settings:write.
 
 type Form = {
-  public_url: string
   signup_enabled: boolean
   domains: string
   profile_id: string
@@ -27,7 +27,6 @@ type Form = {
 
 function formOf(s: SignupSettings): Form {
   return {
-    public_url: s.public_url,
     signup_enabled: s.signup_enabled,
     domains: s.allowed_domains.join('\n'),
     profile_id: s.profile_id ?? '',
@@ -53,7 +52,6 @@ export function SignupSettingsPage() {
   const save = useMutation({
     mutationFn: () =>
       api.saveSignupSettings({
-        public_url: form!.public_url.trim(),
         signup_enabled: form!.signup_enabled,
         // Une ligne ou une virgule par domaine ; le serveur range en minuscules sans doublon.
         allowed_domains: form!.domains.split(/[\n,;]/).map((d) => d.trim()).filter(Boolean),
@@ -69,14 +67,14 @@ export function SignupSettingsPage() {
   const data = settings.data
   const dirty = Boolean(form && data && JSON.stringify(form) !== JSON.stringify(formOf(data)))
   return (
-    <main>
+    <PageMain>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('signupTitle')} subtitle={t('signupIntro')} />
       <ErrorList messages={settings.error ? errorMessages(t, settings.error) : save.error ? errorMessages(t, save.error) : []} />
       {notice && !save.error && !dirty ? <p role="status" className="info-note">{notice}</p> : null}
       {data?.offered.suspended ? (
         <p className="carto-model-warn" role="note">
           {t(`signupSuspended_${data.offered.suspended}`)}{' '}
-          {data.offered.suspended === 'mail' ? <Link to="/serveur-mail">{t('navMailServer')}</Link> : null}
+          {data.offered.suspended === 'mail' ? <Link to="/reglages?section=serveur-mail">{t('navMailServer')}</Link> : null}
         </p>
       ) : null}
       {form && data ? (
@@ -131,6 +129,9 @@ export function SignupSettingsPage() {
               </div>
             </div>
           </section>
+          {/* Arrivée des nouveaux comptes (epic 0b93ce3a) : comparée aux domaines permis
+              enregistrés, pas à ceux en cours de saisie. */}
+          <DomainRulesSection readOnly={readOnly} allowedDomains={data.allowed_domains} />
           <section className="panel stack" aria-label={t('signupResetSection')}>
             <h2 className="carto-detail-title">{t('signupResetSection')}</h2>
             <label className="row mail-enabled">
@@ -146,25 +147,16 @@ export function SignupSettingsPage() {
           </section>
           <section className="panel stack" aria-label={t('signupLinks')}>
             <h2 className="carto-detail-title">{t('signupLinks')}</h2>
-            {/* Ticket 8d42cd94 (Gael : « le paramétrage du domaine ») : rangée en base,
-                prioritaire sur PUBLIC_BASE_URL, effet immédiat (mails, retour OIDC). */}
+            {/* L'adresse publique (ticket 8d42cd94) sert aux liens de ces mails, mais se
+                règle sur la page Paramètres (Gael, 03/12/2026 : « bouge ce paramètre dans
+                le menu Réglages / Paramètres ») : ici, en lecture, avec un lien. */}
             <div className="field">
-              <label className="field-label" htmlFor="signup-public-url">
-                {t('signupPublicUrl')}
-              </label>
-              <input
-                id="signup-public-url"
-                className="input signup-public-url"
-                placeholder={data.public_url_configured || 'https://studio.exemple.fr'}
-                value={form.public_url}
-                disabled={readOnly}
-                onChange={(e) => update({ public_url: e.target.value })}
-              />
-              <span className="field-hint">
-                {t('signupPublicUrlHint')}{' '}
+              <span className="field-label">{t('signupPublicUrl')}</span>
+              <span className="field-hint" data-testid="signup-public-url">
                 {data.public_url_effective
                   ? t(`signupPublicUrlUsed_${data.public_url_source}`, { url: data.public_url_effective })
-                  : t('signupPublicUrlUsed_none')}
+                  : t('signupPublicUrlUsed_none')}{' '}
+                <Link to="/reglages?section=parametres">{t('signupPublicUrlWhere')}</Link>
               </span>
             </div>
             <div className="field">
@@ -208,6 +200,6 @@ export function SignupSettingsPage() {
           ) : null}
         </div>
       ) : null}
-    </main>
+    </PageMain>
   )
 }

@@ -1,0 +1,304 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
+import { api, sessionCapabilities } from '../apiClient'
+import type { CompanionAdmin, CompanionsAdmin } from '../apiClient'
+import { errorMessages } from '../errors'
+import { BusyButton } from '../components/BusyButton'
+import { CopyButton } from '../components/CopyButton'
+import { ErrorList } from '../components/ErrorList'
+import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
+import { useSession } from '../hooks'
+import { CompanionRoles } from './CompanionRoles'
+import { CompanionSkills } from './CompanionSkills'
+import { CompanionMcpServers } from './CompanionMcpServers'
+
+// Back-office des compagnons (epic « Compagnons », ticket b4ebfb45 ; Gael : « en
+// back-office il faut pouvoir choisir les compagnons que l'on accepte sur
+// l'application »). La page ne connaît pas Copilot : elle affiche ce que chaque
+// compagnon du catalogue demande (`app_requires`). Le secret de l'application OAuth se
+// CHOISIT parmi les secrets de sa catégorie, avec « + » pour le créer sur place, comme
+// sur la page du serveur de mail. Lecture : companions:read ; le reste : companions:write.
+
+const QUERY_KEY = ['companions-admin']
+
+type Form = { client_id: string; secret_slug: string }
+
+function formOf(c: CompanionAdmin): Form {
+  return { client_id: c.client_id, secret_slug: c.secret_slug ?? '' }
+}
+
+export function CompanionsPage() {
+  const { t } = useTranslation()
+  const data = useQuery({ queryKey: QUERY_KEY, queryFn: api.getCompanionsAdmin })
+  const admin = data.data
+  return (
+    <main>
+      <PageHeader breadcrumb={<SettingsCrumb />} title={t('companionsTitle')} subtitle={t('companionsIntro')} />
+      <ErrorList messages={data.error ? errorMessages(t, data.error) : []} />
+      <div className="page-body stack">
+        {admin ? admin.companions.map((c) => <CompanionPanel key={c.id} companion={c} admin={admin} />) : null}
+        {/* Catalogue des rôles d'agent (ticket 35bdf5ea) : sa propre lecture, ses propres erreurs. */}
+        <CompanionRoles />
+        <CompanionSkills />
+        {/* MCP supplémentaires (ticket e1c4c9ae) : propositions à valider, catalogue, outils autorisés. */}
+        <CompanionMcpServers />
+      </div>
+    </main>
+  )
+}
+
+function CompanionPanel({ companion, admin }: { companion: CompanionAdmin; admin: CompanionsAdmin }) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const capabilities = sessionCapabilities(useSession().data)
+  const readOnly = !capabilities.includes('companions:write')
+  const [form, setForm] = useState<Form>(formOf(companion))
+  const [shown, setShown] = useState(companion)
+  // Relu après un enregistrement : la saisie reprend la valeur enregistrée si elle a changé
+  // (sinon on perdrait le secret qu'on vient de créer et de choisir).
+  if (companion !== shown) {
+    if (JSON.stringify(formOf(shown)) !== JSON.stringify(formOf(companion))) setForm(formOf(companion))
+    setShown(companion)
+  }
+  const [notice, setNotice] = useState('')
+  const [confirmRefuse, setConfirmRefuse] = useState(false)
+  const refresh = (next: CompanionsAdmin, text: string) => {
+    queryClient.setQueryData(QUERY_KEY, next)
+    setNotice(text)
+  }
+  const save = useMutation({
+    mutationFn: () =>
+      api.saveCompanionSettings(companion.id, { client_id: form.client_id, secret_slug: form.secret_slug || null }),
+    onSuccess: (next) => refresh(next, t('companionSaved')),
+  })
+  const accept = useMutation({
+    mutationFn: (accepted: boolean) => api.setCompanionAcceptance(companion.id, accepted),
+    onSuccess: (next, accepted) => {
+      setConfirmRefuse(false)
+      refresh(next, accepted ? t('companionAcceptedNotice') : t('companionRefusedNotice'))
+      void queryClient.invalidateQueries({ queryKey: ['companions'] })
+    },
+  })
+  const failure = [save, accept].find((m) => m.error)?.error
+  const dirty = JSON.stringify(form) !== JSON.stringify(formOf(companion))
+  const needsOAuth = companion.app_requires.includes('github_oauth_app')
+  return (
+    <section className="panel stack" aria-label={companion.label}>
+      <div className="row">
+        <h2 className="carto-detail-title">{companion.label}</h2>
+        <span className={`badge ${companion.accepted ? 'badge-ok' : 'badge-warn'}`}>
+          {companion.accepted ? t('companionAccepted') : t('companionNotAccepted')}
+        </span>
+      </div>
+      <ErrorList messages={failure ? errorMessages(t, failure) : []} />
+      {notice && !failure ? <p role="status" className="info-note">{notice}</p> : null}
+      {needsOAuth ? (
+        <OAuthAppFields
+          companion={companion}
+          admin={admin}
+          form={form}
+          readOnly={readOnly}
+          onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+        />
+      ) : null}
+      {companion.missing.length > 0 ? (
+        <div className="muted small">
+          {t('companionMissing')}
+          <ul>
+            {companion.missing.map((f) => (
+              <li key={f}>{t(`fields.${f}`)}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {!readOnly ? (
+        <div className="row">
+          <BusyButton
+            type="button"
+            className="btn"
+            busy={save.isPending}
+            busyText={t('mailSaveBusy')}
+            disabled={!dirty}
+            onClick={() => {
+              setNotice('')
+              save.mutate()
+            }}
+          >
+            {t('mailSave')}
+          </BusyButton>
+          {companion.accepted ? (
+            <button type="button" className="btn btn-danger" onClick={() => setConfirmRefuse(true)}>
+              {t('companionRefuse')}
+            </button>
+          ) : (
+            <BusyButton
+              type="button"
+              className="btn btn-primary"
+              busy={accept.isPending}
+              busyText={t('mailSaveBusy')}
+              disabled={dirty}
+              title={dirty ? t('mailSaveFirst') : undefined}
+              onClick={() => {
+                setNotice('')
+                accept.mutate(true)
+              }}
+            >
+              {t('companionAccept')}
+            </BusyButton>
+          )}
+        </div>
+      ) : null}
+      {confirmRefuse ? (
+        <div className="panel stack" role="alertdialog" aria-label={t('companionRefuseTitle')}>
+          <p>{t('companionRefuseConfirmText', { label: companion.label })}</p>
+          <div className="row">
+            <BusyButton
+              type="button"
+              className="btn btn-danger"
+              busy={accept.isPending}
+              busyText={t('mailSaveBusy')}
+              onClick={() => accept.mutate(false)}
+            >
+              {t('companionRefuseConfirm')}
+            </BusyButton>
+            <button type="button" className="btn" onClick={() => setConfirmRefuse(false)}>
+              {t('cancel')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+function OAuthAppFields({
+  companion,
+  admin,
+  form,
+  readOnly,
+  onChange,
+}: {
+  companion: CompanionAdmin
+  admin: CompanionsAdmin
+  form: Form
+  readOnly: boolean
+  onChange: (patch: Partial<Form>) => void
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const canCreateSecret = sessionCapabilities(useSession().data).includes('secrets:write')
+  const [showNewSecret, setShowNewSecret] = useState(false)
+  const ns = useLabelSlug()
+  const [nsValue, setNsValue] = useState('')
+  const createSecret = useMutation({
+    mutationFn: () => api.createSecret({ slug: ns.finalSlug, label: ns.label, category: admin.secret_category, value: nsValue }),
+    onSuccess: async () => {
+      onChange({ secret_slug: ns.finalSlug })
+      setShowNewSecret(false)
+      ns.reset()
+      setNsValue('')
+      await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+      await queryClient.invalidateQueries({ queryKey: ['secrets'] })
+    },
+  })
+  const prefix = `companion-${companion.id}`
+  return (
+    <>
+      <p className="muted small">{t('companionOAuthHint')}</p>
+      <div className="field">
+        <span className="field-label">{t('companionCallbackUrl')}</span>
+        <div className="row">
+          <code>{companion.callback_url}</code>
+          <CopyButton text={companion.callback_url} />
+        </div>
+        <span className="field-hint">{t('companionCallbackHint')}</span>
+      </div>
+      <div className="form-grid">
+        <div className="field">
+          <label className="field-label" htmlFor={`${prefix}-client`}>
+            {t('companionClientId')}
+          </label>
+          <input
+            id={`${prefix}-client`}
+            className="input"
+            autoComplete="off"
+            value={form.client_id}
+            disabled={readOnly}
+            onChange={(e) => onChange({ client_id: e.target.value })}
+          />
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor={`${prefix}-secret`}>
+            {t('companionClientSecret')}
+          </label>
+          <div className="field-inline">
+            <select
+              id={`${prefix}-secret`}
+              className="select"
+              value={form.secret_slug}
+              disabled={readOnly}
+              onChange={(e) => onChange({ secret_slug: e.target.value })}
+            >
+              <option value="">{t('companionSecretNone')}</option>
+              {admin.secrets.map((s) => (
+                <option key={s.slug} value={s.slug}>
+                  {`${s.label} (${s.slug})`}
+                </option>
+              ))}
+            </select>
+            {!readOnly && canCreateSecret ? (
+              <button
+                type="button"
+                className="btn"
+                aria-label={t('newSecretTitle')}
+                title={t('newSecretTitle')}
+                onClick={() => setShowNewSecret((v) => !v)}
+              >
+                +
+              </button>
+            ) : null}
+          </div>
+          <span className="field-hint">
+            {admin.secrets.length === 0 ? t('companionSecretEmpty') : t('companionSecretHint')}{' '}
+            <Link to="/secrets">{t('mailSecretLink')}</Link>
+          </span>
+        </div>
+      </div>
+      {showNewSecret ? (
+        <fieldset className="fieldset mail-new-secret">
+          <legend>{t('newSecretTitle')}</legend>
+          <ErrorList messages={createSecret.error ? errorMessages(t, createSecret.error) : []} />
+          <LabelSlugFields idPrefix={`${prefix}-ns`} state={ns} labelText={t('colLabel')} slugText={t('slugLabel')} />
+          <div className="field">
+            <label className="field-label" htmlFor={`${prefix}-ns-value`}>
+              {t('companionClientSecret')}
+            </label>
+            <input
+              id={`${prefix}-ns-value`}
+              className="input"
+              type="password"
+              autoComplete="off"
+              value={nsValue}
+              onChange={(e) => setNsValue(e.target.value)}
+            />
+          </div>
+          <div>
+            <BusyButton
+              type="button"
+              className="btn"
+              busy={createSecret.isPending}
+              busyText={t('mailSaveBusy')}
+              disabled={!ns.finalSlug || !nsValue}
+              onClick={() => createSecret.mutate()}
+            >
+              {t('createAndSelect')}
+            </BusyButton>
+          </div>
+        </fieldset>
+      ) : null}
+    </>
+  )
+}

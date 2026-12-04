@@ -7,7 +7,7 @@ import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
-import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { CopyButton } from '../components/CopyButton'
 
 function ConnectorMappings({
@@ -363,7 +363,12 @@ export function ConnectorsPage() {
     queryFn: api.connectorsDiscovery,
   })
   const profiles = useQuery({ queryKey: ['profiles'], queryFn: api.listProfiles })
-  const secrets = useQuery({ queryKey: ['secrets', 'oidc'], queryFn: () => api.listSecrets('oidc') })
+  // Les secrets que la personne peut choisir (ticket 8b109524) : les secrets partagés et,
+  // pour l'administrateur des secrets, tous les secrets sans propriétaire.
+  const secrets = useQuery({
+    queryKey: ['secrets', 'choices', 'oidc'],
+    queryFn: () => api.listSecretChoices('oidc', 'application'),
+  })
   const invalidate = async () => {
     await queryClient.invalidateQueries({ queryKey: ['connectors'] })
     await queryClient.invalidateQueries({ queryKey: ['secrets'] })
@@ -432,7 +437,7 @@ export function ConnectorsPage() {
   const discoveryStatus = discovery.data ?? {}
 
   return (
-    <main>
+    <PageMain>
       <PageHeader
         breadcrumb={<SettingsCrumb />}
         title={t('connectorsTitle')}
@@ -696,6 +701,6 @@ export function ConnectorsPage() {
         )}
       </div>
 
-    </main>
+    </PageMain>
   )
 }

@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
+import { BackLink } from '../navigation/origin'
 import { api, sessionCapabilities } from '../apiClient'
 import type { CartoAttachAdmitted, CartoDmnMissing, CartoDmnTool, CartoObjectSummary, CartoProblem } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
@@ -18,6 +19,7 @@ import { DecisionEditor } from './DecisionEditor'
 import type { DecisionView } from './DecisionEditor'
 import { DecisionToolbox } from './DecisionToolbox'
 import { DECISIONS_TAB_PATH } from './DecisionsTab'
+import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { cartoObjectPath } from './ObjectsTab'
 import { RelateDialog } from './RelateDialog'
 import { freePosition } from './urbanDmn'
@@ -124,9 +126,9 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
     enabled: canWrite,
   })
   const summaries = objects.data?.objects
-  const choices = (summaries ?? [])
-    .filter((o) => o.details === 'dmn')
-    .map((o) => ({ key: o.key, ref: o.ref, name: o.name }))
+  // Une décision ne détaille qu'un objet dont le type accepte le DMN (ticket 2e089666).
+  const choices = detailChoices(summaries ?? [], 'dmn')
+  const accepting = useTypesAccepting(spaceId, branchId, 'dmn')
 
   const save = useMutation({
     mutationFn: () => {
@@ -216,13 +218,13 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
               )
             ) : null}
           </div>
+          <AttachableTypes standard="dmn" types={accepting} />
         </div>
         <div className="page-actions">
           {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <WikiHelp topic="dmn" />
-          <Link to={DECISIONS_TAB_PATH} className="btn">
-            {t('cartoBackToDecisions')}
-          </Link>
+          {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
+          <BackLink to={DECISIONS_TAB_PATH}>{t('cartoBackToDecisions')}</BackLink>
           {canWrite && data && !asking ? (
             <button
               type="button"

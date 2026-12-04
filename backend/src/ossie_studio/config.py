@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     # si absente, on la déduit de la requête entrante.
     public_base_url: str = ""
 
+    # Page « Licences » (ticket d66ecb98) : la liste des paquets Python embarqués, produite
+    # au build de l'image (`python -m ossie_studio.licences`). Absente hors image : la page
+    # le dit, rien n'échoue.
+    licences_file: Path = Path("/app/licences.json")
+
     # Lectures de branche : réaligner la copie sur la forge à chaque lecture
     # (ticket 2daae568). Faux en service : seule l'application pousse, et la
     # publication réaligne la copie. Vrai pour les tests qui modifient la forge.
@@ -64,6 +69,9 @@ class Settings(BaseSettings):
     # travailleur qui vide la file (coupé dans les tests, qui lancent les passes).
     validation_interval_minutes: int = 10
     validation_worker: bool = True
+    # Minuteur de la surveillance des branches distantes (ticket ccb505f1) : coupé dans
+    # les tests, qui lancent les passes eux-mêmes.
+    branch_watch_worker: bool = True
 
     @field_validator("session_secret")
     @classmethod

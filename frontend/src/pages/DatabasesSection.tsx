@@ -14,16 +14,15 @@ function engineName(t: (k: string) => string, e: string): string {
 }
 
 // Popup générique d'un moteur, construite à partir de sa description de formulaire.
+// Ses erreurs s'affichent dans la popup (ticket fd8223ac, comme la popup de forge).
 function DbEnginePopup({
   spec,
   onClose,
   invalidate,
-  onError,
 }: {
   spec: DbEngineSpec
   onClose: () => void
   invalidate: () => Promise<void>
-  onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -38,9 +37,11 @@ function DbEnginePopup({
   const [nsKeyFile, setNsKeyFile] = useState('')
   const [nsPassphrase, setNsPassphrase] = useState('')
 
+  // Les secrets que la personne peut choisir (ticket 8b109524) : les secrets partagés et,
+  // pour l'administrateur des secrets, tous les secrets sans propriétaire.
   const secrets = useQuery({
-    queryKey: ['secrets', spec.secret_category],
-    queryFn: () => api.listSecrets(spec.secret_category),
+    queryKey: ['secrets', 'choices', spec.secret_category],
+    queryFn: () => api.listSecretChoices(spec.secret_category, 'application'),
   })
   const engineSecrets = secrets.data?.secrets ?? []
   const isKeyfile = spec.secret_kind === 'keyfile'
@@ -57,7 +58,6 @@ function DbEnginePopup({
       await invalidate()
       onClose()
     },
-    onError,
   })
   const [nsVerified, setNsVerified] = useState('')
   // La connexion est éprouvée avec les paramètres déjà saisis avant que le
@@ -86,8 +86,8 @@ function DbEnginePopup({
       setNsPassphrase('')
       await queryClient.invalidateQueries({ queryKey: ['secrets'] })
     },
-    onError,
   })
+  const errors = [create.error, createSecret.error].flatMap((e) => (e ? errorMessages(t, e) : []))
 
   const onKeyFile = (file: File | undefined) => {
     if (!file) return
@@ -110,6 +110,7 @@ function DbEnginePopup({
           {t('cancel')}
         </button>
       </div>
+      <ErrorList messages={errors} />
       <form
         className="stack"
         onSubmit={(e) => {
@@ -259,7 +260,10 @@ export function DatabasesSection() {
     await queryClient.invalidateQueries({ queryKey: ['db-connections'] })
     await queryClient.invalidateQueries({ queryKey: ['secrets'] })
   }
+  // Les erreurs de la section (suppression refusée) ; celles de la popup y restent
+  // (ticket fd8223ac).
   const onError = (err: unknown) => setMessages(errorMessages(t, err))
+  const closePopup = () => setPopupEngine(null)
 
   const test = useMutation({ mutationFn: (id: string) => api.testDbConnection(id), onSuccess: invalidate })
   const remove = useMutation({
@@ -290,7 +294,7 @@ export function DatabasesSection() {
             className="btn btn-primary"
             onClick={() => {
               setMenuOpen((v) => !v)
-              setPopupEngine(null)
+              if (popupEngine) closePopup()
             }}
           >
             {t('addDatabase')}
@@ -329,7 +333,7 @@ export function DatabasesSection() {
       <ErrorList messages={messages} />
 
       {popupEngine ? (
-        <DbEnginePopup spec={popupEngine} onClose={() => setPopupEngine(null)} invalidate={invalidate} onError={onError} />
+        <DbEnginePopup key={popupEngine.engine} spec={popupEngine} onClose={closePopup} invalidate={invalidate} />
       ) : null}
 
       {connections.length > 0 ? (

@@ -6,6 +6,10 @@ COPY package.json package-lock.json ./
 COPY vendor ./vendor
 RUN npm ci
 COPY . .
+# Page « Licences » (ticket d66ecb98) : la licence de chaque paquet npm distribué (hors
+# devDependencies), lue dans node_modules ; servie à côté du bundle. Une licence
+# introuvable est écrite dans le journal du build, sans le faire échouer.
+RUN node scripts/licences.mjs public/licences-interface.json
 # Monaco (ticket a29fd1ec) s'ajoute à BlockNote et Mermaid : le tas par défaut
 # de Node ne suffit plus au build (« heap out of memory » constaté).
 ENV NODE_OPTIONS=--max-old-space-size=4096

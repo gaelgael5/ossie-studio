@@ -8,7 +8,7 @@ casse l'application, on reconnecte le git et rien n'est perdu sur le travail. »
 Tout ce qui constitue **le travail d'un espace** est versionné dans le dépôt de
 l'espace et passe par brouillon puis publication :
 
-- sources (manifestes), objets `raw/`, assets curés, revues, curation ;
+- sources (manifestes), assets curés, revues, curation ;
 - gouvernance (tags gouvernés, certifications, classifications) ;
 - l'usage des plugins par les sources ;
 - plus tard, l'ontologie ;
@@ -23,6 +23,30 @@ La base de données ne garde que :
 | Configuration technique | secrets, connexions de forge et de base, identifiants personnels, plugins natifs et leurs paramètres |
 | Brouillons | modifications non publiées — **perdues si l'application est perdue** (accepté) |
 | Ce qui se recalcule | index (`scan_files`), caches, journal de validation |
+| Ce qu'une collecte refait | le raw des sources (`raw_objects`, par espace) |
+
+## Exception : raw vit en base
+
+Epic « Raw hors du dépôt de travail » (bascule : ticket 1e5b3664). Le raw d'une source
+(schémas collectés, extensions, manifestes techniques, copies de documents et de
+contrats) n'est **pas du travail** : c'est ce que la collecte descend de la source, et une
+nouvelle collecte le refait. Il vit donc en base, par espace (`raw_objects`), et plus
+dans le dépôt :
+
+- la collecte n'écrit plus rien sous `sources/<source>/raw/` du brouillon ; ce qu'elle
+  rapporte se voit aussitôt, sans publication ;
+- raw n'est plus publié ; l'index des documents, la validation, les impacts et la page
+  Publier l'ignorent ;
+- le travail fait **sur** le raw reste dans Git : assets retenus et leurs enrichissements
+  (`assets/*.extend.yaml`), règles de tri du manifeste, revues, ancres choisies des vues
+  de module (`sources/<source>/views/`), et l'historique de ces fichiers.
+
+Un dépôt d'avant l'epic peut garder des `sources/*/raw/` : rien ne les lit plus. La page
+Publier le signale et propose « Retirer sources/*/raw/ du dépôt » : la suppression va
+dans le brouillon, en un seul enregistrement, puis se publie comme le reste. La base
+n'est pas touchée.
+
+Si l'application est perdue, le raw se retrouve en recollectant chaque source.
 
 ## Comment l'appliquer
 

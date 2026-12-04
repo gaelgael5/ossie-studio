@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ContratPage } from './ContratPage'
 import { ContratsPage, suggestedContratKey } from './ContratsPage'
+import { contratDocumentPath } from './paths'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
 vi.mock('../components/MarkdownEditor', async () => {
@@ -54,6 +55,8 @@ const LIST = [
 
 const DETAIL = {
   ...summary('CTR-COMMANDES', 'API Commandes', 'openapi'),
+  tags: [],
+  tag_vocabulary: [],
   operations: ['POST /commandes'],
   // Relation Flux → contrats (ticket 38b57b11) : les flux qui le citent.
   flows: [
@@ -100,6 +103,16 @@ const ANALYSIS_OK = {
   operations: 2,
 }
 
+const RAW_PICKUP = {
+  path: 'api/openapi_pickup_v0.3/contrat.full.openapi.yaml',
+  source: 'docs/specs/openapi_pickup_v0.3.yaml',
+  title: 'Pickup modules inbound events API',
+  version: '0.3',
+  operations: 4,
+  format: 'openapi',
+  in_source: 'colis-21',
+}
+
 function setup(options: { capabilities?: string[]; at?: string; analysis?: Record<string, unknown> } = {}) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['contrats:read', 'contrats:write']
@@ -113,8 +126,13 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
       else if (path === BASE && method === 'GET') body = { contracts: LIST, problems: [], formats: ['openapi', 'graphql', 'wsdl'] }
       else if (path === BASE && method === 'POST') {
         const req = JSON.parse(String(init?.body)) as { key: string; name: string; format: string }
-        body = { ...summary(req.key, req.name, req.format), versions: [], document_list: [], state: 'created' }
-      } else if (path === `${BASE}/CTR-COMMANDES/versions/analyser`) body = options.analysis ?? ANALYSIS_OK
+        body = { ...summary(req.key, req.name, req.format), tags: [], tag_vocabulary: [], versions: [], document_list: [], state: 'created' }
+      } else if (path.includes('/raw-explorer/search')) {
+        const q = new URL(path, 'http://t').searchParams.get('q') ?? ''
+        body = { results: [], contracts: q.includes('pickup') ? [RAW_PICKUP] : [], tree_counts: {}, truncated: false, facets: { tags: [], visibilities: [], kinds: [], badges: [] } }
+      } else if (path.startsWith(`${BASE}/exposer/nom-propose`)) body = { name: 'v0-3', format: 'openapi' }
+      else if (path === `${BASE}/exposer` && method === 'POST') body = DETAIL
+      else if (path === `${BASE}/CTR-COMMANDES/versions/analyser`) body = options.analysis ?? ANALYSIS_OK
       else if (path === `${BASE}/CTR-COMMANDES/versions/v1` && method === 'GET') {
         body = { name: 'v1', format: 'openapi', file: 'f', text: 'openapi: 3.1.0\n', readable: null }
       } else if (path === `${BASE}/CTR-COMMANDES/documents/readme`) {
@@ -124,7 +142,7 @@ function setup(options: { capabilities?: string[]; at?: string; analysis?: Recor
       } else if (path.startsWith(`${BASE}/CTR-COMMANDES`)) body = DETAIL
       // Fiche d'un contrat qui vient d'être créé : vide.
       else if (path.startsWith(`${BASE}/CTR-`)) {
-        body = { ...summary(path.split('/').pop() ?? '', 'Nouveau', 'wsdl'), versions: [], document_list: [], operations: [], flows: [] }
+        body = { ...summary(path.split('/').pop() ?? '', 'Nouveau', 'wsdl'), tags: [], tag_vocabulary: [], versions: [], document_list: [], operations: [], flows: [] }
       }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -189,6 +207,20 @@ describe('Espace Contrats — liste (ticket 872a2cd7)', () => {
     expect(JSON.parse(post.body!)).toEqual({ key: 'CTR-API-FACTURATION', name: 'API Facturation', format: 'wsdl' })
   })
 
+  it('créer un contrat au format Avro (ticket a4aa2865)', async () => {
+    const calls = setup()
+    await userEvent.click(await screen.findByRole('button', { name: '+ Nouveau contrat' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau contrat' })
+    await userEvent.type(within(dialog).getByLabelText('Nom'), 'Évènements commandes')
+    const format = within(dialog).getByLabelText('Format')
+    expect(within(format).getByRole('option', { name: 'Avro' })).toBeInTheDocument()
+    await userEvent.selectOptions(format, 'avro')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer le contrat' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === BASE)).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path === BASE)!
+    expect(JSON.parse(post.body!)).toMatchObject({ name: 'Évènements commandes', format: 'avro' })
+  })
+
   it('sans « Contrats : modifier », pas de création', async () => {
     setup({ capabilities: ['contrats:read'] })
     await screen.findByRole('link', { name: 'API Commandes' })
@@ -214,7 +246,12 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     const v1 = within(versions).getByText('v1').closest('tr') as HTMLElement
     expect(within(v1).getByRole('link', { name: 'Télécharger' })).toHaveAttribute('href', `${BASE}/CTR-COMMANDES/versions/v1/telecharger`)
     await userEvent.click(within(v1).getByRole('button', { name: 'Afficher' }))
-    expect(await screen.findByRole('region', { name: 'Version v1' })).toBeInTheDocument()
+    const shown = await screen.findByRole('region', { name: 'Version v1' })
+    // La version ouverte se télécharge aussi depuis sa vue.
+    expect(await within(shown).findByRole('link', { name: 'Télécharger' })).toHaveAttribute(
+      'href',
+      `${BASE}/CTR-COMMANDES/versions/v1/telecharger`,
+    )
   })
 
   it('déposer une version : analyse, nom proposé, dépôt', async () => {
@@ -230,6 +267,29 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     const put = calls.find((c) => c.method === 'PUT')!
     expect(put.path).toBe(`${BASE}/CTR-COMMANDES/versions/v3`)
     expect(JSON.parse(put.body!)).toEqual({ filename: 'openapi.yaml', content: 'openapi: 3.0.0\n', replace: false })
+  })
+
+  it('choisir une version dans les raws : recherche par mots-clés du format, nom proposé, exposition', async () => {
+    const calls = setup({ at: '/contrats/CTR-COMMANDES' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Choisir dans les raws' }))
+    const dialog = screen.getByRole('dialog', { name: 'Choisir un contrat dans les raws' })
+    expect(within(dialog).getByRole('button', { name: 'Ajouter la version' })).toBeDisabled()
+    await userEvent.type(within(dialog).getByLabelText(/Rechercher par mots-clés/), 'pickup')
+    await userEvent.click(await within(dialog).findByRole('option', { name: /Pickup modules inbound events API · 0.3/ }))
+    const search = new URL(calls.find((c) => c.path.includes('/raw-explorer/search'))!.path, 'http://t')
+    expect(search.searchParams.get('family')).toBe('openapi')
+    expect(await within(dialog).findByDisplayValue('v0-3')).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter la version' }))
+    await waitFor(() => expect(calls.some((c) => c.path === `${BASE}/exposer`)).toBe(true))
+    const post = calls.find((c) => c.path === `${BASE}/exposer`)!
+    expect(JSON.parse(post.body!)).toEqual({
+      key: 'CTR-COMMANDES',
+      name: '',
+      create: false,
+      version: 'v0-3',
+      source: 'colis-21',
+      path: 'docs/specs/openapi_pickup_v0.3.yaml',
+    })
   })
 
   it('un fichier d’un autre format est refusé avec le message', async () => {
@@ -258,6 +318,15 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     await userEvent.click(within(readme).getByRole('button', { name: 'Afficher' }))
     const shown = await screen.findByRole('region', { name: 'README du dépôt' })
     expect(within(shown).getByText('Lecture seule (depuis raw)')).toBeInTheDocument()
+    // Le document se télécharge en Markdown, sous sa clé.
+    const created: Blob[] = []
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      created.push(blob)
+      return 'blob:readme'
+    })
+    URL.revokeObjectURL = vi.fn()
+    await userEvent.click(await within(shown).findByRole('button', { name: 'Télécharger' }))
+    expect(await created[0]?.text()).toBe('# Dépôt\n')
     expect(within(shown).queryByRole('button', { name: 'Rédiger' })).not.toBeInTheDocument()
 
     const auth = within(documents).getByText('authentification').closest('tr') as HTMLElement
@@ -270,6 +339,13 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/texte'))).toBe(true))
     const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/texte'))!
     expect(JSON.parse(put.body!)).toEqual({ text: 'Un jeton est requis.' })
+  })
+
+  it('`?document=<clé>` ouvre ce document (« Employé dans » d’une définition, ticket c56a976a)', async () => {
+    setup({ at: '/contrats/CTR-COMMANDES?document=authentification' })
+    const written = await screen.findByRole('region', { name: 'Authentification' })
+    expect(within(written).getByRole('button', { name: 'Rédiger' })).toBeInTheDocument()
+    expect(contratDocumentPath('CTR-COMMANDES', 'authentification')).toBe('/contrats/CTR-COMMANDES?document=authentification')
   })
 
   it('ajouter un document : clé, sujet, version facultative', async () => {
@@ -292,7 +368,7 @@ describe('Espace Contrats — fiche (ticket 872a2cd7)', () => {
       'href',
       '/cartographie/objets/flux/REL-ENVOIE',
     )
-    expect(within(flows).getByText(/opération absente de toutes les versions/)).toBeInTheDocument()
+    expect(within(flows).getByText(/n’existe dans aucune version du contrat/)).toBeInTheDocument()
   })
 
   it('sans « Contrats : modifier » : lecture seule', async () => {

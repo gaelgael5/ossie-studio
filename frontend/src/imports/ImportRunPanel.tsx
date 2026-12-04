@@ -3,12 +3,16 @@ import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
+import { isApiImportFormat } from '../apiClient'
 import type { ImportReview, ImportShown, ImportsApi, ImportRunResult, ImportTrial, ReferentielImportDetail } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { IconButton } from '../components/IconButton'
 import { ErrorList } from '../components/ErrorList'
 import { ImportReport, TaggedLines } from './ImportReport'
+import { keyOf, refusalOf, replayTrial, useAddToReferentiel, useTagReferentiels } from './AddToReferentiel'
+import { sessionCapabilities } from '../apiClient'
+import { useSession } from '../hooks'
 
 // « Importer » (ticket a909dc66), dans le sous-onglet Template JSLT : écrire les
 // valeurs du fichier (l'exemple ou un autre) dans les modifications de la personne.
@@ -26,6 +30,9 @@ import { ImportReport, TaggedLines } from './ImportReport'
 // la refuser ») : si le fichier en a, le serveur s'arrête avant d'écrire et les rend ;
 // on coche « Refuser » sur celles qu'on ne veut pas, puis on confirme l'import du
 // même fichier.
+// Formats d'API (« API REST », ticket cca4fc61 ; « GraphQL », ticket 28032759) :
+// « Importer depuis l'API » ; le serveur refait l'appel (la requête et le secret
+// affichés, `shown.rest`), aucun fichier ne part du navigateur.
 
 // Ce qu'un import abouti rend périmé : ses propres écrans, le brouillon, et ce que
 // la cible déclare (valeurs d'un référentiel, objets de la cartographie).
@@ -38,6 +45,7 @@ export function ImportRunPanel({
   leading,
   readOnly = false,
   toolbarHost = null,
+  disabled = false,
 }: {
   imports: ImportsApi
   detail: ReferentielImportDetail
@@ -50,6 +58,9 @@ export function ImportRunPanel({
   readOnly?: boolean
   /** Ticket 21e44635 : la ligne d'icônes se pose là (ligne des sous-onglets). */
   toolbarHost?: HTMLElement | null
+  /** Rien ne peut partir en l'état (formats d'API : requête mal formée ou, GraphQL,
+   * invalide par rapport au contrat). */
+  disabled?: boolean
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -62,6 +73,27 @@ export function ImportRunPanel({
   // Les lignes taguées à revoir, et celles que la personne refuse.
   const [review, setReview] = useState<ImportTrial | null>(null)
   const [refuse, setRefuse] = useState<Set<string>>(new Set())
+  // « Ajouter au référentiel » (ticket dbec182b) : après l'ajout, les lignes taguées sont
+  // revérifiées ; celles qui ne sont plus en erreur disparaissent (et leur case « Refuser »
+  // avec elles). Plus aucune : la revue se ferme, l'import se relance sans avertissement.
+  // L'espace et la branche de la cible, lus dans l'adresse de ses imports (le panneau sert
+  // aux référentiels comme à la cartographie, hors du fournisseur d'espace dans les tests).
+  const [, spaceId, branchId] = /^\/api\/spaces\/([^/]+)\/branches\/([^/]+)\//.exec(imports.base) ?? []
+  const session = useSession()
+  const canAdd = sessionCapabilities(session.data).includes('referentiels:write') && !readOnly
+  const [cleared, setCleared] = useState(false)
+  const referentiels = useTagReferentiels(spaceId ?? '', branchId ?? '', review?.tagged_lines ?? [], canAdd && !!spaceId && !!branchId)
+  const addValue = useAddToReferentiel(spaceId ?? '', branchId ?? '', (referentiel, value) => {
+    if (!review) return
+    const next = replayTrial(review, new Map([[referentiel, new Set([value])]]))
+    const kept = new Set((next.tagged_lines ?? []).map((l) => l.where))
+    setRefuse((prev) => new Set([...prev].filter((where) => kept.has(where))))
+    if (kept.size === 0) {
+      setReview(null)
+      setCleared(true)
+      run.reset()
+    } else setReview(next)
+  })
   const run = useMutation({
     // Le fichier d'exemple en attente part comme fichier importé : le serveur n'a
     // que l'exemple enregistré.
@@ -70,6 +102,7 @@ export function ImportRunPanel({
     onMutate: () => {
       setDone(null)
       setRefused(null)
+      setCleared(false)
     },
     onSuccess: async (result) => {
       setDone(result)
@@ -121,6 +154,7 @@ export function ImportRunPanel({
   const blocked = review !== null || run.isPending
   const unsaved = shown !== undefined && Object.values(shown).some((v) => v !== undefined)
   const exampleName = shown?.example?.name ?? detail.example_name
+  const rest = isApiImportFormat(detail.format)
   const toolbar = (
     <div className="row ref-template-toolbar" role="toolbar" aria-label={t('refImportActions')}>
       {leading}
@@ -128,12 +162,14 @@ export function ImportRunPanel({
         <>
           <IconButton
             icon="import"
-            label={t('refImportDoExample', { name: exampleName })}
-            disabled={blocked || (detail.example_size === 0 && !shown?.example)}
+            label={rest ? t('refImportDoRest') : t('refImportDoExample', { name: exampleName })}
+            disabled={blocked || disabled || (!rest && detail.example_size === 0 && !shown?.example)}
             aria-busy={run.isPending && file === undefined}
             onClick={() => start(undefined)}
           />
-          <IconButton icon="upload" label={t('refImportDoFile')} disabled={blocked} onClick={() => picker.current?.click()} />
+          {rest ? null : (
+            <IconButton icon="upload" label={t('refImportDoFile')} disabled={blocked || disabled} onClick={() => picker.current?.click()} />
+          )}
           <IconButton
             icon="delete"
             label={t('refImportDeleteCreated')}
@@ -189,8 +225,19 @@ export function ImportRunPanel({
         <section className="panel stack ref-import-review" aria-label={t('refImportReviewTitle')}>
           <h5>{t('refImportReviewTitle')}</h5>
           <p className="small">{t('refImportReviewHelp', { count: review.tagged ?? 0 })}</p>
+          <ErrorList messages={addValue.error ? errorMessages(t, addValue.error) : []} />
           <TaggedLines
             lines={review.tagged_lines ?? []}
+            add={
+              canAdd
+                ? {
+                    refusal: (tag) => refusalOf(referentiels.get(tag.referentiel)),
+                    busy: (tag) =>
+                      addValue.isPending && addValue.variables?.tag.referentiel === tag.referentiel && addValue.variables.tag.value === tag.value,
+                    onAdd: (tag) => addValue.mutate({ tag, key: keyOf(referentiels.get(tag.referentiel)) }),
+                  }
+                : undefined
+            }
             refuse={{
               refused: refuse,
               onToggle: (where) =>
@@ -218,6 +265,11 @@ export function ImportRunPanel({
           </div>
         </section>
       ) : null}
+      {cleared ? (
+        <p className="text-ok" role="status">
+          {t('refImportAddCleared')}
+        </p>
+      ) : null}
       {done ? (
         <div className="stack">
           <p className={done.revision ? 'text-ok' : 'muted'}>
@@ -243,10 +295,11 @@ export function ImportRunPanel({
           ) : null}
           <ImportReport
             report={done}
+            after
             itemPath={imports.itemPath}
             download={
               done.errors
-                ? { fetch: () => imports.errorsCsv(detail.slug, { file }), name: `erreurs-${detail.slug}.csv` }
+                ? { fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest }), name: `erreurs-${detail.slug}.csv` }
                 : undefined
             }
           />
@@ -258,7 +311,7 @@ export function ImportRunPanel({
           source={detail.template}
           itemPath={imports.itemPath}
           // Le fichier importé (ou l'exemple) avec le template enregistré (ticket 941de5c4).
-          download={{ fetch: () => imports.errorsCsv(detail.slug, { file }), name: `erreurs-${detail.slug}.csv` }}
+          download={{ fetch: () => imports.errorsCsv(detail.slug, { file, rest: shown?.rest }), name: `erreurs-${detail.slug}.csv` }}
         />
       ) : null}
     </section>

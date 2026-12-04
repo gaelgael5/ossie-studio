@@ -143,6 +143,7 @@ function mockApi(
   capabilities: string[] = ['curation:read', 'curation:write'],
   assets = [SUMMARY, CLIENT],
   domains: unknown[] = [],
+  definitions: unknown[] = [],
 ) {
   const calls: { method: string; path: string; body?: string }[] = []
   vi.stubGlobal(
@@ -159,6 +160,7 @@ function mockApi(
           schemes: [SCHEME],
         }
       else if (path === `${BASE}/domains`) body = { domains }
+      else if (path.startsWith(`${BASE}/definitions?`)) body = { definitions, problems: [], domains: [], total: 1 }
       else if (path.startsWith(`${BASE}/curation-assets/asset/history`)) body = { commits: [] }
       else if (path.startsWith(`${BASE}/curation-assets/asset`)) {
         body = path.includes('client.schema.yaml')
@@ -239,6 +241,32 @@ describe('CurationPage', () => {
     // Une référence vers un asset retenu le sélectionne.
     await user.click(within(table).getByRole('button', { name: '→ Client' }))
     expect(await screen.findByRole('heading', { name: 'Client' })).toBeInTheDocument()
+  })
+
+  it('les définitions qui citent un champ, avec `definitions:read` (ticket 68678a0d)', async () => {
+    const actif = { key: 'client-actif', term: 'Client actif', excerpt: 'A commandé récemment.', cited_fields: ['Client'] }
+    const calls = mockApi(['curation:read', 'definitions:read'], undefined, [], [actif])
+    renderPage('/curation?source=api-boutique&path=commande.schema.yaml')
+    const table = await screen.findByRole('table')
+    const link = await within(table).findByRole('link', { name: 'Client actif' })
+    expect(link).toHaveAttribute('href', '/definitions/client-actif')
+    // Sur la ligne du champ cité, et sur elle seule.
+    expect(link.closest('tr')).toHaveTextContent('raw : Client')
+    expect(within(table).getAllByText(/Définition :/)).toHaveLength(1)
+    expect(
+      calls.some(
+        (c) => c.path === `${BASE}/definitions?asset_source=api-boutique&asset_path=commande.schema.yaml`,
+      ),
+    ).toBe(true)
+  })
+
+  it('sans `definitions:read` : pas de définitions sur les champs (ticket 68678a0d)', async () => {
+    const actif = { key: 'client-actif', term: 'Client actif', excerpt: '', cited_fields: ['Client'] }
+    const calls = mockApi(['curation:read'], undefined, [], [actif])
+    renderPage('/curation?source=api-boutique&path=commande.schema.yaml')
+    const table = await screen.findByRole('table')
+    expect(within(table).queryByText(/Définition :/)).not.toBeInTheDocument()
+    expect(calls.some((c) => c.path.includes('/definitions'))).toBe(false)
   })
 
   it('« Rédiger » : la description existante s’ouvre telle quelle, « Enregistrer » n’envoie qu’elle', async () => {

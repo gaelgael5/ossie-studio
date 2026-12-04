@@ -236,4 +236,47 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
     expect(screen.queryByRole('button', { name: 'Actions du modèle' })).not.toBeInTheDocument()
     expect(within(card('Réclamations')).getByRole('link', { name: 'Ouvrir' })).toBeInTheDocument()
   })
+
+  it('« … » propose « Ajouter dans un thème » avec le seul droit d’écrire les thèmes (ticket c3b4d25d)', async () => {
+    const calls = setup({ capabilities: ['cartographie:read', 'themes:write'] })
+    await screen.findByRole('link', { name: 'Boutique — vue applicative' })
+    const user = userEvent.setup()
+    const boutique = card('Boutique — vue applicative')
+    await user.click(within(boutique).getByRole('button', { name: 'Actions du modèle' }))
+    // La seule entrée : pas de « Supprimer » sans le droit de modifier la cartographie.
+    expect(within(boutique).getAllByRole('menuitem')).toHaveLength(1)
+    await user.click(within(boutique).getByRole('menuitem', { name: 'Ajouter dans un thème' }))
+    expect(
+      await screen.findByRole('dialog', { name: 'Ajouter « Boutique — vue applicative » dans un thème' }),
+    ).toBeInTheDocument()
+    // La fenêtre s'ouvre sur le modèle : son type de document et son slug.
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.path === '/api/spaces/s1/branches/b1/themes/-/appartenances?type=carto_modele&id=boutique-applicatif'),
+      ).toBe(true),
+    )
+    // Le menu s'est refermé derrière la fenêtre.
+    expect(within(boutique).queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('critère 4 (ticket c3b4d25d) : sans droit d’écriture sur les thèmes, « … » ne propose que « Supprimer »', async () => {
+    setup({ capabilities: ['cartographie:read', 'cartographie:write', 'themes:read'] })
+    await screen.findByRole('link', { name: 'Boutique — vue applicative' })
+    const user = userEvent.setup()
+    const boutique = card('Boutique — vue applicative')
+    await user.click(within(boutique).getByRole('button', { name: 'Actions du modèle' }))
+    expect(within(boutique).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Supprimer le modèle'])
+  })
+
+  it('avec les deux droits, « … » propose de ranger le modèle dans un thème et de le supprimer (ticket c3b4d25d)', async () => {
+    setup({ capabilities: ['cartographie:read', 'cartographie:write', 'themes:write'] })
+    await screen.findByRole('link', { name: 'Boutique — vue applicative' })
+    const user = userEvent.setup()
+    const boutique = card('Boutique — vue applicative')
+    await user.click(within(boutique).getByRole('button', { name: 'Actions du modèle' }))
+    expect(within(boutique).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Ajouter dans un thème',
+      'Supprimer le modèle',
+    ])
+  })
 })

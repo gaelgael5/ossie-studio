@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoModelSummary, CartoObjectSummary } from '../apiClient'
+import type { CartoModelSummary, CartoObjectSummary, ThemeReference } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -14,7 +14,8 @@ import { ModelPreview } from './ModelPreview'
 // Onglet Modèles de la Cartographie (ticket 5a05c7bb, maquette validée par Gael le
 // 26 novembre) : les modèles en vignettes, avec l'aperçu de leur première vue, une
 // barre de filtre (recherche, « contient l'objet », tri) et « + Nouveau modèle ».
-// Une vignette ouvre le modèle ; « … » permet de le supprimer (jamais ses objets).
+// Une vignette ouvre le modèle ; « … » permet de le ranger dans un thème (ticket c3b4d25d)
+// et de le supprimer (jamais ses objets).
 
 export const MODELS_TAB_PATH = '/cartographie/modeles'
 
@@ -34,6 +35,7 @@ export function ModelsTab({
   models,
   objects,
   editable,
+  onTheme = null,
   onNew,
 }: {
   spaceId: string
@@ -41,6 +43,8 @@ export function ModelsTab({
   models: CartoModelSummary[]
   objects: CartoObjectSummary[]
   editable: boolean
+  /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
+  onTheme?: ((reference: ThemeReference, title: string) => void) | null
   onNew: () => void
 }) {
   const { t } = useTranslation()
@@ -114,6 +118,7 @@ export function ModelsTab({
             model={m}
             deleting={remove.isPending && remove.variables === m.slug}
             onDelete={editable ? () => remove.mutate(m.slug) : null}
+            onTheme={onTheme ? () => onTheme({ type: 'carto_modele', id: m.slug }, m.name) : null}
           />
         ))}
         {editable ? (
@@ -131,10 +136,12 @@ function ModelCard({
   model,
   deleting,
   onDelete,
+  onTheme,
 }: {
   model: CartoModelSummary
   deleting: boolean
   onDelete: (() => void) | null
+  onTheme: (() => void) | null
 }) {
   const { t, i18n } = useTranslation()
   const [menu, setMenu] = useState<'closed' | 'open' | 'confirm'>('closed')
@@ -177,7 +184,7 @@ function ModelCard({
         <span>{when}</span>
         <span className="mono muted small carto-model-author">{dates?.updated_by ?? ''}</span>
         <span className="carto-model-actions">
-          {onDelete ? (
+          {onDelete || onTheme ? (
             <button
               type="button"
               className="btn btn-sm"
@@ -192,12 +199,29 @@ function ModelCard({
             {t('cartoModelOpen')}
           </Link>
         </span>
-        {onDelete && menu !== 'closed' ? (
+        {(onDelete || onTheme) && menu !== 'closed' ? (
           <div className="carto-model-menu" role="menu">
             {menu === 'open' ? (
-              <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setMenu('confirm')}>
-                {t('cartoDeleteModel')}
-              </button>
+              <>
+                {onTheme ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setMenu('closed')
+                      onTheme()
+                    }}
+                  >
+                    {t('themeAddToThemes')}
+                  </button>
+                ) : null}
+                {onDelete ? (
+                  <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setMenu('confirm')}>
+                    {t('cartoDeleteModel')}
+                  </button>
+                ) : null}
+              </>
             ) : (
               <>
                 <BusyButton
@@ -205,7 +229,7 @@ function ModelCard({
                   className="btn btn-sm btn-danger"
                   busy={deleting}
                   busyText={t('cartoDeleteBusy')}
-                  onClick={onDelete}
+                  onClick={onDelete ?? undefined}
                 >
                   {t('cartoDeleteModelYes')}
                 </BusyButton>

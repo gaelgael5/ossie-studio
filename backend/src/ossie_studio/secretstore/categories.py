@@ -12,7 +12,45 @@ SECRET_CATEGORIES: dict[str, str] = {
     "snowflake": "Snowflake",
     # Le serveur de mail de l'epic Inscription (ticket 5d38be0c).
     "listmonk": "Listmonk",
+    # Le secret de l'application OAuth GitHub du compagnon Copilot (ticket b4ebfb45).
+    "github_oauth": "Application OAuth GitHub",
+    # Le jeton de flux (feed token) d'un utilisateur GitLab : la surveillance des
+    # branches lit avec lui le flux Atom des commits d'une branche (ticket ccb505f1).
+    "gitlab_feed": "Jeton de flux GitLab",
+    # Les secrets des imports « API REST » (ticket cca4fc61) : un jeton envoyé en
+    # `Authorization: Bearer`, un identifiant et un mot de passe en `Authorization:
+    # Basic`. Seules ces catégories, et les deux qui suivent, partent vers une adresse
+    # choisie dans un import (`imports/rest.py`, `SECRET_AUTH`).
+    "api_token": "Jeton d'API (Bearer)",
+    "api_basic": "Identifiant et mot de passe d'API (Basic)",
+    # Ticket 9f2bbf44 : une clé d'API (la valeur seule ; le nom de l'en-tête ou du
+    # paramètre et l'emplacement vont dans la déclaration de l'import), et l'identifiant
+    # et le secret d'un client OAuth2 (flux client credentials ; l'adresse du jeton, la
+    # portée et l'audience vont dans la déclaration).
+    "api_key": "Clé d'API (en-tête ou paramètre)",
+    "api_oauth2_client": "Client OAuth2 (client credentials)",
 }
+
+# Catégories qu'une personne peut posséder (« Mes secrets », ticket 8b109524) : celles
+# des usages faits **au nom d'une personne**, les seuls à accepter son propre secret
+# (`secretstore/access.py`). Aujourd'hui les imports par API (`imports/rest.py`,
+# `SECRET_AUTH`). Les autres catégories ne servent qu'aux objets réglés en administration
+# (connexions, OIDC, serveur de mail…), qui n'acceptent qu'un secret sans propriétaire :
+# un secret personnel de ces catégories ne servirait à rien. Un ticket qui ajoute un usage
+# fait au nom d'une personne (lot 2 des compagnons) ajoute sa catégorie ici.
+PERSONAL_CATEGORIES: tuple[str, ...] = ("api_token", "api_basic", "api_key", "api_oauth2_client")
+
+# MCP supplémentaires des compagnons (ticket e1c4c9ae). `mcp_token` : le jeton d'accès à
+# un serveur MCP, envoyé en `Authorization: Bearer` au seul MCP où il est branché ; une
+# personne peut le posséder (son accès personnel), l'administrateur peut en partager un.
+# `mcp_oauth` : la connexion OAuth que le serveur obtient pour une personne — créée par
+# le serveur à son nom, jamais saisie (elle n'est donc pas dans `PERSONAL_CATEGORIES`).
+# `mcp_oauth_client` : le secret de l'application OAuth enregistrée chez l'éditeur d'un
+# MCP, réglé par l'administrateur. Aucune ne part vers l'adresse d'un import.
+SECRET_CATEGORIES["mcp_token"] = "Jeton d'un serveur MCP (Bearer)"  # noqa: S105 — un libellé
+SECRET_CATEGORIES["mcp_oauth"] = "Connexion OAuth à un serveur MCP"
+SECRET_CATEGORIES["mcp_oauth_client"] = "Application OAuth d'un serveur MCP"
+PERSONAL_CATEGORIES += ("mcp_token",)
 
 USER_TOKEN = "user_token"  # noqa: S105 — nom d'une forme de saisie, pas un secret
 
@@ -27,7 +65,17 @@ SECRET_CATEGORY_INPUTS["snowflake"] = "keyfile"
 # `Authorization: token utilisateur:jeton` de Listmonk (ticket 5d38be0c) — le code
 # d'envoi la relit telle quelle.
 SECRET_CATEGORY_INPUTS["listmonk"] = USER_TOKEN
+# Même forme pour l'authentification Basic d'une API REST : `identifiant:mot de passe`.
+SECRET_CATEGORY_INPUTS["api_basic"] = USER_TOKEN
+# Et pour un client OAuth2 (ticket 9f2bbf44) : `identifiant du client:secret du client`,
+# l'identifiant en clair à la saisie, le secret masqué ; `imports/rest.py` les sépare au
+# premier « : » (l'identifiant n'en contient pas, vérifié à la saisie).
+SECRET_CATEGORY_INPUTS["api_oauth2_client"] = USER_TOKEN
 
 
 def is_known_category(slug: str) -> bool:
     return slug in SECRET_CATEGORIES
+
+
+def is_personal_category(slug: str) -> bool:
+    return slug in PERSONAL_CATEGORIES

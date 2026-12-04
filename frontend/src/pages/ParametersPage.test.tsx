@@ -1,6 +1,7 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ParametersPage } from './ParametersPage'
 
@@ -21,6 +22,14 @@ const DEFAULT = {
   updated_by: null,
 }
 
+const PUBLIC_URL = {
+  public_url: '',
+  public_url_configured: '',
+  public_url_effective: 'http://192.168.10.243:8083',
+  public_url_source: 'relevee',
+}
+const publicUrl: { answer: unknown } = { answer: null }
+
 function setup(answers: unknown[]) {
   const calls: { path: string; init?: RequestInit }[] = []
   let i = 0
@@ -28,20 +37,24 @@ function setup(answers: unknown[]) {
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
       calls.push({ path, init })
-      const body = answers[Math.min(i++, answers.length - 1)]
+      // L'adresse publique (rangée ici le 03/12/2026) a sa propre route.
+      const body = path === '/api/public-url' ? (publicUrl.answer ?? PUBLIC_URL) : answers[Math.min(i++, answers.length - 1)]
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <ParametersPage />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ParametersPage />
+      </QueryClientProvider>
+    </MemoryRouter>,
   )
   return calls
 }
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  publicUrl.answer = null
   mockCaps.current = ['settings:read', 'settings:write']
 })
 
@@ -111,5 +124,32 @@ describe('ParametersPage — intervalle de la file de validation (ticket 6b171b7
     const put = calls.find((c) => c.init?.method === 'PUT')
     expect(put?.path).toBe('/api/settings/validation_interval_minutes')
     expect(JSON.parse(String(put?.init?.body))).toEqual({ value: 5 })
+  })
+})
+
+describe('ParametersPage — adresse publique (déplacée depuis Inscriptions le 03/12/2026)', () => {
+  it('montre l’adresse utilisée, enregistre la saisie sur sa propre route, puis permet d’y revenir', async () => {
+    const calls = setup([{ settings: [DEFAULT] }])
+    const input = await screen.findByLabelText('Adresse publique de l’application')
+    expect(await screen.findByText(/relevée chez l’administrateur : http:\/\/192.168.10.243:8083/)).toBeInTheDocument()
+    const save = screen.getByRole('button', { name: 'Enregistrer l’adresse publique' })
+    expect(save).toBeDisabled()
+    publicUrl.answer = { ...PUBLIC_URL, public_url: 'https://studio.exemple.fr', public_url_effective: 'https://studio.exemple.fr', public_url_source: 'page' }
+    await userEvent.type(input, ' https://studio.exemple.fr ')
+    await userEvent.click(save)
+    await waitFor(() => expect(calls.some((c) => c.path === '/api/public-url' && c.init?.method === 'PUT')).toBe(true))
+    const put = calls.find((c) => c.path === '/api/public-url' && c.init?.method === 'PUT')
+    expect(JSON.parse(String(put?.init?.body))).toEqual({ public_url: 'https://studio.exemple.fr' })
+    expect(await screen.findByText('Paramètre enregistré.')).toBeInTheDocument()
+    const row = input.closest('tr') as HTMLElement
+    expect(within(row).getByText(/https:\/\/studio.exemple.fr \(réglée dans les Paramètres\)/)).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Revenir à l’adresse de la configuration' })).toBeInTheDocument()
+  })
+
+  it('sans settings:write : l’adresse se lit sans se modifier', async () => {
+    mockCaps.current = ['settings:read']
+    setup([{ settings: [DEFAULT] }])
+    expect(await screen.findByLabelText('Adresse publique de l’application')).toHaveAttribute('readonly')
+    expect(screen.queryByRole('button', { name: 'Enregistrer l’adresse publique' })).not.toBeInTheDocument()
   })
 })

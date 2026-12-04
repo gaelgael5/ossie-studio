@@ -23,6 +23,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+import graphql
 from graphql import GraphQLSyntaxError, parse
 from graphql.language import ast
 
@@ -295,6 +296,31 @@ def read_contract(path: str, raw: bytes) -> GraphQLSchema:
     except UnicodeDecodeError as exc:
         raise ParserError("syntax", str(exc)) from None
     return read_introspection(text) if path.lower().endswith(".json") else read_sdl(text)
+
+
+def executable_schema(path: str, raw: bytes) -> graphql.GraphQLSchema:
+    """Le schéma de `graphql-core` d'un contrat GraphQL (SDL ou introspection), pour
+    valider une requête (import « GraphQL », ticket 28032759). Plus exigeant que
+    `read_contract` : un type cité mais absent empêche de le construire. Lève
+    ParserError « syntax » (illisible) ou « schema » (incomplet, le détail dit pourquoi)."""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ParserError("syntax", str(exc)) from None
+    try:
+        if path.lower().endswith(".json"):
+            intro = _introspection(json.loads(text))
+            if intro is None:
+                raise ParserError("syntax", "__schema absent")
+            result: Any = {"__schema": intro}  # forme vérifiée par graphql-core
+            return graphql.build_client_schema(result)
+        return graphql.build_ast_schema(parse(text))
+    except GraphQLSyntaxError as exc:
+        raise ParserError("syntax", exc.message) from None
+    except ValueError as exc:
+        raise ParserError("syntax", str(exc)) from None
+    except (graphql.GraphQLError, TypeError, KeyError, AttributeError) as exc:
+        raise ParserError("schema", str(exc)) from None
 
 
 # --- Conversion vers JSON Schema ---------------------------------------------------------

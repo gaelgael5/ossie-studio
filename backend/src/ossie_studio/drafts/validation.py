@@ -8,23 +8,34 @@ l'index. **Règle d'or** (Gael) : « tu ne peux pousser que des choses valides e
 conformes » — une erreur bloque même si elle existait avant le brouillon (« sinon
 personne ne corrige les problèmes ») ; un avertissement ne s'accepte plus, il ne
 bloque jamais. Liste de règles extensible : la gouvernance, les domaines, la
-cartographie et les référentiels y ajoutent les leurs."""
+cartographie et les référentiels y ajoutent les leurs.
+
+Raw vit en base, par espace, hors de la vue (ticket 8e38a05e) : une règle qui le lit
+(asset orphelin, domaines, valeurs des référentiels) le reçoit de la passe, chargé
+avant elle (`ReadsRaw.bind`, `run_rules(…, raw=…)`). Aucune règle ne porte plus sur
+des fichiers raw de la vue (ticket 1e5b3664) : un `sources/<source>/raw/` resté dans
+un dépôt d'avant l'epic ne produit aucune entrée (`is_raw_path`)."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import posixpath
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 import yaml
 
 from ossie_studio.drafts.impacts import refs_in
+from ossie_studio.imports.contracts import IMPORT_CONTRACTS_DIR
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, load_schema
 from ossie_studio.sources.manifest import ManifestError, parse_manifest
+from ossie_studio.sources.paths import is_raw_path
+
+if TYPE_CHECKING:
+    from ossie_studio.sources.raw_reads import RawState
 
 # Analyseur YAML en C (libyaml) quand l'image l'a : relire ~5 700 fichiers prend 3 s
 # au lieu de 25 s en Python pur, et la passe de validation tient le verrou de la vue
@@ -54,6 +65,28 @@ class ValidationRule(Protocol):
     def check(self, view: Path) -> list[Finding]: ...
 
 
+@runtime_checkable
+class ReadsRaw(Protocol):
+    """Une règle qui lit le raw de l'espace (en base, ticket 8e38a05e) : la passe charge
+    l'état raw, avec le contenu des fichiers que la règle lira (`raw_wanted`), puis la
+    lie à cet état (`bind`). Non liée, elle ne dit rien de ce qui en dépend (un état
+    inconnu n'est pas un raw vide)."""
+
+    def raw_wanted(self, view: Path) -> Mapping[str, set[str]]: ...
+
+    def bind(self, raw: RawState) -> ValidationRule: ...
+
+
+def raw_wanted(view: Path, rules: list[ValidationRule]) -> dict[str, set[str]]:
+    """Par source, les fichiers raw dont les règles liront le contenu."""
+    out: dict[str, set[str]] = {}
+    for rule in rules:
+        if isinstance(rule, ReadsRaw):
+            for source, paths in rule.raw_wanted(view).items():
+                out.setdefault(source, set()).update(paths)
+    return out
+
+
 def _digest(file: Path) -> str:
     try:
         return hashlib.sha256(file.read_bytes()).hexdigest()
@@ -63,8 +96,21 @@ def _digest(file: Path) -> str:
 
 # Dossiers du travail versionné. Domaines, cartographie et référentiels n'y étaient
 # pas : un `valeurs.json` ou un `.extend.yaml` de domaine illisible passait la
-# publication sans un mot (ticket 661efd1c). L'espace Contrats (ticket 872a2cd7) aussi.
-_WORK_FOLDERS = ("sources", "governance", "domaines", "cartographie", "referentiels", "contrats")
+# publication sans un mot (ticket 661efd1c). L'espace Contrats (ticket 872a2cd7) aussi,
+# les contrats d'import (ticket 7b164d3f), les définitions d'entreprise (ticket
+# 2b3be079), l'espace Documentation (enabler e51e0eab) et les thèmes (enabler c652580c).
+_WORK_FOLDERS = (
+    "sources",
+    "governance",
+    "domaines",
+    "cartographie",
+    "referentiels",
+    "contrats",
+    IMPORT_CONTRACTS_DIR,
+    "definitions",
+    "documentation",
+    "themes",
+)
 
 
 def _work_files(view: Path) -> Iterator[Path]:
@@ -75,7 +121,7 @@ def _work_files(view: Path) -> Iterator[Path]:
 
 
 class ParseableRule:
-    """Tout fichier YAML ou JSON du travail se lit."""
+    """Tout fichier YAML ou JSON du travail se lit (raw resté dans le dépôt excepté)."""
 
     name = "parseable"
 
@@ -94,7 +140,7 @@ class ParseableRule:
     def check_file(self, rel: str, data: bytes) -> Finding | None:
         """Le constat d'un fichier seul, par son chemin et son contenu (la même règle,
         réutilisable par empreinte : ticket d7139b17)."""
-        if not rel.startswith(tuple(f"{f}/" for f in _WORK_FOLDERS)):
+        if not rel.startswith(tuple(f"{f}/" for f in _WORK_FOLDERS)) or is_raw_path(rel):
             return None
         suffix = posixpath.splitext(rel)[1]
         if suffix not in (".json", ".yaml", ".yml"):
@@ -144,16 +190,14 @@ class SourceManifestRule:
 
 
 class BrokenRefRule:
-    """Un `$ref` désigne un schéma qui existe."""
+    """Un `$ref` d'un asset désigne un schéma qui existe. Les `$ref` entre objets raw
+    ne se contrôlent plus : raw vit en base, hors de la vue (ticket 1e5b3664)."""
 
     name = "broken_ref"
 
     def check(self, view: Path) -> list[Finding]:
         out: list[Finding] = []
-        for file in [
-            *(view / "sources").glob(f"*/raw/*{SCHEMA_SUFFIX}"),
-            *(view / "sources").glob(f"*/assets/*{SCHEMA_SUFFIX}"),
-        ]:
+        for file in (view / "sources").glob(f"*/assets/*{SCHEMA_SUFFIX}"):
             rel = file.relative_to(view).as_posix()
             try:
                 data = load_schema(file.read_text(encoding="utf-8"))
@@ -165,7 +209,8 @@ class BrokenRefRule:
                 target = posixpath.normpath(
                     posixpath.join(posixpath.dirname(rel), ref.split("#")[0])
                 )
-                if not (view / target).is_file():
+                # Un raw resté dans le dépôt n'est pas lu : il ne rend pas une cible valide.
+                if is_raw_path(target) or not (view / target).is_file():
                     out.append(
                         Finding(
                             "error", rel, self.name, "ref_broken", {"target": target}, _digest(file)
@@ -175,9 +220,19 @@ class BrokenRefRule:
 
 
 class OrphanAssetRule:
-    """Un asset curé sans son raw (le brut a disparu) : à regarder."""
+    """Un asset curé sans son raw (son objet n'existe plus en base pour sa source,
+    ticket 8e38a05e) : à regarder."""
 
     name = "orphan_asset"
+
+    def __init__(self, raw: RawState | None = None) -> None:
+        self.raw = raw
+
+    def raw_wanted(self, view: Path) -> dict[str, set[str]]:
+        return {}  # la présence des objets suffit
+
+    def bind(self, raw: RawState) -> OrphanAssetRule:
+        return OrphanAssetRule(raw)
 
     def check(self, view: Path) -> list[Finding]:
         out: list[Finding] = []
@@ -197,7 +252,7 @@ class OrphanAssetRule:
                         _digest(file),
                     )
                 )
-            elif not (source / "raw" / file.name).is_file():
+            elif self.raw is not None and not self.raw.has(source.name, file.name):
                 out.append(Finding("warning", rel, self.name, "asset_orphan", {}, _digest(file)))
         return out
 
@@ -212,9 +267,15 @@ VALIDATION_RULES: list[ValidationRule] = [
 ]
 
 
-def run_rules(view: Path, rules: list[ValidationRule] | None = None) -> list[Finding]:
+def run_rules(
+    view: Path, rules: list[ValidationRule] | None = None, raw: RawState | None = None
+) -> list[Finding]:
+    """Les constats des règles sur la vue ; `raw` : l'état raw de l'espace en base,
+    donné aux règles qui le lisent (`ReadsRaw`)."""
     findings: list[Finding] = []
     for rule in rules if rules is not None else VALIDATION_RULES:
+        if raw is not None and isinstance(rule, ReadsRaw):
+            rule = rule.bind(raw)
         findings.extend(rule.check(view))
     return sorted(findings, key=lambda f: (f.level != "error", f.path, f.rule))
 

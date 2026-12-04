@@ -1,0 +1,160 @@
+"""Conversation stockée avec un compagnon (volet, ticket 39c6c26c) : une par personne,
+gardée en base, reprise par le moteur après un redémarrage, vidée sur demande ;
+contexte d'écran joint au message ; refus nommés pour un message vide ou trop long."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi import FastAPI
+
+from ossie_studio.api.companions import MAX_PROMPT_CHARS
+from ossie_studio.companions.catalog import GITHUB_COPILOT
+from ossie_studio.companions.conversation import REPLAY_MAX_CHARS, StoredMessage, replay_prefix
+from tests.test_companions import FakeRuntime, _accept, _events, _ready, _say
+
+CONVERSATION = f"/api/companions/{GITHUB_COPILOT}/conversation"
+MESSAGES = f"/api/companions/{GITHUB_COPILOT}/messages"
+
+
+@pytest.fixture
+def fake_runtime(app: FastAPI) -> FakeRuntime:
+    fake = FakeRuntime(app)
+    app.state.companion_runtimes[GITHUB_COPILOT] = fake
+    return fake
+
+
+def _delta_text(events: list[dict[str, object]]) -> str:
+    return "".join(str(e["text"]) for e in events if e["type"] == "delta")
+
+
+async def test_la_conversation_est_stockee_et_relue(
+    app: FastAPI, fake_runtime: FakeRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"], token="gho_ana")
+    _events(await _say(ana, "bonjour"))
+
+    messages = (await ana.get(CONVERSATION)).json()["messages"]
+    assert [(m["role"], m["content"]) for m in messages] == [
+        ("user", "bonjour"),
+        ("assistant", "gho_anabonjour"),
+    ]
+
+
+async def test_appels_d_outils_stockes_en_forme_compacte(
+    app: FastAPI, fake_runtime: FakeRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    _events(await _say(ana, "call resolve_merge"))
+    reply = (await ana.get(CONVERSATION)).json()["messages"][-1]
+    assert reply["tools"] == [{"tool": "resolve_merge", "success": False}]
+
+
+async def test_personne_ne_lit_la_conversation_d_un_autre(
+    app: FastAPI, fake_runtime: FakeRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    bob = await _ready(app, "bob@example.org", ["spaces:read"])
+    _events(await _say(ana, "secret d'ana"))
+    assert (await bob.get(CONVERSATION)).json()["messages"] == []
+    # Vider la sienne ne touche pas celle de l'autre.
+    assert (await bob.delete(CONVERSATION)).status_code == 204
+    assert len((await ana.get(CONVERSATION)).json()["messages"]) == 2
+
+
+async def test_nouvelle_conversation_vide_et_repart_sans_les_echanges(
+    app: FastAPI, fake_runtime: FakeRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    _events(await _say(ana, "premier sujet"))
+    assert (await ana.delete(CONVERSATION)).status_code == 204
+    assert (await ana.get(CONVERSATION)).json()["messages"] == []
+    assert fake_runtime.sessions[0].closed
+
+    text = _delta_text(_events(await _say(ana, "second sujet")))
+    assert "premier sujet" not in text
+    assert len(fake_runtime.sessions) == 2
+
+
+async def test_apres_un_redemarrage_le_moteur_recoit_les_echanges_precedents(
+    app: FastAPI, fake_runtime: FakeRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    _events(await _say(ana, "je travaille sur le CRM"))
+    # Redémarrage simulé : toutes les sessions du moteur sont perdues, la base reste.
+    await app.state.companion_sessions.close_all()
+
+    text = _delta_text(_events(await _say(ana, "et ensuite ?")))
+    assert "User: je travaille sur le CRM\n\nYou: gho_bonje travaille sur le CRM" in text
+    assert "[Earlier messages of this conversation:]" in text
+    assert text.endswith("et ensuite ?")
+    # Seul le premier tour d'une session neuve rejoue l'historique.
+    assert "Earlier" not in _delta_text(_events(await _say(ana, "encore")))
+
+
+async def test_le_contexte_d_ecran_accompagne_le_message_sans_etre_stocke(
+    app: FastAPI, fake_runtime: FakeRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    context = {
+        "screen": "/cartographie/types/application",
+        "object": {"type": "application", "key": "CRM"},
+    }
+    response = await ana.post(MESSAGES, json={"text": "décris-le", "context": context})
+    assert _delta_text(_events(response)).endswith(
+        "[Ossie-studio context: screen /cartographie/types/application; selected application CRM]"
+        "\n\ndécris-le"
+    )
+    # Sans objet sélectionné : l'écran seul.
+    response = await ana.post(
+        MESSAGES, json={"text": "et ici ?", "context": {"screen": "/sources"}}
+    )
+    assert "[Ossie-studio context: screen /sources]\n\net ici ?" in _delta_text(_events(response))
+    stored = [
+        m["content"]
+        for m in (await ana.get(CONVERSATION)).json()["messages"]
+        if m["role"] == "user"
+    ]
+    assert stored == ["décris-le", "et ici ?"]
+
+
+async def test_message_vide_ou_trop_long_refuse_jamais_tronque(
+    app: FastAPI, fake_runtime: FakeRuntime
+) -> None:
+    await _accept(app)
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    for text, field in (
+        ("   ", "companion_message_empty"),
+        ("x" * (MAX_PROMPT_CHARS + 1), "companion_message_too_long"),
+    ):
+        response = await ana.post(MESSAGES, json={"text": text})
+        assert response.status_code == 400
+        assert response.json()["error_args"]["fields"] == [field]
+    assert (await ana.get(CONVERSATION)).json()["messages"] == []
+    # À la limite exacte : envoyé.
+    _events(await ana.post(MESSAGES, json={"text": "x" * MAX_PROMPT_CHARS}))
+
+
+async def test_compagnon_inconnu_conversation_404(app: FastAPI, fake_runtime: FakeRuntime) -> None:
+    ana = await _ready(app, "ana@example.org", ["spaces:read"])
+    assert (await ana.get("/api/companions/inconnu/conversation")).status_code == 404
+
+
+def test_la_reprise_omet_les_echanges_les_plus_anciens_au_dela_de_la_borne() -> None:
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    long = "a" * (REPLAY_MAX_CHARS // 2)
+    history = [
+        StoredMessage(i, "user" if i % 2 == 0 else "assistant", f"{i}:{long}", [], None, now)
+        for i in range(4)
+    ]
+    prefix = replay_prefix(history)
+    assert "(oldest ones omitted)" in prefix
+    assert "3:" in prefix and "0:" not in prefix
+    assert replay_prefix([]) == ""

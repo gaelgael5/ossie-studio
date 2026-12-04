@@ -12,7 +12,9 @@ import type {
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { CodeViewer } from '../components/CodeViewer'
+import { baseName, downloadText } from '../components/downloadText'
 import { ExposurePanel } from '../contrats/Exposure'
+import { ContractPropertyFilter, findProperties, locateMatch, matchesQuery } from './ContractPropertyFilter'
 
 const STALE_MS = 30_000
 
@@ -22,13 +24,16 @@ const SchemasContext = createContext<Record<string, RawContractObject>>({})
 /** Nom en dur de la copie intégrale d'un contrat OpenAPI (ticket e79d008f). */
 export const FULL_CONTRACT_NAME = 'contrat.full.openapi.yaml'
 
-/** Noms en dur des copies intégrales, par format (GraphQL et WSDL : ticket 072448de),
- * du plus long au plus court pour qu'un suffixe ne masque pas l'autre. */
+/** Noms en dur des copies intégrales, par format (GraphQL et WSDL : ticket 072448de ;
+ * Avro, extension d'origine gardée : ticket a4aa2865), du plus long au plus court pour
+ * qu'un suffixe ne masque pas l'autre. */
 export const FULL_CONTRACT_NAMES: readonly { name: string; format: ContratFormat }[] = [
   { name: 'contrat.full.graphql.json', format: 'graphql' },
   { name: FULL_CONTRACT_NAME, format: 'openapi' },
   { name: 'contrat.full.graphql', format: 'graphql' },
   { name: 'contrat.full.wsdl', format: 'wsdl' },
+  { name: 'contrat.full.avro.avsc', format: 'avro' },
+  { name: 'contrat.full.avro.avpr', format: 'avro' },
 ]
 
 /** Le nom en dur que porte une copie de contrat, ou null. */
@@ -41,7 +46,12 @@ export function isContractSelection(sel: string): boolean {
 }
 
 /** Le pictogramme d'un format de contrat. */
-export const CONTRACT_GLYPHS: Record<ContratFormat, string> = { openapi: 'OAS', graphql: 'GQL', wsdl: 'WSDL' }
+export const CONTRACT_GLYPHS: Record<ContratFormat, string> = {
+  openapi: 'OAS',
+  graphql: 'GQL',
+  wsdl: 'WSDL',
+  avro: 'AVRO',
+}
 
 // Gael : « un affichage que même un enfant comprendrait ». Chaque méthode HTTP
 // devient un verbe de tous les jours, avec sa couleur ; le mot technique reste
@@ -115,6 +125,10 @@ export function RawContractPage({
                 {path.split('/').pop()} · {t('rawContract.from', { source: data.source })}
               </div>
             </div>
+            {/* Télécharger le contrat tel que la collecte l'a copié, sous son nom dans le dépôt. */}
+            <button type="button" className="btn btn-sm" onClick={() => downloadText(baseName(data.source), data.yaml)}>
+              {t('contratDownload')}
+            </button>
           </header>
           {/* « Exposer… » et badges « Exposé · <clé> » (ticket 072448de). */}
           <ExposurePanel
@@ -122,10 +136,10 @@ export function RawContractPage({
             branchId={branchId}
             source={slug}
             path={data.source}
-            target={{ kind: 'version', format }}
+            target={{ kind: 'version', format, title: data.readable?.title || data.title }}
           />
           {format !== 'openapi' ? (
-            // GraphQL et WSDL : le texte brut (Gael : « ok »).
+            // GraphQL, WSDL et Avro : le texte brut (Gael : « ok »).
             <CodeViewer value={data.yaml} label={data.title || path} maxHeight={760} />
           ) : (
             <>
@@ -183,6 +197,9 @@ export function ContractReadableView({
   // La sélection reste dans l'écran (pas dans l'adresse) : c'est une lecture.
   const [opIndex, setOpIndex] = useState(0)
   const [objectName, setObjectName] = useState<string | null>(null)
+  // Filtre des propriétés (Gael, 04/12/2026) : la saisie surligne aussi les propriétés
+  // trouvées de l'objet ouvert à droite.
+  const [filter, setFilter] = useState('')
   // Bloc « modèle » (ticket c62f94e9), à la place de la liste des objets : il
   // suit l'élément cliqué dans le graphe de l'action. Gael : un objet porte son
   // modèle (sur AMS, c'est Transaction) ; un autre clic le met à jour ; un
@@ -225,6 +242,26 @@ export function ContractReadableView({
     modelOf(t('rawContract.modelOf', { name: objectTitle(t, view.schemas[name], name) }), `obj:${name}`, [
       { name, card: '1' },
     ])
+  }
+  // La saisie du filtre « clique » le premier objet trouvé dans la chaîne : l'action qui
+  // le montre, la profondeur qu'il faut, l'élément du graphe et son bloc « modèle ».
+  // `only` : un résultat choisi dans la liste.
+  const objectsAt = (index: number, d: number) =>
+    new Set(
+      buildOperationGraph(view.operations[index], view.schemas, d, labels)
+        .nodes.filter((n) => n.kind === 'object')
+        .map((n) => n.id.slice(4)),
+    )
+  const showMatch = (query: string, only?: string) => {
+    const matches = findProperties(view.schemas, query).filter((m) => !only || m.object === only)
+    const found = locateMatch(matches, opIndex, view.operations.length, objectsAt)
+    if (!found) return
+    if (found.opIndex !== null) {
+      setOpIndex(found.opIndex)
+      // La profondeur choisie n'est jamais réduite ; elle monte s'il le faut pour montrer l'objet.
+      if (found.depth > depth) setDepth(found.depth)
+    }
+    graphObject(found.object)
   }
   const graphOp = () => {
     if (!op) return
@@ -284,6 +321,17 @@ export function ContractReadableView({
             </div>
           ) : null}
         </div>
+
+        <ContractPropertyFilter
+          schemas={view.schemas}
+          query={filter}
+          onQuery={(q) => {
+            setFilter(q)
+            showMatch(q)
+          }}
+          onPick={(name) => showMatch(filter, name)}
+          titleOf={(name) => objectTitle(t, view.schemas[name], name)}
+        />
 
         <div className="oas-explore">
           {view.operations.length > 0 ? (
@@ -371,7 +419,7 @@ export function ContractReadableView({
             {op && responseCode ? (
               <ResponsePanel op={op} code={responseCode} onPick={pick} />
             ) : detail ? (
-              <ObjectPanel detail={detail} onPick={pick} onOpenObject={onOpenObject} />
+              <ObjectPanel detail={detail} onPick={pick} onOpenObject={onOpenObject} highlight={filter} />
             ) : (
               <p className="muted">{t('rawContract.propsHint')}</p>
             )}
@@ -1085,12 +1133,20 @@ function ObjectPanel({
   detail,
   onPick,
   onOpenObject,
+  highlight = '',
 }: {
   detail: RawContractObject
   onPick: (name: string) => void
   onOpenObject: (file: string) => void
+  /** Saisie du filtre : seules les propriétés qui y répondent restent (toutes si aucune
+   * n'y répond, l'objet ayant été trouvé par son nom). */
+  highlight?: string
 }) {
   const { t } = useTranslation()
+  const matching = detail.properties.filter((p) => matchesQuery(p.name, highlight) || matchesQuery(p.description, highlight))
+  const filtered = matching.length > 0
+  const shownProps = filtered ? matching : detail.properties
+  const hidden = detail.properties.length - shownProps.length
   return (
     <div className="oas-props-body">
       <h3>{objectTitle(t, detail, detail.name)}</h3>
@@ -1118,8 +1174,8 @@ function ObjectPanel({
         </p>
       ) : (
         <ul className="oas-prop-list">
-          {detail.properties.map((p) => (
-            <li key={p.name}>
+          {shownProps.map((p) => (
+            <li key={p.name} className={filtered ? 'oas-prop-match' : undefined}>
               <div>
                 <strong className="mono">{p.name}</strong>{' '}
                 <span className={`pill ${p.required ? 'oas-required' : ''}`}>
@@ -1134,6 +1190,7 @@ function ObjectPanel({
           ))}
         </ul>
       )}
+      {hidden > 0 ? <p className="small muted">{t('rawContract.filterHidden', { count: hidden })}</p> : null}
       {detail.file ? (
         <button type="button" className="btn btn-sm" onClick={() => onOpenObject(detail.file)}>
           {t('rawContract.openSplit')}

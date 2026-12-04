@@ -18,7 +18,8 @@ from ossie_studio.sources.explorer import SourceEntries, clear_caches, collect_s
 from ossie_studio.sources.explorer_detail import SpaceObjects
 from ossie_studio.sources.explorer_relations import apply_relation_profiles, resolve_source
 from ossie_studio.sources.sql_extract import _slug
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect
+from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_raw_explorer import _manifest, _tech
 
 
@@ -153,8 +154,8 @@ async def sp(client: AsyncClient, app: FastAPI, tmp_path: Path) -> ApiSpace:
     return await make_api_space(client, app, tmp_path)
 
 
-async def test_api_profil_apercu_et_index(sp: ApiSpace) -> None:
-    forge_edit(sp, _files(profiles=["ossie-datavault", "etoile"]))
+async def test_api_profil_apercu_et_index(sp: ApiSpace, app: FastAPI) -> None:
+    await forge_collect(app, sp, _files(profiles=["ossie-datavault", "etoile"]))
     gov = f"{sp.base}/governance/relation-profiles"
     listing = (await sp.client.get(gov)).json()["profiles"]
     assert [p["id"] for p in listing] == ["ossie-datavault"] and listing[0]["builtin"] is True
@@ -189,10 +190,10 @@ async def test_api_profil_apercu_et_index(sp: ApiSpace) -> None:
     assert (await sp.client.delete(f"{gov}/etoile")).status_code == 204
 
 
-async def test_api_profil_fourni_modifie_puis_retabli(sp: ApiSpace) -> None:
+async def test_api_profil_fourni_modifie_puis_retabli(sp: ApiSpace, app: FastAPI) -> None:
     """Ticket 1bce7eb9 : le profil fourni se modifie sous son identifiant, les
     sources qui l'ont coché suivent ; le supprimer rétablit l'original."""
-    forge_edit(sp, _files(profiles=["ossie-datavault"]))
+    await forge_collect(app, sp, _files(profiles=["ossie-datavault"]))
     gov = f"{sp.base}/governance/relation-profiles"
     sat = {"file": f"{_slug('BV.SAT_ACCOUNT')}.schema.yaml"}
 

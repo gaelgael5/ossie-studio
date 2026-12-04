@@ -1,64 +1,30 @@
-"""Tenir à jour les fichiers `.view` des modules à la collecte (epic « Cartographie
-applicative dans raw », enabler 6c97ad98).
+"""Les ancres choisies des liens entre modules, hors de raw (epic « Raw hors du dépôt de
+travail », ticket 1e5b3664).
 
-Étape du **socle**, après les parseurs et la résolution des références : elle voit
-l'ensemble final des objets module de `raw/` et met chaque `<clé>.view.yaml` à
-jour **par ajouts et suppressions** (`parsers.application.sync_view`) :
+La vue « Application » de l'Explorateur dessine un lien par dépendance d'un module
+vers un autre module de la même source. Deux choses distinctes, rangées à deux endroits :
 
-- un module sans `.view` en reçoit un (un lien par dépendance, ancres `auto`) ;
-- un lien disparu perd son entrée, un lien nouveau en gagne une, les autres
-  entrées (les ancres déplacées à l'écran) sont gardées telles quelles ;
-- le `.view` d'un module disparu est retiré avec lui ;
-- un `.view` illisible n'est jamais écrasé (il reste à corriger à la main) ;
-- rien n'est réécrit quand rien ne change.
+- les **liens** d'un module se calculent à la lecture, depuis son objet module en base
+  (`parsers.application.module_links`, gardés s'ils visent un module présent dans la
+  source) : ils suivent la dernière collecte, rien ne les écrit ;
+- les **ancres choisies** à l'écran (un lien dont une ancre n'est pas `auto`, voir
+  `custom_links`) sont du travail humain : elles vivent dans Git, dans
+  `sources/<source>/views/<clé du module>.view.yaml` (même format, `validate_view`),
+  écrites dans le brouillon de la personne (`put_module_link`). Un lien sans fichier
+  ou sans entrée prend l'ancre par défaut (`view_links`).
+
+La collecte ne produit donc plus de `.view.yaml` (avant, elle en tenait un par module sous
+`raw/`, qu'elle synchronisait avec les liens). Un `.view.yaml` resté sous `raw/` dans un
+dépôt d'avant l'epic n'est lu par personne.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-
-from ossie_studio.parsers.application import (
-    is_module,
-    is_view_name,
-    key_of,
-    module_links,
-    sync_view,
-    view_file,
-)
-from ossie_studio.parsers.base import OutputAction
-from ossie_studio.parsers.conventions import SchemaReadError, is_schema_name, load_schema
+from ossie_studio.parsers.application import view_file
+from ossie_studio.sources.paths import VIEWS_DIR, source_rel_dir
 
 
-def sync_module_views(
-    existing: Mapping[str, str], writes: list[OutputAction], deletes: list[str]
-) -> tuple[list[OutputAction], list[str]]:
-    """`existing` : `raw/` avant la collecte ; `writes`/`deletes` : actions de la
-    collecte. Rend les actions complétées des écritures et suppressions de `.view`."""
-    removed = set(deletes)
-    final = {path: text for path, text in existing.items() if path not in removed}
-    final.update({action.path: action.content for action in writes})
-
-    modules: dict[str, list[str]] = {}
-    for path, text in final.items():
-        if not is_schema_name(path):
-            continue
-        try:
-            data = load_schema(text)
-        except SchemaReadError:
-            continue
-        if is_module(data):
-            modules[key_of(path)] = module_links(data)
-
-    new_writes = list(writes)
-    new_deletes = list(deletes)
-    for key, links in sorted(modules.items()):
-        # Un lien ne vaut que vers un module présent dans la source.
-        present = [target for target in links if key_of(target) in modules]
-        path = view_file(key)
-        updated = sync_view(final.get(path), present)
-        if updated is not None:
-            new_writes.append(OutputAction(path=path, content=updated))
-    for path in sorted(final):
-        if is_view_name(path) and key_of(path) not in modules:
-            new_deletes.append(path)
-    return new_writes, new_deletes
+def module_view_path(source: str, key: str) -> str:
+    """Le fichier des ancres choisies d'un module, relatif au dépôt de travail. Lève
+    ValueError si le slug de la source est invalide (`source_rel_dir`)."""
+    return f"{source_rel_dir(source)}/{VIEWS_DIR}/{view_file(key)}"

@@ -57,6 +57,13 @@ function RunScreen({
               <dd>{data.by}</dd>
               <dt>{t('refImportRunFile')}</dt>
               <dd className="mono">{data.file}</dd>
+              {data.pages ? (
+                // Pages lues d'une API paginée (ticket 1d19915c).
+                <>
+                  <dt>{t('refImportRunPages')}</dt>
+                  <dd>{data.pages}</dd>
+                </>
+              ) : null}
               <dt>{t('refImportDeletion')}</dt>
               <dd>{t(`refImportDeletion_${data.deletion}`, { defaultValue: data.deletion_label })}</dd>
             </dl>

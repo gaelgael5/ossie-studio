@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
 
 from ossie_studio.governance.classification_rules import (
     ClassificationRule,
@@ -20,7 +21,8 @@ from ossie_studio.parsers.conventions import dump_schema
 from ossie_studio.sources.explorer import SourceEntries, clear_caches, collect_source_entries
 from ossie_studio.sources.explorer_classes import apply_classification_rules
 from ossie_studio.sources.explorer_tags import apply_tag_rules
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect
+from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_raw_explorer import _manifest, _tech
 
 
@@ -222,8 +224,10 @@ async def _gdpr(sp: ApiSpace) -> None:
         assert r.status_code == 201, r.text
 
 
-async def test_api_regle_classe_les_champs_visibles_dans_l_explorateur(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+async def test_api_regle_classe_les_champs_visibles_dans_l_explorateur(
+    sp: ApiSpace, app: FastAPI
+) -> None:
+    await forge_collect(app, sp, _files())
     await _gdpr(sp)
     rules = f"{sp.base}/governance/classification-rules"
     body = {
@@ -274,8 +278,10 @@ async def test_api_regle_classe_les_champs_visibles_dans_l_explorateur(sp: ApiSp
     assert usage.json()["rules"] == {}
 
 
-async def test_api_valeur_inconnue_refusee_et_schema_supprime_signale(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+async def test_api_valeur_inconnue_refusee_et_schema_supprime_signale(
+    sp: ApiSpace, app: FastAPI
+) -> None:
+    await forge_collect(app, sp, _files())
     await _gdpr(sp)
     rules = f"{sp.base}/governance/classification-rules"
     bad = {"when": {"field": ["x"]}, "scheme": "gdpr", "values": ["Secret"]}
@@ -363,8 +369,8 @@ def test_jeu_rgpd_sur_les_noms_de_colis_21(
     assert (found == [name]) is classified
 
 
-async def test_api_regle_fournie_desactivable(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+async def test_api_regle_fournie_desactivable(sp: ApiSpace, app: FastAPI) -> None:
+    await forge_collect(app, sp, _files())
     gov = f"{sp.base}/governance/classifications"
     r = await sp.client.post(gov, json={"id": "rgpd", "name": "GDPR"})
     assert r.status_code == 201, r.text

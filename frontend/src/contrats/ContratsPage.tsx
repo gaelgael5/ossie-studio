@@ -19,7 +19,7 @@ import { contratPath } from './paths'
 // Cartographie : nom, clé, format, versions (déposées / marquées depuis raw), documents,
 // versions signalées. Filtres : recherche, format. « + Nouveau contrat » : clé, nom, format.
 
-export const CONTRAT_FORMATS: ContratFormat[] = ['openapi', 'graphql', 'wsdl']
+export const CONTRAT_FORMATS: ContratFormat[] = ['openapi', 'graphql', 'wsdl', 'avro']
 
 export function ContratsPage() {
   const { t } = useTranslation()
@@ -141,6 +141,15 @@ function ContratCard({ contract }: { contract: ContratSummary }) {
           </span>
         ) : null}
       </div>
+      {contract.tags && contract.tags.length > 0 ? (
+        <div className="raw-badges" aria-label={t('contratTags')}>
+          {contract.tags.map((tag) => (
+            <span key={tag} className="raw-tag">
+              {tag}
+            </span>
+          ))}
+        </div>
+      ) : null}
       {contract.problems.length > contract.versions_signaled ? (
         <p className="carto-model-warn">{t('cartoModelProblems', { count: contract.problems.length })}</p>
       ) : null}

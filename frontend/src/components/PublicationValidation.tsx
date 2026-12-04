@@ -4,6 +4,9 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { PublicationFile, PublicationFilter, PublicationProblem, PublicationState } from '../apiClient'
+import { definitionFilePage } from '../definitions/paths'
+import { documentationDocPath, documentationFilePage } from '../documentation/paths'
+import { themeDocumentPath, themeFilePage, themePath } from '../themes/paths'
 
 // Page de publication (ticket 48618517) : la validation de la vue de la personne
 // (branche publiée + son brouillon), lue dans l'index. La page n'attend pas la passe :
@@ -32,6 +35,9 @@ export function documentPath(documentType: string | null, identity: Record<strin
       return text('slug') ? `/cartographie/modeles/${text('slug')}` : null
     case 'processus':
       return text('key') ? `/cartographie/processus/${text('key')}` : null
+    // Le diagramme ou l'annexe d'une séquence (ticket b81d7bf6) : la page de la séquence.
+    case 'sequence':
+      return text('key') ? `/cartographie/sequences/${text('key')}` : null
     case 'referentiel_modele':
     case 'referentiel_valeur':
       return text('referentiel') ? `/referentiels/${text('referentiel')}` : null
@@ -55,6 +61,18 @@ export function documentPath(documentType: string | null, identity: Record<strin
       return '/governance/tag-rules'
     case 'regle_classification':
       return '/governance/classification-rules'
+    // Le Markdown, l'annexe ou le lien d'un document de l'espace Documentation (ticket e00feca5) :
+    // l'écran de la Documentation, ouvert sur ce document.
+    case 'documentation':
+      return typeof id.path === 'string' && id.path ? documentationDocPath(id.path) : null
+    // Le manifeste d'un thème, ou un de ses documents locaux (ticket 12843b76) : l'écran du
+    // thème, ouvert sur le document.
+    case 'theme':
+      return typeof id.slug === 'string' && id.slug ? themePath(id.slug) : null
+    case 'theme_document':
+      return typeof id.theme === 'string' && id.theme && typeof id.document === 'string' && id.document
+        ? themeDocumentPath(id.theme, id.document)
+        : null
     default:
       return null
   }
@@ -202,7 +220,14 @@ function FileRow({ file }: { file: PublicationFile }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const errors = file.problems.some((p) => p.blocking)
-  const to = documentPath(file.document_type, file.identity)
+  // Une définition n'est pas un type de document du registre : sa fiche se lit dans son chemin.
+  // Un fichier de l'espace Documentation que l'index n'a pas encore rattaché à son document aussi ;
+  // un fichier qui n'est pas d'un thème, sous `themes/<slug>/`, mène à l'écran de ce thème.
+  const to =
+    documentPath(file.document_type, file.identity) ??
+    definitionFilePage(file.path) ??
+    documentationFilePage(file.path) ??
+    themeFilePage(file.path)
   const typePage = cartoTypePath(file)
   return (
     <Fragment>
@@ -244,9 +269,6 @@ function FileRow({ file }: { file: PublicationFile }) {
           ) : null}
           {file.problems.some((p) => p.published) ? (
             <span className="pub-published-note">{t('pubAlreadyPublished')}</span>
-          ) : null}
-          {file.status === 'warning' && file.path.match(/^sources\/[^/]+\/raw\//) ? (
-            <span className="pub-published-note">{t('pubRawNeverBlocks')}</span>
           ) : null}
         </td>
       </tr>

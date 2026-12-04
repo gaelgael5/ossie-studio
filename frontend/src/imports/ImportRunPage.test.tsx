@@ -38,11 +38,11 @@ const RUN = {
   ],
 }
 
-function setup() {
+function setup(run: Record<string, unknown> = RUN) {
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string) => {
-      const body = path === `${BASE}/fichier/executions/41` ? RUN : {}
+      const body = path === `${BASE}/fichier/executions/41` ? run : {}
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
@@ -82,5 +82,14 @@ describe('Imports — éléments gardés car utilisés (ticket 6d36073b)', () =>
     expect(usages).toHaveTextContent('Accès Lit le document depuis Prise de commande (Processus)')
     expect(item).toHaveTextContent('Supprimer ou modifier ces relations, puis relancer l’import')
     expect(screen.getByRole('link', { name: '← Retour à l’import' })).toHaveAttribute('href', '/cartographie/types/document')
+    // Un import de fichier : pas de pages lues.
+    expect(header).not.toHaveTextContent('Pages lues')
+  })
+
+  it('import par API paginée : le nombre de pages lues (ticket 1d19915c)', async () => {
+    setup({ ...RUN, file: 'GET https://api.exemple.fr/v1/documents', pages: 4 })
+    await screen.findByRole('heading', { name: 'Éléments gardés car utilisés — Fichier des documents' })
+    const header = screen.getByRole('region', { name: 'Exécution de l’import' })
+    expect(header).toHaveTextContent('Pages lues4')
   })
 })

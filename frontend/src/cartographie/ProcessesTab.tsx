@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoProcessSummary } from '../apiClient'
+import type { CartoProcessSummary, CartoTypeSummary, ThemeReference } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
@@ -11,6 +11,7 @@ import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { cartoObjectPath } from './ObjectsTab'
 import { ProcessPreview } from './ProcessPreview'
+import { AttachableTypes, useTypesAccepting } from './detailStandards'
 
 // Écran Processus de la Cartographie, ouvert par le menu « Cartographie ▾ » (epic
 // « Cartographie — processus BPMN », ticket 7e061c3e, maquette validée par Gael) : les processus BPMN en vignettes,
@@ -31,6 +32,7 @@ export function ProcessesTab({
   branchId,
   processes,
   editable,
+  onTheme = null,
   onNew,
   onImport,
   onAttach,
@@ -39,6 +41,8 @@ export function ProcessesTab({
   branchId: string
   processes: CartoProcessSummary[]
   editable: boolean
+  /** « Ajouter dans un thème » (ticket c3b4d25d) ; null sans le droit d'écrire les thèmes. */
+  onTheme?: ((reference: ThemeReference, title: string) => void) | null
   onNew: () => void
   onImport: () => void
   onAttach: (process: CartoProcessSummary) => void
@@ -59,6 +63,8 @@ export function ProcessesTab({
     },
   })
   const pools = [...new Set(processes.flatMap((p) => p.pools))].sort((a, b) => a.localeCompare(b))
+  // Les types auxquels un processus se rattache (ticket 2e089666) : en tête et sur chaque vignette.
+  const accepting = useTypesAccepting(spaceId, branchId, 'bpmn')
   const needle = asciiLower(search.trim())
   const shown = processes
     .filter((p) => !needle || asciiLower(`${p.name} ${p.key} ${p.detail_of?.name ?? ''}`).includes(needle))
@@ -67,6 +73,7 @@ export function ProcessesTab({
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.key.localeCompare(b.key))
   return (
     <>
+      <AttachableTypes standard="bpmn" types={accepting} />
       <div className="panel carto-filters carto-object-filters">
         <div className="carto-filter-row">
           <input
@@ -112,8 +119,10 @@ export function ProcessesTab({
           <ProcessCard
             key={p.key}
             process={p}
+            accepting={accepting}
             deleting={remove.isPending && remove.variables === p.key}
             onDelete={editable ? () => remove.mutate(p.key) : null}
+            onTheme={onTheme ? () => onTheme({ type: 'processus', id: p.key }, p.name) : null}
             onAttach={editable ? () => onAttach(p) : null}
           />
         ))}
@@ -134,13 +143,17 @@ export function ProcessesTab({
 
 function ProcessCard({
   process,
+  accepting,
   deleting,
   onDelete,
+  onTheme,
   onAttach,
 }: {
   process: CartoProcessSummary
+  accepting: CartoTypeSummary[] | undefined
   deleting: boolean
   onDelete: (() => void) | null
+  onTheme: (() => void) | null
   onAttach: (() => void) | null
 }) {
   const { t, i18n } = useTranslation()
@@ -175,6 +188,7 @@ function ProcessCard({
         ) : (
           <p className="carto-model-warn">{t('cartoProcessUnattached')}</p>
         )}
+        <AttachableTypes standard="bpmn" types={accepting} compact />
         {process.errors > 0 ? <p className="carto-model-warn">{t('cartoModelProblems', { count: process.errors })}</p> : null}
         <div className="carto-chips">
           <span className="carto-prop-chip">{t('cartoParticipantsCount', { count: process.participants })}</span>
@@ -192,7 +206,7 @@ function ProcessCard({
           <span className="mono muted small carto-model-author">{dates?.updated_by ?? ''}</span>
         )}
         <span className="carto-model-actions">
-          {onDelete ? (
+          {onDelete || onTheme ? (
             <button
               type="button"
               className="btn btn-sm"
@@ -207,12 +221,29 @@ function ProcessCard({
             {t('cartoModelOpen')}
           </Link>
         </span>
-        {onDelete && menu !== 'closed' ? (
+        {(onDelete || onTheme) && menu !== 'closed' ? (
           <div className="carto-model-menu" role="menu">
             {menu === 'open' ? (
-              <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setMenu('confirm')}>
-                {t('cartoDeleteProcess')}
-              </button>
+              <>
+                {onTheme ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setMenu('closed')
+                      onTheme()
+                    }}
+                  >
+                    {t('themeAddToThemes')}
+                  </button>
+                ) : null}
+                {onDelete ? (
+                  <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setMenu('confirm')}>
+                    {t('cartoDeleteProcess')}
+                  </button>
+                ) : null}
+              </>
             ) : (
               <>
                 <BusyButton
@@ -220,7 +251,7 @@ function ProcessCard({
                   className="btn btn-sm btn-danger"
                   busy={deleting}
                   busyText={t('cartoDeleteBusy')}
-                  onClick={onDelete}
+                  onClick={onDelete ?? undefined}
                 >
                   {t('cartoDeleteModelYes')}
                 </BusyButton>

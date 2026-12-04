@@ -16,8 +16,10 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 
 from ossie_studio.mcp_surface.caller import McpCaller
+from ossie_studio.sources.collect_core import checksum
 from ossie_studio.sources.manifest import SourceManifest, dump_manifest
 from tests.mcp_helpers import call_tool
+from tests.raw_helpers import collect_raw
 from tests.space_fixture import (
     ApiSpace,
     admin_workdir,
@@ -59,22 +61,24 @@ def _manifest(slug: str, triage: list[dict[str, Any]] | None = None) -> str:
 @pytest.fixture
 async def space(app: FastAPI, client: AsyncClient, tmp_path: Path) -> ApiSpace:
     """Espace avec, côté publié, la source « ventes » : un schéma brut retenu
-    comme asset enrichi, un autre non retenu, une règle de tri. Deux appelants
-    branchés : une clé (Lecture) et un agent agissant pour l'administrateur."""
+    comme asset enrichi, un autre non retenu, une règle de tri. Raw en base seulement
+    (aucun fichier sous raw/ dans le dépôt). Deux appelants branchés : une clé
+    (Lecture) et un agent agissant pour l'administrateur."""
     api_space = await make_api_space(client, app, tmp_path)
+    raw = {
+        "sources/ventes/raw/customer.schema.yaml": json.dumps(CUSTOMER),
+        "sources/ventes/raw/order.schema.yaml": json.dumps({"title": "Order", "properties": {}}),
+    }
     forge_edit(
         api_space,
         {
             "sources/ventes/manifest.yaml": _manifest(
                 "ventes", [{"target": "object-name", "pattern": "*Dto", "kind": "glob"}]
             ),
-            "sources/ventes/raw/customer.schema.yaml": json.dumps(CUSTOMER),
-            "sources/ventes/raw/order.schema.yaml": json.dumps(
-                {"title": "Order", "properties": {}}
-            ),
             "sources/ventes/assets/customer.schema.yaml": json.dumps(CUSTOMER_ASSET),
         },
     )
+    await collect_raw(app, api_space, raw)
     async with app.state.pool.acquire() as conn:
         lecture = await conn.fetchval("SELECT id FROM agent_profiles WHERE slug = 'lecture'")
         admin_id = await conn.fetchval("SELECT id FROM users WHERE is_bootstrap")
@@ -187,40 +191,64 @@ async def test_cle_ne_peut_pas_demander_le_brouillon(app: FastAPI, space: ApiSpa
 # --- Schémas bruts ---------------------------------------------------------------------
 
 
-async def test_schemas_bruts_listes_et_lus_avec_la_marque_du_brouillon(
+async def test_schemas_bruts_lus_en_base_sans_marque_du_brouillon(
     app: FastAPI, space: ApiSpace
 ) -> None:
-    changed = {**CUSTOMER, "properties": {**CUSTOMER["properties"], "email": {"type": "string"}}}
-    await draft_write(app, space, "sources/ventes/raw/customer.schema.yaml", changed)
+    """Raw en base, par espace (ticket 69c297b7) : list_documents, read_document et
+    read_schema rendent les mêmes objets et le même schéma qu'avant, la même réponse en
+    brouillon et en vue publiée ; la version est l'empreinte du contenu, elle change
+    avec une recollecte qui le change ; rien n'est lu sous raw/ dans le dépôt."""
+    path = "sources/ventes/raw/customer.schema.yaml"
+    # Ni le dépôt ni le brouillon ne font plus foi pour raw.
+    await draft_write(app, space, path, {"title": "Brouillon"})
+    forge_edit(space, {path: json.dumps({"title": "Dépôt"})})
 
     # Ticket 56f3784a : ce que rendait list_raw_schemas, par list_documents.
     raw = {"document_type": "schema_raw", "identity": {"source": "ventes"}}
     listed = await _ok(app, AGENT, "list_documents", _ids(space, branch="draft", **raw))
+    assert (
+        listed["documents"]
+        == (await _ok(app, KEY, "list_documents", _ids(space, **raw)))["documents"]
+    )
     by_name = {s["identity"]["name"]: s for s in listed["documents"]}
     assert set(by_name) == {"customer.schema.yaml", "order.schema.yaml"}
-    assert by_name["customer.schema.yaml"]["unpublished"] is True
-    assert by_name["customer.schema.yaml"]["fields"] == 3
-    assert by_name["customer.schema.yaml"]["retained"] == "partial"
-    assert len(by_name["customer.schema.yaml"]["version"]) == 40
-    assert "unpublished" not in by_name["order.schema.yaml"]
+    customer_listed = by_name["customer.schema.yaml"]
+    assert "unpublished" not in customer_listed
+    assert customer_listed["fields"] == 2 and customer_listed["retained"] == "partial"
+    assert customer_listed["version"] == checksum(json.dumps(CUSTOMER).encode("utf-8"))
+    assert customer_listed["path"] == path
 
-    schema_path = by_name["customer.schema.yaml"]["path"]
-    assert schema_path == "sources/ventes/raw/customer.schema.yaml"
-    by_kind = _ids(
-        space,
-        document_type="schema_raw",
-        identity={"source": "ventes", "name": "customer.schema.yaml"},
-    )
+    identity = {"source": "ventes", "name": "customer.schema.yaml"}
+    by_kind = _ids(space, document_type="schema_raw", identity=identity)
     assert (await _ok(app, KEY, "read_schema", by_kind))["schema"] == CUSTOMER
-    customer = _ids(space, path=schema_path)
+    read = await _ok(app, AGENT, "read_document", {**by_kind, "branch": "draft"})
+    assert (read["content"], read["path"], read["unpublished"]) == (CUSTOMER, path, False)
+    assert read["version"] == customer_listed["version"]
+    customer = _ids(space, path=path)
     draft = await _ok(app, AGENT, "read_schema", {**customer, "branch": "draft"})
-    assert "email" in draft["schema"]["properties"] and draft["unpublished"] is True
     published = await _ok(app, KEY, "read_schema", customer)
+    assert draft == {**published, "view": "draft"}
     assert published["schema"] == CUSTOMER and published["unpublished"] is False
-    assert published["kind"] == "raw" and len(published["version"]) == 40
-    assert draft["version"] != published["version"]
-    # Sans `branch`, l'agent lit lui aussi le publié.
-    assert (await _ok(app, AGENT, "read_schema", customer))["schema"] == CUSTOMER
+    assert published["kind"] == "raw" and published["version"] == customer_listed["version"]
+    assert published["extras"] == identity
+    # Une identité partielle se complète par la liste.
+    partial = _ids(space, document_type="schema_raw", identity={"name": "order.schema.yaml"})
+    assert (await _ok(app, KEY, "read_document", partial))["identity"] == {
+        "source": "ventes",
+        "name": "order.schema.yaml",
+    }
+
+    # Une recollecte qui change l'objet change sa version, partout.
+    changed = {**CUSTOMER, "properties": {**CUSTOMER["properties"], "email": {"type": "string"}}}
+    await collect_raw(app, space, {path: json.dumps(changed)})
+    again = await _ok(app, KEY, "read_schema", customer)
+    assert "email" in again["schema"]["properties"]
+    assert again["version"] != published["version"]
+    relisted = await _ok(app, KEY, "list_documents", _ids(space, **raw))
+    renamed = {s["identity"]["name"]: s for s in relisted["documents"]}
+    assert renamed["customer.schema.yaml"]["version"] == again["version"]
+    assert renamed["customer.schema.yaml"]["fields"] == 3
+    assert renamed["order.schema.yaml"]["version"] == by_name["order.schema.yaml"]["version"]
 
 
 async def test_schema_et_source_introuvables_nommes(app: FastAPI, space: ApiSpace) -> None:
@@ -236,6 +264,25 @@ async def test_schema_et_source_introuvables_nommes(app: FastAPI, space: ApiSpac
         assert await _refusal(app, KEY, "read_schema", _ids(space, path=path)) == (
             "schema_path_unknown"
         ), path
+
+
+async def test_le_raw_d_une_source_que_la_vue_ne_declare_pas(app: FastAPI, space: ApiSpace) -> None:
+    """Raw est par espace (ticket 69c297b7), mais une vue ne voit que le raw des sources
+    qu'elle déclare : celui d'une source déclarée ailleurs (autre branche, ou retirée du
+    brouillon) n'est ni listé ni lu, comme quand il vivait dans son dossier."""
+    await collect_raw(app, space, {"sources/ailleurs/raw/x.schema.yaml": json.dumps(CUSTOMER)})
+    listed = await _ok(app, KEY, "list_documents", _ids(space, document_type="schema_raw"))
+    assert {d["identity"]["source"] for d in listed["documents"]} == {"ventes"}
+    identity = {"source": "ailleurs", "name": "x.schema.yaml"}
+    read = _ids(space, document_type="schema_raw", identity=identity)
+    assert await _refusal(app, KEY, "read_document", read) == "document_not_found"
+    path = _ids(space, path="sources/ailleurs/raw/x.schema.yaml")
+    assert await _refusal(app, KEY, "read_schema", path) == "schema_not_found"
+    partial = _ids(space, document_type="schema_raw", identity={"name": "x.schema.yaml"})
+    assert await _refusal(app, KEY, "read_document", partial) == "document_not_found"
+    # Déclarée dans la vue : son raw y apparaît.
+    forge_edit(space, {"sources/ailleurs/manifest.yaml": _manifest("ailleurs")})
+    assert (await _ok(app, KEY, "read_document", read))["content"] == CUSTOMER
 
 
 # --- Assets ------------------------------------------------------------------------------

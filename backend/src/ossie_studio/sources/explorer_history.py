@@ -1,10 +1,12 @@
-"""Explorateur raw : historique lisible d'un schéma (vue exclusive).
+"""Explorateur raw : historique lisible d'un schéma (vue exclusive) et changements
+de la dernière collecte (onglet « Changements », ticket e9016242).
 
-Chaque commit qui a touché le fichier schéma est comparé à la version
-précédente, et la différence est dite en clair : champ ajouté, retiré, type
-changé (« type de Total : decimal → Money »), obligation changée, description
-changée. Un commit qui ne change rien de lisible (réordonnancement…) est omis.
-Les changements sont des codes stables, traduits par l'interface.
+Chaque commit qui a touché le fichier schéma — ou, raw vivant en base, la version
+de la collecte d'avant — est comparé à la version suivante, et la différence est
+dite en clair : champ ajouté, retiré, type changé (« type de Total : decimal →
+Money »), obligation changée, description changée. Un commit qui ne change rien de
+lisible (réordonnancement…) est omis. Les changements sont des codes stables,
+traduits par l'interface.
 """
 
 from __future__ import annotations
@@ -84,3 +86,16 @@ def schema_changes(before_text: str | None, after_text: str | None) -> list[dict
         if (old.get("description") or "") != (prop.get("description") or ""):
             changes.append({"code": "field_description", "field": name})
     return changes
+
+
+def collection_changes(previous_text: str | None, current_text: str) -> list[dict[str, Any]]:
+    """Onglet « Changements » (epic « Raw hors du dépôt de travail », ticket e9016242) :
+    ce que la dernière collecte a changé dans un schéma, par rapport à sa version de la
+    collecte d'avant (`previous_text` None : objet nouveau). Pour un objet nouveau, tout
+    est ajout : « schéma créé » puis chacun de ses champs ; inchangé, aucune ligne."""
+    if previous_text is None:
+        current = _load(current_text) or {}
+        return [{"code": "created"}] + [
+            {"code": "field_added", "field": name} for name in _props(current)
+        ]
+    return schema_changes(previous_text, current_text)

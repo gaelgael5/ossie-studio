@@ -16,6 +16,15 @@ export class ApiRequestError extends Error {
 }
 
 /**
+ * Réponse perdue (ticket 00e3c301) : illisible (page HTML d'un proxy dont le délai est
+ * dépassé) ou jamais reçue (coupure réseau). L'opération a pu aboutir côté serveur :
+ * l'écran le dit (message traduit) et relit l'état réel au lieu de faire recommencer.
+ */
+export function isLostResponse(err: unknown): boolean {
+  return err instanceof ApiRequestError && ['server_unreadable', 'server_unreachable'].includes(err.body.error)
+}
+
+/**
  * Traduit un code d'erreur renvoyé par l'API. Un code sans traduction retombe
  * sur un message générique qui affiche le code, jamais une clef brute.
  */

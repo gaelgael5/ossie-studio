@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ImportModelsCiting } from './ImportModelsCiting'
 import { Link } from 'react-router-dom'
 import type { ImportDiagnosis, ImportErrorGroup, ImportTag, ImportTaggedLine, ImportTrial, ImportTrialDifference, ImportTrialError, ImportUsage } from '../apiClient'
 import { explainProblem } from './templateHint'
@@ -58,9 +59,13 @@ export function TagText({ tag }: { tag: ImportTag }) {
 export function TaggedLines({
   lines,
   refuse,
+  add,
 }: {
   lines: ImportTaggedLine[]
   refuse?: { refused: Set<string>; onToggle: (where: string) => void }
+  /** « Ajouter au référentiel » (ticket dbec182b) : `refusal` dit pourquoi une valeur ne
+   *  peut pas être ajoutée seule (null : elle peut ; undefined : pas encore su). */
+  add?: { refusal: (tag: ImportTag) => string | null | undefined; busy: (tag: ImportTag) => boolean; onAdd: (tag: ImportTag) => void }
 }) {
   const { t } = useTranslation()
   if (lines.length === 0) return null
@@ -88,12 +93,48 @@ export function TaggedLines({
               <span key={i}>
                 {i > 0 ? ' · ' : ''}
                 <TagText tag={tag} />
+                {add ? <AddButton tag={tag} add={add} /> : null}
               </span>
             ))}
           </span>
         </li>
       ))}
     </ul>
+  )
+}
+
+function AddButton({
+  tag,
+  add,
+}: {
+  tag: ImportTag
+  add: { refusal: (tag: ImportTag) => string | null | undefined; busy: (tag: ImportTag) => boolean; onAdd: (tag: ImportTag) => void }
+}) {
+  const { t } = useTranslation()
+  const refusal = add.refusal(tag)
+  if (refusal === undefined) return null
+  if (refusal) {
+    return (
+      <span className="muted small" title={t(`refImportAddRefused_${refusal}`)}>
+        {' '}
+        {t('refImportAddImpossible')}
+        <span className="sr-only">{t(`refImportAddRefused_${refusal}`)}</span>
+      </span>
+    )
+  }
+  return (
+    <>
+      {' '}
+      <button
+        type="button"
+        className="btn btn-sm"
+        disabled={add.busy(tag)}
+        aria-label={t('refImportAddValueOf', { value: tag.value, referentiel: tag.title })}
+        onClick={() => add.onAdd(tag)}
+      >
+        {t('refImportAddValue')}
+      </button>
+    </>
   )
 }
 
@@ -112,8 +153,11 @@ export function ImportReport({
   source,
   itemPath,
   download,
+  after = false,
 }: {
   report: ImportTrial
+  /** Le compte rendu d'un import fait, pas d'un essai (avertissements au passé). */
+  after?: boolean
   source?: string
   /** La fiche d'un élément (cartographie), pour les liens des absents gardés. */
   itemPath?: (ref: string) => string
@@ -173,6 +217,7 @@ export function ImportReport({
         {report.tagged ? <span className="badge badge-warn">{t('refImportTagged', { count: report.tagged })}</span> : null}
         {report.refused ? <span className="badge badge-danger">{t('refImportRefusedCount', { count: report.refused })}</span> : null}
       </div>
+      <ImportModelsCiting models={report.models_citing ?? []} after={after} />
       {csv}
       <TaggedLines lines={report.tagged_lines ?? []} />
       {report.diagnosis ? <Diagnosis diagnosis={report.diagnosis} /> : null}

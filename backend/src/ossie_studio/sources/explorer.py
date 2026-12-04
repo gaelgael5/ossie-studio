@@ -40,6 +40,7 @@ from ossie_studio.parsers.conventions import (
     is_schema_name,
     load_schema,
 )
+from ossie_studio.parsers.diagrams import DIAGRAMS_DIR, DiagramFacts, analyze_copy
 from ossie_studio.parsers.markdown import DOCS_INDEX, parse_docs_index
 from ossie_studio.sources.collect_core import (
     RAW_DIR,
@@ -52,8 +53,10 @@ from ossie_studio.sources.paths import (
     ASSETS_DIR,
     MANIFEST_FILENAME,
     SOURCES_DIR,
+    VIEWS_DIR,
     safe_source_path,
 )
+from ossie_studio.sources.text_search import query_words, text_matches
 from ossie_studio.sources.tri import TriRule, compile_rules, object_excluded, rule_label
 
 MODES: tuple[str, ...] = ("origin", "kind", "parser")
@@ -65,7 +68,8 @@ GIT_SOURCE_TYPE = "git"
 # 13 à 15 : modules, fonctions, liens au contrat, ancres (cartographie applicative).
 # 13 (dev) : relations virtuelles des références (ticket b5f333b4).
 # 16 : les deux réunis — tout index construit par l'une ou l'autre version est refait.
-INDEX_FORMAT = "16"
+# 17 : diagrammes PlantUML et Mermaid (ticket ee2949c2).
+INDEX_FORMAT = "17"
 DEFAULT_MODE = "origin"
 
 # Badges d'état (clés stables, traduites côté interface).
@@ -107,8 +111,9 @@ class ModuleFacts:
     """Ce que l'explorateur retient d'un objet module (cartographie applicative) :
     son fichier de projet, sa nature, ses cibles, ses dépendances
     (`(projet, $id du module ou "")`, "" pour une dépendance externe) et les
-    ancres choisies de ses liens, lues dans son `.view.yaml` (ticket a1fd0663) :
-    `(module d'arrivée, départ, arrivée)`, chaque ancre `auto` ou `côté:position`."""
+    ancres choisies de ses liens, lues dans son `.view.yaml` (ticket a1fd0663), rangé
+    hors de raw sous `views/` (ticket 1e5b3664) : `(module d'arrivée, départ,
+    arrivée)`, chaque ancre `auto` ou `côté:position`."""
 
     project: str
     nature: str
@@ -297,6 +302,11 @@ class ExplorerContract:
     format: str = "openapi"
 
 
+# Un diagramme PlantUML ou Mermaid collecté (ticket ee2949c2) : les faits de sa copie
+# sous `raw/diagrams/` (fichier d'origine, rang, format, genre, titre, éléments).
+ExplorerDiagram = DiagramFacts
+
+
 @dataclass
 class _Folder:
     path: str
@@ -304,6 +314,7 @@ class _Folder:
     objects: list[ExplorerObject] = field(default_factory=list)
     documents: list[ExplorerDocument] = field(default_factory=list)
     contracts: list[ExplorerContract] = field(default_factory=list)
+    diagrams: list[ExplorerDiagram] = field(default_factory=list)
 
 
 @dataclass
@@ -319,6 +330,7 @@ class SourceIndex:
     documents: list[ExplorerDocument]
     folders: dict[str, _Folder]
     contracts: list[ExplorerContract] = field(default_factory=list)
+    diagrams: list[ExplorerDiagram] = field(default_factory=list)
 
 
 # --- Cache des schémas -------------------------------------------------------
@@ -762,10 +774,43 @@ def contracts_of(text: str, fmt: str = "openapi") -> list[ExplorerContract]:
     ]
 
 
+def _read_diagrams(raw_dir: Path) -> list[ExplorerDiagram]:
+    """Les diagrammes de `raw/diagrams/`, relus dans leurs copies."""
+    base = raw_dir / DIAGRAMS_DIR
+    if not base.is_dir():
+        return []
+    out: list[ExplorerDiagram] = []
+    for path in sorted(base.rglob("*")):
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        found = analyze_copy(path.relative_to(base).as_posix(), text)
+        if found is not None:
+            out.append(found)
+    return sort_diagrams(out)
+
+
+def sort_diagrams(diagrams: Iterable[ExplorerDiagram]) -> list[ExplorerDiagram]:
+    """Dans l'ordre des fichiers d'origine, puis des blocs."""
+    return sorted(diagrams, key=lambda d: (d.origin, d.block, d.format))
+
+
+def _diagram_folder(mode: str, diagram: ExplorerDiagram) -> str:
+    """Le dossier du fichier d'origine en arborescence d'origine (un diagramme vient
+    toujours d'un dépôt) ; celui du format (`plantuml`, `mermaid`) dans les autres
+    modes, comme un contrat complet."""
+    if mode in ("kind", "parser"):
+        return diagram.format
+    return _dirname(diagram.origin)
+
+
 def _contract_folder(mode: str, contract: ExplorerContract) -> str:
     """Le dossier de la copie est celui de ses schémas en arborescence d'origine
     (son chemin sous `contracts/` le porte déjà) ; dans les autres modes, le
-    dossier du parseur du contrat (`openapi`, `graphql`, `wsdl`)."""
+    dossier du parseur du contrat (`openapi`, `graphql`, `wsdl`, `avro`)."""
     if mode in ("kind", "parser"):
         return contract.format or CONTRACTS_FOLDER
     return _dirname(contract.path)
@@ -823,6 +868,7 @@ class SourceEntries:
     objects: list[ExplorerObject]
     documents: list[ExplorerDocument]
     contracts: list[ExplorerContract] = field(default_factory=list)
+    diagrams: list[ExplorerDiagram] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -844,6 +890,7 @@ class RawLayer:
     functions: Callable[[str], FunctionCounts]
     documents: list[ExplorerDocument]
     contracts: list[ExplorerContract]
+    diagrams: list[ExplorerDiagram] = field(default_factory=list)
 
 
 def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
@@ -867,10 +914,11 @@ def collect_source_entries(workdir: Path, slug: str) -> SourceEntries:
             {p.name for p in assets_dir.iterdir() if p.is_file()} if assets_dir.is_dir() else set()
         ),
         full_schema=lambda name: _full_schema(raw_dir / name),
-        anchors=lambda name: view_anchors(raw_dir / _view_name(name)),
+        anchors=lambda name: view_anchors(source_dir / VIEWS_DIR / _view_name(name)),
         functions=lambda name: extend_counts(raw_dir / _extend_name(name)),
         documents=_read_docs(raw_dir),
         contracts=_read_contracts(raw_dir),
+        diagrams=_read_diagrams(raw_dir),
     )
     return build_source_entries(slug, meta, layer)
 
@@ -880,10 +928,13 @@ def build_source_entries(
     meta: SourceMeta,
     layer: RawLayer | None,
     base_blobs: dict[str, str] | None = None,
+    current_blobs: dict[str, str] | None = None,
 ) -> SourceEntries:
     """Les entrées d'une source, depuis ce qu'on a lu de sa couche raw (`layer` None :
-    pas de `raw/`, source jamais collectée). `base_blobs` : les schémas de la tête
-    publiée (nom → blob), base des badges « nouveau » / « modifié » ; None : aucun."""
+    pas de `raw/`, source jamais collectée). `base_blobs` : les schémas de la version
+    de référence (nom → empreinte), base des badges « nouveau » / « modifié » ; None :
+    aucun. `current_blobs` : les empreintes actuelles à leur comparer, quand elles ne
+    sont pas le blob git du contenu (raw en base : sha256, ticket e9016242)."""
     if layer is None:
         return SourceEntries(slug, meta.label, meta.type, meta.database, False, [], [])
     rules: list[TriRule] = compile_rules(meta.rules) if meta.rules else []
@@ -897,9 +948,10 @@ def build_source_entries(
             badges.append(BADGE_RETAINED)
         if base_blobs is not None:
             known = base_blobs.get(name)
+            current = (current_blobs or {}).get(name, summary.blob)
             if known is None:
                 badges.append(BADGE_NEW)
-            elif known != summary.blob:
+            elif known != current:
                 badges.append(BADGE_MODIFIED)
         excluded_by = ""
         if rules and not summary.error:
@@ -944,6 +996,7 @@ def build_source_entries(
         objects,
         layer.documents,
         layer.contracts,
+        layer.diagrams,
     )
 
 
@@ -969,6 +1022,8 @@ def index_from_entries(
         _ensure_folder(folders, _document_folder(mode, entries, doc)).documents.append(doc)
     for contract in entries.contracts:
         _ensure_folder(folders, _contract_folder(mode, contract)).contracts.append(contract)
+    for diagram in entries.diagrams:
+        _ensure_folder(folders, _diagram_folder(mode, diagram)).diagrams.append(diagram)
     return SourceIndex(
         entries.slug,
         entries.label,
@@ -979,6 +1034,7 @@ def index_from_entries(
         entries.documents,
         folders,
         entries.contracts,
+        entries.diagrams,
     )
 
 
@@ -1007,20 +1063,28 @@ def list_source_slugs(workdir: Path) -> list[str]:
 
 
 def folder_item_count(folder: _Folder) -> int:
-    return len(folder.folders) + len(folder.objects) + len(folder.documents) + len(folder.contracts)
+    return (
+        len(folder.folders)
+        + len(folder.objects)
+        + len(folder.documents)
+        + len(folder.contracts)
+        + len(folder.diagrams)
+    )
 
 
 def subtree_file_counts(index: SourceIndex, family: str = "") -> dict[str, int]:
     """Fichiers (objets + documents) de chaque dossier, sous-arbre compris, en
     une passe : chaque dossier ajoute les siens à tous ses ancêtres. `family`
-    (schema | openapi | graphql | wsdl | markdown) : ne compte que ce type,
-    pour que l'arbre suive le filtre « Type »."""
+    (schema | openapi | graphql | wsdl | avro | markdown | plantuml | mermaid) : ne
+    compte que ce type, pour que l'arbre suive le filtre « Type »."""
     counts = dict.fromkeys(index.folders, 0)
     for path, folder in index.folders.items():
         if not family:
-            own = len(folder.objects) + len(folder.documents) + len(folder.contracts)
+            own = folder_item_count(folder) - len(folder.folders)
         elif family == FAMILY_MARKDOWN:
             own = len(folder.documents)
+        elif family in DIAGRAM_FAMILIES:
+            own = sum(1 for d in folder.diagrams if d.format == family)
         else:
             own = sum(1 for o in folder.objects if object_family(o) == family)
             # Le contrat complet est de la famille de son format.
@@ -1041,14 +1105,17 @@ class SearchCriteria:
     la coupe (comme le faisait l'écran) rendait 3 objets quand il en existait 40.
     Un critère vide ne filtre pas."""
 
-    text: str = ""  # contenu dans le titre ou le nom de fichier, sans casse
+    # Plein texte (voir `text_search`) : chaque mot dans le titre ou le nom de fichier
+    # d'un objet ; pour un contrat complet, dans son nom d'origine, son titre, sa
+    # version ou son chemin.
+    text: str = ""
     tag: str = ""
     visibilities: frozenset[str] = frozenset()  # vide : toutes
     kind: str = ""
     badge: str = ""
     hide_excluded: bool = False
-    # « Objets modifiés » (ticket c8185c47) : nouveaux OU modifiés depuis la
-    # revue ; le filtre État n'en prend qu'un à la fois.
+    # « Objets modifiés » (ticket c8185c47) : nouveaux OU modifiés à la dernière
+    # collecte (ticket e9016242) ; le filtre État n'en prend qu'un à la fois.
     changed: bool = False
     # Famille (ticket 915c76d2) : schema | openapi | markdown ; "" : toutes. Ne
     # déclenche pas une recherche à elle seule (elle filtre aussi un dossier,
@@ -1071,24 +1138,37 @@ FAMILY_SCHEMA = "schema"
 FAMILY_OPENAPI = "openapi"
 FAMILY_GRAPHQL = "graphql"
 FAMILY_WSDL = "wsdl"
+FAMILY_AVRO = "avro"  # ticket a4aa2865
 FAMILY_MARKDOWN = "markdown"  # les documents : aucun objet n'en est
-FAMILIES = (FAMILY_SCHEMA, FAMILY_OPENAPI, FAMILY_GRAPHQL, FAMILY_WSDL, FAMILY_MARKDOWN)
+# Les diagrammes (ticket ee2949c2) : aucun objet n'en est non plus.
+FAMILY_PLANTUML = "plantuml"
+FAMILY_MERMAID = "mermaid"
+DIAGRAM_FAMILIES = (FAMILY_PLANTUML, FAMILY_MERMAID)
+FAMILIES = (
+    FAMILY_SCHEMA,
+    FAMILY_OPENAPI,
+    FAMILY_GRAPHQL,
+    FAMILY_WSDL,
+    FAMILY_AVRO,
+    FAMILY_MARKDOWN,
+    *DIAGRAM_FAMILIES,
+)
 
 
 def object_family(obj: ExplorerObject) -> str:
     """« openapi » pour un objet issu d'un contrat OpenAPI (parseur openapi,
-    contrat trouvé dans une source Git), « graphql » / « wsdl » pour un
-    contrat GraphQL ou WSDL (ticket e98c93a1), « schema » pour tout autre."""
+    contrat trouvé dans une source Git), « graphql » / « wsdl » / « avro » pour
+    un contrat GraphQL ou WSDL (ticket e98c93a1) ou Avro (ticket a4aa2865),
+    « schema » pour tout autre."""
     if obj.parser.startswith("openapi"):
         return FAMILY_OPENAPI
-    if obj.parser in (FAMILY_GRAPHQL, FAMILY_WSDL):
+    if obj.parser in (FAMILY_GRAPHQL, FAMILY_WSDL, FAMILY_AVRO):
         return obj.parser
     return FAMILY_SCHEMA
 
 
 def object_matches(obj: ExplorerObject, criteria: SearchCriteria) -> bool:
-    needle = criteria.text.strip().casefold()
-    if needle and needle not in obj.title.casefold() and needle not in obj.file.casefold():
+    if not text_matches(query_words(criteria.text), (obj.title, obj.file)):
         return False
     if criteria.tag and not any(t.tag == criteria.tag for t in obj.tags):
         return False
@@ -1157,6 +1237,43 @@ def search_objects(
     return found
 
 
+def contract_matches(contract: ExplorerContract, criteria: SearchCriteria) -> bool:
+    """Un contrat complet ne répond qu'au texte (et à la famille, son format) : tag,
+    visibilité, type et état sont des propriétés d'objets, qu'un contrat n'a pas —
+    un de ces critères posé, aucun contrat ne remonte."""
+    words = query_words(criteria.text)
+    if not words:
+        return False
+    if (
+        criteria.tag
+        or criteria.visibilities
+        or criteria.kind
+        or criteria.badge
+        or criteria.changed
+        or criteria.hide_excluded
+    ):
+        return False
+    if criteria.family and contract.format != criteria.family:
+        return False
+    fields = (contract.source, contract.title, contract.version, contract.path)
+    return text_matches(words, fields)
+
+
+def search_contracts(
+    index: SourceIndex, criteria: SearchCriteria, path: str = ""
+) -> list[tuple[str, ExplorerContract]]:
+    """Contrats complets de la portée (dossier `path` et sous-dossiers) trouvés par
+    le texte (Gael, 02/12/2026 : rechercher sur les noms des contrats d'origine)."""
+    prefix = f"{path}/" if path else ""
+    return [
+        (folder, contract)
+        for folder in sorted(index.folders)
+        if not path or folder == path or folder.startswith(prefix)
+        for contract in index.folders[folder].contracts
+        if contract_matches(contract, criteria)
+    ]
+
+
 def match_counts(index: SourceIndex, criteria: SearchCriteria) -> dict[str, int]:
     """Objets correspondant aux critères par dossier, sous-dossiers compris
     (« » = toute la source). Sert à l'arbre filtré : un dossier absent n'a aucun
@@ -1164,7 +1281,10 @@ def match_counts(index: SourceIndex, criteria: SearchCriteria) -> dict[str, int]
     Toute la source, sans limite : l'arbre dit OÙ sont les objets trouvés."""
     counts: dict[str, int] = {}
     for path, folder in index.folders.items():
-        own = sum(1 for o in folder.objects if object_matches(o, criteria))
+        # Les contrats trouvés comptent aussi : l'arbre filtré mène à eux.
+        own = sum(1 for o in folder.objects if object_matches(o, criteria)) + sum(
+            1 for c in folder.contracts if contract_matches(c, criteria)
+        )
         if not own:
             continue
         current: str | None = path

@@ -1,32 +1,67 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { api } from '../apiClient'
+import type { SecretRow as SecretData } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader, SettingsCrumb } from '../components/PageHeader'
 
-type SecretItem = {
-  slug: string
-  label: string
-  category: string
-  updated_at: string
-  used_by: number
+// Deux écrans, les mêmes gestes (ticket 8b109524) : les secrets sans propriétaire, que
+// l'administrateur gère et peut partager avec tout le monde (`admin`), et « Mes secrets »,
+// ceux de la personne connectée (`mine`). Seule l'adresse de l'API change.
+type Scope = 'admin' | 'mine'
+
+/** `used_by` : le nombre d'objets de l'application qui désignent le secret (administrateur). */
+type SecretItem = SecretData & { used_by?: number }
+
+const SOURCES = {
+  admin: {
+    queryKey: ['secrets'],
+    list: () => api.listSecrets(),
+    create: api.createSecret,
+    replaceValue: api.replaceSecretValue,
+    rename: api.updateSecretLabel,
+    remove: api.deleteSecret,
+  },
+  mine: {
+    // Sous « secrets » : une création faite ailleurs (bouton « + ») rafraîchit aussi la liste.
+    queryKey: ['secrets', 'mine'],
+    list: api.listMySecrets,
+    create: api.createMySecret,
+    replaceValue: api.replaceMySecretValue,
+    rename: api.updateMySecretLabel,
+    remove: api.deleteMySecret,
+  },
 }
 
 // Secret Listmonk (ticket 5d38be0c) : un utilisateur d'API et un jeton, saisis à part,
 // que le serveur range ensemble.
 const USER_TOKEN = 'user_token'
 
+/** Les libellés des deux champs d'une catégorie « user_token » : ceux d'une catégorie qui a
+ * les siens (client OAuth2, ticket 9f2bbf44 : identifiant et secret du client), sinon
+ * « Utilisateur d'API » et « Jeton ». */
+function pairLabels(t: TFunction, category: string) {
+  return {
+    user: t(`secretApiUser_${category}`, { defaultValue: t('secretApiUser') }),
+    value: t(`secretApiToken_${category}`, { defaultValue: t('secretApiToken') }),
+    hint: t(`secretApiUserHint_${category}`, { defaultValue: t('secretApiUserHint') }),
+  }
+}
+
 function SecretRow({
+  scope,
   secret,
   categoryName,
   pair,
   invalidate,
   onError,
 }: {
+  scope: Scope
   secret: SecretItem
   categoryName: string
   /** La catégorie se saisit en deux champs (utilisateur d'API et jeton). */
@@ -35,6 +70,8 @@ function SecretRow({
   onError: (err: unknown) => void
 }) {
   const { t } = useTranslation()
+  const source = SOURCES[scope]
+  const labels = pairLabels(t, secret.category)
   const [label, setLabel] = useState(secret.label)
   const [newValue, setNewValue] = useState('')
   const [newUser, setNewUser] = useState('')
@@ -42,12 +79,18 @@ function SecretRow({
   const [confirming, setConfirming] = useState(false)
 
   const rename = useMutation({
-    mutationFn: () => api.updateSecretLabel(secret.slug, label.trim()),
+    mutationFn: () => source.rename(secret.slug, label.trim()),
+    onSuccess: invalidate,
+    onError,
+  })
+  // Partagé : toute personne connectée peut choisir le secret, sans jamais voir sa valeur.
+  const share = useMutation({
+    mutationFn: (shared: boolean) => api.setSecretShared(secret.slug, shared),
     onSuccess: invalidate,
     onError,
   })
   const replaceValue = useMutation({
-    mutationFn: () => api.replaceSecretValue(secret.slug, newValue, pair ? newUser : undefined),
+    mutationFn: () => source.replaceValue(secret.slug, newValue, pair ? newUser : undefined),
     onSuccess: () => {
       setNewValue('')
       setNewUser('')
@@ -56,7 +99,7 @@ function SecretRow({
     onError,
   })
   const remove = useMutation({
-    mutationFn: () => api.deleteSecret(secret.slug),
+    mutationFn: () => source.remove(secret.slug),
     onSuccess: invalidate,
     onError: (err: unknown) => {
       setConfirming(false)
@@ -89,15 +132,30 @@ function SecretRow({
         </div>
       </td>
       <td>{categoryName}</td>
-      <td>{t('usedByValue', { count: secret.used_by })}</td>
+      {scope === 'admin' ? (
+        <>
+          <td>{t('usedByValue', { count: secret.used_by ?? 0 })}</td>
+          <td>
+            <label className="check" title={t('secretSharedHint')}>
+              <input
+                type="checkbox"
+                checked={secret.shared}
+                disabled={share.isPending}
+                onChange={(e) => share.mutate(e.target.checked)}
+              />
+              {t('secretSharedWithAll')}
+            </label>
+          </td>
+        </>
+      ) : null}
       <td>
         {/* Un champ et ses boutons : alignés sur le champ, comme la colonne du libellé. */}
         <div className="field-inline">
           {pair ? (
             <input
               className="input"
-              aria-label={t('secretApiUser')}
-              placeholder={t('secretApiUser')}
+              aria-label={labels.user}
+              placeholder={labels.user}
               value={newUser}
               onChange={(e) => setNewUser(e.target.value)}
             />
@@ -105,7 +163,7 @@ function SecretRow({
           <input
             type="password"
             className="input"
-            aria-label={pair ? t('secretApiToken') : t('newValuePlaceholder')}
+            aria-label={pair ? labels.value : t('newValuePlaceholder')}
             placeholder={t('newValuePlaceholder')}
             value={newValue}
             onChange={(e) => setNewValue(e.target.value)}
@@ -147,8 +205,20 @@ function SecretRow({
   )
 }
 
+/** Les secrets de l'application, gérés par l'administrateur des secrets. */
 export function SecretsPage() {
+  return <SecretsScreen scope="admin" />
+}
+
+/** « Mes secrets » : ceux de la personne connectée, ouverts à tous sans capacité. */
+export function MySecretsPage() {
+  return <SecretsScreen scope="mine" />
+}
+
+function SecretsScreen({ scope }: { scope: Scope }) {
   const { t } = useTranslation()
+  const source = SOURCES[scope]
+  const mine = scope === 'mine'
   const queryClient = useQueryClient()
   const [messages, setMessages] = useState<string[]>([])
   const [creating, setCreating] = useState(false)
@@ -167,7 +237,11 @@ export function SecretsPage() {
   const [category, setCategory] = useState('')
   const [value, setValue] = useState('')
 
-  const list = useQuery({ queryKey: ['secrets'], queryFn: () => api.listSecrets() })
+  const list = useQuery<{
+    secrets: SecretItem[]
+    categories: Record<string, string>
+    category_inputs: Record<string, string>
+  }>({ queryKey: source.queryKey, queryFn: source.list })
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['secrets'] })
   const onError = (err: unknown) => setMessages(errorMessages(t, err))
 
@@ -175,12 +249,13 @@ export function SecretsPage() {
   const defaultCategory = category || Object.keys(categories)[0] || ''
   const inputs = list.data?.category_inputs ?? {}
   const isPair = inputs[defaultCategory] === USER_TOKEN
+  const pairLabel = pairLabels(t, defaultCategory)
 
   const create = useMutation({
     // La catégorie AFFICHÉE (la première par défaut) : sans toucher la liste,
     // `category` est vide et le serveur refuserait.
     mutationFn: () =>
-      api.createSecret({
+      source.create({
         slug: pair.finalSlug,
         label: pair.label,
         category: defaultCategory,
@@ -198,9 +273,9 @@ export function SecretsPage() {
   return (
     <main>
       <PageHeader
-        breadcrumb={<SettingsCrumb />}
-        title={t('secretsTitle')}
-        subtitle={t('secretsIntro')}
+        breadcrumb={mine ? undefined : <SettingsCrumb />}
+        title={t(mine ? 'mySecretsTitle' : 'secretsTitle')}
+        subtitle={t(mine ? 'mySecretsIntro' : 'secretsIntro')}
         actions={
           <CreateButton open={creating} onOpen={openCreate}>
             {t('newSecretButton')}
@@ -240,15 +315,15 @@ export function SecretsPage() {
               {isPair ? (
                 <div className="field">
                   <label className="field-label" htmlFor="api-user">
-                    {t('secretApiUser')}
+                    {pairLabel.user}
                   </label>
                   <input id="api-user" className="input" autoComplete="off" value={apiUser} onChange={(e) => setApiUser(e.target.value)} />
-                  <span className="field-hint">{t('secretApiUserHint')}</span>
+                  <span className="field-hint">{pairLabel.hint}</span>
                 </div>
               ) : null}
               <div className="field">
                 <label className="field-label" htmlFor="value">
-                  {isPair ? t('secretApiToken') : t('valueLabel')}
+                  {isPair ? pairLabel.value : t('valueLabel')}
                 </label>
                 <input
                   id="value"
@@ -277,7 +352,12 @@ export function SecretsPage() {
                   <th>{t('colSlug')}</th>
                   <th>{t('colLabel')}</th>
                   <th>{t('colCategory')}</th>
-                  <th>{t('colUsedBy')}</th>
+                  {mine ? null : (
+                    <>
+                      <th>{t('colUsedBy')}</th>
+                      <th>{t('colShared')}</th>
+                    </>
+                  )}
                   <th>{t('colActions')}</th>
                 </tr>
               </thead>
@@ -285,6 +365,7 @@ export function SecretsPage() {
                 {list.data.secrets.map((s) => (
                   <SecretRow
                     key={s.slug}
+                    scope={scope}
                     secret={s}
                     categoryName={categories[s.category] ?? s.category}
                     pair={inputs[s.category] === USER_TOKEN}
@@ -299,7 +380,7 @@ export function SecretsPage() {
             </table>
           </div>
         ) : (
-          <div className="empty-note">{t('noSecrets')}</div>
+          <div className="empty-note">{t(mine ? 'noMySecrets' : 'noSecrets')}</div>
         )}
       </div>
 

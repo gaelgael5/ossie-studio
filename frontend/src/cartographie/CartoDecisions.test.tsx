@@ -47,8 +47,8 @@ const DECISIONS = [
   decision('DMN-PLAT', 'Dish', { unattached_inputs: 2 }),
 ]
 const OBJECTS = [
-  { key: 'DEC-REMISE', name: 'Remise', archimate: 'BusinessProcess', details: 'dmn', type: 'decision' },
-  { key: 'PRC-VENTE', name: 'Vente', archimate: 'BusinessProcess', details: 'bpmn', type: 'processus' },
+  { key: 'DEC-REMISE', name: 'Remise', archimate: 'BusinessProcess', details: ['dmn'], type: 'decision' },
+  { key: 'PRC-VENTE', name: 'Vente', archimate: 'BusinessProcess', details: ['bpmn'], type: 'processus' },
 ].map((o) => ({ ...o, ref: `${o.type}/${o.key}`, type_title: 'T', excerpt: '', properties: [], relations: 0, is_relation: false, source: null, target: null, path: 'p', dates: null, state: null }))
 
 const CHECK = {
@@ -197,6 +197,25 @@ describe('Cartographie — écran Décisions (ticket c5a78542)', () => {
     expect(screen.queryByRole('button', { name: '⇪ Importer un fichier DMN' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Nouvelle décision' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
+    // Ni droit de modifier, ni droit d'écrire les thèmes : pas de menu « … » (ticket c3b4d25d).
+    expect(screen.queryByRole('button', { name: 'Actions de la décision' })).not.toBeInTheDocument()
+  })
+
+  it('« … » propose « Ajouter dans un thème » avec le seul droit d’écrire les thèmes (ticket c3b4d25d)', async () => {
+    const calls = setup({ capabilities: ['cartographie:read', 'themes:write'] })
+    await screen.findByRole('link', { name: 'Remise client' })
+    const user = userEvent.setup()
+    const remise = card('Remise client')
+    await user.click(within(remise).getByRole('button', { name: 'Actions de la décision' }))
+    // La seule entrée : pas de « Supprimer » sans le droit de modifier la cartographie.
+    expect(within(remise).getAllByRole('menuitem')).toHaveLength(1)
+    await user.click(within(remise).getByRole('menuitem', { name: 'Ajouter dans un thème' }))
+    expect(await screen.findByRole('dialog', { name: 'Ajouter « Remise client » dans un thème' })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.path === '/api/spaces/s1/branches/b1/themes/-/appartenances?type=decision&id=DMN-REMISE'),
+      ).toBe(true),
+    )
   })
 
   it('la page d’une décision en lecture : badge « lecture seule », ni rattachement ni enregistrement', async () => {

@@ -60,6 +60,25 @@ disque (cache de build, images détaggées) au plus une fois par semaine.
 Journal de chaque passage : `logs/dev-deploy-*.log` ; le déploiement va au
 bout même si la session SSH tombe.
 
+### Mesures de lecture sur une machine de test
+
+Chaque lecture du backend émet un événement `read_timing` (durée totale et durée
+de chaque étape). `scripts/read_timing_report.py` (Python, bibliothèque standard)
+les résume par écran ou primitive, depuis le poste de développement et en
+lecture seule (`docker logs` du conteneur backend, par SSH). Depuis la bascule raw,
+la lecture du raw des sources en base est l'étape `raw_db` (une campagne d'avant la
+bascule n'en a pas : le raw s'y lisait dans Git) :
+
+```bash
+python3 scripts/read_timing_report.py --host test1 --since 30m          # tableau
+python3 scripts/read_timing_report.py --host test1 --since 30m --json > avant.json
+python3 scripts/read_timing_report.py --file avant.log                  # rejouer un journal
+```
+
+Déroulé d'une campagne (avant / après), format JSON et codes de sortie :
+`python3 scripts/read_timing_report.py --help`. Le journal du conteneur disparaît
+au déploiement suivant : recueillir la campagne avant de redéployer.
+
 ## Images publiées (CI)
 
 Le workflow `.github/workflows/images.yml` construit les deux images (`backend`,

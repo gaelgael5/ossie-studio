@@ -9,14 +9,13 @@ import { useWorkspace } from '../workspace'
 import { DraftBar, DraftViewSelect, draftQuery } from './DraftBar'
 import { useBranchHead } from '../useBranchHead'
 import { Brand } from './Brand'
+import { CompanionDock } from '../companion/CompanionDock'
+import { CompanionToggle } from '../companion/CompanionToggle'
+import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
+import { COMPANION_PERSONALIZATION_PATH } from '../companion/personalization/paths'
+import { ABOUT_NAV, SETTINGS_NAV, SETTINGS_PATH, type NavItem } from './settingsNav'
+import { OutdatedWatchesIndicator } from './BranchWatch'
 
-/** Un item du menu principal. `to` absent = module pas encore construit. */
-interface NavItem {
-  key: string
-  to?: string
-  capability?: string
-  prefix: string
-}
 
 /** Un bloc du menu principal : un menu déroulant qui regroupe des items. */
 interface NavGroup {
@@ -33,14 +32,20 @@ const MAIN_NAV: NavEntry[] = [
   { key: 'navSpaces', to: '/spaces', capability: 'spaces:read', prefix: '/spaces' },
   // Juste après « Espaces » (Gael, epic « Référentiels »).
   { key: 'navReferentiels', to: '/referentiels', capability: 'referentiels:read', prefix: '/referentiels' },
-  // Juste après « Référentiels » (Gael, 01/12/2026 : « passe le menu cartographie après
-  // le menu Référentiels »).
+  // Définitions d'entreprise (epic b4ec4298, ticket 2b3be079) : une entrée propre, au
+  // même niveau que Référentiels, Cartographie et Contrats ; juste après « Référentiels »
+  // (Gael, 03/12/2026 : « passe le menu Définitions après le menu référentiels »).
+  { key: 'navDefinitions', to: '/definitions', capability: 'definitions:read', prefix: '/definitions' },
+  // Après « Référentiels » (Gael, 01/12/2026 : « passe le menu cartographie après
+  // le menu Référentiels »), puis « Définitions » intercalé le 03/12/2026.
   // Des écrans indépendants sous « Cartographie ▾ » (ticket 1bea81d8, Gael).
   {
     key: 'navCartographie',
     items: [
       { key: 'cartoTabTypes', to: '/cartographie/types', capability: 'cartographie:read', prefix: '/cartographie/types' },
       { key: 'cartoTabObjects', to: '/cartographie/objets', capability: 'cartographie:read', prefix: '/cartographie/objets' },
+      // « Liaisons » (ticket 12fd37ad) n'est plus au menu : un bouton de la liste des types y
+      // mène (Gael, 03/12/2026).
       { key: 'cartoTabModels', to: '/cartographie/modeles', capability: 'cartographie:read', prefix: '/cartographie/modeles' },
       // Les diagrammes de séquence, juste après les modèles (epic « Cartographie —
       // diagrammes de séquence »).
@@ -63,27 +68,16 @@ const MAIN_NAV: NavEntry[] = [
   // Espace Contrats (epic « Contrats », ticket 872a2cd7) : après les Modèles
   // (la Cartographie est remontée après les Référentiels le 01/12/2026).
   { key: 'navContrats', to: '/contrats', capability: 'contrats:read', prefix: '/contrats' },
+  // Espace Documentation (epic 7609b4d5, ticket ecd59686. Gael, 04/12/2026 : « ajouter un
+  // espace documentation dans les menus principaux ») : après les Contrats, dont il
+  // montrera aussi les documents.
+  { key: 'navDocumentation', to: '/documentation', capability: 'documentation:read', prefix: '/documentation' },
+  // Thèmes (epic « Thèmes », ticket eae7f3df) : des répertoires thématiques de raccourcis
+  // vers la cartographie et la documentation — juste après la Documentation.
+  { key: 'navThemes', to: '/themes', capability: 'themes:read', prefix: '/themes' },
   { key: 'navGovernance', to: '/governance/tags', capability: 'governance:read', prefix: '/governance' },
 ]
 
-// Regroupées sous « Réglages » (menu déroulant).
-const SETTINGS_NAV: NavItem[] = [
-  { key: 'navParameters', to: '/parametres', capability: 'settings:read', prefix: '/parametres' },
-  { key: 'navSecrets', to: '/secrets', capability: 'secrets:read', prefix: '/secrets' },
-  // Serveur de mail Listmonk (epic Inscription, ticket 97b00ec2).
-  { key: 'navMailServer', to: '/serveur-mail', capability: 'settings:read', prefix: '/serveur-mail' },
-  // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
-  { key: 'navSignup', to: '/inscriptions', capability: 'settings:read', prefix: '/inscriptions' },
-  { key: 'navConnectors', to: '/oidc/connectors', capability: 'oidc:read', prefix: '/oidc' },
-  { key: 'navForges', to: '/forges', capability: 'connections:read', prefix: '/forges' },
-  { key: 'navParsingPlugins', to: '/parsing', capability: 'parsing:read', prefix: '/parsing' },
-  { key: 'navProfiles', to: '/profiles', capability: 'profiles:read', prefix: '/profiles' },
-  { key: 'navTeams', to: '/teams', capability: 'users:read', prefix: '/teams' },
-  { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users' },
-  { key: 'navAgentProfiles', to: '/agent-profiles', capability: 'agent_profiles:read', prefix: '/agent-profiles' },
-  { key: 'navApiKeys', to: '/api-keys', capability: 'api_keys:read', prefix: '/api-keys' },
-  { key: 'navHistory', to: '/historique', capability: 'audit:read', prefix: '/historique' },
-]
 
 export function Layout({ children }: { children: ReactNode }) {
   const session = useSession()
@@ -103,25 +97,61 @@ export function Layout({ children }: { children: ReactNode }) {
     )
   }
 
-  const can = (capability?: string) => !capability || caps.includes(capability)
+  const can = (capability?: string | string[]) =>
+    !capability || (Array.isArray(capability) ? capability : [capability]).some((c) => caps.includes(c))
 
   return (
-    <div className="app-shell">
-      <AppNav userEmail={user.email} can={can} />
-      <div className="page">
-        <BranchDraftBar />
-        {children}
-      </div>
+    <CompanionProvider email={user.email}>
+      <AppShell>
+        <AppNav userEmail={user.email} can={can} />
+        <CompanionDock>
+          <div className="page">
+            <BranchDraftBar />
+            <SettingsBackLink />
+            {children}
+          </div>
+        </CompanionDock>
+      </AppShell>
+    </CompanionProvider>
+  )
+}
+
+/**
+ * Sur une page de réglage ouverte à part (pas en place sur la page « Réglages ») : un
+ * bouton de retour vers les réglages (Gael, 04/12/2026 : « dans la page on doit avoir un
+ * bouton de retour vers la page des réglages »). Posé ici une fois pour toutes ; seulement
+ * sur la page d'entrée du réglage, pas sur ses sous-pages, qui ont leur propre retour.
+ */
+function SettingsBackLink() {
+  const { t } = useTranslation()
+  const { pathname } = useLocation()
+  const own = SETTINGS_NAV.some((item) => !item.section && item.to === pathname.replace(/\/$/, ''))
+  if (!own) return null
+  return (
+    <div className="settings-back">
+      <Link to={SETTINGS_PATH} className="btn btn-sm">
+        {t('settingsBack')}
+      </Link>
     </div>
   )
+}
+
+/** Volet du compagnon ouvert : la fenêtre se partage, chaque côté défile seul. */
+function AppShell({ children }: { children: ReactNode }) {
+  const companion = useCompanion()
+  return <div className={`app-shell${companion?.open ? ' app-shell-docked' : ''}`}>{children}</div>
 }
 
 // Pages sans rapport avec le contenu d'une branche : les Réglages (globaux) et
 // les pages personnelles. La barre du brouillon et de la publication n'y a pas
 // de sens ; elle n'y est pas affichée.
 const OUTSIDE_BRANCH_PREFIXES = [
-  ...SETTINGS_NAV.map((item) => item.prefix),
+  SETTINGS_PATH,
+  ...SETTINGS_NAV.filter((item) => !item.branch).map((item) => item.prefix),
+  ...ABOUT_NAV.map((item) => item.prefix),
   '/agent-connections',
+  '/mes-secrets',
+  COMPANION_PERSONALIZATION_PATH,
   '/oauth/consent',
 ]
 
@@ -209,7 +239,7 @@ function AppNav({
   can,
 }: {
   userEmail: string
-  can: (capability?: string) => boolean
+  can: (capability?: string | string[]) => boolean
 }) {
   const { t } = useTranslation()
   const location = useLocation()
@@ -217,6 +247,7 @@ function AppNav({
   const queryClient = useQueryClient()
   const [userOpen, setUserOpen] = useState(false)
   const branchDraft = useBranchDraft()
+  const companion = useCompanion()
   const userRef = useRef<HTMLDivElement>(null)
 
   // Fermer le menu de l'utilisateur au changement de route.
@@ -242,7 +273,10 @@ function AppNav({
   })
 
   const isActive = (prefix: string) => location.pathname.startsWith(prefix)
-  const settingsItems = SETTINGS_NAV.filter((item) => can(item.capability))
+  // Plus de menu « Réglages » dans le bandeau (Gael, 04/12/2026) : un lien du menu de
+  // l'utilisateur mène à la page qui les rassemble tous.
+  const hasSettings = SETTINGS_NAV.some((item) => can(item.capability))
+  const aboutItems = ABOUT_NAV.filter((item) => item.to && can(item.capability))
 
   return (
     <nav className="topnav" aria-label={t('appName')}>
@@ -279,12 +313,12 @@ function AppNav({
             </Link>
           )
         })}
-        {settingsItems.length > 0 ? (
-          <NavDropdown label={t('navSettings')} items={settingsItems} isActive={isActive} />
-        ) : null}
       </div>
       <div className="topnav-right">
         <WorkspaceChips />
+        {/* Sources et espaces à mettre à jour (ticket ccb505f1), caché à zéro. */}
+        <OutdatedWatchesIndicator />
+        <CompanionToggle />
         {branchDraft.shown ? (
           <DraftViewSelect spaceId={branchDraft.spaceId as string} branchId={branchDraft.branchId as string} />
         ) : null}
@@ -324,6 +358,35 @@ function AppNav({
               <Link to="/agent-connections" role="menuitem" onClick={() => setUserOpen(false)}>
                 {t('navAgentConnections')}
               </Link>
+              {/* Personnalisation du compagnon (ticket 89ec7140) : absente sans compagnon accepté. */}
+              {companion?.companion ? (
+                <Link to={COMPANION_PERSONALIZATION_PATH} role="menuitem" onClick={() => setUserOpen(false)}>
+                  {t('navCompanionPersonalization')}
+                </Link>
+              ) : null}
+              <Link to="/mes-secrets" role="menuitem" onClick={() => setUserOpen(false)}>
+                {t('navMySecrets')}
+              </Link>
+              {hasSettings ? (
+                <Link to={SETTINGS_PATH} role="menuitem" onClick={() => setUserOpen(false)}>
+                  {t('navSettings')}
+                </Link>
+              ) : null}
+              {/* Bloc « À propos » (Gael, 04/12/2026) : Historique et Licences, qui ne sont
+                  pas des réglages. Les Licences sont ouvertes à tous : le bloc n'est jamais vide. */}
+              {aboutItems.length > 0 ? (
+                <>
+                  <hr className="menu-sep" />
+                  <div className="menu-section-title" role="presentation">
+                    {t('navAbout')}
+                  </div>
+                  {aboutItems.map((item) => (
+                    <Link key={item.key} to={item.to as string} role="menuitem" onClick={() => setUserOpen(false)}>
+                      {t(item.key)}
+                    </Link>
+                  ))}
+                </>
+              ) : null}
               {/* La langue vit dans le menu de l'utilisateur (ticket bce4852a, Gael :
                   « tu bascules le menu de langue dans le menu utilisateur »). Avant
                   connexion, elle reste dans le bandeau simple. */}
@@ -348,7 +411,7 @@ function AppNav({
   )
 }
 
-/** Un menu déroulant du menu principal (bloc « Collecte », « Réglages ») : actif
+/** Un menu déroulant du menu principal (bloc « Collecte », « Cartographie ») : actif
  * quand une de ses pages est ouverte ; se ferme au changement de page et au clic
  * en dehors. */
 function NavDropdown({

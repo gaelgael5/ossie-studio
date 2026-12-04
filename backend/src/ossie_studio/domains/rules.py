@@ -14,9 +14,9 @@ l'écriture d'un domaine ; ils passent dans le journal de validation :
 - asset référencé par un dataset et absent de `sources/<source>/assets/` :
   **avertissement**, jamais un blocage — choix de Gael (bug 206d434c : « seulement
   le dire »). Le message dit comment résoudre ;
-- asset présent mais dont l'objet raw a disparu (orphelin) : **avertissement**, les
-  datasets nommés (ticket 108a4a81, suite de f4cf2f77 : le dataset est gardé tel
-  quel) ;
+- asset présent mais dont l'objet raw a disparu (orphelin : absent du raw de
+  l'espace, en base, ticket 8e38a05e) : **avertissement**, les datasets nommés
+  (ticket 108a4a81, suite de f4cf2f77 : le dataset est gardé tel quel) ;
 - lien de référentiel cassé ou partiel sur un champ d'un dataset **manuel** :
   **avertissement** (ticket 108a4a81). Celui d'un dataset dérivé vient de son
   asset et est signalé sur l'asset.
@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ossie_studio.domains.documents import (
     DOMAINS_DIR,
@@ -40,9 +41,11 @@ from ossie_studio.domains.documents import (
 )
 from ossie_studio.domains.links import field_link_views
 from ossie_studio.drafts.validation import VALIDATION_RULES, Finding, _digest
-from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.paths import ASSETS_DIR, SOURCES_DIR
 from ossie_studio.sources.referentiel_links import OK, read_targets
+
+if TYPE_CHECKING:
+    from ossie_studio.sources.raw_reads import RawState
 
 # Préfixes des avertissements de lecture (`Domain.warnings`) qui sont des
 # entrées orphelines du `.extend.yaml`, et non une invalidité du document.
@@ -50,7 +53,19 @@ _ORPHANS = ("extend_orphan_dataset", "extend_orphan_reference", "extend_orphan_m
 
 
 class DomainRule:
+    """Lit le raw de l'espace pour les assets orphelins : non liée à l'état raw de la
+    passe (`bind`), elle ne les signale pas."""
+
     name = "domain"
+
+    def __init__(self, raw: RawState | None = None) -> None:
+        self.raw = raw
+
+    def raw_wanted(self, view: Path) -> dict[str, set[str]]:
+        return {}  # la présence des objets suffit
+
+    def bind(self, raw: RawState) -> DomainRule:
+        return DomainRule(raw)
 
     def check(self, view: Path) -> list[Finding]:
         out: list[Finding] = []
@@ -99,12 +114,14 @@ class DomainRule:
                             {"domain": domain.label or domain.name, "count": str(len(missing)),
                              "assets": ", ".join(missing)}, fingerprint)
                 )  # fmt: skip
+            raw = self.raw
             orphans = sorted(
                 ds.name
                 for ds in domain.datasets
                 if ds.asset is not None
+                and raw is not None
                 and (assets / ds.asset.source / ASSETS_DIR / ds.asset.path).is_file()
-                and not (assets / ds.asset.source / RAW_DIR / ds.asset.path).is_file()
+                and not raw.has(ds.asset.source, ds.asset.path)
             )
             if orphans:
                 listed = ", ".join(orphans)

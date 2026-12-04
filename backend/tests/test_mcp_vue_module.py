@@ -1,7 +1,11 @@
 """Le type de document en lecture seule « vue_module » (epic « Primitives MCP — lectures
 communes », ticket 34bfd05b) : la personnalisation d'affichage d'un module
 (`<clé du module>.view.yaml`), lue telle que l'Explorateur la dessine ; jamais écrite
-par un agent (l'écran choisit les ancres, la collecte tient les liens)."""
+par un agent (l'écran choisit les ancres, les liens viennent du module collecté).
+
+Depuis la bascule (ticket 1e5b3664), les ancres choisies vivent dans le dépôt, sous
+`sources/<source>/views/` ; les liens se calculent depuis le module en base. Un
+`.view.yaml` resté sous `raw/` (dépôt ou base) n'est pas lu."""
 
 # L'espace de test de la cartographie applicative (fixture `space`) est repris tel quel :
 # ses paramètres portent le nom de la fixture importée.
@@ -16,13 +20,17 @@ import asyncpg
 from fastapi import FastAPI
 
 from ossie_studio.doc_index.extract import index_file
+from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface import write_guide
 from ossie_studio.mcp_surface.caller import McpCaller
 from ossie_studio.parsers.application import DEFAULT_LINK, module_key, view_file
 from ossie_studio.parsers.conventions import dump_schema, schema_file
 from tests.mcp_helpers import call_tool
+from tests.raw_helpers import collect_raw
 from tests.space_fixture import ApiSpace, forge_edit
 from tests.test_mcp_application import AGENT, KEY, PROJECTS, RAW, space  # noqa: F401
+
+VIEWS = "sources/boutique/views"
 
 API = module_key(PROJECTS["Api"])
 INFRA = module_key(PROJECTS["Infra"])
@@ -32,16 +40,19 @@ APPLICATION_ID = schema_file(module_key(PROJECTS["Application"]))
 BOTTOM = {"side": "bottom", "at": 0.25}
 
 
-def _views(space: ApiSpace) -> None:
-    """Api : une ancre choisie vers Application, pas d'entrée vers Domain ; Worker : tout
-    en `auto` ; Infra : pas de fichier."""
+API_VIEW = dump_schema({"links": {APPLICATION_ID: {"from": BOTTOM, "to": "auto"}}})
+
+
+async def _views(app: FastAPI, space: ApiSpace) -> None:
+    """Api : une ancre choisie vers Application, pas d'entrée vers Domain ; Worker : un
+    fichier d'avant la bascule, tout en `auto` ; Infra : pas de fichier. Travail humain,
+    dans le dépôt de l'espace sous `views/` (ticket 1e5b3664)."""
+    del app
     forge_edit(
         space,
         {
-            f"{RAW}/{view_file(API)}": dump_schema(
-                {"links": {APPLICATION_ID: {"from": BOTTOM, "to": "auto"}}}
-            ),
-            f"{RAW}/{view_file(WORKER)}": dump_schema({"links": {DOMAIN_ID: DEFAULT_LINK}}),
+            f"{VIEWS}/{view_file(API)}": API_VIEW,
+            f"{VIEWS}/{view_file(WORKER)}": dump_schema({"links": {DOMAIN_ID: DEFAULT_LINK}}),
         },
     )
 
@@ -70,10 +81,11 @@ async def test_lire_les_ancres_choisies_et_auto_pour_les_autres(
     app: FastAPI, space: ApiSpace
 ) -> None:
     """Critère 1 : les ancres enregistrées, et `auto` pour un lien sans entrée."""
-    _views(space)
+    await _views(app, space)
     error, data = await _read(app, space, API)
     assert not error, data
-    assert data["path"] == f"{RAW}/{view_file(API)}" and data["version"]
+    assert data["path"] == f"{VIEWS}/{view_file(API)}"
+    assert data["version"] == git_blob_sha(API_VIEW.encode("utf-8"))
     assert data["identity"] == {"source": "boutique", "module": API}
     # Les liens du module vers les modules de la source (le projet externe n'en a pas).
     assert data["content"] == {
@@ -92,7 +104,7 @@ async def test_un_module_sans_vue_rend_tout_en_auto(app: FastAPI, space: ApiSpac
     error, data = await _read(app, space, INFRA)
     assert not error, data
     assert data["content"] == {"links": {DOMAIN_ID: DEFAULT_LINK}}
-    assert data["path"] == f"{RAW}/{view_file(INFRA)}" and data["version"] == ""
+    assert data["path"] == f"{VIEWS}/{view_file(INFRA)}" and data["version"] == ""
     # Un module inconnu, une clé qui n'est pas celle d'un module.
     error, body = await _read(app, space, "module-inconnu")
     assert error and body["error"] == "document_not_found"
@@ -101,7 +113,7 @@ async def test_un_module_sans_vue_rend_tout_en_auto(app: FastAPI, space: ApiSpac
 
 
 async def test_une_vue_illisible_est_signalee(app: FastAPI, space: ApiSpace) -> None:
-    forge_edit(space, {f"{RAW}/{view_file(API)}": "links: [ouvert\n"})
+    forge_edit(space, {f"{VIEWS}/{view_file(API)}": "links: [ouvert\n"})
     error, body = await _read(app, space, API)
     assert error and body["error"] == "view_invalid"
     assert body["aide"] == {"primitive": "describe_standard", "standard": "vue-module"}
@@ -109,7 +121,7 @@ async def test_une_vue_illisible_est_signalee(app: FastAPI, space: ApiSpace) -> 
 
 async def test_lister_les_modules_aux_ancres_choisies(app: FastAPI, space: ApiSpace) -> None:
     """Critère 3 : seuls les modules qui ont au moins une ancre choisie."""
-    _views(space)
+    await _views(app, space)
     result = await call_tool(
         app,
         KEY,
@@ -121,13 +133,37 @@ async def test_lister_les_modules_aux_ancres_choisies(app: FastAPI, space: ApiSp
     assert api["identity"] == {"source": "boutique", "module": API}
     assert api["title"] == "Boutique.Api"
     assert (api["anchors"], api["links"]) == (1, [APPLICATION_ID])
-    assert api["path"] == f"{RAW}/{view_file(API)}" and api["version"]
+    assert api["path"] == f"{VIEWS}/{view_file(API)}"
+    assert api["version"] == git_blob_sha(API_VIEW.encode("utf-8"))
+
+
+async def test_une_vue_restee_sous_raw_est_ignoree(app: FastAPI, space: ApiSpace) -> None:
+    """Ticket 1e5b3664 (remplace « la personne l'emporte sur la base », ticket 69c297b7) :
+    un `.view.yaml` sous `raw/`, en base (collecte d'avant la bascule) ou dans le dépôt,
+    n'est lu ni par la lecture ni par la liste."""
+    await _views(app, space)
+    moved = dump_schema({"links": {DOMAIN_ID: {"from": "auto", "to": BOTTOM}}})
+    await collect_raw(app, space, {f"{RAW}/{view_file(INFRA)}": moved})
+    forge_edit(space, {f"{RAW}/{view_file(WORKER)}": moved})
+    for module in (INFRA, WORKER):
+        error, data = await _read(app, space, module)
+        assert not error, data
+        assert data["content"] == {"links": {DOMAIN_ID: DEFAULT_LINK}}
+        assert data["path"] == f"{VIEWS}/{view_file(module)}"
+    result = await call_tool(
+        app,
+        KEY,
+        "list_documents",
+        {**_ids(space), "document_type": "vue_module", "identity": {"source": "boutique"}},
+    )
+    listed = {d["identity"]["module"]: d for d in result.structured_content["documents"]}
+    assert set(listed) == {API}
 
 
 async def test_une_vue_ne_s_ecrit_pas(app: FastAPI, space: ApiSpace) -> None:
     """Critère 4 : write_documents et patch_document refusés ; le message nomme
     l'Explorateur et collect_source."""
-    _views(space)
+    await _views(app, space)
     async with app.state.pool.acquire() as conn:
         writer = await conn.fetchval(
             "INSERT INTO agent_profiles (name, primitives, all_read) VALUES ('w', $1, true) "
@@ -186,9 +222,12 @@ async def test_list_document_types_la_montre_lisible_et_non_ecrivable(
 
 
 def test_l_index_reconnait_une_vue_de_module() -> None:
-    found = index_file("sources/boutique/raw/module-boutique-api.view.yaml", b"links: {}\n")
+    found = index_file("sources/boutique/views/module-boutique-api.view.yaml", b"links: {}\n")
     [document] = found.documents
     assert (document.document_type, document.identity) == (
         "vue_module",
         {"source": "boutique", "module": "module-boutique-api"},
     )
+    # Sous raw/ : plus une vue de module (ticket 1e5b3664).
+    old = index_file("sources/boutique/raw/module-boutique-api.view.yaml", b"links: {}\n")
+    assert "vue_module" not in {d.document_type for d in old.documents}

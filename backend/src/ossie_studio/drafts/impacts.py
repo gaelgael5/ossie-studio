@@ -5,7 +5,13 @@ Décision (feature « Dépendances et section Impacts ») : un objet qui change
 peut casser ceux qui le lisent, et ça ne se corrige pas tout seul. Chaque
 impact se corrige (l'objet entre dans le brouillon) ou se marque « vérifié » ;
 la publication est bloquée tant qu'il en reste. Les règles de dépendance sont
-une **liste extensible** : la couche ontologique en ajoutera."""
+une **liste extensible** : la couche ontologique en ajoutera.
+
+Raw n'est plus dans le brouillon (epic « Raw hors du dépôt de travail », ticket
+1e5b3664) : ce qu'une collecte change pour les assets se voit dans la revue des
+changements de la curation (raw en base), plus ici. La règle « raw → asset » a donc
+disparu, et un `sources/<source>/raw/` resté dans le dépôt n'est lu par aucune règle :
+retirer ce dossier (page Publier) ne crée aucun impact."""
 
 from __future__ import annotations
 
@@ -18,6 +24,7 @@ from typing import Any, Protocol
 
 from ossie_studio.drafts.store import DraftObject
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX, load_schema
+from ossie_studio.sources.paths import is_raw_path
 
 REF_KEY = "$ref"
 
@@ -34,24 +41,6 @@ def _source_json(view: Path, folder: str) -> Iterator[Path]:
     yield from (view / "sources").glob(f"*/{folder}/*{SCHEMA_SUFFIX}")
 
 
-class RawAssetRule:
-    """Un asset curé (`sources/<s>/assets/X.schema.yaml`) dépend du raw de même
-    nom (`sources/<s>/raw/X.schema.yaml`) : même nom de fichier et même `$id`
-    (sources/curation.py)."""
-
-    name = "raw_asset"
-
-    def dependents(self, view: Path, changed: set[str]) -> dict[str, set[str]]:
-        out: dict[str, set[str]] = {}
-        for path in changed:
-            parts = path.split("/")
-            if len(parts) == 4 and parts[0] == "sources" and parts[2] == "raw":
-                asset = f"sources/{parts[1]}/assets/{parts[3]}"
-                if (view / asset).is_file():
-                    out.setdefault(asset, set()).add(path)
-        return out
-
-
 def refs_in(node: Any) -> Iterator[str]:
     if isinstance(node, dict):
         ref = node.get(REF_KEY)
@@ -65,7 +54,7 @@ def refs_in(node: Any) -> Iterator[str]:
 
 
 class RefRule:
-    """Un schéma qui contient un `$ref` vers un autre dépend de la cible. Les
+    """Un asset qui contient un `$ref` vers un autre schéma dépend de la cible. Les
     `$ref` posés par le socle désignent un fichier relatif au répertoire du
     schéma (sources/schema_resolve.py). Index inverse en un seul parcours."""
 
@@ -73,7 +62,7 @@ class RefRule:
 
     def dependents(self, view: Path, changed: set[str]) -> dict[str, set[str]]:
         out: dict[str, set[str]] = {}
-        for file in [*_source_json(view, "raw"), *_source_json(view, "assets")]:
+        for file in _source_json(view, "assets"):
             rel = file.relative_to(view).as_posix()
             try:
                 data = load_schema(file.read_text(encoding="utf-8"))
@@ -85,14 +74,14 @@ class RefRule:
                 target = posixpath.normpath(
                     posixpath.join(posixpath.dirname(rel), ref.split("#")[0])
                 )
-                if target in changed:
+                if target in changed and not is_raw_path(target):
                     out.setdefault(rel, set()).add(target)
         return out
 
 
 # Liste extensible : un domaine ajoute ses règles en s'enregistrant (la
 # gouvernance : governance/rules.py ; plus tard la couche ontologique).
-DEPENDENCY_RULES: list[DependencyRule] = [RawAssetRule(), RefRule()]
+DEPENDENCY_RULES: list[DependencyRule] = [RefRule()]
 
 
 @dataclass

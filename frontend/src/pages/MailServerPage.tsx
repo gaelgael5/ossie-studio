@@ -7,9 +7,10 @@ import type { MailServer } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
-import { PageHeader, SettingsCrumb } from '../components/PageHeader'
+import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { useSession } from '../hooks'
+import { MailTemplates } from './MailTemplates'
 
 // Page « Serveur de mail » (epic Inscription, ticket 97b00ec2, Gael : « il faut une page
 // pour paramétrer un serveur de mail de type listmonk »). Ossie envoie ses mails
@@ -17,7 +18,8 @@ import { useSession } from '../hooks'
 // les secrets Listmonk, jamais tapé ici ; on éprouve le réglage saisi avant de
 // l'enregistrer. Lecture : settings:read ; le reste : settings:write. Le bouton « + » à
 // droite du secret le crée sur place et le choisit, comme sur l'écran des forges (Gael :
-// « tu n'as pas repris la stratégie de gestion des secrets des autres écrans »).
+// « tu n'as pas repris la stratégie de gestion des secrets des autres écrans »). Les
+// modèles de messages se consultent sur place, en lecture seule (voir `MailTemplates`).
 
 type Form = Pick<MailServer, 'enabled' | 'url' | 'secret_slug' | 'from_email' | 'from_name'>
 
@@ -66,7 +68,11 @@ export function MailServerPage() {
   })
   const sync = useMutation({
     mutationFn: api.syncMailTemplates,
-    onSuccess: (r) => done(t('mailSynced', { created: r.created, updated: r.updated })),
+    onSuccess: (r) => {
+      done(t('mailSynced', { created: r.created, updated: r.updated }))
+      // La liste des modèles et le modèle affiché reprennent leur nouvel état.
+      void queryClient.invalidateQueries({ queryKey: ['mail-templates'] })
+    },
   })
   const sendTest = useMutation({
     mutationFn: () => api.sendTestMail(testTo.trim()),
@@ -92,7 +98,7 @@ export function MailServerPage() {
   const expected = data?.templates.expected ?? 0
   const readOnly = !canWrite
   return (
-    <main>
+    <PageMain>
       <PageHeader breadcrumb={<SettingsCrumb />} title={t('mailTitle')} subtitle={t('mailIntro')} />
       <ErrorList messages={server.error ? errorMessages(t, server.error) : failure ? errorMessages(t, failure) : []} />
       {notice && !failure ? <p role="status" className="info-note">{notice}</p> : null}
@@ -276,6 +282,7 @@ export function MailServerPage() {
                 </BusyButton>
               </div>
             ) : null}
+            <MailTemplates />
           </section>
 
           <section className="panel stack" aria-label={t('mailTestSend')}>
@@ -310,6 +317,6 @@ export function MailServerPage() {
           </section>
         </div>
       ) : null}
-    </main>
+    </PageMain>
   )
 }

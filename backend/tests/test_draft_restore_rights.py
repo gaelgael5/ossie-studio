@@ -14,7 +14,7 @@ from ossie_studio.authz.paths import (
     REFERENTIEL_INTERNAL_WRITE,
     WRITE_CAPABILITIES,
     referentiel_name,
-    write_capability,
+    write_capabilities,
 )
 from ossie_studio.drafts.archive import forbidden_paths, internal_referentiel_paths
 from ossie_studio.drafts.store import DraftObject
@@ -41,7 +41,19 @@ from ossie_studio.drafts.store import DraftObject
     ],
 )
 def test_capacite_de_l_ecran_qui_ecrit_le_chemin(path: str, capability: str | None) -> None:
-    assert write_capability(path) == capability
+    assert write_capabilities(path) == ((capability,) if capability else ())
+
+
+def test_contrats_d_import_ecrits_avec_la_capacite_des_imports() -> None:
+    """Ticket 7b164d3f : les contrats d'import suivent la capacité qui protège les
+    imports, référentiels ou cartographie en modification ; une seule suffit."""
+    path = "contrats-imports/ctr-commandes/contrat.yaml"
+    assert write_capabilities(path) == ("referentiels:write", "cartographie:write")
+    assert write_capabilities("contrats-imports/") == ()
+    archived = [_obj(path), _obj("contrats-imports/ctr-commandes/versions/v1.yaml")]
+    assert forbidden_paths(archived, {"cartographie:write"}) == []
+    assert forbidden_paths(archived, {"referentiels:write"}) == []
+    assert forbidden_paths(archived, {"contrats:write"}) == [o.path for o in archived]
 
 
 def test_capacites_au_catalogue() -> None:

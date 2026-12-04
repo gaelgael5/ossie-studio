@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
@@ -43,6 +43,7 @@ vi.mock('../components/MarkdownEditor', async () => {
 })
 
 const BASE = '/api/spaces/s1/branches/b1/cartographie'
+const THEMES = '/api/spaces/s1/branches/b1/themes/'
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12h20"/></svg>'
 const el = (name: string, label: string) => ({ name, kind: 'element', layer: 'business', label, definition: '', icon: ICON, attributes: [], relations: [], verbs: { out: '', in: '' } })
 const CATALOG = {
@@ -72,7 +73,7 @@ const TYPES = [
 const DATES = { created_at: '2026-11-18T10:00:00+00:00', created_by: 'camille.d', updated_at: '2026-11-24T10:00:00+00:00', updated_by: 'alex.r' }
 function summary(key: string, type: string, type_title: string, archimate: string, name: string, extra: Record<string, unknown> = {}) {
   // Le document de détail effectif (ticket 2b16e67b) : un processus métier se détaille en BPMN.
-  const details = archimate === 'BusinessProcess' ? 'bpmn' : ''
+  const details = archimate === 'BusinessProcess' ? ['bpmn'] : []
   return { key, type, ref: `${type}/${key}`, type_title, archimate, details, name, excerpt: '', properties: [], relations: 0, is_relation: false, source: null, target: null, path: `cartographie/objets/${type}/${key.toLowerCase()}.yaml`, dates: DATES, state: null, ...extra }
 }
 const OBJECTS = [
@@ -105,7 +106,7 @@ function appDetail(properties: Record<string, unknown>, schema: Record<string, u
   }
 }
 const PRISE = {
-  key: 'PRC-PRISE-COMMANDE', type: 'processus-de-vente', ref: 'processus-de-vente/PRC-PRISE-COMMANDE', type_title: 'Processus de vente', archimate: 'BusinessProcess', details: 'bpmn',
+  key: 'PRC-PRISE-COMMANDE', type: 'processus-de-vente', ref: 'processus-de-vente/PRC-PRISE-COMMANDE', type_title: 'Processus de vente', archimate: 'BusinessProcess', details: ['bpmn'],
   name: 'Prise de commande', documentation: '', properties: {}, source: null, target: null,
   path: 'cartographie/objets/processus-de-vente/prc-prise-commande.yaml',
   schema: { type: 'object', properties: {}, additionalProperties: false },
@@ -128,6 +129,8 @@ function setup(
     computed?: { property: string; mode: string }[]
     /** Objets en plus dans la liste (ticket c5a78542 : un objet d'un type `x-details: dmn`). */
     extraObjects?: Record<string, unknown>[]
+    /** Ce que le serveur refuse : créer l'objet, ou l'ajouter au thème (ticket 628de858). */
+    refuse?: 'objet' | 'theme'
   } = {},
 ) {
   const calls: Call[] = []
@@ -143,7 +146,15 @@ function setup(
       const method = init?.method ?? 'GET'
       calls.push({ method, path, body: init?.body as string | undefined })
       let body: unknown = {}
+      let status = 200
+      const refused = (error: string) => {
+        status = 409
+        body = { error, error_args: {}, detail: error }
+      }
       if (path === '/api/session') body = { authenticated: true, capabilities }
+      else if (options.refuse === 'objet' && path === `${BASE}/objets` && method === 'POST') refused('draft_conflict')
+      else if (options.refuse === 'theme' && path.startsWith(THEMES) && method === 'POST') refused('draft_conflict')
+      else if (path === `${THEMES}parcours-client`) body = { slug: 'parcours-client', label: 'Parcours client' }
       else if (path === `${BASE}/catalogue`) body = CATALOG
       else if (path === `${BASE}/types`) body = { readonly: false, types: TYPES }
       else if (path === `${BASE}/types/application` && method === 'PUT') body = { saved: true }
@@ -169,7 +180,15 @@ function setup(
       }
       else if (path === `${BASE}/objets` && method === 'GET') body = { readonly: false, objects: [...OBJECTS, ...(options.extraObjects ?? [])] }
       else if (path === `${BASE}/modeles`) body = { readonly: false, models: [], rules: [] }
-      else if (path === `${BASE}/processus`) body = { readonly: false, processes: [] }
+      else if (path === `${BASE}/processus`)
+        body = {
+          readonly: false,
+          processes: [
+            { key: 'PRC-PRISE-COMMANDE-DETAIL', name: 'Prise de commande (BPMN)', detail_of: { key: 'PRC-PRISE-COMMANDE', ref: 'processus-de-vente/PRC-PRISE-COMMANDE', name: 'Prise de commande', exists: true } },
+            { key: 'PRC-RETOUR', name: 'Retour colis', detail_of: null },
+          ],
+        }
+      else if (path === `${BASE}/processus/PRC-RETOUR/rattacher`) body = {}
       else if (path === `${BASE}/objets` && method === 'POST') {
         const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
         body = { ...appDetail(sent.properties as Record<string, unknown>), key: sent.key, ref: `${String(sent.type)}/${String(sent.key)}`, name: sent.name, state: 'created', dates: null, revision: 'draft:1' }
@@ -180,10 +199,12 @@ function setup(
         body = { ...app, revision: 'draft:2' }
       } else if (path === `${BASE}/objets/application/APP-BOUTIQUE`) body = app
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PRISE-COMMANDE`) body = PRISE
-      else if (path === `${BASE}/objets/processus-de-vente/DEC-DETAILLEE`) body = { ...PRISE, key: 'DEC-DETAILLEE', ref: 'processus-de-vente/DEC-DETAILLEE', name: 'Remise détaillée', details: 'dmn', relations: { outgoing: [], incoming: [] }, processes: [], decisions: ['DMN-REMISE'] }
-      else if (path === `${BASE}/objets/processus-de-vente/INT-COMMANDE`) body = { ...PRISE, key: 'INT-COMMANDE', ref: 'processus-de-vente/INT-COMMANDE', name: 'Passage de commande', archimate: 'ApplicationInteraction', details: 'sequence', relations: { outgoing: [], incoming: [] }, processes: [] }
-      else if (path === `${BASE}/objets/processus-de-vente/INT-DETAILLEE`) body = { ...PRISE, key: 'INT-DETAILLEE', ref: 'processus-de-vente/INT-DETAILLEE', name: 'Commande détaillée', archimate: 'ApplicationInteraction', details: 'sequence', relations: { outgoing: [], incoming: [] }, processes: [], sequences: ['SEQ-COMMANDE'] }
-      else if (path === `${BASE}/objets/processus-de-vente/DEC-REMISE`) body = { ...PRISE, key: 'DEC-REMISE', ref: 'processus-de-vente/DEC-REMISE', name: 'Remise client', details: 'dmn', relations: { outgoing: [], incoming: [] }, processes: [] }
+      else if (path === `${BASE}/objets/processus-de-vente/DEC-DETAILLEE`) body = { ...PRISE, key: 'DEC-DETAILLEE', ref: 'processus-de-vente/DEC-DETAILLEE', name: 'Remise détaillée', details: ['dmn'], relations: { outgoing: [], incoming: [] }, processes: [], decisions: ['DMN-REMISE'] }
+      else if (path === `${BASE}/objets/processus-de-vente/INT-COMMANDE`) body = { ...PRISE, key: 'INT-COMMANDE', ref: 'processus-de-vente/INT-COMMANDE', name: 'Passage de commande', archimate: 'ApplicationInteraction', details: ['sequence'], relations: { outgoing: [], incoming: [] }, processes: [] }
+      else if (path === `${BASE}/objets/processus-de-vente/INT-DETAILLEE`) body = { ...PRISE, key: 'INT-DETAILLEE', ref: 'processus-de-vente/INT-DETAILLEE', name: 'Commande détaillée', archimate: 'ApplicationInteraction', details: ['sequence'], relations: { outgoing: [], incoming: [] }, processes: [], sequences: ['SEQ-COMMANDE'], sequences_citing: [{ key: 'SEQ-PARCOURS', name: 'Parcours client' }] }
+      else if (path === `${BASE}/objets/processus-de-vente/DEC-REMISE`) body = { ...PRISE, key: 'DEC-REMISE', ref: 'processus-de-vente/DEC-REMISE', name: 'Remise client', details: ['dmn'], relations: { outgoing: [], incoming: [] }, processes: [] }
+      // Un type qui accepte BPMN et DMN (ticket 2e089666).
+      else if (path === `${BASE}/objets/processus-de-vente/PRC-DOUBLE`) body = { ...PRISE, key: 'PRC-DOUBLE', ref: 'processus-de-vente/PRC-DOUBLE', name: 'Vente détaillée', details: ['bpmn', 'dmn'], relations: { outgoing: [], incoming: [] }, processes: ['BPMN-VENTE'], decisions: ['DMN-VENTE'] }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT` && method === 'DELETE') body = { deleted: 'PRC-PAIEMENT' }
       else if (path === `${BASE}/objets/processus-de-vente/PRC-PAIEMENT`) body = { ...PRISE, key: 'PRC-PAIEMENT', ref: 'processus-de-vente/PRC-PAIEMENT', name: 'Paiement en ligne', relations: { outgoing: [], incoming: [] }, processes: [] }
       else if (path === `${BASE}/objets/processus-de-vente/OBJ-RETENU`) body = { ...PRISE, key: 'OBJ-RETENU', ref: 'processus-de-vente/OBJ-RETENU', name: 'Objet retenu', relations: { outgoing: [], incoming: [] }, models: [{ slug: 'boutique', name: 'Boutique — vue applicative' }] }
@@ -195,17 +216,27 @@ function setup(
           rules: [{ property: 'nom', template: '$.source.nom', mode: 'chaque_enregistrement', origin: 'couple' }],
         }
       else if (path.endsWith('/calculs') && method === 'PUT') body = { ...PRISE, revision: 'draft:3' }
+      // Les définitions qui citent APP-BOUTIQUE (ticket 8b25f7c6).
+      else if (path.startsWith('/api/spaces/s1/branches/b1/definitions?')) {
+        const cited = path.endsWith('object=application%2FAPP-BOUTIQUE')
+        const actif = { key: 'client-actif', term: 'Client actif', synonyms: [], domain: '', owner: '', excerpt: 'Un client qui commande.', path: 'definitions/client-actif.yaml', problems: [], state: null }
+        body = { definitions: cited ? [actif] : [], problems: [], domains: [], total: 1 }
+      }
       else if (path.startsWith(`${BASE}/objets/`)) {
         // Toute autre fiche (relation ouverte, objet créé) : une fiche sans relation.
         const [type, key] = path.split('/').slice(-2).map(decodeURIComponent)
         body = { ...PRISE, key, type, ref: `${type}/${key}`, name: `Fiche ${key}`, relations: { outgoing: [], incoming: [] } }
       }
-      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
   function Shown() {
     const { key } = useParams()
     return <p>fiche {key}</p>
+  }
+  function Theme() {
+    const { slug } = useParams()
+    return <p>thème {slug}</p>
   }
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -215,6 +246,7 @@ function setup(
           <Route path="/cartographie/objets/nouveau" element={<CartoObjectPage />} />
           <Route path="/cartographie/objets/:type/:key" element={<CartoObjectPage />} />
           <Route path="/autre/:key" element={<Shown />} />
+          <Route path="/themes/:slug" element={<Theme />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -322,7 +354,7 @@ describe('Cartographie — onglet Objets (ticket 6f71bcba)', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Regrouper' }), 'none')
     expect(screen.getAllByRole('table')).toHaveLength(1)
     // Les choix sont gardés par le navigateur.
-    expect(JSON.parse(window.localStorage.getItem('ossie.carto.objects.view')!)).toEqual({ display: 'list', grouping: 'none', sort: 'name_desc' })
+    expect(JSON.parse(window.localStorage.getItem('ossie.carto.objects.view')!)).toEqual({ display: 'list', grouping: 'none', sort: 'name_desc', columns: [], filters: [] })
     window.localStorage.clear()
   })
 })
@@ -516,6 +548,83 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(await screen.findByRole('heading', { name: 'Fiche REL-ECRIT-COMMANDE' })).toBeInTheDocument()
   })
 
+  describe('ouverte depuis un thème (epic « Thèmes », ticket 628de858)', () => {
+    const FROM_THEME = '/cartographie/objets/nouveau?theme=parcours-client&retour=%2Fthemes%2Fparcours-client'
+    const REFERENCES = `${THEMES}parcours-client/references`
+    const fill = async () => {
+      const user = userEvent.setup()
+      await user.selectOptions(await screen.findByLabelText(/Type d’objet/), 'application')
+      await user.type(screen.getByLabelText(/^Clé/), 'APP-NOUVELLE')
+      await user.type(screen.getByLabelText(/^Nom/), 'Nouvelle application')
+      // La propriété obligatoire du type, sans quoi l'enregistrement est refusé à l'écran.
+      await user.click(await screen.findByRole('button', { name: 'Modifier criticite' }))
+      await user.click(screen.getByRole('radio', { name: 'haute' }))
+      // La fiche est complète : « Créer » s'active. On l'attend avant de cliquer.
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Créer' })).toBeEnabled())
+      return user
+    }
+    const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST').map((c) => c.path)
+    // Deux écritures à la suite, puis un changement d'écran : plus long qu'une étape
+    // ordinaire quand toute la suite tourne en parallèle.
+    const SLOW = { timeout: 3000 }
+
+    it('l’objet est créé à sa place, ajouté au thème, et l’on revient au thème (critère 1)', async () => {
+      const calls = setup(FROM_THEME)
+      // L'écran dit ce qui va se passer.
+      expect(await screen.findByText(/sera ajouté au thème « Parcours client »/)).toBeInTheDocument()
+      const user = await fill()
+      await user.click(screen.getByRole('button', { name: 'Créer' }))
+      // D'abord l'objet, à son emplacement habituel ; ensuite seulement sa référence.
+      await waitFor(() => expect(posts(calls)).toEqual([`${BASE}/objets`, REFERENCES]), SLOW)
+      expect(await screen.findByText('thème parcours-client', {}, SLOW)).toBeInTheDocument()
+      expect(JSON.parse(calls.find((c) => c.path === REFERENCES)!.body!)).toEqual({
+        references: [{ type: 'carto_objet', id: 'application/APP-NOUVELLE' }],
+      })
+    })
+
+    it('Annuler ne crée ni objet ni référence, et ramène au thème (critère 3)', async () => {
+      const calls = setup(FROM_THEME)
+      const user = await fill()
+      await user.click(screen.getByRole('button', { name: 'Annuler' }))
+      expect(await screen.findByText('thème parcours-client')).toBeInTheDocument()
+      expect(posts(calls)).toEqual([])
+    })
+
+    it('l’enregistrement refusé : aucune référence n’est ajoutée au thème (critère 4)', async () => {
+      const calls = setup(FROM_THEME, { refuse: 'objet' })
+      const user = await fill()
+      await user.click(screen.getByRole('button', { name: 'Créer' }))
+      await waitFor(() => expect(posts(calls)).toEqual([`${BASE}/objets`]))
+      // On reste sur l'écran de création, avec ce qui a été saisi.
+      expect(screen.getByLabelText(/^Clé/)).toHaveValue('APP-NOUVELLE')
+      expect(screen.queryByText('thème parcours-client')).not.toBeInTheDocument()
+      expect(posts(calls)).toEqual([`${BASE}/objets`])
+    })
+
+    it('l’objet est créé mais le thème refuse sa référence : sa fiche s’ouvre et le dit', async () => {
+      const calls = setup(FROM_THEME, { refuse: 'theme' })
+      const user = await fill()
+      await user.click(screen.getByRole('button', { name: 'Créer' }))
+      // Deux écritures puis la lecture de la fiche : chaque étape est attendue à part.
+      await waitFor(() => expect(posts(calls)).toEqual([`${BASE}/objets`, REFERENCES]), SLOW)
+      expect(await screen.findByRole('heading', { name: 'Fiche APP-NOUVELLE' }, SLOW)).toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent('n’a pas pu être ajouté au thème « Parcours client »')
+      expect(posts(calls)).toEqual([`${BASE}/objets`, REFERENCES])
+      // Le retour ramène au thème, d'où l'objet s'ajoute avec « Ajouter ».
+      await user.click(screen.getByRole('link', { name: '← Thèmes' }))
+      expect(await screen.findByText('thème parcours-client')).toBeInTheDocument()
+    })
+
+    it('hors d’un thème, rien ne change : pas de mention, pas de référence', async () => {
+      const calls = setup('/cartographie/objets/nouveau')
+      const user = await fill()
+      expect(screen.queryByText(/sera ajouté au thème/)).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Créer' }))
+      expect(await screen.findByRole('heading', { name: 'Fiche APP-NOUVELLE' })).toBeInTheDocument()
+      expect(posts(calls)).toEqual([`${BASE}/objets`])
+    })
+  })
+
   it('« Retour aux objets » ramène à la liste avec son filtre et sa recherche (bug 76a4d061)', async () => {
     setup('/cartographie/objets')
     await screen.findByRole('link', { name: 'Prise de commande' })
@@ -595,26 +704,44 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(screen.getByRole('button', { name: 'Aide : ports' })).toHaveAccessibleDescription('Ports ouverts')
   })
 
-  it('processus métier : « Ouvrir le détail BPMN » s’il existe, sinon « Créer le détail BPMN » (ticket 7e061c3e)', async () => {
+  it('processus métier : ses BPMN listés, avec leur lien (ticket 7e061c3e)', async () => {
     setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
     await screen.findByRole('heading', { name: 'Prise de commande' })
     const section = screen.getByRole('region', { name: 'Détail BPMN' })
-    expect(within(section).getByRole('link', { name: 'Ouvrir le détail BPMN' })).toHaveAttribute(
+    expect(await within(section).findByRole('link', { name: 'Prise de commande (BPMN)' })).toHaveAttribute(
       'href',
       '/cartographie/processus/PRC-PRISE-COMMANDE-DETAIL',
     )
   })
 
+  it('plusieurs BPMN : un processus métier qui en a déjà un peut en créer ou en rattacher un autre (Gael, 02/12)', async () => {
+    const calls = setup('/cartographie/objets/processus-de-vente/PRC-PRISE-COMMANDE')
+    await screen.findByRole('heading', { name: 'Prise de commande' })
+    const section = screen.getByRole('region', { name: 'Détail BPMN' })
+    await within(section).findByRole('link', { name: 'Prise de commande (BPMN)' })
+    expect(within(section).getByRole('button', { name: '+ Nouveau' })).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(within(section).getByRole('button', { name: 'Rattacher un existant…' }))
+    const choice = within(section).getByRole('combobox', { name: 'Document à rattacher' })
+    // Le BPMN déjà rattaché n'est pas reproposé.
+    expect(within(choice).getAllByRole('option').map((o) => o.textContent)).toEqual(['Choisir un document…', 'Retour colis (PRC-RETOUR)'])
+    await user.selectOptions(choice, 'PRC-RETOUR')
+    await user.click(within(section).getByRole('button', { name: 'Rattacher' }))
+    await waitFor(() => expect(calls.some((c) => c.path === `${BASE}/processus/PRC-RETOUR/rattacher`)).toBe(true))
+    const sent = calls.find((c) => c.path === `${BASE}/processus/PRC-RETOUR/rattacher`)
+    expect(JSON.parse(String(sent?.body))).toEqual({ detail_of: 'processus-de-vente/PRC-PRISE-COMMANDE' })
+  })
+
   it('la section de détail suit x-details : « Détail DMN », pas de BPMN (tickets 2b16e67b, c5a78542)', async () => {
     setup('/cartographie/objets/processus-de-vente/DEC-REMISE', {
-      extraObjects: [summary('DEC-REMISE', 'processus-de-vente', 'Processus de vente', 'BusinessProcess', 'Remise client', { details: 'dmn' })],
+      extraObjects: [summary('DEC-REMISE', 'processus-de-vente', 'Processus de vente', 'BusinessProcess', 'Remise client', { details: ['dmn'] })],
     })
     await screen.findByRole('heading', { name: 'Remise client' })
     const section = screen.getByRole('region', { name: 'Détail DMN' })
     expect(screen.queryByRole('region', { name: 'Détail BPMN' })).not.toBeInTheDocument()
     // Pas encore de décision : « Créer le détail DMN », objet détaillé déjà choisi.
     const user = userEvent.setup()
-    await user.click(within(section).getByRole('button', { name: 'Créer le détail DMN' }))
+    await user.click(within(section).getByRole('button', { name: '+ Nouveau' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle décision' })
     expect(within(dialog).getByLabelText('Objet détaillé')).toHaveValue('processus-de-vente/DEC-REMISE')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('DMN-REMISE-CLIENT')
@@ -622,7 +749,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
 
   it('la section de détail suit x-details : « Détail séquence » pour une interaction (ticket 53812186)', async () => {
     setup('/cartographie/objets/processus-de-vente/INT-COMMANDE', {
-      extraObjects: [summary('INT-COMMANDE', 'processus-de-vente', 'Processus de vente', 'ApplicationInteraction', 'Passage de commande', { details: 'sequence' })],
+      extraObjects: [summary('INT-COMMANDE', 'processus-de-vente', 'Processus de vente', 'ApplicationInteraction', 'Passage de commande', { details: ['sequence'] })],
     })
     await screen.findByRole('heading', { name: 'Passage de commande' })
     const section = screen.getByRole('region', { name: 'Détail séquence' })
@@ -630,20 +757,63 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(screen.queryByRole('region', { name: 'Détail DMN' })).not.toBeInTheDocument()
     // Pas encore de séquence : « Créer le détail séquence », objet détaillé déjà choisi.
     const user = userEvent.setup()
-    await user.click(within(section).getByRole('button', { name: 'Créer le détail séquence' }))
+    await user.click(within(section).getByRole('button', { name: '+ Nouveau' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouvelle séquence' })
     expect(within(dialog).getByLabelText('Objet détaillé')).toHaveValue('processus-de-vente/INT-COMMANDE')
     expect(within(dialog).getByLabelText('Clé')).toHaveValue('SEQ-PASSAGE-DE-COMMANDE')
   })
 
-  it('une séquence existe : « Ouvrir le détail séquence »', async () => {
+  it('un type qui accepte BPMN et DMN : la fiche montre « Détail BPMN » et « Détail DMN » (ticket 2e089666, critère 1)', async () => {
+    setup('/cartographie/objets/processus-de-vente/PRC-DOUBLE', {
+      extraObjects: [summary('PRC-DOUBLE', 'processus-de-vente', 'Processus de vente', 'BusinessProcess', 'Vente détaillée', { details: ['bpmn', 'dmn'] })],
+    })
+    await screen.findByRole('heading', { name: 'Vente détaillée' })
+    const bpmn = screen.getByRole('region', { name: 'Détail BPMN' })
+    expect(await within(bpmn).findByRole('link', { name: 'BPMN-VENTE' })).toHaveAttribute('href', '/cartographie/processus/BPMN-VENTE')
+    const dmn = screen.getByRole('region', { name: 'Détail DMN' })
+    expect(await within(dmn).findByRole('link', { name: 'DMN-VENTE' })).toHaveAttribute('href', '/cartographie/decisions/DMN-VENTE')
+    expect(screen.queryByRole('region', { name: 'Détail séquence' })).not.toBeInTheDocument()
+  })
+
+  it('une séquence existe : listée, avec son lien', async () => {
     setup('/cartographie/objets/processus-de-vente/INT-DETAILLEE')
     await screen.findByRole('heading', { name: 'Commande détaillée' })
     const section = screen.getByRole('region', { name: 'Détail séquence' })
-    expect(within(section).getByRole('link', { name: 'Ouvrir le détail séquence' })).toHaveAttribute(
+    expect(await within(section).findByRole('link', { name: 'SEQ-COMMANDE' })).toHaveAttribute(
       'href',
       '/cartographie/sequences/SEQ-COMMANDE',
     )
+  })
+
+  it('les séquences dont le diagramme cite l’objet : section distincte du détail, avec un lien (ticket d5c307a2, critère 7)', async () => {
+    setup('/cartographie/objets/processus-de-vente/INT-DETAILLEE')
+    await screen.findByRole('heading', { name: 'Commande détaillée' })
+    const section = screen.getByRole('region', { name: 'Séquences liées' })
+    expect(within(section).getByRole('link', { name: 'Parcours client' })).toHaveAttribute(
+      'href',
+      '/cartographie/sequences/SEQ-PARCOURS',
+    )
+    // La séquence qui détaille l'objet sans le citer n'y est pas.
+    expect(within(section).queryByRole('link', { name: 'SEQ-COMMANDE' })).not.toBeInTheDocument()
+    expect(within(section).getAllByRole('link')).toHaveLength(1)
+  })
+
+  it('les définitions qui citent l’objet, avec `definitions:read` seulement (ticket 8b25f7c6)', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', { capabilities: ['cartographie:read', 'definitions:read'] })
+    const section = await screen.findByRole('region', { name: 'Définitions' })
+    expect(within(section).getByRole('link', { name: 'Client actif' })).toHaveAttribute('href', '/definitions/client-actif')
+    vi.unstubAllGlobals()
+    cleanup()
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', { capabilities: ['cartographie:read'] })
+    await screen.findByRole('region', { name: 'Fichier' })
+    expect(screen.queryByRole('region', { name: 'Définitions' })).not.toBeInTheDocument()
+    expect(calls.some((c) => c.path.includes('/definitions'))).toBe(false)
+  })
+
+  it('aucune séquence ne cite l’objet : pas de section « Séquences liées »', async () => {
+    setup('/cartographie/objets/processus-de-vente/INT-COMMANDE')
+    await screen.findByRole('heading', { name: 'Passage de commande' })
+    expect(screen.queryByRole('region', { name: 'Séquences liées' })).not.toBeInTheDocument()
   })
 
   it('« Détail séquence » en lecture : « Aucun détail séquence. », pas de création', async () => {
@@ -654,21 +824,21 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(within(section).queryByRole('button')).not.toBeInTheDocument()
   })
 
-  it('une décision existe : « Ouvrir le détail DMN » (ticket c5a78542, critère 3)', async () => {
+  it('une décision existe : listée, avec son lien (ticket c5a78542, critère 3)', async () => {
     setup('/cartographie/objets/processus-de-vente/DEC-DETAILLEE')
     await screen.findByRole('heading', { name: 'Remise détaillée' })
     const section = screen.getByRole('region', { name: 'Détail DMN' })
-    expect(within(section).getByRole('link', { name: 'Ouvrir le détail DMN' })).toHaveAttribute(
+    expect(await within(section).findByRole('link', { name: 'DMN-REMISE' })).toHaveAttribute(
       'href',
       '/cartographie/decisions/DMN-REMISE',
     )
   })
 
-  it('« Créer le détail BPMN » propose le processus métier déjà choisi', async () => {
+  it('« + Nouveau » propose le processus métier déjà choisi', async () => {
     setup('/cartographie/objets/processus-de-vente/PRC-PAIEMENT')
     await screen.findByRole('heading', { name: 'Paiement en ligne' })
     const user = userEvent.setup()
-    await user.click(within(screen.getByRole('region', { name: 'Détail BPMN' })).getByRole('button', { name: 'Créer le détail BPMN' }))
+    await user.click(within(screen.getByRole('region', { name: 'Détail BPMN' })).getByRole('button', { name: '+ Nouveau' }))
     const dialog = screen.getByRole('dialog', { name: 'Nouveau processus' })
     expect(within(dialog).getByLabelText('Détail du processus métier')).toHaveValue('processus-de-vente/PRC-PAIEMENT')
   })
@@ -696,6 +866,43 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
     // Ticket dc564209 : sans le droit de modifier, le lien vers la page du type reste.
     expect(screen.getByRole('link', { name: 'Modifier le type ↗' })).toBeInTheDocument()
+  })
+
+  it('« Ajouter dans un thème » dans l’en-tête de la fiche, même sans le droit de modifier l’objet (ticket c3b4d25d)', async () => {
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      capabilities: ['cartographie:read', 'themes:write'],
+    })
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Ajouter dans un thème' }))
+    expect(await screen.findByRole('dialog', { name: 'Ajouter « Boutique en ligne » dans un thème' })).toBeInTheDocument()
+    // La fenêtre s'ouvre sur l'objet : son type et sa clé.
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.path === '/api/spaces/s1/branches/b1/themes/-/appartenances?type=carto_objet&id=application%2FAPP-BOUTIQUE',
+        ),
+      ).toBe(true),
+    )
+    // Toujours rien pour modifier l'objet.
+    expect(screen.queryByRole('button', { name: 'Modifier l’objet' })).not.toBeInTheDocument()
+  })
+
+  it('critère 4 (ticket c3b4d25d) : sans droit d’écriture sur les thèmes, la fiche n’a pas « Ajouter dans un thème »', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      capabilities: ['cartographie:read', 'cartographie:write', 'themes:read'],
+    })
+    await screen.findByRole('button', { name: 'Modifier l’objet' })
+    expect(screen.queryByRole('button', { name: 'Ajouter dans un thème' })).not.toBeInTheDocument()
+  })
+
+  it('« Ajouter dans un thème » est à côté de « Modifier l’objet », et s’efface pendant l’édition (ticket c3b4d25d)', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      capabilities: ['cartographie:read', 'cartographie:write', 'themes:write'],
+    })
+    const user = userEvent.setup()
+    expect(await screen.findByRole('button', { name: 'Ajouter dans un thème' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Modifier l’objet' }))
+    expect(screen.queryByRole('button', { name: 'Ajouter dans un thème' })).not.toBeInTheDocument()
   })
 })
 

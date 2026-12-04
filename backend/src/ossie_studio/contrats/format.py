@@ -6,7 +6,7 @@ Décisions de Gael :
 
 - **exposer un contrat = le faire entrer dans l'espace Contrats** ;
 - **un contrat = une API avec ses versions** (et non un fichier), d'un seul format
-  (`openapi`, `graphql` ou `wsdl`) ;
+  (`openapi`, `graphql`, `wsdl` ou `avro` — ticket a4aa2865) ;
 - une version est **soit un fichier déposé dans le contrat**, rangé dans l'espace
   Contrats, **soit un contrat trouvé par la collecte dans une source Git**, qui
   **reste dans raw** : l'espace pointe vers lui et suit ses changements, sans le
@@ -27,6 +27,12 @@ contrats/<clé en minuscules>/
 
 Les contrôles se font à la lecture, chacun avec la clé en cause ; une version ou un
 document marqué depuis raw dont la cible a disparu est **signalé, pas supprimé**.
+
+Raw vit en base, par espace (epic « Raw hors du dépôt de travail », ticket fe9b62bd) :
+ce qu'une version ou un document marqué y lit vient de `RawContracts` (`contrats/raw.py`),
+jamais de `sources/<source>/raw/` du dépôt ; seul le manifeste de la source se lit dans
+la vue. Un chemin de contenu garde sa forme (`sources/<source>/raw/<copie>`) :
+`read_content` le lit au bon endroit.
 """
 
 from __future__ import annotations
@@ -40,12 +46,11 @@ from typing import Any
 import yaml
 
 from ossie_studio.cartographie.model import is_valid_key
-from ossie_studio.parsers import graphql, openapi, wsdl
-from ossie_studio.parsers.contract_copies import COPY_KINDS, raw_contract_copy, read_contracts_index
+from ossie_studio.contrats.raw import RawContracts, raw_path, split_raw_path
+from ossie_studio.parsers import avro, graphql, openapi, wsdl
 from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.problems import Problem
 from ossie_studio.referentiels.model import dump_model
-from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, is_valid_source_slug
 
 CONTRATS_DIR = "contrats"
@@ -57,14 +62,17 @@ DOCUMENT_SUFFIX = ".md"
 FORMAT_OPENAPI = "openapi"
 FORMAT_GRAPHQL = "graphql"
 FORMAT_WSDL = "wsdl"
-FORMATS = (FORMAT_OPENAPI, FORMAT_GRAPHQL, FORMAT_WSDL)
+FORMAT_AVRO = "avro"
+FORMATS = (FORMAT_OPENAPI, FORMAT_GRAPHQL, FORMAT_WSDL, FORMAT_AVRO)
 
 # Extension d'un fichier déposé → extension rangée, par format. Le fichier est gardé
-# tel quel : JSON reste JSON (un JSON d'introspection pour GraphQL).
+# tel quel : JSON reste JSON (un JSON d'introspection pour GraphQL) ; un schéma Avro
+# reste `.avsc`, un protocole `.avpr` (l'extension dit lequel des deux on lit).
 _EXTENSIONS: dict[str, dict[str, str]] = {
     FORMAT_OPENAPI: {".yaml": "yaml", ".yml": "yaml", ".json": "json"},
     FORMAT_GRAPHQL: {".graphql": "graphql", ".graphqls": "graphql", ".json": "json"},
     FORMAT_WSDL: {".wsdl": "wsdl", ".xml": "wsdl"},
+    FORMAT_AVRO: {".avsc": "avsc", ".avpr": "avpr"},
 }
 # Nom de version : minuscules, chiffres, points et tirets (« v1 », « 2.1.0 »).
 _VERSION_NAME = re.compile(r"^[a-z0-9]+(?:[.-][a-z0-9]+)*$")
@@ -127,9 +135,14 @@ class Contract:
     format: str
     versions: tuple[ContractVersion, ...] = ()
     documents: tuple[ContractDocument, ...] = ()
+    # Tags gouvernés posés sur le contrat (epic 7eb448d6, ticket c4377242), forme
+    # normalisée ; contrôlés à l'écriture (`contrats/tags.py`), signalés à la lecture.
+    tags: tuple[str, ...] = ()
 
     def mapping(self) -> dict[str, Any]:
         out: dict[str, Any] = {"cle": self.key, "nom": self.name, "format": self.format}
+        if self.tags:
+            out["tags"] = list(self.tags)
         if self.versions:
             out["versions"] = [v.mapping() for v in self.versions]
         if self.documents:
@@ -208,12 +221,17 @@ def parse_contract(text: str) -> Contract:
     if not isinstance(data, dict):
         raise ContractError("contract_unreadable", "objet attendu")
     raw_versions, raw_documents = data.get("versions"), data.get("documents")
+    raw_tags = data.get("tags")
     versions: list[Any] = raw_versions if isinstance(raw_versions, list) else []
     documents: list[Any] = raw_documents if isinstance(raw_documents, list) else []
     return Contract(
         key=_text(data.get("cle")),
         name=_text(data.get("nom")),
         format=_text(data.get("format")),
+        # Une clé `tags` absente ou mal formée : aucun tag (un contrat d'avant reste lisible).
+        tags=tuple(_text(t) for t in raw_tags if isinstance(t, str))
+        if isinstance(raw_tags, list)
+        else (),
         versions=tuple(
             ContractVersion(
                 name=_text(row.get("version")),
@@ -247,46 +265,40 @@ def dump_contract(contract: Contract) -> str:
 
 
 def source_exists(root: Path, source: str) -> bool:
+    """La source est dans la vue : son manifeste, travail humain, reste dans le dépôt."""
     return is_valid_source_slug(source) and (root / source_manifest_path(source)).is_file()
 
 
-def _raw_dir(root: Path, source: str) -> Path:
-    return root / SOURCES_DIR / source / RAW_DIR
-
-
-def raw_contract_path(root: Path, fmt: str, source: str, path: str) -> str | None:
-    """Le chemin (relatif à la copie de travail) de la copie intégrale que la
-    collecte tient dans raw pour le contrat `path` de la source, ou None si la
-    source n'existe plus ou si le fichier a disparu du dépôt. Rien n'est copié dans
-    `contrats/` : l'espace lit raw, et suit donc chaque collecte."""
-    kind = COPY_KINDS.get(fmt)
-    if kind is None or not source_exists(root, source):
+def raw_contract_path(
+    root: Path, raw: RawContracts | None, fmt: str, source: str, path: str
+) -> str | None:
+    """Le chemin (`sources/<source>/raw/contracts/…`) de la copie intégrale que la
+    collecte tient en base pour le contrat `path` de la source, ou None si la source
+    n'est plus dans la vue, si le contrat n'est pas dans raw, ou si raw n'est pas connu
+    ici (`raw` None). Rien n'est copié dans `contrats/` : l'espace lit raw, et suit donc
+    chaque collecte."""
+    if raw is None or not source_exists(root, source):
         return None
-    copy = raw_contract_copy(_raw_dir(root, source), kind, path)
-    if copy is None:
-        return None
-    return f"{SOURCES_DIR}/{source}/{RAW_DIR}/{copy}"
+    copy = raw.copy(fmt, source, path)
+    return raw_path(source, copy) if copy is not None else None
 
 
-def raw_contract_format(root: Path, source: str, path: str) -> str | None:
+def raw_contract_format(root: Path, raw: RawContracts, source: str, path: str) -> str | None:
     """Le format du contrat `path` collecté dans la source (celui de l'index de copies
     qui le porte), ou None s'il n'y est pas."""
     if not source_exists(root, source):
         return None
-    for fmt, kind in COPY_KINDS.items():
-        if raw_contract_copy(_raw_dir(root, source), kind, path) is not None:
-            return fmt
-    return None
+    return raw.contract_format(source, path)
 
 
-def raw_contract_declared_version(root: Path, fmt: str, source: str, path: str) -> str:
+def raw_contract_declared_version(
+    root: Path, raw: RawContracts, fmt: str, source: str, path: str
+) -> str:
     """La version déclarée d'un contrat collecté (`info.version` d'OpenAPI, retenue par
     l'index des copies), vide sinon."""
-    kind = COPY_KINDS.get(fmt)
-    if kind is None or not source_exists(root, source):
+    if not source_exists(root, source):
         return ""
-    entries = read_contracts_index(_raw_dir(root, source), kind).values()
-    return next((e.version for e in entries if e.source == path), "")
+    return raw.declared_version(fmt, source, path)
 
 
 def source_manifest_path(source: str) -> str:
@@ -298,31 +310,47 @@ def raw_document_rel(source: str, path: str) -> str | None:
     qu'elle existe ; None pour une source ou un chemin invalides."""
     if not is_valid_source_slug(source) or not path or ".." in PurePosixPath(path).parts:
         return None
-    return f"{SOURCES_DIR}/{source}/{RAW_DIR}/{DOCS_DIR}/{path}"
+    return raw_path(source, f"{DOCS_DIR}/{path}")
 
 
-def raw_document_path(root: Path, source: str, path: str) -> str | None:
-    """Le chemin de la copie d'un markdown collecté (`raw/docs/<chemin>`), ou None."""
+def raw_document_path(root: Path, raw: RawContracts | None, source: str, path: str) -> str | None:
+    """Le chemin de la copie d'un markdown collecté (`raw/docs/<chemin>`), si elle est en
+    base et la source dans la vue ; None sinon (ou si raw n'est pas connu ici)."""
     rel = raw_document_rel(source, path)
-    if rel is None or not source_exists(root, source):
+    if rel is None or raw is None or not source_exists(root, source):
         return None
-    return rel if (root / rel).is_file() else None
+    return rel if raw.has(source, f"{DOCS_DIR}/{path}") else None
 
 
-def version_content_path(root: Path, contract: Contract, version: ContractVersion) -> str | None:
+def version_content_path(
+    root: Path, raw: RawContracts | None, contract: Contract, version: ContractVersion
+) -> str | None:
     """Le fichier qui porte le contenu d'une version : le fichier déposé, ou la copie
     tenue dans raw ; None s'il manque."""
     if version.deposited:
         rel = f"{contract_dir(contract.key)}/{version.file}"
         return rel if (root / rel).is_file() else None
-    return raw_contract_path(root, contract.format, version.source, version.path)
+    return raw_contract_path(root, raw, contract.format, version.source, version.path)
 
 
-def document_content_path(root: Path, contract: Contract, document: ContractDocument) -> str | None:
+def document_content_path(
+    root: Path, raw: RawContracts | None, contract: Contract, document: ContractDocument
+) -> str | None:
     if document.written:
         rel = document_path(contract.key, document.key)
         return rel if (root / rel).is_file() else None
-    return raw_document_path(root, document.source, document.path)
+    return raw_document_path(root, raw, document.source, document.path)
+
+
+def read_content(root: Path, raw: RawContracts | None, rel: str) -> bytes | None:
+    """Le contenu désigné par un chemin de `version_content_path` ou
+    `document_content_path` : en base pour une copie raw (si son contenu est chargé,
+    `db_with_contents`), dans la vue sinon."""
+    found = split_raw_path(rel)
+    if found is not None:
+        return raw.content(*found) if raw is not None else None
+    target = root / rel
+    return target.read_bytes() if target.is_file() else None
 
 
 # --- Format d'un fichier -------------------------------------------------------------------
@@ -340,15 +368,18 @@ def detect_format(filename: str, raw: bytes) -> str | None:
         return FORMAT_GRAPHQL
     if wsdl.sniff_contract(filename, raw) == wsdl.CONTRACT_WSDL:
         return FORMAT_WSDL
+    if avro.sniff_contract(filename, raw) is not None:
+        return FORMAT_AVRO
     return None
 
 
 def default_filename(content: str) -> str:
     """Un nom de fichier pour un contenu déposé sans nom (par un agent), d'après le
-    contenu : JSON ou YAML OpenAPI, JSON d'introspection, WSDL, sinon un SDL GraphQL.
-    Le format reconnu est ensuite comparé à celui du contrat (`check_deposit`)."""
+    contenu : JSON ou YAML OpenAPI, JSON d'introspection, WSDL, protocole ou schéma
+    Avro, sinon un SDL GraphQL. Le format reconnu est ensuite comparé à celui du
+    contrat (`check_deposit`)."""
     raw = content.encode("utf-8")
-    for name in ("contrat.json", "contrat.yaml", "contrat.wsdl"):
+    for name in ("contrat.json", "contrat.yaml", "contrat.wsdl", "contrat.avpr", "contrat.avsc"):
         if detect_format(name, raw) is not None:
             return name
     return "contrat.graphql"
@@ -367,6 +398,7 @@ def check_deposit(fmt: str, filename: str, raw: bytes) -> str:
         FORMAT_OPENAPI: openapi.inspect_contract,
         FORMAT_GRAPHQL: graphql.inspect_contract,
         FORMAT_WSDL: wsdl.inspect_contract,
+        FORMAT_AVRO: avro.inspect_contract,
     }[fmt](filename, raw)
     if inspected is None or inspected.status != "supported":
         detail = inspected.error if inspected is not None else ""
@@ -382,35 +414,95 @@ def _next_free(contract: Contract) -> str:
     return f"v{rank}"
 
 
-def suggest_exposed_name(root: Path, contract: Contract, source: str, path: str) -> str:
-    """Le nom proposé pour exposer un contrat collecté : la majeure de sa version
-    déclarée (OpenAPI), sinon `v1` puis la suivante libre — la règle du dépôt."""
-    declared = raw_contract_declared_version(root, contract.format, source, path)
-    if contract.format == FORMAT_OPENAPI and declared.strip():
-        return openapi.proposed_version_name(declared)
-    return _next_free(contract)
+def suggest_exposed_name(
+    root: Path, raw: RawContracts, contract: Contract, source: str, path: str
+) -> str:
+    """Le nom proposé pour exposer un contrat collecté : sa version déclarée (OpenAPI,
+    lue dans l'index des copies en base), nettoyée comme au dépôt (`0.1` reste `0.1`) ;
+    déjà prise dans le contrat, ou rien de déclaré : la version suivante de la dernière.
+
+    Gael, 04/12/2026 : « il faut aussi remplir la version automatiquement » — la majeure
+    seule (`0.1` → `v0`) proposée jusque-là ne disait pas la version du contrat ; même
+    règle que le dépôt d'un fichier (ticket ac698745)."""
+    declared = raw_contract_declared_version(root, raw, contract.format, source, path)
+    name = clean_version_name(declared) if contract.format == FORMAT_OPENAPI else ""
+    if name and contract.version(name) is None:
+        return name
+    return next_version_name(contract)
 
 
-def suggest_version_name(contract: Contract, raw: bytes) -> str:
-    """Le nom proposé pour un fichier déposé : pour OpenAPI, la majeure de la version
-    déclarée (`info.version` 4.0.0 → `v4`, comme l'onglet « Contrats » d'une source
-    OpenAPI) — si elle existe déjà, c'est un remplacement à confirmer ; à défaut
-    (GraphQL, WSDL, OpenAPI sans version lisible), `v1` puis la suivante libre."""
+# D'où vient le nom proposé au dépôt (ticket ac698745) : lu dans le fichier, ou version
+# suivante de la dernière du contrat.
+FROM_FILE = "file"
+FROM_NEXT = "next"
+_VERSION_V = re.compile(r"^v(\d+)$")
+_VERSION_DOTTED = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?$")
+
+
+def clean_version_name(declared: str) -> str:
+    """Une version déclarée ramenée à la règle des noms de version (minuscules, chiffres,
+    points et tirets) : `2.3.0` reste `2.3.0`, `2.0 Beta` devient `2.0-beta` ; vide si
+    rien n'en reste de valable."""
+    text = re.sub(r"[^a-z0-9.-]+", "-", declared.strip().lower())
+    text = re.sub(r"[.-]{2,}", lambda m: m.group(0)[0], text).strip(".-")
+    return text if is_valid_version_name(text) else ""
+
+
+def _sort_key(name: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", name)) or (-1,)
+
+
+def next_version_name(contract: Contract) -> str:
+    """La version qui suit la dernière du contrat (la plus haute) : `v2` → `v3`,
+    `1.4.0` → `1.5.0`, aucune → `v1` ; un nom sans forme connue → `v<n>` libre."""
+    taken = {v.name for v in contract.versions}
+    if not taken:
+        return "v1"
+    last = max(taken, key=_sort_key)
+    found_v = _VERSION_V.fullmatch(last)
+    dotted = _VERSION_DOTTED.fullmatch(last)
+    candidate = ""
+    if found_v:
+        candidate = f"v{int(found_v.group(1)) + 1}"
+    elif dotted:
+        major, minor, patch = dotted.groups()
+        candidate = f"{major}.{int(minor) + 1}" + (".0" if patch is not None else "")
+    return candidate if candidate and candidate not in taken else _next_free(contract)
+
+
+def propose_version(contract: Contract, raw: bytes) -> tuple[str, str]:
+    """Le nom proposé pour un fichier déposé et son origine (ticket ac698745, Gael : « que
+    la version se préremplisse automatiquement ») : la version lue dans le fichier quand le
+    format en porte une (OpenAPI 3.x et Swagger 2.0 : `info.version`, nettoyée selon la
+    règle des noms) — si elle existe déjà, c'est un remplacement à confirmer ; sinon la
+    version suivante de la dernière du contrat. Remplace la majeure préfixée de `v` qui
+    était proposée avant (`4.0.0` → `v4`) ; l'exposition depuis raw suit la même règle
+    depuis le 04/12/2026."""
     if contract.format == FORMAT_OPENAPI:
         try:
             declared = openapi.analyze(raw).declared_version
         except openapi.OpenApiError:
             declared = ""
-        if declared.strip():
-            return openapi.proposed_version_name(declared)
-    return _next_free(contract)
+        name = clean_version_name(declared)
+        if name:
+            return name, FROM_FILE
+    return next_version_name(contract), FROM_NEXT
+
+
+def suggest_version_name(contract: Contract, raw: bytes) -> str:
+    return propose_version(contract, raw)[0]
 
 
 # --- Contrôles -----------------------------------------------------------------------------
 
 
 def _version_problems(
-    root: Path, contract: Contract, path: str, rank: int, version: ContractVersion
+    root: Path,
+    raw: RawContracts | None,
+    contract: Contract,
+    path: str,
+    rank: int,
+    version: ContractVersion,
 ) -> list[Problem]:
     def problem(code: str, detail: str = version.name, where: str = "") -> Problem:
         return Problem(path, code, detail, index=rank, field=where or f"versions[{rank}]")
@@ -430,16 +522,24 @@ def _version_problems(
         if detect_format(version.file, target.read_bytes()) != contract.format:
             return [problem("contract_version_format_mismatch")]
         return []
-    # Marquée depuis raw : signalée si sa cible a disparu, jamais supprimée.
+    # Marquée depuis raw : signalée si sa cible a disparu, jamais supprimée. La source
+    # se lit dans la vue (son manifeste), l'objet en base — pas vérifié si raw n'est pas
+    # connu ici.
     if not source_exists(root, version.source):
         return [problem("contract_version_source_missing", version.source)]
-    if raw_contract_path(root, contract.format, version.source, version.path) is None:
+    copy = raw_contract_path(root, raw, contract.format, version.source, version.path)
+    if raw is not None and copy is None:
         return [problem("contract_version_raw_missing", version.path)]
     return []
 
 
 def _document_problems(
-    root: Path, contract: Contract, path: str, rank: int, document: ContractDocument
+    root: Path,
+    raw: RawContracts | None,
+    contract: Contract,
+    path: str,
+    rank: int,
+    document: ContractDocument,
 ) -> list[Problem]:
     def problem(code: str, detail: str = document.key) -> Problem:
         return Problem(path, code, detail, index=rank, field=f"documents[{rank}]")
@@ -456,15 +556,18 @@ def _document_problems(
     elif document.written:
         if not (root / document_path(contract.key, document.key)).is_file():
             out.append(problem("contract_document_file_missing"))
-    elif raw_document_path(root, document.source, document.path) is None:
+    elif raw is not None and raw_document_path(root, raw, document.source, document.path) is None:
         out.append(problem("contract_document_raw_missing", document.path))
     return out
 
 
-def check_contract(root: Path, contract: Contract, path: str = "") -> list[Problem]:
+def check_contract(
+    root: Path, contract: Contract, path: str = "", raw: RawContracts | None = None
+) -> list[Problem]:
     """Les problèmes d'un contrat (clé, nom, format, versions, documents), chacun avec
     la clé en cause ; ceux qui dépendent des autres contrats (clé en double) sont vus
-    par `read_contracts`."""
+    par `read_contracts`. Sans `raw`, les cibles marquées depuis raw ne sont pas
+    vérifiées (inconnues ici) : seule l'existence de leur source l'est."""
     path = path or manifest_path(contract.key)
     problems: list[Problem] = []
     if not is_valid_key(contract.key):
@@ -482,7 +585,7 @@ def check_contract(root: Path, contract: Contract, path: str = "") -> list[Probl
             )
             continue
         seen.add(version.name)
-        problems.extend(_version_problems(root, contract, path, rank, version))
+        problems.extend(_version_problems(root, raw, contract, path, rank, version))
     keys: set[str] = set()
     for rank, document in enumerate(contract.documents):
         if document.key in keys:
@@ -493,7 +596,7 @@ def check_contract(root: Path, contract: Contract, path: str = "") -> list[Probl
             )
             continue
         keys.add(document.key)
-        problems.extend(_document_problems(root, contract, path, rank, document))
+        problems.extend(_document_problems(root, raw, contract, path, rank, document))
     return problems
 
 
@@ -521,9 +624,10 @@ def contract_manifests(root: Path) -> list[str]:
     )
 
 
-def read_contracts(root: Path) -> ContractsRead:
+def read_contracts(root: Path, raw: RawContracts | None = None) -> ContractsRead:
     """Lit l'espace Contrats et le contrôle ; un manifeste illisible est signalé, les
-    autres contrats restent lus."""
+    autres contrats restent lus. Sans `raw`, les cibles marquées depuis raw ne sont pas
+    vérifiées (`check_contract`)."""
     out = ContractsRead()
     by_key: dict[str, str] = {}
     for path in contract_manifests(root):
@@ -535,7 +639,7 @@ def read_contracts(root: Path) -> ContractsRead:
         except ContractError as exc:
             out.problems.append(Problem(path, exc.code, exc.detail))
             continue
-        out.problems.extend(check_contract(root, contract, path))
+        out.problems.extend(check_contract(root, contract, path, raw))
         if contract.key in by_key:
             out.problems.append(Problem(path, "contract_key_duplicate", contract.key))
             continue
@@ -590,7 +694,8 @@ def _unlink_version_file(root: Path, contract: Contract, version: ContractVersio
 
 def _blocking(problems: list[Problem]) -> list[Problem]:
     """Ce qui empêche d'écrire un manifeste : sa forme. Une cible de raw disparue est
-    signalée à la lecture, jamais bloquante (la collecte peut la faire revenir)."""
+    signalée à la lecture, jamais bloquante (la collecte peut la faire revenir) : écrire
+    un manifeste n'a donc pas besoin de raw."""
     signaled = {"contract_version_source_missing", "contract_version_raw_missing",
                 "contract_document_raw_missing"}  # fmt: skip
     return [p for p in problems if p.code not in signaled]
@@ -642,25 +747,31 @@ def deposit_version(
     return updated, existing is not None
 
 
-def expose_version(root: Path, contract: Contract, name: str, source: str, path: str) -> Contract:
+def expose_version(
+    root: Path, raw: RawContracts, contract: Contract, name: str, source: str, path: str
+) -> Contract:
     """Ajoute au contrat une version marquée depuis raw : le contrat `path` collecté
     dans la source Git, qui reste dans raw (rien n'est copié). Lève ContractError :
-    nom invalide ou déjà pris, source disparue, contrat absent de raw, ou d'un autre
-    format que celui du contrat. Le manifeste est écrit (le contrat peut être nouveau)."""
+    nom invalide ou déjà pris, source disparue, contrat absent de raw (en base), ou d'un
+    autre format que celui du contrat. Le manifeste est écrit (le contrat peut être
+    nouveau)."""
     if not is_valid_version_name(name):
         raise ContractError("contract_version_name_invalid", name)
     if contract.version(name) is not None:
         raise ContractError("contract_version_taken", name)
     if not source_exists(root, source):
         raise ContractError("contract_version_source_missing", source)
-    found = raw_contract_format(root, source, path)
+    exposed = exposed_version(root, source, path)
+    if exposed is not None:
+        raise ContractError("contract_version_already_exposed", exposed.contract_key)
+    found = raw_contract_format(root, raw, source, path)
     if found is None:
         raise ContractError("contract_version_raw_missing", path)
     if found != contract.format:
         raise ContractError("contract_version_format_mismatch", found)
     version = ContractVersion(name=name, source=source, path=path)
     updated = replace(contract, versions=(*contract.versions, version))
-    problems = _blocking(check_contract(root, updated))
+    problems = _blocking(check_contract(root, updated, raw=raw))
     if problems:
         raise ContractError(problems[0].code, problems[0].detail)
     _write(root, manifest_path(contract.key), dump_contract(updated))
@@ -690,6 +801,17 @@ class Exposure:
             "format": self.format,
             "item": self.item,
         }
+
+
+def exposed_version(root: Path, source: str, path: str) -> Exposure | None:
+    """Le contrat de l'espace qui expose déjà ce contrat collecté comme version, s'il y
+    en a un. Un fichier collecté n'est la version que d'un seul contrat (Gael,
+    04/12/2026 : « après l'ajout du contrat, j'ai encore un bouton Exposer » — l'exposer
+    une seconde fois créait un contrat en double). Un markdown, lui, peut documenter
+    plusieurs contrats."""
+    return next(
+        (e for e in exposures(root, source) if e.kind == "version" and e.path == path), None
+    )
 
 
 def exposures(root: Path, source: str | None = None) -> list[Exposure]:
@@ -747,11 +869,11 @@ def remove_version(root: Path, key: str, name: str) -> Contract:
     return updated
 
 
-def add_document(root: Path, key: str, document: ContractDocument) -> Contract:
+def add_document(root: Path, raw: RawContracts, key: str, document: ContractDocument) -> Contract:
     """Ajoute un document au manifeste. Un document rédigé reçoit son fichier, vide,
-    pour être rédigé ensuite ; un document marqué depuis raw reste dans raw. Lève
-    ContractError pour une clé invalide ou déjà prise, une version inconnue, un sujet
-    vide ou une origine incomplète."""
+    pour être rédigé ensuite ; un document marqué depuis raw reste dans raw (sa copie doit
+    être en base). Lève ContractError pour une clé invalide ou déjà prise, une version
+    inconnue, un sujet vide ou une origine incomplète."""
     contract = read_contract(root, key)
     if contract is None:
         raise ContractError("contract_not_found", key)
@@ -761,12 +883,17 @@ def add_document(root: Path, key: str, document: ContractDocument) -> Contract:
     rank = len(contract.documents)
     problems = [
         p
-        for p in _blocking(_document_problems(root, updated, manifest_path(key), rank, document))
+        for p in _blocking(
+            _document_problems(root, raw, updated, manifest_path(key), rank, document)
+        )
         if p.code != "contract_document_file_missing"
     ]
     if problems:
         raise ContractError(problems[0].code, problems[0].detail)
-    if not document.written and raw_document_path(root, document.source, document.path) is None:
+    if (
+        not document.written
+        and raw_document_path(root, raw, document.source, document.path) is None
+    ):
         raise ContractError("contract_document_raw_missing", document.path)
     if document.written and not (root / document_path(key, document.key)).is_file():
         _write(root, document_path(key, document.key), "")

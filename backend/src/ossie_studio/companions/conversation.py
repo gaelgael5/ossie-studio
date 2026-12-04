@@ -1,0 +1,141 @@
+"""Conversation stockée d'une personne avec un compagnon (volet, ticket 39c6c26c).
+
+Toujours lue et écrite pour une personne désignée par la session de l'IHM : aucune
+fonction ne prend l'identifiant d'un autre compte venu de l'extérieur.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+
+import asyncpg
+
+from ossie_studio.companions.runtime import CompanionEvent
+
+# Reprise après redémarrage du serveur : le moteur a perdu le fil, on lui rend les
+# derniers échanges en tête du premier message. Bornée pour ne pas envoyer une
+# conversation entière au fournisseur ; au-delà, les plus anciens échanges sont omis
+# (le compagnon le sait, il est prévenu dans l'en-tête de la reprise).
+REPLAY_MAX_CHARS = 30_000
+
+
+@dataclass(frozen=True)
+class StoredMessage:
+    id: int
+    role: str
+    content: str
+    tools: list[dict[str, object]]
+    error: str | None
+    created_at: datetime
+
+    def payload(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "role": self.role,
+            "content": self.content,
+            "tools": self.tools,
+            "error": self.error,
+            "created_at": self.created_at.isoformat(),
+        }
+
+
+async def db_list_messages(
+    conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str
+) -> list[StoredMessage]:
+    rows = await conn.fetch(
+        "SELECT id, role, content, tools, error, created_at FROM companion_messages "
+        "WHERE user_id = $1 AND companion_id = $2 ORDER BY id",
+        user_id,
+        companion_id,
+    )
+    return [
+        StoredMessage(
+            r["id"], r["role"], r["content"], json.loads(r["tools"]), r["error"], r["created_at"]
+        )
+        for r in rows
+    ]
+
+
+async def db_add_message(
+    conn: asyncpg.Connection,
+    user_id: uuid.UUID,
+    companion_id: str,
+    role: str,
+    content: str,
+    tools: Sequence[dict[str, object]] = (),
+    error: str | None = None,
+) -> None:
+    await conn.execute(
+        "INSERT INTO companion_messages (user_id, companion_id, role, content, tools, error) "
+        "VALUES ($1, $2, $3, $4, $5, $6)",
+        user_id,
+        companion_id,
+        role,
+        content,
+        json.dumps(list(tools)),
+        error,
+    )
+
+
+async def db_clear_messages(
+    conn: asyncpg.Connection, user_id: uuid.UUID, companion_id: str
+) -> None:
+    await conn.execute(
+        "DELETE FROM companion_messages WHERE user_id = $1 AND companion_id = $2",
+        user_id,
+        companion_id,
+    )
+
+
+@dataclass
+class ReplyRecorder:
+    """Reconstitue la réponse à stocker à partir des fragments relayés au navigateur.
+
+    Le moteur envoie des `delta` puis, pour chaque message terminé, un `message`
+    complet qui fait foi ; un tour peut compter plusieurs messages (avant et après
+    un appel d'outil)."""
+
+    parts: list[str] = field(default_factory=list)
+    pending: str = ""
+    tools: list[dict[str, object]] = field(default_factory=list)
+    _names: dict[str, str] = field(default_factory=dict)
+    error: str | None = None
+
+    def add(self, event: CompanionEvent) -> None:
+        if event.type == "delta" and event.text:
+            self.pending += event.text
+        elif event.type == "message" and event.text is not None:
+            self.parts.append(event.text)
+            self.pending = ""
+        elif event.type == "tool_start" and event.tool:
+            self._names[event.tool_call_id or event.tool] = event.tool
+        elif event.type == "tool_end":
+            name = self._names.get(event.tool_call_id or "", event.tool or "")
+            self.tools.append({"tool": name, "success": bool(event.success)})
+        elif event.type == "error":
+            self.error = event.code
+
+    @property
+    def content(self) -> str:
+        return "\n\n".join([*self.parts, *([self.pending] if self.pending else [])])
+
+
+def replay_prefix(history: Sequence[StoredMessage]) -> str:
+    """Les derniers échanges, à placer en tête du premier message d'une session neuve."""
+    lines: list[str] = []
+    size = 0
+    for message in reversed(history):
+        line = f"{'User' if message.role == 'user' else 'You'}: {message.content}"
+        if size + len(line) > REPLAY_MAX_CHARS:
+            break
+        lines.append(line)
+        size += len(line)
+    if not lines:
+        return ""
+    omitted = len(lines) < len(history)
+    head = "Earlier messages of this conversation" + (" (oldest ones omitted)" if omitted else "")
+    return f"[{head}:]\n" + "\n\n".join(reversed(lines)) + "\n[End of earlier messages.]\n\n"

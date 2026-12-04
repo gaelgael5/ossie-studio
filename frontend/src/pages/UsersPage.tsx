@@ -199,6 +199,11 @@ export function UsersPage() {
                                     <span className="pill" title={t('teamFromOidcHint')}>
                                       {t('teamOidcBadge')}
                                     </span>
+                                  ) : team.origin === 'domain' ? (
+                                    // Posé à la création du compte par une règle de domaine (ticket 462a6bf1).
+                                    <span className="pill" title={t('teamDomainHint')}>
+                                      {t('teamDomainBadge')}
+                                    </span>
                                   ) : (
                                     <span className="pill" title={t('teamManualHint')}>
                                       {t('teamManualBadge')}

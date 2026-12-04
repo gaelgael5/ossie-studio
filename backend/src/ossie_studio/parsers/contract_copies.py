@@ -1,5 +1,6 @@
 """Copies **intégrales** des contrats collectés, à côté de leur découpage en schémas
-(ticket docflow e79d008f pour OpenAPI ; c6725ef9 pour GraphQL et WSDL).
+(ticket docflow e79d008f pour OpenAPI ; c6725ef9 pour GraphQL et WSDL ; a4aa2865 pour
+Avro).
 
 Gael, 24/11/2026 : « il faut également pouvoir voir le contrat complet. Tu vas le
 recopier dans le répertoire sous un nom spécifique contrat.full.openapi.yaml ».
@@ -13,6 +14,10 @@ Une famille de copies par format (`CopyKind`) : son nom de copie en dur et son i
 autres, chacun tenu par son parseur). Toutes les copies vivent sous `raw/contracts/`,
 dans le dossier où l'explorateur range les schémas du contrat.
 
+Raw vit en base, par espace (epic « Raw hors du dépôt de travail ») : copies et index
+sont des objets de `raw_objects`, au même chemin relatif à `raw/` ; l'espace Contrats
+les y lit (`contrats/raw.py`, ticket fe9b62bd), jamais dans le dépôt.
+
 La copie est **intégrale et telle quelle** : c'est le contrat imposé par le tiers,
 on ne le reformate pas.
 """
@@ -21,7 +26,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 import yaml
 
@@ -52,7 +57,12 @@ GRAPHQL_COPIES = CopyKind(
     "graphql", "contracts-index-graphql.yaml", "contrat.full.graphql", keep_suffixes=(".json",)
 )
 WSDL_COPIES = CopyKind("wsdl", "contracts-index-wsdl.yaml", "contrat.full.wsdl")
-COPY_KINDS = {k.format: k for k in (OPENAPI_COPIES, GRAPHQL_COPIES, WSDL_COPIES)}
+# Avro (ticket a4aa2865) : l'extension d'origine dit schéma (`.avsc`) ou protocole
+# (`.avpr`), elle est toujours gardée (`contrat.full.avro.avsc`).
+AVRO_COPIES = CopyKind(
+    "avro", "contracts-index-avro.yaml", "contrat.full.avro", keep_suffixes=(".avsc", ".avpr")
+)
+COPY_KINDS = {k.format: k for k in (OPENAPI_COPIES, GRAPHQL_COPIES, WSDL_COPIES, AVRO_COPIES)}
 
 
 def contract_folder(source: str) -> str:
@@ -178,24 +188,3 @@ def contract_copy_actions(
     if entries or previous_index is not None:
         writes.append(OutputAction(path=kind.index, content=dump_contracts_index(entries)))
     return writes, deletes
-
-
-def read_contracts_index(raw_dir: Path, kind: CopyKind) -> dict[str, ContractEntry]:
-    """L'index des copies d'un format, lu dans un répertoire `raw/` (vide s'il manque)."""
-    index_file = raw_dir / kind.index
-    try:
-        text = index_file.read_text(encoding="utf-8") if index_file.is_file() else None
-    except OSError:
-        return {}
-    return parse_contracts_index(text, kind.format)
-
-
-def raw_contract_copy(raw_dir: Path, kind: CopyKind, source: str) -> str | None:
-    """La copie (chemin relatif à `raw/`) du contrat d'origine `source`, si la
-    dernière collecte l'a tenue et qu'elle est présente ; None sinon (contrat disparu
-    du dépôt, devenu invalide ou exclu)."""
-    for entry in read_contracts_index(raw_dir, kind).values():
-        if entry.source == source:
-            rel = f"{CONTRACTS_DIR}/{entry.path}"
-            return rel if (raw_dir / rel).is_file() else None
-    return None

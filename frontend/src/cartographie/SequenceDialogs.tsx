@@ -3,13 +3,15 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { CartoSequenceCheck, CartoSequenceSummary } from '../apiClient'
+import type { CartoSequenceCheck, CartoSequenceOrigin, CartoSequenceSummary, IndexedRawDiagram } from '../apiClient'
 import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { slugify } from '../slug'
 import type { DetailedChoice } from './DecisionDialogs'
 import { Check, Dialog } from './DialogParts'
+import { RawSequencePicker, rawDiagramLabel, rawDiagramPath } from './RawSequencePicker'
+import { SequenceAttachHelp } from './SequenceAttachHelp'
 import { SEQUENCE_INVALIDATED, cartoSequencePath } from './SequencesTab'
 import { loadUrbanSequence, sequenceErrorOf } from './urbanSequence'
 import type { PlantUmlWarning } from './urbanSequence'
@@ -22,7 +24,11 @@ import type { PlantUmlWarning } from './urbanSequence'
 // `x-details: sequence`). Le PlantUML est converti en Mermaid dans le navigateur, par la
 // fonction `fromPlantUml` du composant urban-sequence (chargé à la demande) : ce qu'elle
 // n'a pas converti (ligne, motif) est montré avant d'importer, puis le Mermaid obtenu est
-// vérifié et importé comme un fichier Mermaid.
+// vérifié et importé comme un fichier Mermaid. À côté de « depuis un fichier », l'import
+// « depuis raw » (ticket 4ddec033) choisit un diagramme de séquence collecté dans raw
+// (`RawSequencePicker`) qui suit le même chemin ; l'import en fait une copie et note son
+// origine (source, chemin de la copie) dans l'annexe. Ce choix demande aussi de pouvoir
+// lire raw (`sources:read`).
 
 const KEY_FORMAT = /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/
 const SEQUENCES_DIR = 'cartographie/sequences'
@@ -100,6 +106,7 @@ export function NewSequenceDialog({
   taken,
   initialDetail = '',
   onClose,
+  onCreated,
 }: {
   spaceId: string
   branchId: string
@@ -107,6 +114,9 @@ export function NewSequenceDialog({
   taken: Set<string>
   initialDetail?: string
   onClose: () => void
+  /** Donné : l'élément créé lui est remis et l'écran reste où il est (création depuis un
+   *  thème, ticket 628de858). Absent : l'élément créé s'ouvre. */
+  onCreated?: (created: { key: string }) => void
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -123,7 +133,8 @@ export function NewSequenceDialog({
     onSuccess: async (created) => {
       await invalidate()
       onClose()
-      navigate(cartoSequencePath(created.key))
+      if (onCreated) onCreated(created)
+      else navigate(cartoSequencePath(created.key))
     },
   })
   return (
@@ -164,7 +175,7 @@ export function NewSequenceDialog({
           disabled={!ready}
           onClick={() => create.mutate()}
         >
-          {t('cartoModelCreate')}
+          {t(onCreated ? 'cartoModelCreateOnly' : 'cartoModelCreate')}
         </BusyButton>
       </div>
     </Dialog>
@@ -180,14 +191,32 @@ export function isPlantUml(filename: string, content: string): boolean {
 }
 
 /** Le fichier choisi : ce qui part au serveur (`content`, le Mermaid obtenu pour un
- *  PlantUML) et ce que la conversion n'a pas repris. */
+ *  PlantUML) et ce que la conversion n'a pas repris ; pour un diagramme de raw, son
+ *  origine et l'endroit montré (`source / chemin`). */
 interface Chosen {
   name: string
   size: number
   content: string
   plantuml: boolean
   warnings: PlantUmlWarning[]
+  origin?: CartoSequenceOrigin
+  where?: string
 }
+
+/** Ce qui est lu avant conversion et vérification : le nom montré, la taille, le texte,
+ *  le format, et ce qu'on envoie à la vérification (`filename`, nom proposé). */
+interface Loaded {
+  name: string
+  size: number
+  text: string
+  plantuml: boolean
+  filename: string
+  proposedName?: string
+  origin?: CartoSequenceOrigin
+  where?: string
+}
+
+type ImportMode = 'file' | 'raw'
 
 /** Le refus d'une vérification, dit avec le message de l'erreur du même code. */
 function checkError(t: (key: string, options?: Record<string, unknown>) => string, error: CartoSequenceCheck['error']): string {
@@ -200,17 +229,23 @@ export function ImportSequenceDialog({
   branchId,
   choices,
   taken,
+  fromRaw = false,
   onClose,
 }: {
   spaceId: string
   branchId: string
   choices: DetailedChoice[]
   taken: Set<string>
+  /** Le choix « depuis raw » est offert (lire raw : `sources:read`). */
+  fromRaw?: boolean
   onClose: () => void
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const invalidate = useInvalidate()
+  const [mode, setMode] = useState<ImportMode>('file')
+  // La fenêtre de sélection d'un diagramme de raw est ouverte (à la place de celle-ci).
+  const [picking, setPicking] = useState(false)
   const [file, setFile] = useState<Chosen | null>(null)
   const [conversionError, setConversionError] = useState<string | null>(null)
   const [checked, setChecked] = useState<CartoSequenceCheck | null>(null)
@@ -218,8 +253,12 @@ export function ImportSequenceDialog({
   const [name, setName] = useState('')
   const [detail, setDetail] = useState('')
   const check = useMutation({
-    mutationFn: (chosen: { name: string; content: string }) =>
-      api.checkCartoSequenceImport(spaceId, branchId, { content: chosen.content, filename: chosen.name }),
+    mutationFn: (chosen: { filename: string; content: string; name?: string }) =>
+      api.checkCartoSequenceImport(spaceId, branchId, {
+        content: chosen.content,
+        filename: chosen.filename,
+        ...(chosen.name ? { name: chosen.name } : {}),
+      }),
     onSuccess: (result) => {
       setChecked(result)
       setKey(result.suggested_key ?? '')
@@ -228,63 +267,159 @@ export function ImportSequenceDialog({
   })
   const importing = useMutation({
     mutationFn: () =>
-      api.importCartoSequence(spaceId, branchId, { key, name: name.trim(), detail_of: detail || null, content: file?.content ?? '' }),
+      api.importCartoSequence(spaceId, branchId, {
+        key,
+        name: name.trim(),
+        detail_of: detail || null,
+        content: file?.content ?? '',
+        ...(file?.origin ? { origin: file.origin } : {}),
+      }),
     onSuccess: async (imported) => {
       await invalidate()
       onClose()
       navigate(cartoSequencePath(imported.key))
     },
   })
-  const choose = async (chosen: File | undefined) => {
-    if (!chosen) return
-    const text = await chosen.text()
-    const base = { name: chosen.name, size: chosen.size }
+  // Le diagramme de raw choisi : son texte intégral, lu dans la copie collectée.
+  const rawText = useMutation({
+    mutationFn: (d: IndexedRawDiagram) => api.getRawDiagram(spaceId, branchId, d.source, d.path),
+  })
+  const clear = () => {
+    setFile(null)
     setChecked(null)
     setConversionError(null)
     check.reset()
-    if (!isPlantUml(chosen.name, text)) {
-      setFile({ ...base, content: text, plantuml: false, warnings: [] })
-      check.mutate({ name: chosen.name, content: text })
+    rawText.reset()
+  }
+  /** Le même chemin pour un fichier et un diagramme de raw : le PlantUML converti en
+   *  Mermaid (ce qui n'est pas converti est montré), puis le Mermaid vérifié. */
+  const load = async (loaded: Loaded) => {
+    const base = { name: loaded.name, size: loaded.size, origin: loaded.origin, where: loaded.where }
+    const toCheck = (content: string) => ({ filename: loaded.filename, content, name: loaded.proposedName })
+    setChecked(null)
+    setConversionError(null)
+    check.reset()
+    if (!loaded.plantuml) {
+      setFile({ ...base, content: loaded.text, plantuml: false, warnings: [] })
+      check.mutate(toCheck(loaded.text))
       return
     }
     let converted: { mermaid: string; warnings: PlantUmlWarning[] }
     try {
-      converted = (await loadUrbanSequence()).fromPlantUml(text)
+      converted = (await loadUrbanSequence()).fromPlantUml(loaded.text)
     } catch (e) {
       setFile({ ...base, content: '', plantuml: true, warnings: [] })
       setConversionError(plantUmlError(t, e))
       return
     }
     setFile({ ...base, content: converted.mermaid, plantuml: true, warnings: converted.warnings })
-    check.mutate({ name: chosen.name, content: converted.mermaid })
+    check.mutate(toCheck(converted.mermaid))
+  }
+  const choose = async (chosen: File | undefined) => {
+    if (!chosen) return
+    const text = await chosen.text()
+    await load({ name: chosen.name, size: chosen.size, text, plantuml: isPlantUml(chosen.name, text), filename: chosen.name })
+  }
+  const pick = async (d: IndexedRawDiagram) => {
+    setPicking(false)
+    clear()
+    let detail: { text: string; format: string }
+    try {
+      detail = await rawText.mutateAsync(d)
+    } catch {
+      return // l'erreur est dite dans la fenêtre
+    }
+    const label = rawDiagramLabel(d)
+    await load({
+      name: label,
+      size: new Blob([detail.text]).size,
+      text: detail.text,
+      plantuml: detail.format === 'plantuml',
+      filename: d.path,
+      proposedName: label,
+      origin: { source: d.source, path: d.path },
+      where: `${d.source} / ${rawDiagramPath(d)}`,
+    })
+  }
+  const switchMode = (next: ImportMode) => {
+    if (next !== mode) {
+      clear()
+      setMode(next)
+    }
+    setPicking(next === 'raw')
   }
   const importable = Boolean(
     !conversionError && checked?.valid && KEY_FORMAT.test(key) && !taken.has(key) && name.trim() !== '',
   )
+  if (picking) {
+    return (
+      <RawSequencePicker
+        spaceId={spaceId}
+        branchId={branchId}
+        onPick={(d) => void pick(d)}
+        onFile={() => switchMode('file')}
+        onClose={() => setPicking(false)}
+      />
+    )
+  }
+  const raw = mode === 'raw'
   return (
-    <Dialog title={t('cartoImportSequenceTitle')} onClose={onClose}>
-      <ErrorList messages={[check.error, importing.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
-      <label className="carto-dropzone">
-        <input
-          type="file"
-          accept=".mmd,.puml,.plantuml,.txt,text/plain"
-          className="sr-only"
-          aria-label={t('cartoImportChooseSequenceFile')}
-          onChange={(e) => void choose(e.target.files?.[0])}
-        />
-        <span className="carto-file-badge mono">{file?.plantuml ? '.puml' : '.mmd'}</span>
-        {file ? (
-          <span className="stack-tight">
-            <strong>{file.name}</strong>
-            <span className="muted small">
-              {t('cartoImportFileSize', { size: Math.max(1, Math.round(file.size / 1024)) })} ·{' '}
-              <span className="carto-link">{t('cartoImportChange')}</span>
+    <Dialog title={t(fromRaw ? 'cartoImportSequenceTitleRaw' : 'cartoImportSequenceTitle')} onClose={onClose}>
+      <ErrorList messages={[rawText.error, check.error, importing.error].flatMap((e) => (e ? errorMessages(t, e) : []))} />
+      {fromRaw ? (
+        <div className="carto-filter-group" role="group" aria-label={t('cartoImportFrom')}>
+          {(['file', 'raw'] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={`curation-chip${mode === value ? ' active' : ''}`}
+              aria-pressed={mode === value}
+              onClick={() => switchMode(value)}
+            >
+              {t(value === 'file' ? 'cartoImportFromFile' : 'cartoImportFromRaw')}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {raw ? (
+        <button type="button" className="carto-dropzone carto-raw-chosen" onClick={() => setPicking(true)}>
+          <span className="carto-file-badge mono">{file?.plantuml ? '.puml' : '.mmd'}</span>
+          {rawText.isPending ? (
+            <span className="muted">{t('loading')}</span>
+          ) : file ? (
+            <span className="stack-tight">
+              <strong>{file.name}</strong>
+              <span className="muted small">
+                <span className="mono">{file.where}</span> · <span className="carto-link">{t('cartoImportChange')}</span>
+              </span>
             </span>
-          </span>
-        ) : (
-          <span>{t('cartoImportChooseSequenceFile')}</span>
-        )}
-      </label>
+          ) : (
+            <span>{t('cartoRawSequenceChoose')}</span>
+          )}
+        </button>
+      ) : (
+        <label className="carto-dropzone">
+          <input
+            type="file"
+            accept=".mmd,.puml,.plantuml,.txt,text/plain"
+            className="sr-only"
+            aria-label={t('cartoImportChooseSequenceFile')}
+            onChange={(e) => void choose(e.target.files?.[0])}
+          />
+          <span className="carto-file-badge mono">{file?.plantuml ? '.puml' : '.mmd'}</span>
+          {file ? (
+            <span className="stack-tight">
+              <strong>{file.name}</strong>
+              <span className="muted small">
+                {t('cartoImportFileSize', { size: Math.max(1, Math.round(file.size / 1024)) })} ·{' '}
+                <span className="carto-link">{t('cartoImportChange')}</span>
+              </span>
+            </span>
+          ) : (
+            <span>{t('cartoImportChooseSequenceFile')}</span>
+          )}
+        </label>
+      )}
       {checked || file?.plantuml ? (
         <section aria-label={t('cartoImportChecks')}>
           <h3 className="carto-detail-title">{t('cartoImportChecks')}</h3>
@@ -326,11 +461,12 @@ export function ImportSequenceDialog({
               {t('cartoName')}
             </label>
             <input id="carto-sequence-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
-            <span className="field-hint">{t('cartoImportNameHint')}</span>
+            <span className="field-hint">{t(raw ? 'cartoImportNameHintRaw' : 'cartoImportNameHint')}</span>
           </div>
           <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoDecisionDetailHintImport')} />
         </>
       ) : null}
+      {raw ? <p className="info-note">{t('cartoImportRawCopy')}</p> : null}
       <p className="info-note">{t(file?.plantuml ? 'cartoImportPlantUmlKept' : 'cartoImportMermaidKeptAsIs')}</p>
       <div className="row modal-foot">
         <button type="button" className="btn" onClick={onClose}>
@@ -387,7 +523,11 @@ export function AttachSequenceDialog({
   return (
     <Dialog title={t('cartoAttachDecisionTitle', { name: sequence.name })} onClose={onClose}>
       <ErrorList messages={attach.error ? errorMessages(t, attach.error) : []} />
-      <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoAttachSequenceHint')} />
+      <SequenceAttachHelp spaceId={spaceId} branchId={branchId} empty={choices.length === 0} />
+      {/* Rien à choisir : pas de liste morte, l'aide ci-dessus dit quoi faire. */}
+      {choices.length > 0 ? (
+        <DetailField value={detail} onChange={setDetail} choices={choices} hint={t('cartoAttachSequenceHint')} />
+      ) : null}
       <div className="row modal-foot">
         <button type="button" className="btn" onClick={onClose}>
           {t('cancelEdit')}

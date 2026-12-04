@@ -2,7 +2,7 @@ import { type ReactNode, useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { AssetButton, AssetEditorProvider, EnrichTab, EyeCell } from './RawAssetEditor'
-import { ChangesTab, useObjectChanges } from './RawChanges'
+import { ChangesTab, changeText, useObjectChanges } from './RawChanges'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type {
@@ -19,9 +19,12 @@ import { sectionsMentioning } from '../components/SafeMarkdown'
 import { MarkdownView } from '../components/MarkdownView'
 import { FieldRuleClasses, RemovedFieldClasses } from '../components/FieldRuleClasses'
 import { ExposurePanel } from '../contrats/Exposure'
+import { CopyToDocumentation } from '../documentation/CopyToDocumentation'
 import {
   ExposureLegend,
   FieldType,
+  TagBadges,
+  TagsSection,
   TargetLink,
   Technical,
   VirtualBadge,
@@ -179,6 +182,9 @@ export function RawExclusive(props: ExclusiveProps) {
           <div className="raw-badges">
             <span className="pill">{t(`rawKind.${d.kind}`, { defaultValue: d.kind })}</span>
             <VisibilityBadge visibility={d.visibility} source={d.visibility_source} />
+            {/* Les tags, comme sur la vignette et l'aperçu (Gael, 04/12/2026 : « dans la
+                vignette l'objet est tagué, mais [sur la fiche] on ne voit pas le tag »). */}
+            <TagBadges tags={d.tags} />
             {d.badges.map((b) => (
               <span key={b} className={`raw-badge raw-badge-${b}`}>
                 {t(`rawBadge.${b}`)}
@@ -234,6 +240,11 @@ export function RawExclusive(props: ExclusiveProps) {
                 <p className="muted">{t('rawNoDescription')}</p>
               )}
             </section>
+            {d.tags.length > 0 || (d.removed_tags ?? []).length > 0 ? (
+              <section className="panel">
+                <TagsSection detail={d} slug={slug} onOpen={props.onOpenTarget} />
+              </section>
+            ) : null}
             <section className="panel">
               <FieldsTable detail={d} slug={slug} onOpen={props.onOpenTarget} />
             </section>
@@ -488,18 +499,6 @@ function ReferencesGrid({
   )
 }
 
-function changeText(
-  t: (k: string, o?: Record<string, unknown>) => string,
-  c: RawHistoryChange,
-): string {
-  return t(`rawChange.${c.code}`, {
-    field: c.field,
-    before: c.before,
-    after: c.after,
-    state: c.required ? t('rawRequired') : t('rawOptional'),
-  })
-}
-
 function HistoryList({
   commits,
   loading,
@@ -584,6 +583,14 @@ export function RawDocumentPage({
             source={slug}
             path={doc.data.path}
             target={{ kind: 'document', title: doc.data.title }}
+          />
+          {/* « Copier dans la documentation » (ticket b390e4c0) : sur un document seulement. */}
+          <CopyToDocumentation
+            spaceId={spaceId}
+            branchId={branchId}
+            source={slug}
+            path={doc.data.path}
+            title={doc.data.title}
           />
           <MarkdownView markdown={doc.data.markdown} label={doc.data.title} />
         </section>

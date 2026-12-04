@@ -39,7 +39,8 @@ champs filtrables et les références sortantes.
 
 Références retenues aujourd'hui : extrémités d'une relation et type d'un objet, types
 cibles ajoutés d'un type, référentiels d'un fichier d'extension de type, chemins d'un
-modèle (objets, règles, graphique), objets rattachés à un processus BPMN, schéma d'une
+modèle (objets, règles, graphique), objets rattachés à un processus BPMN, objets cités
+par l'annexe d'une séquence (sans la règle `references`, voir plus bas), schéma d'une
 extension raw, datasets cités par une relation ou une référence de domaine. Une
 référence à un document du même fichier n'en est pas une.
 
@@ -118,9 +119,9 @@ dans le registre (`mcp_surface/document_types.py`, champ `validation`).
   `warning` informatif). Ajouter une règle revient à la déclarer ici, sans toucher à
   la publication.
 - **Niveau** : le niveau déclaré est le plus haut que la règle peut donner pour ce
-  type. Un fichier raw (`sources/<source>/raw/…`) ne bloque jamais, qu'il ait un type
-  ou non. Un fichier hors registre (déclaration d'import, extension d'un type…) garde
-  le niveau de la règle.
+  type. Un fichier raw (`sources/<source>/raw/…`) n'est plus validé : il n'entre pas
+  dans l'index (ticket 1e5b3664, plus bas). Un fichier hors registre (déclaration
+  d'import, extension d'un type…) garde le niveau de la règle.
 - **Document seul** : fichier lisible (`parseable`, celui d'avant, appelé fichier par
   fichier), description d'un dataset (`dataset_description`). Réutilisé pour la même
   empreinte et la même version des règles (`RULES_VERSION`).
@@ -142,7 +143,10 @@ dans le registre (`mcp_surface/document_types.py`, champ `validation`).
 | `source`, `regles_tri` | `source_manifest` |
 | `referentiel_modele`, `referentiel_valeur` | `referentiel` |
 | `schema_asset` | `broken_ref` (bloquant), `orphan_asset` (informatif) |
-| `schema_raw`, `extension_raw`, `point_entree`, `vue_module` | informatif seulement |
+| `schema_raw`, `extension_raw`, `point_entree` | aucune (raw vit en base, hors de l'index) |
+| `vue_module` | `parseable`, informatif |
+| `documentation` | `parseable` ; `documentation` (bloquant ou informatif selon le constat, voir plus bas) |
+| `theme`, `theme_document` | `parseable` ; `themes` (bloquant ou informatif selon le constat ; une référence cassée est informative, voir plus bas) |
 
 **Règle d'or** (Gael) : « tu ne peux pousser que des choses valides et conformes ».
 - Le journal de validation (page de publication, `get_validation_log`, conditions de
@@ -206,7 +210,9 @@ Gael : l'index est « un outil de validation **et un outil de recherche** ».
   avant toute validation : la recherche est à jour même quand la validation ne l'est pas.
 - **Cartographie dans l'index** : un type et un objet sont lus par le service de la
   cartographie (`parse_type`, `parse_object`), aux chemins que lit `read_cartographie` ;
-  leurs champs gardent `readable` et ce qu'il en lit (`INDEXER_VERSION` 2).
+  leurs champs gardent `readable` et ce qu'il en lit (`INDEXER_VERSION` 2). Les
+  standards de détail d'un type (`x-details`) y sont gardés en liste, `null` si la clé
+  est absente (ticket 2e089666, `INDEXER_VERSION` 18).
   `cartographie/indexed.py` les range comme `Cartographie` (fichier illisible ignoré,
   première occurrence d'un identifiant, clé seule résolue si un seul type la porte).
 - **list_documents** : un type de document qui déclare `index_lister` (registre) est
@@ -236,7 +242,8 @@ terme (fait : l'Explorateur raw lit l'index des documents, ticket ae14a99b, plus
   `doc_index_content.facts`, migration `0058`) : pour un fichier de
   `sources/<source>/`, ce que l'Explorateur et la curation en lisent, calculé par leurs
   propres fonctions. Rôles : `source_manifest`, `raw_schema` (résumé `_summarize` et
-  ce que lisent la rétention et les règles de tri), `raw_view` (ancres), `raw_extend`
+  ce que lisent la rétention et les règles de tri), `module_view` (ancres choisies,
+  sous `views/` depuis le ticket 1e5b3664 ; c'était `raw_view` sous `raw/`), `raw_extend`
   (compteurs, synthèse, points d'entrée seulement), `tech_manifest`, `docs`,
   `contracts`, `asset_schema`. Jamais de contenu entier. `INDEXER_VERSION` 4.
 - **Une seule règle, deux sources de faits** : `collect_source_entries` passe par
@@ -247,7 +254,9 @@ terme (fait : l'Explorateur raw lit l'index des documents, ticket ae14a99b, plus
   listés par l'index (`index_facts: "sources/"` dans le registre). Les listes de
   `mcp_surface/document_type_lists.py` passent par un fournisseur de sources
   (`_FileSources` ou `_IndexSources`) : le même code de liste pour les deux.
-- `read_document` d'un point d'entrée lit toujours les fichiers.
+  Ticket 1e5b3664 : ces types n'ont plus de liste sur fichiers (`lister` vide), raw
+  vivant en base ; `_FileSources` ne sert plus qu'aux sources et aux règles de tri.
+- `read_document` d'un point d'entrée lit raw en base (`raw_reader`).
 
 ## Recherche par l'index (2/6) : modèles et valeurs des référentiels (ticket c854ad1e)
 
@@ -335,6 +344,38 @@ chaque valeur en entier ; sans elles, il faudrait relire `valeurs.json`).
   dossier). Listes `carto_modele`, `carto_graphique`, `carto_regles`, `processus` par
   l'index. `INDEXER_VERSION` 9.
 
+## Diagrammes de séquence dans l'index (ticket b81d7bf6)
+
+Une séquence est un couple de fichiers de `cartographie/sequences/` : le diagramme
+Mermaid `<clé>.mmd` et son annexe facultative `<clé>.extend.yaml` (seuls ces deux
+noms : `list_sequences` ne lit pas de sous-dossier ni d'autre extension).
+
+- **Documents** : chacun des deux fichiers est indexé comme le document `sequence` de sa
+  clé (`fields.part` : `diagram` ou `annex`). Le diagramme porte la clé
+  `sequence:<CLÉ>` et dit s'il se lit (`readable`, parseur du paquet urban-sequence) ;
+  l'annexe porte le nom de la séquence (`nom` : la recherche la retrouve par son nom,
+  page de publication comprise) et l'objet détaillé (`detail_of`). Une annexe seule
+  n'est pas une séquence : elle ne porte pas la clé.
+- **Références** : l'annexe cite l'objet détaillé, les objets liés au diagramme
+  (`diagram.references`) et le lien de chaque participant et message (`reference`, ou
+  les anciennes clés `objet` et `flux`), écrits comme une extrémité de relation
+  (`type/CLÉ`, ou clé seule). Elles servent à la recherche inverse et remettent l'annexe
+  `a_valider` quand un objet cité change. Le type de document ne déclare **pas** la règle
+  `references` : la règle « carto » contrôle déjà ces références avec le diagramme
+  (entrée d'annexe orpheline, objet retrouvé par sa clé seule) ; une référence cassée
+  n'est signalée qu'une fois, sur le diagramme.
+- **Faits** (`cartographie/indexed.py`, `sequence_text`) : le texte **exact** des deux
+  fichiers (fins de ligne gardées ; None s'il n'est pas en UTF-8), car la version d'une
+  séquence est l'empreinte des deux fichiers tels quels.
+- **Liste** : `list_documents` lit les séquences dans l'index (`index_lister`,
+  `index_facts` : `cartographie/sequences/`, `index_types` : types et objets, pour le
+  filtre `detail_of`), par le même calcul que la lecture des fichiers (`_sequences`,
+  `sequence_content`) : mêmes champs de la vignette, même version que `read_document`.
+  L'annexe est un fichier lié du document (`related`). Un fichier qui n'est pas en
+  UTF-8 : séquence illisible, sans version.
+- **Page de publication** : un problème du diagramme ou de l'annexe mène à la page de la
+  séquence. `INDEXER_VERSION` 19.
+
 ## Un seul index : l'Explorateur raw lit l'index des documents (ticket ae14a99b)
 
 - **Plus d'index propre à l'Explorateur** : la table `raw_explorer_index`, son code
@@ -362,5 +403,172 @@ chaque valeur en entier ; sans elles, il faudrait relire `valeurs.json`).
 
 - Le `<clé du module>.view.yaml` d'une source est reconnu par l'index : document
   `vue_module` d'identité `{source, module}`, qui cite le schéma raw de son module
-  (`INDEXER_VERSION` 11). Règle : `parseable`, informatif (fichier raw).
+  (`INDEXER_VERSION` 11). Règle : `parseable`, informatif.
+- Ticket 1e5b3664 : le fichier ne garde que les ancres choisies à l'écran, travail
+  humain rangé hors de raw, sous `sources/<source>/views/` (fait `module_view`) ; les
+  liens se calculent à la lecture depuis le schéma du module, en base. Un `.view.yaml`
+  resté sous `raw/` n'est plus lu.
 
+
+## Termes du glossaire dans l'index : « Employé dans » (ticket c56a976a)
+
+- **Faits** (`definitions/matching.py`, `glossary_text`) : le texte utile d'un document
+  rédigé d'un contrat (`contrats/<dossier>/documents/<clé>.md`, `contrats/indexed.py`) et
+  de la description d'un objet de la cartographie (`cartographie/objets/<type>/<fichier>.yaml`,
+  `cartographie/indexed.py`) : le Markdown sans le code (blocs et extraits) ni les liens,
+  découpé par bloc (titres compris). Rien pour un fichier illisible ou sans texte.
+  L'extraction ne dépend que du fichier : aucune trace du glossaire dans l'index.
+- **Lecture** (`definitions/mentions.py`, `GET …/definitions/{clé}/emplois`) : la
+  correspondance avec le glossaire de la vue se calcule à la lecture (`search.fact_under`
+  ne lit que ce fait), par la même règle que l'écran (`glossaryMatch.ts`, jeu de cas
+  commun `glossaryMatch.cases.json`) ; les objets et les manifestes des contrats se lisent
+  aussi dans l'index. Aucun fichier de `contrats/` ni de `cartographie/` n'est relu, et
+  rien n'est écrit dans le dépôt : un terme ajouté au glossaire apparaît sans réenregistrer
+  les textes. `INDEXER_VERSION` 20.
+
+## Raw hors de l'index (ticket 1e5b3664)
+
+Raw vit en base, par espace (`raw_objects`) ; ses faits y sont gardés
+(`raw_objects.facts`, réinjectés par `sources/raw_index.with_raw`). L'index des
+documents ne prend plus aucun fichier sous `sources/<source>/raw/` d'une vue :
+
+- **Filtre à l'entrée** (`doc_index/service.indexable`) : à la comparaison (`compare_view`)
+  comme à l'enregistrement d'une écriture du brouillon (`record_draft_write`) ; une
+  suppression écrite sous `raw/` n'y entre pas non plus. Les ancres des vues de
+  module n'y sont plus : elles vivent sous `views/` (type `vue_module`).
+- **Motifs retirés** (`doc_index/extract.py`) : `schema_raw`, `extension_raw`,
+  `diagramme_raw` (la copie d'un diagramme reste lue pour l'Explorateur, rangée dans les
+  faits, sans document) ; `INDEXER_VERSION` 21 : chaque vue se recompare et perd les
+  fichiers raw qu'elle gardait (les faits raw en base sont recalculés une fois).
+- **Validation** : plus de niveau propre aux fichiers raw (`rules.level_for`) ;
+  `ParseableRule` et `BrokenRefRule` ne lisent plus `raw/` ; les types raw ne déclarent
+  aucune règle.
+- Un `raw/` resté dans un dépôt d'avant l'epic se retire depuis la page Publier
+  (`conventions-publication.md`).
+
+## Espace Documentation dans l'index (ticket e00feca5)
+
+Un document de `documentation/` est fait d'un ou deux fichiers (`conventions-documentation.md`) :
+le Markdown d'un document local, le Markdown et l'annexe d'une copie de raw, le fichier
+d'un lien externe. Type de document `documentation`, identité `{path}` : le chemin du
+document dans l'arborescence, sans extension (`architecture/guide`). L'identité se lit dans
+le chemin par la règle du service (`documentation.format.document_of_path` : slugs,
+profondeur), pas par un motif recopié.
+
+- **Documents** : chaque fichier d'un document est indexé comme le document
+  `documentation` de son identité (`fields.part` : `markdown`, `annex` ou `link` ;
+  `fields.directory` : son répertoire ; `readable`). Le Markdown et le lien portent la clé
+  `documentation:<chemin>` et le titre (premier titre de niveau 1 du Markdown, `titre` du
+  lien, le slug à défaut) : la recherche et la page de publication retrouvent le document
+  par son titre. L'annexe porte la liaison avec l'original (`nature: raw_copy`, `source`,
+  `chemin`) ; une annexe seule n'est pas un document, elle ne porte pas la clé. Un lien
+  porte `nature: link` et son `url`. La nature d'un Markdown ne se lit pas dans ce seul
+  fichier (local sans annexe, copie de raw avec elle) : ses champs n'en disent rien, elle
+  se calcule à la lecture.
+- **Pas de référence** : un document ne cite aucune identité de la vue. L'original d'une
+  copie vit dans raw, en base, hors de l'index : la règle « documentation » le vérifie.
+- **Ce qui n'est pas un document** : le manifeste d'un répertoire (`repertoire.yaml`), un
+  fichier d'un autre genre, un nom qui n'est pas un slug, un répertoire au nom invalide ou
+  trop profond — indexés sans document (seulement `path:`).
+- **Faits** (`documentation/indexed.py`, fait `documentation`) : ce que la liste lit de
+  chaque fichier, fonction du seul fichier — le titre du Markdown (jamais son texte), la
+  liaison de l'annexe (source, chemin, empreinte), le titre et l'URL du lien, le nom
+  affiché du manifeste d'un répertoire.
+- **Liste** : `list_documents` lit les documents dans l'index (`index_lister`,
+  `index_facts` : `documentation/`). L'arborescence se reconstruit des faits
+  (`tree_from_index`), par la règle de `read_tree` : mêmes répertoires, mêmes documents,
+  même nature (le Markdown l'emporte sur un lien de même slug). Mêmes éléments et même
+  version que la lecture des fichiers ; la version d'une copie couvre ses deux fichiers
+  (elle se calcule de leurs empreintes), l'annexe est un fichier lié (`related`). Un
+  répertoire sans document n'est pas listé.
+- **Validation** (`documentation/rules.py`, règle `documentation`, entre fichiers) : la
+  règle lit l'arborescence par le service (`read_tree`) et range ses problèmes par niveau.
+  - *Erreur* : lien sans titre ou sans URL valide (`documentation_link_title_missing`,
+    `documentation_link_url_invalid`), fichier de lien qui n'en est pas un
+    (`documentation_link_unreadable`), Markdown qui n'est pas en UTF-8
+    (`documentation_unreadable`), annexe illisible ou incomplète
+    (`documentation_annex_invalid`), annexe sans son Markdown
+    (`documentation_annex_orphan`), deux documents de même slug
+    (`documentation_slug_duplicate`), manifeste de répertoire qui n'en est pas un
+    (`documentation_directory_unreadable`). Un YAML illisible est déjà signalé par
+    `parseable` : il ne l'est pas une seconde fois.
+  - *Avertissement* : fichier d'un autre genre (`documentation_file_unknown`), nom qui
+    n'est pas un slug (`documentation_name_invalid`), répertoire au nom invalide ou trop
+    profond (`documentation_directory_name_invalid`, `documentation_directory_too_deep` ;
+    un répertoire n'est pas un fichier de l'index, chacun de ses fichiers porte le
+    constat).
+  - *Original disparu d'une copie de raw* (`documentation_original_missing`) :
+    avertissement, sur l'annexe. Même mécanisme et même niveau que les références d'une
+    relation Flux vers un contrat (ticket 38b57b11) : raw est pris dans la portée que pose
+    la passe (`contrats.raw.raw_scope`, `scoped_raw`) ; hors portée, l'état est inconnu et
+    rien n'est signalé. Un original qui a seulement changé n'est pas un problème.
+- **Page de publication** : un problème sur un fichier d'un document mène à l'écran de la
+  Documentation, ouvert sur ce document. `INDEXER_VERSION` 22.
+
+## Thèmes dans l'index (ticket 12843b76)
+
+Le répertoire d'un thème (`themes/<slug>/`, `conventions-themes.md`) range son manifeste et
+ses documents locaux. Deux types de document, sur le modèle de l'espace Documentation
+(ticket e00feca5) :
+
+- `theme`, identité `{slug}` : le manifeste (`manifest.yaml`) ;
+- `theme_document`, identité `{theme, document}` : un document local (`<document>.md`, à
+  plat dans le répertoire du thème).
+
+Le slug du thème et celui du document se lisent dans le chemin par la règle du service
+(`themes/indexed.py` : slugs, pas de sous-répertoire), pas par un motif recopié.
+
+- **Documents** : le manifeste porte la clé `theme:<slug>` et le label du thème (le slug à
+  défaut : manifeste illisible ou sans label) ; `fields` : `readable`, `references` (leur
+  nombre). Un document local porte la clé `theme_document:<thème>/<document>` et son titre
+  (premier titre de niveau 1, le slug à défaut) ; `fields` : `theme`, `readable`. La
+  recherche et la page de publication retrouvent le thème par son label.
+- **Références** : le manifeste cite chaque élément référencé par la clé que cet élément
+  porte dans l'index — `Reference.key`, `<type>:<identité>`
+  (`carto_objet:application/APP-CRM`, `sequence:SEQ-COMMANDE`,
+  `documentation:architecture/guide`). Supprimer l'élément fait donc revalider le manifeste
+  (`db_mark_dependents`). Une référence écrite à la main, de type inconnu ou d'identité mal
+  formée, ne désigne rien : elle n'est pas citée.
+- **Pas de règle `references`** : comme pour une séquence, le type ne la déclare pas. C'est
+  la règle « themes » qui signale une référence cassée, par le service des thèmes ; elle
+  ne l'est pas deux fois, et pas au niveau « erreur » de `reference_unknown`.
+- **Ce qui n'est pas un document** : un fichier à la racine de `themes/`, un répertoire
+  dont le nom n'est pas un slug, un sous-répertoire d'un thème, l'annexe d'une copie de
+  raw, un lien externe, un fichier d'un autre genre ou au nom invalide — indexés sans
+  document (seulement `path:`).
+- **Faits** (`themes/indexed.py`, fait `theme`) : ce que la liste lit de chaque fichier,
+  fonction du seul fichier — pour le manifeste, le thème tel que le service le lit
+  (`parse_manifest` : label, description, références dans l'ordre du format) ; pour un
+  document local, son titre (jamais son texte).
+- **Liste** : `list_documents` lit les thèmes et leurs documents locaux dans l'index
+  (`index_lister`, `index_facts` : `themes/`), reconstruits des faits (`themes_from_index`,
+  `local_documents_from_index`) : mêmes éléments, même ordre (par label) et même version
+  que la lecture des fichiers. Ce qui ne se lit pas dans un seul fichier se calcule sur les
+  fichiers de la vue : un Markdown accompagné d'une annexe est une copie de raw, pas un
+  document local. Un répertoire sans manifeste lisible n'est pas listé, ni ses documents.
+- **Validation** (`themes/rules.py`, règle `themes`, entre fichiers) : la règle lit les
+  thèmes par le service (`read_themes`, `broken_references`) et range ses constats par
+  niveau.
+  - *Référence cassée* (`theme_reference_broken`, arguments `slug`, `type`, `id`) :
+    **avertissement**, sur le manifeste, où la référence est écrite. Même mécanisme et même
+    niveau que les références d'une relation Flux vers un contrat (ticket 38b57b11) : le
+    service détecte, la règle signale, la publication avertit sans bloquer. L'élément a
+    été supprimé ailleurs, ou son identité a changé (un document de la Documentation
+    déplacé change de chemin, donc d'identité). Rien n'est retiré ni réparé d'office.
+  - *Erreur* : manifeste qui n'est pas un objet (`theme_unreadable`), manifeste sans label
+    (`theme_label_missing`), rubrique des références mal formée
+    (`theme_references_invalid`), document local qui n'est pas en UTF-8
+    (`theme_document_unreadable`). Un YAML illisible est déjà signalé par `parseable` : il
+    ne l'est pas une seconde fois.
+  - *Avertissement* : référence écrite à la main de type inconnu, d'identité mal formée ou
+    en double (`theme_reference_type_unknown`, `theme_reference_id_invalid`,
+    `theme_reference_duplicate` ; une référence mal formée garde ce constat, elle n'est pas
+    en plus « cassée ») ; ce qui n'est pas d'un thème et que l'écran ne montre pas —
+    répertoire sans manifeste ou au nom invalide (`theme_manifest_missing`,
+    `theme_slug_invalid`), sous-répertoire (`theme_directory_unsupported`), copie de raw ou
+    lien externe (`theme_document_unsupported`), fichier d'un autre genre ou au nom invalide
+    (`theme_file_unknown`, `theme_document_name_invalid`). Un répertoire n'est pas un
+    fichier de l'index : chacun de ses fichiers porte le constat.
+- **Page de publication** : chaque constat a son libellé (`validation_theme_*`, français et
+  anglais). Le lien vers l'écran des thèmes reste à poser dans `documentPath`
+  (`PublicationValidation.tsx`) quand la route de l'écran existe. `INDEXER_VERSION` 23.

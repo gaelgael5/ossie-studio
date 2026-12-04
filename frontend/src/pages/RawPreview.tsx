@@ -432,7 +432,7 @@ export function ExposureLegend({ detail, slug }: { detail: RawObjectDetail; slug
  * nouvelle collecte ne le remet pas ; les classes qui ne le tiennent que de
  * celle-ci le perdent aussi, annoncé avant de confirmer) et remettre un tag retiré.
  */
-function TagsSection({
+export function TagsSection({
   detail,
   slug,
   onOpen,

@@ -293,9 +293,9 @@ def check_process(
             add("process_reference_unknown", ref.key, ref.element)
             continue
         archimate = space.archimate(target)
-        # Le type de l'objet détaillé doit se détailler en BPMN (`x-details: bpmn`,
-        # ticket 2b16e67b) : une décision repose aussi sur BusinessProcess.
-        if ref.kind == "process" and space.details(target) != BPMN:
+        # Le type de l'objet détaillé doit se détailler en BPMN (`bpmn` dans `x-details`,
+        # tickets 2b16e67b et 2e089666) : une décision repose aussi sur BusinessProcess.
+        if ref.kind == "process" and BPMN not in space.details(target):
             add("process_detail_not_bpmn", ref.key, ref.element)
         if ref.kind == "collaboration" and archimate != COLLABORATION_ARCHIMATE:
             add("process_collaboration_not_business_collaboration", ref.key, ref.element)

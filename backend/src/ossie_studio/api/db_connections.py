@@ -26,8 +26,9 @@ from ossie_studio.databases.service import (
 from ossie_studio.deps import ConnDep, get_crypto
 from ossie_studio.errors import ApiError
 from ossie_studio.models import DbConnection
+from ossie_studio.secretstore.access import db_application_secret, db_remove_secret_with_object
 from ossie_studio.secretstore.service import db_get_secret, resolve_secret_value
-from ossie_studio.secretstore.usages import db_count_secret_usages, db_delete_secret_if_unused
+from ossie_studio.secretstore.usages import db_count_secret_usages
 from ossie_studio.slugs import is_valid_slug
 
 
@@ -131,7 +132,9 @@ async def create_db_connection(
         raise ApiError("db_connection_slug_taken", status_code=409, slug=slug)
     engine = get_engine(body.engine)
     spec = engine.form_spec()
-    secret = await db_get_secret(conn, body.secret_slug.strip())
+    # Un secret de la catégorie du moteur, que l'appelant a le droit de choisir (ticket
+    # 8b109524) : sinon, comme un slug inconnu.
+    secret = await db_application_secret(conn, user, body.secret_slug.strip())
     if secret is None or secret.category != spec.secret_category:
         raise ApiError("db_connection_secret_invalid", status_code=400)
     secret_value = (await resolve_secret_value(conn, crypto, secret.slug)).reveal()
@@ -258,9 +261,10 @@ async def delete_db_connection(
         entry.skip = secret_slug is None
     if secret_slug is None:
         raise ApiError("db_connection_not_found", status_code=404)
+    # Le secret ne part que si l'appelant a aussi le droit de le supprimer (8b109524).
     if delete_secret:
         slug = secret_slug
         secret_outcome = await audited_secret_removal(
-            conn, user, slug, lambda: db_delete_secret_if_unused(conn, slug)
+            conn, user, slug, lambda: db_remove_secret_with_object(conn, user, slug)
         )
     log.info("db_connection_removed", secret=secret_outcome)

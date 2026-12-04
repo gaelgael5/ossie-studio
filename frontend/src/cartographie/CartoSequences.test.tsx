@@ -92,6 +92,8 @@ const SEQUENCES = [
   sequence('SEQ-COMMANDE', 'Passage de commande', {
     detail_of: { key: 'INT-COMMANDE', ref: 'interaction/INT-COMMANDE', name: 'Commande en ligne', exists: true },
     messages_linked: 3,
+    // Les objets liés au diagramme entier (ticket d5c307a2).
+    references_count: 2,
     preview: PREVIEW,
   }),
   sequence('SEQ-PAIEMENT', 'Paiement', {
@@ -114,14 +116,22 @@ const DETAILS: Record<string, Record<string, unknown>> = {
   },
 }
 const OBJECTS = [
-  { key: 'INT-COMMANDE', name: 'Commande en ligne', archimate: 'BusinessInteraction', details: 'sequence', type: 'interaction' },
-  { key: 'INT-PAIEMENT', name: 'Paiement carte', archimate: 'ApplicationInteraction', details: 'sequence', type: 'interaction' },
-  { key: 'DEC-REMISE', name: 'Remise', archimate: 'BusinessProcess', details: 'dmn', type: 'decision' },
+  { key: 'INT-COMMANDE', name: 'Commande en ligne', archimate: 'BusinessInteraction', details: ['sequence'], type: 'interaction' },
+  { key: 'INT-PAIEMENT', name: 'Paiement carte', archimate: 'ApplicationInteraction', details: ['sequence'], type: 'interaction' },
+  { key: 'DEC-REMISE', name: 'Remise', archimate: 'BusinessProcess', details: ['dmn'], type: 'decision' },
 ].map((o) => ({ ...o, ref: `${o.type}/${o.key}`, type_title: 'T', excerpt: '', properties: [], relations: 0, is_relation: false, source: null, target: null, path: 'p', dates: null, state: null }))
 
 const CHECK = { valid: true, error: null, name: 'retour', suggested_key: 'SEQ-RETOUR' }
 
-function setup(options: { capabilities?: string[]; at?: string; check?: Record<string, unknown> } = {}) {
+function setup(
+  options: {
+    capabilities?: string[]
+    at?: string
+    check?: Record<string, unknown>
+    types?: Record<string, unknown>[]
+    objects?: unknown[]
+  } = {},
+) {
   const calls: { method: string; path: string; body?: string }[] = []
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
   // Les séquences créées ou importées pendant le test, relues par leur page.
@@ -134,8 +144,8 @@ function setup(options: { capabilities?: string[]; at?: string; check?: Record<s
       let body: unknown = {}
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (path === `${BASE}/catalogue`) body = { archimate: '3.2', layers: [], base: [], types: [] }
-      else if (path === `${BASE}/types`) body = { readonly: false, types: [] }
-      else if (path === `${BASE}/objets`) body = { readonly: false, objects: OBJECTS }
+      else if (path === `${BASE}/types`) body = { readonly: false, types: options.types ?? [] }
+      else if (path === `${BASE}/objets`) body = { readonly: false, objects: options.objects ?? OBJECTS }
       else if (path === `${BASE}/sequences` && method === 'GET') body = { sequences: SEQUENCES }
       else if (path === `${BASE}/sequences/verifier`) body = options.check ?? CHECK
       else if (path === `${BASE}/sequences/importer` || (path === `${BASE}/sequences` && method === 'POST')) {
@@ -197,6 +207,7 @@ describe('Cartographie — écran Séquences', () => {
     expect(within(commande).getByText('4 messages')).toBeInTheDocument()
     expect(within(commande).getByText('2 participants reliés')).toBeInTheDocument()
     expect(within(commande).getByText('3 messages reliés')).toBeInTheDocument()
+    expect(within(commande).getByText('2 objets liés')).toBeInTheDocument()
     expect(within(commande).getByText(/^créé le /)).toBeInTheDocument()
     const paiement = card('Paiement')
     expect(within(paiement).getByText('Non rattachée à un objet de la cartographie')).toBeInTheDocument()
@@ -205,6 +216,7 @@ describe('Cartographie — écran Séquences', () => {
     expect(within(paiement).getByText('0 message')).toBeInTheDocument()
     expect(within(paiement).getByText('1 participant relié')).toBeInTheDocument()
     expect(within(paiement).getByText('0 message relié')).toBeInTheDocument()
+    expect(within(paiement).getByText('0 objet lié')).toBeInTheDocument()
     expect(within(paiement).getByText('nouveau')).toBeInTheDocument()
     expect(within(paiement).getByText('non publié')).toBeInTheDocument()
     expect(within(paiement).getByRole('button', { name: 'Rattacher…' })).toBeInTheDocument()
@@ -389,6 +401,66 @@ describe('Cartographie — écran Séquences', () => {
     expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Actions de la séquence' })).not.toBeInTheDocument()
   })
+
+  it('« … » propose « Ajouter dans un thème » avec le seul droit d’écrire les thèmes (ticket c3b4d25d)', async () => {
+    const calls = setup({ capabilities: ['cartographie:read', 'themes:write'] })
+    await screen.findByRole('link', { name: 'Paiement' })
+    const user = userEvent.setup()
+    const paiement = card('Paiement')
+    await user.click(within(paiement).getByRole('button', { name: 'Actions de la séquence' }))
+    // La seule entrée : pas de « Supprimer » sans le droit de modifier la cartographie.
+    expect(within(paiement).getAllByRole('menuitem')).toHaveLength(1)
+    await user.click(within(paiement).getByRole('menuitem', { name: 'Ajouter dans un thème' }))
+    expect(await screen.findByRole('dialog', { name: 'Ajouter « Paiement » dans un thème' })).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.path === '/api/spaces/s1/branches/b1/themes/-/appartenances?type=sequence&id=SEQ-PAIEMENT'),
+      ).toBe(true),
+    )
+  })
+})
+
+describe('Cartographie — séquences : les types qui les acceptent (ticket 2e089666)', () => {
+  const TYPES = [
+    ['interaction-metier', 'Interaction métier', 'BusinessInteraction', ['sequence']],
+    ['processus', 'Processus métier', 'BusinessProcess', ['bpmn', 'dmn']],
+    ['interaction-applicative', 'Interaction applicative', 'ApplicationInteraction', ['sequence']],
+    ['acteur', 'Acteur métier', 'BusinessActor', []],
+  ].map(([slug, title, archimate, details]) => ({ slug, title, archimate, details, path: 'p', properties: 0, objects: 0, state: null }))
+  /** La ligne « Se rattache à : » de l'en-tête (hors vignettes). */
+  const header = () =>
+    screen
+      .getAllByText('Se rattache à :')
+      .map((label) => label.closest('p') as HTMLElement)
+      .find((line) => !line.closest('article')) as HTMLElement
+
+  it('en tête de l’écran : « Se rattache à : Interaction applicative, Interaction métier », chacun vers son type (critère 5)', async () => {
+    setup({ types: TYPES })
+    await screen.findByRole('link', { name: 'Passage de commande' })
+    const line = await waitFor(() => header())
+    expect(line).toHaveTextContent('Se rattache à : Interaction applicative, Interaction métier')
+    expect(within(line).getByRole('link', { name: 'Interaction applicative' })).toHaveAttribute('href', '/cartographie/types/interaction-applicative')
+    expect(within(line).getByRole('link', { name: 'Interaction métier' })).toHaveAttribute('href', '/cartographie/types/interaction-metier')
+    // Sur chaque vignette aussi, avec l'objet rattaché s'il l'est.
+    const commande = card('Passage de commande')
+    expect(within(commande).getByText('Se rattache à :').closest('p')).toHaveTextContent('Interaction applicative, Interaction métier')
+    expect(within(commande).getByRole('link', { name: 'Commande en ligne' })).toBeInTheDocument()
+  })
+
+  it('aucun type n’accepte les séquences : le dire, avec un lien vers la liste des types', async () => {
+    setup({ types: TYPES.filter((ty) => !ty.details.includes('sequence')) })
+    await screen.findByRole('link', { name: 'Passage de commande' })
+    const notes = await screen.findAllByText(/Aucun type n’accepte les diagrammes de séquence/)
+    const line = notes.find((n) => !n.closest('article')) as HTMLElement
+    expect(within(line).getByRole('link', { name: 'Voir les types' })).toHaveAttribute('href', '/cartographie/types')
+  })
+
+  it('sur la page d’une séquence : « Se rattache à : » en tête', async () => {
+    setup({ at: '/cartographie/sequences/SEQ-COMMANDE', types: TYPES })
+    await screen.findByRole('heading', { level: 1, name: 'Passage de commande' })
+    const line = await waitFor(() => header())
+    expect(line).toHaveTextContent('Se rattache à : Interaction applicative, Interaction métier')
+  })
 })
 
 describe('Cartographie — page d’une séquence', () => {
@@ -436,6 +508,29 @@ describe('Cartographie — page d’une séquence', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     const attach = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/sequences/SEQ-PAIEMENT/rattacher`)
     expect(JSON.parse(String(attach?.body))).toEqual({ detail_of: 'interaction/INT-PAIEMENT' })
+  })
+
+  it('rattacher sans type qui se détaille en séquence : la fenêtre dit comment en créer un (Gael, 02/12)', async () => {
+    setup({ at: '/cartographie/sequences/SEQ-PAIEMENT', objects: [] })
+    await screen.findByRole('heading', { level: 1, name: 'Paiement' })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Rattacher…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Rattacher « Paiement »' })
+    expect(await within(dialog).findByText(/Aucun type de votre cartographie ne se détaille en séquence/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/Interaction applicative » \(ou « Interaction métier »\), document de détail « Séquence »/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: 'Aller aux types' })).toHaveAttribute('href', '/cartographie/types')
+    // Pas de liste morte.
+    expect(within(dialog).queryByLabelText('Objet détaillé')).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Rattacher' })).toBeDisabled()
+  })
+
+  it('rattacher avec un type mais sans objet : la fenêtre nomme le type où créer l’objet', async () => {
+    const types = [{ slug: 'interaction', title: 'Interaction applicative', archimate: 'ApplicationInteraction', details: 'sequence', path: 'p', properties: 0, objects: 0, state: null }]
+    setup({ at: '/cartographie/sequences/SEQ-PAIEMENT', objects: [], types })
+    await screen.findByRole('heading', { level: 1, name: 'Paiement' })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Rattacher…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Rattacher « Paiement »' })
+    expect(await within(dialog).findByText(/Aucun objet à rattacher : créez l’objet de l’interaction dans le type/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: 'Interaction applicative' })).toHaveAttribute('href', '/cartographie/types/interaction')
   })
 
   it('détacher : le rattachement est retiré (detail_of: null)', async () => {

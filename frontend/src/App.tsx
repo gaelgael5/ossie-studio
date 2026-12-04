@@ -7,12 +7,11 @@ import { useSession } from './hooks'
 import { sessionCapabilities } from './apiClient'
 import { SetupPage } from './pages/SetupPage'
 import { LoginPage } from './pages/LoginPage'
+import { LicencesPage } from './pages/LicencesPage'
 import { ForgotPasswordPage, ResetPasswordPage, SignupConfirmPage, SignupPage } from './pages/AccountPages'
 import { HomePage } from './pages/HomePage'
-import { SecretsPage } from './pages/SecretsPage'
-import { MailServerPage } from './pages/MailServerPage'
-import { SignupSettingsPage } from './pages/SignupSettingsPage'
-import { ConnectorsPage } from './pages/ConnectorsPage'
+import { MySecretsPage, SecretsPage } from './pages/SecretsPage'
+import { CompanionsPage } from './pages/CompanionsPage'
 import { ForgesPage } from './pages/ForgesPage'
 import { SpacesPage } from './pages/SpacesPage'
 import { SpaceDetailPage } from './pages/SpaceDetailPage'
@@ -27,7 +26,7 @@ import { GovernanceInvalidValuesPage } from './pages/GovernanceInvalidValuesPage
 import { SourcesPage } from './pages/SourcesPage'
 import { CurationPage } from './pages/CurationPage'
 import { HistoryPage } from './pages/HistoryPage'
-import { ParametersPage } from './pages/ParametersPage'
+import { SettingsPage } from './pages/SettingsPage'
 import { DomainPage, DomainsPage } from './pages/DomainsPage'
 import { CartographiePage } from './pages/CartographiePage'
 import { CartoTypePage } from './cartographie/CartoTypePage'
@@ -37,8 +36,16 @@ import { CartoDecisionPage } from './cartographie/CartoDecisionPage'
 import { CartoSequencePage } from './cartographie/CartoSequencePage'
 import { ContratPage } from './contrats/ContratPage'
 import { ContratsPage } from './contrats/ContratsPage'
+import { DefinitionPage } from './definitions/DefinitionPage'
+import { DefinitionsPage } from './definitions/DefinitionsPage'
+import { DocumentationPage } from './documentation/DocumentationPage'
+import { ThemePage } from './themes/ThemePage'
+import { ThemesPage } from './themes/ThemesPage'
 import { CartoProcessPage } from './cartographie/CartoProcessPage'
+import { CartoLiaisonsPage } from './cartographie/CartoLiaisonsPage'
 import { CartoImportRunPage, ReferentielImportRunPage } from './imports/ImportRunPage'
+import { ImportContractsPage } from './imports/ImportContractsPage'
+import { IMPORT_CONTRACTS_PATH, IMPORT_CONTRACTS_READ } from './imports/importContractPaths'
 import { ReferentielsPage } from './pages/ReferentielsPage'
 import { SourceDetailPage } from './pages/SourceDetailPage'
 import { ParsingPluginsPage } from './pages/ParsingPluginsPage'
@@ -46,10 +53,11 @@ import { WorkspaceProvider } from './workspace'
 import { ProfilesPage } from './pages/ProfilesPage'
 import { TeamsPage } from './pages/TeamsPage'
 import { UsersPage } from './pages/UsersPage'
-import { ApiKeysPage } from './pages/ApiKeysPage'
 import { AgentProfilesPage } from './pages/AgentProfilesPage'
 import { ConsentPage } from './pages/ConsentPage'
 import { AgentConnectionsPage } from './pages/AgentConnectionsPage'
+import { CompanionPersonalizationPage } from './pages/CompanionPersonalizationPage'
+import { COMPANION_PERSONALIZATION_PATH } from './companion/personalization/paths'
 import { loginWithNext, safeNext } from './safeNext'
 import { StatusPage } from './StatusPage'
 
@@ -106,13 +114,22 @@ function AppRoutes() {
   const caps = sessionCapabilities(session.data)
   // Un utilisateur authentifié mais sans la capacité est renvoyé à l'accueil ;
   // la vraie protection est côté serveur (403). Le routage ne fait que masquer.
-  const gate = (capability: string, element: ReactElement) =>
-    !authenticated ? <Navigate to="/login" replace /> : caps.includes(capability) ? element : <Navigate to="/" replace />
+  // Plusieurs capacités : une seule suffit.
+  const gate = (capability: string | string[], element: ReactElement) =>
+    !authenticated ? (
+      <Navigate to="/login" replace />
+    ) : (Array.isArray(capability) ? capability : [capability]).some((c) => caps.includes(c)) ? (
+      element
+    ) : (
+      <Navigate to="/" replace />
+    )
 
   return (
     <Layout>
       <Routes>
         <Route path="/status" element={<StatusPage />} />
+        {/* Licences des composants embarqués (ticket d66ecb98) : publique, comme les licences elles-mêmes. */}
+        <Route path="/licences" element={<LicencesPage />} />
         {/* Écrans d'avant la connexion (epic Inscription) : ouverts sans session. */}
         <Route path="/inscription" element={<SignupPage />} />
         <Route path="/inscription/confirmer" element={<SignupConfirmPage />} />
@@ -150,7 +167,11 @@ function AppRoutes() {
         <Route path="/sources/:slug" element={gate('sources:read', <SourceDetailPage />)} />
         <Route path="/curation" element={gate('curation:read', <CurationPage />)} />
         <Route path="/historique" element={gate('audit:read', <HistoryPage />)} />
-        <Route path="/parametres" element={gate('settings:read', <ParametersPage />)} />
+        <Route path="/parametres" element={<Navigate to="/reglages?section=parametres" replace />} />
+        {/* Tous les réglages (04/12/2026) : chacun filtré par son droit sur la page ; les
+            anciennes adresses de Paramètres, Serveur de mail, Inscriptions, Connecteurs OIDC
+            et Clés d'API y mènent, réglage ouvert. */}
+        <Route path="/reglages" element={authenticated ? <SettingsPage /> : <Navigate to="/login" replace />} />
         <Route path="/referentiels" element={gate('referentiels:read', <ReferentielsPage />)} />
         <Route path="/referentiels/:name" element={gate('referentiels:read', <ReferentielsPage />)} />
         <Route path="/referentiels/:name/parametrage" element={gate('referentiels:read', <ReferentielsPage />)} />
@@ -177,17 +198,30 @@ function AppRoutes() {
         <Route path="/cartographie/processus/:key" element={gate('cartographie:read', <CartoProcessPage />)} />
         <Route path="/cartographie/decisions" element={gate('cartographie:read', <CartographiePage />)} />
         <Route path="/cartographie/decisions/:key" element={gate('cartographie:read', <CartoDecisionPage />)} />
+        {/* Page « Liaisons » : relations permises et existantes entre les types (ticket 12fd37ad). */}
+        <Route path="/cartographie/liaisons" element={gate('cartographie:read', <CartoLiaisonsPage />)} />
         {/* Espace Contrats (epic « Contrats », tickets 872a2cd7 et 68127c0e). */}
         <Route path="/contrats" element={gate('contrats:read', <ContratsPage />)} />
         <Route path="/contrats/:key" element={gate('contrats:read', <ContratPage />)} />
+        {/* Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079). */}
+        <Route path="/definitions" element={gate('definitions:read', <DefinitionsPage />)} />
+        <Route path="/definitions/nouvelle" element={gate('definitions:read', <DefinitionPage />)} />
+        <Route path="/definitions/:key" element={gate('definitions:read', <DefinitionPage />)} />
+        <Route path="/documentation" element={gate('documentation:read', <DocumentationPage />)} />
+        {/* Menu « Thèmes » (epic « Thèmes », ticket eae7f3df) : la liste, puis l'écran d'un thème. */}
+        <Route path="/themes" element={gate('themes:read', <ThemesPage />)} />
+        <Route path="/themes/:slug" element={gate('themes:read', <ThemePage />)} />
         <Route path="/domaines" element={gate('curation:read', <DomainsPage />)} />
         <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
         <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />
-        <Route path="/serveur-mail" element={gate('settings:read', <MailServerPage />)} />
-        <Route path="/inscriptions" element={gate('settings:read', <SignupSettingsPage />)} />
-        <Route path="/oidc/connectors" element={gate('oidc:read', <ConnectorsPage />)} />
+        <Route path="/serveur-mail" element={<Navigate to="/reglages?section=serveur-mail" replace />} />
+        <Route path="/compagnons" element={gate('companions:read', <CompanionsPage />)} />
+        <Route path="/inscriptions" element={<Navigate to="/reglages?section=inscriptions" replace />} />
+        <Route path="/oidc/connectors" element={<Navigate to="/reglages?section=oidc" replace />} />
         <Route path="/forges" element={gate('connections:read', <ForgesPage />)} />
         <Route path="/parsing" element={gate('parsing:read', <ParsingPluginsPage />)} />
+        {/* Contrats d'import, menu Réglages (ticket 7b164d3f) : droits des imports. */}
+        <Route path={IMPORT_CONTRACTS_PATH} element={gate(IMPORT_CONTRACTS_READ, <ImportContractsPage />)} />
         <Route path="/spaces" element={gate('spaces:read', <SpacesPage />)} />
         <Route path="/spaces/:spaceId" element={gate('spaces:read', <SpaceDetailPage />)} />
         <Route
@@ -228,7 +262,7 @@ function AppRoutes() {
         <Route path="/teams" element={gate('users:read', <TeamsPage />)} />
         <Route path="/users" element={gate('users:read', <UsersPage />)} />
         <Route path="/agent-profiles" element={gate('agent_profiles:read', <AgentProfilesPage />)} />
-        <Route path="/api-keys" element={gate('api_keys:read', <ApiKeysPage />)} />
+        <Route path="/api-keys" element={<Navigate to="/reglages?section=api-keys" replace />} />
         <Route
           path="/oauth/consent"
           element={
@@ -249,6 +283,25 @@ function AppRoutes() {
                 canSeeAll={caps.includes('agent_connections:read')}
                 canRevokeAll={caps.includes('agent_connections:write')}
               />
+            </RequireLogin>
+          }
+        />
+        {/* « Mes secrets » (ticket 8b109524) : page personnelle, sans capacité. */}
+        <Route
+          path="/mes-secrets"
+          element={
+            <RequireLogin authenticated={Boolean(authenticated)}>
+              <MySecretsPage />
+            </RequireLogin>
+          }
+        />
+        {/* Personnalisation du compagnon (epic « Compagnons — lot 2 », ticket 89ec7140) :
+            page personnelle, à côté de « Mes connexions agents ». Aucun droit exigé. */}
+        <Route
+          path={COMPANION_PERSONALIZATION_PATH}
+          element={
+            <RequireLogin authenticated={Boolean(authenticated)}>
+              <CompanionPersonalizationPage />
             </RequireLogin>
           }
         />

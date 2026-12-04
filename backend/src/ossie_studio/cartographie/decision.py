@@ -296,7 +296,8 @@ def check_decision(decision: Decision, path: str, key: str, space: Cartographie)
         if target is None:
             add("decision_reference_unknown", ref.key, ref.element)
             continue
-        if ref.kind == "definitions" and space.details(target) != DMN:
+        # Le type de l'objet détaillé accepte le DMN (`dmn` dans `x-details`, ticket 2e089666).
+        if ref.kind == "definitions" and DMN not in space.details(target):
             add("decision_detail_not_dmn", ref.key, ref.element)
         allowed = ATTACHABLE.get(ref.kind)
         if allowed is not None and space.archimate(target) not in allowed:

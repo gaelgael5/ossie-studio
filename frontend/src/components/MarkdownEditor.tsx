@@ -6,6 +6,9 @@ import { useCreateBlockNote } from '@blocknote/react'
 import { BlockNoteView } from '@blocknote/mantine'
 import '@blocknote/core/fonts/inter.css'
 import '@blocknote/mantine/style.css'
+import { renderErrorMessage, renderMermaid } from './mermaidRender'
+import { type GlossaryHighlight, glossaryExtension, glossaryKey } from '../definitions/glossaryHighlight'
+import { useGlossaryHighlight } from '../definitions/useGlossary'
 
 // Éditeur visuel des descriptions (page Curation, ticket docflow aeb2e429).
 // Gael, 22/11/2026 : « j'insiste sur l'éditeur markdown. Reprenons le même que
@@ -18,9 +21,8 @@ import '@blocknote/mantine/style.css'
 // `mermaid` (la clôture ```mermaid du Markdown, donc l'aller-retour est sans
 // perte) ; son aperçu est rendu par Mermaid, la source s'édite au clic.
 
-let mermaidSeq = 0
-
-/** Aperçu d'un bloc ```mermaid : rendu asynchrone de Mermaid dans un conteneur. */
+/** Aperçu d'un bloc ```mermaid : rendu asynchrone de Mermaid dans un conteneur
+ * (rendu partagé avec la vue d'un diagramme de l'explorateur raw). */
 function mermaidPreview(block: { content?: unknown }): { dom: HTMLElement } {
   const dom = document.createElement('div')
   dom.className = 'md-mermaid-preview'
@@ -29,16 +31,12 @@ function mermaidPreview(block: { content?: unknown }): { dom: HTMLElement } {
     .map((part: { text?: string }) => (typeof part?.text === 'string' ? part.text : ''))
     .join('')
   if (!source.trim()) return { dom }
-  // Mermaid pèse lourd : chargé seulement quand un diagramme s'affiche.
-  void import('mermaid')
-    .then(async ({ default: mermaid }) => {
-      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' })
-      mermaidSeq += 1
-      const { svg } = await mermaid.render(`md-mermaid-${mermaidSeq}`, source)
+  renderMermaid(source, 'md-mermaid')
+    .then((svg) => {
       dom.innerHTML = svg
     })
     .catch((err: unknown) => {
-      dom.textContent = err instanceof Error ? err.message : String(err)
+      dom.textContent = renderErrorMessage(err)
       dom.classList.add('md-mermaid-error')
     })
   return { dom }
@@ -92,7 +90,13 @@ export default function MarkdownEditor({
 }) {
   const { i18n } = useTranslation()
   const dictionary = useMemo(() => (i18n.language?.startsWith('en') ? en : fr), [i18n.language])
-  const editor = useCreateBlockNote({ schema: editorSchema, dictionary }, [dictionary])
+  // Les termes du glossaire repérés en lecture seulement (ticket 39a9960d) : des
+  // décorations à l'affichage, rien n'est écrit dans le texte. L'extension lit le
+  // glossaire dans `glossary`, mis à jour quand il arrive.
+  const highlight = useGlossaryHighlight(!editable)
+  const glossary = useRef<GlossaryHighlight | null>(null)
+  const extensions = useMemo(() => [glossaryExtension(glossary)], [])
+  const editor = useCreateBlockNote({ schema: editorSchema, dictionary, extensions }, [dictionary])
   // Le chargement du texte initial n'est pas une modification de la personne : seul un
   // Markdown différent du dernier connu remonte par `onChange`.
   const loaded = useRef(false)
@@ -112,6 +116,11 @@ export default function MarkdownEditor({
     // Le texte initial n'est lu qu'à l'ouverture de la fenêtre.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor])
+
+  useEffect(() => {
+    glossary.current = highlight
+    editor.transact((tr) => tr.setMeta(glossaryKey, true))
+  }, [editor, highlight])
 
   return (
     <div

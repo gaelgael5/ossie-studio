@@ -19,6 +19,7 @@ from ossie_studio.doc_index.passes import PassResult, Validation
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.drafts.workdir import DraftWorkdir
 from tests.conftest import create_plain_user
+from tests.raw_helpers import store_raw
 from tests.space_fixture import ApiSpace, admin_workdir, forge_edit, make_api_space
 
 BRANCH = "work/principale"
@@ -67,9 +68,7 @@ def _validation(app: FastAPI) -> Validation:
 async def _rows(app: FastAPI) -> list[Any]:
     async with app.state.pool.acquire() as conn:
         return list(
-            await conn.fetch(
-                "SELECT user_id, trigger, state FROM validation_requests ORDER BY id"
-            )
+            await conn.fetch("SELECT user_id, trigger, state FROM validation_requests ORDER BY id")
         )
 
 
@@ -151,9 +150,7 @@ async def test_passe_periodique_et_reglage(app: FastAPI, space: ApiSpace) -> Non
     et seulement pour celles-là ; l'intervalle se règle sur la page « Paramètres »."""
     validation = _validation(app)
     assert await validation.interval_seconds() == 600
-    changed = await space.client.put(
-        "/api/settings/validation_interval_minutes", json={"value": 5}
-    )
+    changed = await space.client.put("/api/settings/validation_interval_minutes", json={"value": 5})
     assert changed.status_code == 200, changed.text
     assert await validation.interval_seconds() == 300
     admin = await admin_workdir(app, space)
@@ -266,7 +263,9 @@ async def test_passe_sans_changement_ne_relance_pas_les_regles(
     app: FastAPI, space: ApiSpace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Bug c6a4ab74 : une passe tient le verrou de la vue ; sans fichier changé depuis
-    la dernière passe complète, elle ne relit pas toute la vue, et l'état reste."""
+    la dernière passe complète, elle ne relit pas toute la vue, et l'état reste. Le raw
+    de l'espace, en base hors de la vue (ticket 8e38a05e), compte comme un changement :
+    une collecte peut rendre un asset orphelin sans toucher la vue."""
     from ossie_studio.doc_index import passes
 
     admin = await admin_workdir(app, space)
@@ -274,9 +273,9 @@ async def test_passe_sans_changement_ne_relance_pas_les_regles(
     calls: list[Path] = []
     real = passes.run_rules
 
-    def counting(root: Path, rules: Any = None) -> list[Any]:
+    def counting(root: Path, rules: Any = None, raw: Any = None) -> list[Any]:
         calls.append(root)
-        return real(root, rules)
+        return real(root, rules, raw)
 
     monkeypatch.setattr(passes, "run_rules", counting)
     validation = _validation(app)
@@ -293,7 +292,14 @@ async def test_passe_sans_changement_ne_relance_pas_les_regles(
             admin.user_id,
         )
     assert status == "en_erreur"
+    await store_raw(app, uuid.UUID(space.space_id), {"sources/app/raw/a.schema.yaml": "{}"})
+    await _request(app, _key(space, admin), queue.PUBLICATION_PAGE)
+    assert await validation.run_next() is not None
+    assert len(calls) == 2  # le raw de l'espace a changé : passe complète
+    await _request(app, _key(space, admin), queue.PUBLICATION_PAGE)
+    assert await validation.run_next() is not None
+    assert len(calls) == 2
     forge_edit(space, {"cartographie/objets/application/app-09.yaml": "cle: APP-09\n"})
     await _request(app, _key(space, admin), queue.PUBLICATION_PAGE)
     assert await validation.run_next() is not None
-    assert len(calls) == 2  # un fichier a changé : passe complète
+    assert len(calls) == 3  # un fichier a changé : passe complète

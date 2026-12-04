@@ -10,7 +10,8 @@ from httpx import AsyncClient
 
 from ossie_studio.parsers.conventions import dump_schema
 from ossie_studio.sources.explorer import clear_caches
-from tests.space_fixture import ApiSpace, forge_edit, make_api_space
+from tests.raw_helpers import forge_collect
+from tests.space_fixture import ApiSpace, make_api_space
 from tests.test_raw_explorer import _git_files
 
 
@@ -45,7 +46,7 @@ def _files() -> dict[str, str]:
 
 
 async def test_seuls_les_assets_retenus_avec_compteurs_et_proprietes(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+    await forge_collect(sp.app, sp, _files())
     api = f"{sp.base}/curation-assets"
     empty = await sp.client.get(api)
     assert empty.status_code == 200, empty.text
@@ -102,7 +103,7 @@ async def test_seuls_les_assets_retenus_avec_compteurs_et_proprietes(sp: ApiSpac
 
 
 async def test_enrichir_une_seule_cle_ne_touche_pas_les_autres(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+    await forge_collect(sp.app, sp, _files())
     cur = f"{sp.base}/sources/app/curation"
     await sp.client.post(f"{cur}/retain", json={"path": "order.schema.yaml", "fields": None})
     await sp.client.put(
@@ -122,7 +123,7 @@ async def test_enrichir_une_seule_cle_ne_touche_pas_les_autres(sp: ApiSpace) -> 
 
 
 async def test_asset_absent_et_historique(sp: ApiSpace) -> None:
-    forge_edit(sp, _files())
+    await forge_collect(sp.app, sp, _files())
     api = f"{sp.base}/curation-assets"
     r = await sp.client.get(f"{api}/asset", params={"source": "app", "path": "order.schema.yaml"})
     assert r.status_code == 404
@@ -150,7 +151,9 @@ levels:
 
 async def test_classer_un_asset_et_ses_champs(sp: ApiSpace) -> None:
     # Ticket 5e8680d7 : classification déclarée / dérivée, écart, refus, invalides.
-    forge_edit(sp, {**_files(), "governance/classifications/classification.yaml": _SCHEME})
+    await forge_collect(
+        sp.app, sp, {**_files(), "governance/classifications/classification.yaml": _SCHEME}
+    )
     cur = f"{sp.base}/sources/app/curation"
     r = await sp.client.post(f"{cur}/retain", json={"path": "order.schema.yaml"})
     assert r.status_code == 200, r.text
@@ -231,7 +234,7 @@ async def test_description_de_la_source_reprise_sans_etre_recopiee(sp: ApiSpace)
             },
         }
     )
-    forge_edit(sp, files)
+    await forge_collect(sp.app, sp, files)
     cur = f"{sp.base}/sources/app/curation"
     r = await sp.client.post(f"{cur}/retain", json={"path": "account.schema.yaml", "fields": None})
     assert r.status_code == 200, r.text

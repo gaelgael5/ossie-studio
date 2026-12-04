@@ -26,6 +26,7 @@ from typing import Literal, TypeVar
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import space_credentials
+from ossie_studio.contrats.raw import reread
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.drafts.store import db_get_draft, db_list_objects
 from ossie_studio.drafts.workdir import DraftWorkdir
@@ -103,7 +104,7 @@ class BranchView:
     draft_paths: frozenset[str]
 
     async def read(self, fn: Callable[..., _T]) -> _T:
-        try:
+        async def run() -> _T:
             return await self.workdir.read_branch(
                 self.space.id,
                 self.branch.git_ref,
@@ -112,6 +113,11 @@ class BranchView:
                 self.token,
                 fn,
             )
+
+        try:
+            # Un contenu raw lu en base (espace Contrats, ticket fe9b62bd) se charge à la
+            # demande : la lecture est refaite une fois s'il manquait.
+            return await reread(run)
         except WorkdirError as exc:
             raise PrimitiveError(exc.code) from None
 

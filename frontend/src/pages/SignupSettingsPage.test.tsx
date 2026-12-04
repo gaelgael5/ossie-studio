@@ -29,6 +29,7 @@ function setup(settings: object = SETTINGS) {
     vi.fn((path: string, init?: RequestInit) => {
       let body: unknown = {}
       if (path === '/api/session') body = { user: { email: 'a@b.c' }, capabilities: ['settings:read', 'settings:write'] }
+      else if (path === '/api/signup/domain-rules') body = { rules: [], teams: [] }
       else if (path === '/api/signup/settings') {
         if (init?.method === 'PUT') puts.push(JSON.parse(String(init.body)))
         body = settings
@@ -60,11 +61,12 @@ describe('Inscriptions', () => {
     await user.clear(minutes)
     await user.type(minutes, '30')
     expect(screen.getByText(/relevée chez l’administrateur : http:\/\/192.168.10.243:8083/)).toBeInTheDocument()
-    await user.type(screen.getByLabelText('Adresse publique de l’application'), 'https://studio.exemple.fr')
+    // L'adresse publique se règle sur la page Paramètres : ici, lecture et lien seulement.
+    expect(screen.queryByLabelText('Adresse publique de l’application')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'La régler dans Réglages › Paramètres' })).toHaveAttribute('href', '/reglages?section=parametres')
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0]).toEqual({
-      public_url: 'https://studio.exemple.fr',
       signup_enabled: true,
       allowed_domains: ['Exemple.fr', 'filiale.exemple.fr'],
       profile_id: 'p1',
@@ -76,6 +78,6 @@ describe('Inscriptions', () => {
   it('acceptées mais suspendues faute de serveur de mail : la page le dit et renvoie au serveur de mail', async () => {
     setup({ ...SETTINGS, signup_enabled: true, profile_id: 'p1', offered: { signup: false, reset: false, suspended: 'mail' } })
     expect(await screen.findByText(/suspendues : le serveur de mail est désactivé/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Serveur de mail' })).toHaveAttribute('href', '/serveur-mail')
+    expect(screen.getByRole('link', { name: 'Serveur de mail' })).toHaveAttribute('href', '/reglages?section=serveur-mail')
   })
 })

@@ -138,7 +138,7 @@ test('forges : un jeton invalide affiche le message traduit', async () => {
         ],
       },
     },
-    '/api/secrets?category=github': {
+    '/api/me/secrets/choices?usage=application&category=github': {
       body: {
         secrets: [
           { slug: 'gh-ci', label: 'Jeton CI', category: 'github', updated_at: '2026-01-01T00:00:00Z', used_by: 0 },
@@ -157,7 +157,7 @@ test('forges : un jeton invalide affiche le message traduit', async () => {
         ],
       },
     },
-    '/api/secrets?category=snowflake': {
+    '/api/me/secrets/choices?usage=application&category=snowflake': {
       body: { secrets: [], categories: { snowflake: 'Snowflake' }, category_inputs: { snowflake: 'keyfile' } },
     },
     'POST /api/secrets': { status: 201, body: { slug: 'sf-mdp', identity: 'AGENT', server_version: '9.1.0' } },
@@ -217,7 +217,7 @@ test('forges : une connexion se réédite, slug figé, valeurs reprises', async 
     '/api/connections/forges': {
       body: { forges: [{ forge: 'gitlab', default_url: 'https://gitlab.com', url_required: false, secret_category: 'gitlab' }] },
     },
-    '/api/secrets?category=gitlab': {
+    '/api/me/secrets/choices?usage=application&category=gitlab': {
       body: {
         secrets: [
           { slug: 'gl-old', label: 'Ancien', category: 'gitlab', updated_at: '2026-01-01T00:00:00Z', used_by: 1 },
@@ -745,7 +745,7 @@ test('connecteurs OIDC : bloc des correspondances rôle → profil', async () =>
     '/api/oidc/connectors/discovery': {
       body: { c1: 'ok' },
     },
-    '/api/secrets?category=oidc': {
+    '/api/me/secrets/choices?usage=application&category=oidc': {
       body: {
         secrets: [
           { slug: 'oidc-idp', label: 'Secret IdP', category: 'oidc', updated_at: '2026-01-01T00:00:00Z', used_by: 1 },
@@ -905,7 +905,6 @@ test('détail source : collecte une source Git et affiche le rapport', async () 
     'POST /api/spaces/sp1/branches/br1/sources/api-boutique/collect?force=false': {
       body: {
         source_commit: 'abcdef123456',
-        local_commit: 'fedcba654321',
         added: 2,
         modified: 1,
         deleted: 0,
@@ -926,11 +925,9 @@ test('détail source : collecte une source Git et affiche le rapport', async () 
   await userEvent.click(screen.getByRole('button', { name: 'Collecter' }))
   await waitFor(() => expect(screen.getByText('Dernière collecte')).toBeInTheDocument())
   expect(screen.getByText(/Code source au commit abcdef1/)).toBeInTheDocument()
-  // La collecte est allée dans le brouillon → un lien mène à l'écran de publication.
-  expect(screen.getByRole('link', { name: 'Publier la branche' })).toHaveAttribute(
-    'href',
-    '/spaces/sp1/branches/br1/publish',
-  )
+  // La collecte n'écrit que dans la base (ticket 1e5b3664) : rien à publier.
+  expect(screen.getByText(/Inscrit en base/)).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Publier la branche' })).not.toBeInTheDocument()
 })
 
 test('plugins de parsing : liste et réglage d’un paramètre', async () => {
@@ -1029,6 +1026,7 @@ test('menu : « Cartographie » juste après « Référentiels » (Gael, 01/12/2
   expect(within(menu).getAllByRole('menuitem').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
     ['Types', '/cartographie/types'],
     ['Objets', '/cartographie/objets'],
+    // « Liaisons » n'est plus au menu : un bouton de la liste des types y mène (03/12/2026).
     ['Modèles', '/cartographie/modeles'],
     // Les diagrammes de séquence, juste après les modèles.
     ['Séquences', '/cartographie/sequences'],
@@ -1081,4 +1079,157 @@ test('langue : dans le menu de l’utilisateur, plus dans le bandeau (ticket bce
   const menu = screen.getByRole('menu')
   // Ticket 27392178 : une culture à la place de la langue (`fr` se relit `fr-FR`).
   expect(within(menu).getByRole('combobox', { name: 'Culture' })).toHaveValue('fr-FR')
+})
+
+test('réglages : plus de menu dans le bandeau, un lien du menu de l’utilisateur mène à la page qui les rassemble (04/12/2026)', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': {
+      body: {
+        bootstrap_required: false,
+        authenticated: true,
+        user: { email: 'gael@example.org', role: 'admin' },
+        capabilities: [...ADMIN_CAPS, 'settings:read', 'audit:read'],
+      },
+    },
+  })
+  renderAt('/')
+  const nav = await screen.findByRole('navigation', { name: 'Ossie Studio' })
+  expect(within(nav).queryByRole('button', { name: /^Réglages/ })).not.toBeInTheDocument()
+  await userEvent.setup().click(await screen.findByRole('button', { name: /gael@example\.org/ }))
+  const link = within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Réglages' })
+  expect(link).toHaveAttribute('href', '/reglages')
+  await userEvent.setup().click(link)
+  expect(await screen.findByRole('heading', { level: 1, name: 'Réglages' })).toBeInTheDocument()
+  const application = screen.getByRole('region', { name: 'Application' })
+  expect(within(application).getByRole('link', { name: /^Paramètres/ })).toHaveAttribute('href', '/reglages?section=parametres')
+  expect(within(screen.getByRole('region', { name: 'Connexions et intégrations' })).getByRole('link', { name: /^Secrets/ })).toHaveAttribute('href', '/secrets')
+})
+
+test('menu de l’utilisateur : bloc « À propos » avec Historique et Licences, qui ne sont pas des réglages (04/12/2026)', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': {
+      body: {
+        bootstrap_required: false,
+        authenticated: true,
+        user: { email: 'gael@example.org', role: 'admin' },
+        capabilities: [...ADMIN_CAPS, 'audit:read'],
+      },
+    },
+  })
+  renderAt('/')
+  await userEvent.setup().click(await screen.findByRole('button', { name: /gael@example\.org/ }))
+  const menu = screen.getByRole('menu')
+  expect(within(menu).getByText('À propos')).toBeInTheDocument()
+  expect(within(menu).getByRole('menuitem', { name: 'Historique' })).toHaveAttribute('href', '/historique')
+  expect(within(menu).getByRole('menuitem', { name: 'Licences' })).toHaveAttribute('href', '/licences')
+})
+
+test('réglages : Paramètres s’ouvre en place sous sa tuile ; l’ancienne adresse y mène (04/12/2026)', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': {
+      body: {
+        bootstrap_required: false,
+        authenticated: true,
+        user: { email: 'gael@example.org', role: 'admin' },
+        capabilities: [...ADMIN_CAPS, 'settings:read'],
+      },
+    },
+    '/api/settings': { body: { settings: [] } },
+    '/api/public-url': {
+      body: { public_url: '', public_url_configured: '', public_url_effective: '', public_url_source: 'none' },
+    },
+  })
+  renderAt('/parametres')
+  const opened = await screen.findByRole('region', { name: 'Paramètres' })
+  // Intégrée : un titre de niveau 2, sans second fil d'Ariane ni second titre de page.
+  expect(within(opened).getByRole('heading', { level: 2, name: 'Paramètres' })).toBeInTheDocument()
+  expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['Réglages'])
+  const tile = screen.getByRole('link', { name: /^Paramètres/ })
+  expect(tile).toHaveAttribute('aria-expanded', 'true')
+  expect(tile).toHaveAttribute('href', '/reglages')  // un second clic referme
+  await userEvent.setup().click(tile)
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Paramètres' })).not.toBeInTheDocument())
+})
+
+test('réglages : une page ouverte à part a son bouton de retour vers les réglages (04/12/2026)', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': {
+      body: {
+        bootstrap_required: false,
+        authenticated: true,
+        user: { email: 'gael@example.org', role: 'admin' },
+        capabilities: ADMIN_CAPS,
+      },
+    },
+  })
+  renderAt('/users')
+  expect(await screen.findByRole('link', { name: '← Retour aux réglages' })).toHaveAttribute('href', '/reglages')
+})
+
+test('menu : « Définitions » juste après « Référentiels », absent sans le droit de lire (ticket 2b3be079)', async () => {
+  await i18n.changeLanguage('fr')
+  const session = (capabilities: string[]) => ({
+    '/api/session': {
+      body: { bootstrap_required: false, authenticated: true, user: { email: 'gael@example.org', role: 'admin' }, capabilities },
+    },
+  })
+  mockFetch(session([...ADMIN_CAPS, 'referentiels:read', 'contrats:read', 'definitions:read']))
+  const first = renderAt('/')
+  let nav = await screen.findByRole('navigation', { name: 'Ossie Studio' })
+  const entry = await within(nav).findByRole('link', { name: 'Définitions' })
+  expect(entry).toHaveAttribute('href', '/definitions')
+  const labels = [...nav.querySelectorAll('.topnav-menu > .topnav-item')].map((el) => el.textContent)
+  expect(labels.indexOf('Définitions')).toBe(labels.indexOf('Référentiels') + 1)
+  first.unmount()
+  vi.unstubAllGlobals()
+  mockFetch(session([...ADMIN_CAPS, 'contrats:read']))
+  renderAt('/')
+  nav = await screen.findByRole('navigation', { name: 'Ossie Studio' })
+  await within(nav).findByRole('link', { name: 'Contrats' })
+  expect(within(nav).queryByRole('link', { name: 'Définitions' })).not.toBeInTheDocument()
+})
+
+test('« Mes secrets » : dans le menu de l’utilisateur, ouvert sans aucune capacité (ticket 8b109524)', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': {
+      body: {
+        bootstrap_required: false,
+        authenticated: true,
+        user: { email: 'ana@example.org', role: 'user' },
+        capabilities: [],
+      },
+    },
+    '/api/me/secrets': {
+      body: {
+        secrets: [{ slug: 'jeton-ana', label: 'Mon jeton', category: 'api_token', updated_at: '', shared: false }],
+        categories: { api_token: 'Jeton d’API (Bearer)' },
+        category_inputs: { api_token: 'masked' },
+      },
+    },
+  })
+  renderAt('/')
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: /ana@example\.org/ }))
+  const link = within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Mes secrets' })
+  expect(link).toHaveAttribute('href', '/mes-secrets')
+  await user.click(link)
+  expect(await screen.findByRole('heading', { level: 1, name: 'Mes secrets' })).toBeInTheDocument()
+  expect(await screen.findByText('jeton-ana')).toBeInTheDocument()
+  // L'écran de l'administrateur, lui, n'est pas appelé.
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => url === '/api/secrets')).toBe(false)
+})
+
+test('« Mes secrets » : sans session, la page renvoie à la connexion (ticket 8b109524)', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': { body: { bootstrap_required: false, authenticated: false, user: null } },
+  })
+  renderAt('/mes-secrets')
+  expect(await screen.findByText('Connexion')).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Mes secrets' })).not.toBeInTheDocument()
 })
