@@ -6,7 +6,8 @@ import type { ImportGraphqlCheck, ImportRestTest, ReferentielImportDetail } from
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { ImportContractPicker } from './ImportContractDialog'
-import { ApiSecretPanel, ApiSecretSelect, ApiTestRow, CurlBlock, useApiSecret } from './ApiSourceParts'
+import { ApiAuthFields, ApiSecretPanel, ApiSecretSelect, ApiTestRow, CurlBlock, authNote, useApiSecret } from './ApiSourceParts'
+import { EMPTY_AUTH, authForKind, checkAuth } from './apiAuth'
 import { ApiPaginationFields, paginationNote, withPaginationNote } from './ApiPagination'
 import { NO_PAGINATION, checkPagination, paginationDocument } from './apiPagination'
 import { graphqlCurl } from './graphqlRequest'
@@ -20,6 +21,7 @@ import type { GraphqlDraft, GraphqlField, GraphqlParse } from './graphqlRequest'
 // requête et ses variables sont vérifiées par rapport au contrat par le serveur, avant
 // tout appel (`check`) : les erreurs s'affichent sous la requête et « Tester » attend.
 // Pagination (ticket 1d19915c) : connexion Relay (`ApiPagination`, partagé avec REST).
+// Clé d'API et client OAuth2 (ticket 9f2bbf44) : mêmes réglages que REST (`ApiAuthFields`).
 
 export function GraphqlSource({
   spaceId,
@@ -83,7 +85,17 @@ export function GraphqlSource({
   const pagination = draft.pagination ?? NO_PAGINATION
   const paginationProblems = checkPagination(pagination, 'graphql')
   const paging = paginationProblems.length === 0 ? paginationDocument(pagination) : null
-  const curl = parsed.ok ? withPaginationNote(graphqlCurl(parsed.request, secret.auth), paginationNote(t, paging)) : ''
+  const auth = draft.auth ?? EMPTY_AUTH
+  const authProblems = checkAuth(auth, secret.auth)
+  const curl = parsed.ok
+    ? withPaginationNote(
+        withPaginationNote(graphqlCurl(parsed.request, secret.auth, auth), paginationNote(t, paging)),
+        authNote(t, secret.auth, auth),
+      )
+    : ''
+  // Choisir un autre secret : seuls les réglages de sa catégorie restent.
+  const choose = (slug: string, category?: string) =>
+    onDraft({ ...draft, secret: slug, auth: authForKind(auth, secret.kindOf(slug, category)) })
   const urlProblem = problem('url')
   const variablesProblem = problem('variables')
   return (
@@ -97,9 +109,16 @@ export function GraphqlSource({
           readOnly={readOnly}
           onChange={(key) => onDraft({ ...draft, contract: key, operation: key === draft.contract ? draft.operation : '' })}
         />
-        <ApiSecretSelect state={secret} readOnly={readOnly} onChange={(slug) => onDraft({ ...draft, secret: slug })} />
+        <ApiSecretSelect state={secret} readOnly={readOnly} onChange={(slug) => choose(slug)} />
       </div>
-      <ApiSecretPanel state={secret} onChange={(slug) => onDraft({ ...draft, secret: slug })} />
+      <ApiSecretPanel state={secret} onChange={choose} />
+      <ApiAuthFields
+        auth={secret.auth}
+        draft={auth}
+        readOnly={readOnly}
+        problems={authProblems}
+        onChange={(next) => onDraft({ ...draft, auth: next })}
+      />
       {draft.contract ? (
         <div className="field">
           <label className="field-label" htmlFor={`${id}-field`}>
@@ -220,7 +239,7 @@ export function GraphqlSource({
       <ApiTestRow
         onTest={onTest}
         testing={testing}
-        disabled={!parsed.ok || blocked || secret.missing || paginationProblems.length > 0}
+        disabled={!parsed.ok || blocked || secret.missing || paginationProblems.length > 0 || authProblems.length > 0}
         tested={tested}
         testError={testError}
       />

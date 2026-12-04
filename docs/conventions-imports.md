@@ -71,11 +71,15 @@ request:                    # la requête, forme du modèle d'urban-http
   l'en-tête `Authorization` aussi : l'authentification vient du secret.
 - **Opérations** : `openapi_to_curl` d'urban-http sur la dernière version disponible du
   contrat, relu par `parse_curl` ; la requête est préremplie avec les paramètres d'exemple.
-- **Secret** : catégories `api_token` (jeton, `Authorization: Bearer`) et `api_basic`
-  (identifiant et mot de passe, `Authorization: Basic`), portées par `AuthSpec`
-  d'urban-http (`rest.SECRET_AUTH`). Les autres catégories (jetons de forge, mots de passe
-  de base, OIDC…) sont refusées : envoyées à une adresse choisie dans un import, elles
-  y seraient divulguées. Secret supprimé : `import_rest_secret_missing`, aucun appel ne part.
+- **Secret** : quatre catégories, portées par `AuthSpec` d'urban-http (`rest.SECRET_AUTH`) :
+  `api_token` (jeton, `Authorization: Bearer`), `api_basic` (identifiant et mot de passe,
+  `Authorization: Basic`), `api_key` (clé d'API, en-tête ou paramètre) et
+  `api_oauth2_client` (client OAuth2, client credentials) ; ces deux dernières ont des
+  réglages non secrets dans la déclaration (`auth`), voir « Clé d'API et client OAuth2 »
+  plus bas. Les autres catégories (jetons de forge, mots de passe de base, Listmonk,
+  OIDC…) sont refusées (`import_rest_secret_unsupported`) : envoyées à une adresse
+  choisie dans un import, elles y seraient divulguées. Secret supprimé :
+  `import_rest_secret_missing`, aucun appel ne part.
 - **L'appel part toujours du serveur** : Tester, essai (`…/essai`) et import (`…/import`
   sans fichier) refont l'appel ; la réponse JSON passe par le template comme un fichier
   JSON. Pas de redirection suivie (urllib renverrait `Authorization` à l'hôte cible).
@@ -139,7 +143,8 @@ request:
   (`rest.send`). **urban-http n'a pas eu à évoluer** : c'est la forme qu'il construit
   lui-même pour le mode `graphql` de Postman. Les règles du format REST valent donc
   telles quelles :
-  - secrets `api_token` et `api_basic` seulement ;
+  - secrets `api_token`, `api_basic`, `api_key` et `api_oauth2_client` seulement, avec
+    les mêmes réglages `auth` (voir « Clé d'API et client OAuth2 » plus bas) ;
   - en-tête `Authorization` refusé (`import_rest_authorization_header`) ;
   - pas de redirection suivie ;
   - seule option : `options.timeout_ms`, 120 s au plus ;
@@ -290,6 +295,81 @@ chemin des enregistrements, toujours.
 - **Erreurs** : chemin absent, ou qui ne désigne pas un tableau : `import_api_items_missing`
   ou `import_api_items_not_list` (chemin, page, type trouvé) à Tester, à l'essai et à
   l'import ; rien n'est importé ni journalisé.
+
+## Clé d'API et client OAuth2 (ticket 9f2bbf44, epic « Imports par API »)
+
+Deux catégories de secret s'ajoutent à `api_token` et `api_basic`, pour les formats « API
+REST » et « GraphQL », et deux seulement (`rest.SECRET_AUTH`) :
+
+- `api_key`, « Clé d'API (en-tête ou paramètre) » : la valeur de la clé ;
+- `api_oauth2_client`, « Client OAuth2 (client credentials) » : l'identifiant et le secret
+  du client, saisis à part (forme `user_token`, rangés `identifiant:secret` ;
+  l'identifiant ne contient pas de « : »).
+
+Ce qui n'est **pas** secret va dans la déclaration, clé `auth` (module
+`imports/api_auth.py`), visible et modifiable sous le secret dans l'onglet de l'appel :
+
+```yaml
+secret: cle-pays            # api_key
+auth:
+  name: X-API-Key           # nom de l'en-tête ou du paramètre
+  location: header          # header | query
+---
+secret: client-pays         # api_oauth2_client
+auth:
+  token_url: https://auth.exemple.fr/oauth/token
+  scope: pays:lire          # facultatif
+  audience: https://api.exemple.fr   # facultatif
+  client_auth: basic        # basic (en-tête Authorization) | body (corps de la demande)
+```
+
+- **Jamais une valeur secrète** dans `auth` : clés connues seulement (`name`, `location`,
+  `token_url`, `scope`, `audience`, `client_auth`). Un réglage mal formé (nom d'en-tête
+  invalide, nom de paramètre avec espace, adresse du jeton non http(s), caractère de
+  contrôle, clé inconnue) est refusé à l'enregistrement et à « Tester »
+  (`import_api_auth_invalid`, champ `auth.<clé>`). Le document est normalisé :
+  l'emplacement suit le nom, l'envoi de l'identifiant suit l'adresse du jeton ; sans
+  réglage, pas de clé `auth`. Choisir un autre secret ne garde que les réglages de sa
+  catégorie.
+- **Réglage exigé** : le nom de la clé (`api_key`), l'adresse du jeton
+  (`api_oauth2_client`). Il manque au moment de l'appel : `import_api_auth_incomplete`
+  (422, secret, catégorie, champ), aucun appel ne part. L'écran le dit sous le champ et
+  « Tester » attend.
+- **Clé d'API** : urban-http l'envoie dans l'en-tête nommé, ou l'ajoute en paramètre de
+  l'adresse (sans l'écraser s'il y est déjà).
+- **Client OAuth2** : le serveur, et lui seul, demande le jeton au point d'accès du jeton
+  (`grant_type=client_credentials`, identifiant en Basic ou dans le corps), puis appelle
+  l'API avec `Authorization: Bearer <jeton>`. Le jeton reste dans le cache **en mémoire**
+  d'urban-http (par processus ; clé : adresse du jeton, identifiant, portée, audience,
+  empreinte du secret) jusqu'à son expiration : Tester, l'essai et l'import le réutilisent.
+  Il n'est écrit nulle part ailleurs (ni base, ni fichier, ni journal). Un 401 de l'API
+  fait redemander le jeton une fois. Pas de redirection suivie vers le point d'accès du
+  jeton. Le navigateur n'appelle jamais le point d'accès du jeton ni l'API.
+- **Jeton refusé** (502, aucun appel à l'API, rien n'est importé ni journalisé) :
+  `import_api_oauth2_token_http_error` (hôte, statut, champ `error` de la réponse :
+  `invalid_client`…), `import_api_oauth2_token_invalid_response` (hôte, statut, motif :
+  réponse non JSON, `access_token` absent…), `import_api_oauth2_token_unreachable` (hôte,
+  motif). Le motif s'appelle `problem`, pas `cause` : `import_api_page_failed` prend déjà
+  `cause`. Log `import_api_oauth2_token_refused` (hôte, code, statut).
+- **Masquage** (`rest.secret_forms`) : la clé, l'identifiant et le secret du client (et
+  leur paire en base64), et le **jeton OAuth2** obtenu, sont remplacés par `***` partout
+  où une réponse pourrait les renvoyer : aperçu, réponse de « Tester », essai, import,
+  page suivante (adresse `Link`, curseur), messages d'erreur, journal, logs. Chaque valeur
+  est cherchée telle quelle, échappée en JSON et encodée pour une adresse (`%xx` et `+`) :
+  une API qui renvoie l'adresse reçue (clé en paramètre) est masquée aussi.
+- **Clé en paramètre de l'adresse** : jamais dans ce qu'Ossie journalise ou logue. Le
+  journal nomme l'appel par la méthode et l'adresse sans paramètres ; le log
+  `import_rest_call` donne l'hôte et le chemin ; l'adresse `rel="next"` qui la renvoie est
+  masquée.
+- **Curl** (navigateur, valeur `***`) : `-H 'X-API-Key: ***'` ou `?api_key=***` dans
+  l'adresse (pas doublé s'il est déjà écrit dans la requête) ; client OAuth2 :
+  `-H 'Authorization: Bearer ***'`, précédé d'une ligne `# Le jeton Bearer est obtenu par le
+  serveur auprès de <adresse du jeton> (client credentials).`
+- **Écran** : « + » crée sur place une clé d'API (un champ masqué) ou un client OAuth2
+  (identifiant en clair, secret masqué), comme les autres secrets. Les réglages
+  s'affichent sous le secret (`ApiAuthFields`, `frontend/src/imports/apiAuth.ts`) ; ils
+  partent à « Tester », à l'essai, à l'import et à l'enregistrement (champ `auth` du corps
+  `rest`), jamais à la vérification GraphQL.
 
 ## Fusion seulement, et stratégie de suppression (ticket 6d36073b)
 

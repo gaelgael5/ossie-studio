@@ -371,7 +371,7 @@ def test_oauth2_jeton_refuse(provider: Provider) -> None:
         call(_get(provider, "/pays"), not_json)
     assert refused.value.code == "import_api_oauth2_token_invalid_response"
     assert refused.value.detail["http_status"] == 200
-    assert refused.value.detail["cause"] == "réponse non JSON"
+    assert refused.value.detail["problem"] == "réponse non JSON"
 
     nowhere = auth_for(
         "api_oauth2_client",
@@ -381,7 +381,7 @@ def test_oauth2_jeton_refuse(provider: Provider) -> None:
     with pytest.raises(RestError) as refused:
         call(_get(provider, "/pays"), nowhere)
     assert refused.value.code == "import_api_oauth2_token_unreachable"
-    assert "refused" in str(refused.value.detail["cause"]).lower()
+    assert "refused" in str(refused.value.detail["problem"]).lower()
     assert provider.api_calls() == 0
     for secret in SECRETS:
         assert secret not in json.dumps(refused.value.detail)

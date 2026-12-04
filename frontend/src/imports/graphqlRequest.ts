@@ -5,6 +5,8 @@
 // conformité au contrat se vérifient sur le serveur (`checkGraphql`), qui reste juge.
 
 import type { ReferentielImportDetail } from '../apiClient'
+import { authDraftOf } from './apiAuth'
+import type { AuthDraft } from './apiAuth'
 import { paginationDraftOf } from './apiPagination'
 import type { PaginationDraft } from './apiPagination'
 import { REST_DEFAULT_TIMEOUT_MS, isHttpUrl, restCurl } from './restRequest'
@@ -25,6 +27,8 @@ export interface GraphqlDraft {
   extra: Record<string, unknown>
   /** Le réglage de pagination (ticket 1d19915c) ; absent : « Aucune ». */
   pagination?: PaginationDraft
+  /** Les réglages non secrets de l'authentification (ticket 9f2bbf44) ; absents : aucun. */
+  auth?: AuthDraft
 }
 
 export type GraphqlField = 'url' | 'query' | 'variables'
@@ -58,6 +62,7 @@ export function graphqlDraftOf(detail: ReferentielImportDetail): GraphqlDraft {
     secret: detail.secret ?? '',
     extra,
     pagination: paginationDraftOf(detail.pagination),
+    auth: authDraftOf(detail.auth),
   }
 }
 
@@ -110,7 +115,8 @@ export function graphqlHttp(request: Record<string, unknown>): RestRequest {
   }
 }
 
-/** L'équivalent curl de la requête GraphQL, le secret écrit `***`. */
-export function graphqlCurl(request: Record<string, unknown>, auth: RestAuth): string {
-  return restCurl(graphqlHttp(request), auth)
+/** L'équivalent curl de la requête GraphQL, le secret écrit `***` (`settings` : les réglages
+ * non secrets de l'authentification, ticket 9f2bbf44). */
+export function graphqlCurl(request: Record<string, unknown>, auth: RestAuth, settings?: AuthDraft): string {
+  return restCurl(graphqlHttp(request), auth, settings)
 }

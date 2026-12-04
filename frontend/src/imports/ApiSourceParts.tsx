@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { api, sessionCapabilities } from '../apiClient'
 import type { ImportRestTest, ReferentielImportDetail } from '../apiClient'
 import { errorMessages } from '../errors'
@@ -9,27 +10,51 @@ import { CopyButton } from '../components/CopyButton'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { useSession } from '../hooks'
+import type { AuthDraft, AuthField, AuthProblem } from './apiAuth'
 import type { RestAuth } from './restRequest'
 
 // Ce que les formats d'API de l'onglet Imports partagent : « API REST » (ticket cca4fc61)
 // et « GraphQL » (ticket 28032759). Le secret se choisit (ou se crée sur place, comme sur
 // les autres écrans) ; l'écran n'en connaît que la référence, le curl l'écrit `***`.
-// « Tester » demande l'appel au SERVEUR (jamais depuis le navigateur).
+// « Tester » demande l'appel au SERVEUR (jamais depuis le navigateur). Clé d'API et client
+// OAuth2 (ticket 9f2bbf44) : leurs réglages non secrets se font sous le secret
+// (`ApiAuthFields`) et vont dans la déclaration ; le jeton OAuth2 est demandé par le
+// serveur, jamais par le navigateur.
 
 const SECRETS_QUERY = ['secrets', 'import-rest']
+const USER_TOKEN = 'user_token'
 
-/** Les secrets utilisables (catégories que l'appel sait porter : Bearer, Basic), celui
- * choisi, l'authentification qu'il porte (pour le curl), et s'il a disparu. */
+/** Les secrets utilisables (catégories que l'appel sait porter : Bearer, Basic, clé d'API,
+ * client OAuth2), celui choisi, l'authentification qu'il porte (pour le curl et les
+ * réglages), et s'il a disparu. */
 export function useApiSecret(detail: ReferentielImportDetail, secret: string) {
   const usable = detail.secret_categories ?? {}
   const secrets = useQuery({ queryKey: SECRETS_QUERY, queryFn: () => api.listSecrets(), retry: false })
   const choices = (secrets.data?.secrets ?? []).filter((s) => s.category in usable)
   const chosen = choices.find((s) => s.slug === secret)
-  const category = chosen?.category ?? (secret === detail.secret ? detail.secret_category : null)
-  const auth: RestAuth = !secret ? null : category && usable[category] ? usable[category] : 'other'
+  /** L'authentification que porte un secret (`category` : celle d'un secret tout juste créé,
+   * pas encore dans la liste). */
+  const kindOf = (slug: string, category?: string): RestAuth => {
+    if (!slug) return null
+    const found = category ?? choices.find((s) => s.slug === slug)?.category ?? (slug === detail.secret ? detail.secret_category : null)
+    return found && usable[found] ? usable[found] : 'other'
+  }
+  const auth = kindOf(secret)
   const missing = secret !== '' && secret === detail.secret && detail.secret_missing === true
   const [creating, setCreating] = useState(false)
-  return { usable, categories: secrets.data?.categories ?? {}, choices, chosen, auth, missing, secret, creating, setCreating }
+  return {
+    usable,
+    categories: secrets.data?.categories ?? {},
+    inputs: secrets.data?.category_inputs ?? {},
+    choices,
+    chosen,
+    auth,
+    kindOf,
+    missing,
+    secret,
+    creating,
+    setCreating,
+  }
 }
 
 export type ApiSecret = ReturnType<typeof useApiSecret>
@@ -89,9 +114,25 @@ export function ApiSecretSelect({
   )
 }
 
+/** Les libellés des champs d'un secret selon ce qu'il porte : identifiant et mot de passe
+ * (Basic), identifiant et secret du client (OAuth2), clé d'API, jeton. */
+function secretLabels(auth: RestAuth): { user: string; value: string } {
+  if (auth === 'oauth2') return { user: 'refImportRestSecretClientId', value: 'refImportRestSecretClientSecret' }
+  if (auth === 'basic') return { user: 'refImportRestSecretUser', value: 'refImportRestSecretPassword' }
+  if (auth === 'apikey') return { user: '', value: 'refImportRestSecretKey' }
+  return { user: '', value: 'refImportRestSecretToken' }
+}
+
 /** Sous la ligne contrat / secret : l'alerte du secret disparu, et la création d'un
- * secret sur place, puis sa sélection. */
-export function ApiSecretPanel({ state, onChange }: { state: ApiSecret; onChange: (secret: string) => void }) {
+ * secret sur place, puis sa sélection (`onChange` reçoit aussi sa catégorie : le secret
+ * n'est pas encore dans la liste). */
+export function ApiSecretPanel({
+  state,
+  onChange,
+}: {
+  state: ApiSecret
+  onChange: (secret: string, category: string) => void
+}) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const id = useId()
@@ -99,7 +140,10 @@ export function ApiSecretPanel({ state, onChange }: { state: ApiSecret; onChange
   const [kind, setKind] = useState('api_token')
   const [username, setUsername] = useState('')
   const [value, setValue] = useState('')
-  const basic = state.usable[kind] === 'basic'
+  const auth = state.usable[kind] ?? null
+  // Deux champs (identifiant en clair, secret masqué) que le serveur range ensemble.
+  const twoFields = state.inputs[kind] === USER_TOKEN || auth === 'basic' || auth === 'oauth2'
+  const labels = secretLabels(auth)
   const create = useMutation({
     mutationFn: () =>
       api.createSecret({
@@ -107,10 +151,10 @@ export function ApiSecretPanel({ state, onChange }: { state: ApiSecret; onChange
         label: pair.label.trim(),
         category: kind,
         value,
-        ...(basic ? { username: username.trim() } : {}),
+        ...(twoFields ? { username: username.trim() } : {}),
       }),
     onSuccess: async (created) => {
-      onChange(created.slug)
+      onChange(created.slug, kind)
       state.setCreating(false)
       pair.reset()
       setUsername('')
@@ -142,10 +186,10 @@ export function ApiSecretPanel({ state, onChange }: { state: ApiSecret; onChange
               ))}
             </select>
           </div>
-          {basic ? (
+          {twoFields ? (
             <div className="field">
               <label className="field-label" htmlFor={`${id}-ns-user`}>
-                {t('refImportRestSecretUser')}
+                {t(labels.user || 'refImportRestSecretUser')}
               </label>
               <input
                 id={`${id}-ns-user`}
@@ -158,7 +202,7 @@ export function ApiSecretPanel({ state, onChange }: { state: ApiSecret; onChange
           ) : null}
           <div className="field">
             <label className="field-label" htmlFor={`${id}-ns-value`}>
-              {basic ? t('refImportRestSecretPassword') : t('refImportRestSecretToken')}
+              {t(labels.value)}
             </label>
             <input
               id={`${id}-ns-value`}
@@ -175,7 +219,7 @@ export function ApiSecretPanel({ state, onChange }: { state: ApiSecret; onChange
               className="btn"
               busy={create.isPending}
               busyText={t('refSaveBusy')}
-              disabled={!pair.label.trim() || !pair.finalSlug || !value || (basic && !username.trim())}
+              disabled={!pair.label.trim() || !pair.finalSlug || !value || (twoFields && !username.trim())}
               onClick={() => create.mutate()}
             >
               {t('createAndSelect')}
@@ -184,6 +228,118 @@ export function ApiSecretPanel({ state, onChange }: { state: ApiSecret; onChange
         </fieldset>
       ) : null}
     </>
+  )
+}
+
+/** La ligne de commentaire au-dessus du curl d'un client OAuth2 (ticket 9f2bbf44) : le jeton
+ * envoyé en Bearer est obtenu par le serveur auprès de l'adresse du jeton. */
+export function authNote(t: TFunction, auth: RestAuth, settings: AuthDraft): string {
+  if (auth !== 'oauth2') return ''
+  return `# ${t('refImportApiAuthOauthNote', { url: settings.token_url.trim() || '?' })}`
+}
+
+/** Les réglages non secrets d'une clé d'API (nom, emplacement) ou d'un client OAuth2
+ * (adresse du jeton, portée, audience, envoi de l'identifiant), sous le secret choisi ;
+ * rien pour les autres secrets. Ils vont dans la déclaration de l'import. */
+export function ApiAuthFields({
+  auth,
+  draft,
+  readOnly,
+  problems,
+  onChange,
+}: {
+  auth: RestAuth
+  draft: AuthDraft
+  readOnly: boolean
+  /** Les champs à corriger (`checkAuth`). */
+  problems: AuthProblem[]
+  onChange: (next: AuthDraft) => void
+}) {
+  const { t } = useTranslation()
+  const id = useId()
+  if (auth !== 'apikey' && auth !== 'oauth2') return null
+  const set = (patch: Partial<AuthDraft>) => onChange({ ...draft, ...patch })
+  const problem = (field: AuthField) => problems.find((p) => p.field === field)
+  const text = (field: AuthField, label: string, hint: string, placeholder: string) => {
+    const found = problem(field)
+    return (
+      <div className="field">
+        <label className="field-label" htmlFor={`${id}-${field}`}>
+          {label}
+        </label>
+        <input
+          id={`${id}-${field}`}
+          className="input mono"
+          autoComplete="off"
+          value={draft[field]}
+          readOnly={readOnly}
+          placeholder={placeholder}
+          aria-invalid={found !== undefined}
+          aria-describedby={`${id}-${field}-hint`}
+          onChange={(e) => set({ [field]: e.target.value })}
+        />
+        {found ? (
+          <span className="field-error text-danger" role="alert">
+            {t(`refImportApiAuthProblem_${found.code}`, { field: label })}
+          </span>
+        ) : null}
+        <span id={`${id}-${field}-hint`} className="field-hint">
+          {hint}
+        </span>
+      </div>
+    )
+  }
+  return (
+    <fieldset className="fieldset">
+      <legend>{t(auth === 'apikey' ? 'refImportApiAuthKeyTitle' : 'refImportApiAuthOauthTitle')}</legend>
+      <p className="field-hint">{t('refImportApiAuthHint')}</p>
+      {auth === 'apikey' ? (
+        <div className="form-grid">
+          {text(
+            'name',
+            t(draft.location === 'query' ? 'refImportApiAuthParamName' : 'refImportApiAuthHeaderName'),
+            t('refImportApiAuthNameHint'),
+            draft.location === 'query' ? 'api_key' : 'X-API-Key',
+          )}
+          <div className="field">
+            <label className="field-label" htmlFor={`${id}-location`}>
+              {t('refImportApiAuthLocation')}
+            </label>
+            <select
+              id={`${id}-location`}
+              className="select"
+              value={draft.location}
+              disabled={readOnly}
+              onChange={(e) => set({ location: e.target.value === 'query' ? 'query' : 'header' })}
+            >
+              <option value="header">{t('refImportApiAuthLocation_header')}</option>
+              <option value="query">{t('refImportApiAuthLocation_query')}</option>
+            </select>
+          </div>
+        </div>
+      ) : (
+        <div className="form-grid">
+          {text('token_url', t('refImportApiAuthTokenUrl'), t('refImportApiAuthTokenUrlHint'), 'https://')}
+          {text('scope', t('refImportApiAuthScope'), t('refImportApiAuthOptional'), '')}
+          {text('audience', t('refImportApiAuthAudience'), t('refImportApiAuthAudienceHint'), '')}
+          <div className="field">
+            <label className="field-label" htmlFor={`${id}-client-auth`}>
+              {t('refImportApiAuthClientAuth')}
+            </label>
+            <select
+              id={`${id}-client-auth`}
+              className="select"
+              value={draft.client_auth}
+              disabled={readOnly}
+              onChange={(e) => set({ client_auth: e.target.value === 'body' ? 'body' : 'basic' })}
+            >
+              <option value="basic">{t('refImportApiAuthClientAuth_basic')}</option>
+              <option value="body">{t('refImportApiAuthClientAuth_body')}</option>
+            </select>
+          </div>
+        </div>
+      )}
+    </fieldset>
   )
 }
 

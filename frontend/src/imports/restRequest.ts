@@ -6,6 +6,8 @@
 // calculé ici, à chaque frappe ; le secret n'y est jamais écrit (`***`) : l'écran n'en
 // connaît que la référence, et l'appel part toujours du serveur.
 
+import type { AuthDraft } from './apiAuth'
+
 export const REST_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 export const REST_DEFAULT_TIMEOUT_MS = 30_000
 export const REST_MAX_TIMEOUT_MS = 120_000
@@ -139,15 +141,37 @@ export function requestUrl(request: RestRequest): string {
   return `${request.url}${hasQuery ? '&' : '?'}${new URLSearchParams(request.query).toString()}`
 }
 
-/** L'authentification que porte le secret choisi : Bearer, Basic, ou un secret dont la
- * catégorie n'est pas connue de l'écran (`other`) ; null sans secret. */
-export type RestAuth = 'bearer' | 'basic' | 'other' | null
+/** L'authentification que porte le secret choisi : Bearer, Basic, clé d'API, client
+ * OAuth2 (ticket 9f2bbf44), ou un secret dont la catégorie n'est pas connue de l'écran
+ * (`other`) ; null sans secret. */
+export type ApiAuthKind = 'bearer' | 'basic' | 'apikey' | 'oauth2'
+export type RestAuth = ApiAuthKind | 'other' | null
 
-/** L'équivalent curl de la requête, le secret écrit `***`. */
-export function restCurl(request: RestRequest, auth: RestAuth): string {
+/** Le paramètre d'une clé d'API ajouté à l'adresse, valeur `***`, sauf s'il y est déjà
+ * (le serveur ne l'écrase pas : urban-http, emplacement « query »). */
+function withKeyParam(url: string, name: string): string {
+  let present = false
+  try {
+    present = new URL(url).searchParams.has(name)
+  } catch {
+    present = false
+  }
+  if (present) return url
+  return `${url}${url.includes('?') ? '&' : '?'}${encodeURIComponent(name)}=${SECRET_MASK}`
+}
+
+/** L'équivalent curl de la requête, le secret écrit `***`. `settings` : les réglages non
+ * secrets de l'authentification (ticket 9f2bbf44) : une clé d'API va dans l'en-tête ou le
+ * paramètre nommé (`-H 'X-API-Key: ***'`, `?api_key=***`) ; un client OAuth2 donne
+ * `Authorization: Bearer ***` (le jeton, obtenu par le serveur : `authNote`). */
+export function restCurl(request: RestRequest, auth: RestAuth, settings?: AuthDraft): string {
   // La première ligne : la méthode (GET par défaut) et l'adresse.
   const verb = request.method === 'HEAD' ? ' --head' : request.method === 'GET' ? '' : ` -X ${request.method}`
-  const parts = [`curl${verb} ${shellQuote(requestUrl(request))}`]
+  const keyName = auth === 'apikey' && settings ? settings.name.trim() : ''
+  const inQuery = settings?.location === 'query'
+  let url = requestUrl(request)
+  if (keyName && inQuery) url = withKeyParam(url, keyName)
+  const parts = [`curl${verb} ${shellQuote(url)}`]
   const headers = [...request.headers]
   let body: string | null = null
   if (request.body !== undefined && request.body !== null) {
@@ -157,9 +181,13 @@ export function restCurl(request: RestRequest, auth: RestAuth): string {
       if (!headers.some(([name]) => name.toLowerCase() === 'content-type')) headers.push(['Content-Type', 'application/json'])
     }
   }
+  // Un en-tête de clé d'API déjà écrit dans la requête n'est pas doublé (règle d'urban-http).
+  const keyHeader =
+    keyName && !inQuery && !headers.some(([name]) => name.toLowerCase() === keyName.toLowerCase())
   for (const [name, value] of headers) parts.push(`-H ${shellQuote(`${name}: ${value}`)}`)
-  if (auth === 'bearer') parts.push(`-H ${shellQuote(`Authorization: Bearer ${SECRET_MASK}`)}`)
+  if (auth === 'bearer' || auth === 'oauth2') parts.push(`-H ${shellQuote(`Authorization: Bearer ${SECRET_MASK}`)}`)
   else if (auth === 'basic') parts.push(`-H ${shellQuote(`Authorization: Basic ${SECRET_MASK}`)}`)
+  else if (keyHeader) parts.push(`-H ${shellQuote(`${keyName}: ${SECRET_MASK}`)}`)
   else if (auth === 'other') parts.push(`-H ${shellQuote(`Authorization: ${SECRET_MASK}`)}`)
   if (body !== null) parts.push(`--data-raw ${shellQuote(body)}`)
   // Pas de --location : le serveur ne suit pas les redirections.

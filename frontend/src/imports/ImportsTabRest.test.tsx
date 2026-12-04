@@ -60,7 +60,7 @@ const DETAIL = {
   secret: 'jeton-pays',
   secret_missing: false,
   secret_category: 'api_token',
-  secret_categories: { api_token: 'bearer', api_basic: 'basic' },
+  secret_categories: { api_token: 'bearer', api_basic: 'basic', api_key: 'apikey', api_oauth2_client: 'oauth2' },
 }
 const RESPONSE = '[\n  {"code": "FR", "nom": "France"},\n  {"code": "DE", "nom": "Allemagne"}\n]'
 const TESTED = {
@@ -134,10 +134,24 @@ function setup(
           secrets: [
             { slug: 'jeton-pays', label: 'Jeton pays', category: 'api_token', updated_at: '', used_by: 0 },
             { slug: 'forge', label: 'Forge', category: 'github', updated_at: '', used_by: 0 },
+            { slug: 'cle-pays', label: 'Clé pays', category: 'api_key', updated_at: '', used_by: 0 },
+            { slug: 'client-pays', label: 'Client pays', category: 'api_oauth2_client', updated_at: '', used_by: 0 },
             ...created.map((s) => ({ ...s, updated_at: '', used_by: 0 })),
           ],
-          categories: { api_token: 'Jeton d’API (Bearer)', api_basic: 'Identifiant et mot de passe d’API (Basic)', github: 'GitHub' },
-          category_inputs: { api_token: 'masked', api_basic: 'user_token', github: 'masked' },
+          categories: {
+            api_token: 'Jeton d’API (Bearer)',
+            api_basic: 'Identifiant et mot de passe d’API (Basic)',
+            api_key: 'Clé d’API (en-tête ou paramètre)',
+            api_oauth2_client: 'Client OAuth2 (client credentials)',
+            github: 'GitHub',
+          },
+          category_inputs: {
+            api_token: 'masked',
+            api_basic: 'user_token',
+            api_key: 'masked',
+            api_oauth2_client: 'user_token',
+            github: 'masked',
+          },
         }
       else if (path === CONTRACTS)
         body = {
@@ -566,5 +580,187 @@ describe('Imports par API — pagination (ticket 1d19915c)', () => {
     expect(calls.filter((c) => c.path === `${BASE}/pays-api/apercu`).every((c) => !String(c.body ?? '').includes('"example"'))).toBe(
       true,
     )
+  })
+})
+
+// Clé d'API et client OAuth2 (ticket 9f2bbf44) : créés sur place comme les autres secrets ;
+// leurs réglages NON secrets (nom et emplacement de la clé ; adresse du jeton, portée,
+// audience, envoi de l'identifiant) se font sous le secret, partent à « Tester » et à
+// l'import, et s'enregistrent dans la déclaration. Aucune valeur secrète n'y figure.
+describe('Imports par API — clé d’API et client OAuth2 (ticket 9f2bbf44)', () => {
+  const testerBody = (calls: Call[]) =>
+    JSON.parse(String(calls.filter((c) => c.path === `${BASE}/pays-api/rest/tester`).pop()!.body))
+  const savedBody = (calls: Call[]) =>
+    JSON.parse(String(calls.filter((c) => c.method === 'PUT' && c.path === `${BASE}/pays-api/rest`).pop()!.body))
+  const newSecret = () => screen.getByRole('group', { name: 'Nouveau secret' })
+  // Ce qui part vers le serveur, hors de la création du secret elle-même.
+  const sentElsewhere = (calls: Call[]) =>
+    calls
+      .filter((c) => !(c.method === 'POST' && c.path === '/api/secrets'))
+      .map((c) => (c.body instanceof FormData ? JSON.stringify([...c.body.entries()]) : String(c.body ?? '')))
+      .join(' ')
+
+  it('clé d’API créée sur place : nom exigé, en-tête puis paramètre, envoyés à « Tester » et enregistrés ; la valeur nulle part', async () => {
+    const calls = setup({ detail: { secret: '', secret_category: null } })
+    const user = userEvent.setup()
+    await screen.findByLabelText('Équivalent curl')
+    await user.click(await screen.findByRole('button', { name: 'Nouveau secret' }))
+    await user.type(within(newSecret()).getByLabelText('Libellé'), 'Clé régions')
+    await user.selectOptions(within(newSecret()).getByLabelText('Type de secret'), 'api_key')
+    expect(within(newSecret()).getByRole('option', { name: 'Clé d’API (en-tête ou paramètre)' })).toBeInTheDocument()
+    expect(within(newSecret()).queryByLabelText('Identifiant')).toBeNull()
+    await user.type(within(newSecret()).getByLabelText('Clé d’API'), 'cle-tres-secrete')
+    await user.click(within(newSecret()).getByRole('button', { name: 'Créer et sélectionner' }))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Secret' })).toHaveValue('cle-regions'))
+    const post = JSON.parse(String(calls.find((c) => c.method === 'POST' && c.path === '/api/secrets')!.body))
+    expect(post).toMatchObject({ slug: 'cle-regions', category: 'api_key', value: 'cle-tres-secrete' })
+    expect(post.username).toBeUndefined()
+
+    // Le nom de la clé est exigé : « Tester » attend.
+    const settings = screen.getByRole('group', { name: 'Clé d’API : où l’envoyer' })
+    expect(within(settings).getByText('Nom de l’en-tête : obligatoire pour ce secret.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
+    await user.type(within(settings).getByLabelText('Nom de l’en-tête'), 'X-API-Key')
+    expect(curlBlock()).toHaveTextContent("-H 'X-API-Key: ***'")
+    expect(curlBlock()).not.toHaveTextContent('Authorization')
+    await user.click(screen.getByRole('button', { name: 'Tester' }))
+    await waitFor(() => expect(calls.some((c) => c.path === `${BASE}/pays-api/rest/tester`)).toBe(true))
+    expect(testerBody(calls)).toMatchObject({ secret: 'cle-regions', auth: { name: 'X-API-Key', location: 'header' } })
+
+    // En paramètre de l'adresse : ?api_key=*** dans le curl.
+    await user.selectOptions(within(settings).getByLabelText('Emplacement'), 'query')
+    await user.clear(within(settings).getByLabelText('Nom du paramètre'))
+    await user.type(within(settings).getByLabelText('Nom du paramètre'), 'api_key')
+    expect(curlBlock()).toHaveTextContent("curl 'https://api.exemple.fr/v1/pays?limit=20&api_key=***'")
+    expect(curlBlock()).not.toHaveTextContent('X-API-Key')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/pays-api/rest`)).toBe(true))
+    expect(savedBody(calls)).toMatchObject({ secret: 'cle-regions', auth: { name: 'api_key', location: 'query' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled())
+    expect(document.body.textContent).not.toContain('cle-tres-secrete')
+    expect(sentElsewhere(calls)).not.toContain('cle-tres-secrete')
+  })
+
+  it('client OAuth2 créé sur place : identifiant et secret du client ; adresse du jeton exigée, réglages envoyés et enregistrés', async () => {
+    const calls = setup({ detail: { secret: '', secret_category: null } })
+    const user = userEvent.setup()
+    await screen.findByLabelText('Équivalent curl')
+    await user.click(await screen.findByRole('button', { name: 'Nouveau secret' }))
+    await user.type(within(newSecret()).getByLabelText('Libellé'), 'Client régions')
+    await user.selectOptions(within(newSecret()).getByLabelText('Type de secret'), 'api_oauth2_client')
+    await user.type(within(newSecret()).getByLabelText('Identifiant du client'), 'client-regions-id')
+    await user.type(within(newSecret()).getByLabelText('Secret du client'), 'secret-du-client')
+    await user.click(within(newSecret()).getByRole('button', { name: 'Créer et sélectionner' }))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Secret' })).toHaveValue('client-regions'))
+    expect(JSON.parse(String(calls.find((c) => c.method === 'POST' && c.path === '/api/secrets')!.body))).toMatchObject({
+      slug: 'client-regions',
+      category: 'api_oauth2_client',
+      username: 'client-regions-id',
+      value: 'secret-du-client',
+    })
+
+    const settings = screen.getByRole('group', { name: 'Client OAuth2 : obtention du jeton' })
+    expect(within(settings).getByText('Adresse du jeton : obligatoire pour ce secret.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
+    await user.type(within(settings).getByLabelText('Adresse du jeton'), 'https://auth.exemple.fr/oauth/token')
+    await user.type(within(settings).getByLabelText('Portée (scope)'), 'pays:lire')
+    await user.type(within(settings).getByLabelText('Audience'), 'https://api.exemple.fr')
+    await user.selectOptions(within(settings).getByLabelText('Envoi de l’identifiant du client'), 'body')
+    expect(curlBlock()).toHaveTextContent("-H 'Authorization: Bearer ***'")
+    expect(curlBlock()).toHaveTextContent(
+      '# Le jeton Bearer est obtenu par le serveur auprès de https://auth.exemple.fr/oauth/token (client credentials).',
+    )
+    const expected = {
+      token_url: 'https://auth.exemple.fr/oauth/token',
+      scope: 'pays:lire',
+      audience: 'https://api.exemple.fr',
+      client_auth: 'body',
+    }
+    await user.click(screen.getByRole('button', { name: 'Tester' }))
+    await waitFor(() => expect(calls.some((c) => c.path === `${BASE}/pays-api/rest/tester`)).toBe(true))
+    expect(testerBody(calls)).toMatchObject({ secret: 'client-regions', auth: expected })
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/pays-api/rest`)).toBe(true))
+    expect(savedBody(calls).auth).toEqual(expected)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled())
+    for (const secret of ['client-regions-id', 'secret-du-client']) {
+      expect(document.body.textContent).not.toContain(secret)
+      expect(sentElsewhere(calls)).not.toContain(secret)
+    }
+  })
+
+  it('réglages enregistrés relus tels quels ; changés, l’import envoie ceux affichés ; un jeton Bearer n’en garde aucun', async () => {
+    const calls = setup({
+      detail: { secret: 'cle-pays', secret_category: 'api_key', auth: { name: 'api_key', location: 'query' } },
+    })
+    const user = userEvent.setup()
+    await screen.findByLabelText('Équivalent curl')
+    const settings = await screen.findByRole('group', { name: 'Clé d’API : où l’envoyer' })
+    expect(within(settings).getByLabelText('Nom du paramètre')).toHaveValue('api_key')
+    expect(within(settings).getByLabelText('Emplacement')).toHaveValue('query')
+    expect(curlBlock()).toHaveTextContent("curl 'https://api.exemple.fr/v1/pays?limit=20&api_key=***'")
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
+    await user.clear(within(settings).getByLabelText('Nom du paramètre'))
+    await user.type(within(settings).getByLabelText('Nom du paramètre'), 'cle')
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeEnabled()
+    await user.click(screen.getByRole('tab', { name: /Template JSLT/ }))
+    await user.click(screen.getByRole('button', { name: 'Importer depuis l’API' }))
+    await waitFor(() => expect(calls.some((c) => c.path === `${BASE}/pays-api/import`)).toBe(true))
+    const form = calls.find((c) => c.path === `${BASE}/pays-api/import`)!.body as FormData
+    expect(JSON.parse(String(form.get('rest')))).toMatchObject({ secret: 'cle-pays', auth: { name: 'cle', location: 'query' } })
+
+    // Un jeton Bearer : plus de réglages, ni affichés, ni envoyés.
+    await user.click(screen.getByRole('tab', { name: '1. API REST' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Secret' }), 'jeton-pays')
+    expect(screen.queryByRole('group', { name: 'Clé d’API : où l’envoyer' })).toBeNull()
+    expect(curlBlock()).toHaveTextContent("-H 'Authorization: Bearer ***'")
+    expect(curlBlock()).not.toHaveTextContent('api_key')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer en haut' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === `${BASE}/pays-api/rest`)).toBe(true))
+    expect(savedBody(calls)).toMatchObject({ secret: 'jeton-pays' })
+    expect(savedBody(calls).auth).toBeUndefined()
+  })
+
+  it('réglage mal formé : erreur sous le champ, ni « Tester », ni essai, ni import, ni enregistrement', async () => {
+    const calls = setup({
+      detail: { secret: 'cle-pays', secret_category: 'api_key', auth: { name: 'X-API-Key', location: 'header' } },
+    })
+    const user = userEvent.setup()
+    const settings = await screen.findByRole('group', { name: 'Clé d’API : où l’envoyer' })
+    await user.type(within(settings).getByLabelText('Nom de l’en-tête'), ' bis')
+    expect(within(settings).getByText('Nom de l’en-tête : valeur refusée.')).toBeInTheDocument()
+    expect(within(settings).getByLabelText('Nom de l’en-tête')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Enregistrer en haut' })).toBeDisabled()
+    await user.click(screen.getByRole('tab', { name: /Template JSLT/ }))
+    expect(screen.getByRole('button', { name: 'Importer depuis l’API' })).toBeDisabled()
+    expect(screen.getByText('Les réglages du secret sont à corriger (onglet de l’appel) : ni essai ni import.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Ctrl+F5' }))
+    expect(calls.some((c) => c.path.endsWith('/rest/tester') || c.path.endsWith('/essai') || c.path.endsWith('/import'))).toBe(false)
+  })
+
+  it('jeton OAuth2 refusé : le refus traduit, rien n’est importé', async () => {
+    setup({
+      detail: {
+        secret: 'client-pays',
+        secret_category: 'api_oauth2_client',
+        auth: { token_url: 'https://auth.exemple.fr/oauth/token', client_auth: 'basic' },
+      },
+      tester: {
+        status: 502,
+        body: {
+          error: 'import_api_oauth2_token_http_error',
+          error_args: { secret: 'client-pays', host: 'auth.exemple.fr', http_status: 401, error: 'invalid_client' },
+        },
+      },
+    })
+    const user = userEvent.setup()
+    await screen.findByRole('group', { name: 'Client OAuth2 : obtention du jeton' })
+    await user.click(screen.getByRole('button', { name: 'Tester' }))
+    expect(
+      await screen.findByText(
+        'Le point d’accès du jeton OAuth2 (auth.exemple.fr) a refusé le client (statut 401, erreur « invalid_client ») : aucun appel à l’API n’est parti, rien n’est importé.',
+      ),
+    ).toBeInTheDocument()
   })
 })

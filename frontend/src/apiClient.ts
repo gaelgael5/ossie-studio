@@ -3617,10 +3617,14 @@ export interface ReferentielImportDetail extends ReferentielImportSummary {
   /** Le secret désigné n'existe plus : ni essai ni import ne partent. */
   secret_missing?: boolean
   secret_category?: string | null
-  /** Catégories de secrets utilisables, et l'authentification que chacune porte. */
-  secret_categories?: Record<string, 'bearer' | 'basic'>
+  /** Catégories de secrets utilisables, et l'authentification que chacune porte (clé
+   * d'API et client OAuth2 : ticket 9f2bbf44). */
+  secret_categories?: Record<string, 'bearer' | 'basic' | 'apikey' | 'oauth2'>
   /** Le réglage de pagination (ticket 1d19915c) ; null ou absent : « Aucune ». */
   pagination?: Record<string, unknown> | null
+  /** Les réglages NON secrets de l'authentification (ticket 9f2bbf44) : nom et emplacement
+   * d'une clé d'API, adresse du jeton OAuth2… ; null ou absent : aucun. */
+  auth?: Record<string, unknown> | null
 }
 
 /** Un format d'API tel que l'écran le montre : « API REST » (ticket cca4fc61) ou
@@ -3632,6 +3636,8 @@ export interface ImportRest {
   secret: string
   /** Le réglage de pagination affiché (ticket 1d19915c) ; absent : « Aucune ». */
   pagination?: Record<string, unknown>
+  /** Les réglages non secrets de l'authentification affichés (ticket 9f2bbf44). */
+  auth?: Record<string, unknown> | null
 }
 
 /** « Tester » : la réponse de l'appel fait par le serveur, secret masqué. */

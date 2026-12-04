@@ -379,6 +379,10 @@ export const fr = {
     secretApiUser: 'Utilisateur d’API',
     secretApiToken: 'Jeton',
     secretApiUserHint: 'L’utilisateur d’API créé dans Listmonk (Réglages › Utilisateurs) ; sans « : ».',
+    // Client OAuth2 d’un import par API (ticket 9f2bbf44)
+    secretApiUser_api_oauth2_client: 'Identifiant du client',
+    secretApiToken_api_oauth2_client: 'Secret du client',
+    secretApiUserHint_api_oauth2_client: 'Le client_id donné par le fournisseur de l’API ; sans « : ».',
     newValuePlaceholder: 'Nouvelle valeur',
     replace: 'Remplacer',
     delete: 'Supprimer',
@@ -1713,8 +1717,8 @@ export const fr = {
       signup_mail_required: 'Activez d’abord le serveur de mail (Réglages › Serveur de mail) : sans lui, aucun lien ne part.',
       signup_public_url_invalid: 'L’adresse publique est une adresse http(s) sans chemin, par exemple https://studio.exemple.fr.',
       display_name_required: 'Le nom est obligatoire.',
-      api_user_required: 'L’utilisateur d’API est obligatoire.',
-      api_user_invalid: 'L’utilisateur d’API ne contient pas de « : ».',
+      api_user_required: 'L’utilisateur d’API (ou l’identifiant du client) est obligatoire.',
+      api_user_invalid: 'L’utilisateur d’API (ou l’identifiant du client) ne contient pas de « : ».',
       email_domain_invalid: "Un domaine d'email n'est pas valide (ex. @pickup-services.com).",
       login_prompt_too_long: 'La phrase ne dépasse pas 120 caractères.',
       classification_rule_id_reserved: 'Les identifiants commençant par « ossie- » sont réservés aux règles fournies.',
@@ -3348,7 +3352,7 @@ export const fr = {
     refImportRestSecret: 'Secret',
     refImportRestSecretNone: '— Sans secret —',
     refImportRestSecretHint:
-      'Jeton (Bearer) ou identifiant et mot de passe (Basic). Seule sa référence est enregistrée ; l’appel part du serveur.',
+      'Jeton (Bearer), identifiant et mot de passe (Basic), clé d’API ou client OAuth2. Seule sa référence est enregistrée ; l’appel part du serveur.',
     refImportRestSecretGone: '{{secret}} (supprimé)',
     refImportRestSecretMissing:
       'Le secret « {{secret}} » n’existe plus : ni l’essai ni l’import ne partent. Choisissez un autre secret ou recréez-le.',
@@ -3358,6 +3362,36 @@ export const fr = {
     refImportRestSecretUser: 'Identifiant',
     refImportRestSecretPassword: 'Mot de passe',
     refImportRestSecretToken: 'Jeton',
+    refImportRestSecretKind_api_key: 'Clé d’API (en-tête ou paramètre)',
+    refImportRestSecretKind_api_oauth2_client: 'Client OAuth2 (client credentials)',
+    refImportRestSecretKey: 'Clé d’API',
+    refImportRestSecretClientId: 'Identifiant du client',
+    refImportRestSecretClientSecret: 'Secret du client',
+    // Réglages non secrets de l’authentification (ticket 9f2bbf44)
+    refImportApiAuthKeyTitle: 'Clé d’API : où l’envoyer',
+    refImportApiAuthOauthTitle: 'Client OAuth2 : obtention du jeton',
+    refImportApiAuthHint:
+      'Ces réglages sont écrits dans la déclaration de l’import ; la clé, l’identifiant et le secret du client restent dans le magasin de secrets.',
+    refImportApiAuthHeaderName: 'Nom de l’en-tête',
+    refImportApiAuthParamName: 'Nom du paramètre',
+    refImportApiAuthNameHint: 'Par exemple X-API-Key (en-tête) ou api_key (paramètre).',
+    refImportApiAuthLocation: 'Emplacement',
+    refImportApiAuthLocation_header: 'En-tête HTTP',
+    refImportApiAuthLocation_query: 'Paramètre de l’adresse',
+    refImportApiAuthTokenUrl: 'Adresse du jeton',
+    refImportApiAuthTokenUrlHint:
+      'Le serveur y demande le jeton (client credentials) avant l’appel ; le navigateur ne l’appelle jamais.',
+    refImportApiAuthScope: 'Portée (scope)',
+    refImportApiAuthOptional: 'Facultatif.',
+    refImportApiAuthAudience: 'Audience',
+    refImportApiAuthAudienceHint: 'Facultatif ; demandée par certains fournisseurs (Auth0…).',
+    refImportApiAuthClientAuth: 'Envoi de l’identifiant du client',
+    refImportApiAuthClientAuth_basic: 'En-tête Authorization (Basic)',
+    refImportApiAuthClientAuth_body: 'Dans le corps de la demande',
+    refImportApiAuthOauthNote: 'Le jeton Bearer est obtenu par le serveur auprès de {{url}} (client credentials).',
+    refImportApiAuthProblem_required: '{{field}} : obligatoire pour ce secret.',
+    refImportApiAuthProblem_invalid: '{{field}} : valeur refusée.',
+    refImportApiAuthBlocked: 'Les réglages du secret sont à corriger (onglet de l’appel) : ni essai ni import.',
     refImportRestOperation: 'Opération du contrat',
     refImportRestOperationNone: '— Choisir une opération —',
     refImportRestOperationHint: 'Choisir une opération préremplit la requête avec les paramètres d’exemple du contrat.',
@@ -5277,7 +5311,7 @@ export const fr = {
       import_rest_contract_not_openapi: 'Le contrat « {{key}} » n’est pas un contrat OpenAPI.',
       import_rest_secret_missing: 'Le secret « {{secret}} » n’existe plus : aucun appel n’est parti, rien n’est importé.',
       import_rest_secret_unsupported:
-        'Le secret « {{secret}} » (catégorie {{category}}) ne peut pas authentifier un appel d’API : choisissez un jeton d’API (Bearer) ou un identifiant et mot de passe (Basic).',
+        'Le secret « {{secret}} » (catégorie {{category}}) ne peut pas authentifier un appel d’API : choisissez un jeton d’API (Bearer), un identifiant et mot de passe (Basic), une clé d’API ou un client OAuth2.',
       import_rest_status:
         'L’API a répondu {{http_status}} {{reason}} ({{duration_ms}} ms) : rien n’est importé. Début de la réponse : {{excerpt}}',
       import_rest_not_json:
@@ -5319,6 +5353,15 @@ export const fr = {
       import_api_total_too_large:
         'Les pages lues dépassent {{limit}} octets au total ({{pages}} pages lues) : rien n’est importé. Filtrez la requête.',
       import_api_page_failed: 'Page {{page}} : $t(errors.{{cause}})',
+      import_api_auth_invalid: 'Réglage d’authentification invalide : le champ « {{field}} » ne convient pas.',
+      import_api_auth_incomplete:
+        'Le secret « {{secret}} » (catégorie {{category}}) demande le réglage « {{field}} » dans la déclaration : aucun appel n’est parti, rien n’est importé.',
+      import_api_oauth2_token_http_error:
+        'Le point d’accès du jeton OAuth2 ({{host}}) a refusé le client (statut {{http_status}}, erreur « {{error}} ») : aucun appel à l’API n’est parti, rien n’est importé.',
+      import_api_oauth2_token_invalid_response:
+        'La réponse du point d’accès du jeton OAuth2 ({{host}}, statut {{http_status}}) ne donne pas de jeton ({{problem}}) : aucun appel à l’API n’est parti, rien n’est importé.',
+      import_api_oauth2_token_unreachable:
+        'Point d’accès du jeton OAuth2 ({{host}}) injoignable ({{problem}}) : aucun appel à l’API n’est parti, rien n’est importé.',
       companion_unknown: 'Ce compagnon n’existe pas.',
       companion_not_accepted: 'Ce compagnon n’est pas accepté sur l’application ; un administrateur peut l’accepter.',
       companion_token_missing: 'Votre compte n’est pas relié à ce compagnon : reliez-le depuis votre profil.',

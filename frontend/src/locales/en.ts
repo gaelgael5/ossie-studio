@@ -378,6 +378,10 @@ export const en = {
     secretApiUser: 'API user',
     secretApiToken: 'Token',
     secretApiUserHint: 'The API user created in Listmonk (Settings › Users); no “:”.',
+    // OAuth2 client of an API import (ticket 9f2bbf44)
+    secretApiUser_api_oauth2_client: 'Client ID',
+    secretApiToken_api_oauth2_client: 'Client secret',
+    secretApiUserHint_api_oauth2_client: 'The client_id given by the API provider; no “:”.',
     newValuePlaceholder: 'New value',
     replace: 'Replace',
     delete: 'Delete',
@@ -1709,8 +1713,8 @@ export const en = {
       signup_mail_required: 'Enable the mail server first (Settings › Mail server): without it, no link is sent.',
       signup_public_url_invalid: 'The public address is an http(s) address without a path, for example https://studio.example.com.',
       display_name_required: 'The name is required.',
-      api_user_required: 'The API user is required.',
-      api_user_invalid: 'The API user must not contain “:”.',
+      api_user_required: 'The API user (or client ID) is required.',
+      api_user_invalid: 'The API user (or client ID) must not contain “:”.',
       email_domain_invalid: 'An email domain is not valid (e.g. @pickup-services.com).',
       login_prompt_too_long: 'The phrase is at most 120 characters.',
       classification_rule_id_reserved: 'Identifiers starting with “ossie-” are reserved for provided rules.',
@@ -3343,7 +3347,7 @@ export const en = {
     refImportRestSecret: 'Secret',
     refImportRestSecretNone: '— No secret —',
     refImportRestSecretHint:
-      'Token (Bearer) or username and password (Basic). Only its reference is saved; the call is made by the server.',
+      'Token (Bearer), username and password (Basic), API key or OAuth2 client. Only its reference is saved; the call is made by the server.',
     refImportRestSecretGone: '{{secret}} (deleted)',
     refImportRestSecretMissing:
       'The secret “{{secret}}” no longer exists: neither the trial nor the import will run. Choose another secret or create it again.',
@@ -3353,6 +3357,36 @@ export const en = {
     refImportRestSecretUser: 'Username',
     refImportRestSecretPassword: 'Password',
     refImportRestSecretToken: 'Token',
+    refImportRestSecretKind_api_key: 'API key (header or parameter)',
+    refImportRestSecretKind_api_oauth2_client: 'OAuth2 client (client credentials)',
+    refImportRestSecretKey: 'API key',
+    refImportRestSecretClientId: 'Client ID',
+    refImportRestSecretClientSecret: 'Client secret',
+    // Non-secret authentication settings (ticket 9f2bbf44)
+    refImportApiAuthKeyTitle: 'API key: where to send it',
+    refImportApiAuthOauthTitle: 'OAuth2 client: getting the token',
+    refImportApiAuthHint:
+      'These settings are written in the import declaration; the key, the client ID and the client secret stay in the secret store.',
+    refImportApiAuthHeaderName: 'Header name',
+    refImportApiAuthParamName: 'Parameter name',
+    refImportApiAuthNameHint: 'For example X-API-Key (header) or api_key (parameter).',
+    refImportApiAuthLocation: 'Location',
+    refImportApiAuthLocation_header: 'HTTP header',
+    refImportApiAuthLocation_query: 'URL parameter',
+    refImportApiAuthTokenUrl: 'Token URL',
+    refImportApiAuthTokenUrlHint:
+      'The server requests the token there (client credentials) before the call; the browser never calls it.',
+    refImportApiAuthScope: 'Scope',
+    refImportApiAuthOptional: 'Optional.',
+    refImportApiAuthAudience: 'Audience',
+    refImportApiAuthAudienceHint: 'Optional; required by some providers (Auth0…).',
+    refImportApiAuthClientAuth: 'Sending the client ID',
+    refImportApiAuthClientAuth_basic: 'Authorization header (Basic)',
+    refImportApiAuthClientAuth_body: 'In the request body',
+    refImportApiAuthOauthNote: 'The Bearer token is obtained by the server from {{url}} (client credentials).',
+    refImportApiAuthProblem_required: '{{field}}: required for this secret.',
+    refImportApiAuthProblem_invalid: '{{field}}: value refused.',
+    refImportApiAuthBlocked: 'The secret settings need fixing (call tab): no trial or import.',
     refImportRestOperation: 'Contract operation',
     refImportRestOperationNone: '— Choose an operation —',
     refImportRestOperationHint: 'Choosing an operation prefills the request with the contract’s example parameters.',
@@ -5269,7 +5303,7 @@ export const en = {
       import_rest_contract_not_openapi: 'The contract “{{key}}” is not an OpenAPI contract.',
       import_rest_secret_missing: 'The secret “{{secret}}” no longer exists: no call was made, nothing was imported.',
       import_rest_secret_unsupported:
-        'The secret “{{secret}}” (category {{category}}) cannot authenticate an API call: choose an API token (Bearer) or a username and password (Basic).',
+        'The secret “{{secret}}” (category {{category}}) cannot authenticate an API call: choose an API token (Bearer), a username and password (Basic), an API key or an OAuth2 client.',
       import_rest_status:
         'The API answered {{http_status}} {{reason}} ({{duration_ms}} ms): nothing was imported. Start of the response: {{excerpt}}',
       import_rest_not_json:
@@ -5309,6 +5343,15 @@ export const en = {
       import_api_total_too_large:
         'The pages read exceed {{limit}} bytes in total ({{pages}} pages read): nothing was imported. Filter the query.',
       import_api_page_failed: 'Page {{page}}: $t(errors.{{cause}})',
+      import_api_auth_invalid: 'Invalid authentication setting: the field “{{field}}” is not valid.',
+      import_api_auth_incomplete:
+        'The secret “{{secret}}” (category {{category}}) needs the setting “{{field}}” in the declaration: no call was made, nothing is imported.',
+      import_api_oauth2_token_http_error:
+        'The OAuth2 token endpoint ({{host}}) refused the client (status {{http_status}}, error “{{error}}”): no API call was made, nothing is imported.',
+      import_api_oauth2_token_invalid_response:
+        'The OAuth2 token endpoint response ({{host}}, status {{http_status}}) gives no token ({{problem}}): no API call was made, nothing is imported.',
+      import_api_oauth2_token_unreachable:
+        'OAuth2 token endpoint ({{host}}) unreachable ({{problem}}): no API call was made, nothing is imported.',
       companion_unknown: 'This companion does not exist.',
       companion_not_accepted: 'This companion is not accepted on the application; an administrator can accept it.',
       companion_token_missing: 'Your account is not linked to this companion: link it from your profile.',
