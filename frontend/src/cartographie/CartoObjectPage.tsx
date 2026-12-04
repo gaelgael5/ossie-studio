@@ -217,6 +217,14 @@ function ObjectEditor({
   // Créé depuis un thème (ticket 628de858) : l'objet est rangé à sa place habituelle, puis
   // ajouté au thème, où l'on revient. Abandonner ne laisse ni objet ni référence.
   const themeSlug = isNew ? searchParams.get(THEME_PARAM) : null
+  // Le thème est nommé par son label (déjà lu par l'écran du thème) ; à défaut, son slug.
+  const themeOrigin = useQuery({
+    queryKey: [THEMES_QUERY, 'theme', spaceId, branchId, themeSlug],
+    queryFn: () => api.getTheme(spaceId, branchId, themeSlug!),
+    enabled: themeSlug !== null,
+    retry: false,
+  })
+  const themeLabel = themeOrigin.data?.label ?? themeSlug
   const relateTargets = useQuery({
     queryKey: ['carto-relation-targets', spaceId, branchId, relateFrom],
     queryFn: () => api.listRelationTargets(spaceId, branchId, relateFrom!),
@@ -343,7 +351,7 @@ function ObjectEditor({
             void queryClient.invalidateQueries({ queryKey: [THEMES_QUERY] })
             navigate(origin?.to ?? themePath(themeSlug), { replace: true })
           } catch {
-            navigate(withOrigin(cartoObjectPath(saved.ref), origin?.to), { replace: true, state: { themeFailed: themeSlug } })
+            navigate(withOrigin(cartoObjectPath(saved.ref), origin?.to), { replace: true, state: { themeFailed: themeLabel ?? themeSlug } })
           }
         } else navigate(cartoObjectPath(saved.ref), { replace: true })
         void invalidate()
@@ -405,7 +413,7 @@ function ObjectEditor({
         </div>
         {themeSlug ? (
           <p className="info-note" role="status">
-            {t('cartoObjectForTheme', { theme: themeSlug })}
+            {t('cartoObjectForTheme', { theme: themeLabel })}
           </p>
         ) : null}
         {!isNew && navState?.themeFailed ? (

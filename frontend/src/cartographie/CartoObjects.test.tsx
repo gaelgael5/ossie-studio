@@ -154,6 +154,7 @@ function setup(
       if (path === '/api/session') body = { authenticated: true, capabilities }
       else if (options.refuse === 'objet' && path === `${BASE}/objets` && method === 'POST') refused('draft_conflict')
       else if (options.refuse === 'theme' && path.startsWith(THEMES) && method === 'POST') refused('draft_conflict')
+      else if (path === `${THEMES}parcours-client`) body = { slug: 'parcours-client', label: 'Parcours client' }
       else if (path === `${BASE}/catalogue`) body = CATALOG
       else if (path === `${BASE}/types`) body = { readonly: false, types: TYPES }
       else if (path === `${BASE}/types/application` && method === 'PUT') body = { saved: true }
@@ -565,7 +566,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     it('l’objet est créé à sa place, ajouté au thème, et l’on revient au thème (critère 1)', async () => {
       const calls = setup(FROM_THEME)
       // L'écran dit ce qui va se passer.
-      expect(await screen.findByText(/sera ajouté au thème « parcours-client »/)).toBeInTheDocument()
+      expect(await screen.findByText(/sera ajouté au thème « Parcours client »/)).toBeInTheDocument()
       const user = await fill()
       await user.click(screen.getByRole('button', { name: 'Créer' }))
       expect(await screen.findByText('thème parcours-client')).toBeInTheDocument()
@@ -600,7 +601,7 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
       const user = await fill()
       await user.click(screen.getByRole('button', { name: 'Créer' }))
       expect(await screen.findByRole('heading', { name: 'Fiche APP-NOUVELLE' })).toBeInTheDocument()
-      expect(screen.getByRole('alert')).toHaveTextContent('n’a pas pu être ajouté au thème « parcours-client »')
+      expect(screen.getByRole('alert')).toHaveTextContent('n’a pas pu être ajouté au thème « Parcours client »')
       expect(posts(calls)).toEqual([`${BASE}/objets`, REFERENCES])
       // Le retour ramène au thème, d'où l'objet s'ajoute avec « Ajouter ».
       await user.click(screen.getByRole('link', { name: '← Thèmes' }))
