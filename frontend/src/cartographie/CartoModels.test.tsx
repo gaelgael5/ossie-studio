@@ -95,6 +95,18 @@ function setup(options: { capabilities?: string[]; at?: string } = {}) {
       else if (path === `${BASE}/modeles` && method === 'POST') {
         const req = JSON.parse(String(init?.body)) as { slug: string; label: string }
         body = { ...model(req.slug, req.label), state: 'created', dates: null, revision: 'draft:1' }
+      } else if (path === `${BASE}/modeles/export/formats`) body = { formats: { mermaid: { genres: ['flowchart'], versions: ['11', '10'] } } }
+      else if (path.startsWith(`${BASE}/modeles/boutique-applicatif/export?`)) {
+        const q = new URL(path, 'http://t').searchParams
+        body = {
+          text: q.get('version') === '10' ? 'flowchart LR\n  n_N1["Boutique"]\n' : 'flowchart LR\n  n_N1@{ shape: rect, label: "Boutique" }\n',
+          filename: q.get('vue') === 'V2' ? 'boutique-applicatif-v2.mmd' : 'boutique-applicatif-v1.mmd',
+          view: q.get('vue') || 'V1',
+          views: [{ id: 'V1', name: 'Coopération' }, { id: 'V2', name: 'Détail' }],
+          nodes: 1,
+          connections: 0,
+          skipped: { notes: 2 },
+        }
       } else if (path.startsWith(`${BASE}/modeles/`) && method === 'DELETE') body = { deleted: 'x', revision: 'draft:2' }
       else if (path.startsWith(`${BASE}/modeles/`)) body = { ...MODELS[0], problems: [] }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
@@ -233,7 +245,10 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
     setup({ capabilities: ['cartographie:read'] })
     await screen.findByRole('link', { name: 'Boutique — vue applicative' })
     expect(screen.queryByRole('button', { name: '+ Nouveau modèle' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Actions du modèle' })).not.toBeInTheDocument()
+    // « … » ne propose que l'export, qui n'écrit rien (ticket db06b8e6).
+    const boutique = card('Boutique — vue applicative')
+    await userEvent.setup().click(within(boutique).getByRole('button', { name: 'Actions du modèle' }))
+    expect(within(boutique).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Exporter…'])
     expect(within(card('Réclamations')).getByRole('link', { name: 'Ouvrir' })).toBeInTheDocument()
   })
 
@@ -243,8 +258,8 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
     const user = userEvent.setup()
     const boutique = card('Boutique — vue applicative')
     await user.click(within(boutique).getByRole('button', { name: 'Actions du modèle' }))
-    // La seule entrée : pas de « Supprimer » sans le droit de modifier la cartographie.
-    expect(within(boutique).getAllByRole('menuitem')).toHaveLength(1)
+    // Pas de « Supprimer » sans le droit de modifier la cartographie.
+    expect(within(boutique).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Exporter…', 'Ajouter dans un thème'])
     await user.click(within(boutique).getByRole('menuitem', { name: 'Ajouter dans un thème' }))
     expect(
       await screen.findByRole('dialog', { name: 'Ajouter « Boutique — vue applicative » dans un thème' }),
@@ -265,7 +280,7 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
     const user = userEvent.setup()
     const boutique = card('Boutique — vue applicative')
     await user.click(within(boutique).getByRole('button', { name: 'Actions du modèle' }))
-    expect(within(boutique).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Supprimer le modèle'])
+    expect(within(boutique).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Exporter…', 'Supprimer le modèle'])
   })
 
   it('avec les deux droits, « … » propose de ranger le modèle dans un thème et de le supprimer (ticket c3b4d25d)', async () => {
@@ -275,8 +290,32 @@ describe('Cartographie — onglet Modèles (ticket 5a05c7bb)', () => {
     const boutique = card('Boutique — vue applicative')
     await user.click(within(boutique).getByRole('button', { name: 'Actions du modèle' }))
     expect(within(boutique).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Exporter…',
       'Ajouter dans un thème',
       'Supprimer le modèle',
     ])
+  })
+
+  it('« Exporter… » : format, type, version et vue ; aperçu, sauts signalés, téléchargement (ticket db06b8e6)', async () => {
+    const calls = setup({ capabilities: ['cartographie:read'] })
+    await screen.findByRole('link', { name: 'Boutique — vue applicative' })
+    const user = userEvent.setup()
+    const boutique = card('Boutique — vue applicative')
+    await user.click(within(boutique).getByRole('button', { name: 'Actions du modèle' }))
+    await user.click(within(boutique).getByRole('menuitem', { name: 'Exporter…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Exporter le modèle « Boutique — vue applicative »' })
+    expect(within(dialog).getByLabelText('Format')).toHaveValue('mermaid')
+    expect(within(dialog).getByLabelText('Type')).toHaveDisplayValue('Flowchart (ArchiMate)')
+    expect(within(dialog).getByLabelText('Version')).toHaveDisplayValue('Mermaid 11')
+    expect(await within(dialog).findByText(/1 élément\(s\), 0 relation\(s\)\. Non exporté : 2 notes\./)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Télécharger boutique-applicatif-v1.mmd' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'copier' })).toBeInTheDocument()
+    await user.selectOptions(within(dialog).getByLabelText('Version'), '10')
+    await user.selectOptions(within(dialog).getByLabelText('Vue'), 'V2')
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger boutique-applicatif-v2.mmd' })).toBeInTheDocument()
+    const last = calls.filter((c) => c.path.includes('/export?')).pop()!
+    expect(Object.fromEntries(new URL(last.path, 'http://t').searchParams)).toEqual({ format: 'mermaid', genre: 'flowchart', version: '10', vue: 'V2' })
+    await user.click(within(dialog).getAllByRole('button', { name: 'Fermer' })[0])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

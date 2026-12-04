@@ -2946,6 +2946,22 @@ export interface DomainRules {
   teams: { id: string; name: string; spaces: TeamSpaceAccess[] }[]
 }
 
+/** Formats d'export d'un diagramme (epic fcb186f5) : genres et versions de chacun. */
+export interface DiagramExportFormats {
+  formats: Record<string, { genres: string[]; versions: string[] }>
+}
+
+/** Un diagramme exporté : le texte, son nom de fichier et ce qui a été sauté. */
+export interface DiagramExport {
+  text: string
+  filename: string
+  view?: string
+  views?: { id: string; name: string }[]
+  nodes: number
+  connections: number
+  skipped: Record<string, number>
+}
+
 export interface MailServerBody {
   enabled: boolean
   url: string
@@ -5049,6 +5065,18 @@ export const api = {
   listCartoModels: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; models: CartoModelSummary[]; rules: string[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles`,
+    ),
+  // Export d'un modèle (ticket db06b8e6) : formats proposés, puis le texte d'une vue.
+  cartoModelExportFormats: (spaceId: string, branchId: string) =>
+    apiFetch<DiagramExportFormats>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/export/formats`),
+  exportCartoModel: (spaceId: string, branchId: string, slug: string, c: { format: string; genre: string; version: string; view: string }) =>
+    apiFetch<DiagramExport>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/export?${new URLSearchParams({
+        format: c.format,
+        genre: c.genre,
+        version: c.version,
+        vue: c.view,
+      })}`,
     ),
   getCartoModel: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<CartoModelSummary & { problems: CartoProblem[] }>(

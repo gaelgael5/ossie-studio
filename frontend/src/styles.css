@@ -8502,3 +8502,8 @@ a.theme-row-label:hover {
   font-weight: 600;
   background: var(--chip-bg);
 }
+
+/* Fenêtre d'export d'un diagramme (ticket db06b8e6). */
+.diagram-export {
+  width: min(56rem, 100%);
+}
