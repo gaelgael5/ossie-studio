@@ -580,9 +580,11 @@ export const fr = {
     dbEngine_postgres: 'PostgreSQL',
     dbEngine_sqlserver: 'SQL Server',
     dbEngine_snowflake: 'Snowflake',
+    dbEngine_salesforce: 'Salesforce',
     dbPrecision_postgres: 'Hôte PostgreSQL ou instance compatible',
     dbPrecision_sqlserver: 'Hôte SQL Server',
     dbPrecision_snowflake: 'Compte Snowflake (paire de clés)',
+    dbPrecision_salesforce: 'Org Salesforce (structure des objets)',
     dbField_host: 'Hôte',
     dbField_port: 'Port',
     dbField_database: 'Base',
@@ -592,6 +594,39 @@ export const fr = {
     dbField_account: 'Identifiant de compte',
     dbField_role: 'Rôle',
     dbField_warehouse: 'Entrepôt (warehouse)',
+    dbField_domain: "Adresse de l'org (My Domain)",
+    dbField_client_id: 'Clé consommateur (Consumer Key)',
+    dbField_mode: 'Mode de connexion',
+    sfPopupTitle: 'Connexion à une org Salesforce',
+    sfAppHelp:
+      "Côté Salesforce, la connexion passe par une External Client App créée dans l'org (Configuration → External Client App Manager). Sa clé consommateur et son secret consommateur se lisent dans ses réglages OAuth. Portées à lui accorder : « api » et « refresh_token », rien d'autre. Seule la structure de l'org est lue, jamais un enregistrement.",
+    sfModeLegend: 'Avec quels droits collecter',
+    sfMode_client_credentials: 'Compte technique',
+    sfModeHelp_client_credentials:
+      "La collecte tourne avec les droits de l'utilisateur d'exécution désigné dans l'External Client App (flux « client credentials » activé). Personne n'a à s'identifier.",
+    sfMode_user: 'Connexion utilisateur',
+    sfModeHelp_user:
+      "Vous vous identifiez chez Salesforce ; la collecte tournera ensuite avec vos droits, jusqu'à ce que l'accès soit révoqué.",
+    sfDomainHelp:
+      "L'adresse « My Domain » de l'org, par exemple https://mon-domaine.my.salesforce.com (ou https://mon-domaine--recette.sandbox.my.salesforce.com pour un bac à sable).",
+    sfSecretLabel: 'Secret consommateur (Consumer Secret)',
+    sfNoSecret: 'Aucun secret Salesforce — créez-en un',
+    sfSecretValueLabel: 'Secret consommateur',
+    sfSecretCreate: 'Enregistrer le secret',
+    sfSecretStored: 'Secret enregistré. Il sera éprouvé à la connexion chez Salesforce.',
+    sfCallbackLabel: "Adresse de retour à déclarer dans l'External Client App",
+    sfCallbackHelp:
+      "À recopier à l'identique dans « Callback URL » de l'External Client App. Sans elle, Salesforce refuse le retour.",
+    sfUserRightsNote:
+      'La collecte ne lira que ce que vos droits Salesforce vous laissent voir : un objet ou un champ qui vous est masqué sera absent.',
+    sfConnect: 'Se connecter avec Salesforce',
+    sfConnecting: 'Ouverture de Salesforce…',
+    sfCollectsAs: 'Collecte au nom de {{user}}',
+    sfReconnect: 'Se reconnecter',
+    sfConnected: 'Connexion « {{label}} » enregistrée. La collecte tournera au nom de {{user}}.',
+    sfConnectedUnknown: 'Connexion Salesforce enregistrée.',
+    sfReturnGroup: 'Retour de Salesforce',
+    sfOrgUnnamed: 'Org',
     dbSecretLabel: 'Secret (mot de passe ou clé)',
     keyFileLabel: 'Fichier de clé privée',
     passphraseLabel: 'Phrase de passe (facultative)',
@@ -6672,6 +6707,35 @@ export const fr = {
       db_key_rejected: 'Clé privée refusée ou mauvaise phrase de passe.',
       db_login_timeout: 'Le serveur n’a pas terminé la connexion à temps. Si le compte exige la double authentification (MFA), une notification attend d’être validée : utilisez plutôt un jeton d’accès programmatique (PAT) ou une paire de clés.',
       db_driver_unavailable: 'Pilote indisponible dans cet environnement (à éprouver avec une vraie instance).',
+      sf_domain_invalid:
+        "Adresse d'org invalide : il faut l'adresse « My Domain » de l'org, en https, de la forme https://mon-domaine.my.salesforce.com.",
+      sf_domain_unreachable:
+        "Aucune org Salesforce ne répond à cette adresse. Vérifiez l'adresse « My Domain ».",
+      sf_client_unknown:
+        "Salesforce ne connaît pas cette clé consommateur. Vérifiez la clé de l'External Client App, et que l'application existe bien dans cette org.",
+      sf_client_id_invalid: 'Clé consommateur manquante ou mal formée.',
+      sf_secret_rejected: 'Salesforce a refusé le secret consommateur. Vérifiez le secret choisi.',
+      sf_flow_disabled:
+        "Le compte technique n'est pas utilisable : le flux « client credentials » n'est pas activé sur l'External Client App, ou aucun utilisateur d'exécution n'y est désigné.",
+      sf_token_revoked:
+        "Salesforce n'accepte plus le jeton de cette connexion (révoqué ou expiré). Reconnectez-vous.",
+      sf_api_disabled:
+        "L'accès à l'API est refusé à cet utilisateur, ou n'est pas activé dans l'org (permission « API Enabled »).",
+      sf_oauth_failed: 'Salesforce a refusé la connexion.',
+      sf_oauth_state:
+        "Ce retour de Salesforce n'est pas reconnu (lien déjà utilisé, expiré, ou ouvert par quelqu'un d'autre). Recommencez la connexion.",
+      sf_oauth_denied: "Connexion abandonnée ou refusée chez Salesforce. Rien n'a été enregistré.",
+      sf_refresh_token_missing:
+        "Salesforce n'a pas remis de jeton de rafraîchissement. Vérifiez que la portée « refresh_token » est accordée à l'External Client App.",
+      sf_org_mismatch:
+        "Vous vous êtes connecté à une autre org que celle de cette connexion. Rien n'a été modifié.",
+      sf_session_refused: "Salesforce a refusé le jeton d'accès qu'il venait de remettre.",
+      sf_unexpected_response: 'Réponse inattendue de Salesforce.',
+      sf_mode_invalid: 'Mode de connexion inconnu.',
+      sf_user_flow_required:
+        "Une connexion utilisateur s'ouvre par le bouton « Se connecter avec Salesforce ».",
+      sf_not_user_connection:
+        "Cette connexion utilise un compte technique : il n'y a pas à s'y reconnecter.",
       space_name_taken: "Ce nom d'espace est déjà pris.",
       space_repo_taken: "Ce dépôt est déjà rattaché à l'espace « {{space}} ».",
       space_probe_failed: "L'épreuve des cinq droits a échoué.",

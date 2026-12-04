@@ -4,6 +4,7 @@ import asyncio
 import uuid
 from typing import Annotated
 
+import asyncpg
 import structlog
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
@@ -11,8 +12,15 @@ from pydantic import BaseModel, ConfigDict
 from ossie_studio.api.common import ConnectionsRead, ConnectionsWrite
 from ossie_studio.audit.service import CREATED, DELETED, audited, audited_secret_removal
 from ossie_studio.crypto import CryptoService
-from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError
+from ossie_studio.databases.base import VERIFY_TIMEOUT_SECONDS, DbEngineError, DbIdentity, DbTable
 from ossie_studio.databases.registry import get_engine, is_known_engine, list_engine_specs
+from ossie_studio.databases.salesforce import ENGINE as SALESFORCE
+from ossie_studio.databases.salesforce_service import (
+    db_delete_token_secret,
+    db_record_identity,
+    list_connection_objects,
+    verify_connection,
+)
 from ossie_studio.databases.service import (
     DbConnectionDuplicateError,
     DbConnectionSlugTakenError,
@@ -53,6 +61,20 @@ class DbConnectionCreate(BaseModel):
     secret_slug: str = ""
 
 
+# Salesforce : faits en clair de la connexion que la liste affiche (mode, org, version
+# d'API). Jamais un secret : ni le secret client, ni un jeton n'est dans `params`.
+_SALESFORCE_DETAILS = ("mode", "org_id", "org_name", "api_version")
+# Paramètres qu'une connexion Salesforce peut recevoir de l'écran ; le reste vient de
+# la vérification.
+_SALESFORCE_PARAMS = ("domain", "client_id", "mode")
+
+
+def _details(c: DbConnection) -> dict[str, str]:
+    if c.engine != SALESFORCE:
+        return {}
+    return {key: str(c.params.get(key) or "") for key in _SALESFORCE_DETAILS}
+
+
 def _payload(c: DbConnection) -> dict[str, object]:
     # Jamais la valeur du secret : seulement de quoi afficher la ligne.
     return {
@@ -66,6 +88,7 @@ def _payload(c: DbConnection) -> dict[str, object]:
         "last_status": c.last_status,
         "last_error_code": c.last_error_code,
         "last_checked_at": c.last_checked_at.isoformat() if c.last_checked_at else None,
+        "details": _details(c),
     }
 
 
@@ -132,6 +155,9 @@ async def create_db_connection(
         raise ApiError("db_connection_slug_taken", status_code=409, slug=slug)
     engine = get_engine(body.engine)
     spec = engine.form_spec()
+    params = dict(body.params)
+    if body.engine == SALESFORCE:
+        params = {key: value for key, value in params.items() if key in _SALESFORCE_PARAMS}
     # Un secret de la catégorie du moteur, que l'appelant a le droit de choisir (ticket
     # 8b109524) : sinon, comme un slug inconnu.
     secret = await db_application_secret(conn, user, body.secret_slug.strip())
@@ -142,16 +168,19 @@ async def create_db_connection(
     # Vérification AVANT enregistrement, avec un délai maximal.
     try:
         identity = await asyncio.wait_for(
-            engine.verify(dict(body.params), secret_value), timeout=VERIFY_TIMEOUT_SECONDS + 2
+            engine.verify(dict(params), secret_value), timeout=VERIFY_TIMEOUT_SECONDS + 2
         )
     except DbEngineError as exc:
         raise ApiError(exc.code, status_code=400) from None
     except TimeoutError:
         raise ApiError("db_host_unreachable", status_code=400) from None
+    # Ce que la vérification a appris et que le moteur veut garder (Salesforce : org,
+    # version d'API, adresse normalisée).
+    params.update(identity.details)
 
     try:
         # Paramètres de connexion hors audit : seuls le moteur et la cible.
-        target = body.params.get(spec.target_field, "")
+        target = params.get(spec.target_field, "")
         async with audited(
             conn, user, CREATED, "db_connection", detail={"engine": body.engine, "target": target}
         ) as entry:
@@ -160,7 +189,7 @@ async def create_db_connection(
                 label=body.label.strip(),
                 engine=body.engine,
                 target=target,
-                params=dict(body.params),
+                params=dict(params),
                 secret_slug=secret.slug,
                 identity=identity.username,
                 server_version=identity.server_version,
@@ -172,6 +201,32 @@ async def create_db_connection(
     except DbConnectionDuplicateError:
         raise ApiError("db_connection_duplicate", status_code=409) from None
     return _payload(created)
+
+
+async def _verify_saved(conn: ConnDep, crypto: CryptoService, c: DbConnection) -> DbIdentity:
+    """Vérifie une connexion enregistrée. Une connexion Salesforce a ses propres secrets
+    (jeton de rafraîchissement, remplacé à l'usage) : elle passe par son service, et ce
+    que la vérification apprend (org, version d'API) est inscrit dans la connexion."""
+    if c.engine == SALESFORCE:
+        found = await verify_connection(conn, crypto, c)
+        await db_record_identity(conn, c, found)
+        return found.as_db_identity()
+    secret_value = (await resolve_secret_value(conn, crypto, c.secret_slug)).reveal()
+    return await get_engine(c.engine).verify(_str_params(c.params), secret_value)
+
+
+async def _saved_structure(
+    conn: ConnDep, crypto: CryptoService, c: DbConnection, database: str
+) -> list[DbTable]:
+    """Les objets visibles d'une connexion enregistrée (structure seulement). Pour
+    Salesforce, les « schémas » sont les familles d'objets."""
+    if c.engine == SALESFORCE:
+        return await list_connection_objects(conn, crypto, c)
+    secret_value = (await resolve_secret_value(conn, crypto, c.secret_slug)).reveal()
+    params = _str_params(c.params)
+    if database:
+        params["database"] = database
+    return await get_engine(c.engine).list_structure(params, secret_value)
 
 
 # Schémas système : jamais proposés au choix d'une source (ils ne portent pas
@@ -193,14 +248,10 @@ async def list_db_schemas(
     connection = await db_get_db_connection(conn, connection_id)
     if connection is None:
         raise ApiError("db_connection_not_found", status_code=404)
-    secret_value = (await resolve_secret_value(conn, crypto, connection.secret_slug)).reveal()
-    params = _str_params(connection.params)
-    if database.strip():
-        params["database"] = database.strip()
-    engine = get_engine(connection.engine)
     try:
         tables = await asyncio.wait_for(
-            engine.list_structure(params, secret_value), timeout=VERIFY_TIMEOUT_SECONDS * 3
+            _saved_structure(conn, crypto, connection, database.strip()),
+            timeout=VERIFY_TIMEOUT_SECONDS * 3,
         )
     except DbEngineError as exc:
         raise ApiError(exc.code, status_code=400) from None
@@ -220,12 +271,9 @@ async def test_db_connection(
     connection = await db_get_db_connection(conn, connection_id)
     if connection is None:
         raise ApiError("db_connection_not_found", status_code=404)
-    secret_value = (await resolve_secret_value(conn, crypto, connection.secret_slug)).reveal()
-    engine = get_engine(connection.engine)
     try:
         identity = await asyncio.wait_for(
-            engine.verify(_str_params(connection.params), secret_value),
-            timeout=VERIFY_TIMEOUT_SECONDS + 2,
+            _verify_saved(conn, crypto, connection), timeout=VERIFY_TIMEOUT_SECONDS + 2
         )
     except (DbEngineError, TimeoutError) as exc:
         code = exc.code if isinstance(exc, DbEngineError) else "db_host_unreachable"
@@ -235,14 +283,27 @@ async def test_db_connection(
         updated = await db_get_db_connection(conn, connection_id)
         assert updated is not None
         return _payload(updated)
-    await db_update_db_connection_status(
-        conn,
-        connection_id,
-        status="valid",
-        identity=identity.username,
-        server_version=identity.server_version,
-        error_code=None,
-    )
+    try:
+        await db_update_db_connection_status(
+            conn,
+            connection_id,
+            status="valid",
+            identity=identity.username,
+            server_version=identity.server_version,
+            error_code=None,
+        )
+    except asyncpg.UniqueViolationError:
+        # Le compte derrière la connexion a changé chez le serveur (Salesforce :
+        # l'utilisateur d'exécution du compte technique) et c'est désormais celui d'une
+        # autre connexion : on le dit, sans réécrire l'identité.
+        await db_update_db_connection_status(
+            conn,
+            connection_id,
+            status="error",
+            identity=None,
+            server_version=None,
+            error_code="db_connection_duplicate",
+        )
     updated = await db_get_db_connection(conn, connection_id)
     assert updated is not None
     return _payload(updated)
@@ -259,6 +320,10 @@ async def delete_db_connection(
     ) as entry:
         secret_slug = await db_delete_db_connection(conn, connection_id)
         entry.skip = secret_slug is None
+        # Le jeton de rafraîchissement d'une connexion Salesforce part avec elle : rangé
+        # par le serveur, il ne sert qu'à elle.
+        if current is not None and secret_slug is not None:
+            await db_delete_token_secret(conn, current.token_secret_slug)
     if secret_slug is None:
         raise ApiError("db_connection_not_found", status_code=404)
     # Le secret ne part que si l'appelant a aussi le droit de le supprimer (8b109524).

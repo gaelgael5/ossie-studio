@@ -577,9 +577,11 @@ export const en = {
     dbEngine_postgres: 'PostgreSQL',
     dbEngine_sqlserver: 'SQL Server',
     dbEngine_snowflake: 'Snowflake',
+    dbEngine_salesforce: 'Salesforce',
     dbPrecision_postgres: 'PostgreSQL host or compatible instance',
     dbPrecision_sqlserver: 'SQL Server host',
     dbPrecision_snowflake: 'Snowflake account (key pair)',
+    dbPrecision_salesforce: 'Salesforce org (object structure)',
     dbField_host: 'Host',
     dbField_port: 'Port',
     dbField_database: 'Database',
@@ -589,6 +591,39 @@ export const en = {
     dbField_account: 'Account identifier',
     dbField_role: 'Role',
     dbField_warehouse: 'Warehouse',
+    dbField_domain: 'Org address (My Domain)',
+    dbField_client_id: 'Consumer Key',
+    dbField_mode: 'Connection mode',
+    sfPopupTitle: 'Connect a Salesforce org',
+    sfAppHelp:
+      'On the Salesforce side, the connection goes through an External Client App created in the org (Setup → External Client App Manager). Its consumer key and consumer secret are shown in its OAuth settings. Scopes to grant: "api" and "refresh_token", nothing else. Only the structure of the org is read, never a record.',
+    sfModeLegend: 'Whose rights the collection uses',
+    sfMode_client_credentials: 'Technical account',
+    sfModeHelp_client_credentials:
+      'The collection runs with the rights of the run-as user set on the External Client App (client credentials flow enabled). Nobody has to sign in.',
+    sfMode_user: 'User sign-in',
+    sfModeHelp_user:
+      'You sign in at Salesforce; the collection then runs with your rights, until access is revoked.',
+    sfDomainHelp:
+      'The "My Domain" address of the org, for example https://my-domain.my.salesforce.com (or https://my-domain--uat.sandbox.my.salesforce.com for a sandbox).',
+    sfSecretLabel: 'Consumer Secret',
+    sfNoSecret: 'No Salesforce secret — create one',
+    sfSecretValueLabel: 'Consumer secret',
+    sfSecretCreate: 'Save the secret',
+    sfSecretStored: 'Secret saved. It will be checked when signing in at Salesforce.',
+    sfCallbackLabel: 'Callback address to declare in the External Client App',
+    sfCallbackHelp:
+      'Copy it exactly into the "Callback URL" of the External Client App. Without it, Salesforce refuses the return.',
+    sfUserRightsNote:
+      'The collection only reads what your Salesforce rights let you see: an object or field hidden from you will be missing.',
+    sfConnect: 'Sign in with Salesforce',
+    sfConnecting: 'Opening Salesforce…',
+    sfCollectsAs: 'Collects as {{user}}',
+    sfReconnect: 'Reconnect',
+    sfConnected: 'Connection "{{label}}" saved. The collection will run as {{user}}.',
+    sfConnectedUnknown: 'Salesforce connection saved.',
+    sfReturnGroup: 'Return from Salesforce',
+    sfOrgUnnamed: 'Org',
     dbSecretLabel: 'Secret (password or key)',
     keyFileLabel: 'Private key file',
     passphraseLabel: 'Passphrase (optional)',
@@ -6661,6 +6696,34 @@ export const en = {
       db_key_rejected: 'Private key refused or wrong passphrase.',
       db_login_timeout: 'The server did not complete the sign-in in time. If the account requires MFA, a notification is waiting for approval: use a programmatic access token (PAT) or a key pair instead.',
       db_driver_unavailable: 'Driver unavailable in this environment (to be tested with a real instance).',
+      sf_domain_invalid:
+        'Invalid org address: the "My Domain" address of the org is required, over https, such as https://my-domain.my.salesforce.com.',
+      sf_domain_unreachable:
+        'No Salesforce org answers at this address. Check the "My Domain" address.',
+      sf_client_unknown:
+        'Salesforce does not know this consumer key. Check the key of the External Client App, and that the app exists in this org.',
+      sf_client_id_invalid: 'Consumer key missing or malformed.',
+      sf_secret_rejected: 'Salesforce rejected the consumer secret. Check the chosen secret.',
+      sf_flow_disabled:
+        'The technical account cannot be used: the client credentials flow is not enabled on the External Client App, or no run-as user is set on it.',
+      sf_token_revoked:
+        'Salesforce no longer accepts the token of this connection (revoked or expired). Reconnect.',
+      sf_api_disabled:
+        'API access is denied to this user, or is not enabled in the org ("API Enabled" permission).',
+      sf_oauth_failed: 'Salesforce refused the connection.',
+      sf_oauth_state:
+        'This return from Salesforce is not recognised (link already used, expired, or opened by someone else). Start the connection again.',
+      sf_oauth_denied: 'Sign-in abandoned or denied at Salesforce. Nothing was saved.',
+      sf_refresh_token_missing:
+        'Salesforce did not return a refresh token. Check that the "refresh_token" scope is granted to the External Client App.',
+      sf_org_mismatch:
+        'You signed in to a different org than the one of this connection. Nothing was changed.',
+      sf_session_refused: 'Salesforce refused the access token it had just issued.',
+      sf_unexpected_response: 'Unexpected response from Salesforce.',
+      sf_mode_invalid: 'Unknown connection mode.',
+      sf_user_flow_required: 'A user sign-in is opened with the "Sign in with Salesforce" button.',
+      sf_not_user_connection:
+        'This connection uses a technical account: there is nothing to reconnect.',
       space_name_taken: 'This space name is already taken.',
       space_repo_taken: 'This repository is already attached to space “{{space}}”.',
       space_probe_failed: 'Proving the five rights failed.',

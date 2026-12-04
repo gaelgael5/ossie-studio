@@ -52,6 +52,13 @@ SECRET_CATEGORIES["mcp_oauth"] = "Connexion OAuth à un serveur MCP"
 SECRET_CATEGORIES["mcp_oauth_client"] = "Application OAuth d'un serveur MCP"
 PERSONAL_CATEGORIES += ("mcp_token",)
 
+# Connexions Salesforce (ticket 8f6ce237). `salesforce` : le secret client de
+# l'External Client App, saisi par l'administrateur et désigné par une connexion.
+# `salesforce-token` : le jeton de rafraîchissement d'une connexion utilisateur — rangé
+# par le serveur au retour de Salesforce, jamais saisi, et supprimé avec la connexion.
+SECRET_CATEGORIES["salesforce"] = "Salesforce (secret client)"
+SECRET_CATEGORIES["salesforce-token"] = "Salesforce (jeton de connexion utilisateur)"
+
 USER_TOKEN = "user_token"  # noqa: S105 — nom d'une forme de saisie, pas un secret
 
 # Forme de saisie de la valeur, par catégorie. « masked » : un champ texte

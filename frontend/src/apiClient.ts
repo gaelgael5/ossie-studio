@@ -450,6 +450,9 @@ export interface DbConnectionItem {
   secret_slug: string
   secret_label: string
   secret_used_by_others: number
+  /** Salesforce : mode (`client_credentials` | `user`), org et version d'API. Vide pour
+   * les autres moteurs. */
+  details?: Record<string, string>
 }
 
 export interface DbEngineField {
@@ -4850,6 +4853,26 @@ export const api = {
     apiFetch<DbConnectionItem>(`/api/db-connections/${id}/test`, { method: 'POST' }),
   deleteDbConnection: (id: string, deleteSecret = false) =>
     apiFetch(`/api/db-connections/${id}?delete_secret=${deleteSecret}`, { method: 'DELETE' }),
+  /** Salesforce (ticket 8f6ce237) : l'adresse de retour OAuth à déclarer dans l'External
+   * Client App, et les portées demandées. */
+  salesforceSetup: () =>
+    apiFetch<{ callback_url: string; scopes: string[]; api_version: string }>(
+      '/api/db-connections/salesforce/setup',
+    ),
+  /** Ouvre le parcours « connexion utilisateur » : rend l'adresse, chez Salesforce, où
+   * envoyer le navigateur. `reconnect` : reconnecter une connexion existante. */
+  startSalesforceOAuth: (body: {
+    label?: string
+    slug?: string
+    domain?: string
+    client_id?: string
+    secret_slug?: string
+    reconnect?: string
+  }) =>
+    apiFetch<{ url: string }>('/api/db-connections/salesforce/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   createConnection: (body: {
     label: string
     slug: string

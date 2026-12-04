@@ -773,8 +773,11 @@ function SqlSourceModal({
   const tri = useTriRules(spaceId, branchId, source?.slug)
 
   const connections = useQuery({ queryKey: ['db-connections'], queryFn: api.listDbConnections })
-  const dbs = useMemo(() => connections.data?.connections ?? [], [connections.data])
-
+  // Une connexion Salesforce n'est pas une base SQL : elle ne se propose pas ici.
+  const dbs = useMemo(
+    () => (connections.data?.connections ?? []).filter((c) => c.engine !== 'salesforce'),
+    [connections.data],
+  )
 
   useEffect(() => {
     if (editMode && !connectionId && source?.connection?.slug) {
