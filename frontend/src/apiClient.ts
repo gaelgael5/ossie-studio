@@ -2854,6 +2854,31 @@ export interface MyCompanions {
   agent_profiles: UsableAgentProfile[]
 }
 
+/** Un rôle du catalogue, tel que le voit l'utilisateur qui choisit le sien (ticket 89ec7140). */
+export interface CompanionRoleChoice {
+  id: string
+  label: string
+  description: string
+  /** Consignes du rôle (Markdown) : montrées en lecture seule, jamais modifiables ici. */
+  instructions: string
+}
+
+/** Ma personnalisation du compagnon (ticket 89ec7140) : le rôle choisi et mes consignes. */
+export interface CompanionPersonalization {
+  /** Null : aucun rôle (jamais choisi, ou supprimé par un administrateur). */
+  role_id: string | null
+  personal_instructions: string
+  roles: CompanionRoleChoice[]
+  /** Longueur maximale de mes consignes, en caractères. */
+  limits: { personal_instructions: number }
+}
+
+/** Ce que j'enregistre de ma personnalisation : un champ absent reste tel qu'il est. */
+export interface CompanionPersonalizationInput {
+  role_id?: string | null
+  personal_instructions?: string
+}
+
 /** Un message de la conversation stockée (ticket 39c6c26c). */
 export interface CompanionMessage {
   id: number
@@ -4360,6 +4385,13 @@ export const api = {
     }),
   unlinkMyCompanion: (id: string) =>
     apiFetch<void>(`/api/me/companions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // Personnalisation du compagnon (ticket 89ec7140) : toujours celle de la personne connectée.
+  getMyCompanionPersonalization: () => apiFetch<CompanionPersonalization>('/api/me/companion-personalization'),
+  saveMyCompanionPersonalization: (body: CompanionPersonalizationInput) =>
+    apiFetch<CompanionPersonalization>('/api/me/companion-personalization', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
   /** Départ du flux OAuth : une navigation du navigateur, pas un appel JSON. */
   companionLinkUrl: (id: string) => `/api/companions/${encodeURIComponent(id)}/oauth/start`,
   getCompanionConversation: (id: string) =>

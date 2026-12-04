@@ -69,6 +69,16 @@ describe('Compagnons de la page personnelle', () => {
     setup()
     await waitFor(() => expect(calls.length).toBeGreaterThan(0))
     expect(screen.queryByRole('region', { name: 'Compagnons' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Personnaliser le compagnon' })).not.toBeInTheDocument()
+  })
+
+  it('un lien mène à la personnalisation du compagnon, relié ou non (ticket 89ec7140)', async () => {
+    setup()
+    const section = await screen.findByRole('region', { name: 'Compagnons' })
+    expect(within(section).getByRole('link', { name: 'Personnaliser le compagnon' })).toHaveAttribute(
+      'href',
+      '/companion-personalization',
+    )
   })
 
   it('retour du flux : succès annoncé, ou erreur traduite', async () => {

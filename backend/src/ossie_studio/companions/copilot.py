@@ -32,6 +32,7 @@ from copilot.session_events import (
 
 from ossie_studio.companions import errors
 from ossie_studio.companions.errors import CompanionError
+from ossie_studio.companions.instructions import session_instructions
 from ossie_studio.companions.runtime import CompanionEvent, Confirmer, SessionSpec, ToolRequest
 from ossie_studio.crypto import SecretValue
 from ossie_studio.forges.github_copilot import check_copilot_access
@@ -141,7 +142,9 @@ def session_options(spec: SessionSpec) -> dict[str, Any]:
         # qu'après confirmation dans le volet (ticket 33ce53bb).
         "permissions": {"on_request": permission_handler(spec.confirm)},
         "events": {"streaming": True},
-        "system_message": {"mode": "append", "content": INSTRUCTIONS},
+        # Consignes de base, puis celles du rôle choisi, puis celles de la personne
+        # (ticket 89ec7140) : fixées ici, à l'ouverture, pour toute la session.
+        "system_message": {"mode": "append", "content": session_instructions(INSTRUCTIONS, spec)},
     }
 
 

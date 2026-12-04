@@ -56,6 +56,8 @@ import { UsersPage } from './pages/UsersPage'
 import { AgentProfilesPage } from './pages/AgentProfilesPage'
 import { ConsentPage } from './pages/ConsentPage'
 import { AgentConnectionsPage } from './pages/AgentConnectionsPage'
+import { CompanionPersonalizationPage } from './pages/CompanionPersonalizationPage'
+import { COMPANION_PERSONALIZATION_PATH } from './companion/personalization/paths'
 import { loginWithNext, safeNext } from './safeNext'
 import { StatusPage } from './StatusPage'
 
@@ -290,6 +292,16 @@ function AppRoutes() {
           element={
             <RequireLogin authenticated={Boolean(authenticated)}>
               <MySecretsPage />
+            </RequireLogin>
+          }
+        />
+        {/* Personnalisation du compagnon (epic « Compagnons — lot 2 », ticket 89ec7140) :
+            page personnelle, à côté de « Mes connexions agents ». Aucun droit exigé. */}
+        <Route
+          path={COMPANION_PERSONALIZATION_PATH}
+          element={
+            <RequireLogin authenticated={Boolean(authenticated)}>
+              <CompanionPersonalizationPage />
             </RequireLogin>
           }
         />

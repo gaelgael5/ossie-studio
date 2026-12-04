@@ -76,6 +76,11 @@ class SessionSpec:
     mcp_token: SecretValue = field(repr=False)
     # Fermé par défaut : sans décideur branché, aucun outil ne part.
     confirm: Confirmer = field(default=_no_confirmation, repr=False)
+    # Personnalisation de la personne (ticket 89ec7140), lue une fois à l'ouverture de
+    # la session : les consignes du rôle qu'elle a choisi, puis les siennes. Vides : le
+    # moteur ne reçoit que ses consignes de base. Assemblées par `instructions.py`.
+    role_instructions: str = field(default="", repr=False)
+    personal_instructions: str = field(default="", repr=False)
 
 
 class RuntimeSession(Protocol):
