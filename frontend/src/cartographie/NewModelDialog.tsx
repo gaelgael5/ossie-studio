@@ -32,9 +32,12 @@ interface Props {
   /** Slugs des modèles déjà présents : un slug pris est refusé avant l'envoi. */
   taken: Set<string>
   onClose: () => void
+  /** Donné : l'élément créé lui est remis et l'écran reste où il est (création depuis un
+   *  thème, ticket 628de858). Absent : l'élément créé s'ouvre. */
+  onCreated?: (created: { slug: string }) => void
 }
 
-export function NewModelDialog({ spaceId, branchId, catalog, rules, taken, onClose }: Props) {
+export function NewModelDialog({ spaceId, branchId, catalog, rules, taken, onClose, onCreated }: Props) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -63,7 +66,8 @@ export function NewModelDialog({ spaceId, branchId, catalog, rules, taken, onClo
         ['carto-models', 'draft', 'draftChanges'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })),
       )
       onClose()
-      navigate(cartoModelPath(created.slug))
+      if (onCreated) onCreated(created)
+      else navigate(cartoModelPath(created.slug))
     },
   })
   return (
