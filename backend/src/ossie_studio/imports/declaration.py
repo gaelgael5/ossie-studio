@@ -11,9 +11,12 @@ trois fichiers, dans le dossier d'imports que fixe sa cible (pour un référenti
                                   (`contract`, formats d'API) ; pour le format
                                   « API REST » (`rest`, ticket cca4fc61) et
                                   « GraphQL » (`graphql`, ticket 28032759),
-                                  l'opération, la requête, la référence du secret
-                                  et le réglage de pagination (ticket 1d19915c),
-                                  qui porte le chemin des éléments (les
+                                  l'opération, la requête, la référence du secret,
+                                  les réglages non secrets de son authentification
+                                  (`auth`, ticket 9f2bbf44 : nom et emplacement
+                                  d'une clé d'API, adresse du jeton OAuth2…) et le
+                                  réglage de pagination (ticket 1d19915c), qui
+                                  porte le chemin des éléments (les
                                   enregistrements, même sans pagination)
     <slug>.jslt                  le template JSLT
     <slug>.exemple.csv | .json    le fichier d'exemple (octets tels quels) ; pour les
@@ -39,6 +42,7 @@ from typing import Any, Literal
 
 import yaml
 
+from ossie_studio.imports.api_auth import parse_auth
 from ossie_studio.imports.errors import ImportsError
 from ossie_studio.imports.graphql_request import parse_graphql_request
 from ossie_studio.imports.pagination import parse_pagination
@@ -111,6 +115,11 @@ class ImportDeclaration:
     # éléments (`items`), qui désigne les enregistrements même sans pagination
     # (`{mode: none, items: …}`) : une déclaration d'avant se lit telle quelle.
     pagination: dict[str, Any] | None = None
+    # Formats d'API : les réglages **non secrets** de l'authentification (ticket 9f2bbf44,
+    # `api_auth`) : nom et emplacement d'une clé d'API ; adresse du jeton, portée,
+    # audience et envoi de l'identifiant d'un client OAuth2. Jamais une valeur secrète.
+    # None : aucun réglage (jeton Bearer, Basic, sans secret).
+    auth: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -188,6 +197,10 @@ def _api_problems(decl: ImportDeclaration) -> list[Problem]:
         problems.append(Problem("pagination", exc.code, exc.field))
     if decl.secret and not _SECRET_SLUG.fullmatch(decl.secret):
         problems.append(Problem("secret", "import_rest_secret_invalid", decl.secret))
+    try:
+        parse_auth(decl.auth)
+    except RestRequestError as exc:
+        problems.append(Problem("auth", exc.code, exc.field))
     if len(decl.operation) > _MAX_OPERATION:
         problems.append(Problem("operation", "import_rest_operation_invalid"))
     return problems
@@ -220,6 +233,8 @@ def declaration_document(decl: ImportDeclaration) -> dict[str, Any]:
             data["operation"] = decl.operation
         if decl.secret:
             data["secret"] = decl.secret
+        if decl.auth is not None:
+            data["auth"] = decl.auth
         if decl.request is not None:
             data["request"] = decl.request
         if decl.pagination is not None:
@@ -239,6 +254,7 @@ def parse_declaration(slug: str, text: str) -> ImportDeclaration:
     header = data.get("header", True)
     request = data.get("request")
     pagination = data.get("pagination")
+    auth = data.get("auth")
     raw_mapping = data.get("mapping")
     mapping = (
         {str(k): "" if v is None else str(v) for k, v in raw_mapping.items()}
@@ -262,4 +278,5 @@ def parse_declaration(slug: str, text: str) -> ImportDeclaration:
         request=request if isinstance(request, dict) else None,
         secret=str(data.get("secret") or ""),
         pagination=pagination if isinstance(pagination, dict) else None,
+        auth=auth if isinstance(auth, dict) else None,
     )

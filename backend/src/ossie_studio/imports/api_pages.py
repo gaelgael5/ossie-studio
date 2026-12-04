@@ -226,11 +226,14 @@ def _scalar_cursor(value: Any, path: str, number: int) -> str | None:
     return str(value)
 
 
-def _rest_step(p: Pagination, origin: str, forms: list[str]) -> Step[RestRequest]:
+def _rest_step(p: Pagination, origin: str) -> Step[RestRequest]:
     """Comment un mode REST trouve la page suivante. `origin` : l'adresse de la requête
-    écrite, seule origine où le secret peut partir."""
+    écrite, seule origine où le secret peut partir. Ce qui est montré est masqué avec les
+    formes du secret de la page lue (`page.sent.forms`), jeton OAuth2 obtenu compris
+    (ticket 9f2bbf44)."""
 
     def step(request: RestRequest, page: Page, number: int, read: int) -> _Next[RestRequest] | None:
+        forms = page.sent.forms
         if p.mode == PAGE:
             value = str(p.first + number)
             return _Next(_with_param(request, p.param, value), value)
@@ -279,11 +282,10 @@ def rest_pages(
     run: Run = execute,
 ) -> Collected:
     """Les pages d'un import « API REST » (une seule sans pagination)."""
-    forms = rest.secret_forms(auth)
     head, data, pages, duration, nxt = _collect(
         first_request(request, p),
         lambda req: rest.fetch_page(req, auth, run=run),
-        _rest_step(p, full_url(request), forms),
+        _rest_step(p, full_url(request)),
         p,
         only_first=only_first,
     )
@@ -293,13 +295,15 @@ def rest_pages(
 # --- « GraphQL » : connexion Relay ----------------------------------------------------------------
 
 
-def _relay_step(p: Pagination, forms: list[str]) -> Step[GraphQLRequest]:
+def _relay_step(p: Pagination) -> Step[GraphQLRequest]:
     """La page suivante d'une connexion Relay : `pageInfo.hasNextPage` vrai, et
-    `pageInfo.endCursor` passé dans la variable du réglage."""
+    `pageInfo.endCursor` passé dans la variable du réglage. Le curseur montré est masqué
+    avec les formes du secret de la page lue (jeton OAuth2 compris)."""
 
     def step(
         request: GraphQLRequest, page: Page, number: int, _read: int
     ) -> _Next[GraphQLRequest] | None:
+        forms = page.sent.forms
         info = lookup(page.raw, p.page_info)
         if not isinstance(info, dict):
             raise RestError("import_api_page_info_missing", 422, path=p.page_info, page=number)
@@ -343,7 +347,7 @@ def graphql_pages(
     head, data, pages, duration, nxt = _collect(
         request,
         lambda req: graphql_api.fetch_page(req, auth, run=run),
-        _relay_step(p, rest.secret_forms(auth)),
+        _relay_step(p),
         p,
         only_first=only_first,
     )
