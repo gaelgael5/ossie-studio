@@ -13,7 +13,8 @@ sans licence n'enregistre rien.
 À côté de la liaison : la personnalisation du compagnon (ticket 89ec7140 ; Gael : « Un
 utilisateur choisit un rôle. Dans sa page de personnalisation il voit en lecture seule
 le rôle qu'il a choisi et peut ajouter une personnalisation. »). Elle aussi est celle
-de la personne connectée, et rien d'autre.
+de la personne connectée, et rien d'autre. Les skills publiques qu'elle coche pour son
+compagnon (ticket e79a0079) en font partie : même page, même enregistrement.
 """
 
 from __future__ import annotations
@@ -59,6 +60,7 @@ from ossie_studio.companions.settings import (
     db_list_accepted,
     resolve_missing_fields,
 )
+from ossie_studio.companions.skills import SkillError, db_list_public
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.errors import ApiError
@@ -173,6 +175,9 @@ class PersonalizationBody(BaseModel):
     role_id: uuid.UUID | None = None
     # Borne vérifiée dans la route, pour un refus nommé et traduit (jamais une troncature).
     personal_instructions: str | None = None
+    # Les skills publiques cochées (ticket e79a0079) : la liste complète, vide pour n'en
+    # garder aucune. Absente ou nulle : elles restent telles qu'elles sont.
+    skill_ids: list[uuid.UUID] | None = Field(default=None, max_length=1_000)
 
 
 async def _personalization(conn: asyncpg.Connection, user: User) -> dict[str, Any]:
@@ -195,6 +200,15 @@ async def _personalization(conn: asyncpg.Connection, user: User) -> dict[str, An
             }
             for r in roles
         ],
+        # Les skills cochées (ticket e79a0079) : seulement celles qui sont encore
+        # publiques — une skill retirée du catalogue n'est plus cochée ni proposée.
+        "skill_ids": [str(skill_id) for skill_id in mine.skill_ids],
+        # Le catalogue des skills publiques, où cocher : le nom et la description (ce
+        # que le compagnon lit pour décider d'utiliser une skill).
+        "skills": [
+            {"id": str(s.id), "name": s.name, "description": s.description}
+            for s in await db_list_public(conn)
+        ],
         "limits": {"personal_instructions": PERSONAL_INSTRUCTIONS_MAX},
     }
 
@@ -208,9 +222,9 @@ async def my_personalization(conn: ConnDep, user: CurrentUser) -> dict[str, Any]
 async def save_my_personalization(
     body: PersonalizationBody, conn: ConnDep, user: CurrentUser
 ) -> dict[str, Any]:
-    """Choisit un rôle, enregistre ses consignes personnelles, ou les deux. Aucune
-    session en cours n'est fermée ni modifiée : les consignes se lisent à l'ouverture
-    d'une session, le changement vaut donc pour la prochaine."""
+    """Choisit un rôle, enregistre ses consignes personnelles, coche ses skills, ou tout
+    à la fois. Aucune session en cours n'est fermée ni modifiée : consignes et skills se
+    lisent à l'ouverture d'une session, le changement vaut donc pour la prochaine."""
     personal = body.personal_instructions
     if personal is not None:
         personal = clean_instructions(personal)
@@ -222,17 +236,23 @@ async def save_my_personalization(
         set_role="role_id" in body.model_fields_set,
         role_id=body.role_id,
         personal_instructions=personal,
+        skill_ids=tuple(body.skill_ids) if body.skill_ids is not None else None,
     )
     try:
         await db_save_personalization(conn, user.id, change)
     except RoleGoneError:
         # Rôle inconnu, ou supprimé pendant que la page était ouverte : rien n'est écrit.
         raise ApiError("companion_role_not_found", status_code=409) from None
+    except SkillError as exc:
+        # Skill inconnue, retirée pendant que la page était ouverte, ou simple
+        # proposition (même la sienne) : rien n'est écrit non plus.
+        raise ApiError(exc.code, status_code=409) from None
     log.info(
         "companion_personalization_saved",
         role_changed=change.set_role,
         has_role=change.role_id is not None,
         instructions_changed=personal is not None,
+        skills_changed=change.skill_ids is not None,
     )
     return await _personalization(conn, user)
 

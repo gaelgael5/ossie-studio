@@ -124,6 +124,9 @@ async def test_sans_choix_ni_role_ni_consignes_et_le_catalogue_ou_choisir(
                 "instructions": "Tu écris court.",
             },
         ],
+        # Skills cochées et catalogue des skills publiques (ticket e79a0079) : vides ici.
+        "skill_ids": [],
+        "skills": [],
         "limits": {"personal_instructions": 5_000},
     }
     assert PERSONAL_INSTRUCTIONS_MAX == 5_000

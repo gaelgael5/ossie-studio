@@ -615,6 +615,13 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_turn_failed",
     "companion_oauth_denied",
     "companion_oauth_failed",
+    # Skills des compagnons : catalogue, choix et propositions (ticket e79a0079).
+    "companion_skill_not_found",
+    "companion_skill_name_taken",
+    "companion_skill_not_pending",
+    "companion_skill_changed",
+    "companion_skill_already_public",
+    "companion_skill_proposals_limit",
     # Catalogue des rôles d'agent (epic « Compagnons — lot 2 », ticket 35bdf5ea).
     "companion_role_not_found",
     "companion_role_label_taken",

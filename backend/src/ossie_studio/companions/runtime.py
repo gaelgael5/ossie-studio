@@ -81,6 +81,20 @@ class SessionSpec:
     # moteur ne reçoit que ses consignes de base. Assemblées par `instructions.py`.
     role_instructions: str = field(default="", repr=False)
     personal_instructions: str = field(default="", repr=False)
+    # Skills que la personne a cochées et qui sont encore publiques (ticket e79a0079),
+    # lues elles aussi une fois à l'ouverture. Chaque moteur les met sous la forme qu'il
+    # attend (Copilot : `copilot_skills.py`). Vide : le moteur ne charge aucune skill.
+    skills: tuple[SessionSkill, ...] = field(default=(), repr=False)
+
+
+@dataclass(frozen=True)
+class SessionSkill:
+    """Une skill donnée à une session, au format des Agent Skills : le contenu d'un
+    `SKILL.md`. Que du texte : une skill ne porte ni outil, ni fichier, ni droit."""
+
+    name: str
+    description: str = field(repr=False)
+    instructions: str = field(repr=False)
 
 
 class RuntimeSession(Protocol):
