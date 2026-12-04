@@ -42,6 +42,8 @@ function setup(initial = admin(), capabilities = ['companions:read', 'companions
       let out: unknown = {}
       if (path === '/api/session') out = { user: { email: 'a@b.c', capabilities }, capabilities }
       else if (path === '/api/admin/companions') out = state
+      // Le catalogue des rôles d'agent, lu par la même page (ses tests : CompanionRoles.test.tsx).
+      else if (path === '/api/admin/companion-roles') out = { roles: [], limits: { label: 80, description: 300, instructions: 20000 } }
       else if (path.endsWith('/settings')) {
         state = admin({ client_id: body.client_id, secret_slug: body.secret_slug, missing: [] })
         out = state
