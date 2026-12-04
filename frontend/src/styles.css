@@ -980,7 +980,7 @@ input[type='radio'] {
   width: 100%;
 }
 .input:disabled,
-.input[readonly] {
+.input-locked {
   background: var(--bg);
   color: var(--muted);
 }

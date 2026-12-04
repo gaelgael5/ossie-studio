@@ -79,7 +79,7 @@ export function LabelSlugFields({ idPrefix, state, labelText, slugText, slugLock
         </label>
         <input
           id={labelId}
-          className="input"
+          className={labelLocked ? 'input input-locked' : 'input'}
           value={state.label}
           readOnly={labelLocked}
           onChange={(e) => state.setLabel(e.target.value)}
