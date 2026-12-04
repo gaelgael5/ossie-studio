@@ -69,7 +69,8 @@ directement sur la branche.
 - Suite frontend complète de fin d'epic (tête `b207b4d`) : **1 597 passés** (200 fichiers).
   `tsc` et `eslint` propres.
 - Suite backend complète de fin d'epic (tête `5ac2dbd`, dans un arbre de travail à part) :
-  **RÉSULTAT À COMPLÉTER**
+  **3 232 passés**, aucun échec (37 min). Les commits suivants ne touchent que l'écran et la
+  documentation.
 - Un test fragile corrigé (`b207b4d`) : la création d'un objet depuis un thème passait seule
   et échouait quand toute la suite tournait en parallèle. Il attend maintenant que « Créer »
   soit actif avant de cliquer.
