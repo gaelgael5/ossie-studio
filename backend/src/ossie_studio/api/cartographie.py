@@ -56,6 +56,7 @@ from ossie_studio.cartographie.space import (
     repair_relations,
     save_type,
 )
+from ossie_studio.cartographie.type_locks import TypeLocks
 from ossie_studio.contrats.raw import db_raw_contracts
 from ossie_studio.definitions.properties import check_property_definitions
 from ossie_studio.deps import ConnDep
@@ -506,6 +507,8 @@ def _detail(
         "icones": space.display_icons(slug),
         # Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate.
         "definition": space.definitions.get(slug, ""),
+        # Verrous du type (ticket 77515264) : objets importés, création.
+        "verrous": space.locks.get(slug, TypeLocks()).payload(),
         # Champs calculés (ticket 3846b80d), tels que l'Inspecteur les règle.
         "computed": [c.payload() for c in space.computed.get(slug, [])],
         # Règles par couple de la page Relations (ticket 692dcd89).

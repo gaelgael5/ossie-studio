@@ -2057,6 +2057,14 @@ export interface CartoTypeDetail {
   icones?: Record<string, { label: string; svg: string }>
   /** Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate. */
   definition?: string
+  /** Verrous du type (ticket 77515264). */
+  verrous?: CartoTypeLocks
+}
+
+/** Verrous d'un type de la cartographie (ticket 77515264). */
+export interface CartoTypeLocks {
+  objets_importes: boolean
+  creation_bloquee: boolean
 }
 
 /** Une étiquette des liens d'un type de relation (`x-etiquettes` d'urban-archimate) :
@@ -2161,7 +2169,17 @@ export function cartoRefPath(ref: CartoRef): string {
   return ref.split('/').map(encodeURIComponent).join('/')
 }
 
+/** Un import qui a créé un objet de la cartographie (sa provenance, ticket 3a6ab906). */
+export interface CartoImportedBy {
+  slug: string
+  label: string
+  /** Le type de la cartographie dont l'import dépend. */
+  type: string
+}
+
 export interface CartoObjectSummary {
+  /** Les imports qui ont créé l'objet ; vide : saisi à la main. */
+  imported_by?: CartoImportedBy[]
   key: string
   type: string
   ref: CartoRef
@@ -2354,6 +2372,10 @@ export interface CartoObjectDetail {
   path: string
   /** Le fichier de l'objet tel qu'il est stocké (ticket 7dc220a4). */
   yaml?: string | null
+  /** Les imports qui ont créé l'objet (ticket 3a6ab906) ; vide : saisi à la main. */
+  imported_by?: CartoImportedBy[]
+  /** Objet importé que son type verrouille (ticket 77515264) : la fiche est en lecture. */
+  locked?: boolean
   schema: Record<string, unknown> | null
   relations: { outgoing: CartoRelationSide[]; incoming: CartoRelationSide[] }
   dates: CartoDates | null
@@ -4947,6 +4969,11 @@ export const api = {
     apiFetch<{ presentations: CartoPresentation[]; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/presentations`,
       { method: 'PUT', body: JSON.stringify({ presentations }) },
+    ),
+  saveCartoTypeLocks: (spaceId: string, branchId: string, slug: string, locks: CartoTypeLocks) =>
+    apiFetch<{ verrous: CartoTypeLocks; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/verrous`,
+      { method: 'PUT', body: JSON.stringify(locks) },
     ),
   saveCartoTypeDefinition: (spaceId: string, branchId: string, slug: string, definition: string) =>
     apiFetch<{ definition: string; revision: string | null }>(

@@ -60,9 +60,11 @@ from ossie_studio.cartographie.space import (
     save_definition,
     save_labels,
     save_links,
+    save_locks,
     save_presentations,
     save_views,
 )
+from ossie_studio.cartographie.type_locks import TypeLocks
 from ossie_studio.cartographie.views import MAX_VIEWS, view_from_entry
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
@@ -661,6 +663,39 @@ async def save_definition_route(
     except WorkdirError as exc:
         raise ApiError(exc.code, status_code=502) from None
     return {"definition": space.definitions.get(slug, ""), "revision": revision}
+
+
+class LocksBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    objets_importes: bool = False
+    creation_bloquee: bool = False
+
+
+@router.put("/types/{slug}/verrous")
+async def save_locks_route(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: CartographieWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    body: LocksBody,
+) -> dict[str, object]:
+    """Remplace les verrous du type (ticket 77515264), dans le brouillon : objets
+    importés en lecture seule, création d'objets bloquée."""
+    locks = TypeLocks(imported=body.objets_importes, creation=body.creation_bloquee)
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    try:
+        _none, revision = await target.write(
+            f"verrous du type {slug}", lambda root: save_locks(root, slug, locks)
+        )
+        space = await target.cartographie()
+    except CartographieError as exc:
+        raise api_error(exc) from None
+    except WorkdirError as exc:
+        raise ApiError(exc.code, status_code=502) from None
+    return {"verrous": space.locks.get(slug, TypeLocks()).payload(), "revision": revision}
 
 
 class ColumnBody(BaseModel):

@@ -449,6 +449,8 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_document_duplicate",
     "contract_version_already_exposed",
     "contract_tag_invalid",
+    "carto_object_locked",
+    "carto_type_creation_blocked",
     "export_format_unknown",
     "export_genre_unknown",
     "export_version_unknown",

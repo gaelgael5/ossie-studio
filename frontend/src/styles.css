@@ -8546,3 +8546,14 @@ a.theme-row-label:hover {
 .theme-layout {
   margin-left: auto;
 }
+
+/* Marque « importé » d'un objet de la cartographie (ticket 3a6ab906). */
+.carto-badge-imported {
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+}
+.carto-imported-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

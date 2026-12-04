@@ -23,6 +23,8 @@ from ossie_studio.cartographie.space import read_cartographie
 NOT_FOUND = "not_found"
 IN_MODEL = "in_model"
 IN_USE = "in_use"
+# Objet importé verrouillé par son type (ticket 77515264).
+LOCKED = "locked"
 
 
 @dataclass

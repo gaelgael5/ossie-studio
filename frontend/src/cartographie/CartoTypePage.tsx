@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fileProblemLine } from './problemLine'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, cartoImports, sessionCapabilities } from '../apiClient'
 import type { ArchimateTypeInfo, CartoCatalog, CartoCategories, CartoComputed, CartoConstraint, CartoDetailDocument, CartoRelationComputed, CartoTypeDetail } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
@@ -21,6 +21,7 @@ import { UnsavedProvider, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsa
 import { ImportsTab } from '../imports/ImportsTab'
 import { RelationLabels } from './RelationLabels'
 import { TypeDefinition } from './TypeDefinition'
+import { TypeLocks } from './TypeLocks'
 import { TypePresentations } from './TypePresentations'
 import { TypeViews } from './TypeViews'
 import { ArchimateIcon } from './ArchimateIcon'
@@ -289,7 +290,9 @@ function TypeEditor({
     setShownConstraints(savedConstraints)
     setConstraints(savedConstraints)
   }
-  const [tab, setTab] = useState<Tab>(embedded ? 'properties' : 'summary')
+  // `?onglet=imports` ouvre l'onglet Imports (lien « Importé par » d'une fiche, ticket 3a6ab906).
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState<Tab>(embedded ? 'properties' : params.get('onglet') === 'imports' ? 'imports' : 'summary')
   // La propriété choisie dans la liste de gauche, que l'Inspecteur montre (ticket
   // 053d7451). `resetId` remonte l'Inspecteur après « Annuler ».
   const [picked, setPicked] = useState<string | null>(null)
@@ -692,6 +695,13 @@ function TypeEditor({
             />
           ) : null}
           <TypeObjects spaceId={spaceId} branchId={branchId} slug={detail.slug} readOnly={readOnly} categories={cats} />
+          <TypeLocks
+            spaceId={spaceId}
+            branchId={branchId}
+            slug={detail.slug}
+            saved={detail.verrous ?? { objets_importes: false, creation_bloquee: false }}
+            readOnly={readOnly}
+          />
         </>
       ) : null}
       {tab === 'relations' && info?.kind !== 'relation' ? (

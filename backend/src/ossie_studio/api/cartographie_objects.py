@@ -32,7 +32,7 @@ from ossie_studio.api.cartographie import (
 from ossie_studio.api.common import CartographieRead, CartographieWrite
 from ossie_studio.api.governance_common import CryptoDep, DraftWorkdirDep
 from ossie_studio.api.list_index import ListIndex
-from ossie_studio.cartographie.bulk import delete_where_possible
+from ossie_studio.cartographie.bulk import LOCKED, BulkResult, delete_where_possible
 from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.cartographie.categories import TypeCategories, cleaned
 from ossie_studio.cartographie.computed import BASE_FIELDS, Computed, rule_origins, rules_for
@@ -40,6 +40,8 @@ from ossie_studio.cartographie.decision import decisions_detailing
 from ossie_studio.cartographie.diagram import delete_object, models_retaining
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates, file_dates
+from ossie_studio.cartographie.import_target import IMPORTS_DIR
+from ossie_studio.cartographie.imported import imported_by_on_disk, resolve_imported_by
 from ossie_studio.cartographie.indexed import IndexedCartographie, IndexedObject, users_from_index
 from ossie_studio.cartographie.indexed import load as indexed_load
 from ossie_studio.cartographie.model import (
@@ -74,9 +76,17 @@ from ossie_studio.cartographie.space import (
     save_object,
     save_object_rules,
 )
+from ossie_studio.cartographie.type_lock_rules import (
+    locked_object,
+    refuse_creation,
+    refuse_locked,
+    split_locked,
+)
 from ossie_studio.cartographie.value_history import history_page, uncommitted_entry
 from ossie_studio.cartographie.view_data import object_views
 from ossie_studio.deps import ConnDep
+from ossie_studio.doc_index import search
+from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.errors import ApiError
 from ossie_studio.property_conditions import conditions_payload, record_of
 from ossie_studio.spaces.branch_service import db_get_branch
@@ -454,10 +464,17 @@ async def list_objects(
         key = (space_id, branch_id, workdir.user_id, workdir.published_only)
         items = _OBJECTS_INDEX.get(key, signature)
         if items is None:
-            space = await indexed_load(conn, await target.indexed_view())
+            view = await target.indexed_view()
+            space = await indexed_load(conn, view)
             dates = await carto_history(conn, crypto, manager, space_id, branch_id)
+            # Marque « importé » (ticket 3a6ab906) : la provenance des imports, sous
+            # `cartographie/` donc couverte par l'empreinte du cache.
+            imported = await _imported(conn, target, view)
             items = sorted(
-                (_summary(space, o, dates) for o in space.objects.values()),
+                (
+                    {**_summary(space, o, dates), "imported_by": imported.get(o.ref, [])}
+                    for o in space.objects.values()
+                ),
                 key=lambda i: (str(i["name"]).casefold(), str(i["key"])),
             )
             _OBJECTS_INDEX.put(key, signature, items)
@@ -465,6 +482,20 @@ async def list_objects(
         raise ApiError(exc.code, status_code=502) from None
     states = await draft_states(conn, workdir, branch_id)
     return {"readonly": False, "objects": [_with_state(i, states) for i in items]}
+
+
+async def _imported(
+    conn: ConnDep, target: CartographieTarget, view: ViewKey
+) -> dict[str, list[dict[str, Any]]]:
+    snap = await search.snapshot(conn, view, (), facts_prefix=f"{IMPORTS_DIR}/")
+
+    async def read(rel: str) -> str | None:
+        return await target.workdir.read_file(
+            target.space.id, target.branch_ref, target.space.repo_url, target.username,
+            target.token, rel,
+        )  # fmt: skip
+
+    return await resolve_imported_by(snap.files.keys(), read)
 
 
 @router.get("/{type_slug}/{key}")
@@ -491,6 +522,8 @@ async def get_object(
         decisions = await target.read(lambda root: decisions_detailing(root, ref))
         sequences = await target.read(lambda root: sequences_detailing(root, ref))
         citing = await target.read(lambda root: sequences_citing(root, ref))
+        imported = await target.read(lambda root: imported_by_on_disk(root, type_slug, key))
+        locked = await target.read(lambda root: locked_object(root, type_slug, key))
         found = space.objects.get(ref)
         # Le fichier tel qu'il est stocké (ticket 7dc220a4 : l'onglet Résumé d'un type
         # affiche « pour le moment l'objet yaml »), pas une resérialisation.
@@ -506,6 +539,9 @@ async def get_object(
     return {
         **_detail(space, ref, dates, states, models, processes, decisions, sequences, citing),
         "yaml": text,
+        "imported_by": imported,
+        # Objet importé que son type verrouille (ticket 77515264) : la fiche est en lecture.
+        "locked": locked,
     }
 
 
@@ -576,8 +612,14 @@ async def create_object(
         branch_id,
         intent,
         obj.ref,
-        lambda root: save_object(root, obj, create=True),
+        lambda root: _created(root, obj),
     )
+
+
+def _created(root: Path, obj: CartoObject) -> CartoObject:
+    # Création bloquée par le type (ticket 77515264) : refusée ici, pas pour un import.
+    refuse_creation(root, obj.type)
+    return save_object(root, obj, create=True)
 
 
 class ObjectRulesBody(BaseModel):
@@ -703,7 +745,7 @@ async def save_object_rules_route(
         branch_id,
         f"règle des champs calculés de {ref}",
         ref,
-        lambda root: save_object_rules(root, ref, rules),
+        lambda root: _rules_saved(root, type_slug, key, ref, rules),
     )
 
 
@@ -729,6 +771,8 @@ async def save_object_route(
         current = read_cartographie(root).objects.get(ref)
         if current is None:
             raise CartographieError("object_not_found", status=404, key=ref)
+        # Objet importé verrouillé par son type (ticket 77515264) : lecture seule.
+        refuse_locked(root, type_slug, key)
         existing = current[1]
         obj = CartoObject(
             key=key,
@@ -770,7 +814,8 @@ async def delete_object_route(
         if users:
             raise CartographieError("object_in_use", status=409, key=ref, relations=users)
         _none, revision = await target.write(
-            f"supprime l'objet {ref}", lambda root: delete_object(root, ref)
+            f"supprime l'objet {ref}",
+            lambda root: _deleted(root, type_slug, key, ref),
         )
     except CartographieError as exc:
         raise api_error(exc) from None
@@ -802,8 +847,7 @@ async def delete_objects_route(
     target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         result, revision = await target.write(
-            f"supprime {len(body.refs)} objet(s)",
-            lambda root: delete_where_possible(root, body.refs),
+            f"supprime {len(body.refs)} objet(s)", lambda root: _bulk_delete(root, body.refs)
         )
     except CartographieError as exc:
         raise api_error(exc) from None
@@ -816,6 +860,28 @@ async def delete_objects_route(
         ],
         "revision": revision,
     }
+
+
+def _deleted(root: Path, type_slug: str, key: str, ref: str) -> None:
+    # Objet importé verrouillé par son type (ticket 77515264) : ne se supprime pas ici.
+    refuse_locked(root, type_slug, key)
+    delete_object(root, ref)
+
+
+def _rules_saved(
+    root: Path, type_slug: str, key: str, ref: str, rules: list[Computed]
+) -> CartoObject:
+    refuse_locked(root, type_slug, key)
+    return save_object_rules(root, ref, rules)
+
+
+def _bulk_delete(root: Path, refs: list[str]) -> BulkResult:
+    # Les objets verrouillés (ticket 77515264) restent, avec la raison « locked ».
+    free, locked = split_locked(root, refs)
+    result = delete_where_possible(root, free)
+    for ref in locked:
+        result.kept[ref] = (LOCKED, [])
+    return result
 
 
 @router.get("/{type_slug}/{key}/cibles-permises")
