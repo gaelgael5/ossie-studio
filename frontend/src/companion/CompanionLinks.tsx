@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { MyCompanion, UsableAgentProfile } from '../apiClient'
 import { errorMessages, translateError } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import { COMPANION_PERSONALIZATION_PATH } from './personalization/paths'
 
 // Section « Compagnons » de la page personnelle (ticket 97a9e0c6 ; Gael : « chacun
 // vient avec sa licence. L'agent a les droits que l'utilisateur laissera dans la
@@ -29,6 +30,10 @@ export function CompanionLinks() {
     <section className="page-section stack" aria-label={t('companionLinksTitle')}>
       <div className="section-head">
         <h2 className="section-title">{t('companionLinksTitle')}</h2>
+        {/* Rôle et consignes du compagnon : une page à côté (ticket 89ec7140). */}
+        <Link to={COMPANION_PERSONALIZATION_PATH} className="btn btn-sm">
+          {t('companionPersonalizeLink')}
+        </Link>
       </div>
       <p className="muted small">{t('companionLinksIntro')}</p>
       {linked ? (
