@@ -29,7 +29,8 @@ Conventions écrites : `docs/conventions-documentation.md`, `docs/conventions-na
   préexistant de `CurationPage.tsx`), ruff et mypy sur les fichiers touchés.
 - Contrôle visuel dans le navigateur (serveur de développement + API simulée) pour les
   tickets 2 à 5.
-- Suite backend complète de fin d'epic : **À COMPLÉTER**.
+- Suite backend complète de fin d'epic (tête `2715fd5`, dans un arbre de travail à part) :
+  **3 139 passés**, aucun échec (37 min).
 - Suite frontend complète de fin d'epic (tête `8eaf18b`) : **1 505 passés** (194 fichiers).
 
 ## Epic Thèmes — b0b790f8
