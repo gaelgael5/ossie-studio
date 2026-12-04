@@ -219,7 +219,8 @@ technique. » Confiée à un sous-agent, relue puis fusionnée (`b405150`, `337c
 l'epic « Inscription » (a8c820ce) comme évolution du ticket 2 (97b00ec2, page « Serveur de
 mail »), statut « En review ». Il porte la demande, les critères, la réalisation et les
 questions 43 à 52. Il est ajouté aux prédécesseurs du ticket 6 de l'epic (7c96c2c9,
-vérification d'intention), à la demande de Gael.
+vérification d'intention), à la demande de Gael. Le ticket « Adresse publique de
+l'application » (8d42cd94), ajouté à l'epic le 1er décembre, y est ajouté aussi.
 
 - **Écran** (Réglages › Serveur de mail › Modèles de messages) : une liste déroulante rangée
   par message, ses cultures en retrait ; l'onglet « Aperçu » montre le mail tel que le
