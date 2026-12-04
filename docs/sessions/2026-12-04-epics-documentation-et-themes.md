@@ -34,8 +34,8 @@ Conventions écrites : `docs/conventions-documentation.md`, `docs/conventions-na
 - Suite frontend complète de fin d'epic (tête `8eaf18b`) : **1 505 passés** (194 fichiers).
 
 ## Epic Thèmes — b0b790f8
-Chaque ticket fait est poussé et au statut **en_review**, avec sa section « Réalisation ». Le
-ticket 7 (clôture, 9218d1e5) attend Gael.
+Les six tickets sont faits, poussés et au statut **en_review** dans docflow ; chaque fiche a sa
+section « Réalisation » (fait, écarts, questions). Le ticket 7 (clôture, 9218d1e5) attend Gael.
 
 | # | Ticket | Commits | Ce qui existe |
 |---|---|---|---|
@@ -43,11 +43,15 @@ ticket 7 (clôture, 9218d1e5) attend Gael.
 | 2 | eae7f3df — menu Thèmes | `210390d`, `ea849d5` (fusion `718e73d`), `b552864`, `1293c1a` | menu « Thèmes » après « Documentation » ; liste et création (label + slug) ; écran d'un thème en répertoires par type, pictogrammes ; fenêtre « Ajouter » (recherche multi-types, cases à cocher) ; « Retirer du thème » ; référence cassée marquée ; retour au thème depuis l'écran d'un élément |
 | 3 | 628de858 — créer depuis un thème | `1446c23`, `fbe7022`, `163452d`, `d7b49ea` | bouton « Créer » (une entrée par catégorie) : l'élément est créé par la création habituelle de sa catégorie, à sa place, puis référencé ; document local au thème créé, lu et rédigé dans le thème |
 | 4 | c3b4d25d — « Ajouter dans un thème » | `1419601`, `9e34777` (fusion `2271a10`) | entrée dans le menu « … » des modèles, séquences, processus et décisions, et dans la barre d'actions d'un objet et d'un document ; fenêtre des thèmes à cocher (plusieurs à la fois), décocher retire le lien ; créer un thème depuis la fenêtre ; une seule écriture à la validation |
+| 5 | 5c0bd047 — répertoires thématiques | `6f6bdfb`, `6fcc213`, `b99eb21` (fusion `5ac2dbd`) | répertoire virtuel « Thèmes » dans l'arborescence Documentation : un répertoire par thème, un sous-répertoire par type, tous les éléments ; un document s'affiche sur place, un autre élément s'ouvre dans son écran et le retour ramène au même thème, même filtre, même dépliage ; référence cassée affichée comme telle |
 | 6 | 12843b76 — index, validation, MCP | `e11d102`, `ccc3345`, `86958bc` (fusion `89db166`) | types `theme` et `theme_document` dans l'index ; référence cassée signalée à la validation (avertissement) ; primitives MCP communes ; `INDEXER_VERSION` 23 ; la page Publier mène à l'écran du thème |
 
-**Ticket 5 : À COMPLÉTER**
+Conventions écrites : `docs/conventions-themes.md`, et les sections ajoutées à
+`docs/conventions-documentation.md` (répertoires thématiques) et `docs/conventions-navigation.md`.
 
-Convention écrite : `docs/conventions-themes.md`.
+Trois tickets ont été confiés à des agents dans des arbres de travail à part (2, 4+5, 6), puis
+fusionnés ici (`git merge`, conflits résolus en gardant les deux côtés). Le ticket 3 a été fait
+directement sur la branche.
 
 ### Vérifications (epic Thèmes)
 - Ticket 6 : 52 nouveaux tests backend ; après fusion, 119 tests backend ciblés et 13 tests
@@ -57,7 +61,18 @@ Convention écrite : `docs/conventions-themes.md`.
   `mypy` propres ; contrôle visuel dans le navigateur (menu « Créer », fenêtres, éditeur du
   document local, écran de création d'un objet).
 - Ticket 4 : après fusion, 86 tests backend ciblés et 915 tests frontend ciblés.
-- **Suites complètes de fin d'epic : À COMPLÉTER**
+- Ticket 5 : après fusion, 103 tests backend ciblés.
+- Contrôle visuel d'ensemble dans le navigateur (serveur de développement + API simulée) :
+  Documentation › Thèmes › thème › objet › fiche réelle de l'objet › « Ajouter dans un thème »
+  › retour. L'adresse de retour est identique à celle de départ (thème, filtre, dépliage,
+  sélection) ; aucune erreur dans la console.
+- Suite frontend complète de fin d'epic (tête `b207b4d`) : **1 597 passés** (200 fichiers).
+  `tsc` et `eslint` propres.
+- Suite backend complète de fin d'epic (tête `5ac2dbd`, dans un arbre de travail à part) :
+  **RÉSULTAT À COMPLÉTER**
+- Un test fragile corrigé (`b207b4d`) : la création d'un objet depuis un thème passait seule
+  et échouait quand toute la suite tournait en parallèle. Il attend maintenant que « Créer »
+  soit actif avant de cliquer.
 
 ## Questions ouvertes pour Gael
 Toutes sont aussi écrites dans la fiche docflow du ticket concerné.
@@ -145,5 +160,40 @@ Thèmes 4 — « Ajouter dans un thème » (c3b4d25d) :
     pas les documents des répertoires virtuels (contrats). Est-ce le bon périmètre ?
 34. La description d'un thème n'apparaît qu'en infobulle dans la liste. Faut-il l'afficher ?
 
+Thèmes 5 — répertoires thématiques (5c0bd047) :
+35. Avec un filtre de nature actif (Locaux, Copies, Liens), les éléments de thème qui ne
+    sont pas des documents disparaissent. Est-ce voulu, ou doivent-ils rester ?
+36. Clic sur un objet, un modèle… : sélection puis bouton « Ouvrir » (fait), ou ouverture
+    directe de son écran au clic ?
+37. Les thèmes vides doivent-ils apparaître dans l'arborescence ?
+38. Un document référencé, ouvert depuis un thème, garde Modifier, Déplacer et Supprimer
+    (c'est le vrai document) ; le déplacer casse la référence du thème. Masquer ces actions
+    à cet endroit, ou avertir ?
+39. Le compteur « N documents » n'inclut pas les références des thèmes. Est-ce le bon compte ?
+40. La description du thème, son état « nouveau » et les thèmes au manifeste illisible ne
+    sont pas montrés dans la Documentation. À montrer ?
+41. Chercher le label d'un thème retient toutes ses lignes. Souhaité ?
+42. Un document local au thème se lit dans la Documentation et se rédige dans l'écran du
+    thème. Faut-il pouvoir le rédiger aussi depuis la Documentation ?
+
+### Les questions à trancher en premier
+Trois d'entre elles changent le comportement ou touchent un point que le ticket demandait de
+ne pas décider seul :
+- **27** — créer un objet de la cartographie depuis un thème ouvre l'écran de création et
+  revient au thème (repli nommé par le ticket). À valider.
+- **18** — une référence cassée avertit sans bloquer la publication.
+- **15** — déplacer un document de la Documentation casse les références des thèmes
+  (signalées, pas réparées). Identité stable ou réparation automatique ?
+
 ## Pour la suite
-**À COMPLÉTER**
+1. **Relecture par Gael** des douze tickets en review (six par epic), puis passage en Done —
+   décidé par Gael.
+2. **Clôtures** : ticket 7 de chaque epic (83e37395 pour Documentation, 9218d1e5 pour
+   Thèmes), avec Gael uniquement.
+3. **Fusion sur `dev`** : décidée par Gael. La branche `claude/eloquent-newton-m6qqf0`
+   contient les deux epics ; aucune PR n'a été ouverte.
+4. Réponses aux questions ci-dessus : chacune est aussi dans la fiche docflow de son ticket.
+5. À vérifier sur un poste réel : l'aperçu Mermaid dans l'éditeur (question 6).
+
+Rien n'a été écrit en base pour ces deux epics, à une exception près : `INDEXER_VERSION`
+passe à 23 (l'index des documents se reconstruit au démarrage). Aucune migration.
