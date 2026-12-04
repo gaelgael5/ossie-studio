@@ -500,6 +500,23 @@ ERROR_CODES: tuple[str, ...] = (
     # Ticket 0a62d480 : le renvoi d'une propriété d'un type de la cartographie.
     "property_definition_invalid",
     "property_definition_unknown",
+    # Espace Documentation (epic 7609b4d5) : refus du service `documentation.format`.
+    "documentation_not_found",
+    "documentation_unreadable",
+    "documentation_id_invalid",
+    "documentation_document_exists",
+    "documentation_readonly",
+    "documentation_nature_mismatch",
+    "documentation_link_title_missing",
+    "documentation_link_url_invalid",
+    "documentation_title_too_long",
+    "documentation_origin_invalid",
+    "documentation_not_raw_copy",
+    "documentation_original_missing",
+    "documentation_directory_invalid",
+    "documentation_directory_not_found",
+    "documentation_directory_exists",
+    "documentation_directory_not_empty",
     # Contrats d'import, page « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).
     "import_contract_not_found",
     "import_contract_in_use",
