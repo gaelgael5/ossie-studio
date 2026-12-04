@@ -726,16 +726,15 @@ def _flow_contract_problems(root: Path, space: Cartographie) -> list[Problem]:
     if not flows:
         return []
     # Import tardif : l'espace Contrats lit la cartographie (clés), pas l'inverse.
-    from ossie_studio.contrats.operations import ContractIndex, flow_refs
+    from ossie_studio.contrats.operations import ContractIndex, flow_refs, ref_detail
     from ossie_studio.contrats.raw import scoped_raw
 
     index = ContractIndex(root, scoped_raw())
     out: list[Problem] = []
     for rel, obj in flows:
         for broken in index.broken(flow_refs(obj.properties.get(FLOW_CONTRACTS))):
-            detail = (
-                f"{broken.contract} · {broken.operation}" if broken.operation else broken.contract
-            )
+            # Le schéma et sa version cités (ticket 3d6e0c06) entrent dans le détail.
+            detail = ref_detail(broken.ref) if broken.ref is not None else broken.contract
             out.append(Problem(rel, broken.code, detail, field=FLOW_CONTRACTS))
     return out
 

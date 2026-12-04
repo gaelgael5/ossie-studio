@@ -386,6 +386,24 @@ CATALOG: tuple[Primitive, ...] = (
         ),
         person_only=True,
     ),
+    # Version par URL (ticket 61508122) : l'agent déclare l'URL et demande sa lecture
+    # directe ; le parcours « Ouvrir » puis dépôt d'un portail SSO reste humain.
+    Primitive(
+        id="deposit_contract_from_url",
+        domain="contrats",
+        access="write",
+        capability="contrats:write",
+        description=(
+            "Add a version to a contract of the Contracts space (or, with 'schema_key', to one "
+            "of its additional schemas) by URL: the server reads the URL directly, without "
+            "authentication, and keeps a copy with the URL and the date. A protected URL "
+            "(sign-in portal, 401/403, HTML page) is refused and nothing is written "
+            "(contract_url_protected): only a person can open it and deposit the file. A file "
+            "of another format is refused. Never replaces an existing version. Written to the "
+            "user's draft."
+        ),
+        person_only=True,
+    ),
     Primitive(
         id="remove_contract",
         domain="contrats",

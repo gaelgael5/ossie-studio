@@ -18,12 +18,15 @@ from pathlib import Path
 from ossie_studio.contrats.format import (
     Contract,
     ContractError,
+    ContractVersion,
     contract_dir,
     dump_contract,
     is_http_url,
     manifest_path,
+    next_version_name,
     read_contract,
 )
+from ossie_studio.contrats.operations import FlowUse
 from ossie_studio.contrats.schema_model import (
     SCHEMA_FORMATS,
     OperationSchema,
@@ -36,6 +39,7 @@ from ossie_studio.contrats.schema_model import (
     schema_extension,
     schema_version_file,
 )
+from ossie_studio.problems import Problem
 
 
 def _write(root: Path, rel: str, content: str | bytes) -> None:
@@ -188,6 +192,57 @@ def remove_schema_version(root: Path, key: str, schema_key: str, version: str) -
     _unlink(root / contract_dir(key), schema, found)
     kept = tuple(v for v in schema.versions if v.name != version)
     return _save(root, contract, _replaced(contract, replace(schema, versions=kept)))
+
+
+def next_schema_version(schema: OperationSchema) -> str:
+    """La version proposée pour un nouveau dépôt : la suivante de la dernière (même règle
+    que les versions d'un contrat : `1.0` → `1.1`, `v2` → `v3`, aucune → `v1`)."""
+    names = tuple(ContractVersion(v.name) for v in schema.versions)
+    return next_version_name(Contract(key="", name="", format="", versions=names))
+
+
+def schemas_payload(
+    root: Path, contract: Contract, problems: list[Problem], flows: list[FlowUse]
+) -> list[dict[str, object]]:
+    """Les schémas tels que la fiche du contrat les reçoit (ticket 91d29a37) : chacun avec
+    ses versions, ses problèmes et les relations Flux qui le citent (ticket 3d6e0c06)."""
+    out: list[dict[str, object]] = []
+    for rank, schema in enumerate(contract.schemas):
+        out.append(
+            {
+                "key": schema.key,
+                "name": schema.name,
+                "operation": schema.operation,
+                "format": schema.format,
+                "recognition": schema.recognition,
+                "versions": [
+                    {
+                        "name": v.name,
+                        "file": v.file,
+                        "url": v.url,
+                        "fetched_at": v.fetched_at,
+                        "available": schema_version_path(root, contract, schema, v) is not None,
+                    }
+                    for v in schema.versions
+                ],
+                "next_version": next_schema_version(schema),
+                "problems": [p.payload() for p in problems if p.field == f"schemas[{rank}]"],
+                "flows": [flow_payload(u) for u in flows if u.schema == schema.key],
+            }
+        )
+    return out
+
+
+def flow_payload(use: FlowUse) -> dict[str, object]:
+    return {
+        "ref": use.ref,
+        "name": use.name,
+        "path": use.path,
+        "operation": use.operation,
+        "schema": use.schema,
+        "version": use.version,
+        "broken": use.broken,
+    }
 
 
 def schema_version_path(

@@ -123,10 +123,14 @@ def contract_operations(root: Path, raw: RawContracts | None, contract: Contract
 
 @dataclass(frozen=True)
 class ContractRef:
-    """Une référence d'une relation Flux vers un contrat (et une opération)."""
+    """Une référence d'une relation Flux vers un contrat (et une opération), et, depuis le
+    ticket 3d6e0c06, un schéma complémentaire de cette opération et une version de ce
+    schéma (absente = la dernière ; Gael a validé qu'une référence descende jusque-là)."""
 
     contract: str
     operation: str = ""
+    schema: str = ""
+    version: str = ""
 
 
 def flow_refs(value: Any) -> list[ContractRef]:
@@ -135,21 +139,38 @@ def flow_refs(value: Any) -> list[ContractRef]:
     out: list[ContractRef] = []
     for item in value if isinstance(value, list) else ():
         if isinstance(item, dict) and isinstance(item.get("contrat"), str):
-            operation = item.get("operation")
             out.append(
-                ContractRef(item["contrat"], operation if isinstance(operation, str) else "")
+                ContractRef(
+                    item["contrat"],
+                    _text(item.get("operation")),
+                    _text(item.get("schema")),
+                    _text(item.get("version")),
+                )
             )
     return out
 
 
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def ref_detail(ref: ContractRef) -> str:
+    """La référence telle qu'un signalement la nomme : `CTR · OP · schéma · version`."""
+    return " · ".join(p for p in (ref.contract, ref.operation, ref.schema, ref.version) if p)
+
+
 @dataclass(frozen=True)
 class BrokenRef:
-    """Une référence cassée : contrat inconnu, ou opération absente de toutes ses
-    versions. Signalée, jamais bloquante."""
+    """Une référence cassée : contrat inconnu, opération absente de toutes ses versions,
+    schéma inconnu, rattaché à une autre opération, ou version de schéma absente.
+    Signalée, jamais bloquante."""
 
     contract: str
     operation: str
-    code: str  # flow_contract_unknown | flow_operation_unknown
+    # flow_contract_unknown | flow_operation_unknown | flow_schema_unknown |
+    # flow_schema_operation_mismatch | flow_schema_version_unknown
+    code: str
+    ref: ContractRef | None = None
 
 
 class ContractIndex:
@@ -188,22 +209,41 @@ class ContractIndex:
         out: list[BrokenRef] = []
         for ref in refs:
             operations = self.operations(ref.contract)
+            code = ""
             if operations is None:
-                out.append(BrokenRef(ref.contract, ref.operation, "flow_contract_unknown"))
+                code = "flow_contract_unknown"
             elif (
                 ref.operation
                 and ref.operation not in operations
                 and ref.contract not in self._unverified
             ):
-                out.append(BrokenRef(ref.contract, ref.operation, "flow_operation_unknown"))
+                code = "flow_operation_unknown"
+            elif ref.schema:
+                code = self._schema_broken(ref)
+            if code:
+                out.append(BrokenRef(ref.contract, ref.operation, code, ref))
         return out
+
+    def _schema_broken(self, ref: ContractRef) -> str:
+        """Le schéma cité (ticket 3d6e0c06) : inconnu du contrat, rattaché à une autre
+        opération, ou version absente — vérifié aux mêmes moments que le contrat et
+        l'opération (lecture, changement du contrat, publication)."""
+        contract = self.contracts[ref.contract]
+        schema = contract.schema(ref.schema)
+        if schema is None:
+            return "flow_schema_unknown"
+        if schema.operation != ref.operation:
+            return "flow_schema_operation_mismatch"
+        if ref.version and schema.version(ref.version) is None:
+            return "flow_schema_version_unknown"
+        return ""
 
 
 @dataclass(frozen=True)
 class FlowUse:
     """Une relation Flux qui cite un contrat : sa désignation `type/CLÉ`, son nom, son
-    fichier, l'opération citée (vide : le contrat entier) et la cause si elle est
-    cassée."""
+    fichier, l'opération citée (vide : le contrat entier), le schéma et sa version cités
+    (ticket 3d6e0c06, vides sinon) et la cause si elle est cassée."""
 
     ref: str
     name: str
@@ -211,6 +251,8 @@ class FlowUse:
     contract: str
     operation: str
     broken: str = ""
+    schema: str = ""
+    version: str = ""
 
 
 def flow_uses(space: Cartographie, index: ContractIndex) -> list[FlowUse]:
@@ -229,6 +271,8 @@ def flow_uses(space: Cartographie, index: ContractIndex) -> list[FlowUse]:
                     item.contract,
                     item.operation,
                     broken[0].code if broken else "",
+                    item.schema,
+                    item.version,
                 )
             )
     return out

@@ -16,6 +16,21 @@ import { contratPath } from './paths'
 export interface FlowContractRef {
   contrat: string
   operation?: string
+  /** Schéma complémentaire de cette opération (ticket 3d6e0c06), facultatif. */
+  schema?: string
+  /** Version du schéma ; absente = la dernière. */
+  version?: string
+}
+
+/** L'entrée sans ses champs vides (le YAML n'écrit que ce qui est choisi). Un schéma
+ * n'existe que sous une opération, une version que sous un schéma : le serveur refuse
+ * sinon, l'écran ne le propose donc pas. */
+function cleaned(ref: FlowContractRef): FlowContractRef {
+  const out: FlowContractRef = { contrat: ref.contrat }
+  if (ref.operation) out.operation = ref.operation
+  if (ref.operation && ref.schema) out.schema = ref.schema
+  if (ref.operation && ref.schema && ref.version) out.version = ref.version
+  return out
 }
 
 function refsOf(data: unknown): FlowContractRef[] {
@@ -64,15 +79,28 @@ export function FlowContractsEditor({
                 <span className="mono">{ref.contrat}</span>
               )}
               {editable && scope ? (
-                <OperationChoice
-                  {...scope}
-                  entry={ref}
-                  onChange={(operation) =>
-                    set(refs.map((r, i) => (i === index ? (operation ? { contrat: r.contrat, operation } : { contrat: r.contrat }) : r)))
-                  }
-                />
+                <>
+                  <OperationChoice
+                    {...scope}
+                    entry={ref}
+                    // Changer d'opération retire le schéma : il est rattaché à l'ancienne.
+                    onChange={(operation) => set(refs.map((r, i) => (i === index ? cleaned({ contrat: r.contrat, operation }) : r)))}
+                  />
+                  {ref.operation ? (
+                    <SchemaChoice {...scope} entry={ref} onChange={(next) => set(refs.map((r, i) => (i === index ? cleaned(next) : r)))} />
+                  ) : null}
+                </>
               ) : (
-                <span className="muted">{ref.operation ? `· ${ref.operation}` : t('flowContractWhole')}</span>
+                <span className="muted">
+                  {ref.operation ? `· ${ref.operation}` : t('flowContractWhole')}
+                  {ref.schema ? (
+                    <>
+                      {' · '}
+                      {canRead ? <Link to={contratPath(ref.contrat)}>{t('flowSchemaShown', { schema: ref.schema })}</Link> : t('flowSchemaShown', { schema: ref.schema })}
+                      {ref.version ? ` (${ref.version})` : ''}
+                    </>
+                  ) : null}
+                </span>
               )}
               {editable ? (
                 <button
@@ -143,6 +171,65 @@ function OperationChoice({
         </option>
       ))}
     </select>
+  )
+}
+
+/** Le schéma complémentaire (ticket 3d6e0c06) : parmi ceux **de cette opération**, puis
+ *  une version facultative (vide = la dernière). Un choix enregistré absent du contrat
+ *  reste proposé, pour ne pas l'effacer en silence (il est signalé par le serveur). */
+function SchemaChoice({
+  spaceId,
+  branchId,
+  entry,
+  onChange,
+}: {
+  spaceId: string
+  branchId: string
+  entry: FlowContractRef
+  onChange: (next: FlowContractRef) => void
+}) {
+  const { t } = useTranslation()
+  const detail = useQuery({
+    queryKey: ['contrat', spaceId, branchId, entry.contrat],
+    queryFn: () => api.getContrat(spaceId, branchId, entry.contrat),
+  })
+  const schemas = (detail.data?.schemas ?? []).filter((s) => s.operation === entry.operation)
+  const keys = schemas.map((s) => s.key)
+  const shownKeys = entry.schema && !keys.includes(entry.schema) ? [entry.schema, ...keys] : keys
+  if (shownKeys.length === 0) return null
+  const versions = schemas.find((s) => s.key === entry.schema)?.versions.map((v) => v.name) ?? []
+  const shownVersions = entry.version && !versions.includes(entry.version) ? [entry.version, ...versions] : versions
+  return (
+    <>
+      <select
+        className="input"
+        aria-label={t('flowSchemaOf', { operation: entry.operation })}
+        value={entry.schema ?? ''}
+        onChange={(e) => onChange({ contrat: entry.contrat, operation: entry.operation, schema: e.target.value })}
+      >
+        <option value="">{t('flowSchemaNone')}</option>
+        {shownKeys.map((key) => (
+          <option key={key} value={key}>
+            {schemas.find((s) => s.key === key)?.name ?? key}
+          </option>
+        ))}
+      </select>
+      {entry.schema ? (
+        <select
+          className="input"
+          aria-label={t('flowSchemaVersionOf', { schema: entry.schema })}
+          value={entry.version ?? ''}
+          onChange={(e) => onChange({ ...entry, version: e.target.value })}
+        >
+          <option value="">{t('flowSchemaLatest')}</option>
+          {shownVersions.map((v) => (
+            <option key={v} value={v}>
+              {v}
+            </option>
+          ))}
+        </select>
+      ) : null}
+    </>
   )
 }
 

@@ -21,6 +21,7 @@ base et sa version est son empreinte en base (un objet raw ne s'écrit pas ici).
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -53,10 +54,12 @@ from ossie_studio.contrats.format import (
     save_document_text,
     source_exists,
     source_manifest_path,
+    verifiable_operations,
     version_content_path,
 )
 from ossie_studio.contrats.indexed import DOCUMENT_FACT, MANIFEST_FACT, is_manifest
 from ossie_studio.contrats.raw import RawContracts, scoped_raw, split_raw_path
+from ossie_studio.contrats.schema_model import is_valid_schema_key, schema_dir
 from ossie_studio.doc_index.search import Snapshot
 from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.mcp_surface.document_type_base import (
@@ -146,6 +149,46 @@ _MESSAGES = {
         "ce fichier."
     ),
     "contract_document_raw_missing": "Le markdown {d} n'est pas dans raw.",
+    # Version par URL et schémas complémentaires (tickets 88b24cc4, 937bfcea, 61508122).
+    "contract_url_protected": (
+        "Le contrat à l'URL {d} est protégé (connexion demandée, ou page qui n'est pas un "
+        "contrat) : rien n'est écrit. Seule une personne peut l'ouvrir dans son navigateur "
+        "puis déposer le fichier (écran du contrat)."
+    ),
+    "contract_url_forbidden": "L'adresse {d} est sur un réseau interne : le serveur ne la lit pas.",
+    "contract_url_invalid": "URL non acceptée : {d} (http ou https, sans identifiant).",
+    "contract_url_unreachable": "Serveur injoignable : {d}.",
+    "contract_url_timeout": "Le serveur n'a pas répondu à temps ({d} s).",
+    "contract_url_status": "Le serveur a répondu avec le statut {d}.",
+    "contract_url_not_contract": "La réponse de {d} n'est pas un contrat reconnu.",
+    "contract_url_choice_required": (
+        "Cette URL (page Swagger UI) propose plusieurs contrats : donner l'URL de l'un d'eux."
+    ),
+    "contract_url_swagger2_unsupported": "Contrat Swagger 2.0 : seul OpenAPI 3.x est lu.",
+    "contract_version_url_invalid": "URL invalide : {d}.",
+    "contract_schema_not_found": (
+        "Le schéma {d} n'est pas dans le contrat : l'ajouter d'abord à la liste `schemas` du "
+        "manifeste (type contrat)."
+    ),
+    "contract_schema_key_invalid": "Clé de schéma invalide : {d} (minuscules, chiffres, -).",
+    "contract_schema_duplicate": "Le schéma {d} existe déjà dans ce contrat.",
+    "contract_schema_name_missing": "Le schéma {d} doit avoir un nom (`nom`).",
+    "contract_schema_format_unknown": (
+        "Format de schéma inconnu : {d} (json-schema, avro, xsd ou protobuf)."
+    ),
+    "contract_schema_operation_required": "Le schéma {d} doit désigner une opération.",
+    "contract_schema_operation_unknown": (
+        "L'opération n'existe dans aucune version du contrat : {d} (signalé, le schéma reste)."
+    ),
+    "contract_schema_version_name_invalid": "Nom de version invalide : {d}.",
+    "contract_schema_version_taken": "La version de schéma {d} existe déjà.",
+    "contract_schema_version_not_found": "La version de schéma {d} n'existe pas.",
+    "contract_schema_version_file_missing": (
+        "Le fichier de la version de schéma {d} est absent : un fichier se dépose avec le "
+        "type contrat_schema_version, pas en écrivant `fichier` dans le manifeste."
+    ),
+    "contract_schema_version_file_invalid": "Fichier de version de schéma mal placé : {d}.",
+    "contract_schema_content_invalid": "Le fichier ne correspond pas au format du schéma : {d}.",
 }
 
 
@@ -269,9 +312,18 @@ class ContratStore:
             if document.written and is_valid_document_key(document.key) and not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text("", encoding="utf-8")
+        before = None if create else read_contract(root, contract.key)
+        _check_new_schemas(root, raw, contract, before)
         problems = save_contract(root, contract, create=create)
         if problems:
             raise _problem(problems[0])
+        # Un schéma retiré de la liste emporte son répertoire, comme à l'écran (ticket
+        # 937bfcea : « supprimer un schéma supprime son répertoire, rien d'autre »).
+        kept = {s.key for s in contract.schemas}
+        for schema in before.schemas if before is not None else ():
+            target = root / contract_dir(contract.key) / schema_dir(schema.key)
+            if schema.key not in kept and is_valid_schema_key(schema.key) and target.is_dir():
+                shutil.rmtree(target)
         return [
             _message(p.code, p.detail)
             for p in check_contract(root, contract, raw=raw)
@@ -283,6 +335,23 @@ class ContratStore:
             delete_contract(root, location.identity["key"])
         except ContractError as exc:
             raise _refusal(exc, "key") from None
+
+
+def _check_new_schemas(
+    root: Path, raw: RawContracts | None, contract: Contract, before: Contract | None
+) -> None:
+    """Un schéma **ajouté** doit désigner une opération du contrat, comme à l'écran (ticket
+    61508122 : « même résultat que par l'écran ») ; un schéma déjà là dont l'opération a
+    disparu reste seulement signalé (ticket 937bfcea)."""
+    operations = verifiable_operations(root, raw, contract)
+    for rank, schema in enumerate(contract.schemas):
+        known = before is not None and before.schema(schema.key) is not None
+        if known or operations is None or not schema.operation or schema.operation in operations:
+            continue
+        detail = f"{schema.key} · {schema.operation}"
+        raise _problem(
+            Problem("", "contract_schema_operation_unknown", detail, rank, f"schemas[{rank}]")
+        )
 
 
 def _check_new_raw_targets(
@@ -481,6 +550,7 @@ def _contrats(provider: _Contrats, query: ListQuery) -> list[Item]:
             "format": contract.format,
             "versions": [v.name for v in contract.versions],
             "documents": [d.key for d in contract.documents],
+            "schemas": [s.key for s in contract.schemas],
         }
         written = [provider.written_text(key, d.key) for d in contract.documents if d.written]
         text = " ".join([contract.name, *(d.subject for d in contract.documents), *written])
@@ -510,6 +580,9 @@ def contrat_versions(root: Path, query: ListQuery) -> list[Item]:
             }
             if not version.deposited:
                 summary.update(source=version.source, chemin=version.path)
+            if version.url:
+                # Version par URL (ticket 61508122) : l'agent lit son origine.
+                summary.update(url=version.url, recupere_le=version.fetched_at)
             out.append(
                 Item(
                     {"key": key, "version": version.name},

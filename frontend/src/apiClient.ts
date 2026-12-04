@@ -3498,8 +3498,11 @@ export interface ContratFlowUse {
   path: string
   /** Vide : le contrat entier. */
   operation: string
-  /** flow_contract_unknown | flow_operation_unknown, vide si la référence tient. */
+  /** flow_contract_unknown | flow_operation_unknown | flow_schema_*, vide si la référence tient. */
   broken: string
+  /** Schéma complémentaire cité et sa version (ticket 3d6e0c06), vides sinon. */
+  schema?: string
+  version?: string
 }
 
 export interface ContratVersionItem {
@@ -5460,7 +5463,7 @@ export const api = {
     key: string,
     schema: string,
     name: string,
-    body: { filename: string; content: string; replace: boolean },
+    body: { filename: string; content: string; replace: boolean; url?: string },
   ) =>
     apiFetch<ContratDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas/${encodeURIComponent(schema)}/versions/${encodeURIComponent(name)}`,

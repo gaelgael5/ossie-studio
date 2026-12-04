@@ -65,6 +65,8 @@ from ossie_studio.contrats.format import (
 )
 from ossie_studio.contrats.operations import ContractIndex, FlowUse, contract_operations, flow_uses
 from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_path
+from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
+from ossie_studio.contrats.schemas import flow_payload, schemas_payload
 from ossie_studio.contrats.tags import inherited_tags, resolve_tags, tags_payload, vocabulary
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
@@ -246,14 +248,9 @@ def _document_payload(
     }
 
 
-def _flow_payload(use: FlowUse) -> dict[str, Any]:
-    return {
-        "ref": use.ref,
-        "name": use.name,
-        "path": use.path,
-        "operation": use.operation,
-        "broken": use.broken,
-    }
+def _flow_payload(use: FlowUse) -> dict[str, object]:
+    # Avec le schéma et la version cités (ticket 3d6e0c06).
+    return flow_payload(use)
 
 
 def _flows(root: Path, raw: RawContracts) -> list[FlowUse]:
@@ -305,6 +302,10 @@ def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
             _document_payload(root, raw, contract, i, problems)
             for i in range(len(contract.documents))
         ],
+        # Schémas complémentaires des opérations (tickets 937bfcea, 91d29a37), avec les
+        # flux qui citent chacun (ticket 3d6e0c06), et les formats déclarables.
+        "schemas": schemas_payload(root, contract, problems, flows),
+        "schema_formats": list(SCHEMA_FORMATS),
     }
 
 

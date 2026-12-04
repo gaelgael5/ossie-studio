@@ -634,13 +634,13 @@ def check_contract(
                 root / contract_dir(contract.key),
                 path,
                 contract.schemas,
-                _operations_or_none(root, raw, contract),
+                verifiable_operations(root, raw, contract),
             )
         )
     return problems
 
 
-def _operations_or_none(
+def verifiable_operations(
     root: Path, raw: RawContracts | None, contract: Contract
 ) -> set[str] | None:
     """Les opérations du contrat, toutes versions confondues ; None si une version n'est

@@ -22,6 +22,7 @@ import { ContratDocumentView, useInvalidateContrats as useInvalidate } from './C
 import { ContractTagsSection } from './ContractTagsSection'
 import { UrlVersionDialog } from './UrlVersionDialog'
 import { RefreshUrlVersion, UrlOrigin } from './UrlVersionParts'
+import { SchemasSection, scrollToSchemas } from './SchemasSection'
 
 // Fiche d'un contrat (ticket 872a2cd7) : ses versions (déposées, ou marquées depuis raw
 // avec leur source et leur chemin), « Déposer une version » sur le modèle de l'onglet
@@ -176,8 +177,9 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
             onAddUrl={() => setAddingUrl(true)}
           />
           {shownVersion ? (
-            <VersionView spaceId={spaceId} branchId={branchId} contractKey={data.key} name={shownVersion} />
+            <VersionView spaceId={spaceId} branchId={branchId} contract={data} name={shownVersion} />
           ) : null}
+          <SchemasSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <FlowsSection contract={data} />
           <DocumentsSection
             spaceId={spaceId}
@@ -456,15 +458,18 @@ function VersionRow({
 function VersionView({
   spaceId,
   branchId,
-  contractKey,
+  contract,
   name,
 }: {
   spaceId: string
   branchId: string
-  contractKey: string
+  contract: ContratDetail
   name: string
 }) {
   const { t } = useTranslation()
+  const contractKey = contract.key
+  // Une opération qui a des schémas complémentaires l'indique, avec un lien (ticket 91d29a37).
+  const schemaCount = (operation: string) => (contract.schemas ?? []).filter((s) => s.operation === operation).length
   const [tab, setTab] = useState<'readable' | 'text'>('readable')
   const version = useQuery({
     queryKey: ['contrat-version', spaceId, branchId, contractKey, name],
@@ -511,7 +516,18 @@ function VersionView({
           {showText ? (
             <CodeViewer value={data.text} label={`${contractKey} ${name}`} maxHeight={760} />
           ) : (
-            <ContractReadableView view={readable!} onOpenObject={() => undefined} />
+            <ContractReadableView
+              view={readable!}
+              onOpenObject={() => undefined}
+              schemaCount={schemaCount}
+              operationExtra={(operation) =>
+                schemaCount(operation) > 0 ? (
+                  <button type="button" className="btn btn-sm" onClick={() => scrollToSchemas(operation)}>
+                    {t('contratSchemaSee', { count: schemaCount(operation) })}
+                  </button>
+                ) : null
+              }
+            />
           )}
         </>
       ) : null}
@@ -595,7 +611,6 @@ function DepositDialog({
         </div>
         <p className="muted small">{t('contratDepositIntro', { format: t(`contratFormatLabel.${contract.format}`) })}</p>
         {url ? <p className="muted small">{t('contratUrlKept', { url })}</p> : null}
-
         <ContractDropZone onFile={pick} />
         {file ? <p className="muted small mono">{file.name}</p> : null}
         <ErrorList messages={analyze.error ? errorMessages(t, analyze.error) : []} />
