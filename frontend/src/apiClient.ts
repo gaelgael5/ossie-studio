@@ -3134,6 +3134,71 @@ export interface DefinitionList {
   total: number
 }
 
+// Espace Documentation (epic « Documentation » 7609b4d5, ticket ecd59686) : les documents
+// de `documentation/` dans la vue de la personne. La nature d'un document : `local`
+// (Markdown modifiable), `raw_copy` (copie d'un document de raw, en lecture seule) ou
+// `link` (lien externe : un titre et une URL).
+export type DocumentationNature = 'local' | 'raw_copy' | 'link'
+/** L'état de l'original d'une copie de raw ; `unknown` : raw n'est pas connu, on ne dit rien. */
+export type DocumentationOriginState = 'current' | 'changed' | 'missing' | 'unknown'
+
+export interface DocumentationProblem {
+  path: string
+  code: string
+  args: Record<string, unknown>
+}
+
+export interface DocumentationOrigin {
+  source: string
+  /** Chemin du Markdown dans le dépôt de la source, sans `docs/`. */
+  path: string
+  state: DocumentationOriginState
+}
+
+export interface DocumentationDocument {
+  /** Chemin depuis `documentation/`, sans extension (`architecture/guide`). */
+  id: string
+  /** Répertoire du document ; vide à la racine. */
+  directory: string
+  slug: string
+  nature: DocumentationNature
+  title: string
+  /** Fichier principal dans le dépôt de l'espace. */
+  path: string
+  files: string[]
+  readonly: boolean
+  problems: DocumentationProblem[]
+  /** Lien externe seulement. */
+  url?: string
+  /** Copie de raw seulement. */
+  origin?: DocumentationOrigin
+  /** État dans le brouillon. */
+  state: 'created' | 'modified' | null
+}
+
+export interface DocumentationDocumentDetail extends DocumentationDocument {
+  /** Le Markdown (vide pour un lien externe). */
+  text: string
+  revision?: string
+}
+
+export interface DocumentationDirectory {
+  id: string
+  /** Répertoire parent ; vide à la racine. */
+  parent: string
+  slug: string
+  /** Nom affiché ; vide : le slug en tient lieu. */
+  title: string
+  state: 'created' | 'modified' | null
+}
+
+export interface DocumentationTree {
+  directories: DocumentationDirectory[]
+  documents: DocumentationDocument[]
+  /** Problèmes des fichiers que rien ne rattache à un document. */
+  problems: DocumentationProblem[]
+}
+
 // Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses
 // versions, déposées ou marquées depuis raw, et ses documents.
 export type ContratFormat = 'openapi' | 'graphql' | 'wsdl' | 'avro'
@@ -3913,6 +3978,12 @@ export interface LicenceComponent {
 export interface LicenceFile {
   generated_at: string
   components: LicenceComponent[]
+}
+
+/** L'identité d'un document ou d'un répertoire de la Documentation dans une adresse :
+ *  chaque segment encodé, les `/` gardés (la route prend un chemin). */
+function documentationIdPath(id: string): string {
+  return id.split('/').map(encodeURIComponent).join('/')
 }
 
 export const api = {
@@ -5092,6 +5163,62 @@ export const api = {
     apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`, {
       method: 'DELETE',
     }),
+  // --- Espace Documentation (ticket ecd59686) --------------------------------
+  /** L'arborescence de `documentation/` : répertoires, documents, problèmes de lecture. */
+  getDocumentationTree: (spaceId: string, branchId: string) =>
+    apiFetch<DocumentationTree>(`/api/spaces/${spaceId}/branches/${branchId}/documentation`),
+  getDocumentationDocument: (spaceId: string, branchId: string, id: string) =>
+    apiFetch<DocumentationDocumentDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/documentation/documents/${documentationIdPath(id)}`,
+    ),
+  /** Un document local (Markdown ; sans texte, il commence par son titre) ou un lien externe. */
+  createDocumentationDocument: (
+    spaceId: string,
+    branchId: string,
+    body: { directory: string; slug: string; nature: 'local' | 'link'; title: string; text?: string; url?: string },
+  ) =>
+    apiFetch<DocumentationDocumentDetail>(`/api/spaces/${spaceId}/branches/${branchId}/documentation/documents`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** Le texte d'un document local, ou le titre et l'URL d'un lien externe. */
+  updateDocumentationDocument: (
+    spaceId: string,
+    branchId: string,
+    id: string,
+    body: { text?: string; title?: string; url?: string },
+  ) =>
+    apiFetch<DocumentationDocumentDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/documentation/documents/${documentationIdPath(id)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  deleteDocumentationDocument: (spaceId: string, branchId: string, id: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/documentation/documents/${documentationIdPath(id)}`, {
+      method: 'DELETE',
+    }),
+  /** Déplace un document dans un autre répertoire (vide : la racine). */
+  moveDocumentationDocument: (spaceId: string, branchId: string, id: string, directory: string) =>
+    apiFetch<DocumentationDocumentDetail>(`/api/spaces/${spaceId}/branches/${branchId}/documentation/deplacements`, {
+      method: 'POST',
+      body: JSON.stringify({ id, directory }),
+    }),
+  createDocumentationDirectory: (spaceId: string, branchId: string, body: { parent: string; slug: string; title: string }) =>
+    apiFetch<DocumentationDirectory>(`/api/spaces/${spaceId}/branches/${branchId}/documentation/repertoires`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** Renommer un répertoire change son nom affiché, jamais son slug. */
+  renameDocumentationDirectory: (spaceId: string, branchId: string, id: string, title: string) =>
+    apiFetch<DocumentationDirectory>(
+      `/api/spaces/${spaceId}/branches/${branchId}/documentation/repertoires/${documentationIdPath(id)}`,
+      { method: 'PUT', body: JSON.stringify({ title }) },
+    ),
+  /** Un répertoire non vide ne se supprime qu'avec `recursive` (après confirmation). */
+  deleteDocumentationDirectory: (spaceId: string, branchId: string, id: string, recursive = false) =>
+    apiFetch<void>(
+      `/api/spaces/${spaceId}/branches/${branchId}/documentation/repertoires/${documentationIdPath(id)}${recursive ? '?recursive=true' : ''}`,
+      { method: 'DELETE' },
+    ),
   // --- Contrats d'import (ticket 7b164d3f) ------------------------------------
   listImportContracts: (spaceId: string, branchId: string) =>
     apiFetch<{ contracts: ImportContractItem[]; problems: ContratProblem[]; formats: ImportContractFormat[] }>(

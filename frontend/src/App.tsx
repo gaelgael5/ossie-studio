@@ -42,6 +42,7 @@ import { ContratPage } from './contrats/ContratPage'
 import { ContratsPage } from './contrats/ContratsPage'
 import { DefinitionPage } from './definitions/DefinitionPage'
 import { DefinitionsPage } from './definitions/DefinitionsPage'
+import { DocumentationPage } from './documentation/DocumentationPage'
 import { CartoProcessPage } from './cartographie/CartoProcessPage'
 import { CartoLiaisonsPage } from './cartographie/CartoLiaisonsPage'
 import { CartoImportRunPage, ReferentielImportRunPage } from './imports/ImportRunPage'
@@ -205,6 +206,7 @@ function AppRoutes() {
         <Route path="/definitions" element={gate('definitions:read', <DefinitionsPage />)} />
         <Route path="/definitions/nouvelle" element={gate('definitions:read', <DefinitionPage />)} />
         <Route path="/definitions/:key" element={gate('definitions:read', <DefinitionPage />)} />
+        <Route path="/documentation" element={gate('documentation:read', <DocumentationPage />)} />
         <Route path="/domaines" element={gate('curation:read', <DomainsPage />)} />
         <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
         <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />

@@ -86,6 +86,37 @@ Capacités `documentation:read` et `documentation:write`, déclinables par espac
 un chemin sous `documentation/` demande `documentation:write` (`authz/paths.py`, utilisé
 par la restauration d'une sauvegarde du brouillon).
 
+## Écran et API (ticket ecd59686)
+
+Menu principal « Documentation » (`/documentation`), ouvert par `documentation:read` ;
+écrire demande `documentation:write`. Code : `frontend/src/documentation/`,
+`backend/src/ossie_studio/api/documentation.py`.
+
+API, sous `/api/spaces/{space}/branches/{branch}/documentation` — chaque écriture va dans
+le brouillon de la personne :
+
+| Route | Rôle |
+|---|---|
+| `GET ""` | arborescence : répertoires, documents (nature, titre, état du brouillon), problèmes de lecture |
+| `POST /documents` | crée un document local ou un lien externe |
+| `GET` / `PUT` / `DELETE /documents/{id}` | lit, modifie (texte d'un local, titre et URL d'un lien), supprime |
+| `POST /deplacements` | range un document dans un autre répertoire |
+| `POST /repertoires`, `PUT` / `DELETE /repertoires/{id}` | crée, renomme, supprime (`?recursive=true` s'il n'est pas vide) |
+
+La **vue de l'écran est portée par l'URL** (`documentation/view.ts`), pour qu'un lien
+partagé ou un retour arrière la retrouve :
+
+| Paramètre | Sens |
+|---|---|
+| `doc` | document ouvert (son identité) |
+| `dir` | répertoire sélectionné (absent : la racine) |
+| `q` | texte cherché (titre, emplacement, adresse d'un lien ; sans casse ni accents) |
+| `nature` | natures retenues, séparées par des virgules (`local`, `raw_copy`, `link`) |
+| `replie` | répertoires repliés (l'arborescence s'ouvre dépliée) |
+
+Pictogrammes : `documentation/NatureIcon.tsx`, un par nature, à reprendre dans toute liste
+de documents. Un lien externe s'ouvre dans un nouvel onglet ; Ossie n'en lit pas le contenu.
+
 ### Ce qui ne change pas
 
 La documentation des contrats et les descriptions de propriétés restent où elles sont :

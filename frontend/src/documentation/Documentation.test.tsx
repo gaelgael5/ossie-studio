@@ -1,0 +1,499 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DocumentationPage } from './DocumentationPage'
+
+// Espace Documentation (epic 7609b4d5, ticket ecd59686) : arborescence, pictogrammes,
+// filtres, documents locaux, liens externes, copies de raw en lecture seule, répertoires.
+
+vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+vi.mock('../components/MarkdownEditor', () => ({
+  default: function FakeEditor({
+    initial,
+    editable = true,
+    onChange,
+    onReady,
+    label,
+  }: {
+    initial: string
+    editable?: boolean
+    onChange?: (markdown: string) => void
+    onReady: (handle: { getMarkdown: () => string }) => void
+    label: string
+  }) {
+    if (!editable) return <div aria-label={`lecture ${label}`}>{initial}</div>
+    return (
+      <textarea
+        aria-label={`éditeur ${label}`}
+        defaultValue={initial}
+        ref={(el) => {
+          if (el) onReady({ getMarkdown: () => el.value })
+        }}
+        onChange={(e) => onChange?.(e.target.value)}
+      />
+    )
+  },
+}))
+
+const BASE = '/api/spaces/s1/branches/b1/documentation'
+
+interface Dir {
+  id: string
+  parent: string
+  slug: string
+  title: string
+  state: string | null
+}
+
+interface Doc {
+  id: string
+  directory: string
+  slug: string
+  nature: 'local' | 'raw_copy' | 'link'
+  title: string
+  path: string
+  files: string[]
+  readonly: boolean
+  problems: unknown[]
+  state: string | null
+  url?: string
+}
+
+function dir(id: string, title: string, extra: Partial<Dir> = {}): Dir {
+  const cut = id.lastIndexOf('/')
+  return { id, parent: cut < 0 ? '' : id.slice(0, cut), slug: id.slice(cut + 1), title, state: null, ...extra }
+}
+
+function doc(id: string, nature: Doc['nature'], title: string, extra: Record<string, unknown> = {}): Doc {
+  const cut = id.lastIndexOf('/')
+  const file = `documentation/${id}${nature === 'link' ? '.link.yaml' : '.md'}`
+  return {
+    id,
+    directory: cut < 0 ? '' : id.slice(0, cut),
+    slug: id.slice(cut + 1),
+    nature,
+    title,
+    path: file,
+    files: nature === 'raw_copy' ? [file, `documentation/${id}.extend.yaml`] : [file],
+    readonly: nature === 'raw_copy',
+    problems: [],
+    state: null,
+    ...extra,
+  }
+}
+
+const DIRECTORIES = [dir('architecture', 'Architecture'), dir('vide', 'Vide')]
+const PRINCIPES = doc('architecture/principes', 'local', 'Principes')
+const COPIE = doc('architecture/guide-crm', 'raw_copy', 'Guide du CRM', {
+  origin: { source: 'crm', path: 'guide.md', state: 'current' },
+})
+const WIKI = doc('wiki', 'link', 'Wiki', { url: 'https://wiki.example.org/accueil' })
+const DOCUMENTS = [PRINCIPES, COPIE, WIKI]
+const TEXTS: Record<string, string> = {
+  'architecture/principes': '# Principes\n\nUn texte.\n',
+  'architecture/guide-crm': '# Guide du CRM\n\nCopié.\n',
+}
+
+interface Options {
+  capabilities?: string[]
+  at?: string
+  directories?: unknown[]
+  documents?: unknown[]
+  problems?: unknown[]
+  refuse?: { status: number; error: string; error_args: Record<string, unknown> }
+}
+
+function Where() {
+  const location = useLocation()
+  return <output aria-label="adresse">{location.pathname + location.search}</output>
+}
+
+function setup(options: Options = {}) {
+  const calls: { method: string; path: string; body?: string }[] = []
+  const capabilities = options.capabilities ?? ['documentation:read', 'documentation:write']
+  let directories = (options.directories ?? DIRECTORIES) as Dir[]
+  let documents = (options.documents ?? DOCUMENTS) as Doc[]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      calls.push({ method, path, body: init?.body as string | undefined })
+      let status = 200
+      let body: unknown = {}
+      const refused = () => {
+        status = options.refuse!.status
+        body = { error: options.refuse!.error, error_args: options.refuse!.error_args, detail: options.refuse!.error }
+      }
+      if (path === '/api/session') body = { authenticated: true, capabilities }
+      else if (path === BASE) body = { directories, documents, problems: options.problems ?? [] }
+      else if (path === `${BASE}/documents` && method === 'POST') {
+        if (options.refuse) refused()
+        else {
+          const req = JSON.parse(String(init?.body)) as { directory: string; slug: string; nature: 'local' | 'link'; title: string; url?: string }
+          const id = req.directory ? `${req.directory}/${req.slug}` : req.slug
+          const created = doc(id, req.nature, req.title, { state: 'created', ...(req.nature === 'link' ? { url: req.url } : {}) })
+          documents = [...documents, created]
+          TEXTS[id] = `# ${req.title}\n`
+          status = 201
+          body = { ...created, text: req.nature === 'link' ? '' : TEXTS[id], revision: 'r1' }
+        }
+      } else if (path === `${BASE}/deplacements` && method === 'POST') {
+        const req = JSON.parse(String(init?.body)) as { id: string; directory: string }
+        const moved = documents.find((d) => d.id === req.id)!
+        const id = req.directory ? `${req.directory}/${moved.slug}` : moved.slug
+        const next = { ...moved, id, directory: req.directory }
+        documents = documents.map((d) => (d.id === req.id ? next : d))
+        body = { ...next, text: '', revision: 'r1' }
+      } else if (path.startsWith(`${BASE}/documents/`)) {
+        const id = decodeURIComponent(path.slice(`${BASE}/documents/`.length))
+        const found = documents.find((d) => d.id === id)
+        if (method === 'DELETE') {
+          documents = documents.filter((d) => d.id !== id)
+          status = 204
+          body = ''
+        } else if (method === 'PUT') {
+          if (options.refuse) refused()
+          else {
+            const req = JSON.parse(String(init?.body)) as { text?: string; title?: string; url?: string }
+            if (req.text !== undefined) TEXTS[id] = req.text
+            const next = { ...found!, state: 'modified', ...(req.title ? { title: req.title } : {}), ...(req.url ? { url: req.url } : {}) }
+            documents = documents.map((d) => (d.id === id ? next : d))
+            body = { ...next, text: TEXTS[id] ?? '', revision: 'r1' }
+          }
+        } else if (found) body = { ...found, text: TEXTS[id] ?? '' }
+        else {
+          status = 404
+          body = { error: 'documentation_not_found', error_args: { id }, detail: 'x' }
+        }
+      } else if (path === `${BASE}/repertoires` && method === 'POST') {
+        const req = JSON.parse(String(init?.body)) as { parent: string; slug: string; title: string }
+        const created = dir(req.parent ? `${req.parent}/${req.slug}` : req.slug, req.title, { state: 'created' })
+        directories = [...directories, created]
+        status = 201
+        body = { ...created, revision: 'r1' }
+      } else if (path.startsWith(`${BASE}/repertoires/`)) {
+        const id = decodeURIComponent(path.slice(`${BASE}/repertoires/`.length).split('?')[0])
+        if (method === 'DELETE') {
+          directories = directories.filter((d) => d.id !== id && !d.id.startsWith(`${id}/`))
+          documents = documents.filter((d) => d.directory !== id && !d.directory.startsWith(`${id}/`))
+          status = 204
+          body = ''
+        } else {
+          const req = JSON.parse(String(init?.body)) as { title: string }
+          directories = directories.map((d) => (d.id === id ? { ...d, title: req.title } : d))
+          body = { ...directories.find((d) => d.id === id)!, revision: 'r1' }
+        }
+      }
+      return Promise.resolve({
+        ok: status < 400,
+        status,
+        text: () => Promise.resolve(body === '' ? '' : JSON.stringify(body)),
+      })
+    }),
+  )
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={[options.at ?? '/documentation']}>
+        <Routes>
+          <Route
+            path="/documentation"
+            element={
+              <>
+                <DocumentationPage />
+                <Where />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return calls
+}
+
+const tree = () => screen.findByRole('tree', { name: 'Arborescence de la documentation' })
+const item = async (name: RegExp) => within(await tree()).getByRole('treeitem', { name })
+const address = () => screen.getByRole('status', { name: 'adresse' }).textContent
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('Espace Documentation — arborescence (ticket ecd59686)', () => {
+  it('un espace sans documentation invite à créer un document ou un répertoire', async () => {
+    setup({ directories: [], documents: [] })
+    expect(await screen.findByText(/n’a pas encore de documentation\. Créez/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '+ Document' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '+ Lien externe' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '+ Répertoire' })).toBeInTheDocument()
+    expect(screen.queryByRole('tree')).not.toBeInTheDocument()
+  })
+
+  it('les répertoires et les documents, un pictogramme distinct par nature, dans l’arbre et dans la liste', async () => {
+    setup()
+    const principes = await item(/^Principes/)
+    expect(within(principes).getByRole('img', { name: 'Document local' })).toBeInTheDocument()
+    expect(within(await item(/^Guide du CRM/)).getByRole('img', { name: 'Copie d’un document de source' })).toBeInTheDocument()
+    expect(within(await item(/^Wiki/)).getByRole('img', { name: 'Lien externe' })).toBeInTheDocument()
+    // Répertoires d'abord, puis les documents de la racine.
+    const root = await item(/^Documentation/)
+    const firstLevel = within(root).getAllByRole('treeitem').filter((el) => el.getAttribute('aria-level') === '2')
+    expect(firstLevel.map((el) => el.getAttribute('aria-label'))).toEqual(['Architecture', 'Vide', 'Wiki (Lien externe)'])
+    // La liste de la racine, à droite : mêmes pictogrammes.
+    const list = screen.getByRole('table', { name: 'Contenu de « Documentation »' })
+    expect(within(list).getByRole('img', { name: 'Lien externe' })).toBeInTheDocument()
+    expect(within(list).getByText('Répertoire · 2 documents')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: '' })).toHaveTextContent('3 documents')
+  })
+
+  it('les fichiers que rien ne reconnaît sont signalés, jamais cachés', async () => {
+    setup({ problems: [{ path: 'documentation/Notes.txt', code: 'documentation_file_unknown', args: { name: 'Notes.txt' } }] })
+    const problems = await screen.findByRole('list', { name: 'Fichiers que la documentation ne reconnaît pas' })
+    expect(within(problems).getByText(/Notes\.txt » n’est pas un document/)).toBeInTheDocument()
+  })
+
+  it('un filtre ne montre que les documents correspondants ; sans résultat, un état vide explicite', async () => {
+    setup()
+    await item(/^Principes/)
+    await userEvent.click(screen.getByRole('button', { name: 'Copies' }))
+    expect(screen.getByRole('button', { name: 'Copies' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(within(screen.getByRole('tree')).queryByRole('treeitem', { name: /^Principes/ })).not.toBeInTheDocument())
+    expect(await item(/^Guide du CRM/)).toBeInTheDocument()
+    expect(within(screen.getByRole('tree')).queryByRole('treeitem', { name: /^Wiki/ })).not.toBeInTheDocument()
+    expect(screen.getByText('1 sur 3 documents')).toBeInTheDocument()
+    expect(address()).toBe('/documentation?nature=raw_copy')
+    // Un texte qui ne correspond à rien.
+    await userEvent.type(screen.getByRole('searchbox', { name: /Rechercher un document/ }), 'introuvable')
+    expect(await screen.findByText('Aucun document ne correspond aux filtres.')).toBeInTheDocument()
+    expect(screen.queryByRole('tree')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Effacer les filtres' }))
+    expect(await item(/^Principes/)).toBeInTheDocument()
+    expect(address()).toBe('/documentation')
+  })
+
+  it('la vue se lit dans l’URL : document ouvert, filtre, répertoire replié', async () => {
+    setup({ at: '/documentation?doc=architecture/principes&nature=local&replie=vide' })
+    expect(await screen.findByRole('heading', { level: 2, name: 'Principes' })).toBeInTheDocument()
+    expect(await item(/^Principes/)).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: 'Locaux' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(screen.getByRole('tree')).queryByRole('treeitem', { name: /^Guide du CRM/ })).not.toBeInTheDocument()
+  })
+
+  it('un document qui n’existe plus ramène au répertoire le plus proche, avec un mot', async () => {
+    setup({ at: '/documentation?doc=architecture/disparu' })
+    expect(await screen.findByText(/« architecture\/disparu » n’existe plus/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Architecture' })).toBeInTheDocument()
+  })
+
+  it('replier un répertoire cache son contenu et se retient dans l’URL ; le clavier parcourt l’arbre', async () => {
+    setup()
+    const architecture = await item(/^Architecture/)
+    architecture.focus()
+    await userEvent.keyboard('{ArrowLeft}')
+    await waitFor(() => expect(within(screen.getByRole('tree')).queryByRole('treeitem', { name: /^Principes/ })).not.toBeInTheDocument())
+    expect(address()).toBe('/documentation?replie=architecture')
+    await userEvent.keyboard('{ArrowRight}')
+    expect(await item(/^Principes/)).toBeInTheDocument()
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Principes' })).toBeInTheDocument()
+    expect(address()).toBe('/documentation?doc=architecture%2Fprincipes')
+  })
+})
+
+describe('Espace Documentation — documents (ticket ecd59686)', () => {
+  it('un document local se crée dans le répertoire regardé, s’ouvre dans l’éditeur, puis s’enregistre', async () => {
+    const calls = setup({ at: '/documentation?dir=architecture' })
+    await item(/^Principes/)
+    await userEvent.click(screen.getByRole('button', { name: '+ Document' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau document' })
+    await userEvent.type(within(dialog).getByLabelText('Titre'), 'Guide d’accueil')
+    expect(within(dialog).getByLabelText('Nom dans le dépôt (slug)')).toHaveValue('guide-d-accueil')
+    expect(within(dialog).getByLabelText('Répertoire')).toHaveValue('architecture')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer' }))
+    const editor = await screen.findByRole('textbox', { name: 'éditeur Texte de « Guide d’accueil »' })
+    expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!)).toEqual({
+      directory: 'architecture',
+      slug: 'guide-d-accueil',
+      nature: 'local',
+      title: 'Guide d’accueil',
+    })
+    expect(address()).toBe('/documentation?doc=architecture%2Fguide-d-accueil')
+    await userEvent.type(editor, 'Bonjour.')
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: /éditeur/ })).not.toBeInTheDocument())
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(put.path).toBe(`${BASE}/documents/architecture/guide-d-accueil`)
+    expect(JSON.parse(put.body!)).toEqual({ text: '# Guide d’accueil\nBonjour.' })
+    expect(await screen.findByLabelText('lecture Guide d’accueil')).toHaveTextContent('Bonjour.')
+  })
+
+  it('quitter un texte modifié sans l’enregistrer demande quoi faire', async () => {
+    setup({ at: '/documentation?doc=architecture/principes' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    await userEvent.type(await screen.findByRole('textbox', { name: /éditeur/ }), ' Ajout.')
+    await userEvent.click(within(await item(/^Guide du CRM/)).getByText('Guide du CRM'))
+    const guard = await screen.findByRole('dialog', { name: /non enregistrées/i })
+    await userEvent.click(within(guard).getByRole('button', { name: /Rester/ }))
+    expect(screen.getByRole('textbox', { name: /éditeur/ })).toBeInTheDocument()
+    expect(address()).toBe('/documentation?doc=architecture/principes')
+  })
+
+  it('une copie de raw se lit et ne propose aucune action d’édition', async () => {
+    setup({ at: '/documentation?doc=architecture/guide-crm' })
+    expect(await screen.findByLabelText('lecture Guide du CRM')).toHaveTextContent('Copié.')
+    expect(screen.getByText(/Copie du document « guide\.md » de la source « crm »/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Modifier' })).not.toBeInTheDocument()
+    // Elle se range et se retire comme les autres documents.
+    expect(screen.getByRole('button', { name: 'Déplacer' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Supprimer' })).toBeInTheDocument()
+  })
+
+  it('un lien externe : le clic ouvre le site dans un nouvel onglet et choisit le lien', async () => {
+    setup()
+    const link = within(await item(/^Wiki/)).getByRole('link', { name: 'Wiki' })
+    expect(link).toHaveAttribute('href', 'https://wiki.example.org/accueil')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    await userEvent.click(link)
+    expect(await screen.findByRole('heading', { level: 2, name: 'Wiki' })).toBeInTheDocument()
+    const open = screen.getByRole('link', { name: 'Ouvrir le site' })
+    expect(open).toHaveAttribute('href', 'https://wiki.example.org/accueil')
+    expect(open).toHaveAttribute('target', '_blank')
+    expect(screen.getByText(/Ossie garde le lien, pas le contenu du site/)).toBeInTheDocument()
+  })
+
+  it('un lien dont l’URL est vide ou invalide n’est pas enregistré, avec un message', async () => {
+    const calls = setup({
+      refuse: { status: 422, error: 'documentation_link_url_invalid', error_args: { id: 'portail', url: '' } },
+    })
+    await item(/^Principes/)
+    await userEvent.click(screen.getByRole('button', { name: '+ Lien externe' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau lien externe' })
+    await userEvent.type(within(dialog).getByLabelText('Titre'), 'Portail')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer' }))
+    expect(await within(dialog).findByText(/L’adresse du lien n’est pas valable/)).toBeInTheDocument()
+    expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!)).toEqual({
+      directory: '',
+      slug: 'portail',
+      nature: 'link',
+      title: 'Portail',
+      url: '',
+    })
+    // La fenêtre reste ouverte, rien n'a été ajouté.
+    expect(screen.getByRole('dialog', { name: 'Nouveau lien externe' })).toBeInTheDocument()
+    expect(within(screen.getByRole('tree')).queryByRole('treeitem', { name: /^Portail/ })).not.toBeInTheDocument()
+  })
+
+  it('un lien se modifie : son titre et son adresse', async () => {
+    const calls = setup({ at: '/documentation?doc=wiki' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
+    const dialog = screen.getByRole('dialog', { name: 'Modifier le lien' })
+    const url = within(dialog).getByLabelText('Adresse (URL)')
+    await userEvent.clear(url)
+    await userEvent.type(url, 'https://wiki.example.org/v2')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(JSON.parse(calls.find((c) => c.method === 'PUT')!.body!)).toEqual({ title: 'Wiki', url: 'https://wiki.example.org/v2' })
+    expect(await screen.findByRole('link', { name: 'Ouvrir le site' })).toHaveAttribute('href', 'https://wiki.example.org/v2')
+  })
+
+  it('déplacer un document le range dans un autre répertoire et le garde ouvert', async () => {
+    const calls = setup({ at: '/documentation?doc=architecture/principes' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Déplacer' }))
+    const dialog = screen.getByRole('dialog', { name: 'Déplacer « Principes »' })
+    const target = within(dialog).getByLabelText('Vers le répertoire')
+    // Le répertoire actuel n'est pas proposé.
+    expect(within(target).getAllByRole('option').map((o) => o.textContent)).toEqual(['Racine de la documentation', 'Vide'])
+    await userEvent.selectOptions(target, 'vide')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Déplacer' }))
+    await waitFor(() => expect(address()).toBe('/documentation?doc=vide%2Fprincipes'))
+    expect(JSON.parse(calls.find((c) => c.path === `${BASE}/deplacements`)!.body!)).toEqual({
+      id: 'architecture/principes',
+      directory: 'vide',
+    })
+  })
+
+  it('supprimer un document demande confirmation, puis montre son répertoire', async () => {
+    const calls = setup({ at: '/documentation?doc=architecture/principes' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Supprimer' }))
+    const dialog = screen.getByRole('dialog', { name: 'Supprimer le document' })
+    expect(within(dialog).getByText(/Supprimer le document « Principes » \?/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Supprimer' }))
+    await waitFor(() => expect(address()).toBe('/documentation?dir=architecture'))
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/documents/architecture/principes`)).toBe(true)
+    await waitFor(() => expect(within(screen.getByRole('tree')).queryByRole('treeitem', { name: /^Principes/ })).not.toBeInTheDocument())
+  })
+})
+
+describe('Espace Documentation — répertoires (ticket ecd59686)', () => {
+  it('créer un répertoire dans le répertoire regardé', async () => {
+    const calls = setup({ at: '/documentation?dir=architecture' })
+    await item(/^Principes/)
+    await userEvent.click(screen.getByRole('button', { name: '+ Répertoire' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouveau répertoire' })
+    await userEvent.type(within(dialog).getByLabelText('Nom'), 'Guides métier')
+    expect(within(dialog).getByLabelText('Dans le répertoire')).toHaveValue('architecture')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Créer' }))
+    await waitFor(() => expect(address()).toBe('/documentation?dir=architecture%2Fguides-metier'))
+    expect(JSON.parse(calls.find((c) => c.path === `${BASE}/repertoires`)!.body!)).toEqual({
+      parent: 'architecture',
+      slug: 'guides-metier',
+      title: 'Guides métier',
+    })
+    expect(await screen.findByRole('heading', { level: 2, name: 'Guides métier' })).toBeInTheDocument()
+    expect(screen.getByText('Ce répertoire est vide.')).toBeInTheDocument()
+  })
+
+  it('renommer un répertoire change son nom affiché', async () => {
+    const calls = setup({ at: '/documentation?dir=architecture' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Renommer' }))
+    const dialog = screen.getByRole('dialog', { name: 'Renommer le répertoire' })
+    const name = within(dialog).getByLabelText('Nom')
+    await userEvent.clear(name)
+    await userEvent.type(name, 'Urbanisme')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Renommer' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Urbanisme' })).toBeInTheDocument()
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(put.path).toBe(`${BASE}/repertoires/architecture`)
+    expect(JSON.parse(put.body!)).toEqual({ title: 'Urbanisme' })
+  })
+
+  it('supprimer un répertoire non vide dit ce qu’il emporte et demande confirmation', async () => {
+    const calls = setup({ at: '/documentation?dir=architecture' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Supprimer' }))
+    const dialog = screen.getByRole('dialog', { name: 'Supprimer le répertoire' })
+    expect(within(dialog).getByText(/« Architecture » n’est pas vide/)).toBeInTheDocument()
+    expect(within(dialog).getByText('2 documents')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Supprimer le répertoire et son contenu' }))
+    await waitFor(() => expect(address()).toBe('/documentation'))
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/repertoires/architecture?recursive=true`)).toBe(true)
+  })
+
+  it('un répertoire vide se supprime sur une simple confirmation', async () => {
+    const calls = setup({ at: '/documentation?dir=vide' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Supprimer' }))
+    const dialog = screen.getByRole('dialog', { name: 'Supprimer le répertoire' })
+    expect(within(dialog).getByText(/Il est vide/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Supprimer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === `${BASE}/repertoires/vide`)).toBe(true))
+  })
+})
+
+describe('Espace Documentation — droits (ticket ecd59686)', () => {
+  it('sans le droit d’écrire : on lit, rien ne se crée ni ne se modifie', async () => {
+    setup({ capabilities: ['documentation:read'], at: '/documentation?doc=architecture/principes' })
+    expect(await screen.findByLabelText('lecture Principes')).toBeInTheDocument()
+    for (const name of ['+ Document', '+ Lien externe', '+ Répertoire', 'Modifier', 'Déplacer', 'Supprimer']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    }
+  })
+
+  it('sans le droit d’écrire, un espace vide ne propose pas de créer', async () => {
+    setup({ capabilities: ['documentation:read'], directories: [], documents: [] })
+    expect(await screen.findByText('Cet espace n’a pas encore de documentation.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '+ Document' })).not.toBeInTheDocument()
+  })
+})

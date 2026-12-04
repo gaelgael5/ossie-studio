@@ -517,6 +517,16 @@ ERROR_CODES: tuple[str, ...] = (
     "documentation_directory_not_found",
     "documentation_directory_exists",
     "documentation_directory_not_empty",
+    # Problèmes vus à la lecture de `documentation/` (fichiers écrits à la main).
+    "documentation_link_unreadable",
+    "documentation_annex_invalid",
+    "documentation_annex_orphan",
+    "documentation_slug_duplicate",
+    "documentation_file_unknown",
+    "documentation_name_invalid",
+    "documentation_directory_name_invalid",
+    "documentation_directory_too_deep",
+    "documentation_directory_unreadable",
     # Contrats d'import, page « Connecteurs Imports » du menu Réglages (ticket 7b164d3f).
     "import_contract_not_found",
     "import_contract_in_use",
