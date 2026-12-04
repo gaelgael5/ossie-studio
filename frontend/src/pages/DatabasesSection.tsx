@@ -37,9 +37,11 @@ function DbEnginePopup({
   const [nsKeyFile, setNsKeyFile] = useState('')
   const [nsPassphrase, setNsPassphrase] = useState('')
 
+  // Les secrets que la personne peut choisir (ticket 8b109524) : les secrets partagés et,
+  // pour l'administrateur des secrets, tous les secrets sans propriétaire.
   const secrets = useQuery({
-    queryKey: ['secrets', spec.secret_category],
-    queryFn: () => api.listSecrets(spec.secret_category),
+    queryKey: ['secrets', 'choices', spec.secret_category],
+    queryFn: () => api.listSecretChoices(spec.secret_category, 'application'),
   })
   const engineSecrets = secrets.data?.secrets ?? []
   const isKeyfile = spec.secret_kind === 'keyfile'

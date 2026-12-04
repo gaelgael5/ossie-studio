@@ -112,10 +112,14 @@ function setup(
     detail?: Record<string, unknown>
     tester?: { status: number; body: unknown }
     run?: { status: number; body: unknown }
+    /** Les capacités de la personne ; par défaut, elle administre les secrets. */
+    capabilities?: string[]
+    /** Les secrets qu'elle peut choisir en plus de ceux de l'administrateur (ticket 8b109524). */
+    choices?: Record<string, unknown>[]
   } = {},
 ) {
   let detail: Record<string, unknown> = { ...DETAIL, ...options.detail }
-  const created: { slug: string; label: string; category: string }[] = []
+  const created: { slug: string; label: string; category: string; mine: boolean }[] = []
   const calls: Call[] = []
   vi.stubGlobal(
     'fetch',
@@ -124,19 +128,20 @@ function setup(
       calls.push({ method, path, body: init?.body })
       let body: unknown = {}
       let status = 200
-      if (path === '/api/session') body = { capabilities: ['secrets:read', 'secrets:write'] }
-      else if (path === '/api/secrets' && method === 'POST') {
+      if (path === '/api/session') body = { capabilities: options.capabilities ?? ['secrets:read', 'secrets:write'] }
+      else if ((path === '/api/secrets' || path === '/api/me/secrets') && method === 'POST') {
         const sent = JSON.parse(String(init?.body))
-        created.push({ slug: sent.slug, label: sent.label, category: sent.category })
+        created.push({ slug: sent.slug, label: sent.label, category: sent.category, mine: path === '/api/me/secrets' })
         body = { slug: sent.slug }
-      } else if (path === '/api/secrets')
+      } else if (path === '/api/me/secrets/choices?usage=person')
         body = {
           secrets: [
             { slug: 'jeton-pays', label: 'Jeton pays', category: 'api_token', updated_at: '', used_by: 0 },
             { slug: 'forge', label: 'Forge', category: 'github', updated_at: '', used_by: 0 },
             { slug: 'cle-pays', label: 'Clé pays', category: 'api_key', updated_at: '', used_by: 0 },
             { slug: 'client-pays', label: 'Client pays', category: 'api_oauth2_client', updated_at: '', used_by: 0 },
-            ...created.map((s) => ({ ...s, updated_at: '', used_by: 0 })),
+            ...(options.choices ?? []),
+            ...created.map((s) => ({ ...s, updated_at: '' })),
           ],
           categories: {
             api_token: 'Jeton d’API (Bearer)',
@@ -348,20 +353,22 @@ describe('Imports — format « API REST » (ticket cca4fc61)', () => {
     expect(screen.getByText('Exemple enregistré : la dernière réponse gardée (120 octets).')).toBeInTheDocument()
   })
 
-  it('secret supprimé depuis : averti, « Tester » désactivé ; l’import refusé par le serveur est dit', async () => {
+  it('secret supprimé ou plus accessible : averti, « Tester » désactivé ; l’import refusé par le serveur est dit', async () => {
     setup({
       detail: { secret: 'disparu', secret_missing: true, secret_category: null },
       run: { status: 409, body: { error: 'import_rest_secret_missing', error_args: { secret: 'disparu' } } },
     })
     const user = userEvent.setup()
-    expect(await screen.findByText(/Le secret « disparu » n’existe plus/)).toBeInTheDocument()
+    expect(await screen.findByText(/Le secret « disparu » n’existe plus ou ne vous est pas accessible/)).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Secret' })).toHaveValue('disparu')
-    expect(screen.getByRole('option', { name: 'disparu (supprimé)' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'disparu (indisponible)' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Tester' })).toBeDisabled()
     await user.click(screen.getByRole('tab', { name: /Template JSLT/ }))
     await user.click(screen.getByRole('button', { name: 'Importer depuis l’API' }))
     expect(
-      await screen.findByText('Le secret « disparu » n’existe plus : aucun appel n’est parti, rien n’est importé.'),
+      await screen.findByText(
+        'Le secret « disparu » n’existe plus ou ne vous est pas accessible : aucun appel n’est parti, rien n’est importé.',
+      ),
     ).toBeInTheDocument()
   })
 
@@ -400,6 +407,40 @@ describe('Imports — format « API REST » (ticket cca4fc61)', () => {
     await user.selectOptions(within(screen.getByRole('group', { name: 'Nouveau secret' })).getByLabelText('Type de secret'), 'api_basic')
     expect(within(screen.getByRole('group', { name: 'Nouveau secret' })).getByLabelText('Identifiant')).toBeInTheDocument()
     expect(within(screen.getByRole('group', { name: 'Nouveau secret' })).getByLabelText('Mot de passe')).toBeInTheDocument()
+  })
+})
+
+// Propriétaire et partage des secrets (ticket 8b109524) : l'import est fait au nom de la
+// personne. Elle y choisit ses secrets et les secrets partagés ; « + » lui crée un secret à
+// elle, sans capacité.
+describe('Imports par API — les secrets de la personne (ticket 8b109524)', () => {
+  it('sans administrer les secrets : ses secrets et les secrets partagés au choix ; « + » crée un secret à elle', async () => {
+    const calls = setup({
+      capabilities: [],
+      detail: { secret: '', secret_category: null },
+      choices: [
+        { slug: 'jeton-ana', label: 'Mon jeton', category: 'api_token', updated_at: '', mine: true, shared: false },
+        { slug: 'commun', label: 'Jeton commun', category: 'api_token', updated_at: '', mine: false, shared: true },
+      ],
+    })
+    const user = userEvent.setup()
+    expect(await screen.findByRole('option', { name: 'Mon jeton (jeton-ana) — à moi' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Jeton commun (commun) — partagé' })).toBeInTheDocument()
+    // Les secrets de l'administrateur gardent leur nom seul.
+    expect(screen.getByRole('option', { name: 'Jeton pays (jeton-pays)' })).toBeInTheDocument()
+    expect(calls.some((c) => c.path === '/api/secrets')).toBe(false)
+
+    await user.click(screen.getByRole('button', { name: 'Nouveau secret' }))
+    const fieldset = screen.getByRole('group', { name: 'Nouveau secret' })
+    await user.type(within(fieldset).getByLabelText('Libellé'), 'Jeton régions')
+    await user.type(within(fieldset).getByLabelText('Jeton'), 'tres-secret-123')
+    await user.click(within(fieldset).getByRole('button', { name: 'Créer et sélectionner' }))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Secret' })).toHaveValue('jeton-regions'))
+    const post = calls.find((c) => c.method === 'POST' && c.path === '/api/me/secrets')!
+    expect(JSON.parse(String(post.body))).toMatchObject({ slug: 'jeton-regions', category: 'api_token', value: 'tres-secret-123' })
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/secrets')).toBe(false)
+    expect(await screen.findByRole('option', { name: 'Jeton régions (jeton-regions) — à moi' })).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('tres-secret-123')
   })
 })
 

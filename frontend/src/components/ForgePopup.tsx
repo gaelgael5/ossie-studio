@@ -39,11 +39,15 @@ export function ForgePopup({
   const ns = useLabelSlug()
   const [nsValue, setNsValue] = useState('')
 
+  // Les secrets que la personne peut choisir (ticket 8b109524) : les secrets partagés et,
+  // pour l'administrateur des secrets, tous les secrets sans propriétaire.
   const secrets = useQuery({
-    queryKey: ['secrets', spec.secret_category],
-    queryFn: () => api.listSecrets(spec.secret_category),
+    queryKey: ['secrets', 'choices', spec.secret_category],
+    queryFn: () => api.listSecretChoices(spec.secret_category, 'application'),
   })
   const forgeSecrets = secrets.data?.secrets ?? []
+  // Le secret en place, s'il n'est pas (ou plus) au choix : montré par son slug, gardé tel quel.
+  const keptSecret = secretSlug && !forgeSecrets.some((s) => s.slug === secretSlug) ? secretSlug : ''
 
   const create = useMutation({
     mutationFn: () =>
@@ -135,6 +139,7 @@ export function ForgePopup({
                   {s.label} ({s.slug})
                 </option>
               ))}
+              {keptSecret ? <option value={keptSecret}>{keptSecret}</option> : null}
             </select>
             <button type="button" className="btn" onClick={() => setShowNewSecret((v) => !v)}>
               +

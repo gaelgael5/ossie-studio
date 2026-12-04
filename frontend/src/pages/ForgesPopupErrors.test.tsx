@@ -53,7 +53,7 @@ function setup() {
         body = { error: 'connection_in_use', error_args: { spaces: 'Ossie' } }
       } else if (path === '/api/connections') body = { connections: [EXISTING] }
       else if (path === '/api/connections/forges') body = { forges: [GITLAB] }
-      else if (path.startsWith('/api/secrets')) body = { secrets: [{ slug: 'gl', label: 'Jeton GitLab', category: 'gitlab' }] }
+      else if (path.startsWith('/api/me/secrets/choices')) body = { secrets: [{ slug: 'gl', label: 'Jeton GitLab', category: 'gitlab' }] }
       else if (path === '/api/db-connections') body = { connections: [] }
       else if (path === '/api/db-connections/engines') body = { engines: [ENGINE] }
       return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })

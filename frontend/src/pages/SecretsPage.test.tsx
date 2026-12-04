@@ -1,12 +1,14 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SecretsPage } from './SecretsPage'
+import { MySecretsPage, SecretsPage } from './SecretsPage'
 
 const LIST = {
-  secrets: [{ slug: 'gh-ci', label: 'Jeton CI', category: 'github', updated_at: '2026-01-01T00:00:00Z', used_by: 0 }],
+  secrets: [
+    { slug: 'gh-ci', label: 'Jeton CI', category: 'github', updated_at: '2026-01-01T00:00:00Z', used_by: 0, shared: false },
+  ],
   categories: { github: 'GitHub' },
   category_inputs: { github: 'masked' },
 }
@@ -25,13 +27,11 @@ function mockApi() {
   return calls
 }
 
-function renderPage() {
+function renderPage(page = <SecretsPage />) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <SecretsPage />
-      </MemoryRouter>
+      <MemoryRouter>{page}</MemoryRouter>
     </QueryClientProvider>,
   )
 }
@@ -121,5 +121,114 @@ describe('SecretsPage — client OAuth2 (ticket 9f2bbf44)', () => {
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]).toMatchObject({ category: 'api_oauth2_client', username: 'client-id', value: 'secret-du-client' })
+  })
+})
+
+// Propriétaire et partage des secrets (ticket 8b109524).
+describe('SecretsPage — partage par l’administrateur (ticket 8b109524)', () => {
+  it('la case « Partagé avec tous » partage le secret, puis retire le partage', async () => {
+    let shared = false
+    const sent: { path: string; body: unknown }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body))
+          sent.push({ path, body })
+          shared = body.shared
+        }
+        const list = { ...LIST, secrets: [{ ...LIST.secrets[0], shared }] }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(list)) })
+      }),
+    )
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByRole('columnheader', { name: 'Partage' })).toBeInTheDocument()
+    const box = screen.getByRole('checkbox', { name: 'Partagé avec tous' })
+    expect(box).not.toBeChecked()
+    await user.click(box)
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Partagé avec tous' })).toBeChecked())
+    await user.click(screen.getByRole('checkbox', { name: 'Partagé avec tous' }))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Partagé avec tous' })).not.toBeChecked())
+    expect(sent).toEqual([
+      { path: '/api/secrets/gh-ci/shared', body: { shared: true } },
+      { path: '/api/secrets/gh-ci/shared', body: { shared: false } },
+    ])
+  })
+})
+
+describe('MySecretsPage — « Mes secrets » (ticket 8b109524)', () => {
+  const MINE = {
+    secrets: [{ slug: 'jeton-ana', label: 'Mon jeton', category: 'api_token', updated_at: '', shared: false }],
+    categories: { api_token: 'Jeton d’API (Bearer)', api_key: 'Clé d’API (en-tête ou paramètre)' },
+    category_inputs: { api_token: 'masked', api_key: 'masked' },
+  }
+
+  function mockMine(secrets = MINE.secrets) {
+    const calls: { method: string; path: string; body?: unknown }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+        const body = method === 'GET' ? { ...MINE, secrets } : {}
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }),
+    )
+    return calls
+  }
+
+  it('la personne voit ses secrets, sans « Utilisé par » ni partage, par sa propre API', async () => {
+    const calls = mockMine()
+    renderPage(<MySecretsPage />)
+    expect(await screen.findByRole('heading', { name: 'Mes secrets' })).toBeInTheDocument()
+    expect(await screen.findByText('jeton-ana')).toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: 'Utilisé par' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: 'Partage' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    // Une page personnelle : pas de fil d'Ariane des réglages.
+    expect(screen.queryByRole('link', { name: 'Réglages' })).not.toBeInTheDocument()
+    expect(calls.map((c) => c.path)).toEqual(['/api/me/secrets'])
+  })
+
+  it('créer, renommer, remplacer la valeur et supprimer passent par « Mes secrets »', async () => {
+    const calls = mockMine()
+    const user = userEvent.setup()
+    renderPage(<MySecretsPage />)
+    await user.click(await screen.findByRole('button', { name: /Nouveau secret/ }))
+    // Seules les catégories qu'une personne peut posséder sont proposées (celles de l'API).
+    expect(within(screen.getByLabelText('Catégorie')).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Jeton d’API (Bearer)',
+      'Clé d’API (en-tête ou paramètre)',
+    ])
+    await user.type(screen.getByLabelText('Libellé', { selector: '#secret-label' }), 'Jeton régions')
+    await user.type(screen.getByLabelText('Valeur'), 'tres-secret-123')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    expect(calls.find((c) => c.method === 'POST')).toMatchObject({
+      path: '/api/me/secrets',
+      body: { slug: 'jeton-regions', label: 'Jeton régions', category: 'api_token', value: 'tres-secret-123' },
+    })
+
+    await user.type(screen.getByLabelText('Nouvelle valeur'), 'autre-valeur')
+    await user.click(screen.getByRole('button', { name: 'Remplacer' }))
+    await user.click(screen.getByRole('button', { name: 'Renommer' }))
+    await user.click(screen.getByRole('button', { name: 'Supprimer' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmer la suppression' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true))
+    const written = calls.filter((c) => c.method !== 'GET' && c.method !== 'POST').map((c) => `${c.method} ${c.path}`)
+    expect(written).toEqual([
+      'PUT /api/me/secrets/jeton-ana/value',
+      'PUT /api/me/secrets/jeton-ana/label',
+      'DELETE /api/me/secrets/jeton-ana',
+    ])
+    expect(calls.every((c) => c.path.startsWith('/api/me/secrets'))).toBe(true)
+    expect(document.body.textContent).not.toContain('tres-secret-123')
+  })
+
+  it('sans secret : le mot qui le dit', async () => {
+    mockMine([])
+    renderPage(<MySecretsPage />)
+    expect(await screen.findByText('Vous n’avez encore aucun secret.')).toBeInTheDocument()
   })
 })

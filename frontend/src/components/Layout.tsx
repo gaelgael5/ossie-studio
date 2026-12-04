@@ -149,6 +149,7 @@ const OUTSIDE_BRANCH_PREFIXES = [
   ...SETTINGS_NAV.filter((item) => !item.branch).map((item) => item.prefix),
   ...ABOUT_NAV.map((item) => item.prefix),
   '/agent-connections',
+  '/mes-secrets',
   '/oauth/consent',
 ]
 
@@ -353,6 +354,9 @@ function AppNav({
               </Link>
               <Link to="/agent-connections" role="menuitem" onClick={() => setUserOpen(false)}>
                 {t('navAgentConnections')}
+              </Link>
+              <Link to="/mes-secrets" role="menuitem" onClick={() => setUserOpen(false)}>
+                {t('navMySecrets')}
               </Link>
               {hasSettings ? (
                 <Link to={SETTINGS_PATH} role="menuitem" onClick={() => setUserOpen(false)}>

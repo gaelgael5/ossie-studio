@@ -4215,6 +4215,39 @@ function documentationIdPath(id: string): string {
   return id.split('/').map(encodeURIComponent).join('/')
 }
 
+/** Un secret tel que l'API le rend : jamais sa valeur. `shared` : partagé avec tout le monde
+ * par l'administrateur (ticket 8b109524). */
+export type SecretRow = {
+  slug: string
+  label: string
+  category: string
+  updated_at: string
+  shared: boolean
+}
+
+type SecretCatalog = {
+  categories: Record<string, string>
+  category_inputs: Record<string, string>
+}
+
+/** Ce qu'il faut pour créer un secret. */
+export type SecretCreateBody = {
+  slug: string
+  label: string
+  category: string
+  value?: string
+  key_file?: string
+  passphrase?: string
+  /** Catégories « user_token » (Listmonk) : l'utilisateur d'API ; `value` porte le jeton. */
+  username?: string
+  verify?: { engine: string; params: Record<string, string> }
+}
+
+type SecretCreated = { slug: string; identity?: string; server_version?: string }
+
+const secretValueBody = (value: string, username?: string) =>
+  JSON.stringify(username === undefined ? { value } : { value, username })
+
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
   // Fichier statique produit au build de l'image de l'interface, servi à côté du bundle.
@@ -4319,45 +4352,55 @@ export const api = {
     apiFetch<{ valid: boolean }>('/api/auth/password/check', { method: 'POST', body: JSON.stringify({ token }) }),
   resetPassword: (token: string, password: string) =>
     apiFetch<{ ok: boolean }>('/api/auth/password/reset', { method: 'POST', body: JSON.stringify({ token, password }) }),
+  // Les secrets sans propriétaire, gérés par l'administrateur des secrets.
   listSecrets: (category?: string) =>
-    apiFetch<{
-      secrets: {
-        slug: string
-        label: string
-        category: string
-        updated_at: string
-        used_by: number
-      }[]
-      categories: Record<string, string>
-      category_inputs: Record<string, string>
-    }>(`/api/secrets${category ? `?category=${encodeURIComponent(category)}` : ''}`),
-  createSecret: (body: {
-    slug: string
-    label: string
-    category: string
-    value?: string
-    key_file?: string
-    passphrase?: string
-    /** Catégories « user_token » (Listmonk) : l'utilisateur d'API ; `value` porte le jeton. */
-    username?: string
-    verify?: { engine: string; params: Record<string, string> }
-  }) =>
-    apiFetch<{ slug: string; identity?: string; server_version?: string }>('/api/secrets', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+    apiFetch<SecretCatalog & { secrets: (SecretRow & { used_by: number })[] }>(
+      `/api/secrets${category ? `?category=${encodeURIComponent(category)}` : ''}`,
+    ),
+  createSecret: (body: SecretCreateBody) =>
+    apiFetch<SecretCreated>('/api/secrets', { method: 'POST', body: JSON.stringify(body) }),
   replaceSecretValue: (slug: string, value: string, username?: string) =>
     apiFetch(`/api/secrets/${encodeURIComponent(slug)}/value`, {
       method: 'PUT',
-      body: JSON.stringify(username === undefined ? { value } : { value, username }),
+      body: secretValueBody(value, username),
     }),
   updateSecretLabel: (slug: string, label: string) =>
     apiFetch(`/api/secrets/${encodeURIComponent(slug)}/label`, {
       method: 'PUT',
       body: JSON.stringify({ label }),
     }),
+  /** Partage un secret avec tout le monde, ou retire ce partage (ticket 8b109524). */
+  setSecretShared: (slug: string, shared: boolean) =>
+    apiFetch<SecretRow>(`/api/secrets/${encodeURIComponent(slug)}/shared`, {
+      method: 'PUT',
+      body: JSON.stringify({ shared }),
+    }),
   deleteSecret: (slug: string) =>
     apiFetch(`/api/secrets/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
+  // « Mes secrets » (ticket 8b109524) : ceux de la personne connectée, sans capacité.
+  listMySecrets: () => apiFetch<SecretCatalog & { secrets: SecretRow[] }>('/api/me/secrets'),
+  createMySecret: (body: SecretCreateBody) =>
+    apiFetch<SecretCreated>('/api/me/secrets', { method: 'POST', body: JSON.stringify(body) }),
+  replaceMySecretValue: (slug: string, value: string, username?: string) =>
+    apiFetch(`/api/me/secrets/${encodeURIComponent(slug)}/value`, {
+      method: 'PUT',
+      body: secretValueBody(value, username),
+    }),
+  updateMySecretLabel: (slug: string, label: string) =>
+    apiFetch(`/api/me/secrets/${encodeURIComponent(slug)}/label`, {
+      method: 'PUT',
+      body: JSON.stringify({ label }),
+    }),
+  deleteMySecret: (slug: string) =>
+    apiFetch(`/api/me/secrets/${encodeURIComponent(slug)}`, { method: 'DELETE' }),
+  /** Les secrets qu'un écran propose au choix (ticket 8b109524). `usage` « person » : pour un
+   * usage fait au nom de la personne (les siens, les secrets partagés et, pour l'administrateur,
+   * les secrets sans propriétaire) ; « application » : pour un objet réglé en administration,
+   * qui ne prend qu'un secret sans propriétaire (les mêmes, sans les siens). */
+  listSecretChoices: (category?: string, usage: 'person' | 'application' = 'person') =>
+    apiFetch<SecretCatalog & { secrets: (SecretRow & { mine: boolean })[] }>(
+      `/api/me/secrets/choices?usage=${usage}${category ? `&category=${encodeURIComponent(category)}` : ''}`,
+    ),
 
   listConnections: () =>
     apiFetch<{ connections: Connection[] }>('/api/connections'),

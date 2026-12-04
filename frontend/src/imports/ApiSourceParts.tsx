@@ -16,20 +16,23 @@ import type { RestAuth } from './restRequest'
 // Ce que les formats d'API de l'onglet Imports partagent : « API REST » (ticket cca4fc61)
 // et « GraphQL » (ticket 28032759). Le secret se choisit (ou se crée sur place, comme sur
 // les autres écrans) ; l'écran n'en connaît que la référence, le curl l'écrit `***`.
+// L'import est fait au nom de la personne (ticket 8b109524) : elle y choisit ses secrets, les
+// secrets partagés et, si elle administre les secrets, les secrets sans propriétaire ; « + »
+// crée un secret à elle (un secret sans propriétaire pour qui administre les secrets).
 // « Tester » demande l'appel au SERVEUR (jamais depuis le navigateur). Clé d'API et client
 // OAuth2 (ticket 9f2bbf44) : leurs réglages non secrets se font sous le secret
 // (`ApiAuthFields`) et vont dans la déclaration ; le jeton OAuth2 est demandé par le
 // serveur, jamais par le navigateur.
 
-const SECRETS_QUERY = ['secrets', 'import-rest']
+const SECRETS_QUERY = ['secrets', 'choices', 'import-rest']
 const USER_TOKEN = 'user_token'
 
 /** Les secrets utilisables (catégories que l'appel sait porter : Bearer, Basic, clé d'API,
  * client OAuth2), celui choisi, l'authentification qu'il porte (pour le curl et les
- * réglages), et s'il a disparu. */
+ * réglages), et s'il a disparu ou n'est pas accessible à la personne. */
 export function useApiSecret(detail: ReferentielImportDetail, secret: string) {
   const usable = detail.secret_categories ?? {}
-  const secrets = useQuery({ queryKey: SECRETS_QUERY, queryFn: () => api.listSecrets(), retry: false })
+  const secrets = useQuery({ queryKey: SECRETS_QUERY, queryFn: () => api.listSecretChoices(), retry: false })
   const choices = (secrets.data?.secrets ?? []).filter((s) => s.category in usable)
   const chosen = choices.find((s) => s.slug === secret)
   /** L'authentification que porte un secret (`category` : celle d'un secret tout juste créé,
@@ -71,8 +74,12 @@ export function ApiSecretSelect({
 }) {
   const { t } = useTranslation()
   const id = useId()
-  const session = useSession()
-  const canCreateSecret = sessionCapabilities(session.data).includes('secrets:write')
+  /** À qui est le secret proposé : à la personne, ou partagé par l'administrateur. */
+  const named = (s: ApiSecret['choices'][number]) => {
+    const name = `${s.label} (${s.slug})`
+    if (s.mine) return t('secretChoiceMine', { name })
+    return s.shared ? t('secretChoiceShared', { name }) : name
+  }
   return (
     <div className="field">
       <label className="field-label" htmlFor={`${id}-secret`}>
@@ -88,16 +95,18 @@ export function ApiSecretSelect({
         >
           <option value="">{t('refImportRestSecretNone')}</option>
           {state.choices.map((s) => (
-            <option key={s.slug} value={s.slug}>{`${s.label} (${s.slug})`}</option>
+            <option key={s.slug} value={s.slug}>
+              {named(s)}
+            </option>
           ))}
           {state.secret && !state.chosen ? (
-            // Le secret désigné, hors de la liste : supprimé, ou secrets illisibles.
+            // Le secret désigné, hors de la liste : supprimé, ou pas accessible à la personne.
             <option value={state.secret}>
               {state.missing ? t('refImportRestSecretGone', { secret: state.secret }) : state.secret}
             </option>
           ) : null}
         </select>
-        {!readOnly && canCreateSecret ? (
+        {!readOnly ? (
           <button
             type="button"
             className="btn"
@@ -136,6 +145,10 @@ export function ApiSecretPanel({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const id = useId()
+  const session = useSession()
+  // Qui administre les secrets crée, comme avant, un secret sans propriétaire ; les autres
+  // créent un secret à eux (« Mes secrets »).
+  const admin = sessionCapabilities(session.data).includes('secrets:write')
   const pair = useLabelSlug()
   const [kind, setKind] = useState('api_token')
   const [username, setUsername] = useState('')
@@ -146,7 +159,7 @@ export function ApiSecretPanel({
   const labels = secretLabels(auth)
   const create = useMutation({
     mutationFn: () =>
-      api.createSecret({
+      (admin ? api.createSecret : api.createMySecret)({
         slug: pair.finalSlug,
         label: pair.label.trim(),
         category: kind,
