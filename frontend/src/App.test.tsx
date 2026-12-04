@@ -1106,6 +1106,26 @@ test('réglages : plus de menu dans le bandeau, un lien du menu de l’utilisate
   expect(within(screen.getByRole('region', { name: 'Connexions et intégrations' })).getByRole('link', { name: /^Secrets/ })).toHaveAttribute('href', '/secrets')
 })
 
+test('menu de l’utilisateur : bloc « À propos » avec Historique et Licences, qui ne sont pas des réglages (04/12/2026)', async () => {
+  await i18n.changeLanguage('fr')
+  mockFetch({
+    '/api/session': {
+      body: {
+        bootstrap_required: false,
+        authenticated: true,
+        user: { email: 'gael@example.org', role: 'admin' },
+        capabilities: [...ADMIN_CAPS, 'audit:read'],
+      },
+    },
+  })
+  renderAt('/')
+  await userEvent.setup().click(await screen.findByRole('button', { name: /gael@example\.org/ }))
+  const menu = screen.getByRole('menu')
+  expect(within(menu).getByText('À propos')).toBeInTheDocument()
+  expect(within(menu).getByRole('menuitem', { name: 'Historique' })).toHaveAttribute('href', '/historique')
+  expect(within(menu).getByRole('menuitem', { name: 'Licences' })).toHaveAttribute('href', '/licences')
+})
+
 test('réglages : Paramètres s’ouvre en place sous sa tuile ; l’ancienne adresse y mène (04/12/2026)', async () => {
   await i18n.changeLanguage('fr')
   mockFetch({

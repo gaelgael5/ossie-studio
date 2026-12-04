@@ -21,7 +21,8 @@ import { SignupSettingsPage } from './SignupSettingsPage'
 // 04/12/2026 : « Enlève le menu Réglages. Le lien est désormais présent dans le menu de
 // l'utilisateur. Ça amène sur une page de paramétrage qui contiendra tous les items de
 // paramétrage »). Chacun n'apparaît qu'à qui a le droit de le lire ; une rubrique vide
-// n'apparaît pas. Les Licences sont ouvertes à tous : la page n'est jamais vide.
+// n'apparaît pas. Historique et Licences n'en sont pas : bloc « À propos » du menu de
+// l'utilisateur.
 //
 // Puis (même jour) : « quand je clique sur Paramètres je voudrais que les paramètres
 // s'affichent en dessous ; pareil pour Inscriptions et Serveur de mail, Connecteurs
@@ -56,6 +57,7 @@ export function SettingsPage() {
         subtitle={t('settingsHubSubtitle')}
       />
       <div className="page-body stack">
+        {visible.length === 0 ? <div className="empty-note">{t('settingsHubEmpty')}</div> : null}
         {SETTINGS_GROUPS.map((group) => {
           const items = visible.filter((item) => item.group === group)
           if (items.length === 0) return null

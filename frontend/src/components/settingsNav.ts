@@ -37,6 +37,17 @@ export function settingsSectionPath(section: string): string {
   return `${SETTINGS_PATH}?section=${encodeURIComponent(section)}`
 }
 
+/**
+ * Bloc « À propos » du menu de l'utilisateur : ce ne sont pas des réglages (Gael,
+ * 04/12/2026 : « Historique et Licences, ce n'est pas des réglages ; dans le menu
+ * utilisateur ajoute un bloc À propos et tu mets les deux éléments dedans »).
+ */
+export const ABOUT_NAV: NavItem[] = [
+  { key: 'navHistory', to: '/historique', capability: 'audit:read', prefix: '/historique' },
+  // Licences des composants embarqués (ticket d66ecb98) : ouverte à tous.
+  { key: 'navLicences', to: '/licences', prefix: '/licences' },
+]
+
 // Tous les réglages, dans l'ordre de la page « Réglages » ; chacun n'y paraît que pour
 // qui a le droit de le lire.
 export const SETTINGS_NAV: SettingsItem[] = [
@@ -45,9 +56,6 @@ export const SETTINGS_NAV: SettingsItem[] = [
   { key: 'navMailServer', to: '/serveur-mail', capability: 'settings:read', prefix: '/serveur-mail', group: 'application', section: 'serveur-mail' },
   // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
   { key: 'navSignup', to: '/inscriptions', capability: 'settings:read', prefix: '/inscriptions', group: 'application', section: 'inscriptions' },
-  { key: 'navHistory', to: '/historique', capability: 'audit:read', prefix: '/historique', group: 'application' },
-  // Licences des composants embarqués (ticket d66ecb98) : ouverte à tous.
-  { key: 'navLicences', to: '/licences', prefix: '/licences', group: 'application' },
   { key: 'navUsers', to: '/users', capability: 'users:read', prefix: '/users', group: 'access' },
   { key: 'navTeams', to: '/teams', capability: 'users:read', prefix: '/teams', group: 'access' },
   { key: 'navProfiles', to: '/profiles', capability: 'profiles:read', prefix: '/profiles', group: 'access' },

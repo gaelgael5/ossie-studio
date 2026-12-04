@@ -7960,3 +7960,11 @@ body.split-dragging {
 .settings-back {
   margin-bottom: 8px;
 }
+/* Titre d'un bloc du menu de l'utilisateur (« À propos », 04/12/2026). */
+.menu-section-title {
+  padding: 4px 12px 2px;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
