@@ -43,6 +43,7 @@ vi.mock('../components/MarkdownEditor', async () => {
 })
 
 const BASE = '/api/spaces/s1/branches/b1/cartographie'
+const THEMES = '/api/spaces/s1/branches/b1/themes/'
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12h20"/></svg>'
 const el = (name: string, label: string) => ({ name, kind: 'element', layer: 'business', label, definition: '', icon: ICON, attributes: [], relations: [], verbs: { out: '', in: '' } })
 const CATALOG = {
@@ -128,6 +129,8 @@ function setup(
     computed?: { property: string; mode: string }[]
     /** Objets en plus dans la liste (ticket c5a78542 : un objet d'un type `x-details: dmn`). */
     extraObjects?: Record<string, unknown>[]
+    /** Ce que le serveur refuse : créer l'objet, ou l'ajouter au thème (ticket 628de858). */
+    refuse?: 'objet' | 'theme'
   } = {},
 ) {
   const calls: Call[] = []
@@ -143,7 +146,15 @@ function setup(
       const method = init?.method ?? 'GET'
       calls.push({ method, path, body: init?.body as string | undefined })
       let body: unknown = {}
+      let status = 200
+      const refused = (error: string) => {
+        status = 409
+        body = { error, error_args: {}, detail: error }
+      }
       if (path === '/api/session') body = { authenticated: true, capabilities }
+      else if (options.refuse === 'objet' && path === `${BASE}/objets` && method === 'POST') refused('draft_conflict')
+      else if (options.refuse === 'theme' && path.startsWith(THEMES) && method === 'POST') refused('draft_conflict')
+      else if (path === `${THEMES}parcours-client`) body = { slug: 'parcours-client', label: 'Parcours client' }
       else if (path === `${BASE}/catalogue`) body = CATALOG
       else if (path === `${BASE}/types`) body = { readonly: false, types: TYPES }
       else if (path === `${BASE}/types/application` && method === 'PUT') body = { saved: true }
@@ -216,12 +227,16 @@ function setup(
         const [type, key] = path.split('/').slice(-2).map(decodeURIComponent)
         body = { ...PRISE, key, type, ref: `${type}/${key}`, name: `Fiche ${key}`, relations: { outgoing: [], incoming: [] } }
       }
-      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
   )
   function Shown() {
     const { key } = useParams()
     return <p>fiche {key}</p>
+  }
+  function Theme() {
+    const { slug } = useParams()
+    return <p>thème {slug}</p>
   }
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -231,6 +246,7 @@ function setup(
           <Route path="/cartographie/objets/nouveau" element={<CartoObjectPage />} />
           <Route path="/cartographie/objets/:type/:key" element={<CartoObjectPage />} />
           <Route path="/autre/:key" element={<Shown />} />
+          <Route path="/themes/:slug" element={<Theme />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -532,6 +548,83 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(await screen.findByRole('heading', { name: 'Fiche REL-ECRIT-COMMANDE' })).toBeInTheDocument()
   })
 
+  describe('ouverte depuis un thème (epic « Thèmes », ticket 628de858)', () => {
+    const FROM_THEME = '/cartographie/objets/nouveau?theme=parcours-client&retour=%2Fthemes%2Fparcours-client'
+    const REFERENCES = `${THEMES}parcours-client/references`
+    const fill = async () => {
+      const user = userEvent.setup()
+      await user.selectOptions(await screen.findByLabelText(/Type d’objet/), 'application')
+      await user.type(screen.getByLabelText(/^Clé/), 'APP-NOUVELLE')
+      await user.type(screen.getByLabelText(/^Nom/), 'Nouvelle application')
+      // La propriété obligatoire du type, sans quoi l'enregistrement est refusé à l'écran.
+      await user.click(await screen.findByRole('button', { name: 'Modifier criticite' }))
+      await user.click(screen.getByRole('radio', { name: 'haute' }))
+      // La fiche est complète : « Créer » s'active. On l'attend avant de cliquer.
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Créer' })).toBeEnabled())
+      return user
+    }
+    const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST').map((c) => c.path)
+    // Deux écritures à la suite, puis un changement d'écran : plus long qu'une étape
+    // ordinaire quand toute la suite tourne en parallèle.
+    const SLOW = { timeout: 3000 }
+
+    it('l’objet est créé à sa place, ajouté au thème, et l’on revient au thème (critère 1)', async () => {
+      const calls = setup(FROM_THEME)
+      // L'écran dit ce qui va se passer.
+      expect(await screen.findByText(/sera ajouté au thème « Parcours client »/)).toBeInTheDocument()
+      const user = await fill()
+      await user.click(screen.getByRole('button', { name: 'Créer' }))
+      // D'abord l'objet, à son emplacement habituel ; ensuite seulement sa référence.
+      await waitFor(() => expect(posts(calls)).toEqual([`${BASE}/objets`, REFERENCES]), SLOW)
+      expect(await screen.findByText('thème parcours-client', {}, SLOW)).toBeInTheDocument()
+      expect(JSON.parse(calls.find((c) => c.path === REFERENCES)!.body!)).toEqual({
+        references: [{ type: 'carto_objet', id: 'application/APP-NOUVELLE' }],
+      })
+    })
+
+    it('Annuler ne crée ni objet ni référence, et ramène au thème (critère 3)', async () => {
+      const calls = setup(FROM_THEME)
+      const user = await fill()
+      await user.click(screen.getByRole('button', { name: 'Annuler' }))
+      expect(await screen.findByText('thème parcours-client')).toBeInTheDocument()
+      expect(posts(calls)).toEqual([])
+    })
+
+    it('l’enregistrement refusé : aucune référence n’est ajoutée au thème (critère 4)', async () => {
+      const calls = setup(FROM_THEME, { refuse: 'objet' })
+      const user = await fill()
+      await user.click(screen.getByRole('button', { name: 'Créer' }))
+      await waitFor(() => expect(posts(calls)).toEqual([`${BASE}/objets`]))
+      // On reste sur l'écran de création, avec ce qui a été saisi.
+      expect(screen.getByLabelText(/^Clé/)).toHaveValue('APP-NOUVELLE')
+      expect(screen.queryByText('thème parcours-client')).not.toBeInTheDocument()
+      expect(posts(calls)).toEqual([`${BASE}/objets`])
+    })
+
+    it('l’objet est créé mais le thème refuse sa référence : sa fiche s’ouvre et le dit', async () => {
+      const calls = setup(FROM_THEME, { refuse: 'theme' })
+      const user = await fill()
+      await user.click(screen.getByRole('button', { name: 'Créer' }))
+      // Deux écritures puis la lecture de la fiche : chaque étape est attendue à part.
+      await waitFor(() => expect(posts(calls)).toEqual([`${BASE}/objets`, REFERENCES]), SLOW)
+      expect(await screen.findByRole('heading', { name: 'Fiche APP-NOUVELLE' }, SLOW)).toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent('n’a pas pu être ajouté au thème « Parcours client »')
+      expect(posts(calls)).toEqual([`${BASE}/objets`, REFERENCES])
+      // Le retour ramène au thème, d'où l'objet s'ajoute avec « Ajouter ».
+      await user.click(screen.getByRole('link', { name: '← Thèmes' }))
+      expect(await screen.findByText('thème parcours-client')).toBeInTheDocument()
+    })
+
+    it('hors d’un thème, rien ne change : pas de mention, pas de référence', async () => {
+      const calls = setup('/cartographie/objets/nouveau')
+      const user = await fill()
+      expect(screen.queryByText(/sera ajouté au thème/)).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Créer' }))
+      expect(await screen.findByRole('heading', { name: 'Fiche APP-NOUVELLE' })).toBeInTheDocument()
+      expect(posts(calls)).toEqual([`${BASE}/objets`])
+    })
+  })
+
   it('« Retour aux objets » ramène à la liste avec son filtre et sa recherche (bug 76a4d061)', async () => {
     setup('/cartographie/objets')
     await screen.findByRole('link', { name: 'Prise de commande' })
@@ -773,6 +866,43 @@ describe('Cartographie — fiche d’un objet (ticket 6f71bcba)', () => {
     expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
     // Ticket dc564209 : sans le droit de modifier, le lien vers la page du type reste.
     expect(screen.getByRole('link', { name: 'Modifier le type ↗' })).toBeInTheDocument()
+  })
+
+  it('« Ajouter dans un thème » dans l’en-tête de la fiche, même sans le droit de modifier l’objet (ticket c3b4d25d)', async () => {
+    const calls = setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      capabilities: ['cartographie:read', 'themes:write'],
+    })
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Ajouter dans un thème' }))
+    expect(await screen.findByRole('dialog', { name: 'Ajouter « Boutique en ligne » dans un thème' })).toBeInTheDocument()
+    // La fenêtre s'ouvre sur l'objet : son type et sa clé.
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.path === '/api/spaces/s1/branches/b1/themes/-/appartenances?type=carto_objet&id=application%2FAPP-BOUTIQUE',
+        ),
+      ).toBe(true),
+    )
+    // Toujours rien pour modifier l'objet.
+    expect(screen.queryByRole('button', { name: 'Modifier l’objet' })).not.toBeInTheDocument()
+  })
+
+  it('critère 4 (ticket c3b4d25d) : sans droit d’écriture sur les thèmes, la fiche n’a pas « Ajouter dans un thème »', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      capabilities: ['cartographie:read', 'cartographie:write', 'themes:read'],
+    })
+    await screen.findByRole('button', { name: 'Modifier l’objet' })
+    expect(screen.queryByRole('button', { name: 'Ajouter dans un thème' })).not.toBeInTheDocument()
+  })
+
+  it('« Ajouter dans un thème » est à côté de « Modifier l’objet », et s’efface pendant l’édition (ticket c3b4d25d)', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      capabilities: ['cartographie:read', 'cartographie:write', 'themes:write'],
+    })
+    const user = userEvent.setup()
+    expect(await screen.findByRole('button', { name: 'Ajouter dans un thème' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Modifier l’objet' }))
+    expect(screen.queryByRole('button', { name: 'Ajouter dans un thème' })).not.toBeInTheDocument()
   })
 })
 

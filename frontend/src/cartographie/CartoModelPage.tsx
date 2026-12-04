@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fileProblemLine } from './problemLine'
 import { Link, useParams } from 'react-router-dom'
+import { BackLink } from '../navigation/origin'
 import { api, sessionCapabilities } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -255,9 +256,8 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         <div className="page-actions">
           {changed ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <WikiHelp topic="archimate" />
-          <Link to={MODELS_TAB_PATH} className="btn">
-            {t('cartoBackToModels')}
-          </Link>
+          {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
+          <BackLink to={MODELS_TAB_PATH}>{t('cartoBackToModels')}</BackLink>
           {canWrite ? (
             <BusyButton
               type="button"

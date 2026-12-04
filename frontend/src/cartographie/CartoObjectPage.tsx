@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { objectProblemLine } from './problemLine'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { BackLink, useOrigin, withOrigin } from '../navigation/origin'
 import { api, sessionCapabilities } from '../apiClient'
 import type { ConditionState } from '../apiClient'
 import { type HistorySource, HistoryBlock } from './ValueHistory'
@@ -61,8 +62,11 @@ import { VIEW_FORMATS } from './viewFormats'
 import { objectColor } from '../propertyGrid/controls'
 import { lazyChunk } from '../lazyChunk'
 import { WikiHelp } from '../components/WikiHelp'
+import { AddToThemesEntry, useCanEditThemes } from '../themes/AddToThemesDialog'
+import { useThemesRefresh } from '../themes/dialogs'
 import { useCompanionSelection } from '../companion/CompanionProvider'
 import { ObjectDefinitionsSection } from '../definitions/DefinitionObjects'
+import { THEMES_QUERY, THEME_PARAM, themePath } from '../themes/paths'
 
 // Fiche d'un objet de cartographie (ticket 6f71bcba), pour un objet existant
 // (/cartographie/objets/<clé>) ou à créer (/cartographie/objets/nouveau) :
@@ -153,9 +157,9 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
       <ErrorList messages={errors} />
       {!ready && errors.length === 0 ? <p className="muted">{t('loading')}</p> : null}
       {detail.error ? (
-        <Link to={objectsListPath()} className="btn btn-sm">
+        <BackLink to={objectsListPath()} className="btn btn-sm">
           {t('cartoBackToObjects')}
-        </Link>
+        </BackLink>
       ) : null}
       {ready ? (
         <ObjectEditor
@@ -195,8 +199,16 @@ function ObjectEditor({
   const navigate = useNavigate()
   // D'où l'on vient (fiche d'un objet → fiche d'une relation) : le retour y ramène.
   const location = useLocation()
-  const navState = location.state as { from?: { ref: string; name: string }; relateTo?: string } | null
+  const navState = location.state as {
+    from?: { ref: string; name: string }
+    relateTo?: string
+    /** L'objet vient d'être créé depuis ce thème, mais n'a pas pu y être ajouté. */
+    themeFailed?: string
+  } | null
   const from = navState?.from
+  // Ouvert depuis un autre écran (thème, Documentation — ticket 0a5b6031) : le retour y
+  // ramène, y compris après un détour par la fiche d'une relation.
+  const origin = useOrigin()
   const [relating, setRelating] = useState(false)
   const isNew = detail === null
   // Une cible créée à la volée depuis « Nouvelle relation » (Gael, 01/12) : la création
@@ -204,6 +216,18 @@ function ObjectEditor({
   // source, où la fenêtre se rouvre avec l'objet créé pour cible (`relateTo`).
   const [searchParams] = useSearchParams()
   const relateFrom = isNew ? searchParams.get('relier') : null
+  // Créé depuis un thème (ticket 628de858) : l'objet est rangé à sa place habituelle, puis
+  // ajouté au thème, où l'on revient. Abandonner ne laisse ni objet ni référence.
+  const themeSlug = isNew ? searchParams.get(THEME_PARAM) : null
+  // Le thème est nommé par son label (déjà lu par l'écran du thème) ; à défaut, son slug.
+  const themeOrigin = useQuery({
+    queryKey: [THEMES_QUERY, 'theme', spaceId, branchId, themeSlug],
+    queryFn: () => api.getTheme(spaceId, branchId, themeSlug!),
+    enabled: themeSlug !== null,
+    retry: false,
+  })
+  const themeLabel = themeOrigin.data?.label ?? themeSlug
+  const refreshThemes = useThemesRefresh()
   const relateTargets = useQuery({
     queryKey: ['carto-relation-targets', spaceId, branchId, relateFrom],
     queryFn: () => api.listRelationTargets(spaceId, branchId, relateFrom!),
@@ -322,6 +346,17 @@ function ObjectEditor({
         if (relateFrom) {
           // Créé pour être relié : retour à la source, la relation s'y poursuit.
           navigate(cartoObjectPath(relateFrom), { replace: true, state: { relateTo: saved.ref } })
+        } else if (themeSlug) {
+          // Créé depuis un thème : l'objet est enregistré, le thème reçoit sa référence,
+          // et l'on y revient. Si l'ajout échoue, l'objet existe : sa fiche s'ouvre et le dit.
+          try {
+            await api.addThemeReferences(spaceId, branchId, themeSlug, [{ type: 'carto_objet', id: saved.ref }])
+            // Ce que toute écriture sur un thème fait relire (thèmes, brouillon, Documentation).
+            void refreshThemes()
+            navigate(origin?.to ?? themePath(themeSlug), { replace: true })
+          } catch {
+            navigate(withOrigin(cartoObjectPath(saved.ref), origin?.to), { replace: true, state: { themeFailed: themeLabel ?? themeSlug } })
+          }
         } else navigate(cartoObjectPath(saved.ref), { replace: true })
         void invalidate()
         return
@@ -335,7 +370,7 @@ function ObjectEditor({
     onSuccess: async () => {
       // Objet supprimé : plus rien à enregistrer, la garde ne retient pas.
       release()
-      navigate(objectsListPath())
+      navigate(origin?.to ?? objectsListPath())
       void invalidate()
     },
   })
@@ -357,6 +392,18 @@ function ObjectEditor({
   const used = detail ? [...detail.relations.outgoing, ...detail.relations.incoming] : []
   const errorCount = new Set([...sheetErrors, ...fieldProblems.keys()]).size
   const color = objectColor(schema, properties)
+  // « Ajouter dans un thème » (ticket c3b4d25d) : pour un objet enregistré, hors édition.
+  // L'entrée dépend de `themes:write`, pas du droit d'écrire la cartographie.
+  const themable = useCanEditThemes()
+  const themeEntry =
+    detail && !editing ? (
+      <AddToThemesEntry
+        spaceId={spaceId}
+        branchId={branchId}
+        reference={{ type: 'carto_objet', id: detail.ref }}
+        title={detail.name}
+      />
+    ) : null
 
   return (
     <>
@@ -365,21 +412,31 @@ function ObjectEditor({
         <div className="carto-object-bar">
           {from ? (
             <>
-              <Link to={cartoObjectPath(from.ref)} className="btn btn-sm">
+              <Link to={withOrigin(cartoObjectPath(from.ref), origin?.to)} className="btn btn-sm">
                 {`← ${from.name}`}
               </Link>
               <span className="muted small">{t('cartoOpenedFrom')}</span>
             </>
           ) : (
-            <Link to={objectsListPath()} className="btn btn-sm">
+            <BackLink to={objectsListPath()} className="btn btn-sm">
               {t('cartoBackToObjects')}
-            </Link>
+            </BackLink>
           )}
           <div className="breadcrumb">
             {t('cartoTitle')} › <Link to={objectsListPath()}>{t('cartoTabObjects')}</Link> ›{' '}
             {isNew ? t('cartoNewObjectTitle') : detail.key}
           </div>
         </div>
+        {themeSlug ? (
+          <p className="info-note" role="status">
+            {t('cartoObjectForTheme', { theme: themeLabel })}
+          </p>
+        ) : null}
+        {!isNew && navState?.themeFailed ? (
+          <p className="info-note" role="alert">
+            {t('cartoObjectThemeFailed', { theme: navState.themeFailed })}
+          </p>
+        ) : null}
         <div className="page-head">
           <div className="carto-object-title">
             <span className="carto-icon-tile carto-icon-tile-lg">
@@ -413,6 +470,7 @@ function ObjectEditor({
                     .join(' · ')}
                 </span>
               ) : null}
+              {themeEntry}
               {!isNew && !editing ? (
                 // Le crayon « Modifier l'objet » en tête, à côté de Supprimer (Gael, 01/12) :
                 // dans le bloc Propriétés, on ne le trouvait pas.
@@ -432,9 +490,10 @@ function ObjectEditor({
                     className="btn"
                     onClick={() => {
                       if (isNew) {
-                        // Annuler est un choix explicite : pas de question en sortant.
+                        // Annuler est un choix explicite : pas de question en sortant. Ouvert
+                        // depuis un autre écran (un thème), on y revient.
                         release()
-                        navigate(objectsListPath())
+                        navigate(origin?.to ?? objectsListPath())
                         return
                       }
                       setName(detail.name)
@@ -460,6 +519,9 @@ function ObjectEditor({
                 </>
               ) : null}
             </div>
+          ) : themable && themeEntry ? (
+            // En lecture seule sur la cartographie, on range encore l'objet dans un thème.
+            <div className="page-actions">{themeEntry}</div>
           ) : null}
         </div>
       </div>
@@ -1137,6 +1199,7 @@ function RelationRow({
   onPick: () => void
 }) {
   const navigate = useNavigate()
+  const origin = useOrigin()
   const { t } = useTranslation()
   // Ticket 710c0d8c : l'œil déplie sous la ligne la description de la relation (et non de
   // l'objet lié : correction de Gael du 30/11).
@@ -1144,7 +1207,7 @@ function RelationRow({
   const otherName = relation.other.name ?? relation.other.key ?? ''
   const documentation = relation.documentation?.trim() ?? ''
   // La fiche de la relation garde d'où l'on vient : son retour y ramène.
-  const open = () => navigate(cartoObjectPath(relation.ref), { state: { from } })
+  const open = () => navigate(withOrigin(cartoObjectPath(relation.ref), origin?.to), { state: { from } })
   return (
     <div className="carto-relation-item">
       <div

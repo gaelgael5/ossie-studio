@@ -104,6 +104,7 @@ export function NewDecisionDialog({
   taken,
   initialDetail = '',
   onClose,
+  onCreated,
 }: {
   spaceId: string
   branchId: string
@@ -111,6 +112,9 @@ export function NewDecisionDialog({
   taken: Set<string>
   initialDetail?: string
   onClose: () => void
+  /** Donné : l'élément créé lui est remis et l'écran reste où il est (création depuis un
+   *  thème, ticket 628de858). Absent : l'élément créé s'ouvre. */
+  onCreated?: (created: { key: string }) => void
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -127,7 +131,8 @@ export function NewDecisionDialog({
     onSuccess: async (created) => {
       await invalidate()
       onClose()
-      navigate(cartoDecisionPath(created.key))
+      if (onCreated) onCreated(created)
+      else navigate(cartoDecisionPath(created.key))
     },
   })
   return (
@@ -168,7 +173,7 @@ export function NewDecisionDialog({
           disabled={!ready}
           onClick={() => create.mutate()}
         >
-          {t('cartoModelCreate')}
+          {t(onCreated ? 'cartoModelCreateOnly' : 'cartoModelCreate')}
         </BusyButton>
       </div>
     </Dialog>

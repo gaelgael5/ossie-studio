@@ -33,6 +33,7 @@ from ossie_studio.governance.repo import Scheme, read_certs, read_schemes
 from ossie_studio.governance.tags import normalize_tag_id
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers.conventions import load_schema
+from ossie_studio.read_timing import measured_read
 from ossie_studio.sources.asset_files import extend_name, load_asset, write_asset
 from ossie_studio.sources.curation import (
     AssetNotRetainedError,
@@ -510,17 +511,21 @@ async def read_review(target: CurationTarget, slug: str) -> tuple[str, ReviewRes
     """La revue des changements du brut d'une source, limitée aux assets retenus :
     (tête publiée, revue). Le brut vient de la base, la collecte d'avant comparée à la
     dernière (ticket 8e38a05e) ; les assets et les règles de tri, de la vue de la
-    personne. La tête publiée garde l'application des décisions (`apply_review`)."""
-    head_sha, (assets, rules) = await target.workdir.review_inputs(
-        target.space.id,
-        target.branch_ref,
-        target.space.repo_url,
-        target.username,
-        target.token,
-        lambda root: (read_source_assets(root, slug), read_tri_rules(root, slug)),
-    )
-    async with target.workdir.db() as conn:
-        base, head = await db_review_raw(conn, target.space.id, slug, assets)
+    personne. La tête publiée garde l'application des décisions (`apply_review`). Une
+    lecture mesurée : la vue et le raw en base (ticket 558ea09f)."""
+    async with measured_read(
+        "curation_review", space_id=str(target.space.id), branch=target.branch_ref
+    ):
+        head_sha, (assets, rules) = await target.workdir.review_inputs(
+            target.space.id,
+            target.branch_ref,
+            target.space.repo_url,
+            target.username,
+            target.token,
+            lambda root: (read_source_assets(root, slug), read_tri_rules(root, slug)),
+        )
+        async with target.workdir.db() as conn:
+            base, head = await db_review_raw(conn, target.space.id, slug, assets)
     return head_sha, build_review(base, head, assets, rules)
 
 

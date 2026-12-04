@@ -45,6 +45,7 @@ from ossie_studio.mcp_surface import document_type_lists as lists
 from ossie_studio.mcp_surface.document_type_base import Document, Location
 from ossie_studio.mcp_surface.document_type_stores import ReadOnlyStore, module_view_document
 from ossie_studio.parsers.conventions import SCHEMA_SUFFIX
+from ossie_studio.read_timing import measured_read
 from ossie_studio.sources.collect_core import RAW_DIR
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, source_rel_dir
 from ossie_studio.sources.raw_facts import IndexedSources
@@ -92,8 +93,10 @@ async def raw_snapshot(
     """Les fichiers des sources de la vue lue (ou d'une seule), avec leurs faits et le raw
     de la base : ce que lisent les listes des types raw."""
     prefix = f"{source_rel_dir(source)}/" if source is not None else f"{SOURCES_DIR}/"
-    snap = await search.snapshot(conn, await bv.indexed_view(), (), facts_prefix=prefix)
-    return await with_space_raw(conn, bv.space.id, snap)
+    # Une lecture mesurée : l'index de la vue et le raw en base (ticket 558ea09f).
+    async with measured_read("raw_snapshot", space_id=str(bv.space.id)):
+        snap = await search.snapshot(conn, await bv.indexed_view(), (), facts_prefix=prefix)
+        return await with_space_raw(conn, bv.space.id, snap)
 
 
 async def source_declared(conn: asyncpg.Connection, bv: BranchView, source: str) -> bool:
@@ -105,11 +108,13 @@ async def source_declared(conn: asyncpg.Connection, bv: BranchView, source: str)
 async def raw_object(
     conn: asyncpg.Connection, bv: BranchView, source: str, rel: str
 ) -> RawObject | None:
-    """Un fichier raw d'une source déclarée dans la vue lue, en base ; None sinon."""
-    if not await source_declared(conn, bv, source):
-        return None
-    found = await db_get_raw_object(conn, bv.space.id, source, rel)
-    return found.current if found is not None else None
+    """Un fichier raw d'une source déclarée dans la vue lue, en base ; None sinon. Une
+    lecture mesurée : la vue (manifeste) et le raw en base (ticket 558ea09f)."""
+    async with measured_read("raw_object", space_id=str(bv.space.id)):
+        if not await source_declared(conn, bv, source):
+            return None
+        found = await db_get_raw_object(conn, bv.space.id, source, rel)
+        return found.current if found is not None else None
 
 
 # --- Les lecteurs des types de document raw ------------------------------------------------

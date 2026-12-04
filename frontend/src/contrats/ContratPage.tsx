@@ -1,5 +1,5 @@
-import { Suspense, useEffect, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, sessionCapabilities } from '../apiClient'
@@ -9,20 +9,16 @@ import { BusyButton } from '../components/BusyButton'
 import { CodeViewer } from '../components/CodeViewer'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
-import { downloadText } from '../components/downloadText'
-import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
-import { MarkdownView } from '../components/MarkdownView'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
+import { OriginBack, useOrigin } from '../navigation/origin'
 import { ContractReadableView } from '../pages/RawContractPage'
 import { useWorkspace } from '../workspace'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
 import { CONTRAT_DOCUMENT_PARAM, CONTRATS_PATH } from './paths'
-import { lazyChunk } from '../lazyChunk'
 import { PickRawContractDialog } from './PickRawContractDialog'
 import { ContractDropZone, type PickedFile } from './ContractDropZone'
-
-const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
+import { ContratDocumentView, useInvalidateContrats as useInvalidate } from './ContratDocumentView'
 
 // Fiche d'un contrat (ticket 872a2cd7) : ses versions (déposées, ou marquées depuis raw
 // avec leur source et leur chemin), « Déposer une version » sur le modèle de l'onglet
@@ -31,8 +27,6 @@ const MarkdownEditor = lazyChunk(() => import('../components/MarkdownEditor'))
 // collecte ; l'affichage d'une version (« lecture facile » pour OpenAPI, texte brut pour
 // GraphQL et WSDL) ; ses documents, rédigés avec l'éditeur BlockNote ou marqués depuis
 // raw (lecture seule).
-
-const INVALIDATED = ['contrats', 'contrat', 'contrat-version', 'contrat-document', 'draft', 'draftChanges']
 
 export function ContratPage() {
   const { t } = useTranslation()
@@ -48,11 +42,6 @@ export function ContratPage() {
   return <ContratScreen key={key} spaceId={ws.spaceId} branchId={ws.branchId} contratKey={key} />
 }
 
-function useInvalidate() {
-  const queryClient = useQueryClient()
-  return () => Promise.all(INVALIDATED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })))
-}
-
 function problemText(t: ReturnType<typeof useTranslation>['t'], p: ContratProblem): string {
   return translateError(t, { error: p.code, error_args: { detail: p.detail } })
 }
@@ -63,6 +52,8 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
   const editable = sessionCapabilities(session.data).includes('contrats:write')
   const navigate = useNavigate()
   const invalidate = useInvalidate()
+  // Ouvert depuis un autre écran (Documentation, thème) : on y revient (ticket 0a5b6031).
+  const origin = useOrigin()
   const [shownVersion, setShownVersion] = useState<string | null>(null)
   // `?document=<clé>` ouvre ce document (« Employé dans » d'une définition, ticket c56a976a).
   const [searchParams] = useSearchParams()
@@ -87,13 +78,14 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
     mutationFn: () => api.deleteContrat(spaceId, branchId, contratKey),
     onSuccess: async () => {
       await invalidate()
-      navigate(CONTRATS_PATH)
+      navigate(origin?.to ?? CONTRATS_PATH)
     },
   })
   const data = contract.data
   const contractProblems = (data?.problems ?? []).filter((p) => !p.field)
   return (
     <main>
+      <OriginBack />
       <div className="breadcrumb">
         <Link to={CONTRATS_PATH}>{t('contratsTitle')}</Link> › {data?.name ?? contratKey}
       </div>
@@ -190,7 +182,7 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
             onAdd={() => setAddingDocument(true)}
           />
           {shownDocument ? (
-            <DocumentView
+            <ContratDocumentView
               spaceId={spaceId}
               branchId={branchId}
               contractKey={data.key}
@@ -796,122 +788,6 @@ function DocumentRow({
         </span>
       </td>
     </tr>
-  )
-}
-
-function DocumentView({
-  spaceId,
-  branchId,
-  contractKey,
-  documentKey,
-  editable,
-}: {
-  spaceId: string
-  branchId: string
-  contractKey: string
-  documentKey: string
-  editable: boolean
-}) {
-  const { t } = useTranslation()
-  const invalidate = useInvalidate()
-  const [writing, setWriting] = useState(false)
-  const document = useQuery({
-    queryKey: ['contrat-document', spaceId, branchId, contractKey, documentKey],
-    queryFn: () => api.getContratDocument(spaceId, branchId, contractKey, documentKey),
-  })
-  const save = useMutation({
-    mutationFn: (text: string) => api.writeContratDocument(spaceId, branchId, contractKey, documentKey, text),
-    onSuccess: async () => {
-      setWriting(false)
-      await invalidate()
-    },
-  })
-  const data = document.data
-  return (
-    <section className="panel stack stack-tight" aria-label={data?.subject ?? documentKey}>
-      <div className="row">
-        <p className="panel-label">{data?.subject ?? documentKey}</p>
-        {data && !data.editable ? <span className="badge">{t('contratReadOnlyFromRaw')}</span> : null}
-        {data?.text ? (
-          <button type="button" className="btn btn-sm" onClick={() => downloadText(`${documentKey}.md`, data.text ?? '', 'text/markdown;charset=utf-8')}>
-            {t('contratDownload')}
-          </button>
-        ) : null}
-        {editable && data?.editable ? (
-          <button type="button" className="btn btn-sm" onClick={() => setWriting(true)}>
-            {t('contratWriteDocument')}
-          </button>
-        ) : null}
-      </div>
-      <ErrorList messages={[...(document.error ? errorMessages(t, document.error) : []), ...(save.error ? errorMessages(t, save.error) : [])]} />
-      {data ? (
-        data.text ? (
-          <MarkdownView markdown={data.text} label={data.subject} />
-        ) : (
-          <p className="muted">{data.available ? t('contratDocumentEmpty') : t('contratDocumentUnavailable')}</p>
-        )
-      ) : null}
-      {writing && data ? (
-        <WriteDialog
-          initial={data.text ?? ''}
-          title={data.subject}
-          saving={save.isPending}
-          onApply={(text) => save.mutate(text)}
-          onClose={() => setWriting(false)}
-        />
-      ) : null}
-    </section>
-  )
-}
-
-function WriteDialog({
-  initial,
-  title,
-  saving,
-  onApply,
-  onClose,
-}: {
-  initial: string
-  title: string
-  saving: boolean
-  onApply: (text: string) => void
-  onClose: () => void
-}) {
-  const { t } = useTranslation()
-  const handle = useRef<MarkdownEditorHandle | null>(null)
-  return (
-    <div className="modal-backdrop">
-      <div role="dialog" aria-modal="true" aria-label={title} className="panel modal-panel modal-editor">
-        <div className="row modal-head">
-          <h2>{title}</h2>
-          <IconButton icon="close" label={t('close')} onClick={onClose} />
-        </div>
-        <Suspense fallback={<p className="muted">{t('loading')}</p>}>
-          <MarkdownEditor
-            initial={initial}
-            label={title}
-            fill
-            onReady={(h) => {
-              handle.current = h
-            }}
-          />
-        </Suspense>
-        <div className="row modal-foot">
-          <button type="button" className="btn" onClick={onClose}>
-            {t('cancelEdit')}
-          </button>
-          <BusyButton
-            type="button"
-            className="btn btn-primary"
-            busy={saving}
-            busyText={t('contratSaving')}
-            onClick={() => onApply(handle.current?.getMarkdown() ?? initial)}
-          >
-            {t('save')}
-          </BusyButton>
-        </div>
-      </div>
-    </div>
   )
 }
 

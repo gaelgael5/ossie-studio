@@ -21,6 +21,7 @@ from datetime import datetime
 
 import asyncpg
 
+from ossie_studio.read_timing import raw_db_read
 from ossie_studio.sources.collect_core import checksum
 
 STATE_NEW = "new"
@@ -115,6 +116,7 @@ def diff_raw(before: dict[str, str], after: dict[str, str]) -> RawDiff:
     return RawDiff(added=added, modified=modified, removed=removed, unchanged=unchanged)
 
 
+@raw_db_read
 async def db_load_raw_files(
     conn: asyncpg.Connection, space_id: uuid.UUID, source_slug: str
 ) -> dict[str, str]:
@@ -223,6 +225,7 @@ async def db_delete_raw(conn: asyncpg.Connection, space_id: uuid.UUID, source_sl
     )
 
 
+@raw_db_read
 async def db_get_raw_collection(
     conn: asyncpg.Connection, space_id: uuid.UUID, source_slug: str
 ) -> RawCollection | None:
@@ -234,6 +237,7 @@ async def db_get_raw_collection(
     return RawCollection.from_row(row) if row is not None else None
 
 
+@raw_db_read
 async def db_list_raw_collections(
     conn: asyncpg.Connection, space_id: uuid.UUID
 ) -> list[RawCollection]:
@@ -244,6 +248,7 @@ async def db_list_raw_collections(
     return [RawCollection.from_row(r) for r in rows]
 
 
+@raw_db_read
 async def db_raw_digest(conn: asyncpg.Connection, space_id: uuid.UUID) -> str:
     """Empreinte bon marché du raw de l'espace : change à chaque collecte, à chaque
     retrait hors collecte (exclusion, `db_prune_raw`) et à chaque retrait d'une source.
@@ -261,6 +266,7 @@ def _like_prefix(prefix: str) -> str:
     return f"{escaped}%"
 
 
+@raw_db_read
 async def db_list_raw_objects(
     conn: asyncpg.Connection,
     space_id: uuid.UUID,
@@ -284,6 +290,7 @@ async def db_list_raw_objects(
     return [_object(r) for r in rows]
 
 
+@raw_db_read
 async def db_get_raw_object(
     conn: asyncpg.Connection, space_id: uuid.UUID, source_slug: str, path: str
 ) -> RawObjectVersions | None:
@@ -301,6 +308,7 @@ async def db_get_raw_object(
     return _versions(row)
 
 
+@raw_db_read
 async def db_get_raw_objects(
     conn: asyncpg.Connection, space_id: uuid.UUID, source_slug: str, paths: Iterable[str]
 ) -> dict[str, RawObjectVersions]:

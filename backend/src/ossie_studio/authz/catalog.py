@@ -65,6 +65,15 @@ CATALOG: tuple[Domain, ...] = (
     # Définitions d'entreprise : le glossaire métier de l'espace (epic b4ec4298, ticket
     # 2b3be079). `read` voit la section ; `write` crée, modifie, supprime.
     Domain("definitions", ("definitions:read", "definitions:write")),
+    # Documentation : l'espace des documents de l'espace de travail (epic 7609b4d5, enabler
+    # e51e0eab). `read` voit l'arborescence et les documents ; `write` crée, modifie,
+    # déplace, supprime, copie depuis raw.
+    Domain("documentation", ("documentation:read", "documentation:write")),
+    # Thèmes : des répertoires thématiques de raccourcis vers la cartographie et la
+    # documentation (epic « Thèmes », enabler c652580c). `read` voit les thèmes et leur
+    # contenu ; `write` crée, renomme, supprime un thème, y ajoute ou en retire des
+    # références, écrit ses documents locaux.
+    Domain("themes", ("themes:read", "themes:write")),
     Domain("governance", ("governance:read", "governance:write", "governance:certify")),
     Domain("sources", ("sources:read", "sources:declare", "sources:collect")),
     Domain("parsing", ("parsing:read", "parsing:manage")),
@@ -93,8 +102,8 @@ ALL_CAPABILITIES: frozenset[str] = frozenset(
 # Capacités « déclinables par espace » : une équipe rattachée à un espace peut
 # les donner sur cet espace seulement. Ce sont les gestes faits DANS un espace
 # (sa lecture, ses branches, sa publication, ses versions, et le travail qu'il
-# porte : référentiels, cartographie, contrats, définitions, sources, curation,
-# gouvernance). Toutes
+# porte : référentiels, cartographie, contrats, définitions, documentation, thèmes,
+# sources, curation, gouvernance). Toutes
 # les autres sont globales : administration (secrets, connexions, OIDC, profils,
 # utilisateurs, parseurs, profils agents, clés d'API, connexions d'agents) et
 # création d'un espace, qui ne se fait pas depuis l'intérieur d'un espace.
@@ -117,6 +126,8 @@ SPACE_SCOPED: frozenset[str] = frozenset(
             "cartographie",
             "contrats",
             "definitions",
+            "documentation",
+            "themes",
             "sources",
             "curation",
             "governance",

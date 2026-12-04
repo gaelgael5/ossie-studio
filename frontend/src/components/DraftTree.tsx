@@ -189,10 +189,14 @@ const BLOCKS: readonly { key: string; dir: string | null }[] = [
   { key: 'contrats-imports', dir: 'contrats-imports' },
   // Définitions d'entreprise (ticket 2b3be079) : `definitions/<clé>.yaml`.
   { key: 'definitions', dir: 'definitions' },
+  // Espace Documentation (enabler e51e0eab) : `documentation/<chemin>/<slug>.md`.
+  { key: 'documentation', dir: 'documentation' },
   { key: 'domaines', dir: 'domaines' },
   { key: 'governance', dir: 'governance' },
   { key: 'referentiels', dir: 'referentiels' },
   { key: 'sources', dir: 'sources' },
+  // Thèmes (enabler c652580c) : `themes/<slug>/manifest.yaml` et ses documents locaux.
+  { key: 'themes', dir: 'themes' },
   { key: 'other', dir: null },
 ]
 

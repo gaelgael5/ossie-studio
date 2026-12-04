@@ -65,7 +65,9 @@ bout même si la session SSH tombe.
 Chaque lecture du backend émet un événement `read_timing` (durée totale et durée
 de chaque étape). `scripts/read_timing_report.py` (Python, bibliothèque standard)
 les résume par écran ou primitive, depuis le poste de développement et en
-lecture seule (`docker logs` du conteneur backend, par SSH) :
+lecture seule (`docker logs` du conteneur backend, par SSH). Depuis la bascule raw,
+la lecture du raw des sources en base est l'étape `raw_db` (une campagne d'avant la
+bascule n'en a pas : le raw s'y lisait dans Git) :
 
 ```bash
 python3 scripts/read_timing_report.py --host test1 --since 30m          # tableau

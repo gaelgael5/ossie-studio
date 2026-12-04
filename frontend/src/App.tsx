@@ -38,6 +38,9 @@ import { ContratPage } from './contrats/ContratPage'
 import { ContratsPage } from './contrats/ContratsPage'
 import { DefinitionPage } from './definitions/DefinitionPage'
 import { DefinitionsPage } from './definitions/DefinitionsPage'
+import { DocumentationPage } from './documentation/DocumentationPage'
+import { ThemePage } from './themes/ThemePage'
+import { ThemesPage } from './themes/ThemesPage'
 import { CartoProcessPage } from './cartographie/CartoProcessPage'
 import { CartoLiaisonsPage } from './cartographie/CartoLiaisonsPage'
 import { CartoImportRunPage, ReferentielImportRunPage } from './imports/ImportRunPage'
@@ -202,6 +205,10 @@ function AppRoutes() {
         <Route path="/definitions" element={gate('definitions:read', <DefinitionsPage />)} />
         <Route path="/definitions/nouvelle" element={gate('definitions:read', <DefinitionPage />)} />
         <Route path="/definitions/:key" element={gate('definitions:read', <DefinitionPage />)} />
+        <Route path="/documentation" element={gate('documentation:read', <DocumentationPage />)} />
+        {/* Menu « Thèmes » (epic « Thèmes », ticket eae7f3df) : la liste, puis l'écran d'un thème. */}
+        <Route path="/themes" element={gate('themes:read', <ThemesPage />)} />
+        <Route path="/themes/:slug" element={gate('themes:read', <ThemePage />)} />
         <Route path="/domaines" element={gate('curation:read', <DomainsPage />)} />
         <Route path="/domaines/:name" element={gate('curation:read', <DomainPage />)} />
         <Route path="/secrets" element={gate('secrets:read', <SecretsPage />)} />

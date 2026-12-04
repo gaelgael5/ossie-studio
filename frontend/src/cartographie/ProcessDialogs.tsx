@@ -106,6 +106,7 @@ export function NewProcessDialog({
   taken,
   initialDetail = '',
   onClose,
+  onCreated,
 }: {
   spaceId: string
   branchId: string
@@ -113,6 +114,9 @@ export function NewProcessDialog({
   taken: Set<string>
   initialDetail?: string
   onClose: () => void
+  /** Donné : l'élément créé lui est remis et l'écran reste où il est (création depuis un
+   *  thème, ticket 628de858). Absent : l'élément créé s'ouvre. */
+  onCreated?: (created: { key: string }) => void
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -132,7 +136,8 @@ export function NewProcessDialog({
     onSuccess: async (created) => {
       await invalidate()
       onClose()
-      navigate(cartoProcessPath(created.key))
+      if (onCreated) onCreated(created)
+      else navigate(cartoProcessPath(created.key))
     },
   })
   return (
@@ -173,7 +178,7 @@ export function NewProcessDialog({
           disabled={!ready}
           onClick={() => create.mutate()}
         >
-          {t('cartoModelCreate')}
+          {t(onCreated ? 'cartoModelCreateOnly' : 'cartoModelCreate')}
         </BusyButton>
       </div>
     </Dialog>

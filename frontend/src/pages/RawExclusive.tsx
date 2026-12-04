@@ -19,6 +19,7 @@ import { sectionsMentioning } from '../components/SafeMarkdown'
 import { MarkdownView } from '../components/MarkdownView'
 import { FieldRuleClasses, RemovedFieldClasses } from '../components/FieldRuleClasses'
 import { ExposurePanel } from '../contrats/Exposure'
+import { CopyToDocumentation } from '../documentation/CopyToDocumentation'
 import {
   ExposureLegend,
   FieldType,
@@ -572,6 +573,14 @@ export function RawDocumentPage({
             source={slug}
             path={doc.data.path}
             target={{ kind: 'document', title: doc.data.title }}
+          />
+          {/* « Copier dans la documentation » (ticket b390e4c0) : sur un document seulement. */}
+          <CopyToDocumentation
+            spaceId={spaceId}
+            branchId={branchId}
+            source={slug}
+            path={doc.data.path}
+            title={doc.data.title}
           />
           <MarkdownView markdown={doc.data.markdown} label={doc.data.title} />
         </section>

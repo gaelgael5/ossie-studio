@@ -1,11 +1,13 @@
 """Page « Serveur de mail (Listmonk) » (epic « Inscription », ticket 97b00ec2) : lire et
-modifier le réglage, tester la connexion, synchroniser les modèles, envoyer un mail de
-test. Lecture : `settings:read` ; tout le reste : `settings:write`. Chaque changement
-du réglage est une ligne du journal d'audit, sans secret (le slug seulement)."""
+modifier le réglage, tester la connexion, synchroniser les modèles, les consulter (liste
+et aperçu), envoyer un mail de test. Lecture : `settings:read` ; tout le reste :
+`settings:write`. Chaque changement du réglage est une ligne du journal d'audit, sans
+secret (le slug seulement)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any
 
 import httpx
@@ -18,6 +20,7 @@ from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_http_client_factory
 from ossie_studio.errors import ApiError
 from ossie_studio.mail import service
+from ossie_studio.mail.preview import preview
 from ossie_studio.mail.service import MailError, MailServer
 from ossie_studio.secretstore.service import db_list_secrets_by_category
 
@@ -48,9 +51,7 @@ def _error(exc: MailError) -> ApiError:
 
 async def _payload(conn: Any, server: MailServer) -> dict[str, Any]:
     secrets = await db_list_secrets_by_category(conn, service.LISTMONK_CATEGORY)
-    synced = await conn.fetch(
-        "SELECT message, language, synced_at FROM mail_templates ORDER BY message, language"
-    )
+    sync = await service.db_template_sync(conn)
     return {
         "enabled": server.enabled,
         "url": server.url,
@@ -60,17 +61,20 @@ async def _payload(conn: Any, server: MailServer) -> dict[str, Any]:
         # Les identifiants à choisir : slug et libellé, jamais la valeur.
         "secrets": [{"slug": s.slug, "label": s.label} for s in secrets],
         "templates": {
-            "expected": len(service.MESSAGES) * len(service.LANGUAGES),
+            "expected": len(sync),
+            # Synchronisé : poussé ET inchangé depuis. Un modèle qui a changé depuis sa
+            # dernière synchronisation n'est plus compté (modèles de messages : aperçu).
             "synced": [
-                {
-                    "message": r["message"],
-                    "language": r["language"],
-                    "synced_at": r["synced_at"].isoformat(),
-                }
-                for r in synced
+                {"message": message, "language": language, "synced_at": _iso(found.synced_at)}
+                for (message, language), found in sync.items()
+                if found.state == service.SYNCED
             ],
         },
     }
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return moment.isoformat() if moment else None
 
 
 @router.get("/server")
@@ -129,6 +133,52 @@ async def sync_templates(
     except MailError as exc:
         raise _error(exc) from None
     return {**counts, **(await _payload(conn, server))}
+
+
+@router.get("/templates")
+async def list_templates(conn: ConnDep, _user: SettingsRead) -> dict[str, Any]:
+    """Les modèles de messages d'Ossie : chaque message, puis ses langues, avec l'état de
+    chacune dans Listmonk. Lecture seule : un modèle ne se modifie pas d'ici."""
+    sync = await service.db_template_sync(conn)
+    return {
+        "messages": [
+            {
+                "message": message,
+                "templates": [
+                    {
+                        "language": language,
+                        "state": sync[message, language].state,
+                        "synced_at": _iso(sync[message, language].synced_at),
+                    }
+                    for language in service.LANGUAGES
+                ],
+            }
+            for message in service.MESSAGES
+        ]
+    }
+
+
+@router.get("/templates/{message}/{language}")
+async def get_template(
+    conn: ConnDep, _user: SettingsRead, message: str, language: str
+) -> dict[str, Any]:
+    """Un modèle : tel qu'il est synchronisé (nom dans Listmonk, sujet, source avec ses
+    variables) et tel que le destinataire le verra (`preview`, avec des valeurs d'exemple)."""
+    template = service.find_template(message, language)
+    if template is None:
+        raise ApiError("not_found", status_code=404)
+    sync = (await service.db_template_sync(conn))[message, language]
+    shown = preview(template)
+    return {
+        "message": template.message,
+        "language": template.language,
+        "name": template.name,
+        "subject": template.subject,
+        "body": template.body,
+        "state": sync.state,
+        "synced_at": _iso(sync.synced_at),
+        "preview": {"subject": shown.subject, "html": shown.html},
+    }
 
 
 @router.post("/test")

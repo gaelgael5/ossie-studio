@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fileProblemLine } from './problemLine'
 import { Link, useParams } from 'react-router-dom'
+import { BackLink } from '../navigation/origin'
 import { api, sessionCapabilities } from '../apiClient'
 import type { CartoAttachAdmitted, CartoBpmnObject, CartoObjectSummary } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
@@ -202,9 +203,8 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
         <div className="page-actions">
           {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <WikiHelp topic="bpmn" />
-          <Link to={PROCESSES_TAB_PATH} className="btn">
-            {t('cartoBackToProcesses')}
-          </Link>
+          {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
+          <BackLink to={PROCESSES_TAB_PATH}>{t('cartoBackToProcesses')}</BackLink>
           {canWrite && data && !asking ? (
             <button
               type="button"

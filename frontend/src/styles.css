@@ -979,7 +979,8 @@ input[type='radio'] {
   color: var(--text);
   width: 100%;
 }
-.input:disabled {
+.input:disabled,
+.input-locked {
   background: var(--bg);
   color: var(--muted);
 }
@@ -7629,6 +7630,28 @@ body.split-dragging {
 /* Page « Serveur de mail » (ticket 97b00ec2). */
 .mail-enabled { gap: 8px; align-items: center; font-weight: 600; }
 .mail-test-to { max-width: 320px; }
+/* Consultation des modèles de messages (modèles de messages : aperçu). */
+.mail-template-choice { max-width: 480px; }
+.mail-template p { margin: 0; }
+.mail-template-tabs { margin: 0; }
+/* Le mail dans son cadre isolé : il garde ses propres couleurs, rien n'en déborde. */
+.mail-template-frame {
+  display: block;
+  width: 100%;
+  max-width: 760px;
+  height: 480px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+/* La source : coupée aux espaces d'abord, au milieu d'un mot seulement s'il le faut. */
+.mail-template-source {
+  margin: 0;
+  max-height: 60vh;
+  overflow: auto;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
 
 .signup-minutes { max-width: 140px; }
 
@@ -7967,4 +7990,447 @@ body.split-dragging {
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
+}
+
+/* ---------- Espace Documentation (epic 7609b4d5, ticket ecd59686) ---------- */
+/* À gauche l'arborescence et ses filtres, à droite le document ou le répertoire. */
+.doc-split {
+  margin-top: 12px;
+}
+.doc-side,
+.doc-main {
+  padding: 14px;
+}
+.doc-side {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+.doc-filters {
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.doc-nature-filters {
+  gap: 6px;
+}
+.doc-nature-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.doc-nature-filter.active {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.doc-no-match,
+.doc-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+/* Pictogrammes : une teinte par nature, le dossier en retrait. */
+.doc-nature {
+  flex: none;
+}
+.doc-nature-local {
+  color: var(--primary);
+}
+.doc-nature-raw_copy {
+  color: #8a5a00;
+}
+.doc-nature-link {
+  color: #2b7a4b;
+}
+.doc-nature-directory {
+  color: var(--muted);
+}
+.doc-tree-row {
+  flex-wrap: nowrap;
+}
+.doc-tree-label {
+  cursor: pointer;
+  color: var(--text);
+  text-decoration: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.doc-tree-label:hover {
+  text-decoration: underline;
+}
+.doc-tree-directory {
+  font-weight: 600;
+}
+.doc-tree-row .badge {
+  flex: none;
+}
+.doc-tree-count {
+  margin-left: auto;
+  flex: none;
+}
+.doc-trail {
+  margin-bottom: 6px;
+}
+.doc-pane-head {
+  gap: 8px;
+}
+.doc-pane-title {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.doc-pane-actions {
+  margin-left: auto;
+  gap: 6px;
+}
+.doc-pane-meta {
+  margin: 4px 0 12px;
+}
+.doc-pane-editor > .md-editor {
+  min-height: 420px;
+  max-height: calc(100vh - 260px);
+}
+.doc-link-card {
+  gap: 8px;
+}
+.doc-link-url {
+  overflow-wrap: anywhere;
+}
+.doc-list-name {
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+.doc-dialog {
+  width: min(560px, 100%);
+}
+/* Copie de raw : l'original a changé (à rafraîchir) ou n'existe plus (ticket b390e4c0). */
+.doc-origin-note {
+  gap: 10px;
+  margin: 8px 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+.doc-origin-changed {
+  background: var(--warn-bg, #fff4e0);
+  border-color: #e0b25c;
+}
+.doc-origin-changed > .btn {
+  margin-left: auto;
+}
+.doc-origin-missing {
+  background: var(--muted-bg);
+  color: var(--muted);
+}
+.doc-copy-done {
+  gap: 6px;
+}
+
+/* Retour à l'endroit d'origine (ticket 0a5b6031) : en haut à gauche de l'écran ouvert. */
+.origin-back {
+  display: inline-flex;
+  margin-bottom: 0.6rem;
+}
+
+/* ---------- Menu « Thèmes » (epic « Thèmes », ticket eae7f3df) ---------- */
+/* La liste : des vignettes, comme les autres listes ; la description tient en trois lignes. */
+.themes-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.themes-grid-item {
+  display: flex;
+  min-width: 0;
+}
+.themes-grid-item > .carto-card {
+  flex: 1;
+  min-width: 0;
+}
+.themes-card-description {
+  margin: 0;
+  font-size: 0.88rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* L'écran d'un thème : ses éléments dans un répertoire par type. */
+.theme-head {
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.theme-meta {
+  margin: 6px 0 0;
+}
+.theme-description {
+  margin: 10px 0 0;
+  max-width: 80ch;
+  white-space: pre-line;
+}
+.theme-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+  align-items: start;
+}
+.theme-split-open {
+  grid-template-columns: minmax(380px, 5fr) minmax(0, 7fr);
+}
+@media (max-width: 900px) {
+  .theme-split-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.theme-content,
+.theme-doc-pane {
+  padding: 14px;
+  min-width: 0;
+}
+/* Côte à côte dans la grille : pas la marge de deux panneaux qui se suivent. */
+.theme-split > .panel + .panel {
+  margin-top: 0;
+}
+.theme-filter {
+  gap: 12px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.theme-filter > .input {
+  flex: 1 1 260px;
+}
+.theme-dir + .theme-dir {
+  margin-top: 6px;
+}
+.theme-dir-head {
+  margin: 0;
+  font-size: 1rem;
+}
+.theme-dir-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 4px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.theme-dir-toggle:hover {
+  background: var(--muted-bg);
+}
+.theme-dir-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.theme-dir-count {
+  margin-left: auto;
+  font-weight: 400;
+}
+.theme-dir-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 24px;
+}
+.theme-row {
+  gap: 8px;
+  align-items: center;
+  flex-wrap: nowrap;
+  padding: 4px 6px;
+  border-radius: var(--radius);
+  min-width: 0;
+}
+.theme-row:hover {
+  background: var(--muted-bg);
+}
+.theme-row.active {
+  background: var(--muted-bg);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.theme-row-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--link);
+  font-weight: 600;
+  text-decoration: none;
+}
+a.theme-row-label:hover {
+  text-decoration: underline;
+}
+/* Une référence qui ne mène nulle part : son identité, sans lien. */
+.theme-row-unlinked {
+  color: var(--muted);
+  font-weight: 400;
+}
+.theme-row .badge {
+  flex: none;
+}
+/* Quand la place manque, le type et l'identité s'effacent avant le titre. */
+.theme-row-label {
+  flex: 0 1 auto;
+}
+.theme-row-kind,
+.theme-row-id {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.theme-row-remove {
+  margin-left: auto;
+  flex: none;
+}
+/* Pictogrammes : une teinte par type, à côté de celles des natures de document. */
+.theme-icon-carto_objet,
+.theme-icon-relation {
+  color: var(--primary);
+}
+.theme-icon-carto_modele {
+  color: #6b4fa0;
+}
+.theme-icon-sequence {
+  color: #2b7a4b;
+}
+.theme-icon-processus {
+  color: #8a5a00;
+}
+.theme-icon-decision {
+  color: #a0463c;
+}
+.theme-icon-unknown {
+  color: var(--muted);
+}
+.doc-nature-theme_local {
+  color: #6b4fa0;
+}
+/* La fenêtre « Ajouter » : la recherche en haut, les résultats par type, qui défilent. */
+.doc-dialog:has(.theme-add-results) {
+  width: min(760px, 100%);
+}
+.theme-add-intro,
+.theme-add-count {
+  margin: 0;
+}
+.theme-add-types {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.theme-add-results {
+  max-height: min(52vh, 520px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+}
+.theme-add-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.theme-add-group + .theme-add-group {
+  margin-top: 12px;
+}
+.theme-add-group > legend {
+  padding: 0;
+  font-weight: 600;
+}
+.theme-add-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.theme-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  min-width: 0;
+}
+.theme-add-row:hover {
+  background: var(--muted-bg);
+}
+.theme-add-row > input,
+.theme-add-row > .badge,
+.theme-add-kind {
+  flex: none;
+}
+.theme-add-title,
+.theme-add-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Déjà dans le thème : coché et grisé. */
+.theme-add-row.is-in-theme {
+  color: var(--muted);
+  cursor: default;
+}
+
+/* « Créer » dans un thème (ticket 628de858) : le menu des catégories, sous le bouton. */
+.theme-create-menu {
+  min-width: 240px;
+}
+.theme-create-item {
+  justify-content: flex-start;
+  margin: 2px;
+  text-align: left;
+}
+.theme-empty-actions {
+  justify-content: center;
+  gap: 8px;
+}
+.theme-attach-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* « Ajouter dans un thème » depuis un élément (ticket c3b4d25d) : la recherche et « Nouveau
+   thème » sur une ligne, puis les thèmes à cocher, qui défilent. */
+.theme-pick-bar {
+  gap: 8px;
+}
+.theme-pick-bar > .input {
+  flex: 1;
+  min-width: 0;
+}
+.theme-pick-list {
+  max-height: min(46vh, 420px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+}
+.theme-pick-list > .theme-add-list,
+.theme-pick-list > p {
+  margin: 0;
+}
+/* Le menu « … » d'une vignette qui a plusieurs entrées : l'une sous l'autre. */
+.carto-model-menu:has(> [role='menuitem'] ~ [role='menuitem']) {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* Répertoires thématiques de l'arborescence Documentation (ticket 5c0bd047) : une
+   référence cassée ou non visible montre son identité, sans la couleur d'un lien. */
+.doc-tree-unlinked {
+  color: var(--muted);
+  font-weight: 400;
 }

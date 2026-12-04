@@ -2761,6 +2761,31 @@ export interface MailServer {
   templates: { expected: number; synced: { message: string; language: string; synced_at: string }[] }
 }
 
+/** Où en est un modèle de message dans Listmonk : poussé et inchangé depuis (`synced`),
+ *  poussé mais changé depuis (`outdated`), jamais poussé (`missing`). */
+export type MailTemplateState = 'synced' | 'outdated' | 'missing'
+
+/** Les modèles de messages (modèles de messages : aperçu) : chaque message et ses langues. */
+export interface MailTemplateList {
+  messages: {
+    message: string
+    templates: { language: string; state: MailTemplateState; synced_at: string | null }[]
+  }[]
+}
+
+/** Un modèle : tel qu'il est poussé dans Listmonk (`name`, `subject`, `body` avec ses
+ *  variables) et tel que le destinataire le verra (`preview`, valeurs d'exemple). */
+export interface MailTemplateDetail {
+  message: string
+  language: string
+  name: string
+  subject: string
+  body: string
+  state: MailTemplateState
+  synced_at: string | null
+  preview: { subject: string; html: string }
+}
+
 /** Un compagnon du catalogue tel que le voit le back-office (ticket b4ebfb45). */
 export interface CompanionAdmin {
   id: string
@@ -3132,6 +3157,239 @@ export interface DefinitionList {
   problems: DefinitionProblem[]
   domains: string[]
   total: number
+}
+
+// Espace Documentation (epic « Documentation » 7609b4d5, ticket ecd59686) : les documents
+// de `documentation/` dans la vue de la personne. La nature d'un document : `local`
+// (Markdown modifiable), `raw_copy` (copie d'un document de raw, en lecture seule) ou
+// `link` (lien externe : un titre et une URL).
+export type DocumentationNature = 'local' | 'raw_copy' | 'link'
+/** L'état de l'original d'une copie de raw ; `unknown` : raw n'est pas connu, on ne dit rien. */
+export type DocumentationOriginState = 'current' | 'changed' | 'missing' | 'unknown'
+
+export interface DocumentationProblem {
+  path: string
+  code: string
+  args: Record<string, unknown>
+}
+
+export interface DocumentationOrigin {
+  source: string
+  /** Chemin du Markdown dans le dépôt de la source, sans `docs/`. */
+  path: string
+  state: DocumentationOriginState
+}
+
+export interface DocumentationDocument {
+  /** Chemin depuis `documentation/`, sans extension (`architecture/guide`). */
+  id: string
+  /** Répertoire du document ; vide à la racine. */
+  directory: string
+  slug: string
+  nature: DocumentationNature
+  title: string
+  /** Fichier principal dans le dépôt de l'espace. */
+  path: string
+  files: string[]
+  readonly: boolean
+  problems: DocumentationProblem[]
+  /** Lien externe seulement. */
+  url?: string
+  /** Copie de raw seulement. */
+  origin?: DocumentationOrigin
+  /** État dans le brouillon. */
+  state: 'created' | 'modified' | null
+  /** Document d'un contrat, montré dans un répertoire virtuel (ticket cdebc9cc) : posé
+   *  par l'écran, jamais par le serveur. */
+  contract?: { key: string; name: string; document: string }
+  /** Ligne d'un répertoire thématique (ticket 5c0bd047) : l'élément du thème qu'elle
+   *  montre. Posé par l'écran, jamais par le serveur. Pour un élément qui n'est pas un
+   *  document, `nature` ne dit rien : lire `natureOf` (`documentation/virtual.ts`). */
+  theme?: DocumentationThemeEntry
+}
+
+/** Ce que montre une ligne d'un répertoire thématique : une référence du thème (objet,
+ *  modèle, séquence, processus, décision, document) ou un de ses documents locaux. */
+export type DocumentationThemeEntry = {
+  /** Le thème : son slug et son label. */
+  slug: string
+  label: string
+} & ({ kind: 'element'; element: ThemeElement } | { kind: 'local'; document: ThemeLocalDocument })
+
+export interface DocumentationDocumentDetail extends DocumentationDocument {
+  /** Le Markdown (vide pour un lien externe). */
+  text: string
+  revision?: string
+}
+
+export interface DocumentationDirectory {
+  id: string
+  /** Répertoire parent ; vide à la racine. */
+  parent: string
+  slug: string
+  /** Nom affiché ; vide : le slug en tient lieu. */
+  title: string
+  state: 'created' | 'modified' | null
+  /** Répertoire virtuel, posé par l'écran : « Contrats », ou un contrat (ticket cdebc9cc) ;
+   *  « Thèmes », un thème, ou un de ses répertoires par type (ticket 5c0bd047). */
+  virtual?: 'contracts' | 'contract' | 'themes' | 'theme' | 'theme_type'
+  /** Répertoire virtuel d'un contrat : sa clé. */
+  contract?: string
+  /** Répertoire d'un thème, ou d'un de ses types : le slug du thème. */
+  theme?: string
+  /** Sa place parmi ses voisins quand ce n'est pas celle de son nom : les répertoires par
+   *  type d'un thème gardent l'ordre de l'écran du thème. */
+  order?: number
+}
+
+/** Un document d'un contrat, tel que l'arborescence de la Documentation le reçoit. */
+export interface DocumentationContractDocument {
+  key: string
+  subject: string
+  /** Rédigé dans le contrat : `local` ; marqué depuis raw : `raw_copy`. */
+  nature: 'local' | 'raw_copy'
+  source: string
+  path: string
+  available: boolean
+}
+
+/** Un contrat qui a au moins un document (ticket cdebc9cc). */
+export interface DocumentationContract {
+  key: string
+  name: string
+  documents: DocumentationContractDocument[]
+}
+
+export interface DocumentationTree {
+  directories: DocumentationDirectory[]
+  documents: DocumentationDocument[]
+  /** Problèmes des fichiers que rien ne rattache à un document. */
+  problems: DocumentationProblem[]
+  /** Les contrats documentés ; vide sans le droit de lire l'espace Contrats. */
+  contracts?: DocumentationContract[]
+  /** Les thèmes et leur contenu ; vide sans le droit de lire les thèmes. */
+  themes?: DocumentationTheme[]
+}
+
+/** Un thème tel que l'arborescence de la Documentation le reçoit (ticket 5c0bd047) : son
+ *  contenu a la forme de celui de l'écran du thème (`ThemeDetail`). */
+export interface DocumentationTheme {
+  slug: string
+  label: string
+  /** Toutes ses références, par type dans l'ordre des répertoires puis par identité. */
+  elements: ThemeElement[]
+  documents: ThemeLocalDocument[]
+}
+
+// Menu « Thèmes » (epic « Thèmes », ticket eae7f3df) : des répertoires thématiques de
+// raccourcis vers la cartographie et la documentation. Un thème vit sous `themes/<slug>/`.
+/** Les types d'éléments qu'un thème référence, dans l'ordre de ses répertoires. */
+export type ThemeElementType = 'carto_objet' | 'carto_modele' | 'sequence' | 'processus' | 'decision' | 'documentation'
+
+/** Une référence d'un thème : le type de document et l'identité de l'élément. */
+export interface ThemeReference {
+  /** Un `ThemeElementType` ; autre chose pour une référence mal écrite à la main. */
+  type: string
+  id: string
+}
+
+export interface ThemeProblem {
+  path: string
+  code: string
+  args: Record<string, unknown>
+}
+
+export interface ThemeSummary {
+  slug: string
+  label: string
+  description: string
+  /** Le manifeste, dans le dépôt de l'espace. */
+  path: string
+  /** Nombre de références. */
+  references: number
+  /** Nombre de documents locaux au thème. */
+  documents: number
+  state: 'created' | 'modified' | null
+}
+
+/** Ce qu'un élément porte en plus de son titre, selon son type. */
+interface ThemeElementExtra {
+  /** Objet de la cartographie : son type, et s'il est une relation. */
+  object_type?: string
+  object_type_title?: string
+  relation?: boolean
+  /** Document de la Documentation : sa nature, et l'adresse d'un lien externe. */
+  nature?: DocumentationNature
+  url?: string
+}
+
+/** Une référence d'un thème, avec ce que l'écran en montre. */
+export interface ThemeElement extends ThemeReference, ThemeElementExtra {
+  /** Vide pour une référence cassée ou qu'on n'a pas le droit de lire. */
+  title: string
+  /** Faux : référence cassée (élément disparu, référence mal écrite). Nul : la personne
+   *  n'a pas le droit de lire l'espace de l'élément. */
+  exists: boolean | null
+}
+
+/** Un document local au thème : un Markdown rangé dans le répertoire du thème. */
+export interface ThemeLocalDocument {
+  /** Son slug dans le thème. */
+  slug: string
+  title: string
+  path: string
+  state: 'created' | 'modified' | null
+}
+
+export interface ThemeLocalDocumentDetail extends ThemeLocalDocument {
+  text: string
+}
+
+export interface ThemeDetail {
+  slug: string
+  label: string
+  description: string
+  path: string
+  state: 'created' | 'modified' | null
+  /** Les références, par type dans l'ordre des répertoires puis par identité. */
+  elements: ThemeElement[]
+  documents: ThemeLocalDocument[]
+  problems: ThemeProblem[]
+  revision?: string | null
+}
+
+/** Un élément qu'on peut ajouter à un thème (fenêtre « Ajouter »). */
+export interface ThemeCandidate extends ThemeReference, ThemeElementExtra {
+  title: string
+  in_theme: boolean
+}
+
+export interface ThemeCandidateGroup {
+  type: ThemeElementType
+  /** Combien d'éléments de ce type correspondent ; `elements` peut en rendre moins. */
+  total: number
+  elements: ThemeCandidate[]
+}
+
+export interface ThemeCandidates {
+  /** Les types que la personne peut chercher et ajouter. */
+  types: ThemeElementType[]
+  groups: ThemeCandidateGroup[]
+}
+
+/** Un thème dans la fenêtre « Ajouter dans un thème » d'un élément (ticket c3b4d25d). */
+export interface ThemeMembership {
+  slug: string
+  label: string
+  description: string
+  /** L'élément est déjà dans ce thème. */
+  contains: boolean
+}
+
+export interface ThemeMemberships {
+  /** Tous les thèmes lisibles, triés par label. */
+  themes: ThemeMembership[]
+  revision?: string | null
 }
 
 // Espace Contrats (epic « Contrats », tickets c6725ef9, 872a2cd7) : une API et ses
@@ -3915,6 +4173,12 @@ export interface LicenceFile {
   components: LicenceComponent[]
 }
 
+/** L'identité d'un document ou d'un répertoire de la Documentation dans une adresse :
+ *  chaque segment encodé, les `/` gardés (la route prend un chemin). */
+function documentationIdPath(id: string): string {
+  return id.split('/').map(encodeURIComponent).join('/')
+}
+
 export const api = {
   getLicences: () => apiFetch<{ server: LicenceFile | null }>('/api/licences'),
   // Fichier statique produit au build de l'image de l'interface, servi à côté du bundle.
@@ -3962,6 +4226,9 @@ export const api = {
     apiFetch<{ ok: boolean }>('/api/mail/server/test', { method: 'POST', body: JSON.stringify(body) }),
   syncMailTemplates: () =>
     apiFetch<MailServer & { created: number; updated: number }>('/api/mail/templates/sync', { method: 'POST' }),
+  listMailTemplates: () => apiFetch<MailTemplateList>('/api/mail/templates'),
+  getMailTemplate: (message: string, language: string) =>
+    apiFetch<MailTemplateDetail>(`/api/mail/templates/${encodeURIComponent(message)}/${encodeURIComponent(language)}`),
   sendTestMail: (to: string) =>
     apiFetch<{ ok: boolean }>('/api/mail/test', { method: 'POST', body: JSON.stringify({ to }) }),
   // Compagnons (epic « Compagnons ») : back-office (ticket b4ebfb45) et compagnons proposés.
@@ -5092,6 +5359,158 @@ export const api = {
     apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/definitions/${encodeURIComponent(key)}`, {
       method: 'DELETE',
     }),
+  // --- Espace Documentation (ticket ecd59686) --------------------------------
+  /** L'arborescence de `documentation/` : répertoires, documents, problèmes de lecture. */
+  getDocumentationTree: (spaceId: string, branchId: string) =>
+    apiFetch<DocumentationTree>(`/api/spaces/${spaceId}/branches/${branchId}/documentation`),
+  getDocumentationDocument: (spaceId: string, branchId: string, id: string) =>
+    apiFetch<DocumentationDocumentDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/documentation/documents/${documentationIdPath(id)}`,
+    ),
+  /** Un document local (Markdown ; sans texte, il commence par son titre) ou un lien externe. */
+  createDocumentationDocument: (
+    spaceId: string,
+    branchId: string,
+    body: { directory: string; slug: string; nature: 'local' | 'link'; title: string; text?: string; url?: string },
+  ) =>
+    apiFetch<DocumentationDocumentDetail>(`/api/spaces/${spaceId}/branches/${branchId}/documentation/documents`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** Le texte d'un document local, ou le titre et l'URL d'un lien externe. */
+  updateDocumentationDocument: (
+    spaceId: string,
+    branchId: string,
+    id: string,
+    body: { text?: string; title?: string; url?: string },
+  ) =>
+    apiFetch<DocumentationDocumentDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/documentation/documents/${documentationIdPath(id)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  deleteDocumentationDocument: (spaceId: string, branchId: string, id: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/documentation/documents/${documentationIdPath(id)}`, {
+      method: 'DELETE',
+    }),
+  /** Déplace un document dans un autre répertoire (vide : la racine). */
+  moveDocumentationDocument: (spaceId: string, branchId: string, id: string, directory: string) =>
+    apiFetch<DocumentationDocumentDetail>(`/api/spaces/${spaceId}/branches/${branchId}/documentation/deplacements`, {
+      method: 'POST',
+      body: JSON.stringify({ id, directory }),
+    }),
+  /** « Copier dans la documentation » (ticket b390e4c0) : un document de raw (`path` : son
+   *  chemin dans le dépôt de la source) copié dans un répertoire, en gardant sa liaison. */
+  copyRawToDocumentation: (
+    spaceId: string,
+    branchId: string,
+    body: { source: string; path: string; directory: string; slug: string },
+  ) =>
+    apiFetch<DocumentationDocumentDetail>(`/api/spaces/${spaceId}/branches/${branchId}/documentation/copies`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** « Rafraîchir » : la copie reprend le contenu de son original, à la demande. */
+  refreshDocumentationCopy: (spaceId: string, branchId: string, id: string) =>
+    apiFetch<DocumentationDocumentDetail>(`/api/spaces/${spaceId}/branches/${branchId}/documentation/rafraichissements`, {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
+  createDocumentationDirectory: (spaceId: string, branchId: string, body: { parent: string; slug: string; title: string }) =>
+    apiFetch<DocumentationDirectory>(`/api/spaces/${spaceId}/branches/${branchId}/documentation/repertoires`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** Renommer un répertoire change son nom affiché, jamais son slug. */
+  renameDocumentationDirectory: (spaceId: string, branchId: string, id: string, title: string) =>
+    apiFetch<DocumentationDirectory>(
+      `/api/spaces/${spaceId}/branches/${branchId}/documentation/repertoires/${documentationIdPath(id)}`,
+      { method: 'PUT', body: JSON.stringify({ title }) },
+    ),
+  /** Un répertoire non vide ne se supprime qu'avec `recursive` (après confirmation). */
+  deleteDocumentationDirectory: (spaceId: string, branchId: string, id: string, recursive = false) =>
+    apiFetch<void>(
+      `/api/spaces/${spaceId}/branches/${branchId}/documentation/repertoires/${documentationIdPath(id)}${recursive ? '?recursive=true' : ''}`,
+      { method: 'DELETE' },
+    ),
+  // --- Menu « Thèmes » (ticket eae7f3df) --------------------------------------
+  /** Les thèmes de l'espace, triés par label, et les problèmes de lecture de `themes/`. */
+  listThemes: (spaceId: string, branchId: string) =>
+    apiFetch<{ themes: ThemeSummary[]; problems: ThemeProblem[] }>(`/api/spaces/${spaceId}/branches/${branchId}/themes`),
+  getTheme: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<ThemeDetail>(`/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}`),
+  createTheme: (spaceId: string, branchId: string, body: { slug: string; label: string; description: string }) =>
+    apiFetch<ThemeDetail>(`/api/spaces/${spaceId}/branches/${branchId}/themes`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** Le label, la description, ou les deux ; le slug ne change pas. */
+  updateTheme: (spaceId: string, branchId: string, slug: string, body: { label?: string; description?: string }) =>
+    apiFetch<ThemeDetail>(`/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  /** Supprime le thème et ses documents locaux ; jamais un élément référencé. */
+  deleteTheme: (spaceId: string, branchId: string, slug: string) =>
+    apiFetch<void>(`/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    }),
+  /** La recherche de la fenêtre « Ajouter », tous types confondus (`types` : n'en chercher que certains). */
+  searchThemeCandidates: (spaceId: string, branchId: string, slug: string, query: string, types: string[] = []) => {
+    const params = new URLSearchParams()
+    if (query.trim()) params.set('q', query.trim())
+    for (const type of types) params.append('type', type)
+    const suffix = params.toString()
+    return apiFetch<ThemeCandidates>(
+      `/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/candidats${suffix ? `?${suffix}` : ''}`,
+    )
+  },
+  /** Ajoute des références au manifeste du thème (tout ou rien) ; rend le thème. */
+  addThemeReferences: (spaceId: string, branchId: string, slug: string, references: ThemeReference[]) =>
+    apiFetch<ThemeDetail>(`/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/references`, {
+      method: 'POST',
+      body: JSON.stringify({ references: references.map(({ type, id }) => ({ type, id })) }),
+    }),
+  /** « Retirer du thème » : efface la référence, jamais l'élément ; rend le thème. */
+  removeThemeReference: (spaceId: string, branchId: string, slug: string, reference: ThemeReference) =>
+    apiFetch<ThemeDetail>(`/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/retraits`, {
+      method: 'POST',
+      body: JSON.stringify({ type: reference.type, id: reference.id }),
+    }),
+  /** « Ajouter dans un thème » (ticket c3b4d25d) : tous les thèmes, et ceux qui contiennent déjà l'élément. */
+  getThemeMemberships: (spaceId: string, branchId: string, reference: ThemeReference) =>
+    apiFetch<ThemeMemberships>(
+      `/api/spaces/${spaceId}/branches/${branchId}/themes/-/appartenances?${new URLSearchParams({ type: reference.type, id: reference.id }).toString()}`,
+    ),
+  /** Range l'élément dans les thèmes cités, et dans eux seuls : ajouté ici, retiré là, d'une
+   *  seule écriture. Retirer efface le lien, jamais l'élément. */
+  setThemeMemberships: (spaceId: string, branchId: string, reference: ThemeReference, themes: string[]) =>
+    apiFetch<ThemeMemberships>(`/api/spaces/${spaceId}/branches/${branchId}/themes/-/appartenances`, {
+      method: 'PUT',
+      body: JSON.stringify({ type: reference.type, id: reference.id, themes }),
+    }),
+  getThemeLocalDocument: (spaceId: string, branchId: string, slug: string, document: string) =>
+    apiFetch<ThemeLocalDocumentDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/documents/${encodeURIComponent(document)}`,
+    ),
+  /** Crée un document local au thème, rangé dans `themes/<slug>/` (ticket 628de858) : sans
+   *  texte, il commence par son titre. */
+  createThemeLocalDocument: (spaceId: string, branchId: string, slug: string, body: { slug: string; title: string }) =>
+    apiFetch<ThemeLocalDocumentDetail & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/documents`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  /** Enregistre le texte d'un document local au thème. */
+  updateThemeLocalDocument: (spaceId: string, branchId: string, slug: string, document: string, text: string) =>
+    apiFetch<ThemeLocalDocumentDetail & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/documents/${encodeURIComponent(document)}`,
+      { method: 'PUT', body: JSON.stringify({ text }) },
+    ),
+  /** Un document local n'existe que dans son thème : le retirer le supprime. */
+  deleteThemeLocalDocument: (spaceId: string, branchId: string, slug: string, document: string) =>
+    apiFetch<void>(
+      `/api/spaces/${spaceId}/branches/${branchId}/themes/${encodeURIComponent(slug)}/documents/${encodeURIComponent(document)}`,
+      { method: 'DELETE' },
+    ),
   // --- Contrats d'import (ticket 7b164d3f) ------------------------------------
   listImportContracts: (spaceId: string, branchId: string) =>
     apiFetch<{ contracts: ImportContractItem[]; problems: ContratProblem[]; formats: ImportContractFormat[] }>(

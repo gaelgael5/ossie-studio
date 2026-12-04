@@ -67,6 +67,13 @@ const MAIN_NAV: NavEntry[] = [
   // Espace Contrats (epic « Contrats », ticket 872a2cd7) : après les Modèles
   // (la Cartographie est remontée après les Référentiels le 01/12/2026).
   { key: 'navContrats', to: '/contrats', capability: 'contrats:read', prefix: '/contrats' },
+  // Espace Documentation (epic 7609b4d5, ticket ecd59686. Gael, 04/12/2026 : « ajouter un
+  // espace documentation dans les menus principaux ») : après les Contrats, dont il
+  // montrera aussi les documents.
+  { key: 'navDocumentation', to: '/documentation', capability: 'documentation:read', prefix: '/documentation' },
+  // Thèmes (epic « Thèmes », ticket eae7f3df) : des répertoires thématiques de raccourcis
+  // vers la cartographie et la documentation — juste après la Documentation.
+  { key: 'navThemes', to: '/themes', capability: 'themes:read', prefix: '/themes' },
   { key: 'navGovernance', to: '/governance/tags', capability: 'governance:read', prefix: '/governance' },
 ]
 
