@@ -399,15 +399,15 @@ async def test_synchronisation_oidc_ne_retire_pas_un_rattachement_du_domaine(app
     assert origins == {"domain", "oidc"}
 
 
-# --- Migration 0080 : reprise des règles et des domaines permis -----------------------------
+# --- Migration 0081 : reprise des règles et des domaines permis -----------------------------
 
 
 async def _replay_migration(app: FastAPI, rules: list[tuple[str, uuid.UUID]]) -> None:
-    """Rejoue la partie « reprise » de 0080 sur un état d'avant (table des règles 0074
+    """Rejoue la partie « reprise » de 0081 sur un état d'avant (table des règles 0074
     recréée) : la base des tests est déjà migrée."""
     from ossie_studio.db import migrate
 
-    [found] = [m for m in migrate.file_load_migrations() if m.name == "0080_signup_configs.sql"]
+    [found] = [m for m in migrate.file_load_migrations() if m.name == "0081_signup_configs.sql"]
     replay = found.sql[found.sql.index("DO $$") :]
     async with app.state.pool.acquire() as conn:
         await conn.execute(
