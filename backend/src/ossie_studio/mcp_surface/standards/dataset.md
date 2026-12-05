@@ -14,7 +14,8 @@ A dataset of a domain. Its content has **two parts, kept apart**:
   but `consultable` are kept in `<domain>.<dataset>.extend.yaml`.
 
 Identity: `domain` and `name` (unique in the domain). Frozen. The slug of the name (lowercase,
-accents removed, `œ`/`æ`/`ß` written `oe`/`ae`/`ss`, spaces and punctuation become dashes)
+accents removed, `œ`/`æ`/`ß` written `oe`/`ae`/`ss`, any other run of characters becomes one
+dash, 64 characters at most)
 names the dataset's files: the name needs at least one Latin letter or digit (`???` or a name
 in another alphabet is refused), and two datasets of a domain cannot have the same slug
 (`Client web` and `client-web` are refused together, the error names the dataset already

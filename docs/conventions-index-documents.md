@@ -301,8 +301,12 @@ Dans `domaines/`, à plat ; seule porte d'écriture : `domains/documents.py`.
 | `<domaine>.<nom>.extend.yaml` | ce qui sort de la norme pour ce dataset (`derived`, asset, propriété, type et lien de référentiel de chaque champ) ; la nature du dataset n'y est pas : le suffixe du fichier la porte seul. Schéma `EXTEND_SCHEMA`. | faits seulement, aucun document |
 | `<domaine>.class.yaml`, `<domaine>.<nom>.class.yaml` | mise en page des diagrammes (ticket 05744921) | ni fait ni document : ni un domaine ni un dataset |
 
-- `<nom>` est le slug du nom du dataset (`slugs.slugify` ; œ, æ et ß s'écrivent `oe`, `ae`,
-  `ss`). Un slug n'a pas de point : un nom de fichier se découpe sans ambiguïté
+- `<nom>` est le slug du nom du dataset (`slugs.slugify`, la même règle que
+  `frontend/src/slug.ts`, ticket e5f34151 : œ, æ et ß s'écrivent `oe`, `ae`, `ss` ;
+  décomposition NFKD et retrait des accents ; minuscules ; toute suite d'autres
+  caractères devient un tiret ; 64 caractères au plus). Deux noms longs qui ne diffèrent
+  qu'après le 64ᵉ caractère du slug ont donc les mêmes fichiers : le second est refusé.
+  Un slug n'a pas de point : un nom de fichier se découpe sans ambiguïté
   (`parse_file_name`). Deux datasets d'un domaine n'ont pas le même slug
   (`dataset_slug_taken`, le message nomme le dataset déjà présent) ; un nom sans lettre
   latine ni chiffre est refusé (`dataset_slug_empty`), sans nom de repli.
