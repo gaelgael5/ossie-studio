@@ -25,6 +25,8 @@ from dataclasses import replace
 from ossie_studio.parsers.diagrams import (
     CAUSE_UNCLOSED,
     FORMAT_PLANTUML,
+    KIND_CLASS,
+    KIND_ER,
     KIND_OTHER,
     KIND_SEQUENCE,
     Diagram,
@@ -60,7 +62,7 @@ _START_KINDS = {
     "dot": "dot",
     "regex": "regex",
     "ebnf": "ebnf",
-    "chen": "er",
+    "chen": KIND_ER,
     "chronology": "chronology",
     "files": "files",
     "git": "git",
@@ -103,9 +105,9 @@ _UML_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
             r"|exception|metaclass|stereotype)\s+\S",
             re.I,
         ),
-        "class",
+        KIND_CLASS,
     ),
-    (re.compile(r"^entity\s+.*\{\s*$", re.I), "er"),
+    (re.compile(r"^entity\s+.*\{\s*$", re.I), KIND_ER),
     (re.compile(r"^(usecase\s|\([^)*]+\)|:[^:]+:)", re.I), "usecase"),
     (re.compile(r"^(component\s|\[[^\]*]+\])", re.I), "component"),
     (re.compile(r"^(object|map)\s", re.I), "object"),
@@ -123,7 +125,7 @@ _UML_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 # Déclarations qui nomment un élément, par genre.
 _DECLARED: dict[str, str] = {
-    "class": (
+    KIND_CLASS: (
         r"abstract\s+class|abstract|class|interface|enum|annotation|protocol|struct|exception"
     ),
     "component": r"component|interface|database|queue|node|cloud|artifact|package",
@@ -133,7 +135,7 @@ _DECLARED: dict[str, str] = {
     ),
     "usecase": r"actor|usecase",
     "object": r"object|map",
-    "er": r"entity",
+    KIND_ER: r"entity",
     "state": r"state",
     "timing": r"robust|concise|clock|binary",
 }
