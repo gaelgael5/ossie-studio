@@ -177,6 +177,9 @@ export function ExportDialog({
     queryKey: ['diagram-export', ...queryKey, choice],
     queryFn: () => loadExport(choice),
     enabled: Boolean(version),
+    // Le refus d'un composant (option hors bornes, vue inconnue…) est le même à chaque
+    // essai : on le dit tout de suite, sans relancer. Le serveur garde ses nouveaux essais.
+    ...(by === 'component' ? { retry: false } : {}),
   })
   const data = exported.data
   const produced = data?.component

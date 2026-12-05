@@ -193,7 +193,13 @@ const OSSIE_FORMATS: Record<string, unknown> = {
   },
 }
 
-function setup(kind: DiagramExportKind, key: string) {
+function setup(
+  kind: DiagramExportKind,
+  key: string,
+  // Sans nouvel essai, pour qu'un refus se voie tout de suite ; un test passe le client
+  // de l'application (nouveaux essais par défaut) pour vérifier ce que fait la fenêtre.
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   const calls: string[] = []
   vi.stubGlobal(
     'fetch',
@@ -214,7 +220,7 @@ function setup(kind: DiagramExportKind, key: string) {
   )
   const onClose = vi.fn()
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <DiagramExportDialog spaceId="s1" branchId="b1" kind={kind} diagramKey={key} name="Paiement" onClose={onClose} />
     </QueryClientProvider>,
   )
@@ -355,10 +361,12 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('erreur du composant : message traduit selon son code, aucun repli vers le serveur', async () => {
+  it('erreur du composant : message traduit selon son code, aucun repli vers le serveur, aucun nouvel essai', async () => {
+    let asked = 0
     behaviour['urban-sequence'] = {
       caps: SEQUENCE_CAPS,
       produce: () => {
+        asked += 1
         throw Object.assign(new Error('option « withIds » : refusée'), {
           name: 'ExportError',
           code: 'EXPORT_OPTION_INVALID',
@@ -366,11 +374,13 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
         })
       },
     }
-    const { exports } = setup('sequences', 'SEQ-PAIEMENT')
+    // Le client de l'application relance trois fois une requête en échec : pas celle-ci.
+    const { exports } = setup('sequences', 'SEQ-PAIEMENT', new QueryClient())
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText('Option d’export refusée par le composant : « withIds ».')).toBeInTheDocument()
     expect(within(dialog).queryByRole('button', { name: /Télécharger/ })).not.toBeInTheDocument()
     expect(exports()).toEqual([])
+    expect(asked).toBe(1)
   })
 
   it('processus : un triplet que le composant n’annonce pas reste produit par Ossie', async () => {
