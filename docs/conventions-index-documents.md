@@ -280,14 +280,45 @@ chaque valeur en entier ; sans elles, il faudrait relire `valeurs.json`).
 
 ## Recherche par l'index (3/6) : domaines, datasets, relations, références (ticket fc5bb3b4)
 
-- **Faits** (`domains/indexed.py`) : pour chaque fichier d'un domaine (`<nom>.extend.yaml`,
-  `<nom>.ossie.yaml`, `<nom>.virtuel.ossie.yaml`), le document lu, ou le motif de
-  l'échec (`domain_file`). Les listes montrent presque tout le contenu d'un domaine :
-  même choix que pour les valeurs d'un référentiel (contenus entiers, Gael : « oui »).
-- **Une seule règle** : `read_domain` passe par `domain_from(name, load)` et
+- **Faits** (`domains/indexed.py`) : pour chaque fichier d'un domaine, le document lu, ou
+  le motif de l'échec (`domain_file`). Les listes montrent presque tout le contenu d'un
+  domaine : même choix que pour les valeurs d'un référentiel (contenus entiers, Gael :
+  « oui »).
+- **Une seule règle** : `read_domain` passe par `domain_from(name, files, load)` et
   `list_domains` par `domains_of` ; `IndexedDomains` les nourrit depuis l'index.
 - Listes `domaine`, `dataset`, `relation_dataset`, `reference_dataset` par l'index
   (`index_facts` : `domaines/`). `INDEXER_VERSION` 6.
+
+### Les fichiers d'un domaine (ticket 8962ed8d, Gael, 5 décembre 2026)
+
+Dans `domaines/`, à plat ; seule porte d'écriture : `domains/documents.py`.
+
+| Fichier | Contenu | Dans l'index |
+|---|---|---|
+| `<domaine>.domain.yaml` | libellé, description, ordre des datasets, relations et métriques (clés de la norme Ossie), `metric_extensions` (datasets et type d'une métrique), références. Pas un document Ossie (la norme exige un dataset par modèle) : schéma `DOMAIN_SCHEMA`. Le domaine existe par lui. | documents `domaine`, `relation_dataset`, `reference_dataset`, `metrique_dataset` ; ils citent leurs datasets |
+| `<domaine>.<nom>.dataset.yaml` | **un** dataset consultable : document Ossie 0.1.1 valide, un seul modèle nommé comme le domaine, ni relation ni métrique | document `dataset` ; il cite son domaine |
+| `<domaine>.<nom>.vdataset.yaml` | **un** dataset non consultable (virtuel), même forme | document `dataset` |
+| `<domaine>.<nom>.extend.yaml` | ce qui sort de la norme pour ce dataset (`derived`, asset, propriété, type et lien de référentiel de chaque champ) ; la nature du dataset n'y est pas : le suffixe du fichier la porte seul. Schéma `EXTEND_SCHEMA`. | faits seulement, aucun document |
+| `<domaine>.class.yaml`, `<domaine>.<nom>.class.yaml` | mise en page des diagrammes (ticket 05744921) | ni fait ni document : ni un domaine ni un dataset |
+
+- `<nom>` est le slug du nom du dataset (`slugs.slugify` ; œ, æ et ß s'écrivent `oe`, `ae`,
+  `ss`). Un slug n'a pas de point : un nom de fichier se découpe sans ambiguïté
+  (`parse_file_name`). Deux datasets d'un domaine n'ont pas le même slug
+  (`dataset_slug_taken`, le message nomme le dataset déjà présent) ; un nom sans lettre
+  latine ni chiffre est refusé (`dataset_slug_empty`), sans nom de repli.
+- Refus à la lecture d'un fichier de dataset écrit à la main : invalide (`ossie_invalid`),
+  plusieurs modèles ou datasets (`dataset_document_models`, `dataset_document_datasets`),
+  une relation ou une métrique (`dataset_document_links`), un modèle qui ne porte pas le
+  nom du domaine (`dataset_document_model_name`), un nom de fichier qui n'est pas le slug
+  du dataset (`dataset_document_file_name`), les deux natures pour un même nom
+  (`dataset_file_duplicate`, les deux fichiers nommés). Un `.extend.yaml` sans dataset
+  est un avertissement (`extend_orphan_dataset`), retiré à l'écriture suivante.
+- Les fichiers d'avant ce ticket (`<nom>.ossie.yaml`, `<nom>.virtuel.ossie.yaml`,
+  `<nom>.extend.yaml` au niveau du domaine) ne sont plus ni lus ni écrits : aucune
+  conversion (Gael : « aucune donnée réelle »).
+- Les constats de la règle `domain` sont rangés sur `<domaine>.domain.yaml` ; leur
+  empreinte couvre tous les fichiers du domaine, hors `.class.yaml`.
+- `INDEXER_VERSION` 25.
 
 ## Recherche par l'index (4/6) : sources, contrats, règles de tri (ticket 3492625e)
 
