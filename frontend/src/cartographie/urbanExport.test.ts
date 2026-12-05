@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiRequestError } from '../errors'
-import { exportFailure, exportSession, readCapabilities, supportsExport, toDiagramExport } from './urbanExport'
+import { exportFailure, exportSession, hostFilename, readCapabilities, supportsExport, toDiagramExport } from './urbanExport'
 import type { ExportCapabilities, ExportRequest, ExportResult } from './urbanExport'
 
 // Le standard d'export des composants urban-* vu d'Ossie (ticket 13c856d1) : découverte,
@@ -167,6 +167,26 @@ describe('résultat du composant', () => {
     expect(shown.text).toBe('')
     expect(shown.component?.bytes).toBe(bytes)
     expect(shown.filename).toBe('essai.png')
+  })
+})
+
+describe('nom du fichier (Gael, 05/12/2026 : Ossie impose son nom)', () => {
+  it('la base est celle d’Ossie, l’extension celle du fichier du composant', () => {
+    // urban-sequence nomme `sequence.png` toute séquence sans titre.
+    expect(hostFilename('seq-paiement', 'sequence.png', 'png')).toBe('seq-paiement.png')
+    // L'extension n'est pas toujours l'identifiant du format.
+    expect(hostFilename('seq-paiement', 'paiement.mmd', 'mermaid')).toBe('seq-paiement.mmd')
+    expect(hostFilename('boutique-applicatif', 'Boutique.v2.archimate.xml', 'archimate-exchange')).toBe('boutique-applicatif.xml')
+  })
+
+  it('un nom proposé sans extension : celle du format demandé', () => {
+    expect(hostFilename('prc-commande', 'Prise de commande', 'bpmn')).toBe('prc-commande.bpmn')
+    expect(hostFilename('prc-commande', '', 'bpmn')).toBe('prc-commande.bpmn')
+    expect(hostFilename('prc-commande', undefined, 'bpmn')).toBe('prc-commande.bpmn')
+    expect(hostFilename('prc-commande', 'commande.', 'svg')).toBe('prc-commande.svg')
+    // Un point dans le titre n'est pas une extension : rien de ce titre ne passe dans le nom.
+    expect(hostFilename('prc-commande', 'Commande v1.2 finale', 'svg')).toBe('prc-commande.svg')
+    expect(hostFilename('prc-commande', 'a.b/c', 'svg')).toBe('prc-commande.svg')
   })
 })
 

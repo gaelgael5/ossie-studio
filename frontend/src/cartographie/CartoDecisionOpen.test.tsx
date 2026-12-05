@@ -481,7 +481,8 @@ describe('Cartographie — décision en lecture seule (ticket 9bdd5298)', () => 
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Exporter…' }))
     const dialog = await screen.findByRole('dialog', { name: 'Exporter la décision « Remise »' })
-    expect(await within(dialog).findByRole('button', { name: 'Télécharger remise.svg' })).toBeInTheDocument()
+    // Le fichier porte la clé de la décision, pas le nom que propose le composant (`remise.svg`).
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger dmn-remise.svg' })).toBeInTheDocument()
     expect(within(within(dialog).getByLabelText('Format')).getAllByRole('option').map((o) => o.textContent)).toEqual(['SVG', 'PNG', 'DMN (XML)'])
     // Un élément à part, chargé avec le fichier enregistré et jamais mis dans la page :
     // l'éditeur affiché n'est pas touché.
