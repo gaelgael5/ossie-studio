@@ -22,8 +22,11 @@ export type IconName =
   | 'import'
   | 'upload'
   | 'history'
+  | 'expand'
 
 const PATHS: Record<IconName, ReactNode> = {
+  // Agrandir à toute la surface (zoom d'un bloc du treemap, ticket c35f924c) : quatre coins.
+  expand: <path d="M3.5 7.5v-4h4M15.5 7.5v-4h-4M3.5 11.5v4h4M15.5 11.5v4h-4" />,
   edit: (
     <>
       <path d="M3 13.5V16h2.5L14 7.5 11.5 5 3 13.5z" />
