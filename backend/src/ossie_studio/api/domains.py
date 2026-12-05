@@ -88,8 +88,8 @@ class RelationshipBody(BaseModel):
 
 
 class ReferenceBody(BaseModel):
-    """Référence d'objet (`.extend.yaml`) : un champ de `from_dataset` qui pointe
-    vers un objet de `to_dataset`."""
+    """Référence d'objet (hors norme Ossie, dans `<domaine>.domain.yaml`) : un champ de
+    `from_dataset` qui pointe vers un objet de `to_dataset`."""
 
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=120)
@@ -279,6 +279,18 @@ def _domain_error(exc: DomainError) -> ApiError:
         "metric_dataset_missing": 400,
         "metric_cross_document": 400,
         "metric_not_found": 404,
+        # Fichiers d'un domaine, un jeu par dataset (ticket 8962ed8d) : le slug du nom
+        # d'un dataset nomme ses fichiers ; puis les règles d'un fichier de dataset
+        # écrit à la main, refusé à la lecture.
+        "dataset_slug_taken": 409,
+        "dataset_slug_empty": 400,
+        "dataset_slug_too_long": 400,
+        "dataset_file_duplicate": 400,
+        "dataset_document_models": 400,
+        "dataset_document_model_name": 400,
+        "dataset_document_links": 400,
+        "dataset_document_datasets": 400,
+        "dataset_document_file_name": 400,
     }
     code = exc.code if exc.code in known else "domain_invalid"
     return ApiError(code, status_code=known.get(exc.code, 400), detail=exc.detail)

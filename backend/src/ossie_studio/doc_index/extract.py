@@ -87,8 +87,9 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # 1e5b3664) ; la nouvelle version fait comparer de nouveau chaque vue, qui perd ainsi
 # les fichiers raw qu'elle gardait d'avant. 22 : documents de l'espace Documentation
 # (ticket e00feca5). 23 : thèmes (ticket 12843b76). 24 : tags gouvernés des objets de la
-# cartographie, montrés par la liste des objets (ticket 77a27410).
-INDEXER_VERSION = 24
+# cartographie, montrés par la liste des objets (ticket 77a27410). 25 : fichiers d'un
+# domaine, un jeu par dataset et un `<domaine>.domain.yaml` (ticket 8962ed8d).
+INDEXER_VERSION = 25
 
 ANY_TYPE = "*"
 
@@ -517,77 +518,73 @@ def _certification(m: re.Match[str], data: bytes) -> IndexedFile:
     return IndexedFile([document], [doc_key("certification", slug)], [])
 
 
+def _domain_members(
+    domain: str, items: Any, document_type: str, cited: Callable[[dict[str, Any]], list[Any]]
+) -> tuple[list[IndexedDocument], list[str], list[str]]:
+    """Les documents nommés d'une liste de `<domaine>.domain.yaml` (relations,
+    références, métriques), leurs clés, et les datasets qu'ils citent."""
+    documents: list[IndexedDocument] = []
+    keys: list[str] = []
+    refs: list[str] = []
+    for item in items if isinstance(items, list) else []:
+        entry = _mapping(item)
+        name = _text(entry.get("name"))
+        if not name:
+            continue
+        documents.append(IndexedDocument(document_type, {"domain": domain, "name": name}, name))
+        keys.append(doc_key(document_type, domain, name))
+        refs += [doc_key("dataset", domain, _text(d)) for d in cited(entry) if _text(d)]
+    return documents, keys, refs
+
+
 def _domaine(m: re.Match[str], data: bytes) -> IndexedFile:
-    """Le fichier d'extension d'un domaine : le domaine, ses références entre datasets
-    (`references`, chacune citant ses deux datasets), et les datasets sur lesquels
-    portent ses métriques (`metrics`, ticket 82701310 : la métrique elle-même est
-    indexée depuis le document Ossie, où elle vit)."""
+    """`<domaine>.domain.yaml` (ticket 8962ed8d) : le domaine, ses relations, ses
+    références entre datasets et ses métriques (ticket 82701310), chacune citant ses
+    datasets — qui vivent chacun dans son fichier."""
     domain = m["name"]
     doc = _mapping(_yaml(data))
     documents = [IndexedDocument("domaine", {"name": domain}, _text(doc.get("label")) or domain)]
     keys = [doc_key("domaine", domain)]
     refs: list[str] = []
-    references = doc.get("references")
-    for item in references if isinstance(references, list) else []:
-        entry = _mapping(item)
-        name = _text(entry.get("name"))
-        if not name:
-            continue
-        documents.append(
-            IndexedDocument("reference_dataset", {"domain": domain, "name": name}, name)
-        )
-        keys.append(doc_key("reference_dataset", domain, name))
-        refs += [
-            doc_key("dataset", domain, entry[s]) for s in ("from", "to") if _text(entry.get(s))
-        ]
-    metrics = _mapping(doc.get("metrics"))
-    for entry in metrics.values():
-        datasets = _mapping(entry).get("datasets")
-        for name in datasets if isinstance(datasets, list) else []:
-            if _text(name):
-                refs.append(doc_key("dataset", domain, _text(name)))
+    extensions = _mapping(doc.get("metric_extensions"))
+
+    def ends(entry: dict[str, Any]) -> list[Any]:
+        return [entry.get("from"), entry.get("to")]
+
+    def metric_datasets(entry: dict[str, Any]) -> list[Any]:
+        datasets = _mapping(extensions.get(_text(entry.get("name")))).get("datasets")
+        return datasets if isinstance(datasets, list) else []
+
+    for items, document_type, cited in (
+        (doc.get("relationships"), "relation_dataset", ends),
+        (doc.get("references"), "reference_dataset", ends),
+        (doc.get("metrics"), "metrique_dataset", metric_datasets),
+    ):
+        found = _domain_members(domain, items, document_type, cited)
+        documents += found[0]
+        keys += found[1]
+        refs += found[2]
     return IndexedFile(documents, keys, refs)
 
 
-def _domain_datasets(m: re.Match[str], data: bytes) -> IndexedFile:
-    """Le document Ossie d'un domaine (consultable ou virtuel) : ses datasets, ses
-    relations (chacune citant ses deux datasets) et ses métriques (ticket 82701310)."""
+def _domain_dataset(m: re.Match[str], data: bytes) -> IndexedFile:
+    """Le document Ossie d'un dataset (`.dataset.yaml` consultable, `.vdataset.yaml`
+    virtuel) : son dataset, qui cite son domaine. L'extension d'un dataset
+    (`.extend.yaml`) et un fichier de mise en page d'un diagramme (`.class.yaml`) ne
+    sont reconnus par aucun motif : ni domaine ni dataset, aucun document."""
     domain = m["name"]
     doc = _mapping(_yaml(data))
     documents: list[IndexedDocument] = []
     keys: list[str] = []
-    refs = [doc_key("domaine", domain)]
     models = doc.get("semantic_model")
     for model in models if isinstance(models, list) else []:
-        model = _mapping(model)
-        datasets = model.get("datasets")
+        datasets = _mapping(model).get("datasets")
         for item in datasets if isinstance(datasets, list) else []:
             name = _text(_mapping(item).get("name"))
             if name:
                 documents.append(IndexedDocument("dataset", {"domain": domain, "name": name}, name))
                 keys.append(doc_key("dataset", domain, name))
-        relationships = model.get("relationships")
-        for item in relationships if isinstance(relationships, list) else []:
-            entry = _mapping(item)
-            name = _text(entry.get("name"))
-            if not name:
-                continue
-            documents.append(
-                IndexedDocument("relation_dataset", {"domain": domain, "name": name}, name)
-            )
-            keys.append(doc_key("relation_dataset", domain, name))
-            refs += [
-                doc_key("dataset", domain, entry[s]) for s in ("from", "to") if _text(entry.get(s))
-            ]
-        metrics = model.get("metrics")
-        for item in metrics if isinstance(metrics, list) else []:
-            name = _text(_mapping(item).get("name"))
-            if name:
-                documents.append(
-                    IndexedDocument("metrique_dataset", {"domain": domain, "name": name}, name)
-                )
-                keys.append(doc_key("metrique_dataset", domain, name))
-    return IndexedFile(documents, keys, refs)
+    return IndexedFile(documents, keys, [doc_key("domaine", domain)])
 
 
 _SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
@@ -657,10 +654,12 @@ _RECOGNIZERS: list[tuple[re.Pattern[str], Extractor]] = [
     # Les thèmes (ticket 12843b76) : le slug du thème et celui d'un document local se
     # lisent dans le chemin par la règle du service (`themes/indexed.py`).
     (re.compile(r"^themes/.+$"), _theme),
-    (re.compile(rf"^domaines/(?P<name>{_SLUG})\.extend\.yaml$"), _domaine),
+    # Un domaine (ticket 8962ed8d) : `<domaine>.domain.yaml` et un document Ossie par
+    # dataset. Un slug n'a pas de point : les deux motifs ne se recouvrent pas.
+    (re.compile(rf"^domaines/(?P<name>{_SLUG})\.domain\.yaml$"), _domaine),
     (
-        re.compile(rf"^domaines/(?P<name>{_SLUG})(?:\.virtuel)?\.ossie\.yaml$"),
-        _domain_datasets,
+        re.compile(rf"^domaines/(?P<name>{_SLUG})\.(?P<dataset>{_SLUG})\.v?dataset\.yaml$"),
+        _domain_dataset,
     ),
 ]
 

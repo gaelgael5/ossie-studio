@@ -33,13 +33,11 @@ from typing import TYPE_CHECKING, Any
 from ossie_studio.domains.derive import asset_properties, datatype_of, field_from_property
 from ossie_studio.domains.documents import (
     DOMAINS_DIR,
-    EXTEND_SUFFIX,
-    OSSIE_SUFFIX,
-    VIRTUAL_SUFFIX,
     AssetRef,
     Dataset,
     Domain,
     DomainError,
+    domain_file_names,
     list_domains,
     write_domain,
 )
@@ -163,13 +161,13 @@ def follow_asset(domain: Domain, key: AssetRef, asset: dict[str, Any]) -> tuple[
     return changed or bool(changes), changes
 
 
-def _domain_files(root: Path, name: str) -> dict[str, bytes | None]:
+def _domain_files(root: Path, name: str) -> dict[str, bytes]:
+    """Le contenu de chaque fichier du domaine, par chemin du dépôt."""
     base = root / DOMAINS_DIR
-    out: dict[str, bytes | None] = {}
-    for suffix in (OSSIE_SUFFIX, VIRTUAL_SUFFIX, EXTEND_SUFFIX):
-        file = base / f"{name}{suffix}"
-        out[f"{DOMAINS_DIR}/{name}{suffix}"] = file.read_bytes() if file.is_file() else None
-    return out
+    return {
+        f"{DOMAINS_DIR}/{file}": (base / file).read_bytes()
+        for file in domain_file_names(root, name)
+    }
 
 
 def _asset_loader(root: Path, source: str) -> Callable[[str], dict[str, Any] | None]:
@@ -227,7 +225,11 @@ def follow_source(root: Path, source: str) -> Followed:
         except DomainError:
             continue
         after = _domain_files(root, domain.name)
-        out.paths.extend(p for p in before if before[p] != after[p])
+        # Un jeu de fichiers par dataset (ticket 8962ed8d) : seuls ceux du dataset
+        # qui suit changent ; un fichier apparu ou disparu compte aussi.
+        out.paths.extend(
+            p for p in sorted(before.keys() | after.keys()) if before.get(p) != after.get(p)
+        )
         out.changes.extend(changes)
     return out
 

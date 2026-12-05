@@ -782,9 +782,9 @@ export const fr = {
     validation_ref_broken: 'référence cassée vers {{target}}',
     validation_asset_source_missing: 'asset d’une source supprimée ({{source}})',
     validation_asset_orphan: 'asset sans son raw',
-    validation_domain_unreadable: 'domaine {{domain}} illisible ({{code}}) : corrigez le document du domaine',
+    validation_domain_unreadable: 'domaine {{domain}} illisible ({{code}} : {{detail}}) : corrigez le fichier nommé',
     validation_domain_incoherent: 'domaine {{domain}} incohérent ({{code}} {{detail}}) : ouvrez le domaine pour corriger la relation ou le dataset',
-    validation_domain_extend_orphans: 'domaine {{domain}} : entrées sans dataset dans le .extend.yaml ({{names}})',
+    validation_domain_extend_orphans: 'domaine {{domain}} : fichiers .extend.yaml sans dataset, ou entrées de <domaine>.domain.yaml sans leur objet ({{names}})',
     validation_domain_assets_missing: 'domaine {{domain}} : {{count}} asset(s) référencé(s) absent(s) de la curation ({{assets}}). Pour corriger : retenez-les à nouveau depuis l’explorateur raw, ou retirez leurs datasets du domaine.',
     validation_contract_version_source_missing: 'contrat {{contract}}, version {{version}} : la source « {{source}} » n’existe plus. Ouvrez le contrat pour « Migrer dans l’espace Contrats » ou retirer la version.',
     // Définitions d'entreprise (ticket 2b3be079).
@@ -5227,7 +5227,7 @@ export const fr = {
     navDomains: 'Modèles',
     domainsTitle: 'Domaines',
     domainsSubtitle:
-      'Un domaine regroupe des assets retenus : chaque asset devient un dataset d’un modèle sémantique Ossie, avec les liens entre eux. Fichiers domaines/<nom>.*, dans votre brouillon.',
+      'Un domaine regroupe des assets retenus : chaque asset devient un dataset d’un modèle sémantique Ossie, avec les liens entre eux. Fichiers domaines/<domaine>.domain.yaml et, pour chaque dataset, domaines/<domaine>.<dataset>.dataset.yaml (ou .vdataset.yaml s’il est virtuel) et domaines/<domaine>.<dataset>.extend.yaml, dans votre brouillon.',
     domainsEmpty: 'Aucun domaine. Regroupez des assets depuis la Curation, ou créez un domaine.',
     domainNew: '+ Nouveau domaine',
     domainName: 'Nom',
@@ -5254,7 +5254,7 @@ export const fr = {
     domainConsultableTitle: 'Datasets consultables ({{count}})',
     domainVirtualTitle: 'Datasets virtuels ({{count}})',
     domainVirtualHint:
-      'Tirés de classes de code ou de contrats : pas de table à interroger (document <nom>.virtuel.ossie.yaml).',
+      'Tirés de classes de code ou de contrats : pas de table à interroger (un fichier <domaine>.<dataset>.vdataset.yaml par dataset).',
     domainDerived: 'dérivé',
     domainManual: 'manuel',
     domainFieldCount_one: '{{count}} champ',
@@ -5304,7 +5304,7 @@ export const fr = {
     manualConsultable: 'Consultable (une table, une vue ou une requête SQL à interroger)',
     manualSource: 'Source',
     manualSourceHint: 'Nom qualifié de la table ou de la vue (base.schema.table), ou requête SQL.',
-    manualVirtualHint: 'Dataset virtuel : rangé dans <nom>.virtuel.ossie.yaml, avec la source',
+    manualVirtualHint: 'Dataset virtuel : rangé dans <domaine>.<dataset>.vdataset.yaml, avec la source',
     manualFields: 'Champs',
     manualFieldName: 'Champ',
     manualFieldExpression: 'Expression (colonne ou SQL)',
@@ -6674,6 +6674,23 @@ export const fr = {
       metric_dataset_missing: 'La métrique porte sur un dataset absent du domaine ({{detail}}).',
       metric_cross_document: 'Une métrique ne peut pas mélanger datasets consultables et virtuels ({{detail}}).',
       metric_not_found: 'Métrique introuvable ({{detail}}).',
+      dataset_slug_taken:
+        'Ce nom donnerait les mêmes fichiers que le dataset « {{detail}} », déjà présent dans le domaine : choisissez un autre nom.',
+      dataset_slug_empty:
+        'Nom de dataset refusé — {{detail}} : il ne contient aucune lettre latine ni chiffre, alors qu’il sert à nommer les fichiers du dataset.',
+      dataset_slug_too_long: 'Nom de dataset trop long pour nommer ses fichiers : {{detail}}.',
+      dataset_file_duplicate:
+        'Le même dataset a un fichier consultable et un fichier virtuel ({{detail}}) : gardez-en un seul.',
+      dataset_document_models:
+        'Fichier de dataset refusé : il doit contenir un seul modèle sémantique ({{detail}}).',
+      dataset_document_model_name:
+        'Fichier de dataset refusé : son modèle sémantique doit porter le nom du domaine ({{detail}}).',
+      dataset_document_links:
+        'Fichier de dataset refusé : les relations et les métriques se rangent dans <domaine>.domain.yaml ({{detail}}).',
+      dataset_document_datasets:
+        'Fichier de dataset refusé : il doit contenir exactement un dataset ({{detail}}).',
+      dataset_document_file_name:
+        'Fichier de dataset refusé : son nom ne correspond pas au nom du dataset qu’il contient ({{detail}}).',
       dataset_not_found: 'Dataset introuvable : {{detail}}.',
       dataset_change_impacts: 'Cette modification touche des liens du domaine.',
       contract_version_taken: 'La version « {{version}} » existe déjà.',

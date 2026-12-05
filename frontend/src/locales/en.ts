@@ -779,9 +779,9 @@ export const en = {
     validation_ref_broken: 'broken reference to {{target}}',
     validation_asset_source_missing: 'asset of a deleted source ({{source}})',
     validation_asset_orphan: 'asset without its raw',
-    validation_domain_unreadable: 'domain {{domain}} unreadable ({{code}}): fix the domain document',
+    validation_domain_unreadable: 'domain {{domain}} unreadable ({{code}}: {{detail}}): fix the named file',
     validation_domain_incoherent: 'domain {{domain}} incoherent ({{code}} {{detail}}): open the domain to fix the relation or dataset',
-    validation_domain_extend_orphans: 'domain {{domain}}: entries without dataset in the .extend.yaml ({{names}})',
+    validation_domain_extend_orphans: 'domain {{domain}}: .extend.yaml files without a dataset, or entries of <domain>.domain.yaml without their object ({{names}})',
     validation_domain_assets_missing: 'domain {{domain}}: {{count}} referenced asset(s) missing from curation ({{assets}}). To fix: retain them again from the raw explorer, or remove their datasets from the domain.',
     validation_contract_version_source_missing: 'contract {{contract}}, version {{version}}: the source “{{source}}” no longer exists. Open the contract to “Migrate into the Contracts space” or remove the version.',
     // Business definitions (ticket 2b3be079).
@@ -5215,7 +5215,7 @@ export const en = {
     navDomains: 'Models',
     domainsTitle: 'Domains',
     domainsSubtitle:
-      'A domain groups retained assets: each asset becomes a dataset of an Ossie semantic model, with the links between them. Files domaines/<name>.*, in your draft.',
+      'A domain groups retained assets: each asset becomes a dataset of an Ossie semantic model, with the links between them. Files domaines/<domain>.domain.yaml and, for each dataset, domaines/<domain>.<dataset>.dataset.yaml (or .vdataset.yaml when it is virtual) and domaines/<domain>.<dataset>.extend.yaml, in your draft.',
     domainsEmpty: 'No domain. Group assets from Curation, or create a domain.',
     domainNew: '+ New domain',
     domainName: 'Name',
@@ -5242,7 +5242,7 @@ export const en = {
     domainConsultableTitle: 'Queryable datasets ({{count}})',
     domainVirtualTitle: 'Virtual datasets ({{count}})',
     domainVirtualHint:
-      'Taken from code classes or contracts: no table to query (document <name>.virtuel.ossie.yaml).',
+      'Taken from code classes or contracts: no table to query (one <domain>.<dataset>.vdataset.yaml file per dataset).',
     domainDerived: 'derived',
     domainManual: 'manual',
     domainFieldCount_one: '{{count}} field',
@@ -5292,7 +5292,7 @@ export const en = {
     manualConsultable: 'Queryable (a table, view or SQL query to query)',
     manualSource: 'Source',
     manualSourceHint: 'Qualified table or view name (database.schema.table), or an SQL query.',
-    manualVirtualHint: 'Virtual dataset: stored in <name>.virtuel.ossie.yaml, with source',
+    manualVirtualHint: 'Virtual dataset: stored in <domain>.<dataset>.vdataset.yaml, with source',
     manualFields: 'Fields',
     manualFieldName: 'Field',
     manualFieldExpression: 'Expression (column or SQL)',
@@ -6658,6 +6658,23 @@ export const en = {
       metric_dataset_missing: 'The metric is on a dataset missing from the domain ({{detail}}).',
       metric_cross_document: 'A metric cannot mix consultable and virtual datasets ({{detail}}).',
       metric_not_found: 'Metric not found ({{detail}}).',
+      dataset_slug_taken:
+        'This name would give the same files as dataset “{{detail}}”, already in the domain: choose another name.',
+      dataset_slug_empty:
+        'Dataset name refused — {{detail}}: it has no Latin letter or digit, and it is used to name the dataset’s files.',
+      dataset_slug_too_long: 'Dataset name too long to name its files: {{detail}}.',
+      dataset_file_duplicate:
+        'The same dataset has a queryable file and a virtual file ({{detail}}): keep only one.',
+      dataset_document_models:
+        'Dataset file refused: it must hold a single semantic model ({{detail}}).',
+      dataset_document_model_name:
+        'Dataset file refused: its semantic model must be named after the domain ({{detail}}).',
+      dataset_document_links:
+        'Dataset file refused: relationships and metrics belong in <domain>.domain.yaml ({{detail}}).',
+      dataset_document_datasets:
+        'Dataset file refused: it must hold exactly one dataset ({{detail}}).',
+      dataset_document_file_name:
+        'Dataset file refused: its name does not match the name of the dataset it holds ({{detail}}).',
       dataset_not_found: 'Dataset not found: {{detail}}.',
       dataset_change_impacts: 'This change affects links of the domain.',
       contract_version_taken: 'Version “{{version}}” already exists.',

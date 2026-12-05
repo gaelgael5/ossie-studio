@@ -1,11 +1,13 @@
 """Métriques de modèle d'un domaine (ticket docflow 68acadff, epic « Modèle
 sémantique Ossie »).
 
-Gael, 29/11/2026 : option « métriques de modèle seulement ». Une métrique vit dans
-`SemanticModel.metrics` du document Ossie de ses datasets ; ses datasets et son type
-sont des extensions (`.extend.yaml`). Une métrique « de dataset » est une métrique
-de modèle qui porte sur un seul dataset. Les métriques restent modifiables au niveau
-du modèle, y compris pour les datasets dérivés (Gael, 19/11).
+Gael, 29/11/2026 : option « métriques de modèle seulement ». Une métrique est une
+entrée `SemanticModel.metrics` d'Ossie, écrite sous cette forme dans
+`<domaine>.domain.yaml` (ticket 8962ed8d) ; ses datasets et son type sont des
+extensions, à côté d'elle dans le même fichier (`metric_extensions`). Une métrique
+« de dataset » est une métrique de modèle qui porte sur un seul dataset. Les
+métriques restent modifiables au niveau du modèle, y compris pour les datasets
+dérivés (Gael, 19/11).
 
 Fonctions pures, appelées par l'API dans le brouillon de la personne ; le domaine
 est vérifié en entier (`check_domain`) avant d'être écrit.
@@ -30,7 +32,7 @@ class MetricInput:
 def _build(domain: Domain, data: MetricInput) -> Metric:
     datasets = list(dict.fromkeys(d for d in data.datasets if d))
     if not datasets:
-        # Ses datasets disent dans quel document Ossie l'écrire.
+        # Ses datasets disent sa nature : le document Ossie complet où elle va.
         raise DomainError("metric_datasets_required", data.name.strip())
     found = domain.dataset(datasets[0])
     return Metric(

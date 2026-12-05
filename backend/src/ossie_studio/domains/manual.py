@@ -6,14 +6,18 @@ Gael, 19/11/2026 : « Deux types de dataset. Les datasets qui dérivent d'un raw
 ordinaire, `derived: false` et sans asset : aucun format nouveau.
 
 - **consultable** (décision du 24/11 : on garde oui / non) : `source` saisi (table,
-  vue ou requête SQL), le dataset va dans `<nom>.ossie.yaml` ; sinon virtuel, dans
-  `<nom>.virtuel.ossie.yaml`, avec `source: manuel:<domaine>/<dataset>` écrit ici.
+  vue ou requête SQL), le dataset va dans `<domaine>.<nom>.dataset.yaml` ; sinon
+  virtuel, dans `<domaine>.<nom>.vdataset.yaml`, avec
+  `source: manuel:<domaine>/<dataset>` écrit ici.
 - un champ d'un dataset virtuel a pour expression son nom (rien à saisir) ;
 - le type d'un champ est facultatif et pris dans `DATATYPES` (Ossie 0.3), dans le
-  `.extend.yaml` ;
+  `.extend.yaml` du dataset ;
 - renommer un champ ou le dataset fait suivre relations, références et clés ;
   supprimer un champ retire les liens qui l'utilisent. Ces effets sont d'abord
-  listés (`impacts`) : l'écran les montre avant de confirmer.
+  listés (`impacts`) : l'écran les montre avant de confirmer ;
+- le slug du nom nomme les fichiers du dataset (ticket 8962ed8d) : un nom dont le
+  slug est déjà celui d'un autre dataset du domaine est refusé, en nommant cet
+  autre dataset.
 
 Fonctions pures, appelées par l'API dans le brouillon de la personne.
 """
@@ -29,6 +33,7 @@ from ossie_studio.domains.documents import (
     DomainError,
     DomainField,
     check_domain,
+    dataset_slug,
 )
 
 MANUAL_SOURCE_PREFIX = "manuel:"
@@ -216,6 +221,21 @@ def save_manual_dataset(
             # Interdit par le ticket : un dataset dérivé reste en lecture seule.
             raise DomainError("dataset_derived_readonly", current)
     new = _build(domain, data)
+    # Le slug du nom nomme les fichiers (ticket 8962ed8d) : « Client web » puis
+    # « client-web » se disputeraient les mêmes. Refusé ici pour nommer le dataset
+    # déjà présent, quel que soit son rang dans le domaine ; un nom identique reste
+    # le refus `dataset_name_taken` de `check_domain`.
+    slug = dataset_slug(new.name)
+    holder = next(
+        (
+            d
+            for d in domain.datasets
+            if d is not old and d.name != new.name and dataset_slug(d.name) == slug
+        ),
+        None,
+    )
+    if slug and holder is not None:
+        raise DomainError("dataset_slug_taken", holder.name)
     if old is not None:
         # Le lien de référentiel d'un champ le suit quand il est renommé ; un champ
         # supprimé l'emporte, et son groupe de clé composée devient partiel, signalé

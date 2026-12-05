@@ -130,8 +130,8 @@ def test_cibles_disparues_restent_et_sont_averties(tmp_path: Path) -> None:
         tmp_path, Definition("a", "A", "x", datasets=(CLIENTS,), fields=(STATUT,)), create=True
     )
     (tmp_path / ASSET).unlink()
-    for name in ("ventes.ossie.yaml", "ventes.extend.yaml"):
-        (tmp_path / "domaines" / name).unlink()
+    for file in sorted((tmp_path / "domaines").glob("ventes.*")):
+        file.unlink()
     saved = save_definition(
         tmp_path, Definition("a", "A", "y", datasets=(CLIENTS,), fields=(STATUT,)), create=False
     )
