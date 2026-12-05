@@ -6,6 +6,12 @@ d'un diagramme de classes raw ») est à décider avec lui et le ticket `cdfe01c
 fait avec lui : aucun des deux n'a été touché. Le travail a été confié à un agent seul, qui ne
 pouvait pas poser de question : ce que Gael doit décider est noté ici et dans les fiches.
 
+**Mise à jour du même jour** : le paquet `urban-class` a été publié dans l'après-midi (0.1.0,
+puis 0.2.0). Le raccord (d06d6ace) est alors livré ; les diagrammes collectés (9cd9eff0) le
+sont pour trois critères sur quatre ; le reste attend des corrections du composant.
+La section « Suite du 5 décembre », en fin de note, dit l'état à jour ; quand elle contredit
+ce qui suit, c'est elle qui vaut.
+
 Les **règles de Gael restent valables** : fusion sur `dev` décidée par Gael, pas de PR sans sa
 demande, jamais `--force` ni rebase, pas deux suites en même temps, passage en Done décidé par
 Gael, clôtures avec Gael uniquement.
@@ -243,3 +249,165 @@ Par ordre d'importance.
    chaque classe sa source et son fichier (`slug`, `file`), qui sont stables. L'ensemble des
    boîtes change avec l'objet ouvert et la profondeur : ranger la mise en page par objet
    ouvert ou une fois pour toute la source est à décider.
+
+## Suite du 5 décembre : avec `urban-class` publié (0.1.0, puis 0.2.0)
+
+Le paquet `urban-class` 0.1.0 est arrivé sur PyPI à 13:08 UTC, puis 0.2.0 à 15:38 UTC. Tout ce
+qui précède dans cette note décrit l'état d'avant ; cette section dit ce qui a changé ensuite.
+Les fiches docflow des six tickets portent le détail.
+
+### État des tickets
+
+| Ticket | État | Où |
+|---|---|---|
+| d06d6ace — raccord du composant | livré avec 0.2.0, `en_review` | poussé |
+| 9cd9eff0 — diagrammes collectés | critères 1, 3 et 4 livrés ; critère 2 (PlantUML) bloqué ; `en_dev` | poussé |
+| ca36a0b8 — diagramme d'un domaine | écran prêt, vu dans un navigateur avec 0.1.0, **non poussé** ; `en_dev` | branche locale |
+| 5d908702 — datasets par référence | prêt avec l'écran ci-dessus, **non poussé** ; `nouveau` | branche locale |
+| 3e4c5040 — diagramme de classes raw | écran non commencé ; `en_dev` | — |
+| 9493835b — tracer une relation | non commencé, bloqué ; `nouveau` | — |
+
+### Ce que livre le paquet, et ce qu'il ne livre pas (constaté dans le paquet)
+
+Livré dès 0.1.0 : `urban_class.mount`, `urban_class.parse`, le rendu des genres `class` et `er`,
+le placement automatique, la lecture seule, la sélection (`urban-class-select`), le tracé d'un
+lien (`urban-class-connect`), les boîtes par référence (`schemaResolver`,
+`REFERENCE_UNRESOLVED`), `exportSvg()`.
+
+Ajouté par 0.2.0, hors lecture seule : déplacer une boîte à la souris ou aux flèches (position
+écrite dans l'annexe), une boîte à outils (Entité ou Classe, Note, Relation), la touche Suppr,
+le renommage d'une boîte, un bouton « Réorganiser » (affiché inactif en lecture seule). Côté
+Python, rien ne change : `parse.py` est identique octet pour octet, comme la feuille ; le
+module lit les neuf mêmes variables `--urban-class-*`.
+
+Toujours absent en 0.2.0 : le mode `structure="host"` (la propriété existe, rien ne la lit ;
+`urban-class-request` n'est jamais émis), l'import PlantUML, l'export PNG, le standard d'export
+des composants urban-* (`export-capabilities.json`, `getExportCapabilities()`,
+`exportDiagram()`). Le composant n'est donc pas ajouté au test
+`test_composants_de_diagramme_au_standard_d_export`.
+
+Défauts mesurés sur une page autonome (Chromium 153), signalés au coordinateur pour le backlog
+`urban-class` :
+- `dbd2a7cc` — les boîtes par référence sont placées avant d'avoir leur contenu, comme des
+  boîtes vides, et gardent ces places : elles se chevauchent une fois le contenu chargé.
+  **Non corrigé en 0.2.0**, mêmes mesures.
+- `fdad3b99` — `autoLayout()` place d'après le texte, sans le contenu résolu. **Non corrigé.**
+- `58071a9e` — en lecture seule, un double-clic sur un titre sélectionne son texte.
+  **Non corrigé.**
+- nouveau en 0.2.0 — hors lecture seule, un clic sur une boîte ne la sélectionne plus : le
+  composant capture le pointeur à l'appui, et le clic arrive sur la zone du dessin. Il la
+  sélectionnait en 0.1.0 ; en lecture seule, la sélection marche.
+
+Un seul glisser, en 0.2.0, écrit dans l'annexe la position de la boîte déplacée et la place
+calculée de toutes les autres : c'est ce que prévoit le contrat du composant. Avec des boîtes
+par référence, ce sont les places qui se chevauchent qui sont écrites.
+
+### Décisions de Gael du 5 décembre (rapportées par le coordinateur)
+
+- Le défaut de placement se corrige dans le composant : pas de contournement dans Ossie
+  (les attributs ne sont pas écrits dans le texte pour forcer les tailles). Les écrans des
+  tickets ca36a0b8, 5d908702 et 3e4c5040 ne sont pas poussés d'ici là.
+- Ticket 9493835b : on attend le mode « host » du composant ; aucun garde-fou dans Ossie.
+- Ticket 9cd9eff0, critère 1 : validé avec deux fichiers `.mmd`. Les blocs Mermaid d'un
+  Markdown ont leur ticket (945275bd).
+- Fichiers d'un domaine : nouvelle norme de nommage (ticket 8962ed8d) ; les positions des
+  boîtes iront dans des fichiers `<domaine>.class.yaml` (ticket 05744921), et non dans
+  `extend.yaml`. Un diagramme consultable depuis un dataset a son ticket (947f7416).
+- Les références d'un domaine se dessinent aussi dans les diagrammes (à faire quand le
+  ticket ca36a0b8 reprend).
+- « un nouveau package urban-class est relivré. réintègre le. » : passage à 0.2.0.
+
+### Ce qui est poussé
+
+Sur `claude/eloquent-newton-m6qqf0` : `7cc5377` (raccord, 0.1.0), `0161640` (diagrammes
+collectés), `4d72494` (commentaire du bloc de variables), `522071c` (passage à 0.2.0).
+
+- **Raccord** (d06d6ace) : dépendance `urban-class==0.2.0` (verrouillée depuis PyPI),
+  `urban_class.mount(app, "/api/class")`, fichiers servis sans cache comme les autres
+  éditeurs, chargeur `frontend/src/urbanClass.ts`. Chaque fichier d'or
+  (`backend/tests/fixtures/urban_class/`) est lu par le vrai `urban_class.parse`
+  (`backend/tests/test_urban_class_mount.py`).
+- **Diagrammes collectés** (9cd9eff0) : `parsers/mermaid.py` lit les classes et les entités
+  par `urban_class.parse` (version du parseur 1.0 → 1.1) ; `RawDiagramPage.tsx` dessine un
+  diagramme Mermaid de genre `class` ou `er` par `<urban-class>` en lecture seule, à travers
+  `components/ClassDiagram.tsx`, le seul endroit où Ossie crée l'élément. Un diagramme mal
+  formé garde sa cause et le rendu d'avant ; un diagramme de classes PlantUML garde « rendu à
+  venir ».
+
+### Ce qui reste en local
+
+La branche locale `worktree-agent-a691fbc9814705993-ticket2` (commit `83c6ab0`) porte l'écran
+du diagramme d'un domaine (ca36a0b8) et les datasets par référence (5d908702) : génération par
+référence, schéma d'un dataset, empreinte `revision`, onglet « Diagramme », panneau
+« Propriétés », bandeau « Le modèle a changé » et « Recharger ». Elle n'est sur aucun dépôt
+distant et date d'avant le passage à 0.2.0 et les dernières fusions de `dev`.
+
+### Vérifications
+
+Suites complètes sous le verrou `/tmp/ossie-tests.lock`, après `uv sync --frozen`. Les 15
+erreurs de `mypy src` (`Found 15 errors in 4 files (checked 509 source files)`) sont celles
+déjà connues, dans quatre fichiers hors epic ; l'avertissement de `npm run lint`
+(`1 problem (0 errors, 1 warning)`) est l'ancien, dans `CurationPage.tsx`. Ces deux résultats,
+`ruff check .` (`All checks passed!`) et `npm run typecheck` (code 0) sont les mêmes partout
+où ils ont tourné : `ruff` et `mypy` sur `a088c99`, `0b4e274` et `522071c` ; typecheck et lint
+sur les quatre commits.
+
+| Commit | Ce qu'il porte | Backend | `npm test` |
+|---|---|---|---|
+| `a088c99` | 0.1.0, avant les fusions de `dev` | `4330 passed in 2805.54s (0:46:45)` | `Test Files 229 passed (229)`, `Tests 1894 passed (1894)` |
+| `0b4e274` | 0.1.0, `dev` à `6becabc` | `4333 passed in 2796.63s (0:46:36)` | deux échecs puis `Test Files 230 passed (230)`, `Tests 1908 passed (1908)` |
+| `08f7b64` | 0.1.0, `dev` à `6049e15` | non relancé : aucun fichier du backend ne diffère de `0b4e274` | `Test Files 231 passed (231)`, `Tests 1916 passed (1916)` |
+| `522071c` | 0.2.0 | `4331 passed, 2 errors in 2951.95s (0:49:11)` | `Test Files 1 failed, 230 passed (231)`, `Tests 1 failed, 1915 passed (1916)` |
+
+Écarts, tous hors de l'epic :
+- **Test instable du frontend**, tombé sur `0b4e274` deux fois de suite (`Test Files 1 failed,
+  229 passed (230)`, `Tests 1 failed, 1907 passed (1908)`), puis sur `522071c` :
+  `src/cartographie/CartoObjects.test.tsx > Cartographie — fiche d'un objet (ticket 6f71bcba) >
+  créer APP-BOUTIQUE de type Application (critère 1)` (attente du POST, délai d'une seconde).
+  Relancé seul après chacune de ces deux suites : `56 passed (56)`. Il a son ticket (`d1833e5e`, cité par le
+  coordinateur).
+- **Deux erreurs de mise en place sur `522071c`** (`ERROR at setup`,
+  `asyncio.exceptions.CancelledError` puis `TimeoutError`) :
+  `tests/test_api_keys.py::test_avec_la_cle_le_client_voit_exactement_le_profil` et
+  `tests/test_api_keys.py::test_emission_changement_revocation_journalises_sans_le_secret`.
+  Relancé seul : `tests/test_api_keys.py`, `16 passed in 89.32s`. Pendant cette suite, la
+  machine portait aussi l'application lancée pour les essais dans le navigateur et le travail
+  d'un autre agent.
+
+`522071c` a été poussé sans seconde suite complète, sur décision du coordinateur : « Un échec
+hors de ton changement, de type délai ou instable connu, et qui passe relancé seul, ne bloque
+pas la poussée : il se documente. » Avant la poussée, les tests qui portent sur ce que 0.2.0
+touche ont été relancés seuls, avec `urban-class` 0.2.0 installé :
+`tests/test_urban_class_mount.py` 12 passés (dont les huit fichiers d'or lus par
+`urban_class.parse`), `tests/test_editor_assets.py` 2, `tests/test_diagrams_class_er.py` 13,
+`tests/test_diagrams_plantuml_mermaid.py` 19, `tests/test_domain_diagram.py` 13,
+`tests/test_domain_diagram_api.py` 4, `tests/test_raw_class_diagram.py` 14 ; frontend :
+`ClassDiagram.test.tsx` 7, `RawDiagramPage.test.tsx` 9, `assetBuild.test.tsx` 5,
+`diagramTextMermaid.test.ts` 13 (`Test Files 4 passed (4)`, `Tests 34 passed (34)`).
+
+Vu dans Chromium (`fr-FR`), application lancée sur une base jetable, source collectée posée
+comme dans les tests (`forge_collect`), avec 0.1.0 puis de nouveau avec 0.2.0 : le diagramme de
+classes et le diagramme entité-relation de deux fichiers `.mmd` dessinés par `<urban-class>` en
+lecture seule (boîtes, attributs, relations, note) ; la recherche « lignecommande » trouve le
+diagramme de classes, « entrepot » le diagramme d'entités ; un diagramme de classes mal formé
+garde « Diagramme mal formé » et l'erreur de Mermaid, sans le composant ; un PlantUML de classes
+garde « Rendu à venir » ; une séquence garde le rendu Mermaid ; la lectrice voit les mêmes
+diagrammes ; aucune erreur dans la console. Avec 0.2.0, la barre du composant montre en plus un
+bouton « Réorganiser », inactif en lecture seule.
+
+Non vérifié : l'écran du domaine (branche locale) n'a pas été revu dans un navigateur avec
+0.2.0. Les trois défauts du composant et le nouveau défaut de 0.2.0 sont mesurés sur une page
+qui ne charge que les fichiers du paquet, pas dans l'application.
+
+### Pour reprendre
+
+1. Quand `urban-class` corrige `dbd2a7cc` : monter la version, revoir l'écran du domaine
+   dans un navigateur (plus de chevauchement), fusionner la branche locale (conflits attendus
+   dans `components/ClassDiagram.tsx`, `locales/*.ts` et `styles.css` : garder la version
+   poussée de `ClassDiagram.tsx` et la réunion des clés), dessiner les références du domaine,
+   lancer les suites, pousser ; puis écrire l'écran du ticket 3e4c5040 (générateur par
+   référence, route du schéma d'un objet raw, vue dans `RawExplorer.tsx`).
+2. Quand le composant a le mode « host » et sélectionne de nouveau au clic hors lecture
+   seule, et que les tickets 8962ed8d puis 05744921 sont traités : déplacement et rangement de
+   la mise en page (critères 2 et 3 de ca36a0b8), puis ticket 9493835b.
+3. Quand le composant importe le PlantUML : critère 2 de 9cd9eff0.

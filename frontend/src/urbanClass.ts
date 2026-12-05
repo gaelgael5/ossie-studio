@@ -5,11 +5,13 @@
 // reprennent ce dont Ossie se sert dans le contrat du composant
 // (`/api/class/types/contract/types.d.ts`, `types/web-component/UrbanClassElement.d.ts`).
 //
-// Constaté dans la version 0.1.0 : le composant dessine, place seul les boîtes, résout les
-// boîtes « par référence », laisse sélectionner et tracer un lien. Il ne fait pas déplacer une
-// boîte à la main, n'applique pas `structure="host"` (l'attribut est sans effet,
-// `urban-class-request` n'est jamais émis), ne convertit pas le PlantUML et ne suit pas le
-// standard d'export urban-* (`getExportCapabilities`) : rien de cela n'est déclaré ici.
+// Constaté dans la version 0.2.0 : le composant dessine, place seul les boîtes, résout les
+// boîtes « par référence », laisse sélectionner et tracer un lien ; hors lecture seule, il
+// fait aussi déplacer, ajouter, renommer et retirer une boîte. Il n'applique pas
+// `structure="host"` (l'attribut est sans effet, `urban-class-request` n'est jamais émis),
+// ne convertit pas le PlantUML et ne suit pas le standard d'export urban-*
+// (`getExportCapabilities`) : rien de cela n'est déclaré ici. Les écrans d'Ossie ne
+// l'ouvrent aujourd'hui qu'en lecture seule.
 
 import { withBuild } from './assetBuild'
 
