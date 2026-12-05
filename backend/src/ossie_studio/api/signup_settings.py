@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.common import SettingsRead, SettingsWrite
 from ossie_studio.audit.service import UPDATED, audited
@@ -27,7 +27,8 @@ class SettingsBody(BaseModel):
     # L'adresse publique n'est plus réglée ici mais sur la page Paramètres (Gael,
     # 03/12/2026) : route `/api/public-url` (`api/public_url.py`).
     signup_enabled: bool = False
-    allowed_domains: list[str] = Field(default_factory=list, max_length=200)
+    # « Domaines permis » : remplacé par les configurations d'inscription (ticket
+    # 572f1c2e, route `/api/signup/configs`).
     profile_id: uuid.UUID | None = None
     reset_enabled: bool = False
     link_minutes: int = service.DEFAULT_MINUTES
@@ -65,7 +66,6 @@ async def _payload(
     offered = await service.offered(conn, found, public_base_url)
     return {
         "signup_enabled": found.signup_enabled,
-        "allowed_domains": found.allowed_domains,
         "profile_id": str(found.profile_id) if found.profile_id else None,
         "reset_enabled": found.reset_enabled,
         "link_minutes": found.link_minutes,
@@ -106,13 +106,9 @@ def _app_url(request: Request) -> str:
 async def save_settings(
     request: Request, conn: ConnDep, user: SettingsWrite, body: SettingsBody
 ) -> dict[str, Any]:
-    domains, refused = service.normalized_domains(body.allowed_domains)
-    if refused:
-        raise ApiError("signup_domain_invalid", status_code=400, domain=refused[0])
     current = await service.db_get(conn)
     wanted = SignupSettings(
         signup_enabled=body.signup_enabled,
-        allowed_domains=domains,
         profile_id=body.profile_id,
         reset_enabled=body.reset_enabled,
         link_minutes=body.link_minutes,
@@ -123,7 +119,6 @@ async def save_settings(
         raise ApiError("invalid_request", status_code=400, fields=errors)
     detail = {
         "signup_enabled": wanted.signup_enabled,
-        "allowed_domains": wanted.allowed_domains,
         "reset_enabled": wanted.reset_enabled,
         "link_minutes": wanted.link_minutes,
     }
@@ -139,6 +134,6 @@ async def save_settings(
 @router.get("/auth/signup-options")
 async def public_options(request: Request, conn: ConnDep) -> dict[str, bool]:
     """Ce que propose la page de connexion, sans être connecté : deux booléens, jamais
-    la liste des domaines permis."""
+    les domaines des configurations d'inscription."""
     offered = await service.offered(conn, None, _public_base(request))
     return {"inscription": offered.signup, "mot_de_passe_oublie": offered.reset}

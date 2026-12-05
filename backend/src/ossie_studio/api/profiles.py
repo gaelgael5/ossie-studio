@@ -26,6 +26,7 @@ from ossie_studio.profiles.service import (
     db_set_default_profile,
     db_update_profile,
 )
+from ossie_studio.signup.configs import db_count_configs_for_profile
 from ossie_studio.slugs import free_slug, is_valid_slug, slugify
 
 log = structlog.get_logger(__name__)
@@ -185,6 +186,11 @@ async def delete_profile(conn: ConnDep, user: ProfilesWrite, profile_id: uuid.UU
     if mappings > 0:
         # Un profil visé par une correspondance OIDC n'est pas supprimable.
         raise ApiError("profile_in_mapping", status_code=409, count=mappings)
+    configs = await db_count_configs_for_profile(conn, profile_id)
+    if configs > 0:
+        # Un profil appliqué par une configuration d'inscription (ticket 572f1c2e) non
+        # plus : sa suppression ferait échouer la contrainte de la table.
+        raise ApiError("profile_in_signup_config", status_code=409, count=configs)
     async with audited(conn, user, DELETED, "profile", profile_id, source.name):
         await db_delete_profile(conn, profile_id)
     log.info("profile_deleted", profile_id=str(profile_id), author=user.email)

@@ -95,6 +95,21 @@ async def test_login_complet_email_non_verifie_refuse(
     assert split_query(response.headers["location"])["error"] == "oidc_email_unverified"
 
 
+async def test_login_complet_domaine_non_couvert_refuse(
+    flow: tuple[AsyncClient, FakeIdP, uuid.UUID], app: FastAPI
+) -> None:
+    """Ticket 572f1c2e : des configurations d'inscription existent et aucune ne couvre
+    l'arrivant → retour à la connexion avec un code traduit, aucun compte créé."""
+    from tests.test_signup_configs import _config, _team
+
+    client, idp, connector_id = flow
+    await _config(app, ["ailleurs.fr"], team=await _team(app, "T"))
+    idp.set_next_user(sub="sub-y", email="neuf@example.org", email_verified=True)
+    response = await _run_login(client, idp, connector_id)
+    assert split_query(response.headers["location"])["error"] == "oidc_signup_refused"
+    assert len(await db_fetch(app, "SELECT id FROM users")) == 1
+
+
 async def test_deuxieme_login_email_change_meme_compte(
     flow: tuple[AsyncClient, FakeIdP, uuid.UUID], app: FastAPI
 ) -> None:

@@ -31,13 +31,19 @@ async def ready(client: AsyncClient, app: FastAPI) -> FakeListmonk:
         headers={"Origin": APP},
         json={
             "signup_enabled": True,
-            "allowed_domains": ["exemple.fr"],
             "profile_id": profile,
             "reset_enabled": True,
             "link_minutes": 30,
         },
     )
     assert saved.status_code == 200, saved.text
+    # « exemple.fr seulement » : depuis le ticket 572f1c2e, une configuration d'inscription
+    # (à profil) remplace la liste « Domaines permis ».
+    configured = await client.put(
+        "/api/signup/configs",
+        json={"configs": [{"domains": ["exemple.fr"], "profile_id": profile}]},
+    )
+    assert configured.status_code == 200, configured.text
     await client.post("/api/logout")
     return fake
 
@@ -325,7 +331,7 @@ async def test_adresse_publique_de_la_page_prioritaire_et_sans_redemarrage(
     # La page Inscriptions la montre en lecture, et son enregistrement n'y touche plus.
     current = (await client.get("/api/signup/settings")).json()
     assert current["public_url_effective"] == "https://ossie.exemple.org"
-    fields = ("signup_enabled", "allowed_domains", "profile_id", "reset_enabled", "link_minutes")
+    fields = ("signup_enabled", "profile_id", "reset_enabled", "link_minutes")
     body = {k: current[k] for k in fields}
     kept = await client.put("/api/signup/settings", json=body)
     assert kept.json()["public_url"] == "https://ossie.exemple.org"

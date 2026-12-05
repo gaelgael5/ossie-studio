@@ -10,7 +10,6 @@ import { SignupSettingsPage } from './SignupSettingsPage'
 
 const SETTINGS = {
   signup_enabled: false,
-  allowed_domains: [],
   profile_id: null,
   reset_enabled: false,
   link_minutes: 60,
@@ -29,7 +28,7 @@ function setup(settings: object = SETTINGS) {
     vi.fn((path: string, init?: RequestInit) => {
       let body: unknown = {}
       if (path === '/api/session') body = { user: { email: 'a@b.c' }, capabilities: ['settings:read', 'settings:write'] }
-      else if (path === '/api/signup/domain-rules') body = { rules: [], teams: [] }
+      else if (path === '/api/signup/configs') body = { configs: [], teams: [], profiles: [] }
       else if (path === '/api/signup/settings') {
         if (init?.method === 'PUT') puts.push(JSON.parse(String(init.body)))
         body = settings
@@ -50,12 +49,14 @@ function setup(settings: object = SETTINGS) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Inscriptions', () => {
-  it('accepter les inscriptions : profil, domaines (une ligne chacun), mot de passe oublié, durée', async () => {
+  it('accepter les inscriptions : profil, mot de passe oublié, durée ; plus de « Domaines permis »', async () => {
     const puts = setup()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('checkbox', { name: 'Accepter les inscriptions' }))
     await user.selectOptions(screen.getByLabelText('Profil attribué'), 'p1')
-    await user.type(screen.getByLabelText('Domaines permis'), 'Exemple.fr{enter}filiale.exemple.fr')
+    // Ticket 572f1c2e : « Domaines permis » est absorbé par les configurations d'inscription.
+    expect(screen.queryByLabelText('Domaines permis')).not.toBeInTheDocument()
+    expect(await screen.findByText(/Aucune configuration : aucune restriction/)).toBeInTheDocument()
     await user.click(screen.getByRole('checkbox', { name: 'Proposer « Mot de passe oublié ? »' }))
     const minutes = screen.getByLabelText('Durée de validité des liens (minutes)')
     await user.clear(minutes)
@@ -68,7 +69,6 @@ describe('Inscriptions', () => {
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0]).toEqual({
       signup_enabled: true,
-      allowed_domains: ['Exemple.fr', 'filiale.exemple.fr'],
       profile_id: 'p1',
       reset_enabled: true,
       link_minutes: 30,

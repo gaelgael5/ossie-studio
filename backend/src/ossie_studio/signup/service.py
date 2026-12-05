@@ -13,7 +13,8 @@ Règles de sécurité :
 - le jeton du lien n'est rangé que par son empreinte, sert une fois, expire ;
 - les demandes sont limitées par adresse et par adresse IP sur une courte durée, y
   compris pour les adresses déjà prises (pas d'inondation de mails) ;
-- le domaine est contrôlé à la demande ET à la confirmation (le réglage a pu changer).
+- l'arrivée (configurations d'inscription, ticket 572f1c2e) est contrôlée à la demande ET
+  à la confirmation (le réglage a pu changer).
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from ossie_studio.mail import service as mail
 from ossie_studio.mail.service import HttpFactory, MailError
 from ossie_studio.models import ROLE_USER
 from ossie_studio.security import hash_password, waste_time_like_a_verification
-from ossie_studio.signup import domain_rules
+from ossie_studio.signup import arrival as signup_arrival
 from ossie_studio.signup import settings as signup_settings
 from ossie_studio.users.service import search_key
 
@@ -167,7 +168,9 @@ async def request_signup(
     found = await signup_settings.db_get(conn)
     if not (await signup_settings.offered(conn, found, ctx.public_base_url)).signup:
         raise SignupError("disabled", status=403)
-    if not signup_settings.domain_allowed(found, email):
+    # L'adresse n'est pas encore confirmée, mais le compte ne sera créé qu'après sa
+    # confirmation : elle est jugée comme vérifiée (`verified=True`).
+    if await signup_arrival.db_resolve_arrival(conn, email, verified=True) is None:
         raise SignupError("domain_refused")
     if await _throttled(conn, SIGNUP, email, ctx.ip):
         log.warning("signup_rate_limited")
@@ -235,7 +238,8 @@ async def confirm_signup(conn: asyncpg.Connection, token: str) -> uuid.UUID:
     found = await signup_settings.db_get(conn)
     if not (await signup_settings.offered(conn, found, need_url=False)).signup:
         raise SignupError("disabled", status=403)
-    if not signup_settings.domain_allowed(found, row["email"]):
+    arrival = await signup_arrival.db_resolve_arrival(conn, row["email"], verified=True)
+    if arrival is None:
         raise SignupError("domain_refused")
     async with conn.transaction():
         used = await conn.execute(
@@ -253,14 +257,15 @@ async def confirm_signup(conn: asyncpg.Connection, token: str) -> uuid.UUID:
             row["email"],
             row["password_hash"],
             ROLE_USER,
-            found.profile_id,
+            # Configuration à profil : ce profil ; sinon le « Profil attribué » de la page.
+            arrival.profile_id or found.profile_id,
             row["display_name"],
             search_key(row["display_name"], row["email"]),
             row["language"],
         )
-        # Arrivée par domaine (ticket 462a6bf1) : dans la même transaction que la
-        # création, donc jamais avant la confirmation de l'adresse.
-        await domain_rules.db_apply_rule(conn, user_id, row["email"])
+        # Équipe de la configuration (tickets 462a6bf1, 572f1c2e) : dans la même
+        # transaction que la création, donc jamais avant la confirmation de l'adresse.
+        await signup_arrival.db_join_arrival_team(conn, user_id, arrival)
     log.info("signup_confirmed", user_id=str(user_id))
     assert isinstance(user_id, uuid.UUID)
     return user_id
