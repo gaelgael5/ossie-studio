@@ -229,6 +229,10 @@ ERROR_CODES: tuple[str, ...] = (
     "dataset_document_links",
     "dataset_document_datasets",
     "dataset_document_file_name",
+    # Mise en page des diagrammes d'un domaine (ticket 05744921).
+    "diagram_position_invalid",
+    "diagram_layout_invalid",
+    "class_document_invalid",
     "review_branch_behind",
     "review_stale",
     "draft_path_invalid",

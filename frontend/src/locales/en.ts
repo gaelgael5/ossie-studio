@@ -6674,6 +6674,12 @@ export const en = {
         'Dataset file refused: it must hold exactly one dataset ({{detail}}).',
       dataset_document_file_name:
         'Dataset file refused: its name does not match the name of the dataset it holds ({{detail}}).',
+      diagram_position_invalid:
+        'Position refused for “{{detail}}”: two numbers are required, x and y.',
+      diagram_layout_invalid:
+        'Layout refused: send either the positions by dataset or the diagram annex with its boxes.',
+      class_document_invalid:
+        'Diagram layout file refused — {{detail}}. It must hold positions only.',
       dataset_not_found: 'Dataset not found: {{detail}}.',
       dataset_change_impacts: 'This change affects links of the domain.',
       contract_version_taken: 'Version “{{version}}” already exists.',

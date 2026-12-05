@@ -6690,6 +6690,12 @@ export const fr = {
         'Fichier de dataset refusé : il doit contenir exactement un dataset ({{detail}}).',
       dataset_document_file_name:
         'Fichier de dataset refusé : son nom ne correspond pas au nom du dataset qu’il contient ({{detail}}).',
+      diagram_position_invalid:
+        'Position refusée pour « {{detail}} » : il faut deux nombres, x et y.',
+      diagram_layout_invalid:
+        'Mise en page refusée : envoyez soit les positions par dataset, soit l’annexe du diagramme avec ses boîtes.',
+      class_document_invalid:
+        'Fichier de mise en page du diagramme refusé — {{detail}}. Il ne doit contenir que des positions.',
       dataset_not_found: 'Dataset introuvable : {{detail}}.',
       dataset_change_impacts: 'Cette modification touche des liens du domaine.',
       contract_version_taken: 'La version « {{version}} » existe déjà.',
