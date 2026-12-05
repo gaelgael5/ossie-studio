@@ -7,6 +7,14 @@ import { CartographiePage } from '../pages/CartographiePage'
 import { CartoProcessPage } from './CartoProcessPage'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+// Le composant urban-bpmn est servi par le backend. Ici il ne définit rien : l'élément créé
+// n'a ni `getExportCapabilities` ni `exportDiagram`, comme un composant d'avant le standard
+// d'export — la fenêtre garde alors les choix et les fichiers d'Ossie (ticket 13c856d1,
+// non-régression ; le composant au standard est couvert par DiagramExport.test.tsx).
+vi.mock('./urbanBpmn', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./urbanBpmn')>()),
+  loadUrbanBpmn: () => Promise.resolve(),
+}))
 
 const BASE = '/api/spaces/s1/branches/b1/cartographie'
 const PREVIEW = {

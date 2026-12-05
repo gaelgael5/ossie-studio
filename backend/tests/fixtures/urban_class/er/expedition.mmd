@@ -1,0 +1,20 @@
+erDiagram
+  Colis {
+    Integer id PK
+    Integer commande_id FK
+    String pays FK
+    String mode FK
+  }
+  Commande {
+    Integer id PK
+    String client
+  }
+  Tarif {
+    String pays PK
+    String mode PK
+    Decimal prix
+  }
+  %% @r-6aogz399
+  Colis }o--|| Commande : "colis_commande"
+  %% @r-hdaeujtt
+  Colis }o--|| Tarif : "colis_tarif"

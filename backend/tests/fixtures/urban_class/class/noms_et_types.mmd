@@ -1,0 +1,34 @@
+classDiagram
+  class Facture_client["Facture client"] {
+    Money montant
+    Map~note~ notes_par_page
+    Ligne[] lignes
+    Ligne homonyme
+    Dictionary~string,List~int~~ index
+    enum état
+    string[] tags
+    int? age
+    number prix_
+    decimal_10,2_ calcul_ttc_
+    any libre
+  }
+  class Piece["Pièce"] {
+    string numéro
+  }
+  class Auditable {
+    <<external>>
+  }
+  class Money {
+    <<external>>
+  }
+  class note_["note"]
+  class Ligne
+  class Ligne_2["Ligne"]
+  class Taux["Taux ％"]
+  Piece <|-- Facture_client
+  Auditable <|-- Facture_client
+  Facture_client --> "0..1" Money : montant
+  Facture_client --> "*" note_ : notes_par_page
+  Facture_client --> "1..*" Ligne : lignes
+  Facture_client --> "1" Ligne_2 : homonyme
+  Facture_client --> "0..1" Taux : taux

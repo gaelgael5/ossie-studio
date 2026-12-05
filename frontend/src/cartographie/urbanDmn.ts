@@ -6,6 +6,7 @@
 
 import type { CartoDmnObject } from '../apiClient'
 import { withBuild } from '../assetBuild'
+import type { StandardExport } from './urbanExport'
 
 export const DMN_ASSETS = '/api/dmn'
 export const DMN_TAG = 'urban-dmn'
@@ -70,7 +71,9 @@ export interface DmnSummary {
   references: DmnReference[]
 }
 
-export interface DmnElement extends HTMLElement {
+/** `getExportCapabilities` et `exportDiagram` (standard d'export urban-*, depuis 0.3.0) :
+ * voir `urbanExport.ts` ; absentes d'une version plus ancienne. */
+export interface DmnElement extends HTMLElement, StandardExport {
   /** Lecture seule (0.1.1) : le même éditeur, verrouillé ; posé avant l'ajout à la page. */
   readOnly: boolean
   delegates: {

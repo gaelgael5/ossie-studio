@@ -6,6 +6,7 @@
 
 import type { CartoDropResult, CartoToolGroup } from '../apiClient'
 import { withBuild } from '../assetBuild'
+import type { StandardExport } from './urbanExport'
 
 export const ARCHIMATE_ASSETS = '/api/archimate'
 export const ARCHIMATE_TAG = 'urban-archimate'
@@ -56,7 +57,9 @@ export interface ArchimateSaveResult {
   nouvellesRelations: Record<string, unknown>[]
 }
 
-export interface ArchimateElement extends HTMLElement {
+/** `getExportCapabilities` et `exportDiagram` (standard d'export urban-*, depuis 0.3.0) :
+ * voir `urbanExport.ts` ; absentes d'une version plus ancienne. */
+export interface ArchimateElement extends HTMLElement, StandardExport {
   delegates: ArchimateDelegates
   readOnly: boolean
   /** Panneau de propriétés du composant masqué : Ossie branche son inspecteur sur

@@ -11,7 +11,7 @@ import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { cartoObjectPath } from './ObjectsTab'
 import { ProcessPreview } from './ProcessPreview'
-import { DiagramExportDialog, renderProcessSvg } from './DiagramExport'
+import { DiagramExportDialog } from './DiagramExport'
 import { AttachableTypes, useTypesAccepting } from './detailStandards'
 
 // Écran Processus de la Cartographie, ouvert par le menu « Cartographie ▾ » (epic
@@ -121,7 +121,6 @@ export function ProcessesTab({
           kind="processus"
           diagramKey={exporting.key}
           name={exporting.name}
-          renderSvg={renderProcessSvg}
           onClose={() => setExporting(null)}
         />
       ) : null}

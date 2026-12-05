@@ -24,6 +24,7 @@ from ossie_studio.api.common import CurationRead, CurationWrite
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
 from ossie_studio.domains.derive import AddPlan, Link, apply_plan, plan_add, remove_dataset
+from ossie_studio.domains.diagram import domain_diagram
 from ossie_studio.domains.documents import (
     DATATYPES,
     Dataset,
@@ -478,6 +479,32 @@ async def get_branch_domain(
     except DomainError as exc:
         raise _domain_error(exc) from None
     return _detail(domain, targets, states)
+
+
+@router.get("/{name}/diagram")
+async def get_domain_diagram(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: CurationRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+) -> dict[str, object]:
+    """Le diagramme entité-relation du domaine, pour le composant `<urban-class>` (ticket
+    docflow ca36a0b8) : son texte Mermaid, généré depuis le domaine tel qu'il est lu ici
+    et jamais stocké, et ce qui relie chaque boîte et chaque relation du diagramme au
+    dataset et à la relationship qu'elles montrent. Mêmes droits que la lecture du
+    domaine. La mise en page n'est pas encore servie : son rangement attend la décision de
+    Gael (fiche du ticket)."""
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+    try:
+        domain: Domain = await ctx.read(lambda root: _read_or_raise(root, name))
+    except _NotFound:
+        raise ApiError("domain_not_found", status_code=404, name=name) from None
+    except DomainError as exc:
+        raise _domain_error(exc) from None
+    return domain_diagram(domain).payload()
 
 
 @router.patch("/{name}")

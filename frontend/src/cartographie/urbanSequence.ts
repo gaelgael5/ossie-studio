@@ -8,6 +8,7 @@
 // `types/web-component/UrbanSequenceElement.d.ts`, `types/model/document.d.ts`).
 
 import { withBuild } from '../assetBuild'
+import type { StandardExport } from './urbanExport'
 
 export const SEQUENCE_ASSETS = '/api/sequence'
 export const SEQUENCE_TAG = 'urban-sequence'
@@ -155,7 +156,9 @@ export type SequenceTextEditor = (
   options: { value: string; onChange: (value: string) => void; item: SequenceItem },
 ) => () => void
 
-export interface SequenceElement extends HTMLElement {
+/** `getExportCapabilities` et `exportDiagram` (standard d'export urban-*, depuis 1.2.0) :
+ * voir `urbanExport.ts` ; absentes d'une version plus ancienne. */
+export interface SequenceElement extends HTMLElement, StandardExport {
   readonly: boolean
   /** `none` masque la boîte à outils intégrée (Ossie affiche la sienne). */
   toolbox: 'default' | 'none'

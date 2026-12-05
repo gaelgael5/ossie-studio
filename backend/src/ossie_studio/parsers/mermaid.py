@@ -30,6 +30,8 @@ import yaml
 from ossie_studio.parsers.diagrams import (
     CAUSE_SYNTAX,
     FORMAT_MERMAID,
+    KIND_CLASS,
+    KIND_ER,
     KIND_OTHER,
     KIND_SEQUENCE,
     Diagram,
@@ -50,11 +52,11 @@ _HEADERS = {
     "sequencediagram": KIND_SEQUENCE,
     "flowchart": "flowchart",
     "graph": "flowchart",
-    "classdiagram": "class",
-    "classdiagram-v2": "class",
+    "classdiagram": KIND_CLASS,
+    "classdiagram-v2": KIND_CLASS,
     "statediagram": "state",
     "statediagram-v2": "state",
-    "erdiagram": "er",
+    "erdiagram": KIND_ER,
     "gantt": "gantt",
     "pie": "pie",
     "journey": "journey",
@@ -255,7 +257,7 @@ def _elements(kind: str, body: list[tuple[int, str]]) -> tuple[str, ...]:
     names: list[str] = []
     if kind == "flowchart":
         return _flowchart(body)
-    if kind == "class":
+    if kind == KIND_CLASS:
         _check_braces(body)
         for line in lines:
             if (found := _CLASS_DECL.match(line)) is not None:
@@ -271,7 +273,7 @@ def _elements(kind: str, body: list[tuple[int, str]]) -> tuple[str, ...]:
             elif (found := _STATE_ARROW.match(line)) is not None:
                 names += [n for n in (found["a"], found["b"]) if n != "[*]"]
         return dedup(names)
-    if kind == "er":
+    if kind == KIND_ER:
         # Les cardinalités d'une relation (`||--o{`) ne sont pas des blocs.
         _check_braces([(n, line) for n, line in body if _ER_REL.match(line) is None])
         for line in lines:
