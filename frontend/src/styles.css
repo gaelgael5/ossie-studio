@@ -5099,10 +5099,8 @@ urban-sequence {
   --urban-sequence-activation-background: var(--chip-bg);
   --urban-sequence-activation-border: var(--primary);
 }
-/* Raccord du composant urban-class (son contrat : variables --urban-class-*), mêmes
-   correspondances que pour urban-sequence. Le paquet n'est pas encore raccordé (ticket
-   docflow d06d6ace) : tant qu'aucun élément <urban-class> n'est affiché, ce bloc est sans
-   effet. */
+/* Raccord du composant urban-class (ticket docflow d06d6ace) : les neuf variables
+   --urban-class-* que lit le paquet 0.1.0, mêmes correspondances que pour urban-sequence. */
 urban-class {
   --urban-class-font-family: var(--font-ui);
   --urban-class-font-family-mono: var(--mono);
