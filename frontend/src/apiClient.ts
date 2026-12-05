@@ -3377,6 +3377,8 @@ export interface CartoBpmnObject {
 export interface CartoAttachAdmitted {
   archimate: { name: string; label: string }[]
   types: { slug: string; title: string; archimate: string }[]
+  /** Tous les objets de la cartographie sont admis (DMN sans restriction, ticket 43d5f5f4). */
+  tous?: boolean
 }
 
 /** La relation qui manque à un objet posé (l'écran en fait la phrase et l'action). */

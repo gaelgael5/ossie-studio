@@ -8,8 +8,12 @@ Le composant urban-dmn n'a pas de boîte à outils : Ossie l'affiche à côté d
 un clic pose l'objet (Gael, 30/11). Chaque outil porte donc ce qu'il faut pour la pose,
 sans aller-retour : l'élément DMN à créer et, s'il n'est pas relié, la relation qui manque.
 
-Ce que devient un objet posé (table `decision.ATTACHABLE`) : objet métier ou objet de
-données → Input Data ; contrainte, principe ou représentation → Knowledge Source.
+Quels objets : tous ceux de la cartographie, sauf les relations (ticket 43d5f5f4, Gael le
+05/12 : « par défaut tu mets tous les objets ») — via `decision.admitted_archimate`, seul
+point qu'une configuration future restreindra. Ce que devient un objet posé : une
+contrainte, un principe ou une représentation → Knowledge Source ; tout autre objet →
+Input Data (correspondance d'avant gardée pour ses types, Input Data par défaut pour les
+autres). L'autre nature reste possible par la fenêtre « Rattacher » d'un élément existant.
 
 Relié à l'objet détaillé : un objet métier ou de données qu'il **accède** (Accès) ; une
 contrainte, un principe ou une représentation qui lui est relié par une **Influence** ou
@@ -18,7 +22,12 @@ manque : Accès (l'objet détaillé accède à l'objet) pour une Input Data ; **
 (l'objet détaillé est associé à l'objet) pour une Knowledge Source. Le ticket prévoyait une
 Influence de l'objet vers la décision, mais ArchiMate ne la permet pas : d'un principe,
 d'une contrainte ou d'une représentation vers un processus métier, seule l'Association
-est permise (`rules.allowed_relations`), et la cartographie refuserait la relation créée."""
+est permise (`rules.allowed_relations`), et la cartographie refuserait la relation créée.
+
+Pour les autres types (ticket 43d5f5f4) : relié par n'importe quelle relation, dans un sens
+ou dans l'autre ; la relation proposée est l'Association si l'espace la permet, sinon la
+première relation permise, sinon aucune — l'Accès d'un processus vers, par exemple, une
+application n'est pas permis par ArchiMate : le proposer mènerait à un refus."""
 
 from __future__ import annotations
 
@@ -26,24 +35,35 @@ from dataclasses import dataclass
 from typing import Any
 
 from ossie_studio.cartographie.catalog import Catalog, catalog
-from ossie_studio.cartographie.decision import ATTACHABLE
+from ossie_studio.cartographie.decision import admitted_archimate, is_admitted
 from ossie_studio.cartographie.process_tools import admitted_types, related
 from ossie_studio.cartographie.space import Cartographie
 
 INPUT_DATA = "inputData"
 KNOWLEDGE_SOURCE = "knowledgeSource"
 
-# L'élément DMN que crée la pose d'un objet, par type ArchiMate.
-ELEMENTS: dict[str, str] = {
-    **{archimate: INPUT_DATA for archimate in ATTACHABLE["input_data"]},
-    **{archimate: KNOWLEDGE_SOURCE for archimate in ATTACHABLE["knowledge_source"]},
-}
-# Ordre des outils dans un groupe : données d'entrée, puis sources de connaissance.
-_ORDER = (*ATTACHABLE["input_data"], *ATTACHABLE["knowledge_source"])
+# Nature de la référence (`decision.Reference.kind`) par élément DMN.
+_KINDS: dict[str, str] = {INPUT_DATA: "input_data", KNOWLEDGE_SOURCE: "knowledge_source"}
+
+# La correspondance d'avant le ticket 43d5f5f4, gardée pour ses types (critère 4) : elle
+# ne décide plus de ce qui est proposé, seulement de la nature par défaut et de la relation
+# qui relie.
+_INPUT_DATA_TYPES = ("BusinessObject", "DataObject")
+_KNOWLEDGE_SOURCE_TYPES = ("Constraint", "Principle", "Representation")
+# Ordre des types dans un groupe : ceux de l'ancienne table d'abord (données d'entrée,
+# puis sources de connaissance), puis les autres par titre du type de l'espace.
+_ORDER = (*_INPUT_DATA_TYPES, *_KNOWLEDGE_SOURCE_TYPES)
 
 LINKED_GROUP = "lies"
 OTHERS_GROUP = "autres"
 SPACE_GROUP = "objets"
+
+
+def element_of(archimate: str | None) -> str:
+    """L'élément DMN que crée la pose d'un objet de ce type ArchiMate : Input Data par
+    défaut (ticket 43d5f5f4), Knowledge Source pour une contrainte, un principe ou une
+    représentation."""
+    return KNOWLEDGE_SOURCE if archimate in _KNOWLEDGE_SOURCE_TYPES else INPUT_DATA
 
 
 @dataclass(frozen=True)
@@ -55,8 +75,8 @@ class Link:
     object_is_source: bool
 
 
-# Les relations qui relient, par élément DMN ; la première est proposée quand aucune
-# n'existe.
+# Les relations qui relient, par élément DMN, pour les types de l'ancienne table ; la
+# première est proposée quand aucune n'existe.
 LINKS: dict[str, tuple[Link, ...]] = {
     INPUT_DATA: (Link("Access", False),),
     KNOWLEDGE_SOURCE: (
@@ -72,15 +92,24 @@ def _ends(link: Link, detail: str, ref: str) -> tuple[str, str]:
     return (ref, detail) if link.object_is_source else (detail, ref)
 
 
+def _links(space: Cartographie, ref: str) -> tuple[Link, ...] | None:
+    """Les relations qui relient, selon le type de l'objet ; None pour un type hors de
+    l'ancienne table (toute relation relie alors)."""
+    archimate = space.archimate(ref)
+    if archimate not in _ORDER:
+        return None
+    return LINKS[element_of(archimate)]
+
+
 def is_linked(space: Cartographie, detail: str, ref: str) -> bool:
-    """L'objet `ref` est-il relié à l'objet détaillé `detail` (tous deux `type/CLÉ`) par
-    l'une des relations de son élément DMN ?"""
-    element = ELEMENTS.get(space.archimate(ref) or "")
-    if element is None:
-        return False
-    return any(
-        related(space, *_ends(link, detail, ref), (link.archimate,)) for link in LINKS[element]
-    )
+    """L'objet `ref` est-il relié à l'objet détaillé `detail` (tous deux `type/CLÉ`) ?"""
+    links = _links(space, ref)
+    if links is None:
+        # Par l'index des relations de l'espace plutôt qu'en parcourant tous les objets :
+        # la boîte à outils pose la question pour chaque objet (plusieurs centaines).
+        pair = {detail, ref}
+        return any(set(space.ends(space.objects[u][1])) == pair for u in space.users(ref))
+    return any(related(space, *_ends(link, detail, ref), (link.archimate,)) for link in links)
 
 
 def _name(space: Cartographie, ref: str) -> str:
@@ -88,13 +117,26 @@ def _name(space: Cartographie, ref: str) -> str:
     return (found[1].name or found[1].key) if found else ref
 
 
+def _proposed(space: Cartographie, detail: str, ref: str) -> Link | None:
+    """La relation à proposer quand elle manque ; None si ArchiMate n'en permet aucune."""
+    links = _links(space, ref)
+    if links is not None:
+        return links[0]
+    allowed = space.allowed(detail, ref)
+    if not allowed:
+        return None
+    return Link("Association" if "Association" in allowed else allowed[0], False)
+
+
 def missing_relation(space: Cartographie, detail: str, ref: str) -> dict[str, Any] | None:
     """La relation qui manque entre l'objet posé et l'objet détaillé, nommée (l'écran en
-    fait la phrase et « Créer la relation ») ; None s'il est relié."""
-    element = ELEMENTS.get(space.archimate(ref) or "")
-    if element is None or is_linked(space, detail, ref):
+    fait la phrase et « Créer la relation ») ; None s'il est relié, ou s'il n'y a rien à
+    proposer."""
+    if is_linked(space, detail, ref):
         return None
-    link = LINKS[element][0]
+    link = _proposed(space, detail, ref)
+    if link is None:
+        return None
     source, target = _ends(link, detail, ref)
     return {
         "relation": link.archimate,
@@ -107,15 +149,15 @@ def missing_relation(space: Cartographie, detail: str, ref: str) -> dict[str, An
 
 def _tool(space: Cartographie, ref: str, detail: str | None, cat: Catalog) -> dict[str, Any]:
     obj = space.objects[ref][1]
-    archimate = str(space.archimate(ref))
+    archimate = space.archimate(ref)
     ctype = space.types.get(obj.type)
-    base = cat.get(archimate)
+    base = cat.get(archimate or "")
     tool: dict[str, Any] = {
         "cle": obj.key,
         "nom": obj.name or obj.key,
         "type": obj.type,
         "ref": obj.ref,
-        "element": ELEMENTS[archimate],
+        "element": element_of(archimate),
         "icone": base.icon() if base else "",
         "description": f"{obj.key} · {ctype.title if ctype else obj.type}",
     }
@@ -126,9 +168,16 @@ def _tool(space: Cartographie, ref: str, detail: str | None, cat: Catalog) -> di
 
 
 def _sorted(space: Cartographie, refs: list[str]) -> list[str]:
-    def rank(ref: str) -> tuple[int, str, str]:
+    """Rangés par type (critère 1) : ceux de l'ancienne table d'abord, puis par titre du
+    type de l'espace, puis par nom."""
+
+    def rank(ref: str) -> tuple[int, str, str, str]:
         obj = space.objects[ref][1]
-        return (_ORDER.index(str(space.archimate(ref))), (obj.name or obj.key).casefold(), ref)
+        archimate = space.archimate(ref)
+        order = _ORDER.index(archimate) if archimate in _ORDER else len(_ORDER)
+        ctype = space.types.get(obj.type)
+        title = (ctype.title if ctype else obj.type).casefold()
+        return (order, title, (obj.name or obj.key).casefold(), ref)
 
     return sorted(refs, key=rank)
 
@@ -137,12 +186,20 @@ def decision_toolbox(
     space: Cartographie, detail_of: str | None, cat: Catalog | None = None
 ) -> list[dict[str, Any]]:
     """La boîte à outils de l'éditeur DMN : « Liés à la décision » d'abord, puis les autres
-    objets de l'espace des mêmes types. Sans objet détaillé (ou s'il n'existe plus) : un
-    seul groupe, tout l'espace, sans avertissement. Les libellés des groupes sont traduits
-    par l'écran."""
+    objets de l'espace. Chaque objet y est proposé pour la nature que lui donne
+    `element_of`, s'il est admis pour elle. Sans objet détaillé (ou s'il n'existe plus) :
+    un seul groupe, tout l'espace, sans avertissement. Les libellés des groupes sont
+    traduits par l'écran."""
     cat = cat or catalog()
-    refs = _sorted(space, [r for r in space.objects if (space.archimate(r) or "") in ELEMENTS])
+    candidates = [
+        r
+        for r in space.objects
+        if is_admitted(space, _KINDS[element_of(space.archimate(r))], r, cat)
+    ]
     detail = space.resolve(detail_of)
+    # L'objet détaillé lui-même n'est pas une donnée de sa propre décision : tous les objets
+    # étant admis, il serait sinon proposé en tête des « autres ».
+    refs = _sorted(space, [r for r in candidates if r != detail])
     if detail is None:
         tools = [_tool(space, r, None, cat) for r in refs]
         return [{"id": SPACE_GROUP, "outils": tools}] if tools else []
@@ -155,35 +212,49 @@ def decision_toolbox(
     return groups
 
 
-# Ce qu'un élément du dessin peut désigner, par élément DMN (table `decision.ATTACHABLE`).
-_ATTACHABLE_BY_ELEMENT: dict[str, tuple[str, ...]] = {
-    INPUT_DATA: ATTACHABLE["input_data"],
-    KNOWLEDGE_SOURCE: ATTACHABLE["knowledge_source"],
-}
+def _rank_archimate(name: str) -> tuple[int, str]:
+    return (_ORDER.index(name) if name in _ORDER else len(_ORDER), name)
 
 
 def decision_attach_types(
     space: Cartographie, element: str, cat: Catalog | None = None
-) -> dict[str, list[dict[str, str]]]:
+) -> dict[str, Any]:
     """Les types admis par un élément du dessin DMN (ticket 3a4044cb), pour que la
-    fenêtre « Rattacher » montre aussi les types sans objet."""
-    return admitted_types(space, _ATTACHABLE_BY_ELEMENT.get(element, ()), cat)
+    fenêtre « Rattacher » montre aussi les types sans objet. Sans restriction (ticket
+    43d5f5f4) : tous les types d'objet de l'espace (pas les relations), et `tous` pour que
+    l'écran ne fasse pas une phrase de la liste de tous les types ArchiMate."""
+    cat = cat or catalog()
+    kind = _KINDS.get(element)
+    if kind is None:
+        return admitted_types(space, (), cat)
+    admitted = admitted_archimate(kind)
+    if admitted is not None:
+        return admitted_types(space, tuple(sorted(admitted, key=_rank_archimate)), cat)
+    names = {
+        t.archimate
+        for t in space.types.values()
+        if (base := cat.get(t.archimate)) is None or not base.is_relation
+    }
+    kinds = tuple(sorted(names, key=_rank_archimate))
+    return {**admitted_types(space, kinds, cat), "tous": True}
 
 
 def decision_attach_choices(
     space: Cartographie, detail_of: str | None, element: str, cat: Catalog | None = None
 ) -> list[dict[str, Any]]:
     """Les objets qu'un élément existant du dessin peut désigner (rattachement après coup,
-    délégué « attach » d'urban-dmn, ticket 1112c0c0) : objets métier et objets de données
-    pour une Input Data ; contraintes, principes et représentations pour une Knowledge
-    Source. Triés par nom. Chacun a la forme d'un outil : s'il n'est pas relié à l'objet
-    détaillé, la relation qui manque (même règle qu'à la pose). Élément inconnu : aucun."""
-    allowed = _ATTACHABLE_BY_ELEMENT.get(element)
-    if allowed is None:
+    délégué « attach » d'urban-dmn, ticket 1112c0c0) : tous les objets de l'espace pour
+    une Input Data comme pour une Knowledge Source (ticket 43d5f5f4), tant qu'aucune
+    configuration ne restreint. Triés par nom. Chacun a la forme d'un outil : s'il n'est
+    pas relié à l'objet détaillé, la relation qui manque (même règle qu'à la pose).
+    Élément inconnu : aucun."""
+    kind = _KINDS.get(element)
+    if kind is None:
         return []
     cat = cat or catalog()
     detail = space.resolve(detail_of)
-    refs = [r for r in space.objects if (space.archimate(r) or "") in allowed]
+    # Comme la boîte à outils : jamais l'objet détaillé lui-même.
+    refs = [r for r in space.objects if r != detail and is_admitted(space, kind, r, cat)]
 
     def name(ref: str) -> tuple[str, str]:
         obj = space.objects[ref][1]

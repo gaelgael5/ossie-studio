@@ -58,7 +58,9 @@ export function AttachDialog<T extends Choice>({
   const needle = asciiLower(search.trim())
   const matches = (c: Choice) => !needle || asciiLower(`${c.nom} ${c.cle}`).includes(needle)
   const picked = choices.find((c) => c.cle === chosen)
-  const kinds = admitted.archimate.map((a) => a.label).join(t('cartoAttachOr'))
+  // Tous les objets admis (DMN, ticket 43d5f5f4) : la liste de tous les types ArchiMate
+  // ferait une phrase illisible, on dit « n'importe quel objet ».
+  const kinds = admitted.tous ? t('cartoAttachAnyKind') : admitted.archimate.map((a) => a.label).join(t('cartoAttachOr'))
   const archimateLabel = (name: string) => admitted.archimate.find((a) => a.name === name)?.label ?? name
   // La clé est unique dans son type : celles déjà prises par les objets de ce type.
   const taken = new Set(choices.filter((c) => c.type === type).map((c) => c.cle))
@@ -100,8 +102,10 @@ export function AttachDialog<T extends Choice>({
   )
   return (
     <Dialog title={t('cartoBpmnAttachTitle')} onClose={onCancel}>
-      <p className="muted">{kinds ? t('cartoAttachExpects', { kinds }) : t('cartoBpmnAttachNone')}</p>
-      {kinds && admitted.types.length === 0 ? (
+      <p className="muted">
+        {admitted.tous ? t('cartoAttachExpectsAny') : kinds ? t('cartoAttachExpects', { kinds }) : t('cartoBpmnAttachNone')}
+      </p>
+      {kinds && !admitted.tous && admitted.types.length === 0 ? (
         <p className="carto-model-warn">
           {t('cartoAttachNoType', { kinds })} <Link to="/cartographie/types">{t('cartoAttachTypesLink')}</Link>
         </p>
