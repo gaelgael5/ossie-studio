@@ -9,7 +9,9 @@
 -- (`signup_settings.allowed_domains`, 0064) : une seule contrainte de population, pour
 -- l'inscription comme pour la première connexion OIDC.
 --
--- Une configuration donne une équipe OU un profil, jamais les deux ni aucun.
+-- Une configuration donne au plus une équipe OU un profil, jamais les deux ; ni l'un ni
+-- l'autre est permis (Gael, 05/12/2026 : « il faut ajouter une assignation automatique à
+-- une team non obligatoire. s'il n'y en a pas il ne voit rien. »).
 -- L'équipe supprimée emporte sa configuration (jamais de configuration orpheline) ; un
 -- profil visé par une configuration ne se supprime pas (garde dans l'API des profils).
 CREATE TABLE signup_configs (
@@ -19,7 +21,7 @@ CREATE TABLE signup_configs (
     profile_id  uuid REFERENCES profiles (id),
     created_at  timestamptz NOT NULL DEFAULT now(),
     updated_by  uuid REFERENCES users (id) ON DELETE SET NULL,
-    CONSTRAINT signup_configs_target_check CHECK ((team_id IS NULL) <> (profile_id IS NULL))
+    CONSTRAINT signup_configs_target_check CHECK (team_id IS NULL OR profile_id IS NULL)
 );
 CREATE INDEX ix_signup_configs_team ON signup_configs (team_id);
 CREATE INDEX ix_signup_configs_profile ON signup_configs (profile_id);

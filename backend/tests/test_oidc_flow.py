@@ -86,13 +86,35 @@ async def test_login_complet_admin_garde_son_role(
 
 
 async def test_login_complet_email_non_verifie_refuse(
-    flow: tuple[AsyncClient, FakeIdP, uuid.UUID],
+    flow: tuple[AsyncClient, FakeIdP, uuid.UUID], app: FastAPI
 ) -> None:
+    """Une configuration à domaine existe : une adresse non vérifiée n'en profite jamais."""
+    from tests.test_signup_configs import _config
+
     client, idp, connector_id = flow
+    await _config(app, ["example.org"])
     idp.set_next_user(sub="sub-x", email="neuf@example.org", email_verified=False)
     response = await _run_login(client, idp, connector_id)
     assert response.status_code == 303
     assert split_query(response.headers["location"])["error"] == "oidc_email_unverified"
+
+
+async def test_login_complet_email_non_verifie_sans_configuration_accepte(
+    flow: tuple[AsyncClient, FakeIdP, uuid.UUID], app: FastAPI
+) -> None:
+    """Gael, 05/12/2026 : « oui on accepte s'il s'est connecté en oidc. » Sans aucune
+    configuration, le compte est créé, sans équipe."""
+    client, idp, connector_id = flow
+    idp.set_next_user(sub="sub-z", email="neuf@example.org", email_verified=False)
+    response = await _run_login(client, idp, connector_id)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    teams = await db_fetchval(
+        app,
+        "SELECT count(*) FROM user_teams ut JOIN users u ON u.id = ut.user_id "
+        "WHERE u.email = 'neuf@example.org'",
+    )
+    assert teams == 0
 
 
 async def test_login_complet_domaine_non_couvert_refuse(

@@ -83,12 +83,18 @@ async def save_configs(conn: ConnDep, user: SettingsWrite, body: ConfigsBody) ->
 
 async def _journal_lines(conn: Any, kept: list[ConfigInput]) -> list[str]:
     """Le journal ne garde que des textes, lisibles dans l'Historique :
-    « exemple.fr, filiale.fr → équipe Lecteurs », « (tous) → profil Invité »."""
+    « exemple.fr, filiale.fr → équipe Lecteurs », « (tous) → profil Invité »,
+    « exemple.fr → sans équipe »."""
     teams = {r["id"]: r["name"] for r in await conn.fetch("SELECT id, name FROM teams")}
     profiles = {r["id"]: r["name"] for r in await conn.fetch("SELECT id, name FROM profiles")}
     lines = []
     for c in kept:
         who = ", ".join(c.domains) or "(tous)"
-        target = f"équipe {teams[c.team_id]}" if c.team_id else f"profil {profiles[c.profile_id]}"
+        if c.team_id:
+            target = f"équipe {teams[c.team_id]}"
+        elif c.profile_id:
+            target = f"profil {profiles[c.profile_id]}"
+        else:
+            target = "sans équipe"
         lines.append(f"{who} → {target}")
     return lines

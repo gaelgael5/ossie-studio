@@ -1,8 +1,9 @@
 """Configurations d'inscription à la première connexion OIDC (epic 0b93ce3a, tickets
 161e83c7 et 572f1c2e) : équipe ou profil de la configuration ; refus seulement si des
-configurations existent et qu'aucune ne couvre l'arrivant ; une adresse non vérifiée ne
-matche jamais une configuration à domaine ; rien pour un compte existant ; la synchro des
-groupes OIDC ne retire jamais le rattachement d'origine `domain`."""
+configurations existent et qu'aucune ne couvre l'arrivant (sans aucune configuration, même
+une adresse non vérifiée est acceptée, sans équipe — Gael, 05/12/2026) ; une adresse non
+vérifiée ne matche jamais une configuration à domaine ; rien pour un compte existant ; la
+synchro des groupes OIDC ne retire jamais le rattachement d'origine `domain`."""
 
 from __future__ import annotations
 
@@ -104,10 +105,38 @@ async def test_adresse_non_verifiee_jamais_par_le_domaine(app: FastAPI) -> None:
     assert await _profile_of(app, "b@exemple.fr") == "Invité"
 
 
-async def test_adresse_non_verifiee_sans_aucune_configuration_refusee(app: FastAPI) -> None:
+async def test_adresse_non_verifiee_sans_aucune_configuration_acceptee_sans_equipe(
+    app: FastAPI,
+) -> None:
+    # Gael, 05/12/2026 : « oui on accepte s'il s'est connecté en oidc. […] s'il n'y en a
+    # pas il ne voit rien. » Compte créé, sans équipe, au profil par défaut.
     claims = VerifiedClaims(subject="s8", email="h@nimporte.org", email_verified=False)
+    assert (await _resolve(app, claims)).outcome is LinkOutcome.CREATED_NEW
+    assert await _users(app) == 1
+    assert await _teams(app, "h@nimporte.org") == set()
+    default = await db_fetchval(app, "SELECT name FROM profiles WHERE is_default")
+    assert await _profile_of(app, "h@nimporte.org") == default
+
+
+async def test_adresse_non_verifiee_deja_prise_sans_configuration_refusee(app: FastAPI) -> None:
+    await db_fetchval(
+        app,
+        "INSERT INTO users (email, password_hash, role) VALUES ($1, 'h', 'user') RETURNING id",
+        "pris@nimporte.org",
+    )
+    claims = VerifiedClaims(subject="s10", email="pris@nimporte.org", email_verified=False)
     assert (await _resolve(app, claims)).outcome is LinkOutcome.REFUSED_UNVERIFIED
-    assert await _users(app) == 0
+    assert await _users(app) == 1
+
+
+async def test_configuration_a_domaine_sans_equipe_ni_profil(app: FastAPI) -> None:
+    await _config(app, ["exemple.fr"])
+    claims = VerifiedClaims(subject="s11", email="i@exemple.fr", email_verified=True)
+    assert (await _resolve(app, claims)).outcome is LinkOutcome.CREATED_NEW
+    assert await _teams(app, "i@exemple.fr") == set()
+    # Non vérifiée : la configuration à domaine ne l'accueille pas, et elle existe → refus.
+    claims = VerifiedClaims(subject="s12", email="j@exemple.fr", email_verified=False)
+    assert (await _resolve(app, claims)).outcome is LinkOutcome.REFUSED_UNVERIFIED
 
 
 async def test_adresse_non_verifiee_deja_prise_refusee_sans_pont(app: FastAPI) -> None:

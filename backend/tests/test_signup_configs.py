@@ -163,11 +163,28 @@ async def test_domaines_refuses_avec_la_valeur_fautive(
     assert (await client.get("/api/signup/configs")).json()["configs"] == []
 
 
-async def test_equipe_ou_profil_exactement_l_un_des_deux(client: AsyncClient, app: FastAPI) -> None:
+async def test_equipe_et_profil_ensemble_refuses(client: AsyncClient, app: FastAPI) -> None:
     await bootstrap_admin(client)
     team, profile = str(await _team(app, "T")), str(await _plain_profile(app, "P"))
-    for config in ({"domains": []}, {"domains": [], "team_id": team, "profile_id": profile}):
-        assert (await _save(client, [config]))["error"] == "signup_config_target_invalid"
+    config = {"domains": [], "team_id": team, "profile_id": profile}
+    assert (await _save(client, [config]))["error"] == "signup_config_target_invalid"
+
+
+async def test_configuration_sans_equipe_ni_profil_acceptee(
+    client: AsyncClient, app: FastAPI
+) -> None:
+    # Gael, 05/12/2026 : l'équipe d'arrivée est « non obligatoire » ; sans elle, l'arrivant
+    # est accepté et ne voit rien.
+    await bootstrap_admin(client)
+    response = await client.put(
+        "/api/signup/configs", json={"configs": [{"domains": ["exemple.fr"]}]}
+    )
+    assert response.status_code == 200, response.text
+    [saved] = response.json()["configs"]
+    assert saved["domains"] == ["exemple.fr"]
+    assert saved["team_id"] is None and saved["profile_id"] is None
+    assert await _arrival(app, "a@exemple.fr") == Arrival(by_domain=True)
+    assert await _arrival(app, "a@autre.fr") is None
 
 
 async def test_equipe_ou_profil_inconnu_ou_administrateur_refuse(
@@ -227,11 +244,12 @@ async def _arrival(app: FastAPI, email: str, *, verified: bool = True) -> Arriva
         return await db_resolve_arrival(conn, email, verified=verified)
 
 
-async def test_aucune_configuration_aucune_contrainte_sauf_adresse_non_verifiee(
+async def test_aucune_configuration_aucune_contrainte_meme_adresse_non_verifiee(
     app: FastAPI,
 ) -> None:
+    # Gael, 05/12/2026 : « oui on accepte s'il s'est connecté en oidc. »
     assert await _arrival(app, "a@nimporte.org") == Arrival()
-    assert await _arrival(app, "a@nimporte.org", verified=False) is None
+    assert await _arrival(app, "a@nimporte.org", verified=False) == Arrival()
 
 
 async def test_domaine_exact_prioritaire_puis_configuration_sans_domaine(app: FastAPI) -> None:

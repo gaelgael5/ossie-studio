@@ -5,7 +5,8 @@ d'inscription s'applique, ou refus. Une seule définition pour l'inscription
 Gael, 05/12/2026 : « ossie refuse uniquement si on a mis des contraintes ». Le choix :
 1. la configuration dont un domaine est exactement celui de l'adresse ;
 2. sinon la configuration sans domaine (pas de restriction de population) ;
-3. sinon : aucune configuration du tout → aucune contrainte ; au moins une → refus.
+3. sinon : aucune configuration du tout → aucune contrainte (même pour une adresse OIDC
+   non vérifiée, décision de Gael du 05/12/2026) ; au moins une → refus.
 Ne vaut qu'à la **création** du compte : modifier une configuration ne touche aucun compte
 existant (ni rattrapage, ni retrait).
 """
@@ -27,9 +28,10 @@ DOMAIN_ORIGIN = "domain"
 
 @dataclass(frozen=True)
 class Arrival:
-    """Ce que reçoit le nouveau compte. Tout à None : aucune configuration (profil global
-    habituel, sans équipe). `by_domain` : choisie par le domaine de l'adresse (la page de
-    bienvenue le cite alors)."""
+    """Ce que reçoit le nouveau compte. Tout à None : aucune configuration, ou une
+    configuration sans équipe ni profil (profil global habituel, sans équipe : le compte ne
+    voit rien tant qu'on ne lui donne pas accès). `by_domain` : choisie par le domaine de
+    l'adresse (la page de bienvenue le cite alors)."""
 
     team_id: uuid.UUID | None = None
     profile_id: uuid.UUID | None = None
@@ -66,11 +68,12 @@ async def db_resolve_arrival(
     )
     if row is not None:
         return Arrival(row["team_id"], row["profile_id"])
-    # Sans aucune configuration, pas de contrainte… sauf pour une adresse non vérifiée :
-    # on ne crée pas un compte sur une adresse que personne n'a vérifiée si l'administrateur
-    # ne l'a pas ouvert explicitement par une configuration sans domaine (choix prudent,
-    # question posée à Gael dans le ticket).
-    if verified and not await conn.fetchval("SELECT EXISTS (SELECT 1 FROM signup_configs)"):
+    # Sans aucune configuration, aucune contrainte — y compris pour une adresse OIDC non
+    # vérifiée. Gael, 05/12/2026 : « oui on accepte s'il s'est connecté en oidc. […] s'il
+    # n'y en a pas il ne voit rien. » Le compte naît sans équipe (page de bienvenue
+    # « demandez l'accès »). Le rapprochement d'un compte existant reste interdit pour une
+    # adresse non vérifiée : c'est `decide_link` qui refuse, avant d'arriver ici.
+    if not await conn.fetchval("SELECT EXISTS (SELECT 1 FROM signup_configs)"):
         return Arrival()
     return None
 

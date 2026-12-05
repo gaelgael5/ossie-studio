@@ -13,6 +13,9 @@ import { ErrorList } from '../components/ErrorList'
 // noms de domaines qui matchent avec cette config. si pas de nom de domaine c est qu il n'y
 // a pas de restriction sur la population. puis on précise l'équipe dans laquelle on place
 // les nouveaux arrivants. si pas dans une équipe alors on applique un profil. »
+// Puis (05/12/2026) : « il faut ajouter une assignation automatique à une team non
+// obligatoire. s'il n'y en a pas il ne voit rien. » — équipe et profil sont facultatifs ;
+// une configuration sans l'un ni l'autre accepte l'arrivant, qui ne voit rien.
 // La section a son propre bouton d'enregistrement (sa propre route) ; la liste entière part.
 
 type Row = { domains: string; team_id: string; profile_id: string }
@@ -59,7 +62,6 @@ export function SignupConfigsSection({ readOnly }: { readOnly: boolean }) {
   })
   const data = query.data
   const dirty = Boolean(rows && data && JSON.stringify(rows) !== JSON.stringify(rowsOf(data)))
-  const incomplete = (rows ?? []).some((r) => !r.team_id && !r.profile_id)
   const change = (index: number, patch: Partial<Row>) =>
     setRows((list) => (list ? list.map((r, i) => (i === index ? { ...r, ...patch } : r)) : list))
   const accessOf = (teamId: string): TeamSpaceAccess[] =>
@@ -143,6 +145,8 @@ export function SignupConfigsSection({ readOnly }: { readOnly: boolean }) {
                             })
                           : t('domainRulesGivesNothing')}
                       </span>
+                    ) : !row.profile_id ? (
+                      <span className="field-hint">{t('signupConfigsNoTeamHint')}</span>
                     ) : null}
                   </div>
                   {!row.team_id ? (
@@ -192,7 +196,7 @@ export function SignupConfigsSection({ readOnly }: { readOnly: boolean }) {
             className="btn btn-primary"
             busy={save.isPending}
             busyText={t('mailSaveBusy')}
-            disabled={!dirty || incomplete}
+            disabled={!dirty}
             onClick={() => {
               setNotice('')
               save.mutate()
@@ -205,7 +209,6 @@ export function SignupConfigsSection({ readOnly }: { readOnly: boolean }) {
               {t('cancel')}
             </button>
           ) : null}
-          {incomplete ? <span className="muted small">{t('signupConfigsIncomplete')}</span> : null}
         </div>
       ) : null}
     </section>

@@ -9,7 +9,9 @@ Règles d'enregistrement (la page enregistre la liste entière) :
 - même normalisation de domaine que les anciens « Domaines permis » ;
 - un domaine dans une seule configuration, au plus une configuration sans domaine :
   sinon le choix à l'arrivée serait arbitraire ;
-- une équipe OU un profil (jamais les deux, jamais aucun) ; profil non administrateur.
+- au plus une équipe OU un profil, jamais les deux ; profil non administrateur. Ni l'un
+  ni l'autre est permis — Gael, 05/12/2026 : « il faut ajouter une assignation
+  automatique à une team non obligatoire. s'il n'y en a pas il ne voit rien. »
 Le choix d'une configuration à l'arrivée est dans `signup/arrival.py`.
 """
 
@@ -61,7 +63,7 @@ async def resolve_configs(conn: asyncpg.Connection, wanted: list[ConfigInput]) -
     seen: set[str] = set()
     without_domain = 0
     for config in wanted:
-        if (config.team_id is None) == (config.profile_id is None):
+        if config.team_id is not None and config.profile_id is not None:
             raise ConfigError("signup_config_target_invalid")
         domains = _normalized(config, seen)
         if not domains:

@@ -73,6 +73,12 @@ async def test_deuxieme_login_email_change_meme_compte_par_couple(app: FastAPI) 
 
 
 async def test_email_non_verifie_refuse_aucun_compte(app: FastAPI) -> None:
+    # Refusé parce qu'une configuration d'inscription existe et qu'une adresse non vérifiée
+    # ne profite jamais d'une configuration à domaine. Sans aucune configuration, elle
+    # serait acceptée (Gael, 05/12/2026 : voir `test_oidc_arrival`).
+    from tests.test_signup_configs import _config
+
+    await _config(app, ["example.org"])
     claims = VerifiedClaims(subject="s-bad", email="gael@example.org", email_verified=False)
     decision = await _resolve(app, claims)
     assert decision.outcome is LinkOutcome.REFUSED_UNVERIFIED  # type: ignore[attr-defined]

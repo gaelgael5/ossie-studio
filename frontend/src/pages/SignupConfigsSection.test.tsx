@@ -65,15 +65,15 @@ describe('Configurations d’inscription', () => {
     expect(await screen.findByText(/Aucune configuration : aucune restriction/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '+ Ajouter une configuration' }))
     const save = screen.getByRole('button', { name: 'Enregistrer les configurations' })
-    // Ni équipe ni profil : pas d'envoi possible.
-    expect(save).toBeDisabled()
-    expect(screen.getByText('Chaque configuration a besoin d’une équipe ou d’un profil.')).toBeInTheDocument()
+    // Ni équipe ni profil : permis (Gael, 05/12/2026), la page dit ce que ça donne.
+    expect(save).toBeEnabled()
+    expect(screen.getByText('Sans équipe : le nouveau compte ne voit rien tant qu’on ne lui donne pas accès.')).toBeInTheDocument()
     expect(screen.getByText(/Aucun domaine : tous ceux/)).toBeInTheDocument()
     await user.type(screen.getByLabelText('Domaines'), 'Exemple.fr, filiale.fr')
-    await user.selectOptions(screen.getByLabelText('Équipe d’arrivée'), 't1')
+    await user.selectOptions(screen.getByLabelText('Équipe d’arrivée (facultatif)'), 't1')
     expect(screen.getByText('Donne : Espace X (Lecteur)')).toBeInTheDocument()
     // Avec une équipe, pas de profil à choisir.
-    expect(screen.queryByLabelText('Profil appliqué')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Profil appliqué (facultatif)')).not.toBeInTheDocument()
     await user.click(save)
     await waitFor(() =>
       expect(puts).toEqual([{ configs: [{ domains: ['Exemple.fr', 'filiale.fr'], team_id: 't1', profile_id: null }] }]),
@@ -98,12 +98,28 @@ describe('Configurations d’inscription', () => {
     expect(screen.queryByText(/seuls les domaines listés/)).not.toBeInTheDocument()
   })
 
+  it('sans équipe ni profil : enregistrée telle quelle, l’arrivant ne voit rien', async () => {
+    const puts = setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '+ Ajouter une configuration' }))
+    await user.type(screen.getByLabelText('Domaines'), 'exemple.fr')
+    // Choisir un profil retire l'avertissement : le profil donne alors ses accès.
+    await user.selectOptions(screen.getByLabelText('Profil appliqué (facultatif)'), 'p1')
+    expect(screen.queryByText('Sans équipe : le nouveau compte ne voit rien tant qu’on ne lui donne pas accès.')).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Profil appliqué (facultatif)'), '')
+    expect(screen.getByText('Sans équipe : le nouveau compte ne voit rien tant qu’on ne lui donne pas accès.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les configurations' }))
+    await waitFor(() =>
+      expect(puts).toEqual([{ configs: [{ domains: ['exemple.fr'], team_id: null, profile_id: null }] }]),
+    )
+  })
+
   it('le profil choisi avant de prendre une équipe n’est pas envoyé', async () => {
     const puts = setup()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '+ Ajouter une configuration' }))
-    await user.selectOptions(screen.getByLabelText('Profil appliqué'), 'p1')
-    await user.selectOptions(screen.getByLabelText('Équipe d’arrivée'), 't1')
+    await user.selectOptions(screen.getByLabelText('Profil appliqué (facultatif)'), 'p1')
+    await user.selectOptions(screen.getByLabelText('Équipe d’arrivée (facultatif)'), 't1')
     await user.click(screen.getByRole('button', { name: 'Enregistrer les configurations' }))
     await waitFor(() => expect(puts[0]?.configs[0]).toEqual({ domains: [], team_id: 't1', profile_id: null }))
   })
