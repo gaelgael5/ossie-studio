@@ -17,7 +17,7 @@ import { SourceContractsSearch } from '../components/SourceContractsSearch'
 import { SourceDiagramsSearch } from '../components/SourceDiagramsSearch'
 import { WatchBadge, WatchPanel } from '../components/BranchWatch'
 
-const COLLECTABLE_TYPES = ['git', 'postgres', 'sqlserver', 'snowflake']
+const COLLECTABLE_TYPES = ['git', 'postgres', 'sqlserver', 'snowflake', 'salesforce']
 
 const LINKABLE_TABS: string[] = ['overview', 'collectes', 'scan', 'manifeste']
 
@@ -34,6 +34,10 @@ function sourceMeta(s: SourceItem, t: (k: string) => string): string {
     const excluded = exclusionsOf(p)
     const suffix = excluded.length > 0 ? ` · ${t('excludedDirsShort')} ${excluded.join(', ')}` : ''
     return `${s.slug} · Git · ${s.connection?.label ?? ''} · ${String(p.repository ?? '')} @ ${String(p.branch ?? '')}${suffix}`
+  }
+  if (s.type === 'salesforce') {
+    // Une org n'a pas de base : tous ses objets sont collectés.
+    return `${s.slug} · Salesforce · ${s.connection?.label ?? ''} · ${t('salesforceAllObjects')}`
   }
   return `${s.slug} · ${s.type} · ${s.connection?.label ?? ''} · ${String(p.database ?? '')}`
 }
@@ -299,6 +303,7 @@ export function ReportCard({
 }) {
   const { t } = useTranslation()
   const notes = report.notes ?? []
+  const usage = report.api_usage ?? null
   const step = (label: string, detail: string) => (
     <div style={{ marginBottom: 8 }}>
       <strong>{'✓ '}{label}</strong>
@@ -316,7 +321,16 @@ export function ReportCard({
     <div className="panel">
       <p className="panel-label">{t('latestCollection')}</p>
       {step(t('stepBranchUpToDate'), t('stepBranchUpToDateDetail'))}
-      {step(t('stepSourceDescended'), t('stepSourceDescendedDetail', { commit: report.source_commit.slice(0, 7) }))}
+      {/* Org Salesforce (ticket 8ee7db0e) : pas de commit, mais des appels d'API
+          comptés sur le quota quotidien de l'org. */}
+      {usage
+        ? step(
+            t('stepOrgRead'),
+            usage.remaining === null || usage.limit === null
+              ? t('stepOrgReadDetailUnknown', { count: usage.calls })
+              : t('stepOrgReadDetail', { count: usage.calls, remaining: usage.remaining, limit: usage.limit }),
+          )
+        : step(t('stepSourceDescended'), t('stepSourceDescendedDetail', { commit: report.source_commit.slice(0, 7) }))}
       {step(
         t('stepRead'),
         t('stepReadDetail', { retained: report.retained, unchanged: report.unchanged, read: report.read }),
@@ -326,6 +340,16 @@ export function ReportCard({
         t('stepStored'),
         report.added + report.modified + report.deleted > 0 ? t('stepStoredDetail') : t('collectNoChange'),
       )}
+      {usage?.stopped ? (
+        <div className="info-note" role="status" style={{ margin: '12px 0' }}>
+          <strong>
+            {usage.refused
+              ? t('collectQuotaRefused')
+              : t('collectQuotaStopped', { percent: usage.reserve_percent })}
+          </strong>{' '}
+          {t('collectQuotaPending', { count: usage.pending })}
+        </div>
+      ) : null}
       <div className="row" style={{ margin: '12px 0' }}>
         {counter(report.added, t('cAdded'))}
         {counter(report.modified, t('cModified'))}

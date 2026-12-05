@@ -450,6 +450,9 @@ export interface DbConnectionItem {
   secret_slug: string
   secret_label: string
   secret_used_by_others: number
+  /** Salesforce : mode (`client_credentials` | `user`), org et version d'API. Vide pour
+   * les autres moteurs. */
+  details?: Record<string, string>
 }
 
 export interface DbEngineField {
@@ -602,6 +605,23 @@ export interface CollectReport {
   /** Avertissements qui n'empêchent pas la lecture du fichier (import externe non
    * suivi, type introuvable…), même forme que les erreurs (ticket e98c93a1). */
   notes?: { source: string; cause: string; detail?: string }[]
+  /** Org Salesforce (ticket 8ee7db0e) : usage de l'API par cette collecte. */
+  api_usage?: CollectApiUsage | null
+}
+/** Appels d'API consommés par la collecte d'une org Salesforce, et quota quotidien
+ * de l'org à la dernière réponse (`null` si l'org ne l'a pas communiqué).
+ * `stopped` : la collecte s'est arrêtée avant la fin — pour ménager le quota, ou
+ * (`refused`) parce que Salesforce a refusé un appel ; `pending` objets attendent la
+ * collecte suivante. */
+export interface CollectApiUsage {
+  calls: number
+  used: number | null
+  limit: number | null
+  remaining: number | null
+  reserve_percent: number
+  stopped: boolean
+  refused?: boolean
+  pending: number
 }
 /** Un commit publié qui a touché la source (l'historique est porté par Git). */
 export interface CollectionRun {
@@ -4938,6 +4958,26 @@ export const api = {
     apiFetch<DbConnectionItem>(`/api/db-connections/${id}/test`, { method: 'POST' }),
   deleteDbConnection: (id: string, deleteSecret = false) =>
     apiFetch(`/api/db-connections/${id}?delete_secret=${deleteSecret}`, { method: 'DELETE' }),
+  /** Salesforce (ticket 8f6ce237) : l'adresse de retour OAuth à déclarer dans l'External
+   * Client App, et les portées demandées. */
+  salesforceSetup: () =>
+    apiFetch<{ callback_url: string; scopes: string[]; api_version: string }>(
+      '/api/db-connections/salesforce/setup',
+    ),
+  /** Ouvre le parcours « connexion utilisateur » : rend l'adresse, chez Salesforce, où
+   * envoyer le navigateur. `reconnect` : reconnecter une connexion existante. */
+  startSalesforceOAuth: (body: {
+    label?: string
+    slug?: string
+    domain?: string
+    client_id?: string
+    secret_slug?: string
+    reconnect?: string
+  }) =>
+    apiFetch<{ url: string }>('/api/db-connections/salesforce/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   createConnection: (body: {
     label: string
     slug: string

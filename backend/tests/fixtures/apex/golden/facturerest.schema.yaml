@@ -1,0 +1,12 @@
+$id: facturerest.schema.yaml
+description: API REST des factures.
+title: FactureRest
+type: object
+x-annotations:
+- arguments:
+  - urlMapping='/factures/*'
+  nom: RestResource
+x-kind: class
+x-language: apex
+x-visibility: public
+x-visibility-source: global

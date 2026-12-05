@@ -514,3 +514,23 @@ async def test_composant_servi_par_l_application(client: AsyncClient) -> None:
         assert other.headers.get("cache-control") == "no-cache", path
     health = await client.get("/api/health")
     assert health.headers.get("cache-control") != "no-cache"
+
+
+async def test_composants_de_diagramme_au_standard_d_export(client: AsyncClient) -> None:
+    """Les quatre composants de diagramme installés suivent le standard d'export urban-*
+    (docflow `globals`, b86658f8) : chacun publie ses capacités à côté de son script, avec
+    au moins le SVG et le PNG. Redescendre un paquet sous sa première version au standard
+    (urban-archimate 0.3.0, urban-bpmn 0.2.0, urban-dmn 0.3.0, urban-sequence 1.2.0) fait
+    échouer ce test."""
+    for path, name in (
+        ("/api/archimate", "urban-archimate"),
+        ("/api/bpmn", "urban-bpmn"),
+        ("/api/dmn", "urban-dmn"),
+        ("/api/sequence", "urban-sequence"),
+    ):
+        served = await client.get(f"{path}/export-capabilities.json")
+        assert served.status_code == 200, name
+        capabilities = served.json()
+        assert capabilities["standard"] == "1", name
+        assert capabilities["component"]["name"] == name
+        assert {"svg", "png"} <= {f["id"] for f in capabilities["formats"]}, name

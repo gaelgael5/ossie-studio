@@ -50,3 +50,65 @@ describe('ReportCard — avertissements', () => {
     expect(screen.queryByRole('region', { name: 'Avertissements' })).not.toBeInTheDocument()
   })
 })
+
+// Org Salesforce (ticket 8ee7db0e) : le compte rendu dit les appels d'API consommés,
+// le quota restant, et l'arrêt quand la collecte a dû ménager le quota.
+const ORG_REPORT: CollectReport = {
+  source_commit: '',
+  added: 50,
+  modified: 0,
+  deleted: 0,
+  unchanged: 0,
+  read: 50,
+  retained: 50,
+  duration_ms: 12,
+  errors: [{ source: 'Secret__c', cause: 'sf_describe_refused', detail: '404 NOT_FOUND' }],
+  notes: [{ source: 'Facture__c', cause: 'sf_record_type_values_unread', detail: 'Avoir : 404 NOT_FOUND' }],
+  api_usage: { calls: 6, used: 900, limit: 1000, remaining: 100, reserve_percent: 10, stopped: false, refused: false, pending: 0 },
+}
+
+describe('ReportCard — org Salesforce', () => {
+  it('dit les appels consommés et le quota restant, à la place du commit', () => {
+    renderReport(ORG_REPORT)
+    expect(screen.getByText(/Org lue/)).toBeInTheDocument()
+    expect(
+      screen.getByText('6 appels à l’API Salesforce · quota de l’org sur 24 heures : 100 restants sur 1000.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Code source au commit/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    // Objet non descriptible et valeurs non lues : causes dites en clair.
+    expect(screen.getByText(/ne peut pas décrire cet objet/)).toBeInTheDocument()
+    expect(screen.getByText(/Valeurs de picklist par record type non lues/)).toBeInTheDocument()
+  })
+
+  it('dit l’arrêt sur quota et le nombre d’objets en attente', () => {
+    renderReport({ ...ORG_REPORT, api_usage: { ...ORG_REPORT.api_usage!, stopped: true, pending: 10 } })
+    const stop = screen.getByRole('status')
+    expect(within(stop).getByText(/Collecte arrêtée pour ménager le quota d’API de l’org \(réserve : 10 %\)/)).toBeInTheDocument()
+    expect(within(stop).getByText(/10 objets sont en attente/)).toBeInTheDocument()
+  })
+
+  it('dit le refus de Salesforce quand c’est lui qui arrête la collecte', () => {
+    renderReport({
+      ...ORG_REPORT,
+      api_usage: { ...ORG_REPORT.api_usage!, stopped: true, refused: true, pending: 1 },
+    })
+    const stop = screen.getByRole('status')
+    expect(within(stop).getByText(/Salesforce a refusé un appel/)).toBeInTheDocument()
+    expect(within(stop).getByText(/1 objet est en attente/)).toBeInTheDocument()
+  })
+
+  it('dit quand l’org n’a pas communiqué son quota', () => {
+    renderReport({
+      ...ORG_REPORT,
+      api_usage: { ...ORG_REPORT.api_usage!, calls: 1, used: null, limit: null, remaining: null },
+    })
+    expect(screen.getByText('1 appel à l’API Salesforce · quota restant non communiqué par l’org.')).toBeInTheDocument()
+  })
+
+  it('garde le commit pour une source sans usage d’API', () => {
+    renderReport(REPORT)
+    expect(screen.getByText('Code source au commit abcdef0.')).toBeInTheDocument()
+    expect(screen.queryByText(/Org lue/)).not.toBeInTheDocument()
+  })
+})

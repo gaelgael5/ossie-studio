@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ossie_studio.databases.base import ENGINES, DatabaseEngine, DbEngineFormSpec
 from ossie_studio.databases.postgres import PostgresEngine
+from ossie_studio.databases.salesforce import SalesforceEngine
 from ossie_studio.databases.snowflake import SnowflakeEngine
 from ossie_studio.databases.sqlserver import SqlServerEngine
 
@@ -9,6 +10,7 @@ _ENGINES: dict[str, DatabaseEngine] = {
     "postgres": PostgresEngine(),
     "sqlserver": SqlServerEngine(),
     "snowflake": SnowflakeEngine(),
+    "salesforce": SalesforceEngine(),
 }
 
 

@@ -48,7 +48,7 @@ from ossie_studio.sources.collect_core import (
     TechManifest,
     parse_tech_manifest,
 )
-from ossie_studio.sources.manifest import ManifestError, parse_manifest
+from ossie_studio.sources.manifest import SALESFORCE_TYPE, ManifestError, parse_manifest
 from ossie_studio.sources.paths import (
     ASSETS_DIR,
     MANIFEST_FILENAME,
@@ -827,6 +827,9 @@ def object_folder(mode: str, entries: SourceEntries, obj: ExplorerObject) -> str
         return obj.parser or "unknown"
     if entries.type == "git":
         return _dirname(obj.origin)
+    if entries.type == SALESFORCE_TYPE:
+        # Une org n'a ni base ni schéma : ses objets sont à plat, par nom d'API.
+        return ""
     if entries.type:  # base de données : base > schéma (clé d'origine `schéma.objet`)
         schema = obj.origin.split(".", 1)[0] if "." in obj.origin else ""
         if not schema:

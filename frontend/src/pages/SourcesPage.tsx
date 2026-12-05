@@ -22,7 +22,7 @@ import { WatchBadge } from '../components/BranchWatch'
 
 // Types que le serveur sait collecter (sources/manifest.py) : les bases en
 // étaient absentes, leur ligne n'avait pas de lien « Collecter » (0d85e746).
-const COLLECTABLE_TYPES = ['git', 'postgres', 'sqlserver', 'snowflake']
+const COLLECTABLE_TYPES = ['git', 'postgres', 'sqlserver', 'snowflake', 'salesforce']
 
 function asList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
@@ -43,14 +43,24 @@ function whatIsReadBase(source: SourceItem, t: (k: string) => string): string {
     const suffix = excluded.length > 0 ? ` · ${t('excludedDirsShort')} ${excluded.join(', ')}` : ''
     return `${String(p.repository ?? '')} @ ${String(p.branch ?? '')} · ${where}${suffix}`
   }
+  if (source.type === 'salesforce') {
+    // Une org est collectée en entier : le tri se fait en curation.
+    return t('salesforceAllObjects')
+  }
   const schemas = asList(p.schemas)
   return schemas.length > 0 ? `${String(p.database ?? '')} · ${schemas.join(', ')}` : String(p.database ?? '')
 }
 
-type Editing =
-  | { kind: 'git'; source?: SourceItem }
-  | { kind: 'sql'; source?: SourceItem }
-  | null
+type SourceKind = 'git' | 'sql' | 'salesforce'
+type Editing = { kind: SourceKind; source?: SourceItem } | null
+
+function kindOf(source: SourceItem): SourceKind {
+  if (source.type === 'git') return 'git'
+  return source.type === 'salesforce' ? 'salesforce' : 'sql'
+}
+
+// Réserve de quota par défaut d'une source Salesforce (sources/salesforce_org.py).
+const DEFAULT_QUOTA_RESERVE = 10
 
 export function SourcesPage() {
   const { t } = useTranslation()
@@ -172,6 +182,17 @@ export function SourcesPage() {
                   }}
                 >
                   {t('sourceTypeSql')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ margin: 4, textAlign: 'left' }}
+                  onClick={() => {
+                    setMenuOpen(false)
+                    setEditing({ kind: 'salesforce' })
+                  }}
+                >
+                  {t('sourceTypeSalesforce')}
                 </button>
               </div>
             ) : null}
@@ -301,9 +322,7 @@ export function SourcesPage() {
                             <button
                               type="button"
                               className="btn btn-sm"
-                              onClick={() =>
-                                setEditing({ kind: source.type === 'git' ? 'git' : 'sql', source })
-                              }
+                              onClick={() => setEditing({ kind: kindOf(source), source })}
                             >
                               {t('editSource')}
                             </button>
@@ -358,6 +377,19 @@ export function SourcesPage() {
       ) : null}
       {editing?.kind === 'sql' ? (
         <SqlSourceModal
+          spaceId={ws.spaceId as string}
+          branchId={ws.branchId as string}
+          source={editing.source}
+          onClose={() => setEditing(null)}
+          onSaved={async () => {
+            setEditing(null)
+            await invalidate()
+          }}
+          onDeclaredCollect={declaredCollect}
+        />
+      ) : null}
+      {editing?.kind === 'salesforce' ? (
+        <SalesforceSourceModal
           spaceId={ws.spaceId as string}
           branchId={ws.branchId as string}
           source={editing.source}
@@ -773,8 +805,11 @@ function SqlSourceModal({
   const tri = useTriRules(spaceId, branchId, source?.slug)
 
   const connections = useQuery({ queryKey: ['db-connections'], queryFn: api.listDbConnections })
-  const dbs = useMemo(() => connections.data?.connections ?? [], [connections.data])
-
+  // Une connexion Salesforce n'est pas une base SQL : elle ne se propose pas ici.
+  const dbs = useMemo(
+    () => (connections.data?.connections ?? []).filter((c) => c.engine !== 'salesforce'),
+    [connections.data],
+  )
 
   useEffect(() => {
     if (editMode && !connectionId && source?.connection?.slug) {
@@ -929,6 +964,177 @@ function SqlSourceModal({
               <span className="field-hint">{t('sourceRelationProfilesHint')}</span>
             </fieldset>
           ) : null}
+          {editMode ? <TriRulesEditor state={tri} /> : null}
+        </div>
+        <div className="stack">
+          <ManifestPreview manifest={preview} />
+          <div className="info-note">{t('sourceSecretNote')}</div>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+// Source « org Salesforce » (ticket 8ee7db0e) : une connexion Salesforce, et deux
+// réglages de quota. Aucun choix d'objets : l'org est collectée en entier.
+function SalesforceSourceModal({
+  spaceId,
+  branchId,
+  source,
+  onClose,
+  onSaved,
+  onDeclaredCollect,
+}: {
+  spaceId: string
+  branchId: string
+  source?: SourceItem
+  onClose: () => void
+  onSaved: () => void
+  onDeclaredCollect: (slug: string) => void
+}) {
+  const { t } = useTranslation()
+  const editMode = source !== undefined
+  const p = source?.parameters ?? {}
+  const pair = useLabelSlug({ label: source?.label, slug: source?.slug })
+  const { label } = pair
+  const slug = pair.finalSlug
+  const [connectionId, setConnectionId] = useState('')
+  const [reserve, setReserve] = useState(
+    String(typeof p.quota_reserve_percent === 'number' ? p.quota_reserve_percent : DEFAULT_QUOTA_RESERVE),
+  )
+  const [recordTypeValues, setRecordTypeValues] = useState(p.record_type_values !== false)
+  const [messages, setMessages] = useState<string[]>([])
+  const tri = useTriRules(spaceId, branchId, source?.slug)
+
+  const connections = useQuery({ queryKey: ['db-connections'], queryFn: api.listDbConnections })
+  const orgs = useMemo(
+    () => (connections.data?.connections ?? []).filter((c) => c.engine === 'salesforce'),
+    [connections.data],
+  )
+
+  useEffect(() => {
+    if (editMode && !connectionId && source?.connection?.slug) {
+      const match = orgs.find((c) => c.slug === source.connection?.slug)
+      if (match) setConnectionId(match.id)
+    }
+  }, [editMode, connectionId, orgs, source])
+
+  const connSlug = orgs.find((c) => c.id === connectionId)?.slug ?? ''
+  const reserveValue = Number(reserve)
+  const reserveValid = reserve.trim() !== '' && Number.isInteger(reserveValue) && reserveValue >= 0 && reserveValue <= 100
+  // Le manifeste ne porte que ce qui s'écarte du réglage par défaut.
+  const parameters: Record<string, unknown> = {
+    ...(reserveValid && reserveValue !== DEFAULT_QUOTA_RESERVE ? { quota_reserve_percent: reserveValue } : {}),
+    ...(recordTypeValues ? {} : { record_type_values: false }),
+  }
+  const preview = { slug, label, type: 'salesforce', connection: connSlug, parameters }
+
+  const collectAfter = useRef(false)
+  const save = useMutation({
+    mutationFn: () => {
+      const body: SourceInput = { slug, label, type: 'salesforce', connection: connSlug, parameters }
+      return editMode
+        ? api
+            .updateSource(spaceId, branchId, source!.slug, { label, connection: connSlug, parameters })
+            .then(async (saved) => {
+              await tri.persist()
+              return saved
+            })
+        : api.declareSource(spaceId, branchId, body)
+    },
+    onSuccess: (saved) => (collectAfter.current ? onDeclaredCollect(source?.slug ?? saved.slug) : onSaved()),
+    onError: (err) => setMessages(errorMessages(t, err)),
+  })
+
+  const disabled = save.isPending || !label || !slug || !connSlug || !reserveValid
+  const submit = (thenCollect: boolean) => {
+    setMessages([])
+    collectAfter.current = thenCollect
+    save.mutate()
+  }
+  return (
+    <Modal
+      title={editMode ? t('editSalesforceSource') : t('newSalesforceSource')}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            {t('cancelEdit')}
+          </button>
+          <button type="button" className="btn" disabled={disabled} onClick={() => submit(true)}>
+            {editMode ? t('saveAndCollect') : t('declareAndCollect')}
+          </button>
+          <button type="button" className="btn btn-primary" disabled={disabled} onClick={() => submit(false)}>
+            {editMode ? t('save') : t('declare')}
+          </button>
+        </>
+      }
+    >
+      <ErrorList messages={messages} />
+      <div className="master-detail">
+        <div className="stack">
+          <div className="form-grid">
+            <LabelSlugFields
+              idPrefix="sf"
+              state={pair}
+              labelText={t('fieldLabel')}
+              slugText={t('fieldSlug')}
+              slugLocked={editMode}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="sf-conn">
+              {t('fieldConnection')}
+            </label>
+            {orgs.length > 0 ? (
+              <select
+                id="sf-conn"
+                className="select"
+                value={connectionId}
+                onChange={(e) => setConnectionId(e.target.value)}
+                disabled={editMode}
+              >
+                <option value="">{t('chooseConnection')}</option>
+                {orgs.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="muted">{t('noSalesforceConnections')}</span>
+            )}
+          </div>
+          <div className="info-note">{t('salesforceSourceScope')}</div>
+          <div className="field">
+            <label className="field-label" htmlFor="sf-reserve">
+              {t('fieldQuotaReserve')}
+            </label>
+            <input
+              id="sf-reserve"
+              className="input"
+              type="number"
+              min={0}
+              max={100}
+              step={1}
+              value={reserve}
+              onChange={(e) => setReserve(e.target.value)}
+              aria-invalid={!reserveValid}
+              style={{ maxWidth: 120 }}
+            />
+            <span className="field-hint">{t('fieldQuotaReserveHint')}</span>
+          </div>
+          <div className="field">
+            <label>
+              <input
+                type="checkbox"
+                checked={recordTypeValues}
+                onChange={(e) => setRecordTypeValues(e.target.checked)}
+              />{' '}
+              {t('fieldRecordTypeValues')}
+            </label>
+            <span className="field-hint">{t('fieldRecordTypeValuesHint')}</span>
+          </div>
           {editMode ? <TriRulesEditor state={tri} /> : null}
         </div>
         <div className="stack">

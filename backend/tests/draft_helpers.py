@@ -124,3 +124,9 @@ class DraftCollector(SourceCollector):
         report = await super().collect_sql(**kwargs)  # type: ignore[arg-type]
         await self._copy_raw(kwargs["space"], str(kwargs["source_slug"]))  # type: ignore[arg-type]
         return report
+
+    async def collect_salesforce(self, **kwargs: object) -> CollectReport:  # type: ignore[override]
+        kwargs.setdefault("workdir", self.dw)
+        report = await super().collect_salesforce(**kwargs)  # type: ignore[arg-type]
+        await self._copy_raw(kwargs["space"], str(kwargs["source_slug"]))  # type: ignore[arg-type]
+        return report

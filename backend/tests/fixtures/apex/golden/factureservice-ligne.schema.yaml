@@ -1,0 +1,20 @@
+$id: factureservice-ligne.schema.yaml
+description: Une ligne de facture.
+properties:
+  libelle:
+    description: Libellé de la ligne.
+    type: string
+    x-visibility: public
+  montant:
+    type: number
+    x-visibility: public
+  quantite:
+    format: int32
+    type: integer
+    x-visibility: public
+title: Ligne
+type: object
+x-kind: class
+x-language: apex
+x-namespace: FactureService
+x-visibility: public

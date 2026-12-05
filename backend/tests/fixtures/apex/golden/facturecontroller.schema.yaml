@@ -1,0 +1,7 @@
+$id: facturecontroller.schema.yaml
+description: Contrôleur des composants Lightning de facturation.
+title: FactureController
+type: object
+x-kind: class
+x-language: apex
+x-visibility: public

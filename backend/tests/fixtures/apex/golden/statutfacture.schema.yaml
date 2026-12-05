@@ -1,0 +1,10 @@
+$id: statutfacture.schema.yaml
+description: Statuts d'une facture.
+enum:
+- BROUILLON
+- EMISE
+- PAYEE
+title: StatutFacture
+x-kind: enum
+x-language: apex
+x-visibility: public

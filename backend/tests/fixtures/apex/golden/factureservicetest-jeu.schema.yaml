@@ -1,0 +1,12 @@
+$id: factureservicetest-jeu.schema.yaml
+properties:
+  client:
+    $ref: Account.schema.yaml
+    x-visibility: public
+title: Jeu
+type: object
+x-kind: class
+x-language: apex
+x-namespace: FactureServiceTest
+x-test: true
+x-visibility: public

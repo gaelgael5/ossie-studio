@@ -59,4 +59,23 @@ describe('SourceDetailPage — bouton Collecter', () => {
     const button = await screen.findByRole('button', { name: 'Collecter' })
     await vi.waitFor(() => expect(button).toBeEnabled())
   })
+
+  it('une org Salesforce se collecte, et son en-tête dit ce qui est lu (8ee7db0e)', async () => {
+    const body = JSON.stringify({
+      sources: [
+        {
+          slug: 'org-acme',
+          label: 'Org Acme',
+          type: 'salesforce',
+          ok: true,
+          connection: { slug: 'acme', label: 'Acme' },
+          parameters: {},
+        },
+      ],
+    })
+    renderAt('/sources/org-acme', body)
+    const button = await screen.findByRole('button', { name: 'Collecter' })
+    await vi.waitFor(() => expect(button).toBeEnabled())
+    expect(screen.getByText('org-acme · Salesforce · Acme · tous les objets de l’org')).toBeInTheDocument()
+  })
 })

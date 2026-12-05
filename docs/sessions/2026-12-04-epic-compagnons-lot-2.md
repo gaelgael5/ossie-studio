@@ -10,6 +10,9 @@ décidé par Gael, clôtures avec Gael uniquement.
 Branche : `claude/eloquent-newton-m6qqf0` (poussée). Au départ, la branche était à égalité avec
 `dev` (`c3be5ac`, après la PR #46).
 
+**État à la fin de la session : tout est sur `dev`.** Gael a demandé la PR, puis l'a fusionnée
+lui-même (PR #48, commit `08f2244`). Voir « Fin de session » plus bas.
+
 ## État des tickets
 
 | # | Ticket | Commits | État |
@@ -107,6 +110,24 @@ vérifications, non vérifié).
   plus propre. » Le ticket 5 livre donc les deux accès (jeton et OAuth) ; OAuth est testé
   contre un faux serveur, et reste **à vérifier contre un vrai serveur** par Gael.
 
+## Fin de session : `dev` récupérée, PR créée, fusionnée par Gael
+
+Trois demandes de Gael, dans cet ordre : « récupère la branche dev », « puis créé la PR »,
+« j'ai mergé ».
+
+1. **`dev` récupérée** : 4 nouveaux commits (cartographie : marque « importé » et verrous du
+   type ; modèles : exports Mermaid et PlantUML ; thèmes en vignettes ; menu). Fusionnés dans
+   la branche (`06d4376`) **sans conflit** ; `dev` n'apportait aucune migration, donc aucune
+   collision avec les numéros 0075 à 0078.
+2. **PR #48** créée vers `dev` à la demande de Gael. Sa description reprend les cinq tickets,
+   les garde-fous des MCP et ce qui n'est pas vérifié en vrai.
+3. **Fusionnée par Gael** (`08f2244`). La branche de travail a été avancée sur `dev` (avance
+   rapide, aucun changement de contenu) : les deux sont au même commit.
+
+Ce qui reste écrit comme avant la fusion, **volontairement non modifié** (question posée à
+Gael, sans réponse à la fin de la session) : les cinq fiches docflow disent encore « pas de
+PR, pas de fusion sur `dev` ».
+
 ## Méthode
 Les cinq tickets ont été confiés à des agents dans des arbres de travail à part, puis relus
 et fusionnés ici (`git merge`, conflits résolus en gardant les deux côtés). Tickets 1 et 2 en
@@ -127,6 +148,17 @@ est créé sur un vieux commit ; chaque consigne demande désormais de l'avancer
     ancien dans `CurationPage.tsx`, non touché) ;
   - backend : **3 715 tests verts** en 46 minutes, sur l'état fusionné des cinq tickets
     (commit `1ec2e35`).
+- **Après la fusion de `dev`** (commit `06d4376`, même contenu que `dev` à `08f2244`) :
+  - backend ciblé : 123 tests verts (cartographie venue de `dev`, compagnons, secrets,
+    migrations, codes d'erreur) ; `ruff` propre ; 632 codes d'erreur des deux côtés, sans
+    doublon ;
+  - frontend complet : **1 765 tests verts** (215 fichiers), deux passages de suite ; `tsc`
+    propre ; `eslint` sans erreur ;
+  - **un test frontend a échoué une fois**, au premier passage, pendant que des tests
+    backend tournaient en même temps. Non reproduit sur les deux passages suivants ; son nom
+    n'a pas été gardé. Sans doute un test sensible à la charge, non prouvé ;
+  - suite backend complète sur cet état : *en cours au moment d'écrire cette note* (lancée après
+    la création de la PR ; résultat ajouté ici dès qu'elle finit).
 
 ## Non vérifié (à faire par Gael)
 - **Les MCP avec le vrai moteur, un vrai serveur MCP et un vrai serveur OAuth** : rien n'a
@@ -208,3 +240,24 @@ est créé sur un vieux commit ; chaque consigne demande désormais de l'avancer
 29. Faut-il révoquer les jetons chez l'éditeur au débranchement ? Non fait.
 30. La valeur d'un secret OAuth reste modifiable par sa propriétaire dans « Mes secrets »
     (sans danger : liée au MCP). Faut-il la verrouiller ?
+
+## Pour reprendre
+
+Rien n'est en cours de développement. Ce qui attend Gael :
+
+1. **Les essais en vrai** — rien n'a tourné avec le vrai moteur Copilot, un vrai serveur MCP
+   ni un vrai serveur OAuth. Par où commencer : les trois premiers essais de la fiche
+   e1c4c9ae (un simple jeton suffit, sans OAuth) ; le deuxième confirme la forme du nom
+   d'outil envoyé par le moteur. Puis le test `reponse-ok` de la fiche e79a0079 pour les
+   skills, et une consigne vérifiable dans un rôle pour la personnalisation. Les essais
+   OAuth attendent une machine qui le permet.
+2. **Les 30 questions** ci-dessus. Les cinq qui pèsent le plus : 24 (mandataire en
+   production), 20 (skills fournies par un MCP), 19 (deux écarts des skills), 21 (case
+   « serveur ouvert »), 1 (tolérance des imports par API).
+3. **Le ticket de clôture** (4a13a2f4) et le passage en Done : avec Gael.
+4. **Deux questions de fin de session sans réponse** : mettre à jour les fiches docflow pour
+   dire « fusionné par la PR #48 » ? ; surveiller les PR à l'avenir ?
+
+Restes des sessions précédentes, toujours sans réponse : mettre à jour la note et la fiche
+b50ae69a pour dire que ce travail-là est sur `dev` (PR #46) ; voir à l'écran la page
+« Serveur de mail » ; passer les tickets en Done par lot.

@@ -1,0 +1,113 @@
+$id: Account.schema.yaml
+properties:
+  AnnualRevenue:
+    type: number
+    x-sf-label: Chiffre d'affaires
+    x-sf-precision: 18
+    x-sf-scale: 0
+    x-sf-type: currency
+  BillingAddress:
+    type: object
+    x-sf-label: Adresse de facturation
+    x-sf-type: address
+  BillingCity:
+    maxLength: 40
+    type: string
+    x-sf-compound-field: BillingAddress
+    x-sf-label: Ville
+    x-sf-type: text
+  BillingStreet:
+    maxLength: 255
+    type: string
+    x-sf-compound-field: BillingAddress
+    x-sf-label: Rue
+    x-sf-type: textarea
+  Code_client__c:
+    description: Code du client dans la comptabilité.
+    maxLength: 20
+    type: string
+    x-sf-external-id: true
+    x-sf-label: Code client
+    x-sf-type: text
+  CreatedById:
+    type: string
+    x-references:
+      column: Id
+      table: User
+    x-sf-label: Créé par
+    x-sf-type: lookup
+  CreatedDate:
+    format: date-time
+    type: string
+    x-sf-label: Date de création
+    x-sf-type: datetime
+  Id:
+    type: string
+    x-sf-label: ID
+    x-sf-type: id
+  Industry:
+    enum:
+    - Banking
+    - Energy
+    type: string
+    x-sf-label: Secteur d'activité
+    x-sf-type: picklist
+    x-sf-values:
+    - label: Banque
+      value: Banking
+    - label: Énergie
+      value: Energy
+  IsDeleted:
+    type: boolean
+    x-default: 'false'
+    x-sf-label: Supprimé
+    x-sf-type: checkbox
+  Name:
+    maxLength: 255
+    type: string
+    x-sf-label: Nom du compte
+    x-sf-name-field: true
+    x-sf-type: text
+  OwnerId:
+    type: string
+    x-references:
+      column: Id
+      table: User
+    x-sf-label: Propriétaire
+    x-sf-type: lookup
+  ParentId:
+    type: string
+    x-references:
+      column: Id
+      table: Account
+    x-sf-label: Compte parent
+    x-sf-relationship-name: ChildAccounts
+    x-sf-type: lookup
+  Segment__c:
+    enum:
+    - PME
+    - ETI
+    - Grand compte
+    type: string
+    x-sf-label: Segment
+    x-sf-restricted: true
+    x-sf-type: picklist
+    x-sf-values:
+    - label: PME
+      value: PME
+    - label: ETI
+      value: ETI
+    - label: Grand compte
+      value: Grand compte
+required:
+- Name
+title: Account
+type: object
+x-engine: salesforce
+x-kind: sobject
+x-primary-key:
+- Id
+x-sf-family: standard
+x-sf-label: Compte
+x-unique-keys:
+- - Code_client__c

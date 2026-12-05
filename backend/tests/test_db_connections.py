@@ -277,7 +277,8 @@ async def test_schemas_base_injoignable(admin: AsyncClient) -> None:
 async def test_menu_des_moteurs(admin: AsyncClient) -> None:
     body = (await admin.get("/api/db-connections/engines")).json()
     engines = {e["engine"]: e for e in body["engines"]}
-    assert set(engines) == {"postgres", "sqlserver", "snowflake"}
+    # Salesforce (ticket 8f6ce237) : une org est une connexion de cette page.
+    assert set(engines) == {"postgres", "sqlserver", "snowflake", "salesforce"}
     assert engines["snowflake"]["secret_kind"] == "keyfile"
     assert {f["name"] for f in engines["postgres"]["fields"]} == {
         "host",

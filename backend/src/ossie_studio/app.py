@@ -98,6 +98,7 @@ from ossie_studio.api.referentiels import router as api_referentiels_router
 from ossie_studio.api.referentiels_read import router as api_referentiels_read_router
 from ossie_studio.api.relation_profiles import router as api_relation_profiles_router
 from ossie_studio.api.reviews import router as api_reviews_router
+from ossie_studio.api.salesforce_connections import router as api_salesforce_connections_router
 from ossie_studio.api.secrets import my_router as api_my_secrets_router
 from ossie_studio.api.secrets import router as api_secrets_router
 from ossie_studio.api.session import router as api_session_router
@@ -326,6 +327,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_signup_router)
     app.include_router(api_oidc_router)
     app.include_router(api_connections_router)
+    # Avant le routeur des connexions de base : ses chemins fixes (`/salesforce/...`)
+    # ne doivent pas être pris pour un identifiant de connexion.
+    app.include_router(api_salesforce_connections_router)
     app.include_router(api_db_connections_router)
     app.include_router(api_spaces_router)
     app.include_router(api_branches_router)

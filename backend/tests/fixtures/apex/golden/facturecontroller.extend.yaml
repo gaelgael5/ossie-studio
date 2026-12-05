@@ -1,0 +1,35 @@
+methods:
+- annotations:
+  - InvocableMethod
+  name: emettre
+  parameters:
+  - name: demandes
+    schema:
+      items:
+        $ref: facturecontroller-demande.schema.yaml
+      type: array
+    type: List<Demande>
+  source:
+    file: force-app/main/default/classes/FactureController.cls
+    line: 9
+  static: true
+  visibility: public
+- annotations:
+  - AuraEnabled
+  name: facturesDuCompte
+  parameters:
+  - name: compteId
+    schema:
+      type: string
+    type: Id
+  returns:
+    schema:
+      items:
+        $ref: Facture__c.schema.yaml
+      type: array
+    type: List<Facture__c>
+  source:
+    file: force-app/main/default/classes/FactureController.cls
+    line: 4
+  static: true
+  visibility: public
