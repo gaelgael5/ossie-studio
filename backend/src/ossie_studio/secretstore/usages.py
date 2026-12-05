@@ -33,6 +33,9 @@ SECRET_USAGES: tuple[SecretUsage, ...] = (
     SecretUsage("connections", "secret_slug", "connection", "label"),
     SecretUsage("oidc_connectors", "client_secret_slug", "oidc_connector", "label"),
     SecretUsage("db_connections", "secret_slug", "db_connection", "label"),
+    # Jeton de rafraîchissement d'une connexion Salesforce en mode utilisateur
+    # (ticket 8f6ce237) : rangé par le serveur, supprimé avec la connexion.
+    SecretUsage("db_connections", "token_secret_slug", "db_connection", "label"),
     # Le serveur de mail Listmonk (ticket 97b00ec2) : une seule ligne, libellée par son URL.
     SecretUsage("mail_server", "secret_slug", "mail_server", "url"),
     # Réglage d'un compagnon (ticket b4ebfb45), libellé par son identifiant au catalogue.

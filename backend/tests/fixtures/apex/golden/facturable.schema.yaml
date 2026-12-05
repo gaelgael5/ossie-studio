@@ -1,0 +1,7 @@
+$id: facturable.schema.yaml
+description: Ce qui peut être facturé.
+title: Facturable
+type: object
+x-kind: interface
+x-language: apex
+x-visibility: public

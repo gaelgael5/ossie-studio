@@ -1,0 +1,10 @@
+$id: factureservice-factureexception.schema.yaml
+allOf:
+- x-unresolved-type: Exception
+description: Erreur de facturation.
+title: FactureException
+type: object
+x-kind: class
+x-language: apex
+x-namespace: FactureService
+x-visibility: public

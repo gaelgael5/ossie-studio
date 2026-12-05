@@ -16,8 +16,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol
 
-# Moteurs couverts par ce lot. La valeur sert aussi de catégorie de secret.
-ENGINES = ("postgres", "sqlserver", "snowflake")
+# Moteurs enregistrés. La valeur sert aussi de catégorie de secret. Salesforce
+# (ticket 8f6ce237) n'est pas une base SQL : il partage la page, le contrat et les
+# secrets, mais sa structure se lit par l'extracteur d'org, pas par `read_catalog`.
+ENGINES = ("postgres", "sqlserver", "snowflake", "salesforce")
 
 # Délai maximal d'une vérification : une base qui ne répond pas ne bloque pas.
 VERIFY_TIMEOUT_SECONDS = 10.0
@@ -28,7 +30,8 @@ class DbEngineError(Exception):
     de passe, de clé ou de chaîne de connexion dans le message (anti-fuite).
 
     Codes : db_host_unreachable, db_auth_failed, db_not_found, db_role_not_found,
-    db_warehouse_not_found, db_key_rejected, db_login_timeout, db_driver_unavailable.
+    db_warehouse_not_found, db_key_rejected, db_login_timeout, db_driver_unavailable ;
+    `sf_*` pour Salesforce (`databases/salesforce.py`).
     """
 
     def __init__(self, code: str) -> None:
@@ -39,10 +42,12 @@ class DbEngineError(Exception):
 @dataclass(frozen=True)
 class DbIdentity:
     """Résultat d'une vérification : utilisateur effectivement connecté et
-    version du serveur."""
+    version du serveur. `details` : faits en clair que le moteur veut garder avec
+    la connexion (org et version d'API pour Salesforce) ; jamais un secret."""
 
     username: str
     server_version: str
+    details: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

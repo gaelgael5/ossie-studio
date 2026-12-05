@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -135,10 +136,16 @@ def run_collection(
     *,
     branch: str = "",
     force: bool = False,
+    keep: frozenset[str] = frozenset(),
 ) -> CollectionPlan:
     """Cœur pur de la collecte. `source_files` : fichiers originaux présents
     (chemin → contenu) ; `existing_schemas` : schémas déjà dans `raw/`
-    (chemin relatif → contenu). Ne touche à aucun disque : rend un plan."""
+    (chemin relatif → contenu). Ne touche à aucun disque : rend un plan.
+
+    `keep` : sources qui existent toujours mais qui n'ont **pas pu être lues** cette
+    fois (ticket 8ee7db0e : objets d'une org que le quota d'API n'a pas laissé
+    décrire). Absentes de `source_files`, elles ne sont ni relues ni tenues pour
+    disparues : leur entrée et leurs sorties restent telles quelles."""
     versions = {p.id: p.version for p in parsers}
     version_changed = {pid for pid, ver in versions.items() if previous.parsers.get(pid) != ver}
 
@@ -161,7 +168,8 @@ def run_collection(
         return old.parser in version_changed
 
     dirty = {path for path in handled if is_dirty(path)}
-    deleted_sources = [s for s in previous.entries if s not in handled]
+    kept = {s for s in keep if s in previous.entries and s not in handled}
+    deleted_sources = [s for s in previous.entries if s not in handled and s not in kept]
 
     # Destination connue par source (pour grouper les fichiers qui composent un
     # même objet, p. ex. des classes partielles). Pour une source déjà vue, on
@@ -207,6 +215,16 @@ def run_collection(
             plan.manifest.entries[source] = entry
             plan.unchanged += 1
             plan.statuses[source] = STATUT_INCHANGE
+        elif source in kept:
+            # Non lue cette fois : son entrée reste. Si tout devait être refait
+            # (version du parseur changée, collecte forcée), son checksum est effacé
+            # pour qu'elle soit retransformée dès qu'elle sera relue.
+            redo = force or entry.parser in version_changed
+            plan.manifest.entries[source] = (
+                TechEntry("", list(entry.destinations), entry.branch, entry.parser)
+                if redo
+                else entry
+            )
 
     old_dest_content = dict(existing_schemas)
     produced_dest: set[str] = set()
@@ -312,15 +330,32 @@ def schema_index_name(parser_id: str) -> str:
 
 
 def schema_plugin_run(
-    context: PluginContext, parser: Parser, *, index_name: str = ""
+    context: PluginContext,
+    parser: Parser,
+    *,
+    index_name: str = "",
+    stale: Callable[[TechManifest], set[str]] | None = None,
+    keep: frozenset[str] = frozenset(),
 ) -> PluginResult:
     """Adapte le moteur incrémental de schémas au contrat de plugin : lit l'index
     du plugin et ses sorties `.schema.yaml` dans `raw/`, applique `run_collection`, et
     rend des actions d'écriture (dont l'index régénéré). Les plugins de schémas
-    (démo, OpenAPI, C#…) délèguent ici ; chacun garde **son** fichier d'index."""
+    (démo, OpenAPI, C#…) délèguent ici ; chacun garde **son** fichier d'index.
+
+    `stale` (facultatif) : d'après le manifeste précédent, les fichiers à relire bien
+    que leur contenu n'ait pas changé — ceux dont le résultat dépend d'un **autre**
+    fichier, ajouté, modifié ou disparu (ticket ebc1ff75 : les fichiers d'un objet
+    SFDX dont un champ a été supprimé, ou qui nomme un jeu de valeurs modifié). Ils
+    sont relus comme s'ils étaient nouveaux.
+
+    `keep` (facultatif) : sources toujours présentes mais non lues cette fois, à
+    laisser telles quelles (voir `run_collection`)."""
     index_name = index_name or schema_index_name(parser.id)
     prev_text = context.raw.read_index(index_name)
     previous = parse_tech_manifest(prev_text) if prev_text else TechManifest()
+    if stale is not None:
+        for source in stale(previous):
+            previous.entries.pop(source, None)
     existing = {
         path: content
         for path, content in context.raw.list_outputs().items()
@@ -333,6 +368,7 @@ def schema_plugin_run(
         existing,
         branch=context.branch,
         force=context.force,
+        keep=keep,
     )
     writes = [OutputAction(path=dest, content=content) for dest, content in plan.writes.items()]
     writes.append(OutputAction(path=index_name, content=dump_tech_manifest(plan.manifest)))

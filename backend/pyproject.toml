@@ -25,6 +25,10 @@ dependencies = [
     "tree-sitter-typescript>=0.23.2",
     "tree-sitter-java>=0.23.5",
     "tree-sitter-kotlin>=1.1.0",
+    # Grammaire Apex (ticket a2f5afa8) : elle n'a pas de paquet à elle sur PyPI. Épinglé
+    # sur la dernière version qui embarque les grammaires compilées (les 1.x les
+    # téléchargent à l'exécution) ; sa version entre dans celle du parseur `apex`.
+    "tree-sitter-language-pack==0.13.0",
     "sqlglot==30.33.0",
     "defusedxml==0.7.1",
     "mcp>=2.3.0,<3",

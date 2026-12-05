@@ -1,0 +1,53 @@
+$id: avoir.schema.yaml
+allOf:
+- $ref: documentcomptable.schema.yaml
+description: Avoir émis sur une facture.
+properties:
+  apercu:
+    format: byte
+    type: string
+    x-visibility: public
+  brut:
+    x-visibility: public
+  client:
+    $ref: Account.schema.yaml
+    x-visibility: public
+  enregistrement:
+    type: object
+    x-visibility: public
+  heure:
+    format: time
+    type: string
+    x-visibility: public
+  lignesParMotif:
+    additionalProperties:
+      items:
+        $ref: factureservice-ligne.schema.yaml
+      type: array
+    type: object
+    x-visibility: public
+  motifs:
+    items:
+      type: string
+    type: array
+    x-visibility: public
+  numeroInterne:
+    format: int64
+    type: integer
+    x-visibility: public
+  origine:
+    $ref: Facture__c.schema.yaml
+    x-visibility: public
+  payeur:
+    $ref: Account.schema.yaml
+    description: Compte qui règle l'avoir.
+    x-visibility: public
+  taux:
+    format: double
+    type: number
+    x-visibility: public
+title: Avoir
+type: object
+x-kind: class
+x-language: apex
+x-visibility: public

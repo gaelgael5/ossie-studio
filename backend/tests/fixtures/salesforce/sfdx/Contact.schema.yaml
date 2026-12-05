@@ -1,0 +1,14 @@
+$id: Contact.schema.yaml
+properties:
+  Livreur__c:
+    description: Ce contact reçoit les livraisons.
+    type: boolean
+    x-default: 'false'
+    x-sf-label: Livreur
+    x-sf-type: checkbox
+title: Contact
+type: object
+x-engine: salesforce
+x-kind: sobject
+x-sf-family: standard
+x-sf-partial: true

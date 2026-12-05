@@ -1,0 +1,11 @@
+$id: documentcomptable.schema.yaml
+description: 'Pièce comptable : ce que partagent factures et avoirs.'
+properties:
+  numero:
+    type: string
+    x-visibility: public
+title: DocumentComptable
+type: object
+x-kind: class
+x-language: apex
+x-visibility: public

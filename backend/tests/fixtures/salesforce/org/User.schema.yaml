@@ -1,0 +1,58 @@
+$id: User.schema.yaml
+properties:
+  CreatedById:
+    type: string
+    x-references:
+      column: Id
+      table: User
+    x-sf-label: Créé par
+    x-sf-type: lookup
+  CreatedDate:
+    format: date-time
+    type: string
+    x-sf-label: Date de création
+    x-sf-type: datetime
+  Id:
+    type: string
+    x-sf-label: ID
+    x-sf-type: id
+  IsActive:
+    type: boolean
+    x-default: 'false'
+    x-sf-label: Actif
+    x-sf-type: checkbox
+  IsDeleted:
+    type: boolean
+    x-default: 'false'
+    x-sf-label: Supprimé
+    x-sf-type: checkbox
+  ManagerId:
+    type: string
+    x-references:
+      column: Id
+      table: User
+    x-sf-label: Responsable
+    x-sf-relationship-name: ManagedUsers
+    x-sf-type: lookup
+  Name:
+    maxLength: 121
+    type: string
+    x-sf-label: Nom complet
+    x-sf-name-field: true
+    x-sf-type: text
+  Username:
+    maxLength: 80
+    type: string
+    x-sf-label: Nom d'utilisateur
+    x-sf-type: text
+required:
+- Name
+- Username
+title: User
+type: object
+x-engine: salesforce
+x-kind: sobject
+x-primary-key:
+- Id
+x-sf-family: standard
+x-sf-label: Utilisateur

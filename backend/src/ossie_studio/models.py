@@ -228,6 +228,9 @@ class DbConnection:
     last_error_code: str | None
     last_checked_at: datetime | None
     created_at: datetime
+    # Salesforce, connexion utilisateur (ticket 8f6ce237) : le secret, rangé par le
+    # serveur, qui porte le jeton de rafraîchissement. None pour tout autre cas.
+    token_secret_slug: str | None = None
 
     @classmethod
     def from_row(cls, row: asyncpg.Record) -> DbConnection:
@@ -245,6 +248,7 @@ class DbConnection:
             last_error_code=row["last_error_code"],
             last_checked_at=row["last_checked_at"],
             created_at=row["created_at"],
+            token_secret_slug=row.get("token_secret_slug"),
         )
 
 

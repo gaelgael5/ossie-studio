@@ -1,0 +1,59 @@
+methods:
+- annotations:
+  - HttpPost
+  description: Crée une facture pour un compte.
+  entryPoint:
+    kind: http
+    route: /services/apexrest/factures/*
+    verb: POST
+  name: creer
+  parameters:
+  - name: compteId
+    schema:
+      type: string
+    type: Id
+  - name: montant
+    schema:
+      type: number
+    type: Decimal
+  returns:
+    schema:
+      type: string
+    type: Id
+  source:
+    file: force-app/main/default/classes/FactureRest.cls
+    line: 15
+  static: true
+  visibility: public
+  visibilitySource: global
+- annotations:
+  - HttpGet
+  description: Rend une facture par son numéro.
+  entryPoint:
+    kind: http
+    route: /services/apexrest/factures/*
+    verb: GET
+  name: lire
+  returns:
+    schema:
+      $ref: Facture__c.schema.yaml
+    type: Facture__c
+  source:
+    file: force-app/main/default/classes/FactureRest.cls
+    line: 8
+  static: true
+  visibility: public
+  visibilitySource: global
+- annotations:
+  - HttpDelete
+  entryPoint:
+    kind: http
+    route: /services/apexrest/factures/*
+    verb: DELETE
+  name: supprimer
+  source:
+    file: force-app/main/default/classes/FactureRest.cls
+    line: 22
+  static: true
+  visibility: public
+  visibilitySource: global

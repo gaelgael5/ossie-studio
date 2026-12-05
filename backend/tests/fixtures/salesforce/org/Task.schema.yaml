@@ -1,0 +1,84 @@
+$id: Task.schema.yaml
+properties:
+  ActivityDate:
+    format: date
+    type: string
+    x-sf-label: Échéance
+    x-sf-type: date
+  CreatedById:
+    type: string
+    x-references:
+      column: Id
+      table: User
+    x-sf-label: Créé par
+    x-sf-type: lookup
+  CreatedDate:
+    format: date-time
+    type: string
+    x-sf-label: Date de création
+    x-sf-type: datetime
+  Id:
+    type: string
+    x-sf-label: ID
+    x-sf-type: id
+  IsDeleted:
+    type: boolean
+    x-default: 'false'
+    x-sf-label: Supprimé
+    x-sf-type: checkbox
+  OwnerId:
+    type: string
+    x-references:
+      column: Id
+      table: User
+    x-sf-label: Attribué à
+    x-sf-relationship-name: Tasks
+    x-sf-type: lookup
+  Status:
+    enum:
+    - Not Started
+    - Completed
+    type: string
+    x-sf-label: Statut
+    x-sf-type: picklist
+    x-sf-values:
+    - default: true
+      label: Non démarrée
+      value: Not Started
+    - label: Terminée
+      value: Completed
+  Subject:
+    type: string
+    x-sf-label: Objet
+    x-sf-type: combobox
+    x-sf-values:
+    - label: Appel
+      value: Call
+    - label: E-mail
+      value: Email
+  WhatId:
+    type: string
+    x-references:
+    - column: Id
+      table: Account
+    - column: Id
+      table: Facture__c
+    x-sf-label: Associé à
+    x-sf-relationship-name: Tasks
+    x-sf-type: lookup
+  WhoId:
+    type: string
+    x-references:
+      column: Id
+      table: Contact
+    x-sf-label: Nom
+    x-sf-relationship-name: Tasks
+    x-sf-type: lookup
+title: Task
+type: object
+x-engine: salesforce
+x-kind: sobject
+x-primary-key:
+- Id
+x-sf-family: standard
+x-sf-label: Tâche
