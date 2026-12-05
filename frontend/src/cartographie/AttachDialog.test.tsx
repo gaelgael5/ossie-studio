@@ -94,4 +94,16 @@ describe('Fenêtre « Rattacher »', () => {
     expect(screen.getByRole('link', { name: 'Voir les types' })).toHaveAttribute('href', '/cartographie/types')
     expect(screen.queryByRole('button', { name: /Nouveau/ })).not.toBeInTheDocument()
   })
+
+  it('DMN sans restriction (ticket 43d5f5f4) : « n’importe quel objet », sans énumérer les types', () => {
+    setup([{ cle: 'APP-CRM', nom: 'CRM', type: 'application' }], {
+      archimate: [{ name: 'ApplicationComponent', label: 'Composant applicatif' }],
+      types: [{ slug: 'application', title: 'Application', archimate: 'ApplicationComponent' }],
+      tous: true,
+    })
+    const dialog = screen.getByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    expect(dialog).toHaveTextContent('Cet élément se rattache à n’importe quel objet de la cartographie.')
+    expect(within(dialog).getByRole('option', { name: /CRM/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '+ Nouveau : Application' })).toBeInTheDocument()
+  })
 })

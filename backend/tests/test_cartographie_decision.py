@@ -147,9 +147,25 @@ def test_rattachements_gardes_et_controles(root: Path) -> None:
     with pytest.raises(CartographieError) as refused:
         save_decision(root, "DEC-AUTRE", with_detail(DISH, "PRC-VENTE"), create=True)
     assert {p.code for p in refused.value.problems} == {"decision_detail_not_dmn"}
-    # Input Data vers une application, Knowledge Source vers un objet métier : refusés.
-    wrong = _attach(_attach(DISH, "dayType_id", "APP-CAISSE", "application"), "host_ks",
-                    "OBJ-CLIENT", "objet-metier")  # fmt: skip
+    # Ticket 43d5f5f4 (« par défaut tu mets tous les objets ») : Input Data vers une
+    # application, Knowledge Source vers un objet métier, acceptés et relus sans problème.
+    free = _attach(_attach(DISH, "dayType_id", "APP-CAISSE", "application"), "host_ks",
+                   "OBJ-CLIENT", "objet-metier")  # fmt: skip
+    save_decision(root, "DEC-LIBRE", free, create=True)
+    assert read_decision(root, "DEC-LIBRE").problems == []
+    # Une relation n'est jamais un objet qu'on pose : refusée, pour l'une et l'autre nature.
+    (root / "cartographie/types/association.schema.yaml").write_text(
+        "title: Association\nx-archimate: Association\ntype: object\n", encoding="utf-8"
+    )
+    relation = root / "cartographie/objets/association/rel-plat-client.yaml"
+    relation.parent.mkdir(parents=True, exist_ok=True)
+    relation.write_text(
+        "cle: REL-PLAT-CLIENT\ntype: association\nnom: Lien\n"
+        "source: decision/DEC-PLAT\ncible: objet-metier/OBJ-CLIENT\n",
+        encoding="utf-8",
+    )
+    wrong = _attach(_attach(DISH, "dayType_id", "REL-PLAT-CLIENT", "association"), "host_ks",
+                    "REL-PLAT-CLIENT", "association")  # fmt: skip
     with pytest.raises(CartographieError) as refused:
         save_decision(root, "DEC-AUTRE", wrong, create=True)
     assert {p.code for p in refused.value.problems} == {

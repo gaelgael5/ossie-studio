@@ -181,7 +181,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
     async (context: DmnAttachContext): Promise<DmnHostObject | null> => {
       const answer = await api.listCartoDecisionAttachable(spaceId, branchId, decisionKey, context.kind)
       const chosen = await new Promise<CartoDmnTool | null>((resolve) =>
-        setPicking({ choices: answer.objets, admitted: { archimate: answer.archimate ?? [], types: answer.types ?? [] },
+        setPicking({ choices: answer.objets, admitted: { archimate: answer.archimate ?? [], types: answer.types ?? [], tous: answer.tous },
           element: context.kind, current: context.reference?.cle, resolve }),
       )
       if (!chosen) return null
