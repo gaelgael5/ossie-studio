@@ -299,7 +299,7 @@ Dans `domaines/`, à plat ; seule porte d'écriture : `domains/documents.py`.
 | `<domaine>.<nom>.dataset.yaml` | **un** dataset consultable : document Ossie 0.1.1 valide, un seul modèle nommé comme le domaine, ni relation ni métrique | document `dataset` ; il cite son domaine |
 | `<domaine>.<nom>.vdataset.yaml` | **un** dataset non consultable (virtuel), même forme | document `dataset` |
 | `<domaine>.<nom>.extend.yaml` | ce qui sort de la norme pour ce dataset (`derived`, asset, propriété, type et lien de référentiel de chaque champ) ; la nature du dataset n'y est pas : le suffixe du fichier la porte seul. Schéma `EXTEND_SCHEMA`. | faits seulement, aucun document |
-| `<domaine>.class.yaml`, `<domaine>.<nom>.class.yaml` | mise en page des diagrammes (ticket 05744921) | ni fait ni document : ni un domaine ni un dataset |
+| `<domaine>.class.yaml`, `<domaine>.<nom>.class.yaml` | mise en page des diagrammes (ticket 05744921, ci-dessous) : `version: 1` et `positions`, la position `{x, y}` de chaque boîte par le nom de son dataset. Schéma `CLASS_SCHEMA`. | ni fait ni document : ni un domaine ni un dataset |
 
 - `<nom>` est le slug du nom du dataset (`slugs.slugify`, la même règle que
   `frontend/src/slug.ts`, ticket e5f34151 : œ, æ et ß s'écrivent `oe`, `ae`, `ss` ;
@@ -323,6 +323,64 @@ Dans `domaines/`, à plat ; seule porte d'écriture : `domains/documents.py`.
 - Les constats de la règle `domain` sont rangés sur `<domaine>.domain.yaml` ; leur
   empreinte couvre tous les fichiers du domaine, hors `.class.yaml`.
 - `INDEXER_VERSION` 25.
+
+### Mise en page des diagrammes d'un domaine (ticket 05744921, Gael, 5 décembre 2026)
+
+Le texte d'un diagramme de domaine est généré à chaque ouverture (`domains/diagram.py`)
+et n'est jamais rangé : le diagramme ne possède en propre que sa mise en page.
+
+| Fichier | Mise en page |
+|---|---|
+| `domaines/<domaine>.class.yaml` | du diagramme du **domaine entier** |
+| `domaines/<domaine>.<nom>.class.yaml` | du diagramme **consultable depuis le dataset** dont les fichiers s'appellent `<domaine>.<nom>.*` |
+
+```yaml
+positions:
+  Client web:
+    x: 40
+    y: 60
+  Commande:
+    x: 320.5
+    y: 60
+version: 1
+```
+
+- Un fichier ne porte que des positions, par **nom** de dataset (coin haut-gauche de la
+  boîte, en px à 100 %, comme dans l'annexe du composant `<urban-class>`). Toute autre clé
+  est refusée (`CLASS_SCHEMA`) : ni texte du diagramme, ni colonnes, ni relations.
+- Lecture et écriture par `domains/documents.py` : `read_layout(root, domain, dataset)`,
+  `write_layout(root, domain, positions, dataset)` ; `dataset` absent : le domaine entier.
+  Écrire remplace la mise en page rangée et ne touche aucun autre fichier. Aucune
+  position : aucun fichier (il est supprimé). Fichier absent : aucune position, sans erreur.
+- Les deux mises en page sont indépendantes : une position du diagramme d'un dataset
+  n'est pas celle du diagramme du domaine.
+- **Elles suivent les datasets** à chaque écriture du domaine (`write_domain`) : la
+  position d'un dataset retiré disparaît de tous les fichiers, et son propre fichier est
+  supprimé ; un dataset renommé (`Domain.rename_dataset`, noté par
+  `manual.save_manual_dataset`) garde ses positions sous son nouveau nom, et son fichier
+  est renommé. `delete_domain` les supprime tous.
+- Position d'un dataset inconnu (fichier écrit à la main) : ignorée et rendue dans
+  `ignored` à la lecture, retirée à l'écriture suivante (de la mise en page ou du domaine).
+- Refus, sans rien écrire : une position qui n'est pas `{x, y}` en nombres finis
+  (`diagram_position_invalid`, le dataset est nommé) ; le diagramme d'un dataset qui n'est
+  pas dans le domaine (`dataset_not_found`). Un fichier écrit à la main qui porte autre
+  chose est refusé à la lecture de la mise en page (`class_document_invalid`, avec la
+  règle en cause) — pas à celle du domaine, qui se lit sans lui ; l'écriture du domaine
+  ne le réécrit pas.
+- Routes (lecture `curation:read`, écriture `curation:write`, dans le brouillon de la
+  personne, publiée comme les autres fichiers du domaine) :
+  - `GET` et `PUT …/domains/{domaine}/diagram/layout` — domaine entier. `PUT` reçoit
+    `{"positions": {<dataset>: {x, y}}}` ou `{"extend": <annexe rendue par le composant>}`
+    (jamais les deux ; de l'annexe, seules les positions des boîtes du diagramme sont
+    gardées, `diagram_text.layout_positions`). Réponse : `positions`, `extend` (les mêmes,
+    en annexe à donner au composant, `diagram_text.layout_extend`) et `ignored`.
+  - `GET` et `PUT …/domains/{domaine}/datasets/{dataset}/diagram/layout` — diagramme d'un
+    dataset. `positions` seulement, à l'aller comme au retour : les identifiants de boîte
+    de l'annexe appartiennent au texte d'un diagramme, et celui d'un dataset n'est pas
+    encore généré (ticket 947f7416).
+- Epic dfd37035, « Attention pour la mise en page » : **aucun écran n'alimente ces routes**
+  tant que le défaut de placement des boîtes par référence n'est pas corrigé dans un
+  paquet publié du composant.
 
 ## Recherche par l'index (4/6) : sources, contrats, règles de tri (ticket 3492625e)
 
