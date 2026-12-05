@@ -108,6 +108,65 @@ async def test_creer_et_deposer_une_version_openapi(space: ApiSpace) -> None:
     assert item["state"] == "created"
 
 
+_SWAGGER_YAML = """swagger: '2.0'
+info:
+  title: API Colis
+  version: 3.0.1
+paths:
+  /colis:
+    post:
+      consumes: [application/x-www-form-urlencoded]
+      parameters:
+        - {name: poids, in: formData, type: number, required: true}
+      responses:
+        '201':
+          description: créé
+          schema: {$ref: '#/definitions/Colis'}
+definitions:
+  Colis:
+    type: object
+    properties:
+      poids: {type: number}
+"""
+
+
+async def test_deposer_un_swagger2_le_convertit_et_garde_l_original(space: ApiSpace) -> None:
+    """Ticket 88b24cc4 (Gael, 05/12/2026) : un Swagger 2.0 déposé est converti en
+    OpenAPI 3 ; le fichier reçu est gardé tel quel sous versions/swagger2/."""
+    await _create(space, "CTR-COLIS", "openapi")
+    body = (
+        await space.client.post(
+            _url(space, "/CTR-COLIS/versions/analyser"),
+            json={"filename": "swagger.yaml", "content": _SWAGGER_YAML},
+        )
+    ).json()
+    assert (body["valid"], body["detected_format"], body["converted_from"]) == (
+        True,
+        "openapi",
+        "swagger-2.0",
+    )
+    assert (body["suggested_name"], body["schemas"], body["operations"]) == ("3.0.1", 1, 1)
+    deposited = await space.client.put(
+        _url(space, "/CTR-COLIS/versions/3.0.1"),
+        json={"filename": "swagger.yaml", "content": _SWAGGER_YAML},
+    )
+    assert deposited.status_code == 200, deposited.text
+    [version] = deposited.json()["versions"]
+    assert (version["file"], version["original"], version["problems"]) == (
+        "versions/3.0.1.yaml",
+        "versions/swagger2/3.0.1.yaml",
+        [],
+    )
+    paths = await _draft_paths(space)
+    assert {
+        "contrats/ctr-colis/versions/3.0.1.yaml",
+        "contrats/ctr-colis/versions/swagger2/3.0.1.yaml",
+    } <= paths
+    read = (await space.client.get(_url(space, "/CTR-COLIS/versions/3.0.1"))).json()
+    assert read["text"].startswith("openapi: 3.0.3")
+    assert "requestBody" in read["text"] and read["readable"] is not None
+
+
 async def test_deposer_un_sdl_graphql(space: ApiSpace) -> None:
     """Critère 2 : version proposée `v1`, texte brut affiché."""
     await _create(space, "CTR-COLIS", "graphql")

@@ -187,9 +187,16 @@ export function RawContractPage({
 export function ContractReadableView({
   view,
   onOpenObject,
+  schemaCount,
+  operationExtra,
 }: {
   view: NonNullable<RawContractDetail['readable']>
   onOpenObject: (file: string) => void
+  /** Schémas complémentaires d'une opération (`METHODE /chemin`, ticket 91d29a37) : leur
+   * nombre, montré dans la liste ; facultatif (l'explorateur raw n'en a pas). */
+  schemaCount?: (operation: string) => number
+  /** Ce que la fiche du contrat ajoute sous l'opération choisie (lien vers ses schémas). */
+  operationExtra?: (operation: string) => ReactNode
 }) {
   const { t } = useTranslation()
   // Ticket 82686dc0 (Gael) : « sur le clic d'une méthode … une vue graph comme
@@ -361,6 +368,9 @@ export function ContractReadableView({
                       <span className="mono oas-path">{o.path}</span>
                       {o.summary ? <span className="oas-summary small">{o.summary}</span> : null}
                       {o.deprecated ? <span className="pill">{t('rawContract.deprecated')}</span> : null}
+                      {schemaCount && schemaCount(`${o.method} ${o.path}`) > 0 ? (
+                        <span className="pill">{t('contratSchemaCount', { count: schemaCount(`${o.method} ${o.path}`) })}</span>
+                      ) : null}
                     </button>
                   ))}
                 </div>
@@ -384,6 +394,7 @@ export function ContractReadableView({
                   setDepth={setDepth}
                 />
                 <Operation op={op} onPick={pick} />
+                {operationExtra ? operationExtra(`${op.method} ${op.path}`) : null}
               </>
             ) : null}
             {op && model ? (

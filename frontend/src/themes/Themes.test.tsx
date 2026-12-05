@@ -610,6 +610,22 @@ describe('Menu Thèmes — l’écran d’un thème (ticket eae7f3df)', () => {
   })
 })
 
+describe('Menu Thèmes — vignettes (04/12/2026)', () => {
+  it('par défaut, les éléments sont des vignettes avec lien ; « Liste » revient à la liste, retenue dans l’URL', async () => {
+    setup({ at: '/themes/parcours-client' })
+    const tiles = within(await directory('Objets de cartographie')).getByRole('list')
+    expect(tiles).toHaveClass('theme-tiles')
+    expect(within(tiles).getByRole('link', { name: 'CRM' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Vignettes' })).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(screen.getByRole('radio', { name: 'Liste' }))
+    expect(address()).toContain('affichage=liste')
+    expect(screen.getByRole('radio', { name: 'Liste' })).toHaveAttribute('aria-checked', 'true')
+    const list = within(await directory('Objets de cartographie')).getByRole('list')
+    expect(list).toHaveClass('theme-dir-list')
+    expect(within(list).getByRole('link', { name: 'CRM' })).toBeInTheDocument()
+  })
+})
+
 describe('Menu Thèmes — les droits (ticket eae7f3df)', () => {
   it('sans le droit d’écrire : ni créer, ni ajouter, ni modifier, ni retirer', async () => {
     setup({ capabilities: ['themes:read'], at: '/themes/parcours-client' })

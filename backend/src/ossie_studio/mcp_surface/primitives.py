@@ -84,4 +84,8 @@ IMPLEMENTATIONS: Mapping[str, Implementation] = {
     "remove_contract": Implementation(
         contrat_writes.ContractVersionArgs, contrat_writes.remove_contract
     ),
+    # Version par URL, d'un contrat ou d'un schéma complémentaire (ticket 61508122).
+    "deposit_contract_from_url": Implementation(
+        contrat_writes.DepositFromUrlArgs, contrat_writes.deposit_contract_from_url
+    ),
 }

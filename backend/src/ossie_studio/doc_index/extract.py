@@ -86,8 +86,9 @@ from ossie_studio.parsers.conventions import SchemaReadError, load_schema
 # contrats, pour le glossaire (ticket c56a976a). 21 : raw n'est plus indexé (ticket
 # 1e5b3664) ; la nouvelle version fait comparer de nouveau chaque vue, qui perd ainsi
 # les fichiers raw qu'elle gardait d'avant. 22 : documents de l'espace Documentation
-# (ticket e00feca5). 23 : thèmes (ticket 12843b76).
-INDEXER_VERSION = 23
+# (ticket e00feca5). 23 : thèmes (ticket 12843b76). 24 : tags gouvernés des objets de la
+# cartographie, montrés par la liste des objets (ticket 77a27410).
+INDEXER_VERSION = 24
 
 ANY_TYPE = "*"
 
@@ -243,6 +244,8 @@ def _carto_objet(m: re.Match[str], data: bytes) -> IndexedFile:
             # Ce que la liste des objets en montre (écran de la cartographie).
             "excerpt": excerpt(obj.documentation),
             "properties": shown_properties(obj.properties),
+            # Badges et filtre par tag de la liste (ticket 77a27410).
+            "tags": list(obj.tags or ()),
         }
     document = IndexedDocument(
         "carto_objet", {"type": type_slug, "key": key}, _text(doc.get("nom")) or key, fields

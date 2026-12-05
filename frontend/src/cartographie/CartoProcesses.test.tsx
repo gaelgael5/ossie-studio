@@ -86,6 +86,14 @@ function setup(options: { capabilities?: string[]; at?: string; check?: Record<s
       else if (path === `${BASE}/processus/importer` || (path === `${BASE}/processus` && method === 'POST')) {
         const req = JSON.parse(String(init?.body)) as { key: string; name: string }
         body = { ...process(req.key, req.name), state: 'created', revision: 'draft:1' }
+      } else if (path === `${BASE}/processus/export/formats`) {
+        body = { formats: { mermaid: { genres: ['flowchart_bpmn'], versions: ['11', '10'] }, plantuml: { genres: ['activity'], versions: ['1.2023+'] } } }
+      } else if (path.includes('/export?')) {
+        const format = new URLSearchParams(path.split('?')[1]).get('format')
+        body =
+          format === 'plantuml'
+            ? { text: '@startuml\nstart\n:Saisir;\nstop\n@enduml\n', filename: 'prc-retours.puml', nodes: 1, connections: 2, skipped: { boundary: 1 } }
+            : { text: 'flowchart LR\n', filename: 'prc-retours.mmd', nodes: 1, connections: 2, skipped: {} }
       } else if (path.startsWith(`${BASE}/processus/`)) body = { ...PROCESSES[1], problems: [] }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
     }),
@@ -238,8 +246,26 @@ describe('Cartographie — écran Processus (ticket 7e061c3e)', () => {
     expect(screen.queryByRole('button', { name: '⇪ Importer un fichier BPMN' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Nouveau processus' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
-    // Ni droit de modifier, ni droit d'écrire les thèmes : pas de menu « … » (ticket c3b4d25d).
-    expect(screen.queryByRole('button', { name: 'Actions du processus' })).not.toBeInTheDocument()
+    // Ni droit de modifier, ni droit d'écrire les thèmes : « … » ne porte que « Exporter… »
+    // (ticket 9a7e6794), l'export n'écrit rien.
+    const user = userEvent.setup()
+    const retours = card('Traitement des retours')
+    await user.click(within(retours).getByRole('button', { name: 'Actions du processus' }))
+    expect(within(retours).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Exporter…'])
+  })
+
+  it('« Exporter… » : flowchart Mermaid puis activité PlantUML, pertes signalées (ticket 9a7e6794)', async () => {
+    const calls = setup({ capabilities: ['cartographie:read'] })
+    await screen.findByRole('link', { name: 'Traitement des retours' })
+    const user = userEvent.setup()
+    const retours = card('Traitement des retours')
+    await user.click(within(retours).getByRole('button', { name: 'Actions du processus' }))
+    await user.click(within(retours).getByRole('menuitem', { name: 'Exporter…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Exporter le processus « Traitement des retours »' })
+    expect(await within(dialog).findByRole('option', { name: 'Flowchart (BPMN)' })).toBeInTheDocument()
+    await user.selectOptions(within(dialog).getByLabelText('Format'), 'plantuml')
+    expect(await within(dialog).findByText(/Non exporté ou rendu au plus proche : 1 événement de bord\./)).toBeInTheDocument()
+    expect(calls.some((c) => c.path.startsWith(`${BASE}/processus/PRC-RETOURS/export?format=plantuml&genre=activity`))).toBe(true)
   })
 
   it('« … » propose « Ajouter dans un thème » avec le seul droit d’écrire les thèmes (ticket c3b4d25d)', async () => {
@@ -248,8 +274,8 @@ describe('Cartographie — écran Processus (ticket 7e061c3e)', () => {
     const user = userEvent.setup()
     const retours = card('Traitement des retours')
     await user.click(within(retours).getByRole('button', { name: 'Actions du processus' }))
-    // La seule entrée : pas de « Supprimer » sans le droit de modifier la cartographie.
-    expect(within(retours).getAllByRole('menuitem')).toHaveLength(1)
+    // Pas de « Supprimer » sans le droit de modifier la cartographie.
+    expect(within(retours).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Exporter…', 'Ajouter dans un thème'])
     await user.click(within(retours).getByRole('menuitem', { name: 'Ajouter dans un thème' }))
     expect(
       await screen.findByRole('dialog', { name: 'Ajouter « Traitement des retours » dans un thème' }),

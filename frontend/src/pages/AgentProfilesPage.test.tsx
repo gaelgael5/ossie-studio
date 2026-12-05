@@ -10,6 +10,7 @@ const CATALOG = [
   { id: 'get_my_draft', domain: 'drafts', access: 'read', capability: 'spaces:read', person_only: true },
   { id: 'get_reference_graph', domain: 'sources', access: 'read', capability: 'sources:read', person_only: false },
   { id: 'retain_asset', domain: 'curation', access: 'write', capability: 'curation:write', person_only: true },
+  { id: 'deposit_contract_from_url', domain: 'contrats', access: 'write', capability: 'contrats:write', person_only: true },
 ]
 const LECTURE = {
   id: 'p-lecture',
@@ -180,5 +181,22 @@ describe('AgentProfilesPage', () => {
     await user.click(within(form).getByRole('checkbox', { name: /Toutes les primitives de lecture/ }))
     expect(retain).not.toBeChecked()
     expect(retain).toBeEnabled()
+  })
+
+  it('« Ajouter une version par URL » (ticket 61508122) se coche dans le groupe Contrats', async () => {
+    const calls = mockApi()
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: '+ Nouveau profil agent' }))
+    const form = screen.getByRole('region', { name: 'Nouveau profil agent' })
+    const group = within(form).getByRole('group', { name: 'Contrats' })
+    const byUrl = within(group).getByRole('checkbox', { name: /Ajouter une version d.un contrat par URL/ })
+    expect(byUrl).not.toBeChecked()
+    expect(byUrl.closest('label')).toHaveTextContent('suppose : Contrats — Modifier')
+    await user.type(within(form).getByLabelText('Nom'), 'Contrats par URL')
+    await user.click(byUrl)
+    await user.click(within(form).getByRole('button', { name: 'Créer le profil' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    expect(JSON.parse(calls.find((c) => c.method === 'POST')?.body ?? '{}').primitives).toEqual(['deposit_contract_from_url'])
   })
 })

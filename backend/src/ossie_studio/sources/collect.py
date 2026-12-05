@@ -11,12 +11,14 @@ import asyncpg
 import structlog
 
 from ossie_studio.databases.base import DatabaseEngine, DbEngineError
+from ossie_studio.databases.salesforce import QUOTA_EXHAUSTED, SalesforceSession
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.models import GitSpace
 from ossie_studio.parsers.application import is_view_name
 from ossie_studio.parsers.avro import inspect_contract as inspect_avro
 from ossie_studio.parsers.base import (
     CIBLE_RAW,
+    STATUT_EN_ATTENTE,
     STATUT_ERREUR,
     STATUT_IGNORE,
     FileRow,
@@ -33,8 +35,9 @@ from ossie_studio.parsers.diagrams import FoundDiagram
 from ossie_studio.parsers.graphql import inspect_contract as inspect_graphql
 from ossie_studio.parsers.openapi import FoundContract, inspect_contract
 from ossie_studio.parsers.registry import contract_plugins, diagram_plugins, select_code_plugins
+from ossie_studio.parsers.salesforce_format import object_to_source as object_to_sf_source
 from ossie_studio.parsers.wsdl import inspect_contract as inspect_wsdl
-from ossie_studio.sources.collect_core import checksum
+from ossie_studio.sources.collect_core import checksum, parse_tech_manifest, schema_index_name
 from ossie_studio.sources.contract_links import sync_contract_links
 from ossie_studio.sources.csharp_modules import csharp_module_actions
 from ossie_studio.sources.download import SourceDownloader, SourceDownloadError
@@ -51,6 +54,8 @@ from ossie_studio.sources.raw_store import (
     db_load_raw_files,
     db_store_collection,
 )
+from ossie_studio.sources.salesforce_extract import EXTRACTOR_ID, SalesforceExtractor
+from ossie_studio.sources.salesforce_org import DESCRIBE_REFUSED, QUOTA_RESERVED, OrgReader
 from ossie_studio.sources.schema_resolve import (
     ProjectMap,
     SchemaIndex,
@@ -102,6 +107,8 @@ class CollectReport:
     files: list[FileStatus] = field(default_factory=list)
     # Avertissements : fichiers traités, avec un import ou un type non suivi.
     notes: list[ParseNote] = field(default_factory=list)
+    # Org Salesforce : appels d'API consommés et quota restant (`OrgRead.usage`).
+    api_usage: dict[str, object] | None = None
 
 
 # Dossiers exclus du scan par défaut (surchargeables dans le manifeste).
@@ -755,4 +762,105 @@ class SourceCollector:
             # Schémas inaccessibles (droits insuffisants) : signalés, sans bloquer.
             for schema_name, cause in read.errors:
                 report.errors.append(PluginError(source=schema_name, cause=cause))
+            return report
+
+    async def collect_salesforce(
+        self,
+        *,
+        workdir: DraftWorkdir | None,
+        space: GitSpace,
+        branch_slug: str,
+        branch_label: str,
+        space_username: str,
+        space_token: str | None,
+        source_slug: str,
+        session: SalesforceSession,
+        reserve_percent: int,
+        record_type_values: bool,
+        author_email: str,
+        force: bool,
+        progress: CollectProgress | None = None,
+        require_manifest: bool = False,
+        conn: asyncpg.Connection | None = None,
+    ) -> CollectReport:
+        """Collecte une org Salesforce (ticket 8ee7db0e) : lit la description de tous
+        ses objets (métadonnées seulement, jamais d'enregistrement), transforme chaque
+        objet en schéma, inscrit en base comme les autres collectes. `session` : celle
+        de la connexion de la source, pas encore ouverte.
+
+        Un objet qui n'a pas pu être lu cette fois — quota d'API à ménager, description
+        refusée à l'utilisateur de la connexion — garde son dernier schéma ; un objet
+        qui n'est plus dans l'org perd le sien. Un refus de Salesforce qui empêche de
+        lire l'org (jeton révoqué, quota épuisé d'emblée) arrête la collecte sans rien
+        écrire."""
+        key = f"{space.id}/{source_slug}"
+        async with self._lock(key):
+            start = time.monotonic()
+            progress = progress or CollectProgress()
+            progress.enter("download")
+            # Ce qui est déjà collecté : les objets jamais lus passent les premiers.
+            async with self._db(conn) as db:
+                raw_files = await db_load_raw_files(db, space.id, source_slug)
+            index = raw_files.get(schema_index_name(EXTRACTOR_ID))
+            known = parse_tech_manifest(index).entries if index else {}
+
+            def advance(done: int, total: int, current: str) -> None:
+                progress.scanned, progress.total, progress.current = done, total, current
+
+            try:
+                async with session:
+                    read = await OrgReader(
+                        session,
+                        known=set(known),
+                        reserve_percent=reserve_percent,
+                        record_type_values=record_type_values,
+                        progress=advance,
+                    ).read()
+            except DbEngineError as exc:
+                raise CollectionError(exc.code) from None
+            source_files = {name: object_to_sf_source(obj) for name, obj in read.objects.items()}
+            unread = {*read.pending, *read.failed}
+            report = await self._run(
+                workdir=workdir,
+                space=space,
+                branch_slug=branch_slug,
+                branch_label=branch_label,
+                space_username=space_username,
+                space_token=space_token,
+                source_slug=source_slug,
+                source_files=source_files,
+                plugins=[SalesforceExtractor(read.api_version, keep=unread)],
+                author_email=author_email,
+                force=force,
+                source_commit="",
+                start=start,
+                plugin_params={},
+                progress=progress,
+                require_manifest=require_manifest,
+                conn=conn,
+            )
+            # Ce qui n'a pas été lu : dit dans le compte rendu et dans la table de travail.
+            for name, detail in sorted(read.failed.items()):
+                report.errors.append(
+                    PluginError(source=name, cause=DESCRIBE_REFUSED, detail=detail)
+                )
+            for name in sorted(unread):
+                failed = name in read.failed
+                # En attente : la réserve de quota est atteinte, ou Salesforce a refusé
+                # un appel (limite de requêtes).
+                waiting = QUOTA_EXHAUSTED if read.refused else QUOTA_RESERVED
+                cause = DESCRIBE_REFUSED if failed else waiting
+                detail = read.failed.get(name, "")
+                report.files.append(
+                    FileStatus(
+                        path=name,
+                        crc=known[name].checksum if name in known else "",
+                        cible=CIBLE_RAW,
+                        statut=STATUT_ERREUR if failed else STATUT_EN_ATTENTE,
+                        message=f"{cause}\n{detail}" if detail else cause,
+                    )
+                )
+            report.files.sort(key=lambda row: row.path)
+            report.notes += [ParseNote(n.source, n.cause, n.detail) for n in read.notes]
+            report.api_usage = read.usage()
             return report

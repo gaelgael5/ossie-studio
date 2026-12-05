@@ -158,6 +158,7 @@ from ossie_studio.cartographie.referentiel_links import (
     write_links,
 )
 from ossie_studio.cartographie.rules import allowed_relations
+from ossie_studio.cartographie.type_locks import LOCKS_KEY, TypeLocks, parse_locks
 from ossie_studio.cartographie.views import (
     VIEWS_KEY,
     View,
@@ -237,6 +238,9 @@ class Cartographie:
     # Définition propre au type (ticket 46a0d9b1), à la place de celle d'ArchiMate dans
     # les fenêtres « Relier ».
     definitions: dict[str, str] = field(default_factory=dict)
+    # Verrous du type (section `verrous`, ticket 77515264) : objets importés en lecture
+    # seule, création bloquée.
+    locks: dict[str, TypeLocks] = field(default_factory=dict)
     # La vue porte le repère de format (ticket 2b16e67b) : seul `x-details` dit le
     # standard de détail d'un type ; sans repère, `BusinessProcess` vaut `bpmn`.
     migrated: bool = False
@@ -578,6 +582,7 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             hidden = parse_hidden(data)
             settings = property_settings(data)
             definition = parse_definition(data)
+            locks = parse_locks(data)
         except (CartographieError, UnicodeDecodeError) as exc:
             space.links.pop(slug, None)
             space.problems.append(Problem(rel, "type_extend_unreadable", str(exc)))
@@ -598,6 +603,8 @@ def read_cartographie(root: Path, cat: Catalog | None = None) -> Cartographie:
             space.settings[slug] = settings
         if definition:
             space.definitions[slug] = definition
+        if locks != TypeLocks():
+            space.locks[slug] = locks
         if object_computed:
             space.object_computed[slug] = object_computed
             computable = set(space.type_properties(slug, cat)) | set(BASE_FIELDS)
@@ -719,16 +726,15 @@ def _flow_contract_problems(root: Path, space: Cartographie) -> list[Problem]:
     if not flows:
         return []
     # Import tardif : l'espace Contrats lit la cartographie (clés), pas l'inverse.
-    from ossie_studio.contrats.operations import ContractIndex, flow_refs
+    from ossie_studio.contrats.operations import ContractIndex, flow_refs, ref_detail
     from ossie_studio.contrats.raw import scoped_raw
 
     index = ContractIndex(root, scoped_raw())
     out: list[Problem] = []
     for rel, obj in flows:
         for broken in index.broken(flow_refs(obj.properties.get(FLOW_CONTRACTS))):
-            detail = (
-                f"{broken.contract} · {broken.operation}" if broken.operation else broken.contract
-            )
+            # Le schéma et sa version cités (ticket 3d6e0c06) entrent dans le détail.
+            detail = ref_detail(broken.ref) if broken.ref is not None else broken.contract
             out.append(Problem(rel, broken.code, detail, field=FLOW_CONTRACTS))
     return out
 
@@ -1273,6 +1279,16 @@ def _canonical_ends(
     return replace(obj, source=ends[0], target=ends[1]), problems
 
 
+def keep_tags(obj: CartoObject, existing: CartoObject | None) -> CartoObject:
+    """L'objet à écrire, avec les tags déjà posés quand l'écriture ne les donne pas
+    (`tags` None : fiche, import, inspecteur du modèle, agent). Ticket 77a27410 : un import
+    qui met à jour un objet ne lui retire pas ses tags. Seule la route des tags les
+    remplace (liste explicite, vide comprise)."""
+    if obj.tags is not None or existing is None or existing.tags is None:
+        return obj
+    return replace(obj, tags=existing.tags)
+
+
 def save_object(
     root: Path, obj: CartoObject, *, create: bool, cat: Catalog | None = None
 ) -> CartoObject:
@@ -1295,6 +1311,7 @@ def save_object(
         raise CartographieError("object_key_taken", status=409, key=obj.key, type=obj.type)
     if not create and existing is None:
         raise CartographieError("object_not_found", status=404, key=obj.ref)
+    obj = keep_tags(obj, existing[1] if existing is not None else None)
     problems = computed_problems + check_object(obj, path, space.types.get(obj.type), cat)
     obj, end_problems = _canonical_ends(space, obj, path)
     problems += end_problems
@@ -1398,6 +1415,7 @@ def _check_batch(
             continue
         path = object_path(obj.type, obj.key)
         existing = space.objects.get(obj.ref)
+        obj = keep_tags(obj, existing[1] if existing is not None else None)
         if existing is not None and space.ends(existing[1]) != merged.ends(obj):
             problems.append(Problem(path, "relation_ends_frozen", obj.key, index=index))
             continue
@@ -1572,6 +1590,14 @@ def parse_definition(data: dict[str, Any]) -> str:
     if not isinstance(raw, str):
         raise CartographieError("type_extend_unreadable", detail=f"{DEFINITION_KEY} : un texte")
     return raw.strip()
+
+
+def save_locks(root: Path, slug: str, locks: TypeLocks, cat: Catalog | None = None) -> None:
+    """Remplace les verrous du type (ticket 77515264) ; aucun : la section part."""
+    space = read_cartographie(root, cat or catalog())
+    if slug not in space.types:
+        raise CartographieError("type_not_found", status=404, slug=slug)
+    write_extend_sections(root, slug, {LOCKS_KEY: locks.section()})
 
 
 def save_definition(root: Path, slug: str, text: str, cat: Catalog | None = None) -> None:

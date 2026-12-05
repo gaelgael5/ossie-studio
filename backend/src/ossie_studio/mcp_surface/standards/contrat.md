@@ -11,6 +11,11 @@ A version is either **a file deposited in the contract** (kept as it is under `v
 points to it (`source` + `chemin`, its path in the repository) and follows each collection —
 nothing is copied. A deposited file produces nothing in raw.
 
+A **Swagger 2.0** file (deposited or read by URL) in an `openapi` contract is converted to
+OpenAPI 3.0: the conversion is the version's file (`fichier`), and the received file is kept
+as it is under `versions/swagger2/<version>.<ext>` (`original` in the manifest). A Swagger
+2.0 that cannot be converted is refused (`contract_version_malformed`).
+
 ## contrat — the manifest
 
 Identity: `key` (capitals, digits, hyphens, e.g. `CTR-COMMANDES`; unique, frozen — a Flow
@@ -91,6 +96,52 @@ The actions `deposit_contract` (never replaces: remove first) and `remove_contra
 Identity: `key` and `document`. Content: the markdown text. The document must be in the
 manifest's `documents` (`contract_document_not_found`); a document marked from raw is read here
 but not written (`contract_document_not_written`).
+
+## Versions by URL
+
+A deposited version may keep the URL its copy was read from:
+
+```yaml
+versions:
+  - version: "1.2.0"
+    fichier: versions/1.2.0.json
+    url: https://api.example.com/v3/api-docs
+    recupere_le: "2026-12-04T10:00:00Z"   # date of the last retrieval
+```
+
+The copy is always kept in the contract (publishing never depends on the remote server) and is
+never updated automatically. The action `deposit_contract_from_url` (contract, version, url;
+`schema_key` for a schema version) has the server read the URL directly, without
+authentication: a Swagger UI page that loads one contract is followed. A protected URL
+(sign-in portal, 401/403, an HTML page that is not a contract) is refused and nothing is
+written (`contract_url_protected`): only a person can open it in a browser and deposit the
+file. Addresses of internal networks are not read (`contract_url_forbidden`).
+
+## Additional schemas of an operation
+
+A generic operation (e.g. `POST /messages` with a free-form body) can carry the schemas of the
+messages that really go through it, declared in the manifest:
+
+```yaml
+schemas:
+  - cle: commande-creee                 # lowercase, digits, hyphens; unique, frozen
+    nom: Commande créée
+    operation: POST /messages           # an operation of the contract (same notation as Flows)
+    format: json-schema                 # json-schema | avro | xsd | protobuf
+    reconnaissance: "typeEvenement = COMMANDE_CREEE"   # optional free text, never interpreted
+    versions:                           # their own versions, independent of the contract's
+      - version: "1.0"
+        fichier: schemas/commande-creee/1.0.json
+```
+
+- Adding a schema to the list needs an operation of the contract
+  (`contract_schema_operation_unknown`); a schema whose operation later disappears is only
+  signalled, it stays. Removing a schema from the list deletes its directory.
+- A schema version's file is written with the document type `contrat_schema_version`
+  (identity `key`, `schema`, `version`; content: the file as text), not by writing `fichier`
+  here. JSON Schema is checked against its meta-schema (`contract_schema_content_invalid`);
+  other formats are not analysed.
+- A schema used by several contracts is duplicated in each: there is no shared catalogue.
 
 ## Searching
 

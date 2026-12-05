@@ -1,0 +1,16 @@
+methods:
+- description: Calcule le total toutes taxes comprises.
+  name: calculerTotal
+  parameters:
+  - name: taux
+    schema:
+      type: number
+    type: Decimal
+  returns:
+    schema:
+      type: number
+    type: Decimal
+  source:
+    file: force-app/main/default/classes/Facturable.cls
+    line: 6
+  visibility: public

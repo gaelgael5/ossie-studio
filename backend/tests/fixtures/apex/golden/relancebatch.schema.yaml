@@ -1,0 +1,10 @@
+$id: relancebatch.schema.yaml
+allOf:
+- x-unresolved-type: Database.Batchable
+- x-unresolved-type: Schedulable
+description: Relance les factures impayées, chaque nuit.
+title: RelanceBatch
+type: object
+x-kind: class
+x-language: apex
+x-visibility: public

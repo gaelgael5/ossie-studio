@@ -1,0 +1,160 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ContratPage } from './ContratPage'
+
+// Ticket 91d29a37 : schémas complémentaires sous chaque opération, sur la fiche du contrat.
+
+const BASE = '/api/spaces/s1/branches/b1/contrats'
+vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+
+const SCHEMA = {
+  key: 'commande-creee', name: 'Commande créée', operation: 'POST /messages', format: 'json-schema',
+  recognition: 'typeEvenement = COMMANDE_CREEE',
+  versions: [{ name: '1.0', file: 'schemas/commande-creee/1.0.json', url: '', fetched_at: '', available: true }],
+  next_version: '1.1', problems: [],
+  flows: [{ ref: 'flux/REL-ENVOIE', name: 'Envoie la commande', path: 'p', operation: 'POST /messages', schema: 'commande-creee', version: '', broken: '' }],
+}
+const GONE = {
+  ...SCHEMA, key: 'ancien', name: 'Ancien message', operation: 'POST /anciens', versions: [], flows: [], next_version: 'v1',
+  problems: [{ path: 'p', code: 'contract_schema_operation_unknown', detail: 'ancien · POST /anciens', field: 'schemas[1]' }],
+}
+const DETAIL = {
+  key: 'CTR-A', name: 'API A', format: 'openapi', path: 'contrats/ctr-a/contrat.yaml',
+  versions_deposited: 1, versions_raw: 0, versions_signaled: 0, documents: 0, problems: [],
+  operations: ['GET /etat', 'POST /messages'], flows: [], flow_count: 0, tags: [], tag_vocabulary: [],
+  versions: [{ name: 'v1', origin: 'deposited', file: 'versions/v1.yaml', source: '', path: '', available: true, problems: [] }],
+  document_list: [], schemas: [SCHEMA, GONE], schema_formats: ['json-schema', 'avro', 'xsd', 'protobuf'],
+}
+const DOCUMENT = {
+  title: 'Commande créée', type: 'object', required: ['id'],
+  properties: { id: { type: 'string', description: 'Identifiant de la commande' }, lignes: { type: 'array', items: { type: 'object', properties: { sku: { type: 'string' } } } } },
+}
+const READABLE = {
+  openapi: '3.0.3', title: 'A', version: '1', description: '', servers: [], objects: [], schemas: {},
+  operations: [
+    { method: 'POST', path: '/messages', summary: 'Envoyer', description: '', operation_id: '', tags: [], deprecated: false, parameters: [], body: null, responses: [] },
+  ],
+}
+
+type Reply = { status?: number; body: unknown }
+
+function setup(replies: Record<string, Reply> = {}, capabilities = ['contrats:read', 'contrats:write']) {
+  const calls: { method: string; path: string; body?: string }[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      calls.push({ method, path, body: init?.body as string | undefined })
+      let reply: Reply = { body: DETAIL }
+      if (path === '/api/session') reply = { body: { authenticated: true, capabilities } }
+      else if (replies[`${method} ${path}`]) reply = replies[`${method} ${path}`]!
+      const status = reply.status ?? 200
+      return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(reply.body)) })
+    }),
+  )
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/contrats/CTR-A']}>
+        <Routes>
+          <Route path="/contrats/:key" element={<ContratPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return calls
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+async function section(): Promise<HTMLElement> {
+  return screen.findByRole('region', { name: 'Schémas complémentaires' })
+}
+
+describe('Schémas complémentaires sur la fiche du contrat (ticket 91d29a37)', () => {
+  it('regroupés par opération : versions, reconnaissance, signalement, flux qui le citent', async () => {
+    setup()
+    const zone = await section()
+    expect(within(zone).getByRole('heading', { name: 'POST /messages' })).toBeInTheDocument()
+    const block = within(zone).getByRole('article', { name: 'Commande créée' })
+    expect(within(block).getByText('1 version')).toBeInTheDocument()
+    expect(within(block).getByText('Reconnaissance : typeEvenement = COMMANDE_CREEE')).toBeInTheDocument()
+    expect(within(block).getByRole('link', { name: 'Envoie la commande' })).toBeInTheDocument()
+    // L'opération disparue vient après, et son schéma est signalé, pas supprimé.
+    expect(within(zone).getByRole('heading', { name: 'POST /anciens' })).toBeInTheDocument()
+    expect(within(zone).getByText(/L’opération n’existe dans aucune version du contrat/)).toBeInTheDocument()
+  })
+
+  it('ajouter un schéma : seules les opérations du contrat sont proposées, JSON Schema par défaut', async () => {
+    const calls = setup()
+    await userEvent.click(within(await section()).getByRole('button', { name: '+ Ajouter un schéma' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ajouter un schéma complémentaire' })
+    const operation = within(dialog).getByRole('combobox', { name: 'Opération' })
+    expect(within(operation).getAllByRole('option').map((o) => o.textContent)).toEqual(['GET /etat', 'POST /messages'])
+    await userEvent.selectOptions(operation, 'POST /messages')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Clé/ }), 'Commande-Annulee')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Nom' }), 'Commande annulée')
+    expect(within(dialog).getByRole('combobox', { name: 'Format' })).toHaveValue('json-schema')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ajouter le schéma' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === `${BASE}/CTR-A/schemas`)).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.path === `${BASE}/CTR-A/schemas`)!
+    expect(JSON.parse(post.body!)).toEqual({
+      key: 'commande-annulee', name: 'Commande annulée', operation: 'POST /messages', format: 'json-schema', recognition: '',
+    })
+  })
+
+  it('déposer une version : nom proposé, dépôt ; un JSON Schema invalide est refusé avec le message', async () => {
+    const calls = setup({
+      [`PUT ${BASE}/CTR-A/schemas/commande-creee/versions/1.1`]: {
+        status: 422,
+        body: { error: 'contract_schema_content_invalid', error_args: { detail: 'commande-creee · 1.1 : 12 is not valid' } },
+      },
+    })
+    const block = within(await section()).getByRole('article', { name: 'Commande créée' })
+    await userEvent.click(within(block).getByRole('button', { name: 'Déposer une version' }))
+    const dialog = screen.getByRole('dialog', { name: 'Nouvelle version de « Commande créée »' })
+    expect(within(dialog).getByLabelText('Nom de la version')).toHaveValue('1.1')
+    fireEvent.drop(within(dialog).getByRole('button', { name: /Déposez le fichier du contrat ici/ }), {
+      dataTransfer: { files: [new File(['{"type": 12}'], 'commande.json')], items: [] },
+    })
+    await within(dialog).findByText('commande.json')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Déposer' }))
+    expect(await within(dialog).findByText(/Ce fichier ne correspond pas au format du schéma/)).toBeInTheDocument()
+    const put = calls.find((c) => c.method === 'PUT')!
+    expect(JSON.parse(put.body!)).toEqual({ filename: 'commande.json', content: '{"type": 12}', replace: false })
+  })
+
+  it('afficher une version JSON Schema : arbre des propriétés, types, obligatoires, descriptions', async () => {
+    setup({
+      [`GET ${BASE}/CTR-A/schemas/commande-creee/versions/1.0`]: {
+        body: { schema: 'commande-creee', name: '1.0', format: 'json-schema', file: 'f', text: JSON.stringify(DOCUMENT), document: DOCUMENT },
+      },
+    })
+    const block = within(await section()).getByRole('article', { name: 'Commande créée' })
+    await userEvent.click(within(block).getByRole('button', { name: 'Afficher' }))
+    const view = await screen.findByRole('region', { name: 'Schéma commande-creee — version 1.0' })
+    expect(await within(view).findByText('id')).toBeInTheDocument()
+    expect(within(view).getByLabelText('obligatoire')).toBeInTheDocument()
+    expect(within(view).getByText('Identifiant de la commande')).toBeInTheDocument()
+    expect(within(view).getByText('object[]')).toBeInTheDocument()
+    expect(within(view).getByText('sku')).toBeInTheDocument()
+  })
+
+  it('la lecture facile OpenAPI indique l’opération qui a des schémas, avec un lien', async () => {
+    setup({ [`GET ${BASE}/CTR-A/versions/v1`]: { body: { name: 'v1', format: 'openapi', file: 'f', text: 'x', readable: READABLE } } })
+    await userEvent.click(within(await screen.findByRole('region', { name: 'Versions' })).getByRole('button', { name: 'Afficher' }))
+    expect(await screen.findByText('1 schéma')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Voir le schéma complémentaire' })).toBeInTheDocument()
+  })
+
+  it('sans « Contrats : modifier » : lecture seule', async () => {
+    setup({}, ['contrats:read'])
+    const zone = await section()
+    expect(within(zone).queryByRole('button', { name: '+ Ajouter un schéma' })).not.toBeInTheDocument()
+    expect(within(zone).queryByRole('button', { name: 'Déposer une version' })).not.toBeInTheDocument()
+    expect(within(zone).queryByRole('button', { name: 'Retirer' })).not.toBeInTheDocument()
+    expect(within(zone).getAllByRole('button', { name: 'Afficher' }).length).toBeGreaterThan(0)
+  })
+})

@@ -25,6 +25,12 @@ on ne lie que s'il reste un seul candidat — sinon on ne devine pas :
 La carte des projets se lit dans les fichiers du dépôt au moment de la collecte
 (elle n'est pas persistée) ; sans `.csproj`, seuls les namespaces départagent.
 
+**Langage insensible à la casse** (Apex, ticket a2f5afa8) : une référence portée par
+un schéma de ce langage se relie **sans tenir compte de la casse** — `account` et
+`ACCOUNT` visent le schéma `Account`. Un nom simple n'y vise qu'un objet sans espace
+de noms (un type de premier niveau, un objet Salesforce) : une classe interne ne se
+nomme, hors de son fichier, que qualifiée (`Externe.Interne`).
+
 **Une seule lecture des `.csproj`** : la même carte décrit aussi chaque projet
 (SDK, type de sortie, cibles, projet de test, références) pour les objets module
 de la cartographie applicative (ticket e0fa8519, `sources/csharp_modules.py`).
@@ -51,6 +57,8 @@ from ossie_studio.parsers.conventions import (
 
 UNRESOLVED_KEY = "x-unresolved-type"
 REF_KEY = "$ref"
+# Langages (`x-language`) dont les noms de types ne tiennent pas compte de la casse.
+CASE_INSENSITIVE_LANGUAGES = frozenset({"apex"})
 
 
 def is_schema_path(path: str) -> bool:
@@ -202,6 +210,8 @@ class RefContext:
     namespace: str = ""
     usings: tuple[str, ...] = ()
     project: str | None = None
+    # L'objet vient d'un langage insensible à la casse : ses références aussi.
+    ignore_case: bool = False
 
 
 class SchemaIndex:
@@ -218,6 +228,8 @@ class SchemaIndex:
     ) -> None:
         self._by_name: dict[str, set[str]] = {}
         self._candidates: dict[str, list[_Candidate]] = {}
+        # Les mêmes candidats, par nom sans la casse (références d'un schéma Apex).
+        self._folded: dict[str, list[_Candidate]] = {}
         self._projects = projects or ProjectMap()
         self._origins = origins or {}
         self.contexts: dict[str, RefContext] = {}
@@ -237,13 +249,14 @@ class SchemaIndex:
                 namespace,
                 tuple(str(u) for u in usings) if isinstance(usings, list) else (),
                 project,
+                data.get("x-language") in CASE_INSENSITIVE_LANGUAGES,
             )
             title = data.get("title")
             if isinstance(title, str) and title:
+                candidate = _Candidate(path, title, namespace, project)
                 self._by_name.setdefault(title, set()).add(path)
-                self._candidates.setdefault(title, []).append(
-                    _Candidate(path, title, namespace, project)
-                )
+                self._candidates.setdefault(title, []).append(candidate)
+                self._folded.setdefault(title.casefold(), []).append(candidate)
 
     def _project(self, schema_path: str) -> str | None:
         origin = self._origins.get(schema_path)
@@ -264,9 +277,24 @@ class SchemaIndex:
         if "<" in name:
             return None
         short = name.rsplit(".", 1)[-1]
-        candidates = self._candidates.get(short, [])
-        if "." in name:  # nom qualifié : la fin du nom complet doit correspondre
-            candidates = [c for c in candidates if f"{c.namespace}.{c.title}".endswith(name)]
+        if context.ignore_case:
+            candidates = self._folded.get(short.casefold(), [])
+            if "." in name:
+                # Le nom qualifié entier, ou sa fin à partir d'un point : `ase.Lot` ne
+                # vise pas `Database.Lot`.
+                wanted = name.casefold()
+                candidates = [
+                    c
+                    for c in candidates
+                    if (full := f"{c.namespace}.{c.title}".casefold()) == wanted
+                    or full.endswith(f".{wanted}")
+                ]
+            else:
+                candidates = [c for c in candidates if not c.namespace]
+        else:
+            candidates = self._candidates.get(short, [])
+            if "." in name:  # nom qualifié : la fin du nom complet doit correspondre
+                candidates = [c for c in candidates if f"{c.namespace}.{c.title}".endswith(name)]
         if len(candidates) <= 1:
             return candidates[0].path if candidates else None
         if context.project is not None:

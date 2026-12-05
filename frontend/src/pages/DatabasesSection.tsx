@@ -1,13 +1,31 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { useSearchParams } from 'react-router-dom'
 import { api } from '../apiClient'
-import type { DbEngineSpec } from '../apiClient'
+import type { DbConnectionItem, DbEngineSpec } from '../apiClient'
 import { errorMessages } from '../errors'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { ConnectionStatus } from '../components/ConnectionStatus'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
+import {
+  SF_MODE_USER,
+  SalesforcePopup,
+  clearSalesforceDraft,
+  readSalesforceDraft,
+  salesforceNavigation,
+  salesforceReturnError,
+} from './SalesforcePopup'
+import type { SalesforceDraft } from './SalesforcePopup'
+
+const SALESFORCE = 'salesforce'
+// Jeton de rafraîchissement révoqué ou expiré côté Salesforce : il faut se reconnecter.
+const SF_TOKEN_REVOKED = 'sf_token_revoked'
+
+function isSalesforceUser(c: DbConnectionItem): boolean {
+  return c.engine === SALESFORCE && c.details?.mode === SF_MODE_USER
+}
 
 function engineName(t: (k: string) => string, e: string): string {
   return t(`dbEngine_${e}`)
@@ -253,6 +271,30 @@ export function DatabasesSection() {
   const [popupEngine, setPopupEngine] = useState<DbEngineSpec | null>(null)
   const [deleting, setDeleting] = useState('')
   const [alsoDeleteSecret, setAlsoDeleteSecret] = useState(false)
+  // Retour du parcours OAuth Salesforce (ticket 8f6ce237) : `sf_connected` (la connexion
+  // enregistrée) ou `sf_error` (un code) dans l'adresse. Lu une fois, puis retiré. Sur un
+  // refus, la popup se rouvre avec la saisie d'avant le départ et le message.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const sfConnected = searchParams.get('sf_connected')
+  const sfError = searchParams.get('sf_error')
+  const [sfDraft] = useState<SalesforceDraft | null>(() => (sfError ? readSalesforceDraft() : null))
+  const [sfReturnOpen, setSfReturnOpen] = useState(Boolean(sfError))
+  const sectionRef = useRef<HTMLElement>(null)
+  const dismissSfReturn = () => {
+    const next = new URLSearchParams(searchParams)
+    next.delete('sf_connected')
+    next.delete('sf_error')
+    setSearchParams(next, { replace: true })
+    setSfReturnOpen(false)
+    clearSalesforceDraft()
+  }
+  useEffect(() => {
+    // Connexion enregistrée : la saisie gardée pour l'aller-retour n'a plus d'objet.
+    if (sfConnected) clearSalesforceDraft()
+    // Le résultat s'affiche dans cette section, plus bas dans la page : on y amène.
+    // `scrollIntoView` manque dans certains environnements (tests) : sans lui, rien.
+    if (sfConnected || sfError) sectionRef.current?.scrollIntoView?.({ block: 'start' })
+  }, [sfConnected, sfError])
 
   const list = useQuery({ queryKey: ['db-connections'], queryFn: api.listDbConnections })
   const engines = useQuery({ queryKey: ['db-engines'], queryFn: api.listDbEngines })
@@ -266,6 +308,11 @@ export function DatabasesSection() {
   const closePopup = () => setPopupEngine(null)
 
   const test = useMutation({ mutationFn: (id: string) => api.testDbConnection(id), onSuccess: invalidate })
+  const reconnect = useMutation({
+    mutationFn: (id: string) => api.startSalesforceOAuth({ reconnect: id }),
+    onSuccess: (res) => salesforceNavigation.go(res.url),
+    onError,
+  })
   const remove = useMutation({
     mutationFn: ({ id, deleteSecret }: { id: string; deleteSecret: boolean }) => api.deleteDbConnection(id, deleteSecret),
     onSuccess: async () => {
@@ -283,9 +330,14 @@ export function DatabasesSection() {
     engineName(t, e.engine).toLowerCase().includes(menuSearch.toLowerCase()),
   )
   const connections = list.data?.connections ?? []
+  const salesforceSpec = engineSpecs.find((e) => e.engine === SALESFORCE)
+  const connectedRow = sfConnected ? connections.find((c) => c.id === sfConnected) : undefined
+  // Refus au retour d'une **reconnexion** (pas de saisie gardée) : le message suffit.
+  const sfReturnMessage = sfError ? salesforceReturnError(t, sfError) : ''
+  const reopenSalesforce = sfReturnOpen && sfDraft !== null && salesforceSpec !== undefined && !popupEngine
 
   return (
-    <section className="page-section">
+    <section className="page-section" ref={sectionRef}>
       <div className="section-head">
         <h2 className="section-title">{t('databasesList')}</h2>
         <div className="menu-anchor">
@@ -316,6 +368,7 @@ export function DatabasesSection() {
                       className="menu-item"
                       onClick={() => {
                         setMessages([])
+                        if (sfError || sfConnected) dismissSfReturn()
                         setPopupEngine(e)
                         setMenuOpen(false)
                         setMenuSearch('')
@@ -331,8 +384,44 @@ export function DatabasesSection() {
         </div>
       </div>
       <ErrorList messages={messages} />
+      {sfConnected ? (
+        <div className="stack-tight" role="group" aria-label={t('sfReturnGroup')}>
+          <p role="status" className="info-note">
+            {connectedRow
+              ? t('sfConnected', { label: connectedRow.label, user: connectedRow.identity })
+              : t('sfConnectedUnknown')}
+          </p>
+          <div className="row">
+            <button type="button" className="btn-link" onClick={dismissSfReturn}>
+              {t('close')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {sfError && !reopenSalesforce && sfReturnOpen ? (
+        <div className="stack-tight" role="group" aria-label={t('sfReturnGroup')}>
+          <ErrorList messages={[sfReturnMessage]} />
+          <div className="row">
+            <button type="button" className="btn-link" onClick={dismissSfReturn}>
+              {t('close')}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
-      {popupEngine ? (
+      {reopenSalesforce ? (
+        <SalesforcePopup
+          spec={salesforceSpec}
+          onClose={dismissSfReturn}
+          invalidate={invalidate}
+          draft={sfDraft}
+          returnError={sfReturnMessage}
+        />
+      ) : null}
+      {popupEngine && popupEngine.engine === SALESFORCE ? (
+        <SalesforcePopup spec={popupEngine} onClose={closePopup} invalidate={invalidate} />
+      ) : null}
+      {popupEngine && popupEngine.engine !== SALESFORCE ? (
         <DbEnginePopup key={popupEngine.engine} spec={popupEngine} onClose={closePopup} invalidate={invalidate} />
       ) : null}
 
@@ -358,11 +447,22 @@ export function DatabasesSection() {
                     {c.label}
                     <div className="mono muted small">{c.slug}</div>
                   </td>
-                  <td>{engineName(t, c.engine)}</td>
                   <td>
+                    {engineName(t, c.engine)}
+                    {c.engine === SALESFORCE && c.details?.mode ? (
+                      <div className="muted small">{t(`sfMode_${c.details.mode}`)}</div>
+                    ) : null}
+                  </td>
+                  <td>
+                    {c.engine === SALESFORCE && (c.details?.org_name || c.details?.org_id) ? (
+                      <div>
+                        {c.details.org_name || t('sfOrgUnnamed')}
+                        {c.details.org_id ? <span className="mono muted small"> {c.details.org_id}</span> : null}
+                      </div>
+                    ) : null}
                     <code>{c.target}</code>
                   </td>
-                  <td>{c.identity}</td>
+                  <td>{c.engine === SALESFORCE ? t('sfCollectsAs', { user: c.identity }) : c.identity}</td>
                   <td>{c.server_version}</td>
                   <td>
                     <ConnectionStatus status={c.last_status} errorCode={c.last_error_code} />
@@ -379,6 +479,20 @@ export function DatabasesSection() {
                       >
                         {t('test')}
                       </BusyButton>
+                      {isSalesforceUser(c) && c.last_error_code === SF_TOKEN_REVOKED ? (
+                        <BusyButton
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          busy={reconnect.isPending && reconnect.variables === c.id}
+                          busyText={t('sfConnecting')}
+                          onClick={() => {
+                            setMessages([])
+                            reconnect.mutate(c.id)
+                          }}
+                        >
+                          {t('sfReconnect')}
+                        </BusyButton>
+                      ) : null}
                       {deleting === c.id ? (
                         <div className="stack stack-tight">
                           {c.secret_used_by_others > 0 ? (

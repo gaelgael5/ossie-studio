@@ -12,6 +12,7 @@ destructif, confirmé par le client), puis la redépose.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,13 +24,21 @@ from ossie_studio.contrats.format import (
     default_filename,
     deposit_version,
     read_contract,
+    received_format,
     remove_version,
 )
+from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
+from ossie_studio.contrats.schemas import deposit_schema_version
+from ossie_studio.contrats.url_contract import UrlChoice, is_html, read_contract_url
+from ossie_studio.contrats.url_fetch import UrlFetchError, fetch
 from ossie_studio.mcp_surface.branch import BranchArgs
 from ossie_studio.mcp_surface.core import PrimitiveContext, PrimitiveError
 from ossie_studio.mcp_surface.source_writes import _changed, _snapshot
 from ossie_studio.mcp_surface.writes import open_for_write
 from ossie_studio.spaces.workdir import WorkdirError
+
+# Même borne que la version d'un contrat déposée à l'écran (`api/contrats.py`).
+MAX_URL_BYTES = 5_000_000
 
 _CONTRACT_KEY = (
     "Key of the contract in the Contracts space (list_documents, document type 'contrat')."
@@ -121,3 +130,84 @@ async def remove_contract(ctx: PrimitiveContext, args: ContractVersionArgs) -> d
         return {}
 
     return await _write(ctx, args, f"retire la version {name} du contrat {key}", remove)
+
+
+# --- Version par URL (ticket 61508122) -----------------------------------------------------
+
+
+class DepositFromUrlArgs(ContractVersionArgs):
+    url: str = Field(
+        description=(
+            "URL of the contract file (or of a Swagger UI page that loads a single contract), "
+            "read directly by the server, without authentication. A protected URL (sign-in "
+            "portal, 401/403, HTML page) is refused and nothing is written: only a person can "
+            "open it in a browser and deposit the file."
+        )
+    )
+    schema_key: str = Field(
+        default="",
+        description=(
+            "Key of an additional schema of the contract (declared in its manifest, "
+            "'schemas'): the URL is then read as a version of this schema, not of the contract."
+        ),
+    )
+
+
+async def _read_url(url: str, for_schema: bool) -> tuple[str, str, bytes]:
+    """L'URL lue par le serveur (lecture protégée de `contrats/url_fetch.py`) : l'URL qui a
+    rendu le fichier, un nom de fichier, les octets. PrimitiveError : protégée, injoignable,
+    choix d'une page Swagger UI, pas un contrat. Un schéma n'a pas de page Swagger UI."""
+    try:
+        if for_schema:
+            answer = await fetch(url, MAX_URL_BYTES)
+            if is_html(answer):
+                raise UrlFetchError("contract_url_protected", answer.url)
+            return answer.url, "", answer.body
+        found = await read_contract_url(url, MAX_URL_BYTES)
+    except UrlFetchError as exc:
+        raise PrimitiveError(exc.code, detail=exc.detail) from None
+    if isinstance(found, UrlChoice):
+        raise PrimitiveError(
+            "contract_url_choice_required", choices=[c.url for c in found.candidates]
+        )
+    # Un Swagger 2.0 est reconnu : `deposit_version` le convertit (ticket 88b24cc4).
+    if received_format(found.filename, found.content) is None:
+        raise PrimitiveError("contract_url_not_contract", detail=found.url)
+    return found.url, found.filename, found.content
+
+
+async def deposit_contract_from_url(
+    ctx: PrimitiveContext, args: DepositFromUrlArgs
+) -> dict[str, Any]:
+    """Déclare une version par URL et la lit tout de suite (lecture directe) : la copie est
+    écrite dans le contrat avec son URL et sa date, comme « Ajouter par URL » à l'écran. Le
+    parcours « Ouvrir » puis dépôt d'un portail SSO reste humain (ticket 61508122). Comme
+    `deposit_contract`, ne remplace jamais une version existante."""
+    key, name, schema = args.contrat.strip(), args.version.strip(), args.schema_key.strip()
+    url, filename, content = await _read_url(args.url, bool(schema))
+    fetched_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def deposit(root: Path) -> dict[str, Any]:
+        contract = read_contract(root, key)
+        if contract is None:
+            raise ContractError("contract_not_found", key)
+        if schema:
+            found = contract.schema(schema)
+            if found is None:
+                raise ContractError("contract_schema_not_found", schema)
+            if found.version(name) is not None:
+                raise ContractError("contract_schema_version_taken", name)
+            extension = next(iter(SCHEMA_FORMATS.get(found.format, {})), ".txt")
+            deposit_schema_version(
+                root, key, schema, name, f"schema{extension}", content,
+                url=url, fetched_at=fetched_at,
+            )  # fmt: skip
+            return {"contract": {"key": key, "schema": schema, "version": name, "url": url}}
+        if contract.version(name) is not None:
+            raise ContractError("contract_version_taken", name)
+        deposit_version(root, key, name, filename, content, url=url, fetched_at=fetched_at)
+        return {"contract": {"key": key, "version": name, "url": url, "recupere_le": fetched_at}}
+
+    what = f"du schéma {schema} " if schema else ""
+    intent = f"ajoute la version {name} {what}du contrat {key} par URL"
+    return await _write(ctx, args, intent, deposit)

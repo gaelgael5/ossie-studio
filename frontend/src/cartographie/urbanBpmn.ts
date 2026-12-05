@@ -33,6 +33,8 @@ export interface BpmnElement extends HTMLElement {
   readOnly: boolean
   loadXml: (xml: string, options?: { references?: CartoBpmnObject[] }) => Promise<{ warnings: unknown[] }>
   save: () => Promise<{ xml: string }>
+  /** Le dessin courant en SVG (bpmn-js `saveSVG`, styles en ligne) : export, ticket 9a7e6794. */
+  exportSvg: () => Promise<string>
 }
 
 /** Chargé une fois pour toute la page. */

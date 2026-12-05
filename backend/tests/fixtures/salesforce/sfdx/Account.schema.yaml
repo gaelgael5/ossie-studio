@@ -1,0 +1,33 @@
+$id: Account.schema.yaml
+properties:
+  Code_client__c:
+    description: Code du client dans la comptabilité.
+    maxLength: 20
+    type: string
+    x-sf-external-id: true
+    x-sf-label: Code client
+    x-sf-type: text
+  Segment__c:
+    enum:
+    - PME
+    - ETI
+    - Grand compte
+    type: string
+    x-sf-label: Segment
+    x-sf-restricted: true
+    x-sf-type: picklist
+    x-sf-values:
+    - label: PME
+      value: PME
+    - label: ETI
+      value: ETI
+    - label: Grand compte
+      value: Grand compte
+title: Account
+type: object
+x-engine: salesforce
+x-kind: sobject
+x-sf-family: standard
+x-sf-partial: true
+x-unique-keys:
+- - Code_client__c

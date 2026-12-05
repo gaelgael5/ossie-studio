@@ -20,14 +20,21 @@ GIT_TYPE = "git"
 # Les types « base » partagent la même forme de paramètres ; le type vaut le
 # moteur de la connexion choisie.
 DB_TYPES = ("postgres", "sqlserver", "snowflake")
+# Une org Salesforce, lue par une connexion Salesforce (ticket 8ee7db0e) : tous ses
+# objets, sans filtre — le tri se fait en curation.
+SALESFORCE_TYPE = "salesforce"
 # Le dépôt de contrats a quitté les Sources pour l'espace Contrats (ticket e3ea0336) :
 # une source `openapi` encore présente est signalée « type inconnu », sans plantage.
-SOURCE_TYPES = (GIT_TYPE, *DB_TYPES)
+SOURCE_TYPES = (GIT_TYPE, *DB_TYPES, SALESFORCE_TYPE)
 
 # Clés autorisées, par type. Toute autre clé est refusée (manifeste strict).
 _GIT_KEYS = {"repository", "branch", "directories", "parsers", "exclusions"}
 # `relation_profiles` : profils de relations virtuelles choisis (ticket b5f333b4).
 _DB_KEYS = {"database", "schemas", "exclusions", "relation_profiles"}
+# `quota_reserve_percent` : part du quota quotidien d'appels d'API à laisser à l'org
+# (la collecte s'arrête quand il en reste moins) ; `record_type_values` : lire, par
+# record type, les valeurs de picklist autorisées. Aucune clé ne filtre les objets.
+_SALESFORCE_KEYS = {"quota_reserve_percent", "record_type_values"}
 _TOP_KEYS = {"version", "slug", "label", "type", "connection", "parameters", "triage"}
 
 # Correspondance version 1 (française) → version 2 (anglaise). Seules les clés
@@ -113,6 +120,8 @@ def _validate(data: dict[str, Any]) -> list[str]:
         errors += _validate_git_params(params)
     elif source_type in DB_TYPES:
         errors += _validate_db_params(params)
+    elif source_type == SALESFORCE_TYPE:
+        errors += _validate_salesforce_params(params)
 
     errors += validate_tri_rules(data.get("triage"))
     return errors
@@ -148,6 +157,19 @@ def _validate_db_params(params: dict[str, Any]) -> list[str]:
     for key in ("schemas", "exclusions", "relation_profiles"):
         if key in params and _str_list(params[key]) is None:
             errors.append(f"{key}_invalid")
+    return errors
+
+
+def _validate_salesforce_params(params: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    errors += [f"unknown_key:parameters.{k}" for k in sorted(set(params) - _SALESFORCE_KEYS)]
+    reserve = params.get("quota_reserve_percent")
+    if "quota_reserve_percent" in params and (
+        isinstance(reserve, bool) or not isinstance(reserve, int) or not 0 <= reserve <= 100
+    ):
+        errors.append("quota_reserve_percent_invalid")
+    if "record_type_values" in params and not isinstance(params["record_type_values"], bool):
+        errors.append("record_type_values_invalid")
     return errors
 
 

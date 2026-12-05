@@ -1,0 +1,53 @@
+entryPoint:
+  kind: task
+methods:
+- name: execute
+  parameters:
+  - name: contexte
+    schema:
+      x-unresolved-type: Database.BatchableContext
+    type: Database.BatchableContext
+  - name: factures
+    schema:
+      items:
+        $ref: Facture__c.schema.yaml
+      type: array
+    type: List<facture__c>
+  source:
+    file: force-app/main/default/classes/RelanceBatch.cls
+    line: 9
+  visibility: public
+- name: execute
+  parameters:
+  - name: contexte
+    schema:
+      x-unresolved-type: SchedulableContext
+    type: SchedulableContext
+  source:
+    file: force-app/main/default/classes/RelanceBatch.cls
+    line: 13
+  visibility: public
+- name: finish
+  parameters:
+  - name: contexte
+    schema:
+      x-unresolved-type: Database.BatchableContext
+    type: Database.BatchableContext
+  source:
+    file: force-app/main/default/classes/RelanceBatch.cls
+    line: 17
+  visibility: public
+- name: start
+  parameters:
+  - name: contexte
+    schema:
+      x-unresolved-type: Database.BatchableContext
+    type: Database.BatchableContext
+  returns:
+    schema:
+      x-unresolved-type: Database.QueryLocator
+    type: Database.QueryLocator
+  source:
+    file: force-app/main/default/classes/RelanceBatch.cls
+    line: 5
+  visibility: public

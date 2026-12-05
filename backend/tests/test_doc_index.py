@@ -65,6 +65,7 @@ def test_objet_et_relation() -> None:
             "cible": "DOC-01",
             "excerpt": "",
             "properties": [],
+            "tags": [],
         },
     }
 

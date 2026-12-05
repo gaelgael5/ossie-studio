@@ -18,7 +18,7 @@ from ossie_studio.deps import ConnDep, bootstrap_is_done, get_current_user
 from ossie_studio.errors import ApiError
 from ossie_studio.models import OidcConnector
 from ossie_studio.oidc.forms import email_domain
-from ossie_studio.oidc.service import db_connectors_for_domain, db_list_connectors
+from ossie_studio.oidc.service import db_connectors_for_domain, db_list_unrouted_connectors
 from ossie_studio.profiles.service import load_capabilities, load_capabilities_by_space
 from ossie_studio.users.service import (
     LEGACY_CULTURES,
@@ -140,9 +140,10 @@ async def logout(request: Request) -> dict[str, bool]:
 
 @router.get("/auth/connectors")
 async def public_connectors(conn: ConnDep) -> list[dict[str, str]]:
-    """Connecteurs proposés sur l'écran de connexion : libellé seulement,
-    jamais de secret."""
-    connectors = await db_list_connectors(conn)
+    """Connecteurs proposés sur l'écran de connexion : libellé seulement, jamais de
+    secret, et jamais un connecteur qui a un domaine (ticket 4cdd787d : il se choisit
+    par l'adresse saisie, jamais dans la liste)."""
+    connectors = await db_list_unrouted_connectors(conn)
     return [_public(c) for c in connectors]
 
 
@@ -157,7 +158,8 @@ async def analyze_login_email(conn: ConnDep, body: EmailBody) -> dict[str, objec
 
     - domaine inconnu → « password », que le compte existe ou non : l'écran ne
       doit pas révéler qui a un compte (l'erreur reste générique à la saisie du
-      mot de passe) ;
+      mot de passe) ; avec la liste des connecteurs SANS domaine (ticket 4cdd787d),
+      la même pour toutes les adresses ;
     - domaine d'un connecteur, compte sans mot de passe local → « oidc » ;
     - domaine d'un connecteur ET compte avec mot de passe local (ex. le premier
       administrateur) → « password_oidc » : formulaire du mot de passe, avec les
@@ -169,7 +171,8 @@ async def analyze_login_email(conn: ConnDep, body: EmailBody) -> dict[str, objec
     """
     connectors = await db_connectors_for_domain(conn, email_domain(body.email))
     if not connectors:
-        return {"next": "password", "connectors": []}
+        listed = await db_list_unrouted_connectors(conn)
+        return {"next": "password", "connectors": [_public(c) for c in listed]}
     user = await db_get_user_by_email(conn, body.email.strip())
     has_password = user is not None and bool(user.password_hash)
     return {

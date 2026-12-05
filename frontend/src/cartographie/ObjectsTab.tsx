@@ -9,6 +9,8 @@ import { shortDate } from './dates'
 import { RelateDialog } from './RelateDialog'
 import { ColumnCell, ColumnsMenu, DisplayIcons, FilterChips, FilterEditor, choices, useObjectColumns } from './ObjectFilters'
 import { type Condition, asCondition, compareColumn, filterObjects, prune, rawValue } from './objectFilters'
+import { ImportedBadge } from './ImportedBadge'
+import { ObjectTagBadges } from './ObjectTagsSection'
 
 // Onglet Objets de la Cartographie (ticket 6f71bcba) : les objets de l'espace en
 // vignettes, hors relations par défaut, avec une barre de filtre (nom ou clé, type
@@ -113,7 +115,11 @@ export function ObjectsTab({
   const [params, setParams] = useSearchParams()
   const search = params.get('q') ?? ''
   const type = params.get('type') ?? ''
-  const setFilter = (key: 'q' | 'type', value: string) => {
+  // Origine (ticket 3a6ab906) : « importes » ou « main » ; vide : tous.
+  const origin = params.get('origine') ?? ''
+  // Tag gouverné (ticket 77a27410) : seuls les objets qui le portent ; vide : tous.
+  const tagFilter = params.get('tag') ?? ''
+  const setFilter = (key: 'q' | 'type' | 'origine' | 'tag', value: string) => {
     const next = new URLSearchParams(params)
     if (value) next.set(key, value)
     else next.delete(key)
@@ -174,7 +180,16 @@ export function ObjectsTab({
   const elementTypes = types.filter((ty) => !relationTypes.has(ty.archimate))
   const needle = asciiLower(search.trim())
   const pool = type === RELATIONS_FILTER ? relations : type ? elements.filter((o) => o.type === type) : elements
-  const searched = pool.filter((o) => !needle || asciiLower(`${o.name} ${o.key}`).includes(needle))
+  const imported = (o: CartoObjectSummary) => (o.imported_by ?? []).length > 0
+  const searched = pool.filter(
+    (o) =>
+      (!needle || asciiLower(`${o.name} ${o.key}`).includes(needle)) &&
+      (origin === '' || (origin === 'importes' ? imported(o) : !imported(o))) &&
+      (tagFilter === '' || (o.tags ?? []).includes(tagFilter)),
+  )
+  // Les tags proposés au filtre : ceux que portent les objets (pas tout le vocabulaire,
+  // qui donnerait des choix vides) ; le tag choisi reste proposé même s'il n'en a plus.
+  const tagChoices = [...new Set([...objects.flatMap((o) => o.tags ?? []), ...(tagFilter ? [tagFilter] : [])])].sort()
   const matching = filterObjects(searched, filters, values)
   const sorted = [...matching].sort((a, b) => {
     if (columnSort && display === 'list') {
@@ -235,6 +250,41 @@ export function ObjectsTab({
               <option value={RELATIONS_FILTER}>{t('cartoLayerRelations')}</option>
             </select>
           </label>
+          <label className="carto-filter-group">
+            <span className="carto-filter-label">{t('cartoOrigin')}</span>
+            <select
+              className="select"
+              value={origin}
+              onChange={(e) => {
+                setFilter('origine', e.target.value)
+                setShown(PAGE)
+              }}
+            >
+              <option value="">{t('cartoOrigin_all')}</option>
+              <option value="importes">{t('cartoOrigin_imported')}</option>
+              <option value="main">{t('cartoOrigin_manual')}</option>
+            </select>
+          </label>
+          {tagChoices.length > 0 ? (
+            <label className="carto-filter-group">
+              <span className="carto-filter-label">{t('cartoTagFilter')}</span>
+              <select
+                className="select"
+                value={tagFilter}
+                onChange={(e) => {
+                  setFilter('tag', e.target.value)
+                  setShown(PAGE)
+                }}
+              >
+                <option value="">{t('cartoTagFilter_all')}</option>
+                {tagChoices.map((tag) => (
+                  <option key={tag} value={tag}>
+                    {tag}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <label className="carto-filter-group">
             <span className="carto-filter-label">{t('cartoSort')}</span>
             <select className="select" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
@@ -426,6 +476,8 @@ function ObjectTable({
                 </Link>
                 {o.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
                 {o.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
+                <ImportedBadge imports={o.imported_by} />
+                <ObjectTagBadges tags={o.tags} />
               </td>
               <td>
                 <span className="row carto-list-type">
@@ -481,10 +533,12 @@ function ObjectCard({
         <span className="mono muted small">{object.type_title}</span>
         {object.state === 'created' ? <span className="badge carto-badge-new">{t('cartoNew')}</span> : null}
         {object.state === 'modified' ? <span className="badge badge-warn">{t('cartoUnpublished')}</span> : null}
+        <ImportedBadge imports={object.imported_by} />
       </div>
       <h2 className="carto-card-title">{object.name}</h2>
       <span className="pill carto-key">{object.key}</span>
       {object.excerpt ? <p className="carto-excerpt">{object.excerpt}</p> : null}
+      <ObjectTagBadges tags={object.tags} />
       {object.properties.length > 0 ? (
         <div className="carto-chips">
           {object.properties.map((p) => (

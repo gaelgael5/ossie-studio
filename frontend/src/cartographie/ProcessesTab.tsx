@@ -11,6 +11,7 @@ import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { cartoObjectPath } from './ObjectsTab'
 import { ProcessPreview } from './ProcessPreview'
+import { DiagramExportDialog, renderProcessSvg } from './DiagramExport'
 import { AttachableTypes, useTypesAccepting } from './detailStandards'
 
 // Écran Processus de la Cartographie, ouvert par le menu « Cartographie ▾ » (epic
@@ -52,6 +53,7 @@ export function ProcessesTab({
   const [search, setSearch] = useState('')
   const [attachment, setAttachment] = useState<Attachment>('all')
   const [pool, setPool] = useState('')
+  const [exporting, setExporting] = useState<CartoProcessSummary | null>(null)
   const remove = useMutation({
     mutationFn: (key: string) => api.deleteCartoProcess(spaceId, branchId, key),
     onSuccess: async () => {
@@ -112,6 +114,17 @@ export function ProcessesTab({
         </div>
       </div>
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+      {exporting ? (
+        <DiagramExportDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          kind="processus"
+          diagramKey={exporting.key}
+          name={exporting.name}
+          renderSvg={renderProcessSvg}
+          onClose={() => setExporting(null)}
+        />
+      ) : null}
       {processes.length > 0 && shown.length === 0 ? <p className="empty-note">{t('cartoProcessesNone')}</p> : null}
       {processes.length === 0 && !editable ? <p className="empty-note">{t('cartoProcessesEmpty')}</p> : null}
       <div className="carto-grid carto-model-grid">
@@ -124,6 +137,7 @@ export function ProcessesTab({
             onDelete={editable ? () => remove.mutate(p.key) : null}
             onTheme={onTheme ? () => onTheme({ type: 'processus', id: p.key }, p.name) : null}
             onAttach={editable ? () => onAttach(p) : null}
+            onExport={() => setExporting(p)}
           />
         ))}
         {editable ? (
@@ -148,6 +162,7 @@ function ProcessCard({
   onDelete,
   onTheme,
   onAttach,
+  onExport,
 }: {
   process: CartoProcessSummary
   accepting: CartoTypeSummary[] | undefined
@@ -155,6 +170,8 @@ function ProcessCard({
   onDelete: (() => void) | null
   onTheme: (() => void) | null
   onAttach: (() => void) | null
+  /** « Exporter… » (ticket 9a7e6794) : toujours au menu, l'export n'écrit rien. */
+  onExport: () => void
 }) {
   const { t, i18n } = useTranslation()
   const [menu, setMenu] = useState<'closed' | 'open' | 'confirm'>('closed')
@@ -206,8 +223,7 @@ function ProcessCard({
           <span className="mono muted small carto-model-author">{dates?.updated_by ?? ''}</span>
         )}
         <span className="carto-model-actions">
-          {onDelete || onTheme ? (
-            <button
+          <button
               type="button"
               className="btn btn-sm"
               aria-label={t('cartoProcessMenu')}
@@ -216,15 +232,25 @@ function ProcessCard({
             >
               {'…'}
             </button>
-          ) : null}
           <Link to={cartoProcessPath(process.key)} className="btn btn-sm btn-primary">
             {t('cartoModelOpen')}
           </Link>
         </span>
-        {(onDelete || onTheme) && menu !== 'closed' ? (
+        {menu !== 'closed' ? (
           <div className="carto-model-menu" role="menu">
             {menu === 'open' ? (
               <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setMenu('closed')
+                    onExport()
+                  }}
+                >
+                  {t('exportMenu')}
+                </button>
                 {onTheme ? (
                   <button
                     type="button"

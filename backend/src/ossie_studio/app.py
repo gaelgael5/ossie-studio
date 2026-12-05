@@ -32,14 +32,24 @@ from ossie_studio.api.cartographie import router as api_cartographie_router
 from ossie_studio.api.cartographie_decisions import router as api_cartographie_decisions_router
 from ossie_studio.api.cartographie_imports import router as api_cartographie_imports_router
 from ossie_studio.api.cartographie_liaisons import router as api_cartographie_liaisons_router
+from ossie_studio.api.cartographie_model_export import (
+    router as api_cartographie_model_export_router,
+)
 from ossie_studio.api.cartographie_models import router as api_cartographie_models_router
 from ossie_studio.api.cartographie_object_columns import (
     router as api_cartographie_object_columns_router,
 )
+from ossie_studio.api.cartographie_object_tags import router as api_cartographie_object_tags_router
 from ossie_studio.api.cartographie_objects import router as api_cartographie_objects_router
+from ossie_studio.api.cartographie_process_export import (
+    router as api_cartographie_process_export_router,
+)
 from ossie_studio.api.cartographie_processes import router as api_cartographie_processes_router
 from ossie_studio.api.cartographie_referentiels import (
     router as api_cartographie_referentiels_router,
+)
+from ossie_studio.api.cartographie_sequence_export import (
+    router as api_cartographie_sequence_export_router,
 )
 from ossie_studio.api.cartographie_sequences import router as api_cartographie_sequences_router
 from ossie_studio.api.classification_rules import (
@@ -56,6 +66,8 @@ from ossie_studio.api.companions_me import router as api_companions_me_router
 from ossie_studio.api.connections import router as api_connections_router
 from ossie_studio.api.contrats import router as api_contrats_router
 from ossie_studio.api.contrats_migrate import router as api_contrats_migrate_router
+from ossie_studio.api.contrats_schemas import router as api_contrats_schemas_router
+from ossie_studio.api.contrats_url import router as api_contrats_url_router
 from ossie_studio.api.credentials import router as api_credentials_router
 from ossie_studio.api.curation import router as api_curation_router
 from ossie_studio.api.curation_assets import router as api_curation_assets_router
@@ -86,12 +98,13 @@ from ossie_studio.api.referentiels import router as api_referentiels_router
 from ossie_studio.api.referentiels_read import router as api_referentiels_read_router
 from ossie_studio.api.relation_profiles import router as api_relation_profiles_router
 from ossie_studio.api.reviews import router as api_reviews_router
+from ossie_studio.api.salesforce_connections import router as api_salesforce_connections_router
 from ossie_studio.api.secrets import my_router as api_my_secrets_router
 from ossie_studio.api.secrets import router as api_secrets_router
 from ossie_studio.api.session import router as api_session_router
 from ossie_studio.api.shelf import router as api_shelf_router
 from ossie_studio.api.signup import router as api_signup_router
-from ossie_studio.api.signup_domain_rules import router as api_signup_domain_rules_router
+from ossie_studio.api.signup_configs import router as api_signup_configs_router
 from ossie_studio.api.signup_settings import router as api_signup_settings_router
 from ossie_studio.api.sources import router as api_sources_router
 from ossie_studio.api.sources import source_error_handler
@@ -103,6 +116,7 @@ from ossie_studio.api.tag_rules import router as api_tag_rules_router
 from ossie_studio.api.teams import router as api_teams_router
 from ossie_studio.api.themes import router as api_themes_router
 from ossie_studio.api.users import router as api_users_router
+from ossie_studio.api.welcome import router as api_welcome_router
 from ossie_studio.api_keys.service import db_purge_revoked_keys, resolve_api_key
 from ossie_studio.branch_watch.scheduler import BranchWatcher
 from ossie_studio.branch_watch.service import KnownCommits
@@ -308,11 +322,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_my_secrets_router)
     app.include_router(api_mail_router)
     app.include_router(api_signup_settings_router)
-    app.include_router(api_signup_domain_rules_router)
+    app.include_router(api_signup_configs_router)
     app.include_router(api_public_url_router)
     app.include_router(api_signup_router)
     app.include_router(api_oidc_router)
     app.include_router(api_connections_router)
+    # Avant le routeur des connexions de base : ses chemins fixes (`/salesforce/...`)
+    # ne doivent pas être pris pour un identifiant de connexion.
+    app.include_router(api_salesforce_connections_router)
     app.include_router(api_db_connections_router)
     app.include_router(api_spaces_router)
     app.include_router(api_branches_router)
@@ -320,8 +337,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_referentiels_router)
     app.include_router(api_cartographie_router)
     app.include_router(api_cartographie_objects_router)
+    app.include_router(api_cartographie_object_tags_router)
+    app.include_router(api_cartographie_sequence_export_router)
+    app.include_router(api_cartographie_process_export_router)
     app.include_router(api_cartographie_object_columns_router)
     app.include_router(api_cartographie_referentiels_router)
+    app.include_router(api_cartographie_model_export_router)
     app.include_router(api_cartographie_models_router)
     app.include_router(api_cartographie_processes_router)
     app.include_router(api_cartographie_decisions_router)
@@ -329,6 +350,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_cartographie_liaisons_router)
     app.include_router(api_contrats_router)
     app.include_router(api_contrats_migrate_router)
+    # Version par URL (ticket 88b24cc4).
+    app.include_router(api_contrats_url_router)
+    # Schémas complémentaires d'une opération (tickets 937bfcea, 91d29a37).
+    app.include_router(api_contrats_schemas_router)
     # Définitions d'entreprise, le glossaire métier (epic b4ec4298, ticket 2b3be079).
     app.include_router(api_definitions_router)
     app.include_router(api_documentation_router)
@@ -372,6 +397,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_domains_router)
     app.include_router(api_profiles_router)
     app.include_router(api_users_router)
+    app.include_router(api_welcome_router)
     app.include_router(api_teams_router)
     app.include_router(api_space_teams_router)
     app.include_router(api_credentials_router)

@@ -20,6 +20,10 @@ import { PickRawContractDialog } from './PickRawContractDialog'
 import { ContractDropZone, type PickedFile } from './ContractDropZone'
 import { ContratDocumentView, useInvalidateContrats as useInvalidate } from './ContratDocumentView'
 import { ContractTagsSection } from './ContractTagsSection'
+import { ContractOwnerSection } from './ContractOwnerSection'
+import { UrlVersionDialog } from './UrlVersionDialog'
+import { RefreshUrlVersion, UrlOrigin } from './UrlVersionParts'
+import { SchemasSection, scrollToSchemas } from './SchemasSection'
 
 // Fiche d'un contrat (ticket 872a2cd7) : ses versions (déposées, ou marquées depuis raw
 // avec leur source et leur chemin), « Déposer une version » sur le modèle de l'onglet
@@ -59,7 +63,9 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
   // `?document=<clé>` ouvre ce document (« Employé dans » d'une définition, ticket c56a976a).
   const [searchParams] = useSearchParams()
   const [shownDocument, setShownDocument] = useState<string | null>(searchParams.get(CONTRAT_DOCUMENT_PARAM))
-  const [depositing, setDepositing] = useState<{ name: string | null; file?: PickedFile } | null>(null)
+  // `url` : fichier récupéré après « Ouvrir » sur un contrat protégé (ticket 88b24cc4).
+  const [depositing, setDepositing] = useState<{ name: string | null; file?: PickedFile; url?: string } | null>(null)
+  const [addingUrl, setAddingUrl] = useState(false)
   const [pickingRaw, setPickingRaw] = useState(false)
   const [addingDocument, setAddingDocument] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -158,6 +164,7 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
               ))}
             </ul>
           ) : null}
+          <ContractOwnerSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <ContractTagsSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <VersionsSection
             spaceId={spaceId}
@@ -169,10 +176,12 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
             onDeposit={(name) => setDepositing({ name })}
             onDropFile={(file) => setDepositing({ name: null, file })}
             onPickRaw={() => setPickingRaw(true)}
+            onAddUrl={() => setAddingUrl(true)}
           />
           {shownVersion ? (
-            <VersionView spaceId={spaceId} branchId={branchId} contractKey={data.key} name={shownVersion} />
+            <VersionView spaceId={spaceId} branchId={branchId} contract={data} name={shownVersion} />
           ) : null}
+          <SchemasSection spaceId={spaceId} branchId={branchId} contract={data} editable={editable} />
           <FlowsSection contract={data} />
           <DocumentsSection
             spaceId={spaceId}
@@ -211,10 +220,27 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
               contract={data}
               replacing={depositing.name}
               initialFile={depositing.file}
+              url={depositing.url}
               onClose={() => setDepositing(null)}
               onDone={(name) => {
                 setDepositing(null)
                 setShownVersion(name)
+              }}
+            />
+          ) : null}
+          {addingUrl ? (
+            <UrlVersionDialog
+              spaceId={spaceId}
+              branchId={branchId}
+              contract={data}
+              onClose={() => setAddingUrl(false)}
+              onDone={(name) => {
+                setAddingUrl(false)
+                setShownVersion(name)
+              }}
+              onProtectedFile={(url, file) => {
+                setAddingUrl(false)
+                setDepositing({ name: null, file, url })
               }}
             />
           ) : null}
@@ -246,6 +272,7 @@ function VersionsSection({
   onDeposit,
   onDropFile,
   onPickRaw,
+  onAddUrl,
 }: {
   spaceId: string
   branchId: string
@@ -258,6 +285,8 @@ function VersionsSection({
   onDropFile: (file: PickedFile) => void
   /** « Choisir dans les raws » : une version qui renvoie à un contrat collecté. */
   onPickRaw: () => void
+  /** « Ajouter par URL » (ticket 88b24cc4). */
+  onAddUrl: () => void
 }) {
   const { t } = useTranslation()
   const invalidate = useInvalidate()
@@ -286,6 +315,9 @@ function VersionsSection({
             <button type="button" className="btn btn-sm" onClick={onPickRaw}>
               {t('contratPickRaw')}
             </button>
+            <button type="button" className="btn btn-sm" onClick={onAddUrl}>
+              {t('contratUrlAddButton')}
+            </button>
           </>
         ) : null}
       </div>
@@ -306,6 +338,9 @@ function VersionsSection({
               {contract.versions.map((v) => (
                 <VersionRow
                   key={v.name}
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  contractKey={contract.key}
                   version={v}
                   shown={shown === v.name}
                   downloadUrl={api.contratVersionDownloadUrl(spaceId, branchId, contract.key, v.name)}
@@ -327,6 +362,9 @@ function VersionsSection({
 }
 
 function VersionRow({
+  spaceId,
+  branchId,
+  contractKey,
   version,
   shown,
   downloadUrl,
@@ -338,6 +376,9 @@ function VersionRow({
   migrating,
   onMigrate,
 }: {
+  spaceId: string
+  branchId: string
+  contractKey: string
   version: ContratVersionItem
   shown: boolean
   downloadUrl: string
@@ -355,7 +396,9 @@ function VersionRow({
     <tr>
       <td className="mono">{version.name}</td>
       <td>
-        {version.origin === 'deposited' ? (
+        {version.url ? (
+          <UrlOrigin spaceId={spaceId} branchId={branchId} contractKey={contractKey} version={version} />
+        ) : version.origin === 'deposited' ? (
           t('contratOriginDeposited')
         ) : (
           <span>
@@ -363,6 +406,9 @@ function VersionRow({
             <span className="mono small">{version.path}</span>
           </span>
         )}
+        {version.original ? (
+          <div className="muted small">{t('contratSwaggerOriginal', { file: version.original })}</div>
+        ) : null}
         {version.problems.map((p) => (
           <div key={p.code} className="carto-model-warn small">
             {problemText(t, p)}
@@ -383,6 +429,9 @@ function VersionRow({
             <button type="button" className="btn btn-sm" onClick={onReplace}>
               {t('contratReplace')}
             </button>
+          ) : null}
+          {editable && version.url ? (
+            <RefreshUrlVersion spaceId={spaceId} branchId={branchId} contractKey={contractKey} version={version} onDepositFile={onReplace} />
           ) : null}
           {editable && version.origin === 'raw' ? (
             <BusyButton type="button" className="btn btn-sm" busy={migrating} busyText={t('contratMigrating')} onClick={onMigrate}>
@@ -414,15 +463,18 @@ function VersionRow({
 function VersionView({
   spaceId,
   branchId,
-  contractKey,
+  contract,
   name,
 }: {
   spaceId: string
   branchId: string
-  contractKey: string
+  contract: ContratDetail
   name: string
 }) {
   const { t } = useTranslation()
+  const contractKey = contract.key
+  // Une opération qui a des schémas complémentaires l'indique, avec un lien (ticket 91d29a37).
+  const schemaCount = (operation: string) => (contract.schemas ?? []).filter((s) => s.operation === operation).length
   const [tab, setTab] = useState<'readable' | 'text'>('readable')
   const version = useQuery({
     queryKey: ['contrat-version', spaceId, branchId, contractKey, name],
@@ -469,7 +521,18 @@ function VersionView({
           {showText ? (
             <CodeViewer value={data.text} label={`${contractKey} ${name}`} maxHeight={760} />
           ) : (
-            <ContractReadableView view={readable!} onOpenObject={() => undefined} />
+            <ContractReadableView
+              view={readable!}
+              onOpenObject={() => undefined}
+              schemaCount={schemaCount}
+              operationExtra={(operation) =>
+                schemaCount(operation) > 0 ? (
+                  <button type="button" className="btn btn-sm" onClick={() => scrollToSchemas(operation)}>
+                    {t('contratSchemaSee', { count: schemaCount(operation) })}
+                  </button>
+                ) : null
+              }
+            />
           )}
         </>
       ) : null}
@@ -483,6 +546,7 @@ function DepositDialog({
   contract,
   replacing,
   initialFile,
+  url,
   onClose,
   onDone,
 }: {
@@ -490,6 +554,8 @@ function DepositDialog({
   branchId: string
   contract: ContratDetail
   replacing: string | null
+  /** Fichier récupéré après « Ouvrir » (ticket 88b24cc4) : la version garde cette URL. */
+  url?: string
   /** Déjà choisi par glisser-déposer sur la fiche : analysé à l'ouverture. */
   initialFile?: PickedFile
   onClose: () => void
@@ -532,6 +598,7 @@ function DepositDialog({
         filename: file!.name,
         content: file!.content,
         replace: replaces,
+        ...(url ? { url } : {}),
       }),
     onSuccess: async () => {
       await invalidate()
@@ -548,6 +615,7 @@ function DepositDialog({
           <IconButton icon="close" label={t('close')} onClick={onClose} />
         </div>
         <p className="muted small">{t('contratDepositIntro', { format: t(`contratFormatLabel.${contract.format}`) })}</p>
+        {url ? <p className="muted small">{t('contratUrlKept', { url })}</p> : null}
         <ContractDropZone onFile={pick} />
         {file ? <p className="muted small mono">{file.name}</p> : null}
         <ErrorList messages={analyze.error ? errorMessages(t, analyze.error) : []} />
@@ -562,6 +630,7 @@ function DepositDialog({
               {analysis.operations !== undefined ? (
                 <p className="muted small">{t('contratDepositOperations', { count: analysis.operations })}</p>
               ) : null}
+              {analysis.converted_from ? <p className="muted small">{t('contratSwaggerConverted')}</p> : null}
               <label className="field">
                 <span>{t('contratVersionName')}</span>
                 <input

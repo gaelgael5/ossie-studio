@@ -11,6 +11,7 @@ import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { cartoObjectPath } from './ObjectsTab'
 import { SequencePreview } from './SequencePreview'
+import { DiagramExportDialog, renderSequenceSvg } from './DiagramExport'
 import { AttachableTypes, useTypesAccepting } from './detailStandards'
 
 // Écran Séquences de la Cartographie (epic « Cartographie — diagrammes de séquence »),
@@ -55,6 +56,7 @@ export function SequencesTab({
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
   const [attachment, setAttachment] = useState<Attachment>('all')
+  const [exporting, setExporting] = useState<CartoSequenceSummary | null>(null)
   const remove = useMutation({
     mutationFn: (key: string) => api.deleteCartoSequence(spaceId, branchId, key),
     onSuccess: async () => {
@@ -102,6 +104,17 @@ export function SequencesTab({
         </div>
       </div>
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
+      {exporting ? (
+        <DiagramExportDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          kind="sequences"
+          diagramKey={exporting.key}
+          name={exporting.name}
+          renderSvg={renderSequenceSvg}
+          onClose={() => setExporting(null)}
+        />
+      ) : null}
       {sequences.length > 0 && shown.length === 0 ? <p className="empty-note">{t('cartoSequencesNone')}</p> : null}
       {sequences.length === 0 && !editable ? <p className="empty-note">{t('cartoSequencesEmpty')}</p> : null}
       <div className="carto-grid carto-model-grid">
@@ -114,6 +127,7 @@ export function SequencesTab({
             onDelete={editable ? () => remove.mutate(s.key) : null}
             onTheme={onTheme ? () => onTheme({ type: 'sequence', id: s.key }, s.name) : null}
             onAttach={editable ? () => onAttach(s) : null}
+            onExport={() => setExporting(s)}
           />
         ))}
         {editable ? (
@@ -138,6 +152,7 @@ function SequenceCard({
   onDelete,
   onTheme,
   onAttach,
+  onExport,
 }: {
   sequence: CartoSequenceSummary
   accepting: CartoTypeSummary[] | undefined
@@ -145,6 +160,8 @@ function SequenceCard({
   onDelete: (() => void) | null
   onTheme: (() => void) | null
   onAttach: (() => void) | null
+  /** « Exporter… » (ticket d4cf683f) : toujours au menu, l'export n'écrit rien. */
+  onExport: () => void
 }) {
   const { t, i18n } = useTranslation()
   const [menu, setMenu] = useState<'closed' | 'open' | 'confirm'>('closed')
@@ -199,8 +216,7 @@ function SequenceCard({
           <span className="mono muted small carto-model-author">{dates?.updated_by ?? ''}</span>
         )}
         <span className="carto-model-actions">
-          {onDelete || onTheme ? (
-            <button
+          <button
               type="button"
               className="btn btn-sm"
               aria-label={t('cartoSequenceMenu')}
@@ -209,15 +225,25 @@ function SequenceCard({
             >
               {'…'}
             </button>
-          ) : null}
           <Link to={cartoSequencePath(sequence.key)} className="btn btn-sm btn-primary">
             {t('cartoModelOpen')}
           </Link>
         </span>
-        {(onDelete || onTheme) && menu !== 'closed' ? (
+        {menu !== 'closed' ? (
           <div className="carto-model-menu" role="menu">
             {menu === 'open' ? (
               <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setMenu('closed')
+                    onExport()
+                  }}
+                >
+                  {t('exportMenu')}
+                </button>
                 {onTheme ? (
                   <button
                     type="button"

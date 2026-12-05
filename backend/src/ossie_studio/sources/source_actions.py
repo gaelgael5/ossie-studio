@@ -33,8 +33,14 @@ from ossie_studio.connections.service import (
     resolve_connection_token,
 )
 from ossie_studio.crypto import CryptoService
+from ossie_studio.databases.base import DbEngineError
 from ossie_studio.databases.registry import get_engine
-from ossie_studio.databases.service import db_get_db_connection_by_slug
+from ossie_studio.databases.salesforce import SESSION_REFUSED, TOKEN_REVOKED
+from ossie_studio.databases.salesforce_service import open_session
+from ossie_studio.databases.service import (
+    db_get_db_connection_by_slug,
+    db_update_db_connection_status,
+)
 from ossie_studio.doc_index.queue import COLLECT, request_pass
 from ossie_studio.doc_index.store import ViewKey
 from ossie_studio.drafts.workdir import DraftWorkdir
@@ -51,12 +57,15 @@ from ossie_studio.sources.manifest import (
     DB_TYPES,
     GIT_TYPE,
     MANIFEST_VERSION,
+    SALESFORCE_TYPE,
+    SOURCE_TYPES,
     ManifestError,
     SourceManifest,
     manifest_from_mapping,
 )
 from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, is_valid_source_slug
 from ossie_studio.sources.progress import CollectProgress
+from ossie_studio.sources.salesforce_org import DEFAULT_RESERVE_PERCENT
 from ossie_studio.sources.scan_service import db_delete_scan_files, db_replace_scan_files
 from ossie_studio.sources.service import SourceEntry, list_sources, read_sources_tree
 from ossie_studio.sources.source_error import SourceError
@@ -75,7 +84,7 @@ def str_list(value: object) -> list[str] | None:
 
 
 def check_source_type(source_type: str) -> None:
-    if source_type not in (GIT_TYPE, *DB_TYPES):
+    if source_type not in SOURCE_TYPES:
         raise SourceError("invalid_request", 400, fields=["type_unknown"])
 
 
@@ -92,7 +101,7 @@ async def resolve_connection(
         if forge is None:
             raise SourceError("invalid_request", 400, fields=["connection_invalid"])
         return {"slug": forge.slug, "label": forge.label, "kind": "forge", "forge": forge.forge}
-    # Type base : connexion de base du même moteur.
+    # Type base ou org Salesforce : connexion de base du même moteur.
     db = await db_get_db_connection_by_slug(conn, slug)
     if db is None or db.engine != source_type:
         raise SourceError("invalid_request", 400, fields=["connection_invalid"])
@@ -352,6 +361,13 @@ def job_key(space_id: uuid.UUID, branch_id: uuid.UUID, user: User, slug: str) ->
 
 
 def collect_error(code: str) -> SourceError:
+    if code in (TOKEN_REVOKED, SESSION_REFUSED):
+        # Salesforce n'accepte plus le jeton de la connexion, même redemandé : rien
+        # n'a été écrit, il faut reconnecter la connexion (ticket 8ee7db0e).
+        return SourceError("sf_reconnect_required", 409)
+    if code.startswith("sf_"):
+        # Refus de Salesforce, que l'écran sait dire (quota épuisé, API refusée…).
+        return SourceError(code, 502)
     if code == "source_not_found":
         # Supprimée dans le brouillon pendant la collecte (ticket 8d1c07a3).
         return SourceError("source_not_found", 404)
@@ -381,6 +397,9 @@ def report_payload(report: CollectReport) -> dict[str, object]:
         ],
         # Avertissements (ticket e98c93a1) : fichiers traités, import ou type non suivi.
         "notes": [{"source": n.source, "cause": n.cause, "detail": n.detail} for n in report.notes],
+        # Org Salesforce (ticket 8ee7db0e) : appels d'API consommés, quota restant, et
+        # si la collecte s'est arrêtée pour le ménager. Absent des autres sources.
+        **({"api_usage": report.api_usage} if report.api_usage is not None else {}),
     }
 
 
@@ -526,6 +545,44 @@ async def collect(
                 conn=conn,
             )
         except CollectionError as exc:
+            raise collect_error(exc.code) from None
+    elif manifest.type == SALESFORCE_TYPE:
+        db = await db_get_db_connection_by_slug(conn, manifest.connection)
+        if db is None or db.engine != SALESFORCE_TYPE:
+            raise SourceError("invalid_request", 400, fields=["connection_invalid"])
+        try:
+            session = await open_session(conn, crypto, db)
+            reserve = manifest.parameters.get("quota_reserve_percent")
+            report = await collector.collect_salesforce(
+                workdir=workdir,
+                space=space,
+                branch_slug=branch_slug,
+                branch_label=branch_slug,
+                space_username=space_username,
+                space_token=space_token,
+                source_slug=slug,
+                session=session,
+                reserve_percent=DEFAULT_RESERVE_PERCENT if reserve is None else int(reserve),
+                record_type_values=manifest.parameters.get("record_type_values") is not False,
+                author_email=user.email,
+                force=force,
+                progress=progress,
+                # Source supprimée pendant la collecte : rien écrit (ticket 8d1c07a3).
+                require_manifest=True,
+                conn=conn,
+            )
+        except (CollectionError, DbEngineError) as exc:
+            if exc.code == TOKEN_REVOKED:
+                # La connexion le dit aussi, pour que « Forges et connexions » propose
+                # « Se reconnecter » : aucune collecte n'échoue en silence.
+                await db_update_db_connection_status(
+                    conn,
+                    db.id,
+                    status="error",
+                    identity=None,
+                    server_version=None,
+                    error_code=TOKEN_REVOKED,
+                )
             raise collect_error(exc.code) from None
     else:
         raise SourceError("invalid_request", 400, fields=["collect_unsupported"])

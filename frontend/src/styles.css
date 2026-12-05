@@ -5095,6 +5095,9 @@ urban-sequence {
   --urban-sequence-border: var(--border-strong);
   --urban-sequence-note-background: var(--warn-bg);
   --urban-sequence-note-border: var(--warn-border);
+  /* Barres d'activation (urban-sequence 1.2.0). */
+  --urban-sequence-activation-background: var(--chip-bg);
+  --urban-sequence-activation-border: var(--primary);
 }
 /* Aperçu d'une séquence sur sa vignette : mêmes traits que les aperçus BPMN et DMN. */
 .carto-seq-preview-box {
@@ -7280,10 +7283,18 @@ body.split-dragging {
   background: var(--chip-bg); border-radius: var(--radius-sm); overflow: hidden;
 }
 .carto-treemap-group:nth-child(even) { background: var(--muted-bg); }
+/* Le bandeau : le nom (un clic montre le détail) et, à droite, le bouton « Agrandir »
+   (zoom, ticket c35f924c). */
+.carto-treemap-banner { display: flex; align-items: center; height: 24px; }
 .carto-treemap-head {
   all: unset; box-sizing: border-box; cursor: pointer; display: flex; gap: 6px; align-items: center;
-  height: 24px; width: 100%; padding: 0 6px; font-weight: 600; color: var(--chip-fg);
+  height: 24px; flex: 1 1 auto; min-width: 0; padding: 0 6px; font-weight: 600; color: var(--chip-fg);
 }
+.carto-treemap-zoom { flex: none; width: 24px; height: 24px; color: var(--chip-fg); }
+.carto-treemap-zoom:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+/* Bloc agrandi : le fil d'Ariane « <titre> › <nom> », au-dessus de la surface. */
+.carto-treemap-trail { margin: 0 0 8px; font-size: 0.85rem; color: var(--muted); }
+.carto-treemap-trail [aria-current] { color: var(--text); font-weight: 600; }
 .carto-treemap-head:hover .carto-treemap-name { text-decoration: underline; }
 .carto-treemap-head.active { background: var(--primary); color: var(--primary-fg); }
 .carto-treemap-head:focus-visible, .carto-treemap-cell:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
@@ -8460,4 +8471,108 @@ a.theme-row-label:hover {
 .oas-prop-list li.oas-prop-match {
   background: var(--warn-bg);
   border-radius: var(--radius-sm);
+}
+
+/* Sélecteur filtrable rangé par groupes de la grille de propriétés (04/12/2026). */
+.pg-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+.pg-picker-list {
+  max-height: 18rem;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px;
+}
+.pg-picker-group-head,
+.pg-picker-option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 2px 6px;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.pg-picker-group-head {
+  font-weight: 600;
+}
+.pg-picker-options {
+  padding-left: 16px;
+}
+.pg-picker-option:hover,
+.pg-picker-group-head:hover {
+  background: var(--chip-bg);
+}
+.pg-picker-option.selected {
+  font-weight: 600;
+  background: var(--chip-bg);
+}
+
+/* Fenêtre d'export d'un diagramme (ticket db06b8e6). */
+.diagram-export {
+  width: min(56rem, 100%);
+}
+/* Aperçu d'un export SVG (ticket aa46a2bf) : le fichier a son propre fond blanc. */
+.diagram-export-preview {
+  max-width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+/* Les éléments d'un thème en vignettes (04/12/2026). */
+.theme-tiles {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.theme-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.theme-tile.active {
+  outline: 2px solid var(--primary);
+}
+.theme-tile-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 90px;
+  overflow: hidden;
+}
+.theme-tile-thumb > svg:only-child {
+  width: 40px;
+  height: 40px;
+}
+.theme-tile-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.theme-tile-title {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.theme-layout {
+  margin-left: auto;
+}
+
+/* Marque « importé » d'un objet de la cartographie (ticket 3a6ab906). */
+.carto-badge-imported {
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+}
+.carto-imported-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }

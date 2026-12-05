@@ -181,7 +181,8 @@ class ConventionError(Exception):
     """Schéma non conforme aux conventions, porté par un code de règle stable
     (missing_id, unknown_key, not_object, visibility_missing, visibility_invalid,
     functions_in_schema, module_invalid ; functions_invalid et view_invalid pour
-    les fichiers voisins de la cartographie applicative)."""
+    les fichiers voisins de la cartographie applicative ; `sf_*` pour un objet
+    Salesforce, voir `salesforce_format.validate_salesforce_schema`)."""
 
     def __init__(self, rule: str, detail: str = "") -> None:
         super().__init__(rule)
@@ -235,6 +236,15 @@ def validate_schema(schema: dict[str, Any]) -> None:
     if is_module(schema):
         validate_module(schema)
         return
+    # Objet Salesforce (enabler f8d52291) : famille, type normalisé de chaque
+    # champ, record types. Import tardif : `salesforce_format` s'appuie sur ce module.
+    from ossie_studio.parsers.salesforce_format import (
+        is_salesforce_object,
+        validate_salesforce_schema,
+    )
+
+    if is_salesforce_object(schema):
+        validate_salesforce_schema(schema)
     # Visibilité obligatoire pour un objet issu d'un parseur de code.
     if CODE_LANGUAGE_KEY in schema:
         _check_visibility(schema, "visibility_missing", "visibility_invalid")

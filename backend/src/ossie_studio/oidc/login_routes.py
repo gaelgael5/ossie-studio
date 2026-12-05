@@ -145,6 +145,8 @@ async def oidc_callback(
         return _login_redirect("oidc_email_ambiguous")
     if decision.outcome is LinkOutcome.REFUSED_UNVERIFIED:
         return _login_redirect("oidc_email_unverified")
+    if decision.outcome is LinkOutcome.REFUSED_ARRIVAL:
+        return _login_redirect("oidc_signup_refused")
     assert decision.user_id is not None
     # Le profil suit les rôles du jeton (sauf profil fixé à la main) à chaque
     # connexion ; les capacités restent celles du profil en base.

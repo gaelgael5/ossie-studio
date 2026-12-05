@@ -1092,6 +1092,13 @@ def model_document(space: Cartographie, obj: CartoObject) -> dict[str, Any]:
     """Le contenu d'un objet tel que le reçoit le composant : une relation y désigne
     ses extrémités par leur clé seule (celle des nœuds du modèle)."""
     doc = obj.document()
+    # Le contrat du composant (`hydrated-model.schema.json`, `$defs/objet`) refuse toute clé
+    # qu'il ne connaît pas (`additionalProperties: false`) : les tags gouvernés (ticket
+    # 77a27410) restent dans le fichier de l'objet, jamais transmis au dessin. Les garder
+    # ferait refuser l'ouverture de tout modèle qui retient un objet tagué. Sans risque à
+    # l'enregistrement : le composant ne rend pas les objets, seulement le modèle et les
+    # nouvelles relations.
+    doc.pop("tags", None)
     for field_name, value in (("source", obj.source), ("cible", obj.target)):
         end = space.find(value)
         if field_name in doc and end is not None:

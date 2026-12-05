@@ -76,11 +76,13 @@ function summary(key: string, type: string, type_title: string, archimate: strin
   const details = archimate === 'BusinessProcess' ? ['bpmn'] : []
   return { key, type, ref: `${type}/${key}`, type_title, archimate, details, name, excerpt: '', properties: [], relations: 0, is_relation: false, source: null, target: null, path: `cartographie/objets/${type}/${key.toLowerCase()}.yaml`, dates: DATES, state: null, ...extra }
 }
+// Créé par l'import « Applications » (marque « importé », ticket 3a6ab906).
+const IMPORT_APPS = { slug: 'applications', label: 'Applications', type: 'application' }
 const OBJECTS = [
   summary('PRC-PRISE-COMMANDE', 'processus-de-vente', 'Processus de vente', 'BusinessProcess', 'Prise de commande', { relations: 1 }),
   summary('PRC-PAIEMENT', 'processus-de-vente', 'Processus de vente', 'BusinessProcess', 'Paiement en ligne'),
   summary('OBJ-COMMANDE', 'document-metier', 'Document métier', 'BusinessObject', 'Commande', { relations: 1 }),
-  summary('APP-BOUTIQUE', 'application', 'Application', 'ApplicationComponent', 'Boutique en ligne'),
+  summary('APP-BOUTIQUE', 'application', 'Application', 'ApplicationComponent', 'Boutique en ligne', { imported_by: [IMPORT_APPS] }),
   summary('REL-ECRIT-COMMANDE', 'acces', 'Accès', 'Access', 'Écrit la commande', { is_relation: true, source: 'processus-de-vente/PRC-PRISE-COMMANDE', target: 'document-metier/OBJ-COMMANDE' }),
 ]
 const APP_SCHEMA = {
@@ -103,6 +105,7 @@ function appDetail(properties: Record<string, unknown>, schema: Record<string, u
     name: 'Boutique en ligne', documentation: 'Site de vente.\n', properties, source: null, target: null,
     path: 'cartographie/objets/application/app-boutique.yaml', schema,
     relations: { outgoing: [], incoming: [] }, dates: DATES, state: null, problems: [],
+    imported_by: [IMPORT_APPS],
   }
 }
 const PRISE = {
@@ -131,6 +134,9 @@ function setup(
     extraObjects?: Record<string, unknown>[]
     /** Ce que le serveur refuse : créer l'objet, ou l'ajouter au thème (ticket 628de858). */
     refuse?: 'objet' | 'theme'
+    /** Verrous (ticket 77515264) : APP-BOUTIQUE verrouillé, création bloquée sur « application ». */
+    locked?: boolean
+    creationBlocked?: boolean
   } = {},
 ) {
   const calls: Call[] = []
@@ -139,6 +145,7 @@ function setup(
     ...appDetail(options.app ?? { criticite: 'haute', responsable: 'Équipe Ventes', version: 'v2', protocole: 'REST' }, options.schema),
     categories: options.categories ?? { categories: [], properties: {} },
     computed: options.computed ?? [],
+    locked: options.locked ?? false,
   }
   vi.stubGlobal(
     'fetch',
@@ -163,6 +170,7 @@ function setup(
         body = {
           object_schema: options.schema ?? APP_SCHEMA,
           categories: options.categories ?? { categories: [], properties: {} },
+          verrous: { objets_importes: false, creation_bloquee: options.creationBlocked ?? false },
           slug: 'application',
           title: 'Application',
           archimate: 'ApplicationComponent',
@@ -265,10 +273,32 @@ async function startEditing() {
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Modifier l’objet' }))
 }
 
+describe('Cartographie — verrous du type (ticket 77515264)', () => {
+  it('objet importé verrouillé : fiche en lecture seule, sans Modifier ni Supprimer, raison affichée', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', { locked: true })
+    await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    expect(screen.getByText('Objet importé, verrouillé par son type : seul son import le modifie.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Modifier l’objet' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Supprimer/ })).toBeNull()
+  })
+
+  it('création bloquée sur le type : la fiche de création le dit et « Créer » reste inactif', async () => {
+    setup('/cartographie/objets/nouveau', { creationBlocked: true })
+    const user = userEvent.setup()
+    await user.selectOptions(await screen.findByLabelText(/Type d’objet/), 'application')
+    expect(await screen.findByText(/La création d’objets est bloquée pour ce type/)).toBeInTheDocument()
+    await user.type(screen.getByLabelText(/^Clé/), 'APP-NOUVELLE')
+    await user.type(screen.getByLabelText(/^Nom/), 'Nouvelle application')
+    expect(screen.getByRole('button', { name: 'Créer' })).toBeDisabled()
+  })
+})
+
 describe('Cartographie — « Modifier l’objet » et « Modifier le type » (ticket dc564209, reprise du 30/11)', () => {
   it('la fiche s’ouvre en lecture ; « Modifier l’objet » passe la propertyGrid en édition ; Annuler repasse en lecture', async () => {
     setup('/cartographie/objets/application/APP-BOUTIQUE', { app: { criticite: 'haute' } })
     await screen.findByRole('heading', { name: 'Boutique en ligne' })
+    // Créé par un import (ticket 3a6ab906) : « importé par », lien vers l'onglet Imports du type.
+    expect(screen.getByRole('link', { name: 'Applications' })).toHaveAttribute('href', '/cartographie/types/application?onglet=imports')
     const sheet = await screen.findByRole('group', { name: 'Propriétés · Application' })
     expect(within(sheet).queryByRole('button', { name: /^Modifier / })).toBeNull()
     expect(screen.getByLabelText(/^Nom/)).toHaveAttribute('readonly')
@@ -321,6 +351,31 @@ describe('Cartographie — onglet Objets (ticket 6f71bcba)', () => {
     expect(names()).toEqual(['Commande', 'Prise de commande'])
     await user.click(screen.getByRole('button', { name: /^Processus de vente/ }))
     expect(names()).toEqual(['Prise de commande'])
+  })
+
+  it('marque « importé » : badge sur la vignette, filtre Origine, « Importé par » sur la fiche (ticket 3a6ab906)', async () => {
+    setup('/cartographie/objets')
+    await screen.findByRole('link', { name: 'Prise de commande' })
+    const badge = screen.getByText('importé')
+    expect(badge).toHaveAttribute('title', 'Créé par l’import : Applications')
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByLabelText('Origine'), 'importes')
+    expect(names()).toEqual(['Boutique en ligne'])
+    await user.selectOptions(screen.getByLabelText('Origine'), 'main')
+    expect(names()).toEqual(['Commande', 'Paiement en ligne', 'Prise de commande'])
+  })
+
+  it('tags gouvernés : badges sur la vignette et filtre par tag (ticket 77a27410)', async () => {
+    setup('/cartographie/objets', {
+      extraObjects: [summary('APP-CRM', 'application', 'Application', 'ApplicationComponent', 'CRM', { tags: ['donnees/personnelles'] })],
+    })
+    await screen.findByRole('link', { name: 'CRM' })
+    expect(screen.getByText('donnees/personnelles', { selector: '.raw-tag' })).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByLabelText('Tag'), 'donnees/personnelles')
+    expect(names()).toEqual(['CRM'])
+    await user.selectOptions(screen.getByLabelText('Tag'), '')
+    expect(names()).toContain('Commande')
   })
 
   it('pastille d’un type avec son compteur ; pastille des relations (critère 3)', async () => {

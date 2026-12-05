@@ -450,6 +450,9 @@ export interface DbConnectionItem {
   secret_slug: string
   secret_label: string
   secret_used_by_others: number
+  /** Salesforce : mode (`client_credentials` | `user`), org et version d'API. Vide pour
+   * les autres moteurs. */
+  details?: Record<string, string>
 }
 
 export interface DbEngineField {
@@ -602,6 +605,23 @@ export interface CollectReport {
   /** Avertissements qui n'empêchent pas la lecture du fichier (import externe non
    * suivi, type introuvable…), même forme que les erreurs (ticket e98c93a1). */
   notes?: { source: string; cause: string; detail?: string }[]
+  /** Org Salesforce (ticket 8ee7db0e) : usage de l'API par cette collecte. */
+  api_usage?: CollectApiUsage | null
+}
+/** Appels d'API consommés par la collecte d'une org Salesforce, et quota quotidien
+ * de l'org à la dernière réponse (`null` si l'org ne l'a pas communiqué).
+ * `stopped` : la collecte s'est arrêtée avant la fin — pour ménager le quota, ou
+ * (`refused`) parce que Salesforce a refusé un appel ; `pending` objets attendent la
+ * collecte suivante. */
+export interface CollectApiUsage {
+  calls: number
+  used: number | null
+  limit: number | null
+  remaining: number | null
+  reserve_percent: number
+  stopped: boolean
+  refused?: boolean
+  pending: number
 }
 /** Un commit publié qui a touché la source (l'historique est porté par Git). */
 export interface CollectionRun {
@@ -2057,6 +2077,14 @@ export interface CartoTypeDetail {
   icones?: Record<string, { label: string; svg: string }>
   /** Définition propre au type (ticket 46a0d9b1) ; vide : celle d'ArchiMate. */
   definition?: string
+  /** Verrous du type (ticket 77515264). */
+  verrous?: CartoTypeLocks
+}
+
+/** Verrous d'un type de la cartographie (ticket 77515264). */
+export interface CartoTypeLocks {
+  objets_importes: boolean
+  creation_bloquee: boolean
 }
 
 /** Une étiquette des liens d'un type de relation (`x-etiquettes` d'urban-archimate) :
@@ -2161,7 +2189,23 @@ export function cartoRefPath(ref: CartoRef): string {
   return ref.split('/').map(encodeURIComponent).join('/')
 }
 
+/** Un import qui a créé un objet de la cartographie (sa provenance, ticket 3a6ab906). */
+export interface CartoImportedBy {
+  slug: string
+  label: string
+  /** Le type de la cartographie dont l'import dépend. */
+  type: string
+}
+
+/** Tags gouvernés d'un objet (ticket 77a27410) : `known` faux, sorti du vocabulaire. */
+export interface CartoObjectTags {
+  tags: { tag: string; known: boolean }[]
+  vocabulary: string[]
+}
+
 export interface CartoObjectSummary {
+  /** Les imports qui ont créé l'objet ; vide : saisi à la main. */
+  imported_by?: CartoImportedBy[]
   key: string
   type: string
   ref: CartoRef
@@ -2173,6 +2217,8 @@ export interface CartoObjectSummary {
   excerpt: string
   /** Les premières propriétés renseignées, pour la vignette. */
   properties: { name: string; value: string }[]
+  /** Tags gouvernés (ticket 77a27410) ; absent : serveur d'avant. */
+  tags?: string[]
   relations: number
   is_relation: boolean
   /** Relation : ses extrémités, `type/CLÉ`. */
@@ -2354,6 +2400,10 @@ export interface CartoObjectDetail {
   path: string
   /** Le fichier de l'objet tel qu'il est stocké (ticket 7dc220a4). */
   yaml?: string | null
+  /** Les imports qui ont créé l'objet (ticket 3a6ab906) ; vide : saisi à la main. */
+  imported_by?: CartoImportedBy[]
+  /** Objet importé que son type verrouille (ticket 77515264) : la fiche est en lecture. */
+  locked?: boolean
   schema: Record<string, unknown> | null
   relations: { outgoing: CartoRelationSide[]; incoming: CartoRelationSide[] }
   dates: CartoDates | null
@@ -3224,7 +3274,6 @@ async function streamCompanionMessage(
 /** Le paramétrage des inscriptions (ticket 1061cd69). */
 export interface SignupSettings {
   signup_enabled: boolean
-  allowed_domains: string[]
   profile_id: string | null
   reset_enabled: boolean
   link_minutes: number
@@ -3249,7 +3298,6 @@ export interface PublicUrlState {
 
 export interface SignupSettingsBody {
   signup_enabled: boolean
-  allowed_domains: string[]
   profile_id: string | null
   reset_enabled: boolean
   link_minutes: number
@@ -3262,17 +3310,52 @@ export interface TeamSpaceAccess {
   profile: string
 }
 
-/** Règle d'arrivée par domaine : le nouveau compte du domaine entre dans l'équipe. */
-export interface DomainRule {
-  domain: string
-  team_id: string
-  team_name: string
+/** Configuration d'inscription (ticket 572f1c2e) : des domaines (aucun = tout le monde),
+ * puis une équipe d'arrivée OU un profil. */
+export interface SignupConfig {
+  id: string
+  domains: string[]
+  team_id: string | null
+  team_name: string | null
+  profile_id: string | null
+  profile_name: string | null
   spaces: TeamSpaceAccess[]
 }
 
-export interface DomainRules {
-  rules: DomainRule[]
+export interface SignupConfigs {
+  configs: SignupConfig[]
   teams: { id: string; name: string; spaces: TeamSpaceAccess[] }[]
+  profiles: { id: string; name: string }[]
+}
+
+export interface SignupConfigBody {
+  domains: string[]
+  team_id: string | null
+  profile_id: string | null
+}
+
+/** Formats d'export d'un diagramme (epic fcb186f5) : genres et versions de chacun. */
+/** Page de bienvenue à la première entrée (ticket def81316) : `domain` seulement s'il figure
+ * dans une configuration d'inscription ; les espaces réellement ouverts, avec le profil sur chacun. */
+export interface WelcomeState {
+  show: boolean
+  domain: string | null
+  spaces: { space_id: string; space: string; profile: string }[]
+}
+
+export interface DiagramExportFormats {
+  formats: Record<string, { genres: string[]; versions: string[] }>
+}
+
+/** Un diagramme exporté : le texte, son nom de fichier et ce qui a été sauté. */
+export interface DiagramExport {
+  text: string
+  filename: string
+  view?: string
+  views?: { id: string; name: string }[]
+  nodes: number
+  connections: number
+  skipped: Record<string, number>
 }
 
 export interface MailServerBody {
@@ -3768,6 +3851,8 @@ export interface ContratSummary {
   flow_count?: number
   /** Tags gouvernés posés (ticket c4377242) ; la fiche en donne le détail. */
   tags?: string[]
+  /** Propriétaire (ticket 1ec36a9e) : `type/CLÉ` d'un objet de la cartographie ; null : aucun. */
+  owner?: string | null
 }
 
 /** Tag gouverné posé sur un contrat ; `known` faux s'il a quitté le vocabulaire. */
@@ -3789,8 +3874,11 @@ export interface ContratFlowUse {
   path: string
   /** Vide : le contrat entier. */
   operation: string
-  /** flow_contract_unknown | flow_operation_unknown, vide si la référence tient. */
+  /** flow_contract_unknown | flow_operation_unknown | flow_schema_*, vide si la référence tient. */
   broken: string
+  /** Schéma complémentaire cité et sa version (ticket 3d6e0c06), vides sinon. */
+  schema?: string
+  version?: string
 }
 
 export interface ContratVersionItem {
@@ -3799,8 +3887,58 @@ export interface ContratVersionItem {
   file: string
   source: string
   path: string
+  /** Version par URL (ticket 88b24cc4) : l'URL gardée par une version déposée, vide sinon. */
+  url?: string
+  /** Date de la dernière récupération par URL (ISO 8601, UTC). */
+  fetched_at?: string
+  /** Swagger 2.0 converti en OpenAPI 3 (ticket 88b24cc4) : le fichier reçu, gardé à côté ; vide sinon. */
+  original?: string
   available: boolean
   problems: ContratProblem[]
+}
+
+/** Lecture d'une URL (ticket 88b24cc4) : l'analyse du contrat trouvé, ou le choix d'une page Swagger UI. */
+export type ContratUrlAnalysis =
+  | { choices: { url: string; name: string }[] }
+  | (ContratVersionAnalysis & { url: string; choices?: undefined })
+
+/** État d'une copie lue par URL par rapport au serveur (ticket 88b24cc4). */
+export interface ContratUrlState {
+  state: 'current' | 'changed' | 'unreadable'
+  code: string | null
+}
+
+/** Une version d'un schéma complémentaire (ticket 937bfcea). */
+export interface ContratSchemaVersion {
+  name: string
+  file: string
+  url: string
+  fetched_at: string
+  available: boolean
+}
+
+/** Un schéma complémentaire rattaché à une opération du contrat (ticket 937bfcea). */
+export interface ContratSchema {
+  key: string
+  name: string
+  operation: string
+  format: string
+  recognition: string
+  versions: ContratSchemaVersion[]
+  next_version: string
+  problems: ContratProblem[]
+  /** Les relations Flux qui citent ce schéma (ticket 3d6e0c06). */
+  flows: ContratFlowUse[]
+}
+
+export interface ContratSchemaVersionContent {
+  schema: string
+  name: string
+  format: string
+  file: string
+  text: string
+  /** Le JSON Schema lu (JSON ou YAML), pour la lecture facile ; null pour les autres formats. */
+  document: unknown
 }
 
 export interface ContratDocumentItem {
@@ -3822,6 +3960,9 @@ export interface ContratDetail extends Omit<ContratSummary, 'tags'> {
   /** Les opérations du contrat, toutes versions confondues (ticket 38b57b11). */
   operations: string[]
   flows: ContratFlowUse[]
+  /** Schémas complémentaires (ticket 937bfcea) et les formats qu'on peut déclarer. */
+  schemas?: ContratSchema[]
+  schema_formats?: string[]
   revision?: string | null
 }
 
@@ -3840,6 +3981,8 @@ export interface ContratVersionAnalysis {
   openapi?: string
   operations?: number
   schemas?: number
+  /** « swagger-2.0 » : le fichier reçu sera converti en OpenAPI 3 (ticket 88b24cc4) ; null sinon. */
+  converted_from?: string | null
 }
 
 export interface ContratVersionContent {
@@ -4608,6 +4751,9 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
   logout: () => apiFetch<{ ok: boolean }>('/api/logout', { method: 'POST' }),
+  // Page de bienvenue (ticket def81316) : toujours le compte de la session.
+  getWelcome: () => apiFetch<WelcomeState>('/api/me/bienvenue'),
+  markWelcomeSeen: () => apiFetch<{ ok: boolean }>('/api/me/bienvenue/vue', { method: 'POST' }),
   publicConnectors: () => apiFetch<LoginConnector[]>('/api/auth/connectors'),
   // Premier temps de la connexion : quoi demander ensuite pour cet email.
   analyzeLoginEmail: (email: string) =>
@@ -4718,9 +4864,9 @@ export const api = {
     }),
   // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
   getSignupSettings: () => apiFetch<SignupSettings>('/api/signup/settings'),
-  getDomainRules: () => apiFetch<DomainRules>('/api/signup/domain-rules'),
-  saveDomainRules: (rules: { domain: string; team_id: string }[]) =>
-    apiFetch<DomainRules>('/api/signup/domain-rules', { method: 'PUT', body: JSON.stringify({ rules }) }),
+  getSignupConfigs: () => apiFetch<SignupConfigs>('/api/signup/configs'),
+  saveSignupConfigs: (configs: SignupConfigBody[]) =>
+    apiFetch<SignupConfigs>('/api/signup/configs', { method: 'PUT', body: JSON.stringify({ configs }) }),
   saveSignupSettings: (body: SignupSettingsBody) =>
     apiFetch<SignupSettings>('/api/signup/settings', { method: 'PUT', body: JSON.stringify(body) }),
   getSignupOptions: () => apiFetch<{ inscription: boolean; mot_de_passe_oublie: boolean }>('/api/auth/signup-options'),
@@ -4812,6 +4958,26 @@ export const api = {
     apiFetch<DbConnectionItem>(`/api/db-connections/${id}/test`, { method: 'POST' }),
   deleteDbConnection: (id: string, deleteSecret = false) =>
     apiFetch(`/api/db-connections/${id}?delete_secret=${deleteSecret}`, { method: 'DELETE' }),
+  /** Salesforce (ticket 8f6ce237) : l'adresse de retour OAuth à déclarer dans l'External
+   * Client App, et les portées demandées. */
+  salesforceSetup: () =>
+    apiFetch<{ callback_url: string; scopes: string[]; api_version: string }>(
+      '/api/db-connections/salesforce/setup',
+    ),
+  /** Ouvre le parcours « connexion utilisateur » : rend l'adresse, chez Salesforce, où
+   * envoyer le navigateur. `reconnect` : reconnecter une connexion existante. */
+  startSalesforceOAuth: (body: {
+    label?: string
+    slug?: string
+    domain?: string
+    client_id?: string
+    secret_slug?: string
+    reconnect?: string
+  }) =>
+    apiFetch<{ url: string }>('/api/db-connections/salesforce/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   createConnection: (body: {
     label: string
     slug: string
@@ -5358,6 +5524,11 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/presentations`,
       { method: 'PUT', body: JSON.stringify({ presentations }) },
     ),
+  saveCartoTypeLocks: (spaceId: string, branchId: string, slug: string, locks: CartoTypeLocks) =>
+    apiFetch<{ verrous: CartoTypeLocks; revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/verrous`,
+      { method: 'PUT', body: JSON.stringify(locks) },
+    ),
   saveCartoTypeDefinition: (spaceId: string, branchId: string, slug: string, definition: string) =>
     apiFetch<{ definition: string; revision: string | null }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/types/${encodeURIComponent(slug)}/definition`,
@@ -5465,6 +5636,14 @@ export const api = {
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}`,
       { method: 'DELETE' },
     ),
+  // Ticket 77a27410 : tags gouvernés d'un objet (vocabulaire de la Gouvernance).
+  getCartoObjectTags: (spaceId: string, branchId: string, ref: CartoRef) =>
+    apiFetch<CartoObjectTags>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/tags`),
+  saveCartoObjectTags: (spaceId: string, branchId: string, ref: CartoRef, tags: string[]) =>
+    apiFetch<CartoObjectTags & { revision: string | null }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/objets/${cartoRefPath(ref)}/tags`,
+      { method: 'PUT', body: JSON.stringify({ tags }) },
+    ),
   /** Suppression en masse (ticket b37d0fbe) : ce qui peut partir part, en un seul
    * enregistrement ; le reste est rendu avec sa raison et ce qui le retient. */
   deleteCartoObjects: (spaceId: string, branchId: string, refs: CartoRef[]) =>
@@ -5475,6 +5654,36 @@ export const api = {
   listCartoModels: (spaceId: string, branchId: string) =>
     apiFetch<{ readonly: boolean; models: CartoModelSummary[]; rules: string[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles`,
+    ),
+  // Export d'un modèle (ticket db06b8e6) : formats proposés, puis le texte d'une vue.
+  cartoModelExportFormats: (spaceId: string, branchId: string) =>
+    apiFetch<DiagramExportFormats>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/export/formats`),
+  exportCartoModel: (spaceId: string, branchId: string, slug: string, c: { format: string; genre: string; version: string; view: string }) =>
+    apiFetch<DiagramExport>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/modeles/${encodeURIComponent(slug)}/export?${new URLSearchParams({
+        format: c.format,
+        genre: c.genre,
+        version: c.version,
+        vue: c.view,
+      })}`,
+    ),
+  // Export d'une séquence ou d'un processus (tickets d4cf683f, 9a7e6794) : même fenêtre
+  // et même réponse que pour un modèle ; `kind` = `sequences` ou `processus`.
+  cartoDiagramExportFormats: (spaceId: string, branchId: string, kind: 'sequences' | 'processus') =>
+    apiFetch<DiagramExportFormats>(`/api/spaces/${spaceId}/branches/${branchId}/cartographie/${kind}/export/formats`),
+  exportCartoDiagram: (
+    spaceId: string,
+    branchId: string,
+    kind: 'sequences' | 'processus',
+    key: string,
+    c: { format: string; genre: string; version: string },
+  ) =>
+    apiFetch<DiagramExport>(
+      `/api/spaces/${spaceId}/branches/${branchId}/cartographie/${kind}/${encodeURIComponent(key)}/export?${new URLSearchParams({
+        format: c.format,
+        genre: c.genre,
+        version: c.version,
+      })}`,
     ),
   getCartoModel: (spaceId: string, branchId: string, slug: string) =>
     apiFetch<CartoModelSummary & { problems: CartoProblem[] }>(
@@ -5703,6 +5912,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ tags }),
     }),
+  saveContratOwner: (spaceId: string, branchId: string, key: string, owner: string | null) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/proprietaire`, {
+      method: 'PUT',
+      body: JSON.stringify({ owner }),
+    }),
   getContratInheritedTags: (spaceId: string, branchId: string, key: string) =>
     apiFetch<{ tags: ContratInheritedTag[] }>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/tags-herites`,
@@ -5731,12 +5945,85 @@ export const api = {
     branchId: string,
     key: string,
     name: string,
-    body: { filename: string; content: string; replace: boolean },
+    /** `url` : fichier récupéré après « Ouvrir » sur un contrat protégé (ticket 88b24cc4). */
+    body: { filename: string; content: string; replace: boolean; url?: string },
   ) =>
     apiFetch<ContratDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}`,
       { method: 'PUT', body: JSON.stringify(body) },
     ),
+  // Version par URL (ticket 88b24cc4) : lue par le serveur.
+  analyzeContratUrl: (spaceId: string, branchId: string, key: string, url: string) =>
+    apiFetch<ContratUrlAnalysis>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/url/analyser`,
+      { method: 'POST', body: JSON.stringify({ url }) },
+    ),
+  addContratUrlVersion: (spaceId: string, branchId: string, key: string, name: string, url: string, replace: boolean) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/url`,
+      { method: 'PUT', body: JSON.stringify({ url, replace }) },
+    ),
+  refreshContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<ContratDetail & { changed: boolean }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/rafraichir`,
+      { method: 'POST' },
+    ),
+  contratUrlState: (spaceId: string, branchId: string, key: string, name: string) =>
+    apiFetch<ContratUrlState>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/versions/${encodeURIComponent(name)}/etat-url`,
+    ),
+  // Schémas complémentaires d'une opération (tickets 937bfcea, 91d29a37).
+  addContratSchema: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    body: { key: string; name: string; operation: string; format: string; recognition: string },
+  ) =>
+    apiFetch<ContratDetail>(`/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  removeContratSchema: (spaceId: string, branchId: string, key: string, schema: string) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas/${encodeURIComponent(schema)}`,
+      { method: 'DELETE' },
+    ),
+  depositContratSchemaVersion: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    schema: string,
+    name: string,
+    body: { filename: string; content: string; replace: boolean; url?: string },
+  ) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas/${encodeURIComponent(schema)}/versions/${encodeURIComponent(name)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  addContratSchemaUrlVersion: (
+    spaceId: string,
+    branchId: string,
+    key: string,
+    schema: string,
+    name: string,
+    url: string,
+    replace: boolean,
+  ) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas/${encodeURIComponent(schema)}/versions/${encodeURIComponent(name)}/url`,
+      { method: 'PUT', body: JSON.stringify({ url, replace }) },
+    ),
+  removeContratSchemaVersion: (spaceId: string, branchId: string, key: string, schema: string, name: string) =>
+    apiFetch<ContratDetail>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas/${encodeURIComponent(schema)}/versions/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+    ),
+  getContratSchemaVersion: (spaceId: string, branchId: string, key: string, schema: string, name: string) =>
+    apiFetch<ContratSchemaVersionContent>(
+      `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas/${encodeURIComponent(schema)}/versions/${encodeURIComponent(name)}`,
+    ),
+  contratSchemaVersionDownloadUrl: (spaceId: string, branchId: string, key: string, schema: string, name: string) =>
+    `/api/spaces/${spaceId}/branches/${branchId}/contrats/${encodeURIComponent(key)}/schemas/${encodeURIComponent(schema)}/versions/${encodeURIComponent(name)}/telecharger`,
   // « Migrer dans l'espace Contrats » (ticket 8557af9d).
   migrateContratVersion: (spaceId: string, branchId: string, key: string, name: string) =>
     apiFetch<ContratDetail>(

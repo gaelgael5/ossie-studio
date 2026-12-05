@@ -1,0 +1,10 @@
+$id: factureservicetest.schema.yaml
+title: FactureServiceTest
+type: object
+x-annotations:
+- arguments: []
+  nom: IsTest
+x-kind: class
+x-language: apex
+x-test: true
+x-visibility: private

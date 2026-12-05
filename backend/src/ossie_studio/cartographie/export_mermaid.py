@@ -1,0 +1,216 @@
+"""Export d'un modèle de cartographie en Mermaid (epic fcb186f5 « Export des diagrammes »,
+ticket db06b8e6). Gael, 04/12/2026 : « dans les Modèles je voudrais une procédure d'export
+en Mermaid en premier » ; type d'export = genre de diagramme, version = version de la
+syntaxe ; un modèle ArchiMate en Mermaid = **flowchart stylé**.
+
+Ce qui est exporté : ce que montre **une vue** du modèle (ses nœuds et ses connexions), pas
+tous les objets retenus. Mermaid place lui-même les nœuds : les positions du dessin ne sont
+pas reprises.
+
+- un nœud par élément : nom de l'objet, type ArchiMate en sous-titre, une classe par couche
+  ArchiMate (couleurs proches de la convention) ;
+- une flèche par connexion, nommée par le type de relation ArchiMate ; pointillée pour les
+  relations dépendantes « faibles » (accès, influence, association, réalisation,
+  spécialisation), pleine sinon ;
+- un cadre → `subgraph` (ses enfants dedans) ; une note → non exportée, comptée ;
+- un nœud ou une connexion qui ne se résout pas (objet disparu, relation inconnue) : sauté et
+  compté — le modèle s'exporte avec ce qui se lit.
+
+Versions : Mermaid 11 donne à chaque nœud une forme selon son genre (`@{ shape: … }`, depuis
+11.3) ; Mermaid 10 n'a que les formes classiques (rectangle, rectangle arrondi).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+from ossie_studio.cartographie.catalog import Catalog
+from ossie_studio.cartographie.diagram import Diagram, Node, View
+from ossie_studio.cartographie.model import CartoObject
+
+MERMAID_VERSIONS: tuple[str, ...] = ("11", "10")
+GENRE_FLOWCHART = "flowchart"
+
+# Couleurs de fond par couche, proches de la convention ArchiMate (Open Group).
+_LAYER_FILL: dict[str, str] = {
+    "strategy": "#f5deaa",
+    "business": "#ffffb5",
+    "application": "#b5ffff",
+    "technology": "#c9e7b7",
+    "physical": "#c9e7b7",
+    "motivation": "#ccccff",
+    "implementation": "#ffe0e0",
+    "other": "#ffffff",
+}
+# Relations dessinées en pointillé (dépendances et liens « faibles » de la notation).
+_DOTTED = {"Access", "Influence", "Association", "Realization", "Specialization"}
+# Forme Mermaid 11 selon la fin du nom du type ArchiMate (comportement, événement…).
+_SHAPES: tuple[tuple[str, str], ...] = (
+    ("Event", "stadium"),
+    ("Process", "rounded"),
+    ("Function", "rounded"),
+    ("Interaction", "rounded"),
+    ("Service", "rounded"),
+    ("Junction", "circle"),
+)
+_ID_CHARS = re.compile(r"[^A-Za-z0-9_]")
+
+
+class ExportError(Exception):
+    """Refus nommé d'un export : vue inconnue, version non prise en charge."""
+
+    def __init__(self, code: str, detail: str = "") -> None:
+        super().__init__(code)
+        self.code = code
+        self.detail = detail
+
+
+@dataclass
+class ExportResult:
+    text: str
+    view: str
+    nodes: int = 0
+    connections: int = 0
+    skipped: dict[str, int] = field(default_factory=dict)
+
+
+def label_text(value: str) -> str:
+    """Un libellé sûr dans une chaîne Mermaid entre guillemets : entités pour `"`, `<`,
+    `>`, `#` ; retours à la ligne aplatis."""
+    flat = " ".join(value.split())
+    return (
+        flat.replace("#", "#35;").replace('"', "#quot;").replace("<", "#lt;").replace(">", "#gt;")
+    )
+
+
+def _shape(archimate: str) -> str:
+    return next((shape for end, shape in _SHAPES if archimate.endswith(end)), "rect")
+
+
+class _Writer:
+    """Accumule les lignes ; donne un identifiant Mermaid sûr et unique à chaque nœud."""
+
+    def __init__(self, version: str) -> None:
+        self.version = version
+        self.lines: list[str] = []
+        self.ids: dict[str, str] = {}
+        self.used: set[str] = set()
+
+    def node_id(self, node_id: str) -> str:
+        if node_id in self.ids:
+            return self.ids[node_id]
+        base = "n_" + (_ID_CHARS.sub("_", node_id) or "x")
+        candidate, rank = base, 2
+        while candidate in self.used:
+            candidate, rank = f"{base}_{rank}", rank + 1
+        self.used.add(candidate)
+        self.ids[node_id] = candidate
+        return candidate
+
+    def element(self, indent: str, mid: str, name: str, type_label: str, archimate: str) -> None:
+        text = f"{label_text(name)}<br/><small>{label_text(type_label)}</small>"
+        if self.version == "11":
+            self.lines.append(f'{indent}{mid}@{{ shape: {_shape(archimate)}, label: "{text}" }}')
+        elif _shape(archimate) == "rect":
+            self.lines.append(f'{indent}{mid}["{text}"]')
+        else:
+            self.lines.append(f'{indent}{mid}("{text}")')
+
+
+def model_to_mermaid(
+    diagram: Diagram,
+    objects: dict[str, CartoObject],
+    archimate_of: dict[str, str],
+    cat: Catalog,
+    view_id: str | None = None,
+    version: str = "11",
+) -> ExportResult:
+    """Le texte Mermaid d'une vue du modèle. `objects` : clé → objet (éléments et
+    relations retenus) ; `archimate_of` : slug d'un type de l'espace → type ArchiMate."""
+    if version not in MERMAID_VERSIONS:
+        raise ExportError("export_version_unknown", version)
+    view = _view(diagram, view_id)
+    out = _Writer(version)
+    result = ExportResult(text="", view=view.id)
+    out.lines.append("flowchart LR")
+    layers: set[str] = set()
+    placed: set[str] = set()
+    for node in view.nodes:
+        _node(node, "  ", out, objects, archimate_of, cat, result, layers, placed)
+    for connection in view.connections:
+        relation = objects.get(connection.relationship)
+        archimate = archimate_of.get(relation.type, "") if relation else ""
+        rtype = cat.get(archimate)
+        if rtype is None or connection.source not in placed or connection.target not in placed:
+            _count(result, "connections")
+            continue
+        arrow = "-.->" if archimate in _DOTTED else "-->"
+        source, target = out.node_id(connection.source), out.node_id(connection.target)
+        out.lines.append(f'  {source} {arrow}|"{label_text(rtype.label)}"| {target}')
+        result.connections += 1
+    for layer in _ordered(layers, cat.layers):
+        fill = _LAYER_FILL.get(layer, "#ffffff")
+        out.lines.append(f"  classDef {layer} fill:{fill},stroke:#555,color:#000")
+    result.text = "\n".join(out.lines) + "\n"
+    return result
+
+
+def _view(diagram: Diagram, view_id: str | None) -> View:
+    if not diagram.views:
+        raise ExportError("export_view_missing", diagram.id)
+    if view_id is None or view_id == "":
+        return diagram.views[0]
+    found = next((v for v in diagram.views if v.id == view_id), None)
+    if found is None:
+        raise ExportError("export_view_unknown", view_id)
+    return found
+
+
+def _node(
+    node: Node,
+    indent: str,
+    out: _Writer,
+    objects: dict[str, CartoObject],
+    archimate_of: dict[str, str],
+    cat: Catalog,
+    result: ExportResult,
+    layers: set[str],
+    placed: set[str],
+) -> None:
+    if node.note is not None:
+        _count(result, "notes")
+        return
+    if node.frame is not None:
+        mid = out.node_id(node.id)
+        out.lines.append(f'{indent}subgraph {mid}["{label_text(node.frame or " ")}"]')
+        for child in node.children:
+            _node(child, indent + "  ", out, objects, archimate_of, cat, result, layers, placed)
+        out.lines.append(f"{indent}end")
+        return
+    obj = objects.get(node.element or "")
+    archimate = archimate_of.get(obj.type, "") if obj else ""
+    etype = cat.get(archimate)
+    if obj is None or etype is None:
+        _count(result, "elements")
+        return
+    mid = out.node_id(node.id)
+    out.element(indent, mid, obj.name or obj.key, etype.label, archimate)
+    layer = etype.layer or "other"
+    out.lines.append(f"{indent}class {mid} {layer}")
+    layers.add(layer)
+    placed.add(node.id)
+    result.nodes += 1
+    # Un élément peut contenir d'autres nœuds (imbrication) : ils suivent, au même niveau.
+    for child in node.children:
+        _node(child, indent, out, objects, archimate_of, cat, result, layers, placed)
+
+
+def _count(result: ExportResult, what: str) -> None:
+    result.skipped[what] = result.skipped.get(what, 0) + 1
+
+
+def _ordered(layers: set[str], order: Iterable[str]) -> list[str]:
+    known = [layer for layer in order if layer in layers]
+    return known + sorted(layers - set(known))

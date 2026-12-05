@@ -10,6 +10,7 @@ import { LoginPage } from './pages/LoginPage'
 import { LicencesPage } from './pages/LicencesPage'
 import { ForgotPasswordPage, ResetPasswordPage, SignupConfirmPage, SignupPage } from './pages/AccountPages'
 import { HomePage } from './pages/HomePage'
+import { WelcomeGate } from './pages/WelcomePage'
 import { MySecretsPage, SecretsPage } from './pages/SecretsPage'
 import { CompanionsPage } from './pages/CompanionsPage'
 import { ForgesPage } from './pages/ForgesPage'
@@ -159,7 +160,10 @@ function AppRoutes() {
             ) : !authenticated || !user ? (
               <Navigate to="/login" replace />
             ) : (
-              <HomePage user={user} capabilities={caps} />
+              // Première entrée (ticket def81316) : la page de bienvenue, une seule fois.
+              <WelcomeGate>
+                <HomePage user={user} capabilities={caps} />
+              </WelcomeGate>
             )
           }
         />

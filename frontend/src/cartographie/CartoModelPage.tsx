@@ -21,6 +21,8 @@ import type { ArchimateDelegates, ArchimateElement, ConnectResult } from './urba
 import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp } from '../components/WikiHelp'
 import { VanishedBanner, forEditor, vanishedOf, vanishedOfError } from './VanishedItems'
+import { ExportDialog } from './ExportDialog'
+import { modelExportLoader } from './svgExport'
 
 // Page d'un modèle de la cartographie (on y arrive par « Ouvrir », ticket 5a05c7bb) :
 // le diagramme occupe la page (ticket f5421cc7). Ossie lit le modèle et le passe
@@ -65,6 +67,7 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
   const queryClient = useQueryClient()
   const element = useRef<ArchimateElement | null>(null)
   const [dirty, setDirty] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [selection, setSelection] = useState<DiagramSelection | null>(null)
   // Les objets modifiés dans l'inspecteur (par `type/CLÉ`) et ceux dont la saisie est
   // invalide : ils attendent « Enregistrer ».
@@ -256,6 +259,15 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
         <div className="page-actions">
           {changed ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <WikiHelp topic="archimate" />
+          {/* Export (ticket db06b8e6) : ce qui est enregistré, pas les modifications en cours. */}
+          <button
+            type="button"
+            className="btn"
+            title={changed ? t('exportSavedOnly') : undefined}
+            onClick={() => setExporting(true)}
+          >
+            {t('exportMenu')}
+          </button>
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
           <BackLink to={MODELS_TAB_PATH}>{t('cartoBackToModels')}</BackLink>
           {canWrite ? (
@@ -272,6 +284,15 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
           ) : null}
         </div>
       </div>
+      {exporting ? (
+        <ExportDialog
+          title={t('exportModelTitle', { name: data?.name ?? slug })}
+          queryKey={['carto-model', spaceId, branchId, slug]}
+          loadFormats={() => api.cartoModelExportFormats(spaceId, branchId)}
+          loadExport={modelExportLoader(spaceId, branchId, slug)}
+          onClose={() => setExporting(false)}
+        />
+      ) : null}
       <ErrorList messages={model.error ? errorMessages(t, model.error) : []} />
       <ErrorList messages={hydrated.error && refused.length === 0 ? errorMessages(t, hydrated.error) : []} />
       {refused.length > 0 ? (

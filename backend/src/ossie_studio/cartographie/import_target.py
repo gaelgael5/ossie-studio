@@ -68,6 +68,10 @@ def _document(obj: CartoObject, space: Cartographie) -> dict[str, Any]:
     d'avant) ou en `type/CLÉ`."""
     doc = obj.document()
     doc.pop("type", None)
+    # Les tags gouvernés (ticket 77a27410) ne viennent pas d'un import et sont gardés à
+    # l'écriture (`space.keep_tags`) : hors de la comparaison, sinon tout objet tagué
+    # serait compté « modifié », avec ses tags annoncés retirés.
+    doc.pop("tags", None)
     for end in ("source", "cible"):
         if isinstance(doc.get(end), str):
             doc[end] = space.resolve(doc[end]) or doc[end]

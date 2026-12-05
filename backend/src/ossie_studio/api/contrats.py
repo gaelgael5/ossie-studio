@@ -19,6 +19,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -40,9 +41,9 @@ from ossie_studio.contrats.format import (
     add_document,
     check_contract,
     check_deposit,
+    converted_deposit,
     delete_contract,
     deposit_version,
-    detect_format,
     document_content_path,
     expose_version,
     exposed_version,
@@ -55,6 +56,7 @@ from ossie_studio.contrats.format import (
     read_content,
     read_contract,
     read_contracts,
+    received_format,
     remove_document,
     remove_version,
     save_contract,
@@ -63,7 +65,10 @@ from ossie_studio.contrats.format import (
     version_content_path,
 )
 from ossie_studio.contrats.operations import ContractIndex, FlowUse, contract_operations, flow_uses
+from ossie_studio.contrats.owner import resolve_owner
 from ossie_studio.contrats.raw import RawContracts, db_with_contents, split_raw_path
+from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
+from ossie_studio.contrats.schemas import flow_payload, schemas_payload
 from ossie_studio.contrats.tags import inherited_tags, resolve_tags, tags_payload, vocabulary
 from ossie_studio.deps import ConnDep
 from ossie_studio.drafts.store import db_get_draft, db_list_object_states
@@ -115,6 +120,9 @@ class FileBody(BaseModel):
 
 class DepositBody(FileBody):
     replace: bool = False
+    # Version par URL protégée par un portail SSO (ticket 88b24cc4) : le fichier déposé
+    # après « Ouvrir » garde l'URL ; vide = celle de la version remplacée, s'il y en a.
+    url: str = ""
 
 
 class DocumentBody(BaseModel):
@@ -153,6 +161,13 @@ class TagsBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     tags: list[str] = Field(default_factory=list, max_length=MAX_TAGS)
+
+
+class OwnerBody(BaseModel):
+    """Le propriétaire du contrat (ticket 1ec36a9e) : « type/CLÉ », ou None pour le retirer."""
+
+    model_config = ConfigDict(extra="forbid")
+    owner: str | None = Field(default=None, max_length=300)
 
 
 class DocumentTextBody(BaseModel):
@@ -217,6 +232,11 @@ def _version_payload(
         "file": version.file,
         "source": version.source,
         "path": version.path,
+        # Version par URL (ticket 88b24cc4) : une version déposée qui garde son URL.
+        "url": version.url,
+        "fetched_at": version.fetched_at,
+        # Swagger 2.0 converti (ticket 88b24cc4) : le fichier reçu, gardé à côté.
+        "original": version.original,
         "available": version_content_path(root, raw, contract, version) is not None,
         "problems": own,
     }
@@ -239,14 +259,9 @@ def _document_payload(
     }
 
 
-def _flow_payload(use: FlowUse) -> dict[str, Any]:
-    return {
-        "ref": use.ref,
-        "name": use.name,
-        "path": use.path,
-        "operation": use.operation,
-        "broken": use.broken,
-    }
+def _flow_payload(use: FlowUse) -> dict[str, object]:
+    # Avec le schéma et la version cités (ticket 3d6e0c06).
+    return flow_payload(use)
 
 
 def _flows(root: Path, raw: RawContracts) -> list[FlowUse]:
@@ -271,6 +286,9 @@ def _summary(
         "versions_signaled": sum(1 for v in versions if v["problems"]),
         "documents": len(contract.documents),
         "tags": list(contract.tags),
+        # Propriétaire (ticket 1ec36a9e), « type/CLÉ » : l'écran le nomme et signale un
+        # objet disparu d'après la liste des objets de la cartographie.
+        "owner": contract.owner or None,
         "problems": [p.payload() for p in problems],
     }
 
@@ -298,6 +316,10 @@ def _detail(root: Path, raw: RawContracts, key: str) -> dict[str, Any]:
             _document_payload(root, raw, contract, i, problems)
             for i in range(len(contract.documents))
         ],
+        # Schémas complémentaires des opérations (tickets 937bfcea, 91d29a37), avec les
+        # flux qui citent chacun (ticket 3d6e0c06), et les formats déclarables.
+        "schemas": schemas_payload(root, contract, problems, flows),
+        "schema_formats": list(SCHEMA_FORMATS),
     }
 
 
@@ -380,6 +402,11 @@ async def _raw_bytes(
         return found
     loaded = await db_with_contents(conn, space_id, raw, [where])
     return loaded.content(*where)
+
+
+def now_utc() -> str:
+    """L'instant d'une récupération par URL (ticket 88b24cc4), à la seconde, en UTC."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _checked(content: str, limit: int) -> bytes:
@@ -576,6 +603,39 @@ async def save_contract_tags(
     )
 
 
+@router.put("/{key}/proprietaire")
+async def save_contract_owner(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    user: ContratsWrite,
+    workdir: DraftWorkdirDep,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    key: str,
+    body: OwnerBody,
+) -> dict[str, object]:
+    """Choisit, change ou retire le propriétaire du contrat (ticket 1ec36a9e) : un objet
+    existant de la cartographie de la vue, désigné « type/CLÉ »."""
+
+    def write(root: Path, _raw: RawContracts) -> None:
+        owner = resolve_owner(read_cartographie(root), body.owner)
+        problems = save_contract(root, replace(_require(root, key), owner=owner), create=False)
+        if problems:
+            raise _problems_error(problems)
+
+    return await _write(
+        conn,
+        crypto,
+        workdir,
+        space_id,
+        branch_id,
+        user,
+        f"propriétaire du contrat {key}",
+        key,
+        write,
+    )
+
+
 @router.get("/{key}/tags-herites")
 async def get_inherited_tags(
     conn: ConnDep,
@@ -665,17 +725,30 @@ async def analyze_version(
     contract = await _read(
         conn, crypto, workdir, space_id, branch_id, user, lambda r, _raw: _require(r, key)
     )
-    detected = detect_format(body.filename, raw)
+    return analysis_payload(contract, body.filename, raw)
+
+
+def analysis_payload(contract: Contract, filename: str, raw: bytes) -> dict[str, object]:
+    """L'analyse d'un fichier avant dépôt (partagée avec la version par URL, ticket
+    88b24cc4) : format reconnu, accepté ou non, nom proposé, remplacement. Un Swagger 2.0
+    est analysé **après** conversion, comme il sera rangé ; `converted_from` dit la
+    version de Swagger reçue."""
+    detected = received_format(filename, raw)
     error: dict[str, str] | None = None
+    content, converted_from = raw, None
     try:
-        check_deposit(contract.format, body.filename, raw)
+        received = converted_deposit(contract.format, filename, raw)
+        content = received.content
+        if received.original is not None:
+            converted_from = "swagger-2.0"
+        check_deposit(contract.format, received.filename, content)
     except ContractError as exc:
         error = {"code": exc.code, "detail": exc.detail}
-    suggested, suggested_from = propose_version(contract, raw)
+    suggested, suggested_from = propose_version(contract, content)
     existing = contract.version(suggested)
     info: dict[str, object] = {}
     if detected == FORMAT_OPENAPI and error is None:
-        analysis = openapi.analyze(raw)
+        analysis = openapi.analyze(content)
         info = {
             "title": analysis.title,
             "declared_version": analysis.declared_version,
@@ -692,6 +765,7 @@ async def analyze_version(
         "suggested_from": suggested_from,
         "replaces": existing is not None and existing.deposited,
         "taken_by_raw": existing is not None and not existing.deposited,
+        "converted_from": converted_from,
         **info,
     }
 
@@ -716,7 +790,10 @@ async def deposit_version_route(
         contract = _require(root, key)
         if contract.version(name) is not None and not body.replace:
             raise ApiError("contract_version_taken", status_code=409, version=name)
-        deposit_version(root, key, name, body.filename or f"{name}", raw)
+        deposit_version(
+            root, key, name, body.filename or f"{name}", raw,
+            url=body.url.strip() or None, fetched_at=now_utc(),
+        )  # fmt: skip
 
     return await _write(
         conn, crypto, workdir, space_id, branch_id, user,

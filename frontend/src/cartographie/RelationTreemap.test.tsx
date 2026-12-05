@@ -263,3 +263,124 @@ describe('Couleur des blocs du treemap selon une propriété (ticket 9c0553e1)',
     expect(JSON.parse(put.body!)).toEqual({ presentations: [{ format: 'treemap', relation: 'compose', sens: 'sortantes', couleur_par: 'criticite' }] })
   })
 })
+
+// Ticket c35f924c : le zoom sur un bloc du premier niveau. Le bandeau d'une étape porte un
+// bouton « Agrandir <nom> », distinct du nom (qui reste le détail) ; agrandie, l'étape
+// occupe toute la surface et un fil d'Ariane ramène à la vue entière.
+
+describe('Zoom sur un bloc du premier niveau du treemap (ticket c35f924c)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const trail = () => screen.queryByRole('navigation', { name: 'Fil d’Ariane du treemap' })
+
+  it('« Agrandir » : seules les sous-capacités de l’étape occupent la surface ; le fil d’Ariane ramène à la vue entière (critère 1)', async () => {
+    show()
+    const user = userEvent.setup()
+    const before = area(screen.getByRole('button', { name: 'Pilotage : 5' }))
+    expect(trail()).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Agrandir Conception' }))
+    // L'étape prend toute la surface, ses blocs sont redécoupés à cette échelle.
+    const conception = block('Conception : 7')
+    expect(conception.style.left).toBe('0px')
+    expect(conception.style.top).toBe('0px')
+    expect(conception.style.width).toBe('960px')
+    expect(conception.style.height).toBe('420px')
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(area(screen.getByRole('button', { name: 'Pilotage : 5' }))).toBeGreaterThan(before)
+    expect(screen.getByRole('button', { name: 'Mesure : 2' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Analyse : en amélioration continue' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Collecte : 3' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retour : 3' })).not.toBeInTheDocument()
+    // Agrandi, plus rien à agrandir : le bouton laisse la place au fil d'Ariane.
+    expect(screen.queryByRole('button', { name: /^Agrandir/ })).not.toBeInTheDocument()
+    expect(trail()).toHaveTextContent('Capacités › Conception')
+    await user.click(within(trail()!).getByRole('button', { name: 'Capacités' }))
+    expect(trail()).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Collecte : 3' })).toBeInTheDocument()
+    expect(area(screen.getByRole('button', { name: 'Pilotage : 5' }))).toBeCloseTo(before, 3)
+  })
+
+  it('un clic sur le bloc, hors du bouton : le détail, pas de zoom (critère 2)', async () => {
+    show()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Conception : 7' }))
+    expect(screen.getByRole('region', { name: /Conception/ })).toBeInTheDocument()
+    expect(trail()).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Collecte : 3' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Mesure : 2' }))
+    expect(screen.getByRole('region', { name: /Mesure/ })).toBeInTheDocument()
+    expect(trail()).not.toBeInTheDocument()
+  })
+
+  it('au clavier : le bouton s’atteint par Tab, Entrée agrandit, Échap revient et rend le focus (critère 3)', async () => {
+    show()
+    const user = userEvent.setup()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Conception : 7' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Agrandir Conception' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    // Le bouton a disparu : le focus est sur le retour du fil d'Ariane.
+    expect(within(trail()!).getByRole('button', { name: 'Capacités' })).toHaveFocus()
+    expect(within(trail()!).getByText('Conception')).toHaveAttribute('aria-current', 'location')
+    await user.keyboard('{Escape}')
+    expect(trail()).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Collecte : 3' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Agrandir Conception' })).toHaveFocus()
+  })
+
+  it('Échap revient aussi depuis un bloc de l’étape agrandie ; sans zoom, Échap ne fait rien', async () => {
+    show()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Mesure : 2' }))
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('region', { name: /Mesure/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Agrandir Collecte' }))
+    await user.click(screen.getByRole('button', { name: 'Retour : 3' }))
+    await user.keyboard('{Escape}')
+    expect(trail()).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Conception : 7' })).toBeInTheDocument()
+  })
+
+  it('agrandir referme le détail d’un bloc qui n’est plus affiché, garde celui d’un bloc de l’étape', async () => {
+    show()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Retour : 3' }))
+    expect(screen.getByRole('region', { name: /Retour/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Agrandir Conception' }))
+    expect(screen.queryByRole('region', { name: /Retour/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Mesure : 2' }))
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Agrandir Conception' }))
+    expect(screen.getByRole('region', { name: /Mesure/ })).toBeInTheDocument()
+  })
+
+  it('pas de bouton quand il n’y a rien à agrandir : une seule étape, ou une étape sans sous-capacité', () => {
+    const { unmount } = show(presentation([SIZED[0]]))
+    expect(screen.queryByRole('button', { name: /^Agrandir/ })).not.toBeInTheDocument()
+    unmount()
+    show(presentation([...SIZED, node('E3', 'Vente')]))
+    expect(screen.getByRole('button', { name: 'Agrandir Conception' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Agrandir Vente' })).not.toBeInTheDocument()
+  })
+
+  it('le zoom n’est pas mémorisé : la fiche rouverte montre la vue entière', async () => {
+    const { unmount } = show()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Agrandir Conception' }))
+    expect(trail()).toBeInTheDocument()
+    unmount()
+    show()
+    expect(trail()).not.toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  })
+
+  it('avec une couleur réglée : agrandie, la légende ne garde que les valeurs des blocs affichés', async () => {
+    show(presentation(RATED, { couleur_par: 'criticite', node_colors: COLORS }))
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Agrandir Conception' }))
+    const legend = screen.getByRole('group', { name: 'Légende' })
+    expect(within(legend).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Gold', 'Bronze'])
+    expect(screen.getByRole('button', { name: 'Mesure : 2 (Criticité : Gold)' })).toHaveStyle({ background: TAG_PALETTE[0].background })
+  })
+})

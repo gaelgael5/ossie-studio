@@ -1,0 +1,27 @@
+$id: facturecontroller-demande.schema.yaml
+description: Demande d'émission, reçue d'un Flow.
+properties:
+  compteId:
+    type: string
+    x-annotations:
+    - arguments:
+      - required=true
+      nom: InvocableVariable
+    x-visibility: public
+  numero:
+    type: string
+    x-annotations:
+    - arguments: []
+      nom: AuraEnabled
+    x-visibility: public
+  premiereLigne:
+    $ref: factureservice-ligne.schema.yaml
+    x-visibility: public
+required:
+- compteId
+title: Demande
+type: object
+x-kind: class
+x-language: apex
+x-namespace: FactureController
+x-visibility: public

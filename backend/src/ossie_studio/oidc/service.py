@@ -8,6 +8,7 @@ import structlog
 from ossie_studio.models import ROLE_USER, OidcConnector
 from ossie_studio.oidc.claims import VerifiedClaims
 from ossie_studio.oidc.linking import LinkDecision, LinkOutcome, decide_link
+from ossie_studio.signup.arrival import Arrival, db_join_arrival_team, db_resolve_arrival
 from ossie_studio.users.service import db_touch_login, search_key
 
 log = structlog.get_logger(__name__)
@@ -19,6 +20,20 @@ class IssuerAlreadyDeclaredError(Exception):
 
 class ConnectorSlugTakenError(Exception):
     """Le slug désigne déjà un autre connecteur."""
+
+
+class EmailDomainTakenError(Exception):
+    """Un domaine d'email est déjà rattaché à un autre connecteur (ticket 4cdd787d)."""
+
+    def __init__(self, domain: str, label: str) -> None:
+        super().__init__(domain)
+        self.domain = domain
+        self.label = label
+
+
+# Verrou transactionnel des domaines des connecteurs : deux enregistrements concurrents
+# vérifieraient chacun « domaine libre » puis l'écriraient tous deux.
+_DOMAINS_LOCK = "oidc_connector_email_domains"
 
 
 async def db_list_connectors(conn: asyncpg.Connection) -> list[OidcConnector]:
@@ -64,6 +79,20 @@ async def db_create_connector(
 async def db_set_login_routing(
     conn: asyncpg.Connection, connector_id: uuid.UUID, email_domains: list[str], login_prompt: str
 ) -> None:
+    """À appeler dans une transaction (celle de l'audit). Lève `EmailDomainTakenError`.
+
+    Gael, 05/12/2026 : un connecteur avec un domaine « se matche tout seul et se redirige
+    tout seul » — ce qui suppose UN connecteur par domaine. L'unicité des éléments d'un
+    tableau entre lignes ne s'exprime pas en contrainte SQL : vérifiée ici, sous verrou."""
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", _DOMAINS_LOCK)
+    taken = await conn.fetchrow(
+        "SELECT d AS domain, label FROM oidc_connectors, unnest(email_domains) AS d "
+        "WHERE d = ANY($1::text[]) AND id <> $2 ORDER BY label, d LIMIT 1",
+        email_domains,
+        connector_id,
+    )
+    if taken is not None:
+        raise EmailDomainTakenError(taken["domain"], taken["label"])
     await conn.execute(
         "UPDATE oidc_connectors SET email_domains = $2, login_prompt = $3 WHERE id = $1",
         connector_id,
@@ -73,13 +102,23 @@ async def db_set_login_routing(
 
 
 async def db_connectors_for_domain(conn: asyncpg.Connection, domain: str) -> list[OidcConnector]:
-    """Connecteurs qui déclarent ce domaine d'email. Plusieurs sont possibles
-    (deux annuaires pour une même société) : l'écran de connexion les propose
-    tous plutôt que d'en choisir un arbitrairement."""
+    """Connecteurs qui déclarent ce domaine d'email. Un seul depuis le ticket 4cdd787d
+    (refus à l'enregistrement) ; des doublons antérieurs restent possibles en base :
+    l'écran de connexion les propose alors tous plutôt que d'en choisir un arbitrairement."""
     if not domain:
         return []
     rows = await conn.fetch(
         "SELECT * FROM oidc_connectors WHERE $1 = ANY(email_domains) ORDER BY label", domain
+    )
+    return [OidcConnector.from_row(row) for row in rows]
+
+
+async def db_list_unrouted_connectors(conn: asyncpg.Connection) -> list[OidcConnector]:
+    """Connecteurs SANS domaine d'email : les seuls de la liste de l'écran de connexion.
+    Gael, 05/12/2026 : « un connecteur avec un domaine ne s'affiche jamais dans la liste
+    des sso de connexion, il se matche tout seul et se redirige tout seul »."""
+    rows = await conn.fetch(
+        "SELECT * FROM oidc_connectors WHERE cardinality(email_domains) = 0 ORDER BY label"
     )
     return [OidcConnector.from_row(row) for row in rows]
 
@@ -104,6 +143,12 @@ async def db_get_identity_user_id(
     return user_id
 
 
+async def db_email_taken(conn: asyncpg.Connection, email: str) -> bool:
+    """Un compte porte-t-il déjà cette adresse (sans tenir compte de la casse) ?"""
+    found = await conn.fetchval("SELECT 1 FROM users WHERE lower(email) = lower($1) LIMIT 1", email)
+    return found is not None
+
+
 async def db_find_user_ids_by_email(conn: asyncpg.Connection, email: str) -> list[uuid.UUID]:
     rows = await conn.fetch("SELECT id FROM users WHERE email = $1", email)
     return [row["id"] for row in rows]
@@ -123,13 +168,30 @@ async def resolve_federated_login(
         if claims.email and claims.email_verified
         else []
     )
-    decision = decide_link(pinned_user_id, matched, claims)
+    taken = (
+        await db_email_taken(conn, claims.email)
+        if pinned_user_id is None and claims.email and not claims.email_verified
+        else True
+    )
+    decision = decide_link(pinned_user_id, matched, claims, email_taken=taken)
 
     if decision.outcome is LinkOutcome.LINKED_EXISTING and pinned_user_id is None:
         assert decision.user_id is not None
         await _db_pin_identity(conn, decision.user_id, issuer, claims.subject)
     elif decision.outcome is LinkOutcome.CREATED_NEW:
-        new_id = await _db_provision_user(conn, issuer, claims)
+        assert claims.email is not None
+        # Configurations d'inscription (ticket 572f1c2e) : la même décision que pour
+        # l'inscription ; une adresse non vérifiée ne matche jamais un domaine.
+        arrival = await db_resolve_arrival(conn, claims.email, verified=claims.email_verified)
+        if arrival is None:
+            log.info("oidc_arrival_refused", issuer=issuer, verified=claims.email_verified)
+            refused = (
+                LinkOutcome.REFUSED_ARRIVAL
+                if claims.email_verified
+                else LinkOutcome.REFUSED_UNVERIFIED
+            )
+            return LinkDecision(refused)
+        new_id = await _db_provision_user(conn, issuer, claims, arrival)
         await db_touch_login(conn, new_id)
         return LinkDecision(LinkOutcome.CREATED_NEW, new_id)
     if decision.outcome is LinkOutcome.LINKED_EXISTING and decision.user_id is not None:
@@ -168,23 +230,24 @@ async def _db_pin_identity(
 
 
 async def _db_provision_user(
-    conn: asyncpg.Connection, issuer: str, claims: VerifiedClaims
+    conn: asyncpg.Connection, issuer: str, claims: VerifiedClaims, arrival: Arrival
 ) -> uuid.UUID:
     assert claims.email is not None
     async with conn.transaction():
-        # Un compte créé à la première connexion reçoit le profil par défaut
-        # (« Sans accès » à l'installation). Le rattachement d'un compte existant
-        # garde son profil (il ne passe pas par ici). Le nom d'affichage vient
-        # des claims OIDC (s'il y en a un).
+        # Un compte créé à la première connexion reçoit le profil de sa configuration
+        # d'inscription si elle en donne un, sinon le profil par défaut (« Sans accès » à
+        # l'installation). Le rattachement d'un compte existant garde son profil (il ne
+        # passe pas par ici). Le nom d'affichage vient des claims OIDC (s'il y en a un).
         display_name = (claims.name or "").strip()
         user_id = await conn.fetchval(
             "INSERT INTO users (email, password_hash, role, profile_id, display_name, search_key) "
-            "VALUES ($1, NULL, $2, (SELECT id FROM profiles WHERE is_default), $3, $4) "
-            "RETURNING id",
+            "VALUES ($1, NULL, $2, coalesce($5, (SELECT id FROM profiles WHERE is_default)), "
+            "$3, $4) RETURNING id",
             claims.email,
             ROLE_USER,
             display_name,
             search_key(display_name, claims.email),
+            arrival.profile_id,
         )
         await conn.execute(
             "INSERT INTO user_identities (user_id, issuer, subject) VALUES ($1, $2, $3)",
@@ -192,6 +255,12 @@ async def _db_provision_user(
             issuer,
             claims.subject,
         )
+        # Équipe de la configuration d'inscription (tickets 161e83c7, 572f1c2e) : la même
+        # définition que pour l'inscription, dans la transaction de la création. La garde
+        # « adresse non vérifiée → jamais une configuration à domaine » est dans
+        # `db_resolve_arrival`. Origine `domain` : la synchro des groupes OIDC
+        # (`teams.service`) ne retire que l'origine `oidc`, jamais ce rattachement.
+        await db_join_arrival_team(conn, user_id, arrival)
     log.info("oidc_user_provisioned", user_id=str(user_id), issuer=issuer)
     assert isinstance(user_id, uuid.UUID)
     return user_id

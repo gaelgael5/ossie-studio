@@ -26,6 +26,15 @@ GRAMMARS: dict[str, str] = {
     "kotlin": "tree_sitter_kotlin",
     "typescript": "tree_sitter_typescript",
     "tsx": "tree_sitter_typescript",
+    # Apex n'a pas de paquet de grammaire à lui sur PyPI : la grammaire communautaire
+    # (tree-sitter-sfapex, licence MIT) vient du paquet `tree-sitter-language-pack`,
+    # épinglé — dernière version qui embarque les grammaires compilées (ticket a2f5afa8).
+    "apex": "tree_sitter_language_pack.bindings.apex",
+}
+
+# Paquet installé qui fournit la grammaire, quand son nom ne se déduit pas du module.
+_DISTRIBUTIONS: dict[str, str] = {
+    "apex": "tree-sitter-language-pack",
 }
 
 # Nom de la fonction d'entrée de la grammaire, quand ce n'est pas `language`
@@ -59,7 +68,7 @@ def grammar_version(language: str) -> str:
     module_name = GRAMMARS.get(language)
     if module_name is None:
         raise GrammarUnavailable(language)
-    return _pkg_version(module_name.replace("_", "-"))
+    return _pkg_version(_DISTRIBUTIONS.get(language) or module_name.replace("_", "-"))
 
 
 def parse(language: str, source: bytes) -> Tree:

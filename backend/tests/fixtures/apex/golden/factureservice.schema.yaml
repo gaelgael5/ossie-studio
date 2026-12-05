@@ -1,0 +1,49 @@
+$id: factureservice.schema.yaml
+allOf:
+- $ref: facturable.schema.yaml
+description: 'Service de facturation : calcule et enregistre les factures d''un client.'
+properties:
+  Client:
+    $ref: Account.schema.yaml
+    description: Client facturé.
+    x-visibility: public
+  contactsParId:
+    additionalProperties:
+      $ref: Contact.schema.yaml
+    description: Contacts du client, par identifiant.
+    type: object
+    x-visibility: public
+  echeances:
+    items:
+      format: date
+      type: string
+    type: array
+    x-visibility: public
+  envoyee:
+    type: boolean
+    x-visibility: public
+  facture:
+    $ref: Facture__c.schema.yaml
+    description: Facture en cours de calcul.
+    x-visibility: public
+  lignes:
+    description: Lignes de la facture.
+    items:
+      $ref: factureservice-ligne.schema.yaml
+    type: array
+    x-visibility: public
+  statut:
+    $ref: statutfacture.schema.yaml
+    description: Statut courant.
+    x-visibility: public
+  totalHT:
+    type: number
+    x-visibility: public
+  totalTTC:
+    type: number
+    x-visibility: public
+title: FactureService
+type: object
+x-kind: class
+x-language: apex
+x-visibility: public
