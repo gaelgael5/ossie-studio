@@ -5095,6 +5095,9 @@ urban-sequence {
   --urban-sequence-border: var(--border-strong);
   --urban-sequence-note-background: var(--warn-bg);
   --urban-sequence-note-border: var(--warn-border);
+  /* Barres d'activation (urban-sequence 1.2.0). */
+  --urban-sequence-activation-background: var(--chip-bg);
+  --urban-sequence-activation-border: var(--primary);
 }
 /* Raccord du composant urban-class (son contrat : variables --urban-class-*), mêmes
    correspondances que pour urban-sequence. Le paquet n'est pas encore raccordé (ticket
