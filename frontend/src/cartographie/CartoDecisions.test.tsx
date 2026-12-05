@@ -2,11 +2,57 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CartographiePage } from '../pages/CartographiePage'
 import { CartoDecisionPage } from './CartoDecisionPage'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+
+// Le vrai composant est servi par le backend : ici, un élément de remplacement qui garde ce
+// qu'Ossie y charge et suit le standard d'export urban-* (urban-dmn 0.3.0, ticket 13c856d1).
+class FakeDmn extends HTMLElement {
+  static exports: { xml: string | null; inPage: boolean; format: string }[] = []
+  readOnly = false
+  delegates: Record<string, unknown> = {}
+  lastError: string | undefined = undefined
+  openedDecisionId: string | undefined = undefined
+  xml: string | null = null
+  setXml(xml: string) {
+    this.xml = xml
+  }
+  getXml() {
+    return this.xml ?? ''
+  }
+  references() {
+    return []
+  }
+  refreshReferencedNames() {
+    return 0
+  }
+  getExportCapabilities() {
+    const one = (id: string, genre: string, version: string, output = 'text') => ({
+      id, label: id, mediaType: '', extension: id, output, scope: 'document', options: [],
+      genres: [{ id: genre, label: genre }], versions: [{ id: version, label: version }],
+    })
+    return Promise.resolve({
+      standard: '1',
+      component: { name: 'urban-dmn', version: '0.3.0' },
+      formats: [one('svg', 'drd', '1.1'), one('png', 'drd', '1.2', 'binary'), one('dmn', 'decision', '1.6')],
+    })
+  }
+  exportDiagram(request: { format: string }) {
+    FakeDmn.exports.push({ xml: this.xml, inPage: this.isConnected, format: request.format })
+    // Le composant nomme le fichier d'après le nom de la décision dans le fichier DMN.
+    return Promise.resolve({
+      format: request.format, genre: 'drd', version: '1.1', mediaType: 'image/svg+xml', filename: `dish.${request.format}`,
+      content: '<svg xmlns="http://www.w3.org/2000/svg"/>', counts: { exported: { element: 1 }, skipped: {} }, warnings: [],
+    })
+  }
+}
+
+beforeAll(() => {
+  customElements.define('urban-dmn', FakeDmn)
+})
 
 const BASE = '/api/spaces/s1/branches/b1/cartographie'
 const PREVIEW = {
@@ -104,6 +150,7 @@ function setup(options: { capabilities?: string[]; at?: string; check?: Record<s
 }
 
 afterEach(() => {
+  FakeDmn.exports = []
   vi.unstubAllGlobals()
 })
 
@@ -197,8 +244,35 @@ describe('Cartographie — écran Décisions (ticket c5a78542)', () => {
     expect(screen.queryByRole('button', { name: '⇪ Importer un fichier DMN' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '+ Nouvelle décision' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
-    // Ni droit de modifier, ni droit d'écrire les thèmes : pas de menu « … » (ticket c3b4d25d).
-    expect(screen.queryByRole('button', { name: 'Actions de la décision' })).not.toBeInTheDocument()
+    // Ni droit de modifier, ni droit d'écrire les thèmes : « … » ne porte que « Exporter… »
+    // (ticket 13c856d1 — Gael, 05/12/2026), l'export n'écrit rien.
+    const user = userEvent.setup()
+    const remise = card('Remise client')
+    await user.click(within(remise).getByRole('button', { name: 'Actions de la décision' }))
+    expect(within(remise).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Exporter…'])
+  })
+
+  it('« Exporter… » depuis une vignette : la fenêtre des autres onglets, le fichier au nom de la décision (ticket 13c856d1)', async () => {
+    const calls = setup({ capabilities: ['cartographie:read'] })
+    await screen.findByRole('link', { name: 'Remise client' })
+    const user = userEvent.setup()
+    const remise = card('Remise client')
+    await user.click(within(remise).getByRole('button', { name: 'Actions de la décision' }))
+    await user.click(within(remise).getByRole('menuitem', { name: 'Exporter…' }))
+    // Le menu se referme, la fenêtre s'ouvre sur la décision de la vignette.
+    expect(within(remise).queryByRole('menuitem')).not.toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog', { name: 'Exporter la décision « Remise client »' })
+    // Les formats sont ceux qu'annonce le composant ; le fichier porte la clé de la décision
+    // (Gael, 05/12/2026 : Ossie impose son nom), pas le nom que propose le composant.
+    await waitFor(() =>
+      expect(within(within(dialog).getByLabelText('Format')).getAllByRole('option').map((o) => o.textContent)).toEqual(['SVG', 'PNG', 'DMN (XML)']),
+    )
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger dmn-remise.svg' })).toBeInTheDocument()
+    // Le fichier enregistré de CETTE décision, chargé dans un élément jamais mis dans la page.
+    expect(calls.filter((c) => c.path.endsWith('/contenu')).map((c) => c.path)).toEqual([`${BASE}/decisions/DMN-REMISE/contenu`])
+    expect(FakeDmn.exports).toEqual([{ xml: '<definitions/>', inPage: false, format: 'svg' }])
+    await user.click(within(dialog).getAllByRole('button', { name: 'Fermer' })[0])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('« … » propose « Ajouter dans un thème » avec le seul droit d’écrire les thèmes (ticket c3b4d25d)', async () => {
@@ -207,8 +281,8 @@ describe('Cartographie — écran Décisions (ticket c5a78542)', () => {
     const user = userEvent.setup()
     const remise = card('Remise client')
     await user.click(within(remise).getByRole('button', { name: 'Actions de la décision' }))
-    // La seule entrée : pas de « Supprimer » sans le droit de modifier la cartographie.
-    expect(within(remise).getAllByRole('menuitem')).toHaveLength(1)
+    // Pas de « Supprimer » sans le droit de modifier la cartographie.
+    expect(within(remise).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Exporter…', 'Ajouter dans un thème'])
     await user.click(within(remise).getByRole('menuitem', { name: 'Ajouter dans un thème' }))
     expect(await screen.findByRole('dialog', { name: 'Ajouter « Remise client » dans un thème' })).toBeInTheDocument()
     await waitFor(() =>

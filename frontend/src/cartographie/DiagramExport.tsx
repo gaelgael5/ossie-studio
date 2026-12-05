@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../apiClient'
 import type { DiagramExport, DiagramExportFormats } from '../apiClient'
+import { slugify } from '../slug'
 import { ExportDialog } from './ExportDialog'
 import type { ExportChoice } from './ExportDialog'
 import { mergeOffers } from './exportOffers'
@@ -12,7 +13,7 @@ import { BPMN_TAG, loadUrbanBpmn } from './urbanBpmn'
 import type { BpmnElement } from './urbanBpmn'
 import { DMN_TAG, loadUrbanDmn } from './urbanDmn'
 import type { DmnElement } from './urbanDmn'
-import { exportSession } from './urbanExport'
+import { exportSession, hostFilename } from './urbanExport'
 import { SEQUENCE_TAG, loadUrbanSequence } from './urbanSequence'
 import type { SequenceElement } from './urbanSequence'
 
@@ -109,6 +110,26 @@ interface ExportKind {
   ossie: (at: At, choice: ExportChoice) => Promise<DiagramExport>
   /** Genre d'Ossie → genre du vocabulaire du standard, quand Ossie l'a nommé autrement. */
   aliases?: Record<string, string>
+  /** La base du nom de fichier d'un export produit par le composant : celle qu'Ossie donnait
+   * avant le ticket 13c856d1 (Gael, 05/12/2026 : Ossie impose son nom, pas le composant). */
+  base: (key: string, made: DiagramExport) => string
+}
+
+/** Une séquence, un processus, une décision : la clé en minuscules, comme le serveur
+ * (`seq-paiement.mmd`). La clé est unique dans sa sorte, le titre du diagramme ne l'est pas. */
+function keyBase(key: string): string {
+  return key.toLowerCase()
+}
+
+/** Un modèle : son slug, suivi de la vue exportée quand il en a plusieurs — ce que faisaient
+ * le serveur (Mermaid, PlantUML) et l'ancien SVG. Un export du modèle entier (échange
+ * ArchiMate) ne porte pas de vue : le slug seul. */
+function modelBase(slug: string, made: DiagramExport): string {
+  const views = made.views ?? []
+  const view = views.find((v) => v.id === made.view)
+  if (!view || views.length < 2) return slug
+  const part = slugify(view.name || view.id) || slugify(view.id)
+  return part ? `${slug}-${part}` : slug
 }
 
 const KINDS = {
@@ -125,6 +146,7 @@ const KINDS = {
     },
     formats: (at) => api.cartoModelExportFormats(at.spaceId, at.branchId),
     ossie: (at, choice) => modelExportLoader(at.spaceId, at.branchId, at.key)(choice),
+    base: modelBase,
   },
   sequences: {
     title: 'exportSequenceTitle',
@@ -144,6 +166,7 @@ const KINDS = {
         : api.exportCartoDiagram(at.spaceId, at.branchId, 'sequences', at.key, choice),
     // Le dessin du diagramme : « drawing » chez Ossie, « diagram » dans le standard.
     aliases: { drawing: 'diagram' },
+    base: keyBase,
   },
   processus: {
     title: 'exportProcessTitle',
@@ -163,6 +186,7 @@ const KINDS = {
         : api.exportCartoDiagram(at.spaceId, at.branchId, 'processus', at.key, choice),
     // Le flowchart Mermaid : Ossie l'a suffixé pour son libellé, le standard suit le mot-clé.
     aliases: { flowchart_bpmn: 'flowchart' },
+    base: keyBase,
   },
   // Les décisions DMN (Gael, 05/12/2026 : « ok ») : Ossie n'a aucun export à lui, tout vient
   // du composant urban-dmn (SVG, PNG, DMN).
@@ -180,6 +204,7 @@ const KINDS = {
     },
     formats: () => Promise.resolve({ formats: {} }),
     ossie: () => Promise.reject(new Error('aucun export propre à Ossie pour une décision')),
+    base: keyBase,
   },
 } satisfies Record<string, ExportKind>
 
@@ -218,18 +243,19 @@ export function DiagramExportDialog({
         const [own, announced] = await Promise.all([source.formats(at), session.capabilities()])
         return mergeOffers(own, announced, source.aliases)
       }}
-      loadExport={(choice: ExportChoice) =>
-        choice.by === 'component'
-          ? session.produce({
-              format: choice.format,
-              genre: choice.genre,
-              version: choice.version,
-              // Absente : la première vue du modèle (l'élément vient d'être chargé).
-              ...(choice.view ? { view: choice.view } : {}),
-              options: choice.options,
-            })
-          : source.ossie(at, choice)
-      }
+      loadExport={async (choice: ExportChoice) => {
+        if (choice.by !== 'component') return source.ossie(at, choice)
+        const made = await session.produce({
+          format: choice.format,
+          genre: choice.genre,
+          version: choice.version,
+          // Absente : la première vue du modèle (l'élément vient d'être chargé).
+          ...(choice.view ? { view: choice.view } : {}),
+          options: choice.options,
+        })
+        // Le fichier porte le nom de l'objet, pas celui que propose le composant.
+        return { ...made, filename: hostFilename(source.base(diagramKey, made), made.filename, choice.format) }
+      }}
       onClose={onClose}
     />
   )
