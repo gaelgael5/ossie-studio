@@ -1,12 +1,15 @@
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api } from '../apiClient'
+import { api, sessionCapabilities } from '../apiClient'
 import type { DocumentationDirectory, DocumentationDocument, ThemeElement, ThemeLocalDocument } from '../apiClient'
+import { DiagramReader, isDiagramType } from '../cartographie/DiagramReader'
 import { ErrorList } from '../components/ErrorList'
+import { IconLink } from '../components/IconButton'
 import { MarkdownView } from '../components/MarkdownView'
 import { errorMessages } from '../errors'
-import { OriginLink } from '../navigation/origin'
+import { useSession } from '../hooks'
+import { OriginLink, useHere, withOrigin } from '../navigation/origin'
 import { shapeOf } from '../themes/ElementIcon'
 import { THEMES_QUERY, themeDocumentPath, themeElementPath, themePath } from '../themes/paths'
 import { DirectoryTrail } from './DocumentPane'
@@ -25,6 +28,12 @@ import { EntryIcon, entryKind } from './EntryIcon'
 // thème, qui n'a pas d'autre écran que celui du thème, se lit ici. Une référence cassée
 // ou non visible le dit, sans lien vers l'élément.
 // (Un document de la Documentation référencé s'ouvre, lui, avec `DocumentPane`.)
+//
+// Un diagramme (modèle, processus, décision, séquence) se montre ici, en lecture seule
+// (ticket 47ee3580). Gael : « Si on à les droits on a un bouton d'édition (le crayon), si
+// on clique dessus on bascule dans le vue d'édition. » Le crayon remplace « Ouvrir le
+// modèle » : une seule façon d'aller à l'édition ; sans le droit, le lien « Ouvrir » reste,
+// vers l'écran du diagramme en lecture.
 
 interface PaneProps {
   /** Une ligne de thème : `theme` est renseigné. */
@@ -44,7 +53,7 @@ export function ThemeEntryPane({ spaceId, branchId, ...pane }: PaneProps & { spa
   return entry.kind === 'local' ? (
     <LocalDocumentPane spaceId={spaceId} branchId={branchId} theme={entry} local={entry.document} {...pane} />
   ) : (
-    <ElementPane theme={entry} element={entry.element} {...pane} />
+    <ElementPane spaceId={spaceId} branchId={branchId} theme={entry} element={entry.element} {...pane} />
   )
 }
 
@@ -80,24 +89,39 @@ function openLabelKey(element: ThemeElement): string {
 
 /** Un objet, un modèle, une séquence, un processus, une décision — ou une référence qui ne
  *  mène nulle part (cassée, ou vers un élément qu'on n'a pas le droit de lire). */
-function ElementPane({ theme, element, ...pane }: PaneProps & { theme: ThemeName; element: ThemeElement }) {
+function ElementPane({
+  spaceId,
+  branchId,
+  theme,
+  element,
+  ...pane
+}: PaneProps & { spaceId: string; branchId: string; theme: ThemeName; element: ThemeElement }) {
   const { t } = useTranslation()
+  const here = useHere()
+  // Le même droit que les écrans d'édition des diagrammes (Carto*Page).
+  const canWrite = sessionCapabilities(useSession().data).includes('cartographie:write')
   const found = element.exists === true
   // L'écran propre de l'élément : seulement s'il existe et se lit.
   const screen = found ? themeElementPath(element) : null
+  // Un diagramme cassé ou caché garde l'affichage des références (aucune lecture).
+  const diagram = screen && isDiagramType(element.type) ? element.type : null
   return (
     <PaneFrame
       {...pane}
       actions={
         <>
-          {screen ? (
-            <OriginLink className="btn btn-primary" to={screen}>
+          {screen && !(diagram && canWrite) ? (
+            <OriginLink className={diagram ? 'btn' : 'btn btn-primary'} to={screen}>
               {t(openLabelKey(element))}
             </OriginLink>
           ) : null}
           <OriginLink className="btn" to={themePath(theme.slug)}>
             {t('documentationOpenTheme')}
           </OriginLink>
+          {/* Le crayon retient d'où l'on part : le retour de l'écran d'édition ramène ici. */}
+          {screen && diagram && canWrite ? (
+            <IconLink icon="edit" label={t('documentationEditDiagram')} to={withOrigin(screen, here)} />
+          ) : null}
         </>
       }
       meta={
@@ -109,9 +133,15 @@ function ElementPane({ theme, element, ...pane }: PaneProps & { theme: ThemeName
         </>
       }
     >
-      <p className="info-note">
-        {t(found ? 'documentationThemeElementNote' : element.exists === false ? 'themeBrokenHint' : 'themeHiddenHint')}
-      </p>
+      {diagram ? (
+        <div className="doc-pane-diagram">
+          <DiagramReader spaceId={spaceId} branchId={branchId} type={diagram} id={element.id} />
+        </div>
+      ) : (
+        <p className="info-note">
+          {t(found ? 'documentationThemeElementNote' : element.exists === false ? 'themeBrokenHint' : 'themeHiddenHint')}
+        </p>
+      )}
     </PaneFrame>
   )
 }

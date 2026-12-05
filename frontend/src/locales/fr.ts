@@ -1297,6 +1297,8 @@ export const fr = {
     documentationVirtualThemeNote:
       'Répertoire virtuel : les éléments de ce thème, montrés ici sans être copiés ni déplacés. Ils s’ajoutent et se retirent depuis le thème.',
     documentationOpenTheme: 'Ouvrir le thème',
+    // Le crayon d'un diagramme montré dans le volet (ticket 47ee3580) : vers son écran d'édition.
+    documentationEditDiagram: 'Modifier',
     documentationThemeMeta: 'Thème « {{theme}} »',
     documentationThemeElementNote:
       'Cet élément reste à sa place : le thème n’en garde qu’un raccourci. Il s’ouvre dans son propre écran, et le retour ramène ici.',

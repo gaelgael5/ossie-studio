@@ -17,6 +17,7 @@ import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
 import { AttachDialog } from './AttachDialog'
 import { DecisionEditor } from './DecisionEditor'
 import { DiagramExportDialog } from './DiagramExport'
+import { cartoDecisionContentQuery } from './diagramQueries'
 import type { DecisionView } from './DecisionEditor'
 import { DecisionToolbox } from './DecisionToolbox'
 import { DECISIONS_TAB_PATH } from './DecisionsTab'
@@ -109,13 +110,9 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   // seule, puis recréé.
   const showEditor = session.data !== undefined && data !== undefined && !asking
   const editing = canWrite && showEditor
-  const content = useQuery({
-    queryKey: [...summaryKey, 'contenu'],
-    queryFn: () => api.getCartoDecisionContent(spaceId, branchId, decisionKey),
-    enabled: showEditor,
-    // L'éditeur garde le modèle en cours : on ne le recharge pas dans son dos.
-    refetchOnWindowFocus: false,
-  })
+  // L'éditeur garde le modèle en cours : on ne le recharge pas dans son dos (lecture
+  // partagée avec le volet de la Documentation, ticket 47ee3580).
+  const content = useQuery({ ...cartoDecisionContentQuery(spaceId, branchId, decisionKey), enabled: showEditor })
   const toolbox = useQuery({
     queryKey: [...summaryKey, 'outils'],
     queryFn: () => api.getCartoDecisionToolbox(spaceId, branchId, decisionKey),

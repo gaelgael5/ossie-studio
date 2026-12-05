@@ -28,11 +28,11 @@ import {
   foundReferences,
   referencesOf,
   targetOf,
-  withCurrentNames,
   withReference,
 } from './SequenceLinks'
 import { SequenceToolbox } from './SequenceToolbox'
 import { DiagramExportDialog } from './DiagramExport'
+import { cartoSequenceContentQuery, sequenceOpening, sequenceServerReferences } from './diagramQueries'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
 import { participantAlias, sequenceErrorOf } from './urbanSequence'
 import type {
@@ -128,28 +128,17 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   // seule, puis recréé.
   const showEditor = session.data !== undefined && data !== undefined
   const editing = canWrite && showEditor
-  const content = useQuery({
-    // Hors de la clé de la séquence : un rattachement ou un enregistrement ne recharge pas
-    // l'éditeur dans le dos de la personne (il garde le modèle en cours).
-    queryKey: ['carto-sequence-contenu', spaceId, branchId, sequenceKey],
-    queryFn: () => api.cartoSequenceContent(spaceId, branchId, sequenceKey),
-    enabled: showEditor,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  })
+  // Hors de la clé de la séquence : un rattachement ou un enregistrement ne recharge pas
+  // l'éditeur dans le dos de la personne (lecture partagée avec le volet de la
+  // Documentation, ticket 47ee3580).
+  const content = useQuery({ ...cartoSequenceContentQuery(spaceId, branchId, sequenceKey), enabled: showEditor })
   // Les références trouvées par le serveur (noms à jour, introuvables) : objets liés au
   // diagramme et liens des participants et des messages (ticket 481c0dc1). L'annexe ouverte
   // avec ces noms : l'éditeur les applique (la source du nom est l'objet Ossie), le marqueur
   // du composant les montre.
-  const current = useMemo(
-    () => [...(content.data?.diagram_references ?? []), ...(content.data?.item_references ?? [])],
-    [content.data],
-  )
+  const current = useMemo(() => sequenceServerReferences(content.data), [content.data])
   const found = useMemo(() => foundReferences(current), [current])
-  const opening = useMemo(
-    () => (content.data ? withCurrentNames(content.data.extend, current) : null),
-    [content.data, current],
-  )
+  const opening = useMemo(() => sequenceOpening(content.data, current), [content.data, current])
   const tools = useQuery({
     queryKey: [...summaryKey, 'outils'],
     queryFn: () => api.getCartoSequenceToolbox(spaceId, branchId, sequenceKey),

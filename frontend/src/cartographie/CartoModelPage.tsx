@@ -22,6 +22,7 @@ import { ConnectDialog } from './ConnectDialog'
 import { WikiHelp } from '../components/WikiHelp'
 import { VanishedBanner, forEditor, vanishedOf, vanishedOfError } from './VanishedItems'
 import { DiagramExportDialog } from './DiagramExport'
+import { cartoModelHydratedQuery } from './diagramQueries'
 
 // Page d'un modèle de la cartographie (on y arrive par « Ouvrir », ticket 5a05c7bb) :
 // le diagramme occupe la page (ticket f5421cc7). Ossie lit le modèle et le passe
@@ -106,12 +107,9 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     queryKey: ['carto-model', spaceId, branchId, slug],
     queryFn: () => api.getCartoModel(spaceId, branchId, slug),
   })
-  const hydrated = useQuery({
-    queryKey: ['carto-model-hydrated', spaceId, branchId, slug],
-    queryFn: () => api.getCartoModelHydrated(spaceId, branchId, slug),
-    // Le composant garde le dessin en cours : on ne le recharge pas dans son dos.
-    refetchOnWindowFocus: false,
-  })
+  // Le composant garde le dessin en cours : on ne le recharge pas dans son dos (lecture
+  // partagée avec le volet de la Documentation, ticket 47ee3580).
+  const hydrated = useQuery(cartoModelHydratedQuery(spaceId, branchId, slug))
   // Le composant désigne un objet par sa clé seule (celle des nœuds) ; l'API par
   // `type/CLÉ` (ticket 421832ee). Un modèle ne retient pas deux objets de même clé :
   // ses documents (et les objets posés depuis l'ouverture) donnent le type.
