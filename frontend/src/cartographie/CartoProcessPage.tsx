@@ -21,6 +21,7 @@ import { PROCESSES_TAB_PATH } from './ProcessesTab'
 import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { RelateDialog } from './RelateDialog'
 import { DiagramExportDialog } from './DiagramExport'
+import { cartoProcessContentQuery } from './diagramQueries'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 import { WikiHelp } from '../components/WikiHelp'
 
@@ -89,12 +90,9 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
     queryKey: ['carto-process', spaceId, branchId, processKey],
     queryFn: () => api.getCartoProcess(spaceId, branchId, processKey),
   })
-  const content = useQuery({
-    queryKey: ['carto-process', spaceId, branchId, processKey, 'contenu'],
-    queryFn: () => api.getCartoProcessContent(spaceId, branchId, processKey),
-    // L'éditeur garde le dessin en cours : on ne le recharge pas dans son dos.
-    refetchOnWindowFocus: false,
-  })
+  // L'éditeur garde le dessin en cours : on ne le recharge pas dans son dos (lecture
+  // partagée avec le volet de la Documentation, ticket 47ee3580).
+  const content = useQuery(cartoProcessContentQuery(spaceId, branchId, processKey))
   const objects = useQuery({
     queryKey: ['carto-objects', spaceId, branchId],
     queryFn: () => api.listCartoObjects(spaceId, branchId),

@@ -1294,6 +1294,7 @@ export const en = {
     documentationVirtualThemeNote:
       'Virtual folder: the elements of this theme, shown here without being copied or moved. They are added and removed from the theme.',
     documentationOpenTheme: 'Open the theme',
+    documentationEditDiagram: 'Edit',
     documentationThemeMeta: 'Theme “{{theme}}”',
     documentationThemeElementNote:
       'This element stays where it is: the theme only keeps a shortcut to it. It opens in its own screen, and going back returns here.',

@@ -8125,6 +8125,15 @@ body.split-dragging {
   min-height: 420px;
   max-height: calc(100vh - 260px);
 }
+/* Un diagramme d'un thème lu dans le volet (ticket 47ee3580) : les éditeurs gardent leur
+   cadre, à la hauteur du volet plutôt qu'à celle de leur écran d'édition. */
+.doc-pane-diagram .carto-model-canvas,
+.doc-pane-diagram .carto-process-editor,
+.doc-pane-diagram .carto-decision-editor,
+.doc-pane-diagram .carto-seq-editor {
+  height: calc(100vh - 280px);
+  min-height: 420px;
+}
 .doc-link-card {
   gap: 8px;
 }
