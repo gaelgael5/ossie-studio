@@ -73,6 +73,27 @@ class FakeDmn extends HTMLElement {
     this.openedDecisionId = undefined
     this.dispatchEvent(new CustomEvent('urban-dmn-view', { detail: { vue: 'schema' } }))
   }
+  // Le standard d'export urban-* (urban-dmn 0.3.0, ticket 13c856d1) : ce que le composant
+  // annonce, et ce que chaque élément a produit.
+  static exports: { element: FakeDmn; format: string }[] = []
+  getExportCapabilities() {
+    const one = (id: string, genre: string, version: string, output = 'text') => ({
+      id, label: id, mediaType: '', extension: id, output, scope: 'document', options: [],
+      genres: [{ id: genre, label: genre }], versions: [{ id: version, label: version }],
+    })
+    return Promise.resolve({
+      standard: '1',
+      component: { name: 'urban-dmn', version: '0.3.0' },
+      formats: [one('svg', 'drd', '1.1'), one('png', 'drd', '1.2', 'binary'), one('dmn', 'decision', '1.6')],
+    })
+  }
+  exportDiagram(request: { format: string }) {
+    FakeDmn.exports.push({ element: this, format: request.format })
+    return Promise.resolve({
+      format: request.format, genre: 'drd', version: '1.1', mediaType: 'image/svg+xml', filename: `remise.${request.format}`,
+      content: '<svg xmlns="http://www.w3.org/2000/svg"/>', counts: { exported: { element: 1 }, skipped: {} }, warnings: [],
+    })
+  }
 }
 
 beforeAll(() => {
@@ -142,6 +163,7 @@ function setup(options: { capabilities?: string[]; detail?: boolean; saveRefused
   const capabilities = options.capabilities ?? ['cartographie:read', 'cartographie:write']
   let detail = options.detail ?? true
   FakeDmn.last = null
+  FakeDmn.exports = []
   vi.stubGlobal(
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
@@ -451,6 +473,25 @@ describe('Cartographie — décision en lecture seule (ticket 9bdd5298)', () => 
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Changer l’objet détaillé…' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Rattacher…' })).not.toBeInTheDocument()
+  })
+
+  it('« Exporter… » : ouvert à qui peut lire ; le fichier vient du composant, pas de l’éditeur affiché (ticket 13c856d1)', async () => {
+    setup({ capabilities: READER })
+    const shown = await editor()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Exporter…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Exporter la décision « Remise »' })
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger remise.svg' })).toBeInTheDocument()
+    expect(within(within(dialog).getByLabelText('Format')).getAllByRole('option').map((o) => o.textContent)).toEqual(['SVG', 'PNG', 'DMN (XML)'])
+    // Un élément à part, chargé avec le fichier enregistré et jamais mis dans la page :
+    // l'éditeur affiché n'est pas touché.
+    expect(FakeDmn.exports.map((e) => e.format)).toEqual(['svg'])
+    expect(FakeDmn.exports[0].element).not.toBe(shown)
+    expect(FakeDmn.exports[0].element.opened).toEqual({ xml: XML, referencedObjects: REFERENCES })
+    expect(FakeDmn.exports[0].element.readOnlyAtConnect).toBeNull()
+    expect(FakeDmn.last).toBe(shown)
+    await user.click(within(dialog).getAllByRole('button', { name: 'Fermer' })[0])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('décision non rattachée : pas de proposition, l’éditeur s’ouvre directement (critère 2)', async () => {

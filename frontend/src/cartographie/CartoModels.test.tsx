@@ -7,6 +7,14 @@ import { CartographiePage } from '../pages/CartographiePage'
 import { CartoModelPage } from './CartoModelPage'
 
 vi.mock('../workspace', () => ({ useWorkspace: () => ({ spaceId: 's1', branchId: 'b1' }) }))
+// Le composant urban-archimate est servi par le backend. Ici il ne définit rien : l'élément
+// créé n'a ni `getExportCapabilities` ni `exportDiagram`, comme un composant d'avant le
+// standard d'export — la fenêtre garde alors les choix et les fichiers d'Ossie (ticket
+// 13c856d1, non-régression ; le composant au standard est couvert par DiagramExport.test.tsx).
+vi.mock('./urbanArchimate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./urbanArchimate')>()),
+  loadUrbanArchimate: () => Promise.resolve(),
+}))
 
 const BASE = '/api/spaces/s1/branches/b1/cartographie'
 const DATES = { created_at: '2026-11-20T10:00:00+00:00', created_by: 'alex.r', updated_at: '2026-11-25T10:00:00+00:00', updated_by: 'camille.d' }

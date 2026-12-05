@@ -10,8 +10,7 @@ import { ErrorList } from '../components/ErrorList'
 import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { ModelPreview } from './ModelPreview'
-import { ExportDialog } from './ExportDialog'
-import { modelExportLoader } from './svgExport'
+import { DiagramExportDialog } from './DiagramExport'
 
 // Onglet Modèles de la Cartographie (ticket 5a05c7bb, maquette validée par Gael le
 // 26 novembre) : les modèles en vignettes, avec l'aperçu de leur première vue, une
@@ -113,11 +112,12 @@ export function ModelsTab({
       </div>
       <ErrorList messages={remove.error ? errorMessages(t, remove.error) : []} />
       {exporting ? (
-        <ExportDialog
-          title={t('exportModelTitle', { name: exporting.name })}
-          queryKey={['carto-model', spaceId, branchId, exporting.slug]}
-          loadFormats={() => api.cartoModelExportFormats(spaceId, branchId)}
-          loadExport={modelExportLoader(spaceId, branchId, exporting.slug)}
+        <DiagramExportDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          kind="modeles"
+          diagramKey={exporting.slug}
+          name={exporting.name}
           onClose={() => setExporting(null)}
         />
       ) : null}
