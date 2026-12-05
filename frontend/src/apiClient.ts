@@ -1896,8 +1896,13 @@ export interface DomainImpact {
    * `definition` (clé) et `carto_object` (`type/CLÉ`) : citations hors du domaine qui
    * suivent le renommage (ticket a35376b9). */
   kind: 'relationship' | 'reference' | 'metric' | 'definition' | 'carto_object'
+  /** Vide quand `count` est présent : citation que la personne ne peut pas lire. */
   name: string
-  effect: 'follows' | 'removed'
+  /** `forbidden` (pas le droit de la modifier) et `locked` (objet importé verrouillé) :
+   * bloquants, le renommage est refusé (corrections du 05/12/2026). */
+  effect: 'follows' | 'removed' | 'forbidden' | 'locked'
+  /** Nombre de citations regroupées, sans leurs identifiants (droit de lecture absent). */
+  count?: number
 }
 export interface DomainSummary {
   /** Slug : nom des fichiers et du modèle Ossie. */

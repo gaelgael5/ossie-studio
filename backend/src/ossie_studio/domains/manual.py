@@ -68,11 +68,14 @@ class DatasetInput:
 @dataclass(frozen=True)
 class Impact:
     """Un lien du domaine touché par la modification : `follows` (renommage
-    suivi) ou `removed` (le champ ou le dataset qu'il utilise disparaît)."""
+    suivi) ou `removed` (le champ ou le dataset qu'il utilise disparaît). Hors du
+    domaine (`citation_rights`) : `forbidden` ou `locked`, bloquants, et `count` au
+    lieu d'un nom quand la personne ne peut pas lire ce qui est cité."""
 
-    kind: str  # relationship | reference | metric
+    kind: str  # relationship | reference | metric | definition | carto_object
     name: str
-    effect: str  # follows | removed
+    effect: str  # follows | removed | forbidden | locked
+    count: int | None = None
 
 
 def _valid_name(raw: str) -> str:

@@ -15,12 +15,17 @@ n'est pas un second mécanisme de suivi des liens du domaine (`manual._apply` le
 tient seul) : ce sont les fichiers d'autres modules, réécrits seulement là où le
 nom apparaît, dans le même enregistrement du brouillon.
 
+Ce module trouve les citations (`file_find_citations`) puis les réécrit
+(`file_write_citations`) ; qui a le droit de les réécrire et ce qui bloque est décidé
+à part (`citation_rights`), avant toute écriture.
+
 Une définition ou un objet illisible est laissé tel quel : il est déjà signalé par
 la validation de son module, et rien ne permet d'y lire une citation sûre.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -37,14 +42,40 @@ from ossie_studio.cartographie.model import (
     parse_object,
 )
 from ossie_studio.cartographie.referentiel_links import EXTEND_SUFFIX, read_extend_data
+from ossie_studio.cartographie.space import save_object
+from ossie_studio.cartographie.type_lock_rules import locked_object
 from ossie_studio.definitions.format import definition_files
-from ossie_studio.domains.manual import Impact
 from ossie_studio.referentiels.model import dump_model
 from ossie_studio.roundtrip import write_document
 
-DEFINITION = "definition"
-CARTO_OBJECT = "carto_object"
-FOLLOWS = "follows"
+
+@dataclass(frozen=True)
+class CitingDefinition:
+    """Une définition qui cite le dataset : sa clé, son fichier et son contenu déjà
+    réécrit en mémoire avec le nouveau nom."""
+
+    key: str
+    file: Path
+    data: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class CitingObject:
+    """Un objet de cartographie qui cite le dataset, déjà réécrit en mémoire.
+    `locked` : objet importé que son type verrouille (ticket 77515264) ; il ne se
+    modifie que par son import, le renommage ne doit pas le réécrire."""
+
+    obj: CartoObject
+    locked: bool
+
+
+@dataclass(frozen=True)
+class Citations:
+    definitions: list[CitingDefinition] = field(default_factory=list)
+    objects: list[CitingObject] = field(default_factory=list)
+
+    def __bool__(self) -> bool:
+        return bool(self.definitions or self.objects)
 
 
 def _renamed_entries(data: dict[str, Any], domain: str, old: str, new: str) -> bool:
@@ -62,13 +93,11 @@ def _renamed_entries(data: dict[str, Any], domain: str, old: str, new: str) -> b
     return touched
 
 
-def file_follow_definitions(
-    root: Path, domain: str, old: str, new: str, *, write: bool
-) -> list[Impact]:
-    """Les définitions qui citent `domain/old`, réécrites avec `new` si `write`.
-    Le YAML est repris tel quel (`dump_model` sur le contenu lu) plutôt que relu en
+def file_citing_definitions(root: Path, domain: str, old: str, new: str) -> list[CitingDefinition]:
+    """Les définitions qui citent `domain/old`, réécrites en mémoire avec `new`. Le
+    YAML est repris tel quel (`dump_model` sur le contenu lu) plutôt que relu en
     `Definition` : une rubrique mal formée ou inconnue n'est pas perdue au passage."""
-    impacts: list[Impact] = []
+    found: list[CitingDefinition] = []
     for path in definition_files(root):
         file = root / path
         try:
@@ -78,10 +107,8 @@ def file_follow_definitions(
         if not isinstance(data, dict) or not _renamed_entries(data, domain, old, new):
             continue
         key = str(data.get("cle") or "") or path.rsplit("/", 1)[-1][: -len(".yaml")]
-        impacts.append(Impact(DEFINITION, key, FOLLOWS))
-        if write:
-            write_document(file, data, dump_model)
-    return impacts
+        found.append(CitingDefinition(key, file, data))
+    return found
 
 
 def _constrained_properties(root: Path, domain: str) -> dict[str, list[str]]:
@@ -112,14 +139,10 @@ def _renamed_object(obj: CartoObject, props: list[str], old: str, new: str) -> b
     return touched
 
 
-def file_follow_constraints(
-    root: Path, domain: str, old: str, new: str, *, write: bool
-) -> list[Impact]:
+def file_citing_objects(root: Path, domain: str, old: str, new: str) -> list[CitingObject]:
     """Les objets de cartographie dont une propriété contrainte au domaine vaut
-    `old`, réécrits avec `new` si `write` (même écriture que `space.save_object`).
-    Les règles de l'objet ne sont pas revérifiées : seule la valeur suivie change,
-    et elle désigne un dataset qui existe après le renommage."""
-    impacts: list[Impact] = []
+    `old`, réécrits en mémoire avec `new`, chacun avec son verrou d'objet importé."""
+    found: list[CitingObject] = []
     for slug, props in _constrained_properties(root, domain).items():
         folder = root / OBJECTS_DIR / slug
         for file in sorted(folder.glob(f"*{OBJECT_SUFFIX}")) if folder.is_dir() else []:
@@ -129,20 +152,34 @@ def file_follow_constraints(
                 continue
             if obj.type != slug or not _renamed_object(obj, props, old, new):
                 continue
-            impacts.append(Impact(CARTO_OBJECT, obj.ref, FOLLOWS))
-            if write:
-                write_document(file, obj.document(), dump_model)
-    return impacts
+            found.append(CitingObject(obj, locked_object(root, slug, obj.key)))
+    return found
 
 
-def follow_dataset_rename(
-    root: Path, domain: str, old: str, new: str, *, write: bool
-) -> list[Impact]:
-    """Les citations du dataset `domain/old` hors du domaine ; `write` faux : liste
-    seulement (confirmation), rien n'est écrit."""
+def file_find_citations(root: Path, domain: str, old: str, new: str) -> Citations:
+    """Les citations du dataset `domain/old` hors du domaine ; rien n'est écrit."""
     if old == new:
-        return []
-    return [
-        *file_follow_definitions(root, domain, old, new, write=write),
-        *file_follow_constraints(root, domain, old, new, write=write),
-    ]
+        return Citations()
+    return Citations(
+        file_citing_definitions(root, domain, old, new),
+        file_citing_objects(root, domain, old, new),
+    )
+
+
+def file_write_citations(root: Path, citations: Citations) -> None:
+    """Réécrit les citations trouvées, une fois le domaine écrit (la contrainte de
+    domaine d'un objet vérifie que le nouveau nom y existe).
+
+    Un objet de cartographie passe par `save_object`, le chemin de la fiche objet :
+    mêmes règles (champs calculés, référentiels liés, contraintes) plutôt qu'une
+    écriture directe qui les contournerait (décision de Gael, 05/12/2026). Un refus
+    remonte (`CartographieError`) et annule tout l'enregistrement : la vue n'est pas
+    rangée dans le brouillon. Les verrous sont vérifiés avant, par l'appelant
+    (`citation_rights.check_citations`) : un objet verrouillé n'arrive pas ici."""
+    for definition in citations.definitions:
+        write_document(definition.file, definition.data, dump_model)
+    for citing in citations.objects:
+        if citing.locked:
+            # Garde de dernier recours : l'appelant doit avoir refusé le renommage.
+            raise CartographieError("object_locked", status=403, key=citing.obj.ref)
+        save_object(root, citing.obj, create=False)

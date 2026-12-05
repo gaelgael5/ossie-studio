@@ -13,7 +13,10 @@ import pytest
 import yaml
 from fastapi import FastAPI
 
-from ossie_studio.domains.citations import follow_dataset_rename
+from ossie_studio.api import domains as domains_api
+from ossie_studio.cartographie.errors import CartographieError
+from ossie_studio.domains.citation_rights import CitationRights, RenameRefused, check_citations
+from ossie_studio.domains.citations import Citations, file_find_citations, file_write_citations
 from ossie_studio.domains.derive import dataset_from_asset
 from ossie_studio.domains.documents import (
     AssetRef,
@@ -26,7 +29,7 @@ from ossie_studio.domains.documents import (
     write_domain,
 )
 from ossie_studio.domains.follow import follow_source
-from ossie_studio.domains.manual import DatasetInput, save_manual_dataset
+from ossie_studio.domains.manual import DatasetInput, Impact, save_manual_dataset
 from ossie_studio.sources.asset_files import load_asset, write_asset
 from tests.space_fixture import ApiSpace, admin_workdir
 from tests.test_curation_referentiel_links import ASSET, _fresh_caches, sp  # noqa: F401
@@ -175,7 +178,15 @@ def _citing_space(root: Path) -> None:
         },
     )
     _write(root, "definitions/autre.yaml", {"cle": "autre", "terme": "A", "definition": "a"})
-    _write(root, "cartographie/types/flux.schema.yaml", {"title": "Flux", "properties": {}})
+    # Propriétés déclarées : la réécriture passe par `save_object`, qui valide l'objet.
+    _write(
+        root,
+        "cartographie/types/flux.schema.yaml",
+        {
+            "title": "Flux",
+            "properties": {"donnee": {"type": "string"}, "autre": {"type": "string"}},
+        },
+    )
     _write(
         root,
         "cartographie/types/flux.extend.yaml",
@@ -201,16 +212,36 @@ def _snapshot(root: Path) -> dict[str, str]:
     }
 
 
+ALL_RIGHTS = CitationRights.of(
+    {"definitions:read", "definitions:write", "cartographie:read", "cartographie:write"}
+)
+
+
+def _renamed_domain(root: Path) -> None:
+    """Le domaine après renommage : la contrainte de domaine d'un objet cité vérifie,
+    à sa réécriture, que le nouveau nom y existe."""
+    domain = _domain()
+    _rename(domain, "Order", "Commande")
+    write_domain(root, domain)
+
+
+def _triples(impacts: list[Impact]) -> set[tuple[str, str, str]]:
+    return {(i.kind, i.name, i.effect) for i in impacts}
+
+
 def test_definitions_et_objets_contraints_suivent(tmp_path: Path) -> None:
     _citing_space(tmp_path)
     before = _snapshot(tmp_path)
-    listed = follow_dataset_rename(tmp_path, "ventes", "Order", "Commande", write=False)
+    citations = file_find_citations(tmp_path, "ventes", "Order", "Commande")
+    listed = check_citations(citations, ALL_RIGHTS, [])
     expected = {("definition", "commande", "follows"), ("carto_object", "flux/FLX-1", "follows")}
-    assert {(i.kind, i.name, i.effect) for i in listed} == expected
+    assert _triples(listed) == expected
     assert _snapshot(tmp_path) == before  # confirmation : rien d'écrit
 
-    done = follow_dataset_rename(tmp_path, "ventes", "Order", "Commande", write=True)
-    assert {(i.kind, i.name, i.effect) for i in done} == expected
+    _renamed_domain(tmp_path)
+    before = _snapshot(tmp_path)
+    # Les objets passent par `save_object`, le chemin de la fiche objet.
+    file_write_citations(tmp_path, citations)
     definition = yaml.safe_load((tmp_path / "definitions/commande.yaml").read_text())
     # Seule l'entrée du domaine renommé suit ; le reste du fichier est gardé.
     assert definition["datasets"] == [
@@ -226,9 +257,97 @@ def test_definitions_et_objets_contraints_suivent(tmp_path: Path) -> None:
 
 
 def test_sans_citation_rien(tmp_path: Path) -> None:
-    assert follow_dataset_rename(tmp_path, "ventes", "Order", "Commande", write=True) == []
+    assert not file_find_citations(tmp_path, "ventes", "Order", "Commande")
     _citing_space(tmp_path)
-    assert follow_dataset_rename(tmp_path, "ventes", "Order", "Order", write=True) == []
+    assert not file_find_citations(tmp_path, "ventes", "Order", "Order")
+
+
+# --- Droits et verrous (corrections de Gael, 05/12/2026) ------------------------
+
+
+def _rights(*caps: str) -> CitationRights:
+    return CitationRights.of(set(caps))
+
+
+def _refused(tmp_path: Path, rights: CitationRights) -> RenameRefused:
+    citations = file_find_citations(tmp_path, "ventes", "Order", "Commande")
+    domain_links = [Impact("reference", "Client_order", "follows")]
+    with pytest.raises(RenameRefused) as exc:
+        check_citations(citations, rights, domain_links)
+    # Les liens du domaine restent montrés avec les citations bloquantes.
+    assert exc.value.impacts[0] == domain_links[0]
+    return exc.value
+
+
+def test_sans_droit_d_ecrire_le_glossaire_refus(tmp_path: Path) -> None:
+    _citing_space(tmp_path)
+    refused = _refused(
+        tmp_path, _rights("definitions:read", "cartographie:read", "cartographie:write")
+    )
+    assert refused.code == "dataset_rename_forbidden"
+    assert refused.details == {"definitions": 1, "carto_objects": 0}
+    assert _triples(refused.impacts[1:]) == {
+        ("definition", "commande", "forbidden"),
+        ("carto_object", "flux/FLX-1", "follows"),
+    }
+
+
+def test_sans_droit_d_ecrire_la_cartographie_refus(tmp_path: Path) -> None:
+    _citing_space(tmp_path)
+    refused = _refused(
+        tmp_path, _rights("definitions:read", "definitions:write", "cartographie:read")
+    )
+    assert refused.code == "dataset_rename_forbidden"
+    assert refused.details == {"definitions": 0, "carto_objects": 1}
+    assert ("carto_object", "flux/FLX-1", "forbidden") in _triples(refused.impacts)
+
+
+def test_sans_droit_de_lire_un_compte_sans_identifiant(tmp_path: Path) -> None:
+    _citing_space(tmp_path)
+    refused = _refused(tmp_path, _rights())
+    assert refused.details == {"definitions": 1, "carto_objects": 1}
+    outside = refused.impacts[1:]
+    assert outside == [
+        Impact("definition", "", "forbidden", count=1),
+        Impact("carto_object", "", "forbidden", count=1),
+    ]
+    assert not any("commande" in i.name or "FLX" in i.name for i in outside)
+
+
+def _lock_flx1(root: Path) -> None:
+    _write(
+        root,
+        "cartographie/types/flux.extend.yaml",
+        {
+            "contraintes": {"donnee": {"domaine": "ventes"}, "autre": {"domaine": "achats"}},
+            "verrous": {"objets_importes": True},
+        },
+    )
+    _write(root, "cartographie/imports/flux/imp.provenance.yaml", {"created": ["FLX-1"]})
+
+
+def test_objet_importe_verrouille_bloquant(tmp_path: Path) -> None:
+    _citing_space(tmp_path)
+    _lock_flx1(tmp_path)
+    refused = _refused(tmp_path, ALL_RIGHTS)
+    assert refused.code == "dataset_rename_locked"
+    assert refused.details == {"count": 1}
+    assert ("carto_object", "flux/FLX-1", "locked") in _triples(refused.impacts)
+    # Garde de dernier recours : jamais réécrit, même appelé sans la vérification.
+    citations = file_find_citations(tmp_path, "ventes", "Order", "Commande")
+    before = _snapshot(tmp_path)
+    with pytest.raises(CartographieError) as exc:
+        file_write_citations(tmp_path, Citations(definitions=[], objects=citations.objects))
+    assert exc.value.code == "object_locked"
+    assert _snapshot(tmp_path) == before
+
+
+def test_verrouille_sans_droit_carto_les_droits_d_abord(tmp_path: Path) -> None:
+    _citing_space(tmp_path)
+    _lock_flx1(tmp_path)
+    refused = _refused(tmp_path, _rights("definitions:read", "definitions:write"))
+    assert refused.code == "dataset_rename_forbidden"
+    assert Impact("carto_object", "", "forbidden", count=1) in refused.impacts
 
 
 # --- API ------------------------------------------------------------------------
@@ -336,3 +455,103 @@ async def test_api_renommer_un_derive_confirme_puis_suivi(sp: ApiSpace, app: Fas
     ]
     names = [d["name"] for d in (await sp.client.get(f"{api}/ventes")).json()["datasets"]]
     assert sorted(names) == ["Commande", "Suivi"]
+
+
+async def _space_citing_carto(sp: ApiSpace, app: FastAPI) -> str:  # noqa: F811
+    """Un domaine `ventes` avec le dataset dérivé `Order`, cité par une définition et
+    par l'objet `flux/FLX-1` (propriété contrainte au domaine). Rend l'URL du dataset."""
+    api = f"{sp.base}/domains"
+    assert (await sp.client.post(api, json={"name": "ventes"})).status_code == 201
+    body = {"assets": [{"source": "app", "path": ASSET}]}
+    assert (await sp.client.post(f"{api}/ventes/assets", json=body)).status_code == 200
+    await _commit(app, sp, _citing_space)
+    return f"{api}/ventes/datasets/Order"
+
+
+def _capabilities(monkeypatch: pytest.MonkeyPatch, *caps: str) -> None:
+    """Les droits de la personne pour le suivi hors du domaine ; la garde de la route
+    (`curation:write`) n'est pas touchée."""
+
+    async def held(*_args: Any) -> set[str]:
+        return {"curation:read", "curation:write", *caps}
+
+    monkeypatch.setattr(domains_api, "load_capabilities", held)
+
+
+async def _dataset_names(sp: ApiSpace) -> list[str]:  # noqa: F811
+    detail = (await sp.client.get(f"{sp.base}/domains/ventes")).json()
+    return [d["name"] for d in detail["datasets"]]
+
+
+async def test_api_cartographie_suit_par_la_fiche_objet(sp: ApiSpace, app: FastAPI) -> None:  # noqa: F811
+    url = await _space_citing_carto(sp, app)
+    asked = await sp.client.put(url, json={"name": "Commande"})
+    assert asked.status_code == 409, asked.text
+    impacts = asked.json()["error_args"]["impacts"]
+    assert {(i["kind"], i["name"], i["effect"]) for i in impacts} == {
+        ("definition", "commande", "follows"),
+        ("carto_object", "flux/FLX-1", "follows"),
+    }
+    assert all("count" not in i for i in impacts)
+    done = await sp.client.put(url, json={"name": "Commande", "confirm": True})
+    assert done.status_code == 200, done.text
+    flx1 = yaml.safe_load(await _read(app, sp, "cartographie/objets/flux/flx-1.yaml") or "")
+    assert flx1["proprietes"]["donnee"] == "Commande"
+
+
+@pytest.mark.parametrize(
+    ("caps", "definitions", "objects"),
+    [
+        (("definitions:read", "cartographie:read", "cartographie:write"), 1, 0),
+        (("definitions:read", "definitions:write", "cartographie:read"), 0, 1),
+    ],
+)
+async def test_api_droits_manquants_refus_rien_d_ecrit(
+    sp: ApiSpace,  # noqa: F811
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    caps: tuple[str, ...],
+    definitions: int,
+    objects: int,
+) -> None:
+    url = await _space_citing_carto(sp, app)
+    _capabilities(monkeypatch, *caps)
+    revision = await _revision(sp)
+    for confirm in (False, True):
+        r = await sp.client.put(url, json={"name": "Commande", "confirm": confirm})
+        assert r.status_code == 403, r.text
+        assert r.json()["error"] == "dataset_rename_forbidden"
+        args = r.json()["error_args"]
+        assert (args["definitions"], args["carto_objects"]) == (definitions, objects)
+    assert await _revision(sp) == revision
+    assert await _dataset_names(sp) == ["Order"]
+
+
+async def test_api_sans_droit_de_lire_pas_d_identifiant(
+    sp: ApiSpace,  # noqa: F811
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = await _space_citing_carto(sp, app)
+    _capabilities(monkeypatch)
+    r = await sp.client.put(url, json={"name": "Commande", "confirm": True})
+    assert (r.status_code, r.json()["error"]) == (403, "dataset_rename_forbidden")
+    assert r.json()["error_args"]["impacts"] == [
+        {"kind": "definition", "name": "", "effect": "forbidden", "count": 1},
+        {"kind": "carto_object", "name": "", "effect": "forbidden", "count": 1},
+    ]
+    assert "commande" not in r.text and "FLX-1" not in r.text
+
+
+async def test_api_objet_verrouille_bloquant(sp: ApiSpace, app: FastAPI) -> None:  # noqa: F811
+    url = await _space_citing_carto(sp, app)
+    await _commit(app, sp, _lock_flx1)
+    revision = await _revision(sp)
+    locked = {"kind": "carto_object", "name": "flux/FLX-1", "effect": "locked"}
+    for confirm in (False, True):
+        r = await sp.client.put(url, json={"name": "Commande", "confirm": confirm})
+        assert (r.status_code, r.json()["error"]) == (409, "dataset_rename_locked"), r.text
+        assert r.json()["error_args"]["count"] == 1
+        assert locked in r.json()["error_args"]["impacts"]
+    assert await _revision(sp) == revision
+    assert await _dataset_names(sp) == ["Order"]

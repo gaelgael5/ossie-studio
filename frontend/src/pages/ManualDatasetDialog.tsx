@@ -7,7 +7,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { ApiRequestError, errorMessages } from '../errors'
 import { IconButton } from '../components/IconButton'
-import { DatasetImpacts } from './DatasetImpacts'
+import { DatasetImpacts, impactsOfError } from './DatasetImpacts'
 
 // Dataset manuel d'un domaine (ticket docflow 1c68a20a). Gael, 19/11/2026 : « Deux
 // types de dataset. Les datasets qui dérivent d'un raw [...] et ceux que l'on
@@ -107,16 +107,17 @@ export function ManualDatasetDialog({
       api.saveManualDataset(spaceId, branchId, domain, dataset?.name ?? null, body(confirm)),
     onSuccess: async () => {
       await Promise.all(
-        ['domain', 'domains', 'draft', 'draftChanges'].map((key) =>
+        // `definitions` : un renommage fait suivre les citations du glossaire.
+        ['domain', 'domains', 'draft', 'draftChanges', 'definitions'].map((key) =>
           queryClient.invalidateQueries({ queryKey: [key] }),
         ),
       )
       onClose()
     },
     onError: (err) => {
-      if (err instanceof ApiRequestError && err.body.error === 'dataset_change_impacts') {
-        setImpacts((err.body.error_args?.impacts as DomainImpact[] | undefined) ?? [])
-      }
+      // Confirmation à donner, ou refus (droits, verrou) avec les citations bloquantes.
+      const found = impactsOfError(err)
+      if (found) setImpacts(found)
     },
   })
   const conflict = save.error instanceof ApiRequestError && save.error.body.error === 'dataset_change_impacts'

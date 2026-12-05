@@ -45,6 +45,8 @@ function setup(
     capabilities?: string[]
     definitions?: unknown[]
     impacts?: unknown[]
+    /** Refus du serveur à chaque écriture d'un dataset (droits, verrou). */
+    refusal?: { status: number; error: string; error_args: Record<string, unknown> }
   } = {},
 ) {
   let impacts = options.impactsOnce ?? false
@@ -58,7 +60,10 @@ function setup(
       let status = method === 'DELETE' ? 204 : 200
       if (path.startsWith(`${BASE}/expedition/datasets`) && !path.includes('/referentiel-link') && method !== 'DELETE') {
         const sent = JSON.parse(String(init?.body))
-        if (impacts && !sent.confirm) {
+        if (options.refusal) {
+          status = options.refusal.status
+          body = { error: options.refusal.error, error_args: options.refusal.error_args }
+        } else if (impacts && !sent.confirm) {
           impacts = false
           status = 409
           body = {
@@ -435,5 +440,33 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
       { name: 'Commande', confirm: false },
       { name: 'Commande', confirm: true },
     ])
+  })
+
+  // Corrections de Gael (05/12/2026) : citations hors des droits de la personne.
+  it('dataset dérivé : renommage refusé faute de droits, impacts bloquants sans confirmation', async () => {
+    const refusal = {
+      status: 403,
+      error: 'dataset_rename_forbidden',
+      error_args: {
+        definitions: 0,
+        carto_objects: 3,
+        impacts: [
+          { kind: 'definition', name: 'commande', effect: 'follows' },
+          { kind: 'carto_object', name: '', effect: 'forbidden', count: 3 },
+        ],
+      },
+    }
+    const calls = setup('/domaines/expedition', [], { refusal })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Renommer le dataset Order' }))
+    const input = screen.getByLabelText('Nouveau nom')
+    await user.clear(input)
+    await user.type(input, 'Commande')
+    await user.click(screen.getByRole('button', { name: 'Renommer' }))
+    expect(await screen.findByText(/Demandez ce renommage à une personne qui a le droit/)).toBeInTheDocument()
+    const banner = screen.getByRole('alertdialog', { name: /Renommage impossible/ })
+    expect(banner).toHaveTextContent('Objet de cartographie : 3 élément(s) que vous ne pouvez pas consulter')
+    expect(within(banner).queryByRole('button', { name: 'Enregistrer quand même' })).not.toBeInTheDocument()
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1)
   })
 })

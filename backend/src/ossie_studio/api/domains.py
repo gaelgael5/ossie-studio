@@ -20,10 +20,13 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import space_credentials
+from ossie_studio.api.cartographie import api_error as carto_api_error
 from ossie_studio.api.common import CurationRead, CurationWrite
+from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
-from ossie_studio.domains.citations import follow_dataset_rename
+from ossie_studio.domains.citation_rights import CitationRights, RenameRefused, check_citations
+from ossie_studio.domains.citations import Citations, file_find_citations, file_write_citations
 from ossie_studio.domains.derive import AddPlan, Link, apply_plan, plan_add, remove_dataset
 from ossie_studio.domains.diagram import domain_diagram
 from ossie_studio.domains.documents import (
@@ -48,6 +51,7 @@ from ossie_studio.domains.metrics import MetricInput, delete_metric, save_metric
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.models import GitSpace
+from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.curation_assets import read_assets
 from ossie_studio.sources.explorer import DEFAULT_MODE
 from ossie_studio.sources.explorer_graph import ReferenceGraph
@@ -593,8 +597,10 @@ async def remove_domain_dataset(
         raise _domain_error(exc) from None
 
 
-def _impacts(impacts: list[Impact]) -> list[dict[str, str]]:
-    return [asdict(i) for i in impacts]
+def _impacts(impacts: list[Impact]) -> list[dict[str, object]]:
+    # `count` n'est porté que par un impact anonymisé (citation que la personne ne
+    # peut pas lire) : absent ailleurs, la forme des autres impacts ne change pas.
+    return [{k: v for k, v in asdict(i).items() if k != "count" or v is not None} for i in impacts]
 
 
 # Ce qu'un renommage seul envoie : tout autre champ présent porte une structure.
@@ -602,8 +608,15 @@ _RENAME_ONLY = frozenset({"name", "confirm"})
 
 
 async def _save_manual(
-    ctx: _Ctx, user_email: str, name: str, body: ManualDatasetBody, current: str | None
+    ctx: _Ctx,
+    user_email: str,
+    name: str,
+    body: ManualDatasetBody,
+    current: str | None,
+    rights: CitationRights | None = None,
 ) -> dict[str, object]:
+    """`rights` : ce que la personne peut lire et écrire hors du domaine (glossaire,
+    cartographie), à fournir pour une modification, qui peut renommer le dataset."""
     result: dict[str, object] = {}
     # Champs présents dans la requête, pas leurs valeurs : `consultable` vaut vrai par
     # défaut, un renommage seul ne doit pas être lu comme une structure envoyée.
@@ -615,18 +628,26 @@ async def _save_manual(
             domain, body.as_input(), current, structure=structure
         )
         # Hors du domaine (ticket a35376b9, critère 7) : définitions et objets de
-        # cartographie qui citent le dataset suivent, listés dans la même confirmation.
-        outside = (
-            follow_dataset_rename(root, name, current, dataset.name, write=False)
+        # cartographie qui citent le dataset suivent, listés dans la même confirmation,
+        # si la personne a le droit de les écrire et qu'aucun n'est verrouillé :
+        # sinon refus avant toute écriture, confirmé ou non (`check_citations`).
+        citations = (
+            file_find_citations(root, name, current, dataset.name)
             if current is not None
-            else []
+            else Citations()
         )
+        outside: list[Impact] = []
+        if citations:
+            if rights is None:
+                raise RuntimeError("droits hors du domaine non fournis pour une modification")
+            outside = check_citations(citations, rights, impacts)
         if (impacts or outside) and not body.confirm:
             # Rien n'est écrit : l'écran montre ce qui sera touché (critère 7).
             raise _NeedsConfirm(impacts + outside)
         write_domain(root, domain)
-        if outside and current is not None:
-            follow_dataset_rename(root, name, current, dataset.name, write=True)
+        # Après le domaine : la contrainte de domaine d'un objet cité vérifie que le
+        # nouveau nom y existe. Un refus annule tout l'enregistrement.
+        file_write_citations(root, citations)
         result.update(dataset=_dataset_payload(dataset), impacts=_impacts(impacts + outside))
 
     verb = "créer" if current is None else "modifier"
@@ -641,6 +662,15 @@ async def _save_manual(
         raise ApiError(
             "dataset_change_impacts", status_code=409, impacts=_impacts(exc.impacts)
         ) from None
+    except RenameRefused as exc:
+        log.info("domain_dataset_rename_refused", name=name, code=exc.code, author=user_email)
+        status = 403 if exc.code == "dataset_rename_forbidden" else 409
+        raise ApiError(
+            exc.code, status_code=status, impacts=_impacts(exc.impacts), **exc.details
+        ) from None
+    except CartographieError as exc:
+        # Un objet cité refusé par les règles de la fiche objet : rien n'est écrit.
+        raise carto_api_error(exc) from None
     except DomainError as exc:
         raise _domain_error(exc) from None
     log.info("domain_manual_dataset_saved", name=name, dataset=body.name, author=user_email)
@@ -679,7 +709,10 @@ async def edit_manual_dataset(
     a35376b9) : le corps ne porte alors que `name` (et `confirm`) ; toute structure
     envoyée pour lui est refusée (`dataset_derived_readonly`)."""
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
-    return await _save_manual(ctx, user.email, name, body, dataset)
+    # Droits relus dans l'espace, comme les gardes d'API : ceux du glossaire et de la
+    # cartographie décident si les citations hors du domaine peuvent suivre.
+    rights = CitationRights.of(await load_capabilities(conn, user, space_id))
+    return await _save_manual(ctx, user.email, name, body, dataset, rights)
 
 
 @router.post("/{name}/datasets/{dataset}/fields")

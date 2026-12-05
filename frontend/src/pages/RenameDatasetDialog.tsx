@@ -7,7 +7,7 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { ApiRequestError, errorMessages } from '../errors'
-import { DatasetImpacts } from './DatasetImpacts'
+import { DatasetImpacts, impactsOfError } from './DatasetImpacts'
 
 // Renommer un dataset dérivé dans un domaine (ticket docflow a35376b9). Gael : « garder
 // la liaison dans le modèle qui est dans le domaine », « uniquement dans le dataset ».
@@ -45,9 +45,9 @@ export function RenameDatasetDialog({
       onClose()
     },
     onError: (err) => {
-      if (err instanceof ApiRequestError && err.body.error === 'dataset_change_impacts') {
-        setImpacts((err.body.error_args?.impacts as DomainImpact[] | undefined) ?? [])
-      }
+      // Confirmation à donner, ou refus (droits, verrou) avec les citations bloquantes.
+      const found = impactsOfError(err)
+      if (found) setImpacts(found)
     },
   })
   const conflict = save.error instanceof ApiRequestError && save.error.body.error === 'dataset_change_impacts'
