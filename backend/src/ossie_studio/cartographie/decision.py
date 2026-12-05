@@ -16,15 +16,17 @@ FEEL reste du texte : jamais interprétée, jamais réécrite.
 espace de noms, contrat d'urban-dmn) :
 - sur `dmn:definitions` : l'**objet détaillé**, dont le type porte `x-details: dmn`
   (facultatif : un fichier importé peut être non rattaché) ;
-- sur une `inputData` ou une `knowledgeSource` : un objet d'un type prévu par
-  `ATTACHABLE` (hypothèse par défaut, Gael : « on verra plus tard »).
+- sur une `inputData` ou une `knowledgeSource` : un objet de la cartographie d'un type
+  admis par `admitted_archimate` — aujourd'hui tout objet qui n'est pas une relation
+  (ticket 43d5f5f4, Gael le 05/12 : « par défaut tu mets tous les objets »).
 Les décisions secondaires, les modèles de connaissance (BKM) et les services de décision
 restent internes au fichier : aucun rattachement.
 
 Contrôles à la lecture (avec l'élément en cause) : XML illisible (entités refusées) ou
 qui n'est pas du DMN ; dessin absent ; `id` du document différent de la clé ; référence
 vers une clé inexistante ; objet détaillé dont le type ne porte pas `x-details: dmn` ;
-Input Data ou Knowledge Source rattachée à un objet d'un type non prévu.
+Input Data ou Knowledge Source rattachée à un objet d'un type non admis (une relation,
+tant qu'aucune configuration ne restreint).
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from xml.etree.ElementTree import Element, ParseError
 from defusedxml import DefusedXmlException  # type: ignore[import-untyped]
 from defusedxml import ElementTree as SafeET
 
+from ossie_studio.cartographie.catalog import Catalog, catalog
 from ossie_studio.cartographie.errors import CartographieError, Problem
 from ossie_studio.cartographie.model import (
     CARTO_DIR,
@@ -73,12 +76,35 @@ DMN_NAMESPACES = {
     "https://www.omg.org/spec/DMN/20240513/MODEL/": "1.6",
 }
 
-# Ce qu'une Input Data ou une Knowledge Source peut désigner, par type ArchiMate : une
-# seule table, facile à changer (hypothèse par défaut, décision à venir de Gael).
-ATTACHABLE: dict[str, tuple[str, ...]] = {
-    "input_data": ("BusinessObject", "DataObject"),
-    "knowledge_source": ("Constraint", "Principle", "Representation"),
-}
+# Les éléments DMN qui se rattachent à un objet (nature `Reference.kind`).
+ATTACHABLE_KINDS = ("input_data", "knowledge_source")
+
+
+def admitted_archimate(kind: str) -> frozenset[str] | None:
+    """**Le** point d'entrée des types ArchiMate admis pour un élément DMN rattachable
+    (`input_data`, `knowledge_source`) : None veut dire « tous les objets » (pas les
+    relations). Ticket 43d5f5f4, Gael le 05/12 : « par défaut tu mets tous les objets ».
+    L'ancienne table figée (objets métier/de données, contraintes/principes/
+    représentations) laissait la boîte à outils vide dans une cartographie sans ces types.
+    L'écran « Personnalisation des diagrammes DMN » (ticket 78636c31) branchera ici sa
+    configuration : boîte à outils, fenêtre « Rattacher » et contrôle d'enregistrement
+    passent tous par cette fonction, pour qu'une restriction s'applique partout à la fois."""
+    if kind not in ATTACHABLE_KINDS:
+        return frozenset()
+    return None
+
+
+def is_admitted(space: Cartographie, kind: str, target: str, cat: Catalog | None = None) -> bool:
+    """L'objet `target` (`type/CLÉ`) peut-il être désigné par un élément de cette nature ?
+    Une relation ne l'est jamais : elle n'est pas un objet qu'on pose dans un dessin."""
+    admitted = admitted_archimate(kind)
+    archimate = space.archimate(target) or ""
+    base = (cat or catalog()).get(archimate)
+    if base is not None and base.is_relation:
+        return False
+    return admitted is None or archimate in admitted
+
+
 # Un élément rattaché, selon sa nature (nom local DMN).
 _KINDS = {
     "definitions": "definitions",
@@ -299,8 +325,7 @@ def check_decision(decision: Decision, path: str, key: str, space: Cartographie)
         # Le type de l'objet détaillé accepte le DMN (`dmn` dans `x-details`, ticket 2e089666).
         if ref.kind == "definitions" and DMN not in space.details(target):
             add("decision_detail_not_dmn", ref.key, ref.element)
-        allowed = ATTACHABLE.get(ref.kind)
-        if allowed is not None and space.archimate(target) not in allowed:
+        if ref.kind in ATTACHABLE_KINDS and not is_admitted(space, ref.kind, target):
             add(f"decision_{ref.kind}_not_allowed", ref.key, ref.element)
     return problems
 

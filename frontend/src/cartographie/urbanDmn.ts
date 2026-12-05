@@ -16,6 +16,9 @@ export const DMN_CHANGE_EVENT = 'urban-dmn-change'
  * (méthode de l'hôte ou geste dans l'éditeur, « Back to Diagram »…) : `VIEW_EVENT` (0.1.1).
  * Il n'émet jamais `urban-dmn-change`. */
 export const DMN_VIEW_EVENT = 'urban-dmn-view'
+/** L'événement émis à chaque changement de la sélection du schéma (`SELECTION_EVENT`) :
+ * `{ selection: DmnSelectedElement[] }`, liste vide pour une désélection. */
+export const DMN_SELECTION_EVENT = 'urban-dmn-selection'
 
 /** Le contenu de `urban-dmn-view` (`ViewDetail`). */
 export type DmnViewDetail = { vue: 'schema' } | { vue: 'table'; decisionId: string }
@@ -50,6 +53,24 @@ export interface DmnReference extends DmnObjectRef {
   nom: string
 }
 
+/** Un élément sélectionné dans le schéma (`SelectedElement`, 0.3.0). */
+export interface DmnSelectedElement {
+  elementId: string
+  /** Nature DMN : decision, inputData, knowledgeSource, bkm… */
+  nature: string
+  nom: string
+  reference?: DmnObjectRef
+}
+
+/** Le résumé du modèle ouvert (`UrbanDmnSummary`) : des compteurs, pas la liste des éléments. */
+export interface DmnSummary {
+  decisions: number
+  donneesEntree: number
+  sourcesAutorite: number
+  bkm: number
+  references: DmnReference[]
+}
+
 /** `getExportCapabilities` et `exportDiagram` (standard d'export urban-*, depuis 0.3.0) :
  * voir `urbanExport.ts` ; absentes d'une version plus ancienne. */
 export interface DmnElement extends HTMLElement, StandardExport {
@@ -64,12 +85,44 @@ export interface DmnElement extends HTMLElement, StandardExport {
   getXml: () => string
   addReferencedNode: (options: DmnAddOptions) => string
   references: () => DmnReference[]
+  /** Les éléments sélectionnés du schéma (0.3.0). */
+  readonly selection: DmnSelectedElement[]
+  /** Lève une erreur si aucun modèle n'est ouvert. */
+  getSummary: () => DmnSummary
   refreshReferencedNames: (objects: ReadonlyArray<CartoDmnObject>) => number
   openDecisionTable: (nodeId?: string) => Promise<string>
   closeDecisionTable: () => void
   readonly openedDecisionId: string | undefined
   readonly originalVersion: string | undefined
   readonly lastError: string | undefined
+}
+
+/** Ce que fait « Table » (ticket a82fa90f) : ouvrir une décision (sans id : la seule du
+ * modèle, ou nombre inconnu), demander laquelle parmi celles sélectionnées, demander d'en
+ * sélectionner une, ou rien (aucune décision). */
+export type DmnTableTarget =
+  | { kind: 'open'; decisionId?: string }
+  | { kind: 'choose'; decisions: DmnSelectedElement[] }
+  | { kind: 'select' }
+  | { kind: 'none' }
+
+/** `decisionCount` : nombre de décisions du modèle, `null` s'il n'a pas pu être lu. */
+export function tableTarget(selection: ReadonlyArray<DmnSelectedElement>, decisionCount: number | null): DmnTableTarget {
+  // Une Input Data (ou tout autre élément) sélectionnée compte comme « aucune décision
+  // sélectionnée » ; une sélection multiple ne garde que ses décisions (critères 4 et 5).
+  const selected = selection.filter((e) => e.nature === 'decision')
+  if (selected.length === 1) return { kind: 'open', decisionId: selected[0]!.elementId }
+  if (selected.length > 1) return { kind: 'choose', decisions: selected }
+  if (decisionCount === 0) return { kind: 'none' }
+  // Sans id, le composant ouvre la première décision du modèle : c'est la bonne quand il
+  // n'y en a qu'une. Nombre illisible : repli sur ce comportement, celui d'avant le ticket.
+  if (decisionCount === null || decisionCount === 1) return { kind: 'open' }
+  // Plusieurs décisions, aucune sélectionnée : le ticket voudrait la liste de toutes les
+  // décisions, mais le contrat 0.3.0 n'en donne que le nombre (`getSummary`) et la sélection.
+  // Écarté : lire le XML côté Ossie (l'hôte ne parse pas le DMN, règle du composant). On
+  // demande donc de sélectionner la décision dans le schéma, plutôt que d'ouvrir au hasard
+  // la première — c'est ce hasard qui a montré à Gael une table sans rapport avec son dessin.
+  return { kind: 'select' }
 }
 
 /** Chargé une fois pour toute la page. */

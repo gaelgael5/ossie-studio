@@ -76,6 +76,18 @@ FILES: dict[str, str] = dict(
 )
 
 
+# Tous les objets de l'espace qu'un élément peut désigner, par nom (ticket 43d5f5f4).
+ALL_NAMES = [
+    "Client",
+    "Grille tarifaire",
+    "Panier",
+    "Plafond de remise",
+    "Règle de fidélité",
+    "Règle tarifaire",
+    "Vendeur",
+]
+
+
 @pytest.fixture
 def carto(tmp_path: Path) -> Cartographie:
     for path, text in FILES.items():
@@ -96,11 +108,12 @@ def _tools(group: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def test_boite_a_outils_liee_a_la_decision_d_abord(carto: Cartographie) -> None:
     """Critère 1 : « Client » (accédé) dans « Liés à la décision », posé en Input Data et
     sans avertissement ; la Règle tarifaire (influence) et le Plafond (association) aussi,
-    posés en Knowledge Source. Ni acteur ni relation."""
+    posés en Knowledge Source. Depuis le ticket 43d5f5f4, l'acteur aussi (tous les objets,
+    après ceux de l'ancienne table) ; ni relation, ni l'objet détaillé lui-même."""
     linked, others = decision_toolbox(carto, "decision/DEC-REMISE")
     assert (linked["id"], others["id"]) == ("lies", "autres")
     assert list(_tools(linked)) == ["OBJ-CLIENT", "CTR-PLAFOND", "PRI-REGLE"]
-    assert list(_tools(others)) == ["OBJ-PANIER", "DAT-TARIF", "PRI-FIDELITE"]
+    assert list(_tools(others)) == ["OBJ-PANIER", "DAT-TARIF", "PRI-FIDELITE", "ACT-VENDEUR"]
     client = _tools(linked)["OBJ-CLIENT"]
     assert client["element"] == "inputData" and "relation_manquante" not in client
     assert (client["nom"], client["type"], client["ref"]) == (
@@ -112,6 +125,7 @@ def test_boite_a_outils_liee_a_la_decision_d_abord(carto: Cartographie) -> None:
     assert client["icone"].startswith("<svg")
     assert _tools(linked)["PRI-REGLE"]["element"] == "knowledgeSource"
     assert _tools(others)["DAT-TARIF"]["element"] == "inputData"
+    assert _tools(others)["ACT-VENDEUR"]["element"] == "inputData"
 
 
 def test_un_objet_non_relie_nomme_la_relation_qui_manque(carto: Cartographie) -> None:
@@ -132,24 +146,70 @@ def test_un_objet_non_relie_nomme_la_relation_qui_manque(carto: Cartographie) ->
         "decision/DEC-REMISE",
         "principe/PRI-FIDELITE",
     )
+    # Hors de l'ancienne table (ticket 43d5f5f4) : l'Association, qu'ArchiMate permet,
+    # plutôt qu'un Accès d'un processus vers un acteur, qu'il refuserait.
+    vendeur = _tools(others)["ACT-VENDEUR"]["relation_manquante"]
+    assert (vendeur["relation"], vendeur["source"], vendeur["target"]) == (
+        "Association",
+        "decision/DEC-REMISE",
+        "acteur/ACT-VENDEUR",
+    )
 
 
 def test_sans_objet_detaille_toute_la_boite_sans_avertissement(carto: Cartographie) -> None:
     """Décision non rattachée (« Continuer sans ») : tout l'espace, un seul groupe."""
     [group] = decision_toolbox(carto, None)
-    assert group["id"] == "objets" and len(group["outils"]) == 6
+    assert group["id"] == "objets" and len(group["outils"]) == 8  # sans les 3 relations
     assert all("relation_manquante" not in tool for tool in group["outils"])
     assert decision_toolbox(carto, "decision/DEC-DISPARUE") == [group]
+
+
+def _space(tmp_path: Path, files: dict[str, str]) -> Cartographie:
+    for path, text in files.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    (tmp_path / "cartographie").mkdir(exist_ok=True)
+    return read_cartographie(tmp_path)
+
+
+def test_tous_les_objets_meme_hors_de_l_ancienne_table(tmp_path: Path) -> None:
+    """Ticket 43d5f5f4, critère 1 (Gael : « par défaut tu mets tous les objets ») : une
+    cartographie d'applications et de processus seulement propose ses objets, rangés par
+    type, à poser en Input Data."""
+    space = _space(
+        tmp_path,
+        dict(
+            [
+                _type("processus", "Processus", "BusinessProcess"),
+                _type("application", "Application", "ApplicationComponent"),
+                _object("processus", "PRC-VENTE", "Vente"),
+                _object("application", "APP-CRM", "CRM"),
+                _object("application", "APP-CAISSE", "Caisse"),
+            ]
+        ),
+    )
+    [group] = decision_toolbox(space, None)
+    assert [t["cle"] for t in group["outils"]] == ["APP-CAISSE", "APP-CRM", "PRC-VENTE"]
+    assert {t["element"] for t in group["outils"]} == {"inputData"}
+
+
+def test_cartographie_vide_rien_a_poser(tmp_path: Path) -> None:
+    """Ticket 43d5f5f4, critère 2 : sans objet, aucun groupe (l'écran dit « Aucun objet à
+    poser »)."""
+    space = _space(tmp_path, dict([_type("application", "Application", "ApplicationComponent")]))
+    assert decision_toolbox(space, None) == []
+    assert decision_attach_choices(space, None, "knowledgeSource") == []
 
 
 # --- Rattacher après coup (ticket 1112c0c0) --------------------------------------------------
 
 
 def test_rattachables_d_une_donnee_d_entree(carto: Cartographie) -> None:
-    """Critère 1 : objets métier et objets de données seulement, triés par nom ; chacun
-    dit, s'il n'est pas relié à l'objet détaillé, la relation qui manque (Accès)."""
+    """Ticket 43d5f5f4 : tous les objets (pas les relations, pas l'objet détaillé), triés
+    par nom ; chacun dit, s'il n'est pas relié à l'objet détaillé, la relation qui manque
+    (Accès pour un objet métier)."""
     choices = decision_attach_choices(carto, "decision/DEC-REMISE", "inputData")
-    assert [c["nom"] for c in choices] == ["Client", "Grille tarifaire", "Panier"]
+    assert [c["nom"] for c in choices] == ALL_NAMES
     by_key = {c["cle"]: c for c in choices}
     assert "relation_manquante" not in by_key["OBJ-CLIENT"]
     assert by_key["OBJ-PANIER"]["relation_manquante"]["relation"] == "Access"
@@ -160,10 +220,10 @@ def test_rattachables_d_une_donnee_d_entree(carto: Cartographie) -> None:
 
 
 def test_rattachables_d_une_source_de_connaissance(carto: Cartographie) -> None:
-    """Critère 3 : contraintes, principes et représentations seulement ; Association quand
-    l'objet n'est pas relié."""
+    """Ticket 43d5f5f4, critère 5 : tous les objets aussi pour une Knowledge Source ;
+    Association quand un principe n'est pas relié."""
     choices = decision_attach_choices(carto, "decision/DEC-REMISE", "knowledgeSource")
-    assert [c["cle"] for c in choices] == ["CTR-PLAFOND", "PRI-FIDELITE", "PRI-REGLE"]
+    assert [c["nom"] for c in choices] == ALL_NAMES
     by_key = {c["cle"]: c for c in choices}
     assert by_key["PRI-FIDELITE"]["relation_manquante"]["relation"] == "Association"
     assert "relation_manquante" not in by_key["PRI-REGLE"]
@@ -173,7 +233,7 @@ def test_rattachables_sans_objet_detaille_ni_element_connu(carto: Cartographie) 
     """Décision non rattachée : les mêmes objets, sans avertissement. Élément inconnu
     (décision, BKM…) : rien à proposer."""
     choices = decision_attach_choices(carto, None, "inputData")
-    assert len(choices) == 3 and all("relation_manquante" not in c for c in choices)
+    assert len(choices) == 8 and all("relation_manquante" not in c for c in choices)
     assert decision_attach_choices(carto, "decision/DEC-REMISE", "decision") == []
 
 
@@ -181,8 +241,17 @@ def test_types_admis_d_une_donnee_d_entree(carto: Cartographie) -> None:
     """Ticket 3a4044cb : les types ArchiMate attendus et les types de l'espace bâtis
     dessus, pour que la fenêtre montre aussi les types vides."""
     admitted = decision_attach_types(carto, "inputData")
-    assert [a["name"] for a in admitted["archimate"]] == ["BusinessObject", "DataObject"]
-    assert {t["archimate"] for t in admitted["types"]} <= {"BusinessObject", "DataObject"}
+    # Ticket 43d5f5f4 : tous les types d'objet de l'espace, pas les relations.
+    assert admitted["tous"] is True
+    assert [a["name"] for a in admitted["archimate"]] == [
+        "BusinessObject",
+        "DataObject",
+        "Constraint",
+        "Principle",
+        "BusinessActor",
+        "BusinessProcess",
+    ]
+    assert "acces" not in [t["slug"] for t in admitted["types"]]
     assert "objet-donnees" in [t["slug"] for t in admitted["types"]]
     assert decision_attach_types(carto, "decision") == {"archimate": [], "types": []}
 
@@ -238,7 +307,8 @@ async def test_api_rattachables(space: ApiSpace) -> None:
     assert answer.status_code == 200, answer.text
     body = answer.json()
     assert body["element"] == "inputData"
-    assert [o["cle"] for o in body["objets"]] == ["OBJ-CLIENT", "DAT-TARIF", "OBJ-PANIER"]
+    assert [o["nom"] for o in body["objets"]] == ALL_NAMES
+    assert body["tous"] is True
     absent = await space.client.get(_url(space, "/DMN-ABSENTE/rattachables?element=inputData"))
     assert (absent.status_code, absent.json()["error"]) == (404, "carto_decision_not_found")
 
@@ -263,6 +333,32 @@ async def test_api_enregistrer_le_xml_reel_du_composant(space: ApiSpace) -> None
         "OBJ-CLIENT": "Client final",
         "PRI-REGLE": "Règle tarifaire",
     }
+
+
+async def test_api_poser_une_application(space: ApiSpace) -> None:
+    """Ticket 43d5f5f4, critère 3 : une application posée (Input Data) s'enregistre, et la
+    relecture ne signale aucun problème."""
+    forge_edit(
+        space,
+        dict(
+            [
+                _type("application", "Application", "ApplicationComponent"),
+                _object("application", "APP-CRM", "CRM"),
+            ]
+        ),
+    )
+    await _create(space, "DMN-REMISE", "decision/DEC-REMISE")
+    tools = (await space.client.get(_url(space, "/DMN-REMISE/outils"))).json()
+    crm = next(t for g in tools["groupes"] for t in g["outils"] if t["cle"] == "APP-CRM")
+    assert crm["element"] == "inputData"
+    content = SAVED.replace(
+        'cle="OBJ-CLIENT" type="document-metier"', 'cle="APP-CRM" type="application"'
+    )
+    saved = await space.client.put(_url(space, "/DMN-REMISE"), json={"content": content})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["errors"] == 0
+    reopened = (await space.client.get(_url(space, "/DMN-REMISE"))).json()
+    assert reopened["problems"] == []
 
 
 async def test_api_enregistrer_refuse_et_n_ecrit_rien(space: ApiSpace) -> None:
