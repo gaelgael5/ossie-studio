@@ -84,6 +84,11 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const [continued, setContinued] = useState(false)
   const [attaching, setAttaching] = useState(false)
   const [view, setView] = useState<DecisionView>('schema')
+  // « Table » (ticket a82fa90f) : sans décision dans le modèle, le bouton est désactivé ;
+  // `null` = nombre inconnu, le bouton reste actif. `selectNeeded` : plusieurs décisions et
+  // aucune sélectionnée, on demande d'en sélectionner une dans le schéma.
+  const [decisionCount, setDecisionCount] = useState<number | null>(null)
+  const [selectNeeded, setSelectNeeded] = useState(false)
   const [warnings, setWarnings] = useState<Warning[]>([])
   const [relating, setRelating] = useState<Relating | null>(null)
   const [picking, setPicking] = useState<Picking | null>(null)
@@ -277,18 +282,28 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
         <>
           <div className="carto-dmn-bar">
             <div className="curation-filters" role="group" aria-label={t('cartoDmnView')}>
-              {(['schema', 'table'] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  className={`curation-chip${view === v ? ' active' : ''}`}
-                  aria-pressed={view === v}
-                  onClick={() => setView(v)}
-                >
-                  {t(`cartoDmnView_${v}`)}
-                </button>
-              ))}
+              {(['schema', 'table'] as const).map((v) => {
+                const noDecision = v === 'table' && decisionCount === 0
+                return (
+                  <button
+                    key={v}
+                    type="button"
+                    className={`curation-chip${view === v ? ' active' : ''}`}
+                    aria-pressed={view === v}
+                    disabled={noDecision}
+                    title={noDecision ? t('cartoDmnTableNoDecision') : undefined}
+                    onClick={() => setView(v)}
+                  >
+                    {t(`cartoDmnView_${v}`)}
+                  </button>
+                )
+              })}
             </div>
+            {selectNeeded ? (
+              <span className="carto-model-warn" role="status">
+                {t('cartoDmnTableSelectDecision')}
+              </span>
+            ) : null}
             {editing && data?.version && data.version !== '1.6' ? (
               <span className="muted small">{t('cartoDmnSavedAs16', { version: data.version })}</span>
             ) : null}
@@ -318,6 +333,8 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                 readOnly={!editing}
                 onChanged={editing ? () => setDirty(true) : undefined}
                 onViewChange={setView}
+                onDecisionCount={setDecisionCount}
+                onSelectNeeded={setSelectNeeded}
                 attach={editing ? attach : undefined}
                 onReady={(opened) => {
                   element.current = opened
