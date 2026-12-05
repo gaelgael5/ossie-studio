@@ -18,7 +18,7 @@ import { renderErrorMessage, renderMermaid } from '../components/mermaidRender'
 // Un diagramme Mermaid de classes ou entité-relation (genres `class` et `er`, ticket
 // docflow 9cd9eff0) est dessiné par le composant `<urban-class>`, en lecture seule. Un
 // diagramme mal formé garde le chemin d'avant : sa cause en tête, et ce que Mermaid en dit.
-// Un diagramme de classes PlantUML garde « rendu à venir » : le composant 0.1.0 ne
+// Un diagramme de classes PlantUML garde « rendu à venir » : le composant (0.2.0) ne
 // convertit pas le PlantUML.
 
 const STALE_MS = 30_000
