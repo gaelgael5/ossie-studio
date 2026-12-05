@@ -5096,6 +5096,21 @@ urban-sequence {
   --urban-sequence-note-background: var(--warn-bg);
   --urban-sequence-note-border: var(--warn-border);
 }
+/* Raccord du composant urban-class (son contrat : variables --urban-class-*), mêmes
+   correspondances que pour urban-sequence. Le paquet n'est pas encore raccordé (ticket
+   docflow d06d6ace) : tant qu'aucun élément <urban-class> n'est affiché, ce bloc est sans
+   effet. */
+urban-class {
+  --urban-class-font-family: var(--font-ui);
+  --urban-class-font-family-mono: var(--mono);
+  --urban-class-text: var(--text);
+  --urban-class-muted: var(--muted);
+  --urban-class-accent: var(--primary);
+  --urban-class-surface: var(--panel);
+  --urban-class-border: var(--border-strong);
+  --urban-class-note-background: var(--warn-bg);
+  --urban-class-note-border: var(--warn-border);
+}
 /* Aperçu d'une séquence sur sa vignette : mêmes traits que les aperçus BPMN et DMN. */
 .carto-seq-preview-box {
   fill: var(--panel);
