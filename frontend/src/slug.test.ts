@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { finalizeSlug, sanitizeSlugInput, slugify, SLUG_MAX_LENGTH } from './slug'
+import slugCases from './slugCases.json'
 
 describe('slugify', () => {
   it('retire accents, majuscules et caractères interdits', () => {
@@ -18,6 +19,13 @@ describe('slugify', () => {
 
   it('rend une chaîne vide pour un libellé sans caractère exploitable', () => {
     expect(slugify('!!!')).toBe('')
+  })
+
+  // Ticket 8962ed8d (Gael, 05/12/2026) : œ, æ et ß écrits en toutes lettres. La même
+  // liste est vérifiée côté serveur (backend/tests/test_slugs.py) : pour ces entrées,
+  // les deux fonctions rendent le même slug.
+  it.each(slugCases as [string, string][])('« %s » donne « %s », comme côté serveur', (label, slug) => {
+    expect(slugify(label)).toBe(slug)
   })
 })
 
