@@ -1231,6 +1231,7 @@ dependencies = [
     { name = "tree-sitter-typescript" },
     { name = "urban-archimate" },
     { name = "urban-bpmn" },
+    { name = "urban-class" },
     { name = "urban-dmn" },
     { name = "urban-http" },
     { name = "urban-json" },
@@ -1289,6 +1290,7 @@ requires-dist = [
     { name = "tree-sitter-typescript", specifier = ">=0.23.2" },
     { name = "urban-archimate", specifier = "==0.3.0" },
     { name = "urban-bpmn", specifier = "==0.2.0" },
+    { name = "urban-class", specifier = "==0.1.0" },
     { name = "urban-dmn", specifier = "==0.3.0" },
     { name = "urban-http", specifier = "==0.2.0" },
     { name = "urban-json", specifier = "==0.9.0" },
@@ -2171,6 +2173,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ff/5d/e3339ed4611a338a2e77ea92a15443a65cd1f402c22702b0b03e8357a793/urban_bpmn-0.2.0.tar.gz", hash = "sha256:104472ae6c8d12412729d0442de09ec9959acf4f44e544efeebe9fa18a4d81a1", size = 1062670, upload-time = "2026-12-05T09:40:06.978Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f7/e2/84adfff3ef1ac66d82005df902ad56d5e60237ddb1a8e4fd290eca6fcf4e/urban_bpmn-0.2.0-py3-none-any.whl", hash = "sha256:95b37230bd6d86bf9532be6eb55ffe92cf26f10a5dc32ea97a3bfc714e46fa79", size = 1083197, upload-time = "2026-12-05T09:40:05.497Z" },
+]
+
+[[package]]
+name = "urban-class"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "starlette" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/37/0f/f4fae87622f6229b7214b8c254299200046674ade422e70b0d139a8e7222/urban_class-0.1.0.tar.gz", hash = "sha256:f658aa0b4271418348e3751addbfb8b5f7a6abfdd0c052ea90749eb46cd343c9", size = 406743, upload-time = "2026-12-05T13:08:23.287Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ad/e1/baf3d97fe72c091002e3e6580e75a463bd74ec62f06eb9948ffc5ee8c0de/urban_class-0.1.0-py3-none-any.whl", hash = "sha256:ea90810b081d4d6a76b36dad09e9b6b40545d52b4674c71374c772e6d62de370", size = 417376, upload-time = "2026-12-05T13:08:21.769Z" },
 ]
 
 [[package]]
