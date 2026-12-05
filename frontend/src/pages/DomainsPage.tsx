@@ -14,6 +14,7 @@ import { useWorkspace } from '../workspace'
 import { DomainLinks } from './DomainLinks'
 import { DomainMetrics } from './DomainMetrics'
 import { ManualDatasetDialog } from './ManualDatasetDialog'
+import { RenameDatasetDialog } from './RenameDatasetDialog'
 import { LinkReferentielDialog, ReferentielLinkCell } from '../curation/ReferentielLink'
 import type { LinkableProperty } from '../curation/ReferentielLink'
 import { IconButton } from '../components/IconButton'
@@ -346,6 +347,7 @@ function DatasetRows({
   pending,
   onRemove,
   onEdit,
+  onRename,
   where,
   links,
   definitionsOf,
@@ -356,6 +358,8 @@ function DatasetRows({
   onRemove: (name: string) => void
   /** Modifier un dataset manuel (un dérivé reste en lecture seule). */
   onEdit: (dataset: DomainDataset) => void
+  /** Renommer un dataset dérivé : seul son nom change, ses liens suivent (ticket a35376b9). */
+  onRename: (dataset: string) => void
   where: FieldsWhere
   /** Nombre de relations et références d'un dataset : retirer le dataset les
    * retire aussi, l'écran le dit avant de confirmer (ticket 4e856094). */
@@ -420,6 +424,16 @@ function DatasetRows({
               onClick={() => onEdit(d)}
             >
               {t('domainEdit')}
+            </button>
+          ) : null}
+          {canWrite && d.derived ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={t('renameDatasetNamed', { name: d.name })}
+              onClick={() => onRename(d.name)}
+            >
+              {t('renameDataset')}
             </button>
           ) : null}
           {canWrite ? (
@@ -648,6 +662,8 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
   const [editing, setEditing] = useState(false)
   // Dataset manuel : `null` fermé, `'new'` création, sinon le dataset modifié.
   const [manual, setManual] = useState<DomainDataset | 'new' | null>(null)
+  // Dataset dérivé en cours de renommage (ticket a35376b9).
+  const [renaming, setRenaming] = useState<string | null>(null)
   const detail = useQuery({
     queryKey: ['domain', spaceId, branchId, name],
     queryFn: () => api.getDomain(spaceId, branchId, name),
@@ -741,6 +757,15 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
           onClose={() => setManual(null)}
         />
       ) : null}
+      {renaming ? (
+        <RenameDatasetDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          domain={name}
+          dataset={renaming}
+          onClose={() => setRenaming(null)}
+        />
+      ) : null}
       {confirmDelete ? (
         <div className="banner row" role="alertdialog" aria-label={t('domainDelete')}>
           <span>{t('domainDeleteConfirm', { name })}</span>
@@ -764,14 +789,14 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
             {consultable.length > 0 ? (
               <section className="panel stack stack-tight">
                 <h3>{t('domainConsultableTitle', { count: consultable.length })}</h3>
-                <DatasetRows datasets={consultable} canWrite={canWrite} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
+                <DatasetRows datasets={consultable} canWrite={canWrite} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
               </section>
             ) : null}
             {virtual.length > 0 ? (
               <section className="panel stack stack-tight">
                 <h3>{t('domainVirtualTitle', { count: virtual.length })}</h3>
                 <p className="muted small">{t('domainVirtualHint')}</p>
-                <DatasetRows datasets={virtual} canWrite={canWrite} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
+                <DatasetRows datasets={virtual} canWrite={canWrite} pending={remove.isPending} onRemove={remove.mutate} onEdit={setManual} onRename={setRenaming} where={{ spaceId, branchId, domain: name }} links={linksOf} definitionsOf={definitionsOf} />
               </section>
             ) : null}
             <DomainLinks spaceId={spaceId} branchId={branchId} domain={domain} canWrite={canWrite} />

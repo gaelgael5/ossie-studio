@@ -414,7 +414,8 @@ async def test_creer_regrouper_ouvrir_retirer_supprimer(sp: ApiSpace) -> None:
     assert order["source"] == "raw:app/order.schema.yaml" and order["derived"] is True
     assert detail["references"][0]["field"] == "customer"
     listing = (await sp.client.get(api)).json()["domains"]
-    assert {"source": "app", "path": "order.schema.yaml"} in listing[0]["assets"]
+    order_ref = {"source": "app", "path": "order.schema.yaml", "dataset": "Order"}
+    assert order_ref in listing[0]["assets"]
 
     # Le même ajout ne duplique rien.
     again = (await sp.client.post(f"{api}/expedition/preview", json=body)).json()

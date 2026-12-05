@@ -17,6 +17,7 @@ import { ClassBadges } from '../components/ClassBadges'
 import { CertificationBadge, CertificationPanel } from '../curation/Certification'
 import { REMOVAL_REFRESH, useCanRemoveClasses } from '../components/FieldRuleClasses'
 import { AddToDomainDialog } from '../components/AddToDomainDialog'
+import { AssetDomains, type AssetDomain } from '../curation/AssetDomains'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { OrphanAssetsNotice } from '../components/OrphanAssetsNotice'
@@ -151,6 +152,15 @@ function CurationScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
         const key = `${a.source}/${a.path}`
         out.set(key, [...(out.get(key) ?? []), d.name])
       }
+    }
+    return out
+  }, [domainList.data])
+  // Nom du dataset dérivé d'un asset dans chaque domaine (clé « domaine|source/fichier »),
+  // pour le renommer depuis la fiche (ticket a35376b9).
+  const datasetIn = useMemo(() => {
+    const out = new Map<string, string>()
+    for (const d of domainList.data?.domains ?? []) {
+      for (const a of d.assets) if (a.dataset) out.set(`${d.name}|${a.source}/${a.path}`, a.dataset)
     }
     return out
   }, [domainList.data])
@@ -436,6 +446,7 @@ function CurationScreen({ spaceId, branchId }: { spaceId: string; branchId: stri
             domains={(memberOf.get(`${current.source}/${current.path}`) ?? []).map((d) => ({
               name: d,
               label: domainLabels.get(d) ?? d,
+              dataset: datasetIn.get(`${d}|${current.source}/${current.path}`),
             }))}
             tab={(params.get('tab') as Tab | null) ?? 'properties'}
             onTab={(tab) => update({ tab: tab === 'properties' ? null : tab })}
@@ -469,7 +480,7 @@ function AssetPanel({
   onTab: (tab: Tab) => void
   onOpen: (source: string, path: string) => void
   schemes: ClassScheme[]
-  domains: { name: string; label: string }[]
+  domains: AssetDomain[]
 }) {
   const { t } = useTranslation()
   const session = useSession()
@@ -535,17 +546,7 @@ function AssetPanel({
               <span className="text-warn"> · {t('linkIssues', { count: summary.referentiel_issues })}</span>
             ) : null}
           </p>
-          {domains.length > 0 ? (
-            <p className="small">
-              {t('domainMemberOf')}{' '}
-              {domains.map((d, i) => (
-                <span key={d.name}>
-                  {i > 0 ? ', ' : ''}
-                  <Link to={`/domaines/${encodeURIComponent(d.name)}`}>{d.label}</Link>
-                </span>
-              ))}
-            </p>
-          ) : null}
+          <AssetDomains spaceId={spaceId} branchId={branchId} domains={domains} canWrite={canWrite} />
         </div>
         {canWrite ? (
           <button type="button" className="btn" onClick={() => setGrouping(true)}>

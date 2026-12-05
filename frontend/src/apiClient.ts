@@ -1827,6 +1827,8 @@ export type FoundDiagram = {
 export interface DomainAssetRef {
   source: string
   path: string
+  /** Nom du dataset dérivé dans ce domaine (résumé des domaines, ticket a35376b9). */
+  dataset?: string
 }
 export interface DomainField {
   name: string
@@ -1890,8 +1892,10 @@ export interface ManualDatasetBody {
   confirm?: boolean
 }
 export interface DomainImpact {
-  /** `metric` : une métrique de modèle suit le renommage du dataset (ticket 68acadff). */
-  kind: 'relationship' | 'reference' | 'metric'
+  /** `metric` : une métrique de modèle suit le renommage du dataset (ticket 68acadff).
+   * `definition` (clé) et `carto_object` (`type/CLÉ`) : citations hors du domaine qui
+   * suivent le renommage (ticket a35376b9). */
+  kind: 'relationship' | 'reference' | 'metric' | 'definition' | 'carto_object'
   name: string
   effect: 'follows' | 'removed'
 }
@@ -6549,6 +6553,19 @@ export const api = {
         current === null ? '' : `/${encodeURIComponent(current)}`
       }`,
       { method: current === null ? 'POST' : 'PUT', body: JSON.stringify(body) },
+    ),
+  /** Renommer un dataset dérivé (ticket a35376b9 ; un manuel passe par `saveManualDataset`) : le corps ne porte que le nom,
+   * le serveur fait suivre les liens et répond 409 `dataset_change_impacts` sans `confirm`. */
+  renameDomainDataset: (
+    spaceId: string,
+    branchId: string,
+    name: string,
+    dataset: string,
+    body: { name: string; confirm: boolean },
+  ) =>
+    apiFetch<{ dataset: DomainDataset; impacts: DomainImpact[] }>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/datasets/${encodeURIComponent(dataset)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
     ),
   /** Lier des champs d'un dataset manuel (ticket 80bb56af), mêmes règles que pour un asset. */
   linkDomainField: (

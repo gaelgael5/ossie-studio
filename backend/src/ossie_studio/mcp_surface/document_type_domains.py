@@ -575,7 +575,13 @@ class DomainStore:
 
 class DatasetStore:
     """Un dataset : la part Ossie et la part extension. Le service le range dans le
-    document Ossie ou virtuel selon `extension.consultable` ; le changer le déplace."""
+    document Ossie ou virtuel selon `extension.consultable` ; le changer le déplace.
+
+    Ne renomme jamais (ticket a35376b9, critère 9) : le nom est l'identité du document,
+    un autre nom écrit un autre dataset. Le renommage avec suivi des liens (relations,
+    références, métriques, définitions, objets de cartographie contraints) passe par
+    l'écran du domaine (`PUT /domains/{nom}/datasets/{dataset}`), qui demande
+    confirmation ; le reproduire ici en ferait un second mécanisme."""
 
     def read(self, root: Path, location: Location) -> Document | None:
         domain = read_domain(root, location.identity["domain"])

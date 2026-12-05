@@ -39,7 +39,13 @@ const MANUAL = {
 function setup(
   url: string,
   domains: unknown[] = [],
-  options: { detail?: unknown; impactsOnce?: boolean; capabilities?: string[]; definitions?: unknown[] } = {},
+  options: {
+    detail?: unknown
+    impactsOnce?: boolean
+    capabilities?: string[]
+    definitions?: unknown[]
+    impacts?: unknown[]
+  } = {},
 ) {
   let impacts = options.impactsOnce ?? false
   const calls: { method: string; path: string; body?: string }[] = []
@@ -57,7 +63,7 @@ function setup(
           status = 409
           body = {
             error: 'dataset_change_impacts',
-            error_args: { impacts: [{ kind: 'relationship', name: 'sac_tarif', effect: 'follows' }] },
+            error_args: { impacts: options.impacts ?? [{ kind: 'relationship', name: 'sac_tarif', effect: 'follows' }] },
           }
         } else body = { dataset: { ...MANUAL, ...sent }, impacts: [] }
       } else if (path.endsWith('/curation-assets/referentiels')) {
@@ -380,5 +386,54 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     // La clé primaire suit le champ renommé.
     expect([first.primary_key, first.confirm, second.confirm]).toEqual([['ident'], false, true])
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  // Ticket a35376b9 : renommer un dataset dérivé, seul le nom est envoyé.
+  const RENAME_IMPACTS = [
+    { kind: 'reference', name: 'Order_customer', effect: 'follows' },
+    { kind: 'definition', name: 'commande', effect: 'follows' },
+    { kind: 'carto_object', name: 'flux/FLX-1', effect: 'follows' },
+  ]
+
+  it('dataset dérivé : renommer montre les impacts ; annuler n’écrit rien', async () => {
+    const detail = { ...DETAIL, datasets: [...DETAIL.datasets, MANUAL] }
+    const calls = setup('/domaines/expedition', [], { detail, impactsOnce: true, impacts: RENAME_IMPACTS })
+    const user = userEvent.setup()
+    // Le renommage est proposé aux dérivés ; le manuel se renomme par « Modifier ».
+    await user.click(await screen.findByRole('button', { name: 'Renommer le dataset Order' }))
+    expect(screen.queryByRole('button', { name: 'Renommer le dataset Tarif' })).not.toBeInTheDocument()
+    const dialog = screen.getByRole('dialog', { name: 'Renommer le dataset Order' })
+    const input = within(dialog).getByLabelText('Nouveau nom')
+    expect(input).toHaveValue('Order')
+    await user.clear(input)
+    await user.type(input, 'Commande')
+    await user.click(within(dialog).getByRole('button', { name: 'Renommer' }))
+    const banner = await screen.findByRole('alertdialog', { name: /touche des liens/ })
+    expect(banner).toHaveTextContent('Référence « Order_customer » : suit le renommage')
+    expect(banner).toHaveTextContent('Définition du glossaire « commande » : suit le renommage')
+    expect(banner).toHaveTextContent('Objet de cartographie « flux/FLX-1 » : suit le renommage')
+    await user.click(within(banner).getByRole('button', { name: 'Annuler' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    const puts = calls.filter((c) => c.method === 'PUT')
+    expect(puts).toHaveLength(1)
+    expect(puts[0].path).toBe(`${BASE}/expedition/datasets/Order`)
+    expect(JSON.parse(puts[0].body!)).toEqual({ name: 'Commande', confirm: false })
+  })
+
+  it('dataset dérivé : confirmer le renommage envoie `confirm` et ferme', async () => {
+    const calls = setup('/domaines/expedition', [], { impactsOnce: true, impacts: RENAME_IMPACTS })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Renommer le dataset Order' }))
+    const input = screen.getByLabelText('Nouveau nom')
+    await user.clear(input)
+    await user.type(input, 'Commande')
+    await user.click(screen.getByRole('button', { name: 'Renommer' }))
+    await user.click(await screen.findByRole('button', { name: 'Enregistrer quand même' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const bodies = calls.filter((c) => c.method === 'PUT').map((c) => JSON.parse(c.body!))
+    expect(bodies).toEqual([
+      { name: 'Commande', confirm: false },
+      { name: 'Commande', confirm: true },
+    ])
   })
 })

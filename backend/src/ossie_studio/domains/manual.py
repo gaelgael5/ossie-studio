@@ -14,13 +14,15 @@ ordinaire, `derived: false` et sans asset : aucun format nouveau.
 - renommer un champ ou le dataset fait suivre relations, références et clés ;
   supprimer un champ retire les liens qui l'utilisent. Ces effets sont d'abord
   listés (`impacts`) : l'écran les montre avant de confirmer.
+- un dataset **dérivé** ne se modifie pas ici, sauf son nom (ticket a35376b9) :
+  même suivi des liens, même confirmation (`_rename_derived`).
 
 Fonctions pures, appelées par l'API dans le brouillon de la personne.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ossie_studio.domains.documents import (
     DATATYPES,
@@ -73,11 +75,17 @@ class Impact:
     effect: str  # follows | removed
 
 
-def _build(domain: Domain, data: DatasetInput) -> Dataset:
-    name = data.name.strip()
+def _valid_name(raw: str) -> str:
+    """Le nom d'un dataset, manuel ou dérivé (même règle pour les deux)."""
+    name = raw.strip()
     if not name or "/" in name:
         # « / » sépare domaine et dataset dans `manuel:<domaine>/<dataset>`.
         raise DomainError("dataset_name_invalid", name)
+    return name
+
+
+def _build(domain: Domain, data: DatasetInput) -> Dataset:
+    name = _valid_name(data.name)
     source = data.source.strip()
     if data.consultable and not source:
         raise DomainError("dataset_source_required", name)
@@ -200,21 +208,47 @@ def _apply(
     return impacts
 
 
+def _rename_derived(domain: Domain, old: Dataset, raw_name: str) -> tuple[Dataset, list[Impact]]:
+    """Renomme un dataset dérivé (ticket a35376b9) : seul son nom change. L'asset, le
+    lien `asset {source, path}`, la `source` Ossie et les champs restent ceux de
+    l'asset ; le suivi de l'asset (`domains.follow`) retrouve le dataset par ce lien,
+    jamais par son nom, et un ajout d'asset le reconnaît de même (`derive.plan_add`) :
+    il n'est pas recréé sous l'ancien nom. Les liens suivent par `_apply`, le même
+    mécanisme que pour un dataset manuel (le ticket interdit d'en écrire un second)."""
+    new = replace(old, name=_valid_name(raw_name))
+    if new.name == old.name:
+        return old, []
+    if domain.dataset(new.name) is not None:
+        # Avant `_apply` : un refus ne laisse aucun lien déjà réécrit en mémoire.
+        raise DomainError("dataset_name_taken", new.name)
+    impacts = _apply(domain, old.name, new, {}, set())
+    domain.datasets[domain.datasets.index(old)] = new
+    check_domain(domain)
+    return new, impacts
+
+
 def save_manual_dataset(
-    domain: Domain, data: DatasetInput, current: str | None = None
+    domain: Domain, data: DatasetInput, current: str | None = None, *, structure: bool = True
 ) -> tuple[Dataset, list[Impact]]:
     """Crée (`current` None) ou remplace le dataset manuel `current` dans
     `domain`, liens suivis ; rend le dataset et les liens touchés. Le domaine est
     vérifié en entier (`check_domain`) : un passage consultable ↔ virtuel qui
-    laisserait une relation entre deux documents est refusé en la nommant."""
+    laisserait une relation entre deux documents est refusé en la nommant.
+
+    `structure` faux : l'appel ne porte que le nom. C'est la seule modification
+    admise d'un dataset dérivé (renommage, ticket a35376b9) ; un appel qui porte
+    une structure pour un dataset dérivé reste refusé, car elle vient de l'asset."""
     old: Dataset | None = None
     if current is not None:
         old = domain.dataset(current)
         if old is None:
             raise DomainError("dataset_not_found", current)
         if old.derived:
-            # Interdit par le ticket : un dataset dérivé reste en lecture seule.
-            raise DomainError("dataset_derived_readonly", current)
+            if structure:
+                # Refus plutôt qu'oubli silencieux des autres valeurs envoyées : la
+                # structure d'un dataset dérivé ne se modifie que par son asset.
+                raise DomainError("dataset_derived_readonly", current)
+            return _rename_derived(domain, old, data.name)
     new = _build(domain, data)
     if old is not None:
         # Le lien de référentiel d'un champ le suit quand il est renommé ; un champ
