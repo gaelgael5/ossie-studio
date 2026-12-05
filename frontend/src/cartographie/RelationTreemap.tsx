@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CartoObjectPresentation, CartoTreeNode } from '../apiClient'
+import { IconButton } from '../components/IconButton'
 import { RelatedDoc } from './RelationChevrons'
 import type { RelatedItem } from './RelationChevrons'
 import { ColorLegend } from './ColorLegend'
@@ -25,6 +26,13 @@ import { useElementWidth } from './useElementWidth'
 // Couleur selon une propriété (ticket 9c0553e1) : les blocs du deuxième niveau prennent la
 // couleur de leur valeur (palette, ordre et neutre de la carte de capacités), la légende
 // s'affiche au-dessus ; les blocs du premier niveau restent neutres.
+//
+// Zoom sur un bloc du premier niveau (ticket c35f924c) : le bandeau porte, à côté du nom
+// (qui reste le détail), un bouton « Agrandir <nom> ». Agrandi, le bloc occupe toute la
+// surface et ses blocs sont redécoupés à cette échelle ; un fil d'Ariane « <titre> ›
+// <nom> » ou la touche Échap ramène à la vue entière. Le zoom est un état de l'écran : il
+// n'est pas mémorisé. Le bouton n'est proposé que s'il y a quelque chose à agrandir
+// (plusieurs blocs au premier niveau, et des blocs dans celui-ci).
 
 /** Hauteur de la surface. */
 const HEIGHT = 420
@@ -83,6 +91,30 @@ export function RelationTreemap({ presentation }: { presentation: CartoObjectPre
   const width = useElementWidth(surface, DEFAULT_WIDTH)
   const [picked, setPicked] = useState<{ id: string; item: RelatedItem } | null>(null)
   const pick = (id: string, item: RelatedItem) => setPicked((current) => (current?.id === id ? null : { id, item }))
+  // Le bloc du premier niveau agrandi (son rang), ou null pour la vue entière. Un rang qui
+  // ne désigne plus un bloc agrandissable (données rechargées) vaut la vue entière.
+  const [zoom, setZoom] = useState<number | null>(null)
+  const zoomed = zoom !== null && zoom < groups.length && groups[zoom].enfants.length > 0 ? zoom : null
+  const back = useRef<HTMLButtonElement>(null)
+  const leaving = useRef<number | null>(null)
+  const zoomIn = (i: number) => {
+    setZoom(i)
+    // Un détail ouvert sur un bloc qui n'est plus affiché se referme.
+    setPicked((current) => (current && (current.id === `g:${i}` || current.id.startsWith(`c:${i}:`)) ? current : null))
+  }
+  const zoomOut = () => {
+    leaving.current = zoomed
+    setZoom(null)
+  }
+  // Le clavier suit : agrandi, le bouton « Agrandir » a disparu, le focus va sur le retour
+  // du fil d'Ariane ; revenu à la vue entière, il retourne sur le bouton du bloc quitté.
+  useEffect(() => {
+    if (zoomed !== null) back.current?.focus()
+    else if (leaving.current !== null) {
+      surface.current?.querySelector<HTMLElement>(`[data-zoom="${leaving.current}"]`)?.focus()
+      leaving.current = null
+    }
+  }, [zoomed])
   // Le critère de taille, en clair.
   const criterion = !size
     ? t('cartoTreemapSizeSame')
@@ -93,9 +125,22 @@ export function RelationTreemap({ presentation }: { presentation: CartoObjectPre
   const scale = presentation.node_colors ?? null
   const noValue = t('cartoCapNoValue')
   const sums = groups.map((g) => g.enfants.reduce((a, c) => a + sizeOf(c, sized), 0))
-  const outer = squarify(weights(sums, width * HEIGHT, GROUP_MIN_SHARE, GROUP_MIN_AREA), { x: 0, y: 0, w: width, h: HEIGHT })
+  const full = { x: 0, y: 0, w: width, h: HEIGHT }
+  const outer = squarify(weights(sums, width * HEIGHT, GROUP_MIN_SHARE, GROUP_MIN_AREA), full)
+  // Les blocs du premier niveau affichés : tous, ou le seul bloc agrandi.
+  const shown = zoomed !== null ? [groups[zoomed]] : groups
   return (
-    <section className="panel carto-section carto-treemap-band" aria-label={title}>
+    <section
+      className="panel carto-section carto-treemap-band"
+      aria-label={title}
+      onKeyDown={(e) => {
+        // Échap ramène à la vue entière, tant que le clavier est dans le treemap.
+        if (e.key === 'Escape' && zoomed !== null) {
+          e.stopPropagation()
+          zoomOut()
+        }
+      }}
+    >
       <h2 className="carto-detail-title">
         {title} · {groups.length}
       </h2>
@@ -106,12 +151,24 @@ export function RelationTreemap({ presentation }: { presentation: CartoObjectPre
           <p className="muted small carto-treemap-criterion">{criterion}</p>
           {scale ? (
             <ColorLegend
-              lines={[{ key: 'blocs', label: scale.titre, scale, values: groups.flatMap((g) => g.enfants.map((c) => c.valeur)) }]}
+              lines={[{ key: 'blocs', label: scale.titre, scale, values: shown.flatMap((g) => g.enfants.map((c) => c.valeur)) }]}
             />
+          ) : null}
+          {zoomed !== null ? (
+            <nav className="carto-treemap-trail" aria-label={t('cartoTreemapTrail')}>
+              <button ref={back} type="button" className="btn-link" title={t('cartoTreemapZoomBack')} onClick={zoomOut}>
+                {title}
+              </button>
+              <span aria-hidden="true"> › </span>
+              <span aria-current="location">{groups[zoomed].name}</span>
+            </nav>
           ) : null}
           <div ref={surface} className="carto-treemap" style={{ height: `${HEIGHT}px` }} role="list" aria-label={t('cartoTreemapList', { relation: presentation.relation_title })}>
             {groups.map((group, i) => {
-              const rect = outer[i]
+              if (zoomed !== null && i !== zoomed) return null
+              // Agrandi, le bloc prend toute la surface : ses blocs sont redécoupés à cette échelle.
+              const rect = zoomed === i ? full : outer[i]
+              const zoomable = zoomed === null && groups.length > 1 && group.enfants.length > 0
               // Les blocs se placent dans le bloc, bordure déduite, sous le bandeau.
               const inner = {
                 x: PAD,
@@ -125,17 +182,22 @@ export function RelationTreemap({ presentation }: { presentation: CartoObjectPre
               const groupLabel = sized ? t('cartoTreemapBlock', { name: group.name, value: format(sums[i]) }) : group.name
               return (
                 <div key={`${i}-${group.ref}`} role="listitem" className={`carto-treemap-group${group.enfants.length === 0 ? ' carto-treemap-empty' : ''}`} style={box(rect)}>
-                  <button
-                    type="button"
-                    className={`carto-treemap-head${picked?.id === groupId ? ' active' : ''}`}
-                    aria-pressed={picked?.id === groupId}
-                    aria-label={groupLabel}
-                    title={groupLabel}
-                    onClick={() => pick(groupId, nodeItem(group))}
-                  >
-                    <span className="carto-treemap-name">{group.name}</span>
-                    {sized ? <span className="carto-treemap-value">{format(sums[i])}</span> : null}
-                  </button>
+                  <div className="carto-treemap-banner">
+                    <button
+                      type="button"
+                      className={`carto-treemap-head${picked?.id === groupId ? ' active' : ''}`}
+                      aria-pressed={picked?.id === groupId}
+                      aria-label={groupLabel}
+                      title={groupLabel}
+                      onClick={() => pick(groupId, nodeItem(group))}
+                    >
+                      <span className="carto-treemap-name">{group.name}</span>
+                      {sized ? <span className="carto-treemap-value">{format(sums[i])}</span> : null}
+                    </button>
+                    {zoomable ? (
+                      <IconButton icon="expand" plain className="carto-treemap-zoom" label={t('cartoTreemapZoom', { name: group.name })} data-zoom={i} onClick={() => zoomIn(i)} />
+                    ) : null}
+                  </div>
                   {group.enfants.length === 0 ? <span className="muted small carto-treemap-none">{t('cartoCapNone')}</span> : null}
                   {group.enfants.map((cell, j) => {
                     const id = `c:${i}:${j}`
