@@ -17,9 +17,10 @@ un jeu de fichiers **par dataset**, tous nommés d'après le domaine. Pour un do
 | | dérivé ; par champ : propriété d'origine, type, lien de référentiel) |
 
 `<domaine>` est le slug du domaine ; `<nom>` est le slug du nom du dataset
-(`slugs.slugify`), le vrai nom restant dans le fichier (`name`). Un slug ne contient
-jamais de point : un nom de fichier se découpe donc sans ambiguïté. Deux datasets d'un
-domaine n'ont jamais le même slug, même si l'un est consultable et l'autre virtuel.
+(`slugs.slugify` : 64 caractères au plus), le vrai nom restant dans le fichier (`name`).
+Un slug ne contient jamais de point : un nom de fichier se découpe donc sans
+ambiguïté. Deux datasets d'un domaine n'ont jamais le même slug, même si l'un est
+consultable et l'autre virtuel.
 La nature d'un dataset (consultable ou virtuel) est portée par le suffixe de son
 fichier, et par lui seul.
 
@@ -70,9 +71,6 @@ EXTEND_VERSION = 1
 # Dialecte des expressions : le nom de la colonne (consultable) ou de la
 # propriété (virtuel) ; Ossie exige au moins une expression par champ.
 DIALECT = "ANSI_SQL"
-# Un nom de fichier tient en 255 octets sur les systèmes de fichiers courants :
-# domaine (64 au plus), deux points, slug du dataset, suffixe le plus long.
-DATASET_SLUG_MAX = 160
 
 _NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _SCHEMA_FILE = Path(__file__).parent / "schemas" / "osi-schema-0.1.1.json"
@@ -99,9 +97,10 @@ def is_valid_domain_name(name: str) -> bool:
 
 
 def dataset_slug(name: str) -> str:
-    """Le `<nom>` des fichiers d'un dataset : le slug de son nom, vide si le nom n'a ni
-    lettre ni chiffre exploitable (refusé par `check_domain`, jamais remplacé par un
-    nom de repli)."""
+    """Le `<nom>` des fichiers d'un dataset : le slug de son nom (64 caractères au
+    plus, ticket e5f34151 : deux noms longs qui ne diffèrent qu'après la coupe ont le
+    même), vide si le nom n'a ni lettre ni chiffre exploitable (refusé par
+    `check_domain`, jamais remplacé par un nom de repli)."""
     return slugify(name, fallback="")
 
 
@@ -602,8 +601,6 @@ def _check_dataset_names(domain: Domain) -> None:
             # son asset : le message dit lequel (Gael, 05/12/2026).
             asset = f" (asset {ds.asset.source}/{ds.asset.path})" if ds.asset else ""
             raise DomainError("dataset_slug_empty", f"{ds.name}{asset}")
-        if len(slug) > DATASET_SLUG_MAX:
-            raise DomainError("dataset_slug_too_long", ds.name)
         if slug in holders:
             # Le message nomme le dataset déjà présent.
             raise DomainError("dataset_slug_taken", holders[slug])

@@ -284,7 +284,6 @@ def _domain_error(exc: DomainError) -> ApiError:
         # écrit à la main, refusé à la lecture.
         "dataset_slug_taken": 409,
         "dataset_slug_empty": 400,
-        "dataset_slug_too_long": 400,
         "dataset_file_duplicate": 400,
         "dataset_document_models": 400,
         "dataset_document_model_name": 400,

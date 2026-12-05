@@ -358,12 +358,38 @@ def test_critere_6_nom_d_un_autre_alphabet_l_asset_en_cause_nomme(tmp_path: Path
     assert "d.main-d-oeuvre.dataset.yaml" in _names(tmp_path)
 
 
-def test_nom_trop_long_pour_un_nom_de_fichier(tmp_path: Path) -> None:
-    domain = Domain(name="d", datasets=[Dataset("a" * 200, "t.a", True, False)])
+def test_nom_long_le_slug_est_coupe_a_64_caracteres(tmp_path: Path) -> None:
+    """Ticket e5f34151 : la règle de slug coupe à 64 caractères. Un nom long garde donc
+    un nom de fichier court ; deux noms longs qui ne diffèrent qu'après la coupe se
+    disputent les mêmes fichiers, et le second est refusé en nommant le premier."""
+    long = "Référentiel des clients et des fournisseurs de la région Europe du Nord"
+    slug = "referentiel-des-clients-et-des-fournisseurs-de-la-region-europe"
+    assert dataset_slug(long) == slug and len(slug) == 63
+    domain = Domain(name="d", datasets=[Dataset(long, "t.a", True, False)])
+    write_domain(tmp_path, domain)
+    assert _names(tmp_path) == ["d.domain.yaml", f"d.{slug}.dataset.yaml", f"d.{slug}.extend.yaml"]
+    reread = read_domain(tmp_path, "d")
+    assert reread is not None and [ds.name for ds in reread.datasets] == [long]
+    before = _bytes(tmp_path)
+    other = long.replace("du Nord", "du Sud")
     with pytest.raises(DomainError) as exc:
-        write_domain(tmp_path, domain)
-    assert exc.value.code == "dataset_slug_too_long"
-    assert not (tmp_path / "domaines").exists()
+        save_manual_dataset(domain, DatasetInput(other, source="t.b"))
+    assert (exc.value.code, exc.value.detail) == ("dataset_slug_taken", long)
+    assert _bytes(tmp_path) == before
+
+
+def test_apostrophe_typographique_dans_un_nom_de_dataset(tmp_path: Path) -> None:
+    """Ticket e5f34151 : un caractère non reconnu sépare, il n'est pas supprimé —
+    « Main d'œuvre » écrit avec l'apostrophe typographique (U+2019) donne
+    `main-d-oeuvre` (avant : `main-doeuvre`), comme avec l'apostrophe droite. Les deux
+    noms se disputent donc les mêmes fichiers."""
+    typographic = "Main d\u2019œuvre"
+    domain = Domain(name="ventes", datasets=[Dataset(typographic, "t.m", True, False)])
+    write_domain(tmp_path, domain)
+    assert "ventes.main-d-oeuvre.dataset.yaml" in _names(tmp_path)
+    with pytest.raises(DomainError) as exc:
+        save_manual_dataset(domain, DatasetInput("Main d'œuvre", source="t.n"))
+    assert (exc.value.code, exc.value.detail) == ("dataset_slug_taken", typographic)
 
 
 def test_critere_7_renommer_un_dataset_renomme_ses_fichiers(tmp_path: Path) -> None:
@@ -692,6 +718,33 @@ def test_nom_d_un_dataset_derive_unique_par_son_slug() -> None:
     asset = {"title": "commande", "type": "object"}
     assert dataset_name(asset, ("erp", "c.schema.yaml"), {"Commande"}) == "commande_erp"
     assert dataset_name(asset, ("erp", "c.schema.yaml"), {"Client"}) == "commande"
+    assert (
+        dataset_name(asset, ("erp", "c.schema.yaml"), {"Commande", "commande_erp"})
+        == "commande_erp_2"
+    )
+
+
+def test_nom_d_un_dataset_derive_au_titre_long() -> None:
+    """Ticket e5f34151 : le slug est coupé à 64 caractères. Un suffixe ajouté après un
+    titre plus long tomberait hors du slug et ne départagerait rien : le titre est
+    raccourci pour que le suffixe y reste."""
+    title = "Referentiel des clients et des fournisseurs de la region Europe du Nord"
+    asset = {"title": title, "type": "object"}
+    key = ("erp", "r.schema.yaml")
+    assert dataset_name(asset, key, set()) == title
+    second = dataset_name(asset, key, {title})
+    assert second == "Referentiel des clients et des fournisseurs de la region Eur_erp"
+    assert dataset_slug(second).endswith("-erp") and dataset_slug(second) != dataset_slug(title)
+    third = dataset_name(asset, key, {title, second})
+    assert dataset_slug(third).endswith("-erp-2")
+    assert len({dataset_slug(name) for name in (title, second, third)}) == 3
+    # Une source dont le nom remplit à lui seul le slug : plus rien ne départage, le
+    # refus nomme le dataset déjà présent (et la recherche s'arrête).
+    wide = ("s" * 64, "r.schema.yaml")
+    taken = {title, "s" * 64}
+    with pytest.raises(DomainError) as exc:
+        dataset_name(asset, wide, taken)
+    assert (exc.value.code, exc.value.detail) == ("dataset_slug_taken", "s" * 64)
 
 
 def test_document_ossie_complet_toujours_assemble() -> None:

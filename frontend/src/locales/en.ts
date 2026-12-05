@@ -6662,7 +6662,6 @@ export const en = {
         'This name would give the same files as dataset “{{detail}}”, already in the domain: choose another name.',
       dataset_slug_empty:
         'Dataset name refused — {{detail}}: it has no Latin letter or digit, and it is used to name the dataset’s files.',
-      dataset_slug_too_long: 'Dataset name too long to name its files: {{detail}}.',
       dataset_file_duplicate:
         'The same dataset has a queryable file and a virtual file ({{detail}}): keep only one.',
       dataset_document_models:

@@ -19,18 +19,34 @@ def is_valid_slug(slug: str) -> bool:
 # Lettres latines que le retrait des accents ne sait pas écrire en ASCII (elles n'ont
 # pas de décomposition Unicode) : écrites en toutes lettres avant lui. Gael,
 # 05/12/2026, ticket 8962ed8d : « Main d'œuvre » donne `main-d-oeuvre`, et non
-# `main-d-uvre`. Même table dans `frontend/src/slug.ts` ; les mêmes cas sont vérifiés
-# des deux côtés (`frontend/src/slugCases.json`).
+# `main-d-uvre`. Même table dans `frontend/src/slug.ts`.
 _LETTERS = str.maketrans({"œ": "oe", "Œ": "oe", "æ": "ae", "Æ": "ae", "ß": "ss"})
+# Accents détachés de leur lettre par la décomposition : la plage U+0300 à U+036F,
+# la même que côté écran.
+_ACCENTS = re.compile("[\u0300-\u036f]+")
+_NOT_SLUG = re.compile(r"[^a-z0-9]+")
 
 
 def slugify(label: str, *, fallback: str = "item") -> str:
-    """Transforme un libellé en slug : minuscules, accents retirés, tout ce qui
-    n'est pas alphanumérique devient un tiret, sans tiret en bord. Un libellé
-    sans caractère exploitable retombe sur `fallback`."""
+    """Le slug d'un libellé. Une seule règle, la même que `slugify` de
+    `frontend/src/slug.ts` (Gael, 05/12/2026, ticket e5f34151), dans cet ordre :
+
+    1. œ, æ et ß s'écrivent en toutes lettres (`oe`, `ae`, `ss`) ;
+    2. décomposition NFKD (« é » → « e » et son accent, « ² » → « 2 », « ﬁ » → « fi »),
+       puis retrait des accents ;
+    3. minuscules ;
+    4. toute suite d'autres caractères (espace, ponctuation, apostrophe typographique,
+       lettre d'un autre alphabet…) devient **un** tiret : un caractère non reconnu
+       sépare, il n'est pas supprimé (« Main d'œuvre » écrit avec l'apostrophe
+       typographique → `main-d-oeuvre`, et non `main-doeuvre`) ;
+    5. aucun tiret en bord, `SLUG_MAX_LENGTH` caractères au plus, sans tiret final
+       laissé par la coupe.
+
+    Un libellé sans caractère exploitable retombe sur `fallback`. Les mêmes cas sont
+    vérifiés des deux côtés (`frontend/src/slugCases.json`)."""
     spelled = label.translate(_LETTERS)
-    normalized = unicodedata.normalize("NFKD", spelled).encode("ascii", "ignore").decode("ascii")
-    slug = re.sub(r"[^a-z0-9]+", "-", normalized.lower()).strip("-")
+    bare = _ACCENTS.sub("", unicodedata.normalize("NFKD", spelled))
+    slug = _NOT_SLUG.sub("-", bare.lower()).strip("-")[:SLUG_MAX_LENGTH].rstrip("-")
     return slug or fallback
 
 

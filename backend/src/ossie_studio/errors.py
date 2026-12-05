@@ -223,7 +223,6 @@ ERROR_CODES: tuple[str, ...] = (
     # Fichiers d'un domaine, un jeu par dataset (ticket 8962ed8d).
     "dataset_slug_taken",
     "dataset_slug_empty",
-    "dataset_slug_too_long",
     "dataset_file_duplicate",
     "dataset_document_models",
     "dataset_document_model_name",

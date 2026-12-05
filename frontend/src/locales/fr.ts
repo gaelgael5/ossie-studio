@@ -6678,7 +6678,6 @@ export const fr = {
         'Ce nom donnerait les mêmes fichiers que le dataset « {{detail}} », déjà présent dans le domaine : choisissez un autre nom.',
       dataset_slug_empty:
         'Nom de dataset refusé — {{detail}} : il ne contient aucune lettre latine ni chiffre, alors qu’il sert à nommer les fichiers du dataset.',
-      dataset_slug_too_long: 'Nom de dataset trop long pour nommer ses fichiers : {{detail}}.',
       dataset_file_duplicate:
         'Le même dataset a un fichier consultable et un fichier virtuel ({{detail}}) : gardez-en un seul.',
       dataset_document_models:
