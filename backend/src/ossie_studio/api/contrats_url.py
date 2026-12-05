@@ -41,8 +41,10 @@ from ossie_studio.contrats.format import (
     Contract,
     ContractError,
     check_deposit,
+    converted_deposit,
     deposit_version,
-    detect_format,
+    original_path,
+    received_format,
     version_content_path,
 )
 from ossie_studio.contrats.raw import RawContracts
@@ -51,7 +53,6 @@ from ossie_studio.contrats.url_fetch import UrlFetchError
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import User
-from ossie_studio.parsers import openapi
 
 router = APIRouter(prefix=contrats_router.prefix)
 
@@ -83,23 +84,20 @@ async def read_url(url: str) -> UrlContract | UrlChoice:
 
 
 def recognized(found: UrlContract) -> None:
-    """Refuse une réponse qui n'est aucun contrat reconnu. Swagger 2.0 est nommé à part :
-    le parseur OpenAPI ne lit que la 3.x, et le ticket réserve à Gael la décision d'une
-    conversion (question posée en tête du ticket 88b24cc4) ; d'ici là, refusé comme un
-    dépôt, avec un message qui dit pourquoi."""
-    if detect_format(found.filename, found.content) is not None:
-        return
-    if openapi.sniff_contract(found.filename, found.content) == openapi.CONTRACT_SWAGGER:
-        raise url_error(UrlFetchError("contract_url_swagger2_unsupported", found.url))
-    raise url_error(UrlFetchError("contract_url_not_contract", found.url))
+    """Refuse une réponse qui n'est aucun contrat reconnu. Un Swagger 2.0 est reconnu :
+    il est converti en OpenAPI 3 à l'écriture (Gael, 05/12/2026, ticket 88b24cc4)."""
+    if received_format(found.filename, found.content) is None:
+        raise url_error(UrlFetchError("contract_url_not_contract", found.url))
 
 
 def checked_contract(contract: Contract, found: UrlContract) -> UrlContract:
-    """Le contrat lu, s'il est du format du contrat (même règle que le dépôt) : une
-    réponse qui n'est aucun contrat reconnu est nommée comme telle."""
+    """Le contrat lu, s'il est du format du contrat (même règle que le dépôt, conversion
+    d'un Swagger 2.0 comprise) : une réponse qui n'est aucun contrat reconnu est nommée
+    comme telle."""
     recognized(found)
     try:
-        check_deposit(contract.format, found.filename, found.content)
+        received = converted_deposit(contract.format, found.filename, found.content)
+        check_deposit(contract.format, received.filename, received.content)
     except ContractError as exc:
         raise url_error(exc) from None
     return found
@@ -185,7 +183,9 @@ async def _stored(
     key: str,
     name: str,
 ) -> tuple[Contract, str, bytes | None]:
-    """Le contrat, l'URL de la version et sa copie (None si le fichier manque)."""
+    """Le contrat, l'URL de la version et sa copie (None si le fichier manque). Pour un
+    Swagger 2.0 converti, la copie est le fichier **reçu** (`original`) : c'est lui que
+    l'URL rend encore, pas sa conversion (sinon « Changé sur le serveur » à tort)."""
 
     def read(root: Path, raw: RawContracts) -> tuple[Contract, str, bytes | None]:
         contract = _require(root, key)
@@ -194,7 +194,7 @@ async def _stored(
             raise url_error(ContractError("contract_version_not_found", name))
         if not version.url:
             raise url_error(ContractError("contract_version_no_url", name))
-        rel = version_content_path(root, raw, contract, version)
+        rel = original_path(contract, version) or version_content_path(root, raw, contract, version)
         return contract, version.url, (root / rel).read_bytes() if rel else None
 
     return await _read(conn, crypto, workdir, space_id, branch_id, user, read)

@@ -11,6 +11,11 @@ A version is either **a file deposited in the contract** (kept as it is under `v
 points to it (`source` + `chemin`, its path in the repository) and follows each collection —
 nothing is copied. A deposited file produces nothing in raw.
 
+A **Swagger 2.0** file (deposited or read by URL) in an `openapi` contract is converted to
+OpenAPI 3.0: the conversion is the version's file (`fichier`), and the received file is kept
+as it is under `versions/swagger2/<version>.<ext>` (`original` in the manifest). A Swagger
+2.0 that cannot be converted is refused (`contract_version_malformed`).
+
 ## contrat — the manifest
 
 Identity: `key` (capitals, digits, hyphens, e.g. `CTR-COMMANDES`; unique, frozen — a Flow

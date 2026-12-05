@@ -56,3 +56,14 @@ def test_email_non_verifie_refuse() -> None:
 def test_email_absent_refuse() -> None:
     decision = decide_link(None, [], _claims(email=None))
     assert decision.outcome is LinkOutcome.REFUSED_UNVERIFIED
+
+
+def test_email_non_verifie_adresse_libre_nouveau_compte_possible() -> None:
+    # Ticket 572f1c2e : l'appelant décidera si une configuration sans domaine l'accueille.
+    decision = decide_link(None, [], _claims(verified=False), email_taken=False)
+    assert decision.outcome is LinkOutcome.CREATED_NEW
+
+
+def test_email_non_verifie_adresse_prise_refuse_sans_pont() -> None:
+    decision = decide_link(None, [uuid.uuid4()], _claims(verified=False), email_taken=True)
+    assert decision.outcome is LinkOutcome.REFUSED_UNVERIFIED

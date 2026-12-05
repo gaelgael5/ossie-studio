@@ -144,6 +144,7 @@ export function UrlVersionDialog({
                 {found.declared_version ? ` (${found.declared_version})` : ''}
               </p>
               <p className="muted small mono">{found.url}</p>
+              {found.converted_from ? <p className="muted small">{t('contratSwaggerConverted')}</p> : null}
               <label className="field">
                 <span>{t('contratVersionName')}</span>
                 <input

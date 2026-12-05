@@ -4,7 +4,8 @@ par compte, l'état « vue » rangé en base (`users.welcome_seen_at`, migration
 Ce que la page montre : les espaces auxquels le compte a **réellement** accès à ce moment,
 toutes origines confondues (équipe du domaine, groupes OIDC, rattachement manuel, profil de
 base) — ce qu'il pourra ouvrir, pas seulement ce que donne la règle — avec le profil sur
-chacun ; et le domaine de son adresse **s'il a une règle** (sinon la phrase n'en cite pas).
+chacun ; et le domaine de son adresse **s'il figure dans une configuration d'inscription**
+(sinon la phrase n'en cite pas).
 Rien d'un autre compte, ni les règles des autres domaines.
 """
 
@@ -17,7 +18,7 @@ import asyncpg
 
 from ossie_studio.models import User
 from ossie_studio.profiles.service import load_capabilities
-from ossie_studio.signup.domain_rules import email_domain
+from ossie_studio.signup.arrival import db_domain_has_config, email_domain
 from ossie_studio.spaces.service import list_visible_spaces
 
 
@@ -62,7 +63,9 @@ async def resolve_welcome(conn: asyncpg.Connection, user: User) -> dict[str, Any
     if not pending:
         return {"show": False, "domain": None, "spaces": []}
     domain = email_domain(user.email)
-    has_rule = await conn.fetchval("SELECT 1 FROM domain_team_rules WHERE domain = $1", domain)
+    # Le domaine n'est cité que s'il figure dans une configuration d'inscription (ticket
+    # 572f1c2e) : une configuration sans domaine ne « donne » rien au titre du domaine.
+    has_rule = await db_domain_has_config(conn, user.email)
     by_team = await db_space_profiles(conn, user.id)
     # Un espace vu par le profil de base (`spaces:read` global) sans équipe : son profil
     # est celui du compte.

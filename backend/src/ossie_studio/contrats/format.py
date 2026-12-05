@@ -22,6 +22,7 @@ Décisions de Gael :
 contrats/<clé en minuscules>/
   contrat.yaml
   versions/<version>.<ext>        ← fichiers déposés, tels quels
+  versions/swagger2/<version>.<ext> ← Swagger 2.0 reçu, quand la version en est convertie
   documents/<clé du document>.md  ← documents rédigés
 ```
 
@@ -50,7 +51,7 @@ from ossie_studio.cartographie.model import is_valid_key
 from ossie_studio.contrats.raw import RawContracts, raw_path, split_raw_path
 from ossie_studio.contrats.schema_model import SIGNALED as SCHEMA_SIGNALED
 from ossie_studio.contrats.schema_model import OperationSchema, parse_schemas, schema_problems
-from ossie_studio.parsers import avro, graphql, openapi, wsdl
+from ossie_studio.parsers import avro, graphql, openapi, swagger2, wsdl
 from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.problems import Problem
 from ossie_studio.referentiels.model import dump_model
@@ -59,6 +60,10 @@ from ossie_studio.sources.paths import MANIFEST_FILENAME, SOURCES_DIR, is_valid_
 CONTRATS_DIR = "contrats"
 MANIFEST_NAME = "contrat.yaml"
 VERSIONS_DIR = "versions"
+# Le Swagger 2.0 reçu, gardé tel quel à côté de sa conversion (ticket 88b24cc4). Un
+# sous-répertoire et non un suffixe : un nom de version peut contenir des points
+# (« 1.2.0.swagger » est un nom valide), un sous-répertoire ne peut pas entrer en collision.
+ORIGINALS_DIR = "swagger2"
 DOCUMENTS_DIR = "documents"
 DOCUMENT_SUFFIX = ".md"
 
@@ -102,6 +107,10 @@ class ContractVersion:
     path: str = ""
     url: str = ""
     fetched_at: str = ""
+    # Swagger 2.0 converti (ticket 88b24cc4) : le fichier reçu, gardé tel quel
+    # (`versions/swagger2/<version>.<ext>`) ; `file` porte la conversion OpenAPI 3, que
+    # tout l'espace lit. Vide pour une version reçue directement en OpenAPI 3.
+    original: str = ""
 
     @property
     def deposited(self) -> bool:
@@ -110,6 +119,8 @@ class ContractVersion:
     def mapping(self) -> dict[str, Any]:
         if self.file:
             out: dict[str, Any] = {"version": self.name, "fichier": self.file}
+            if self.original:
+                out["original"] = self.original
             if self.url:
                 out["url"] = self.url
                 if self.fetched_at:
@@ -232,6 +243,17 @@ def _expected_files(fmt: str, name: str) -> set[str]:
     return {version_file(name, ext) for ext in _EXTENSIONS.get(fmt, {}).values()}
 
 
+def original_file(name: str, extension: str) -> str:
+    """Le Swagger 2.0 reçu d'une version convertie, relatif au répertoire du contrat."""
+    return f"{VERSIONS_DIR}/{ORIGINALS_DIR}/{name}.{extension}"
+
+
+def _expected_originals(fmt: str, name: str) -> set[str]:
+    if fmt != FORMAT_OPENAPI:
+        return set()
+    return {original_file(name, ext) for ext in _EXTENSIONS[FORMAT_OPENAPI].values()}
+
+
 # --- Lecture d'un manifeste ----------------------------------------------------------------
 
 
@@ -271,6 +293,7 @@ def parse_contract(text: str) -> Contract:
                 path=_text(row.get("chemin")),
                 url=_text(row.get("url")),
                 fetched_at=_text(row.get("recupere_le")),
+                original=_text(row.get("original")),
             )
             for row in versions
             if isinstance(row, dict)
@@ -367,6 +390,13 @@ def version_content_path(
     return raw_contract_path(root, raw, contract.format, version.source, version.path)
 
 
+def original_path(contract: Contract, version: ContractVersion) -> str | None:
+    """Le Swagger 2.0 reçu d'une version convertie (relatif à la racine), None sinon."""
+    if not version.original:
+        return None
+    return f"{contract_dir(contract.key)}/{version.original}"
+
+
 def document_content_path(
     root: Path, raw: RawContracts | None, contract: Contract, document: ContractDocument
 ) -> str | None:
@@ -407,6 +437,46 @@ def detect_format(filename: str, raw: bytes) -> str | None:
     return None
 
 
+def received_format(filename: str, raw: bytes) -> str | None:
+    """Le format d'un fichier **reçu** (déposé ou lu à une URL) : comme `detect_format`,
+    mais un Swagger 2.0 compte pour `openapi`, puisqu'il est converti à l'entrée
+    (`converted_deposit`). `detect_format` reste strict : ce qui est rangé comme fichier
+    d'une version est toujours de l'OpenAPI 3.x."""
+    found = detect_format(filename, raw)
+    if found is None and filename.lower().endswith((".yaml", ".yml", ".json")):
+        if openapi.sniff_contract(filename, raw) == openapi.CONTRACT_SWAGGER:
+            return FORMAT_OPENAPI
+    return found
+
+
+@dataclass(frozen=True)
+class Received:
+    """Un fichier reçu prêt à ranger : `content` est le fichier de la version (OpenAPI 3
+    pour un contrat OpenAPI) ; `original` le Swagger 2.0 reçu quand il a été converti."""
+
+    filename: str
+    content: bytes
+    original: bytes | None = None
+
+
+def converted_deposit(fmt: str, filename: str, raw: bytes) -> Received:
+    """Le fichier reçu, converti s'il est un Swagger 2.0 déposé dans un contrat OpenAPI
+    (Gael, 05/12/2026 : « il faut être capable de le lire puis de le convertir ») ; tel
+    quel sinon. Lève ContractError « contract_version_malformed » (détail : la cause) pour
+    un Swagger 2.0 qu'on ne sait pas convertir. Un seul chemin pour le dépôt, l'URL et
+    les primitives MCP, qui passent tous par `deposit_version`."""
+    if fmt != FORMAT_OPENAPI or received_format(filename, raw) != FORMAT_OPENAPI:
+        return Received(filename, raw)
+    if detect_format(filename, raw) is not None:
+        return Received(filename, raw)
+    try:
+        converted = swagger2.convert_file(filename, raw)
+    except openapi.OpenApiError as exc:
+        detail = f"{exc.code} {exc.detail}".strip()
+        raise ContractError("contract_version_malformed", detail) from None
+    return Received(filename, converted, raw)
+
+
 def default_filename(content: str) -> str:
     """Un nom de fichier pour un contenu déposé sans nom (par un agent), d'après le
     contenu : JSON ou YAML OpenAPI, JSON d'introspection, WSDL, protocole ou schéma
@@ -414,7 +484,7 @@ def default_filename(content: str) -> str:
     contrat (`check_deposit`)."""
     raw = content.encode("utf-8")
     for name in ("contrat.json", "contrat.yaml", "contrat.wsdl", "contrat.avpr", "contrat.avsc"):
-        if detect_format(name, raw) is not None:
+        if received_format(name, raw) is not None:
             return name
     return "contrat.graphql"
 
@@ -551,6 +621,13 @@ def _version_problems(
         return [problem("contract_version_origin_invalid")]
     if version.url and not is_http_url(version.url):
         return [problem("contract_version_url_invalid", version.url)]
+    if version.original and not version.deposited:
+        return [problem("contract_version_origin_invalid")]
+    if version.original and (
+        version.original not in _expected_originals(contract.format, version.name)
+        or not (root / contract_dir(contract.key) / version.original).is_file()
+    ):
+        return [problem("contract_version_file_invalid", version.original)]
     if version.deposited:
         if version.file not in _expected_files(contract.format, version.name):
             return [problem("contract_version_file_invalid", version.file)]
@@ -761,6 +838,8 @@ def _unlink_version_file(root: Path, contract: Contract, version: ContractVersio
     ailleurs)."""
     if version.file in _expected_files(contract.format, version.name):
         (root / contract_dir(contract.key) / version.file).unlink(missing_ok=True)
+    if version.original in _expected_originals(contract.format, version.name):
+        (root / contract_dir(contract.key) / version.original).unlink(missing_ok=True)
 
 
 def _blocking(problems: list[Problem]) -> list[Problem]:
@@ -808,7 +887,12 @@ def deposit_version(
     Version par URL (ticket 88b24cc4) : `url` la pose (lecture directe, ou fichier
     déposé après « Ouvrir » quand un portail SSO protège le contrat) ; None garde celle
     de la version remplacée — « la version garde son URL ». `fetched_at` date la copie
-    d'une version qui a une URL."""
+    d'une version qui a une URL.
+
+    Swagger 2.0 (ticket 88b24cc4) : converti en OpenAPI 3, rangé comme fichier de la
+    version ; le fichier reçu est gardé tel quel sous `versions/swagger2/` (`original`) —
+    l'espace garde une copie fidèle de ce qu'il a reçu, et « Rafraîchir » compare l'URL à
+    cette copie, pas à la conversion."""
     contract = read_contract(root, key)
     if contract is None:
         raise ContractError("contract_not_found", key)
@@ -817,7 +901,8 @@ def deposit_version(
     existing = contract.version(name)
     if existing is not None and not existing.deposited:
         raise ContractError("contract_version_not_deposited", name)
-    extension = check_deposit(contract.format, filename, raw)
+    received = converted_deposit(contract.format, filename, raw)
+    extension = check_deposit(contract.format, received.filename, received.content)
     kept = url if url is not None else (existing.url if existing is not None else "")
     if kept and not is_http_url(kept):
         raise ContractError("contract_version_url_invalid", kept)
@@ -826,14 +911,20 @@ def deposit_version(
         file=version_file(name, extension),
         url=kept,
         fetched_at=fetched_at if kept else "",
+        original=original_file(name, extension) if received.original is not None else "",
     )
-    if existing is not None and existing.file != version.file:
+    if existing is not None:
+        # Les fichiers de la version remplacée sont retirés avant d'écrire : autre
+        # extension, ou Swagger 2.0 d'origine d'une version qui arrive cette fois en
+        # OpenAPI 3 (il ne doit pas rester un original qui ne correspond plus).
         _unlink_version_file(root, contract, existing)
     versions = [version if v.name == name else v for v in contract.versions]
     if existing is None:
         versions.append(version)
     updated = replace(contract, versions=tuple(versions))
-    _write(root, f"{contract_dir(key)}/{version.file}", raw)
+    _write(root, f"{contract_dir(key)}/{version.file}", received.content)
+    if received.original is not None:
+        _write(root, f"{contract_dir(key)}/{version.original}", received.original)
     _write(root, manifest_path(key), dump_contract(updated))
     return updated, existing is not None
 

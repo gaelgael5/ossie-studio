@@ -3307,7 +3307,6 @@ async function streamCompanionMessage(
 /** Le paramétrage des inscriptions (ticket 1061cd69). */
 export interface SignupSettings {
   signup_enabled: boolean
-  allowed_domains: string[]
   profile_id: string | null
   reset_enabled: boolean
   link_minutes: number
@@ -3332,7 +3331,6 @@ export interface PublicUrlState {
 
 export interface SignupSettingsBody {
   signup_enabled: boolean
-  allowed_domains: string[]
   profile_id: string | null
   reset_enabled: boolean
   link_minutes: number
@@ -3345,22 +3343,33 @@ export interface TeamSpaceAccess {
   profile: string
 }
 
-/** Règle d'arrivée par domaine : le nouveau compte du domaine entre dans l'équipe. */
-export interface DomainRule {
-  domain: string
-  team_id: string
-  team_name: string
+/** Configuration d'inscription (ticket 572f1c2e) : des domaines (aucun = tout le monde),
+ * puis une équipe d'arrivée OU un profil. */
+export interface SignupConfig {
+  id: string
+  domains: string[]
+  team_id: string | null
+  team_name: string | null
+  profile_id: string | null
+  profile_name: string | null
   spaces: TeamSpaceAccess[]
 }
 
-export interface DomainRules {
-  rules: DomainRule[]
+export interface SignupConfigs {
+  configs: SignupConfig[]
   teams: { id: string; name: string; spaces: TeamSpaceAccess[] }[]
+  profiles: { id: string; name: string }[]
+}
+
+export interface SignupConfigBody {
+  domains: string[]
+  team_id: string | null
+  profile_id: string | null
 }
 
 /** Formats d'export d'un diagramme (epic fcb186f5) : genres et versions de chacun. */
-/** Page de bienvenue à la première entrée (ticket def81316) : `domain` seulement s'il a une
- * règle ; les espaces réellement ouverts, avec le profil sur chacun. */
+/** Page de bienvenue à la première entrée (ticket def81316) : `domain` seulement s'il figure
+ * dans une configuration d'inscription ; les espaces réellement ouverts, avec le profil sur chacun. */
 export interface WelcomeState {
   show: boolean
   domain: string | null
@@ -3924,6 +3933,8 @@ export interface ContratVersionItem {
   url?: string
   /** Date de la dernière récupération par URL (ISO 8601, UTC). */
   fetched_at?: string
+  /** Swagger 2.0 converti en OpenAPI 3 (ticket 88b24cc4) : le fichier reçu, gardé à côté ; vide sinon. */
+  original?: string
   available: boolean
   problems: ContratProblem[]
 }
@@ -4012,6 +4023,8 @@ export interface ContratVersionAnalysis {
   openapi?: string
   operations?: number
   schemas?: number
+  /** « swagger-2.0 » : le fichier reçu sera converti en OpenAPI 3 (ticket 88b24cc4) ; null sinon. */
+  converted_from?: string | null
 }
 
 export interface ContratVersionContent {
@@ -4893,9 +4906,9 @@ export const api = {
     }),
   // Paramétrage des inscriptions (epic Inscription, ticket 1061cd69).
   getSignupSettings: () => apiFetch<SignupSettings>('/api/signup/settings'),
-  getDomainRules: () => apiFetch<DomainRules>('/api/signup/domain-rules'),
-  saveDomainRules: (rules: { domain: string; team_id: string }[]) =>
-    apiFetch<DomainRules>('/api/signup/domain-rules', { method: 'PUT', body: JSON.stringify({ rules }) }),
+  getSignupConfigs: () => apiFetch<SignupConfigs>('/api/signup/configs'),
+  saveSignupConfigs: (configs: SignupConfigBody[]) =>
+    apiFetch<SignupConfigs>('/api/signup/configs', { method: 'PUT', body: JSON.stringify({ configs }) }),
   saveSignupSettings: (body: SignupSettingsBody) =>
     apiFetch<SignupSettings>('/api/signup/settings', { method: 'PUT', body: JSON.stringify(body) }),
   getSignupOptions: () => apiFetch<{ inscription: boolean; mot_de_passe_oublie: boolean }>('/api/auth/signup-options'),

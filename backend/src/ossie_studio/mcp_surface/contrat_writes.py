@@ -23,8 +23,8 @@ from ossie_studio.contrats.format import (
     contract_dir,
     default_filename,
     deposit_version,
-    detect_format,
     read_contract,
+    received_format,
     remove_version,
 )
 from ossie_studio.contrats.schema_model import SCHEMA_FORMATS
@@ -170,7 +170,8 @@ async def _read_url(url: str, for_schema: bool) -> tuple[str, str, bytes]:
         raise PrimitiveError(
             "contract_url_choice_required", choices=[c.url for c in found.candidates]
         )
-    if detect_format(found.filename, found.content) is None:
+    # Un Swagger 2.0 est reconnu : `deposit_version` le convertit (ticket 88b24cc4).
+    if received_format(found.filename, found.content) is None:
         raise PrimitiveError("contract_url_not_contract", detail=found.url)
     return found.url, found.filename, found.content
 

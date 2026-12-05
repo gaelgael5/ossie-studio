@@ -1,6 +1,6 @@
 """Page de bienvenue à la première entrée (epic 0b93ce3a, ticket def81316) : l'état « vue »
 par compte, en base ; les espaces réellement ouverts avec leur profil ; le domaine cité
-seulement s'il a une règle."""
+seulement s'il figure dans une configuration d'inscription (ticket 572f1c2e)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from httpx import ASGITransport, AsyncClient
 
 from ossie_studio.db import migrate
 from tests.conftest import bootstrap_admin, create_plain_user, db_fetchval, login
-from tests.test_signup_domain_rules import _readers_team, _team
+from tests.test_signup_configs import _config, _readers_team, _team
 
 PASSWORD = "motdepasse-solide"
 URL = "/api/me/bienvenue"
@@ -37,10 +37,7 @@ async def test_nouvel_arrivant_voit_ses_espaces_une_seule_fois(
     app: FastAPI, client: AsyncClient
 ) -> None:
     team, space = await _readers_team(app)
-    await db_fetchval(
-        app, "INSERT INTO domain_team_rules (domain, team_id) VALUES ($1, $2) RETURNING 1",
-        "exemple.fr", team,
-    )  # fmt: skip
+    await _config(app, ["exemple.fr"], team=team)
     await _as(app, client, "a@exemple.fr")
     await _join(app, "a@exemple.fr", team)
     first = await client.get(URL)

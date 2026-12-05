@@ -1,0 +1,153 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import '../i18n'
+import { SignupConfigsSection } from './SignupConfigsSection'
+
+// Ticket 572f1c2e (epic 0b93ce3a) : configurations d'inscription sur la page Inscriptions.
+
+const READERS = { id: 't1', name: 'Équipe Lecteurs', spaces: [{ space_id: 's1', space: 'Espace X', profile: 'Lecteur' }] }
+const GUEST = { id: 'p1', name: 'Invité' }
+const TEAM_CONFIG = {
+  id: 'c1',
+  domains: ['exemple.fr'],
+  team_id: 't1',
+  team_name: 'Équipe Lecteurs',
+  profile_id: null,
+  profile_name: null,
+  spaces: READERS.spaces,
+}
+
+type Sent = { configs: { domains: string[]; team_id: string | null; profile_id: string | null }[] }
+
+function setup({
+  configs = [] as object[],
+  readOnly = false,
+  refuse = null as null | { error: string; error_args: object },
+} = {}) {
+  const puts: Sent[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        const sent = JSON.parse(String(init.body)) as Sent
+        puts.push(sent)
+        if (refuse) return Promise.resolve({ ok: false, status: 400, text: () => Promise.resolve(JSON.stringify(refuse)) })
+        const saved = sent.configs.map((c, i) => ({
+          id: `n${i}`,
+          ...c,
+          team_name: c.team_id ? READERS.name : null,
+          profile_name: c.profile_id ? GUEST.name : null,
+          spaces: c.team_id ? READERS.spaces : [],
+        }))
+        const body = { configs: saved, teams: [READERS], profiles: [GUEST] }
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+      }
+      const body = { configs, teams: [READERS], profiles: [GUEST] }
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) })
+    }),
+  )
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <SignupConfigsSection readOnly={readOnly} />
+    </QueryClientProvider>,
+  )
+  return puts
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('Configurations d’inscription', () => {
+  it('ajoute une configuration à domaines et équipe, montre ce que donne l’équipe et enregistre', async () => {
+    const puts = setup()
+    const user = userEvent.setup()
+    expect(await screen.findByText(/Aucune configuration : aucune restriction/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '+ Ajouter une configuration' }))
+    const save = screen.getByRole('button', { name: 'Enregistrer les configurations' })
+    // Ni équipe ni profil : permis (Gael, 05/12/2026), la page dit ce que ça donne.
+    expect(save).toBeEnabled()
+    expect(screen.getByText('Sans équipe : le nouveau compte ne voit rien tant qu’on ne lui donne pas accès.')).toBeInTheDocument()
+    expect(screen.getByText(/Aucun domaine : tous ceux/)).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Domaines'), 'Exemple.fr, filiale.fr')
+    await user.selectOptions(screen.getByLabelText('Équipe d’arrivée (facultatif)'), 't1')
+    expect(screen.getByText('Donne : Espace X (Lecteur)')).toBeInTheDocument()
+    // Avec une équipe, pas de profil à choisir.
+    expect(screen.queryByLabelText('Profil appliqué (facultatif)')).not.toBeInTheDocument()
+    await user.click(save)
+    await waitFor(() =>
+      expect(puts).toEqual([{ configs: [{ domains: ['Exemple.fr', 'filiale.fr'], team_id: 't1', profile_id: null }] }]),
+    )
+    expect(await screen.findByText('Configurations enregistrées.')).toBeInTheDocument()
+    // Seulement des configurations à domaine : la page dit que les autres sont refusés.
+    expect(screen.getByText(/seuls les domaines listés peuvent arriver/)).toBeInTheDocument()
+  })
+
+  it('sans équipe, un profil : configuration sans domaine pour tous les autres', async () => {
+    const puts = setup({ configs: [TEAM_CONFIG] })
+    const user = userEvent.setup()
+    expect(await screen.findByText(/seuls les domaines listés/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '+ Ajouter une configuration' }))
+    const [, second] = screen.getAllByTestId('signup-config')
+    const profile = second.querySelector('select[id^="signup-config-profile"]') as HTMLSelectElement
+    await user.selectOptions(profile, 'p1')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les configurations' }))
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0].configs[1]).toEqual({ domains: [], team_id: null, profile_id: 'p1' })
+    expect(await screen.findByText('Configurations enregistrées.')).toBeInTheDocument()
+    expect(screen.queryByText(/seuls les domaines listés/)).not.toBeInTheDocument()
+  })
+
+  it('sans équipe ni profil : enregistrée telle quelle, l’arrivant ne voit rien', async () => {
+    const puts = setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '+ Ajouter une configuration' }))
+    await user.type(screen.getByLabelText('Domaines'), 'exemple.fr')
+    // Choisir un profil retire l'avertissement : le profil donne alors ses accès.
+    await user.selectOptions(screen.getByLabelText('Profil appliqué (facultatif)'), 'p1')
+    expect(screen.queryByText('Sans équipe : le nouveau compte ne voit rien tant qu’on ne lui donne pas accès.')).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Profil appliqué (facultatif)'), '')
+    expect(screen.getByText('Sans équipe : le nouveau compte ne voit rien tant qu’on ne lui donne pas accès.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les configurations' }))
+    await waitFor(() =>
+      expect(puts).toEqual([{ configs: [{ domains: ['exemple.fr'], team_id: null, profile_id: null }] }]),
+    )
+  })
+
+  it('le profil choisi avant de prendre une équipe n’est pas envoyé', async () => {
+    const puts = setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '+ Ajouter une configuration' }))
+    await user.selectOptions(screen.getByLabelText('Profil appliqué (facultatif)'), 'p1')
+    await user.selectOptions(screen.getByLabelText('Équipe d’arrivée (facultatif)'), 't1')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les configurations' }))
+    await waitFor(() => expect(puts[0]?.configs[0]).toEqual({ domains: [], team_id: 't1', profile_id: null }))
+  })
+
+  it('retire une configuration puis annule', async () => {
+    setup({ configs: [TEAM_CONFIG] })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Retirer la configuration exemple.fr' }))
+    expect(screen.queryByTestId('signup-config')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Annuler' }))
+    expect(screen.getByTestId('signup-config')).toBeInTheDocument()
+  })
+
+  it('affiche le refus du serveur, traduit, avec la valeur fautive', async () => {
+    setup({ configs: [TEAM_CONFIG], refuse: { error: 'signup_config_domain_duplicate', error_args: { domain: 'exemple.fr' } } })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '+ Ajouter une configuration' }))
+    const [, second] = screen.getAllByTestId('signup-config')
+    await user.type(second.querySelector('input') as HTMLInputElement, 'exemple.fr')
+    await user.selectOptions(second.querySelector('select') as HTMLSelectElement, 't1')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer les configurations' }))
+    expect(await screen.findByText(/« exemple.fr » figure dans deux configurations/)).toBeInTheDocument()
+  })
+
+  it('sans droit de modifier : lecture seule', async () => {
+    setup({ configs: [TEAM_CONFIG], readOnly: true })
+    expect(await screen.findByDisplayValue('exemple.fr')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '+ Ajouter une configuration' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Enregistrer les configurations' })).not.toBeInTheDocument()
+  })
+})
