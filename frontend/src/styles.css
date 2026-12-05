@@ -5095,6 +5095,9 @@ urban-sequence {
   --urban-sequence-border: var(--border-strong);
   --urban-sequence-note-background: var(--warn-bg);
   --urban-sequence-note-border: var(--warn-border);
+  /* Barres d'activation (urban-sequence 1.2.0). */
+  --urban-sequence-activation-background: var(--chip-bg);
+  --urban-sequence-activation-border: var(--primary);
 }
 /* Aperçu d'une séquence sur sa vignette : mêmes traits que les aperçus BPMN et DMN. */
 .carto-seq-preview-box {
