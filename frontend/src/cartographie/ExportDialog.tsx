@@ -196,6 +196,8 @@ export function ExportDialog({
     ...(formats.error ? errorMessages(t, formats.error) : []),
     ...(exported.error ? errorMessages(t, exported.error) : []),
   ]
+  // Rien à proposer (décision dont le composant ne suit pas le standard) : pas de listes vides.
+  const none = Boolean(formats.data) && offers.length === 0
   const set = (patch: typeof picked) => setPicked((prev) => ({ ...prev, ...patch }))
   // Un nombre de choses, avec son nom : traduit quand Ossie connaît la catégorie du composant.
   const count = (prefix: string, what: string, n: number) =>
@@ -215,59 +217,61 @@ export function ExportDialog({
           <IconButton icon="close" label={t('close')} onClick={onClose} />
         </div>
         <ErrorList messages={errors} />
-        {formats.data && offers.length === 0 ? <p className="muted">{t('exportNoFormat')}</p> : null}
-        <div className="form-grid">
-          <label className="field">
-            <span className="field-label">{t('exportFormat')}</span>
-            <select className="select" value={format} onChange={(e) => set({ format: e.target.value, genre: '', version: '' })}>
-              {offers.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {t(`exportFormat_${f.id}`, { defaultValue: f.label ?? f.id })}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span className="field-label">{t('exportGenre')}</span>
-            <select className="select" value={genre?.id ?? ''} onChange={(e) => set({ genre: e.target.value })}>
-              {(offer?.genres ?? []).map((g) => (
-                <option key={g.id} value={g.id}>
-                  {genreLabel(t, formats.data?.component ?? '', g)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span className="field-label">{t('exportVersion')}</span>
-            <select className="select" value={choice.version} onChange={(e) => set({ version: e.target.value })}>
-              {(genre?.versions ?? []).map((v) => (
-                <option key={v.id} value={v.id}>
-                  {t(`exportVersion_${format}`, { version: v.id, defaultValue: v.label ?? v.id })}
-                </option>
-              ))}
-            </select>
-          </label>
-          {data?.views && data.views.length > 1 ? (
+        {none ? <p className="muted">{t('exportNoFormat')}</p> : null}
+        {none ? null : (
+          <div className="form-grid">
             <label className="field">
-              <span className="field-label">{t('exportView')}</span>
-              <select className="select" value={data.view} onChange={(e) => set({ view: e.target.value })}>
-                {data.views.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name || v.id}
+              <span className="field-label">{t('exportFormat')}</span>
+              <select className="select" value={format} onChange={(e) => set({ format: e.target.value, genre: '', version: '' })}>
+                {offers.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {t(`exportFormat_${f.id}`, { defaultValue: f.label ?? f.id })}
                   </option>
                 ))}
               </select>
             </label>
-          ) : null}
-          {specs.map((spec) => (
-            <OptionField
-              key={`${format}:${spec.id}`}
-              spec={spec}
-              value={options[spec.id]}
-              onChange={(value) => setTuned((prev) => ({ ...prev, [format]: { ...prev[format], [spec.id]: value } }))}
-            />
-          ))}
-        </div>
+            <label className="field">
+              <span className="field-label">{t('exportGenre')}</span>
+              <select className="select" value={genre?.id ?? ''} onChange={(e) => set({ genre: e.target.value })}>
+                {(offer?.genres ?? []).map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {genreLabel(t, formats.data?.component ?? '', g)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span className="field-label">{t('exportVersion')}</span>
+              <select className="select" value={choice.version} onChange={(e) => set({ version: e.target.value })}>
+                {(genre?.versions ?? []).map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {t(`exportVersion_${format}`, { version: v.id, defaultValue: v.label ?? v.id })}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {data?.views && data.views.length > 1 ? (
+              <label className="field">
+                <span className="field-label">{t('exportView')}</span>
+                <select className="select" value={data.view} onChange={(e) => set({ view: e.target.value })}>
+                  {data.views.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name || v.id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {specs.map((spec) => (
+              <OptionField
+                key={`${format}:${spec.id}`}
+                spec={spec}
+                value={options[spec.id]}
+                onChange={(value) => setTuned((prev) => ({ ...prev, [format]: { ...prev[format], [spec.id]: value } }))}
+              />
+            ))}
+          </div>
+        )}
         {exported.isFetching && !data ? <p className="muted">{t('exportLoading')}</p> : null}
         {data ? (
           <>

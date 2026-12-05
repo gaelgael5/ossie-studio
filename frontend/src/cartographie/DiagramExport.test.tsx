@@ -518,5 +518,7 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText('Aucun format d’export n’est disponible pour ce diagramme.')).toBeInTheDocument()
     expect(within(dialog).queryByRole('button', { name: /Télécharger/ })).not.toBeInTheDocument()
+    // Pas de listes vides à l'écran.
+    expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument()
   })
 })
