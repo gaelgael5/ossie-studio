@@ -5352,6 +5352,33 @@ export const fr = {
     domainGraph: 'Graphe du domaine',
     domainGraphLegend:
       'Trait plein coloré : relation Ossie (clé étrangère). Trait gris : référence d’objet. Cercle en pointillés : dataset virtuel.',
+    domainTabDatasets: 'Datasets',
+    domainTabDiagram: 'Diagramme',
+    domainDiagram: 'Diagramme entité-relation du domaine',
+    domainDiagramEmpty: 'Ce domaine n’a pas encore de dataset : il n’y a rien à dessiner.',
+    domainDiagramChanged: 'Le modèle a changé depuis l’ouverture du diagramme.',
+    domainDiagramReload: 'Recharger',
+    domainDiagramSkipped_one:
+      'Relation non dessinée, un de ses datasets n’est plus dans le domaine : {{names}}.',
+    domainDiagramSkipped_other:
+      '{{count}} relations non dessinées, un de leurs datasets n’est plus dans le domaine : {{names}}.',
+    domainDiagramProperties: 'Propriétés',
+    domainDiagramSelectHint: 'Cliquez une entité ou une relation pour voir ses propriétés.',
+    domainDiagramConsultable: 'consultable',
+    domainDiagramVirtual: 'virtuel',
+    domainDiagramSource: 'Source :',
+    domainDiagramNoField: 'Aucun champ.',
+    domainDiagramField: 'Champ',
+    domainDiagramType: 'Type',
+    domainDiagramKeys: 'Clés',
+    domainDiagramRelationFrom: 'De',
+    domainDiagramRelationTo: 'Vers',
+    classDiagramError: 'Le diagramme ne s’ouvre pas : {{message}}',
+    classDiagramNoResolver: 'aucune source pour le contenu de cette boîte',
+    classDiagramUnresolved_one:
+      'Le contenu d’une boîte n’a pas pu être chargé : {{names}}. Le reste du diagramme est intact.',
+    classDiagramUnresolved_other:
+      'Le contenu de {{count}} boîtes n’a pas pu être chargé : {{names}}. Le reste du diagramme est intact.',
     domainAddTitle: 'Regrouper dans un domaine',
     domainAddIntro_one: '{{count}} asset à regrouper : il deviendra un dataset du domaine.',
     domainAddIntro_other: '{{count}} assets à regrouper : chacun deviendra un dataset du domaine.',

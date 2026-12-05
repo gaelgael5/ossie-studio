@@ -108,6 +108,9 @@ export interface UrbanClassElement extends HTMLElement {
   schemaResolver: ClassSchemaResolver | null
   setSource(source: ClassSource): void
   getSource(): { mermaid: string; extend: ClassExtend }
+  /** Le modèle affiché : chaque boîte avec sa place effective (rangée dans l'annexe, ou
+   *  calculée par le composant). Lève `UNSUPPORTED_DIAGRAM` sans diagramme chargé. */
+  getModel(): { genre: ClassGenre; boxes: { id: string; label: string; position: { x: number; y: number } }[] }
   /** Sélectionne des éléments sans émettre `urban-class-select`. */
   select(ids: string[]): void
   fit(mode?: 'width' | 'all'): void

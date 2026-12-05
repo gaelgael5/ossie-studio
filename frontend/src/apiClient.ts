@@ -1,5 +1,6 @@
 import { ApiRequestError, type ApiErrorBody } from './errors'
 import { mergeViewBeforeWrite, withDraftView } from './draftView'
+import type { ClassExtend } from './urbanClass'
 
 // La gouvernance vit dans le dépôt de chaque espace, par branche : les appels
 // « /api/governance/… » visent l'espace et la branche choisis dans l'en-tête
@@ -1913,16 +1914,21 @@ export interface DomainRelationship {
   from_columns: string[]
   to_columns: string[]
 }
-/** Diagramme entité-relation d'un domaine (ticket docflow ca36a0b8) : le texte `erDiagram`
- * généré par le serveur depuis le domaine, jamais stocké, et ce qui relie le dessin au
- * domaine — `entities[].id` et `relations[].id` sont les identifiants des boîtes et des
- * relations dans le composant `<urban-class>`. `skipped` : relationships non dessinées (un
- * de leurs datasets n'est plus dans le domaine). */
+/** Diagramme entité-relation d'un domaine (tickets docflow ca36a0b8 et 5d908702) : le texte
+ * `erDiagram` généré par le serveur depuis le domaine, jamais stocké ; son annexe, où chaque
+ * entité référence son dataset (`contenu: reference`, le contenu vient de
+ * `getDomainDiagramSchema`) ; et ce qui relie le dessin au domaine — `entities[].id` et
+ * `relations[].id` sont les identifiants des boîtes et des relations dans le composant
+ * `<urban-class>`, `entities[].key` la clé du dataset (`reference.cle`). `skipped` :
+ * relationships non dessinées (un de leurs datasets n'est plus dans le domaine).
+ * `revision` : empreinte de ce que le diagramme montre, contenu des datasets compris. */
 export interface DomainDiagram {
   mermaid: string
-  entities: { id: string; dataset: string; consultable: boolean }[]
+  extend: ClassExtend
+  entities: { id: string; dataset: string; consultable: boolean; key: string }[]
   relations: { id: string; relationship: string }[]
   skipped: string[]
+  revision: string
 }
 export interface DomainReference {
   name: string
@@ -6461,6 +6467,12 @@ export const api = {
   getDomainDiagram: (spaceId: string, branchId: string, name: string) =>
     apiFetch<DomainDiagram>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/diagram`,
+    ),
+  /** Le JSON Schema du dataset de clé `key` : ce que rend le délégué `schemaResolver` du
+   *  composant pour une entité « par référence ». */
+  getDomainDiagramSchema: (spaceId: string, branchId: string, name: string, key: string) =>
+    apiFetch<Record<string, unknown>>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/diagram/schema?cle=${encodeURIComponent(key)}`,
     ),
   createDomain: (
     spaceId: string,

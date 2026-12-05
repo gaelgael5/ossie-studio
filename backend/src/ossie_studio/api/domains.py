@@ -24,7 +24,7 @@ from ossie_studio.api.common import CurationRead, CurationWrite
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
 from ossie_studio.domains.derive import AddPlan, Link, apply_plan, plan_add, remove_dataset
-from ossie_studio.domains.diagram import domain_diagram
+from ossie_studio.domains.diagram import dataset_schema, domain_diagram, split_dataset_key
 from ossie_studio.domains.documents import (
     DATATYPES,
     Dataset,
@@ -454,6 +454,24 @@ async def create_branch_domain(
     return _summary(domain)
 
 
+async def _domain_for_diagram(
+    conn: ConnDep,
+    crypto: CryptoService,
+    workdir: DraftWorkdir,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+) -> Domain:
+    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
+    try:
+        domain: Domain = await ctx.read(lambda root: _read_or_raise(root, name))
+    except _NotFound:
+        raise ApiError("domain_not_found", status_code=404, name=name) from None
+    except DomainError as exc:
+        raise _domain_error(exc) from None
+    return domain
+
+
 @router.get("/{name}")
 async def get_branch_domain(
     conn: ConnDep,
@@ -491,20 +509,43 @@ async def get_domain_diagram(
     branch_id: uuid.UUID,
     name: str,
 ) -> dict[str, object]:
-    """Le diagramme entité-relation du domaine, pour le composant `<urban-class>` (ticket
-    docflow ca36a0b8) : son texte Mermaid, généré depuis le domaine tel qu'il est lu ici
-    et jamais stocké, et ce qui relie chaque boîte et chaque relation du diagramme au
-    dataset et à la relationship qu'elles montrent. Mêmes droits que la lecture du
-    domaine. La mise en page n'est pas encore servie : son rangement attend la décision de
-    Gael (fiche du ticket)."""
-    ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
-    try:
-        domain: Domain = await ctx.read(lambda root: _read_or_raise(root, name))
-    except _NotFound:
-        raise ApiError("domain_not_found", status_code=404, name=name) from None
-    except DomainError as exc:
-        raise _domain_error(exc) from None
+    """Le diagramme entité-relation du domaine, pour le composant `<urban-class>` (tickets
+    docflow ca36a0b8 et 5d908702) : son texte Mermaid, généré depuis le domaine tel qu'il
+    est lu ici et jamais stocké ; son annexe, où chaque entité référence son dataset (le
+    contenu vient de `/diagram/schema`) ; ce qui relie chaque boîte et chaque relation au
+    dataset et à la relationship qu'elles montrent ; et `revision`, l'empreinte de ce que
+    le diagramme montre, que l'écran compare pour dire « le modèle a changé ». Mêmes droits
+    que la lecture du domaine. La mise en page n'est pas servie : le composant place seul
+    les boîtes."""
+    domain = await _domain_for_diagram(conn, crypto, workdir, space_id, branch_id, name)
     return domain_diagram(domain).payload()
+
+
+@router.get("/{name}/diagram/schema")
+async def get_domain_diagram_schema(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: CurationRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    name: str,
+    cle: str,
+) -> dict[str, object]:
+    """Le JSON Schema du dataset de clé `cle` (`<domaine>/<dataset>`, la `reference.cle`
+    d'une entité du diagramme) : ce que le délégué `schemaResolver` du composant rend pour
+    une boîte « par référence » (ticket 5d908702). Un dataset qui n'est plus dans le domaine
+    donne 404 : le composant affiche alors son avertissement, le reste du diagramme intact."""
+    domain = await _domain_for_diagram(conn, crypto, workdir, space_id, branch_id, name)
+    wanted = split_dataset_key(cle)
+    dataset = (
+        next((d for d in domain.datasets if d.name == wanted[1]), None)
+        if wanted is not None and wanted[0] == domain.name
+        else None
+    )
+    if dataset is None:
+        raise ApiError("domain_dataset_not_found", status_code=404, name=cle)
+    return dataset_schema(domain, dataset)
 
 
 @router.patch("/{name}")
