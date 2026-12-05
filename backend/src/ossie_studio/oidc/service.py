@@ -22,6 +22,20 @@ class ConnectorSlugTakenError(Exception):
     """Le slug désigne déjà un autre connecteur."""
 
 
+class EmailDomainTakenError(Exception):
+    """Un domaine d'email est déjà rattaché à un autre connecteur (ticket 4cdd787d)."""
+
+    def __init__(self, domain: str, label: str) -> None:
+        super().__init__(domain)
+        self.domain = domain
+        self.label = label
+
+
+# Verrou transactionnel des domaines des connecteurs : deux enregistrements concurrents
+# vérifieraient chacun « domaine libre » puis l'écriraient tous deux.
+_DOMAINS_LOCK = "oidc_connector_email_domains"
+
+
 async def db_list_connectors(conn: asyncpg.Connection) -> list[OidcConnector]:
     rows = await conn.fetch("SELECT * FROM oidc_connectors ORDER BY label")
     return [OidcConnector.from_row(row) for row in rows]
@@ -65,6 +79,20 @@ async def db_create_connector(
 async def db_set_login_routing(
     conn: asyncpg.Connection, connector_id: uuid.UUID, email_domains: list[str], login_prompt: str
 ) -> None:
+    """À appeler dans une transaction (celle de l'audit). Lève `EmailDomainTakenError`.
+
+    Gael, 05/12/2026 : un connecteur avec un domaine « se matche tout seul et se redirige
+    tout seul » — ce qui suppose UN connecteur par domaine. L'unicité des éléments d'un
+    tableau entre lignes ne s'exprime pas en contrainte SQL : vérifiée ici, sous verrou."""
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", _DOMAINS_LOCK)
+    taken = await conn.fetchrow(
+        "SELECT d AS domain, label FROM oidc_connectors, unnest(email_domains) AS d "
+        "WHERE d = ANY($1::text[]) AND id <> $2 ORDER BY label, d LIMIT 1",
+        email_domains,
+        connector_id,
+    )
+    if taken is not None:
+        raise EmailDomainTakenError(taken["domain"], taken["label"])
     await conn.execute(
         "UPDATE oidc_connectors SET email_domains = $2, login_prompt = $3 WHERE id = $1",
         connector_id,
@@ -74,13 +102,23 @@ async def db_set_login_routing(
 
 
 async def db_connectors_for_domain(conn: asyncpg.Connection, domain: str) -> list[OidcConnector]:
-    """Connecteurs qui déclarent ce domaine d'email. Plusieurs sont possibles
-    (deux annuaires pour une même société) : l'écran de connexion les propose
-    tous plutôt que d'en choisir un arbitrairement."""
+    """Connecteurs qui déclarent ce domaine d'email. Un seul depuis le ticket 4cdd787d
+    (refus à l'enregistrement) ; des doublons antérieurs restent possibles en base :
+    l'écran de connexion les propose alors tous plutôt que d'en choisir un arbitrairement."""
     if not domain:
         return []
     rows = await conn.fetch(
         "SELECT * FROM oidc_connectors WHERE $1 = ANY(email_domains) ORDER BY label", domain
+    )
+    return [OidcConnector.from_row(row) for row in rows]
+
+
+async def db_list_unrouted_connectors(conn: asyncpg.Connection) -> list[OidcConnector]:
+    """Connecteurs SANS domaine d'email : les seuls de la liste de l'écran de connexion.
+    Gael, 05/12/2026 : « un connecteur avec un domaine ne s'affiche jamais dans la liste
+    des sso de connexion, il se matche tout seul et se redirige tout seul »."""
+    rows = await conn.fetch(
+        "SELECT * FROM oidc_connectors WHERE cardinality(email_domains) = 0 ORDER BY label"
     )
     return [OidcConnector.from_row(row) for row in rows]
 

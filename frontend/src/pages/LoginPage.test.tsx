@@ -100,6 +100,24 @@ describe('LoginPage — connexion en deux temps (ticket 145b1414)', () => {
     expect(await screen.findByLabelText('Adresse email')).toHaveValue('jean@pickup-services.com')
   })
 
+  it('domaine sans connecteur : sous le mot de passe, les connecteurs sans domaine (ticket 4cdd787d)', async () => {
+    const GOOGLE = { id: 'c3', label: 'Google', prompt: '' }
+    const { assign } = setup({ next: 'password', connectors: [GOOGLE] })
+    await typeEmail('jean@ailleurs.org')
+    expect(await screen.findByLabelText('Mot de passe')).toBeInTheDocument()
+    // Pas de redirection : la personne choisit.
+    expect(assign).not.toHaveBeenCalled()
+    expect(screen.getByRole('link', { name: 'Se connecter avec Google' })).toHaveAttribute(
+      'href',
+      '/auth/oidc/c3/login?login_hint=jean%40ailleurs.org',
+    )
+  })
+
+  it('le premier écran ne montre aucune liste de fournisseurs', () => {
+    setup({ next: 'password', connectors: [] })
+    expect(screen.queryByRole('link', { name: /Se connecter avec/ })).not.toBeInTheDocument()
+  })
+
   it('après le travelling, le second écran ne refait pas de fondu', async () => {
     setup({ next: 'password', connectors: [] })
     await typeEmail('jean@ailleurs.org')

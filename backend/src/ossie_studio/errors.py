@@ -42,6 +42,7 @@ ERROR_CODES: tuple[str, ...] = (
     "signup_token_invalid",
     "oidc_issuer_unreachable",
     "oidc_issuer_already_declared",
+    "oidc_domain_taken",
     "oidc_secret_invalid",
     "oidc_token_rejected",
     "oidc_email_ambiguous",
