@@ -501,7 +501,6 @@ ERROR_CODES: tuple[str, ...] = (
     "contract_url_swagger_empty",
     "contract_url_not_contract",
     "contract_url_choice_required",
-    "contract_url_swagger2_unsupported",
     "contract_version_url_invalid",
     "contract_version_no_url",
     "contract_schema_duplicate",

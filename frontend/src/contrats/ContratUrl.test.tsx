@@ -153,3 +153,25 @@ describe('Version par URL (ticket 88b24cc4)', () => {
     expect(screen.queryByRole('button', { name: 'Rafraîchir' })).not.toBeInTheDocument()
   })
 })
+
+describe('Swagger 2.0 converti (ticket 88b24cc4, Gael 05/12/2026)', () => {
+  it('annonce la conversion à la lecture et montre le fichier reçu gardé sur la version', async () => {
+    const converted = { ...URL_VERSION, original: 'versions/swagger2/1.2.0.json' }
+    setup({
+      [`GET ${BASE}/CTR-A`]: { body: { ...DETAIL, versions: [converted] } },
+      [`POST ${BASE}/CTR-A/versions/url/analyser`]: { body: { ...ANALYSIS, converted_from: 'swagger-2.0' } },
+    })
+    expect(await screen.findByText('Converti depuis Swagger 2.0 (fichier reçu : versions/swagger2/1.2.0.json)')).toBeInTheDocument()
+    const dialog = await openDialog()
+    await readUrl(dialog)
+    expect(await within(dialog).findByText(/il sera converti en OpenAPI 3/)).toBeInTheDocument()
+  })
+
+  it('ne dit rien de Swagger pour un OpenAPI 3 lu directement', async () => {
+    setup({ [`POST ${BASE}/CTR-A/versions/url/analyser`]: { body: ANALYSIS } })
+    const dialog = await openDialog()
+    await readUrl(dialog)
+    await waitFor(() => expect(within(dialog).getByLabelText('Nom de la version')).toHaveValue('1.3.0'))
+    expect(screen.queryByText(/Swagger 2\.0/)).toBeNull()
+  })
+})

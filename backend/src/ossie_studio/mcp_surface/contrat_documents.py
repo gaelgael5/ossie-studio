@@ -164,7 +164,6 @@ _MESSAGES = {
     "contract_url_choice_required": (
         "Cette URL (page Swagger UI) propose plusieurs contrats : donner l'URL de l'un d'eux."
     ),
-    "contract_url_swagger2_unsupported": "Contrat Swagger 2.0 : seul OpenAPI 3.x est lu.",
     "contract_version_url_invalid": "URL invalide : {d}.",
     "contract_schema_not_found": (
         "Le schéma {d} n'est pas dans le contrat : l'ajouter d'abord à la liste `schemas` du "

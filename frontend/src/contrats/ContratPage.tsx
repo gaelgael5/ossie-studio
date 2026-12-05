@@ -406,6 +406,9 @@ function VersionRow({
             <span className="mono small">{version.path}</span>
           </span>
         )}
+        {version.original ? (
+          <div className="muted small">{t('contratSwaggerOriginal', { file: version.original })}</div>
+        ) : null}
         {version.problems.map((p) => (
           <div key={p.code} className="carto-model-warn small">
             {problemText(t, p)}
@@ -627,6 +630,7 @@ function DepositDialog({
               {analysis.operations !== undefined ? (
                 <p className="muted small">{t('contratDepositOperations', { count: analysis.operations })}</p>
               ) : null}
+              {analysis.converted_from ? <p className="muted small">{t('contratSwaggerConverted')}</p> : null}
               <label className="field">
                 <span>{t('contratVersionName')}</span>
                 <input

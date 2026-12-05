@@ -137,10 +137,16 @@ async def test_url_protegee_rien_n_est_ecrit_puis_depot_garde_l_url(
         ),
         (UrlFetchError("contract_url_forbidden", "10.0.0.1"), 422, "contract_url_forbidden"),
         (UrlContract(URL, "contrat.json", b'{"hello": "world"}'), 422, "contract_url_not_contract"),
+        # Swagger 2.0 reconnu mais inconvertible (référence absente) : refusé comme un dépôt.
         (
-            UrlContract(URL, "swagger.json", b'{"swagger": "2.0", "info": {}, "paths": {}}'),
+            UrlContract(
+                URL,
+                "swagger.json",
+                b'{"swagger": "2.0", "info": {}, "paths": {}, '
+                b'"definitions": {"A": {"$ref": "#/definitions/B"}}}',
+            ),
             422,
-            "contract_url_swagger2_unsupported",
+            "contract_version_malformed",
         ),
         # Critère 5 : un autre format que celui du contrat, refusé comme un dépôt.
         (
@@ -180,6 +186,58 @@ async def test_rafraichir_sans_changement_aucun_commit_sinon_nouvelle_copie(
     remote.answer = UrlFetchError("contract_url_protected", URL)
     state = (await space.client.get(_url(space, "/versions/v1/etat-url"))).json()
     assert state == {"state": "unreadable", "code": "contract_url_protected"}
+
+
+_SWAGGER = (
+    '{"swagger": "2.0", "info": {"title": "Commandes", "version": "2.1.0"}, '
+    '"host": "api.exemple.test", "basePath": "/v2", '
+    '"paths": {"/c": {"post": {"parameters": [{"name": "c", "in": "body", '
+    '"schema": {"$ref": "#/definitions/Commande"}}], '
+    '"responses": {"200": {"description": "ok"}}}}}, '
+    '"definitions": {"Commande": {"type": "object"}}}'
+)
+
+
+async def test_url_swagger2_convertie_original_garde_et_rafraichir_compare_l_original(
+    app: FastAPI, space: ApiSpace, remote: Remote
+) -> None:
+    """Gael, 05/12/2026 : « il faut être capable de le lire puis de le convertir ». La
+    version porte la conversion OpenAPI 3 ; le fichier reçu est gardé à côté, et c'est à
+    lui que « Rafraîchir » et l'indicateur comparent ce que rend l'URL."""
+    remote.answer = UrlContract(URL, "swagger.json", _SWAGGER.encode())
+    analysis = (
+        await space.client.post(_url(space, "/versions/url/analyser"), json={"url": URL})
+    ).json()
+    assert (analysis["valid"], analysis["converted_from"]) == (True, "swagger-2.0")
+    assert (analysis["openapi"], analysis["suggested_name"], analysis["operations"]) == (
+        "3.0.3",
+        "2.1.0",
+        1,
+    )
+    added = await space.client.put(_url(space, "/versions/2.1.0/url"), json={"url": URL})
+    assert added.status_code == 200, added.text
+    [version] = added.json()["versions"]
+    assert (version["file"], version["original"], version["url"]) == (
+        "versions/2.1.0.json",
+        "versions/swagger2/2.1.0.json",
+        URL,
+    )
+    assert await _draft_text(app, space, "contrats/ctr-a/versions/swagger2/2.1.0.json") == _SWAGGER
+    converted = await _draft_text(app, space, "contrats/ctr-a/versions/2.1.0.json")
+    assert converted is not None and '"openapi": "3.0.3"' in converted
+    assert '"#/components/schemas/Commande"' in converted
+    read = (await space.client.get(_url(space, "/versions/2.1.0"))).json()
+    assert read["readable"] is not None
+
+    state = (await space.client.get(_url(space, "/versions/2.1.0/etat-url"))).json()
+    assert state == {"state": "current", "code": None}
+    same = (await space.client.post(_url(space, "/versions/2.1.0/rafraichir"))).json()
+    assert (same["changed"], same["revision"]) == (False, None)
+    remote.answer = UrlContract(URL, "swagger.json", _SWAGGER.replace("2.1.0", "2.1.1").encode())
+    changed = (await space.client.post(_url(space, "/versions/2.1.0/rafraichir"))).json()
+    assert changed["changed"] is True
+    original = await _draft_text(app, space, "contrats/ctr-a/versions/swagger2/2.1.0.json")
+    assert original is not None and "2.1.1" in original
 
 
 async def test_rafraichir_une_version_sans_url_refuse(space: ApiSpace, remote: Remote) -> None:

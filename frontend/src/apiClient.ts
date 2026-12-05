@@ -3862,6 +3862,8 @@ export interface ContratVersionItem {
   url?: string
   /** Date de la dernière récupération par URL (ISO 8601, UTC). */
   fetched_at?: string
+  /** Swagger 2.0 converti en OpenAPI 3 (ticket 88b24cc4) : le fichier reçu, gardé à côté ; vide sinon. */
+  original?: string
   available: boolean
   problems: ContratProblem[]
 }
@@ -3950,6 +3952,8 @@ export interface ContratVersionAnalysis {
   openapi?: string
   operations?: number
   schemas?: number
+  /** « swagger-2.0 » : le fichier reçu sera converti en OpenAPI 3 (ticket 88b24cc4) ; null sinon. */
+  converted_from?: string | null
 }
 
 export interface ContratVersionContent {
