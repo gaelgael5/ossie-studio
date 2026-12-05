@@ -5352,6 +5352,12 @@ export const fr = {
     domainGraph: 'Graphe du domaine',
     domainGraphLegend:
       'Trait plein coloré : relation Ossie (clé étrangère). Trait gris : référence d’objet. Cercle en pointillés : dataset virtuel.',
+    classDiagramError: 'Le diagramme ne s’ouvre pas : {{message}}',
+    classDiagramNoResolver: 'aucune source pour le contenu de cette boîte',
+    classDiagramUnresolved_one:
+      'Le contenu d’une boîte n’a pas pu être chargé : {{names}}. Le reste du diagramme est intact.',
+    classDiagramUnresolved_other:
+      'Le contenu de {{count}} boîtes n’a pas pu être chargé : {{names}}. Le reste du diagramme est intact.',
     domainAddTitle: 'Regrouper dans un domaine',
     domainAddIntro_one: '{{count}} asset à regrouper : il deviendra un dataset du domaine.',
     domainAddIntro_other: '{{count}} assets à regrouper : chacun deviendra un dataset du domaine.',
@@ -5689,6 +5695,7 @@ export const fr = {
       plantumlPending:
         'Rendu à venir : les diagrammes PlantUML seront dessinés par un lecteur interne, encore à l’étude. Voici leur texte source.',
       tabRender: 'Rendu',
+      classRender: 'Diagramme « {{name}} »',
       tabSource: 'Texte source',
       from: 'copie de {{source}}',
       kindLabel: 'Genre',

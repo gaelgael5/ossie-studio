@@ -2,9 +2,10 @@
 (ticket docflow 9cd9eff0, epic dfd37035 « Diagrammes de classes et de datasets »).
 
 Ce sont les deux genres que le composant `<urban-class>` dessine. Ces tests fixent ce que la
-collecte en sait sans le composant : le genre reconnu, les noms des classes et des entités
-(pour la recherche), l'erreur d'un diagramme illisible. L'affichage par le composant et la
-lecture des éléments par `urban_class.parse` attendent la publication du paquet.
+collecte en sait : le genre reconnu, les noms des classes et des entités (pour la
+recherche), lus pour Mermaid par le parseur du paquet publié (`urban_class.parse`), l'erreur
+d'un diagramme illisible. L'affichage par le composant se vérifie côté interface
+(`RawDiagramPage.test.tsx`) et dans un navigateur.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from ossie_studio.parsers.diagrams import (
     KIND_SEQUENCE,
     analyze_copy,
 )
-from ossie_studio.parsers.mermaid import read_mermaid
+from ossie_studio.parsers.mermaid import MERMAID_PARSER_VERSION, read_mermaid
 from ossie_studio.parsers.plantuml import read_plantuml
 from ossie_studio.sources.explorer import clear_caches
 from tests.raw_helpers import forge_collect
@@ -111,8 +112,48 @@ def test_mermaid_classdiagram_genre_class_et_noms_des_classes() -> None:
 def test_mermaid_erdiagram_genre_er_et_noms_des_entites() -> None:
     (diagram,) = read_mermaid("docs/donnees.mmd", _ENTITIES)
     assert diagram.error is None and diagram.kind == KIND_ER
-    # Une entité sans relation ni bloc (`ENTREPOT`) n'est pas relevée par la lecture actuelle.
-    assert diagram.elements == ("CLIENT", "COMMANDE", "Ligne de commande")
+    # Une entité sans relation ni bloc (`ENTREPOT`) est relevée. Un nom entre guillemets
+    # (`"Ligne de commande"`) ne l'est pas : le parseur du composant ne le lit pas, le
+    # composant ne le dessine pas ; la recherche le trouve par le texte de la copie.
+    assert diagram.elements == ("CLIENT", "COMMANDE", "ENTREPOT")
+
+
+def test_les_elements_sont_ceux_que_lit_le_parseur_du_composant() -> None:
+    """Les noms relevés sont ceux des boîtes que lit `urban_class.parse` : le libellé de
+    chaque boîte, puis son identifiant quand il diffère."""
+    text = (
+        "%%{init: {'theme': 'dark'}}%%\n"
+        "classDiagram\n"
+        '  class Client["Client final"]\n'
+        "  namespace Paiement {\n"
+        "    class Facture\n"
+        "  }\n"
+        "  Client --> Facture : règle\n"
+        '  click Client href "https://exemple.test"\n'
+    )
+    (diagram,) = read_mermaid("libelles.mmd", text)
+    assert diagram.error is None
+    assert diagram.elements == ("Client final", "Client", "Facture")
+    (entities,) = read_mermaid("alias.mmd", "erDiagram\n  p[Personne] {\n    string nom\n  }\n")
+    assert entities.elements == ("Personne", "p")
+
+
+def test_version_du_parseur_incrementee() -> None:
+    """La lecture des classes et des entités a changé : la version du parseur aussi, les
+    copies déjà collectées sont retraitées."""
+    assert MERMAID_PARSER_VERSION == "1.1"
+
+
+def test_ce_que_le_parseur_du_composant_refuse_est_une_erreur_de_syntaxe() -> None:
+    """Un en-tête que le composant ne lit pas (`classDiagram LR`) : erreur `syntax`, avec
+    la ligne du fichier — bloc `---` compris — et le message du parseur."""
+    text = "---\ntitle: Essai\n---\nclassDiagram LR\n  class A\n"
+    (diagram,) = read_mermaid("entete.mmd", text)
+    assert (diagram.kind, diagram.title, diagram.elements) == (KIND_CLASS, "Essai", ())
+    assert diagram.error is not None
+    cause, detail = diagram.error
+    assert cause == CAUSE_SYNTAX
+    assert detail.startswith("line 4: ")
 
 
 def test_plantuml_diagramme_de_classes_genre_class() -> None:
@@ -207,8 +248,8 @@ async def test_api_genre_recherche_par_nom_de_classe_et_erreur(sp: ApiSpace, app
     for needle, expected in (
         ("lignecommande", ["docs/modele.mmd/1.mmd"]),
         ("payable", ["docs/facturation.puml/1.puml", "docs/modele.mmd/1.mmd"]),
-        ("ligne de commande", ["docs/donnees.mmd/1.mmd"]),
-        ("entrepot", ["docs/donnees.mmd/1.mmd"]),  # par le texte de la copie
+        ("entrepot", ["docs/donnees.mmd/1.mmd"]),
+        ("ligne de commande", ["docs/donnees.mmd/1.mmd"]),  # par le texte de la copie
     ):
         r = await sp.client.get(f"{base}/diagrams", params={"q": needle})
         assert r.status_code == 200, r.text
@@ -224,4 +265,4 @@ async def test_api_genre_recherche_par_nom_de_classe_et_erreur(sp: ApiSpace, app
     r = await sp.client.get(f"{base}/diagrams", params={"kind": KIND_ER})
     found = r.json()["diagrams"]
     assert [d["path"] for d in found] == ["docs/donnees.mmd/1.mmd"]
-    assert found[0]["elements"] == ["CLIENT", "COMMANDE", "Ligne de commande"]
+    assert found[0]["elements"] == ["CLIENT", "COMMANDE", "ENTREPOT"]

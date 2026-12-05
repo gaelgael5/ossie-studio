@@ -5114,6 +5114,21 @@ urban-class {
   --urban-class-note-background: var(--warn-bg);
   --urban-class-note-border: var(--warn-border);
 }
+/* Zone d'un diagramme `<urban-class>` (composant ClassDiagram) : l'élément occupe la zone,
+   qui a une hauteur à elle — le composant fait défiler son dessin à l'intérieur. */
+.class-diagram {
+  height: 68vh;
+  min-height: 420px;
+  isolation: isolate;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+.class-diagram urban-class {
+  display: block;
+  height: 100%;
+}
 /* Aperçu d'une séquence sur sa vignette : mêmes traits que les aperçus BPMN et DMN. */
 .carto-seq-preview-box {
   fill: var(--panel);

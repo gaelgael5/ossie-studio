@@ -5341,6 +5341,12 @@ export const en = {
     domainGraph: 'Domain graph',
     domainGraphLegend:
       'Coloured solid line: Ossie relationship (foreign key). Grey line: object reference. Dashed circle: virtual dataset.',
+    classDiagramError: 'The diagram does not open: {{message}}',
+    classDiagramNoResolver: 'no source for the content of this box',
+    classDiagramUnresolved_one:
+      'The content of one box could not be loaded: {{names}}. The rest of the diagram is intact.',
+    classDiagramUnresolved_other:
+      'The content of {{count}} boxes could not be loaded: {{names}}. The rest of the diagram is intact.',
     domainAddTitle: 'Group into a domain',
     domainAddIntro_one: '{{count}} asset to group: it will become a dataset of the domain.',
     domainAddIntro_other: '{{count}} assets to group: each will become a dataset of the domain.',
@@ -5678,6 +5684,7 @@ export const en = {
       plantumlPending:
         'Rendering to come: PlantUML diagrams will be drawn by an internal reader, still under study. Here is their source text.',
       tabRender: 'Rendering',
+      classRender: 'Diagram “{{name}}”',
       tabSource: 'Source text',
       from: 'copy of {{source}}',
       kindLabel: 'Kind',
