@@ -15,6 +15,10 @@ un jeu de fichiers **par dataset**, tous nommés d'après le domaine. Pour un do
 | | contrat…) — même forme |
 | `<domaine>.<nom>.extend.yaml` | ce qui sort de la norme pour ce dataset (asset, |
 | | dérivé ; par champ : propriété d'origine, type, lien de référentiel) |
+| `<domaine>.class.yaml` | la mise en page du diagramme du domaine entier (ticket |
+| | 05744921) : la position de chaque boîte, par le nom de son dataset. Rien d'autre |
+| `<domaine>.<nom>.class.yaml` | la mise en page du diagramme consultable depuis ce |
+| | dataset — même forme. Écrit seulement s'il y a au moins une position |
 
 `<domaine>` est le slug du domaine ; `<nom>` est le slug du nom du dataset
 (`slugs.slugify` : 64 caractères au plus), le vrai nom restant dans le fichier (`name`).
@@ -35,9 +39,13 @@ métriques y gardent les clés de la norme, pour que le document Ossie complet d
 domaine s'assemble sans transformation (`_ossie_document`, ticket 02705240).
 
 Les fichiers d'avant le ticket 8962ed8d (`<nom>.ossie.yaml`, `<nom>.virtuel.ossie.yaml`,
-`<nom>.extend.yaml` au niveau du domaine) ne sont plus ni lus ni écrits. Les fichiers
-de mise en page des diagrammes (`<domaine>.class.yaml`, `<domaine>.<nom>.class.yaml`,
-ticket 05744921) ne sont pas des datasets ; ils partent avec le domaine.
+`<nom>.extend.yaml` au niveau du domaine) ne sont plus ni lus ni écrits.
+
+Un fichier de mise en page n'est ni un domaine ni un dataset : le domaine se lit sans
+lui. Le texte d'un diagramme est généré à chaque ouverture (`domains/diagram.py`) et
+n'est jamais rangé ; seule la mise en page l'est (`read_layout`, `write_layout`). Elle
+suit les datasets à chaque écriture du domaine : un dataset retiré ou renommé emporte
+ou renomme ses positions et son fichier, et la suppression du domaine les emporte tous.
 
 Ce module est la **seule** porte d'écriture des fichiers d'un domaine.
 """
@@ -46,7 +54,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -54,6 +62,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from ossie_studio.diagram_text import position_of
 from ossie_studio.parsers.conventions import SchemaReadError, dump_schema, load_schema
 from ossie_studio.roundtrip import write_document
 from ossie_studio.slugs import slugify
@@ -68,6 +77,7 @@ EXTEND_KIND = "extend"
 CLASS_KIND = "class"
 DOMAIN_VERSION = 1
 EXTEND_VERSION = 1
+CLASS_VERSION = 1
 # Dialecte des expressions : le nom de la colonne (consultable) ou de la
 # propriété (virtuel) ; Ossie exige au moins une expression par champ.
 DIALECT = "ANSI_SQL"
@@ -116,6 +126,14 @@ def dataset_file(domain: str, dataset: str, consultable: bool) -> str:
 
 def extend_file(domain: str, dataset: str) -> str:
     return f"{domain}.{dataset_slug(dataset)}.{EXTEND_KIND}.{_YAML}"
+
+
+def layout_file(domain: str, dataset: str | None = None) -> str:
+    """Le fichier de mise en page du diagramme du domaine entier, ou de celui qu'on
+    consulte depuis le dataset nommé `dataset` : le même `<nom>` que ses autres fichiers."""
+    if dataset is None:
+        return f"{domain}.{CLASS_KIND}.{_YAML}"
+    return f"{domain}.{dataset_slug(dataset)}.{CLASS_KIND}.{_YAML}"
 
 
 @dataclass(frozen=True, order=True)
@@ -253,9 +271,37 @@ class Domain:
     references: list[Reference] = field(default_factory=list)
     metrics: list[Metric] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)  # lecture : incohérences signalées
+    # Datasets renommés depuis la lecture (ancien nom → nouveau nom, `rename_dataset`) :
+    # la prochaine écriture du domaine fait suivre leurs mises en page, puis vide cette
+    # table. Une consigne d'écriture, pas un contenu du domaine : hors comparaison.
+    renames: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
     def dataset(self, name: str) -> Dataset | None:
         return next((d for d in self.datasets if d.name == name), None)
+
+    def rename_dataset(self, old: str, new: str) -> None:
+        """Note que le dataset `old` s'appelle désormais `new`, pour que ses mises en page
+        le suivent à l'écriture (ticket 05744921). Deux renommages à la suite n'en font
+        qu'un : le nom d'origine mène au dernier nom."""
+        if old == new:
+            return
+        origin = next((first for first, last in self.renames.items() if last == old), old)
+        self.renames[origin] = new
+        if origin == new:
+            del self.renames[origin]
+
+
+Position = dict[str, float | int]
+
+
+@dataclass
+class Layout:
+    """La mise en page d'un diagramme : la position `{x, y}` de chaque boîte, par le nom
+    de son dataset (coin haut-gauche, en px à 100 %, comme dans l'annexe du composant).
+    `ignored` : les noms qui ne sont pas des datasets du domaine, laissés de côté."""
+
+    positions: dict[str, Position] = field(default_factory=dict)
+    ignored: list[str] = field(default_factory=list)
 
 
 # --- Schémas --------------------------------------------------------------------
@@ -414,9 +460,41 @@ DOMAIN_SCHEMA: dict[str, Any] = {
 }
 
 
+_NUMBER = {"type": "number"}
+
+# `<domaine>.class.yaml` et `<domaine>.<nom>.class.yaml` : la mise en page d'un diagramme
+# (ticket 05744921). Seulement ce que la personne a rangé elle-même : la position de
+# chaque boîte, par le nom de son dataset. Rien de ce que le domaine sait déjà — ni texte
+# du diagramme, ni colonnes, ni relations : toute autre clé est refusée.
+CLASS_SCHEMA: dict[str, Any] = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Ossie-studio — mise en page d'un diagramme de domaine",
+    "type": "object",
+    "required": ["version", "positions"],
+    "additionalProperties": False,
+    "properties": {
+        "version": {"const": CLASS_VERSION},
+        "positions": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["x", "y"],
+                "properties": {"x": _NUMBER, "y": _NUMBER},
+            },
+        },
+    },
+}
+
+
 @cache
 def _extend_validator() -> Draft202012Validator:
     return Draft202012Validator(EXTEND_SCHEMA)
+
+
+@cache
+def _class_validator() -> Draft202012Validator:
+    return Draft202012Validator(CLASS_SCHEMA)
 
 
 @cache
@@ -703,12 +781,14 @@ def write_domain(root: Path, domain: Domain) -> None:
     documents = domain_documents(domain)
     base = root / DOMAINS_DIR
     base.mkdir(parents=True, exist_ok=True)
-    for file in domain_files(_directory(root), domain.name):
+    files = domain_files(_directory(root), domain.name)
+    for file in files:
         if file.kind in _WRITTEN_KINDS and file.name not in documents:
             (base / file.name).unlink()
     for name, doc in documents.items():
         # Aller-retour (14bb8eb8) : seules les lignes changées bougent.
         write_document(base / name, doc, dump_schema)
+    _follow_layouts(base, files, domain)
 
 
 def delete_domain(root: Path, name: str) -> bool:
@@ -900,6 +980,130 @@ def domain_from(name: str, files: Iterable[str], load: Callable[[str], Any]) -> 
             )
         )
     return domain
+
+
+# --- Mise en page des diagrammes (ticket 05744921) ------------------------------
+
+
+def _layout_positions(file: Path) -> dict[str, Position] | None:
+    """Les positions rangées dans ce fichier de mise en page, None s'il n'existe pas.
+    Un fichier invalide lève DomainError : `document_unreadable` s'il ne se lit pas,
+    `class_document_invalid` (avec la règle en cause) s'il porte autre chose que des
+    positions."""
+    if not file.is_file():
+        return None
+    doc = _load(file)
+    _check(_class_validator(), doc, "class_document_invalid", file.name)
+    found: dict[str, Position] = {}
+    for name, value in doc["positions"].items():
+        position = position_of(value)
+        if position is None:
+            # `.inf` et `.nan` sont des nombres pour YAML et pour le schéma.
+            detail = f"{file.name} : positions/{name} : nombre non fini"
+            raise DomainError("class_document_invalid", detail)
+        found[str(name)] = position
+    return found
+
+
+def _store_layout(file: Path, positions: Mapping[str, Position]) -> None:
+    """Écrit ces positions dans ce fichier de mise en page ; aucune position : aucun
+    fichier (il est supprimé s'il existait)."""
+    if not positions:
+        file.unlink(missing_ok=True)
+        return
+    doc = {"version": CLASS_VERSION, "positions": {n: dict(p) for n, p in positions.items()}}
+    _check(_class_validator(), doc, "class_document_invalid", file.name)
+    write_document(file, doc, dump_schema)
+
+
+def _layout(domain: Domain, found: Mapping[str, Position]) -> Layout:
+    """Ces positions, triées entre celles des datasets du domaine (dans son ordre) et
+    les autres, mises de côté."""
+    known = [d.name for d in domain.datasets]
+    return Layout(
+        positions={name: found[name] for name in known if name in found},
+        ignored=sorted(name for name in found if name not in known),
+    )
+
+
+def _layout_target(domain: Domain, dataset: str | None) -> str:
+    """Le fichier de la mise en page demandée ; le diagramme d'un dataset qui n'est pas
+    dans le domaine n'existe pas (`dataset_not_found`)."""
+    if dataset is not None and domain.dataset(dataset) is None:
+        raise DomainError("dataset_not_found", dataset)
+    return layout_file(domain.name, dataset)
+
+
+def read_layout(root: Path, domain: Domain, dataset: str | None = None) -> Layout:
+    """La mise en page rangée pour le diagramme du domaine entier, ou pour celui du
+    dataset `dataset`, dans la copie `root`. Fichier absent : aucune position, sans
+    erreur. La position d'un dataset inconnu (fichier écrit à la main) est ignorée et
+    signalée (`ignored`). Un fichier invalide lève DomainError."""
+    file = root / DOMAINS_DIR / _layout_target(domain, dataset)
+    return _layout(domain, _layout_positions(file) or {})
+
+
+def write_layout(
+    root: Path, domain: Domain, positions: Mapping[str, Any], dataset: str | None = None
+) -> Layout:
+    """Range la mise en page du diagramme du domaine entier, ou de celui du dataset
+    `dataset` : ces positions remplacent celles qui étaient rangées. Aucun autre fichier
+    du domaine n'est touché. Aucune position : le fichier est supprimé. Tout est vérifié
+    avant d'écrire : une valeur qui n'est pas `{x, y}` en nombres finis est refusée
+    (`diagram_position_invalid`, avec le nom du dataset) et rien n'est écrit. La position
+    d'un dataset inconnu n'est pas gardée ; elle est rendue dans `ignored`."""
+    target = _layout_target(domain, dataset)
+    found: dict[str, Position] = {}
+    for name, value in positions.items():
+        position = position_of(value)
+        if position is None:
+            raise DomainError("diagram_position_invalid", str(name))
+        found[str(name)] = position
+    layout = _layout(domain, found)
+    _store_layout(root / DOMAINS_DIR / target, layout.positions)
+    return layout
+
+
+def _follow_layouts(base: Path, files: list[DomainFile], domain: Domain) -> None:
+    """Les mises en page suivent les datasets du domaine qu'on vient d'écrire (`files` :
+    ses fichiers d'avant l'écriture). Dans chaque fichier, la position d'un dataset
+    renommé prend son nouveau nom, celle d'un dataset qui n'est plus dans le domaine est
+    retirée (un fichier resté sans position disparaît). Le fichier d'un dataset renommé
+    est renommé, celui d'un dataset retiré ou inconnu est supprimé. Un fichier illisible
+    ou invalide n'est pas réécrit et ne bloque pas l'écriture du domaine : il suit
+    seulement son dataset."""
+    renames, domain.renames = domain.renames, {}
+    known = {d.name for d in domain.datasets}
+    slugs = {dataset_slug(name) for name in known}
+    moved = {dataset_slug(old): new for old, new in renames.items() if new in known}
+    layouts = [file for file in files if file.kind == CLASS_KIND]
+    # Tout est lu avant d'écrire : deux datasets renommés dans la même écriture peuvent
+    # échanger leurs noms de fichiers. Un fichier qui suit son dataset passe après ceux
+    # qui restent en place : il l'emporte sur un fichier orphelin qui portait déjà ce nom.
+    after: dict[Path, dict[str, Position] | bytes] = {}
+    for file in sorted(layouts, key=lambda f: f.dataset in moved):
+        source = target = base / file.name
+        if file.dataset in moved:
+            target = base / layout_file(domain.name, moved[file.dataset])
+        elif file.dataset and file.dataset not in slugs:
+            source.unlink()
+            continue
+        try:
+            positions = _layout_positions(source) or {}
+        except DomainError:
+            if target != source:
+                after[target] = source.read_bytes()
+                source.unlink()
+            continue
+        if target != source:
+            source.unlink()
+        named = {renames.get(name, name): position for name, position in positions.items()}
+        after[target] = {name: p for name, p in named.items() if name in known}
+    for target, content in after.items():
+        if isinstance(content, bytes):
+            target.write_bytes(content)
+        else:
+            _store_layout(target, content)
 
 
 def list_domains(root: Path) -> list[Domain]:

@@ -17,7 +17,9 @@ ordinaire, `derived: false` et sans asset : aucun format nouveau.
   listés (`impacts`) : l'écran les montre avant de confirmer ;
 - le slug du nom nomme les fichiers du dataset (ticket 8962ed8d) : un nom dont le
   slug est déjà celui d'un autre dataset du domaine est refusé, en nommant cet
-  autre dataset.
+  autre dataset ;
+- renommer le dataset est noté dans le domaine (`Domain.rename_dataset`) : à
+  l'écriture, les mises en page des diagrammes le suivent (ticket 05744921).
 
 Fonctions pures, appelées par l'API dans le brouillon de la personne.
 """
@@ -252,4 +254,8 @@ def save_manual_dataset(
     else:
         domain.datasets[domain.datasets.index(old)] = new
     check_domain(domain)
+    if current is not None:
+        # Les mises en page des diagrammes suivent le nouveau nom à l'écriture du
+        # domaine (ticket 05744921).
+        domain.rename_dataset(current, new.name)
     return new, impacts
