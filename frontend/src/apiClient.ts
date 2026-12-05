@@ -3347,6 +3347,15 @@ export interface DiagramExport {
   nodes: number
   connections: number
   skipped: Record<string, number>
+  /** Présent quand le fichier est produit par le composant lui-même (standard d'export des
+   * composants urban-*, ticket 13c856d1) : ses compteurs par catégorie remplacent `nodes` et
+   * `connections`, et un contenu binaire (PNG) est dans `bytes` — `text` est alors vide. */
+  component?: {
+    mediaType: string
+    bytes?: Uint8Array
+    exported: Record<string, number>
+    warnings: { code: string; message: string }[]
+  }
 }
 
 export interface MailServerBody {
