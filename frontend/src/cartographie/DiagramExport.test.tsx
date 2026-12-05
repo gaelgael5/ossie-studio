@@ -113,6 +113,8 @@ beforeAll(() => {
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const MEDIA: Record<string, string> = { svg: 'image/svg+xml', png: 'image/png', dmn: 'application/xml' }
+/** L'extension des fichiers du composant, quand elle n'est pas l'identifiant du format. */
+const EXTENSION: Record<string, string> = { mermaid: 'mmd', plantuml: 'puml', 'archimate-exchange': 'xml' }
 
 function defaultResult(request: ExportRequest): ExportResult {
   return {
@@ -120,7 +122,8 @@ function defaultResult(request: ExportRequest): ExportResult {
     genre: request.genre ?? '',
     version: request.version ?? '',
     mediaType: MEDIA[request.format] ?? 'text/plain',
-    filename: `du-composant.${request.format}`,
+    // Le composant propose un nom d'après le titre du diagramme : Ossie n'en garde que l'extension.
+    filename: `du-composant.${EXTENSION[request.format] ?? request.format}`,
     content:
       request.format === 'png'
         ? PNG
@@ -219,12 +222,12 @@ function setup(
     }),
   )
   const onClose = vi.fn()
-  render(
+  const { unmount } = render(
     <QueryClientProvider client={client}>
       <DiagramExportDialog spaceId="s1" branchId="b1" kind={kind} diagramKey={key} name="Paiement" onClose={onClose} />
     </QueryClientProvider>,
   )
-  return { calls, onClose, exports: () => calls.filter((c) => c.includes('/export?')) }
+  return { calls, onClose, unmount, exports: () => calls.filter((c) => c.includes('/export?')) }
 }
 
 function optionsOf(select: HTMLElement): string[] {
@@ -256,7 +259,8 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     // Mermaid 11 : par le composant, avec ses options et leurs défauts.
     expect(await within(dialog).findByText('du composant : mermaid 11')).toBeInTheDocument()
     expect(within(dialog).getByRole('status')).toHaveTextContent('Exporté : 2 participants, 1 message.')
-    expect(within(dialog).getByRole('button', { name: 'Télécharger du-composant.mermaid' })).toBeInTheDocument()
+    // Le nom d'Ossie (la clé de la séquence) avec l'extension du fichier du composant.
+    expect(within(dialog).getByRole('button', { name: 'Télécharger seq-paiement.mmd' })).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'copier' })).toBeInTheDocument()
     expect(within(dialog).getByLabelText('Garder les identifiants en commentaires')).not.toBeChecked()
     expect(traces['urban-sequence'].requests[0]).toEqual({ format: 'mermaid', genre: 'sequenceDiagram', version: '11', options: { withIds: false } })
@@ -292,7 +296,7 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     expect(traces['urban-sequence'].loaded).toEqual([{ mermaid: 'sequenceDiagram\n', extend: { version: 1, items: {} } }])
   })
 
-  it('PNG : proposé parce que le composant l’annonce ; téléchargé sous son nom, jamais copié ; densité et fond', async () => {
+  it('PNG : proposé parce que le composant l’annonce ; téléchargé sous le nom d’Ossie, jamais copié ; densité et fond', async () => {
     behaviour['urban-sequence'] = { caps: SEQUENCE_CAPS }
     setup('sequences', 'SEQ-PAIEMENT')
     const dialog = await screen.findByRole('dialog')
@@ -301,7 +305,7 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     await user.selectOptions(within(dialog).getByLabelText('Format'), 'png')
     expect(optionsOf(within(dialog).getByLabelText('Type'))).toEqual(['Dessin du diagramme'])
     expect(optionsOf(within(dialog).getByLabelText('Version'))).toEqual(['PNG 1.2'])
-    const download = await within(dialog).findByRole('button', { name: 'Télécharger du-composant.png' })
+    const download = await within(dialog).findByRole('button', { name: 'Télécharger seq-paiement.png' })
     // Une image : aperçu, pas de texte ni de « copier ».
     expect(within(dialog).getByRole('img', { name: 'Aperçu du dessin exporté' })).toHaveAttribute('src', 'blob:image')
     expect(within(dialog).queryByRole('button', { name: 'copier' })).not.toBeInTheDocument()
@@ -313,7 +317,7 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
       options: { scale: 2, margin: 20, background: '#ffffff', theme: 'current' },
     })
 
-    // Le fichier téléchargé : les octets du composant, sous le nom qu'il propose.
+    // Le fichier téléchargé : les octets du composant, sous le nom de la séquence.
     const saved: { name: string; blob: Blob }[] = []
     let last: Blob | null = null
     URL.createObjectURL = vi.fn((blob: Blob) => {
@@ -324,7 +328,7 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
       if (last) saved.push({ name: this.download, blob: last })
     })
     await user.click(download)
-    expect(saved.map((s) => [s.name, s.blob.type, s.blob.size])).toEqual([['du-composant.png', 'image/png', PNG.length]])
+    expect(saved.map((s) => [s.name, s.blob.type, s.blob.size])).toEqual([['seq-paiement.png', 'image/png', PNG.length]])
 
     // Densité et fond : décrits par le composant, envoyés tels que choisis.
     const scale = within(dialog).getByLabelText('Densité (× les dimensions du dessin)')
@@ -457,9 +461,10 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     const user = userEvent.setup()
     await user.selectOptions(within(dialog).getByLabelText('Format'), 'svg')
     expect(optionsOf(within(dialog).getByLabelText('Type'))).toEqual(['Dessin de la vue'])
-    expect(await within(dialog).findByRole('button', { name: 'Télécharger boutique-coopération.svg' })).toBeInTheDocument()
+    // Le nom d'Ossie, comme avant le ticket : le slug du modèle, puis la vue (il en a deux).
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger boutique-applicatif-cooperation.svg' })).toBeInTheDocument()
     await user.selectOptions(within(dialog).getByLabelText('Vue'), 'V2')
-    expect(await within(dialog).findByRole('button', { name: 'Télécharger boutique-détail.svg' })).toBeInTheDocument()
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger boutique-applicatif-detail.svg' })).toBeInTheDocument()
     expect(traces['urban-archimate'].requests.at(-1)).toEqual({
       format: 'svg',
       genre: 'view',
@@ -470,11 +475,12 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     // Le PNG de la même vue porte le libellé du dessin ; l'échange exporte le modèle entier.
     await user.selectOptions(within(dialog).getByLabelText('Format'), 'png')
     expect(optionsOf(within(dialog).getByLabelText('Type'))).toEqual(['Dessin de la vue'])
-    expect(await within(dialog).findByRole('button', { name: 'Télécharger boutique-détail.png' })).toBeInTheDocument()
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger boutique-applicatif-detail.png' })).toBeInTheDocument()
     await user.selectOptions(within(dialog).getByLabelText('Format'), 'archimate-exchange')
     expect(optionsOf(within(dialog).getByLabelText('Type'))).toEqual(['Modèle entier'])
     expect(optionsOf(within(dialog).getByLabelText('Version'))).toEqual(['Model Exchange File 3.1'])
-    expect(await within(dialog).findByRole('button', { name: 'Télécharger boutique.xml' })).toBeInTheDocument()
+    // Le modèle entier : aucune vue dans le nom, l'extension du fichier du composant.
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger boutique-applicatif.xml' })).toBeInTheDocument()
     expect(within(dialog).queryByLabelText('Vue')).not.toBeInTheDocument()
 
     // Le modèle enregistré, chargé dans un élément qui n'a jamais été dans la page ; ni le
@@ -502,7 +508,7 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     const dialog = await screen.findByRole('dialog', { name: 'Exporter la décision « Paiement »' })
     await waitFor(() => expect(optionsOf(within(dialog).getByLabelText('Format'))).toEqual(['SVG', 'PNG', 'DMN (XML)']))
     expect(optionsOf(within(dialog).getByLabelText('Type'))).toEqual(['Schéma de la décision (DRD)'])
-    expect(await within(dialog).findByRole('button', { name: 'Télécharger du-composant.svg' })).toBeInTheDocument()
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger dmn-remise.svg' })).toBeInTheDocument()
     await userEvent.setup().selectOptions(within(dialog).getByLabelText('Format'), 'dmn')
     expect(optionsOf(within(dialog).getByLabelText('Type'))).toEqual(['Modèle de décision (fichier DMN)'])
     expect(optionsOf(within(dialog).getByLabelText('Version'))).toEqual(['DMN 1.6'])
@@ -511,6 +517,65 @@ describe('Fenêtre d’export — composant au standard (ticket 13c856d1)', () =
     expect(traces['urban-dmn'].everConnected).toBe(false)
     // Aucune route d'export d'Ossie pour les décisions.
     expect(calls.filter((c) => c.includes('/export'))).toEqual([])
+  })
+
+  it('nom du fichier : celui de l’objet, jamais celui du composant ; deux séquences sans titre ne portent pas le même nom', async () => {
+    // Gael, 05/12/2026 : Ossie impose son nom. urban-sequence nomme d'après le titre du
+    // diagramme : « sequence » pour toute séquence qui n'en a pas.
+    behaviour['urban-sequence'] = {
+      caps: SEQUENCE_CAPS,
+      produce: (request) => ({ ...defaultResult(request), filename: `sequence.${EXTENSION[request.format] ?? request.format}` }),
+    }
+    const user = userEvent.setup()
+    const first = setup('sequences', 'SEQ-PAIEMENT')
+    let dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger seq-paiement.mmd' })).toBeInTheDocument()
+    await user.selectOptions(within(dialog).getByLabelText('Format'), 'plantuml')
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger seq-paiement.puml' })).toBeInTheDocument()
+    await user.selectOptions(within(dialog).getByLabelText('Format'), 'png')
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger seq-paiement.png' })).toBeInTheDocument()
+    first.unmount()
+
+    setup('sequences', 'SEQ-RETOUR')
+    dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger seq-retour.mmd' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: /sequence\./ })).not.toBeInTheDocument()
+  })
+
+  it('nom du fichier d’un modèle : le slug seul quand il n’a qu’une vue ; la clé d’un processus', async () => {
+    const only = { id: 'V1', label: 'Coopération' }
+    behaviour['urban-archimate'] = {
+      caps: {
+        standard: '1',
+        component: { name: 'urban-archimate', version: '0.3.0' },
+        formats: [format('svg', ['view', 'Vue ArchiMate'], ['1.1'], { scope: 'view' })],
+      },
+      produce: (request) => ({ ...defaultResult(request), filename: 'boutique.svg', view: only, views: [only] }),
+    }
+    const user = userEvent.setup()
+    const model = setup('modeles', 'boutique-applicatif')
+    let dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(optionsOf(within(dialog).getByLabelText('Format'))).toEqual(['Mermaid', 'PlantUML', 'SVG']))
+    await user.selectOptions(within(dialog).getByLabelText('Format'), 'svg')
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger boutique-applicatif.svg' })).toBeInTheDocument()
+    expect(traces['urban-archimate'].requests).toHaveLength(1)
+    model.unmount()
+
+    behaviour['urban-bpmn'] = {
+      caps: {
+        standard: '1',
+        component: { name: 'urban-bpmn', version: '0.2.0' },
+        formats: [format('bpmn', ['process', 'Processus'], ['2.0'])],
+      },
+      // Sans extension dans le nom proposé : celle du format demandé.
+      produce: (request) => ({ ...defaultResult(request), filename: 'Prise de commande' }),
+    }
+    setup('processus', 'PRC-COMMANDE')
+    dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(optionsOf(within(dialog).getByLabelText('Format'))).toEqual(['Mermaid', 'PlantUML', 'SVG', 'BPMN (XML)']))
+    await user.selectOptions(within(dialog).getByLabelText('Format'), 'bpmn')
+    expect(await within(dialog).findByRole('button', { name: 'Télécharger prc-commande.bpmn' })).toBeInTheDocument()
+    expect(traces['urban-bpmn'].requests).toHaveLength(1)
   })
 
   it('décision, composant d’avant le standard : aucun format, la fenêtre le dit', async () => {

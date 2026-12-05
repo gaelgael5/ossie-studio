@@ -150,8 +150,19 @@ export function exportFailure(error: unknown): ApiRequestError {
   return new ApiRequestError({ error: code, error_args: { detail } }, 0)
 }
 
+/** Le nom de fichier qu'Ossie donne à un export produit par un composant (Gael, 05/12/2026 :
+ * Ossie impose son nom). La base est celle de l'objet exporté — le composant, lui, nomme
+ * d'après le titre du diagramme, et toute séquence sans titre s'appellerait `sequence.png` —,
+ * l'extension est celle du fichier que rend le composant ; à défaut (aucune, ou autre chose
+ * que des lettres et des chiffres), le format demandé. SEUL endroit où ce nom est composé. */
+export function hostFilename(base: string, proposed: string | undefined, format: string): string {
+  const extension = /\.([A-Za-z0-9]+)$/.exec((proposed ?? '').trim())?.[1]
+  return `${base}.${extension ?? format}`
+}
+
 /** Le résultat d'un composant, dans la forme que la fenêtre d'export affiche. Le nom de
- * fichier est celui que propose le composant (seul endroit où il est repris). */
+ * fichier est ici celui que propose le composant : l'hôte le remplace par le sien
+ * (`hostFilename`) et n'en garde que l'extension. */
 export function toDiagramExport(result: ExportResult): DiagramExport {
   const binary = typeof result.content !== 'string'
   return {
