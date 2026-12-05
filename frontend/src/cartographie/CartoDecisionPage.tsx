@@ -16,6 +16,7 @@ import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/un
 import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
 import { AttachDialog } from './AttachDialog'
 import { DecisionEditor } from './DecisionEditor'
+import { DiagramExportDialog } from './DiagramExport'
 import type { DecisionView } from './DecisionEditor'
 import { DecisionToolbox } from './DecisionToolbox'
 import { DECISIONS_TAB_PATH } from './DecisionsTab'
@@ -83,6 +84,7 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const [dirty, setDirty] = useState(false)
   const [continued, setContinued] = useState(false)
   const [attaching, setAttaching] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [view, setView] = useState<DecisionView>('schema')
   const [warnings, setWarnings] = useState<Warning[]>([])
   const [relating, setRelating] = useState<Relating | null>(null)
@@ -223,6 +225,11 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
         <div className="page-actions">
           {dirty ? <span className="carto-changed">{t('cartoModelChanged')}</span> : null}
           <WikiHelp topic="dmn" />
+          {/* Export (ticket 13c856d1 ; Gael, 05/12/2026 : « ok ») : ce qui est enregistré, pas les
+              modifications en cours ; produit par le composant urban-dmn. La lecture suffit. */}
+          <button type="button" className="btn" title={dirty ? t('exportSavedOnly') : undefined} onClick={() => setExporting(true)}>
+            {t('exportMenu')}
+          </button>
           {/* Ouvert depuis un autre écran (thème, Documentation) : le retour y ramène. */}
           <BackLink to={DECISIONS_TAB_PATH}>{t('cartoBackToDecisions')}</BackLink>
           {canWrite && data && !asking ? (
@@ -329,6 +336,16 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
             ) : null}
           </div>
         </>
+      ) : null}
+      {exporting ? (
+        <DiagramExportDialog
+          spaceId={spaceId}
+          branchId={branchId}
+          kind="decisions"
+          diagramKey={decisionKey}
+          name={data?.name ?? decisionKey}
+          onClose={() => setExporting(false)}
+        />
       ) : null}
       {attaching && data ? (
         <AttachDecisionDialog

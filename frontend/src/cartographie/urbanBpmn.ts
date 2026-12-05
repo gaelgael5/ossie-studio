@@ -6,6 +6,7 @@
 
 import type { CartoBpmnObject, CartoToolGroup } from '../apiClient'
 import { withBuild } from '../assetBuild'
+import type { StandardExport } from './urbanExport'
 
 export const BPMN_ASSETS = '/api/bpmn'
 export const BPMN_TAG = 'urban-bpmn'
@@ -28,7 +29,9 @@ export interface BpmnDelegates {
   attach?: (context: { elementId: string; type: string; cle?: string }) => Promise<CartoBpmnObject | null>
 }
 
-export interface BpmnElement extends HTMLElement {
+/** `getExportCapabilities` et `exportDiagram` (standard d'export urban-*, depuis 0.2.0) :
+ * voir `urbanExport.ts` ; absentes d'une version plus ancienne. */
+export interface BpmnElement extends HTMLElement, StandardExport {
   delegates: BpmnDelegates
   readOnly: boolean
   loadXml: (xml: string, options?: { references?: CartoBpmnObject[] }) => Promise<{ warnings: unknown[] }>

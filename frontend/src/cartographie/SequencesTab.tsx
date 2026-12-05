@@ -11,7 +11,7 @@ import { asciiLower } from '../slug'
 import { shortDate } from './dates'
 import { cartoObjectPath } from './ObjectsTab'
 import { SequencePreview } from './SequencePreview'
-import { DiagramExportDialog, renderSequenceSvg } from './DiagramExport'
+import { DiagramExportDialog } from './DiagramExport'
 import { AttachableTypes, useTypesAccepting } from './detailStandards'
 
 // Écran Séquences de la Cartographie (epic « Cartographie — diagrammes de séquence »),
@@ -111,7 +111,6 @@ export function SequencesTab({
           kind="sequences"
           diagramKey={exporting.key}
           name={exporting.name}
-          renderSvg={renderSequenceSvg}
           onClose={() => setExporting(null)}
         />
       ) : null}

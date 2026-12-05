@@ -59,6 +59,10 @@ _COPY_NAME = re.compile(r"^(?P<block>[1-9][0-9]*)(?P<suffix>\.puml|\.mmd)$")
 
 # Genres de diagramme (codes stables, traduits par l'interface).
 KIND_SEQUENCE = "sequence"
+# Diagramme de classes et entité-relation : les deux genres que dessine le composant
+# `<urban-class>` (ticket docflow 9cd9eff0, epic « Diagrammes de classes et de datasets »).
+KIND_CLASS = "class"
+KIND_ER = "er"
 KIND_OTHER = "other"
 
 # Codes des erreurs propres aux diagrammes (en plus de `syntax` et `unreadable`).

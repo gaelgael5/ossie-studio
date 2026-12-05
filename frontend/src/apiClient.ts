@@ -1104,6 +1104,28 @@ export interface RawGraph {
   edges: RawGraphEdge[]
 }
 
+/** Une classe du diagramme de classes d'un objet raw : `id` est son nom dans le texte Mermaid
+ * (l'identifiant de la boîte dans le composant `<urban-class>`), `slug` et `file` désignent
+ * l'objet raw qu'elle montre (vides pour un type externe non collecté). */
+export interface RawClassDiagramClass {
+  id: string
+  slug: string
+  file: string
+  title: string
+  external: boolean
+}
+
+/** Diagramme de classes d'un objet raw et de son voisinage (ticket docflow 3e4c5040) : le
+ * texte `classDiagram` généré par le serveur depuis l'index, jamais stocké. `center` : la
+ * classe de l'objet ouvert ; `truncated` : plafond de la vue graphe atteint. */
+export interface RawClassDiagram {
+  mermaid: string
+  center: string
+  depth: number
+  truncated: boolean
+  classes: RawClassDiagramClass[]
+}
+
 export interface RawSearchResult extends RawObjectItem {
   source: string
   folder: string
@@ -1890,6 +1912,17 @@ export interface DomainRelationship {
   to_dataset: string
   from_columns: string[]
   to_columns: string[]
+}
+/** Diagramme entité-relation d'un domaine (ticket docflow ca36a0b8) : le texte `erDiagram`
+ * généré par le serveur depuis le domaine, jamais stocké, et ce qui relie le dessin au
+ * domaine — `entities[].id` et `relations[].id` sont les identifiants des boîtes et des
+ * relations dans le composant `<urban-class>`. `skipped` : relationships non dessinées (un
+ * de leurs datasets n'est plus dans le domaine). */
+export interface DomainDiagram {
+  mermaid: string
+  entities: { id: string; dataset: string; consultable: boolean }[]
+  relations: { id: string; relationship: string }[]
+  skipped: string[]
 }
 export interface DomainReference {
   name: string
@@ -3356,6 +3389,15 @@ export interface DiagramExport {
   nodes: number
   connections: number
   skipped: Record<string, number>
+  /** Présent quand le fichier est produit par le composant lui-même (standard d'export des
+   * composants urban-*, ticket 13c856d1) : ses compteurs par catégorie remplacent `nodes` et
+   * `connections`, et un contenu binaire (PNG) est dans `bytes` — `text` est alors vide. */
+  component?: {
+    mediaType: string
+    bytes?: Uint8Array
+    exported: Record<string, number>
+    warnings: { code: string; message: string }[]
+  }
 }
 
 export interface MailServerBody {
@@ -5235,6 +5277,17 @@ export const api = {
     apiFetch<RawGraph>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/graph?mode=${mode}&depth=${depth}&file=${encodeURIComponent(file)}`,
     ),
+  getRawClassDiagram: (
+    spaceId: string,
+    branchId: string,
+    slug: string,
+    mode: RawExplorerMode,
+    file: string,
+    depth: number,
+  ) =>
+    apiFetch<RawClassDiagram>(
+      `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/class-diagram?mode=${mode}&depth=${depth}&file=${encodeURIComponent(file)}`,
+    ),
   getRawDocument: (spaceId: string, branchId: string, slug: string, mode: RawExplorerMode, path: string) =>
     apiFetch<RawDocumentDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/raw-explorer/${slug}/document?mode=${mode}&path=${encodeURIComponent(path)}`,
@@ -6404,6 +6457,10 @@ export const api = {
   getDomain: (spaceId: string, branchId: string, name: string) =>
     apiFetch<DomainDetail>(
       `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}`,
+    ),
+  getDomainDiagram: (spaceId: string, branchId: string, name: string) =>
+    apiFetch<DomainDiagram>(
+      `/api/spaces/${spaceId}/branches/${branchId}/domains/${encodeURIComponent(name)}/diagram`,
     ),
   createDomain: (
     spaceId: string,

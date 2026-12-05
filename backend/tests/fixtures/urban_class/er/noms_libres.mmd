@@ -1,0 +1,30 @@
+erDiagram
+  Client_web["Client web"] {
+    Integer id FK
+    Date date_de_creation "date de création"
+  }
+  class_["class"] {
+    Integer pk_ "pk"
+    String FK_ "FK"
+    _ libre
+  }
+  end_["end"] {
+    Integer id FK
+  }
+  D_1er_essai["1er essai"]
+  Ete["Été"] {
+    Integer n "n°"
+  }
+  Client_web_2["Client-web"] {
+    Integer id
+  }
+  ONE_["ONE"] {
+    String to
+  }
+  Taux["Taux ％"] {
+    Integer id
+  }
+  %% @r-6wxuodpt
+  Client_web }o--|| class_ : "lien 'cité' % 100 %"
+  %% @r-hfgg2t14
+  end_ }o--|| end_ : "boucle"

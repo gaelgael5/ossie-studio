@@ -20,7 +20,7 @@ import { ProcessEditor } from './ProcessEditor'
 import { PROCESSES_TAB_PATH } from './ProcessesTab'
 import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { RelateDialog } from './RelateDialog'
-import { DiagramExportDialog, renderProcessSvg } from './DiagramExport'
+import { DiagramExportDialog } from './DiagramExport'
 import type { BpmnDelegates, BpmnElement } from './urbanBpmn'
 import { WikiHelp } from '../components/WikiHelp'
 
@@ -322,7 +322,6 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
           kind="processus"
           diagramKey={processKey}
           name={data?.name ?? processKey}
-          renderSvg={renderProcessSvg}
           onClose={() => setExporting(false)}
         />
       ) : null}

@@ -32,7 +32,7 @@ import {
   withReference,
 } from './SequenceLinks'
 import { SequenceToolbox } from './SequenceToolbox'
-import { DiagramExportDialog, renderSequenceSvg } from './DiagramExport'
+import { DiagramExportDialog } from './DiagramExport'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
 import { participantAlias, sequenceErrorOf } from './urbanSequence'
 import type {
@@ -559,7 +559,6 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
           kind="sequences"
           diagramKey={sequenceKey}
           name={name}
-          renderSvg={renderSequenceSvg}
           onClose={() => setExporting(false)}
         />
       ) : null}

@@ -55,6 +55,7 @@ from ossie_studio.parsers.conventions import ConventionError, SchemaReadError, l
 from ossie_studio.parsers.markdown import DOCS_DIR
 from ossie_studio.parsers.openapi import OpenApiError, load_document, schema_files_of
 from ossie_studio.parsers.openapi_full import CONTRACTS_DIR, readable_contract
+from ossie_studio.sources.class_diagram import class_diagram
 from ossie_studio.sources.curation import is_schema_file
 from ossie_studio.sources.diagrams import diagram_raw_path, search_diagrams
 from ossie_studio.sources.draft_changes import asset_names, group_changes
@@ -1180,6 +1181,54 @@ async def get_explorer_graph(
     if graph is None:
         raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
     return graph
+
+
+@router.get("/{slug}/class-diagram")
+async def get_explorer_class_diagram(
+    conn: ConnDep,
+    crypto: CryptoDep,
+    workdir: WorkdirDep,
+    _: SourcesRead,
+    space_id: uuid.UUID,
+    branch_id: uuid.UUID,
+    slug: str,
+    file: str,
+    depth: int = 1,
+    mode: str = DEFAULT_MODE,
+) -> dict[str, object]:
+    """Diagramme de classes d'un objet et de son voisinage (ticket 3e4c5040) : le graphe
+    des références de la vue graphe (mêmes objets, même profondeur, même plafond, mêmes
+    droits), écrit en `classDiagram` Mermaid pour le composant `<urban-class>`. Généré à la
+    demande depuis l'index ; les attributs de chaque classe sont lus dans son schéma, en
+    base. Rien n'est stocké."""
+    if not is_valid_source_slug(slug) or not is_schema_file(file):
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
+    _check_mode(mode)
+    explorer, _branch_ref = await _ensure_index(conn, crypto, workdir, space_id, branch_id)
+    references = reference_graph(explorer, mode)
+    graph = references.build((slug, file), depth)
+    if graph is None:
+        raise ApiError("raw_explorer_object_not_found", status_code=404, file=file)
+    # Les schémas des objets du graphe (40 au plus), une lecture par source.
+    wanted: dict[str, list[str]] = {}
+    for node in graph["nodes"]:
+        if not node["external"]:
+            wanted.setdefault(node["slug"], []).append(node["file"])
+    schemas: dict[str, dict[str, object]] = {}
+    for source, files in wanted.items():
+        for path, text in (await raw_texts(conn, space_id, source, files)).items():
+            try:
+                schema = load_schema(text)
+            except SchemaReadError:
+                continue  # schéma illisible : la classe s'affiche sans attribut
+            if isinstance(schema, dict):
+                schemas[f"{source}/{path}"] = schema
+
+    def title_of(ref: str) -> str | None:
+        target = references.space.by_ref(ref)
+        return target.title if target is not None else None
+
+    return class_diagram(graph, schemas, title_of).payload()
 
 
 @router.get("/{slug}/document/content")
