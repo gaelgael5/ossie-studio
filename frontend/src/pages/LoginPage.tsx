@@ -14,7 +14,12 @@ import { safeNext } from '../safeNext'
 // fond blanc. Quand l'utilisateur appuie sur la flèche, l'email est analysé. »
 // Le serveur répond ce qu'il faut demander ensuite :
 // - « password » : domaine inconnu (compte existant ou non — on ne révèle pas
-//   qui a un compte) → formulaire du mot de passe ;
+//   qui a un compte) → formulaire du mot de passe, et dessous la liste des
+//   connecteurs SANS domaine (ticket 4cdd787d). Gael, 05/12/2026 : « un connecteur
+//   avec un domaine ne s'affiche jamais dans la liste des sso de connexion, il se
+//   matche tout seul et se redirige tout seul ». La liste vient au second écran,
+//   pas au premier (« sur la page de login tu ne mets que l'émail à remplir », et
+//   l'adresse est transmise au fournisseur) ;
 // - « oidc » : domaine d'un connecteur → page de connexion du fournisseur
 //   (s'il y en a plusieurs pour ce domaine, on propose leurs phrases) ;
 // - « password_oidc » : domaine connu ET mot de passe local → formulaire du mot
@@ -95,8 +100,8 @@ export function LoginPage() {
         return
       }
       const kind = result.next === 'oidc' ? 'choose' : 'password'
-      const connectors = result.next === 'password' ? [] : result.connectors
-      goTo({ kind, connectors }, emailForm(true))
+      // « password » : les connecteurs sans domaine ; « password_oidc » : celui du domaine.
+      goTo({ kind, connectors: result.connectors }, emailForm(true))
     },
     onError: (err) => setMessages(errorMessages(t, err)),
   })

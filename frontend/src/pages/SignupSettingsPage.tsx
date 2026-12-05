@@ -9,17 +9,17 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { PageHeader, PageMain, SettingsCrumb } from '../components/PageHeader'
 import { useSession } from '../hooks'
-import { DomainRulesSection } from './DomainRulesSection'
+import { SignupConfigsSection } from './SignupConfigsSection'
 
 // Page « Inscriptions » (epic Inscription, ticket 1061cd69, Gael : « un paramétrage dans
 // l'application pour accepter les inscriptions avec la possibilité de reset de mot de
-// passe et possibilité de restreindre l'inscription à des domaines »). Les écrans
+// passe et possibilité de restreindre l'inscription à des domaines » ; la restriction
+// passe par les configurations d'inscription depuis le ticket 572f1c2e). Les écrans
 // publics (créer un compte, mot de passe oublié) s'en servent ; ils ne voient que deux
 // booléens, jamais les domaines. Lecture : settings:read ; modification : settings:write.
 
 type Form = {
   signup_enabled: boolean
-  domains: string
   profile_id: string
   reset_enabled: boolean
   link_minutes: string
@@ -28,7 +28,6 @@ type Form = {
 function formOf(s: SignupSettings): Form {
   return {
     signup_enabled: s.signup_enabled,
-    domains: s.allowed_domains.join('\n'),
     profile_id: s.profile_id ?? '',
     reset_enabled: s.reset_enabled,
     link_minutes: String(s.link_minutes),
@@ -53,8 +52,6 @@ export function SignupSettingsPage() {
     mutationFn: () =>
       api.saveSignupSettings({
         signup_enabled: form!.signup_enabled,
-        // Une ligne ou une virgule par domaine ; le serveur range en minuscules sans doublon.
-        allowed_domains: form!.domains.split(/[\n,;]/).map((d) => d.trim()).filter(Boolean),
         profile_id: form!.profile_id || null,
         reset_enabled: form!.reset_enabled,
         link_minutes: Number(form!.link_minutes) || 0,
@@ -112,26 +109,11 @@ export function SignupSettingsPage() {
                 </select>
                 <span className="field-hint">{t('signupProfileHint')}</span>
               </div>
-              <div className="field">
-                <label className="field-label" htmlFor="signup-domains">
-                  {t('signupDomains')}
-                </label>
-                <textarea
-                  id="signup-domains"
-                  className="input"
-                  rows={4}
-                  placeholder={'exemple.fr\nfiliale.exemple.fr'}
-                  value={form.domains}
-                  disabled={readOnly}
-                  onChange={(e) => update({ domains: e.target.value })}
-                />
-                <span className="field-hint">{t('signupDomainsHint')}</span>
-              </div>
             </div>
           </section>
-          {/* Arrivée des nouveaux comptes (epic 0b93ce3a) : comparée aux domaines permis
-              enregistrés, pas à ceux en cours de saisie. */}
-          <DomainRulesSection readOnly={readOnly} allowedDomains={data.allowed_domains} />
+          {/* Configurations d'inscription (epic 0b93ce3a, ticket 572f1c2e) : elles remplacent
+              « Domaines permis » et les règles domaine → équipe. */}
+          <SignupConfigsSection readOnly={readOnly} />
           <section className="panel stack" aria-label={t('signupResetSection')}>
             <h2 className="carto-detail-title">{t('signupResetSection')}</h2>
             <label className="row mail-enabled">

@@ -169,3 +169,90 @@ async def test_login_hint_transmis_au_fournisseur(admin_client: AsyncClient) -> 
     assert start.status_code == 303
     query = parse_qs(urlparse(start.headers["location"]).query)
     assert query["login_hint"] == ["jean@pickup.fr"]
+
+
+# --- Ticket 4cdd787d : un domaine, un connecteur ; liste des connecteurs sans domaine ------
+
+
+async def _bare_connector(app: FastAPI, label: str, domains: list[str]) -> str:
+    """Connecteur posé en base : le faux IdP ne sert qu'un issuer et la création
+    interroge la découverte."""
+    async with app.state.pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO secrets (slug, label, category, value_encrypted) "
+            "VALUES ($1, $1, 'oidc', '\\x00') ON CONFLICT DO NOTHING",
+            f"oidc-{label.lower()}",
+        )
+        value = await conn.fetchval(
+            "INSERT INTO oidc_connectors (label, issuer, client_id, client_secret_slug, slug,"
+            " email_domains) VALUES ($1, $2, 'c', $3, $4, $5) RETURNING id::text",
+            label,
+            f"http://{label.lower()}.test",
+            f"oidc-{label.lower()}",
+            label.lower(),
+            domains,
+        )
+    return str(value)
+
+
+async def test_un_domaine_ne_va_qu_a_un_connecteur(admin_client: AsyncClient, app: FastAPI) -> None:
+    pickup = await _connector(admin_client, "Pickup", "http://idp.test/realms/test", "pickup.fr")
+    other = await _bare_connector(app, "Autre", [])
+    refused = await admin_client.put(
+        f"/api/oidc/connectors/{other}/login-routing",
+        json={"email_domains": "autre.fr @Pickup.fr", "login_prompt": ""},
+    )
+    assert refused.status_code == 409
+    assert refused.json()["error"] == "oidc_domain_taken"
+    assert refused.json()["error_args"] == {"domain": "pickup.fr", "connector": "Pickup"}
+    assert (
+        await db_fetchval(app, "SELECT email_domains FROM oidc_connectors WHERE slug = 'autre'")
+        == []
+    )
+    # Réenregistrer le même connecteur avec son propre domaine : pas de conflit avec lui-même.
+    kept = await admin_client.put(
+        f"/api/oidc/connectors/{pickup}/login-routing",
+        json={"email_domains": "pickup.fr pickup.com", "login_prompt": ""},
+    )
+    assert kept.status_code == 200, kept.text
+
+
+async def test_creation_refusee_si_le_domaine_est_pris(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    await _bare_connector(app, "Autre", ["pickup.fr"])
+    await admin_client.post(
+        "/api/secrets",
+        json={"slug": "oidc-x", "label": "x", "category": "oidc", "value": "s3cret-value"},
+    )
+    refused = await admin_client.post(
+        "/api/oidc/connectors",
+        json={
+            "label": "Pickup",
+            "issuer": "http://idp.test/realms/test",
+            "client_id": "client-x",
+            "client_secret_slug": "oidc-x",
+            "email_domains": "pickup.fr",
+        },
+    )
+    assert refused.status_code == 409
+    assert refused.json()["error_args"] == {"domain": "pickup.fr", "connector": "Autre"}
+    assert await db_fetchval(app, "SELECT count(*) FROM oidc_connectors") == 1
+
+
+async def test_la_liste_publique_ne_montre_que_les_connecteurs_sans_domaine(
+    admin_client: AsyncClient, app: FastAPI
+) -> None:
+    await _connector(admin_client, "Pickup", "http://idp.test/realms/test", "pickup.fr")
+    google = await _bare_connector(app, "Google", [])
+    await admin_client.post("/api/logout")
+    listed = (await admin_client.get("/api/auth/connectors")).json()
+    assert listed == [{"id": google, "label": "Google", "prompt": ""}]
+    # Domaine sans connecteur : le mot de passe et la liste sans domaine, la même pour
+    # toutes les adresses (compte existant ou non).
+    expected = {"next": "password", "connectors": listed}
+    assert await _analyze(admin_client, ADMIN_EMAIL) == expected
+    assert await _analyze(admin_client, "personne@inconnu.org") == expected
+    # Domaine d'un connecteur : lui seul, jamais la liste.
+    body = await _analyze(admin_client, "jean@pickup.fr")
+    assert body["next"] == "oidc" and [c["label"] for c in body["connectors"]] == ["Pickup"]

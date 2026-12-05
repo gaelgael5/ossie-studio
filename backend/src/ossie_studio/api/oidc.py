@@ -36,6 +36,7 @@ from ossie_studio.oidc.provider import DiscoveryError, discover
 from ossie_studio.oidc.redirect import public_callback_url
 from ossie_studio.oidc.service import (
     ConnectorSlugTakenError,
+    EmailDomainTakenError,
     IssuerAlreadyDeclaredError,
     db_count_identities_for_issuer,
     db_create_connector,
@@ -235,6 +236,8 @@ async def create_connector(
         raise ApiError(
             "oidc_issuer_already_declared", status_code=409, issuer=form.issuer
         ) from None
+    except EmailDomainTakenError as taken:
+        raise _domain_taken(taken) from None
     log.info("oidc_connector_created", issuer=form.issuer)
     return {"id": str(connector.id)}
 
@@ -300,19 +303,29 @@ async def set_roles_claim(
 async def set_login_routing(
     conn: ConnDep, user: OidcWrite, connector_id: uuid.UUID, body: LoginRoutingBody
 ) -> dict[str, object]:
-    """Domaines d'email attendus et phrase de l'écran de connexion. Un même
-    domaine peut figurer sur deux connecteurs : l'écran de connexion propose
-    alors les deux (pas de refus ici)."""
+    """Domaines d'email attendus et phrase de l'écran de connexion. Un domaine ne
+    peut être rattaché qu'à un seul connecteur (ticket 4cdd787d) : refus nommé."""
     label = await _require_connector(conn, connector_id)
     routing = parse_login_routing(body.email_domains, body.login_prompt)
     if routing.errors:
         raise ApiError("invalid_request", status_code=400, fields=routing.errors)
-    async with _connector_changed(conn, user, connector_id, label, "login_routing"):
-        await db_set_login_routing(conn, connector_id, routing.email_domains, routing.login_prompt)
+    try:
+        async with _connector_changed(conn, user, connector_id, label, "login_routing"):
+            await db_set_login_routing(
+                conn, connector_id, routing.email_domains, routing.login_prompt
+            )
+    except EmailDomainTakenError as taken:
+        raise _domain_taken(taken) from None
     log.info(
         "oidc_login_routing_set", connector_id=str(connector_id), domains=len(routing.email_domains)
     )
     return {"email_domains": routing.email_domains, "login_prompt": routing.login_prompt}
+
+
+def _domain_taken(taken: EmailDomainTakenError) -> ApiError:
+    return ApiError(
+        "oidc_domain_taken", status_code=409, domain=taken.domain, connector=taken.label
+    )
 
 
 @router.put("/{connector_id}/team-claim")
