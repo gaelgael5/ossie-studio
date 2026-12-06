@@ -123,9 +123,34 @@ export interface ProfileItem {
   slug: string
   description: string
   capabilities: string[]
+  /** Droits par genre (ticket e33f145d) : `{clé: [actions]}`, clé `cartographie-objet:application`… */
+  kind_rights?: Record<string, string[]>
   is_admin: boolean
   is_default: boolean
   user_count: number
+}
+
+/** Un genre réglable par type dans un profil (ticket e33f145d) et ses actions, dans l'ordre. */
+export interface KindGenre {
+  genre: string
+  actions: string[]
+  typed: boolean
+  /** Action → capacité qui la donne quand le profil ne règle pas la clé. */
+  fallback: Record<string, string>
+}
+
+/** Une ligne de la grille : une clé réglable (`cartographie-objet:application`). */
+export interface KindRow {
+  kind: string
+  label: string
+  /** Les espaces où le type existe (branche publiée). */
+  spaces: string[]
+}
+
+/** Les droits par genre de la personne sur un espace : `kinds[clé] ?? defaults[genre]`. */
+export interface KindRightsState {
+  defaults: Record<string, string[]>
+  kinds: Record<string, string[]>
 }
 export interface CapabilityDomain {
   domain: string
@@ -6940,11 +6965,28 @@ export const api = {
 
   listProfiles: () =>
     apiFetch<{ profiles: ProfileItem[]; catalog: CapabilityDomain[] }>('/api/profiles'),
-  createProfile: (body: { name: string; slug: string; description: string; capabilities: string[] }) =>
+  /** Les types proposés par la grille des droits par type (ticket e33f145d). */
+  listProfileKinds: () =>
+    apiFetch<{ genres: (KindGenre & { kinds: KindRow[] })[] }>('/api/profiles/kinds'),
+  /** Les droits par genre de la personne connectée sur un espace (ticket e33f145d). */
+  getKindRights: (spaceId: string) => apiFetch<KindRightsState>(`/api/spaces/${spaceId}/kind-rights`),
+  createProfile: (body: {
+    name: string
+    slug: string
+    description: string
+    capabilities: string[]
+    kind_rights?: Record<string, string[]>
+  }) =>
     apiFetch<ProfileItem>('/api/profiles', { method: 'POST', body: JSON.stringify(body) }),
   updateProfile: (
     id: string,
-    body: { name: string; slug?: string; description: string; capabilities: string[] },
+    body: {
+      name: string
+      slug?: string
+      description: string
+      capabilities: string[]
+      kind_rights?: Record<string, string[]>
+    },
   ) =>
     apiFetch<ProfileItem>(`/api/profiles/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   duplicateProfile: (id: string) =>

@@ -51,10 +51,12 @@ from ossie_studio.cartographie.diagram import (
 from ossie_studio.cartographie.errors import CartographieError, problem_payload
 from ossie_studio.cartographie.history import FileDates
 from ossie_studio.cartographie.model import CARTO_DIR, CartoObject
+from ossie_studio.cartographie.rights import require_drawing_rights
 from ossie_studio.cartographie.space import Cartographie, read_cartographie
 from ossie_studio.cartographie.type_lock_rules import locked_ends, refuse_locked_ends
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.slugs import slugify
 from ossie_studio.spaces.workdir import WorkdirError
 
@@ -318,6 +320,15 @@ async def save_model(
     (« carto_model_relation_refused ») ; un objet modifié refusé de même
     (« carto_model_object_refused »)."""
     changes = [ObjectChange(o.ref, o.name, o.documentation, o.properties) for o in body.objets]
+    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
+    # Le modèle reste gardé par `cartographie:write` ; les objets qu'il modifie et les
+    # relations qu'il crée suivent en plus le droit sur leur type (ticket e33f145d).
+    await require_drawing_rights(
+        target,
+        await load_kind_rights(conn, user, space_id),
+        [c.ref for c in changes],
+        [str(r.get("type") or "") for r in body.nouvelles_relations if isinstance(r, dict)],
+    )
 
     def write(root: Path) -> dict[str, Any]:
         created, warnings = save_drawing(
@@ -337,7 +348,6 @@ async def save_model(
             "warnings": [problem_payload(p) for p in warnings],
         }
 
-    target = await cartographie_target(conn, crypto, workdir, space_id, branch_id, user)
     try:
         item, revision = await target.write(f"enregistre le modèle {slug}", write)
     except CartographieError as exc:

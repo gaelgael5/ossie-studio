@@ -87,7 +87,7 @@ const CONNECT = {
   },
 }
 
-function setup(locked: string[] = []) {
+function setup(locked: string[] = [], kindRights: unknown = {}) {
   const calls: string[] = []
   vi.stubGlobal(
     'fetch',
@@ -96,6 +96,7 @@ function setup(locked: string[] = []) {
       let body: unknown = {}
       const p = path.split('?')[0]
       if (path === '/api/session') body = { authenticated: true, capabilities: ['cartographie:read', 'cartographie:write'] }
+      else if (path === '/api/spaces/s1/kind-rights') body = kindRights
       else if (p === `${BASE}/modeles/flux`) body = SUMMARY
       else if (p === `${BASE}/modeles/flux/hydrate`) body = HYDRATED
       else if (p === `${BASE}/modeles/flux/outils`) body = { groupes: [] }
@@ -221,6 +222,20 @@ describe('Diagramme d’un modèle avec urban-archimate 0.2.0', () => {
     await user.click(within(dialog).getByRole('checkbox', { name: /Renvoie les statuts/ }))
     await user.click(within(dialog).getByRole('button', { name: 'Afficher dans le diagramme' }))
     expect((await answer)?.relations).toEqual([CONNECT.existantes[0].objet])
+  })
+
+  it('relier sans le droit de créer le type Flux : le type est grisé avec la raison, pas masqué (e33f145d)', async () => {
+    setup([], {
+      defaults: { 'cartographie-objet': ['view', 'create', 'update', 'delete'], 'cartographie-relation': ['create', 'update', 'delete'] },
+      kinds: { 'cartographie-relation:flux': [] },
+    })
+    const diagram = await element()
+    await connect(diagram)
+    const dialog = screen.getByRole('dialog', { name: 'Relier' })
+    const radio = await within(dialog).findByRole('radio', { name: /Flux/ })
+    await waitFor(() => expect(radio).toBeDisabled())
+    expect(radio.closest('label')).toHaveAttribute('title', 'Votre profil ne permet pas de créer ce type.')
+    expect(within(dialog).getByRole('button', { name: 'Créer la relation' })).toBeDisabled()
   })
 
   it('relier puis annuler : rien n’est posé (b7e31e48)', async () => {

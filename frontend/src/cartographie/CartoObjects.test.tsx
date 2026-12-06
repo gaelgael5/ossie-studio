@@ -139,6 +139,8 @@ function setup(
     /** Ce qui verrouille APP-BOUTIQUE (ticket fb3e6ee5) : fiche, type ou extrémité. */
     lock?: { object: boolean; type: boolean; ends: string[]; by: 'object' | 'type' | 'end' | null }
     creationBlocked?: boolean
+    /** Droits par type de la personne sur l'espace (ticket e33f145d) ; absent : la session. */
+    kindRights?: { defaults: Record<string, string[]>; kinds: Record<string, string[]> }
   } = {},
 ) {
   const calls: Call[] = []
@@ -162,6 +164,7 @@ function setup(
         body = { error, error_args: {}, detail: error }
       }
       if (path === '/api/session') body = { authenticated: true, capabilities }
+      else if (path === '/api/spaces/s1/kind-rights') body = options.kindRights ?? {}
       else if (options.refuse === 'objet' && path === `${BASE}/objets` && method === 'POST') refused('draft_conflict')
       else if (options.refuse === 'theme' && path.startsWith(THEMES) && method === 'POST') refused('draft_conflict')
       else if (path === `${THEMES}parcours-client`) body = { slug: 'parcours-client', label: 'Parcours client' }
@@ -340,6 +343,20 @@ describe('Cartographie — verrous du type (ticket 77515264) et de la fiche (tic
     expect(screen.queryByRole('button', { name: 'Modifier l’objet' })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Supprimer/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Verrouiller|Déverrouiller/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Relier/ })).toBeNull()
+  })
+
+  it('« voir + modifier » sur Application seulement : modifier oui, supprimer non, même en lecteur (e33f145d)', async () => {
+    setup('/cartographie/objets/application/APP-BOUTIQUE', {
+      capabilities: ['cartographie:read'],
+      kindRights: {
+        defaults: { 'cartographie-objet': ['view'], 'cartographie-relation': [] },
+        kinds: { 'cartographie-objet:application': ['view', 'update'] },
+      },
+    })
+    expect(await screen.findByRole('button', { name: 'Modifier l’objet' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Supprimer/ })).toBeNull()
+    // Aucun type de relation ne peut être créé : pas de « Relier ».
     expect(screen.queryByRole('button', { name: /Relier/ })).toBeNull()
   })
 

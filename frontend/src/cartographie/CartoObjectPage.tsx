@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { objectProblemLine } from './problemLine'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { BackLink, useOrigin, withOrigin } from '../navigation/origin'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { ConditionState } from '../apiClient'
 import { type HistorySource, HistoryBlock } from './ValueHistory'
 import type {
@@ -24,7 +24,7 @@ import { ErrorList } from '../components/ErrorList'
 import { MarkdownView } from '../components/MarkdownView'
 import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
 import { NoBranchNote } from '../components/NoBranchNote'
-import { useSession } from '../hooks'
+import { CREATE, DELETE, UPDATE, cartoKind, useKindRights } from '../kindRights'
 import { asciiLower } from '../slug'
 import { useWorkspace } from '../workspace'
 import type { FieldProblems } from '../referentiels/ValuePanel'
@@ -118,8 +118,6 @@ export function CartoObjectPage() {
 
 function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branchId: string; objectRef: string }) {
   const { t } = useTranslation()
-  const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
   const isNew = objectRef === ''
   const catalog = useQuery({
     queryKey: ['carto-catalog'],
@@ -141,6 +139,21 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
   })
   const errors = [catalog.error, types.error, objects.error, detail.error].flatMap((e) => (e ? errorMessages(t, e) : []))
   const ready = catalog.data && types.data && objects.data && (isNew || detail.data)
+  // Droits par type (ticket e33f145d) : créer, modifier, supprimer suivent le type de
+  // l'objet (ou de la relation) ; sans réglage par type, c'est `cartographie:write`.
+  const can = useKindRights(spaceId)
+  const relationArchimate = new Set((catalog.data?.types ?? []).filter((ty) => ty.kind === 'relation').map((ty) => ty.name))
+  const spaceTypes = types.data?.types ?? []
+  const kind = detail.data ? cartoKind(detail.data.type, Boolean(detail.data.ends)) : ''
+  const rights: ObjectRights = {
+    canCreateType: (slug) => can(cartoKind(slug, false), CREATE),
+    canDelete: kind !== '' && can(kind, DELETE),
+    canRelate: spaceTypes.some((ty) => relationArchimate.has(ty.archimate) && can(cartoKind(ty.slug, true), CREATE)),
+  }
+  const writable = isNew
+    ? spaceTypes.some((ty) => !relationArchimate.has(ty.archimate) && rights.canCreateType(ty.slug))
+    : kind !== '' && can(kind, UPDATE)
+  const canWrite = writable
   return (
     <main className="stack">
       <ErrorList messages={errors} />
@@ -159,17 +172,27 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
           types={types.data.types}
           objects={objects.data.objects}
           detail={detail.data ?? null}
-          // Sans droit d'écrire : boutons masqués (inchangé). Objet verrouillé (par son
-          // type, ticket 77515264 ; par sa fiche ou une extrémité, ticket fb3e6ee5) : les
-          // boutons restent affichés, désactivés, avec la raison au survol. Deux props
-          // distinctes : fusionner les deux cas cacherait la raison du verrou.
+          // Sans droit d'écrire (droit « modifier » sur le type, ticket e33f145d) : boutons
+          // masqués (inchangé). Objet verrouillé (par son type, ticket 77515264 ; par sa fiche
+          // ou une extrémité, ticket fb3e6ee5) : les boutons restent affichés, désactivés,
+          // avec la raison au survol. Deux props distinctes : fusionner les deux cas cacherait
+          // la raison du verrou.
           readOnly={!canWrite}
           lockedHint={canWrite ? lockHint(t, detail.data ?? null) : null}
+          rights={rights}
         />
       ) : null}
     </main>
   )
 }
+
+/** Ce que les droits par type permettent sur la fiche (ticket e33f145d). */
+interface ObjectRights {
+  canCreateType: (slug: string) => boolean
+  canDelete: boolean
+  canRelate: boolean
+}
+const ALL_RIGHTS: ObjectRights = { canCreateType: () => true, canDelete: true, canRelate: true }
 
 function ObjectEditor({
   spaceId,
@@ -180,6 +203,7 @@ function ObjectEditor({
   detail,
   readOnly,
   lockedHint,
+  rights = ALL_RIGHTS,
 }: {
   spaceId: string
   branchId: string
@@ -191,6 +215,7 @@ function ObjectEditor({
   readOnly: boolean
   /** Objet verrouillé : la raison, au survol des boutons désactivés ; null : libre. */
   lockedHint: string | null
+  rights?: ObjectRights
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -252,7 +277,9 @@ function ObjectEditor({
   // Une relation se crée en reliant deux objets (ticket « Relations ») : pas ici. Une
   // cible créée à la volée : seuls les types que la source peut relier.
   const reachable = relateTargets.data ? new Set(relateTargets.data.types) : null
-  const choosable = types.filter((ty) => !relationArchimate.has(ty.archimate) && (!reachable || reachable.has(ty.slug)))
+  const choosable = types.filter(
+    (ty) => !relationArchimate.has(ty.archimate) && (!reachable || reachable.has(ty.slug)) && rights.canCreateType(ty.slug),
+  )
   const [type, setType] = useState(detail?.type ?? '')
   // Un seul type proposé (souvent : cible créée depuis « Relier », types reliables) : il
   // est choisi d'office (bug 59039146) ; une fois, la personne peut revenir au choix vide.
@@ -499,7 +526,7 @@ function ObjectEditor({
                   onClick={() => setEditing(true)}
                 />
               ) : null}
-              {!isNew && !editing ? (
+              {!isNew && !editing && rights.canDelete ? (
                 <DeleteObject
                   used={used.length + (detail.models?.length ?? 0)}
                   busy={remove.isPending}
@@ -701,7 +728,7 @@ function ObjectEditor({
             <RelationsSection
               catalog={catalog}
               detail={withoutPresented(detail)}
-              onRelate={readOnly ? null : () => setRelating(true)}
+              onRelate={readOnly || !rights.canRelate ? null : () => setRelating(true)}
               lockedHint={lockedHint}
               picked={pickedRelation}
               onPick={setPickedRelation}

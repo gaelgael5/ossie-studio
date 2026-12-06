@@ -12,6 +12,7 @@ import { cartoObjectPath } from './ObjectsTab'
 import { asciiLower } from '../slug'
 import { IconButton, IconLink } from '../components/IconButton'
 import { SplitPane } from '../components/SplitPane'
+import { DELETE, UPDATE, cartoKind, useKindRights } from '../kindRights'
 
 // Onglet « Résumé » d'un type (ticket 7dc220a4) : ses objets, clé et nom ; la ligne
 // cliquée montre à droite la fiche de l'objet (epic « Property grid », ticket 83c2cf15),
@@ -25,13 +26,14 @@ export function TypeObjects({
   spaceId,
   branchId,
   slug,
-  readOnly,
   categories,
 }: {
   spaceId: string
   branchId: string
   slug: string
-  readOnly: boolean
+  /** Le droit de modifier le type : sans effet ici depuis le ticket e33f145d, les objets
+   * suivent les droits par type (`useKindRights`). Gardé pour l'appelant. */
+  readOnly?: boolean
   /** Les catégories du type : les sections de la fiche de l'objet. */
   categories: CartoCategories | null
 }) {
@@ -93,7 +95,13 @@ export function TypeObjects({
     },
   })
   // Version publiée : la liste est en lecture seule même pour qui peut écrire.
-  const writable = !readOnly && objects.data?.readonly === false
+  // Droits par type (ticket e33f145d) : supprimer et modifier suivent le type de la liste,
+  // pas `readOnly` (le droit de modifier le type lui-même, `cartographie:write`).
+  const can = useKindRights(spaceId)
+  const kind = cartoKind(slug, mine.some((o) => o.is_relation))
+  const draftView = objects.data?.readonly === false
+  const writable = draftView && can(kind, DELETE)
+  const editable = draftView && can(kind, UPDATE)
   const shownChecked = shown.filter((o) => checked.has(o.ref)).length
   const allShown = shown.length > 0 && shownChecked === shown.length
   const toggle = (ref: string) =>
@@ -305,7 +313,7 @@ export function TypeObjects({
                     objectRef={selected}
                     typeSlug={slug}
                     categories={categories}
-                    writable={writable}
+                    writable={editable}
                   />
                 )}
               </div>

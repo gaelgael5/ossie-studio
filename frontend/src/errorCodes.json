@@ -703,5 +703,6 @@
   "companion_mcp_oauth_denied",
   "companion_mcp_oauth_state",
   "companion_mcp_oauth_failed",
-  "watch_interval_too_short"
+  "watch_interval_too_short",
+  "kind_forbidden"
 ]

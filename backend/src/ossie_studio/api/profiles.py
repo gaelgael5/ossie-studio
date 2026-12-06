@@ -9,10 +9,21 @@ from pydantic import BaseModel, ConfigDict
 from ossie_studio.api.common import ProfilesRead, ProfilesWrite
 from ossie_studio.audit.service import CREATED, DELETED, UPDATED, audited
 from ossie_studio.authz.catalog import ALL_CAPABILITIES, catalog_payload, is_known_capability
+from ossie_studio.authz.kind_rights import (
+    GENRES,
+    KindRightsInvalidError,
+    audit_lines,
+    carto_kind,
+    clean_kind_rights,
+    genre_of,
+    genres_payload,
+)
+from ossie_studio.cartographie.catalog import catalog
 from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import Profile
 from ossie_studio.oidc.mapping import db_count_mappings_for_profile
+from ossie_studio.profiles.kind_rights import db_known_carto_types
 from ossie_studio.profiles.service import (
     ProfileNameTakenError,
     ProfileNotFoundError,
@@ -42,6 +53,20 @@ class ProfileBody(BaseModel):
     slug: str = ""
     description: str = ""
     capabilities: list[str] = []
+    # Droits par genre (ticket e33f145d) : `{clé: [actions]}`. Absent (None) à la
+    # modification : le réglage en place est gardé — un écran d'avant ne l'efface pas.
+    kind_rights: dict[str, list[str]] | None = None
+
+
+def _clean_kind_rights(raw: dict[str, list[str]] | None) -> dict[str, list[str]] | None:
+    if raw is None:
+        return None
+    try:
+        return clean_kind_rights(raw)
+    except KindRightsInvalidError as exc:
+        raise ApiError(
+            "invalid_request", status_code=400, fields=["kind_rights_invalid"], kind=exc.kind
+        ) from None
 
 
 def _clean_capabilities(capabilities: list[str]) -> list[str]:
@@ -51,6 +76,14 @@ def _clean_capabilities(capabilities: list[str]) -> list[str]:
     # Dédoublonne en gardant l'ordre du catalogue n'est pas requis ; on garde un
     # ensemble stable.
     return sorted(set(capabilities))
+
+
+def _audit_detail(caps: list[str], kinds: dict[str, list[str]]) -> dict[str, object]:
+    # Sans réglage par type, la ligne d'audit reste celle d'avant le ticket e33f145d.
+    detail: dict[str, object] = {"capabilities": sorted(caps)}
+    if kinds:
+        detail["kind_rights"] = audit_lines(kinds)
+    return detail
 
 
 def _payload(profile: Profile, user_count: int) -> dict[str, object]:
@@ -63,6 +96,8 @@ def _payload(profile: Profile, user_count: int) -> dict[str, object]:
         "slug": profile.slug,
         "description": profile.description,
         "capabilities": caps,
+        # Le profil administrateur permet tout : pas de réglage à montrer.
+        "kind_rights": {} if profile.is_admin else profile.kind_rights,
         "is_admin": profile.is_admin,
         "is_default": profile.is_default,
         "user_count": user_count,
@@ -76,7 +111,24 @@ async def list_profiles(conn: ConnDep, _: ProfilesRead) -> dict[str, object]:
     for profile in profiles:
         count = await db_count_users_with_profile(conn, profile.id)
         out.append(_payload(profile, count))
-    return {"profiles": out, "catalog": catalog_payload()}
+    return {"profiles": out, "catalog": catalog_payload(), "genres": genres_payload()}
+
+
+@router.get("/kinds")
+async def list_profile_kinds(conn: ConnDep, _: ProfilesRead) -> dict[str, object]:
+    """Les lignes de la grille des droits par genre (ticket e33f145d), par genre : chaque
+    clé réglable, son libellé et les espaces où elle existe. Pour la cartographie, les
+    types des branches publiées de tous les espaces, lus dans l'index ; un réglage dont le
+    type n'y est plus est signalé orphelin par l'écran, jamais refusé ni effacé. Le ticket
+    6aee9bd6 ajoute ici les lignes de ses genres (`kinds` par genre), sans toucher à l'écran."""
+    rows: dict[str, list[dict[str, object]]] = {g: [] for g in GENRES}
+    for item in await db_known_carto_types(conn):
+        base = catalog().get(str(item["archimate"]))
+        kind = carto_kind(str(item["slug"]), base is not None and base.is_relation)
+        rows[genre_of(kind)].append(
+            {"kind": kind, "label": item["title"], "spaces": item["spaces"]}
+        )
+    return {"genres": [{**g, "kinds": rows[str(g["genre"])]} for g in genres_payload()]}
 
 
 @router.post("", status_code=201)
@@ -87,6 +139,7 @@ async def create_profile(
     if not name:
         raise ApiError("invalid_request", status_code=400, fields=["profile_name_required"])
     caps = _clean_capabilities(body.capabilities)
+    kinds = _clean_kind_rights(body.kind_rights) or {}
     slug = body.slug.strip()
     if slug and not is_valid_slug(slug):
         raise ApiError("invalid_request", status_code=400, fields=["profile_slug_invalid"])
@@ -94,9 +147,15 @@ async def create_profile(
         slug = await free_slug(conn, "profiles", slugify(name, fallback="profil"))
     try:
         async with audited(
-            conn, user, CREATED, "profile", detail={"capabilities": sorted(caps)}
+            conn,
+            user,
+            CREATED,
+            "profile",
+            detail=_audit_detail(caps, kinds),
         ) as entry:
-            profile = await db_create_profile(conn, name, body.description.strip(), caps, slug)
+            profile = await db_create_profile(
+                conn, name, body.description.strip(), caps, slug, kinds
+            )
             entry.target(profile.id, profile.name)
     except ProfileSlugTakenError:
         raise ApiError("profile_slug_taken", status_code=409, slug=slug) from None
@@ -127,6 +186,7 @@ async def duplicate_profile(
                     source.description,
                     caps,
                     await db_free_profile_slug(conn, f"{source.slug or 'profil'}-copie"),
+                    {} if source.is_admin else source.kind_rights,
                 )
                 entry.target(copy.id, copy.name)
             break
@@ -153,12 +213,13 @@ async def update_profile(
     if not name:
         raise ApiError("invalid_request", status_code=400, fields=["profile_name_required"])
     caps = _clean_capabilities(body.capabilities)
+    cleaned = _clean_kind_rights(body.kind_rights)
+    kinds = source.kind_rights if cleaned is None else cleaned
+    detail = _audit_detail(caps, kinds)
     try:
-        async with audited(
-            conn, user, UPDATED, "profile", profile_id, name, {"capabilities": sorted(caps)}
-        ):
+        async with audited(conn, user, UPDATED, "profile", profile_id, name, detail):
             profile = await db_update_profile(
-                conn, profile_id, name, body.description.strip(), caps
+                conn, profile_id, name, body.description.strip(), caps, kinds
             )
     except ProfileNameTakenError:
         raise ApiError("profile_name_taken", status_code=409, name=name) from None

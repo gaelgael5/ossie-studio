@@ -2000,6 +2000,29 @@ export const en = {
     setDefault: 'Set as default',
     noAccessYet:
       'You do not have access to any function yet. An administrator must assign you a profile.',
+    // Per-type rights in a team profile (ticket e33f145d).
+    kindRightsHeading: 'Rights per type',
+    kindRightsIntro:
+      'Refines the map capabilities type by type. Only applies when this profile is carried by a team (not as a personal profile). A row left unset follows the capabilities checked above; a set row states exactly what is allowed on that type. Across teams, rights add up.',
+    kindRightsNoType: 'No type in the published spaces.',
+    kindRightsColType: 'Type',
+    kindRightsColSet: 'Set',
+    kindRightsSetAria: 'Set the rights on {{type}}',
+    kindRightsActionAria: '{{action}}: {{type}}',
+    kindRightsInherited: 'Follows the profile capabilities: check “Set” to choose.',
+    kindRightsOrphans: 'Settings whose type no longer exists in any published space: they are ignored.',
+    kindRightsOrphanRemove: 'Remove',
+    kindGestureNoRight: 'Your profile does not allow creating this type.',
+    kindGenre: {
+      'cartographie-objet': 'Map: object types',
+      'cartographie-relation': 'Map: relationship types',
+    },
+    kindAction: {
+      view: 'View',
+      create: 'Create',
+      update: 'Edit',
+      delete: 'Delete',
+    },
     capabilitiesHeading: 'Capabilities',
     profileNoAccess: 'This profile grants access to nothing.',
     capRead: 'View',
@@ -2205,6 +2228,7 @@ export const en = {
       level_order_invalid: 'The order must contain each level of the scheme exactly once.',
       profile_name_required: 'The profile name is required.',
       capability_unknown: 'An unknown capability was provided.',
+      kind_rights_invalid: 'A per-type right is malformed.',
     },
 
     // Application shell and Governance pages (mockups 2026-11-18).
@@ -4055,6 +4079,7 @@ export const en = {
     cartoBulkKept_in_use: 'used by a relation',
     cartoBulkKept_in_model: 'retained by a model',
     cartoBulkKept_not_found: 'not found',
+    cartoBulkKept_forbidden: 'no right to delete this type',
     cartoTypeObjectActions: 'Actions',
     cartoTypeTab_summary: 'Summary',
     cartoTypeTab_properties: 'Properties',
@@ -6979,6 +7004,7 @@ export const en = {
         'The server did not return a readable response (status {{status}}), probably because it did not answer in time. The operation may have succeeded: check before trying again.',
       server_unreachable: 'The server could not be reached (network failure). The operation may have succeeded: check before trying again.',
       forbidden: 'Access denied.',
+      kind_forbidden: 'Your profile does not allow this action ({{action}}) on this type ({{kind}}).',
       unauthenticated: 'You must be signed in.',
       not_found: 'Not found.',
       invalid_request: 'Invalid request.',

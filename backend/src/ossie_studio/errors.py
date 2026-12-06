@@ -747,6 +747,9 @@ ERROR_CODES: tuple[str, ...] = (
     "companion_mcp_oauth_failed",
     # Surveillance des branches (ticket ccb505f1) : intervalle sous le minimum.
     "watch_interval_too_short",
+    # Droits par genre (ticket e33f145d) : l'action n'est pas permise sur ce type par le
+    # réglage d'un profil (`kind` : `cartographie-objet:application`…, `action`).
+    "kind_forbidden",
 )
 
 

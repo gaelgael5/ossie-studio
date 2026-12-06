@@ -39,6 +39,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_urban_class_mount.py",
         "test_relation_profiles.py",
         "test_validation_carto_models.py",
+        "test_kind_rights_cartographie.py",
     ),
     "domaines": (
         "test_domain_*.py",
@@ -133,6 +134,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_agent_account.py",
         "test_audit.py",
         "test_profiles.py",
+        "test_kind_rights.py",
         "test_app_settings.py",
     ),
     "publication-brouillon": (

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { UPDATE, cartoKind, useKindRights } from '../kindRights'
 import { Link } from 'react-router-dom'
 import { api } from '../apiClient'
 import type { CartoEnd, CartoLinkChoices, CartoObjectDetail } from '../apiClient'
@@ -96,6 +97,7 @@ export function ModelInspector({
   onInvalid: (ref: string, invalid: boolean) => void
 }) {
   const { t } = useTranslation()
+  const can = useKindRights(spaceId)
   const object = selection?.cle && (selection.kind === 'node' || selection.kind === 'connection')
   if (!object) return <ModelSummary model={model} />
   if (!objectRef) return <p className="empty-note">{t('pgInspNewRelation', { key: selection.cle })}</p>
@@ -106,7 +108,9 @@ export function ModelInspector({
       branchId={branchId}
       objectRef={objectRef}
       edit={edits.get(objectRef)}
-      readOnly={readOnly}
+      // Droit « modifier » sur le type de l'objet ou de la relation (ticket e33f145d) : sans
+      // lui, l'inspecteur reste en lecture (le serveur refuserait l'enregistrement).
+      readOnly={readOnly || !can(cartoKind(objectRef.split('/')[0], selection.kind === 'connection'), UPDATE)}
       refusal={refusal?.key === objectRef ? refusal : null}
       onEdit={(edit) => onEdit(objectRef, edit)}
       onInvalid={(invalid) => onInvalid(objectRef, invalid)}

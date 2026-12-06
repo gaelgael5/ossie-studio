@@ -2006,6 +2006,29 @@ export const fr = {
     setDefault: 'Définir par défaut',
     noAccessYet:
       'Vous n’avez accès à aucune fonction pour l’instant. Un administrateur doit vous attribuer un profil.',
+    // Droits par type dans un profil d'équipe (ticket e33f145d).
+    kindRightsHeading: 'Droits par type',
+    kindRightsIntro:
+      "Affine les capacités de la cartographie type par type. Ne s'applique que lorsque ce profil est porté par une équipe (pas en profil personnel). Une ligne non réglée suit les capacités cochées ci-dessus ; une ligne réglée dit exactement ce qui est permis sur ce type. Entre plusieurs équipes, les droits s'additionnent.",
+    kindRightsNoType: 'Aucun type dans les espaces publiés.',
+    kindRightsColType: 'Type',
+    kindRightsColSet: 'Réglé',
+    kindRightsSetAria: 'Régler les droits sur {{type}}',
+    kindRightsActionAria: '{{action}} : {{type}}',
+    kindRightsInherited: 'Suit les capacités du profil : cochez « Réglé » pour choisir.',
+    kindRightsOrphans: "Réglages dont le type n'existe plus dans aucun espace publié : ils sont ignorés.",
+    kindRightsOrphanRemove: 'Retirer',
+    kindGestureNoRight: "Votre profil ne permet pas de créer ce type.",
+    kindGenre: {
+      'cartographie-objet': "Cartographie : types d'objet",
+      'cartographie-relation': 'Cartographie : types de relation',
+    },
+    kindAction: {
+      view: 'Voir',
+      create: 'Créer',
+      update: 'Modifier',
+      delete: 'Supprimer',
+    },
     capabilitiesHeading: 'Capacités',
     profileNoAccess: 'Ce profil ne donne accès à rien.',
     capRead: 'Consulter',
@@ -2212,6 +2235,7 @@ export const fr = {
       level_order_invalid: 'L’ordre doit contenir chaque niveau du schéma une seule fois.',
       profile_name_required: 'Le nom du profil est obligatoire.',
       capability_unknown: 'Une capacité inconnue a été fournie.',
+      kind_rights_invalid: 'Un droit par type est mal formé.',
     },
 
     // Shell d'application et pages Gouvernance (maquettes du 18/11/2026).
@@ -4065,6 +4089,7 @@ export const fr = {
     cartoBulkKept_in_use: 'utilisé par une relation',
     cartoBulkKept_in_model: 'retenu par un modèle',
     cartoBulkKept_not_found: 'introuvable',
+    cartoBulkKept_forbidden: 'pas le droit de supprimer ce type',
     cartoTypeObjectActions: 'Actions',
     cartoTypeTab_summary: 'Résumé',
     cartoTypeTab_properties: 'Propriétés',
@@ -6995,6 +7020,7 @@ export const fr = {
         'Le serveur n’a pas rendu de réponse lisible (statut {{status}}), sans doute parce qu’il n’a pas répondu à temps. L’opération a pu aboutir : vérifiez avant de recommencer.',
       server_unreachable: 'Le serveur n’a pas pu être joint (coupure réseau). L’opération a pu aboutir : vérifiez avant de recommencer.',
       forbidden: 'Accès refusé.',
+      kind_forbidden: 'Votre profil ne permet pas cette action ({{action}}) sur ce type ({{kind}}).',
       unauthenticated: 'Vous devez être connecté.',
       not_found: 'Introuvable.',
       invalid_request: 'Requête invalide.',
