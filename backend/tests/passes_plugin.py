@@ -17,9 +17,10 @@ Le tout vit dans pytest lui-même, et non dans un script qui lancerait pytest de
 commande (critères 6 et 10). Option ``--base-neuve`` : l'ancien comportement (base neuve
 pour chaque test, une seule passe), pour chercher la cause d'un test rattrapé.
 
-Pour le passage en parallèle (ticket 131ead21) : la mise de côté se fait dans le
-rapport de chaque test, donc aussi dans un lanceur ; la deuxième passe et le résultat
-seront à faire une fois, côté chef d'orchestre, à partir des rapports « mis de côté ».
+Passage en parallèle (ticket 131ead21, ``tests/parallel_plugin.py``) : chaque lanceur
+de pytest-xdist met de côté dans ses propres rapports ; le chef d'orchestre les reçoit,
+tient les listes, fait la deuxième passe lui-même (seul, après les lanceurs) et écrit le
+résultat. Un lanceur ne fait ni deuxième passe ni résultat.
 """
 
 from __future__ import annotations
@@ -48,6 +49,9 @@ class _Passes:
     template: str | None = None
     template_built_seconds: float | None = None
     working: Any = None  # tests.databases.WorkingDatabase (pas d'import : plugin sans base)
+    # Chef d'orchestre de pytest-xdist : ce que chaque lanceur a rendu en partant
+    # (``parallel_plugin.worker_summary``), pour le résultat.
+    workers: list[dict[str, Any]] = field(default_factory=list)
 
 
 _STATE = pytest.StashKey[_Passes]()
@@ -55,6 +59,16 @@ _STATE = pytest.StashKey[_Passes]()
 
 def state(config: pytest.Config) -> _Passes:
     return config.stash[_STATE]
+
+
+def is_worker(config: pytest.Config) -> bool:
+    """Ce processus est-il un lanceur de pytest-xdist (et non le chef d'orchestre) ?
+
+    Lu sur la configuration et non sur ``PYTEST_XDIST_WORKER`` : cette variable est
+    héritée par les pytest lancés par un test (``test_db_passes.py``), qui ne sont pas
+    des lanceurs.
+    """
+    return hasattr(config, "workerinput")
 
 
 def wants_fresh_database(request: pytest.FixtureRequest) -> bool:
@@ -101,12 +115,9 @@ def pytest_runtest_makereport(
         return report
     if report.failed:
         # Ni succès ni échec pour pytest : le test est rejoué à la deuxième passe. Une
-        # erreur à la préparation, au test ou au nettoyage compte pareil.
-        passes.first_errors.setdefault(item.nodeid, f"--- {report.when} ---\n{report.longreprtext}")
-        crash = getattr(report.longrepr, "reprcrash", None)
-        passes.first_crash.setdefault(
-            item.nodeid, getattr(crash, "message", "") or report.longreprtext[-200:]
-        )
+        # erreur à la préparation, au test ou au nettoyage compte pareil. L'erreur est
+        # relevée à la réception du rapport (``_record``) : en parallèle, c'est le chef
+        # d'orchestre qui la reçoit, pas ce processus.
         report.outcome = "rerun"  # type: ignore[assignment]
     return report
 
@@ -124,8 +135,12 @@ def pytest_report_teststatus(
 def pytest_runtestloop(session: pytest.Session) -> Generator[None, object, object]:
     result = yield
     passes = state(session.config)
-    aside = [item for item in session.items if item.nodeid in passes.first_errors]
-    if not aside or session.shouldfail or session.shouldstop:
+    if is_worker(session.config):
+        return result  # la deuxième passe est celle du chef d'orchestre
+    if not passes.first_errors or session.shouldfail or session.shouldstop:
+        return result
+    aside = _items_set_aside(session, passes)
+    if not aside:
         return result
     passes.second_pass = True
     reporter = session.config.pluginmanager.get_plugin("terminalreporter")
@@ -143,8 +158,32 @@ def pytest_runtestloop(session: pytest.Session) -> Generator[None, object, objec
     return result
 
 
+def _items_set_aside(session: pytest.Session, passes: _Passes) -> list[pytest.Item]:
+    """Les tests mis de côté, prêts à rejouer ici.
+
+    Sans lanceurs, ils sont dans ``session.items``. Avec pytest-xdist, le chef
+    d'orchestre n'a rien collecté (les lanceurs l'ont fait) : il collecte alors les seuls
+    fichiers concernés et y retrouve les tests par leur identifiant. Un test introuvable
+    reste « mis de côté mais pas rejoué », ce qui fait échouer le lancement.
+    """
+    items = session.items
+    if not items:
+        root = session.config.rootpath
+        files = sorted({str(root / nodeid.split("::")[0]) for nodeid in passes.first_errors})
+        items = session.perform_collect(files)
+    by_id = {item.nodeid: item for item in items}
+    return [by_id[n] for n in passes.first_errors if n in by_id]
+
+
 def _record(config: pytest.Config, report: pytest.TestReport) -> None:
     passes = state(config)
+    if not passes.second_pass and report.outcome == "rerun":
+        text = report.longreprtext
+        passes.first_errors.setdefault(report.nodeid, f"--- {report.when} ---\n{text}")
+        crash = getattr(report.longrepr, "reprcrash", None)
+        # Sans erreur structurée (lanceur mort : un simple texte), sa dernière ligne.
+        last = (text.strip().splitlines() or [""])[-1][-200:]
+        passes.first_crash.setdefault(report.nodeid, getattr(crash, "message", "") or last)
     if passes.second_pass:
         passes.second_seen.add(report.nodeid)
         if report.failed:
@@ -168,6 +207,29 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     session.config.pluginmanager.register(_Recorder(session.config), "ossie-passes-recorder")
 
 
+def local_db_summary(passes: _Passes) -> dict[str, Any] | None:
+    """Base modèle et base de travail de ce processus, sous une forme transmissible
+    d'un lanceur au chef d'orchestre (types simples) ; None s'il n'en a pas eu."""
+    working = passes.working
+    if working is None:
+        return None
+    return {
+        "template": passes.template,
+        "built_seconds": passes.template_built_seconds,
+        "name": ", ".join(working.copies),
+        "resets": working.resets,
+        "rebuilt": working.rebuilt,
+        "rebuilt_after": list(working.rebuilt_after),
+    }
+
+
+def _db_summaries(passes: _Passes) -> list[dict[str, Any]]:
+    """Une entrée par base de travail du lancement : celle de ce processus, ou une par
+    lanceur (le chef d'orchestre n'en a pas : il ne joue que la deuxième passe)."""
+    local = local_db_summary(passes)
+    return [*passes.workers, *([local] if local else [])]
+
+
 def _first_passed(passes: _Passes) -> list[str]:
     # Un test réussi puis tombé à son nettoyage est mis de côté : pas dans cette liste.
     return [n for n in passes.first_passed if n not in passes.first_errors]
@@ -183,6 +245,8 @@ def _lists(passes: _Passes) -> tuple[list[str], list[str], list[str]]:
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     passes = state(session.config)
+    if is_worker(session.config):
+        return  # listes, garde-fou et fichier de résultat : chez le chef d'orchestre
     _, _, never_rerun = _lists(passes)
     # Garde-fou : un test mis de côté et jamais rejoué (lancement arrêté avant la
     # deuxième passe) ne doit pas laisser croire à un succès.
@@ -208,9 +272,10 @@ def _write_result(config: pytest.Config, passes: _Passes) -> None:
         lines += never_rerun
     if not passes.first_errors:
         lines += ["", "Deuxième passe non lancée : aucun test n'a échoué à la première passe."]
-    if passes.working is not None and passes.working.rebuilt_after:
+    rebuilt_after = [h for db in _db_summaries(passes) for h in db["rebuilt_after"]]
+    if rebuilt_after:
         lines += ["", "## Base de travail recopiée du modèle après ces tests"]
-        lines += passes.working.rebuilt_after
+        lines += rebuilt_after
     if passes.first_errors:
         lines += ["", "## Erreurs de la première passe"]
         for nodeid, text in passes.first_errors.items():
@@ -231,20 +296,7 @@ def pytest_terminal_summary(
         return
     rescued, failed_twice, never_rerun = _lists(passes)
     tr.write_sep("=", "Deux passes : résultat")
-    if passes.template is not None:
-        built = (
-            f"construite en {passes.template_built_seconds:.1f} s"
-            if passes.template_built_seconds is not None
-            else "reprise d'un lancement précédent"
-        )
-        tr.write_line(f"Base modèle {passes.template} : {built}")
-    if passes.working is not None:
-        tr.write_line(
-            f"Base de travail : vidée {passes.working.resets} fois, recopiée du modèle "
-            f"{passes.working.rebuilt} fois (schéma modifié par un test, ou vidage impossible)"
-        )
-        for holder in passes.working.rebuilt_after:
-            tr.write_line(f"  recopiée après {holder}")
+    _write_databases(tr, _db_summaries(passes))
     tr.write_line(f"Réussis à la première passe : {len(_first_passed(passes))}")
     if not passes.first_errors:
         tr.write_line("Deuxième passe non lancée : aucun test n'a échoué à la première passe.")
@@ -265,3 +317,21 @@ def pytest_terminal_summary(
     tr.write_line(
         f"Listes complètes et erreurs de la première passe : {config.rootpath / RESULT_FILE}"
     )
+
+
+def _write_databases(tr: pytest.TerminalReporter, dbs: list[dict[str, Any]]) -> None:
+    if not dbs:
+        return
+    built = [db["built_seconds"] for db in dbs if db["built_seconds"] is not None]
+    how = f"construite en {max(built):.1f} s" if built else "reprise d'un lancement précédent"
+    tr.write_line(f"Base modèle {dbs[0]['template']} : {how}")
+    if len(dbs) > 1:
+        # Une ligne par lanceur, avec le nom de sa base : on voit qu'aucune n'est partagée.
+        tr.write_line(f"{len(dbs)} lanceurs, une base de travail chacun :")
+    for db in dbs:
+        tr.write_line(
+            f"Base de travail {db['name']} : vidée {db['resets']} fois, recopiée du modèle "
+            f"{db['rebuilt']} fois (schéma modifié par un test, ou vidage impossible)"
+        )
+        for holder in db["rebuilt_after"]:
+            tr.write_line(f"  recopiée après {holder}")
