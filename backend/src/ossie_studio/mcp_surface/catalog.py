@@ -20,6 +20,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
+from ossie_studio.authz.kind_rights import ASSET, CREATE, DELETE, REVIEW, UPDATE
+
 Access = Literal["read", "write"]
 
 
@@ -42,6 +44,11 @@ class Primitive:
     # cadrage de l'epic « Compagnons » (Gael, 02/12/2026). Aucune primitive ne
     # publie aujourd'hui ; le drapeau rend la règle vraie le jour où il en viendra une.
     publishes: bool = False
+    # (clé de genre, action) des droits par genre (ticket 6aee9bd6, `authz/kind_rights.py`) :
+    # sur un espace, `authorize` décide par `KindRights.allows`, dont le repli est
+    # `capability` — sans réglage par genre, rien ne change ; avec, la primitive suit le
+    # même droit que la route de l'écran équivalent.
+    kind: tuple[str, str] | None = None
 
 
 # L'ordre fixe l'affichage. Une primitive ajoutée ici n'est donnée à aucun
@@ -243,6 +250,7 @@ CATALOG: tuple[Primitive, ...] = (
             "the last collection. head_sha is the published head: give it to apply_review, "
             "refused with review_stale if the published branch moved since."
         ),
+        kind=(ASSET, REVIEW),
     ),
     # --- Écriture : curation (toujours dans le brouillon de la personne)
     Primitive(
@@ -256,6 +264,7 @@ CATALOG: tuple[Primitive, ...] = (
         ),
         person_only=True,
         idempotent=True,
+        kind=(ASSET, CREATE),
     ),
     Primitive(
         id="remove_asset",
@@ -268,6 +277,7 @@ CATALOG: tuple[Primitive, ...] = (
         person_only=True,
         destructive=True,
         idempotent=True,
+        kind=(ASSET, DELETE),
     ),
     Primitive(
         id="enrich_asset",
@@ -281,6 +291,7 @@ CATALOG: tuple[Primitive, ...] = (
         ),
         person_only=True,
         idempotent=True,
+        kind=(ASSET, UPDATE),
     ),
     Primitive(
         id="refresh_assets",
@@ -292,6 +303,7 @@ CATALOG: tuple[Primitive, ...] = (
             "ones): structure from the raw, enrichment kept. Written to the user's draft."
         ),
         person_only=True,
+        kind=(ASSET, UPDATE),
     ),
     Primitive(
         id="apply_review",
@@ -308,6 +320,7 @@ CATALOG: tuple[Primitive, ...] = (
         ),
         person_only=True,
         destructive=True,
+        kind=(ASSET, REVIEW),
     ),
     # --- Sources (lectures, puis écritures dans le brouillon de la personne)
     Primitive(

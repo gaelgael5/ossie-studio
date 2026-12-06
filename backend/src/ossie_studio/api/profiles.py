@@ -23,7 +23,7 @@ from ossie_studio.deps import ConnDep
 from ossie_studio.errors import ApiError
 from ossie_studio.models import Profile
 from ossie_studio.oidc.mapping import db_count_mappings_for_profile
-from ossie_studio.profiles.kind_rights import db_known_carto_types
+from ossie_studio.profiles.kind_rights import db_known_carto_types, fixed_kind_rows
 from ossie_studio.profiles.service import (
     ProfileNameTakenError,
     ProfileNotFoundError,
@@ -119,9 +119,10 @@ async def list_profile_kinds(conn: ConnDep, _: ProfilesRead) -> dict[str, object
     """Les lignes de la grille des droits par genre (ticket e33f145d), par genre : chaque
     clé réglable, son libellé et les espaces où elle existe. Pour la cartographie, les
     types des branches publiées de tous les espaces, lus dans l'index ; un réglage dont le
-    type n'y est plus est signalé orphelin par l'écran, jamais refusé ni effacé. Le ticket
-    6aee9bd6 ajoute ici les lignes de ses genres (`kinds` par genre), sans toucher à l'écran."""
+    type n'y est plus est signalé orphelin par l'écran, jamais refusé ni effacé. Domaine,
+    dataset, asset et types de diagramme (ticket 6aee9bd6) : `fixed_kind_rows`."""
     rows: dict[str, list[dict[str, object]]] = {g: [] for g in GENRES}
+    rows.update(fixed_kind_rows())
     for item in await db_known_carto_types(conn):
         base = catalog().get(str(item["archimate"]))
         kind = carto_kind(str(item["slug"]), base is not None and base.is_relation)

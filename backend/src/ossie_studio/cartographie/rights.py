@@ -25,6 +25,7 @@ from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.cartographie.model import parse_type, split_ref, type_path
 from ossie_studio.cartographie.service import CartographieTarget
 from ossie_studio.errors import ApiError
+from ossie_studio.profiles.kind_guard import kind_refusal
 from ossie_studio.slugs import is_valid_slug
 
 
@@ -50,11 +51,8 @@ def kinds_of(root: Path, type_slugs: Iterable[str]) -> dict[str, str]:
 
 
 def refusal(rights: KindRights, kind: str, action: str) -> ApiError:
-    """Refus nommé quand un profil règle ce type ; sinon le refus d'avant (`forbidden`),
-    pour qu'un profil sans réglage par type se comporte exactement comme avant."""
-    if rights.names(kind):
-        return ApiError("kind_forbidden", status_code=403, kind=kind, action=action)
-    return ApiError("forbidden", status_code=403)
+    """Le refus commun à tous les genres (`profiles/kind_guard.py`)."""
+    return kind_refusal(rights, kind, action)
 
 
 async def carto_kinds(

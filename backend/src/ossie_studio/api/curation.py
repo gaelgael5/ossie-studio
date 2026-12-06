@@ -9,17 +9,15 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
 from ossie_studio.api.branches import space_credentials
-from ossie_studio.api.common import (
-    CurationRead,
-    CurationReview,
-    CurationRules,
-    CurationWrite,
-)
+from ossie_studio.api.common import CurationAccess, CurationRead
+from ossie_studio.authz.kind_rights import ASSET, CREATE, DELETE, REVIEW, RULES, UPDATE
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.models import GitSpace, User
+from ossie_studio.profiles.kind_guard import kind_refusal, require_kind
+from ossie_studio.profiles.kind_rights import load_kind_rights
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources import curation_actions
 from ossie_studio.sources.collect_core import RAW_DIR
@@ -46,7 +44,7 @@ from ossie_studio.sources.curation_actions import (
     domain_changes,
 )
 from ossie_studio.sources.manifest import ManifestError
-from ossie_studio.sources.paths import is_valid_source_slug, source_rel_dir
+from ossie_studio.sources.paths import is_valid_source_slug, safe_assets_path, source_rel_dir
 from ossie_studio.sources.raw_reads import db_raw_docs, db_raw_schemas
 from ossie_studio.sources.tri import TRI_KINDS, TRI_TARGETS
 from ossie_studio.spaces.branch_service import db_get_branch
@@ -317,12 +315,13 @@ async def enrich_source_asset(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
     body: EnrichBody,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, ASSET, UPDATE)
     _check(slug, body.path)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
@@ -362,7 +361,7 @@ async def certify_source_asset(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
@@ -370,6 +369,7 @@ async def certify_source_asset(
 ) -> dict[str, object]:
     """Assigner un niveau à un asset : « Curation : modifier » suffit pour un niveau
     ouvert ; un niveau restreint demande aussi « Gouvernance : certifier »."""
+    await require_kind(conn, user, space_id, ASSET, UPDATE)
     _check(slug, body.path)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
@@ -400,7 +400,7 @@ async def classify_source_asset(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
@@ -409,6 +409,7 @@ async def classify_source_asset(
     """Classer l'asset et ses champs : écrit dans son `.extend.yaml` (clé
     `classification`), un commit dans le brouillon. Capacité « Curation :
     modifier », comme l'enrichissement."""
+    await require_kind(conn, user, space_id, ASSET, UPDATE)
     _check(slug, body.path)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
@@ -437,15 +438,31 @@ async def retain_source_asset(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
     body: RetainBody,
 ) -> dict[str, object]:
+    # Retenir un objet pas encore retenu crée l'asset ; sur un asset retenu, choisir ses
+    # champs (l'œil de l'explorateur raw) le modifie (ticket 6aee9bd6). Premier refus sans
+    # rien lire si aucune des deux n'est permise, puis l'action exacte une fois l'état lu.
+    rights = await load_kind_rights(conn, user, space_id)
+    if not (rights.allows(ASSET, CREATE) or rights.allows(ASSET, UPDATE)):
+        raise kind_refusal(rights, ASSET, CREATE)
     _check(slug, body.path)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
+    try:
+        retained = await workdir.read_branch(
+            space.id, branch_slug, space.repo_url, username, token,
+            lambda wc: (safe_assets_path(wc, slug) / body.path).is_file(),
+        )  # fmt: skip
+    except WorkdirError as exc:
+        raise _workdir_error(exc) from None
+    action = UPDATE if retained else CREATE
+    if not rights.allows(ASSET, action):
+        raise kind_refusal(rights, ASSET, action)
     try:
         result = await curation_actions.retain(
             _target(workdir, space, branch_slug, username, token, user),
@@ -472,7 +489,7 @@ async def retain_source_assets(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
@@ -480,6 +497,7 @@ async def retain_source_assets(
 ) -> dict[str, object]:
     """Retenir plusieurs objets d'une source en un commit (« créer un asset avec
     ses enfants » depuis l'explorateur raw)."""
+    await require_kind(conn, user, space_id, ASSET, CREATE)
     if not body.paths:
         raise ApiError("curation_path_invalid", status_code=400)
     for path in body.paths:
@@ -508,12 +526,13 @@ async def remove_source_asset(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
     body: RemoveBody,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, ASSET, DELETE)
     _check(slug, body.path)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
@@ -532,12 +551,13 @@ async def refresh_source_assets(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
     body: RefreshBody,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, ASSET, UPDATE)
     if not is_valid_source_slug(slug):
         raise ApiError("curation_path_invalid", status_code=400)
     if body.paths is not None and not all(is_schema_file(p) for p in body.paths):
@@ -564,11 +584,12 @@ async def get_source_rules(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    _: CurationRules,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, ASSET, RULES)
     if not is_valid_source_slug(slug):
         raise ApiError("curation_path_invalid", status_code=400)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
@@ -592,12 +613,13 @@ async def set_source_rules(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationRules,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
     body: RulesBody,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, ASSET, RULES)
     if not is_valid_source_slug(slug):
         raise ApiError("curation_path_invalid", status_code=400)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
@@ -647,11 +669,12 @@ async def get_source_review(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationReview,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, ASSET, REVIEW)
     if not is_valid_source_slug(slug):
         raise ApiError("curation_path_invalid", status_code=400)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
@@ -681,12 +704,13 @@ async def apply_source_review(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationReview,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
     body: ReviewApplyBody,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, ASSET, REVIEW)
     if not is_valid_source_slug(slug) or not _SHA_RE.match(body.head_sha):
         raise ApiError("curation_path_invalid", status_code=400)
     field_paths = [r.path for r in (*body.apply_fields, *body.take_fields, *body.remove_fields)]
@@ -734,12 +758,13 @@ async def get_source_review_history(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    _: CurationReview,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
     path: str,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, ASSET, REVIEW)
     _check(slug, path)
     branch_slug = await _branch_slug(conn, space_id, branch_id)
     space, username, token = await space_credentials(conn, crypto, space_id)
@@ -763,13 +788,14 @@ async def get_source_raw_at(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    _: CurationReview,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     slug: str,
     path: str,
     sha: str,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, ASSET, REVIEW)
     _check(slug, path)
     if not _SHA_RE.match(sha):
         raise ApiError("curation_path_invalid", status_code=400)

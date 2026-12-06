@@ -44,6 +44,7 @@ BLOCKS: dict[str, tuple[str, ...]] = {
     "domaines": (
         "test_domain_*.py",
         "test_domains*.py",
+        "test_kind_rights_curation.py",
         "test_definitions*.py",
         "test_glossary_matching.py",
         "test_property_*.py",

@@ -21,7 +21,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ossie_studio.api.branches import space_credentials
 from ossie_studio.api.cartographie import api_error as carto_api_error
-from ossie_studio.api.common import CurationRead, CurationWrite
+from ossie_studio.api.common import CurationAccess, CurationRead
+from ossie_studio.authz.diagram_types import CLASSES
+from ossie_studio.authz.kind_rights import CREATE, DATASET, DELETE, DOMAIN, UPDATE, diagram_kind
 from ossie_studio.cartographie.errors import CartographieError
 from ossie_studio.crypto import CryptoService
 from ossie_studio.deps import ConnDep, get_crypto, get_draft_workdir
@@ -55,6 +57,7 @@ from ossie_studio.domains.metrics import MetricInput, delete_metric, save_metric
 from ossie_studio.drafts.workdir import DraftWorkdir
 from ossie_studio.errors import ApiError
 from ossie_studio.models import GitSpace
+from ossie_studio.profiles.kind_guard import kind_refusal, require_kind
 from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.curation_assets import read_assets
 from ossie_studio.sources.explorer import DEFAULT_MODE
@@ -338,6 +341,10 @@ class _Taken(Exception):
     pass
 
 
+class _DomainCreateRefused(Exception):
+    pass
+
+
 class _NeedsConfirm(Exception):
     def __init__(self, impacts: list[Impact]) -> None:
         super().__init__("confirm")
@@ -478,11 +485,12 @@ async def create_branch_domain(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     body: DomainCreate,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, CREATE)
     name = body.name.strip()
     if not is_valid_domain_name(name):
         raise ApiError("domain_name_invalid", status_code=400, detail=name)
@@ -560,12 +568,13 @@ async def edit_branch_domain(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     body: DomainEdit,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     edited: list[Domain] = []
 
@@ -591,11 +600,12 @@ async def delete_branch_domain(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
 ) -> None:
+    await require_kind(conn, user, space_id, DOMAIN, DELETE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
 
     def write(root: Path) -> None:
@@ -614,7 +624,7 @@ async def remove_domain_dataset(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -622,6 +632,7 @@ async def remove_domain_dataset(
 ) -> None:
     """Retire un dataset du domaine (ses relations et références avec lui) ;
     l'asset reste retenu dans la Curation."""
+    await require_kind(conn, user, space_id, DATASET, DELETE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
 
     def write(root: Path) -> None:
@@ -723,13 +734,14 @@ async def create_manual_dataset(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     body: ManualDatasetBody,
 ) -> dict[str, object]:
     """Crée un dataset à la main, sans lien avec raw (ticket 1c68a20a)."""
+    await require_kind(conn, user, space_id, DATASET, CREATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     return await _save_manual(ctx, user.email, name, body, None)
 
@@ -739,7 +751,7 @@ async def edit_manual_dataset(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -749,6 +761,10 @@ async def edit_manual_dataset(
     """Modifie un dataset manuel. Un dataset dérivé ne peut qu'être renommé (ticket
     a35376b9) : le corps ne porte alors que `name` (et `confirm`) ; toute structure
     envoyée pour lui est refusée (`dataset_derived_readonly`)."""
+    # Renommer un dérivé est « modifier » sur Dataset (ticket 6aee9bd6) ; ce droit
+    # s'ajoute aux contrôles des citations ci-dessous (`definitions:write`,
+    # `cartographie:write`, objets verrouillés), il ne les remplace pas (critère 6).
+    await require_kind(conn, user, space_id, DATASET, UPDATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     # Droits relus dans l'espace, comme les gardes d'API : ceux du glossaire et de la
     # cartographie décident si les citations hors du domaine peuvent suivre.
@@ -761,7 +777,7 @@ async def add_derived_dataset_fields(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -770,6 +786,7 @@ async def add_derived_dataset_fields(
 ) -> dict[str, object]:
     """Reprend dans un dataset dérivé des champs que son asset a gagnés (ticket
     f4cf2f77) : l'écran du domaine les propose, ils ne sont jamais ajoutés seuls."""
+    await require_kind(conn, user, space_id, DATASET, UPDATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     added: list[str] = []
 
@@ -849,7 +866,7 @@ async def add_domain_assets(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -857,11 +874,17 @@ async def add_domain_assets(
 ) -> dict[str, object]:
     """Regroupe des assets dans le domaine : un dataset par asset, et les liens
     acceptés. Un asset déjà présent n'est pas dupliqué."""
+    rights = await require_kind(conn, user, space_id, DATASET, CREATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     graph = await _graph(conn, ctx, branch_id)
     result: dict[str, object] = {}
 
     def write(root: Path) -> None:
+        # `create` fait naître le domaine s'il n'existe pas : c'est alors aussi « ajouter »
+        # sur Domaine (ticket 6aee9bd6), sinon ce chemin contournerait ce droit. Contrôlé
+        # dans l'écriture, seul endroit où l'on sait si le domaine existe.
+        if body.create and read_domain(root, name) is None and not rights.allows(DOMAIN, CREATE):
+            raise _DomainCreateRefused(name)
         domain, plan = _plan(root, name, body, graph)
         apply_plan(domain, plan, set(body.links) if body.links is not None else None)
         write_domain(root, domain)
@@ -869,6 +892,8 @@ async def add_domain_assets(
 
     try:
         commit = await ctx.write(user.email, f"domaine {name} : regrouper des assets", write)
+    except _DomainCreateRefused:
+        raise kind_refusal(rights, DOMAIN, CREATE) from None
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except _NotRetained as exc:
@@ -905,7 +930,7 @@ async def link_manual_dataset_field(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -914,6 +939,7 @@ async def link_manual_dataset_field(
 ) -> dict[str, object]:
     """Lier un champ d'un dataset manuel à une propriété de référentiel (ticket
     80bb56af), mêmes règles que dans la Curation ; refusé sur un dataset dérivé."""
+    await require_kind(conn, user, space_id, DATASET, UPDATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
 
     def change(root: Path, domain: Domain) -> list[str]:
@@ -934,7 +960,7 @@ async def unlink_manual_dataset_field(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -942,6 +968,7 @@ async def unlink_manual_dataset_field(
     field: str,
 ) -> dict[str, object]:
     """Délier un champ d'un dataset manuel : tout son groupe est délié avec lui."""
+    await require_kind(conn, user, space_id, DATASET, UPDATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     fields = await _change_links(
         ctx, user.email, name, f"délier {dataset}.{field}",
@@ -956,6 +983,9 @@ async def unlink_manual_dataset_field(
 # pour les datasets dérivés. La déduction automatique se fait au regroupement
 # (ticket 36d35a88) ; ici, seulement ce que la personne demande. Supprimer une
 # relation déduite la retire : elle n'est reproposée qu'au prochain regroupement.
+# Droits par genre (ticket 6aee9bd6) : relations, références et métriques sont des parties
+# du modèle, pas des objets réglables à part ; les ajouter, changer ou retirer est
+# « modifier » sur Domaine.
 
 
 async def _change_domain(
@@ -1010,12 +1040,14 @@ async def create_relationship(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     body: RelationshipBody,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
+
     def change(domain: Domain) -> None:
         domain.relationships.append(_relationship(body))
 
@@ -1030,7 +1062,7 @@ async def save_relationship(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -1038,6 +1070,7 @@ async def save_relationship(
     body: RelationshipBody,
 ) -> dict[str, object]:
     """Modifier une relation (son nom compris)."""
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
 
     def change(domain: Domain) -> None:
         index = _index(domain.relationships, relationship, "relationship_not_found")
@@ -1054,12 +1087,14 @@ async def delete_relationship(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     relationship: str,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
+
     def change(domain: Domain) -> None:
         domain.relationships.pop(
             _index(domain.relationships, relationship, "relationship_not_found")
@@ -1076,13 +1111,14 @@ async def create_reference(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     body: ReferenceBody,
 ) -> dict[str, object]:
     """Recréer une référence d'objet (après l'avoir supprimée)."""
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
 
     def change(domain: Domain) -> None:
         domain.references.append(
@@ -1107,12 +1143,14 @@ async def delete_reference(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     reference: str,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
+
     def change(domain: Domain) -> None:
         domain.references.pop(_index(domain.references, reference, "reference_not_found"))
 
@@ -1132,12 +1170,14 @@ async def create_metric(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     body: MetricBody,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
+
     def change(domain: Domain) -> None:
         save_metric(domain, body.as_input())
 
@@ -1152,13 +1192,15 @@ async def save_domain_metric(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     metric: str,
     body: MetricBody,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
+
     def change(domain: Domain) -> None:
         save_metric(domain, body.as_input(), metric)
 
@@ -1173,12 +1215,14 @@ async def delete_domain_metric(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
     metric: str,
 ) -> dict[str, object]:
+    await require_kind(conn, user, space_id, DOMAIN, UPDATE)
+
     def change(domain: Domain) -> None:
         delete_metric(domain, metric)
 
@@ -1268,7 +1312,7 @@ async def put_domain_diagram_layout(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -1278,6 +1322,9 @@ async def put_domain_diagram_layout(
     était rangée. Seul `domaines/<domaine>.class.yaml` change ; sans position, il est
     supprimé. Une valeur invalide est refusée (`diagram_position_invalid`) sans rien
     écrire."""
+    # Le diagramme de classes est généré depuis le domaine (ni créé ni supprimé à part) :
+    # sa mise en page est son seul geste d'écriture, « modifier » (ticket 6aee9bd6).
+    await require_kind(conn, user, space_id, diagram_kind(CLASSES), UPDATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     done: list[tuple[Domain, Layout]] = []
 
@@ -1327,7 +1374,7 @@ async def put_dataset_diagram_layout(
     conn: ConnDep,
     crypto: CryptoDep,
     workdir: WorkdirDep,
-    user: CurationWrite,
+    user: CurationAccess,
     space_id: uuid.UUID,
     branch_id: uuid.UUID,
     name: str,
@@ -1337,6 +1384,7 @@ async def put_dataset_diagram_layout(
     """Range la mise en page du diagramme consultable depuis ce dataset. Seul
     `domaines/<domaine>.<nom>.class.yaml` change : la mise en page du domaine entier et
     celles des autres datasets ne sont pas touchées."""
+    await require_kind(conn, user, space_id, diagram_kind(CLASSES), UPDATE)
     ctx, _ref = await _ctx(conn, crypto, workdir, space_id, branch_id)
     done: list[Layout] = []
 

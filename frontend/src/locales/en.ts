@@ -2003,7 +2003,8 @@ export const en = {
     // Per-type rights in a team profile (ticket e33f145d).
     kindRightsHeading: 'Rights per type',
     kindRightsIntro:
-      'Refines the map capabilities type by type. Only applies when this profile is carried by a team (not as a personal profile). A row left unset follows the capabilities checked above; a set row states exactly what is allowed on that type. Across teams, rights add up.',
+      'Refines the map and curation capabilities type by type: map objects and relationships, each diagram type, domains, datasets and assets. Only applies when this profile is carried by a team (not as a personal profile). A row left unset follows the capabilities checked above; a set row states exactly what is allowed on that type. Across teams, rights add up.',
+    kindRightsNotApplicable: 'Not applicable to this type',
     kindRightsNoType: 'No type in the published spaces.',
     kindRightsColType: 'Type',
     kindRightsColSet: 'Set',
@@ -2016,12 +2017,30 @@ export const en = {
     kindGenre: {
       'cartographie-objet': 'Map: object types',
       'cartographie-relation': 'Map: relationship types',
+      diagramme: 'Diagrams',
+      domaine: 'Domains',
+      dataset: 'Datasets',
+      asset: 'Curation assets',
     },
     kindAction: {
       view: 'View',
       create: 'Create',
       update: 'Edit',
       delete: 'Delete',
+      review: 'Review / approve',
+      rules: 'Manage rules',
+    },
+    kindRow: {
+      domaine: 'Domain',
+      dataset: 'Dataset (manual or derived)',
+      asset: 'Curation asset',
+      diagramme: {
+        archimate: 'ArchiMate model',
+        bpmn: 'BPMN process',
+        dmn: 'DMN decision',
+        sequence: 'Sequence diagram',
+        classes: 'Class / dataset diagram',
+      },
     },
     capabilitiesHeading: 'Capabilities',
     profileNoAccess: 'This profile grants access to nothing.',

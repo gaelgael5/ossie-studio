@@ -12,6 +12,7 @@ import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { WikiHelp } from '../components/WikiHelp'
 import { useSession } from '../hooks'
+import { DIAGRAM_SEQUENCE, UPDATE, diagramKind, useKindRights, useKindRightsReady } from '../kindRights'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { longDate } from './dates'
@@ -100,7 +101,10 @@ const EMPTY_MODEL: SequenceModel = { autonumber: false, participants: [], items:
 function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; branchId: string; sequenceKey: string }) {
   const { t } = useTranslation()
   const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  // « Modifier » sur Diagramme de séquence (ticket 6aee9bd6) ; sans réglage,
+  // `cartographie:write`.
+  const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_SEQUENCE), UPDATE)
+  const rightsReady = useKindRightsReady(spaceId)
   const canReadRaw = sessionCapabilities(session.data).includes('sources:read')
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -124,9 +128,9 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
   const data = sequence.data
   const detail = data?.detail_of ?? null
   // L'éditeur s'ouvre pour tous ; il ne modifie que pour qui a le droit d'écrire. Le droit
-  // n'est connu qu'avec la session : sans l'attendre, l'éditeur serait monté en lecture
-  // seule, puis recréé.
-  const showEditor = session.data !== undefined && data !== undefined
+  // n'est connu qu'avec la session et les droits par genre : sans les attendre, l'éditeur
+  // serait monté en lecture seule, puis recréé.
+  const showEditor = session.data !== undefined && rightsReady && data !== undefined
   const editing = canWrite && showEditor
   // Hors de la clé de la séquence : un rattachement ou un enregistrement ne recharge pas
   // l'éditeur dans le dos de la personne (lecture partagée avec le volet de la

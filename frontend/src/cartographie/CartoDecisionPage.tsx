@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router-dom'
 import { BackLink } from '../navigation/origin'
-import { api, sessionCapabilities } from '../apiClient'
+import { api } from '../apiClient'
 import type { CartoAttachAdmitted, CartoDmnMissing, CartoDmnTool, CartoObjectSummary, CartoProblem } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
@@ -11,6 +11,7 @@ import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { NoBranchNote } from '../components/NoBranchNote'
 import { useSession } from '../hooks'
+import { DIAGRAM_DMN, UPDATE, diagramKind, useKindRights, useKindRightsReady } from '../kindRights'
 import { useWorkspace } from '../workspace'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
@@ -79,7 +80,9 @@ type Picking = {
 function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; branchId: string; decisionKey: string }) {
   const { t } = useTranslation()
   const session = useSession()
-  const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
+  // « Modifier » sur Décision DMN (ticket 6aee9bd6) ; sans réglage, `cartographie:write`.
+  const canWrite = useKindRights(spaceId)(diagramKind(DIAGRAM_DMN), UPDATE)
+  const rightsReady = useKindRightsReady(spaceId)
   const queryClient = useQueryClient()
   const element = useRef<DmnElement | null>(null)
   const [dirty, setDirty] = useState(false)
@@ -106,9 +109,9 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const detail = data?.detail_of ?? null
   const asking = canWrite && data !== undefined && !detail && !continued
   // L'éditeur s'ouvre pour tous ; il ne modifie que pour qui a le droit d'écrire. Le droit
-  // n'est connu qu'avec la session : sans l'attendre, l'éditeur serait monté en lecture
-  // seule, puis recréé.
-  const showEditor = session.data !== undefined && data !== undefined && !asking
+  // n'est connu qu'avec la session et les droits par genre : sans les attendre, l'éditeur
+  // serait monté en lecture seule, puis recréé.
+  const showEditor = session.data !== undefined && rightsReady && data !== undefined && !asking
   const editing = canWrite && showEditor
   // L'éditeur garde le modèle en cours : on ne le recharge pas dans son dos (lecture
   // partagée avec le volet de la Documentation, ticket 47ee3580).

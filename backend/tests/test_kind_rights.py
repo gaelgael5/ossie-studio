@@ -6,11 +6,16 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 
+from ossie_studio.authz.diagram_types import CLASSES
 from ossie_studio.authz.kind_rights import (
+    ASSET,
     CARTO_OBJECT,
     CARTO_RELATION,
     CREATE,
+    DATASET,
     DELETE,
+    DIAGRAM,
+    DOMAIN,
     UPDATE,
     VIEW,
     KindRights,
@@ -18,6 +23,7 @@ from ossie_studio.authz.kind_rights import (
     ProfileGrant,
     carto_kind,
     clean_kind_rights,
+    diagram_kind,
 )
 from tests.conftest import bootstrap_admin
 
@@ -77,8 +83,13 @@ def test_administrateur_permet_tout() -> None:
 
 def test_payload_dit_les_replis_et_les_cles_nommees() -> None:
     payload = _rights(ProfileGrant(READ, {FLUX: (CREATE,)})).payload()
-    assert payload["defaults"] == {CARTO_OBJECT: [VIEW], CARTO_RELATION: []}
+    defaults = payload["defaults"]
+    assert isinstance(defaults, dict)
+    assert (defaults[CARTO_OBJECT], defaults[CARTO_RELATION]) == ([VIEW], [])
     assert payload["kinds"] == {FLUX: [CREATE]}
+    # Le diagramme de classes a son propre repli (`curation:write`, ticket 6aee9bd6) :
+    # `defaults["diagramme"]` ne dirait pas vrai pour lui.
+    assert payload["type_defaults"] == {diagram_kind(CLASSES): []}
 
 
 def test_nettoyage_ordonne_et_refuse_le_mal_forme() -> None:
@@ -128,7 +139,14 @@ async def test_profil_cree_et_modifie_avec_reglage(admin: AsyncClient) -> None:
     )
     assert cleared.json()["kind_rights"] == {}
     listed = (await admin.get("/api/profiles")).json()
-    assert {g["genre"] for g in listed["genres"]} == {CARTO_OBJECT, CARTO_RELATION}
+    assert {g["genre"] for g in listed["genres"]} == {
+        CARTO_OBJECT,
+        CARTO_RELATION,
+        DIAGRAM,
+        DOMAIN,
+        DATASET,
+        ASSET,
+    }
 
 
 async def test_reglage_mal_forme_refuse(admin: AsyncClient) -> None:
@@ -150,8 +168,10 @@ async def test_copie_garde_le_reglage(admin: AsyncClient) -> None:
 
 async def test_types_proposes_vide_sans_index(admin: AsyncClient) -> None:
     body = (await admin.get("/api/profiles/kinds")).json()
-    assert [g["genre"] for g in body["genres"]] == [CARTO_OBJECT, CARTO_RELATION]
-    assert all(g["kinds"] == [] for g in body["genres"])
+    assert [g["genre"] for g in body["genres"]][:2] == [CARTO_OBJECT, CARTO_RELATION]
+    # Sans index, aucun type de cartographie ; les genres du ticket 6aee9bd6 ont leurs
+    # lignes fixes (test_kind_rights_curation.py).
+    assert all(g["kinds"] == [] for g in body["genres"][:2])
     relation = body["genres"][1]
     assert relation["actions"] == [CREATE, UPDATE, DELETE]
     assert relation["fallback"][CREATE] == "cartographie:write"

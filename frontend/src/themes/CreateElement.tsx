@@ -14,6 +14,15 @@ import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { DialogFoot, DialogForm, NewDocumentDialog } from '../documentation/dialogs'
 import { DOCUMENTATION_QUERY } from '../documentation/paths'
 import { errorMessages } from '../errors'
+import {
+  CREATE,
+  DIAGRAM_ARCHIMATE,
+  DIAGRAM_BPMN,
+  DIAGRAM_DMN,
+  DIAGRAM_SEQUENCE,
+  diagramKind,
+  type KindCan,
+} from '../kindRights'
 import { useThemesRefresh } from './dialogs'
 
 // « Créer » dans l'écran d'un thème (ticket 628de858). Gael : « Je peux également ajouter
@@ -46,9 +55,23 @@ const NEEDS: Record<CreateKind, string | null> = {
   local: null,
 }
 
-/** Les catégories que la personne peut créer, d'après ses capacités. */
-export function creatableKinds(capabilities: string[]): CreateKind[] {
-  return CREATE_KINDS.filter((kind) => NEEDS[kind] === null || capabilities.includes(NEEDS[kind]!))
+// Les diagrammes suivent les droits par genre (ticket 6aee9bd6) : « ajouter » sur leur type,
+// dont le repli est `cartographie:write` (la valeur de `NEEDS`).
+const DIAGRAM_OF: Partial<Record<CreateKind, string>> = {
+  carto_modele: DIAGRAM_ARCHIMATE,
+  sequence: DIAGRAM_SEQUENCE,
+  processus: DIAGRAM_BPMN,
+  decision: DIAGRAM_DMN,
+}
+
+/** Les catégories que la personne peut créer, d'après ses capacités et, pour un diagramme,
+ * ses droits par genre (`can`, absent : les capacités seules). */
+export function creatableKinds(capabilities: string[], can?: KindCan): CreateKind[] {
+  return CREATE_KINDS.filter((kind) => {
+    const diagram = DIAGRAM_OF[kind]
+    if (diagram && can) return can(diagramKind(diagram), CREATE)
+    return NEEDS[kind] === null || capabilities.includes(NEEDS[kind]!)
+  })
 }
 
 /** Le bouton « Créer » et son menu : une entrée par catégorie. */

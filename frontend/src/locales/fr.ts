@@ -2009,7 +2009,8 @@ export const fr = {
     // Droits par type dans un profil d'équipe (ticket e33f145d).
     kindRightsHeading: 'Droits par type',
     kindRightsIntro:
-      "Affine les capacités de la cartographie type par type. Ne s'applique que lorsque ce profil est porté par une équipe (pas en profil personnel). Une ligne non réglée suit les capacités cochées ci-dessus ; une ligne réglée dit exactement ce qui est permis sur ce type. Entre plusieurs équipes, les droits s'additionnent.",
+      "Affine les capacités de la cartographie et de la curation type par type : objets et relations de la cartographie, chaque type de diagramme, domaines, datasets et assets. Ne s'applique que lorsque ce profil est porté par une équipe (pas en profil personnel). Une ligne non réglée suit les capacités cochées ci-dessus ; une ligne réglée dit exactement ce qui est permis sur ce type. Entre plusieurs équipes, les droits s'additionnent.",
+    kindRightsNotApplicable: 'Sans objet pour ce type',
     kindRightsNoType: 'Aucun type dans les espaces publiés.',
     kindRightsColType: 'Type',
     kindRightsColSet: 'Réglé',
@@ -2022,12 +2023,30 @@ export const fr = {
     kindGenre: {
       'cartographie-objet': "Cartographie : types d'objet",
       'cartographie-relation': 'Cartographie : types de relation',
+      diagramme: 'Diagrammes',
+      domaine: 'Domaines',
+      dataset: 'Datasets',
+      asset: 'Assets de curation',
     },
     kindAction: {
       view: 'Voir',
       create: 'Créer',
       update: 'Modifier',
       delete: 'Supprimer',
+      review: 'Relire / valider',
+      rules: 'Gérer les règles',
+    },
+    kindRow: {
+      domaine: 'Domaine',
+      dataset: 'Dataset (manuel ou dérivé)',
+      asset: 'Asset de curation',
+      diagramme: {
+        archimate: 'Modèle ArchiMate',
+        bpmn: 'Processus BPMN',
+        dmn: 'Décision DMN',
+        sequence: 'Diagramme de séquence',
+        classes: 'Diagramme de classes / datasets',
+      },
     },
     capabilitiesHeading: 'Capacités',
     profileNoAccess: 'Ce profil ne donne accès à rien.',
