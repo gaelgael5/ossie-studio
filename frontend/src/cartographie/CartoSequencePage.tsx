@@ -33,6 +33,7 @@ import {
 import { SequenceToolbox } from './SequenceToolbox'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoSequenceContentQuery, sequenceOpening, sequenceServerReferences } from './diagramQueries'
+import { useRelatedNames } from './relatedNames'
 import { SEQUENCES_TAB_PATH, SEQUENCE_INVALIDATED } from './SequencesTab'
 import { participantAlias, sequenceErrorOf } from './urbanSequence'
 import type {
@@ -99,6 +100,8 @@ const EMPTY_MODEL: SequenceModel = { autonumber: false, participants: [], items:
 
 function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; branchId: string; sequenceKey: string }) {
   const { t } = useTranslation()
+  // La recherche du diagramme trouve aussi un objet par le nom d'un objet relié.
+  const related = useRelatedNames(spaceId, branchId)
   const session = useSession()
   const canWrite = sessionCapabilities(session.data).includes('cartographie:write')
   const canReadRaw = sessionCapabilities(session.data).includes('sources:read')
@@ -452,6 +455,7 @@ function SequenceScreen({ spaceId, branchId, sequenceKey }: { spaceId: string; b
                         extend={opening}
                         view={view}
                         readOnly={!editing}
+                        related={related}
                         onChanged={() => {
                           if (editing) setDirty(true)
                           refresh()

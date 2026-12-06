@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
+import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
 import { blockNoteTextEditor } from './SequenceDescription'
-import { SEQUENCE_CHANGE_EVENT, SEQUENCE_SELECT_EVENT, SEQUENCE_TAG, loadUrbanSequence } from './urbanSequence'
+import {
+  SEQUENCE_CHANGE_EVENT,
+  SEQUENCE_SELECT_EVENT,
+  SEQUENCE_TAG,
+  loadUrbanSequence,
+  sequenceLinkedSearch,
+  sequenceNavigator,
+} from './urbanSequence'
 import type { SequenceElement, SequenceSelectDetail } from './urbanSequence'
 
 // L'éditeur d'une séquence (epic « Cartographie — diagrammes de séquence ») : l'élément
@@ -15,6 +24,13 @@ import type { SequenceElement, SequenceSelectDetail } from './urbanSequence'
 // Son thème suit celui d'Ossie par le raccord `--urban-sequence-*` de styles.css. Sans le
 // droit d'écrire, il s'ouvre en lecture seule (`readonly`) : on sélectionne, rien ne se
 // modifie.
+// Recherche d'un élément (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous
+// les diagrammes ; inactifs sur le texte Mermaid. L'élément trouvé est sélectionné comme par
+// un clic : le composant émet `urban-sequence-select`, la page montre ses propriétés. La
+// recherche est confiée à Ossie (délégué `search`, urban-sequence 2.0.0) : un participant
+// est aussi trouvé par le nom de l'objet lié, un message par celui de sa relation
+// (`sequenceLinkedSearch`), et tous deux par le nom des objets que la cartographie relie à
+// cet objet (`related`).
 
 export type SequenceView = 'diagram' | 'source'
 
@@ -31,17 +47,21 @@ interface Props {
   onSelect?: (detail: SequenceSelectDetail) => void
   /** Une fois la séquence ouverte : l'élément, pour la boîte à outils et l'enregistrement. */
   onReady?: (element: SequenceElement) => void
+  /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
+   *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
+  related?: RelatedNames
 }
 
-export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChanged, onSelect, onReady }: Props) {
+export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChanged, onSelect, onReady, related }: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const element = useRef<SequenceElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [opened, setOpened] = useState(0)
+  const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ view, onChanged, onSelect, onReady })
-  latest.current = { view, onChanged, onSelect, onReady }
+  const latest = useRef({ view, onChanged, onSelect, onReady, related })
+  latest.current = { view, onChanged, onSelect, onReady, related }
 
   useEffect(() => {
     let cancelled = false
@@ -54,7 +74,8 @@ export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChan
         created.readonly = readOnly
         created.toolbox = 'none'
         created.view = latest.current.view
-        created.delegates = { textEditor: blockNoteTextEditor }
+        const linked = sequenceLinkedSearch((objects) => latest.current.related?.(objects) ?? Promise.resolve({}))
+        created.delegates = { textEditor: blockNoteTextEditor, search: linked.delegate }
         created.addEventListener(SEQUENCE_CHANGE_EVENT, () => latest.current.onChanged?.())
         created.addEventListener(SEQUENCE_SELECT_EVENT, (event) => {
           // Pas de fenêtre intégrée : le panneau de propriétés d'Ossie prend le relais.
@@ -73,6 +94,7 @@ export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChan
         }
         element.current = created
         setOpened((n) => n + 1)
+        setNavigator(sequenceNavigator(created, linked))
         latest.current.onReady?.(created)
       })
       .catch((e: unknown) => {
@@ -81,6 +103,7 @@ export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChan
     return () => {
       cancelled = true
       element.current = null
+      setNavigator(null)
       container?.replaceChildren()
     }
   }, [mermaid, extend, readOnly])
@@ -93,7 +116,13 @@ export function SequenceEditor({ mermaid, extend, view, readOnly = false, onChan
   return (
     <>
       <ErrorList messages={error ? [t('cartoSeqEditorError', { message: error })] : []} />
-      <div ref={host} className="carto-seq-editor" aria-label={t('cartoSeqEditor')} role="region" />
+      <DiagramFrame
+        className="carto-seq-editor"
+        label={t('cartoSeqEditor')}
+        hostRef={host}
+        navigator={navigator}
+        active={view === 'diagram'}
+      />
     </>
   )
 }

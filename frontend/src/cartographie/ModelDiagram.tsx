@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { DiagramFrame } from '../components/DiagramFrame'
 import { ErrorList } from '../components/ErrorList'
-import { ARCHIMATE_TAG, loadUrbanArchimate } from './urbanArchimate'
+import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
+import { ARCHIMATE_TAG, archimateLinkedSearch, archimateNavigator, loadUrbanArchimate } from './urbanArchimate'
 import type { ArchimateDelegates, ArchimateElement } from './urbanArchimate'
 import type { DiagramSelection } from './ModelInspector'
 
@@ -14,6 +16,12 @@ import type { DiagramSelection } from './ModelInspector'
 // Bug 6b5aa6d4 : un modèle rechargé (après « Enregistrer ») recrée l'élément ; l'ancien,
 // retiré du document, ne répond plus (« composant non attaché au document »). `onDetached`
 // le signale dès son retrait, sans attendre l'`onReady` du suivant.
+// Recherche d'un objet (Ctrl/Commande + F) et recadrage : `DiagramFrame`, commun à tous les
+// diagrammes ; un objet posé dans une autre vue du modèle y est trouvé, sa vue s'ouvre. La
+// recherche est confiée à Ossie (délégué `search`, urban-archimate 0.6.0) : un objet est
+// aussi trouvé par son nom dans la cartographie (`archimateLinkedSearch`), et par le nom des
+// objets que la cartographie lui relie, même absents du modèle (`related`). Une relation
+// sans nom s'y lit « source → cible ».
 
 interface Props {
   hydrated: Record<string, unknown>
@@ -28,15 +36,28 @@ interface Props {
   onDetached?: () => void
   /** L'élément ou la relation sélectionné (vide : rien de sélectionné). */
   onSelection?: (selection: DiagramSelection) => void
+  /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
+   *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
+  related?: RelatedNames
 }
 
-export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady, onDetached, onSelection }: Props) {
+export function ModelDiagram({
+  hydrated,
+  delegates,
+  readOnly,
+  onChanged,
+  onReady,
+  onDetached,
+  onSelection,
+  related,
+}: Props) {
   const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [navigator, setNavigator] = useState<DiagramNavigator | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection })
-  latest.current = { delegates, onChanged, onReady, onDetached, onSelection }
+  const latest = useRef({ delegates, onChanged, onReady, onDetached, onSelection, related })
+  latest.current = { delegates, onChanged, onReady, onDetached, onSelection, related }
 
   useEffect(() => {
     let cancelled = false
@@ -52,6 +73,7 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
         // Gael : « dans la boîte à outils les catégories toujours collapsées ; si j'en ouvre
         // une la précédente se collapse » (ticket 8a216933, urban-archimate 0.2.2).
         element.toolboxAccordeon = true
+        const linked = archimateLinkedSearch((objects) => latest.current.related?.(objects) ?? Promise.resolve({}))
         element.delegates = {
           toolbox: (context) => latest.current.delegates.toolbox?.(context) ?? Promise.resolve([]),
           drop: (cle) => latest.current.delegates.drop!(cle),
@@ -61,6 +83,7 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
           ...(latest.current.delegates.connect
             ? { connect: (source: string, target: string) => latest.current.delegates.connect!(source, target) }
             : {}),
+          search: linked.delegate,
         }
         element.addEventListener('changed', () => latest.current.onChanged?.())
         element.addEventListener('selection', (event) =>
@@ -68,13 +91,16 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
         )
         container.replaceChildren(element)
         await element.loadModel(hydrated)
-        if (!cancelled) latest.current.onReady?.(element)
+        if (cancelled) return
+        setNavigator(archimateNavigator(element, linked))
+        latest.current.onReady?.(element)
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e))
       })
     return () => {
       cancelled = true
+      setNavigator(null)
       container?.replaceChildren()
       latest.current.onDetached?.()
     }
@@ -83,7 +109,7 @@ export function ModelDiagram({ hydrated, delegates, readOnly, onChanged, onReady
   return (
     <>
       <ErrorList messages={error ? [t('cartoDiagramError', { message: error })] : []} />
-      <div ref={host} className="carto-model-canvas" aria-label={t('cartoDiagram')} role="region" />
+      <DiagramFrame className="carto-model-canvas" label={t('cartoDiagram')} hostRef={host} navigator={navigator} />
     </>
   )
 }
