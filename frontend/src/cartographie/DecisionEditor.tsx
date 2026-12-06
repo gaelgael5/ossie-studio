@@ -7,6 +7,7 @@ import type { DiagramNavigator, RelatedNames } from '../diagramNavigator'
 import { Dialog } from './DialogParts'
 import {
   DMN_CHANGE_EVENT,
+  DMN_SELECTION_EVENT,
   DMN_TAG,
   DMN_VIEW_EVENT,
   dmnLinkedSearch,
@@ -14,7 +15,7 @@ import {
   loadUrbanDmn,
   tableTarget,
 } from './urbanDmn'
-import type { DmnAttachContext, DmnDecisionEntry, DmnElement, DmnHostObject, DmnViewDetail } from './urbanDmn'
+import type { DmnAttachContext, DmnDecisionEntry, DmnElement, DmnHostObject, DmnSelectedElement, DmnViewDetail } from './urbanDmn'
 
 // L'éditeur d'une décision (ticket 370d1409) : l'élément `<urban-dmn>`, qui reçoit le
 // XML tel quel et les objets référencés avec leur nom à jour (il les applique). Son thème
@@ -54,6 +55,8 @@ interface Props {
   /** Le nombre de décisions du modèle, à l'ouverture et après chaque modification ;
    * `null` s'il n'a pas pu être lu. */
   onDecisionCount?: (count: number | null) => void
+  /** À chaque changement de la sélection du schéma (la grille de propriétés s'en nourrit). */
+  onSelection?: (selection: DmnSelectedElement[]) => void
   /** De quoi lire les objets que la cartographie relie à ceux du diagramme : la recherche
    *  les trouve aussi par leur nom (`useRelatedNames`). Absent : pas de recherche par là. */
   related?: RelatedNames
@@ -87,6 +90,7 @@ export function DecisionEditor({
   attach,
   onReady,
   onDecisionCount,
+  onSelection,
   related,
 }: Props) {
   const { t } = useTranslation()
@@ -98,8 +102,8 @@ export function DecisionEditor({
   // La question « laquelle ? » (plusieurs décisions sélectionnées, ou aucune parmi plusieurs).
   const [choosing, setChoosing] = useState<Choosing | null>(null)
   // Les rappels changent à chaque rendu : on garde les derniers sans recréer l'élément.
-  const latest = useRef({ references, onChanged, onViewChange, attach, onReady, onDecisionCount, related })
-  latest.current = { references, onChanged, onViewChange, attach, onReady, onDecisionCount, related }
+  const latest = useRef({ references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelection, related })
+  latest.current = { references, onChanged, onViewChange, attach, onReady, onDecisionCount, onSelection, related }
 
   useEffect(() => {
     let cancelled = false
@@ -132,6 +136,10 @@ export function DecisionEditor({
         created.addEventListener(DMN_CHANGE_EVENT, () => {
           latest.current.onChanged?.()
           latest.current.onDecisionCount?.(decisionCount(created))
+        })
+        created.addEventListener(DMN_SELECTION_EVENT, (event) => {
+          const detail = (event as CustomEvent<{ selection?: DmnSelectedElement[] }>).detail
+          latest.current.onSelection?.(detail?.selection ?? created.selection ?? [])
         })
         created.addEventListener(DMN_VIEW_EVENT, (event) => {
           const detail = (event as CustomEvent<DmnViewDetail>).detail

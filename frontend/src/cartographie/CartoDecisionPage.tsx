@@ -17,6 +17,7 @@ import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/un
 import { AttachDecisionDialog, AttachDecisionPrompt } from './DecisionDialogs'
 import { AttachDialog } from './AttachDialog'
 import { DecisionEditor } from './DecisionEditor'
+import { DecisionInspector } from './DecisionInspector'
 import { DiagramExportDialog } from './DiagramExport'
 import { cartoDecisionContentQuery } from './diagramQueries'
 import { useRelatedNames } from './relatedNames'
@@ -26,7 +27,7 @@ import { DECISIONS_TAB_PATH } from './DecisionsTab'
 import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { cartoObjectPath } from './ObjectsTab'
 import { RelateDialog } from './RelateDialog'
-import type { DmnAttachContext, DmnElement, DmnHostObject } from './urbanDmn'
+import type { DmnAttachContext, DmnElement, DmnHostObject, DmnSelectedElement } from './urbanDmn'
 import { WikiHelp } from '../components/WikiHelp'
 
 // Page d'une décision DMN (on y arrive par « Ouvrir », par l'import ou par « Ouvrir le
@@ -100,6 +101,10 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
   const [picking, setPicking] = useState<Picking | null>(null)
   // L'éditeur est ouvert (la boîte à outils pose dedans).
   const [ready, setReady] = useState(false)
+  // La grille de propriétés d'Ossie (ticket dd4e4967) : la sélection du schéma, et un compteur
+  // de modifications du modèle qui lui fait relire le composant (Ctrl+Z compris).
+  const [selection, setSelection] = useState<DmnSelectedElement[]>([])
+  const [revision, setRevision] = useState(0)
   const summaryKey = ['carto-decision', spaceId, branchId, decisionKey]
   const decision = useQuery({
     queryKey: summaryKey,
@@ -337,18 +342,41 @@ function DecisionScreen({ spaceId, branchId, decisionKey }: { spaceId: string; b
                 view={view}
                 readOnly={!editing}
                 related={related}
-                onChanged={editing ? () => setDirty(true) : undefined}
+                onChanged={() => {
+                  if (editing) setDirty(true)
+                  setRevision((n) => n + 1)
+                }}
+                onSelection={setSelection}
                 onViewChange={setView}
                 onDecisionCount={setDecisionCount}
                 attach={editing ? attach : undefined}
                 onReady={(opened) => {
                   element.current = opened
+                  setSelection([])
+                  setRevision((n) => n + 1)
                   setReady(true)
                   setDirty(false)
                   setWarnings([])
                 }}
               />
             ) : null}
+            <aside className="carto-dmn-inspector" aria-label={t('cartoDmnProps')}>
+              {ready ? (
+                <DecisionInspector
+                  element={element.current}
+                  selection={selection}
+                  revision={revision}
+                  readOnly={!editing}
+                  spaceId={spaceId}
+                  branchId={branchId}
+                  decisionKey={decisionKey}
+                  onAttached={(tool) => {
+                    setDirty(true)
+                    warnIfMissing(tool)
+                  }}
+                />
+              ) : null}
+            </aside>
           </div>
         </>
       ) : null}

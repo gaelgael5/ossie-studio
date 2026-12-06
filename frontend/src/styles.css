@@ -4784,10 +4784,11 @@ urban-bpmn {
   --ub-accent: var(--primary);
 }
 /* L'éditeur d'une décision (ticket 370d1409) : la boîte à outils d'Ossie à gauche, le
-   composant urban-dmn à droite. */
+   composant urban-dmn au centre, la grille de propriétés d'Ossie à droite (ticket dd4e4967 :
+   le composant n'a plus de panneau de propriétés). */
 .carto-dmn-layout {
   display: grid;
-  grid-template-columns: minmax(220px, 280px) 1fr;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr) minmax(240px, 320px);
   gap: 12px;
   align-items: start;
   margin-top: 8px;
@@ -4797,9 +4798,19 @@ urban-bpmn {
     grid-template-columns: 1fr;
   }
 }
-/* Lecture seule : pas de boîte à outils, l'éditeur prend toute la largeur. */
+/* Lecture seule : pas de boîte à outils ; la grille reste, en lecture. */
 .carto-dmn-layout.carto-dmn-layout-readonly {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
+}
+.carto-dmn-inspector {
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 4px 8px 0;
+}
+@media (max-width: 900px) {
+  .carto-dmn-layout.carto-dmn-layout-readonly {
+    grid-template-columns: 1fr;
+  }
 }
 .carto-decision-editor {
   isolation: isolate;

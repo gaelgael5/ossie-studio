@@ -67,6 +67,18 @@ class FakeDmn extends HTMLElement {
   getSummary() {
     return { decisions: FakeDmn.decisions, donneesEntree: 0, sourcesAutorite: 0, bkm: 0, references: [] }
   }
+  // API de propriétés (ticket dd4e4967), juste de quoi montrer la grille de la page.
+  getModelProperties() {
+    return { nom: 'Remise', description: '', langageExpressionLibelle: 'FEEL', espaceDeNoms: 'urn:remise' }
+  }
+  getPropertyChoices() {
+    return { typesDeDonnee: [], langagesExpression: [] }
+  }
+  getElementProperties(elementId: string) {
+    const found = this.selection.find((e) => e.elementId === elementId)
+    if (!found) throw new Error('element_inconnu')
+    return { elementId, nature: found.nature, champs: ['nom'], nom: found.nom }
+  }
   /** `Decision_1`…`Decision_n`, « Décision 1 »… ; la deuxième n'a pas encore de table. */
   decisions() {
     if (FakeDmn.decisionsFail) throw new Error('aucun_modele')
@@ -572,6 +584,27 @@ describe('Cartographie — décision en lecture seule (ticket 9bdd5298)', () => 
     const element = await editor()
     act(() => element.dispatchEvent(new Event('urban-dmn-change')))
     await waitFor(() => expect(screen.queryByText('modifié, non enregistré')).not.toBeInTheDocument())
+  })
+})
+
+describe('Cartographie — grille de propriétés d’une décision (ticket dd4e4967)', () => {
+  const grid = () => screen.getByRole('complementary', { name: 'Propriétés' })
+
+  it('à droite de l’éditeur : le modèle, puis l’élément sélectionné, puis le modèle à la désélection', async () => {
+    setup()
+    const element = await readyEditor()
+    expect(within(grid()).getByRole('region', { name: 'Propriétés du modèle' })).toBeInTheDocument()
+    act(() => element.userSelects([{ elementId: 'Decision_T', nature: 'decision', nom: 'Tarif' }]))
+    expect(within(grid()).getByRole('region', { name: 'Propriétés de Tarif' })).toBeInTheDocument()
+    act(() => element.userSelects([]))
+    expect(within(grid()).getByRole('region', { name: 'Propriétés du modèle' })).toBeInTheDocument()
+  })
+
+  it('lecture seule : la grille est là, sans édition', async () => {
+    setup({ capabilities: ['cartographie:read'] })
+    await editor()
+    const model = await within(grid()).findByRole('region', { name: 'Propriétés du modèle' })
+    expect(within(model).queryByRole('button', { name: /^Modifier / })).not.toBeInTheDocument()
   })
 })
 

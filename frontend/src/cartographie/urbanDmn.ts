@@ -85,6 +85,42 @@ export interface DmnSearchCandidate {
   objet: { cle: string; type?: string; nom?: string }
 }
 
+/** Une propriété modifiable d'un élément du schéma (`ElementPropertyName`, 1.0.0). */
+export type DmnPropertyName =
+  | 'nom'
+  | 'description'
+  | 'typeDonnee'
+  | 'question'
+  | 'reponsesAdmises'
+  | 'typeSource'
+  | 'emplacement'
+  | 'texte'
+
+/** Les propriétés d'un élément (`ElementProperties`) : `champs` dit lesquelles sa nature a,
+ * dans l'ordre d'affichage. */
+export type DmnElementProperties = Partial<Record<DmnPropertyName, string>> & {
+  elementId: string
+  nature: string
+  champs: DmnPropertyName[]
+  reference?: DmnObjectRef
+}
+
+/** Les propriétés globales du modèle (`ModelProperties`). */
+export interface DmnModelProperties {
+  nom: string
+  description: string
+  /** L'URI écrite dans le fichier ; absente, la norme veut dire FEEL. */
+  langageExpression?: string
+  langageExpressionLibelle: string
+  espaceDeNoms: string
+}
+
+/** Les valeurs à proposer en liste plutôt qu'en texte libre (`PropertyChoices`). */
+export interface DmnPropertyChoices {
+  typesDeDonnee: { id: string; libelle: string; origine: 'feel' | 'modele' }[]
+  langagesExpression: { libelle: string; uri: string }[]
+}
+
 /** Le résumé du modèle ouvert (`UrbanDmnSummary`) : des compteurs, pas la liste des éléments. */
 export interface DmnSummary {
   decisions: number
@@ -116,6 +152,16 @@ export interface DmnElement extends HTMLElement, StandardExport {
   readonly selection: DmnSelectedElement[]
   /** Lève une erreur si aucun modèle n'est ouvert. */
   getSummary: () => DmnSummary
+  /** API de propriétés (1.0.0) : la grille est celle d'Ossie (ticket dd4e4967). Une écriture
+   *  refusée lève (`valeur_invalide`, `propriete_inconnue`, `lecture_seule`) sans rien
+   *  écrire ; sinon une écriture qui change le modèle émet `urban-dmn-change`. */
+  getElementProperties: (elementId: string) => DmnElementProperties
+  setElementProperties: (elementId: string, patch: Partial<Record<DmnPropertyName, string>>) => boolean
+  getModelProperties: () => DmnModelProperties
+  setModelProperties: (patch: Partial<Pick<DmnModelProperties, 'nom' | 'description' | 'langageExpression' | 'espaceDeNoms'>>) => boolean
+  getPropertyChoices: () => DmnPropertyChoices
+  /** Pose (ou remplace) la référence d'un élément existant et le renomme si `nom` est donné. */
+  setElementReference: (elementId: string, objet: DmnObjectRef & { nom?: string }) => void
   /** Les décisions du modèle courant, enregistré ou non (1.0.0) ; lève `aucun_modele` sans
    *  modèle ouvert. */
   decisions: () => DmnDecisionEntry[]
