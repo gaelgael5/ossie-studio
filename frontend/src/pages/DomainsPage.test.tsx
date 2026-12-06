@@ -257,6 +257,27 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     expect(JSON.parse(sent.body!)).toEqual({ fields: ['total'] })
   })
 
+  it('dataset dérivé d’une enum : ses valeurs (nom, valeur, description) au lieu de « 0 champ » (ticket a972e813)', async () => {
+    const statut = {
+      ...DETAIL.datasets[1],
+      name: 'Statut',
+      enum_members: [
+        { name: 'Unknown', value: 0, description: 'Inconnu' },
+        { name: 'Temp', value: 1 },
+        { name: 'Backup' },
+      ],
+    }
+    setup('/domaines/expedition', [], { detail: { ...DETAIL, datasets: [DETAIL.datasets[0], statut] } })
+    expect(await screen.findByText('3 valeurs')).toBeInTheDocument()
+    expect(screen.queryByText('0 champ')).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Champs de Statut' }))
+    const table = screen.getByRole('table', { name: 'Valeurs de Statut' })
+    const rows = within(table).getAllByRole('row').map((r) => r.textContent)
+    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Temp1—', 'Backup——'])
+    expect(screen.queryByText('Aucun champ.')).not.toBeInTheDocument()
+  })
+
   it('métriques de modèle : liste, création sur un dataset dérivé (ticket 68acadff)', async () => {
     const metrics = [{ name: 'nb_commandes', expression: 'COUNT(*)', datasets: ['Order'], datatype: 'Integer', description: '' }]
     const calls = setup('/domaines/expedition', [], { detail: { ...DETAIL, metrics } })

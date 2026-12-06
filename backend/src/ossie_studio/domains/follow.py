@@ -47,6 +47,7 @@ from ossie_studio.domains.documents import (
     write_domain,
 )
 from ossie_studio.parsers.conventions import SchemaReadError
+from ossie_studio.parsers.enum_members import enum_members_of
 from ossie_studio.sources.asset_files import load_asset
 from ossie_studio.sources.paths import safe_assets_path
 from ossie_studio.sources.referentiel_links import link_of
@@ -268,6 +269,10 @@ class AvailableField:
 class AssetState:
     state: str  # ok | orphan | missing
     available: list[AvailableField] = field(default_factory=list)
+    # Membres de l'enum de l'asset (ticket a972e813), lus à l'affichage : le
+    # modèle Ossie du dataset n'a pas où les ranger, et les recopier dans le
+    # domaine les ferait diverger de l'asset.
+    enum_members: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _available(ds: Dataset, asset: dict[str, Any]) -> list[AvailableField]:
@@ -296,7 +301,7 @@ def asset_states(root: Path, domain: Domain, raw: RawState) -> dict[str, AssetSt
             out[ds.name] = AssetState(ASSET_MISSING)
             continue
         state = ASSET_OK if raw.has(source, path) else ASSET_ORPHAN
-        out[ds.name] = AssetState(state, _available(ds, asset))
+        out[ds.name] = AssetState(state, _available(ds, asset), enum_members_of(asset))
     return out
 
 

@@ -139,6 +139,13 @@ const DETAIL = {
   governance: GOVERNANCE,
 }
 
+// Enum retenue (ticket a972e813) : pas de propriété, des valeurs.
+const STATUT = { ...SUMMARY, path: 'statut.schema.yaml', title: 'Statut', kind: 'enum', property_count: 0 }
+const STATUT_MEMBERS = [
+  { name: 'Unknown', value: 0, description: 'Inconnu' },
+  { name: 'Temp', value: 1 },
+]
+
 function mockApi(
   capabilities: string[] = ['curation:read', 'curation:write'],
   assets = [SUMMARY, CLIENT],
@@ -165,7 +172,9 @@ function mockApi(
       else if (path.startsWith(`${BASE}/curation-assets/asset`)) {
         body = path.includes('client.schema.yaml')
           ? { ...DETAIL, ...CLIENT, properties: [] }
-          : DETAIL
+          : path.includes('statut.schema.yaml')
+            ? { ...DETAIL, ...STATUT, properties: [], enum_members: STATUT_MEMBERS }
+            : DETAIL
       } else if (method === 'PUT' && path.endsWith('/curation/enrich')) body = { ok: true, commit: 'draft:2' }
       else if (method === 'PUT' && path.endsWith('/curation/classify')) body = { ok: true, commit: 'draft:3' }
       else if (path.includes('/curation/enrichment'))
@@ -241,6 +250,15 @@ describe('CurationPage', () => {
     // Une référence vers un asset retenu le sélectionne.
     await user.click(within(table).getByRole('button', { name: '→ Client' }))
     expect(await screen.findByRole('heading', { name: 'Client' })).toBeInTheDocument()
+  })
+
+  it('enum retenue : ses valeurs (nom, valeur, description) à la place des propriétés (ticket a972e813)', async () => {
+    mockApi(undefined, [SUMMARY, STATUT])
+    renderPage('/curation?source=api-boutique&path=statut.schema.yaml')
+    const table = await screen.findByRole('table', { name: 'Valeurs de Statut' })
+    const rows = within(table).getAllByRole('row').map((r) => r.textContent)
+    expect(rows).toEqual(['NomValeurDescription', 'Unknown0Inconnu', 'Temp1—'])
+    expect(screen.queryByText('Aucune propriété retenue.')).not.toBeInTheDocument()
   })
 
   it('les définitions qui citent un champ, avec `definitions:read` (ticket 68678a0d)', async () => {

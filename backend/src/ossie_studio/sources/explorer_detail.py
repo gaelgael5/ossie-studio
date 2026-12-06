@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ossie_studio.parsers.conventions import schema_key
+from ossie_studio.parsers.enum_members import enum_members_of
 from ossie_studio.sources.explorer import (
     VISIBILITY_SOURCE_KEY,
     VISIBILITY_UNKNOWN,
@@ -315,6 +316,9 @@ def object_detail(
         "visibility_source": obj.visibility_source,
         "description": str(schema.get("description") or ""),
         "enum": [str(v) for v in schema.get("enum") or []],
+        # Vide pour un objet collecté avant le ticket a972e813 : l'écran retombe
+        # alors sur `enum`, les seuls noms.
+        "enum_members": enum_members_of(schema),
         "fields": fields,
         "references": references,
         "exposure": _exposure(schema, asset),

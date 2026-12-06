@@ -44,6 +44,7 @@ from ossie_studio.parsers.base import (
     matches_globs,
 )
 from ossie_studio.parsers.conventions import dump_schema, schema_file
+from ossie_studio.parsers.enum_members import ENUM_MEMBERS_KEY, enum_member
 from ossie_studio.parsers.treesitter import grammar_version, node_text
 from ossie_studio.parsers.treesitter import parse as ts_parse
 
@@ -210,7 +211,7 @@ class _Type:
     outer: str = ""  # nom qualifié du type englobant
     test: bool = False
     members: list[_Member] = field(default_factory=list)
-    enum_members: list[str] = field(default_factory=list)
+    enum_members: list[dict[str, Any]] = field(default_factory=list)
     methods: list[_Method] = field(default_factory=list)
     entry: dict[str, Any] | None = None
 
@@ -456,8 +457,9 @@ def _build_type(src: bytes, node: Node, *, outer: _Type | None) -> _Type:
     if body is None:
         return info
     if info.kind == "enum":
+        # Apex n'admet pas de valeur de membre : nom et ApexDoc seulement.
         info.enum_members = [
-            _text(src, m.child_by_field_name("name"))
+            enum_member(_text(src, m.child_by_field_name("name")), None, _doc_comment(src, m))
             for m in body.named_children
             if m.type == "enum_constant"
         ]
@@ -631,7 +633,9 @@ def _build_schema(info: _Type, known: dict[str, str]) -> dict[str, Any]:
     if info.test:
         schema[TEST_KEY] = True
     if info.kind == "enum":
-        schema["enum"] = info.enum_members
+        schema["enum"] = [m["name"] for m in info.enum_members]
+        if info.enum_members:
+            schema[ENUM_MEMBERS_KEY] = info.enum_members
         return schema
 
     schema["type"] = "object"
@@ -705,7 +709,8 @@ class ApexParser:
     id = APEX_PARSER_ID
     cible = CIBLE_RAW
     label = "Apex"
-    version = f"1.0-ts{grammar_version('apex')}"
+    # 1.1 : membres des enums (`x-enum-members`, ticket a972e813), relus une fois.
+    version = f"1.1-ts{grammar_version('apex')}"
 
     def globs(self) -> list[str]:
         return list(_GLOBS)

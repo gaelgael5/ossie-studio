@@ -403,6 +403,7 @@ def _dataset_payload(
         "unique_keys": ds.unique_keys,
         "asset_state": state.state if state else None,
         "available_fields": [asdict(a) for a in state.available] if state else [],
+        "enum_members": state.enum_members if state else [],
     }
 
 

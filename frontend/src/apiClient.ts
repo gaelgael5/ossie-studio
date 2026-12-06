@@ -1038,6 +1038,14 @@ export interface RawObjectChanges {
   changes: RawHistoryChange[]
 }
 
+/** Membre d'une énumération collecté par un parseur de code (ticket a972e813).
+ * `value` absente : le code n'en écrit pas (jamais déduite). */
+export interface EnumMember {
+  name: string
+  value?: string | number | boolean | null
+  description?: string
+}
+
 export interface RawObjectDetail {
   file: string
   title: string
@@ -1058,6 +1066,8 @@ export interface RawObjectDetail {
   tag_dependents: Record<string, number>
   description: string
   enum: string[]
+  /** Membres détaillés ; vide pour un objet collecté avant le ticket a972e813. */
+  enum_members?: EnumMember[]
   fields: {
     name: string
     type: RawFieldType
@@ -1375,6 +1385,8 @@ export interface CurationAssetDetail extends CurationAssetSummary {
   source_description?: string
   business_name: string
   properties: CurationAssetProperty[]
+  /** Membres d'une enum (ticket a972e813), à la place des propriétés qu'elle n'a pas. */
+  enum_members?: EnumMember[]
   governance: AssetGovernance
 }
 
@@ -1880,6 +1892,8 @@ export interface DomainDataset {
   asset_state?: 'ok' | 'orphan' | 'missing' | null
   /** Propriétés de l'asset que le dataset ne reprend pas : proposées, jamais ajoutées seules. */
   available_fields?: { name: string; datatype: string }[]
+  /** Dataset dérivé d'une enum (ticket a972e813) : les membres de son asset. */
+  enum_members?: EnumMember[]
 }
 /** Effet d'une écriture d'asset sur un dataset dérivé d'un domaine (ticket f4cf2f77). */
 export interface DomainChange {
