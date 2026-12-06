@@ -17,6 +17,7 @@ import { ManualDatasetDialog } from './ManualDatasetDialog'
 import { RenameDatasetDialog } from './RenameDatasetDialog'
 import { LinkReferentielDialog, ReferentielLinkCell } from '../curation/ReferentielLink'
 import type { LinkableProperty } from '../curation/ReferentielLink'
+import { RawRuleTags } from '../curation/RawRuleTags'
 import { IconButton } from '../components/IconButton'
 import { CitingDefinitions, useDatasetDefinitions } from '../definitions/DefinitionData'
 
@@ -444,6 +445,7 @@ function DatasetRows({
               vois pas les descriptions dans l'objet dataset »). */}
           {d.description ? <p className="muted small">{d.description}</p> : null}
           <CitingDefinitions definitions={definitionsOf(d.name)} />
+          <DatasetTags dataset={d} />
           {confirming === d.name ? (
             <div className="banner row" role="alertdialog" aria-label={t('domainRemoveDataset', { name: d.name })}>
               <span>{t('domainRemoveWithLinks', { name: d.name, count: links(d.name) })}</span>
@@ -466,6 +468,30 @@ function DatasetRows({
         </li>
       ))}
     </ul>
+  )
+}
+
+/**
+ * Tags d'un dataset dérivé (ticket c3439b15), en lecture : ceux de son asset, puis
+ * ceux que les règles posent sur l'objet raw de l'asset, distingués. Rien n'est
+ * écrit dans le dataset : ils se gèrent dans la Curation et l'Explorateur raw.
+ */
+function DatasetTags({ dataset }: { dataset: DomainDataset }) {
+  const { t } = useTranslation()
+  const own = dataset.asset_tags ?? []
+  const raw = dataset.raw_tags ?? []
+  if (own.length === 0 && raw.length === 0) return null
+  return (
+    <div className="row small" aria-label={t('domainTagsOf', { name: dataset.name })}>
+      {own.length ? <span className="muted">{t('domainAssetTags')}</span> : null}
+      {own.map((tag) => (
+        <span key={tag} className="badge">
+          {tag}
+        </span>
+      ))}
+      {raw.length ? <span className="muted">{t('domainRawTags')}</span> : null}
+      <RawRuleTags tags={raw} />
+    </div>
   )
 }
 

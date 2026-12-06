@@ -50,7 +50,13 @@ from ossie_studio.domains.documents import (
     write_domain,
     write_layout,
 )
-from ossie_studio.domains.follow import AssetState, add_fields, asset_states, read_asset
+from ossie_studio.domains.follow import (
+    ASSET_MISSING,
+    AssetState,
+    add_fields,
+    asset_states,
+    read_asset,
+)
 from ossie_studio.domains.links import field_link_views, link_manual_field, unlink_manual_field
 from ossie_studio.domains.manual import DatasetInput, FieldInput, Impact, save_manual_dataset
 from ossie_studio.domains.metrics import MetricInput, delete_metric, save_metric
@@ -62,7 +68,8 @@ from ossie_studio.profiles.service import load_capabilities
 from ossie_studio.sources.curation_assets import read_assets
 from ossie_studio.sources.explorer import DEFAULT_MODE
 from ossie_studio.sources.explorer_graph import ReferenceGraph
-from ossie_studio.sources.explorer_service import ensure_index, reference_graph
+from ossie_studio.sources.explorer_service import ExplorerIndex, ensure_index, reference_graph
+from ossie_studio.sources.explorer_tags import raw_rule_tags
 from ossie_studio.sources.raw_reads import db_raw_state
 from ossie_studio.sources.referentiel_links import LinkRefusedError, LinkTarget, read_targets
 from ossie_studio.spaces.branch_service import db_get_branch
@@ -385,6 +392,7 @@ def _dataset_payload(
     ds: Dataset,
     targets: Mapping[str, LinkTarget] | None = None,
     state: AssetState | None = None,
+    raw_tags: list[dict[str, str]] | None = None,
 ) -> dict[str, object]:
     """`targets` (référentiels de la vue) : donné, chaque champ lié porte l'état de
     son lien (tickets 65235f64, 80bb56af) ; sinon le lien brut seulement.
@@ -410,6 +418,10 @@ def _dataset_payload(
         "unique_keys": ds.unique_keys,
         "asset_state": state.state if state else None,
         "available_fields": [asdict(a) for a in state.available] if state else [],
+        # Tags du dataset dérivé (ticket c3439b15), en lecture et distingués : ceux de
+        # son asset, et ceux que les règles posent sur l'objet raw de l'asset.
+        "asset_tags": state.tags if state else [],
+        "raw_tags": raw_tags or [],
     }
 
 
@@ -433,11 +445,23 @@ def _detail(
     domain: Domain,
     targets: Mapping[str, LinkTarget] | None = None,
     states: Mapping[str, AssetState] | None = None,
+    explorer: ExplorerIndex | None = None,
 ) -> dict[str, object]:
     found = states or {}
+
+    def raw_tags(ds: Dataset) -> list[dict[str, str]]:
+        # Un asset retiré (« missing ») ne donne rien au dataset : ni ses tags ni
+        # ceux de son objet raw, comme pour ses champs disponibles.
+        state = found.get(ds.name)
+        if explorer is None or ds.asset is None or state is None or state.state == ASSET_MISSING:
+            return []
+        return raw_rule_tags(explorer.sources, ds.asset.source, ds.asset.path)
+
     return {
         **_summary(domain),
-        "datasets": [_dataset_payload(d, targets, found.get(d.name)) for d in domain.datasets],
+        "datasets": [
+            _dataset_payload(d, targets, found.get(d.name), raw_tags(d)) for d in domain.datasets
+        ],
         "relationships": [asdict(r) for r in domain.relationships],
         "references": [asdict(r) for r in domain.references],
         "metrics": [asdict(m) for m in domain.metrics],
@@ -530,11 +554,18 @@ async def get_branch_domain(
 
     try:
         domain, targets, states = await ctx.read(read)
+        # L'index de l'Explorateur porte les tags posés par règles (ticket c3439b15) ;
+        # relu, pas recalculé, quand rien n'a bougé.
+        explorer = await ensure_index(
+            conn, ctx.workdir, ctx.space, ctx.ref, ctx.username, ctx.token
+        )
     except _NotFound:
         raise ApiError("domain_not_found", status_code=404, name=name) from None
     except DomainError as exc:
         raise _domain_error(exc) from None
-    return _detail(domain, targets, states)
+    except WorkdirError as exc:
+        raise _workdir_error(exc) from None
+    return _detail(domain, targets, states, explorer)
 
 
 @router.get("/{name}/diagram")

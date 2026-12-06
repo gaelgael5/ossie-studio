@@ -257,6 +257,23 @@ describe('Domaines (tickets a7baaaa3, 36d35a88)', () => {
     expect(JSON.parse(sent.body!)).toEqual({ fields: ['total'] })
   })
 
+  it('dataset dérivé : tags de l’asset et tags hérités du raw, distingués (ticket c3439b15)', async () => {
+    const order = {
+      ...DETAIL.datasets[0],
+      asset_tags: ['propre'],
+      raw_tags: [{ tag: 'technique/api', rule_name: 'Contrôleurs', via_title: '' }],
+    }
+    setup('/domaines/expedition', [], { detail: { ...DETAIL, datasets: [order, DETAIL.datasets[1]] } })
+    const row = await screen.findByLabelText('Tags de Order')
+    expect(row).toHaveTextContent('Tags de l’asset :propre')
+    expect(row).toHaveTextContent('hérités du raw :technique/api')
+    expect(within(row).getByText('technique/api')).toHaveClass('raw-tag', 'inherited')
+    expect(within(row).getByText('propre')).not.toHaveClass('inherited')
+    expect(within(row).getByText('technique/api')).toHaveAttribute('title', 'Règle « Contrôleurs »')
+    // Sans tag, aucune rangée.
+    expect(screen.queryByLabelText('Tags de Customer')).not.toBeInTheDocument()
+  })
+
   it('métriques de modèle : liste, création sur un dataset dérivé (ticket 68acadff)', async () => {
     const metrics = [{ name: 'nb_commandes', expression: 'COUNT(*)', datasets: ['Order'], datatype: 'Integer', description: '' }]
     const calls = setup('/domaines/expedition', [], { detail: { ...DETAIL, metrics } })
