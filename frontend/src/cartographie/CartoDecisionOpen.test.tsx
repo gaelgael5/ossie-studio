@@ -441,6 +441,14 @@ describe('Cartographie — rattacher après coup un élément de la décision (t
     expect(calls.some((c) => c.path.endsWith('/rattachables?element=inputData'))).toBe(true)
   })
 
+  it.each(['decision', 'bkm'])('« Rattacher » sur une %s : la nature part telle quelle au serveur (ticket 99d61588)', async (kind) => {
+    const calls = setup()
+    const element = await readyEditor()
+    void attachOf(element)!({ elementId: 'Decision_1', kind })
+    await screen.findByRole('dialog', { name: 'Rattacher l’élément à un objet' })
+    expect(calls.some((c) => c.path.endsWith(`/rattachables?element=${kind}`))).toBe(true)
+  })
+
   it('choisir « Client » : le composant reçoit la référence et le nom ; « modifié », sans avertissement (critères 2 et 5)', async () => {
     setup()
     const element = await readyEditor()

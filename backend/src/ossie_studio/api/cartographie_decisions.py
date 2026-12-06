@@ -459,9 +459,10 @@ async def decision_attachables(
     key: str,
     element: str = "",
 ) -> dict[str, object]:
-    """Les objets qu'un élément existant du dessin peut désigner (`element` : inputData ou
-    knowledgeSource ; ticket 1112c0c0), triés par nom ; chacun dit, s'il n'est pas relié à
-    l'objet détaillé, la relation qui manque."""
+    """Les objets qu'un élément existant du dessin peut désigner (`element` : inputData,
+    knowledgeSource, decision ou bkm, comme `AttachContext.kind` d'urban-dmn ; tickets
+    1112c0c0 et 99d61588), triés par nom ; chacun dit, s'il n'est pas relié à l'objet
+    détaillé, la relation qui manque. Autre élément (service de décision…) : aucun."""
 
     def read(root: Path) -> dict[str, Any]:
         space = read_cartographie(root)

@@ -174,6 +174,45 @@ def test_rattachements_gardes_et_controles(root: Path) -> None:
     }
 
 
+def test_decision_et_bkm_rattaches(root: Path) -> None:
+    """Ticket 99d61588 : une décision et un BKM rattachés gardent leur référence et sont
+    contrôlés comme une Input Data — clé connue sans problème, clé inconnue signalée avec
+    l'élément en cause, relation refusée."""
+    text = _attach(_attach(DISH, "season", "APP-CAISSE", "application"), "elMenu",
+                   "CTR-SAISON", "contrainte")  # fmt: skip
+    save_decision(root, "DEC-RATTACHEE", text, create=True)
+    found = read_decision(root, "DEC-RATTACHEE")
+    assert found.problems == []
+    assert found.decision is not None
+    refs = {(r.kind, r.key, r.element) for r in found.decision.references}
+    assert ("decision", "APP-CAISSE", "season") in refs
+    assert ("business_knowledge_model", "CTR-SAISON", "elMenu") in refs
+    # La clé supprimée : signalée, avec l'id de l'élément.
+    (root / "cartographie/objets/application/app-caisse.yaml").unlink()
+    assert [(p.code, p.detail, p.field) for p in read_decision(root, "DEC-RATTACHEE").problems] == [
+        ("decision_reference_unknown", "APP-CAISSE", "season")
+    ]
+    # Une relation : refusée pour l'une et l'autre nature.
+    (root / "cartographie/types/association.schema.yaml").write_text(
+        "title: Association\nx-archimate: Association\ntype: object\n", encoding="utf-8"
+    )
+    relation = root / "cartographie/objets/association/rel-plat-client.yaml"
+    relation.parent.mkdir(parents=True, exist_ok=True)
+    relation.write_text(
+        "cle: REL-PLAT-CLIENT\ntype: association\nnom: Lien\n"
+        "source: decision/DEC-PLAT\ncible: objet-metier/OBJ-CLIENT\n",
+        encoding="utf-8",
+    )
+    wrong = _attach(_attach(DISH, "season", "REL-PLAT-CLIENT", "association"), "elMenu",
+                    "REL-PLAT-CLIENT", "association")  # fmt: skip
+    with pytest.raises(CartographieError) as refused:
+        save_decision(root, "DEC-AUTRE", wrong, create=True)
+    assert {p.code for p in refused.value.problems} == {
+        "decision_decision_not_allowed",
+        "decision_business_knowledge_model_not_allowed",
+    }
+
+
 def test_reference_vers_une_cle_supprimee(root: Path) -> None:
     """Critère 4 : l'objet supprimé, la référence est signalée avec l'élément en cause,
     à la lecture et au journal de validation."""

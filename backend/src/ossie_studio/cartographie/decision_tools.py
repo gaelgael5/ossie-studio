@@ -42,8 +42,17 @@ from ossie_studio.cartographie.space import Cartographie
 INPUT_DATA = "inputData"
 KNOWLEDGE_SOURCE = "knowledgeSource"
 
-# Nature de la référence (`decision.Reference.kind`) par élément DMN.
-_KINDS: dict[str, str] = {INPUT_DATA: "input_data", KNOWLEDGE_SOURCE: "knowledge_source"}
+# Nature de la référence (`decision.Reference.kind`) par élément DMN, tel que le nomme le
+# délégué « attach » d'urban-dmn (`AttachContext.kind`). Décision et BKM depuis le ticket
+# 99d61588 : le composant (1.0.0) leur offre « Rattacher ». Il dit `bkm` ; le nom DMN
+# `businessKnowledgeModel` est accepté aussi, pour un appel qui suivrait le fichier.
+_KINDS: dict[str, str] = {
+    INPUT_DATA: "input_data",
+    KNOWLEDGE_SOURCE: "knowledge_source",
+    "decision": "decision",
+    "bkm": "business_knowledge_model",
+    "businessKnowledgeModel": "business_knowledge_model",
+}
 
 # La correspondance d'avant le ticket 43d5f5f4, gardée pour ses types (critère 4) : elle
 # ne décide plus de ce qui est proposé, seulement de la nature par défaut et de la relation
@@ -244,9 +253,10 @@ def decision_attach_choices(
 ) -> list[dict[str, Any]]:
     """Les objets qu'un élément existant du dessin peut désigner (rattachement après coup,
     délégué « attach » d'urban-dmn, ticket 1112c0c0) : tous les objets de l'espace pour
-    une Input Data comme pour une Knowledge Source (ticket 43d5f5f4), tant qu'aucune
-    configuration ne restreint. Triés par nom. Chacun a la forme d'un outil : s'il n'est
-    pas relié à l'objet détaillé, la relation qui manque (même règle qu'à la pose).
+    une Input Data, une Knowledge Source, une décision ou un BKM (tickets 43d5f5f4 et
+    99d61588), tant qu'aucune configuration ne restreint. Triés par nom. Chacun a la forme
+    d'un outil : s'il n'est pas relié à l'objet détaillé, la relation qui manque (même
+    règle qu'à la pose).
     Élément inconnu : aucun."""
     kind = _KINDS.get(element)
     if kind is None:

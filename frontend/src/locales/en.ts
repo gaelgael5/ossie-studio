@@ -4255,6 +4255,8 @@ export const en = {
     cartoProblem_decision_detail_not_dmn: 'the type of this object is not detailed in DMN ({{detail}})',
     cartoProblem_decision_input_data_not_allowed: 'an input data is attached to an object of the map, not to a relation ({{detail}})',
     cartoProblem_decision_knowledge_source_not_allowed: 'a knowledge source is attached to an object of the map, not to a relation ({{detail}})',
+    cartoProblem_decision_decision_not_allowed: 'a decision is attached to an object of the map, not to a relation ({{detail}})',
+    cartoProblem_decision_business_knowledge_model_not_allowed: 'a business knowledge model is attached to an object of the map, not to a relation ({{detail}})',
     cartoProblem_sequence_unreadable: 'unreadable sequence ({{detail}})',
     cartoProblem_sequence_not_mermaid: 'this file is not a Mermaid sequence diagram (sequenceDiagram)',
     cartoProblem_sequence_annex_unreadable: 'unreadable sequence annex ({{detail}})',

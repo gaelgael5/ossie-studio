@@ -4265,6 +4265,8 @@ export const fr = {
     cartoProblem_decision_detail_not_dmn: 'le type de cet objet ne se détaille pas en DMN ({{detail}})',
     cartoProblem_decision_input_data_not_allowed: 'une donnée d’entrée se rattache à un objet de la cartographie, pas à une relation ({{detail}})',
     cartoProblem_decision_knowledge_source_not_allowed: 'une source d’autorité se rattache à un objet de la cartographie, pas à une relation ({{detail}})',
+    cartoProblem_decision_decision_not_allowed: 'une décision se rattache à un objet de la cartographie, pas à une relation ({{detail}})',
+    cartoProblem_decision_business_knowledge_model_not_allowed: 'un modèle de connaissance se rattache à un objet de la cartographie, pas à une relation ({{detail}})',
     cartoProblem_sequence_unreadable: 'séquence illisible ({{detail}})',
     cartoProblem_sequence_not_mermaid: 'ce fichier n’est pas un diagramme de séquence Mermaid (sequenceDiagram)',
     cartoProblem_sequence_annex_unreadable: 'annexe de la séquence illisible ({{detail}})',
