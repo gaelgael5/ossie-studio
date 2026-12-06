@@ -1,0 +1,8 @@
+# Table des rôles et skills du compagnon, prêts à recopier dans le back-office.
+# Une entrée par dossier (son nom) ; sous chacune, ses fichiers, un par langue,
+# relatifs à ce dossier. Un fichier ajouté ou retiré se reporte ici.
+roles:
+  architect:
+    - fr-fr/role.md
+    - en-us/role.md
+skills: {}

@@ -16,9 +16,8 @@ fichier `role.md`, dans cet ordre :
   sections commencent à `###`, pour que le premier `#` et le premier `##` restent le
   libellé et la description.
 
-| Rôle | Dossier |
-|---|---|
-| Architecte | [`architect/`](architect/) |
+La liste des rôles et skills, avec leurs fichiers par langue, est dans
+[`toc.yml`](toc.yml) : c'est elle qui fait foi.
 
 ## Utiliser un rôle
 
