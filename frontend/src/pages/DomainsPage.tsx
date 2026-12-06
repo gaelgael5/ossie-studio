@@ -449,6 +449,9 @@ function DatasetRows({
             </button>
           ) : null}
           </div>
+          {/* La description du dataset, reprise de son asset (Gael, 06/12/2026 : « je ne
+              vois pas les descriptions dans l'objet dataset »). */}
+          {d.description ? <p className="muted small">{d.description}</p> : null}
           <CitingDefinitions definitions={definitionsOf(d.name)} />
           {confirming === d.name ? (
             <div className="banner row" role="alertdialog" aria-label={t('domainRemoveDataset', { name: d.name })}>
