@@ -39,10 +39,25 @@ backend/.venv/bin/python scripts/tests-serveur.py changement --dry-run  # dit qu
 backend/.venv/bin/python scripts/tests-serveur.py tout                  # la suite complète
 ```
 
+Ces commandes répartissent les tests sur **un lanceur par cœur** de la machine (voir
+« En parallèle » plus bas). `--lanceurs N`, placé avant la commande, en change le nombre ;
+`--lanceurs 1` lance tout dans un seul processus, sans parallèle :
+
+```
+backend/.venv/bin/python scripts/tests-serveur.py --lanceurs 2 bloc mcp
+backend/.venv/bin/python scripts/tests-serveur.py --lanceurs 1 tout
+```
+
 Ce qui suit `--` est transmis à pytest (`... bloc mcp -- -x`). Un nom de bloc inconnu
 affiche la liste des blocs et ne lance rien. Sur la machine de test, on peut aussi
 appeler pytest directement depuis `backend/` : `pytest --bloc cartographie --bloc sans-base`
-pour un bloc, `pytest` tout court pour la suite complète.
+pour un bloc, `pytest` tout court pour la suite complète. Appelé ainsi, pytest reste
+dans un seul processus ; ajouter `-n 4` (ou `-n auto`, un par cœur) pour le parallèle.
+
+**Jamais deux suites complètes à la fois sur la même machine** : une suite en parallèle
+occupe déjà tous les cœurs, une seconde ralentit les deux et fait dépasser les délais
+d'attente de certains tests. Sur les machines de test partagées, lancer la suite sous
+`flock /tmp/ossie-tests.lock ...`.
 
 ## Les blocs
 
@@ -150,3 +165,37 @@ DROP DATABASE "<nom>" WITH (FORCE);
 
 Supprimer un modèle `otest_tpl_...` est sans risque hors lancement : le suivant le
 reconstruit (quelques secondes).
+
+## En parallèle : un lanceur par cœur
+
+Les commandes de `scripts/tests-serveur.py` répartissent la première passe sur plusieurs
+**lanceurs** (des processus pytest, outil `pytest-xdist`) qui tournent en même temps,
+un par cœur par défaut. Un lanceur qui a fini sa part reprend des tests à un autre
+(`--dist worksteal`) : aucun cœur ne reste inoccupé à la fin.
+
+- **Une base par lanceur.** Chaque lanceur copie le modèle dans sa propre base de
+  travail, et la vide entre deux de ses tests comme décrit plus haut. Deux lanceurs
+  n'écrivent jamais dans la même base. Le modèle est commun, en lecture seule. Le
+  résultat donne une ligne par lanceur, avec le nom de sa base.
+- **La deuxième passe ne change pas.** Le processus de départ (le « chef d'orchestre »)
+  reçoit les rapports des lanceurs. Quand ils ont fini, il rejoue lui-même, un par un,
+  les tests mis de côté, chacun avec une base neuve, puis écrit les trois listes. Un
+  lanceur qui meurt en plein test (le test fait tomber son processus) est remplacé, et
+  ce test est mis de côté comme un autre.
+- **Rien d'autre de partagé.** Chaque test a ses dossiers (`tmp_path`, distincts d'un
+  lanceur à l'autre), les ports ouverts par les tests sont tirés au hasard par le
+  système (port 0), les dépôts Git des tests sont dans leur `tmp_path`.
+- **Avec un seul lanceur** (`--lanceurs 1`, ou pytest sans `-n`), tout se passe dans un
+  seul processus, exactement comme avant le parallèle.
+
+Un test qui ne supporterait pas le parallèle se signale par sa présence répétée dans
+« Réussis seulement à la deuxième passe » (la deuxième passe est toujours faite par un
+seul processus) : le relancer avec `--lanceurs 1` pour vérifier.
+
+### Lancement interrompu
+
+Ctrl-C arrête le chef d'orchestre et les lanceurs ; chaque lanceur supprime sa base de
+travail en partant. Après un arrêt brutal (`kill -9`, conteneur arrêté), les bases des
+lanceurs morts sont supprimées au lancement suivant (voir plus bas). S'il reste des
+lanceurs vivants (cas d'un chef d'orchestre tué seul), ils s'arrêtent d'eux-mêmes ; pour
+vérifier : `pgrep -af "pytest|execnet"`, et les arrêter par `pkill -f execnet` si besoin.
