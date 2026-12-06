@@ -41,11 +41,11 @@ dependencies = [
     "urban-json==0.9.0",
     "urban-json-editor==0.4.0",
     "snowflake-connector-python>=3.12",
-    "urban-archimate==0.5.0",
-    "urban-bpmn==0.3.0",
-    "urban-dmn==1.0.0",  # éditeur des décisions DMN, ticket 370d1409
-    "urban-sequence==1.3.0",  # éditeur et parseur des diagrammes de séquence
-    "urban-class==0.3.0",  # diagrammes de classes et entité-relation, epic dfd37035
+    "urban-archimate==0.6.0",
+    "urban-bpmn==0.4.0",
+    "urban-dmn==2.0.0",  # éditeur des décisions DMN, ticket 370d1409
+    "urban-sequence==2.0.0",  # éditeur et parseur des diagrammes de séquence
+    "urban-class==1.0.0",  # diagrammes de classes et entité-relation, epic dfd37035
     "openpyxl==3.1.5",
     "lxml>=5.3",  # schéma BPMN 2.0 (XSD) et XPath sur un fichier gardé tel quel
     "graphql-core==3.2.6",  # lecture des contrats GraphQL (SDL et introspection), ticket e98c93a1
